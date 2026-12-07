@@ -62,9 +62,8 @@ func (e *Engine) RateWindow(ctx context.Context, sub domain.Subscription, from, 
 		site: rateSite{preview: func(w rateWindow, err error) error {
 			return fmt.Errorf("rate meter %s [%v, %v): %w", w.meterID, w.iv.start, w.iv.end, err)
 		}},
-		pins:       pins,
-		tenantID:   sub.TenantID,
-		customerID: sub.CustomerID,
+		pins:     pins,
+		tenantID: sub.TenantID,
 	}
 	buckets, err := r.rateUsageWindows(ctx, rateWindows(meterUsageIntervals(stretches, planMeters, floors)))
 	if err != nil {

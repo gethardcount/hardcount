@@ -11,8 +11,8 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// Races of the plan price writes (ADR-130 §4-§8, design §4.17 C3, C4, C10,
-// C11 and the override races of round 2). Each test stops one side at a
+// Races of the plan price writes (ADR-130 §4-§8, design §4.17 C3, C4, C10
+// and C11). Each test stops one side at a
 // lock the other side needs, with a lock a test transaction holds, and
 // checks the outcome of both orders where there are two. The statement text
 // a side waits in is matched in pg_stat_activity (testutil.WaitForLockWaiter).
@@ -255,67 +255,4 @@ func TestE2E_PlanPrices_PriceWriteAgainstFirstSubscription(t *testing.T) {
 			t.Errorf("first period usage = %dc, want 10 (the content the period started with)", usage)
 		}
 	})
-}
-
-// TestE2E_PlanPrices_OverrideStampAfterItsLocks (round 2): an override write
-// stamps its window after its locks, with the database's wall clock, so a
-// write that waited for a price write across a period start does not change
-// the period already open.
-//
-// Mutation: stamp with now() (the transaction's start), and the override
-// starts before the lock was let go.
-func TestE2E_PlanPrices_OverrideStampAfterItsLocks(t *testing.T) {
-	r := newPPRig(t, "override stamp")
-	admin := testutil.AdminPool(t)
-	calls := r.meter("calls")
-	plan, ids := r.plan("pro", perUnit(calls, "10", nil))
-	cust := r.customer("pp-os")
-	h := hold(t, admin, `SELECT 1 FROM plans WHERE id = $1 FOR UPDATE`, plan)
-	o := r.async(http.MethodPost, "/v1/price-overrides", map[string]any{
-		"customer_id": cust, "price_id": ids[0], "mode": "per_unit", "unit_amount_cents": "4",
-	})
-	testutil.WaitForLockWaiter(t, context.Background(), admin, "FOR KEY SHARE")
-	time.Sleep(50 * time.Millisecond)
-	var released time.Time
-	if err := admin.QueryRow(`SELECT clock_timestamp()`).Scan(&released); err != nil {
-		t.Fatal(err)
-	}
-	h.release()
-	got := wait(t, "override", o)
-	if got.code != http.StatusCreated {
-		t.Fatalf("override: %d %s", got.code, got.raw)
-	}
-	if created := ppTime(t, flowStr(got.body, "created_at")); created.Before(released) {
-		t.Errorf("override starts %v, before its plan lock was let go at %v", created, released)
-	}
-}
-
-// TestE2E_PlanPrices_RemovalEndsOverridesAtTheTombstone (round 2): a removal
-// ends each open override at the instant the removal takes effect for its
-// customer: the tombstone's valid_from.
-//
-// Mutation: end them at the request's start, or 1µs before the tombstone,
-// and the deactivated_at values differ.
-func TestE2E_PlanPrices_RemovalEndsOverridesAtTheTombstone(t *testing.T) {
-	r := newPPRig(t, "removal instants")
-	calls := r.meter("calls")
-	plan, ids := r.plan("pro", perUnit(calls, "10", nil))
-	cust := r.customer("pp-rw")
-	r.subscribe(time.Time{}, cust, plan)
-	r.must(time.Time{}, http.MethodPost, "/v1/price-overrides", map[string]any{
-		"customer_id": cust, "price_id": ids[0], "mode": "per_unit", "unit_amount_cents": "4",
-	}, http.StatusCreated)
-	r.must(time.Time{}, http.MethodDelete, "/v1/plans/"+plan+"/prices/"+ids[0], nil, http.StatusOK)
-	ctx := context.Background()
-	admin := testutil.AdminPool(t)
-	var tombFrom, ended time.Time
-	if err := admin.QueryRowContext(ctx, `SELECT valid_from FROM plan_price_versions WHERE price_id = $1 AND removed`, ids[0]).Scan(&tombFrom); err != nil {
-		t.Fatalf("read the tombstone: %v", err)
-	}
-	if err := admin.QueryRowContext(ctx, `SELECT deactivated_at FROM customer_price_overrides WHERE customer_id = $1`, cust).Scan(&ended); err != nil {
-		t.Fatal(err)
-	}
-	if !ended.Equal(tombFrom) {
-		t.Errorf("override ended at %v, want the tombstone's valid_from %v", ended, tombFrom)
-	}
 }

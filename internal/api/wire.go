@@ -152,7 +152,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 
 	// Pricing, customers, subscriptions, usage and credit.
 	pricingSvc := pricing.NewService(pricingStore)
-	pricingSvc.SetCustomerReader(customerStore)
 	customerSvc := customer.NewService(customerStore)
 	customerSvc.SetStripeSyncer(payment.NewStripeBillingSync(stripeClients))
 	customerH := customer.NewHandler(customerSvc)

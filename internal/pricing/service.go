@@ -22,16 +22,9 @@ type AuditEmitter interface {
 	LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
 }
 
-// CustomerReader fetches a customer by id on a tenant- and mode-scoped
-// transaction. Implemented by *customer.PostgresStore, wired in wire.go.
-type CustomerReader interface {
-	Get(ctx context.Context, tenantID, customerID string) (domain.Customer, error)
-}
-
 type Service struct {
 	store       Store
 	auditLogger AuditEmitter
-	customers   CustomerReader
 }
 
 func NewService(store Store) *Service {
@@ -42,12 +35,8 @@ func NewService(store Store) *Service {
 // own their transaction in the store: meter PATCH and every price write
 // (ADR-090). Nil-safe — an unwired service skips emission, which keeps the
 // narrow unit tests fake-friendly. The handler's post-hoc AuditWriter (plan
-// and meter create, plan PATCH, override) is a separate seam.
+// and meter create, plan PATCH) is a separate seam.
 func (s *Service) SetAuditLogger(a AuditEmitter) { s.auditLogger = a }
-
-// SetCustomerReader wires the customer read CreateOverride runs before
-// writing. When unwired (narrow unit tests) the read is skipped.
-func (s *Service) SetCustomerReader(r CustomerReader) { s.customers = r }
 
 // ---------------------------------------------------------------------------
 // Meters

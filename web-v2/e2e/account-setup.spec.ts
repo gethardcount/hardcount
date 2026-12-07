@@ -4,11 +4,10 @@ import { openedDialog } from './fixtures/dialog'
 import { createCustomer, createPlan, createSubscription, tokensMeter, type Plan } from './fixtures/seed'
 
 // Setting up what you sell and how you collect, through the screen: a meter,
-// a plan and the plan's price; a ready-made recipe; one customer's negotiated
-// price; and dunning policies. Each journey makes its own data, does the job on
-// screen, then reads the API and checks that the page shows what the API
-// holds. One test per kind of setup. The arithmetic behind the amounts is
-// tested in Go.
+// a plan and the plan's price; a ready-made recipe; and dunning policies.
+// Each journey makes its own data, does the job on screen, then reads the API
+// and checks that the page shows what the API holds. One test per kind of
+// setup. The arithmetic behind the amounts is tested in Go.
 
 // The API fields these journeys read, beyond the shared fixture's.
 interface PlanPrice {
@@ -34,12 +33,6 @@ interface PlanDetail extends Plan {
   currency: string
   prices: PlanPrice[]
   used: boolean
-}
-interface PriceOverride {
-  id: string
-  price_id: string
-  unit_amount_cents: string
-  active: boolean
 }
 interface Preview {
   lines: { line_type: string; description: string; unit_amount_cents: number; amount_cents: number }[]
@@ -319,81 +312,25 @@ test('the price and plan forms refuse an amount they cannot read, under its box,
   expect(stored.prices).toEqual([])
 })
 
-test('a price override for one customer: the form saves the negotiated rate, the period in progress keeps the list rate, and ending it empties the card', async ({ page }) => {
+test('a plan with a subscriber says price changes wait for the next period, and the upcoming invoice shows what the API previews', async ({ page }) => {
   const id = uniq()
   const meter = await api<Meter>('POST', '/meters', {
-    event_name: `e2e_deal_${id}`, name: `E2E Deal calls ${id}`, unit: 'call',
+    event_name: `e2e_notice_${id}`, name: `E2E Notice calls ${id}`, unit: 'call',
   })
   const plan = await api<PlanDetail>('POST', '/plans', {
-    code: `e2e-deal-${id}`, name: `E2E Deal plan ${id}`, currency: 'USD',
+    code: `e2e-notice-${id}`, name: `E2E Notice plan ${id}`, currency: 'USD',
     prices: [{ meter_id: meter.id, mode: 'per_unit', unit_amount_cents: '2' }],
-  })
-  // A plan the customer is not on: its price is listed after the customer's.
-  await api<PlanDetail>('POST', '/plans', {
-    code: `e2e-deal-other-${id}`, name: `E2E Deal other plan ${id}`, currency: 'USD',
-    prices: [{ meter_id: meter.id, mode: 'per_unit', unit_amount_cents: '5' }],
   })
   const customer = await createCustomer()
   const subscription = await createSubscription(customer.id, plan.id)
-  const ingest = () => api('POST', '/usage-events', { external_customer_id: customer.external_id, event_name: meter.event_name, quantity: '500', idempotency_key: `e2e_${uniq()}` })
-  await ingest()
+  await api('POST', '/usage-events', { external_customer_id: customer.external_id, event_name: meter.event_name, quantity: '500', idempotency_key: `e2e_${uniq()}` })
 
-  // The plan has a subscriber now, so its page says price changes wait for
-  // each subscriber's next period.
   await page.goto(`/plans/${plan.id}`)
   await expect(card(page, 'Usage prices (1)').getByTestId('plan-prices-notice')).toHaveText(
     "Price changes apply from each subscriber's next billing period. A subscriber who joins this plan after a change, by subscribing or moving to it, pays the new prices from then, unless the same subscription was on this plan earlier in that billing period.")
 
-  // Control: the list rate, 2 cents a call.
+  // The plan's rate, 2 cents a call.
   expect(usageRate(await expectUpcomingInvoiceMatchesAPI(page, subscription.id))).toEqual([2])
-
-  // Add a negotiated rate of $0.01.
-  const reason = `E2E annual deal ${id}`
-  await page.goto(`/customers/${customer.id}`)
-  const overrides = card(page, 'Price overrides')
-  await expect(overrides).toContainText('No negotiated prices — this customer bills at list price.')
-  await overrides.getByRole('button', { name: 'Add override' }).click()
-  const add = await openedDialog(page, 'Add price override')
-  await add.getByRole('button', { name: 'Select a plan price...' }).click()
-  const priceName = `${plan.name} · ${meter.name}`
-  // The prices of the customer's own plans come first, and the form says so.
-  await expect(page.getByRole('option').first()).toHaveText(new RegExp(`^${escapeRegExp(`${priceName} — list $0.02 / call`)}`))
-  await expect(add.getByText("Prices of this customer's plans are listed first.", { exact: true })).toBeVisible()
-  await pick(page, plan.name, new RegExp(`^${escapeRegExp(`${priceName} — list $0.02 / call`)}`))
-  await add.getByLabel(/^Price per unit/).fill('0.01')
-  await expect(add.getByText('List price: $0.02 / call.', { exact: false })).toBeVisible()
-  await expect(add).toContainText('If the customer subscribes to the plan or moves to it after you save, it applies from then, unless the same subscription was on the plan earlier in that billing period.')
-  await add.getByLabel('Reason (optional)').fill(reason)
-  const saving = apiCall(page, 'POST', /\/price-overrides$/)
-  await add.getByRole('button', { name: 'Save override' }).click()
-  const savedRes = await saving
-  expect(savedRes.status()).toBe(201)
-  const saved = (await savedRes.json()) as PriceOverride
-  expect([saved.price_id, saved.unit_amount_cents, saved.active]).toEqual([plan.prices[0].id, '1', true])
-  await expect(add).toBeHidden()
-  const active = async () => (await api<{ data: PriceOverride[] }>('GET', `/price-overrides?customer_id=${customer.id}`)).data.filter(o => o.active)
-  expect((await active()).map(o => o.id)).toEqual([saved.id])
-  await expect(overrides).toContainText(priceName)
-  await expect(overrides).toContainText('$0.01 / call · list price $0.02 / call')
-  await expect(overrides).toContainText(`${reason} · since`)
-
-  // The period in progress keeps the list rate. The next period's rate is
-  // tested in Go (TestE2E_PlanPrices_OverrideFromTheNextPeriod).
-  expect(usageRate(await expectUpcomingInvoiceMatchesAPI(page, subscription.id))).toEqual([2])
-
-  // End it: the card is empty again, and the list rate is back from the
-  // next period.
-  await page.goto(`/customers/${customer.id}`)
-  await overrides.getByRole('button', { name: `End override on ${priceName}` }).click()
-  const end = page.getByRole('dialog', { name: 'End price override' })
-  await expect(end).toContainText(`${priceName} returns to list price for this customer.`)
-  await expect(end).toContainText('If the customer subscribes to the plan or moves to it after you end the override, list price applies from then, unless the same subscription was on the plan earlier in that billing period.')
-  const ending = apiCall(page, 'DELETE', new RegExp(`/price-overrides/${saved.id}$`))
-  await end.getByRole('button', { name: 'End override' }).click()
-  expect((await ending).ok()).toBe(true)
-  await expect(end).toBeHidden()
-  expect(await active()).toEqual([])
-  await expect(overrides).toContainText('No negotiated prices — this customer bills at list price.')
 })
 
 test('install a recipe: the preview lists what it will create at the markup typed, the install creates it once, and installing again changes nothing', async ({ page }) => {

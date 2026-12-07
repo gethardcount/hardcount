@@ -29,7 +29,7 @@ func NewHandler(svc *Service) *Handler {
 }
 
 // SetAuditLogger wires audit on the pricing mutations the handler records
-// (plan and meter create, plan PATCH, price overrides). Price writes and
+// (plan and meter create, plan PATCH). Price writes and
 // meter PATCH record theirs on their own transaction (Service.SetAuditLogger).
 func (h *Handler) SetAuditLogger(a AuditWriter) {
 	h.auditLogger = a
@@ -55,83 +55,6 @@ func (h *Handler) PlanRoutes() chi.Router {
 	r.Patch("/{id}/prices/{price_id}", h.editPrice)
 	r.Delete("/{id}/prices/{price_id}", h.removePrice)
 	return r
-}
-
-func (h *Handler) OverrideRoutes() chi.Router {
-	r := chi.NewRouter()
-	r.Post("/", h.createOverride)
-	r.Get("/", h.listOverrides)
-	r.Delete("/{id}", h.deleteOverride)
-	return r
-}
-
-// ---------------------------------------------------------------------------
-// Price overrides
-// ---------------------------------------------------------------------------
-
-func (h *Handler) createOverride(w http.ResponseWriter, r *http.Request) {
-	tenantID := auth.TenantID(r.Context())
-
-	// Strict: 0 is a valid free rate, so a dropped rate key would be a $0 price.
-	var req overrideRequest
-	if !respond.DecodeStrict(w, r, &req) {
-		return
-	}
-	input, err := req.input()
-	if err != nil {
-		respond.FromError(w, r, err, "price_override")
-		return
-	}
-	override, err := h.svc.CreateOverride(r.Context(), tenantID, input)
-	if err != nil {
-		respond.FromError(w, r, err, "price_override")
-		return
-	}
-	if h.auditLogger != nil {
-		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionCreate, "price_override", override.ID, "", map[string]any{
-			"customer_id": override.CustomerID,
-			"price_id":    override.PriceID,
-		})
-	}
-	respond.JSON(w, r, http.StatusCreated, override)
-}
-
-func (h *Handler) listOverrides(w http.ResponseWriter, r *http.Request) {
-	tenantID := auth.TenantID(r.Context())
-	page, ok := respond.ParsePage(w, r)
-	if !ok {
-		return
-	}
-	q := r.URL.Query()
-	overrides, total, err := h.svc.ListOverrides(r.Context(), tenantID, q.Get("customer_id"), q.Get("price_id"), page.Limit, page.Offset)
-	if err != nil {
-		respond.InternalError(w, r)
-		slog.ErrorContext(r.Context(), "list overrides", "error", err)
-		return
-	}
-	respond.List(w, r, overrides, total)
-}
-
-// deleteOverride ends a negotiated price from the customer's next billing
-// period; the period in flight keeps it.
-func (h *Handler) deleteOverride(w http.ResponseWriter, r *http.Request) {
-	if !respond.NoBody(w, r) {
-		return
-	}
-	tenantID := auth.TenantID(r.Context())
-	id := chi.URLParam(r, "id")
-	o, err := h.svc.DeleteOverride(r.Context(), tenantID, id)
-	if err != nil {
-		respond.FromError(w, r, err, "price_override")
-		return
-	}
-	if h.auditLogger != nil {
-		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionDelete, "price_override", id, "", map[string]any{
-			"customer_id": o.CustomerID,
-			"price_id":    o.PriceID,
-		})
-	}
-	respond.JSON(w, r, http.StatusOK, o)
 }
 
 // ---------------------------------------------------------------------------
@@ -343,24 +266,15 @@ func (h *Handler) updatePlan(w http.ResponseWriter, r *http.Request) {
 // ---------------------------------------------------------------------------
 
 // PriceWriteResponse is how a price write answers: the price, and when the
-// write applies (ADR-130 §5). A removal also says it removed the price and
-// which customer overrides it ended.
+// write applies (ADR-130 §5). A removal also says it removed the price.
 type PriceWriteResponse struct {
 	domain.PlanPrice
-	Effective      Effective       `json:"effective"`
-	Removed        bool            `json:"removed,omitempty"`
-	EndedOverrides []EndedOverride `json:"ended_overrides,omitempty"`
+	Effective Effective `json:"effective"`
+	Removed   bool      `json:"removed,omitempty"`
 }
 
 func writeResponse(pw PriceWrite) PriceWriteResponse {
-	out := PriceWriteResponse{PlanPrice: pw.Price, Effective: pw.Effective, Removed: pw.Removed}
-	if pw.Removed {
-		out.EndedOverrides = pw.EndedOverrides
-		if out.EndedOverrides == nil {
-			out.EndedOverrides = []EndedOverride{}
-		}
-	}
-	return out
+	return PriceWriteResponse{PlanPrice: pw.Price, Effective: pw.Effective, Removed: pw.Removed}
 }
 
 func (h *Handler) listPrices(w http.ResponseWriter, r *http.Request) {

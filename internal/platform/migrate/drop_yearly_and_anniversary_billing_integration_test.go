@@ -68,7 +68,7 @@ func TestDropYearlyAndAnniversary_StopsWhileOneIsOnAYearlyPlan(t *testing.T) {
 		t.Fatalf("the note's query lists %v, want %v", listed, want)
 	}
 
-	err := up(ctx, dsn, migrationFiles())
+	err := up(ctx, dsn, filesBefore(t, overridesVersion))
 	if err == nil {
 		t.Fatal("the upgrade ran with a subscription on a yearly plan")
 	}
@@ -91,7 +91,7 @@ func TestDropYearlyAndAnniversary_StopsWhileOneIsOnAYearlyPlan(t *testing.T) {
 	}
 
 	execBypass(t, db, statement)
-	if err := up(ctx, dsn, migrationFiles()); err != nil {
+	if err := up(ctx, dsn, filesBefore(t, overridesVersion)); err != nil {
 		t.Fatalf("Up with no yearly plan: %v", err)
 	}
 	for _, c := range removed {
@@ -100,7 +100,7 @@ func TestDropYearlyAndAnniversary_StopsWhileOneIsOnAYearlyPlan(t *testing.T) {
 		}
 	}
 
-	if _, err := down(ctx, dsn, migrationFiles(), yearlyVersion-1); err != nil {
+	if _, err := down(ctx, dsn, filesBefore(t, overridesVersion), yearlyVersion-1); err != nil {
 		t.Fatalf("Down: %v", err)
 	}
 	for _, c := range removed {
@@ -108,7 +108,7 @@ func TestDropYearlyAndAnniversary_StopsWhileOneIsOnAYearlyPlan(t *testing.T) {
 			t.Errorf("Down did not bring %s.%s back", c[0], c[1])
 		}
 	}
-	if err := up(ctx, dsn, migrationFiles()); err != nil {
+	if err := up(ctx, dsn, filesBefore(t, overridesVersion)); err != nil {
 		t.Fatalf("Up again: %v", err)
 	}
 }

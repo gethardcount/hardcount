@@ -60,7 +60,6 @@ var responseTypes = map[string][]any{
 	"CreditNoteStats":             {creditnote.Stats{}},
 	"Customer":                    {domain.Customer{}},
 	"CustomerBillingProfile":      {domain.CustomerBillingProfile{}},
-	"CustomerPriceOverride":       {domain.CustomerPriceOverride{}},
 	"CustomerUsage":               {usage.CustomerUsageResult{}},
 	"DunningPolicy":               {domain.DunningPolicy{}},
 	"DunningRun":                  {domain.InvoiceDunningRun{}},

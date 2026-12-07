@@ -39,10 +39,12 @@ func TestRemovedRoutes_AnswerNotFound(t *testing.T) {
 	meterID := flowStr(call("POST", "/v1/meters", map[string]any{
 		"event_name": "removed_calls", "name": "Removed calls", "unit": "call",
 	}).want(t, 201, "create meter").body, "id")
-	planID := flowStr(call("POST", "/v1/plans", map[string]any{
+	plan := call("POST", "/v1/plans", map[string]any{
 		"code": "removed-plan", "name": "Removed Plan", "currency": "USD",
 		"prices": []map[string]any{{"meter_id": meterID, "mode": "per_unit", "unit_amount_cents": "10"}},
-	}).want(t, 201, "create plan").body, "id")
+	}).want(t, 201, "create plan").body
+	planID := flowStr(plan, "id")
+	priceID := flowStr(flowList(plan, "prices")[0], "id")
 	customerID := flowStr(call("POST", "/v1/customers", map[string]any{
 		"external_id": "removed-cust", "display_name": "Removed Routes Customer",
 		"email": "billing@removed.test",
@@ -59,6 +61,8 @@ func TestRemovedRoutes_AnswerNotFound(t *testing.T) {
 		"prices": []map[string]any{},
 	}).want(t, 201, "create the second plan").body, "id")
 	const itemID = "hc_si_3f9c0e2a1b4d5c6e7f8a9b0c"
+	// No row holds a customer price override any more, so no id names one.
+	const overrideID = "hc_cpo_daof442q3gpgqfoq5cag"
 	// A dunning policy, so finalizing an invoice with no card opens a run.
 	call("PUT", "/v1/dunning/policy", map[string]any{
 		"final_subscription_action": "cancel", "final_invoice_action": "none",
@@ -281,6 +285,24 @@ func TestRemovedRoutes_AnswerNotFound(t *testing.T) {
 			name:   "subscription resume collection",
 			method: "DELETE", path: "/v1/subscriptions/" + subID + "/pause-collection",
 			keptMethod: "GET", kept: "/v1/subscriptions/" + subID,
+		},
+		// A customer pays its plan's prices: nothing replaces a customer
+		// price override. The kept call reads the plan's prices.
+		{
+			name:   "price override create",
+			method: "POST", path: "/v1/price-overrides",
+			body:       map[string]any{"customer_id": customerID, "price_id": priceID, "mode": "per_unit", "unit_amount_cents": "5"},
+			keptMethod: "GET", kept: "/v1/plans/" + planID + "/prices",
+		},
+		{
+			name:   "price override list",
+			method: "GET", path: "/v1/price-overrides?customer_id=" + customerID,
+			keptMethod: "GET", kept: "/v1/plans/" + planID + "/prices",
+		},
+		{
+			name:   "price override end",
+			method: "DELETE", path: "/v1/price-overrides/" + overrideID,
+			keptMethod: "GET", kept: "/v1/plans/" + planID + "/prices",
 		},
 	}
 	for _, tc := range cases {

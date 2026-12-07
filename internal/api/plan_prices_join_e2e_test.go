@@ -123,86 +123,37 @@ func TestE2E_PlanPrices_SubscribeAfterAChange(t *testing.T) {
 	wantUsage(t, "late subscriber: the plan as it stood when it started", j.cycle(lateSub, p0), map[string]int64{callsPrice: 50, tokensPrice: 20})
 }
 
-// TestE2E_PlanPrices_OverrideBeforeTheStart: an override created before a
-// subscription starts, on the same day, applies to its first period. One
-// created after the subscription started applies from its next period.
-//
-// Mutation: resolve overrides at the period start, and the first period of
-// the customer whose override came first bills the list price.
-func TestE2E_PlanPrices_OverrideBeforeTheStart(t *testing.T) {
-	j := newJoinRig(t, "override before the start")
-	calls := j.meter("calls")
-	plan, ids := j.plan("pro", perUnit(calls, "10", nil))
-	override := func(cust string) {
-		j.must(time.Time{}, http.MethodPost, "/v1/price-overrides", map[string]any{
-			"customer_id": cust, "price_id": ids[0], "mode": "per_unit", "unit_amount_cents": "4",
-		}, http.StatusCreated)
-	}
-	first := j.customer("pp-ovr-first")
-	override(first)
-	firstSub, p0, p1 := j.subscribe(time.Time{}, first, plan)
-	then := j.customer("pp-ovr-then")
-	thenSub, _, _ := j.subscribe(time.Time{}, then, plan)
-	override(then)
-	at := j.soon()
-	j.ingest(time.Time{}, "pp-ovr-first", "calls", 10, at, nil)
-	j.ingest(time.Time{}, "pp-ovr-then", "calls", 10, at, nil)
-
-	j.agreeOpen("override before the start", first, firstSub, 40)
-	j.agreeOpen("override after the start", then, thenSub, 100)
-	j.run(p1.Add(time.Hour))
-	wantUsage(t, "override before the start: its first period", j.cycle(firstSub, p0), map[string]int64{ids[0]: 40})
-	wantUsage(t, "override after the start: list price this period", j.cycle(thenSub, p0), map[string]int64{ids[0]: 100})
-}
-
 // TestE2E_PlanPrices_SubscribeAgainIsANewJoin: the pin belongs to the
 // subscription, not the customer. A customer cancels its subscription to a
-// plan, the plan's price is edited (and, for a second customer, an override
-// created), and the customer subscribes to the plan again the same day. The
-// new subscription pays the plan as it stands then from its start; the
-// canceled one billed the old price.
+// plan, the plan's price is edited, and the customer subscribes to the plan
+// again the same day. The new subscription pays the plan as it stands then
+// from its start; the canceled one billed the old price.
 //
 // Mutation: pin every plan at the period start, where the customer's
 // earlier subscription joined it, and the new subscription bills the old
-// price and no override.
+// price.
 func TestE2E_PlanPrices_SubscribeAgainIsANewJoin(t *testing.T) {
 	j := newJoinRig(t, "subscribe again")
 	calls := j.meter("calls")
 	plan, ids := j.plan("pro", perUnit(calls, "10", nil))
-	edited, overridden := j.customer("pp-again-edit"), j.customer("pp-again-ovr")
-	var p0 time.Time
-	var first []string
-	for _, c := range []struct{ id, ext string }{{edited, "pp-again-edit"}, {overridden, "pp-again-ovr"}} {
-		sub, start, _ := j.subscribe(time.Time{}, c.id, plan)
-		p0 = start
-		first = append(first, sub)
-		j.ingest(time.Time{}, c.ext, "calls", 10, j.before(p0), nil)
-	}
-	for _, sub := range first {
-		j.must(time.Time{}, http.MethodPost, "/v1/subscriptions/"+sub+"/cancel", nil, http.StatusOK)
-		if got := j.usageOn(sub, "subscription_cancel"); got != 100 {
-			t.Errorf("canceled subscription: cancel usage %dc, want 100c (the old price) [%+v]", got, j.invoices(sub))
-		}
+	cust := j.customer("pp-again-edit")
+	first, p0, _ := j.subscribe(time.Time{}, cust, plan)
+	j.ingest(time.Time{}, "pp-again-edit", "calls", 10, j.before(p0), nil)
+	j.must(time.Time{}, http.MethodPost, "/v1/subscriptions/"+first+"/cancel", nil, http.StatusOK)
+	if got := j.usageOn(first, "subscription_cancel"); got != 100 {
+		t.Errorf("canceled subscription: cancel usage %dc, want 100c (the old price) [%+v]", got, j.invoices(first))
 	}
 
 	j.editTo(plan, ids[0], "20", "next_period")
-	j.must(time.Time{}, http.MethodPost, "/v1/price-overrides", map[string]any{
-		"customer_id": overridden, "price_id": ids[0], "mode": "per_unit", "unit_amount_cents": "4",
-	}, http.StatusCreated)
-	editedSub, q0, q1 := j.subscribe(time.Time{}, edited, plan)
-	overriddenSub, _, _ := j.subscribe(time.Time{}, overridden, plan)
+	again, q0, q1 := j.subscribe(time.Time{}, cust, plan)
 	if !q0.Equal(p0) {
 		t.Fatalf("the new subscription's first period starts %v, want %v (the same day)", q0, p0)
 	}
-	at := j.soon()
-	j.ingest(time.Time{}, "pp-again-edit", "calls", 10, at, nil)
-	j.ingest(time.Time{}, "pp-again-ovr", "calls", 10, at, nil)
+	j.ingest(time.Time{}, "pp-again-edit", "calls", 10, j.soon(), nil)
 
-	j.agreeOpen("subscribed again after an edit", edited, editedSub, 200)
-	j.agreeOpen("subscribed again after an override", overridden, overriddenSub, 40)
+	j.agreeOpen("subscribed again after an edit", cust, again, 200)
 	j.run(q1.Add(time.Hour))
-	wantUsage(t, "subscribed again after an edit: the edited price", j.cycle(editedSub, q0), map[string]int64{ids[0]: 200})
-	wantUsage(t, "subscribed again after an override: the override", j.cycle(overriddenSub, q0), map[string]int64{ids[0]: 40})
+	wantUsage(t, "subscribed again after an edit: the edited price", j.cycle(again, q0), map[string]int64{ids[0]: 200})
 }
 
 // TestE2E_PlanPrices_SwapOntoAPlanAfterAChange: an earlier release's

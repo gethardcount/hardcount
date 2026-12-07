@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-// The two routes that take a price's shape, POST /v1/plans/{plan_id}/prices
-// and POST /v1/price-overrides, take ADR-130 §3's words: mode per_unit with
+// The route that takes a price's shape, POST /v1/plans/{plan_id}/prices,
+// takes ADR-130 §3's words: mode per_unit with
 // unit_amount_cents, graduated tiers whose last up_to is null, and package
 // with a decimal package_amount_cents. The old words are refused by name. A
 // tier table is checked when it is saved, so one the API accepts always rates.
@@ -19,7 +19,7 @@ import (
 // Mutation-verify: let the last tier carry a bound (domain's checkTiers) →
 // TestPriceShapes_TierTableCheckedWhenSaved goes red.
 
-// shapeDoor posts one price body to one of the two routes, on a fresh store.
+// shapeDoor posts one price body to a route, on a fresh store.
 type shapeDoor struct {
 	name string
 	send func(t *testing.T, price string) *httptest.ResponseRecorder
@@ -35,18 +35,9 @@ var shapeDoors = []shapeDoor{
 			return doJSON(t, h.addPrice, http.MethodPost, "/", `{"meter_id":"`+seeded.MeterID+`","dimension_match":{"model":"a"},`+price+`}`, map[string]string{"id": plan.ID})
 		},
 	},
-	{
-		name: "price override",
-		send: func(t *testing.T, price string) *httptest.ResponseRecorder {
-			store := newMemStore()
-			_, seeded := seedPlanWithPrice(store, "tnt_test")
-			h := NewHandler(NewService(store))
-			return doJSON(t, h.createOverride, http.MethodPost, "/", `{"customer_id":"hc_cus_1","price_id":"`+seeded.ID+`",`+price+`}`, nil)
-		},
-	},
 }
 
-// shapeOut is the shape of a price or an override on the wire, with each
+// shapeOut is the shape of a price on the wire, with each
 // tier's up_to kept raw so a null is told apart from a missing key.
 type shapeOut struct {
 	Mode               string                       `json:"mode"`

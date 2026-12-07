@@ -1,7 +1,7 @@
 # ADR-090: In-transaction audit emission (LogInTx) and the declared-coverage model
 
 Date: 2026-07-13
-Status: Accepted
+Status: Accepted. Since 2026-12-07 the price-override routes and their audit rows are gone, with customer price overrides ([ADR-130 amendment](130-usage-prices-belong-to-the-plan.md#amendment-2026-12-07-customer-price-overrides-are-removed)); the sim-axis gap below names them as they were.
 Relates: ADR-089 (fail-closed retirement — the interim step this supersedes structurally), ADR-030 (wall-clock audit timestamps — unchanged; the sim axis is a SECOND axis, not a replacement), ADR-029 (ctx effective-now binding — extended to carry the clock id), ADR-086 (sim-data lifecycle — amended: sim-axis columns + surfacing ship now)
 
 ## Summary

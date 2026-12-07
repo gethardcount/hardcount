@@ -10,25 +10,16 @@ export function planPricesNotice(used: boolean): string {
 }
 
 // The toast after a price write, from the server's own answer.
-export function priceWriteToast(w: { effective: 'now' | 'next_period'; removed?: boolean; ended_overrides?: unknown[] }): string {
+export function priceWriteToast(w: { effective: 'now' | 'next_period'; removed?: boolean }): string {
   const what = w.removed ? 'Price removed' : 'Price saved'
   const when = w.effective === 'now' ? '' : ", from each subscriber's next billing period"
-  const ended = w.ended_overrides?.length ?? 0
-  const overrides = ended > 0 ? ` ${ended === 1 ? '1 customer override' : `${ended.toLocaleString('en-US')} customer overrides`} ended.` : ''
-  return `${what}${when}.${overrides}`
+  return `${what}${when}.`
 }
 
-// The confirm for removing a price. `overrides` is the number of active
-// customer overrides the removal ends, or null when they could not be read.
-export function priceRemoveSentence(used: boolean, overrides: number | null): string {
-  // The events it took go to the plan's next most specific price for them.
-  const when = used
+// The confirm for removing a price. The events it took go to the plan's next
+// most specific price for them.
+export function priceRemoveSentence(used: boolean): string {
+  return used
     ? "From each subscriber's next billing period, its events go to another price of the plan that matches them, or aren't billed if none does. A subscriber who joins this plan after the removal, by subscribing or moving to it, doesn't pay this price, unless the same subscription was on this plan earlier in that billing period."
     : "It is removed at once. Its events go to another price of the plan that matches them, or aren't billed if none does."
-  const ends = overrides === null
-    ? ' It also ends any customer override of it.'
-    : overrides === 0
-      ? ''
-      : ` It also ends ${overrides === 1 ? '1 customer override' : `${overrides.toLocaleString('en-US')} customer overrides`} of it.`
-  return `${when}${ends} Adding the price back later doesn't bring the overrides back.`
 }

@@ -38,7 +38,6 @@ func TestReadRoutesHonest(t *testing.T) {
 		"prices": []map[string]any{{"meter_id": meterID, "mode": "per_unit", "unit_amount_cents": "10"}},
 	}).want(t, 201, "create plan").body
 	planID := flowStr(plan, "id")
-	priceID := flowStr(flowList(plan, "prices")[0], "id")
 	customerID := flowStr(call("POST", "/v1/customers", map[string]any{
 		"external_id": "honest-cust", "display_name": "Honest Customer",
 		"email": "billing@honest.test",
@@ -131,13 +130,6 @@ func TestReadRoutesHonest(t *testing.T) {
 		prices := call("GET", "/v1/plans/"+planID+"/prices", nil).want(t, 200, "read plan prices")
 		if !bytes.Contains(prices.raw, []byte(`"tiers":[]`)) {
 			t.Errorf("plan price tiers is not []: %s", prices.raw)
-		}
-		override := call("POST", "/v1/price-overrides", map[string]any{
-			"customer_id": customerID, "price_id": priceID,
-			"mode": "per_unit", "unit_amount_cents": 5, "reason": "honest test",
-		}).want(t, 201, "create price override")
-		if !bytes.Contains(override.raw, []byte(`"tiers":[]`)) {
-			t.Errorf("price override tiers is not []: %s", override.raw)
 		}
 	})
 

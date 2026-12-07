@@ -1,7 +1,7 @@
 # ADR-054: Display the per-unit price at full precision — derive it on read, don't store it
 
 **Date:** 2026-06-17
-**Status:** Accepted
+**Status:** Accepted (amended). Since 2026-12-07 a customer has no price override ([ADR-130 amendment](130-usage-prices-belong-to-the-plan.md#amendment-2026-12-07-customer-price-overrides-are-removed)), so the stamped rate is the plan price's rate at the line's pin. The stamp stays: an edit keeps the price's id, so reading the price back gives its latest rate, not the rate billed.
 
 ## Summary
 

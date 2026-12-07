@@ -23,23 +23,17 @@ test('price changes say when they apply, before saving', () => {
 test('the toast follows the server answer', () => {
   assert.equal(priceWriteToast({ effective: 'now' }), 'Price saved.')
   assert.equal(priceWriteToast({ effective: 'next_period' }), "Price saved, from each subscriber's next billing period.")
-  assert.equal(
-    priceWriteToast({ effective: 'next_period', removed: true, ended_overrides: [{}, {}] }),
-    "Price removed, from each subscriber's next billing period. 2 customer overrides ended.",
-  )
+  assert.equal(priceWriteToast({ effective: 'next_period', removed: true }), "Price removed, from each subscriber's next billing period.")
 })
 
-test('removing a price names the overrides it ends', () => {
+test('removing a price says when it stops billing', () => {
   assert.equal(
-    priceRemoveSentence(false, 0),
-    "It is removed at once. Its events go to another price of the plan that matches them, or aren't billed if none does. Adding the price back later doesn't bring the overrides back.",
+    priceRemoveSentence(false),
+    "It is removed at once. Its events go to another price of the plan that matches them, or aren't billed if none does.",
   )
-  assert.match(priceRemoveSentence(true, 0), /^From each subscriber's next billing period/)
-  assert.match(priceRemoveSentence(true, 0), /joins this plan after the removal, by subscribing or moving to it, doesn't pay this price, unless the same subscription was on this plan earlier in that billing period\./)
-  assert.doesNotMatch(priceRemoveSentence(true, 0), /midnight|later today|still pays|unless they were/)
-  assert.match(priceRemoveSentence(true, 1), /ends 1 customer override of it/)
-  assert.match(priceRemoveSentence(true, 3), /ends 3 customer overrides of it/)
-  assert.match(priceRemoveSentence(true, null), /ends any customer override/)
+  assert.match(priceRemoveSentence(true), /^From each subscriber's next billing period/)
+  assert.match(priceRemoveSentence(true), /joins this plan after the removal, by subscribing or moving to it, doesn't pay this price, unless the same subscription was on this plan earlier in that billing period\./)
+  assert.doesNotMatch(priceRemoveSentence(true), /midnight|later today|still pays|unless they were/)
 })
 
 test('quantities get thousands separators and stay exact', () => {

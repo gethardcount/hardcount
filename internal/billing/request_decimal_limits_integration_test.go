@@ -1,7 +1,6 @@
 package billing_test
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -19,7 +18,7 @@ import (
 
 // Request decimals are validated with one helper and their limits are
 // documented. These cases send rates at the edges of those limits through the
-// public routes (a price edit and an override create), store them in
+// public price edit route, store them in
 // Postgres, and bill them at the real
 // period close: each invoice line must come out to the cents worked out by
 // hand below. The same amounts billed before the limits existed, so valid
@@ -27,14 +26,12 @@ import (
 func TestRequestRates_ValidEdgesBillAsBefore(t *testing.T) {
 	cases := []struct {
 		name string
-		// rule is the body fragment of the fixture's price, edited to it;
-		// override, when set, is a price override fragment for the fixture
-		// customer on it.
-		rule, override string
-		qty            []string
-		wantCents      int64
+		// rule is the body fragment of the fixture's price, edited to it.
+		rule      string
+		qty       []string
+		wantCents int64
 		// stored is the rate as Postgres must hold it, read back from the
-		// store (the price's, or the override's when one is set).
+		// store.
 		stored func(unit decimal.Decimal, tiers []domain.RatingTier, pkg decimal.Decimal) string
 		want   string
 	}{
@@ -81,16 +78,6 @@ func TestRequestRates_ValidEdgesBillAsBefore(t *testing.T) {
 			stored:    func(_ decimal.Decimal, _ []domain.RatingTier, p decimal.Decimal) string { return p.String() },
 			want:      "0.500000000001",
 		},
-		{
-			// The override prices it: 1e12 × 0.000000000999 = 999 cents.
-			name:      "per_unit override, 12 places",
-			rule:      `"mode":"per_unit","unit_amount_cents":"5"`,
-			override:  `"mode":"per_unit","unit_amount_cents":"0.000000000999"`,
-			qty:       []string{"1000000000000"},
-			wantCents: 999,
-			stored:    func(f decimal.Decimal, _ []domain.RatingTier, _ decimal.Decimal) string { return f.String() },
-			want:      "0.000000000999",
-		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -118,20 +105,7 @@ func TestRequestRates_ValidEdgesBillAsBefore(t *testing.T) {
 				t.Fatalf("read price: %v (%d prices)", err, len(listed))
 			}
 			stored := listed[0]
-			got := tc.stored(stored.UnitAmountCents, stored.Tiers, stored.PackageAmountCents)
-			if tc.override != "" {
-				var o domain.CustomerPriceOverride
-				if err := json.Unmarshal(send(h.OverrideRoutes(), http.MethodPost, "/", `{"customer_id":"`+lf.customerID+`","price_id":"`+lf.priceID+`",`+tc.override+`}`, http.StatusCreated), &o); err != nil {
-					t.Fatalf("decode override: %v", err)
-				}
-				bypassExec(t, lf, `UPDATE customer_price_overrides SET created_at = $1 WHERE id = $2`, lf.cycleStart.Add(-time.Hour), o.ID)
-				os, _, err := lf.pricingSvc.ListOverrides(ctx, lf.tenantID, lf.customerID, "", 100, 0)
-				if err != nil || len(os) != 1 {
-					t.Fatalf("read override: %v (%d rows)", err, len(os))
-				}
-				got = tc.stored(os[0].UnitAmountCents, os[0].Tiers, os[0].PackageAmountCents)
-			}
-			if got != tc.want {
+			if got := tc.stored(stored.UnitAmountCents, stored.Tiers, stored.PackageAmountCents); got != tc.want {
 				t.Errorf("stored rate %s, want %s", got, tc.want)
 			}
 

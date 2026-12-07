@@ -46,7 +46,6 @@ func TestPricingHandler_BadJSON_Returns400(t *testing.T) {
 	}{
 		{"createPlan", h.createPlan},
 		{"createMeter", h.createMeter},
-		{"createOverride", h.createOverride},
 		{"addPrice", h.addPrice},
 		{"editPrice", h.editPrice},
 	}
@@ -120,14 +119,13 @@ func TestPricingHandler_RemovedFieldsRefused(t *testing.T) {
 		{"plan with a tax code", `{"code":"p","name":"p","currency":"USD","tax_code":"txcd_10103001"}`, "tax_code", h.createPlan},
 		{"plan patch with a tax code", `{"tax_code":""}`, "tax_code", h.updatePlan},
 		{"price with a priority", `{"meter_id":"hc_mtr_1","mode":"per_unit","unit_amount_cents":"1","priority":100}`, "priority", h.addPrice},
-		{"override with a rule key", `{"customer_id":"hc_cus_1","rule_key":"r","mode":"per_unit","unit_amount_cents":"1"}`, "rule_key", h.createOverride},
 	} {
 		rr := doJSON(t, tc.fn, http.MethodPost, "/", tc.body, map[string]string{"id": "hc_pln_1"})
 		if rr.Code != http.StatusUnprocessableEntity || !bytes.Contains(rr.Body.Bytes(), []byte(tc.field)) {
 			t.Errorf("%s: got %d %s, want 422 naming %s", tc.name, rr.Code, rr.Body.String(), tc.field)
 		}
 	}
-	if len(store.meters) != 0 || len(store.plans) != 0 || len(store.writes) != 0 || len(store.overrides) != 0 {
+	if len(store.meters) != 0 || len(store.plans) != 0 || len(store.writes) != 0 {
 		t.Errorf("a refused request wrote something: %+v", store)
 	}
 }

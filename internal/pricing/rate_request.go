@@ -10,7 +10,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// The price, plan and price-override bodies keep their rates raw, so every
+// The price and plan bodies keep their rates raw, so every
 // bad rate is a 422 naming the field (domain.ParseDecimal) rather than a 400
 // for the whole body, and an exponent too large to read has its own message.
 // The limits are the service's (checkRates), so a Go caller such as the
@@ -126,21 +126,6 @@ func (r planRequest) input() (CreatePlanInput, error) {
 		Code: r.Code, Name: r.Name, Description: r.Description, Currency: r.Currency,
 		Prices: prices, Status: r.Status,
 	}, nil
-}
-
-type overrideRequest struct {
-	CustomerID string `json:"customer_id"`
-	PriceID    string `json:"price_id"`
-	shapeRequest
-	Reason string `json:"reason,omitempty"`
-}
-
-func (r overrideRequest) input() (CreateOverrideInput, error) {
-	shape, err := r.shape("")
-	if err != nil {
-		return CreateOverrideInput{}, err
-	}
-	return CreateOverrideInput{CustomerID: r.CustomerID, PriceID: r.PriceID, PriceShape: shape, Reason: r.Reason}, nil
 }
 
 // parseRates reads the amounts. An absent or null amount is 0, as it was

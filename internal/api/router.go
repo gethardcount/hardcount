@@ -302,7 +302,6 @@ func (s *Server) routes() chi.Router {
 			r.Mount("/invoices/create_preview", s.createPreviewH.Routes())
 			r.Mount("/invoices", s.invoiceH.Routes())
 			r.Mount("/credit-notes", s.creditNoteH.Routes())
-			r.Mount("/price-overrides", s.pricingH.OverrideRoutes())
 			r.Mount("/credits", s.creditH.Routes())
 			r.Mount("/dunning", s.dunningH.Routes())
 			r.Mount("/billing", s.billingH.Routes())

@@ -57,11 +57,11 @@ func (t RatingTiers) MarshalJSON() ([]byte, error) {
 }
 
 // PriceShape is how a price bills a quantity: its mode and the mode's
-// fields (ADR-130 §3). A plan price, a price version and a customer's
-// override each carry one. Every amount is in the currency's minor unit and
-// carries decimals (rateLimits on write), so a sub-cent price bills exactly:
-// $0.002 per 1,000 tokens is a package of 1000 at "0.2" (Stripe's
-// unit_amount_decimal model). PackageSize is a whole number of meter units.
+// fields (ADR-130 §3). A plan price and a price version each carry one.
+// Every amount is in the currency's minor unit and carries decimals
+// (rateLimits on write), so a sub-cent price bills exactly: $0.002 per 1,000
+// tokens is a package of 1000 at "0.2" (Stripe's unit_amount_decimal model).
+// PackageSize is a whole number of meter units.
 type PriceShape struct {
 	Mode               PricingMode     `json:"mode"`
 	UnitAmountCents    decimal.Decimal `json:"unit_amount_cents"`
@@ -146,31 +146,6 @@ func ClaimOrder(prices []PlanPrice) {
 		}
 		return prices[i].ID < prices[j].ID
 	})
-}
-
-// CustomerPriceOverride is a customer's negotiated price for one plan price
-// (ADR-130 §6). It replaces the price's shape for that customer while it is
-// in force: [CreatedAt, DeactivatedAt), each stamped at its action's
-// instant.
-type CustomerPriceOverride struct {
-	ID         string `json:"id"`
-	TenantID   string `json:"tenant_id,omitempty"`
-	CustomerID string `json:"customer_id"`
-	PriceID    string `json:"price_id"`
-	PriceShape
-	Reason        string     `json:"reason,omitempty"`
-	Active        bool       `json:"active"`
-	CreatedAt     time.Time  `json:"created_at"`
-	DeactivatedAt *time.Time `json:"deactivated_at,omitempty"`
-	UpdatedAt     time.Time  `json:"updated_at"`
-}
-
-// ApplyTo is the price with the override's shape. The price's id, plan,
-// meter and match stay: an override changes the rate, not which events the
-// price takes.
-func (o CustomerPriceOverride) ApplyTo(p PlanPrice) PlanPrice {
-	p.PriceShape = o.PriceShape
-	return p
 }
 
 // Meter is a stream of usage events with one event_name. A period's usage is

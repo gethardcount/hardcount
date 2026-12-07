@@ -9,11 +9,11 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select'
 
-// The price-shape form, shared by a plan's prices and a customer's price
-// overrides: a mode and the fields that mode uses. Rates are typed in
-// currency units and sent as decimal cents (lib/priceShapeForm), so sub-cent
-// rates stay exact. Rate boxes are text boxes, not number boxes: a number
-// box hands the page "" for "9,50", so the form could not say what was wrong.
+// The price-shape form of a plan's prices: a mode and the fields that mode
+// uses. Rates are typed in currency units and sent as decimal cents
+// (lib/priceShapeForm), so sub-cent rates stay exact. Rate boxes are text
+// boxes, not number boxes: a number box hands the page "" for "9,50", so the
+// form could not say what was wrong.
 
 const MODE_OPTIONS = PRICING_MODES.map(value => ({ value, label: pricingModeLabel(value) }))
 
@@ -76,9 +76,8 @@ function invalid(f: PriceShapeState, field: ShapeField, tier?: number): true | u
 }
 
 // PriceShapeFields renders the mode select and the mode's fields. `currency`
-// names the symbol the rates are typed in; `hint` adds a line under the
-// per-unit rate (for example the list price an override replaces).
-export function PriceShapeFields({ f, currency, hint, idPrefix = 'price' }: { f: PriceShapeState; currency: string; hint?: string; idPrefix?: string }) {
+// names the symbol the rates are typed in.
+export function PriceShapeFields({ f, currency, idPrefix = 'price' }: { f: PriceShapeState; currency: string; idPrefix?: string }) {
   const sym = getCurrencySymbol(currency)
   return (
     <>
@@ -104,7 +103,7 @@ export function PriceShapeFields({ f, currency, hint, idPrefix = 'price' }: { f:
             aria-invalid={invalid(f, 'unitAmount')}
             onChange={e => f.setUnitAmount(e.target.value)} placeholder="0.01" className="mt-1" />
           <FieldError f={f} field="unitAmount" />
-          <p className="text-xs text-muted-foreground mt-1">{hint ?? `e.g. ${sym}0.01 per API call. Sub-cent rates allowed.`}</p>
+          <p className="text-xs text-muted-foreground mt-1">e.g. {sym}0.01 per API call. Sub-cent rates allowed.</p>
         </div>
       )}
 

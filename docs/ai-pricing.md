@@ -212,20 +212,11 @@ plan in that period. So:
   (`effective: next_period`). The period already open keeps the prices it
   started with.
 - A new subscription that starts on the plan after a change pays it from
-  its start, and a subscription moved onto the plan by a scheduled change
-  pays the prices as they are when the change takes effect.
+  its start.
 
   So a subscription that starts later on the day of a change follows the
   change from its first period. It pays the new rate, bills a price added
   earlier, and does not bill a price removed earlier.
-- A customer's negotiated rate (a price override) keeps applying when the
-  price's rate changes. Removing the price ends it, and the answer lists the
-  overrides it ended.
-- An override follows the same rule. It applies from the subscriber's next
-  period. When the subscription first joins the plan in a period after the
-  override was created, the override applies from the join. So an override
-  created before a subscription starts, even on the same day, applies from
-  its first period.
 
 On the dashboard, open the plan under **Pricing**. Its **Usage prices**
 card shows the prices as a rate card, one row per model with a column per

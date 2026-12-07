@@ -83,7 +83,7 @@ func checkMatch(field string, m map[string]string) (map[string]string, error) {
 	return out, nil
 }
 
-// checkShape checks a price's or an override's amounts and shape and returns
+// checkShape checks a price's amounts and shape and returns
 // the shape to store. prefix names the price in a field error.
 func checkShape(prefix string, s domain.PriceShape) (domain.PriceShape, error) {
 	unit, tiers, pkg, err := checkRates(s.UnitAmountCents, s.Tiers, s.PackageAmountCents)
@@ -105,11 +105,11 @@ func prefixField(prefix string, err error) error {
 	return err
 }
 
-// checkRates checks every amount of a price or a price override against
-// domain.CheckRate and returns the amounts to store. It runs in every mode,
-// on the amounts the mode does not use too (validatePricingShape then
-// refuses any of those that is not 0), and before anything prices them, so
-// no arithmetic sees an amount outside the limits.
+// checkRates checks every amount of a price against domain.CheckRate and
+// returns the amounts to store. It runs in every mode, on the amounts the
+// mode does not use too (validatePricingShape then refuses any of those that
+// is not 0), and before anything prices them, so no arithmetic sees an amount
+// outside the limits.
 func checkRates(unit decimal.Decimal, tiers []domain.RatingTier, pkg decimal.Decimal) (decimal.Decimal, []domain.RatingTier, decimal.Decimal, error) {
 	var err error
 	if unit, err = domain.CheckRate("unit_amount_cents", unit); err != nil {
@@ -131,11 +131,10 @@ func checkRates(unit decimal.Decimal, tiers []domain.RatingTier, pkg decimal.Dec
 	return unit, tiers, pkg, nil
 }
 
-// validatePricingShape enforces the shape of a price at authoring time,
-// shared by prices and customer overrides. It is domain.CheckPriceShape: the
-// mode's fields and only those (a field the mode does not use must be zero,
-// tiers empty). Its tier rules are the check ComputeAmountCents runs, so a
-// table authoring accepts always rates.
+// validatePricingShape enforces the shape of a price at authoring time. It is
+// domain.CheckPriceShape: the mode's fields and only those (a field the mode
+// does not use must be zero, tiers empty). Its tier rules are the check
+// ComputeAmountCents runs, so a table authoring accepts always rates.
 //
 // Zero is a legal amount: "this dimension is free", and a zero-price tier
 // expresses an included allowance, "first 1M tokens free, then $2/M".
@@ -172,8 +171,8 @@ func (s *Service) EditPrice(ctx context.Context, tenantID, planID, priceID strin
 	return s.store.WritePrice(ctx, tenantID, planID, PriceChange{Op: PriceEdit, PriceID: priceID, Shape: checked}, s.priceEmission(ctx, planID))
 }
 
-// RemovePrice removes a price from the plan and ends its customer overrides
-// at the instant the removal takes effect for each customer (ADR-130 §6).
+// RemovePrice removes a price from the plan, from each subscriber's next
+// period on a used plan (ADR-130 §5).
 func (s *Service) RemovePrice(ctx context.Context, tenantID, planID, priceID string) (PriceWrite, error) {
 	return s.store.WritePrice(ctx, tenantID, planID, PriceChange{Op: PriceRemove, PriceID: priceID}, s.priceEmission(ctx, planID))
 }
@@ -210,9 +209,8 @@ func (s *Service) PlanMeterIDs(ctx context.Context, tenantID, planID string) ([]
 }
 
 // priceEmission builds the in-tx audit row of a price write (ADR-090): the
-// content before and after, when it applies, and the overrides a removal
-// ended. A never-used plan's write replaces the earlier content, so the audit
-// row is the only record of it.
+// content before and after, and when it applies. A never-used plan's write
+// replaces the earlier content, so the audit row is the only record of it.
 func (s *Service) priceEmission(ctx context.Context, planID string) func(tx *sql.Tx, r PriceWrite) error {
 	if s.auditLogger == nil {
 		return nil
@@ -239,9 +237,6 @@ func (s *Service) priceEmission(ctx context.Context, planID string) func(tx *sql
 		}
 		if r.ReAdded {
 			meta["added_back"] = true
-		}
-		if len(r.EndedOverrides) > 0 {
-			meta["ended_overrides"] = r.EndedOverrides
 		}
 		return s.auditLogger.LogInTx(ctx, tx, audit.Entry{
 			Action:       action,

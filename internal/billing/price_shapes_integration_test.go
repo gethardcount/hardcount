@@ -13,7 +13,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/billing"
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/pricing"
 )
 
 // ADR-130 §3 (PR-3) gives the price shapes their names and changes how a
@@ -23,14 +22,14 @@ import (
 // of it, and the period close or an immediate cancel. Each records the money
 // of those paths as text.
 //
-//   - TestPriceShapes_ExpressibleBeforeBillUnchanged: every price that could
-//     be written before and can still be written bills exactly what it
+//   - TestPriceShapes_ExpressibleBeforeBillUnchanged: every price that
+//     could be written before and can still be written bills exactly what it
 //     billed before. Its expected text was recorded on main (7b110a6c), when
 //     prices were rating rules on the meter: the same test passing before and
-//     after ADR-130 PR-4 moved prices to the plan is the proof. A line names its price by the name the case gave it, as it
-//     named its rating rule's key before. Its prices are written by the
-//     helpers at the bottom, the only part of this file that changes with
-//     the build.
+//     after ADR-130 PR-4 moved prices to the plan is the proof. A line names
+//     its price by the name the case gave it, as it named its rating rule's
+//     key before. Its prices are written by the helpers at the bottom, the
+//     only part of this file that changes with the build.
 //   - TestPriceShapes_EachShapeBillsItsGolden: each shape, written in the
 //     API's words, bills the amounts worked out by hand in its comments. Red
 //     on main, which has none of these words.
@@ -183,14 +182,9 @@ func TestPriceShapes_ExpressibleBeforeBillUnchanged(t *testing.T) {
 			events: []shapeEvent{{"50", ""}, {"100", ""}},
 		},
 		{
-			name: "graduated customer override, immediate cancel",
+			name: "graduated, decimal rates, immediate cancel",
 			price: func(t *testing.T, lf *liveFixture) map[string]string {
-				v := publishCallsRule(t, lf, shapeGraduated("calls_flat", []int64{500}, "4", "1"))
-				o, err := lf.pricingSvc.CreateOverride(lf.ctx, lf.tenantID, shapeGraduatedOverride(lf.customerID, v.ID, []int64{300}, "3.25", "0.75"))
-				if err != nil {
-					t.Fatalf("create override: %v", err)
-				}
-				bypassExec(t, lf, `UPDATE customer_price_overrides SET created_at = $1 WHERE id = $2`, lf.cycleStart.Add(-time.Hour), o.ID)
+				v := publishCallsRule(t, lf, shapeGraduated("calls_flat", []int64{300}, "3.25", "0.75"))
 				return map[string]string{v.ID: "calls_flat"}
 			},
 			events: []shapeEvent{{"120", ""}, {"260", ""}},
@@ -229,8 +223,7 @@ func TestPriceShapes_ExpressibleBeforeBillUnchanged(t *testing.T) {
 }
 
 // TestPriceShapes_EachShapeBillsItsGolden: each shape, written in the API's
-// words (the JSON a POST /v1/plans/{plan_id}/prices or /v1/price-overrides
-// body carries), on every rating path. The story sends the events, sends
+// words (the JSON a POST /v1/plans/{plan_id}/prices body carries), on every rating path. The story sends the events, sends
 // them again and ends the period, so the second half shows how a price bills
 // the whole period's quantity in one line. Each expected amount is worked out
 // by hand below; a line rounds once, half to even.
@@ -246,12 +239,11 @@ func TestPriceShapes_ExpressibleBeforeBillUnchanged(t *testing.T) {
 //     saved (pricing's TestPriceShapes_TierTableCheckedWhenSaved).
 func TestPriceShapes_EachShapeBillsItsGolden(t *testing.T) {
 	cases := []struct {
-		name     string
-		rule     string // the plan's price, as the shape of a POST /v1/plans/{plan_id}/prices body
-		override string // a price override for the customer, as a POST /v1/price-overrides body without its ids
-		events   []shapeEvent
-		cancel   bool
-		want     string
+		name   string
+		rule   string // the plan's price, as the shape of a POST /v1/plans/{plan_id}/prices body
+		events []shapeEvent
+		cancel bool
+		want   string
 	}{
 		{
 			// 1000.5 units × 0.0035 = 3.50175 → 4 cents; the whole period
@@ -354,15 +346,13 @@ invoice subscription_cycle: subtotal=300 tax=0 total=300
 `,
 		},
 		{
-			// The list price is 1 cent a unit; the customer's override is
-			// packages of 50 at 33.3 cents. 60 units: 2 packages = 66.6 →
+			// Packages of 50 at 33.3 cents. 60 units: 2 packages = 66.6 →
 			// 67. 120 units: 3 packages = 99.9 → 100, which the cancel
 			// bills.
-			name:     "package override at a decimal amount, immediate cancel",
-			rule:     `{"mode":"per_unit","unit_amount_cents":"1"}`,
-			override: `"mode":"package","package_size":50,"package_amount_cents":"33.3","reason":"negotiated"`,
-			events:   []shapeEvent{{"20", ""}, {"40", ""}},
-			cancel:   true,
+			name:   "package at a decimal amount, immediate cancel",
+			rule:   `{"mode":"package","package_size":50,"package_amount_cents":"33.3"}`,
+			events: []shapeEvent{{"20", ""}, {"40", ""}},
+			cancel: true,
 			want: `open preview:
   line usage "Calls (calls)" qty=60 unit=1 amount=67 mode=package rule=calls_flat match=
   total {Currency:USD AmountCents:67}
@@ -391,18 +381,6 @@ invoice subscription_cancel: subtotal=100 tax=0 total=100
 			}
 			v := publishCallsRule(t, lf, namedShape{"calls_flat", in})
 			keys := map[string]string{v.ID: "calls_flat"}
-			if tc.override != "" {
-				var oin pricing.CreateOverrideInput
-				body := `{"customer_id":"` + lf.customerID + `","price_id":"` + v.ID + `",` + tc.override + `}`
-				if err := json.Unmarshal([]byte(body), &oin); err != nil {
-					t.Fatalf("decode override %s: %v", body, err)
-				}
-				o, err := lf.pricingSvc.CreateOverride(lf.ctx, lf.tenantID, oin)
-				if err != nil {
-					t.Fatalf("create override: %v", err)
-				}
-				bypassExec(t, lf, `UPDATE customer_price_overrides SET created_at = $1 WHERE id = $2`, lf.cycleStart.Add(-time.Hour), o.ID)
-			}
 			if got := runPriceStory(t, lf, keys, tc.events, tc.cancel, true); got != tc.want {
 				t.Errorf("output:\n--- want\n%s--- got\n%s", tc.want, got)
 			}
@@ -484,7 +462,7 @@ later live: unbilled=720
 invoice subscription_cycle: subtotal=720 tax=0 total=720
   line usage "Calls (calls)" qty=300 unit=2 amount=720 rule=calls_flat
 `,
-	"graduated customer override, immediate cancel": `open preview:
+	"graduated, decimal rates, immediate cancel": `open preview:
   line usage "Calls (calls)" qty=380 unit=3 amount=1035 rule=calls_flat match=
   total {Currency:USD AmountCents:1035}
 open window preview:
@@ -547,9 +525,4 @@ func shapeGraduated(name string, bounds []int64, rates ...string) namedShape {
 
 func shapeWholePackage(name string, size, cents int64) namedShape {
 	return namedShape{name, domain.PriceShape{Mode: domain.PricingPackage, PackageSize: size, PackageAmountCents: decimal.NewFromInt(cents)}}
-}
-
-func shapeGraduatedOverride(customerID, priceID string, bounds []int64, rates ...string) pricing.CreateOverrideInput {
-	return pricing.CreateOverrideInput{CustomerID: customerID, PriceID: priceID,
-		PriceShape: domain.PriceShape{Mode: domain.PricingGraduated, Tiers: shapeTiers(bounds, rates...)}, Reason: "negotiated"}
 }

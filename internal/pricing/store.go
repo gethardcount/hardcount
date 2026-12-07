@@ -48,16 +48,13 @@ type Store interface {
 
 	// Plan prices (price_store.go).
 	PriceStore
-	// Customer price overrides (override.go).
-	OverrideStore
 }
 
 // PriceStore holds plan prices and their versions (ADR-130 §1, §7).
 type PriceStore interface {
 	// WritePrice applies one change to a plan's prices: the chokepoint every
 	// price writer goes through. It locks the plan, decides "used", checks
-	// the change, writes the version, ends the overrides of a removed price
-	// and runs emit, all in one transaction.
+	// the change, writes the version and runs emit, all in one transaction.
 	WritePrice(ctx context.Context, tenantID, planID string, ch PriceChange, emit func(tx *sql.Tx, r PriceWrite) error) (PriceWrite, error)
 	// WritePricesTx adds prices to a plan created on tx (POST /v1/plans, the
 	// recipe install). The plan is new, so it is never used: every price
@@ -74,22 +71,6 @@ type PriceStore interface {
 	// removed prices included (ADR-130 §16 of the design: the overlap guard
 	// reads the conservative set).
 	PlanMeterIDs(ctx context.Context, tenantID, planID string) ([]string, error)
-}
-
-// OverrideStore holds customer price overrides (ADR-130 §6).
-type OverrideStore interface {
-	// WriteOverride closes the customer's active override of the price, if
-	// any, and inserts o, after the locks of ADR-130 §8, stamped with the
-	// database's wall clock.
-	WriteOverride(ctx context.Context, tenantID string, o domain.CustomerPriceOverride) (domain.CustomerPriceOverride, error)
-	// DeactivateOverride ends the override, stamped like WriteOverride.
-	DeactivateOverride(ctx context.Context, tenantID, id string) (domain.CustomerPriceOverride, error)
-	// GetOverrideAt returns the customer's override of the price in force at
-	// `at` (created_at <= at < deactivated_at), or errs.ErrNotFound.
-	GetOverrideAt(ctx context.Context, tenantID, customerID, priceID string, at time.Time) (domain.CustomerPriceOverride, error)
-	// ListOverrides returns one page of the active overrides, optionally of
-	// one customer and of one price, and how many match.
-	ListOverrides(ctx context.Context, tenantID, customerID, priceID string, limit, offset int) ([]domain.CustomerPriceOverride, int, error)
 }
 
 // PriceOp is the kind of a price change.
@@ -124,12 +105,6 @@ const (
 	EffectiveNextPeriod Effective = "next_period"
 )
 
-// EndedOverride is a customer override a price removal ended.
-type EndedOverride struct {
-	ID         string `json:"id"`
-	CustomerID string `json:"customer_id"`
-}
-
 // PriceWrite is the result of a price write.
 type PriceWrite struct {
 	// Price is the price with the content the write gave it; for a removal,
@@ -143,6 +118,4 @@ type PriceWrite struct {
 	// ReAdded is true when an add named a removed price's meter and match:
 	// the write appended to that price, which keeps its id.
 	ReAdded bool
-	// EndedOverrides are the overrides a removal ended.
-	EndedOverrides []EndedOverride
 }

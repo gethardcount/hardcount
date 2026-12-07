@@ -470,12 +470,7 @@ type mockPricing struct {
 	meters map[string]domain.Meter
 	// prices are each plan's prices, by plan id. The unit fixtures have no
 	// versions: a price is in force at every pin.
-	prices    map[string][]domain.PlanPrice
-	overrides map[string]domain.CustomerPriceOverride // key: customerID+":"+priceID
-	// overrideErr, when set, is returned by GetOverrideAt — drives the
-	// fail-loud regression (a transient override-lookup failure must ABORT
-	// the close, never bill list price).
-	overrideErr error
+	prices map[string][]domain.PlanPrice
 	// pricesErr, when set, is returned by PlanPricesAt.
 	pricesErr error
 }
@@ -519,17 +514,6 @@ func (m *mockPricing) PlanPricesAt(_ context.Context, _, planID string, _ time.T
 	}
 	domain.ClaimOrder(out)
 	return out, nil
-}
-
-func (m *mockPricing) GetOverrideAt(_ context.Context, _, customerID, priceID string, at time.Time) (domain.CustomerPriceOverride, error) {
-	if m.overrideErr != nil {
-		return domain.CustomerPriceOverride{}, m.overrideErr
-	}
-	o, ok := m.overrides[customerID+":"+priceID]
-	if !ok || o.CreatedAt.After(at) {
-		return domain.CustomerPriceOverride{}, errs.ErrNotFound
-	}
-	return o, nil
 }
 
 // perUnit is a per_unit catch-all price of meterID at cents.
@@ -1196,28 +1180,22 @@ func TestRunCycle_LineItemDetails(t *testing.T) {
 	}
 }
 
-// TestRunCycle_OverrideLookupTransientError_Aborts (ADR-070,
-// no-silent-fallbacks): a transient failure resolving the customer's
-// override must ABORT the close — pre-fix any error was treated as
-// "no override" and a DB blip silently billed a negotiated customer at
-// list price on a committed, finalized invoice.
-//
-// Mutation-verify: restore the `overrideErr == nil &&` swallow in
-// rulePrices.Price (rate.go) — this test fails (an invoice is generated).
-func TestRunCycle_OverrideLookupTransientError_Aborts(t *testing.T) {
+// TestRunCycle_PriceReadError_Aborts: a failed read of the plan's prices
+// aborts the close, which bills nothing; the next run bills once the read
+// works.
+func TestRunCycle_PriceReadError_Aborts(t *testing.T) {
 	engine, _, _, pricing, invoices := setupEngine()
-	pricing.overrideErr = fmt.Errorf("connection reset by peer")
+	pricing.pricesErr = fmt.Errorf("connection reset by peer")
 
 	count, errs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil)
 	if len(errs) == 0 {
-		t.Fatal("close succeeded despite override-lookup failure; want abort")
+		t.Fatal("close succeeded despite a failed price read; want abort")
 	}
 	if count != 0 || len(invoices.invoices) != 0 {
-		t.Fatalf("invoices generated on a failed override lookup: count=%d stored=%d — silently billed list price", count, len(invoices.invoices))
+		t.Fatalf("invoices generated on a failed price read: count=%d stored=%d", count, len(invoices.invoices))
 	}
 
-	// Recovery: the same sub bills normally once the lookup heals.
-	pricing.overrideErr = nil
+	pricing.pricesErr = nil
 	count, errs = engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil)
 	if len(errs) > 0 {
 		t.Fatalf("healed close errors: %v", errs)
@@ -1227,59 +1205,24 @@ func TestRunCycle_OverrideLookupTransientError_Aborts(t *testing.T) {
 	}
 }
 
-// TestPreview_OverrideLookupTransientError_Aborts: a preview whose price
-// read fails aborts. Degraded to a warning, the meter's lines were dropped,
-// and the estimate showed less than the invoice would bill.
-//
-// Mutation-verify: restore the warning-degradation loop in
-// previewWithWindow — this test fails (preview succeeds with the meter
-// silently missing).
-func TestPreview_OverrideLookupTransientError_Aborts(t *testing.T) {
+// TestPreview_PriceReadError_Aborts: a preview whose price read fails
+// aborts. Degraded to a warning, the meter's lines were dropped, and the
+// estimate showed less than the invoice would bill.
+func TestPreview_PriceReadError_Aborts(t *testing.T) {
 	engine, subs, _, pricing, _ := setupEngine()
-	pricing.overrideErr = fmt.Errorf("connection reset by peer")
+	pricing.pricesErr = fmt.Errorf("connection reset by peer")
 
 	if _, err := engine.previewCycle(context.Background(), subs.subs["sub_1"]); err == nil {
-		t.Fatal("preview succeeded despite override-lookup failure; want abort (a preview with a meter dropped shows less than the invoice)")
+		t.Fatal("preview succeeded despite a failed price read; want abort")
 	}
 
-	pricing.overrideErr = nil
+	pricing.pricesErr = nil
 	preview, err := engine.previewCycle(context.Background(), subs.subs["sub_1"])
 	if err != nil {
 		t.Fatalf("healed preview: %v", err)
 	}
 	if len(preview.Lines) == 0 {
 		t.Fatal("healed preview has no lines")
-	}
-}
-
-func TestRunCycle_WithPriceOverride(t *testing.T) {
-	engine, _, _, pricing, invoices := setupEngine()
-
-	// Set a per-customer override: API calls per_unit $50 instead of
-	// graduated. Keyed by price (ADR-130 §6): the override follows the price
-	// across content edits.
-	pricing.overrides = map[string]domain.CustomerPriceOverride{
-		"cus_1:prc_api": {
-			ID: "cpo_1", CustomerID: "cus_1", PriceID: "prc_api",
-			PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(5000)},
-			Active:     true,
-		},
-	}
-
-	count, errs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil)
-	if len(errs) > 0 {
-		t.Fatalf("errors: %v", errs)
-	}
-	if count != 1 {
-		t.Fatalf("expected 1 invoice, got %d", count)
-	}
-
-	inv := invoices.invoices[0]
-	// Expected: API flat (1500*5000=7500000) + storage flat (250*2500=625000)
-	expectedTotal := int64(7500000 + 625000)
-	if inv.TotalAmountCents != expectedTotal {
-		t.Errorf("with override: got %d cents, want %d",
-			inv.TotalAmountCents, expectedTotal)
 	}
 }
 
