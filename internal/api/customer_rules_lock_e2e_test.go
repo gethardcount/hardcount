@@ -137,7 +137,7 @@ func (r *lagRig) customerField(customerID, field string) any {
 // transaction: the second create answers 409 customer_has_plan, never a 500,
 // and one subscription is active.
 //
-// Mutation-verify: drop the index's case from CreateTx's error mapping →
+// Mutation-verify: drop the index's case from createInTx's error mapping →
 // the second answers already_exists on code.
 func TestE2E_CustomerLock_TwoCreatesAtOnce(t *testing.T) {
 	r := newLagRigBare(t, 0)
@@ -210,7 +210,7 @@ func TestE2E_CustomerLock_ArchiveRacesCreate(t *testing.T) {
 	// waits, then finds the new subscription under the lock, prices its end
 	// again and ends it.
 	//
-	// Mutation-verify: drop the lock from CreateTx, or from
+	// Mutation-verify: drop the lock from createInTx, or from
 	// WithCustomerRulesLock, or drop the archive's check under the lock
 	// (planEnd.checkTx) → the customer ends archived with the subscription
 	// billing.
@@ -240,7 +240,7 @@ func TestE2E_CustomerLock_ArchiveRacesCreate(t *testing.T) {
 	// read the customer as active before it waits; it reads the status again
 	// under the lock and refuses.
 	//
-	// Mutation-verify: keep the lock in CreateTx but drop its archived
+	// Mutation-verify: keep the lock in createInTx but drop its archived
 	// refusal → the create answers 201.
 	t.Run("archive_first", func(t *testing.T) {
 		r := newLagRigBare(t, 0)

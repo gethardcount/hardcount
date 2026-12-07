@@ -76,17 +76,21 @@ from credit. A subscription on the new plan starts, named after it. Its
 first period runs from 00:00 today, in the billing timezone, to the 1st,
 and it bills usage from the move, so the usage before the move is billed
 once, on the final invoice. A meter only the new plan prices is billed from
-00:00 today. The answer is the customer, with `final_invoice_id`.
+00:00 today. The answer is the customer, with `final_invoice_id` when the
+old plan had usage to bill.
 
-The same route puts a customer with no plan on one. A move to the plan the
-customer has changes nothing. It is refused with `409 invalid_state` for an
+The same route puts a customer with no plan on one. That plan bills their
+usage from 00:00 today, or from the end of a plan of theirs that ended
+today. A move to the plan the customer has changes nothing, even when that
+plan is archived. A move is refused with `409 invalid_state` for an
 archived customer or an archived plan, and for a plan billed in another
 currency than the customer's billing profile; with `409 unbilled_period`
 as a cancel is.
 
 `DELETE /v1/customers/{id}/plan` ends the plan and keeps the customer. The
-usage so far is billed on a final invoice, and their usage after it is
-recorded and not billed. On a customer with no plan it changes nothing.
+usage so far is billed on a final invoice. Their usage after it is recorded
+and not billed, unless they get a plan again the same day: that plan bills
+it from the end. On a customer with no plan it changes nothing.
 
 ## Archive a customer
 

@@ -55,7 +55,7 @@ export interface Customer {
      */
   additional_emails?: string[];
   /**
-     * `archived` blocks new subscriptions for the customer. Its
+     * `archived` ends the customer's plan and blocks new ones. Its
      * unpaid invoices stay collectible.
      */
   status: CustomerStatus;
@@ -70,7 +70,7 @@ export interface Customer {
   /**
      * The plan the customer is on: the plan of their active
      * subscription. `null` when they have none. Set it when you create
-     * the customer.
+     * the customer, or change it with `POST /v1/customers/{id}/plan`.
      * @nullable
      */
   readonly plan_id: string | null;

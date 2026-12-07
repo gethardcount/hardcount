@@ -303,6 +303,14 @@ export default function CustomerDetailPage() {
     invalidateMoneySurfaces(queryClient, { customerId: id })
   }
 
+  // A plan change, an archive and a restore also change the lists of
+  // records, the plan pages' use, and Home's count of customers with no plan.
+  const invalidatePlanLists = () => {
+    for (const key of ['subscriptions', 'subscription', 'plan-subscriptions', 'plan', 'home-attention']) {
+      queryClient.invalidateQueries({ queryKey: [key] })
+    }
+  }
+
   const loading = isLoading
   const error = loadError instanceof Error ? loadError.message : loadError ? String(loadError) : null
 
@@ -366,9 +374,13 @@ export default function CustomerDetailPage() {
                 <AlertDialogHeader>
                   <AlertDialogTitle>Archive {customer.display_name}?</AlertDialogTitle>
                   <AlertDialogDescription>
+                    {/* Until the active record is read, the words say what an
+                        archive does to a plan the customer may have. */}
                     {currentPlan
                       ? `Hides the customer and ends ${currentPlan.name}: its usage so far is billed now on a final invoice, paid from credit. Unpaid invoices are still collected. Restoring the customer gives no plan back.`
-                      : 'Hides the customer. Unpaid invoices are still collected.'}
+                      : activeRead.isSuccess
+                        ? 'Hides the customer. Unpaid invoices are still collected.'
+                        : "Hides the customer and ends their plan, if they have one: its usage so far is billed now on a final invoice, paid from credit. Unpaid invoices are still collected. Restoring the customer gives no plan back."}
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
@@ -378,6 +390,7 @@ export default function CustomerDetailPage() {
                     onClick={() => {
                       api.updateCustomer(customer.id, { status: 'archived' }).then(() => {
                         toast.success('Customer archived')
+                        invalidatePlanLists()
                         // invalidateAll() covers ['customers'] (list)
                         // + per-customer queries. refetch() alone
                         // updated only the local detail view, so the
@@ -412,6 +425,7 @@ export default function CustomerDetailPage() {
                 api.updateCustomer(customer.id, { status: 'active' }).then(() => {
                   toast.success('Customer restored')
                   invalidateAll()
+                  invalidatePlanLists()
                 }).catch((err: Error) => showApiError(err, "Couldn't restore customer"))
               }}>
               Restore customer
@@ -1007,11 +1021,11 @@ export default function CustomerDetailPage() {
           current={currentPlan}
           onChanged={(change) => {
             setShowPlanDialog(false)
-            toast.success(change.final_invoice_id ? 'Customer moved; the old plan is billed on a final invoice' : 'Customer put on the plan')
+            toast.success(currentPlan ? 'Customer moved to the plan' : 'Customer put on the plan', {
+              description: change.final_invoice_id ? 'The old plan is billed on a final invoice.' : undefined,
+            })
             invalidateAll()
-            for (const key of ['subscriptions', 'plan-subscriptions', 'home-attention']) {
-              queryClient.invalidateQueries({ queryKey: [key] })
-            }
+            invalidatePlanLists()
           }}
         />
       )}

@@ -507,7 +507,7 @@ components:
               type: string
               description: |
                 The invoice that billed the ended plan's usage so far. Left
-                out when no plan ended.
+                out when no plan ended, or when it had nothing to bill.
     Customer:
       type: object
       description: |
@@ -559,7 +559,7 @@ components:
           type: string
           enum: [active, archived]
           description: |
-            `archived` blocks new subscriptions for the customer. Its
+            `archived` ends the customer's plan and blocks new ones. Its
             unpaid invoices stay collectible.
         stop_when_credit_runs_out:
           type: boolean
@@ -576,7 +576,7 @@ components:
           description: |
             The plan the customer is on: the plan of their active
             subscription. `null` when they have none. Set it when you create
-            the customer.
+            the customer, or change it with `POST /v1/customers/{id}/plan`.
         created_at:
           type: string
           format: date-time
@@ -8892,8 +8892,8 @@ paths:
                   type: string
                   enum: [active, archived]
                   description: |
-                    `archived` blocks new subscriptions for the customer.
-                    `active` lifts that.
+                    `archived` ends the customer's plan and blocks new
+                    ones. `active` lifts that, and gives no plan back.
                 additional_emails:
                   type: array
                   maxItems: 10
@@ -9012,14 +9012,16 @@ paths:
       operationId: moveCustomerPlan
       description: |
         Puts the customer on `plan_id` now, or gives a plan to a customer
-        with none. A customer already on the plan is left as they are.
+        with none. A customer already on the plan is left as they are, even
+        when it is archived.
 
-        A customer on another plan has it ended first, in the same
-        transaction: the usage so far is billed on a final invoice at the
-        old plan's prices, paid from credit, as when a plan ends. The new
-        plan's first month runs from 00:00 today, in the account's time
-        zone, to the 1st, and bills usage from the move. A meter only the
-        new plan prices is billed from 00:00 today.
+        The plan's first month runs from 00:00 today, in the account's time
+        zone, to the 1st. It bills usage from 00:00 today, or from the end
+        of a plan of theirs that ended today. So a customer on another plan
+        has it ended first, in the same transaction: the usage so far is
+        billed on a final invoice at the old plan's prices, paid from
+        credit, and the new plan bills from the move. A meter only the new
+        plan prices is billed from 00:00 today.
 
         Sends `subscription.canceled` for the old plan, then
         `subscription.created` for the new one.
@@ -9113,7 +9115,8 @@ paths:
         "422":
           description: |
             `plan_id` is missing, or names no plan in this account and mode
-            (`param: plan_id`).
+            (`param: plan_id`), or the body has another field (`param`
+            names it).
           content:
             application/json:
               schema:
@@ -9138,7 +9141,9 @@ paths:
         plan is left as they are. Takes no body.
 
         Sends `subscription.canceled`. The customer's usage after this is
-        recorded and not billed, and the gate refuses them.
+        recorded and not billed, unless they get a plan again the same day:
+        that plan bills it from this end. With `stop_when_credit_runs_out`
+        on, the gate refuses them.
       parameters:
         - name: id
           in: path
@@ -9192,7 +9197,7 @@ paths:
             `concurrent_change`: another change to the same records stopped
             the end (Postgres broke a deadlock or ended a wait for a lock),
             or the plan changed twice while the final invoice was priced.
-            Send the same request again, with the same `Idempotency-Key`.
+            Send the same request again.
           content:
             application/json:
               schema:

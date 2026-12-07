@@ -171,6 +171,8 @@ test('a customer on a plan is offered Move', async ({ page }) => {
 
   await page.getByRole('button', { name: 'Move', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Move to another plan' })
+  // The picker leaves out the plan the customer is on.
+  await expect(dialog.getByRole('option', { name: second.name })).toHaveCount(1)
   await expect(dialog.getByRole('option', { name: first.name })).toHaveCount(0)
   await dialog.getByLabel('Plan', { exact: true }).selectOption({ label: second.name })
   await dialog.getByRole('button', { name: 'Move', exact: true }).click()
@@ -182,6 +184,25 @@ test('a customer on a plan is offered Move', async ({ page }) => {
   await page.reload()
   await expect(page.getByRole('button', { name: 'Move', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Put on a plan' })).toHaveCount(1)
+})
+
+// The route moves whatever plan the customer is on. A page that loaded with
+// no plan sends nothing once one was set elsewhere: it warns instead.
+test('a stale customer page does not end a plan it did not show', async ({ page }) => {
+  const elsewhere = await createPlan()
+  const picked = await createPlan()
+  const customer = await createCustomer()
+  await page.goto(`/customers/${customer.id}`)
+  await expect(page.getByRole('button', { name: 'Put on a plan' })).toBeVisible()
+  await api('POST', `/customers/${customer.id}/plan`, { plan_id: elsewhere.id })
+
+  await page.getByRole('button', { name: 'Put on a plan' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Put on a plan' })
+  await dialog.getByLabel('Plan', { exact: true }).selectOption({ label: picked.name })
+  await dialog.getByRole('button', { name: 'Put on a plan' }).click()
+  await expect(page.getByText("This customer's plan changed since the page loaded")).toBeVisible()
+  const subs = await api<{ data: Subscription[] }>('GET', `/subscriptions?customer_id=${customer.id}&status=active`)
+  expect(subs.data.map(s => s.display_name)).toEqual([elsewhere.name])
 })
 
 // A subscription bills nothing when it starts: its first invoice is its first

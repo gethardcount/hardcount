@@ -153,9 +153,9 @@ func (h *Handler) respondPlanChange(w http.ResponseWriter, r *http.Request, chan
 		// both attempts while its final bill was priced, or the request lost
 		// a deadlock or a lock wait. What commits first is at most an ended
 		// period's invoice, which a period close bills once, so the client
-		// may send it again (ADR-136).
+		// may send it again (ADR-136). The first says so in its own words.
 		if errors.Is(err, ErrPeriodMoved) {
-			err = respond.ConcurrentChange()
+			err = errs.InvalidState("the customer's plan changed while this change was priced; send the request again").WithCode("concurrent_change")
 		}
 		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "customer")
 		return

@@ -13,7 +13,7 @@
  */
 
 /**
- * `archived` blocks new subscriptions for the customer. Its
+ * `archived` ends the customer's plan and blocks new ones. Its
  * unpaid invoices stay collectible.
  */
 export type CustomerStatus = typeof CustomerStatus[keyof typeof CustomerStatus];

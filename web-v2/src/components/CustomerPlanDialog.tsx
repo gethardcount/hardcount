@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
+import { toast } from 'sonner'
 
-import type { Customer, Plan } from '@/lib/api'
+import { api, type Customer, type Plan } from '@/lib/api'
 import { moveCustomerPlan } from '@/lib/gen/queries.gen'
 import type { CustomerPlanChange } from '@/lib/gen/schemas/customerPlanChange'
 import { showApiError } from '@/lib/formErrors'
@@ -33,6 +34,10 @@ interface Props {
 // one (POST /v1/customers/{id}/plan). A move bills the old plan's usage so
 // far on a final invoice first. A resend after a lost answer finds the
 // customer on the plan and changes nothing, so it needs no Idempotency-Key.
+//
+// The route moves whatever plan the customer is on, so the dialog first
+// reads it again: when it is not the plan the dialog named, it sends
+// nothing, warns, and refreshes the page's read.
 export function CustomerPlanDialog({ open, onOpenChange, customer, plans, current, onChanged }: Props) {
   // The plan picked; cleared when the dialog closes, so it opens empty.
   const [planId, setPlanId] = useState('')
@@ -41,10 +46,20 @@ export function CustomerPlanDialog({ open, onOpenChange, customer, plans, curren
     onOpenChange(next)
   }
 
+  const queryClient = useQueryClient()
   const choices = plans.filter(p => p.id !== current?.id)
   const mutation = useMutation({
-    mutationFn: () => moveCustomerPlan(customer.id, { plan_id: planId }),
+    mutationFn: async () => {
+      const active = await api.listSubscriptions(`customer_id=${encodeURIComponent(customer.id)}&status=active&limit=1`)
+      if (active.data[0]?.plan_id !== current?.id) return null
+      return moveCustomerPlan(customer.id, { plan_id: planId })
+    },
     onSuccess: (change) => {
+      if (!change) {
+        toast.warning("This customer's plan changed since the page loaded", { description: 'Check it, then try again.' })
+        void queryClient.invalidateQueries({ queryKey: ['customer-subs-upcoming', customer.id] })
+        return
+      }
       setPlanId('')
       onChanged(change)
     },
@@ -59,8 +74,8 @@ export function CustomerPlanDialog({ open, onOpenChange, customer, plans, curren
           <DialogTitle>{current ? 'Move to another plan' : 'Put on a plan'}</DialogTitle>
           <DialogDescription>
             {current
-              ? `${customer.display_name} leaves ${current.name} now: its usage so far is billed on a final invoice at its prices, paid from credit. The new plan bills usage from now.`
-              : `${customer.display_name} starts on the plan now, and it bills usage from now.`}
+              ? `${customer.display_name} leaves ${current.name} now, and its usage so far is billed on a final invoice at its prices, paid from credit. The new plan bills usage from now, and a meter only it prices from the start of today.`
+              : `${customer.display_name} starts on the plan now. It bills their usage from the start of today, or from when a plan of theirs ended today.`}
           </DialogDescription>
         </DialogHeader>
         <form

@@ -24,7 +24,8 @@ import (
 // 2026-11-10).
 //
 // These routes are the request-path takers of the customer-rules lock:
-// subscription create, customer update and billing profile. A
+// subscription create, customer update, billing profile and the customer
+// plan move (its end shares the move's handler). A
 // second session holds that lock. The cancel, a route that already converted
 // a deadlock, waits for the subscription row instead. Manual invoice create
 // (a bare header, and with lines) waits for the account's invoice-number row,
@@ -93,6 +94,22 @@ func TestE2E_LockWaitEnded_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 			once: func(t *testing.T, r *lagRig) {
 				if s := r.sub(); s.Status != domain.SubscriptionCanceled {
 					t.Fatalf("subscription %s, want canceled", s.Status)
+				}
+			},
+		},
+		{
+			name: "customer_plan_move", rig: newLagRig, hold: holdCustomerRules,
+			method: http.MethodPost, path: func(r *lagRig) string { return "/v1/customers/" + r.custID + "/plan" },
+			body: func(r *lagRig) any { return map[string]any{"plan_id": r.planB} },
+			at:   midAt, want: http.StatusOK,
+			unchanged: func(t *testing.T, r *lagRig) {
+				if s := r.sub(); s.Status != domain.SubscriptionActive {
+					t.Fatalf("subscription %s, want active", s.Status)
+				}
+			},
+			once: func(t *testing.T, r *lagRig) {
+				if s, n := r.sub(), r.liveSubs(r.custID); s.Status != domain.SubscriptionCanceled || n != 1 {
+					t.Fatalf("old subscription %s with %d live, want canceled and one on the new plan", s.Status, n)
 				}
 			},
 		},

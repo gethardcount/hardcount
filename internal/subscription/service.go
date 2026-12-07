@@ -143,7 +143,7 @@ func (s *Service) SetSettingsReader(r SettingsReader) {
 // SetCustomerReader wires the customer fetcher used at sub-create time
 // to refuse a customer outside the caller's tenant and mode (live or test),
 // or an archived one. When unwired (narrow unit tests), neither of the
-// service's checks runs; the store's CreateTx still refuses both.
+// service's checks runs; the store's createInTx still refuses both.
 // Production wires the real customer store via wire.go.
 func (s *Service) SetCustomerReader(r CustomerReader) {
 	s.customers = r
@@ -292,7 +292,7 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 			// Not found in the caller's tenant and mode (live or test) is not
 			// found. The foreign key on customer_id would not refuse it:
 			// foreign-key checks skip row-level security. The store's
-			// CreateTx reads the customer again under row-level security.
+			// createInTx reads the customer again under row-level security.
 			return domain.Subscription{}, errs.NotFound("customer")
 		}
 		if err != nil {
@@ -301,7 +301,7 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 			return domain.Subscription{}, fmt.Errorf("get customer: %w", err)
 		}
 		// Archived customer = no new subscriptions (ADR-067). The store
-		// refuses it again under the customer-rules lock (CreateTx), which
+		// refuses it again under the customer-rules lock (createInTx), which
 		// closes the race with an archive; this check answers first, before
 		// the plan read.
 		if cust.Status == domain.CustomerStatusArchived {
@@ -378,7 +378,7 @@ func (s *Service) NewCustomerPlan(ctx context.Context, tenantID string) (start f
 	}
 	periodStart, periodEnd := firstPeriodFromStart(now, loc)
 	return func(tx *sql.Tx, customerID, planID string) (string, error) {
-		sub, found, err := s.store.CreateForNewCustomerTx(ctx, tx, tenantID, domain.Subscription{
+		sub, found, err := s.store.CreateOnPlanTx(ctx, tx, tenantID, domain.Subscription{
 			CustomerID:                customerID,
 			PlanID:                    planID,
 			Status:                    domain.SubscriptionActive,

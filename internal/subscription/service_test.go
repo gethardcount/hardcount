@@ -42,17 +42,14 @@ func (m *memStore) create(ctx context.Context, tenantID string, s domain.Subscri
 	return s, nil
 }
 
-// CreateForNewCustomerTx is the customer create's path, which these unit
-// tests do not take; the integration tests run it on Postgres.
-func (m *memStore) CreateForNewCustomerTx(context.Context, *sql.Tx, string, domain.Subscription) (domain.Subscription, bool, error) {
-	return domain.Subscription{}, false, fmt.Errorf("memStore: CreateForNewCustomerTx is not modelled")
+// CreateOnPlanTx is the path of a customer create and a move, which these
+// unit tests do not take; the integration tests run it on Postgres.
+func (m *memStore) CreateOnPlanTx(context.Context, *sql.Tx, string, domain.Subscription) (domain.Subscription, bool, error) {
+	return domain.Subscription{}, false, fmt.Errorf("memStore: CreateOnPlanTx is not modelled")
 }
 
-// The plan change's store methods (a move, a plan's end, the archive) are
-// not modelled either: the integration tests run them on Postgres.
-func (m *memStore) CreateTx(context.Context, *sql.Tx, string, domain.Subscription) (domain.Subscription, error) {
-	return domain.Subscription{}, fmt.Errorf("memStore: CreateTx is not modelled")
-}
+// The plan change's other store methods (a move, a plan's end, the archive)
+// are not modelled either: the integration tests run them on Postgres.
 
 func (m *memStore) CancelTx(context.Context, *sql.Tx, string, PeriodSnapshot, time.Time, func(*sql.Tx, domain.Subscription) error) (domain.Subscription, error) {
 	return domain.Subscription{}, fmt.Errorf("memStore: CancelTx is not modelled")

@@ -13,8 +13,8 @@
  */
 
 /**
- * `archived` blocks new subscriptions for the customer.
- * `active` lifts that.
+ * `archived` ends the customer's plan and blocks new
+ * ones. `active` lifts that, and gives no plan back.
  */
 export type UpdateCustomerBodyStatus = typeof UpdateCustomerBodyStatus[keyof typeof UpdateCustomerBodyStatus];
 

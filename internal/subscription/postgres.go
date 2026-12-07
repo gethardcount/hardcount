@@ -94,7 +94,7 @@ func (s *PostgresStore) CreateWithCheck(ctx context.Context, tenantID string, su
 	}
 	defer postgres.Rollback(tx)
 
-	created, err := s.CreateTx(ctx, tx, tenantID, sub)
+	created, err := s.createInTx(ctx, tx, tenantID, sub)
 	if err != nil {
 		return domain.Subscription{}, err
 	}
@@ -111,11 +111,11 @@ func (s *PostgresStore) CreateWithCheck(ctx context.Context, tenantID string, su
 	return created, nil
 }
 
-// CreateForNewCustomerTx: see the Store interface. It reads the plan after
-// the customer-rules lock, as CreateTx orders its locks, and FOR KEY SHARE,
+// CreateOnPlanTx: see the Store interface. It reads the plan after
+// the customer-rules lock, as createInTx orders its locks, and FOR KEY SHARE,
 // so an archive of the plan (which locks it FOR UPDATE) waits for this
 // transaction.
-func (s *PostgresStore) CreateForNewCustomerTx(ctx context.Context, tx *sql.Tx, tenantID string, sub domain.Subscription) (domain.Subscription, bool, error) {
+func (s *PostgresStore) CreateOnPlanTx(ctx context.Context, tx *sql.Tx, tenantID string, sub domain.Subscription) (domain.Subscription, bool, error) {
 	if err := postgres.LockCustomerRulesTx(ctx, tx, tenantID, sub.CustomerID); err != nil {
 		return domain.Subscription{}, false, err
 	}
@@ -132,18 +132,19 @@ func (s *PostgresStore) CreateForNewCustomerTx(ctx context.Context, tx *sql.Tx, 
 	case errors.Is(err, sql.ErrNoRows):
 		return domain.Subscription{}, false, errs.Invalid("plan_id", fmt.Sprintf("plan %q not found", named))
 	case err != nil:
-		return domain.Subscription{}, false, fmt.Errorf("read the new customer's plan: %w", err)
+		return domain.Subscription{}, false, fmt.Errorf("read the record's plan: %w", err)
 	case status == domain.PlanArchived:
 		return domain.Subscription{}, false, errs.InvalidState(fmt.Sprintf("plan %q is archived — unarchive it or pick an active plan", named))
 	}
-	created, err := s.CreateTx(ctx, tx, tenantID, sub)
+	created, err := s.createInTx(ctx, tx, tenantID, sub)
 	return created, err == nil, err
 }
 
-// CreateTx: see the Store interface. It runs on tx without committing, so
-// the check of CreateWithCheck, and a move's other writes, share its
-// transaction.
-func (s *PostgresStore) CreateTx(ctx context.Context, tx *sql.Tx, tenantID string, sub domain.Subscription) (domain.Subscription, error) {
+// createInTx inserts the subscription row and its billing interval, and
+// queues subscription.created, on tx without committing, so the check of
+// CreateWithCheck runs on the same transaction. A record with no code takes
+// its id as its code: a plan set by a customer create or a move names none.
+func (s *PostgresStore) createInTx(ctx context.Context, tx *sql.Tx, tenantID string, sub domain.Subscription) (domain.Subscription, error) {
 	id := postgres.NewID("hc_sub")
 	now := clock.Now(ctx)
 	if sub.Code == "" {

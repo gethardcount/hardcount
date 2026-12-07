@@ -85,19 +85,15 @@ type Store interface {
 	// its currency check there.
 	CreateWithCheck(ctx context.Context, tenantID string, s domain.Subscription, check func(tx *sql.Tx, created domain.Subscription) error) (domain.Subscription, error)
 
-	// CreateForNewCustomerTx puts a customer created on tx on sub.PlanID, or
-	// on the default plan of tx's mode when sub.PlanID is empty. The record
-	// takes the plan's name, and its id as its code. found is false, and
-	// nothing is written, when no plan is named and the mode has no default.
-	// A named plan this account does not have in this mode is refused as
-	// invalid (plan_id), and an archived one as invalid state.
-	CreateForNewCustomerTx(ctx context.Context, tx *sql.Tx, tenantID string, sub domain.Subscription) (created domain.Subscription, found bool, err error)
-
-	// CreateTx inserts the subscription and opens its billing interval on
-	// tx, and queues subscription.created. It takes the customer-rules lock
-	// first (taken again, it does not wait), and refuses as CreateWithCheck
-	// does. A record with no code takes its id as its code.
-	CreateTx(ctx context.Context, tx *sql.Tx, tenantID string, sub domain.Subscription) (domain.Subscription, error)
+	// CreateOnPlanTx puts sub.CustomerID on sub.PlanID on tx, or on the
+	// default plan of tx's mode when sub.PlanID is empty: for a customer
+	// create, and for a move. It reads the plan under the customer-rules
+	// lock (taken again, it does not wait). The record takes the plan's
+	// name, and its id as its code. found is false, and nothing is written,
+	// when no plan is named and the mode has no default. A named plan this
+	// account does not have in this mode is refused as invalid (plan_id),
+	// and an archived one as invalid state.
+	CreateOnPlanTx(ctx context.Context, tx *sql.Tx, tenantID string, sub domain.Subscription) (created domain.Subscription, found bool, err error)
 
 	// WithCustomerRulesLock opens a tenant transaction, takes the
 	// customer-rules lock (postgres.LockCustomerRulesTx), reads the

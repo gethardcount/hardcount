@@ -1047,14 +1047,16 @@ export const getMoveCustomerPlanUrl = (id: string,) => {
 
 /**
  * Puts the customer on `plan_id` now, or gives a plan to a customer
- * with none. A customer already on the plan is left as they are.
+ * with none. A customer already on the plan is left as they are, even
+ * when it is archived.
  *
- * A customer on another plan has it ended first, in the same
- * transaction: the usage so far is billed on a final invoice at the
- * old plan's prices, paid from credit, as when a plan ends. The new
- * plan's first month runs from 00:00 today, in the account's time
- * zone, to the 1st, and bills usage from the move. A meter only the
- * new plan prices is billed from 00:00 today.
+ * The plan's first month runs from 00:00 today, in the account's time
+ * zone, to the 1st. It bills usage from 00:00 today, or from the end
+ * of a plan of theirs that ended today. So a customer on another plan
+ * has it ended first, in the same transaction: the usage so far is
+ * billed on a final invoice at the old plan's prices, paid from
+ * credit, and the new plan bills from the move. A meter only the new
+ * plan prices is billed from 00:00 today.
  *
  * Sends `subscription.canceled` for the old plan, then
  * `subscription.created` for the new one.
@@ -1136,7 +1138,9 @@ export const getEndCustomerPlanUrl = (id: string,) => {
  * plan is left as they are. Takes no body.
  *
  * Sends `subscription.canceled`. The customer's usage after this is
- * recorded and not billed, and the gate refuses them.
+ * recorded and not billed, unless they get a plan again the same day:
+ * that plan bills it from this end. With `stop_when_credit_runs_out`
+ * on, the gate refuses them.
  * @summary End a customer's plan
  */
 export const endCustomerPlan = async (id: string, options?: RequestInit): Promise<CustomerPlanChange> => {

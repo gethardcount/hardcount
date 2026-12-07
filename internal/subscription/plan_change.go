@@ -43,6 +43,11 @@ type planEnd struct {
 // the request's instant, with no transaction open. A record on plan keep is
 // not priced: a move to the plan the customer has changes nothing. An ended
 // period is closed first, as a cancel closes it (closeEndedPeriods).
+//
+// A record that started after the instant is refused with ErrPeriodMoved: a
+// move that committed first made it, with its period from 00:00, so priced
+// at this instant it would bill again the usage its predecessor's final
+// invoice billed.
 func (s *Service) prepareEnd(ctx context.Context, tenantID, customerID, keep string) (*planEnd, error) {
 	e := &planEnd{customerID: customerID, at: clock.Now(ctx)}
 	sub, found, err := s.store.ActiveByCustomer(ctx, tenantID, customerID)
@@ -56,9 +61,11 @@ func (s *Service) prepareEnd(ctx context.Context, tenantID, customerID, keep str
 	if sub, err = s.closeEndedPeriods(ctx, tenantID, sub.ID); err != nil {
 		return nil, err
 	}
-	// Canceled meanwhile, or in a period that starts after the request's
-	// instant, as cancelOnce refuses: read again.
-	if sub.Status != domain.SubscriptionActive || (sub.CurrentBillingPeriodStart != nil && sub.CurrentBillingPeriodStart.After(e.at)) {
+	// Canceled meanwhile, started after the request's instant, or in a period
+	// that starts after it, as cancelOnce refuses: read again.
+	if sub.Status != domain.SubscriptionActive ||
+		(sub.StartedAt != nil && sub.StartedAt.After(e.at)) ||
+		(sub.CurrentBillingPeriodStart != nil && sub.CurrentBillingPeriodStart.After(e.at)) {
 		return nil, ErrPeriodMoved
 	}
 	if e.bill, err = s.planCancel(ctx, tenantID, sub, e.at); err != nil {
@@ -119,8 +126,9 @@ func (e *planEnd) afterCommit(ctx context.Context, s *Service) {
 // changePlan runs one change of a customer's plan: prepareEnd, then fn on a
 // transaction that holds the customer-rules lock, then the after-commit
 // steps, and answers the customer as they are after it. When the record
-// moved under it, nothing was written, and it prices again once
+// moved under it, fn wrote nothing, and it prices again once
 // (cancelAttempts), as a cancel does; a second move answers ErrPeriodMoved.
+// An ended period that prepareEnd billed first stays billed.
 func (s *Service) changePlan(ctx context.Context, tenantID, customerID, keep string, fn func(tx *sql.Tx, status domain.CustomerStatus, e *planEnd) error) (PlanChange, error) {
 	if s.customers == nil {
 		return PlanChange{}, errors.New("plan change: no customer reader wired")
@@ -134,10 +142,12 @@ func (s *Service) changePlan(ctx context.Context, tenantID, customerID, keep str
 			})
 		}
 		if err == nil {
+			// The customer is read before the collection, which can outlast
+			// the request, so a change that committed answers what it did.
+			cust, getErr := s.customers.Get(ctx, tenantID, customerID)
 			e.afterCommit(ctx, s)
-			cust, err := s.customers.Get(ctx, tenantID, customerID)
-			if err != nil {
-				return PlanChange{}, fmt.Errorf("read the customer after the plan change: %w", err)
+			if getErr != nil {
+				return PlanChange{}, fmt.Errorf("read the customer after the plan change: %w", getErr)
 			}
 			return PlanChange{Customer: cust, FinalInvoiceID: e.writes.finalInv.ID}, nil
 		}
@@ -173,10 +183,11 @@ func (s *Service) EndPlan(ctx context.Context, tenantID, customerID string) (Pla
 // new record's first period runs from 00:00 today to the 1st, as a create's
 // does, and the old record's end keeps the morning's usage off it (the
 // floors of billing.UsageWindows). A customer already on planID is left as
-// they are.
+// they are, even when it is archived.
 //
 // Refused: an archived customer, an unknown or archived plan, and a plan
-// whose currency is not the billing profile's.
+// whose currency is not the billing profile's. CreateOnPlanTx reads the plan
+// again under the lock, so a plan archived meanwhile is refused too.
 func (s *Service) MovePlan(ctx context.Context, tenantID, customerID, planID string) (PlanChange, error) {
 	planID = strings.TrimSpace(planID)
 	if planID == "" {
@@ -185,9 +196,19 @@ func (s *Service) MovePlan(ctx context.Context, tenantID, customerID, planID str
 	if s.plans == nil {
 		return PlanChange{}, errors.New("plan move: no plan reader wired")
 	}
-	plan, err := s.readNewPlan(ctx, tenantID, planID)
+	plan, err := s.plans.GetPlan(ctx, tenantID, planID)
 	if err != nil {
-		return PlanChange{}, err
+		return PlanChange{}, errs.Invalid("plan_id", fmt.Sprintf("plan %q not found", planID))
+	}
+	if plan.Status == domain.PlanArchived {
+		// Refused before anything is priced, unless the customer is on it.
+		cur, found, err := s.store.ActiveByCustomer(ctx, tenantID, customerID)
+		if err != nil {
+			return PlanChange{}, err
+		}
+		if !found || cur.PlanID != planID {
+			return PlanChange{}, errs.InvalidState(fmt.Sprintf("plan %q is archived — unarchive it or pick an active plan", planID))
+		}
 	}
 	loc, err := s.tenantLocation(ctx, tenantID)
 	if err != nil {
@@ -212,8 +233,7 @@ func (s *Service) MovePlan(ctx context.Context, tenantID, customerID, planID str
 			return err
 		}
 		periodStart, periodEnd := firstPeriodFromStart(e.at, loc)
-		created, err := s.store.CreateTx(ctx, tx, tenantID, domain.Subscription{
-			DisplayName:               plan.Name,
+		created, _, err := s.store.CreateOnPlanTx(ctx, tx, tenantID, domain.Subscription{
 			CustomerID:                customerID,
 			PlanID:                    planID,
 			Status:                    domain.SubscriptionActive,

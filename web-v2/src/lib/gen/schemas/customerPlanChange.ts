@@ -20,7 +20,7 @@ import type { Customer } from './customer';
 export type CustomerPlanChange = Customer & {
   /**
      * The invoice that billed the ended plan's usage so far. Left
-     * out when no plan ended.
+     * out when no plan ended, or when it had nothing to bill.
      */
   final_invoice_id?: string;
 };
