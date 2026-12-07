@@ -12,9 +12,52 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// An offline payment expires the invoice's open Stripe Checkout sessions, as
-// a write-off does: the money has arrived, and a page the customer still has
-// open would take it a second time. A refused payment expires nothing.
+// stopperRecorder records both Stripe legs: StopCollection (a void's) and
+// ExpireCheckoutSessions (an offline payment's).
+type stopperRecorder struct{ stopped, expired []string }
+
+func (r *stopperRecorder) StopCollection(_ context.Context, _ string, inv domain.Invoice) {
+	r.stopped = append(r.stopped, inv.ID)
+}
+
+func (r *stopperRecorder) ExpireCheckoutSessions(_ context.Context, _ string, inv domain.Invoice) {
+	r.expired = append(r.expired, inv.ID)
+}
+
+// endingStopper is the Stripe expiry. With endCaller set it is slow enough
+// that the caller's context ends while it runs (the request's 30s timeout, a
+// client disconnect), so it cancels that context. It
+// records whether the context it was handed was still live.
+type endingStopper struct {
+	endCaller context.CancelFunc
+	liveCtx   []bool
+}
+
+func (*endingStopper) StopCollection(context.Context, string, domain.Invoice) {}
+
+func (s *endingStopper) ExpireCheckoutSessions(ctx context.Context, _ string, _ domain.Invoice) {
+	s.liveCtx = append(s.liveCtx, ctx.Err() == nil)
+	if s.endCaller != nil {
+		s.endCaller()
+	}
+}
+
+// endingAudit is the real audit logger, but the caller's context ends while
+// it writes.
+type endingAudit struct {
+	invoice.AuditLogger
+	endCaller context.CancelFunc
+}
+
+func (a endingAudit) Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error {
+	err := a.AuditLogger.Log(ctx, tenantID, action, resourceType, resourceID, resourceLabel, metadata)
+	a.endCaller()
+	return err
+}
+
+// An offline payment expires the invoice's open Stripe Checkout sessions:
+// the money has arrived, and a page the customer still has open would take
+// it a second time. A refused payment expires nothing.
 //
 // Mutation: drop the expiry call from RecordOfflinePayment → expired is empty.
 func TestRecordOfflinePayment_ExpiresCheckoutSessions(t *testing.T) {

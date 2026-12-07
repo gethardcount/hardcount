@@ -20,7 +20,8 @@ const (
 	// InvoiceUncollectible marks an invoice that no further collection is
 	// attempted on, while it stays in financial reporting. These are
 	// Stripe's standard semantics. It differs from Voided, which annuls the
-	// invoice. An operator sets it (POST /v1/invoices/{id}/mark-uncollectible).
+	// invoice. Nothing sets it now: invoices written off on v0.12.0 or earlier
+	// keep it, and can still be voided or paid.
 	InvoiceUncollectible InvoiceStatus = "uncollectible"
 )
 
@@ -84,12 +85,13 @@ const (
 //     A reconciler resolves it.
 //
 // Any path that changes an invoice must refuse or defer while this is true.
-// That covers void, mark-uncollectible, record-offline-payment, and a credit
-// note that lowers amount_due. Changing an invoice with an open
-// payment strands captured money, reverses tax on a sale that may complete,
-// or records too little amount_paid against a lowered amount_due. Stripe
-// enforces the same rule ("you can't void, edit, or mark uncollectible an
-// invoice with open payments").
+// That covers void, record-offline-payment, and a credit note that lowers
+// amount_due. Changing an invoice with an open payment strands captured
+// money, reverses tax on a sale that may complete, or records too little
+// amount_paid against a lowered amount_due. Stripe enforces the same rule
+// ("you can't void or edit an invoice with open payments"). The one
+// exception is void and offline payment of an unknown charge once its hold
+// has ended (PaymentBlocksAction).
 //
 // Code outside this file asks Invoice.PaymentInFlight instead, which answers
 // for the whole invoice row. A test in internal/arch enforces that.
@@ -100,13 +102,13 @@ func (s InvoicePaymentStatus) IsInFlight() bool {
 // PaymentInFlight reports whether a payment may be open on this invoice: one
 // that may still take money, so its outcome is not known yet. Every action
 // that must refuse or wait while that is true asks here. These are void,
-// write-off, offline payment, credit notes, Collect, invoice emails and the
-// hosted Pay button.
+// offline payment, credit notes, Collect, invoice emails and the hosted Pay
+// button.
 //
 // The answer is the payment status alone (IsInFlight). It does not read the
 // charge hold, which a charge writes on the invoice before its PaymentIntent
-// is there. PaymentBlocksActionHeld adds the hold for void, write-off and
-// offline payment.
+// is there. PaymentBlocksActionHeld adds the hold for void and offline
+// payment.
 func (i Invoice) PaymentInFlight() bool {
 	return i.PaymentStatus.IsInFlight()
 }
@@ -340,8 +342,8 @@ type Invoice struct {
 	// transaction is recorded or the reversal is stamped.
 	TaxNextRetryAt *time.Time `json:"tax_next_retry_at,omitempty"`
 	// TaxReversedAt records when the upstream tax transaction was reversed
-	// on void or mark-uncollectible, or when there was nothing left to
-	// reverse. NULL on a voided or uncollectible stripe_tax invoice that
+	// on void (or on a write-off before ADR-111), or when there was nothing
+	// left to reverse. NULL on a voided or uncollectible stripe_tax invoice that
 	// still carries a TaxTransactionID means the reversal is not confirmed
 	// yet. RetryPendingTaxReversal keys on this to re-drive a failed
 	// reversal, as the #267 commit reconciler does for commits (migration

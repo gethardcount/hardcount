@@ -16,7 +16,7 @@ import (
 )
 
 // An operator's draft on an invoice whose charge then went unknown and which
-// was then written off, where the card charge did succeed. While the charge is
+// was then written off on v0.12.0, where the card charge did succeed. While the charge is
 // unknown Issue holds the draft (the in-flight arm of the issue hold), written
 // off or not. The card settlement records the payment (uncollectible -> paid,
 // ADR-113: money that already moved is recorded), and the next Issue takes the
@@ -54,9 +54,7 @@ func TestIssue_OperatorDraft_UnknownWrittenOffInvoice_CardSucceeded_CreditsTheBa
 	svc.SetNumberGenerator(tenant.NewSettingsStore(db))
 	draft := operatorDraft(t, ctx, svc, tenantID, inv.ID, 4000)
 	stampUnknown(t, db, inv.ID, "pi_found")
-	if _, err := invStore.UpdateStatusWithReversalPrior(ctx, tenantID, inv.ID, domain.InvoiceUncollectible, nil); err != nil {
-		t.Fatalf("write off the invoice: %v", err)
-	}
+	writtenOffBefore(t, db, inv.ID)
 
 	// 1. Written off and unknown: Issue holds the draft until the charge is
 	//    answered.
@@ -93,7 +91,7 @@ func TestIssue_OperatorDraft_UnknownWrittenOffInvoice_CardSucceeded_CreditsTheBa
 
 // An operator's draft on an invoice whose charge then went unknown on a
 // PaymentIntent is held by Issue like a draft on any in-flight invoice, and a
-// write-off does not change that: the write-off closes the invoice, it does
+// write-off on v0.12.0 does not change that: the write-off closes the invoice, it does
 // not answer the charge. A written-off invoice is billed but unpaid (ADR-050,
 // amendment 2026-10-23), so the note is issued like an unpaid invoice's: it
 // lowers what the invoice asks for.
@@ -103,8 +101,8 @@ func TestIssue_OperatorDraft_UnknownWrittenOffInvoice_CardSucceeded_CreditsTheBa
 // which admits a written-off invoice). Issue then applies the note to the
 // written-off invoice.
 //
-// This state is reached more often than before ADR-137: a write-off is now
-// allowed on any unknown invoice once its charge hold has ended.
+// v0.12.0 allowed a write-off on any unknown invoice once its charge hold had
+// ended, so an upgraded database can hold this state.
 //
 // Mutation seams: drop the in-flight arm from issueHeld (step 1 or 2 issues
 // the note), drop 'uncollectible' from EndAttemptWithoutPayment (step 3 never
@@ -146,9 +144,7 @@ func TestIssue_OperatorDraft_UnknownWrittenOffInvoiceWaitsThenIssues(t *testing.
 	requireHeld(t, ctx, svc, invStore, tenantID, draft.ID, inv.ID, 10000)
 
 	// 2. Written off, still unknown: the draft still waits.
-	if _, err := invStore.UpdateStatusWithReversalPrior(ctx, tenantID, inv.ID, domain.InvoiceUncollectible, nil); err != nil {
-		t.Fatalf("write off the unknown invoice: %v", err)
-	}
+	writtenOffBefore(t, db, inv.ID)
 	if after, err := invStore.Get(ctx, tenantID, inv.ID); err != nil || after.PaymentStatus != domain.PaymentUnknown || after.StripePaymentIntentID != "pi_X" {
 		t.Fatalf("after the write-off: %q on %q (%v), want unknown on pi_X: the write-off does not answer the charge", after.PaymentStatus, after.StripePaymentIntentID, err)
 	}
@@ -211,6 +207,25 @@ func requireHeld(t *testing.T, ctx context.Context, svc *creditnote.Service, inv
 	}
 	if inv.AmountDueCents != due {
 		t.Fatalf("amount due %dc while the note is held, want %dc", inv.AmountDueCents, due)
+	}
+}
+
+// writtenOffBefore leaves the invoice as a write-off on v0.12.0 left it:
+// uncollectible, out of the automatic charge's queue, its payment and tax as
+// they were.
+func writtenOffBefore(t *testing.T, db *postgres.DB, invoiceID string) {
+	t.Helper()
+	tx, err := db.BeginTx(context.Background(), postgres.TxBypass, "")
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer postgres.Rollback(tx)
+	if _, err := tx.Exec(`UPDATE invoices SET status = 'uncollectible', uncollectible_at = now(),
+		auto_charge_pending = FALSE WHERE id = $1`, invoiceID); err != nil {
+		t.Fatalf("write off as v0.12.0 did: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit: %v", err)
 	}
 }
 

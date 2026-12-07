@@ -139,6 +139,16 @@ export function invoicePaymentInFlight(inv: InvoiceMoneyInput): 'processing' | '
 }
 
 /**
+ * Whether the invoice has a card charge Stripe has not answered (unknown).
+ * Void and Record payment end it once its charge hold ends (the server
+ * refuses them for the hold's 5 minutes, and the page does not know the
+ * hold). Not an unpaid top-up, whose every action waits for Stripe.
+ */
+export function hasUnclearCharge(inv: InvoiceMoneyInput): boolean {
+  return invoicePaymentInFlight(inv) === 'unknown' && !(inv.status === 'draft' && inv.billing_reason === 'topup')
+}
+
+/**
  * Whether a payment may be taken for the invoice, the server's rule
  * (domain.Invoice.OpenForPayment): a finalized invoice, or an unpaid top-up,
  * which its payment issues.
@@ -181,8 +191,7 @@ export function invoiceShowsCollect(inv: InvoiceMoneyInput, hasPaymentMethod: bo
 
 /**
  * Open with no payment succeeded or processing. An unclear charge ('unknown':
- * Stripe has not confirmed it yet) still awaits payment, and Mark
- * uncollectible is the one action the server allows on it.
+ * Stripe has not confirmed it yet) still awaits payment.
  */
 export function invoiceAwaitingPayment(inv: InvoiceMoneyInput): boolean {
   return inv.status === 'finalized' &&

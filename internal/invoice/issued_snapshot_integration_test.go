@@ -501,8 +501,8 @@ func TestIssuedInvoice_EncryptedPIIPrintsPlaintextAndStaysEncrypted(t *testing.T
 }
 
 // TestIssuedInvoice_LaterTransitionsKeepIssueCopy: only taking an invoice
-// out of draft stamps the copy. Voiding it, writing it off or recording its
-// payment after a profile edit must leave the issue-time details in place.
+// out of draft stamps the copy. Voiding it or recording its payment after a
+// profile edit must leave the issue-time details in place.
 func TestIssuedInvoice_LaterTransitionsKeepIssueCopy(t *testing.T) {
 	cases := []struct {
 		name string
@@ -510,9 +510,6 @@ func TestIssuedInvoice_LaterTransitionsKeepIssueCopy(t *testing.T) {
 	}{
 		{"void", func(t *testing.T, r *snapRig, id string) (domain.Invoice, error) {
 			return r.store.UpdateStatusWithReversalPrior(r.ctx, r.tenantID, id, domain.InvoiceVoided, nil)
-		}},
-		{"mark uncollectible", func(t *testing.T, r *snapRig, id string) (domain.Invoice, error) {
-			return r.store.UpdateStatusWithReversalPrior(r.ctx, r.tenantID, id, domain.InvoiceUncollectible, nil)
 		}},
 		{"mark paid", func(t *testing.T, r *snapRig, id string) (domain.Invoice, error) {
 			return r.store.MarkPaid(r.ctx, r.tenantID, id, "", time.Now().UTC())

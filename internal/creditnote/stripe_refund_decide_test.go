@@ -73,6 +73,11 @@ func TestDecideStripeRefund(t *testing.T) {
 		{name: "money on a voided invoice",
 			inv:  func(i *domain.Invoice) { i.Status, i.StripePaymentIntentID = domain.InvoiceVoided, "" },
 			want: stripeRefundDecision{outcome: domain.StripeRefundOtherPayment}},
+		{name: "a charge that succeeded after its invoice was voided, which still names it",
+			inv: func(i *domain.Invoice) {
+				i.Status, i.PaymentStatus, i.PaymentAnomalyPaymentIntentID = domain.InvoiceVoided, domain.PaymentUnknown, "pi_own"
+			},
+			want: stripeRefundDecision{outcome: domain.StripeRefundOtherPayment}},
 		{name: "invoice not paid yet, young refund: redeliver",
 			inv:  func(i *domain.Invoice) { i.Status, i.PaymentStatus = domain.InvoiceFinalized, domain.PaymentProcessing },
 			snap: func(s *domain.StripeRefundSnapshot) { s.Young = true },

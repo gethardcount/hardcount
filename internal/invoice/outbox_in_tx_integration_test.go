@@ -29,7 +29,7 @@ import (
 //
 // Two ways of stopping are used. Where the code after the commit runs on the
 // caller's context (finalize, offline payment), the context is cancelled. Where
-// it runs on a detached context (a void's AfterVoid and a write-off), a
+// it runs on a detached context (a void's AfterVoid), a
 // cancel cannot stop it, so the step right after the commit panics instead:
 // the process dies there.
 
@@ -546,48 +546,6 @@ func TestVoid_ProcessStopsAfterCommit_InvoiceVoidedIsQueued(t *testing.T) {
 	}
 }
 
-// crashingAudit is an audit logger whose post-commit Log panics: the process
-// dies at the first step after a write-off commits.
-type crashingAudit struct{ invoice.AuditLogger }
-
-func (crashingAudit) Log(context.Context, string, string, string, string, string, map[string]any) error {
-	panic("process stopped after the write-off committed")
-}
-
-// TestMarkUncollectible_ProcessStopsAfterCommit_EventIsQueued: a write-off
-// queues invoice.marked_uncollectible in its own transaction, so the process
-// dying right after the commit cannot lose it. A second write-off is refused
-// and queues nothing.
-func TestMarkUncollectible_ProcessStopsAfterCommit_EventIsQueued(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	ctx := postgres.WithLivemode(context.Background(), false)
-	tenantID := testutil.CreateTestTenant(t, db, "Outbox Write-off Stops")
-	store, svc := eventsWired(db)
-	svc.SetAuditLogger(crashingAudit{AuditLogger: audit.NewLogger(db)})
-	inv := seedInvoice(t, db, ctx, tenantID, domain.Invoice{
-		InvoiceNumber: "HC-OWS-1", Status: domain.InvoiceFinalized,
-		SubtotalCents: 5000, TotalAmountCents: 5000, AmountDueCents: 5000,
-	})
-
-	survive(func() { _, _ = svc.MarkUncollectible(ctx, tenantID, inv.ID) })
-	row, err := store.Get(ctx, tenantID, inv.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if row.Status != domain.InvoiceUncollectible {
-		t.Fatalf("status = %s, want uncollectible", row.Status)
-	}
-	oneEventOfTheRow(t, db, store, tenantID, domain.EventInvoiceMarkedUncollectible, inv.ID, nil)
-
-	svc.SetAuditLogger(audit.NewLogger(db))
-	if _, err := svc.MarkUncollectible(ctx, tenantID, inv.ID); err == nil {
-		t.Fatal("second write-off succeeded, want refused")
-	}
-	if got := queuedEvents(t, db, tenantID, domain.EventInvoiceMarkedUncollectible, inv.ID); len(got) != 1 {
-		t.Errorf("%d invoice.marked_uncollectible rows after a refused second write-off, want 1", len(got))
-	}
-}
-
 // endingAuditLog is an audit logger whose post-commit Log ends the caller's
 // context: it is the first step after an offline payment commits.
 type endingAuditLog struct {
@@ -637,43 +595,4 @@ func TestRecordOfflinePayment_ContextEndsAfterCommit_EventIsQueued(t *testing.T)
 	if got := queuedEvents(t, db, tenantID, domain.EventInvoicePaymentRecorded, inv.ID); len(got) != 1 {
 		t.Errorf("%d invoice.payment_recorded rows after a refused second payment, want 1", len(got))
 	}
-}
-
-// writeOffMidway is the invoice store with a write-off committed when the
-// offline payment asks it to lock the row: after the payment read the invoice
-// and before it locked the row.
-type writeOffMidway struct {
-	*invoice.PostgresStore
-	writeOff *invoice.PostgresStore
-	tenantID string
-}
-
-func (w writeOffMidway) MarkPaidOffline(ctx context.Context, tenantID, id string, paidAt time.Time, check func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error) {
-	if _, err := w.writeOff.UpdateStatusWithReversalPrior(ctx, w.tenantID, id, domain.InvoiceUncollectible, nil); err != nil {
-		return domain.Invoice{}, err
-	}
-	return w.PostgresStore.MarkPaidOffline(ctx, tenantID, id, paidAt, check)
-}
-
-// TestRecordOfflinePayment_RecoveredFromIsTheStatusUnderTheLock: recovered_from
-// is the status the paid flip moved the invoice from, read under its row
-// lock. A write-off that commits between the payment's first read and that
-// lock makes it uncollectible, not the finalized the first read saw.
-func TestRecordOfflinePayment_RecoveredFromIsTheStatusUnderTheLock(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	ctx := postgres.WithLivemode(context.Background(), false)
-	tenantID := testutil.CreateTestTenant(t, db, "Outbox Offline Race")
-	store, _ := eventsWired(db)
-	inv := seedInvoice(t, db, ctx, tenantID, domain.Invoice{
-		InvoiceNumber: "HC-OOR-1", Status: domain.InvoiceFinalized,
-		SubtotalCents: 3000, TotalAmountCents: 3000, AmountDueCents: 3000,
-	})
-	svc := invoice.NewService(writeOffMidway{PostgresStore: store, writeOff: invoice.NewPostgresStore(db), tenantID: tenantID},
-		nil, tenant.NewSettingsStore(db))
-
-	if _, err := svc.RecordOfflinePayment(ctx, tenantID, inv.ID, ""); err != nil {
-		t.Fatalf("record offline payment: %v", err)
-	}
-	oneEventOfTheRow(t, db, store, tenantID, domain.EventInvoicePaymentRecorded, inv.ID,
-		map[string]any{"recovered_from": string(domain.InvoiceUncollectible)})
 }

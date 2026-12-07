@@ -5,10 +5,10 @@ import { useQuery } from '@tanstack/react-query'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { formatCents, formatRate, formatLineQuantity, formatDate, formatTaxRate } from '@/lib/api'
 import { invoiceLineRate } from '@/lib/priceDisplay'
-import { invoiceAmountLine, invoiceDueCents, invoiceHeadline, invoicePaymentInFlight, invoicePaymentSucceeded } from '@/lib/invoiceTerminal'
+import { invoiceAmountLine, invoiceDueCents, invoiceHeadline, invoicePaymentSucceeded } from '@/lib/invoiceTerminal'
 import {
   creditNoteBackText, hostedHasPdf, hostedHeading, hostedSubject, hostedTotalRows, loadErrorCopy, offerSentence, partyHeading,
-  payErrorCopy, paymentCheckCopy, payUnavailableCopy, testModeNotice, withdrawnSentence, type HostedCreditNote,
+  payErrorCopy, paymentCheckCopy, paymentCheckState, payUnavailableCopy, testModeNotice, withdrawnSentence, type HostedCreditNote,
 } from '@/lib/hostedInvoice'
 import { sellerContact } from '@/lib/sellerContact'
 import type { HostedInvoiceTopup } from '@/lib/gen/schemas/hostedInvoiceTopup'
@@ -195,6 +195,7 @@ export default function HostedInvoicePage() {
   // an offer. Paid, it is an invoice.
   const subject = hostedSubject(data?.invoice.status ?? '', !!data?.topup)
   const unpaidTopup = subject === 'offer' ? data?.topup : undefined
+  const paymentCheck = data ? paymentCheckState(data.invoice) : null
   const heading = hostedHeading(subject, data?.invoice.invoice_number ?? '')
   usePageTitle(data ? `${heading}${seller ? ` from ${seller}` : ''}` : 'Invoice')
   const loading = !!token && invoiceQuery.isLoading
@@ -721,17 +722,16 @@ export default function HostedInvoicePage() {
                 yet). Without this note the customer sees "Amount due" and no
                 Pay button, and is told nothing, so say which state it is and
                 what, if anything, they should do. */}
-            {!data.pay_enabled && !isPaymentSettling(data) &&
-              invoicePaymentInFlight(data.invoice) !== null && (
-                <div className="rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 px-4 py-3">
-                  <p className="font-medium text-amber-800 dark:text-amber-300">
-                    {paymentCheckCopy(invoicePaymentInFlight(data.invoice) === 'processing' ? 'processing' : 'unknown', subject).title}
-                  </p>
-                  <p className="text-sm text-amber-700/80 dark:text-amber-400/80 mt-1">
-                    {paymentCheckCopy(invoicePaymentInFlight(data.invoice) === 'processing' ? 'processing' : 'unknown', subject).body}
-                  </p>
-                </div>
-              )}
+            {!data.pay_enabled && !isPaymentSettling(data) && paymentCheck !== null && (
+              <div className="rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 px-4 py-3">
+                <p className="font-medium text-amber-800 dark:text-amber-300">
+                  {paymentCheckCopy(paymentCheck, subject).title}
+                </p>
+                <p className="text-sm text-amber-700/80 dark:text-amber-400/80 mt-1">
+                  {paymentCheckCopy(paymentCheck, subject).body}
+                </p>
+              </div>
+            )}
 
             {/* Owed, but it can't be paid online: a usage invoice, which
                 prepaid credit pays; the seller has no payment provider

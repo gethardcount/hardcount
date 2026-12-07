@@ -18,7 +18,7 @@ func TestPaymentBlocksAction_Matrix(t *testing.T) {
 	unknownWithPI := Invoice{PaymentStatus: PaymentUnknown, StripePaymentIntentID: "pi_1"}
 
 	every := []InvoiceAction{
-		ActionVoid, ActionMarkUncollectible, ActionRecordOfflinePayment,
+		ActionVoid, ActionRecordOfflinePayment,
 		ActionIssueCreditNote, ActionCollectPayment, ActionEmailInvoice,
 	}
 
@@ -30,37 +30,28 @@ func TestPaymentBlocksAction_Matrix(t *testing.T) {
 		}
 	})
 
-	t.Run("an unpaid top-up in flight refuses everything, with no write-off offered", func(t *testing.T) {
-		// A top-up is a draft, so the store refuses a write-off on it: the
-		// refusal says only what is true, that Stripe is being asked.
+	t.Run("an unpaid top-up in flight refuses everything", func(t *testing.T) {
 		topup := Invoice{Status: InvoiceDraft, BillingReason: BillingReasonTopup, PaymentStatus: PaymentUnknown, StripePaymentIntentID: "pi_1"}
 		for _, a := range every {
 			got := PaymentBlocksAction(topup, a)
-			if !got.Blocked || !strings.Contains(got.Message, "checking this top-up's charge with Stripe") || strings.Contains(got.Message, "uncollectible") {
-				t.Errorf("%s on an unpaid top-up in flight: %+v; want blocked, saying Stripe is being asked, with no write-off", a, got)
+			if !got.Blocked || !strings.Contains(got.Message, "checking this top-up's charge with Stripe") {
+				t.Errorf("%s on an unpaid top-up in flight: %+v; want blocked, saying Stripe is being asked", a, got)
 			}
 		}
 	})
 
-	// An unclear charge that names its PaymentIntent allows write-off and
-	// nothing else (ADR-137): the exit when Stripe can never be asked (the key
-	// revoked, the PaymentIntent gone from the account). It moves no money, and
-	// a payment Stripe completes later still settles the invoice. A processing
-	// charge allows nothing.
-	t.Run("an unclear charge with its PaymentIntent allows only write-off", func(t *testing.T) {
-		if got := PaymentBlocksAction(unknownWithPI, ActionMarkUncollectible); got.Blocked {
-			t.Fatalf("write-off refused on an unclear charge: no exit when Stripe cannot be asked: %s", got.Message)
-		}
-		if got := PaymentBlocksAction(resolving, ActionMarkUncollectible); !got.Blocked {
-			t.Error("write-off allowed while a charge is processing")
-		}
-	})
+	// The exits for a charge Stripe cannot be asked about, or a customer who
+	// paid another way (ADR-137). A processing charge allows neither.
+	exit := map[InvoiceAction]bool{ActionVoid: true, ActionRecordOfflinePayment: true}
 
-	t.Run("a genuinely resolving charge says wait, not write off", func(t *testing.T) {
+	t.Run("a resolving charge says wait, except void and offline payment of an unclear one", func(t *testing.T) {
 		for _, inv := range []Invoice{resolving, unknownWithPI} {
 			for _, a := range every {
-				if inv.PaymentStatus == PaymentUnknown && a == ActionMarkUncollectible {
-					continue // the exit, above
+				if inv.PaymentStatus == PaymentUnknown && exit[a] {
+					if got := PaymentBlocksAction(inv, a); got.Blocked {
+						t.Errorf("%s refused on an unclear charge: %s", a, got.Message)
+					}
+					continue
 				}
 				got := PaymentBlocksAction(inv, a)
 				if !got.Blocked {
@@ -69,9 +60,6 @@ func TestPaymentBlocksAction_Matrix(t *testing.T) {
 				}
 				if got.Code != "payment_in_flight" {
 					t.Errorf("%s code = %q, want payment_in_flight", a, got.Code)
-				}
-				if strings.Contains(got.Message, "uncollectible") {
-					t.Errorf("%s tells the operator to write off a charge that is still resolving: %q", a, got.Message)
 				}
 			}
 		}
@@ -202,15 +190,13 @@ func TestEmailActionsRefuseAnUnresolvedPayment(t *testing.T) {
 	}
 }
 
-// TestPaymentBlocksActionHeld_Matrix (#975, ADR-127): a live hold refuses all
-// three actions; a stale one (a charge whose result was lost) refuses void
-// and offline payment but allows write-off, which moves no money. An
-// 'unknown' invoice consults the hold only while it is live (ADR-127
-// amendment 2026-10-29): a request for it may still reach Stripe, so
-// write-off waits; once the hold has ended, write-off is the exit.
-// 'processing' keeps its own refusal.
+// TestPaymentBlocksActionHeld_Matrix (#975, ADR-127): on a pending or failed
+// invoice a live or stale hold refuses both actions. An 'unknown' invoice
+// consults the hold only while it is live (ADR-127 amendment 2026-10-29): a
+// request for it may still reach Stripe; once the hold has ended, void and
+// offline payment are the exits. 'processing' keeps its own refusal.
 func TestPaymentBlocksActionHeld_Matrix(t *testing.T) {
-	actions := []InvoiceAction{ActionVoid, ActionMarkUncollectible, ActionRecordOfflinePayment}
+	actions := []InvoiceAction{ActionVoid, ActionRecordOfflinePayment}
 	cases := []struct {
 		name     string
 		ps       InvoicePaymentStatus
@@ -221,19 +207,14 @@ func TestPaymentBlocksActionHeld_Matrix(t *testing.T) {
 	}{
 		{"pending live", PaymentPending, "", ChargeHoldLive, "", "payment_in_flight"},
 		{"failed live", PaymentFailed, "pi_1", ChargeHoldLive, "", "payment_in_flight"},
-		{"pending stale, void", PaymentPending, "", ChargeHoldStale, ActionVoid, "payment_in_flight"},
-		{"pending stale, offline", PaymentPending, "", ChargeHoldStale, ActionRecordOfflinePayment, "payment_in_flight"},
-		{"pending stale, write-off", PaymentPending, "", ChargeHoldStale, ActionMarkUncollectible, ""},
-		{"failed stale, void", PaymentFailed, "pi_1", ChargeHoldStale, ActionVoid, "payment_in_flight"},
-		{"failed stale, write-off", PaymentFailed, "pi_1", ChargeHoldStale, ActionMarkUncollectible, ""},
+		{"pending stale", PaymentPending, "", ChargeHoldStale, "", "payment_in_flight"},
+		{"failed stale", PaymentFailed, "pi_1", ChargeHoldStale, "", "payment_in_flight"},
 		{"pending free", PaymentPending, "", ChargeHoldNone, "", ""},
 		{"failed free", PaymentFailed, "pi_1", ChargeHoldNone, "", ""},
 		{"processing free", PaymentProcessing, "pi_1", ChargeHoldNone, "", "payment_in_flight"},
-		{"unknown live, write-off", PaymentUnknown, "pi_1", ChargeHoldLive, ActionMarkUncollectible, "payment_in_flight"},
-		{"unknown stale, write-off", PaymentUnknown, "pi_1", ChargeHoldStale, ActionMarkUncollectible, ""},
-		{"unknown no hold, write-off", PaymentUnknown, "pi_1", ChargeHoldNone, ActionMarkUncollectible, ""},
-		{"unknown stale, void", PaymentUnknown, "pi_1", ChargeHoldStale, ActionVoid, "payment_in_flight"},
-		{"unknown stale, offline", PaymentUnknown, "pi_1", ChargeHoldStale, ActionRecordOfflinePayment, "payment_in_flight"},
+		{"unknown live", PaymentUnknown, "pi_1", ChargeHoldLive, "", "payment_in_flight"},
+		{"unknown stale", PaymentUnknown, "pi_1", ChargeHoldStale, "", ""},
+		{"unknown no hold", PaymentUnknown, "pi_1", ChargeHoldNone, "", ""},
 	}
 	for _, c := range cases {
 		for _, a := range actions {

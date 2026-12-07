@@ -280,7 +280,7 @@ func customerFailureReason(f PaymentFailure) string {
 // When it does move the invoice, the first report for the PaymentIntent
 // enqueues payment.failed and the customer email in the same transaction as
 // the failed stamp. The email is skipped for an invoice that is no longer
-// finalized (voided or written off during the charge).
+// finalized (voided during the charge).
 func (s *Stripe) SettleFailed(ctx context.Context, tenantID string, inv domain.Invoice, f PaymentFailure, source SettlementSource) error {
 	_, _, err := s.settleFailed(ctx, tenantID, inv, f, source)
 	return err
@@ -489,15 +489,12 @@ func (s *Stripe) StopCollection(ctx context.Context, tenantID string, inv domain
 	slog.InfoContext(ctx, "stop collection: payment intent canceled", "invoice_id", inv.ID)
 }
 
-// ExpireCheckoutSessions is StopCollection's first leg on its own, for a
-// write-off: a written-off invoice must not stay payable on a Checkout page
-// the customer still has open (ADR-110 closes self-service payment on one).
-// The write-off's transaction already closed Hardcount's claims; this expires the
-// sessions at Stripe. Best-effort, as for a void: ExpiresAt (at most an hour)
+// ExpireCheckoutSessions is StopCollection's first leg on its own: it expires
+// at Stripe the Checkout sessions still open for the invoice, so a customer
+// cannot pay it twice. Recording a payment and issuing a credit note run it
+// after their commit. Best-effort, as for a void: ExpiresAt (at most an hour)
 // bounds a session whose expire call fails, and a payment that still lands
-// settles the written-off invoice once (uncollectible -> paid). It does not
-// cancel the PaymentIntent: a write-off records that collection failed, and
-// money that still arrives is recorded (ADR-113).
+// raises the duplicate-charge alarm. It does not cancel the PaymentIntent.
 func (s *Stripe) ExpireCheckoutSessions(ctx context.Context, tenantID string, inv domain.Invoice) {
 	s.expireCheckoutSessionsBestEffort(ctx, tenantID, inv)
 }
@@ -596,7 +593,7 @@ func (s *Stripe) buildPaymentFailedHook(ctx context.Context, tenantID string, in
 	}
 	return func(tx *sql.Tx, fresh domain.Invoice) error {
 		// Only a finalized invoice asks for payment; the row under the settle
-		// lock decides. Not one voided or written off during the charge, and
+		// lock decides. Not one voided during the charge, and
 		// not an unpaid top-up, which owes nothing until it is paid.
 		if fresh.Status != domain.InvoiceFinalized {
 			return nil

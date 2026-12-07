@@ -66,10 +66,9 @@ func WebhookEventResource(eventType string) string {
 // carries the resource alone. docs/api/webhook-events.md shows the same list
 // per event, and webhook_events_doc_test.go fails when the two differ.
 var webhookEventExtras = map[string][]string{
-	EventInvoiceFinalized:           {},
-	EventInvoicePaid:                {},
-	EventInvoiceVoided:              {},
-	EventInvoiceMarkedUncollectible: {},
+	EventInvoiceFinalized: {},
+	EventInvoicePaid:      {},
+	EventInvoiceVoided:    {},
 	// recovered_from: the status the invoice was paid from (finalized,
 	// uncollectible, or draft for a top-up, which the payment issued). The
 	// invoice itself now says paid.

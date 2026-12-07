@@ -56,11 +56,6 @@ export function collectOutcome(inv: {
   }
 }
 
-// writeOffOutcome is the message after an invoice is marked uncollectible.
-export function writeOffOutcome(invoiceNumber: string): Outcome {
-  return { tone: 'success', title: `${invoiceNumber} marked uncollectible` }
-}
-
 // invoicePageOutcome is the message after an action on the invoice page. An
 // unpaid top-up is not an invoice yet, so its messages name the top-up:
 // voiding it withdraws it, and its email is its payment link. inv is the

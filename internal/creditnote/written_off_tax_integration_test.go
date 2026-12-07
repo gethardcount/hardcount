@@ -31,17 +31,17 @@ func (r *taxCalls) grossReversed(t *testing.T, total int64) int64 {
 	return sum
 }
 
-// A credit note issued on a written-off invoice reverses its own slice of tax,
-// and whatever follows reverses the rest at most once (ADR-050 amendment
-// 2026-10-23, ADR-111):
+// A credit note issued on an invoice written off on v0.12.0 or earlier
+// reverses its own slice of tax, and whatever follows reverses the rest at
+// most once (ADR-050 amendment 2026-10-23, ADR-111):
 //   - a later void reverses what no note reversed, so the invoice's tax is
 //     reversed exactly once in total;
 //   - a later payment reverses nothing more: the rest was sold and paid.
 //
 // The invoice is 100.00 with 10.00 of Stripe Tax and 30.00 of customer credits
-// applied (70.00 due). An operator drafts a 50.00 note, the invoice is written
-// off (no tax leg), then the note issues on the unpaid path: 50.00 off what is
-// asked, 70.00 due becomes 20.00, no credits displaced.
+// applied (70.00 due). An operator drafts a 50.00 note, the invoice was
+// written off (no tax leg), then the note issues on the unpaid path: 50.00 off
+// what is asked, 70.00 due becomes 20.00, no credits displaced.
 //
 // Mutations: make the void reverse the full transaction (ModeFull) → the void
 // case reverses 150.00 of gross on a 100.00 invoice; skip the note's own
@@ -69,12 +69,7 @@ func TestWrittenOff_NoteThenVoidOrPayment_TaxReversedOnce(t *testing.T) {
 			r.invSvc.SetCreditNoteTotaler(r.notes)
 
 			draft := r.draft(t, 5000)
-			if _, err := r.invSvc.MarkUncollectible(r.ctx, r.tenantID, r.inv.ID); err != nil {
-				t.Fatalf("write off: %v", err)
-			}
-			if len(rev.calls) != 0 {
-				t.Fatalf("the write-off reversed tax (%d calls), want none (ADR-111)", len(rev.calls))
-			}
+			writtenOffBefore(t, r.db, r.inv.ID)
 
 			cn, err := r.notes.Issue(r.ctx, r.tenantID, draft.ID)
 			if err != nil {

@@ -73,13 +73,14 @@ func (f *boundaryStripe) GetPaymentIntent(_ context.Context, piID string) (payme
 // An offline payment and a card charge on the same invoice, raced at the
 // Stripe call, on the real invoice store and service.
 //
-//   - While the confirm is at Stripe, the offline payment is refused, with or
-//     without the hold: the invoice itself says unknown on the PaymentIntent,
+//   - While the confirm is at Stripe under the charge's hold, the offline
+//     payment is refused: the invoice says unknown on the PaymentIntent,
 //     stamped before the confirm (ADR-137). The card's answer is then
-//     recorded. So the customer cannot pay by card and by bank transfer at
-//     the Stripe call. (With one call, an offline payment could land once the
-//     hold was cleared, and the card's success was a second payment, flagged
-//     after the fact.)
+//     recorded.
+//   - Once the hold has ended (a confirm stalled past the hold's 5 minutes),
+//     the offline payment is recorded, as on any unclear charge, and the
+//     card's answer pays nothing. A late success is flagged as a duplicate
+//     charge (unclear_charge_exits_integration_test.go).
 //   - When the offline payment lands before the stamp (the hold cleared under
 //     a stalled charger), the stamp does not apply and nothing is confirmed:
 //     the invoice keeps no PaymentIntent and paid_out_of_band.
@@ -150,7 +151,7 @@ func TestOfflinePayment_RacedWithCardChargeAtTheStripeCall(t *testing.T) {
 				t.Errorf("offline payment while the card charge is at Stripe (hold cleared: %v): err %v, want a refusal", clearHold, err)
 			}
 			if !wantRefused && err != nil {
-				t.Errorf("offline payment before the charge stamped the invoice: %v", err)
+				t.Errorf("offline payment with no charge hold: %v, want it recorded", err)
 			}
 		}
 	}
@@ -170,23 +171,21 @@ func TestOfflinePayment_RacedWithCardChargeAtTheStripeCall(t *testing.T) {
 	})
 
 	for _, c := range []struct {
-		name       string
-		res        payment.PaymentIntentResult
-		err        error
-		wantStatus domain.InvoicePaymentStatus
-		wantPI     string
+		name string
+		res  payment.PaymentIntentResult
+		err  error
 	}{
-		{"processing", payment.PaymentIntentResult{ID: "pi_oob_race_proc", Status: "processing"}, nil, domain.PaymentProcessing, "pi_oob_race_proc"},
-		{"declined", payment.PaymentIntentResult{ID: "pi_oob_race_decl"}, &payment.PaymentError{Message: "Your card was declined.", DeclineCode: "generic_decline", PaymentIntentID: "pi_oob_race_decl"}, domain.PaymentFailed, "pi_oob_race_decl"},
+		{"processing", payment.PaymentIntentResult{ID: "pi_oob_race_proc", Status: "processing"}, nil},
+		{"declined", payment.PaymentIntentResult{ID: "pi_oob_race_decl"}, &payment.PaymentError{Message: "Your card was declined.", DeclineCode: "generic_decline", PaymentIntentID: "pi_oob_race_decl"}},
 	} {
-		t.Run("hold cleared during the confirm: offline still refused, then the charge answers "+c.name, func(t *testing.T) {
-			tenantID, _, after, _ := charge(t, "oob-race-"+c.name, false, recordOffline(t, true, true), c.res, c.err)
-			if after.Status != domain.InvoiceFinalized || after.PaymentStatus != c.wantStatus || after.StripePaymentIntentID != c.wantPI || after.AmountPaidCents != 0 {
-				t.Fatalf("invoice %s/%s on %q paid %d, want finalized/%s on %s: the card's answer, and no offline payment",
-					after.Status, after.PaymentStatus, after.StripePaymentIntentID, after.AmountPaidCents, c.wantStatus, c.wantPI)
+		t.Run("hold ended during the confirm: offline recorded, then the charge answers "+c.name, func(t *testing.T) {
+			tenantID, _, after, _ := charge(t, "oob-race-"+c.name, false, recordOffline(t, true, false), c.res, c.err)
+			if after.Status != domain.InvoicePaid || after.PaymentStatus != domain.PaymentSucceeded || after.AmountPaidCents != settleDue {
+				t.Fatalf("invoice %s/%s paid %d, want the offline payment's paid/succeeded %d: the card's answer pays nothing",
+					after.Status, after.PaymentStatus, after.AmountPaidCents, settleDue)
 			}
-			if _, offline := column(t, tenantID, after.ID); offline {
-				t.Error("paid_out_of_band set although the offline payment was refused")
+			if pi, offline := column(t, tenantID, after.ID); pi != nil || !offline {
+				t.Errorf("PaymentIntent %v, paid_out_of_band %v; want NULL and true", pi, offline)
 			}
 		})
 	}
@@ -216,8 +215,7 @@ func TestOfflinePayment_RacedWithCardChargeAtTheStripeCall(t *testing.T) {
 	})
 }
 
-// release clears the invoice's charge hold, as the stale-hold sweep does
-// when Stripe shows no payment for it (ADR-127).
+// release clears the invoice's charge hold, as its end does.
 func release(t *testing.T, db *postgres.DB, ctx context.Context, tenantID, id string) {
 	t.Helper()
 	tx, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)

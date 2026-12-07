@@ -22,7 +22,7 @@ import { refundOutcome } from '@/lib/topupRefund'
 import { newRetryKeys } from '@/lib/retryKeys'
 import { pollIntervalForInvoice } from '@/lib/invoicePolling'
 import { amountInputError, dollarsToWholeCents, wholeUnits } from '@/lib/priceInput'
-import { collectOutcome, invoicePageOutcome, writeOffOutcome } from '@/lib/actionOutcomes'
+import { collectOutcome, invoicePageOutcome } from '@/lib/actionOutcomes'
 import { showOutcome } from '@/lib/outcomeToast'
 import { arrivalConfirm } from '@/lib/sellCredit'
 import { InvoiceAttention } from '@/components/InvoiceAttention'
@@ -47,7 +47,8 @@ import { StatusBadge } from '@/components/StatusBadge'
 import { cn } from '@/lib/utils'
 import { creditNoteReasonLabel } from '@/lib/status'
 import { cardLabel } from '@/lib/paymentMethodCopy'
-import { invoiceAwaitingPayment, invoiceCanCollect, invoiceDueCents, invoicePaymentInFlight, invoiceShowsCollect, openForPayment, paidFromCredit } from '@/lib/invoiceTerminal'
+import { hasUnclearCharge, invoiceAwaitingPayment, invoiceCanCollect, invoiceDueCents, invoicePaymentInFlight, invoiceShowsCollect, openForPayment, paidFromCredit } from '@/lib/invoiceTerminal'
+import { UnclearChargeWarning } from '@/components/UnclearChargeWarning'
 
 import { Button } from '@/components/ui/button'
 import { LoadError } from '@/components/LoadError'
@@ -72,7 +73,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select'
 
-import { Loader2, Mail, CreditCard, Link2, RotateCw, RotateCcw, MoreHorizontal, Download, Eye, XCircle, Receipt, AlertOctagon, History, ArrowRight, FileX, ChevronRight } from 'lucide-react'
+import { Loader2, Mail, CreditCard, Link2, RotateCw, RotateCcw, MoreHorizontal, Download, Eye, XCircle, Receipt, History, ArrowRight, FileX, ChevronRight } from 'lucide-react'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem,
   DropdownMenuSeparator, DropdownMenuTrigger,
@@ -364,7 +365,7 @@ export default function InvoiceDetailPage() {
   //   - draft (no PaymentIntent exists; diagnosis is a category error)
   //   - paid (resolved)
   //   - voided (operator cancelled — no further collection context)
-  //   - uncollectible (operator wrote off as bad debt — Stripe parity
+  //   - uncollectible (written off as bad debt on v0.12.0 — Stripe parity
   //     says further diagnosis/resolution framing contradicts the
   //     terminal decision and confuses the page)
   // Tax pending always shows (independent of status — tax can
@@ -466,12 +467,9 @@ export default function InvoiceDetailPage() {
     onError: (err) => { invalidateAll(); setShowCollectConfirm(false); showApiError(err, "Couldn't charge") },
   })
 
-  // Stripe-parity operator actions on finalized / uncollectible invoices.
-  // markUncollectibleMutation halts collection + flips status to bad debt.
   // recordPaymentMutation accepts an operator-recorded out-of-band payment
-  // (cheque, wire, cash) — works on both finalized-unpaid AND uncollectible
-  // (the Stripe "we wrote it off but they paid after all" recovery path).
-  const [showMarkUncollectibleConfirm, setShowMarkUncollectibleConfirm] = useState(false)
+  // (cheque, wire, cash), on an unpaid invoice or one written off on
+  // v0.12.0 or earlier.
   const [showRecordPaymentDialog, setShowRecordPaymentDialog] = useState(false)
   const [recordPaymentNote, setRecordPaymentNote] = useState('')
 
@@ -490,15 +488,6 @@ export default function InvoiceDetailPage() {
     if (confirm === 'record') setShowRecordPaymentDialog(true)
     setSearchParams(p => { p.delete('next'); return p }, { replace: true })
   }, [next, invoice, customer, setSearchParams])
-  const markUncollectibleMutation = useMutation({
-    mutationFn: () => api.markInvoiceUncollectible(id!),
-    onSuccess: () => {
-      invalidateAll()
-      setShowMarkUncollectibleConfirm(false)
-      showOutcome(writeOffOutcome(invoice?.invoice_number ?? ''))
-    },
-    onError: (err) => showApiError(err, 'Failed to mark uncollectible'),
-  })
   const recordPaymentMutation = useMutation({
     mutationFn: () => api.recordOfflineInvoicePayment(id!, { note: recordPaymentNote.trim() || undefined }),
     onSuccess: () => {
@@ -600,13 +589,14 @@ export default function InvoiceDetailPage() {
   const noSeller = sellerMissing(invoice, settings, settingsLoaded)
   const dates = issueDates(invoice, (iso) => formatInvoiceDate(iso, invoice.billing_timezone))
   const notice = pickInvoiceNotice(invoice)
-  // The two recovery items in the actions menu. Record offline payment also
-  // serves a write-off (ADR-110: money that already arrived is recorded).
-  // Mark uncollectible is also shown while a charge is unclear (payment_status
-  // unknown: Stripe has not confirmed the charge yet), the one action allowed
-  // then.
-  const showRecordOffline = invoiceCanCollect(invoice) || invoice.status === 'uncollectible'
-  const showMarkUncollectible = invoiceAwaitingPayment(invoice)
+  // Void and Record payment are the exits of a card charge Stripe has not
+  // answered; their confirms say that a payment Stripe takes after all is
+  // flagged to refund (UnclearChargeWarning).
+  const unclearCharge = hasUnclearCharge(invoice)
+  // Record payment also serves an invoice written off on v0.12.0 or earlier
+  // (ADR-110: money that already arrived is recorded).
+  const showRecordOffline = invoiceCanCollect(invoice) || invoice.status === 'uncollectible' ||
+    (unclearCharge && invoice.status === 'finalized')
   const showRetryTax = invoice.status === 'draft' && !!invoice.tax_calculation_id && !invoice.tax_transaction_id
   // Hidden on a draft (not issued yet) and a voided invoice (cancelled), and
   // while the payment is unresolved: the server refuses all three, because
@@ -742,9 +732,8 @@ export default function InvoiceDetailPage() {
               convention for destructive actions in menus).
 
               Items are grouped by intent:
-                1. Recovery / state-change (Record payment, Mark
-                   Uncollectible) — operator drives the invoice
-                   toward a terminal state.
+                1. Recovery / state-change (Record payment) — operator
+                   drives the invoice toward a terminal state.
                 2. Customer-facing (Email, Copy Link, Rotate) —
                    surfaces or sends to the customer.
                 3. Document (Preview PDF, Download PDF, Issue Credit) —
@@ -778,19 +767,7 @@ export default function InvoiceDetailPage() {
                   {words.recordPayment}
                 </DropdownMenuItem>
               )}
-              {/* Mark uncollectible is also offered while a charge is unclear
-                  (payment_status unknown: Stripe has not confirmed the charge
-                  yet). It is the one action the server allows then, once the
-                  charge's hold has ended: for a customer who paid another way,
-                  and the exit when Stripe cannot be asked. A payment that is
-                  processing is excluded. */}
-              {showMarkUncollectible && (
-                <DropdownMenuItem onClick={() => setShowMarkUncollectibleConfirm(true)} disabled={acting} className="text-amber-700 dark:text-amber-400">
-                  <AlertOctagon size={14} className="mr-2" />
-                  Mark uncollectible
-                </DropdownMenuItem>
-              )}
-              {(showRetryTax || showRecordOffline || showMarkUncollectible) && <DropdownMenuSeparator />}
+              {(showRetryTax || showRecordOffline) && <DropdownMenuSeparator />}
 
               {showEmailInvoice && (
                 <DropdownMenuItem onClick={() => setShowEmailModal(true)} disabled={acting}>
@@ -855,12 +832,11 @@ export default function InvoiceDetailPage() {
                 </DropdownMenuItem>
               )}
 
-              {/* Refused while the payment is unresolved: voiding an invoice
-                  whose charge may have succeeded would annul something that was
-                  in fact paid. Mark uncollectible stays available above: it is
-                  the one action allowed while a charge is unclear (unknown). */}
+              {/* Refused while a payment is processing: voiding an invoice
+                  whose charge may succeed would annul something that is about
+                  to be paid. An unclear charge (unknown) may be voided. */}
               {invoice.status !== 'voided' && invoice.status !== 'paid' &&
-                invoicePaymentInFlight(invoice) === null && (
+                (invoicePaymentInFlight(invoice) === null || unclearCharge) && (
                 <>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
@@ -1676,8 +1652,8 @@ export default function InvoiceDetailPage() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Void Confirm — short: what voiding does, then the one choice an
-          operator most often gets wrong (void vs mark uncollectible). */}
+      {/* Void Confirm — short: what voiding does, and on an unclear charge
+          what becomes of a payment Stripe takes after all. */}
       <TypedConfirmDialog
         open={showVoidConfirm && !unpaidTopup}
         onOpenChange={setShowVoidConfirm}
@@ -1688,34 +1664,7 @@ export default function InvoiceDetailPage() {
         onConfirm={() => voidMutation.mutate()}
         loading={voidMutation.isPending}
       >
-        {invoice.status !== 'uncollectible' && (
-          <p className="text-xs text-muted-foreground">
-            Void is for an invoice created by mistake. If the customer didn&apos;t pay, mark it uncollectible instead.
-          </p>
-        )}
-      </TypedConfirmDialog>
-
-      {/* Mark Uncollectible Confirm — Stripe-parity bad-debt write-off.
-          Distinct from Void: invoice stays on the books, halts
-          collection, no credits reversed, no PaymentIntent cancelled.
-          Subscription stays active (operator decides separately). */}
-      <TypedConfirmDialog
-        open={showMarkUncollectibleConfirm}
-        onOpenChange={setShowMarkUncollectibleConfirm}
-        title="Mark invoice uncollectible"
-        description="Records this invoice as bad debt. The invoice stays on the books for audit, and no further collection is attempted. If the payment provider later confirms the charge did go through, the invoice still settles as paid on its own."
-        confirmWord="WRITE OFF"
-        confirmLabel="Mark uncollectible"
-        onConfirm={() => markUncollectibleMutation.mutate()}
-        loading={markUncollectibleMutation.isPending}
-      >
-        {subscription && (
-          <p className="text-xs text-muted-foreground">
-            {subscription.status === 'canceled'
-              ? 'The subscription is canceled, so writing off this invoice changes nothing about future billing.'
-              : 'The subscription keeps billing and charging as normal. Writing off this invoice does not stop the next one.'}
-          </p>
-        )}
+        <UnclearChargeWarning invoice={invoice} />
       </TypedConfirmDialog>
 
       {/* Rotate public-token Confirm — defensive affordance for when the
@@ -1759,6 +1708,7 @@ export default function InvoiceDetailPage() {
                     (cheque, wire, cash). The full {formatCents(invoiceDueCents(invoice), invoice.currency)} is
                     recorded as paid.</>}
               </p>
+              <UnclearChargeWarning invoice={invoice} />
               {/* The unreconciled consequence, stated BEFORE the operator
                   commits. Deliberately not a block — the money already
                   arrived, and refusing to record it would only make the books

@@ -1,6 +1,6 @@
 # ADR-113: Nothing charges a written-off invoice
 
-**Status:** Accepted (2026-08-06)
+**Status:** Accepted (2026-08-06; amended 2026-12-07: no new write-offs)
 **Supersedes:** the 2026-08-05 amendment of
 [ADR-110](110-written-off-invoices-close-self-service-payment.md) ("the
 limitation is closed, by charging in place") — charge-in-place recovery is
@@ -110,3 +110,12 @@ machinery — the mismatch ADR-111 spent an arc cleaning up.
   just reverting a commit — `TestManualCollectClaim_RefusesWrittenOff` and
   `TestManualCollectClaim_RefusalIsStatusNotGates` pin the refusal in real
   Postgres and are mutation-verified against exactly that revert.
+
+## Amendment 2026-12-07: invoices are no longer written off
+
+The write-off route (`POST /v1/invoices/{id}/mark-uncollectible`), its
+dashboard action and the `invoice.marked_uncollectible` event are removed;
+migration 00280 takes the event off webhook endpoints. Nothing moves an
+invoice to `uncollectible` now. An invoice written off on v0.12.0 or earlier
+keeps its status and can still be paid or voided, so the rules above for it
+stay in force. To stop collecting an invoice, void it.

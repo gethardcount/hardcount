@@ -10,14 +10,12 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// TestInFlightGuards pins the in-flight payment guards on the three operator
-// status-mutation paths (Void, MarkUncollectible, RecordOfflinePayment). A
-// charge "in flight" (payment_status processing/unknown) may still succeed, so
-// mutating the invoice now strands captured money on a voided invoice, reverses
-// tax on a sale that completes (under-remit), or double-collects an offline
-// payment. All three must reject with ErrInvalidState (→409) while in flight,
-// and must still allow the legitimate non-in-flight states. Stripe enforces the
-// same open-payment rule.
+// TestInFlightGuards pins the in-flight payment guards on the two operator
+// paths that settle what is owed (Void, RecordOfflinePayment). A processing
+// payment may still succeed, so both reject with ErrInvalidState (→409). An
+// unknown one is allowed: the exits for a charge Stripe cannot be asked
+// about (ADR-137). This fake has no charge hold; the live-hold refusal is
+// pinned against Postgres in charge_hold_guard_integration_test.go.
 func TestInFlightGuards(t *testing.T) {
 	ctx := context.Background()
 
@@ -42,50 +40,24 @@ func TestInFlightGuards(t *testing.T) {
 		return svc, inv.ID
 	}
 
-	inFlight := []domain.InvoicePaymentStatus{domain.PaymentProcessing, domain.PaymentUnknown}
+	t.Run("Void rejected when processing", func(t *testing.T) {
+		svc, id := finalized(domain.PaymentProcessing)
+		if _, err := svc.Void(ctx, "t1", id); !errors.Is(err, errs.ErrInvalidState) {
+			t.Fatalf("want ErrInvalidState (→409), got %v", err)
+		}
+	})
+	t.Run("RecordOfflinePayment rejected when processing", func(t *testing.T) {
+		svc, id := finalized(domain.PaymentProcessing)
+		if _, err := svc.RecordOfflinePayment(ctx, "t1", id, "Cheque #1"); !errors.Is(err, errs.ErrInvalidState) {
+			t.Fatalf("want ErrInvalidState, got %v", err)
+		}
+	})
 
-	for _, ps := range inFlight {
-		t.Run("Void rejected when "+string(ps), func(t *testing.T) {
-			svc, id := finalized(ps)
-			if _, err := svc.Void(ctx, "t1", id); !errors.Is(err, errs.ErrInvalidState) {
-				t.Fatalf("Void on %s: want ErrInvalidState (→409), got %v", ps, err)
-			}
-		})
-		t.Run("MarkUncollectible rejected when "+string(ps), func(t *testing.T) {
-			if ps == domain.PaymentUnknown {
-				// The deliberate carve-out: an unclear charge can be written
-				// off, for a customer who paid another way. It moves no money,
-				// and a late webhook still marks the invoice paid.
-				// domain.TestPaymentBlocksAction_Matrix covers it.
-				t.Skip("an unclear charge is deliberately write-off-able")
-			}
-			svc, id := finalized(ps)
-			if _, err := svc.MarkUncollectible(ctx, "t1", id); !errors.Is(err, errs.ErrInvalidState) {
-				t.Fatalf("MarkUncollectible on %s: want ErrInvalidState, got %v", ps, err)
-			}
-		})
-		t.Run("RecordOfflinePayment rejected when "+string(ps), func(t *testing.T) {
-			svc, id := finalized(ps)
-			if _, err := svc.RecordOfflinePayment(ctx, "t1", id, "Cheque #1"); !errors.Is(err, errs.ErrInvalidState) {
-				t.Fatalf("RecordOfflinePayment on %s: want ErrInvalidState, got %v", ps, err)
-			}
-		})
-	}
-
-	// The guard must NOT block legitimate non-in-flight states. A finalized
-	// invoice still pending (no charge open) and a failed charge are both
-	// voidable / markable / offline-recordable.
-	for _, ps := range []domain.InvoicePaymentStatus{domain.PaymentPending, domain.PaymentFailed} {
+	for _, ps := range []domain.InvoicePaymentStatus{domain.PaymentPending, domain.PaymentFailed, domain.PaymentUnknown} {
 		t.Run("Void allowed when "+string(ps), func(t *testing.T) {
 			svc, id := finalized(ps)
 			if _, err := svc.Void(ctx, "t1", id); err != nil {
 				t.Fatalf("Void on %s should be allowed, got %v", ps, err)
-			}
-		})
-		t.Run("MarkUncollectible allowed when "+string(ps), func(t *testing.T) {
-			svc, id := finalized(ps)
-			if _, err := svc.MarkUncollectible(ctx, "t1", id); err != nil {
-				t.Fatalf("MarkUncollectible on %s should be allowed, got %v", ps, err)
 			}
 		})
 		t.Run("RecordOfflinePayment allowed when "+string(ps), func(t *testing.T) {
@@ -97,7 +69,7 @@ func TestInFlightGuards(t *testing.T) {
 	}
 
 	// Guard precedence: the in-flight check sits BEFORE reverseInvoiceTax, so a
-	// blocked Void/MarkUncollectible must NOT have fired a tax reversal.
+	// blocked Void must NOT have fired a tax reversal.
 	t.Run("blocked Void does not reverse tax", func(t *testing.T) {
 		store := newMemStore()
 		svc := NewService(store, nil, newMemNumberer())

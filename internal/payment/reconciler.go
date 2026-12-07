@@ -43,6 +43,9 @@ type ReconcileInvoiceStore interface {
 	// full) back where a charge picks it up, with no customer email; reason
 	// goes on the attempt's row (ADR-137).
 	EndAttemptWithoutPayment(ctx context.Context, tenantID, id, paymentIntentID, reason string) (domain.InvoicePaymentStatus, bool, error)
+	// EndAttemptAfterOfflinePayment closes the open attempt of an invoice paid
+	// out of band with Stripe's final answer, leaving the invoice as it is.
+	EndAttemptAfterOfflinePayment(ctx context.Context, tenantID, invoiceID, paymentIntentID string, outcome domain.ChargeAttemptOutcome, reason, declineCode string) (bool, error)
 	// The stale-hold sweep's reads and writes (ADR-127, ADR-137). Required,
 	// not optional: a stale hold blocks every charge and the irreversible
 	// actions, and this sweep is the only thing that clears one.
@@ -292,6 +295,10 @@ func (r *Reconciler) reconcileOne(ctx context.Context, inv domain.Invoice) (bool
 		return false, fmt.Errorf("get payment intent %s: %w", inv.StripePaymentIntentID, err)
 	}
 
+	if inv.Status == domain.InvoicePaid && inv.PaidOutOfBand {
+		return r.reconcileAfterOfflinePayment(ctx, inv, res)
+	}
+
 	switch res.Status {
 	case "succeeded":
 		// A payment that succeeded pays the invoice, whichever of this sweep
@@ -372,6 +379,44 @@ func (r *Reconciler) reconcileOne(ctx context.Context, inv domain.Invoice) (bool
 	}
 }
 
+// reconcileAfterOfflinePayment acts on Stripe's answer for the charge an
+// operator left open by recording an offline payment while it was unclear. A
+// success is a second payment: settle flags it payment.duplicate_charge, as
+// the webhook does. A decline or a cancel took nothing, and a charge that
+// never finished is canceled first, so a confirm arriving later takes
+// nothing. Each final answer closes the attempt, and the sweep stops reading
+// it; any other status is stamped and read again next run. The invoice stays
+// as the operator left it.
+func (r *Reconciler) reconcileAfterOfflinePayment(ctx context.Context, inv domain.Invoice, res PaymentIntentResult) (bool, error) {
+	outcome, reason := domain.ChargeAttemptFailed, "reconciled: "+res.Status
+	switch res.Status {
+	case "succeeded":
+		// Closed only once settle reached the settlement primitive. It skips
+		// when its re-read of the invoice fails: the listed row names this
+		// PaymentIntent, so it looks settled by it.
+		settled, err := r.settle(ctx, inv, res.ID, res.AmountReceivedCents, res.Purpose, "", terminalSucceeded, res.Status, "", "", "")
+		if err != nil || !settled {
+			return false, err
+		}
+		outcome, reason = domain.ChargeAttemptSucceeded, ""
+	case "canceled", "requires_payment_method":
+	case "requires_confirmation", "requires_action", "requires_capture":
+		if err := r.client.CancelPaymentIntent(ctx, res.ID); err != nil {
+			r.recordSync(ctx, inv, res.Status)
+			return false, fmt.Errorf("cancel unfinished payment intent %s: %w", res.ID, err)
+		}
+		reason = "reconciled: canceled"
+	default:
+		r.recordSync(ctx, inv, res.Status)
+		return false, nil
+	}
+	ended, err := r.invoices.EndAttemptAfterOfflinePayment(ctx, inv.TenantID, inv.ID, res.ID, outcome, reason, res.DeclineCode)
+	if err != nil || !ended {
+		r.recordSync(ctx, inv, res.Status)
+	}
+	return ended, err
+}
+
 // settleDeclined reports a PaymentIntent that asked a bank and took no money
 // (declined, or canceled after a decline) through the settlement primitive,
 // as the webhook does. The PI purpose travels with the report: it marks a
@@ -434,12 +479,15 @@ func (r *Reconciler) settle(ctx context.Context, inv domain.Invoice, piID string
 	if got, gerr := r.invoices.Get(ctx, inv.TenantID, inv.ID); gerr == nil {
 		fresh = got
 	}
-	// Already settled by another path during the round-trip — the webhook won;
-	// skip to avoid a duplicate receipt (succeeded) or a duplicate
-	// payment-failed email (failed).
-	if fresh.Status == domain.InvoicePaid ||
+	// Already settled by this PaymentIntent during the round-trip — the
+	// webhook won; skip to avoid a duplicate receipt (succeeded) or a
+	// duplicate payment-failed email (failed). An invoice settled another way
+	// (an offline payment, another charge) goes on to the settlement
+	// primitive: a success is flagged as a second payment, and a decline on a
+	// paid invoice is ignored.
+	if fresh.StripePaymentIntentID == piID && (fresh.Status == domain.InvoicePaid ||
 		fresh.PaymentStatus == domain.PaymentSucceeded ||
-		fresh.PaymentStatus == domain.PaymentFailed {
+		fresh.PaymentStatus == domain.PaymentFailed) {
 		// Record the observation even though nothing settles: this was the one
 		// return on the sweep path that wrote nothing, and a row that keeps
 		// re-entering the LIMITed queue with provider_synced_at NULL heads it

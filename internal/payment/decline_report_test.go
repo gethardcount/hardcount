@@ -106,8 +106,7 @@ func TestChargeFailure_NoPaymentIntent_StampedNotAnnounced(t *testing.T) {
 	}
 }
 
-// A void or write-off can land during the charge (neither takes the charge
-// lease). The decline is recorded, but the customer is not asked to pay an
+// A void can land during the charge (it does not take the charge lease). The decline is recorded, but the customer is not asked to pay an
 // invoice that is no longer owed.
 func TestChargeDecline_InvoiceVoidedDuringCall_NoEmail(t *testing.T) {
 	invoices := newMockInvoiceUpdater()

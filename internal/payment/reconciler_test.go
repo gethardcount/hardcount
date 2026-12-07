@@ -36,6 +36,10 @@ func (m *mockReconcileStore) EndAttemptWithoutPayment(context.Context, string, s
 	return "", false, nil
 }
 
+func (m *mockReconcileStore) EndAttemptAfterOfflinePayment(context.Context, string, string, string, domain.ChargeAttemptOutcome, string, string) (bool, error) {
+	return false, nil
+}
+
 func (m *mockReconcileStore) StampChargeOutcome(_ context.Context, _, id string, _ int64, _ domain.InvoicePaymentStatus, _, _ string) (domain.Invoice, bool, error) {
 	if inv, ok := m.byID[id]; ok {
 		return *inv, false, nil

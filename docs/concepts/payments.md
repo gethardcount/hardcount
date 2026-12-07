@@ -135,13 +135,20 @@ already names the payment, so Hardcount can look it up.
   and the reconciler frees it for the next charge without asking Stripe, on
   the first billing run at least 15 minutes after the charge began.
 
-While a payment is `processing` or `unknown`, Hardcount refuses to void the
-invoice, to record a payment on it or to issue a credit note on it, and the
-hosted invoice page offers no **Pay**. So the customer cannot pay twice, and
-money cannot arrive on an invoice that no longer asks for it. That includes
-the moment a charge is running. It also refuses to write off a `processing`
-payment. An `unknown` one can be written off once no charge holds the
-invoice, 5 minutes after the charge began.
+While a payment is `processing` or `unknown`, Hardcount refuses to charge
+the invoice again or to issue a credit note on it, and the hosted invoice
+page offers no **Pay**. It refuses to void the invoice or record a payment
+on it while the payment is `processing`, or while a charge holds the
+invoice. So the customer cannot pay twice, and money cannot arrive on an
+invoice that no longer asks for it. That includes the moment a charge is
+running.
+
+An invoice whose payment is `unknown` can be voided, or take a recorded
+payment, once no charge holds it, 5 minutes after the charge began: for a
+customer who paid another way, or a charge Stripe can never be asked about. If Stripe
+took that payment after all, it does not pay the invoice. Hardcount flags
+it for you to refund: `payment.received_on_voided_invoice` after a void,
+`payment.duplicate_charge` after a recorded payment.
 
 More: [Card payment failure handling](../payments.md), every case in
 detail.

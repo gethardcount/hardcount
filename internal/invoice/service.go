@@ -72,8 +72,8 @@ type CreditNoteTotaler interface {
 }
 
 // stepsBudget bounds the steps after a commit that run on a context their
-// caller cannot cancel: a tax retry's, an offline payment's, a void's and a
-// write-off's. It is above three Stripe calls at their limit (3 × 92s), so a
+// caller cannot cancel: a tax retry's, an offline payment's and a void's.
+// It is above three Stripe calls at their limit (3 × 92s), so a
 // call that can still succeed is not cut.
 const stepsBudget = 5 * time.Minute
 
@@ -201,8 +201,8 @@ type Service struct {
 	currencyFacts  CustomerCurrencyFacts
 	audit          AuditLogger
 	// collectionStopper is AfterVoid's Stripe leg. It also expires the
-	// Checkout sessions after an offline payment and after a write-off. Only
-	// a test leaves it unwired.
+	// Checkout sessions after an offline payment. Only a test leaves it
+	// unwired.
 	collectionStopper PaymentCanceler
 	// invoiceEmailOff is true when this server cannot send email at all
 	// (SMTP_HOST unset), so the collector's invoice email for an invoice no
@@ -236,7 +236,7 @@ func (s *Service) SetSetupLinkCopyConfigured(configured bool) { s.setupLinkCopyO
 
 // SetCollectionStopper wires the Stripe leg every committed void runs
 // (AfterVoid): expire the invoice's live Checkout sessions, then cancel its
-// PaymentIntent. A committed write-off runs the session expiry alone.
+// PaymentIntent. A committed offline payment runs the session expiry alone.
 // Satisfied by *payment.Stripe.
 func (s *Service) SetCollectionStopper(p PaymentCanceler) { s.collectionStopper = p }
 
@@ -1791,32 +1791,33 @@ func voidRefusal(inv domain.Invoice) error {
 	if inv.Status == domain.InvoiceVoided {
 		return errs.InvalidState("invoice is already voided")
 	}
-	// A charge in flight (processing/unknown) may still succeed: voiding now
-	// would strand captured money on a voided invoice and reverse tax on a
-	// sale that completes. Block until the charge reaches a terminal state —
-	// the reconciler resolves it, then the void can proceed. Stripe enforces
-	// the same rule ("you can't void an invoice with open payments"). Checked
-	// before any tax reversal can fire.
+	// A processing payment may still succeed: voiding now would strand
+	// captured money on a voided invoice and reverse tax on a sale that
+	// completes, so the void waits for its outcome. An unknown one is
+	// allowed once its charge hold has ended (the live hold is checked under
+	// the row lock): it is the exit for a charge Stripe cannot be asked
+	// about. A payment Stripe took after all is flagged
+	// (payment.received_on_voided_invoice) and owed back. Checked before any
+	// tax reversal can fire.
 	if b := domain.PaymentBlocksAction(inv, domain.ActionVoid); b.Blocked {
 		return errs.InvalidState(b.Message).WithCode(b.Code)
 	}
 	return nil
 }
 
-// refuseWhileChargeHeld is the payment-state refusal for void, write-off and
-// offline payment, run on the row read under the row lock in tx. Beyond
+// refuseWhileChargeHeld is the payment-state refusal for void and offline
+// payment, run on the row read under the row lock in tx. Beyond
 // PaymentBlocksAction it refuses while a charge holds the invoice: a charge
 // between its claim and its outcome leaves payment_status 'pending' or
-// 'failed' and writes only the hold, so without this the three actions went
+// 'failed' and writes only the hold, so without this both actions went
 // through while Stripe could be taking the money — a charge then succeeding
 // on a voided invoice, or a customer paying twice after an offline payment
 // (#975, ADR-059 amendment).
 //
-// Since ADR-127 a stale hold refuses void and offline payment too, until the
-// stale-hold sweep clears it at the next billing tick at least ten minutes
-// after it ended; an operator waits up to that long after a charge that
-// stopped before confirming. Write-off stays allowed on a stale hold (see
-// domain.PaymentBlocksActionHeld).
+// Since ADR-127 a stale hold on a 'pending' or 'failed' invoice refuses them
+// too, until the stale-hold sweep clears it at the next billing tick at
+// least ten minutes after it ended; an operator waits up to that long after
+// a charge that stopped before confirming (domain.PaymentBlocksActionHeld).
 func (s *Service) refuseWhileChargeHeld(ctx context.Context, tx *sql.Tx, locked domain.Invoice, action domain.InvoiceAction) error {
 	state, err := s.store.ChargeHeldTx(ctx, tx, locked.ID)
 	if err != nil {
@@ -1900,134 +1901,14 @@ func (s *Service) AfterVoid(ctx context.Context, tenantID string, voided domain.
 	if s.collectionStopper != nil {
 		s.collectionStopper.StopCollection(ctx, tenantID, voided)
 	}
-	// Invoice-stable reversal reference (inv_taxrev_<id>). Void permits an
-	// `uncollectible` source (annulling a bad debt is a legitimate operator
-	// action), and MarkUncollectible already reversed the tax under THIS same
-	// reference — so reusing it dedups at Stripe (same reference + idempotency
-	// key) and the tax is reversed exactly once. Pre-fix this used inv_void_<id>,
-	// a distinct reference that did NOT dedup → uncollectible-then-void reversed
-	// the tax twice → tenant under-remitted (ADR-056 follow-up / product audit G1).
+	// Invoice-stable reversal reference (inv_taxrev_<id>): every reversal of
+	// the invoice uses it, so a retry dedups at Stripe (same reference and
+	// idempotency key) and the tax is reversed exactly once. Void also takes
+	// an invoice written off before write-offs were removed, whose tax a
+	// write-off never reversed (ADR-111).
 	// Best-effort post-commit: a failure here is logged ERROR and recovered by
 	// RetryPendingTaxReversal, so the return is deliberately ignored.
 	_ = s.reverseInvoiceTax(ctx, tenantID, voided, "inv_taxrev_"+voided.ID)
-}
-
-// MarkUncollectible flips a finalized-but-unpaid invoice to
-// status='uncollectible'. Stripe-standard semantics: the operator
-// acknowledges the receivable won't be collected; the invoice stays
-// in financial reporting but no further collection is attempted.
-// Distinct from Void, which annuls the invoice.
-//
-// Refuses paid (collected — credit note instead) and already
-// uncollectible (idempotent) states. Voided is allowed to transition
-// only one direction (voided is terminal), so this errors on it too.
-func (s *Service) MarkUncollectible(ctx context.Context, tenantID, id string) (domain.Invoice, error) {
-	inv, err := s.store.Get(ctx, tenantID, id)
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	switch inv.Status {
-	case domain.InvoicePaid:
-		return domain.Invoice{}, errs.InvalidState("cannot mark paid invoice uncollectible — issue a credit note instead")
-	case domain.InvoiceVoided:
-		return domain.Invoice{}, errs.InvalidState("cannot mark voided invoice uncollectible — void is terminal")
-	case domain.InvoiceUncollectible:
-		return domain.Invoice{}, errs.InvalidState("invoice is already uncollectible")
-	}
-	// A write-off is refused while a payment is processing, and while a
-	// charge holds the invoice (live, or stale and waiting for the stale-hold
-	// sweep). MarkPaid IS allowed from uncollectible (the "wrote it off but
-	// paid after all" recovery), so reversing the tax and writing off while a
-	// charge is being sent would reverse the tax of a sale that is then
-	// collected. Stripe enforces the same ("can't mark uncollectible with open
-	// payments"). The guard sits BEFORE reverseInvoiceTax.
-	//
-	// It is allowed on any 'unknown' invoice once its hold has ended
-	// (ADR-137): the charge's result is not known, and writing off is the
-	// action for a customer who paid another way, or for a payment Stripe
-	// cannot be asked about. It is safe in a way voiding is not: it moves no
-	// money, and a payment the unknown sweep or a webhook finds later still
-	// settles the invoice (uncollectible to paid, audited as recovered_from).
-	// Void stays refused because a voided-then-succeeded invoice is a
-	// contradiction, and RecordOfflinePayment because it would label a card
-	// charge as out-of-band.
-	if b := domain.PaymentBlocksAction(inv, domain.ActionMarkUncollectible); b.Blocked {
-		return domain.Invoice{}, errs.InvalidState(b.Message).WithCode(b.Code)
-	}
-
-	// Re-run under the row lock, with the charge hold: the check above read
-	// the invoice before the lock, and a charge can claim it in between
-	// (#975). A live hold refuses; an 'unknown' invoice whose hold has ended
-	// passes, and so does a pending or failed one whose hold is stale
-	// (ADR-127). Writing off moves no money. On an 'unknown' invoice a payment
-	// the unknown sweep finds later still settles it; a stale hold on a
-	// pending or failed one confirmed nothing (domain.PaymentBlocksActionHeld).
-	updated, err := s.store.UpdateStatusWithReversalPrior(ctx, tenantID, id, domain.InvoiceUncollectible, func(tx *sql.Tx, locked domain.Invoice) error {
-		return s.refuseWhileChargeHeld(ctx, tx, locked, domain.ActionMarkUncollectible)
-	})
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-
-	// Reverse the upstream tax transaction AFTER the status flip commits —
-	// mirrors Void (ADR-056). Flipping first means a status-write failure leaves
-	// the invoice 'finalized' with NO upstream reversal fired (no orphaned
-	// Stripe side effect on a still-collectible invoice); a reversal failure
-	// post-flip leaves the row 'uncollectible' with tax_reversed_at NULL, which
-	// RetryPendingTaxReversal then recovers. Remaining un-reversed portion only
-	// (see reverseInvoiceTax). Jurisdictional caveat — bad-debt VAT relief rules
-	// vary (EU permits reclaim under specific conditions; US sales tax varies by
-	// state). We follow Stripe's default behaviour and let tenants whose
-	// jurisdiction requires the tax to stay re-commit manually. The reversal
-	// NO TAX LEG (ADR-111). A write-off changes who PAID, not what was SOLD:
-	// the service was delivered, the invoice was correct, and the tax was
-	// correctly reported on accrual. The entry is Dr bad debt / Cr AR.
-	//
-	// Reversing here would under-remit: an operator writes off an invoice whose
-	// charge is unclear ('unknown', allowed once its hold has ended), the
-	// reversal fires, then the unknown sweep or a webhook finds the charge
-	// succeeded at Stripe and markPaidReportingTransition settles
-	// uncollectible -> paid — leaving a PAID invoice whose tax is un-reported
-	// and nothing to re-report it. The in-flight guard above catches only the
-	// payment already moving at write-off time, not the one that arrives later.
-	//
-	// Recovering tax remitted on an uncollected debt is BAD-DEBT RELIEF: a
-	// separate claim conditioned on facts Hardcount does not hold (UK: 6 months
-	// overdue AND written off to a separate bad-debt account; CA/NY/TX: charged
-	// off for federal income tax purposes). Claiming it at write-off time is
-	// premature by construction. It is the tenant's claim to make.
-	//
-	// Void and credit note still reverse — see reverseInvoiceTax. That
-	// asymmetry is the decision: they change what was supplied; this does not.
-
-	// The write-off has committed, and its transaction queued
-	// invoice.marked_uncollectible (the store's statusChangedTx). The legs
-	// below run on when the caller's context ends (an API timeout, a client
-	// disconnect), as in AfterVoid. The audit row
-	// goes first: it is a local write, and the Stripe expiry after it can take
-	// as long as Stripe does.
-	ctx, cancel := run.Detach(ctx, stepsBudget)
-	defer cancel()
-
-	if s.audit != nil {
-		_ = s.audit.Log(ctx, tenantID, domain.AuditActionUpdate, "invoice", updated.ID, updated.InvoiceNumber, map[string]any{
-			"action":           "marked_uncollectible",
-			"customer_id":      updated.CustomerID,
-			"amount_due_cents": updated.AmountDueCents,
-			"currency":         updated.Currency,
-		})
-	}
-
-	// Stop the invoice being payable on a Checkout page the customer still has
-	// open: the flip above closed Hardcount's claims in its transaction, and this
-	// expires the sessions at Stripe, the same call and handling a void uses
-	// (AfterVoid). Best-effort: a session whose expiry fails ends at its
-	// ExpiresAt (at most an hour after it opened); a payment through it
-	// settles the invoice once.
-	if s.collectionStopper != nil {
-		s.collectionStopper.ExpireCheckoutSessions(ctx, tenantID, updated)
-	}
-	return updated, nil
 }
 
 // RecordOfflinePayment is the operator-driven Stripe-parity offline-
@@ -2036,14 +1917,12 @@ func (s *Service) MarkUncollectible(ctx context.Context, tenantID, id string) (d
 // or any out-of-band collection. Mirrors Stripe's "Pay outside of
 // Stripe" / paid_out_of_band=true affordance.
 //
-// Allowed source states: finalized (any payment_status that isn't
-// already succeeded or in flight — i.e. not processing/unknown) AND
-// uncollectible (the Stripe-parity recovery transition — "we wrote it
-// off but the customer paid after all"). Rejects paid (idempotent —
-// nothing to do), voided (terminal), and in-flight charges (an
-// ambiguous "unknown" charge may have actually succeeded at Stripe, so
-// recording an offline payment on top risks double-collection once the
-// reconciler resolves it).
+// Allowed source states: finalized, and uncollectible (an invoice written
+// off before write-offs were removed, whose customer paid after all).
+// Rejects paid (nothing to do), voided (terminal), a processing payment,
+// and a charge that holds the invoice. An 'unknown' payment is allowed once
+// its hold has ended, for a customer who paid another way: a card payment
+// Stripe took after all is flagged as payment.duplicate_charge, to refund.
 //
 // note is a short operator memo persisted in the audit metadata
 // (e.g. "Cheque #1234", "Wire 2026-05-20"). Not surfaced in

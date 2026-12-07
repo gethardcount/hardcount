@@ -123,7 +123,7 @@ func goldenWebhookData(t *testing.T, eventType string) map[string]any {
 	t.Helper()
 	anomaly := map[string]any{"incoming_payment_intent_id": "pi_second", "captured_cents": int64(10825)}
 	switch eventType {
-	case EventInvoiceFinalized, EventInvoicePaid, EventInvoiceVoided, EventInvoiceMarkedUncollectible,
+	case EventInvoiceFinalized, EventInvoicePaid, EventInvoiceVoided,
 		EventPaymentSucceeded, EventPaymentFailed:
 		return InvoiceWebhookData(goldenInvoice(), nil)
 	case EventInvoicePaymentRecorded:

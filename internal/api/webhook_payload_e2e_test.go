@@ -205,11 +205,18 @@ func TestE2E_WebhookPayloads_InvoicePaymentPaymentMethod(t *testing.T) {
 	got = events.next("void", domain.EventInvoiceVoided)
 	checkEventResource(t, "invoice.voided", got[domain.EventInvoiceVoided], getInvoice(idD))
 
-	// A write-off, then the money arrives offline.
+	// An invoice written off on v0.12.0, then the money arrives offline.
 	idE := newInvoice("Written off", 2500)
-	call("POST", "/v1/invoices/"+idE+"/mark-uncollectible", flowReq{}).want(t, 200, "mark uncollectible")
-	got = events.next("mark uncollectible", domain.EventInvoiceMarkedUncollectible)
-	checkEventResource(t, "invoice.marked_uncollectible", got[domain.EventInvoiceMarkedUncollectible], getInvoice(idE))
+	tx, err := db.BeginTx(callerCtx(tenantID, false), postgres.TxTenant, tenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`UPDATE invoices SET status = 'uncollectible', uncollectible_at = now() WHERE id = $1`, idE); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
 	call("POST", "/v1/invoices/"+idE+"/record-payment", flowReq{body: map[string]any{"note": "Late wire"}}).want(t, 200, "record payment on a write-off")
 	got = events.next("record payment on a write-off", domain.EventInvoicePaid, domain.EventInvoicePaymentRecorded)
 	checkEventResource(t, "invoice.payment_recorded (write-off)", got[domain.EventInvoicePaymentRecorded], getInvoice(idE))

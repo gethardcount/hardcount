@@ -1,7 +1,7 @@
 # ADR-127: A lost charge result is resolved by asking Stripe before anything irreversible
 
 **Date:** 2026-10-19
-**Status:** Accepted (amended 2026-10-20; amended 2026-10-23: a written-off park keeps its hold when Stripe refuses; amended 2026-10-29: a park keeps one attempt row and its hold; amended 2026-11-10: ADR-137)
+**Status:** Accepted (amended 2026-10-20; amended 2026-10-23: a written-off park keeps its hold when Stripe refuses; amended 2026-10-29: a park keeps one attempt row and its hold; amended 2026-11-10: ADR-137; amended 2026-12-07: void or a recorded payment is the exit)
 **Supersedes:** [ADR-106](106-charge-intent-ledger.md) (the charge-intent
 ledger, parked since 2026-07-31), and since the 2026-10-20 amendment
 [ADR-108](108-parked-invoices-search-and-adopt.md) (the Stripe Search sweep). PR #1291 drafted a second record-based
@@ -521,3 +521,10 @@ unclear outcome. Their tests were deleted with the code:
 `TestParkedHold_NeverClearedWhileParked`. The parked rows of
 `TestPaymentBlocksActionHeld_Matrix` remain, for a park an earlier version
 left. ADR-137 lists the tests of the design that replaced them.
+
+## Amendment 2026-12-07: the write-off is no longer the exit
+
+Where this record names the write-off as the exit of an `unknown` invoice
+Stripe cannot answer for, a void or a recorded payment is now the exit, on
+the same terms: once the charge hold has ended. See ADR-137, amendment
+2026-12-07.

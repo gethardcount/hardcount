@@ -436,7 +436,6 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		{"invoice record payment [path invoice]", "POST", at("/v1/invoices/%s/record-payment", inv), func(_, _ scopeRefs) any {
 			return map[string]any{"note": "wire"}
 		}, 404, "", 0},
-		{"invoice mark uncollectible [path invoice]", "POST", at("/v1/invoices/%s/mark-uncollectible", inv), none, 404, "", 0},
 		{"invoice dispute record loss [path invoice]", "POST", at("/v1/invoices/%s/disputes/hc_dsp_none/record-loss", inv), none, 404, "", 0},
 		{"invoice finalize [path invoice]", "POST", at("/v1/invoices/%s/finalize", inv), none, 404, "", 200},
 		{"invoice void [path invoice]", "POST", at("/v1/invoices/%s/void", inv), none, 404, "", 200},

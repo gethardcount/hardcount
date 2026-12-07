@@ -55,16 +55,6 @@ func TestTerminalTransitions_ClearAutoChargePending(t *testing.T) {
 		}
 	})
 
-	t.Run("uncollectible clears it", func(t *testing.T) {
-		inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-ACP-UNCOLL")
-		if _, err := store.UpdateStatusWithReversalPrior(ctx, tenantID, inv.ID, domain.InvoiceUncollectible, nil); err != nil {
-			t.Fatalf("uncollectible: %v", err)
-		}
-		if acp(inv.ID) {
-			t.Error("uncollectible invoice must not answer auto_charge_pending=true")
-		}
-	})
-
 	t.Run("a failed charge outcome leaves it; the later settle clears it", func(t *testing.T) {
 		inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-ACP-UPDPAY")
 		stampOutcome(t, db, store, ctx, tenantID, inv.ID, domain.PaymentFailed, "pi_acp_f", "card_declined")
