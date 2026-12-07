@@ -34,10 +34,9 @@ import (
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
-// P1-23 (ADR-139), on real Postgres: an immediate cancel and dunning's
-// cancel price their final invoice (usage
-// reads and the tax call, a network call for a Stripe Tax tenant) BEFORE
-// their transaction. The transaction's first statement is
+// P1-23 (ADR-139), on real Postgres: an immediate cancel prices its final
+// invoice (usage reads and the tax call, a network call for a Stripe Tax
+// tenant) BEFORE its transaction. The transaction's first statement is
 // a compare-and-set on the period the plan was priced from; then the
 // billing-interval rows are compared with the ones planned. Anything that
 // moved answers
@@ -358,10 +357,8 @@ func newManySubsCancelRig(t *testing.T, db *postgres.DB, name string, n int, tax
 	)
 	e.SetIntervalReader(subStore)
 	e.SetTaxProviderResolver(tax.NewResolver(nil))
-	e.SetDunningStarter(testDunningStarter{})
 	e.SetStripeReadiness(testStripeConnected{})
 	e.SetInvoiceEmailer(&testInvoiceEmailer{})
-	e.SetDunningResolver(&testDunningResolver{})
 
 	r := &manySubsCancelRig{ctx: ctx, db: db, tenantID: tenantID, invStore: invStore, engine: e}
 	periodStart, periodEnd := rigPeriodStart, rigPeriodEnd
@@ -579,7 +576,7 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 
 	// The billing run closes the period while the cancel is priced: the
 	// period moves and the plan does not. The cancel's instant is bound before the
-	// boundary, as dunning's is, so the next attempt finds a period that
+	// boundary, so the next attempt finds a period that
 	// starts after it and does not plan: the cancel returns ErrPeriodMoved
 	// with nothing written, and June's usage is billed once, on the period's
 	// own invoice. Mutation M3 (drop the period predicates from the cancel's
@@ -696,155 +693,4 @@ func TestCancel_WithTax_FinalInvoiceTotalIncludesTax(t *testing.T) {
 		t.Errorf("final invoice total=%dc amount_due=%dc, want both %dc: the subtotal plus its tax",
 			final.TotalAmountCents, final.AmountDueCents, manySubsFinalCents+wantTax)
 	}
-}
-
-// readHookStore is the subscription store with onGet, when set, run before
-// each read of a subscription.
-type readHookStore struct {
-	*subscription.PostgresStore
-	onGet func(ctx context.Context)
-}
-
-func (s *readHookStore) Get(ctx context.Context, tenantID, id string) (domain.Subscription, error) {
-	if s.onGet != nil {
-		s.onGet(ctx)
-	}
-	return s.PostgresStore.Get(ctx, tenantID, id)
-}
-
-// cancelAtTheEnd is a dunning policy whose one retry is exhausted at once and
-// whose final action cancels the subscription.
-func cancelAtTheEnd() domain.DunningPolicy {
-	return domain.DunningPolicy{
-		Enabled: true, RetryDays: []int{3},
-		FinalSubscriptionAction: domain.SubActionCancel, FinalInvoiceAction: domain.InvActionMarkUncollectible,
-	}
-}
-
-// Dunning's final cancel, whose subscription changes while dunning cancels
-// it. Dunning's context is bound to its instant, so both attempts of the
-// cancel cancel at that instant (ADR-139).
-//   - A plan change while the cancel is priced (the rows an earlier
-//     release's change left, standing in for a writer that changes the
-//     plan): the cancel plans again within dunning's attempt, and the run
-//     ends as after any cancel, not action_failed. Mutation M6 (one attempt)
-//     → action_failed.
-//   - The period re-anchored to start after dunning's instant, between
-//     dunning's instant and the cancel's read: the cancel does not plan from
-//     that row, on either attempt, and returns the error. The run is
-//     labelled action_failed and kept for a re-attempt; the subscription is
-//     still active, its last period's invoice untouched, and no
-//     subscription.canceled is queued. The re-attempt, at an instant in the new period, cancels.
-//     Mutation M8 (drop the period-start rule) → the first attempt cancels
-//     at dunning's instant with the new period unbilled.
-//     The re-anchor is a write of the period columns in a store hook.
-func TestDunningFinalCancel_SnapshotMoved(t *testing.T) {
-	t.Run("plan changed while priced", func(t *testing.T) {
-		r := newDunningRig(t, "P1-23 dunning cancel: plan", cancelAtTheEnd())
-		plus, _, err := pricing.NewService(pricing.NewPostgresStore(r.db)).CreatePlan(r.ctx, r.tenantID, pricing.CreatePlanInput{
-			Code: "pro-plus", Name: "Pro Plus", Currency: "USD",
-		})
-		if err != nil {
-			t.Fatalf("create the other plan: %v", err)
-		}
-		var pe probeErrs
-		var hooked atomic.Bool
-		r.pricing.onGetPlan = func() {
-			if !hooked.CompareAndSwap(false, true) {
-				return
-			}
-			testutil.EarlierReleasePlanChange(t, r.ctx, r.db, r.tenantID, r.sub.ID, time.Now().UTC(), plus.ID)
-		}
-		if _, errs := r.dsvc.ProcessDueRuns(r.ctx, r.tenantID, 50); len(errs) != 0 {
-			t.Fatalf("dunning tick: %v", errs)
-		}
-		pe.check(t)
-		sub, err := r.subStore.Get(r.ctx, r.tenantID, r.sub.ID)
-		if err != nil {
-			t.Fatalf("read subscription: %v", err)
-		}
-		if sub.Status != domain.SubscriptionCanceled || sub.PlanID != plus.ID {
-			t.Fatalf("subscription status=%s plan=%s, want canceled on the changed plan %s", sub.Status, sub.PlanID, plus.ID)
-		}
-		run, err := r.dstore.GetRun(r.ctx, r.tenantID, r.runID())
-		if err != nil {
-			t.Fatalf("read run: %v", err)
-		}
-		if run.Resolution == domain.ResolutionActionFailed {
-			t.Errorf("run labelled action_failed: the cancel must plan again within dunning's attempt")
-		}
-	})
-
-	t.Run("period re-anchored past dunning's instant", func(t *testing.T) {
-		r := newDunningRig(t, "P1-23 dunning cancel: period moved", cancelAtTheEnd())
-		r.subStore.SetOutboxEnqueuer(webhook.NewOutboxStore(r.db))
-		store := &readHookStore{PostgresStore: r.subStore}
-		svc := subscription.NewService(store, clock.Real())
-		svc.SetBiller(r.engine)
-		r.dsvc.SetSubscriptionCanceler(finalActionMovers{svc: svc})
-
-		var pe probeErrs
-		var newStart time.Time
-		var hooked atomic.Bool
-		store.onGet = func(ctx context.Context) {
-			if subscription.CancelOrigin(ctx) != "dunning" || !hooked.CompareAndSwap(false, true) {
-				return
-			}
-			// Two seconds after dunning's instant: the period now starts after
-			// the instant the cancel would cancel at.
-			newStart = clock.Now(ctx).Add(2 * time.Second).Truncate(time.Microsecond)
-			if err := r.db.WithTenantTx(r.ctx, r.tenantID, func(tx *sql.Tx) error {
-				_, err := tx.ExecContext(r.ctx, `
-					UPDATE subscriptions SET current_billing_period_start = $1,
-					       current_billing_period_end = $1::timestamptz + interval '1 year',
-					       next_billing_at = $1::timestamptz + interval '1 year'
-					WHERE id = $2`, newStart, r.sub.ID)
-				return err
-			}); err != nil {
-				pe.add("re-anchor the period: %v", err)
-			}
-		}
-		if _, errs := r.dsvc.ProcessDueRuns(r.ctx, r.tenantID, 50); len(errs) != 0 {
-			t.Fatalf("dunning tick: %v", errs)
-		}
-		pe.check(t)
-		if !hooked.Load() {
-			t.Fatal("dunning's cancel never read the subscription")
-		}
-		sub, err := r.subStore.Get(r.ctx, r.tenantID, r.sub.ID)
-		if err != nil {
-			t.Fatalf("read subscription: %v", err)
-		}
-		if sub.Status != domain.SubscriptionActive {
-			t.Fatalf("subscription is %s, want still active: dunning's instant is before the period's start, and a cancel planned from that row bills nothing of it", sub.Status)
-		}
-		if last := r.invoice(r.unpaid.ID); last.Status != domain.InvoiceFinalized {
-			t.Errorf("the last period's invoice is %s, want untouched (finalized)", last.Status)
-		}
-		if n := countTenantRows(t, r.ctx, r.db, r.tenantID, `SELECT count(*) FROM webhook_outbox WHERE event_type = $1`, domain.EventSubscriptionCanceled); n != 0 {
-			t.Errorf("subscription.canceled events = %d, want 0", n)
-		}
-		run, err := r.dstore.GetRun(r.ctx, r.tenantID, r.runID())
-		if err != nil {
-			t.Fatalf("read run: %v", err)
-		}
-		if run.State != domain.DunningActive || run.Resolution != domain.ResolutionActionFailed {
-			t.Fatalf("run state=%s resolution=%q, want active/action_failed (kept for a re-attempt)", run.State, run.Resolution)
-		}
-
-		// The re-attempt, once the new period has begun: the run is due again
-		// now rather than in 24 hours.
-		time.Sleep(time.Until(newStart.Add(10 * time.Millisecond)))
-		r.makeRunDueNow()
-		if _, errs := r.dsvc.ProcessDueRuns(r.ctx, r.tenantID, 50); len(errs) != 0 {
-			t.Fatalf("dunning re-attempt: %v", errs)
-		}
-		sub, err = r.subStore.Get(r.ctx, r.tenantID, r.sub.ID)
-		if err != nil {
-			t.Fatalf("read subscription: %v", err)
-		}
-		if sub.Status != domain.SubscriptionCanceled || sub.CanceledAt == nil || sub.CanceledAt.Before(newStart) {
-			t.Errorf("after the re-attempt: status=%s canceled_at=%v, want canceled at or after the period's start %v", sub.Status, sub.CanceledAt, newStart)
-		}
-	})
 }

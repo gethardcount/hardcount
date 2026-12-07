@@ -1,7 +1,6 @@
 # A background job is stuck
 
-Hardcount runs its billing, payment retries (dunning), webhooks and emails
-in background jobs. Each job is a *role*: only one replica runs it at a time, one
+Hardcount runs its billing, webhooks and emails in background jobs. Each job is a *role*: only one replica runs it at a time, one
 *tick* (run) after another, under a short *lease* (a booking in the database
 that expires unless it is renewed). Each role's interval, and how the roles
 share work, are in [How the jobs share work](#how-the-jobs-share-work). Back to
@@ -27,8 +26,8 @@ in [Scheduler interval and batch size](#scheduler-interval-and-batch-size).
 
 ## Why
 
-- **A long transaction holds locks.** Each subscription's period, invoice,
-  dunning run or credit grant that waits for one gives up after 5 minutes, is
+- **A long transaction holds locks.** Each subscription's period, invoice
+  or credit grant that waits for one gives up after 5 minutes, is
   logged with `context deadline exceeded`, and the job goes on. With many
   behind one lock, the job takes 5 minutes for each.
 - **The database primary failed over**, and connections were lost
@@ -108,17 +107,17 @@ The next tick starts one interval after it ends.
    ```
 
 5. **Search the logs.** `scheduler tick led` is logged on the replica that
-   ran a tick (INFO for billing and dunning, DEBUG for the fast roles).
+   ran a tick (INFO for billing, DEBUG for the fast roles).
    `leader: lease lost` is logged at ERROR.
 
 ## Fix
 
 1. **A panic.** Find the stack:
-   - **Billing and dunning:** search for `step panicked; running the rest`.
+   - **Billing:** search for `step panicked; running the rest`.
      One panic logs this line once for each step it passes on the way up.
      The first line has the panic's own stack and names the `step`, or
-     the row it panicked on (`subscription_id`, `invoice_id`, `claim_id`
-     or `run_id`). The later lines, and the `scheduler panic recovered` line
+     the row it panicked on (`subscription_id`, `invoice_id` or
+     `claim_id`). The later lines, and the `scheduler panic recovered` line
      after them, show only where the panic was raised again.
    - **`webhook_outbox`, `email_outbox` and `webhook_delivery`:** the
      stack is in the `scheduler panic recovered` line. These roles stop
@@ -136,36 +135,13 @@ The next tick starts one interval after it ends.
    The panicking step or row runs again one interval later on whichever
    replica leads, so a restart does not fix it: find the input in the
    stack, and fix or remove it.
-   - **A dunning run panics: pause that run until the fix ships.** A
-     dunning run is the payment retries for one unpaid invoice. A panic is
-     not counted as an attempt, so the run never runs out of attempts. If
-     the panic comes after a charge the card declined, the reconciler
-     clears the invoice's charge hold within the hour. (The reconciler is
-     the check that asks Stripe what happened to a payment Hardcount has no
-     answer for. It also clears a charge hold that a stopped charge left
-     behind, without asking Stripe. The charge hold is the claim that lets
-     only one charge run on an invoice at a time.) The next tick
-     then charges the card again: one real decline every hour or two,
-     with no attempt counted and no email. Take `run_id` from the first
-     `step panicked` line:
-
-     ```sql
-     SET app.bypass_rls = 'on';
-     UPDATE invoice_dunning_runs SET paused = true WHERE id = '<run_id>';
-     ```
-
-     Meanwhile `GET /v1/dunning/runs/{run_id}` shows the run with
-     `paused: true`. Set `paused = false` once the fix is out. Pause the
-     whole role (`SELECT leader_pause('dunning', 'your-name', 'reason');`)
-     only if runs in several accounts keep panicking: it stops dunning for
-     every account.
    - A panic while billing one subscription is also logged as
      `bill subscription panicked` with the subscription id. It repeats only
      when that subscription's wait ends (see
      [Billing failing](billing-failing.md)).
    - Once the fix is out, the role still waits until `not_before`. To run
      it at its next poll instead, clear it (`leader_unpause` does not). Put
-     the role that panicked in place of `<role>`, for example `dunning`:
+     the role that panicked in place of `<role>`, for example `billing`:
 
      ```sql
      UPDATE leader_leases SET not_before = NULL WHERE role = '<role>';
@@ -192,12 +168,12 @@ in flight.
 
 ## How the jobs share work
 
-Five background jobs must run on exactly one replica at a time. Each is
+Four background jobs must run on exactly one replica at a time. Each is
 called a role:
 
 | Role | Runs every |
 |---|---|
-| `billing`, `dunning` (payment retries) | 1 hour (5 minutes when `APP_ENV=local`) |
+| `billing` | 1 hour (5 minutes when `APP_ENV=local`) |
 | `webhook_outbox` | 2 s |
 | `email_outbox` | 5 s |
 | `webhook_delivery` (the webhook retry worker) | 30 s |
@@ -225,7 +201,7 @@ Three things keep a tick from running twice:
   replica can start.
 - **Every claim statement re-checks the tick's token.** The row carries a
   number that goes up on every acquire (the fence token). A tick's claims
-  (due subscriptions, due dunning runs, outbox rows, pending deliveries)
+  (due subscriptions, outbox rows, pending deliveries)
   check it with `leader_fence(role, token)`, so a tick that outlived its
   lease claims nothing. Work already claimed is protected by a
   compare-and-swap update when it is written.
@@ -271,7 +247,7 @@ table:
 | `heartbeat_timeout` | The holder could not renew in time and cancelled its own tick |
 | `takeover` | A renew found another holder |
 | `released` | A renew found the row already released |
-| `panicked` | The tick's work panicked. In billing and dunning only that step or row stopped, and the rest of the tick ran. See below |
+| `panicked` | The tick's work panicked. In billing only that step or row stopped, and the rest of the tick ran. See below |
 
 For `heartbeat_timeout`, `takeover` and `released`, correctness held (the
 fence token and the row compare-and-swap). Find out why the leader lost

@@ -11,9 +11,6 @@ One of these:
 - An invoice shows the notice "Below Stripe's minimum charge".
 - The log line `Stripe refused to charge this invoice because the amount is
   below its minimum charge`.
-- A dunning run on the Payment retries page ended with "Below Stripe's minimum
-  charge". A dunning run is Hardcount's retries of a failed payment for one
-  invoice, with emails to the customer.
 - A customer says the hosted invoice page has no Pay button and reads "This
   amount is below the minimum for a card payment".
 
@@ -27,16 +24,12 @@ One of these:
   can come out below it.
 - **Hardcount does not treat it as a failed payment.** The invoice stays
   finalized with `payment_status` `pending`. Hardcount does not charge it again
-  automatically, starts no dunning run, and does not email the
-  customer about it. A dunning run already running on the invoice ends
-  with resolution `amount_below_minimum`, at once or at its next scheduled
-  step, so its policy's final action (a cancel or a write-off, if the
-  policy has one) does not run.
+  automatically, and does not email the customer about it.
 - **Hardcount learns the minimum from Stripe's answer**, so it always tries
   to charge the invoice once first. For a customer with no card on file, Hardcount learns it when
   the customer clicks Pay on the hosted page, or when a card is saved and
-  charged. Until then the invoice is handled like any card-less invoice
-  (payment-method reminders, then the policy's final action).
+  charged. Until then the invoice is handled like any card-less invoice: the
+  customer is emailed the invoice once.
 - **Stripe's answer can change.** For a converted charge the minimum is your
   settlement currency's, so a bank account in the invoice's currency, or a
   move in the exchange rate, can bring the amount over it. Collect payment

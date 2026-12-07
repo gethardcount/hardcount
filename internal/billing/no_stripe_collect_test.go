@@ -55,7 +55,16 @@ type noStripeHarness struct {
 	invoices *mockInvoices
 	ready    *switchableStripeReadiness
 	emailer  *fakeInvoiceEmailer
-	starter  *recordingDunningStarter
+}
+
+// noPMEngine is an engine whose customers have no card on file.
+func noPMEngine(t *testing.T, inv *mockInvoices) *Engine {
+	t.Helper()
+	return wireBaseTax(NewEngine(
+		&mockSubs{cycleUpdated: make(map[string]bool)},
+		&mockUsage{}, &mockPricing{}, inv, nil, &mockSettings{},
+		&fakePaymentSetups{}, &recordingCharger{}, billingTestClock(),
+	))
 }
 
 func newNoStripeHarness(t *testing.T) noStripeHarness {
@@ -64,12 +73,10 @@ func newNoStripeHarness(t *testing.T) noStripeHarness {
 		invoices: &mockInvoices{invoices: []domain.Invoice{pendingInvoice()}},
 		ready:    &switchableStripeReadiness{},
 		emailer:  &fakeInvoiceEmailer{},
-		starter:  &recordingDunningStarter{},
 	}
 	h.engine = noPMEngine(t, h.invoices)
 	h.engine.SetStripeReadiness(h.ready)
 	h.engine.SetInvoiceEmailer(h.emailer)
-	h.engine.SetDunningStarter(h.starter)
 	return h
 }
 
@@ -81,21 +88,21 @@ func (h noStripeHarness) sweep(t *testing.T) []error {
 
 // An owed invoice no card can pay, with Stripe connected or not, is
 // collected like a send-invoice tenant's: the customer is emailed the
-// invoice once, and the no-payment dunning run starts so the invoice still
-// reaches the policy's final action. The second sweep sends nothing more.
-// Mutations: drop the invoice_emailed_at guard (two invoice emails), skip
-// the stamp (two invoice emails).
-func TestCollector_NoCard_EmailsInvoiceOnceAndStartsDunning(t *testing.T) {
+// invoice once, and the invoice stays queued, so a card added later is
+// charged. The second sweep sends nothing more. Mutations: drop the
+// invoice_emailed_at guard (two invoice emails), skip the stamp (two invoice
+// emails).
+func TestCollector_NoCard_EmailsInvoiceOnce(t *testing.T) {
 	for _, connected := range []bool{false, true} {
 		t.Run(fmt.Sprintf("stripe connected=%v", connected), func(t *testing.T) {
 			h := newNoStripeHarness(t)
 			h.ready.connected = connected
-			h.emailsInvoiceOnceAndStartsDunning(t)
+			h.emailsInvoiceOnce(t)
 		})
 	}
 }
 
-func (h noStripeHarness) emailsInvoiceOnceAndStartsDunning(t *testing.T) {
+func (h noStripeHarness) emailsInvoiceOnce(t *testing.T) {
 	t.Helper()
 	for i := 0; i < 2; i++ {
 		if errs := h.sweep(t); len(errs) != 0 {
@@ -107,9 +114,6 @@ func (h noStripeHarness) emailsInvoiceOnceAndStartsDunning(t *testing.T) {
 	}
 	if h.invoices.invoices[0].InvoiceEmailedAt == nil {
 		t.Fatal("invoice_emailed_at not stamped after the invoice email was sent")
-	}
-	if len(h.starter.started) == 0 || h.starter.started[0] != "inv_1" || h.starter.causes[0] != domain.DunningCauseNoPaymentMethod {
-		t.Fatalf("dunning starts %v causes %v, want inv_1 with cause no_payment_method", h.starter.started, h.starter.causes)
 	}
 	if !h.invoices.invoices[0].AutoChargePending || h.invoices.holdSet("inv_1") {
 		t.Fatalf("queued %v, hold set %v; want still queued with the hold released",
@@ -124,11 +128,10 @@ func (h noStripeHarness) emailsInvoiceOnceAndStartsDunning(t *testing.T) {
 
 // A failed read of the Stripe connection is not "not connected" (no silent
 // fallbacks): the sweep counts an error wrapping the cause, nothing is sent,
-// no dunning starts, the hold is released and the invoice stays queued.
-// A ctx with no mode is the same: an error, never a guess. Mutation: treat
-// the read error as not connected (the invoice email goes out and dunning
-// starts).
-func TestCollector_StripeReadError_SendsAndStartsNothing(t *testing.T) {
+// the hold is released and the invoice stays queued. A ctx with no mode is
+// the same: an error, never a guess. Mutation: treat the read error as not
+// connected (the invoice email goes out).
+func TestCollector_StripeReadError_SendsNothing(t *testing.T) {
 	blip := errors.New("credentials read failed")
 	cases := []struct {
 		name string
@@ -149,8 +152,8 @@ func TestCollector_StripeReadError_SendsAndStartsNothing(t *testing.T) {
 			if tc.err == nil && len(errs) == 0 {
 				t.Fatal("no error for a ctx with no mode, want one")
 			}
-			if len(h.emailer.sent) != 0 || len(h.starter.causes) != 0 {
-				t.Fatalf("invoice emails %v, dunning starts %v; want none", h.emailer.sent, h.starter.causes)
+			if len(h.emailer.sent) != 0 {
+				t.Fatalf("invoice emails %v, want none", h.emailer.sent)
 			}
 			if tc.err != nil && (h.invoices.holdSet("inv_1") || !h.invoices.invoices[0].AutoChargePending) {
 				t.Fatal("want the hold released and the invoice still queued")
@@ -160,9 +163,8 @@ func TestCollector_StripeReadError_SendsAndStartsNothing(t *testing.T) {
 }
 
 // An invoice email that is refused (no SMTP on this server) or skipped (no
-// customer email) is left unstamped, so the next visit tries again; the
-// dunning run starts either way. Mutation: stamp on any outcome (the second
-// sweep sends nothing).
+// customer email) is left unstamped, so the next visit tries again.
+// Mutation: stamp on any outcome (the second sweep sends nothing).
 func TestCollector_NoStripe_UnsentInvoiceEmailIsRetried(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -186,18 +188,14 @@ func TestCollector_NoStripe_UnsentInvoiceEmailIsRetried(t *testing.T) {
 			if tc.emailer.err == nil && len(tc.emailer.sent) != 2 {
 				t.Fatalf("invoice email attempts %v, want one per sweep", tc.emailer.sent)
 			}
-			if len(h.starter.started) == 0 {
-				t.Fatal("no dunning start, want the run started")
-			}
 		})
 	}
 }
 
 // A card saved before Stripe was disconnected cannot be charged: the charge
 // would come back "Stripe not configured", a skip the sweep repeated on every
-// visit with no email and no dunning run. Without Stripe the collector takes
-// the no-Stripe path whatever is on file: no charge, the invoice email once,
-// and the dunning run. Mutation: check readiness only for the no-card case
+// visit with no email. Without Stripe the collector takes the no-Stripe path
+// whatever is on file: no charge, and the invoice email once. Mutation: check readiness only for the no-card case
 // (the card is charged and nothing else happens).
 func TestCollector_NoStripe_CardOnFileIsNotCharged(t *testing.T) {
 	h := newNoStripeHarness(t)
@@ -215,9 +213,6 @@ func TestCollector_NoStripe_CardOnFileIsNotCharged(t *testing.T) {
 	}
 	if len(h.emailer.sent) != 1 {
 		t.Fatalf("invoice emails %v, want one", h.emailer.sent)
-	}
-	if len(h.starter.started) == 0 || h.starter.causes[0] != domain.DunningCauseNoPaymentMethod {
-		t.Fatalf("dunning starts %v, want the no-payment run", h.starter.started)
 	}
 	if !h.invoices.invoices[0].AutoChargePending || h.invoices.holdSet("inv_1") {
 		t.Fatal("want the invoice still queued with its hold released")

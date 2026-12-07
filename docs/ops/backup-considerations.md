@@ -118,11 +118,10 @@ v0.9.3 and earlier need `PGOPTIONS='-c app.bypass_rls=on'` in front of the comma
 
 Do not start Hardcount on a copy of your live database. The copy holds your live Stripe keys and your customers' email addresses, and Hardcount has no setting that makes it safe to start. Its background jobs would bill your customers, charge their cards a second time, and email them.
 
-If you must start it, first pause its five background jobs, and never resume them on the copy. Billing and dunning return an empty value on a copy `restore.sh` made, which has paused them already:
+If you must start it, first pause its four background jobs, and never resume them on the copy. Billing returns an empty value on a copy `restore.sh` made, which has paused it already:
 
 ```sql
 SELECT leader_pause('billing',          'your-name', 'copy');
-SELECT leader_pause('dunning',          'your-name', 'copy');
 SELECT leader_pause('email_outbox',     'your-name', 'copy');
 SELECT leader_pause('webhook_outbox',   'your-name', 'copy');
 SELECT leader_pause('webhook_delivery', 'your-name', 'copy');

@@ -40,7 +40,7 @@ func TestRetryPendingCharges_CardlessHeadDoesNotBlockNewerInvoices(t *testing.T)
 	chargeable := h.seed(t, "INV-CARD-1")
 
 	charger := &countingCharger{store: h.invoices}
-	e := h.newEng(cardFor{chargeable.CustomerID: true}, charger, nil)
+	e := h.newEng(cardFor{chargeable.CustomerID: true}, charger)
 
 	pages := 0
 	charged, errs := e.RetryPendingCharges(h.ctx, 50, func() { pages++ })
@@ -149,9 +149,9 @@ func (s *stripeAnswersLater) RoundTrip(req *http.Request) (*http.Response, error
 func TestRetryPendingCharges_EachInvoiceOnItsOwnInstant(t *testing.T) {
 	h := newCollectHarness(t)
 	first, second := h.seed(t, "INV-ROW-1"), h.seed(t, "INV-ROW-2")
-	charger := liveCharger(h, &stripeAnswersLater{clk: h.clock}, &countingDunning{})
+	charger := liveCharger(h, &stripeAnswersLater{clk: h.clock})
 	charger.SetClock(h.clock)
-	e := h.newEng(testPaymentSetupsReady{}, charger, nil)
+	e := h.newEng(testPaymentSetupsReady{}, charger)
 
 	start := h.clock.Now(h.ctx)
 	if _, errs := e.RetryPendingCharges(h.ctx, 50, nil); len(errs) != 0 {

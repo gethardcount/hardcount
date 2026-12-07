@@ -90,13 +90,13 @@ type attentionContext struct {
 	// unpaid invoices open for payment: finalized ones and unpaid top-ups.
 	PaymentPageOpen bool
 
-	// RetryBlockingDeclineCode is set when Collect payment skips the
-	// customer's current default card on this invoice: Stripe's decline code,
-	// recorded on the invoice's charge attempts with that card. Either the
-	// bank refused the card for good (IsHardDecline), so the notice says the
-	// customer needs a different card, or the bank asked the customer to
-	// confirm the payment (IsAuthenticationRequired), so the notice offers
-	// the payment link. Neither offers Retry. Empty once another card is the
+	// RetryBlockingDeclineCode is Stripe's decline code when the invoice's
+	// charge attempts with the customer's current default card make Retry the
+	// wrong offer. Either the bank refused the card for good (IsHardDecline):
+	// Collect payment refuses that card, and the notice says the customer
+	// needs a different card. Or the bank asked the customer to confirm the
+	// payment (IsAuthenticationRequired), so the notice offers the payment
+	// link. Neither offers Retry. Empty once another card is the
 	// default — a card the customer saves now becomes the default by itself
 	// (ADR-126) — and the ordinary decline notice comes back. The invoice
 	// service reads it for failed invoices only.

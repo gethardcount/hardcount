@@ -44,16 +44,4 @@ func ChargeNotInFlight(alias string) []ChargeCondition {
 	}
 }
 
-// ChargeNotInFlightSQL is the three conditions' AND.
-func ChargeNotInFlightSQL(alias string) string {
-	s := ""
-	for i, c := range ChargeNotInFlight(alias) {
-		if i > 0 {
-			s += " AND "
-		}
-		s += "(" + c.SQL + ")"
-	}
-	return "(" + s + ")"
-}
-
 func column(alias, name string) string { return alias + "." + name }

@@ -142,19 +142,16 @@ func sortedValues(m map[string]string) []string {
 // writerTokens are the tokens the invoice timeline's sources are written
 // with, each read from its writer.
 type writerTokens struct {
-	dunningEventTypes []string // event types the dunning package writes
-	allDunningTypes   []string // every DunningEventType constant
-	resolutions       []string // resolutions a resolved run can hold
-	refundStatuses    []string
-	disputeStatuses   []string
-	attemptOutcomes   []string
-	attemptTriggers   []string
-	billingReasons    []string
-	emailTypes        []string // the invoice timeline's email allowlist
-	outboxStatuses    []string
-	emailTriggers     []string
-	skipReasons       []string // why the dispatcher skipped a queued email
-	cnReasons         []string // reason codes the engine and the refund form write
+	refundStatuses  []string
+	disputeStatuses []string
+	attemptOutcomes []string
+	attemptTriggers []string
+	billingReasons  []string
+	emailTypes      []string // the invoice timeline's email allowlist
+	outboxStatuses  []string
+	emailTriggers   []string
+	skipReasons     []string // why the dispatcher skipped a queued email
+	cnReasons       []string // reason codes the engine and the refund form write
 }
 
 func readWriterTokens(t *testing.T) writerTokens {
@@ -162,34 +159,6 @@ func readWriterTokens(t *testing.T) writerTokens {
 	root := repoRoot(t)
 	domainDir := filepath.Join(root, "internal", "domain")
 	var w writerTokens
-
-	eventConsts := constsOfType(t, domainDir, "DunningEventType")
-	w.allDunningTypes = sortedValues(eventConsts)
-	for _, name := range grepSource(t, filepath.Join(root, "internal", "dunning"), regexp.MustCompile(`EventType:\s+domain\.(DunningEvent\w+)`)) {
-		v, ok := eventConsts[name]
-		if !ok {
-			t.Fatalf("dunning writes %s, which is not a DunningEventType constant", name)
-		}
-		w.dunningEventTypes = append(w.dunningEventTypes, v)
-	}
-	sort.Strings(w.dunningEventTypes)
-
-	// A resolved run holds the resolution its resolver passed. Every
-	// resolution named anywhere in the code is a candidate, except the two
-	// the exhaust path stores on runs that are NOT resolved (escalated, or
-	// still active with a failed final action).
-	resConsts := constsOfType(t, domainDir, "DunningResolution")
-	for _, name := range grepSource(t, filepath.Join(root, "internal"), regexp.MustCompile(`domain\.(Resolution\w+)`)) {
-		v, ok := resConsts[name]
-		if !ok {
-			continue
-		}
-		if v == string(domain.ResolutionRetriesExhausted) || v == string(domain.ResolutionActionFailed) {
-			continue
-		}
-		w.resolutions = append(w.resolutions, v)
-	}
-	sort.Strings(w.resolutions)
 
 	w.refundStatuses = sortedValues(constsOfType(t, domainDir, "RefundStatus"))
 	w.disputeStatuses = sortedValues(constsOfType(t, domainDir, "DisputeStatus"))
@@ -245,7 +214,7 @@ func readWriterTokens(t *testing.T) writerTokens {
 	sort.Strings(w.cnReasons)
 
 	for name, list := range map[string][]string{
-		"dunning event types": w.dunningEventTypes, "resolutions": w.resolutions, "email types": w.emailTypes,
+		"email types":     w.emailTypes,
 		"outbox statuses": w.outboxStatuses, "email triggers": w.emailTriggers,
 		"skip reasons": w.skipReasons, "credit-note reasons": w.cnReasons,
 	} {
@@ -334,31 +303,28 @@ func buildGoldenCases(t *testing.T, w writerTokens) []goldenCase {
 	expires := goldenAt.AddDate(1, 0, 0)
 	add("credit added/expires", creditAddedLine(10000, "USD", &expires))
 	due := int64(4900)
-	add("uncollectible/by payment recovery", uncollectibleLine(inv, &due, true, auto))
-	add("uncollectible/by person", uncollectibleLine(inv, &due, false, person))
-	add("uncollectible/recovered later, no amount on record", uncollectibleLine(inv, nil, false, nil))
+	add("uncollectible/by person", uncollectibleLine(inv, &due, person))
+	add("uncollectible/recovered later, no amount on record", uncollectibleLine(inv, nil, nil))
 	paid := inv
 	paid.AmountPaidCents, paid.StripePaymentIntentID, paid.PaymentCardBrand, paid.PaymentCardLast4 = 4900, "pi_1", "visa", "4242"
-	add("paid/card", paidLine(paid, 0, "", nil, nil))
-	add("paid/card after 1 retry", paidLine(paid, 1, "", nil, nil))
-	add("paid/card after 3 retries", paidLine(paid, 3, "", nil, nil))
+	add("paid/card", paidLine(paid, "", nil, nil))
 	credits := inv
 	credits.AmountPaidCents, credits.CreditsAppliedCents = 0, 4900
-	add("paid/with credits", paidLine(credits, 0, "", auto, nil))
+	add("paid/with credits", paidLine(credits, "", auto, nil))
 	offline := inv
 	offline.AmountPaidCents, offline.PaidOutOfBand = 3900, true
-	add("paid/offline with reference", paidLine(offline, 0, "Wire 1042", person, nil))
-	add("paid/offline without reference", paidLine(offline, 0, "", key, nil))
+	add("paid/offline with reference", paidLine(offline, "Wire 1042", person, nil))
+	add("paid/offline without reference", paidLine(offline, "", key, nil))
 	cad := paid
 	cad.Currency, cad.AmountPaidCents = "CAD", 123456789
-	add("paid/CAD money format", paidLine(cad, 0, "", nil, nil))
+	add("paid/CAD money format", paidLine(cad, "", nil, nil))
 	waived := inv
 	waived.AmountPaidCents = 0
 	note := activity.L(activity.LinkCreditNote, "hc_cn_1", "CN-0001")
-	add("paid/by credit note, after 3 failed retries", paidLine(waived, 3, "", key, &note))
+	add("paid/by credit note", paidLine(waived, "", key, &note))
 	partly := credits
 	partly.CreditsAppliedCents = 2000
-	add("paid/by credit note, credits paid part", paidLine(partly, 0, "", person, &note))
+	add("paid/by credit note, credits paid part", paidLine(partly, "", person, &note))
 
 	// I-7: every attempt outcome × trigger, every mapped decline code, one
 	// unmapped code, and a wrapped provider text.
@@ -456,51 +422,6 @@ func buildGoldenCases(t *testing.T, w writerTokens) []goldenCase {
 		add("email/top-up link skipped because/"+r, l)
 	}
 
-	// I-14 to I-17: every dunning event type (writer or not), every start
-	// cause, every retry reason, every escalation outcome on the invoice page
-	// (write-off folded when the uncollectible row shows) and without the
-	// fold, and every resolution.
-	for _, et := range w.allDunningTypes {
-		add("dunning/type/"+et, dunningLine(domain.InvoiceDunningEvent{EventType: domain.DunningEventType(et), AttemptCount: 1}, dunningContext{}))
-	}
-	for _, cause := range []string{string(domain.DunningCausePaymentFailed), string(domain.DunningCauseNoPaymentMethod), ""} {
-		add("dunning/started/"+cause, dunningLine(domain.InvoiceDunningEvent{EventType: domain.DunningEventStarted, Reason: cause}, dunningContext{}))
-	}
-	reminder := EmailEventRow{EmailType: "dunning_warning", Status: "dispatched"}
-	for _, reason := range []string{"payment failed: Your card has insufficient funds.", string(domain.DunningCauseNoPaymentMethod),
-		domain.ErrNoPaymentMethodOnRetry.Error(), domain.DunningRetryReasonCardRefused, domain.DunningRetryReasonNeedsConfirmation, "succeeded",
-		domain.DunningRetryReasonPaymentProcessing} {
-		add("dunning/retry/"+reason, dunningLine(domain.InvoiceDunningEvent{EventType: domain.DunningEventRetryAttempted, AttemptCount: 2, Reason: reason}, dunningContext{email: &reminder}))
-	}
-	// The retry that recovered a paid invoice: folded into "Invoice paid" on
-	// the invoice page, its own row on the Dunning page.
-	add("dunning/retry/succeeded/invoice paid (Dunning page)", dunningLine(
-		domain.InvoiceDunningEvent{EventType: domain.DunningEventRetryAttempted, AttemptCount: 2, Reason: "succeeded"},
-		dunningContext{email: &reminder, invoicePaid: true}))
-	final := EmailEventRow{EmailType: "dunning_escalation", Status: "failed"}
-	for mask := 0; mask < 4; mask++ {
-		o := domain.DunningEscalationOutcome{SubscriptionCanceled: mask&1 != 0, InvoiceWrittenOff: mask&2 != 0}
-		reason := o.Reason()
-		name := reason
-		if name == "" {
-			name = "(nothing changed)"
-		}
-		for _, page := range []struct {
-			label string
-			fold  bool
-		}{{"invoice page", true}, {"no fold", false}} {
-			add("dunning/escalated/"+name+"/"+page.label, dunningLine(
-				domain.InvoiceDunningEvent{EventType: domain.DunningEventEscalated, AttemptCount: 3, Reason: reason},
-				dunningContext{writeOffShown: page.fold && o.InvoiceWrittenOff, email: &final, sub: &sub}))
-		}
-	}
-	for _, res := range w.resolutions {
-		add("dunning/resolved/"+res, dunningLine(domain.InvoiceDunningEvent{EventType: domain.DunningEventResolved},
-			dunningContext{run: domain.InvoiceDunningRun{Resolution: domain.DunningResolution(res)}}))
-	}
-	add("dunning/resolved/by person", dunningLine(domain.InvoiceDunningEvent{EventType: domain.DunningEventResolved},
-		dunningContext{run: domain.InvoiceDunningRun{Resolution: domain.ResolutionInvoiceVoided}, resolvedBy: person}))
-
 	// Disputes: every status, open and closed.
 	dueBy := goldenAt.Add(14 * 24 * time.Hour)
 	closed := goldenAt.Add(30 * 24 * time.Hour)
@@ -572,33 +493,6 @@ func TestActivityLinesGolden(t *testing.T) {
 func TestActivityLines_NoFallback(t *testing.T) {
 	w := readWriterTokens(t)
 
-	for _, et := range w.dunningEventTypes {
-		l := dunningLine(domain.InvoiceDunningEvent{EventType: domain.DunningEventType(et), AttemptCount: 1},
-			dunningContext{run: domain.InvoiceDunningRun{Resolution: domain.ResolutionPaymentRecovered}})
-		if l.Kind == "payment_recovery.updated" {
-			t.Errorf("dunning writes event type %q, and the invoice timeline renders it as the fallback %q", et, l.Title)
-		}
-	}
-	// Every outcome token the escalation writer can store has words.
-	for mask := 0; mask < 4; mask++ {
-		o := domain.DunningEscalationOutcome{SubscriptionCanceled: mask&1 != 0, InvoiceWrittenOff: mask&2 != 0}
-		for tok := range escalationTokens(o.Reason()) {
-			if tok != tokenSubscriptionCanceled && tok != tokenInvoiceWrittenOff {
-				t.Errorf("escalation writes outcome token %q, which escalationProblem has no words for", tok)
-			}
-		}
-		if p := escalationProblem(o.Reason(), false); p == "" {
-			t.Errorf("escalation outcome %+v renders no problem line on a page without the write-off fold", o)
-		}
-		if strings.Contains(escalationProblem(o.Reason(), false), "manual review") {
-			t.Errorf("escalation outcome %+v still reads as manual review (B1)", o)
-		}
-	}
-	for _, res := range w.resolutions {
-		if _, _, ok := recoveryOutcome(domain.DunningResolution(res)); !ok {
-			t.Errorf("a resolved run can hold %q, which has no outcome words", res)
-		}
-	}
 	for _, et := range w.emailTypes {
 		if _, ok := activity.EmailName(et); !ok {
 			t.Errorf("the invoice timeline lists email type %q, which has no name", et)

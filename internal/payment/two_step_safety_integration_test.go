@@ -52,8 +52,7 @@ func (c *confirmFailer) ConfirmPaymentIntent(ctx context.Context, id string, p P
 func (r *shRig) rewire(c StripeClient) {
 	sender := email.NewOutboxSender(email.NewOutboxStore(r.db))
 	emails := shEmails{store: r.customers}
-	r.stripe = NewStripe(c, r.invoices, NewPostgresWebhookStore(r.db), nil, r.dunning)
-	r.stripe.SetDunningResolver(r.dunning)
+	r.stripe = NewStripe(c, r.invoices, NewPostgresWebhookStore(r.db), nil)
 	r.stripe.SetCardFetcher(shCards{})
 	r.stripe.SetAnomalyRecorder(r.invoices)
 	r.stripe.SetEmailReceipt(sender, emails)
@@ -208,35 +207,6 @@ func TestTwoStep_Reconciler_CancelRefused_DoesNotEndTheAttempt(t *testing.T) {
 	r.ageUpdated(inv.ID, 5*time.Minute)
 	r.runClean()
 	r.assertPaidAndHoldFreed(inv.ID, pi.id)
-}
-
-// A dunning retry whose confirm never reached Stripe goes back to 'failed' (the
-// run retries it), with last_payment_error cleared and no email.
-func TestTwoStep_ConfirmNeverArrived_DunningRetryGoesBackToFailed(t *testing.T) {
-	r := newSHRig(t, "TS Never Arrived Dunning")
-	inv := r.seed("INV-TS-NEVERDUN")
-	r.exec(`UPDATE invoices SET payment_status = 'failed', last_payment_error = 'Your card was declined.' WHERE id = $1`, inv.ID)
-	inv = r.get(inv.ID)
-	r.fake.queueConfirm(fakeMode{kind: fakeConfirmNeverArrived})
-	if _, err := r.chargeAs(r.ctx, dunningRetry, inv.ID, "pm_card_1"); err == nil {
-		t.Fatal("want the unclear error")
-	}
-	first := r.fake.onlyPI()
-	r.ageUpdated(inv.ID, 5*time.Minute)
-	r.runClean()
-	got := r.get(inv.ID)
-	if got.PaymentStatus != domain.PaymentFailed || r.hold(inv.ID) != nil || got.LastPaymentError != "" {
-		t.Fatalf("after the reconciler: %s hold %v error %q; want failed, no hold, no error text", got.PaymentStatus, r.hold(inv.ID), got.LastPaymentError)
-	}
-	if n := r.paymentFailedEmails(); n != 0 {
-		t.Errorf("payment-failed emails = %d, want 0", n)
-	}
-	if _, err := r.chargeAs(r.ctx, dunningRetry, inv.ID, "pm_card_1"); err != nil {
-		t.Fatalf("the dunning retry after: %v", err)
-	}
-	if got := r.get(inv.ID); got.Status != domain.InvoicePaid || got.StripePaymentIntentID == first.id || r.fake.countPIs() != 2 {
-		t.Fatalf("after the retry: %s on %q with %d PaymentIntents, want paid on a new one", got.Status, got.StripePaymentIntentID, r.fake.countPIs())
-	}
 }
 
 // An unclear charge Stripe can never be asked about (the key revoked) can be

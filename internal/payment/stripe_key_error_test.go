@@ -17,8 +17,8 @@ import (
 // (G2 design, approved before go-live). The real trigger is a key rotation
 // (the old key now answers 401) or a restricted key missing the PaymentIntent
 // write permission (403). Stripe sends both as invalid_request_error, so read
-// by type they were a definite failure: the invoice marked failed, a dunning
-// attempt used, Stripe's sentence in the customer's email. Every reply here is
+// by type they were a definite failure: the invoice marked failed and
+// Stripe's sentence in the customer's email. Every reply here is
 // decoded by stripe-go itself through stripeHTTPClient.
 
 const (
@@ -176,17 +176,16 @@ func keyUnusableCount(t *testing.T, reason string) float64 {
 }
 
 // The charge writes nothing: no attempt row, no outcome stamp (so no failed
-// status, no seq bump), no dunning start. It releases its hold, marks the
+// status, no seq bump). It releases its hold, marks the
 // key on Settings, counts the metric, and returns the key error for Collect.
 func TestChargeInvoice_RefusedKey_WritesNothingAndTellsTheOperator(t *testing.T) {
 	withCannedStripe(t, http.StatusUnauthorized, stripe401BadKey)
 	invoices := newMockInvoiceUpdater()
 	inv := pendingSnapshot()
 	invoices.invoices[inv.ID] = inv
-	dunning := &recordingDunningStarter{}
 	email := &recordingFailedEmail{}
 	health := &recordingKeyHealth{}
-	s := NewStripe(NewLiveStripeClient(NewStripeClients(fixedCreds{})), invoices, newMockWebhookStore(), nil, dunning)
+	s := NewStripe(NewLiveStripeClient(NewStripeClients(fixedCreds{})), invoices, newMockWebhookStore(), nil)
 	s.SetEmailPaymentFailed(email, staticCustomerEmail{})
 	s.SetKeyHealth(health)
 	before := keyUnusableCount(t, StripeKeyRejected)
@@ -200,9 +199,6 @@ func TestChargeInvoice_RefusedKey_WritesNothingAndTellsTheOperator(t *testing.T)
 	if got := invoices.invoices[inv.ID]; got.PaymentStatus != inv.PaymentStatus || got.ChargeAttemptSeq != inv.ChargeAttemptSeq || got.LastPaymentError != "" {
 		t.Errorf("invoice %s seq %d error %q, want %s seq %d and no error: nothing was attempted",
 			got.PaymentStatus, got.ChargeAttemptSeq, got.LastPaymentError, inv.PaymentStatus, inv.ChargeAttemptSeq)
-	}
-	if n := len(dunning.calls); n != 0 {
-		t.Errorf("dunning started %d times for a refused key", n)
 	}
 	if n := email.sends; n != 0 {
 		t.Errorf("%d payment-failed emails for a refused key", n)
@@ -230,7 +226,7 @@ func TestChargeInvoice_AcceptedCharge_ClearsRefusedKeyNotice(t *testing.T) {
 	inv := pendingSnapshot()
 	invoices.invoices[inv.ID] = inv
 	health := &recordingKeyHealth{}
-	s := NewStripe(NewLiveStripeClient(NewStripeClients(fixedCreds{})), invoices, newMockWebhookStore(), nil, &recordingDunningStarter{})
+	s := NewStripe(NewLiveStripeClient(NewStripeClients(fixedCreds{})), invoices, newMockWebhookStore(), nil)
 	s.SetKeyHealth(health)
 
 	if _, err := s.ChargeInvoice(auth.WithTenantID(postgres.WithLivemode(context.Background(), true), "t1"), "t1", inv, testHold, "cus_stripe", "pm_test"); err != nil {
@@ -250,9 +246,8 @@ func TestChargeInvoice_NoKey_WritesNothing(t *testing.T) {
 	invoices := newMockInvoiceUpdater()
 	inv := pendingSnapshot()
 	invoices.invoices[inv.ID] = inv
-	dunning := &recordingDunningStarter{}
 	health := &recordingKeyHealth{}
-	s := NewStripe(NewLiveStripeClient(NewStripeClients(&stubCredentials{})), invoices, newMockWebhookStore(), nil, dunning)
+	s := NewStripe(NewLiveStripeClient(NewStripeClients(&stubCredentials{})), invoices, newMockWebhookStore(), nil)
 	s.SetKeyHealth(health)
 	before := keyUnusableCount(t, StripeKeyNotConfigured)
 
@@ -263,9 +258,6 @@ func TestChargeInvoice_NoKey_WritesNothing(t *testing.T) {
 	}
 	if got := invoices.invoices[inv.ID]; got.PaymentStatus != inv.PaymentStatus {
 		t.Errorf("payment status %s, want %s", got.PaymentStatus, inv.PaymentStatus)
-	}
-	if n := len(dunning.calls); n != 0 {
-		t.Errorf("dunning started %d times with no key", n)
 	}
 	if got := len(invoices.leaseReleases); got != 1 {
 		t.Errorf("hold releases = %d, want 1", got)

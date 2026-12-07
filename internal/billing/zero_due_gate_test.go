@@ -19,7 +19,6 @@ func setupZeroCycleEngine(t *testing.T) (*Engine, *mockSubs, *mockInvoices) {
 	t.Helper()
 	engine, subs, invoices := setupMeteredEngine(1000)
 	engine.clock = clock.NewFake(time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)) // == next_billing_at
-	engine.SetDunningResolver(&recordingDunningResolver{})                    // $0 auto-paid settle resolves dunning (required post-#442)
 	mp := engine.pricing.(*mockPricing)
 	mp.prices["pln_1"][0].UnitAmountCents = decimal.Zero
 	return engine, subs, invoices

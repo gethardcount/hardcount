@@ -35,11 +35,6 @@ func TestOfflinePayment_LeavesNoPaymentIntent_EveryReader(t *testing.T) {
 		return flowDo(t, ts, method, path, req)
 	}
 
-	// A dunning policy, so finalizing an invoice with no card opens a run.
-	call("PUT", "/v1/dunning/policy", flowReq{body: map[string]any{
-		"final_subscription_action": "cancel", "final_invoice_action": "none",
-		"enabled": true, "retry_days": []int{3, 3},
-	}}).want(t, 200, "create dunning policy")
 	customerID := flowStr(call("POST", "/v1/customers", flowReq{body: map[string]any{
 		"external_id": "offline-pay", "display_name": "Offline Payer", "email": "ap@offline-pay.test",
 	}}).want(t, 201, "create customer").body, "id")
@@ -141,12 +136,6 @@ func TestOfflinePayment_LeavesNoPaymentIntent_EveryReader(t *testing.T) {
 			}
 			if s := flowStr(cn.body, "refund_status"); s != "" && s != "none" {
 				t.Errorf("credit note refund_status = %q, want none: no Stripe refund runs", s)
-			}
-
-			// The recovery run is resolved as payment_recovered.
-			runs := flowList(call("GET", "/v1/dunning/runs?invoice_id="+c.id, flowReq{}).want(t, 200, "list dunning runs").body, "data")
-			if len(runs) != 1 || flowStr(runs[0], "state") != "resolved" || flowStr(runs[0], "resolution") != "payment_recovered" {
-				t.Errorf("dunning runs = %v, want one resolved as payment_recovered", runs)
 			}
 		})
 	}

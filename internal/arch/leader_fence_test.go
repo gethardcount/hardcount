@@ -16,7 +16,6 @@ import (
 // others still have one to honour.
 var leaderFunnels = map[string]struct{ fn, role string }{
 	"internal/subscription/postgres.go": {"GetDueBilling", "RoleBilling"},
-	"internal/dunning/postgres.go":      {"ListDueRuns", "RoleDunning"},
 	"internal/webhook/postgres.go":      {"ListPendingDeliveries", "RoleWebhookDelivery"},
 	"internal/webhook/outbox.go":        {"ProcessBatch", "RoleWebhookOutbox"},
 	"internal/email/outbox.go":          {"claimBatch", "RoleEmailOutbox"},
@@ -68,7 +67,7 @@ func TestSingletonLoops_AreExactlyTheLeaderRoles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"RoleBilling", "RoleDunning", "RoleWebhookOutbox", "RoleEmailOutbox", "RoleWebhookDelivery"}
+	want := []string{"RoleBilling", "RoleWebhookOutbox", "RoleEmailOutbox", "RoleWebhookDelivery"}
 	for _, r := range want {
 		if seen[r] != 1 {
 			t.Errorf("leader.%s: %d scheduler.Run sites, want exactly 1", r, seen[r])

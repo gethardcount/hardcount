@@ -295,7 +295,7 @@ export const api = {
   voidInvoice: (id: string) =>
     apiRequest<Invoice>('POST', `/invoices/${id}/void`),
   // markInvoiceUncollectible is the Stripe-parity bad-debt write-off.
-  // Halts dunning, halts collection, leaves the invoice on the books.
+  // Halts collection, leaves the invoice on the books.
   // Subscription is NOT auto-cancelled; that's a separate decision.
   // Transitionable forward to paid (via recordOfflinePayment) or void.
   markInvoiceUncollectible: (id: string) =>
@@ -437,15 +437,6 @@ export const api = {
   sendTestEmail: () =>
     apiRequest<{ sent_to: string }>('POST', '/settings/email/test'),
 
-  // Dunning
-  listDunningRuns: (params?: string) => apiRequest<{ data: DunningRun[]; total: number }>('GET', `/dunning/runs${params ? '?' + params : ''}`),
-  getDunningRun: (id: string) => apiRequest<{ run: DunningRun; events: DunningEvent[] }>('GET', `/dunning/runs/${id}`),
-  // Aggregate counts + at-risk sum for the dashboard stat cards.
-  // Server-side query so the cards stay accurate regardless of how
-  // many runs exist (the paginated /runs list can't be trusted as
-  // the source for counts).
-  getDunningStats: () => apiRequest<DunningStats>('GET', '/dunning/stats'),
-
   // Credit Notes
   listCreditNotes: (params?: string) => apiRequest<ListPage<CreditNote>>('GET', `/credit-notes${params ? '?' + params : ''}`),
   // Every credit note of one invoice.
@@ -583,8 +574,8 @@ export const api = {
 // SentEmail mirrors a single email_outbox row surfaced on the customer
 // detail page's "Sent emails" section (Stripe shape). 30-day window,
 // newest first, invoice-scoped customer-facing email types only
-// (invoice / payment_receipt / payment_failed / payment_setup_request
-// / dunning_warning / dunning_escalation).
+// (invoice / payment_receipt / payment_failed / credit_note, and the
+// older payment_setup_request / dunning_warning / dunning_escalation).
 export interface SentEmail {
   id: string
   email_type: string
@@ -687,9 +678,8 @@ export interface InvoiceAttention {
   // by age.
   since?: string
   // ISO timestamp of the next scheduled engine action — only set when
-  // there's a real automatic retry queued (e.g. auto_charge_pending
-  // sweep, dunning retry). Crucially NOT due_at — due_at is a
-  // deadline, not an engine action. Empty when no automatic next
+  // there's a real automatic retry queued (e.g. the tax retry).
+  // Crucially NOT due_at — due_at is a deadline, not an engine action. Empty when no automatic next
   // action exists (e.g. no_payment_method: operator must act).
   next_attempt_at?: string
   // ISO timestamp of the invoice's payment deadline (mirrors
@@ -816,15 +806,15 @@ export interface LineItem {
 }
 
 export interface TimelineEvent {
-  // Stable per-row key from the backend (outbox/attempt/dunning/CN row
+  // Stable per-row key from the backend (outbox/attempt/CN row
   // ids; deterministic synthetics for lifecycle rows). Composite
   // timestamp keys collided once same-instant rows existed (ADR-104).
   id?: string
   timestamp: string
-  // 'audit' is emitted by the subscription timeline (T0-18); invoice
-  // timeline keeps 'stripe' and 'dunning'. Kept as a string union so the
-  // renderer can default-case unknown sources rather than hiding them.
-  source: 'stripe' | 'dunning' | 'audit' | string
+  // 'audit' is emitted by the subscription timeline (T0-18); the invoice
+  // timeline names its own sources. Kept as a string so the renderer can
+  // default-case unknown sources rather than hiding them.
+  source: string
   event_type: string
   status: string
   description: string
@@ -832,7 +822,6 @@ export interface TimelineEvent {
   amount_cents?: number
   currency?: string
   payment_intent_id?: string
-  attempt_count?: number
   // Sub-line rendered beneath the row description. Used today by
   // invoice.paid for the payment instrument ("via Visa •••• 4242");
   // event types may add their own contextual detail later.
@@ -845,7 +834,7 @@ export interface TimelineEvent {
   // mixing the operator's TZ with backend-baked UTC.
   detail_timestamp?: string
   // Audit-sourced events carry the actor who performed the action. The
-  // invoice payment timeline never populates these (webhook + dunning are
+  // invoice payment timeline never populates these (webhooks are
   // system-driven) so they're strictly optional.
   actor_type?: string
   actor_name?: string
@@ -1199,68 +1188,6 @@ export interface InvoicePreviewTotal {
   amount_cents: number
 }
 
-export interface DunningRun {
-  id: string
-  invoice_id: string
-  customer_id: string
-  state: string
-  reason: string
-  attempt_count: number
-  last_attempt_at?: string
-  next_action_at?: string
-  paused: boolean
-  resolved_at?: string
-  resolution: string
-  created_at: string
-  // Denormalized invoice fields (backend LEFT JOIN). Empty/zero when
-  // the joined invoice can't be resolved (rare: deleted, RLS gap).
-  invoice_number?: string
-  invoice_amount_due_cents?: number
-  invoice_currency?: string
-  // How many retries the policy for the run's mode makes, the length of its retry_days
-  // (list responses).
-  max_retry_attempts?: number
-}
-
-// dunningFinalStepNext: every retry is used, so next_action_at is when the
-// policy's final action (cancel, write-off) runs, not a charge. The
-// run stays active there while that action waits for the invoice grace or is
-// tried again after it failed.
-export function dunningFinalStepNext(run: DunningRun): boolean {
-  return !!run.max_retry_attempts && run.attempt_count >= run.max_retry_attempts
-}
-
-export interface DunningEvent {
-  id: string
-  run_id: string
-  event_type: string
-  state: string
-  reason: string
-  attempt_count: number
-  created_at: string
-}
-
-// Backend-computed aggregate counts across ALL dunning runs for the
-// tenant; at_risk_cents sums only invoices in the tenant's default
-// currency (runs in other currencies still count in the counts but are
-// excluded from the sum). Source of truth for the dashboard stat cards;
-// computing these client-side from a paginated /runs response
-// undercounts as soon as runs exceed the page size.
-export interface DunningStats {
-  active_count: number
-  escalated_count: number
-  // Every resolved run, whatever closed it.
-  resolved_count: number
-  // The resolved runs a payment closed.
-  recovered_count: number
-  at_risk_cents: number
-  // The currency at_risk_cents is in (the tenant default).
-  currency: string
-  // The at-risk amount in every currency with active or escalated runs,
-  // default first. What the card shows.
-  at_risk_by_currency: { currency: string; amount_cents: number }[]
-}
-
 export interface CreditNote {
   id: string
   invoice_id: string
@@ -1395,7 +1322,6 @@ export interface AnalyticsOverview {
   usage_billed_by_currency: { currency: string; amount_cents: number }[]
   paid_invoices: number
   open_invoices: number
-  dunning_active: number
   refunds_needing_attention: number
   usage_events: number
 }

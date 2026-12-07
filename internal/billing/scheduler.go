@@ -180,10 +180,10 @@ func (s *Scheduler) Start(ctx context.Context) {
 	// hardcount_scheduler_last_run_timestamp_seconds mean "this replica's
 	// loop is alive". When billing last ran in the cluster is in the
 	// leader_leases row.
-	scheduler.Run(ctx, leader.RoleBilling, s.interval, s.gate, s.runBillingHalf, s.onRun)
+	scheduler.Run(ctx, leader.RoleBilling, s.interval, s.gate, s.runBillingTick, s.onRun)
 }
 
-// runBillingHalf runs one tick of the billing role, the leader-gated loop
+// runBillingTick runs one tick of the billing role, the leader-gated loop
 // that moves money: recovery reconcilers, auto-charge retries, billing due
 // subscriptions and credit expiry.
 //
@@ -201,7 +201,7 @@ func (s *Scheduler) Start(ctx context.Context) {
 //   - the gate releases the lease as not completed;
 //   - hardcount_leader_lease_lost_total{reason="panicked"} counts it, and its
 //     alert pages.
-func (s *Scheduler) runBillingHalf(ctx context.Context) {
+func (s *Scheduler) runBillingTick(ctx context.Context) {
 	start := time.Now() //nolint:forbidigo // wall-clock: measures how long the tick took
 	var panics scheduler.Panics
 
@@ -232,7 +232,7 @@ func (s *Scheduler) runBillingHalf(ctx context.Context) {
 // There is NO scheduled "approaching-due"/reminder step here, and never has
 // been: a payment reminder is the operator's (AttentionActionSendReminder).
 //
-// Each step runs under panics' guard (see runBillingHalf). live is the only
+// Each step runs under panics' guard (see runBillingTick). live is the only
 // source of the mode: every step reads it off ctx, set here.
 func (s *Scheduler) runBillingCycleForMode(ctx context.Context, live bool, panics *scheduler.Panics) {
 	ctx = postgres.WithLivemode(ctx, live)

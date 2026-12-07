@@ -17,8 +17,8 @@ import (
 
 // TestReverseForInvoiceTx_SecondReversalRefused reproduces the
 // double-credit bug caught in the 2026-06 backend audit: voiding an
-// invoice and then manual-resolving the same invoice's dunning run (or
-// any retry of the void) re-summed the untouched usage rows and
+// invoice and then reversing it again (a retry of the void) re-summed the
+// untouched usage rows and
 // re-granted the full applied amount, crediting the customer twice.
 //
 // The fix stamps each reversal grant with source_invoice_reversal_id

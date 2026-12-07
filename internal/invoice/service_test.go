@@ -723,7 +723,7 @@ func TestCreate(t *testing.T) {
 			t.Errorf("got payment_status %q, want pending", inv.PaymentStatus)
 		}
 		// Canonical uppercase ISO-4217 (matches the tenant default "USD" that
-		// analytics/dunning revenue queries filter on); empty-input default.
+		// analytics revenue queries filter on); empty-input default.
 		if inv.Currency != "USD" {
 			t.Errorf("got currency %q, want USD", inv.Currency)
 		}
@@ -1223,8 +1223,7 @@ func TestUncollectibleThenVoid_ReversesExactlyOnce(t *testing.T) {
 
 // TestMarkUncollectible_WritesAudit locks in the audit row of a write-off,
 // so Activity shows the transition. It is written in the service, so every
-// caller (HTTP handler, dunning final-action adapter)
-// gets it. The store queues invoice.marked_uncollectible
+// caller gets it. The store queues invoice.marked_uncollectible
 // (TestMarkUncollectible_ProcessStopsAfterCommit_EventIsQueued).
 func TestMarkUncollectible_WritesAudit(t *testing.T) {
 	svc := NewService(newMemStore(), nil, newMemNumberer())
@@ -1626,14 +1625,12 @@ func (r *instantSeeingRetrier) RetryTaxForInvoice(ctx context.Context, tenantID,
 // TestRetryTax_AutoFinalize_QueuesForCollection pins the handoff between the
 // tax reconciler and the auto-charge sweep. RetryTax auto-finalizes an engine
 // invoice the moment tax resolves — but finalizing is not collecting: nothing
-// charges the card, starts dunning, or emails the customer. The ONLY thing
+// charges the card or emails the customer. The ONLY thing
 // that re-drives collection afterwards is auto_charge_pending, which is what
 // the sweep lists on (ListAutoChargePending).
 //
-// Without the flag the invoice is invisible to every retry owner: the charge
-// sweeps skip it (flag false), the dunning backfill skips it (payment_status
-// is 'pending', not 'failed'), and dunning never started because nothing ever
-// failed. It sits finalized and owed until an operator notices the banner —
+// Without the flag the charge sweeps skip it (flag false), and it sits
+// finalized and owed until an operator notices the banner —
 // the same silent-overdue sink already fixed for the manual-finalize path.
 func TestRetryTax_AutoFinalize_QueuesForCollection(t *testing.T) {
 	store := newMemStore()

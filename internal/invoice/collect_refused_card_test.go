@@ -15,8 +15,8 @@ import (
 
 // Collect refuses a card the bank refused for good on this invoice (#966;
 // decided 2026-10-22): the charge cannot succeed, and the card networks charge
-// merchants for retrying it. Dunning retries already skip the card; Collect
-// charged it anyway. Nothing reaches Stripe and the charge hold is released.
+// merchants for retrying it. Nothing reaches Stripe and the charge hold is
+// released.
 // Any other last decline, including one that asks the customer to confirm the
 // payment, still charges.
 func TestCollectPayment_RefusesACardRefusedForGood(t *testing.T) {
@@ -83,4 +83,22 @@ func TestCollectPayment_RefusesACardRefusedForGood(t *testing.T) {
 			}
 		})
 	}
+}
+
+// refusedCards is the refused-card lookup (RetryBlockingDeclinesOnDefaultCards) keyed
+// by invoice id.
+type refusedCards map[string]string
+
+func (r refusedCards) RetryBlockingDecline(_ context.Context, _, invoiceID, _ string) (string, error) {
+	return r[invoiceID], nil
+}
+
+func (r refusedCards) RetryBlockingDeclinesOnDefaultCards(_ context.Context, _ string, ids []string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, id := range ids {
+		if code, ok := r[id]; ok {
+			out[id] = code
+		}
+	}
+	return out, nil
 }

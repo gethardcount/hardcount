@@ -1,7 +1,7 @@
 # ADR-064: Dunning-run creation — triggered-primary + derived-backstop
 
 **Date:** 2026-07-02
-**Status:** Accepted
+**Status:** Deprecated (2026-12-07: dunning is removed, see the [amendment](#amendment-2026-12-07-dunning-is-removed)). Accepted
 
 ## Summary
 
@@ -142,3 +142,12 @@ recorded here as **reasons, not accidents**:
   keeping inline.
 
 The invoice-column collapse (alternative 1) is **permanently rejected**, not deferred.
+
+## Amendment 2026-12-07: dunning is removed
+
+Hardcount no longer retries a declined payment, sends payment reminders or
+takes a final action. Migration 00278 drops the policies, the runs and their
+events. A declined invoice stays open until the operator collects it again,
+records a payment or voids it, and Home lists the open invoices with a failed
+payment. This decision no longer applies; it records what earlier releases
+did.

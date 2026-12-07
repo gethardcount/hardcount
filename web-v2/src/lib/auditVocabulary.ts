@@ -203,7 +203,7 @@ export function resourceLink(entry: AuditEntry): string | null {
 export const DEFAULT_RESOURCE_TYPES = [
   'customer', 'subscription', 'invoice', 'plan', 'meter',
   'credit', 'credit_note', 'api_key', 'billing', 'billing_profile',
-  'payment_method', 'dunning_policy', 'dunning_run',
+  'payment_method',
   'webhook_endpoint', 'webhook_event', 'stripe_credentials',
   'plan_price',
   // Emitted by the ADR-090 in-tx writers. (The dropdown normally comes from

@@ -165,8 +165,8 @@ func TestEntryPoints_RunOnTheDecidedTime(t *testing.T) {
 	t.Run("a write-off reads no clock of its own", func(t *testing.T) {
 		svc, store, res := newSvc()
 		inv := seed(t, store, domain.Invoice{Status: domain.InvoiceFinalized, AmountDueCents: 5000})
-		if _, err := svc.MarkUncollectibleThen(atDecidedTime(), "t1", inv.ID, nil); err != nil {
-			t.Fatalf("MarkUncollectibleThen: %v", err)
+		if _, err := svc.MarkUncollectible(atDecidedTime(), "t1", inv.ID); err != nil {
+			t.Fatalf("MarkUncollectible: %v", err)
 		}
 		if res.reads != 0 {
 			t.Errorf("clock reads %d; want none", res.reads)

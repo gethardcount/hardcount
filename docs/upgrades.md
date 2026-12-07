@@ -153,7 +153,8 @@ invoice's page.
   [changelog](../CHANGELOG.md).
 
 **After the upgrade,** remove any alert or dashboard panel on
-`hardcount_dunning_active_runs`: the metric is gone.
+`hardcount_dunning_active_runs` or `hardcount_dunning_runs_processed_total`:
+both metrics are gone.
 
 ### Migration 00277: graduated and package prices are removed
 
@@ -2037,10 +2038,18 @@ On one VM:
      `curl -fsS http://localhost:8080/health/ready` answers
      `"status":"ok"`.
 
-5. Put back what the restore removed, and resume billing and dunning.
+5. Put back what the restore removed, and resume billing, then dunning.
    Follow
    [Redo the changes made after the backup](ops/restore.md#redo-the-changes-made-after-the-backup)
-   and the sections after it, to the end of that page.
+   and the sections after it, to the end of that page. Then resume dunning,
+   the old release's automatic payment retries, which the restore paused
+   too:
+
+   ```sql
+   SELECT leader_unpause('dunning');
+   ```
+
+   **You see:** `t`.
 
 With a managed Postgres, stop every copy. Restore the snapshot or the point
 in time you noted into the database, and mark it as restored with the old

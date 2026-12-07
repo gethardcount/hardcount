@@ -281,11 +281,6 @@ billed:
 
 ## Other things the grace delays
 
-- **Dunning's final step.** Dunning is Hardcount's retrying of a failed
-  payment. When the retries run out while a period's grace is running, the
-  final cancel waits until that grace ends. The invoice page shows that
-  time as "Final step", and the Payment retries page as "Final step in …".
-  No charge is retried then: the cancel runs.
 - **The subscription's period.** During the grace the subscription still
   shows the ended period. The current credit balance does not count the
   new period's usage until the invoice is built.

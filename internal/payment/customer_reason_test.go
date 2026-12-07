@@ -47,7 +47,7 @@ func TestPaymentFailedEmail_Reconciler_ShowsOnlyStripesCardMessage(t *testing.T)
 			invoices := newMockInvoiceUpdater()
 			invoices.invoices["inv_1"] = unknown
 			client := NewLiveStripeClient(NewStripeClients(fixedCreds{}))
-			s, email, _ := newDeclineStripe(&mockStripeClient{}, invoices)
+			s, email := newDeclineStripe(&mockStripeClient{}, invoices)
 			r := NewReconciler(client, newMockReconcileStore(unknown), s, time.Second)
 
 			if _, errs := r.Run(auth.WithTenantID(postgres.WithLivemode(context.Background(), true), "t1"), 10); len(errs) != 0 {
@@ -70,7 +70,7 @@ func TestPaymentFailedEmail_Reconciler_CanceledWithNoChargeSendsNone(t *testing.
 	unknown.StripePaymentIntentID = "pi_rec"
 	invoices := newMockInvoiceUpdater()
 	invoices.invoices["inv_1"] = unknown
-	s, email, _ := newDeclineStripe(&mockStripeClient{}, invoices)
+	s, email := newDeclineStripe(&mockStripeClient{}, invoices)
 	r := NewReconciler(NewLiveStripeClient(NewStripeClients(fixedCreds{})), newMockReconcileStore(unknown), s, time.Second)
 	if _, errs := r.Run(auth.WithTenantID(postgres.WithLivemode(context.Background(), true), "t1"), 10); len(errs) != 0 {
 		t.Fatalf("reconciler errors: %v", errs)
@@ -96,7 +96,7 @@ func TestPaymentFailedEmail_Webhook_ShowsOnlyStripesCardMessage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			invoices := newMockInvoiceUpdater()
 			invoices.invoices["inv_1"] = pendingSnapshot()
-			s, email, _ := newDeclineStripe(&mockStripeClient{}, invoices)
+			s, email := newDeclineStripe(&mockStripeClient{}, invoices)
 			if err := s.HandleWebhook(context.Background(), "t1", domain.StripeWebhookEvent{
 				StripeEventID: "evt_" + tc.name, EventType: "payment_intent.payment_failed",
 				PaymentIntentID: "pi_web", InvoiceID: "inv_1", FailureMessage: tc.failureMessage,

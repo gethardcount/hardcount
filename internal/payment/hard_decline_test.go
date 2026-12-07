@@ -19,8 +19,8 @@ import (
 
 // #966: when the bank refuses a card for good (lost, stolen, pick up …), every
 // source that reports the decline — the charge call, the webhook and the
-// reconciler — puts the decline code and the declined card on record, so the
-// next dunning retry can skip that card. The customer is asked for a
+// reconciler — puts the decline code and the declined card on record, so
+// Collect payment can skip that card. The customer is asked for a
 // different card instead of being told to try again.
 //
 // The errors here are built from the JSON Stripe sends, not from Go structs
@@ -85,8 +85,7 @@ func TestChargeDecline_RecordsDeclineCodeAndCard(t *testing.T) {
 			withCannedConfirm(t, http.StatusPaymentRequired,
 				`{"error": `+stripeCardErrorJSON(tc.code, tc.message, "pi_decl", "pm_on_file")+`}`)
 			email := &recordingFailedEmail{}
-			dunning := &recordingDunningStarter{}
-			s := NewStripe(NewLiveStripeClient(NewStripeClients(fixedCreds{})), invoices, newMockWebhookStore(), nil, dunning)
+			s := NewStripe(NewLiveStripeClient(NewStripeClients(fixedCreds{})), invoices, newMockWebhookStore(), nil)
 			s.SetEmailPaymentFailed(email, staticCustomerEmail{})
 
 			_, err := s.ChargeInvoice(auth.WithTenantID(postgres.WithLivemode(context.Background(), true), "t1"), "t1", snapshot, testHold, "cus_stripe", "pm_on_file")
@@ -100,7 +99,7 @@ func TestChargeDecline_RecordsDeclineCodeAndCard(t *testing.T) {
 			}
 			rep := invoices.failureReports[0]
 			if rep.DeclineCode != tc.code || rep.PaymentMethodID != "pm_on_file" {
-				t.Errorf("report decline %q card %q, want %q on pm_on_file — the attempt row is where the next dunning retry looks",
+				t.Errorf("report decline %q card %q, want %q on pm_on_file — the attempt row is where Collect payment looks",
 					rep.DeclineCode, rep.PaymentMethodID, tc.code)
 			}
 			var attempt *domain.InvoiceChargeAttempt
@@ -123,11 +122,6 @@ func TestChargeDecline_RecordsDeclineCodeAndCard(t *testing.T) {
 			if email.reasons[0] != wantReason {
 				t.Errorf("customer email reason = %q, want %q", email.reasons[0], wantReason)
 			}
-			// Dunning still starts: the schedule and its attempt count carry
-			// on, as Stripe Billing's do for a hard decline.
-			if len(dunning.calls) != 1 {
-				t.Errorf("StartDunning calls = %d, want 1", len(dunning.calls))
-			}
 		})
 	}
 }
@@ -142,9 +136,9 @@ func TestRefusedCardCustomerMessage_DoesNotNameTheReason(t *testing.T) {
 	}
 }
 
-// Nor does it say the card won't be tried again: only dunning retries skip
-// it. Collect payment on the same invoice and the customer's next invoice
-// still charge it (review of #1360, round 2; the real-Postgres repro is
+// Nor does it say the card won't be tried again: Collect payment skips it on
+// this invoice, but the customer's next invoice still charges it (review of
+// #1360, round 2; the real-Postgres repro is
 // TestHardDecline_PaymentFailedEmailDoesNotPromiseTheCardIsNotChargedAgain_RealStore).
 func TestRefusedCardCustomerMessage_PromisesNoMoreThanItDoes(t *testing.T) {
 	if strings.Contains(strings.ToLower(refusedCardCustomerMessage), "again") {
@@ -206,7 +200,7 @@ func TestWebhookPaymentFailed_CarriesDeclineCodeAndCard(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			invoices := newMockInvoiceUpdater()
 			invoices.invoices["inv_1"] = pendingSnapshot()
-			s, _, _ := newDeclineStripe(&mockStripeClient{}, invoices)
+			s, _ := newDeclineStripe(&mockStripeClient{}, invoices)
 
 			err := s.HandleWebhook(context.Background(), "t1", domain.StripeWebhookEvent{
 				StripeEventID:   "evt_" + tc.name,
@@ -251,7 +245,7 @@ func TestPaymentIntentResult_ReadsLastPaymentError(t *testing.T) {
     "payment_method": {"id": "pm_pickup", "object": "payment_method", "type": "card"},
     "type": "card_error"
   },
-  "metadata": {"hardcount_invoice_id": "inv_1", "hardcount_purpose": "dunning_retry"},
+  "metadata": {"hardcount_invoice_id": "inv_1", "hardcount_purpose": "topup"},
   "payment_method": null,
   "status": "requires_payment_method"
 }`), &pi); err != nil {
@@ -261,8 +255,8 @@ func TestPaymentIntentResult_ReadsLastPaymentError(t *testing.T) {
 	if res.DeclineCode != "pickup_card" || res.PaymentMethodID != "pm_pickup" {
 		t.Errorf("result decline %q card %q, want pickup_card pm_pickup", res.DeclineCode, res.PaymentMethodID)
 	}
-	if res.Status != "requires_payment_method" || res.Purpose != "dunning_retry" {
-		t.Errorf("result status %q purpose %q, want requires_payment_method dunning_retry", res.Status, res.Purpose)
+	if res.Status != "requires_payment_method" || res.Purpose != piPurposeTopup {
+		t.Errorf("result status %q purpose %q, want requires_payment_method topup", res.Status, res.Purpose)
 	}
 
 	var ok stripe.PaymentIntent

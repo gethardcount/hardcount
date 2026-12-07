@@ -66,7 +66,7 @@ test("the menu follows the operator's job, in order", () => {
     [
       [null, ['Home']],
       ['Customers and money', ['Customers', 'Credit', 'Usage', 'Invoices', 'Credit notes', 'Subscriptions']],
-      ['Setup', ['Pricing', 'Payment retries']],
+      ['Setup', ['Pricing']],
       ['Developers', ['API keys', 'Webhooks', 'Audit log']],
     ],
   )

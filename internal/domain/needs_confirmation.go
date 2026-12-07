@@ -38,8 +38,7 @@ const (
 	DeclineAskNewCard DeclineAsk = "new_card"
 	// DeclineAskConfirm: the bank wants the customer to confirm the payment
 	// (IsAuthenticationRequired). Pay on the hosted invoice page, where the
-	// bank asks for the confirmation. Collect payment does not charge this
-	// card.
+	// bank asks for the confirmation.
 	DeclineAskConfirm DeclineAsk = "confirm"
 )
 

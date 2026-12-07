@@ -111,7 +111,6 @@ func TestRouter_AV1RequestWithNoCredentialsIs401BeforeTheRateLimit(t *testing.T)
 		{"GET", "/v1/usage-events"},
 		{"GET", "/v1/invoices"},
 		{"GET", "/v1/api-keys"},
-		{"GET", "/v1/dunning/policy"},
 		{"GET", "/v1/credits/balance/cus_123"},
 	} {
 		rec := httptest.NewRecorder()

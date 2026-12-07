@@ -633,87 +633,6 @@ func TestChargeInvoice_StripeFailure(t *testing.T) {
 	}
 }
 
-// recordingDunningStarter captures StartDunning calls for assertion.
-// Returns a stub run — the test asserts on what was passed, not on
-// the dunning state machine's downstream behaviour (that's covered
-// by internal/dunning tests).
-type recordingDunningStarter struct {
-	calls []recordedStartDunning
-}
-
-type recordedStartDunning struct {
-	tenantID   string
-	invoiceID  string
-	customerID string
-	at         time.Time // the instant ctx carries, which the first retry counts from
-}
-
-func (r *recordingDunningStarter) StartDunning(ctx context.Context, tenantID, invoiceID, customerID string, cause domain.DunningStartCause) (domain.InvoiceDunningRun, error) {
-	at, _ := clock.EffectiveNow(ctx)
-	r.calls = append(r.calls, recordedStartDunning{tenantID, invoiceID, customerID, at})
-	return domain.InvoiceDunningRun{ID: "drun_test", InvoiceID: invoiceID}, nil
-}
-
-// TestChargeInvoice_DefiniteFailure_InlineStartsDunning: when ChargeInvoice
-// gets a definitively failed PaymentIntent error (card declined, not the
-// ambiguous unknown/timeout case), it MUST inline-call StartDunning, so
-// payment recovery starts without waiting for the webhook.
-func TestChargeInvoice_DefiniteFailure_InlineStartsDunning(t *testing.T) {
-	client := &mockStripeClient{
-		shouldFail: true,
-		failErr: &PaymentError{
-			Message:         "card_declined",
-			PaymentIntentID: "pi_decline",
-			Unknown:         false, // DEFINITIVE failure
-		},
-	}
-	invoices := newMockInvoiceUpdater()
-	invoices.invoices["inv_1"] = finalizedPendingInvoice()
-	dunning := &recordingDunningStarter{}
-	stripe := NewStripe(client, invoices, newMockWebhookStore(), nil, dunning)
-	if _, err := stripe.ChargeInvoice(postgres.WithLivemode(context.Background(), true), "t1", invoices.invoices["inv_1"], testHold, "cus_stripe_abc", "pm_test"); err == nil {
-		t.Fatal("expected definitive failure error")
-	}
-	if len(dunning.calls) != 1 {
-		t.Fatalf("StartDunning calls: got %d, want 1 (inline trigger on definitive failure — closes Phase 3 → Phase 5 webhook race)", len(dunning.calls))
-	}
-	if call := dunning.calls[0]; call.tenantID != "t1" || call.invoiceID != "inv_1" || call.customerID != "cus_1" {
-		t.Errorf("StartDunning args: got %+v, want {t1, inv_1, cus_1, ...}", call)
-	}
-}
-
-// TestChargeInvoice_UnknownOutcome_NoInlineDunning locks in the
-// counterpart invariant: ambiguous failures (5xx/timeout/network) must
-// NOT trigger inline StartDunning — the reconciler resolves them after
-// the cool-off window, and starting dunning on an unknown outcome
-// could fire retries against a charge that actually succeeded.
-func TestChargeInvoice_UnknownOutcome_NoInlineDunning(t *testing.T) {
-	client := &mockStripeClient{
-		shouldFail: true,
-		failErr: &PaymentError{
-			Message:         "upstream timeout",
-			PaymentIntentID: "pi_ambig",
-			Unknown:         true,
-		},
-	}
-	invoices := newMockInvoiceUpdater()
-	invoices.invoices["inv_1"] = domain.Invoice{
-		ID: "inv_1", TenantID: "t1", CustomerID: "cus_1",
-		Status:         domain.InvoiceFinalized,
-		AmountDueCents: 5000,
-		Currency:       "USD",
-	}
-
-	dunning := &recordingDunningStarter{}
-	stripe := NewStripe(client, invoices, newMockWebhookStore(), nil, dunning)
-
-	_, _ = stripe.ChargeInvoice(context.Background(), "t1", invoices.invoices["inv_1"], testHold, "cus_stripe_abc", "pm_test")
-
-	if len(dunning.calls) != 0 {
-		t.Errorf("StartDunning calls on ambiguous outcome: got %d, want 0 (reconciler resolves Unknown later)", len(dunning.calls))
-	}
-}
-
 func TestChargeInvoice_UnknownOutcome(t *testing.T) {
 	// Simulates a 5xx / timeout / network drop: the charge may or may not
 	// have been processed by Stripe. Marking the invoice failed and retrying
@@ -839,7 +758,7 @@ func TestHandleWebhook_PaymentFailed(t *testing.T) {
 // TestHandleWebhook_PaymentFailed_IgnoredForPaidInvoice covers the pass-3
 // medium audit finding: an out-of-order payment_intent.payment_failed arriving
 // after an invoice is already paid must not corrupt it (flip to failed, null
-// paid_at, relink stale PI, start dunning). It's a no-op.
+// paid_at, relink stale PI). It's a no-op.
 func TestHandleWebhook_PaymentFailed_IgnoredForPaidInvoice(t *testing.T) {
 	paidAt := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {

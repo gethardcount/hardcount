@@ -70,13 +70,6 @@ func subEntries() []subEntry {
 			}
 			return *out.CanceledAt
 		}},
-		{"CancelForDunning", func(t *testing.T, ctx context.Context, svc *Service, sub domain.Subscription, _ time.Time) time.Time {
-			out, err := svc.CancelForDunning(ctx, "t1", sub.ID)
-			if err != nil {
-				t.Fatalf("CancelForDunning: %v", err)
-			}
-			return *out.CanceledAt
-		}},
 	}
 }
 
@@ -121,21 +114,16 @@ type collectEntry struct {
 
 func collectEntries() []collectEntry {
 	return []collectEntry{
-		{"Cancel (the cancel route; dunning's final cancel through Cancel)", func(t *testing.T, ctx context.Context, svc *Service, sub domain.Subscription) {
+		{"Cancel", func(t *testing.T, ctx context.Context, svc *Service, sub domain.Subscription) {
 			if _, err := svc.Cancel(ctx, "t1", sub.ID); err != nil {
 				t.Fatalf("Cancel: %v", err)
-			}
-		}},
-		{"CancelForDunning", func(t *testing.T, ctx context.Context, svc *Service, sub domain.Subscription) {
-			if _, err := svc.CancelForDunning(ctx, "t1", sub.ID); err != nil {
-				t.Fatalf("CancelForDunning: %v", err)
 			}
 		}},
 	}
 }
 
-// A cancel's final invoice is collected on the time its caller bound: the
-// cancel route's (its request's) or dunning's final action's (its run). The
+// A cancel's final invoice is collected on the time its caller bound, the
+// cancel route's request. The
 // collection applies credits and stamps the ledger entry and the invoice with
 // that time (CollectInvoice). The server's clock is not read.
 func TestSubscriptionCancel_FinalInvoiceIsCollectedOnTheDecidedTime(t *testing.T) {

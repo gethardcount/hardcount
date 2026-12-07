@@ -82,7 +82,7 @@ func TestMustWiredOutbox_CoversEveryOutboxHolder(t *testing.T) {
 		}
 	}
 	if len(holders) < 4 {
-		t.Fatalf("found %d outbox holders; want at least the invoice, credit, subscription and dunning stores. The walk is broken, not the code", len(holders))
+		t.Fatalf("found %d outbox holders; want at least the invoice, credit, subscription and payment-method stores. The walk is broken, not the code", len(holders))
 	}
 
 	// gated: the named type of every argument to webhook.MustWiredOutbox in

@@ -254,7 +254,7 @@ func TestRecordChargeAttempt_ClaimsARowAReportInsertedFirst(t *testing.T) {
 		t.Fatalf("webhook report: %v", err)
 	}
 	if err := store.RecordChargeAttempt(ctx, tenantID, domain.InvoiceChargeAttempt{
-		InvoiceID: inv.ID, StripePaymentIntentID: "pi_first", Trigger: domain.ChargeTriggerDunningRetry,
+		InvoiceID: inv.ID, StripePaymentIntentID: "pi_first", Trigger: domain.ChargeTriggerAutoCharge,
 		Outcome: domain.ChargeAttemptFailed, AmountCents: 5000, OccurredAt: time.Now().UTC(),
 	}); err != nil {
 		t.Fatalf("record attempt: %v", err)
@@ -263,8 +263,8 @@ func TestRecordChargeAttempt_ClaimsARowAReportInsertedFirst(t *testing.T) {
 	if err != nil || len(attempts) != 1 {
 		t.Fatalf("attempts %+v err %v, want exactly one row", attempts, err)
 	}
-	if attempts[0].Trigger != domain.ChargeTriggerDunningRetry {
-		t.Fatalf("trigger %q, want dunning_retry — the charge call's write must claim a row the report inserted first", attempts[0].Trigger)
+	if attempts[0].Trigger != domain.ChargeTriggerAutoCharge {
+		t.Fatalf("trigger %q, want auto_charge — the charge call's write must claim a row the report inserted first", attempts[0].Trigger)
 	}
 
 	// A hosted attempt's row stays 'external': nothing claims it.

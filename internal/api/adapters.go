@@ -837,10 +837,8 @@ func (a *hostedInvoiceStripeAdapter) mintForClaim(
 		// Below the minimum, the customer cannot pay this amount online at
 		// all, and the page says so (409 amount_below_minimum). Record it
 		// the way a charge's refusal is recorded. The invoice is stamped, so
-		// the page drops its Pay button, the operator sees the notice, and
-		// a payment recovery on the invoice ends. Unrecorded, a card-less
-		// invoice would keep its Pay button, and its no-card recovery would
-		// run on to the final action.
+		// the page drops its Pay button and the operator sees the notice.
+		// Unrecorded, a card-less invoice would keep its Pay button.
 		if bm := payment.BelowMinimumOf(err); bm != nil {
 			if a.belowMinimum == nil {
 				slog.ErrorContext(ctx, "checkout: Stripe refused the session as below its minimum, and no recorder is wired to record it",

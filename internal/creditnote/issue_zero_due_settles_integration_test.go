@@ -19,12 +19,11 @@ import (
 
 // A credit note that leaves an unpaid invoice with nothing due marks it paid
 // in the note's own transaction (G3, loops review 2026-10-19). The real
-// trigger: an operator waives a dunned invoice, one whose card payment failed,
-// with a credit note for what is due. Stripe documents the target: a credit
-// note that "reduces the balance of an open invoice to 0" makes the invoice
-// paid. Before, the invoice stayed finalized with its payment failed and
-// nothing due. No charge path takes a $0 invoice, and dunning either closed the
-// run as recovered with the invoice unpaid, or ran its final action on it.
+// trigger: an operator waives an invoice whose card payment failed, with a
+// credit note for what is due. Stripe documents the target: a credit note
+// that "reduces the balance of an open invoice to 0" makes the invoice paid.
+// Before, the invoice stayed finalized with its payment failed and nothing
+// due, and no charge path takes a $0 invoice.
 
 // bypassExec runs one statement on a transaction RLS does not filter, in test
 // mode (the livemode trigger stamps inserted rows from the session setting).
@@ -256,8 +255,8 @@ func TestIssue_ToZeroUnderStaleHold_IssuesWithoutSettling(t *testing.T) {
 	r.assertOpenAtZero(t, domain.PaymentFailed)
 }
 
-// A credit note to $0 races a charge claim on the same invoice: a dunning
-// retry on a failed invoice, the auto-charge sweep on a pending one. They
+// A credit note to $0 races a charge claim on the same invoice: Collect
+// payment on a failed invoice, the auto-charge sweep on a pending one. They
 // serialize on the invoice row, so exactly one wins: the note marks the
 // invoice paid and the claim is refused, or the claim takes the hold and the
 // note issues without marking it paid. Never both.
@@ -270,7 +269,7 @@ func TestIssue_ToZeroRacingAChargeClaim_ExactlyOneWins(t *testing.T) {
 		payment domain.InvoicePaymentStatus
 		claim   func(s *invoice.PostgresStore, ctx context.Context, tenantID, id string) (domain.ChargeHold, error)
 	}{
-		{"dunning retry", domain.PaymentFailed, (*invoice.PostgresStore).ClaimChargeForDunningRetry},
+		{"collect", domain.PaymentFailed, (*invoice.PostgresStore).ClaimChargeForManualCollect},
 		{"auto-charge", domain.PaymentPending, (*invoice.PostgresStore).ClaimAutoCharge},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

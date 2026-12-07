@@ -216,11 +216,10 @@ could not be billed.
 To stop serving a customer when credit runs out, ask the gate. See
 [Stop usage when credit runs out](stop-usage-when-credit-runs-out.md).
 
-### Payment retries and webhooks
+### Webhooks
 
 | Method | Path | What it does |
 |---|---|---|
-| `GET` | `/v1/dunning/runs` | List dunning runs (Hardcount retrying a failed payment and emailing the customer) |
 | `POST` | `/v1/webhook-endpoints/endpoints` | Register a URL in your app that Hardcount calls when something happens. See [Webhooks](webhooks.md). |
 
 ## Sending usage safely
@@ -316,8 +315,6 @@ An event counts toward the billing period its `timestamp` falls in.
   period, whether they come through the API or the dashboard:
   - a cancel;
   - `retry-billing`.
-- Dunning's final cancel waits for the grace period. When retries run out
-  inside the grace period, the run waits until it ends, then cancels.
 
 The metric `hardcount_usage_unbilled_total{reason, origin}` counts the events
 answered with each `billing_status` (`reason="after_close"` for late usage).

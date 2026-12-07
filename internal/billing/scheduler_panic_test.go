@@ -3,7 +3,6 @@ package billing
 import (
 	"context"
 	"reflect"
-	"sync"
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/testutil"
@@ -46,7 +45,7 @@ func TestScheduler_ReconcilerPanic_LaterStepsStillRun(t *testing.T) {
 
 	recovered := func() (r any) {
 		defer func() { r = recover() }()
-		s.runBillingHalf(context.Background())
+		s.runBillingTick(context.Background())
 		return nil
 	}()
 
@@ -56,44 +55,5 @@ func TestScheduler_ReconcilerPanic_LaterStepsStillRun(t *testing.T) {
 	pass := []string{"tax_retry", "tax_commit", "tax_reversal", "cn_tax_reversal"}
 	if want := append(append([]string{}, pass...), pass...); !reflect.DeepEqual(order, want) {
 		t.Fatalf("sweeps run after the panic: %v, want every later sweep in both modes %v", order, want)
-	}
-}
-
-// panickyDunning panics for one tenant and records every call.
-type panickyDunning struct {
-	mu       sync.Mutex
-	panicFor string
-	calls    []string
-}
-
-func (d *panickyDunning) ProcessDueRuns(ctx context.Context, tenantID string, _ int) (int, []error) {
-	d.mu.Lock()
-	d.calls = append(d.calls, tenantID+"/"+modeName(ctx))
-	d.mu.Unlock()
-	if tenantID == d.panicFor {
-		panic("dunning: nil policy for " + tenantID + " (" + modeName(ctx) + ")")
-	}
-	return 0, nil
-}
-
-// TestScheduler_DunningPanic_OtherTenantsStillRun: one tenant's dunning panics.
-// The other tenant is still processed in both modes, and the first panic is
-// raised again at the end.
-func TestScheduler_DunningPanic_OtherTenantsStillRun(t *testing.T) {
-	d := &panickyDunning{panicFor: "t_a"}
-	s := &Scheduler{engine: &Engine{}, dunning: d, tenants: &fixedTenants{ids: []string{"t_a", "t_b"}}, batch: 1}
-
-	recovered := func() (r any) {
-		defer func() { r = recover() }()
-		s.runDunningHalf(context.Background())
-		return nil
-	}()
-
-	if recovered != "dunning: nil policy for t_a (live)" {
-		t.Fatalf("recovered %v, want the first panic (t_a, live) raised again at the end of the tick", recovered)
-	}
-	want := []string{"t_a/live", "t_b/live", "t_a/test", "t_b/test"}
-	if !reflect.DeepEqual(d.calls, want) {
-		t.Fatalf("dunning calls %v, want %v: the other tenant must still run in both modes", d.calls, want)
 	}
 }

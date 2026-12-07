@@ -22,7 +22,7 @@ import (
 // fixes, asserted on the JSON an operator's browser receives.
 
 // auditRowsFake returns canned audit rows per resource ("invoice:<id>",
-// "credit_note:<id>", "dunning_run:<id>").
+// "credit_note:<id>").
 type auditRowsFake struct {
 	rows map[string][]domain.AuditEntry
 }
@@ -63,8 +63,6 @@ func (f *disputesFake) RecordDisputeLoss(context.Context, string, string, string
 type wireCase struct {
 	inv      domain.Invoice
 	attempts []domain.InvoiceChargeAttempt
-	runs     []domain.InvoiceDunningRun
-	events   []domain.InvoiceDunningEvent
 	cns      []domain.CreditNote
 	emails   []EmailEventRow
 	audit    map[string][]domain.AuditEntry
@@ -119,9 +117,6 @@ func wireHandler(t *testing.T, c wireCase) (*Handler, string) {
 		svc.SetDisputeReader(&disputesFake{disputes: c.disputes})
 	}
 	h := &Handler{svc: svc}
-	if c.runs != nil {
-		h.dunningTimeline = &dunningEventsLaneFake{runs: c.runs, events: c.events}
-	}
 	if c.cns != nil {
 		for i := range c.cns {
 			c.cns[i].InvoiceID = created.ID
@@ -209,97 +204,6 @@ func TestActivityLines_InvoiceWire(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2027, 2, 1, 4, 30, 0, 0, time.UTC)
 	finalized := domain.Invoice{Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentFailed, AmountDueCents: 4900, TotalAmountCents: 4900, IssuedAt: &at}
-
-	// B1: the renderer switched on policy tokens the writer stopped storing at
-	// ADR-112, so every escalation read "Escalated for manual review".
-	t.Run("B1 retries ran out names what exhaustion did", func(t *testing.T) {
-		for _, tc := range []struct {
-			name, reason string
-			writtenOff   bool
-			problem      string
-		}{
-			{"cancel", "subscription_canceled", false, "Subscription canceled"},
-			{"write-off alone: the uncollectible row beside it says so", "invoice_marked_uncollectible", true, ""},
-			{"cancel and write-off", "subscription_canceled+invoice_marked_uncollectible", true, "Subscription canceled"},
-			{"nothing changed", "", false, "Nothing else changes; the invoice stays open."},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				inv := finalized
-				if tc.writtenOff {
-					inv.Status, inv.UncollectibleAt = domain.InvoiceUncollectible, &at
-				}
-				events := fetchWire(t, wireCase{
-					inv:    inv,
-					runs:   []domain.InvoiceDunningRun{{ID: "run_1", State: domain.DunningEscalated, Resolution: domain.ResolutionRetriesExhausted}},
-					events: []domain.InvoiceDunningEvent{{ID: "e1", EventType: domain.DunningEventEscalated, AttemptCount: 3, Reason: tc.reason, CreatedAt: at}},
-				})
-				wantRow(t, oneRow(t, events, "escalated"), "Payment retries ran out", "warning", tc.problem, "Automatic")
-			})
-		}
-	})
-
-	// B3: a declined retry had status processing (a blue dot) and the UI hid
-	// its decline reason, which it shows only for failed rows.
-	t.Run("B3 a declined retry is a failure and shows its decline", func(t *testing.T) {
-		events := fetchWire(t, wireCase{
-			inv:  finalized,
-			runs: []domain.InvoiceDunningRun{{ID: "run_1", State: domain.DunningActive}},
-			events: []domain.InvoiceDunningEvent{{
-				ID: "e2", EventType: domain.DunningEventRetryAttempted, AttemptCount: 2, CreatedAt: at,
-				Reason: "payment failed: Your card has insufficient funds.", Metadata: map[string]any{"payment_intent_id": "pi_2"},
-			}},
-			attempts: []domain.InvoiceChargeAttempt{{
-				ID: "a2", StripePaymentIntentID: "pi_2", Trigger: domain.ChargeTriggerDunningRetry, Outcome: domain.ChargeAttemptFailed,
-				ProviderReason: "Your card has insufficient funds.", DeclineCode: "insufficient_funds", AmountCents: 4900, OccurredAt: at,
-			}},
-		})
-		row := oneRow(t, events, "retry_attempted")
-		wantRow(t, row, "Payment retry 2 failed", "failure", "Card declined: insufficient funds", "Automatic")
-		if row.Amount != 4900 {
-			t.Errorf("retry amount %d, want 4900 (the charge it tried)", row.Amount)
-		}
-		if n := len(rowsOf(events, "charge_attempt.failed")); n != 0 {
-			t.Errorf("%d separate attempt rows, want 0: the retry row tells that charge", n)
-		}
-	})
-
-	t.Run("a retry with no attempt row keeps the provider's words without Hardcount's wrapper", func(t *testing.T) {
-		events := fetchWire(t, wireCase{
-			inv:    finalized,
-			runs:   []domain.InvoiceDunningRun{{ID: "run_1", State: domain.DunningActive}},
-			events: []domain.InvoiceDunningEvent{{ID: "e1", EventType: domain.DunningEventRetryAttempted, AttemptCount: 1, CreatedAt: at, Reason: "payment failed: Your card was declined."}},
-		})
-		wantRow(t, oneRow(t, events, "retry_attempted"), "Payment retry 1 failed", "failure", "Your card was declined.", "Automatic")
-	})
-
-	t.Run("retries that charged nothing read not attempted", func(t *testing.T) {
-		for _, tc := range []struct{ reason, problem string }{
-			{string(domain.DunningCauseNoPaymentMethod), "No payment method on file"},
-			{domain.ErrNoPaymentMethodOnRetry.Error(), "No payment method on file"},
-			{domain.DunningRetryReasonCardRefused, "The bank refused this card for good. The customer needs to add a different card."},
-		} {
-			events := fetchWire(t, wireCase{
-				inv:    finalized,
-				runs:   []domain.InvoiceDunningRun{{ID: "run_1", State: domain.DunningActive}},
-				events: []domain.InvoiceDunningEvent{{ID: "e1", EventType: domain.DunningEventRetryAttempted, AttemptCount: 1, CreatedAt: at, Reason: tc.reason}},
-			})
-			wantRow(t, oneRow(t, events, "retry_attempted"), "Payment retry 1 not attempted", "warning", tc.problem, "Automatic")
-		}
-	})
-
-	t.Run("payment recovery started", func(t *testing.T) {
-		for _, tc := range []struct{ cause, tone, problem string }{
-			{string(domain.DunningCausePaymentFailed), "neutral", ""},
-			{string(domain.DunningCauseNoPaymentMethod), "warning", "No payment method on file. Reminders ask the customer to pay the invoice."},
-		} {
-			events := fetchWire(t, wireCase{
-				inv:    finalized,
-				runs:   []domain.InvoiceDunningRun{{ID: "run_1", State: domain.DunningActive}},
-				events: []domain.InvoiceDunningEvent{{ID: "e0", EventType: domain.DunningEventStarted, CreatedAt: at, Reason: tc.cause}},
-			})
-			wantRow(t, oneRow(t, events, "dunning_started"), "Payment recovery started", tc.tone, tc.problem, "Automatic")
-		}
-	})
 
 	// B8: the timeline showed raw reason codes; the credit note total is the
 	// one amount, and the parts say where it went.
@@ -455,33 +359,6 @@ func TestActivityLines_InvoiceWire(t *testing.T) {
 		}
 	})
 
-	// The dashboard built "after N retry attempts" itself; the backend now
-	// says it in the paid row, and the recovering retry folds into it.
-	t.Run("paid after retries: the paid row says so, once", func(t *testing.T) {
-		paidAt := at.Add(7 * 24 * time.Hour)
-		events := fetchWire(t, wireCase{
-			inv: domain.Invoice{
-				Status: domain.InvoicePaid, PaymentStatus: domain.PaymentSucceeded, AmountPaidCents: 4900, PaidAt: &paidAt,
-				StripePaymentIntentID: "pi_ok", PaymentCardBrand: "visa", PaymentCardLast4: "4242", IssuedAt: &at,
-			},
-			runs: []domain.InvoiceDunningRun{{ID: "run_1", State: domain.DunningResolved, Resolution: domain.ResolutionPaymentRecovered}},
-			events: []domain.InvoiceDunningEvent{
-				{ID: "e1", EventType: domain.DunningEventRetryAttempted, AttemptCount: 1, CreatedAt: at.Add(3 * 24 * time.Hour), Reason: "payment failed: Your card was declined."},
-				{ID: "e2", EventType: domain.DunningEventRetryAttempted, AttemptCount: 2, CreatedAt: paidAt, Reason: "succeeded"},
-				{ID: "e3", EventType: domain.DunningEventResolved, CreatedAt: paidAt, Reason: "payment_recovered"},
-			},
-		})
-		paid := oneRow(t, events, "invoice.paid")
-		wantRow(t, paid, "Invoice paid", "success", "", "Visa •••• 4242 · After 2 retries")
-		if paid.Amount != 4900 {
-			t.Errorf("paid amount %d, want 4900", paid.Amount)
-		}
-		retries := rowsOf(events, "retry_attempted")
-		if len(retries) != 1 || retries[0].Description != "Payment retry 1 failed" {
-			t.Errorf("retry rows %v, want only the failed retry 1: the recovering retry folds into Invoice paid", retries)
-		}
-	})
-
 	t.Run("lifecycle rows: words, amounts and who did it", func(t *testing.T) {
 		created := at.Add(-time.Hour)
 		voided := at.Add(time.Hour)
@@ -529,23 +406,6 @@ func TestActivityLines_InvoiceWire(t *testing.T) {
 		}
 	})
 
-	t.Run("marked uncollectible by payment recovery", func(t *testing.T) {
-		events := fetchWire(t, wireCase{
-			inv:    domain.Invoice{Status: domain.InvoiceUncollectible, AmountDueCents: 4900, IssuedAt: &at, UncollectibleAt: &at},
-			runs:   []domain.InvoiceDunningRun{{ID: "run_1", State: domain.DunningEscalated, Resolution: domain.ResolutionRetriesExhausted}},
-			events: []domain.InvoiceDunningEvent{{ID: "e1", EventType: domain.DunningEventEscalated, AttemptCount: 3, CreatedAt: at, Reason: "invoice_marked_uncollectible"}},
-			audit: map[string][]domain.AuditEntry{"invoice:{inv}": {
-				{Action: domain.AuditActionUpdate, ActorType: "system", ActorID: "system", CreatedAt: at,
-					Metadata: map[string]any{"action": "marked_uncollectible", "amount_due_cents": float64(4900)}},
-			}},
-		})
-		row := oneRow(t, events, "invoice.marked_uncollectible")
-		wantRow(t, row, "Invoice marked uncollectible", "warning", "", "Payment retries ran out · Automatic")
-		if row.Amount != 4900 {
-			t.Errorf("amount %d, want the 4900 written off", row.Amount)
-		}
-	})
-
 	t.Run("disputes read under the same rules", func(t *testing.T) {
 		closed := at.Add(30 * 24 * time.Hour)
 		due := at.Add(14 * 24 * time.Hour)
@@ -586,8 +446,6 @@ func TestActivityLines_InvoiceWire(t *testing.T) {
 		events := fetchWire(t, wireCase{
 			inv:      domain.Invoice{Status: domain.InvoicePaid, PaymentStatus: domain.PaymentSucceeded, AmountPaidCents: 4900, TotalAmountCents: 4900, IssuedAt: &at, PaidAt: &paidAt, StripePaymentIntentID: "pi_ok"},
 			attempts: []domain.InvoiceChargeAttempt{{ID: "a1", StripePaymentIntentID: "pi_bad", Outcome: domain.ChargeAttemptFailed, DeclineCode: "insufficient_funds", AmountCents: 4900, OccurredAt: at}},
-			runs:     []domain.InvoiceDunningRun{{ID: "run_1", State: domain.DunningResolved, Resolution: domain.ResolutionPaymentRecovered}},
-			events:   []domain.InvoiceDunningEvent{{ID: "e0", EventType: domain.DunningEventStarted, CreatedAt: at, Reason: "payment_failed"}},
 			emails:   []EmailEventRow{{ID: "m1", EmailType: "payment_receipt", Status: "dispatched", EffectiveAt: paidAt}},
 		})
 		if len(events) < 5 {
@@ -614,37 +472,4 @@ func TestActivityLines_InvoiceWire(t *testing.T) {
 			}
 		}
 	})
-}
-
-// TestActivityLines_EarlierReleasePauseStillReads: only earlier releases,
-// whose retry policies could pause collection, wrote the escalation outcome
-// token subscription_paused. Their escalated events stay in the database, so
-// the payment-recovery row still says what exhaustion did, alone and beside a
-// write-off that the uncollectible row already shows.
-//
-// Mutation: drop tokenSubscriptionPaused from escalationProblem, and both
-// rows lose their problem line.
-func TestActivityLines_EarlierReleasePauseStillReads(t *testing.T) {
-	t.Parallel()
-	at := time.Date(2027, 2, 1, 4, 30, 0, 0, time.UTC)
-	for _, tc := range []struct {
-		name, reason string
-		writtenOff   bool
-	}{
-		{"pause", "subscription_paused", false},
-		{"pause and write-off", "subscription_paused+invoice_marked_uncollectible", true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			inv := domain.Invoice{Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentFailed, AmountDueCents: 4900, TotalAmountCents: 4900, IssuedAt: &at}
-			if tc.writtenOff {
-				inv.Status, inv.UncollectibleAt = domain.InvoiceUncollectible, &at
-			}
-			events := fetchWire(t, wireCase{
-				inv:    inv,
-				runs:   []domain.InvoiceDunningRun{{ID: "run_1", State: domain.DunningEscalated, Resolution: domain.ResolutionRetriesExhausted}},
-				events: []domain.InvoiceDunningEvent{{ID: "e1", EventType: domain.DunningEventEscalated, AttemptCount: 3, Reason: tc.reason, CreatedAt: at}},
-			})
-			wantRow(t, oneRow(t, events, "escalated"), "Payment retries ran out", "warning", "Collection paused", "Automatic")
-		})
-	}
 }

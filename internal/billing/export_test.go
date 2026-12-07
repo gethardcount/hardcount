@@ -10,9 +10,9 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// RunBillingHalf runs one billing tick body, as the leader gate does, for the
+// RunBillingTick runs one billing tick body, as the leader gate does, for the
 // external real-Postgres tests (package billing_test).
-var RunBillingHalf = (*Scheduler).runBillingHalf
+var RunBillingTick = (*Scheduler).runBillingTick
 
 // NewStripeTaxFake starts a Stripe Tax API double for the external
 // real-Postgres tests. See stripeTaxFake.

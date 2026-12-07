@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/platform/clock"
+	"github.com/gethardcount/hardcount/internal/platform/leader"
+	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenantstripe"
 	"github.com/gethardcount/hardcount/internal/testutil"
@@ -126,13 +128,11 @@ func (s *confirmStripe) chargedCards() []string {
 //     so does Collect payment's answer;
 //   - the customer's email says their bank asked them to confirm the payment,
 //     with the pay link, and says nothing about a decline;
-//   - dunning follows Stripe Billing, which lists authentication_required
-//     among the codes it does not retry: the schedule and attempt count carry
-//     on, no retry charges the card, and each reminder carries the pay link;
-//   - a different card the customer saves becomes the default, and the next
-//     retry charges it;
-//   - control: an ordinary decline is still a decline, and its retry charges
-//     the same card again.
+//   - the automatic charge does not charge the card again;
+//   - a different card the customer saves becomes the default, and Collect
+//     payment charges it;
+//   - control: an ordinary decline is still a decline, offers Retry payment,
+//     and its email gives Stripe's message.
 func TestE2E_OffSessionCharge_BankNeedsCustomerToConfirm(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	// A configured server queues customer emails, so each one shows up in the
@@ -157,10 +157,6 @@ func TestE2E_OffSessionCharge_BankNeedsCustomerToConfirm(t *testing.T) {
 		req.bearer = key
 		return flowDo(t, ts, method, path, req)
 	}
-	call("PUT", "/v1/dunning/policy", flowReq{body: map[string]any{
-		"final_subscription_action": "cancel", "final_invoice_action": "none",
-		"enabled": true, "retry_days": []int{1, 3, 3},
-	}}).want(t, 200, "create dunning policy")
 	if _, err := tenantstripe.NewStore(db).Upsert(callerCtx(tenantID, false), tenantstripe.UpsertInput{
 		TenantID: tenantID, Livemode: false, SecretKey: "sk_test_needs_confirm", PublishableKey: "pk_test_needs_confirm",
 	}); err != nil {
@@ -171,11 +167,6 @@ func TestE2E_OffSessionCharge_BankNeedsCustomerToConfirm(t *testing.T) {
 	endpoint := "/v1/webhooks/stripe/" + flowStr(creds, "id")
 	stripe := installConfirmStripe(t)
 
-	// advance runs the jobs due by day days.
-	advance := func(days int) {
-		t.Helper()
-		tickAt(t, srv, wall, tenantID, frozen.Add(time.Duration(days)*24*time.Hour))
-	}
 	newCustomer := func(name string) string {
 		t.Helper()
 		return flowStr(call("POST", "/v1/customers", flowReq{body: map[string]any{
@@ -210,14 +201,6 @@ func TestE2E_OffSessionCharge_BankNeedsCustomerToConfirm(t *testing.T) {
 		t.Helper()
 		return flowObj(call("GET", "/v1/invoices/"+id, flowReq{}).want(t, 200, "get invoice").body, "invoice")
 	}
-	runOf := func(invoiceID string) map[string]any {
-		t.Helper()
-		runs := flowList(call("GET", "/v1/dunning/runs?invoice_id="+invoiceID, flowReq{}).want(t, 200, "list dunning runs").body, "data")
-		if len(runs) != 1 {
-			t.Fatalf("dunning runs on %s: %v, want one", invoiceID, runs)
-		}
-		return runs[0]
-	}
 	actionCodes := func(att map[string]any) []string {
 		var out []string
 		for _, a := range flowList(att, "actions") {
@@ -225,10 +208,8 @@ func TestE2E_OffSessionCharge_BankNeedsCustomerToConfirm(t *testing.T) {
 		}
 		return out
 	}
-	// emailsOf is each customer email queued for the invoice, oldest first:
-	// its type, the reason it shows (the dispatcher reads a payment_failed
-	// row's reason, a dunning_warning row's failure_reason), and which copy
-	// it uses.
+	// emailsOf is each payment_failed email queued for the invoice, oldest
+	// first: its type, the reason it shows, and which copy it uses.
 	type queued struct{ kind, reason, ask string }
 	emailsOf := func(invoiceID string) []queued {
 		t.Helper()
@@ -237,9 +218,9 @@ func TestE2E_OffSessionCharge_BankNeedsCustomerToConfirm(t *testing.T) {
 			t.Fatalf("begin tx: %v", err)
 		}
 		defer postgres.Rollback(tx)
-		rows, err := tx.QueryContext(t.Context(), `SELECT email_type, COALESCE(CASE WHEN email_type = 'payment_failed' THEN payload->>'reason' ELSE payload->>'failure_reason' END, ''), COALESCE(payload->>'decline_ask', '')
+		rows, err := tx.QueryContext(t.Context(), `SELECT email_type, COALESCE(payload->>'reason', ''), COALESCE(payload->>'decline_ask', '')
 			FROM email_outbox
-			WHERE tenant_id = $1 AND email_type IN ('payment_failed', 'dunning_warning', 'dunning_escalation')
+			WHERE tenant_id = $1 AND email_type = 'payment_failed'
 			  AND payload->>'invoice_number' = (SELECT invoice_number FROM invoices WHERE id = $2)
 			ORDER BY created_at, id`, tenantID, invoiceID)
 		if err != nil {
@@ -343,7 +324,6 @@ func TestE2E_OffSessionCharge_BankNeedsCustomerToConfirm(t *testing.T) {
 	if last := emails[len(emails)-1]; last.kind != "payment_failed" || last.ask != "confirm" {
 		t.Errorf("email after Collect payment: %+v, want a payment_failed asking the customer to confirm", last)
 	}
-	sentBeforeRetry := len(emails)
 
 	// B: an ordinary decline, for the control.
 	custB := newCustomer("b")
@@ -358,58 +338,32 @@ func TestE2E_OffSessionCharge_BankNeedsCustomerToConfirm(t *testing.T) {
 	}
 	chargesBefore := len(stripe.chargedCards())
 
-	// Retry 1 (day 1 of grace): no charge on A's card; the attempt counts and
-	// the reminder asks the customer to confirm, with the pay link. B's
-	// retry charges B's card again.
-	advance(2)
-	charged := stripe.chargedCards()[chargesBefore:]
-	if len(charged) != 1 || charged[0] != "pm_nsf_b" {
-		t.Errorf("charges on retry 1: %v, want only pm_nsf_b (A's card needs the customer, not a retry)", charged)
+	// The automatic charge leaves both declined invoices alone: each waits
+	// for the operator or the customer.
+	sweep := leadertest.Token(t, testutil.AdminPool(t), clock.WithoutInstant(postgres.WithLivemode(t.Context(), false)), leader.RoleBilling)
+	if _, errs := srv.BillingEngine.RetryPendingCharges(sweep, 50, nil); len(errs) != 0 {
+		t.Fatalf("auto-charge sweep: %v", errs)
 	}
-	runA := runOf(invA)
-	if flowStr(runA, "state") != "active" || flowInt(runA, "attempt_count") != 1 {
-		t.Errorf("invoice A run after retry 1: state %v attempts %v, want active / 1", runA["state"], runA["attempt_count"])
-	}
-	emails = emailsOf(invA)[sentBeforeRetry:]
-	if len(emails) != 1 || emails[0].kind != "dunning_warning" || emails[0].ask != "confirm" {
-		t.Errorf("emails for invoice A on retry 1: %+v, want one dunning_warning asking the customer to confirm", emails)
-	}
-	if len(emails) == 1 {
-		noDevText("the dunning warning", emails[0].reason)
-	}
-	notAttempted := linesOfKind(timeline(invA), "payment_recovery.retry_not_attempted")
-	if len(notAttempted) != 1 || !strings.Contains(flowStr(notAttempted[0], "problem"), "confirm") {
-		t.Errorf("invoice A timeline 'not attempted' rows %v, want one saying the customer must confirm", notAttempted)
-	}
-	emailsB := emailsOf(invB)
-	if len(emailsB) != 2 || emailsB[1].kind != "dunning_warning" || emailsB[1].ask != "" {
-		t.Errorf("emails for invoice B after retry 1: %+v, want the ordinary dunning warning", emailsB)
+	if charged := stripe.chargedCards()[chargesBefore:]; len(charged) != 0 {
+		t.Errorf("charges by the automatic charge after the declines: %v, want none", charged)
 	}
 	// The ordinary decline's email gives Stripe's message for the card error
 	// as the reason.
-	if len(emailsB) > 0 && (emailsB[0].kind != "payment_failed" || emailsB[0].reason != "Your card was declined.") {
-		t.Errorf("first email for invoice B: %+v, want a payment_failed with Stripe's reason", emailsB[0])
-	}
-	if codes := actionCodes(flowObj(getInvoice(invA), "attention")); len(codes) != 1 || codes[0] != "send_reminder" {
-		t.Errorf("invoice A attention actions after retry 1: %v, want only send_reminder", codes)
+	if emailsB := emailsOf(invB); len(emailsB) != 1 || emailsB[0].reason != "Your card was declined." || emailsB[0].ask != "" {
+		t.Errorf("emails for invoice B: %+v, want one payment_failed with Stripe's reason and the ordinary copy", emailsB)
 	}
 
 	// The customer saves a different card through the setup link. It becomes
-	// the default, and retry 2 (day 4) charges it.
+	// the default, and Collect payment charges it.
 	saveCard(custA, "pm_ok_a")
 	if code := flowStr(flowObj(getInvoice(invA), "attention"), "code"); code != "payment.declined" {
 		t.Errorf("invoice A attention once a different card is the default: %q, want the ordinary payment.declined", code)
 	}
-	chargesBefore = len(stripe.chargedCards())
-	advance(5)
-	charged = stripe.chargedCards()[chargesBefore:]
-	if len(charged) != 2 || charged[0] == charged[1] || (charged[0] != "pm_ok_a" && charged[1] != "pm_ok_a") {
-		t.Errorf("charges on retry 2: %v, want pm_ok_a for A and pm_nsf_b for B", charged)
+	call("POST", "/v1/invoices/"+invA+"/collect", flowReq{}).want(t, 200, "collect on the new card")
+	if charged := stripe.chargedCards(); charged[len(charged)-1] != "pm_ok_a" {
+		t.Errorf("charges: %v, want the last on pm_ok_a", charged)
 	}
 	if inv := getInvoice(invA); flowStr(inv, "status") != "paid" {
-		t.Errorf("invoice A after retry 2 on the new card: status %v, want paid", inv["status"])
-	}
-	if run := runOf(invA); flowStr(run, "state") != "resolved" || flowStr(run, "resolution") != "payment_recovered" {
-		t.Errorf("invoice A run after retry 2: %v, want resolved / payment_recovered", run)
+		t.Errorf("invoice A after Collect payment on the new card: status %v, want paid", inv["status"])
 	}
 }

@@ -11,7 +11,6 @@ CI and `docker compose` run PostgreSQL 16. Versions 15 to 18 are expected to wor
 3. **`billing`** gets the period's usage totals from `usage` and the prices from `pricing`, and builds the invoice through `invoice`.
 4. **`invoice`** finalizes it with tax from the tenant's [tax provider](#tax-providers). If tax cannot be worked out yet, the invoice stays a draft until a retry succeeds ([details](ops/tax-calculation.md#when-tax-cannot-be-worked-out)).
 5. **`payment`** charges what credit did not cover, with a Stripe PaymentIntent on the saved card.
-6. **`dunning`** retries a failed charge on the tenant's dunning policy, and takes the policy's final action if every retry fails.
 
 Each step queues its webhook events and emails for the [background jobs](#background-work). Every invoice status is in [Invoices](concepts/invoices.md#statuses).
 
@@ -186,7 +185,7 @@ Under `internal/`:
 - **What is sold:** `customer`, `pricing` (meters, plans, prices), `recipe` (ready-made pricing setups), `subscription`.
 - **Usage:** `usage`, `integrations/litellm` (turns LiteLLM logs into usage events).
 - **Billing:** `billing` (engine, scheduler, invoice preview), `invoice`, `tax`, `credit` (one ledger of grants, usage, expiry and adjustments; append-only, except a grant's `consumed_cents` and `cn_retired_cents`), `creditnote` (credit notes and refunds).
-- **Getting paid:** `payment` (Stripe charges and Stripe's webhooks), `paymentmethods` (saved cards), `tenantstripe`, `dunning`, `hostedinvoice` (the public invoice page).
+- **Getting paid:** `payment` (Stripe charges and Stripe's webhooks), `paymentmethods` (saved cards), `tenantstripe`, `hostedinvoice` (the public invoice page).
 - **Telling people:** `webhook` (outbound, HMAC-signed), `email`, `audit`, `analytics` (dashboard numbers).
 - **Checking:** `doctor`, `arch` (tests for the rules on this page), `testutil`.
 - **Shared:** `api` (builds every store, service and handler, and mounts the routes), `domain` (shared data types, in the package `internal/domain`; it imports no store, service or other business package), `errs`, `config`, `pdffonts`, `version`.
@@ -194,10 +193,9 @@ Under `internal/`:
 
 ## Background work
 
-Five jobs take a [leader lease](#design-rules):
+Four jobs take a [leader lease](#design-rules):
 
 - **`billing`**, every hour (5 minutes when `APP_ENV=local`). Runs for live mode, then test mode. Retries stuck charges and tax. Charges invoices waiting for payment. Closes billing periods into invoices. Expires credits.
-- **`dunning`**, at the same interval. Runs the payment retries that are due, queues their emails and takes final actions.
 - **`webhook_outbox`**, every 2 seconds. Sends queued webhook events.
 - **`email_outbox`**, every 5 seconds. Sends queued emails.
 - **`webhook_delivery`**, every 30 seconds. Retries failed deliveries.

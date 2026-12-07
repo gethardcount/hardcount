@@ -52,8 +52,7 @@ func TestCancel_SnapshotMovedOnce_PlansAgainAndCommits(t *testing.T) {
 }
 
 // Two moved snapshots in a row: the cancel returns ErrPeriodMoved and the
-// subscription stays as it was. The handler answers it 409; dunning sees the
-// error.
+// subscription stays as it was. The handler answers it 409.
 func TestCancel_SnapshotMovedTwice_ReturnsErrPeriodMoved(t *testing.T) {
 	store := newMemStore()
 	svc := NewService(store, nil)
@@ -73,8 +72,8 @@ func TestCancel_SnapshotMovedTwice_ReturnsErrPeriodMoved(t *testing.T) {
 	}
 }
 
-// Each attempt runs on the caller's instant (a request's or dunning's), so a
-// second attempt plans at the same instant as the first.
+// Each attempt runs on the request's instant, so a second attempt plans at
+// the same instant as the first.
 //
 // Mutation: plan each attempt on a fresh read of the server's clock, ignoring
 // the caller's instant → neither plan is at the caller's instant.

@@ -39,14 +39,14 @@ export interface Customer {
      */
   display_name: string;
   /**
-     * Where billing emails go: invoices, receipts, payment reminders
-     * and payment-method links. Absent when the customer has none.
+     * Where billing emails go: invoices, receipts, failed payment
+     * notices and payment-method links. Absent when the customer has
+     * none.
      */
   email?: string;
   /**
      * Addresses copied (CC) on billing documents and billing emails:
-     * invoice, receipt, payment reminder, final notice, failed payment
-     * and credit note. Never on the payment setup emails, whose link
+     * invoice, top-up offer, receipt, failed payment and credit note. Never on the payment setup emails, whose link
      * lets the reader add a card. Lowercase bare addresses, no
      * duplicates, never the primary `email`. At most 10: a create or
      * update with more is refused with 422. Absent when the list is

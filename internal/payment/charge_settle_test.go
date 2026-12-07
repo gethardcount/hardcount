@@ -34,8 +34,7 @@ func TestChargeInvoice_SyncSuccessSettlesInline(t *testing.T) {
 	client := &mockStripeClient{piID: "pi_ok", chargeStatus: "succeeded"}
 	invoices := newMockInvoiceUpdater()
 	invoices.invoices["inv_1"] = finalizedPendingInvoice()
-	dunning := &recordingDunningStarter{}
-	s := NewStripe(client, invoices, newMockWebhookStore(), nil, dunning)
+	s := NewStripe(client, invoices, newMockWebhookStore(), nil)
 
 	got, err := s.ChargeInvoice(postgres.WithLivemode(context.Background(), true), "t1", invoices.invoices["inv_1"], testHold, "cus_stripe_abc", "pm_test")
 	if err != nil {
@@ -56,10 +55,6 @@ func TestChargeInvoice_SyncSuccessSettlesInline(t *testing.T) {
 	if stored.StripePaymentIntentID != "pi_ok" {
 		t.Errorf("stripe_payment_intent_id: got %q, want pi_ok", stored.StripePaymentIntentID)
 	}
-	// A successful charge does not start dunning.
-	if len(dunning.calls) != 0 {
-		t.Errorf("dunning started on a successful charge: %+v", dunning.calls)
-	}
 }
 
 // answersLater is Stripe answering a minute after it was asked, on the
@@ -76,9 +71,10 @@ func (a answersLater) CreateUnconfirmedPaymentIntent(ctx context.Context, p Paym
 
 // A charge's result is its own event: it is recorded when it arrives, not at
 // the instant the charge's action carries. An inline success
-// is paid then; a decline, or a refusal with no PaymentIntent, starts payment
-// recovery then; a payment Stripe is still processing is stamped processing
-// then; a refusal below Stripe's minimum is stamped then.
+// is paid then; a decline is recorded failed then; a refusal with no
+// PaymentIntent is stamped failed then; a payment Stripe is still processing
+// is stamped processing then; a refusal below Stripe's minimum is stamped
+// then.
 func TestChargeInvoice_AnInlineResultIsRecordedWhenItArrives(t *testing.T) {
 	action := time.Date(2026, 11, 16, 23, 59, 58, 0, time.UTC)
 	arrived := action.Add(time.Minute)
@@ -86,21 +82,21 @@ func TestChargeInvoice_AnInlineResultIsRecordedWhenItArrives(t *testing.T) {
 		name         string
 		client       *mockStripeClient
 		paid         bool
-		processing   bool
+		declined     bool
+		stamped      domain.InvoicePaymentStatus // the stamp's status; updated_at is its time
 		belowMinimum bool
 	}{
-		{"a success", &mockStripeClient{piID: "pi_ok", chargeStatus: "succeeded"}, true, false, false},
-		{"a decline", &mockStripeClient{shouldFail: true}, false, false, false},
-		{"a refusal with no PaymentIntent", &mockStripeClient{shouldFail: true, failErr: &PaymentError{Message: "invalid payment method"}}, false, false, false},
-		{"a payment still processing", &mockStripeClient{piID: "pi_async", chargeStatus: "processing"}, false, true, false},
-		{"a refusal below Stripe's minimum", &mockStripeClient{shouldFail: true, failErr: &BelowMinimumError{Message: "Amount must be at least $0.50 usd"}}, false, false, true},
+		{name: "a success", client: &mockStripeClient{piID: "pi_ok", chargeStatus: "succeeded"}, paid: true},
+		{name: "a decline", client: &mockStripeClient{shouldFail: true}, declined: true},
+		{name: "a refusal with no PaymentIntent", client: &mockStripeClient{shouldFail: true, failErr: &PaymentError{Message: "invalid payment method"}}, stamped: domain.PaymentFailed},
+		{name: "a payment still processing", client: &mockStripeClient{piID: "pi_async", chargeStatus: "processing"}, stamped: domain.PaymentProcessing},
+		{name: "a refusal below Stripe's minimum", client: &mockStripeClient{shouldFail: true, failErr: &BelowMinimumError{Message: "Amount must be at least $0.50 usd"}}, belowMinimum: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			invoices := newMockInvoiceUpdater()
+			invoices := &stampTimeUpdater{mockInvoiceUpdater: newMockInvoiceUpdater()}
 			invoices.invoices["inv_1"] = finalizedPendingInvoice()
-			dunning := &recordingDunningStarter{}
 			server := clock.NewFake(action)
-			s := NewStripe(answersLater{c.client, server}, invoices, newMockWebhookStore(), nil, dunning)
+			s := NewStripe(answersLater{c.client, server}, invoices, newMockWebhookStore(), nil)
 			s.SetClock(server)
 
 			ctx := clock.WithEffectiveNow(postgres.WithLivemode(context.Background(), true), action)
@@ -117,14 +113,14 @@ func TestChargeInvoice_AnInlineResultIsRecordedWhenItArrives(t *testing.T) {
 				}
 				return
 			}
-			if c.processing {
-				if stored := invoices.invoices["inv_1"]; stored.PaymentStatus != domain.PaymentProcessing || !stored.UpdatedAt.Equal(arrived) {
-					t.Errorf("invoice %s updated at %v, want processing at %v, when Stripe's answer arrived", stored.PaymentStatus, stored.UpdatedAt, arrived)
+			if c.declined {
+				if !invoices.failedAt.Equal(arrived) {
+					t.Errorf("failed stamp at %v, want %v, when Stripe's answer arrived", invoices.failedAt, arrived)
 				}
 				return
 			}
-			if len(dunning.calls) != 1 || !dunning.calls[0].at.Equal(arrived) {
-				t.Errorf("StartDunning calls %+v, want one at %v, on a ctx carrying it, when Stripe's answer arrived", dunning.calls, arrived)
+			if stored := invoices.invoices["inv_1"]; stored.PaymentStatus != c.stamped || !stored.UpdatedAt.Equal(arrived) {
+				t.Errorf("invoice %s updated at %v, want %s at %v, when Stripe's answer arrived", stored.PaymentStatus, stored.UpdatedAt, c.stamped, arrived)
 			}
 		})
 	}
@@ -161,8 +157,7 @@ func TestChargeInvoice_ProcessingStaysProcessing(t *testing.T) {
 
 // TestChargeAttemptFacts_RecordedAtChokepoint locks the ADR-102/103
 // writer split: the CHOKEPOINT records the attempt when it asks Stripe
-// for money — a definite decline is a failed fact even with no dunning
-// and no webhook yet, and a synchronous success is inserted `pending`
+// for money — a definite decline is a failed fact even with no webhook yet, and a synchronous success is inserted `pending`
 // before the settle resolves it. The OUTCOME half now lands inside the
 // settle transaction (store-side, ADR-103), so it is proven by
 // TestChargeAttempt_SettleTransitionsResolveOutcomeAtomically rather
@@ -174,7 +169,7 @@ func TestChargeAttemptFacts_RecordedAtChokepoint(t *testing.T) {
 	}}
 	invoices := newMockInvoiceUpdater()
 	invoices.invoices["inv_1"] = finalizedPendingInvoice()
-	s := NewStripe(client, invoices, newMockWebhookStore(), nil, &recordingDunningStarter{})
+	s := NewStripe(client, invoices, newMockWebhookStore(), nil)
 	if _, err := s.ChargeInvoice(postgres.WithLivemode(context.Background(), true), "t1", invoices.invoices["inv_1"], testHold, "cus_stripe_abc", "pm_test"); err == nil {
 		t.Fatal("declined charge must return an error")
 	}
@@ -192,7 +187,7 @@ func TestChargeAttemptFacts_RecordedAtChokepoint(t *testing.T) {
 	client = &mockStripeClient{piID: "pi_ok", chargeStatus: "succeeded"}
 	invoices = newMockInvoiceUpdater()
 	invoices.invoices["inv_1"] = finalizedPendingInvoice()
-	s = NewStripe(client, invoices, newMockWebhookStore(), nil, &recordingDunningStarter{})
+	s = NewStripe(client, invoices, newMockWebhookStore(), nil)
 	if _, err := s.ChargeInvoice(postgres.WithLivemode(context.Background(), true), "t1", invoices.invoices["inv_1"], testHold, "cus_stripe_abc", "pm_test"); err != nil {
 		t.Fatalf("ChargeInvoice: %v", err)
 	}
@@ -208,7 +203,7 @@ func TestChargeAttemptFacts_RecordedAtChokepoint(t *testing.T) {
 // TestChargeLease_ReleasedOnDefinitiveOutcomes: the chokepoint frees the
 // per-invoice charge lease when Stripe ANSWERS (definite decline, or inline
 // settle) — the round-trip is complete and a held lease only starves the
-// next initiator, such as the next dunning retry. Ambiguous outcomes
+// next initiator, such as the operator's Collect payment. Ambiguous outcomes
 // (unknown create error, async processing) must NOT release — the charge may
 // be live at Stripe and the lease window is the anti-double-charge guard.
 func TestChargeLease_ReleasedOnDefinitiveOutcomes(t *testing.T) {
@@ -216,7 +211,7 @@ func TestChargeLease_ReleasedOnDefinitiveOutcomes(t *testing.T) {
 		t.Helper()
 		invoices := newMockInvoiceUpdater()
 		invoices.invoices["inv_1"] = finalizedPendingInvoice()
-		s := NewStripe(client, invoices, newMockWebhookStore(), nil, &recordingDunningStarter{})
+		s := NewStripe(client, invoices, newMockWebhookStore(), nil)
 		_, _ = s.ChargeInvoice(postgres.WithLivemode(context.Background(), true), "t1", invoices.invoices["inv_1"], testHold, "cus_stripe_abc", "pm_test")
 		return invoices
 	}
@@ -258,11 +253,10 @@ func TestChargeLease_ReleasedOnDefinitiveOutcomes(t *testing.T) {
 // block on `failed`) arrives at chargeInvoice carrying `uncollectible`. Until
 // 2026-08-06 this admitted it and would have minted a real PaymentIntent
 // against a written-off debt. The assertion on client.calls is the load-
-// bearing half: the refusal must happen BEFORE any Stripe call, and no
-// dunning may start either.
+// bearing half: the refusal must happen BEFORE any Stripe call.
 //
-// Both arms in one test: the finalized invoice must still charge and, on
-// decline, still enroll — or the gate would have silently disabled charging.
+// Both arms in one test: the finalized invoice must still reach Stripe — or
+// the gate would have silently disabled charging.
 func TestChargeInvoice_RefusesWrittenOff_BeforeStripe(t *testing.T) {
 	t.Run("written-off invoice is refused before Stripe", func(t *testing.T) {
 		inv := finalizedPendingInvoice()
@@ -271,8 +265,7 @@ func TestChargeInvoice_RefusesWrittenOff_BeforeStripe(t *testing.T) {
 		client := &mockStripeClient{piID: "pi_declined", shouldFail: true}
 		invoices := newMockInvoiceUpdater()
 		invoices.invoices["inv_1"] = inv
-		dunning := &recordingDunningStarter{}
-		s := NewStripe(client, invoices, newMockWebhookStore(), nil, dunning)
+		s := NewStripe(client, invoices, newMockWebhookStore(), nil)
 
 		_, err := s.ChargeInvoice(postgres.WithLivemode(context.Background(), true), "t1", inv, testHold, "cus_stripe_abc", "pm_test")
 		if err == nil {
@@ -281,23 +274,19 @@ func TestChargeInvoice_RefusesWrittenOff_BeforeStripe(t *testing.T) {
 		if client.createCalls != 0 {
 			t.Errorf("the refusal must fire BEFORE Stripe: %d PaymentIntent create call(s) were made against a written-off invoice", client.createCalls)
 		}
-		if len(dunning.calls) != 0 {
-			t.Errorf("refusing the charge started dunning on a WRITTEN-OFF invoice: %+v", dunning.calls)
-		}
 	})
 
-	t.Run("finalized invoice still starts dunning", func(t *testing.T) {
+	t.Run("finalized invoice still reaches Stripe", func(t *testing.T) {
 		inv := finalizedPendingInvoice()
 		client := &mockStripeClient{piID: "pi_declined", shouldFail: true}
 		invoices := newMockInvoiceUpdater()
 		invoices.invoices["inv_1"] = inv
-		dunning := &recordingDunningStarter{}
-		s := NewStripe(client, invoices, newMockWebhookStore(), nil, dunning)
+		s := NewStripe(client, invoices, newMockWebhookStore(), nil)
 
 		_, _ = s.ChargeInvoice(postgres.WithLivemode(context.Background(), true), "t1", inv, testHold, "cus_stripe_abc", "pm_test")
 
-		if len(dunning.calls) == 0 {
-			t.Error("regression: an ordinary failed charge no longer starts dunning — the recovery guard is too wide")
+		if client.createCalls != 1 {
+			t.Errorf("regression: %d PaymentIntent create calls for a finalized invoice, want 1 — the guard is too wide", client.createCalls)
 		}
 	})
 }

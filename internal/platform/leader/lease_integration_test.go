@@ -190,20 +190,20 @@ func TestLease_RenewFailureCancelsWork(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, _ = m.Lead(context.Background(), leader.RoleDunning, time.Hour, func(ctx context.Context) {
+		_, _ = m.Lead(context.Background(), leader.RoleWebhookOutbox, time.Hour, func(ctx context.Context) {
 			<-ctx.Done()
 			cause.Store(context.Cause(ctx))
 		})
 	}()
 	// Wait until the row is held, then steal it.
 	for i := 0; i < 50; i++ {
-		_, holder, _ := rowToken(t, admin, leader.RoleDunning)
+		_, holder, _ := rowToken(t, admin, leader.RoleWebhookOutbox)
 		if holder.Valid {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if _, err := admin.ExecContext(context.Background(), `UPDATE leader_leases SET holder_token=holder_token+1, holder_id='thief:1:00000000' WHERE role='dunning'`); err != nil {
+	if _, err := admin.ExecContext(context.Background(), `UPDATE leader_leases SET holder_token=holder_token+1, holder_id='thief:1:00000000' WHERE role='webhook_outbox'`); err != nil {
 		t.Fatalf("steal: %v", err)
 	}
 	select {
@@ -218,7 +218,7 @@ func TestLease_RenewFailureCancelsWork(t *testing.T) {
 		t.Fatalf("lost reason = %q, want takeover", r)
 	}
 	var ended sql.NullTime
-	_ = admin.QueryRowContext(context.Background(), `SELECT last_tick_ended_at FROM leader_leases WHERE role='dunning'`).Scan(&ended)
+	_ = admin.QueryRowContext(context.Background(), `SELECT last_tick_ended_at FROM leader_leases WHERE role='webhook_outbox'`).Scan(&ended)
 	if ended.Valid && !ended.Time.Before(time.Now().Add(-time.Minute)) {
 		t.Fatalf("an interrupted tick must not stamp a completed last_tick_ended_at (got %v)", ended.Time)
 	}
@@ -356,7 +356,7 @@ func TestLease_PanicAfterHeartbeatTimeoutKeepsTheLostCooldown(t *testing.T) {
 // tick is released as interrupted, as a clean shutdown is: the cadence is left
 // alone, so the role is due at once on the next replica, which may be the one
 // carrying the fix for that very panic. The panic is still reported once.
-// Released as panicked, the deploy held billing and dunning back a full hour.
+// Released as panicked, the deploy held billing back a full hour.
 // Mutation check: let a panic win over the parent's cancel in Lead's outcome
 // → the second manager is refused.
 func TestLease_PanicAfterShutdownReleasesAsInterrupted(t *testing.T) {
@@ -494,16 +494,16 @@ func TestLease_CadenceIsClusterWide(t *testing.T) {
 	resetRoles(t, admin)
 	ctx := context.Background()
 	a, b := leader.New(db.Pool, nil), leader.New(db.Pool, nil)
-	if led, err := a.Lead(ctx, leader.RoleDunning, time.Hour, func(context.Context) {}); !led || err != nil {
+	if led, err := a.Lead(ctx, leader.RoleWebhookOutbox, time.Hour, func(context.Context) {}); !led || err != nil {
 		t.Fatalf("first tick: led=%v err=%v", led, err)
 	}
-	if led, _ := b.Lead(ctx, leader.RoleDunning, time.Hour, func(context.Context) {}); led {
+	if led, _ := b.Lead(ctx, leader.RoleWebhookOutbox, time.Hour, func(context.Context) {}); led {
 		t.Fatal("a second manager led within the interval after a completed tick")
 	}
-	if _, err := admin.ExecContext(ctx, `UPDATE leader_leases SET last_tick_ended_at = now() - interval '2 hours' WHERE role='dunning'`); err != nil {
+	if _, err := admin.ExecContext(ctx, `UPDATE leader_leases SET last_tick_ended_at = now() - interval '2 hours' WHERE role='webhook_outbox'`); err != nil {
 		t.Fatal(err)
 	}
-	if led, err := b.Lead(ctx, leader.RoleDunning, time.Hour, func(context.Context) {}); !led || err != nil {
+	if led, err := b.Lead(ctx, leader.RoleWebhookOutbox, time.Hour, func(context.Context) {}); !led || err != nil {
 		t.Fatalf("after the interval the role must be due: led=%v err=%v", led, err)
 	}
 }
@@ -542,7 +542,7 @@ func TestLease_MissingRowRecreated(t *testing.T) {
 // The cooldown is the full interval, not min(interval, 60 s): the tick's
 // other steps and rows already ran (each step recovers, and the first panic
 // is raised again at the end), so a rerun a minute later would only re-drive
-// the rows that panic, in dunning a charge or a spent attempt per minute.
+// the rows that panic, in billing a charge per minute.
 func TestLease_PanickedTickIsNotACompletion(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	admin := testutil.AdminPool(t)
@@ -636,18 +636,18 @@ func TestLease_PanicAfterLeaseLossReportsOnce(t *testing.T) {
 	done := make(chan any, 1)
 	go func() {
 		defer func() { done <- recover() }()
-		_, _ = m.Lead(context.Background(), leader.RoleDunning, time.Hour, func(ctx context.Context) {
+		_, _ = m.Lead(context.Background(), leader.RoleWebhookOutbox, time.Hour, func(ctx context.Context) {
 			<-ctx.Done()
 			panic("nil result from a call that failed on the cancelled ctx")
 		})
 	}()
 	for i := 0; i < 50; i++ {
-		if _, holder, _ := rowToken(t, admin, leader.RoleDunning); holder.Valid {
+		if _, holder, _ := rowToken(t, admin, leader.RoleWebhookOutbox); holder.Valid {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if _, err := admin.ExecContext(context.Background(), `UPDATE leader_leases SET holder_token=holder_token+1, holder_id='thief:1:00000000' WHERE role='dunning'`); err != nil {
+	if _, err := admin.ExecContext(context.Background(), `UPDATE leader_leases SET holder_token=holder_token+1, holder_id='thief:1:00000000' WHERE role='webhook_outbox'`); err != nil {
 		t.Fatalf("steal: %v", err)
 	}
 	select {

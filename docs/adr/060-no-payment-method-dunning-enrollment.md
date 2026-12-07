@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — 2026-06-23 (amended 2026-10-08, 2026-10-30, 2026-11-01 and 2026-12-07).
+Deprecated in part (2026-12-07: dunning is removed; the invoice email stays, see the [amendment](#amendment-2026-12-07-dunning-is-removed)). Accepted — 2026-06-23 (amended 2026-10-08, 2026-10-30, 2026-11-01 and 2026-12-07).
 
 ## Summary
 
@@ -253,3 +253,11 @@ page.
 **Old data.** `no_pm_notified_at` and the token table are dropped. A queued
 card-update email is marked failed, without its link. Sent ones keep their
 activity lines. A link already in a customer's inbox answers 404.
+
+## Amendment (2026-12-07): dunning is removed
+
+Migration 00278 removes dunning, so an invoice no card can pay enters no run
+and gets no reminders. What the amendments above say about the invoice email
+stands: the customer is emailed the invoice once, Stripe connected or not,
+and with Stripe connected the auto-charge sweep charges a card they add on
+its next run.

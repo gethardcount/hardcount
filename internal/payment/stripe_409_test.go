@@ -24,8 +24,8 @@ import (
 // parameters. A new key can start a second operation."
 // (https://docs.stripe.com/error-low-level). The 409 says nothing about the
 // first request, which can still charge the card. Read as a definite failure,
-// it marked the invoice failed and started dunning, and dunning's next retry
-// sends a new key: a second charge.
+// it marked the invoice failed, and the next charge sends a new key: a second
+// charge.
 //
 // The responses below are decoded by stripe-go itself (through
 // stripeHTTPClient), so the classifier sees exactly what a real reply
@@ -54,8 +54,8 @@ const stripe409NoCode = `{"error":{"message":"The request conflicts with another
 // classifier reads as a definite failure. It pins "whatever its type". Stripe
 // sends card declines as 402, so no real 409 carries a decline code. This one
 // carries a hard-decline code (lost_card, #966) to pin that a 409 never
-// records one: on the unknown attempt row it would stop dunning from charging
-// that card, and the API would say "Card was declined".
+// records one: on the unknown attempt row it would stop Collect payment from
+// charging that card, and the API would say "Card was declined".
 const stripe409CardError = `{"error":{"code":"card_declined","decline_code":"lost_card","message":"Your card was declined.","type":"card_error"}}`
 
 // stripe409ParamsDiffer is the "same key, different parameters" answer
@@ -115,8 +115,8 @@ func TestPaymentIntentCalls_A409IsNeverADefiniteFailure(t *testing.T) {
 }
 
 // Negative control: the 409 rule must not widen into "invalid_request_error is
-// unclear". A 400 rejection ran nothing at Stripe, and dunning should start
-// at once.
+// unclear". A 400 rejection ran nothing at Stripe, so it is a definite
+// failure at once.
 func TestCreatePaymentIntent_A400RejectionStaysDefinite(t *testing.T) {
 	withCannedStripe(t, http.StatusBadRequest, stripe400MissingParam)
 	c := NewLiveStripeClient(NewStripeClients(fixedCreds{}))
@@ -180,7 +180,7 @@ const stripeCreatedForConfirm = `{"id":"pi_scripted","object":"payment_intent","
 // call that moves money): the confirm's connection drops, stripe-go retries
 // it under the same key, and Stripe answers the retry with 409 "key in use"
 // because the first request is still running. The charge must not count as a
-// decline: no failed status, no dunning, no released hold, no new key. The
+// decline: no failed status, no released hold, no new key. The
 // invoice is unknown on the PaymentIntent the charge saved before confirming,
 // so the reconciler reads it by id.
 func TestChargeInvoice_NetworkErrorThenKeyInUse_IsNotADecline(t *testing.T) {
@@ -188,7 +188,6 @@ func TestChargeInvoice_NetworkErrorThenKeyInUse_IsNotADecline(t *testing.T) {
 	created := scriptedStep{status: http.StatusOK, body: stripeCreatedForConfirm}
 	for _, tc := range []struct {
 		name     string
-		purpose  string
 		steps    []scriptedStep
 		requests int
 	}{
@@ -198,17 +197,10 @@ func TestChargeInvoice_NetworkErrorThenKeyInUse_IsNotADecline(t *testing.T) {
 			requests: 3,
 		},
 		{
-			name:     "dunning retry: network error, then 409 key in use",
-			purpose:  piPurposeDunningRetry,
-			steps:    []scriptedStep{created, {err: connReset}, {status: http.StatusConflict, body: stripe409KeyInUse}},
-			requests: 3,
-		},
-		{
 			// A hard-decline code on a 409 must not reach the attempt row:
-			// RetryBlockingDecline reads it whatever the outcome, and dunning
-			// would stop charging the card.
-			name:     "dunning retry: network error, then a 409 card_error carrying lost_card",
-			purpose:  piPurposeDunningRetry,
+			// RetryBlockingDecline reads it whatever the outcome, and Collect
+			// payment would stop charging the card.
+			name:     "network error, then a 409 card_error carrying lost_card",
 			steps:    []scriptedStep{created, {err: connReset}, {status: http.StatusConflict, body: stripe409CardError}},
 			requests: 3,
 		},
@@ -224,20 +216,14 @@ func TestChargeInvoice_NetworkErrorThenKeyInUse_IsNotADecline(t *testing.T) {
 			invoices := newMockInvoiceUpdater()
 			snapshot := pendingSnapshot()
 			invoices.invoices["inv_1"] = snapshot
-			dunning := &recordingDunningStarter{}
-			s := NewStripe(NewLiveStripeClient(NewStripeClients(fixedCreds{})), invoices, newMockWebhookStore(), nil, dunning)
+			s := NewStripe(NewLiveStripeClient(NewStripeClients(fixedCreds{})), invoices, newMockWebhookStore(), nil)
 
 			ctx := auth.WithTenantID(postgres.WithLivemode(context.Background(), true), "t1")
-			var err error
-			if tc.purpose == piPurposeDunningRetry {
-				_, err = s.ChargeInvoiceForDunningRetry(ctx, "t1", snapshot, testHold, "cus_stripe", "pm_on_file")
-			} else {
-				_, err = s.ChargeInvoice(ctx, "t1", snapshot, testHold, "cus_stripe", "pm_on_file")
-			}
+			_, err := s.ChargeInvoice(ctx, "t1", snapshot, testHold, "cus_stripe", "pm_on_file")
 
 			// The create under the attempt's key; stripe-go itself sent the
 			// confirm's retry, under the confirm's same key.
-			createKey := ChargeIdempotencyKey("inv_1", snapshot.ChargeAttemptSeq, tc.purpose) + "_pm_on_file"
+			createKey := ChargeIdempotencyKey("inv_1", snapshot.ChargeAttemptSeq, "") + "_pm_on_file"
 			if len(stub.keys) != tc.requests {
 				t.Fatalf("requests to Stripe = %d (keys %q), want %d", len(stub.keys), stub.keys, tc.requests)
 			}
@@ -259,15 +245,12 @@ func TestChargeInvoice_NetworkErrorThenKeyInUse_IsNotADecline(t *testing.T) {
 				t.Errorf("charge error = %q classified as a definite failure, want an unclear outcome (Unknown)", err)
 			}
 			if !IsUnknownPaymentFailure(err) {
-				t.Error("IsUnknownPaymentFailure = false: a dunning retry would count this as a failed attempt")
+				t.Error("IsUnknownPaymentFailure = false: callers would read this unclear outcome as a definite failure")
 			}
 			if got := pe.OperatorErrorCode(); got != "payment_outcome_unknown" {
 				t.Errorf("API error code = %q, want payment_outcome_unknown", got)
 			}
 
-			if len(dunning.calls) != 0 {
-				t.Errorf("StartDunning calls = %d, want 0: dunning's next retry sends a new key while the first request may still charge", len(dunning.calls))
-			}
 			if len(invoices.leaseReleases) != 0 {
 				t.Errorf("charge hold released %d times, want 0: an unclear charge keeps the hold", len(invoices.leaseReleases))
 			}

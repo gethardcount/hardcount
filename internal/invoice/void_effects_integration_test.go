@@ -21,23 +21,10 @@ func (r *recordingStopper) StopCollection(_ context.Context, _ string, inv domai
 // ExpireCheckoutSessions is a write-off's leg; these tests void.
 func (*recordingStopper) ExpireCheckoutSessions(context.Context, string, domain.Invoice) {}
 
-// recordingDunningResolver is the dunning leg of a void, recorded.
-type recordingDunningResolver struct {
-	invoices    []string
-	resolutions []domain.DunningResolution
-}
-
-func (r *recordingDunningResolver) ResolveByInvoice(_ context.Context, _, invoiceID string, resolution domain.DunningResolution) error {
-	r.invoices = append(r.invoices, invoiceID)
-	r.resolutions = append(r.resolutions, resolution)
-	return nil
-}
-
-// A committed void stops collection at Stripe and closes the invoice's
-// dunning run, once each (AfterVoid).
+// A committed void stops collection at Stripe, once (AfterVoid).
 //
-// Mutation: drop either call from AfterVoid and the test fails.
-func TestVoid_StopsCollectionAndResolvesOnce(t *testing.T) {
+// Mutation: drop the call from AfterVoid and the test fails.
+func TestVoid_StopsCollectionOnce(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "Void Effects")
@@ -45,10 +32,8 @@ func TestVoid_StopsCollectionAndResolvesOnce(t *testing.T) {
 
 	inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-VOID-FX-A")
 	stopper := &recordingStopper{}
-	resolver := &recordingDunningResolver{}
 	svc := invoice.NewService(store, nil, tenant.NewSettingsStore(db))
 	svc.SetCollectionStopper(stopper)
-	svc.SetDunningResolver(resolver)
 
 	if _, err := svc.Void(ctx, tenantID, inv.ID); err != nil {
 		t.Fatalf("void: %v", err)
@@ -59,8 +44,5 @@ func TestVoid_StopsCollectionAndResolvesOnce(t *testing.T) {
 	}
 	if len(stopper.stopped) != 1 || stopper.stopped[0] != inv.ID {
 		t.Errorf("StopCollection calls = %v, want exactly one for %s: a voided invoice must not stay payable at Stripe", stopper.stopped, inv.ID)
-	}
-	if len(resolver.invoices) != 1 || resolver.invoices[0] != inv.ID || resolver.resolutions[0] != domain.ResolutionInvoiceVoided {
-		t.Errorf("ResolveByInvoice calls = %v %v, want exactly one for %s as invoice_voided", resolver.invoices, resolver.resolutions, inv.ID)
 	}
 }

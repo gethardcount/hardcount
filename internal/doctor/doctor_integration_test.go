@@ -184,15 +184,6 @@ func TestDoctor_CleanSchemaIsQuiet_AndSeededViolationsAreCaught(t *testing.T) {
 	seedInvoice("hc_inv_doc_man_c", "hc_sub_doc_man", "subscription_cycle", p0, p1)
 	seedInvoice("hc_inv_doc_man_m", "hc_sub_doc_man", "manual", p0, p1)
 
-	// SB-1: an active run with no next action is invisible to both due-run
-	// pickers forever — flagged. Control: an escalated run with no next action
-	// is the legal terminal shape — NOT flagged by the new check.
-	mustExec(`INSERT INTO dunning_policies (id, tenant_id, retry_days) VALUES ('hc_dpol_doc', $1, '[3]')`, tenantID)
-	mustExec(`INSERT INTO invoice_dunning_runs (id, tenant_id, invoice_id, customer_id, state, attempt_count, last_attempt_at)
-		VALUES ('hc_drun_doc_strand', $1, 'hc_inv_doc1', 'cus_doc1', 'active', 3, now())`, tenantID)
-	mustExec(`INSERT INTO invoice_dunning_runs (id, tenant_id, invoice_id, customer_id, state, attempt_count, last_attempt_at, resolved_at, resolution)
-		VALUES ('hc_drun_doc_escal', $1, 'hc_inv_doc_max_c', 'cus_doc1', 'escalated', 3, now(), now(), 'retries_exhausted')`, tenantID)
-
 	// invoice_due_conservation with credit notes. One defect, three controls:
 	//   doc_cn_over  — 100.00 invoice, 60.00 credits applied, an issued 100.00
 	//                  note that reduced it: relieved by 160.00. The old clamp
@@ -245,7 +236,6 @@ func TestDoctor_CleanSchemaIsQuiet_AndSeededViolationsAreCaught(t *testing.T) {
 		"invoice_paid_settled_coherence":              false,
 		"payment_methods_detached_but_still_default":  false,
 		"usage_billed_once_per_customer_meter_window": false,
-		"dunning_active_run_without_next_action":      false,
 	}
 	crossSub, crossSubOtherBucket, writtenOff := false, false, false
 	for _, v := range res.Violations {
@@ -254,14 +244,6 @@ func TestDoctor_CleanSchemaIsQuiet_AndSeededViolationsAreCaught(t *testing.T) {
 		}
 		if _, ok := want[v.Check.Name]; ok && strings.Contains(v.RowID+v.Detail, "doc1") {
 			want[v.Check.Name] = true
-		}
-		if v.Check.Name == "dunning_active_run_without_next_action" {
-			switch {
-			case strings.Contains(v.RowID, "doc_strand"):
-				want[v.Check.Name] = true
-			case strings.Contains(v.RowID, "doc_escal"):
-				t.Errorf("false positive: an escalated run with no next action is the legal terminal shape: %s", v.RowID)
-			}
 		}
 		if v.Check.Name == "usage_billed_once_per_customer_meter_window" {
 			switch {

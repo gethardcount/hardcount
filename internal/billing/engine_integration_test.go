@@ -128,10 +128,6 @@ func (a *invoiceStoreAdapter) ListAutoChargePending(ctx context.Context, after w
 	return a.store.ListAutoChargePending(ctx, after, limit)
 }
 
-func (a *invoiceStoreAdapter) ListFailedWithoutDunningRun(ctx context.Context, olderThan time.Time, limit int) ([]domain.Invoice, error) {
-	return a.store.ListFailedWithoutDunningRun(ctx, olderThan, limit)
-}
-
 func (a *invoiceStoreAdapter) SetTaxTransaction(ctx context.Context, tenantID, id string, taxTransactionID string) error {
 	return a.store.SetTaxTransaction(ctx, tenantID, id, taxTransactionID)
 }
@@ -154,7 +150,7 @@ func (a *invoiceStoreAdapter) RecordTaxRetryAttempt(ctx context.Context, tenantI
 // tenant → customer → meter → plan with prices → subscription → usage → billing engine → invoice
 func TestFullBillingCycle_E2E(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleBilling, leader.RoleDunning)
+	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleBilling)
 
 	// Stores
 	customerStore := customer.NewPostgresStore(db)

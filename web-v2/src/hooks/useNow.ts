@@ -7,7 +7,7 @@ import { wallClockNow, type EffectiveNow } from '@/lib/effectiveNow'
 // answer is not known, a page draws nothing worked out from "now" and shows
 // only stored facts: dates, amounts and the stored status.
 
-/** A record a page measures from "now": a customer, subscription, invoice or dunning run. */
+/** A record a page measures from "now": a customer, subscription or invoice. */
 export type MeasuredRecord = object
 
 /**

@@ -45,8 +45,7 @@ func (c *capturingStripe) RoundTrip(r *http.Request) (*http.Response, error) {
 // customer who cannot reach it (ADR-107, ADR-127 follow-up C). The charge
 // asks Stripe to fail such a payment, and the failure is read as the bank's
 // "confirm the payment" decline: a definite failure, whose email asks the
-// customer to confirm on the hosted invoice page and whose next dunning retry
-// does not charge the same card again (domain.RetryBlock).
+// customer to confirm on the hosted invoice page.
 func TestConfirmPaymentIntent_PaymentNeedingTheCustomerFailsAsConfirmDecline(t *testing.T) {
 	stub := &capturingStripe{cannedStripe: cannedStripe{status: http.StatusPaymentRequired, body: stripeAuthNotHandled}}
 	old := stripeHTTPClient.Transport
@@ -81,9 +80,6 @@ func TestConfirmPaymentIntent_PaymentNeedingTheCustomerFailsAsConfirmDecline(t *
 	}
 	if got := domain.DeclineAskOf(pe.DeclineCode); got != domain.DeclineAskConfirm {
 		t.Errorf("DeclineAskOf = %q, want %q: the email must ask the customer to confirm the payment", got, domain.DeclineAskConfirm)
-	}
-	if !errors.Is(domain.RetryBlock(pe.DeclineCode), domain.ErrCardNeedsConfirmation) {
-		t.Errorf("RetryBlock(%q) does not stop dunning from charging the card again", pe.DeclineCode)
 	}
 	if !strings.Contains(pe.PaymentIntentID, "pi_") {
 		t.Errorf("PaymentIntentID = %q, want the refused PaymentIntent's id", pe.PaymentIntentID)
@@ -144,8 +140,8 @@ func (s *stripePaymentMethodRule) RoundTrip(r *http.Request) (*http.Response, er
 
 // Every off-session charge that asks Stripe to fail a payment needing the
 // customer must also name card as its only payment method type. Without it
-// Stripe refused every auto-charge, Collect payment and dunning retry with a
-// 400, which Hardcount recorded as a failed payment and dunned. The type goes
+// Stripe refused every auto-charge and Collect payment with a 400, which
+// Hardcount recorded as a failed payment. The type goes
 // on the create; error_on_requires_action and off_session go on the confirm,
 // the only call Stripe takes them with.
 func TestChargeCalls_ErrorOnRequiresActionNamesCardPaymentMethodType(t *testing.T) {

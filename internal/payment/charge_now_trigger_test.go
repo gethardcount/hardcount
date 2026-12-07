@@ -30,7 +30,7 @@ func TestChargeInvoiceNow_RecordsChargeNowTrigger(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			invoices := newMockInvoiceUpdater()
 			invoices.invoices["inv_1"] = finalizedPendingInvoice()
-			s := NewStripe(tc.client, invoices, newMockWebhookStore(), nil, &recordingDunningStarter{})
+			s := NewStripe(tc.client, invoices, newMockWebhookStore(), nil)
 			_, err := s.ChargeInvoiceNow(postgres.WithLivemode(context.Background(), true), "t1", invoices.invoices["inv_1"], testHold, "cus_stripe_abc", "pm_test")
 			if (err != nil) != tc.fails {
 				t.Fatalf("ChargeInvoiceNow error = %v, want failure %v", err, tc.fails)

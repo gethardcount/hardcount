@@ -35,18 +35,17 @@ any other tax ID there. A change to the display name does not reach Stripe.
    exact card. The charge is a Stripe PaymentIntent: Stripe's record of one
    attempt to take money.
 4. **The charge succeeds or fails.** Success marks the invoice `paid`. A
-   failure starts payment retries, called dunning.
-5. **Dunning retries the charge** on a schedule and, once email is set
-   up, emails the customer. A card the customer adds meanwhile is charged.
-   When the retries run out, your dunning policy decides what happens.
+   failure sends `payment.failed` and, once email is set up, emails the
+   customer.
+5. **A failed payment waits for you.** Nothing charges the invoice again on
+   its own. See [After a failed payment](#after-a-failed-payment).
 
-With no card saved, step 3 cannot run. Dunning starts at once. Once email
-is set up, the customer is emailed the invoice at once. Each dunning retry
-then sends a reminder. Once they add a card, the next billing run charges
-it.
+With no card saved, step 3 cannot run. Once email is set up, the customer
+is emailed the invoice at once. Once they add a card, the next billing run
+charges it.
 
 An amount below Stripe's minimum charge, such as $0.50 in USD, is not
-charged and starts no retries. The invoice stays open
+charged. The invoice stays open
 ([what to do](../ops/runbook/below-stripe-minimum.md)).
 
 ## Payment statuses
@@ -56,39 +55,30 @@ beside the invoice's own `status`.
 
 | `payment_status` | What it means |
 |---|---|
-| `pending` | Not charged yet: the invoice is waiting for a card, a retry, or its first charge. |
+| `pending` | Not charged yet: the invoice is waiting for a card or its first charge. |
 | `processing` | Stripe accepted the charge but has not finished it, as with some bank debits. |
 | `succeeded` | The money arrived. The invoice is `paid`. |
-| `failed` | Stripe declined the charge. Dunning retries it. |
+| `failed` | Stripe declined the charge. The invoice stays open until you act. |
 | `unknown` | A charge is at Stripe and Hardcount has no answer yet. Every charge is `unknown` for a second or so. It stays `unknown` when the answer is unclear. See [When the answer is unclear](#when-the-answer-is-unclear). |
 
-## Retries: dunning
+## After a failed payment
 
-Dunning is the process of collecting an unpaid invoice. The account's
-dunning policy sets it up, one policy for each mode, used for every
-customer:
+Hardcount does not retry a declined charge on a schedule. Home shows a line
+for the open invoices with a failed payment, which opens the list. On each
+invoice you can:
 
-- **When to retry:** the days to wait before each retry, in `retry_days`.
-  The first wait counts from the failed charge, and each later one from
-  the retry before it. Every new account starts with `retry_days`
-  `[3, 4, 7]`: retries on day 3, 7 and 14 after the failed charge.
-- **What to do when the retries run out:** two separate choices. For the
-  subscription: cancel it, or do nothing. For the invoice: write it off,
-  or leave it open. A new account's policy does nothing to either: the
-  subscription keeps billing and the invoice stays open.
+- **Collect payment** (`POST /v1/invoices/{id}/collect`): it first uses any
+  credit the customer got since, then charges their default card.
+- **Email payment link**: the customer pays on the hosted invoice page.
+- Record a payment made another way, write the invoice off, or void it.
 
-Each retry first uses any credit the customer got since the last try.
+Two declines need something from the customer first:
 
-Some declines are never retried on the same card:
-
-- **A card refused for good**, such as a lost or stolen card. Retries keep
-  their schedule but charge only once the customer has another default card.
+- **A card refused for good**, such as a lost or stolen card. **Collect
+  payment** refuses that card; the customer adds another.
 - **A bank that wants the customer to confirm the payment** (3-D Secure).
-  The emails ask the customer to pay on the hosted invoice page, where they
+  The email asks the customer to pay on the hosted invoice page, where they
   can confirm.
-
-You see each run on the **Payment retries** page, and set the policy on
-its **Policy** tab, or with `PUT /v1/dunning/policy`.
 
 ## When the answer is unclear
 
@@ -139,9 +129,6 @@ detail.
 |---|---|
 | `payment.succeeded` | A card charge succeeded. `invoice.paid` comes with it. |
 | `payment.failed` | Stripe declined a charge. |
-| `dunning.started` | Dunning began on an unpaid invoice. |
-| `dunning.escalated` | Every retry failed, and the policy's final action was applied, even when that action is to do nothing. |
-| `dunning.resolved` | Dunning ended, for example because the customer paid. |
 | `payment.dispute_opened`, `payment.dispute_closed` | A customer disputed a card payment with their bank, and when Stripe closed the dispute. |
 | `payment.refunded_in_stripe` | A refund was made in Stripe outside Hardcount. |
 | `payment.duplicate_charge`, `payment.amount_mismatch`, `payment.currency_mismatch`, `payment.received_on_voided_invoice` | Money arrived that does not fit the invoice. Check it in Stripe. |

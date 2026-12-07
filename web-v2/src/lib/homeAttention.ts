@@ -26,7 +26,6 @@ export const ATTENTION_LISTS = {
   disputedTopups: { query: 'attention=dispute_open', to: '/invoices?attention=dispute_open' },
   unrecordedReturns: { query: 'attention=outside_return_unrecorded', to: '/invoices?attention=outside_return_unrecorded' },
   failed: { query: 'status=finalized&payment_status=failed', to: '/invoices?status=finalized&payment_status=failed' },
-  retrying: { query: 'state=active', to: '/dunning?state=active' },
   open: { query: 'status=finalized', to: '/invoices?status=finalized' },
 } as const
 
@@ -38,7 +37,6 @@ export interface AttentionCounts {
   disputedTopups?: number
   unrecordedReturns?: number
   failed?: number
-  retrying?: number
   open?: number
   // Refunds share their predicate with the credit-notes filter on the server
   // (domain.CreditNoteRefundNeedsAttentionSQL), so the overview's count is
@@ -88,13 +86,6 @@ export function homeAttentionLines(c: AttentionCounts): AttentionLine[] {
       severity: 'danger',
       text: `${plural(c.failed, 'open invoice', 'open invoices')} with a failed payment`,
       to: ATTENTION_LISTS.failed.to,
-    })
-  }
-  if (c.retrying) {
-    lines.push({
-      severity: 'warning',
-      text: `${plural(c.retrying, 'invoice', 'invoices')} in payment retry`,
-      to: ATTENTION_LISTS.retrying.to,
     })
   }
   if (c.refunds) {

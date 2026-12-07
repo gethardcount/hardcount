@@ -439,7 +439,7 @@ func TestMarkPaidCardSettlement_RollsBackPaidFlipIfEventEnqueueFails(t *testing.
 // exactly once — on the real finalized→paid transition — and NOT on a duplicate
 // MarkPaid of an already-paid invoice (the already-paid branch returns before
 // the emit). This is what lets the single MarkPaid emit point cover every
-// settlement path (card, credits, offline, dunning, reconciler fallback)
+// settlement path (card, credits, offline, reconciler fallback)
 // without double-firing.
 func TestMarkPaid_FiresInvoicePaidOnceOnTransition(t *testing.T) {
 	db := testutil.SetupTestDB(t)

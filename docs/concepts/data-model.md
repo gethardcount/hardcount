@@ -25,7 +25,6 @@ flowchart BT
     L["Credit ledger<br/>entry"]
     S["Subscription"]
     I["Invoice<br/>and its lines"]
-    D["Dunning run"]
     CN["Credit note"]
 
     PR -->|"meter_id"| M
@@ -39,7 +38,6 @@ flowchart BT
     S -->|"customer_id"| C
     S -->|"plan_id"| P
     I -->|"subscription_id"| S
-    D -->|"invoice_id"| I
     CN -->|"invoice_id"| I
 ```
 
@@ -62,7 +60,6 @@ stores the IDs they point to.
 | Credit note | A document that lowers what a customer owes on an invoice, or refunds a paid one. | You. Hardcount, for a refund made in Stripe. | `hc_cn_` |
 | Credit ledger entry | One change to a customer's prepaid credit: a grant (credit added), a use, an expiry or an adjustment. | You, for grants and adjustments. Hardcount, for uses, expiries and prepaid commits (credit the customer pays for up front). | `hc_ccl_` |
 | Payment method | A card the customer saved through Stripe. | The customer, on a Stripe page | `hc_pm_` |
-| Dunning run | Hardcount retrying one unpaid invoice and emailing the customer. | Hardcount, when a charge fails or no card is saved | `hc_drun_` |
 
 Two more objects stand apart from the chain:
 
@@ -88,10 +85,9 @@ Hardcount does the rest on its own:
 - At the end of each billing period it makes the invoice and its lines.
 - It uses any credit the customer holds, then charges the saved card
   through Stripe.
-- When a charge fails, it starts a dunning run.
 - It writes the credit ledger entries for credit used and credit expired.
-- It sends a webhook for each step that changes an invoice, a payment, a
-  subscription or a dunning run. Credit used or expired sends no webhook of
+- It sends a webhook for each step that changes an invoice, a payment or a
+  subscription. Credit used or expired sends no webhook of
   its own. The `credit.balance_*` webhooks are sent only when a balance
   crosses a threshold: it falls below your low-balance setting, reaches 0,
   or goes back above 0 ([Credits](credits.md#webhooks)).

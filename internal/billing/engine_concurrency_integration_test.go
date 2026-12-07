@@ -41,7 +41,7 @@ import (
 // Run with -race to also catch any data race in the engine under concurrency.
 func TestConcurrentBilling_ExactlyOneInvoice(t *testing.T) {
 	db := testutil.SetupTestDB(t) // skips on -short
-	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleBilling, leader.RoleDunning)
+	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleBilling)
 
 	customerStore := customer.NewPostgresStore(db)
 	subStore := subscription.NewPostgresStore(db)
@@ -172,7 +172,6 @@ func TestManualRunVsSchedulerRace_ExactlyOneInvoice(t *testing.T) {
 	)
 	engine.SetIntervalReader(subStore)
 	engine.SetTaxProviderResolver(tax.NewResolver(nil))
-	engine.SetDunningStarter(testDunningStarter{})
 	engine.SetStripeReadiness(testStripeConnected{})
 	engine.SetInvoiceEmailer(&testInvoiceEmailer{})
 

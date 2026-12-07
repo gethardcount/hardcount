@@ -26,7 +26,7 @@ import (
 //   - C: Stripe's payment_intent.payment_failed, the same way.
 //
 // Each outcome is read back through the API (the invoice, its payment
-// timeline, its dunning run, the customer's sent emails), and each happens
+// timeline, its attention, the customer's sent emails), and each happens
 // once: a replayed request changes nothing. Before this test the
 // record-payment success path had only a unit test, and no test sent a
 // Stripe webhook over HTTP into a real database.
@@ -47,13 +47,6 @@ func TestE2E_InvoiceSettlement_OfflineAndStripeWebhook(t *testing.T) {
 		req.bearer = key
 		return flowDo(t, ts, method, path, req)
 	}
-
-	// With a dunning policy, finalizing an invoice that has no card on file
-	// opens a dunning run. The first policy becomes the default.
-	call("PUT", "/v1/dunning/policy", flowReq{body: map[string]any{
-		"final_subscription_action": "cancel", "final_invoice_action": "none",
-		"enabled": true, "retry_days": []int{3, 3},
-	}}).want(t, 200, "create dunning policy")
 
 	const customerEmail = "ap@settlement-flow.test"
 	customerID := flowStr(call("POST", "/v1/customers", flowReq{body: map[string]any{
@@ -76,14 +69,6 @@ func TestE2E_InvoiceSettlement_OfflineAndStripeWebhook(t *testing.T) {
 		t.Helper()
 		return flowObj(call("GET", "/v1/invoices/"+id, flowReq{}).want(t, 200, "get invoice").body, "invoice")
 	}
-	dunningRun := func(invoiceID string) map[string]any {
-		t.Helper()
-		runs := flowList(call("GET", "/v1/dunning/runs?invoice_id="+invoiceID, flowReq{}).want(t, 200, "list dunning runs").body, "data")
-		if len(runs) != 1 {
-			t.Fatalf("invoice %s has %d dunning runs, want 1", invoiceID, len(runs))
-		}
-		return runs[0]
-	}
 	// settled is what a payment outcome writes on the invoice. A replay
 	// must leave all of it as it was.
 	settled := func(inv map[string]any) string {
@@ -96,11 +81,6 @@ func TestE2E_InvoiceSettlement_OfflineAndStripeWebhook(t *testing.T) {
 	invB := newInvoice("Card payment", 4500)
 	invC := newInvoice("Declined card", 7300)
 	idA, idB, idC := flowStr(invA, "id"), flowStr(invB, "id"), flowStr(invC, "id")
-	for _, id := range []string{idA, idB, idC} {
-		if state := flowStr(dunningRun(id), "state"); state != "active" {
-			t.Fatalf("invoice %s dunning run is %q after finalizing with no card, want active", id, state)
-		}
-	}
 
 	// A: record an offline payment, with an Idempotency-Key as a retrying
 	// client sends it.
@@ -127,9 +107,6 @@ func TestE2E_InvoiceSettlement_OfflineAndStripeWebhook(t *testing.T) {
 	}
 	if d, _ := timeline.body["degraded"].([]any); len(d) != 0 {
 		t.Errorf("timeline degraded lanes: %v", d)
-	}
-	if run := dunningRun(idA); flowStr(run, "state") != "resolved" || flowStr(run, "resolution") != "payment_recovered" {
-		t.Errorf("invoice A dunning run = %s/%s, want resolved/payment_recovered", flowStr(run, "state"), flowStr(run, "resolution"))
 	}
 	// The same request again: the first answer comes back and nothing is
 	// written. Without the key, the invoice is already paid.
@@ -210,8 +187,7 @@ func TestE2E_InvoiceSettlement_OfflineAndStripeWebhook(t *testing.T) {
 		t.Fatalf("refused events left %d stripe_webhook_events rows, want 0", n)
 	}
 
-	// The signed event settles the invoice, closes its dunning run, and the
-	// card comes from Stripe.
+	// The signed event settles the invoice, and the card comes from Stripe.
 	if res := deliver(endpoint, succeeded, signature).want(t, 200, "payment_intent.succeeded"); flowStr(res.body, "status") != "processed" {
 		t.Errorf("webhook answered %s, want status processed", res.raw)
 	}
@@ -223,9 +199,6 @@ func TestE2E_InvoiceSettlement_OfflineAndStripeWebhook(t *testing.T) {
 	}
 	if flowStr(paidB, "payment_card_brand") != "visa" || flowStr(paidB, "payment_card_last4") != "4242" {
 		t.Errorf("invoice B card = %q %q, want visa 4242 from the PaymentIntent", flowStr(paidB, "payment_card_brand"), flowStr(paidB, "payment_card_last4"))
-	}
-	if run := dunningRun(idB); flowStr(run, "state") != "resolved" || flowStr(run, "resolution") != "payment_recovered" {
-		t.Errorf("invoice B dunning run = %s/%s, want resolved/payment_recovered", flowStr(run, "state"), flowStr(run, "resolution"))
 	}
 
 	// Stripe redelivers: acknowledged, and nothing changes.
@@ -257,8 +230,9 @@ func TestE2E_InvoiceSettlement_OfflineAndStripeWebhook(t *testing.T) {
 		flowStr(failedC, "last_payment_error") != "Your card was declined." || flowStr(failedC, "stripe_payment_intent_id") != "pi_settlement_flow_c" {
 		t.Errorf("invoice C after payment_failed: %s, want finalized, failed, 7300 due, the decline message", settled(failedC))
 	}
-	if state := flowStr(dunningRun(idC), "state"); state != "active" {
-		t.Errorf("invoice C dunning run is %q after a decline, want active", state)
+	// Nothing charges it again on its own: it needs the operator.
+	if r := flowStr(failedC, "attention", "reason"); r != "payment_failed" {
+		t.Errorf("invoice C attention = %v after a decline, want payment_failed", failedC["attention"])
 	}
 	deliver(endpoint, failed, failSignature).want(t, 200, "redelivered payment_intent.payment_failed")
 	if got := getInvoice(idC); settled(got) != settled(failedC) {

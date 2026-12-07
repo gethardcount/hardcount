@@ -108,7 +108,6 @@ func TestChargeClaims_SkipInvoiceWithLiveHostedPage(t *testing.T) {
 		claim func(ctx context.Context, tenantID, id string) (domain.ChargeHold, error)
 	}{
 		{"auto-charge", store.ClaimAutoCharge},
-		{"dunning retry", store.ClaimChargeForDunningRetry},
 		{"manual collect", store.ClaimChargeForManualCollect},
 	}
 
@@ -145,7 +144,7 @@ func TestClaimOpen_RefusedWhileHardcountChargesOrAfterAnUnrecordedPayment(t *tes
 
 	t.Run("charge lease held", func(t *testing.T) {
 		invID := seedClaimInvoice(t, db, ctx, tenantID, "finalized", "failed", 5000)
-		held, err := invoices.ClaimChargeForDunningRetry(ctx, tenantID, invID)
+		held, err := invoices.ClaimChargeForManualCollect(ctx, tenantID, invID)
 		if err != nil || !held.Held() {
 			t.Fatalf("take lease: held=%v err=%v", held.Held(), err)
 		}
@@ -225,7 +224,7 @@ func TestChargeClaim_SeesHostedClaimCommittedWhileItWaited(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		h, err := invoices.ClaimChargeForDunningRetry(ctx, tenantID, invID)
+		h, err := invoices.ClaimChargeForManualCollect(ctx, tenantID, invID)
 		done <- result{h.Held(), err}
 	}()
 	// The claim queues on its lock-first read behind the hosted FOR SHARE.

@@ -24,10 +24,9 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// noStripeRig is one tenant on the real router and database, with a dunning
-// policy of two retries (day 3, then day 6) that writes the invoice off, and
-// a server that can send email (SMTP set, no dispatcher: each email stays
-// queued in the outbox, where the test reads it).
+// noStripeRig is one tenant on the real router and database, and a server
+// that can send email (SMTP set, no dispatcher: each email stays queued in
+// the outbox, where the test reads it).
 type noStripeRig struct {
 	t        *testing.T
 	db       *postgres.DB
@@ -52,10 +51,6 @@ func newNoStripeRig(t *testing.T, name string, env ...string) *noStripeRig {
 	r := &noStripeRig{t: t, db: db, srv: srv, ts: ts}
 	r.tenantID = testutil.CreateTestTenant(t, db, name)
 	r.key = createAPIKeyWithMode(t, db, r.tenantID, false)
-	r.call("PUT", "/v1/dunning/policy", flowReq{body: map[string]any{
-		"enabled": true, "retry_days": []int{3, 3},
-		"final_subscription_action": "none", "final_invoice_action": "mark_uncollectible",
-	}}).want(t, 200, "create dunning policy")
 	return r
 }
 

@@ -26,7 +26,7 @@ export function wallClockNow(): EffectiveNow {
 
 // ---------------------------------------------------------------------------
 // Primitives — the arithmetic every formatter shares. Site-specific wording
-// (Dunning's "yesterday", CostDashboard's weeks/months) builds on these so it
+// (CostDashboard's weeks/months) builds on these so it
 // keeps its copy while still requiring an anchor.
 // ---------------------------------------------------------------------------
 

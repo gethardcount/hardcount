@@ -94,14 +94,3 @@ export function outstandingText(
   return amounts ? `${count} · ${amounts} outstanding` : count
 }
 
-// atRiskText is the Dunning "At risk" card's figure. at_risk_by_currency names
-// every currency with active or escalated runs; at_risk_cents alone covers only
-// the workspace default, so after the default changed it read CA$0.00 while
-// USD runs were active. Nothing at risk is zero in the default currency.
-export function atRiskText(stats: {
-  at_risk_cents: number
-  currency: string
-  at_risk_by_currency: readonly CurrencyAmount[]
-}): string {
-  return amountsByCurrencyText(stats.at_risk_by_currency) ?? formatCents(0, stats.currency)
-}

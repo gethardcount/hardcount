@@ -129,7 +129,6 @@ const AcceptInvitePage = lazy(() => import('@/pages/AcceptInvite'))
 const DashboardPage = lazy(() => import('@/pages/Dashboard'))
 const CustomersPage = lazy(() => import('@/pages/Customers'))
 const PricingPage = lazy(() => import('@/pages/Pricing'))
-const DunningPage = lazy(() => import('@/pages/Dunning'))
 const WebhooksPage = lazy(() => import('@/pages/Webhooks'))
 const WebhookEventsPage = lazy(() => import('@/pages/WebhookEvents'))
 const WebhookEndpointDetailPage = lazy(() => import('@/pages/WebhookEndpointDetail'))
@@ -183,7 +182,6 @@ const router = createBrowserRouter(createRoutesFromElements(
       <Route path="/" element={<DashboardPage />} />
       <Route path="/customers" element={<CustomersPage />} />
       <Route path="/pricing" element={<PricingPage />} />
-      <Route path="/dunning" element={<DunningPage />} />
       <Route path="/webhooks" element={<WebhooksPage />} />
       <Route path="/webhooks/events" element={<WebhookEventsPage />} />
       <Route path="/webhooks/endpoints/:id" element={<WebhookEndpointDetailPage />} />

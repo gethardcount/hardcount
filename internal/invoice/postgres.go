@@ -4364,9 +4364,8 @@ func (s *PostgresStore) PaymentPagesLive(ctx context.Context, tenantID string, i
 	return out, rows.Err()
 }
 
-// RetryBlockingDecline returns the Stripe decline code that stops Collect
-// payment from charging this card for this invoice, or "" when the card may
-// be charged. Two codes do (domain.BlocksCharge):
+// RetryBlockingDecline returns the Stripe decline code that makes Retry the
+// wrong offer for this card on this invoice, or "". Two codes do:
 //   - a hard decline (domain.IsHardDecline, #966) on any attempt with the
 //     card: the bank refused it for good, so it decides whatever came after;
 //   - otherwise authentication_required (domain.IsAuthenticationRequired) on
@@ -4375,9 +4374,10 @@ func (s *PostgresStore) PaymentPagesLive(ctx context.Context, tenantID string, i
 //     cannot do. A later ordinary decline (a Collect payment the bank
 //     answered differently) is the newer answer and ends it.
 //
-// Collect asks it about the card it is about to charge. The question is per
-// invoice and per card, as Stripe Billing's is: another invoice, or another
-// card, is charged as usual.
+// Collect asks it about the card it is about to charge, and refuses only a
+// hard decline (Service.CardRefusedForGood); the attention notice asks it
+// about the default card. The question is per invoice and per card, as
+// Stripe Billing's is: another invoice, or another card, is charged as usual.
 //
 // Hard declines sort first, then the newest row; LIMIT 1 takes the deciding
 // row, not because the set is singular.

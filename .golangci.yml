@@ -52,7 +52,7 @@ linters:
       # The text match selects the rule by the start of its message.
       - linters: [forbidigo]
         text: "wall-clock:"
-        path-except: ^internal/(subscription|invoice|credit|dunning|customer|billing|creditnote|integrations/litellm)/
+        path-except: ^internal/(subscription|invoice|credit|customer|billing|creditnote|integrations/litellm)/
       # The clock package's own readers (EnsureEffectiveNow, AtArrival) make it.
       - linters: [forbidigo]
         text: "real-instant:"

@@ -19,8 +19,7 @@ import (
 // count what customers paid for each invoice, not its total. A credit note lowers an unpaid invoice's amount
 // due and leaves its total as it was, so summing totals counted the waived
 // part as revenue: an invoice waived in full added its whole total, in the
-// month it was waived (G3 made it paid). The Dunning page says a waived
-// invoice "no longer counts as revenue".
+// month it was waived (G3 made it paid).
 //
 // Three invoices, all paid in the window:
 //   - 30.00 paid with money: 30.00 (the control, unchanged);

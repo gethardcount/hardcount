@@ -3,7 +3,6 @@ package payment
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -15,81 +14,13 @@ import (
 	"github.com/gethardcount/hardcount/internal/tenantstripe"
 )
 
-// recordingDunningResolver records ResolveByInvoice calls (and can inject an error)
-// so the card-success dunning-resolve path can be asserted.
-type dunningResolveCall struct {
-	invoiceID  string
-	resolution domain.DunningResolution
-}
-
-type recordingDunningResolver struct {
-	calls []dunningResolveCall
-	err   error
-}
-
-func (r *recordingDunningResolver) ResolveByInvoice(_ context.Context, _, invoiceID string, resolution domain.DunningResolution) error {
-	r.calls = append(r.calls, dunningResolveCall{invoiceID, resolution})
-	return r.err
-}
-
-// TestSettleSucceeded_ResolvesDunningRun locks the #317 card-success symmetry: when
-// a card payment settles a finalized invoice, any active dunning run is resolved
-// (payment_recovered) IMMEDIATELY — not left active until the dunning sweep's
-// paid-pre-check floor catches it on the next tick.
-func TestSettleSucceeded_ResolvesDunningRun(t *testing.T) {
-	invoices := newMockInvoiceUpdater()
-	invoices.invoices["inv_1"] = domain.Invoice{
-		ID: "inv_1", TenantID: "t1", Status: domain.InvoiceFinalized,
-		PaymentStatus: domain.PaymentProcessing, StripePaymentIntentID: "pi_abc",
-	}
-	invoices.byPI["pi_abc"] = "inv_1"
-	resolver := &recordingDunningResolver{}
-	s := NewStripe(&mockStripeClient{}, invoices, newMockWebhookStore(), nil)
-	s.SetDunningResolver(resolver)
-
-	if err := s.SettleSucceeded(context.Background(), "t1", invoices.invoices["inv_1"], "pi_abc", 0, SourceWebhook); err != nil {
-		t.Fatalf("SettleSucceeded: %v", err)
-	}
-	if len(resolver.calls) != 1 {
-		t.Fatalf("ResolveByInvoice calls: got %d, want 1 (a card success must resolve the active dunning run)", len(resolver.calls))
-	}
-	if resolver.calls[0].invoiceID != "inv_1" {
-		t.Errorf("resolved invoice: got %q, want inv_1", resolver.calls[0].invoiceID)
-	}
-	if resolver.calls[0].resolution != domain.ResolutionPaymentRecovered {
-		t.Errorf("resolution: got %q, want %q", resolver.calls[0].resolution, domain.ResolutionPaymentRecovered)
-	}
-}
-
-// TestSettleSucceeded_ResolverErrorDoesNotFailSettle: the resolve is best-effort —
-// a resolver failure must NOT fail the settle (the dunning sweep's paid-pre-check
-// floor still resolves the run on the next tick).
-func TestSettleSucceeded_ResolverErrorDoesNotFailSettle(t *testing.T) {
-	invoices := newMockInvoiceUpdater()
-	invoices.invoices["inv_1"] = domain.Invoice{
-		ID: "inv_1", TenantID: "t1", Status: domain.InvoiceFinalized,
-		PaymentStatus: domain.PaymentProcessing, StripePaymentIntentID: "pi_abc",
-	}
-	invoices.byPI["pi_abc"] = "inv_1"
-	resolver := &recordingDunningResolver{err: errors.New("dunning store blip")}
-	s := NewStripe(&mockStripeClient{}, invoices, newMockWebhookStore(), nil)
-	s.SetDunningResolver(resolver)
-
-	if err := s.SettleSucceeded(context.Background(), "t1", invoices.invoices["inv_1"], "pi_abc", 0, SourceWebhook); err != nil {
-		t.Fatalf("SettleSucceeded must succeed even when the resolver errors (best-effort): %v", err)
-	}
-	if invoices.invoices["inv_1"].Status != domain.InvoicePaid {
-		t.Error("invoice must still be marked paid despite the resolver error")
-	}
-}
-
 // The webhook tests (stripe_test.go) already pin the primitive via the webhook
 // entry point. These exercise it DIRECTLY — calling SettleSucceeded /
 // SettleFailed with a non-webhook source — to lock the ADR-049 contract that
 // the side-effects are source-independent. This is the foundation Phase 2
 // relies on: the reconciler will call these same methods, so a backstop-
-// recovered settlement must fire the SAME consequences (dunning, mark) as the
-// webhook, and inherit the out-of-order guard.
+// recovered settlement must fire the SAME consequences (mark, event, email)
+// as the webhook, and inherit the out-of-order guard.
 
 // recordingReceiptEmail counts payment-receipt enqueues.
 type recordingReceiptEmail struct{ sends int }
@@ -195,7 +126,7 @@ func TestSettleSucceeded_MarksPaidFromAnySource(t *testing.T) {
 // payment_intent.payment_failed that race — both holding a stale `processing`
 // snapshot, so both slip past SettleFailed's already-settled fast-path guard —
 // must fire the failure-notification set (payment.failed event + customer
-// email + dunning) EXACTLY once. The PI-keyed transition gate in
+// email) EXACTLY once. The PI-keyed transition gate in
 // MarkPaymentFailedReportingTransition de-dupes them. Pre-fix both fired,
 // double-emailing the customer and double-firing the outbound webhook.
 func TestSettleFailed_ConcurrentRedeliveryFiresSideEffectsOnce(t *testing.T) {
@@ -208,8 +139,7 @@ func TestSettleFailed_ConcurrentRedeliveryFiresSideEffectsOnce(t *testing.T) {
 	invoices.byPI["pi_x"] = "inv_1"
 
 	failedEmail := &recordingFailedEmail{}
-	dunning := &recordingDunningStarter{}
-	s := NewStripe(&mockStripeClient{}, invoices, newMockWebhookStore(), nil, dunning)
+	s := NewStripe(&mockStripeClient{}, invoices, newMockWebhookStore(), nil)
 	s.SetEmailPaymentFailed(failedEmail, staticCustomerEmail{})
 
 	// Both racers hold the same stale `processing` snapshot.
@@ -228,13 +158,6 @@ func TestSettleFailed_ConcurrentRedeliveryFiresSideEffectsOnce(t *testing.T) {
 	}
 	if failedEmail.sends != 1 {
 		t.Errorf("payment-failed email enqueued %d times, want exactly 1 (no double-notify)", failedEmail.sends)
-	}
-	// StartDunning is re-driven by every report that records the failure, not
-	// only the first: the first reporter's start can fail after its stamp
-	// committed. It is idempotent by invoice (0085 UNIQUE), so the second call
-	// returns the existing run.
-	if len(dunning.calls) != 2 {
-		t.Errorf("StartDunning called %d times, want 2 (once per recording report)", len(dunning.calls))
 	}
 }
 
@@ -256,8 +179,7 @@ func TestSettleFailed_InlinePresetThenWebhookStillNotifiesOnce(t *testing.T) {
 	invoices.byPI["pi_y"] = "inv_1"
 
 	failedEmail := &recordingFailedEmail{}
-	dunning := &recordingDunningStarter{}
-	s := NewStripe(&mockStripeClient{}, invoices, newMockWebhookStore(), nil, dunning)
+	s := NewStripe(&mockStripeClient{}, invoices, newMockWebhookStore(), nil)
 	s.SetEmailPaymentFailed(failedEmail, staticCustomerEmail{})
 
 	if err := s.SettleFailed(context.Background(), "t1", invoices.invoices["inv_1"], PaymentFailure{PaymentIntentID: "pi_y", Message: "Your card was declined."}, SourceWebhook); err != nil {
@@ -271,53 +193,50 @@ func TestSettleFailed_InlinePresetThenWebhookStillNotifiesOnce(t *testing.T) {
 	}
 }
 
-// TestSettleFailed_NewRetryPIFiresAgain ensures the gate does NOT suppress a
-// genuinely new failure: a later dunning retry uses a fresh PI, so its failure
-// is a distinct event and must fire its own notification set. The retry's
-// decline is reported by its own charge call (ChargedAtSeq), which is how a
-// new PI reaches an invoice holding the previous one.
-func TestSettleFailed_NewRetryPIFiresAgain(t *testing.T) {
+// TestSettleFailed_NewPIFiresAgain ensures the gate does NOT suppress a
+// genuinely new failure: a later charge (Collect payment, say) uses a fresh
+// PI, so its failure is a distinct event and must fire its own notification
+// set. That decline is reported by its own charge call (ChargedAtSeq), which
+// is how a new PI reaches an invoice holding the previous one.
+func TestSettleFailed_NewPIFiresAgain(t *testing.T) {
 	invoices := newMockInvoiceUpdater()
 	invoices.invoices["inv_1"] = domain.Invoice{
 		ID: "inv_1", TenantID: "t1", CustomerID: "cus_1",
 		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentProcessing,
 		StripePaymentIntentID: "pi_a",
 	}
-	dunning := &recordingDunningStarter{}
-	s := NewStripe(&mockStripeClient{}, invoices, newMockWebhookStore(), nil, dunning)
+	s := NewStripe(&mockStripeClient{}, invoices, newMockWebhookStore(), nil)
 
-	// First failure (pi_a, the PI the invoice holds), then a dunning retry's
-	// decline on a fresh PI (pi_b) reported by its charge call. Dunning-retry
-	// PIs skip the customer email, so we assert on the event.
+	// First failure (pi_a, the PI the invoice holds), then a later charge's
+	// decline on a fresh PI (pi_b) reported by its charge call.
 	cur := invoices.invoices["inv_1"]
-	if err := s.SettleFailed(context.Background(), "t1", cur, PaymentFailure{PaymentIntentID: "pi_a", Message: "declined", Purpose: piPurposeDunningRetry}, SourceWebhook); err != nil {
+	if err := s.SettleFailed(context.Background(), "t1", cur, PaymentFailure{PaymentIntentID: "pi_a", Message: "declined"}, SourceWebhook); err != nil {
 		t.Fatalf("SettleFailed pi_a: %v", err)
 	}
 	cur = invoices.invoices["inv_1"]
 	seq := cur.ChargeAttemptSeq
-	if err := s.SettleFailed(context.Background(), "t1", cur, PaymentFailure{PaymentIntentID: "pi_b", Message: "declined", Purpose: piPurposeDunningRetry, ChargedAtSeq: &seq}, SourceChargeResponse); err != nil {
+	if err := s.SettleFailed(context.Background(), "t1", cur, PaymentFailure{PaymentIntentID: "pi_b", Message: "declined", ChargedAtSeq: &seq}, SourceChargeResponse); err != nil {
 		t.Fatalf("SettleFailed pi_b: %v", err)
 	}
 	if got := invoices.failedEventEnqueues; got != 2 {
-		t.Errorf("payment.failed enqueued %d times across two distinct PIs, want 2 (a new retry failure is a fresh event)", got)
+		t.Errorf("payment.failed enqueued %d times across two distinct PIs, want 2 (a new charge's failure is a fresh event)", got)
 	}
 }
 
-func TestSettleFailed_FiresDunningFromAnySource(t *testing.T) {
+func TestSettleFailed_RecordsFromAnySource(t *testing.T) {
 	invoices := newMockInvoiceUpdater()
 	invoices.invoices["inv_1"] = domain.Invoice{
 		ID: "inv_1", TenantID: "t1", CustomerID: "cus_1", Status: domain.InvoiceFinalized,
 		PaymentStatus: domain.PaymentProcessing, StripePaymentIntentID: "pi_def",
 	}
 	invoices.byPI["pi_def"] = "inv_1"
-	dunning := &recordingDunningStarter{}
 
-	s := NewStripe(&mockStripeClient{}, invoices, newMockWebhookStore(), nil, dunning)
+	s := NewStripe(&mockStripeClient{}, invoices, newMockWebhookStore(), nil)
 
-	// A reconciler-style direct call (suppressCustomerEmail=false): this is the
-	// convergence Phase 2 depends on — the primitive fires dunning regardless
-	// of who discovered the failure, so a dropped-webhook recovery is not a
-	// silent under-collection.
+	// A reconciler-style direct call: this is the convergence Phase 2 depends
+	// on — the primitive records the failure and fires payment.failed
+	// regardless of who discovered it, so a dropped webhook is not a silent
+	// failure.
 	if err := s.SettleFailed(context.Background(), "t1", invoices.invoices["inv_1"], PaymentFailure{PaymentIntentID: "pi_def", Message: "Your card was declined."}, SourceReconciler); err != nil {
 		t.Fatalf("SettleFailed: %v", err)
 	}
@@ -329,8 +248,8 @@ func TestSettleFailed_FiresDunningFromAnySource(t *testing.T) {
 	if inv.LastPaymentError != "Your card was declined." {
 		t.Errorf("error: got %q, want the decline message", inv.LastPaymentError)
 	}
-	if len(dunning.calls) != 1 || dunning.calls[0].invoiceID != "inv_1" {
-		t.Fatalf("StartDunning calls: got %+v, want exactly one for inv_1 (dunning must fire from any source)", dunning.calls)
+	if got := invoices.failedEventEnqueues; got != 1 {
+		t.Fatalf("payment.failed enqueued %d times, want 1 (it must fire from any source)", got)
 	}
 }
 
@@ -342,9 +261,8 @@ func TestSettleFailed_OutOfOrderGuardLivesInPrimitive(t *testing.T) {
 		PaymentStatus: domain.PaymentSucceeded, PaidAt: &paidAt,
 		StripePaymentIntentID: "pi_ok",
 	}
-	dunning := &recordingDunningStarter{}
 
-	s := NewStripe(&mockStripeClient{}, invoices, newMockWebhookStore(), nil, dunning)
+	s := NewStripe(&mockStripeClient{}, invoices, newMockWebhookStore(), nil)
 
 	// A stale failure for an already-paid invoice, arriving via ANY source,
 	// must be a no-op — the guard lives in the primitive, so every settler
@@ -360,8 +278,8 @@ func TestSettleFailed_OutOfOrderGuardLivesInPrimitive(t *testing.T) {
 	if inv.StripePaymentIntentID != "pi_ok" {
 		t.Errorf("stale PI relinked: got %q, want pi_ok", inv.StripePaymentIntentID)
 	}
-	if len(dunning.calls) != 0 {
-		t.Errorf("dunning started on an already-paid invoice: %+v", dunning.calls)
+	if got := invoices.failedEventEnqueues; got != 0 {
+		t.Errorf("payment.failed enqueued %d times for an already-paid invoice, want 0", got)
 	}
 }
 
@@ -408,13 +326,6 @@ func (f sequencedCardFetcher) FetchCardForPaymentIntent(ctx context.Context, _ s
 	return CardDetails{Brand: "visa", Last4: "4242"}, nil
 }
 
-type sequencedDunningResolver struct{ seq *callSequencer }
-
-func (d sequencedDunningResolver) ResolveByInvoice(ctx context.Context, _, _ string, _ domain.DunningResolution) error {
-	d.seq.record("dunning_resolve", ctx)
-	return nil
-}
-
 func TestSettleSucceeded_ReceiptRidesSettleTx_AndDetachedFromCancel(t *testing.T) {
 	invoices := newMockInvoiceUpdater()
 	invoices.invoices["inv_1"] = domain.Invoice{
@@ -428,7 +339,6 @@ func TestSettleSucceeded_ReceiptRidesSettleTx_AndDetachedFromCancel(t *testing.T
 	s := NewStripe(&mockStripeClient{}, invoices, newMockWebhookStore(), nil)
 	s.SetEmailReceipt(sequencedReceiptEmail{seq}, staticCustomerEmail{})
 	s.SetCardFetcher(sequencedCardFetcher{seq})
-	s.SetDunningResolver(sequencedDunningResolver{seq})
 
 	// The caller's ctx is ALREADY canceled — the shape of a webhook client
 	// disconnect / server drain. The settle's post-commit block must run
@@ -440,7 +350,7 @@ func TestSettleSucceeded_ReceiptRidesSettleTx_AndDetachedFromCancel(t *testing.T
 		t.Fatalf("SettleSucceeded: %v", err)
 	}
 
-	want := []string{"receipt_enqueue", "dunning_resolve", "card_fetch"}
+	want := []string{"receipt_enqueue", "card_fetch"}
 	if len(seq.seq) != len(want) {
 		t.Fatalf("settle call sequence: got %v, want %v", seq.seq, want)
 	}
@@ -456,49 +366,29 @@ func TestSettleSucceeded_ReceiptRidesSettleTx_AndDetachedFromCancel(t *testing.T
 	}
 }
 
-// TestSettleFailed_NoticeRidesFailStampTx_BeforeDunningStart pins the failed-path twin:
-// the payment-failed email enqueue (no reconciler) runs before the dunning
-// start (recovered by the dunning_backfill sweep), and suppression skips ONLY
-// the email — dunning still runs.
-func TestSettleFailed_NoticeRidesFailStampTx_BeforeDunningStart(t *testing.T) {
-	run := func(suppress bool) (seq *callSequencer, dunning *mockDunningStarter) {
-		invoices := newMockInvoiceUpdater()
-		invoices.invoices["inv_1"] = domain.Invoice{
-			ID: "inv_1", TenantID: "t1", CustomerID: "cus_1", InvoiceNumber: "HC-1",
-			Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentProcessing,
-		}
-		invoices.byPI["pi_abc"] = "inv_1"
-		seq = &callSequencer{}
-		dunning = &mockDunningStarter{seq: seq}
-		s := NewStripe(&mockStripeClient{}, invoices, newMockWebhookStore(), nil, dunning)
-		s.SetEmailPaymentFailed(sequencedFailedEmail{seq}, staticCustomerEmail{})
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		purpose := ""
-		if suppress {
-			purpose = piPurposeDunningRetry
-		}
-		if err := s.SettleFailed(ctx, "t1", invoices.invoices["inv_1"], PaymentFailure{PaymentIntentID: "pi_abc", Message: "card declined", Purpose: purpose}, SourceWebhook); err != nil {
-			t.Fatalf("SettleFailed(suppress=%v): %v", suppress, err)
-		}
-		return seq, dunning
+// TestSettleFailed_NoticeRidesFailStampTx_DetachedFromCancel pins the
+// failed-path twin: the payment-failed email (no reconciler behind it) is
+// enqueued once, on a ctx the caller's cancellation does not reach.
+func TestSettleFailed_NoticeRidesFailStampTx_DetachedFromCancel(t *testing.T) {
+	invoices := newMockInvoiceUpdater()
+	invoices.invoices["inv_1"] = domain.Invoice{
+		ID: "inv_1", TenantID: "t1", CustomerID: "cus_1", InvoiceNumber: "HC-1",
+		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentProcessing,
 	}
-
-	seq, _ := run(false)
-	want := []string{"failed_email_enqueue", "dunning_start"}
-	if len(seq.seq) != 2 || seq.seq[0] != want[0] || seq.seq[1] != want[1] {
-		t.Fatalf("failed-path sequence: got %v, want %v — the email enqueue (unrecoverable) must run before the dunning start (reconciler-backstopped)", seq.seq, want)
+	invoices.byPI["pi_abc"] = "inv_1"
+	seq := &callSequencer{}
+	s := NewStripe(&mockStripeClient{}, invoices, newMockWebhookStore(), nil)
+	s.SetEmailPaymentFailed(sequencedFailedEmail{seq}, staticCustomerEmail{})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := s.SettleFailed(ctx, "t1", invoices.invoices["inv_1"], PaymentFailure{PaymentIntentID: "pi_abc", Message: "card declined"}, SourceWebhook); err != nil {
+		t.Fatalf("SettleFailed: %v", err)
 	}
-	for name, err := range seq.ctxErrs {
-		if err != nil {
-			t.Errorf("%s observed a canceled ctx (%v) — post-commit side effects must run detached (run.Detach)", name, err)
-		}
+	if len(seq.seq) != 1 || seq.seq[0] != "failed_email_enqueue" {
+		t.Fatalf("failed-path sequence: got %v, want [failed_email_enqueue]", seq.seq)
 	}
-
-	// Suppression skips only the email; dunning must still start.
-	seq, _ = run(true)
-	if len(seq.seq) != 1 || seq.seq[0] != "dunning_start" {
-		t.Fatalf("suppressed sequence: got %v, want [dunning_start] — suppression is about duplicate comms, not collections", seq.seq)
+	if err := seq.ctxErrs["failed_email_enqueue"]; err != nil {
+		t.Errorf("the email enqueue observed a canceled ctx (%v) — it must run detached (run.Detach)", err)
 	}
 }
 
@@ -507,14 +397,6 @@ type sequencedFailedEmail struct{ seq *callSequencer }
 func (r sequencedFailedEmail) SendPaymentFailed(ctx context.Context, _, _ string, _ []string, _, _, _, _ string, _ domain.DeclineAsk) error {
 	r.seq.record("failed_email_enqueue", ctx)
 	return nil
-}
-
-// mockDunningStarter records StartDunning into the shared sequencer.
-type mockDunningStarter struct{ seq *callSequencer }
-
-func (m *mockDunningStarter) StartDunning(ctx context.Context, _, _, _ string, _ domain.DunningStartCause) (domain.InvoiceDunningRun, error) {
-	m.seq.record("dunning_start", ctx)
-	return domain.InvoiceDunningRun{}, nil
 }
 
 // TestStopCollection_ExpiresSessionsBeforeCancelingPI locks the FLOW D2
@@ -530,7 +412,7 @@ func TestStopCollection_ExpiresSessionsBeforeCancelingPI(t *testing.T) {
 	// Client whose cancel always fails the way Stripe fails for
 	// checkout-owned PIs.
 	client := &mockStripeClient{}
-	s := NewStripe(client, newMockInvoiceUpdater(), newMockWebhookStore(), nil, &recordingDunningStarter{})
+	s := NewStripe(client, newMockInvoiceUpdater(), newMockWebhookStore(), nil)
 
 	// No checkout-session store wired (narrow fixture): StopCollection must
 	// still attempt the PI cancel and must not panic.
@@ -544,8 +426,8 @@ func TestStopCollection_ExpiresSessionsBeforeCancelingPI(t *testing.T) {
 }
 
 // StopCollection cancels the PaymentIntent with the Stripe key of the tenant
-// it is given, whatever tenant ctx carries. The billing run and dunning void
-// on a ctx that holds livemode and no tenant, and LiveStripeClient finds the
+// it is given, whatever tenant ctx carries. The billing run voids on a ctx
+// that holds livemode and no tenant, and LiveStripeClient finds the
 // key by the tenant on ctx.
 //
 // The credentials fake holds one key per (tenant, mode). A lookup with the
@@ -564,7 +446,7 @@ func TestStopCollection_CancelsWithTheNamedTenantsCredentials(t *testing.T) {
 	inv.TenantID = "t_a"
 	inv.PaymentStatus = domain.PaymentFailed
 	inv.StripePaymentIntentID = "pi_declined"
-	// The ctx of the billing run and dunning.
+	// The billing run's ctx.
 	background := postgres.WithLivemode(context.Background(), false)
 
 	stopper := func(creds *stubCredentials) (*Stripe, *routedStripe) {

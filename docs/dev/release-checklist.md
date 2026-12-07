@@ -53,7 +53,7 @@ clean.
 - [ ] Confirm and cancel racing: create a PaymentIntent with `confirm=false` for `pm_card_visa`. Send its confirm and a cancel at the same moment (two `stripe` commands started together) → exactly one succeeds, and the PaymentIntent is either **Succeeded** or **Canceled**, never both. Write down the error the loser gets; the reconciler treats a refused cancel as "a confirm got there first" and reads the PaymentIntent again on the next tick.
 - [ ] Interrupted charge: stop `stripe listen` first, or Stripe's `payment_intent.succeeded` webhook settles the invoice within a second and the steps below can't be seen. Start the API with `HTTPS_PROXY` pointing at a TCP proxy that holds Stripe's response to the confirm. Start **Collect payment** on a test invoice → while the response is held, the invoice says "Stripe hasn't confirmed this charge yet". Its `payment_status` is `unknown` with the PaymentIntent's ID, and `POST /v1/invoices/{id}/record-payment` answers 409 `payment_in_flight`. SIGKILL Hardcount once Stripe has the confirm (the Stripe dashboard shows the PaymentIntent **Succeeded**), within the client's 30-second timeout. After restart the invoice is still `unknown` on that PaymentIntent. The first reconciler run after the charge hold ends, 5 minutes after the charge began, reads the PaymentIntent and marks the invoice paid. In local mode that is within about 10 minutes of the charge. The Stripe dashboard shows one PaymentIntent. Start `stripe listen` again afterwards.
 - [ ] India: on a test account registered in India, a two-step charge on an Indian test card succeeds, or the release notes say it was not checked.
-- [ ] Restore catch-up, in test mode with `stripe listen` running ([Restore Hardcount](../ops/restore.md), [ADR-135](../adr/135-restore-refuses-to-serve-until-caught-up.md)). Take a dump with `scripts/backup.sh`. Then pay one finalized invoice with **Charge now**, let billing build and charge a new period invoice, and refund a third paid invoice in the Stripe dashboard. Open a hosted invoice page and leave it unpaid. Restore the dump with `scripts/restore.sh` → `hardcount serve` exits 2 naming `hardcount restore catch-up`, and `hardcount restore status` shows billing and dunning paused by `restore`. Run `hardcount restore catch-up` → the hosted session shows **Expired** in the Stripe dashboard, and the Charge-now invoice is paid with its PaymentIntent. The refund shows on its invoice, and the period invoice's payment is listed as `not in the database` (exit 0: only live mode sets exit 3). Start Hardcount, grant that payment's amount as credit to its customer, then `SELECT leader_unpause('billing');` → billing builds the invoice again and it is paid from the credit: the Stripe dashboard shows one PaymentIntent per invoice. Then `SELECT leader_unpause('dunning');`.
+- [ ] Restore catch-up, in test mode with `stripe listen` running ([Restore Hardcount](../ops/restore.md), [ADR-135](../adr/135-restore-refuses-to-serve-until-caught-up.md)). Take a dump with `scripts/backup.sh`. Then pay one finalized invoice with **Charge now**, let billing build and charge a new period invoice, and refund a third paid invoice in the Stripe dashboard. Open a hosted invoice page and leave it unpaid. Restore the dump with `scripts/restore.sh` → `hardcount serve` exits 2 naming `hardcount restore catch-up`, and `hardcount restore status` shows billing paused by `restore`. Run `hardcount restore catch-up` → the hosted session shows **Expired** in the Stripe dashboard, and the Charge-now invoice is paid with its PaymentIntent. The refund shows on its invoice, and the period invoice's payment is listed as `not in the database` (exit 0: only live mode sets exit 3). Start Hardcount, grant that payment's amount as credit to its customer, then `SELECT leader_unpause('billing');` → billing builds the invoice again and it is paid from the credit: the Stripe dashboard shows one PaymentIntent per invoice.
 - [ ] Stripe Tax: with a US state registration in the Stripe test account, tax provider "Stripe Tax", customer with a full US address → the invoice has a tax line that matches Stripe's calculation.
 - [ ] Stripe Tax, a commit made twice: in Stripe test mode, create one tax calculation and commit it twice (`create_from_calculation`) under two idempotency keys → the second is refused with a message that names the first transaction (`You already created tax transaction tax_… from tax calculation taxcalc_…`). Hardcount reads that message to recover a lost transaction id; if Stripe has reworded it, the recovery no longer works (`internal/tax/stripe.go`, `alreadyCommitted`).
 
@@ -71,12 +71,9 @@ A top-up is the invoice that sells credit ([Sell prepaid credit](../guides/sell-
 
 ## Money walk across a renewal
 
-A dunning run is the automatic retries after a failed payment.
-
-- [ ] Payment retries → Policy: the policy is enabled. A bootstrap creates it in both modes (ADR-123). Its form reads "3 retries, on day 3, 7 and 14". When its retries run out it changes nothing: "Leave it active" and "Leave it open and due". Running the demo first does not change this: a recipe creates no dunning policy.
 - [ ] Create a customer with an email. With `stripe listen` running, open its setup link (Add payment method) and save card `0341` in Checkout → the card is listed on the customer.
-- [ ] Create a one-off invoice for the customer and finalize it → the charge is declined and a dunning run starts.
-- [ ] Open the invoice link in the payment-failed email and pay with `4242` (Checkout offers the saved `0341` first: click **Change**) → the invoice is paid, and the dunning run shows recovered.
+- [ ] Create a one-off invoice for the customer and finalize it → the charge is declined, and Home counts the invoice under open invoices with a failed payment.
+- [ ] Open the invoice link in the payment-failed email and pay with `4242` (Checkout offers the saved `0341` first: click **Change**) → the invoice is paid.
 - [ ] Price change: give a plan that has a subscriber a usage price, then change it on the plan's page → before you save, the page says the change applies from each subscriber's next billing period.
 
 ## Email, PDF, LiteLLM
@@ -149,11 +146,9 @@ The `upgrade` CI job runs steps 1 to 5 and 7 on every pull request ([What CI run
    **You see:** one `migration applied` line per migration, then `migrations applied`, with `version` set to the new release's last migration number, and no error. `hardcount migrate status` now says `up to date`.
 5. Open the invoice from step 1.
    **You see:** the same number, total and line amounts. Its PDF has the same lines and amounts as the one you downloaded. The "Generated on" time at the bottom differs, because each PDF is made when you open it. A release that changes what the PDF prints says so in its notes.
-6. Open **Payment retries → Policy**.
-   **You see:** the account's retry policy, with the settings it had before the upgrade. An upgrade never adds a retry policy to an account that has none.
-7. Run `./quickstart.sh demo` again.
+6. Run `./quickstart.sh demo` again.
    **You see:** a new demo customer with a paid top-up and an invoice paid from its credit.
-8. Run `./quickstart.sh destroy --yes` when you are done.
+7. Run `./quickstart.sh destroy --yes` when you are done.
 
 ## First invoice tutorial
 

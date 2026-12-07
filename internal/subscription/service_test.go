@@ -335,8 +335,8 @@ func TestCreate(t *testing.T) {
 
 // After a cancel commits, its final invoice is collected
 // (FinalizeCancelInvoice), and the caller's context ending right after the
-// commit does not stop that: the API request's timeout or a client disconnect
-// for Cancel, the dunning tick stopping for dunning's cancel.
+// commit does not stop that: the API request's timeout or a client
+// disconnect.
 //
 // Mutation: collect on the caller's ctx → the leg sees context.Canceled.
 func TestCancel_CollectsTheFinalInvoiceAfterCommit_EvenIfTheCallerStops(t *testing.T) {

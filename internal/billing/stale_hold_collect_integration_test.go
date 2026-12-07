@@ -53,7 +53,7 @@ func TestCollect_StaleHold_SweepDoesNotCharge(t *testing.T) {
 	h.execBypass(t, `UPDATE invoices SET auto_charge_claimed_until = now() - interval '11 minutes' WHERE id = $1`, inv.ID)
 
 	charger := &countingCharger{store: h.invoices}
-	e := h.newEng(testPaymentSetupsReady{}, charger, nil)
+	e := h.newEng(testPaymentSetupsReady{}, charger)
 	for tick := 0; tick < 2; tick++ {
 		e.RetryPendingCharges(h.ctx, 50, nil)
 	}
@@ -74,7 +74,7 @@ func TestCollect_ZeroDue_SettledAndHoldReleased(t *testing.T) {
 	h.execBypass(t, `UPDATE invoices SET amount_due_cents = 0, credits_applied_cents = total_amount_cents WHERE id = $1`, inv.ID)
 
 	charger := &countingCharger{store: h.invoices}
-	e := h.newEng(testPaymentSetupsReady{}, charger, nil)
+	e := h.newEng(testPaymentSetupsReady{}, charger)
 	e.RetryPendingCharges(h.ctx, 50, nil)
 
 	got, err := h.invoices.Get(h.ctx, h.tenantID, inv.ID)

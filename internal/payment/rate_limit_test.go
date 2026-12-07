@@ -78,7 +78,7 @@ func withCannedStripe(t *testing.T, status int, body string) *cannedStripe {
 
 // A rate-limited charge never ran, so it must be "try again next tick": the
 // same signal as the breaker short-circuit, which writes no invoice state,
-// spends no dunning attempt and sends no email. Before the fix it fell
+// records no failed attempt and sends no email. Before the fix it fell
 // through to "outcome unknown" and parked the invoice for a person.
 func TestCreatePaymentIntent_RateLimitIsTransient(t *testing.T) {
 	stub := withCannedStripe(t, http.StatusTooManyRequests, stripe429)

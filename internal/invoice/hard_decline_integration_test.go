@@ -16,7 +16,7 @@ import (
 // #966 on the real store: a failure report's decline code and card land on
 // the attempt row in the report's transaction, a source that does not know
 // them never erases them, and the two reads — "was this card refused for good
-// on this invoice?" for the dunning retry, "is the customer's default card
+// on this invoice?" for Collect payment, "is the customer's default card
 // one of those?" for the attention notice — answer from the attempt rows,
 // with Postgres row-level security keeping each tenant to its own.
 

@@ -273,7 +273,7 @@ export interface Invoice {
      * When payment is due: `issued_at` plus `net_payment_term_days`
      * calendar days, counted in `billing_timezone`. Set with
      * `issued_at`. Hardcount does not charge on this date: it collects
-     * right after finalize and retries on the dunning schedule. The
+     * right after finalize. The
      * `overdue` filter of `GET /v1/invoices` uses it. Absent on a
      * top-up, which has no due date.
      */
@@ -295,8 +295,7 @@ export interface Invoice {
   stripe_payment_intent_id?: string;
   /**
      * True when the payment was recorded as made outside Hardcount, such as
-     * a bank transfer or cheque (`POST /v1/invoices/{id}/record-payment`,
-     * or a dunning run resolved as `payment_recovered`). Such
+     * a bank transfer or cheque (`POST /v1/invoices/{id}/record-payment`). Such
      * an invoice has no `stripe_payment_intent_id`, so there is no card
      * to refund.
      */

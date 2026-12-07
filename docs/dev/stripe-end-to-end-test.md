@@ -2,14 +2,13 @@
 
 A hand check that Hardcount's Stripe integration works against a real Stripe
 test account. You connect the account, save a card, charge it, receive
-Stripe's webhooks, retry a declined card, refund, and disconnect.
+Stripe's webhooks, collect a declined invoice again, refund, and disconnect.
 
 Run it:
 
 - before each [design-partner](../glossary.md) cutover, which brings an early
   pilot customer live on Hardcount;
-- after any change touching `internal/payment/`, `internal/tenantstripe/` or
-  `internal/dunning/`.
+- after any change touching `internal/payment/` or `internal/tenantstripe/`.
 
 **Audience:** Hardcount maintainer, design-partner technical contact during
 sandbox cutover.
@@ -218,9 +217,8 @@ for a customer's multiple payment methods.
 
 On this Stripe test card the attach succeeds but charges decline. Do not use
 `4000 0000 0000 0002`: it declines at SetupIntent time too, so it never
-produces this state. The decline in step 6 starts the
-[dunning](../glossary.md) flow: automated retry-and-notify handling of a
-failed payment.
+produces this state. The decline in step 6 leaves the invoice unpaid until
+you collect it again.
 
 ---
 
@@ -291,37 +289,16 @@ Hardcount sends to your configured endpoints.
 
 ---
 
-## Step 6 — Failed payment and dunning
+## Step 6 — Failed payment
 
 1. Repeat step 3 for the customer from step 2c (declined card).
-   **You see:** the invoice's PaymentIntent fails.
-2. List the dunning runs for that invoice:
-
-   ```bash
-   curl -s "http://localhost:8080/v1/dunning/runs?invoice_id=<hc_inv_...>" \
-     -b /tmp/hardcount-cookies.txt | jq
-   ```
-
-   **You see:** a [dunning run](../glossary.md), on the account's policy,
-   which bootstrap creates in each mode (ADR-123). Its first retry is due
-   three days after the failure.
-
-Retries follow the policy's `retry_days`, `[3, 4, 7]` on a new account: day
-3, 7 and 14. Each retry is a fresh PaymentIntent: on the
-Stripe dashboard's Payments page, the PI (PaymentIntent) ID changes per
-attempt.
-
-An account created before ADR-123 has no policy. The failed payment is then
-skipped with a "dunning not configured" WARN, and the runs list stays empty.
-Save a policy first (dashboard → Payment retries → Policy, or
-`PUT /v1/dunning/policy`).
-
-To recover the customer, swap the card via step 2b with `4242`, then wait for
-the next scheduled dunning retry. Once the payment succeeds, the run resolves
-automatically.
-
-To close a run by hand, act on its invoice: record an offline payment, void
-it or mark it uncollectible. There is no per-attempt force-retry endpoint.
+   **You see:** the invoice's PaymentIntent fails, and its payment status is
+   `failed`. Nothing charges it again on its own.
+2. Save `4242` for that customer via step 2b: a card saved through a setup
+   link becomes the default. Then press **Collect payment** on the invoice's
+   page.
+   **You see:** the invoice is paid. On the Stripe dashboard's Payments page
+   the charge has a new PaymentIntent (PI) ID, not the declined one's.
 
 ---
 
@@ -382,7 +359,7 @@ A passing run reports:
   and is scoped to the intended account)
 - Webhook event count from step 5 (≥4 events expected for the happy path)
 - Final invoice status from step 4 (`paid` for happy, and `paid` after
-  recovery in the dunning path)
+  **Collect payment** in step 6)
 - Refund webhook landed within 30 seconds (step 7)
 
 Anything that does not match a **You see:** line above is a bug. File it
@@ -414,5 +391,5 @@ in the `Hardcount-Request-Id` response header.
 | 2026-04-27 | `f1b2301` | `2025-08-27.basil` (default) | maintainer | Step 1 (connect + verify) ✅; steps 2–8 documented as runbook, full flow validated during sandbox cutover for first design partner |
 | 2026-10-13 | `v0.6.1` (published images, Compose) | `2026-03-25.dahlia` (Stripe CLI) | maintainer | Steps 1 to 5, 7 and 8 passed: account verified; cards `4242` and `0341` attached through Checkout; a 2,900 cent charge succeeded and a decline opened a dunning run, both matching Stripe's own PaymentIntent records; full refund through a credit note matched Stripe's refund; 23 webhook events, all answered 200. Not run: the dunning retry and recovery in step 6 (the first retry is three days out). Found and fixed in the same change: card setup after disconnect answered 500. |
 
-Re-run and append a row after every change touching `internal/payment/`,
-`internal/tenantstripe/`, or `internal/dunning/`.
+Re-run and append a row after every change touching `internal/payment/` or
+`internal/tenantstripe/`.

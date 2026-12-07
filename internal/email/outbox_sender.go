@@ -125,8 +125,7 @@ func (m outboxMessage) topupCredit() *domain.TopupCredit {
 // rendered PDF. Sent rows are kept as the delivery record, so without
 // this these values would stay readable in the database for as long as
 // the row exists. Every other key stays; the invoice timeline and the
-// Sent-emails panel read to, invoice_number, attempt_number and trigger
-// from sent rows.
+// Sent-emails panel read to, invoice_number and trigger from sent rows.
 //
 // A new outboxMessage field must be added here or to the kept list in
 // TestOutboxMessage_EveryPayloadKeyIsClassified.

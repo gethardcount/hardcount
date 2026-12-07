@@ -34,7 +34,7 @@ import (
 // while real-now is inside that period.
 func TestFirstPeriod_CreatedMidDay_BillsFromTheDaysStart_E2E(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleBilling, leader.RoleDunning)
+	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleBilling)
 
 	customerStore := customer.NewPostgresStore(db)
 	subStore := subscription.NewPostgresStore(db)

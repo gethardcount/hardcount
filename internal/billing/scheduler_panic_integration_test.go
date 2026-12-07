@@ -68,13 +68,13 @@ func TestScheduler_StepPanic_RestOfTheTickRuns(t *testing.T) {
 
 	payments := &tickStep{panicLive: true}
 	credits, cleanup := &tickStep{}, &tickStep{}
-	s := billing.NewScheduler(env.engine, time.Hour, 50, nil, nil, env.clock, credits)
+	s := billing.NewScheduler(env.engine, time.Hour, 50, env.clock, credits)
 	s.SetPaymentReconciler(payments)
 	s.SetIdempotencyCleaner(cleanup)
 
 	recovered := func() (r any) {
 		defer func() { r = recover() }()
-		billing.RunBillingHalf(s, env.ctx)
+		billing.RunBillingTick(s, env.ctx)
 		return nil
 	}()
 

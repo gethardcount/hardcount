@@ -2,7 +2,6 @@ package payment
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -20,19 +19,18 @@ func declineClient(pi string) *mockStripeClient {
 	}}
 }
 
-func newDeclineStripe(client *mockStripeClient, invoices *mockInvoiceUpdater) (*Stripe, *recordingFailedEmail, *recordingDunningStarter) {
+func newDeclineStripe(client *mockStripeClient, invoices *mockInvoiceUpdater) (*Stripe, *recordingFailedEmail) {
 	email := &recordingFailedEmail{}
-	dunning := &recordingDunningStarter{}
-	s := NewStripe(client, invoices, newMockWebhookStore(), nil, dunning)
+	s := NewStripe(client, invoices, newMockWebhookStore(), nil)
 	s.SetEmailPaymentFailed(email, staticCustomerEmail{})
-	return s, email, dunning
+	return s, email
 }
 
 func TestChargeDecline_NotifiesWithoutAWebhook(t *testing.T) {
 	invoices := newMockInvoiceUpdater()
 	snapshot := pendingSnapshot()
 	invoices.invoices["inv_1"] = snapshot
-	s, email, dunning := newDeclineStripe(declineClient("pi_X"), invoices)
+	s, email := newDeclineStripe(declineClient("pi_X"), invoices)
 
 	if _, err := s.ChargeInvoice(postgres.WithLivemode(context.Background(), true), "t1", snapshot, testHold, "cus_stripe", "pm_test"); err == nil {
 		t.Fatal("a decline must return an error to the caller")
@@ -48,9 +46,6 @@ func TestChargeDecline_NotifiesWithoutAWebhook(t *testing.T) {
 	if email.sends != 1 {
 		t.Errorf("decline email sent %d times, want 1", email.sends)
 	}
-	if len(dunning.calls) != 1 {
-		t.Errorf("StartDunning called %d times, want 1 (inline, with no webhook)", len(dunning.calls))
-	}
 }
 
 // The webhook that follows the charge call's report is the same PaymentIntent:
@@ -59,7 +54,7 @@ func TestChargeDecline_ThenWebhook_NotifiesOnce(t *testing.T) {
 	invoices := newMockInvoiceUpdater()
 	snapshot := pendingSnapshot()
 	invoices.invoices["inv_1"] = snapshot
-	s, email, _ := newDeclineStripe(declineClient("pi_X"), invoices)
+	s, email := newDeclineStripe(declineClient("pi_X"), invoices)
 
 	_, _ = s.ChargeInvoice(context.Background(), "t1", snapshot, testHold, "cus_stripe", "pm_test")
 	if err := s.SettleFailed(context.Background(), "t1", invoices.invoices["inv_1"],
@@ -78,7 +73,7 @@ func TestChargeDecline_ThenWebhook_NotifiesOnce(t *testing.T) {
 // holding its PaymentIntent and does not notify again.
 func TestChargeDecline_WebhookFirst_NotifiesOnce(t *testing.T) {
 	invoices, snapshot := declinedMidCharge()
-	s, email, _ := newDeclineStripe(declineClient("pi_X"), invoices)
+	s, email := newDeclineStripe(declineClient("pi_X"), invoices)
 
 	_, _ = s.ChargeInvoice(context.Background(), "t1", snapshot, testHold, "cus_stripe", "pm_test")
 	if invoices.failedEventEnqueues != 1 {
@@ -92,30 +87,6 @@ func TestChargeDecline_WebhookFirst_NotifiesOnce(t *testing.T) {
 	}
 }
 
-// Dunning sends its own email per retry attempt; the generic decline email
-// would double-notify. The event still fires.
-func TestChargeDecline_DunningRetry_EventButNoEmail(t *testing.T) {
-	invoices := newMockInvoiceUpdater()
-	snapshot := pendingSnapshot()
-	snapshot.PaymentStatus = domain.PaymentFailed
-	snapshot.StripePaymentIntentID = "pi_W"
-	snapshot.ChargeAttemptSeq = 2
-	invoices.invoices["inv_1"] = snapshot
-	invoices.failNotedPI["inv_1"] = "pi_W"
-	s, email, _ := newDeclineStripe(declineClient("pi_X"), invoices)
-
-	_, _ = s.ChargeInvoiceForDunningRetry(postgres.WithLivemode(context.Background(), true), "t1", snapshot, testHold, "cus_stripe", "pm_test")
-	if invoices.failedEventEnqueues != 1 {
-		t.Errorf("payment.failed enqueued %d times, want 1", invoices.failedEventEnqueues)
-	}
-	if email.sends != 0 {
-		t.Errorf("generic decline email sent %d times on a dunning retry, want 0", email.sends)
-	}
-	if got := invoices.invoices["inv_1"]; got.StripePaymentIntentID != "pi_X" || got.ChargeAttemptSeq != 4 {
-		t.Errorf("row %q/seq %d, want pi_X/seq 4 (the stamp, then the decline)", got.StripePaymentIntentID, got.ChargeAttemptSeq)
-	}
-}
-
 // A failure with no PaymentIntent (the create itself failed — a merchant
 // configuration error, a missing card) has nothing to report: it is stamped
 // and the customer is not emailed about the merchant's setup.
@@ -124,7 +95,7 @@ func TestChargeFailure_NoPaymentIntent_StampedNotAnnounced(t *testing.T) {
 	snapshot := pendingSnapshot()
 	invoices.invoices["inv_1"] = snapshot
 	client := &mockStripeClient{shouldFail: true, failErr: &PaymentError{Message: "stripe not configured for this mode", Unknown: false}}
-	s, email, dunning := newDeclineStripe(client, invoices)
+	s, email := newDeclineStripe(client, invoices)
 
 	_, _ = s.ChargeInvoice(postgres.WithLivemode(context.Background(), true), "t1", snapshot, testHold, "cus_stripe", "pm_test")
 	if got := invoices.invoices["inv_1"]; got.PaymentStatus != domain.PaymentFailed || got.ChargeAttemptSeq != 1 {
@@ -133,28 +104,22 @@ func TestChargeFailure_NoPaymentIntent_StampedNotAnnounced(t *testing.T) {
 	if invoices.failedEventEnqueues != 0 || email.sends != 0 {
 		t.Errorf("events=%d emails=%d for a failure with no PaymentIntent, want 0 and 0", invoices.failedEventEnqueues, email.sends)
 	}
-	if len(dunning.calls) != 1 {
-		t.Errorf("StartDunning called %d times, want 1 — a definite failure still dunning", len(dunning.calls))
-	}
 }
 
 // A void or write-off can land during the charge (neither takes the charge
 // lease). The decline is recorded, but the customer is not asked to pay an
-// invoice that is no longer owed, and no campaign starts.
-func TestChargeDecline_InvoiceVoidedDuringCall_NoEmailNoDunning(t *testing.T) {
+// invoice that is no longer owed.
+func TestChargeDecline_InvoiceVoidedDuringCall_NoEmail(t *testing.T) {
 	invoices := newMockInvoiceUpdater()
 	snapshot := pendingSnapshot()
 	row := snapshot
 	row.Status = domain.InvoiceVoided
 	invoices.invoices["inv_1"] = row
-	s, email, dunning := newDeclineStripe(declineClient("pi_X"), invoices)
+	s, email := newDeclineStripe(declineClient("pi_X"), invoices)
 
 	_, _ = s.ChargeInvoice(context.Background(), "t1", snapshot, testHold, "cus_stripe", "pm_test")
 	if email.sends != 0 {
 		t.Errorf("decline email sent %d times for a voided invoice, want 0", email.sends)
-	}
-	if len(dunning.calls) != 0 {
-		t.Errorf("dunning started on a voided invoice: %+v", dunning.calls)
 	}
 }
 
@@ -169,7 +134,7 @@ func TestSettleFailed_StaleOlderAttempt_LeavesInvoiceAlone(t *testing.T) {
 				PaymentStatus: status, StripePaymentIntentID: "pi_B", ChargeAttemptSeq: 2,
 			}
 			invoices.failNotedPI["inv_1"] = "pi_B"
-			s, email, dunning := newDeclineStripe(&mockStripeClient{}, invoices)
+			s, email := newDeclineStripe(&mockStripeClient{}, invoices)
 
 			if err := s.SettleFailed(context.Background(), "t1", invoices.invoices["inv_1"],
 				PaymentFailure{PaymentIntentID: "pi_A", Message: "late decline"}, SourceWebhook); err != nil {
@@ -179,8 +144,8 @@ func TestSettleFailed_StaleOlderAttempt_LeavesInvoiceAlone(t *testing.T) {
 			if got.PaymentStatus != status || got.StripePaymentIntentID != "pi_B" || got.ChargeAttemptSeq != 2 {
 				t.Errorf("row %s/%q/seq %d, want %s/pi_B/seq 2 untouched", got.PaymentStatus, got.StripePaymentIntentID, got.ChargeAttemptSeq, status)
 			}
-			if invoices.failedEventEnqueues != 0 || email.sends != 0 || len(dunning.calls) != 0 {
-				t.Errorf("events=%d emails=%d dunning=%d for a stale attempt, want 0/0/0", invoices.failedEventEnqueues, email.sends, len(dunning.calls))
+			if invoices.failedEventEnqueues != 0 || email.sends != 0 {
+				t.Errorf("events=%d emails=%d for a stale attempt, want 0/0", invoices.failedEventEnqueues, email.sends)
 			}
 			if invoices.unrecordedFailures != 1 {
 				t.Errorf("unrecorded reports %d, want 1", invoices.unrecordedFailures)
@@ -197,7 +162,7 @@ func TestSettleFailed_HostedAttempt_NeverMovesInvoice(t *testing.T) {
 		ID: "inv_1", TenantID: "t1", CustomerID: "cus_1", Status: domain.InvoiceFinalized,
 		PaymentStatus: domain.PaymentPending,
 	}
-	s, email, dunning := newDeclineStripe(&mockStripeClient{}, invoices)
+	s, email := newDeclineStripe(&mockStripeClient{}, invoices)
 
 	if err := s.SettleFailed(context.Background(), "t1", invoices.invoices["inv_1"],
 		PaymentFailure{PaymentIntentID: "pi_H", Message: "declined", Purpose: PurposeHostedInvoicePay}, SourceWebhook); err != nil {
@@ -207,8 +172,8 @@ func TestSettleFailed_HostedAttempt_NeverMovesInvoice(t *testing.T) {
 	if got.PaymentStatus != domain.PaymentPending || got.StripePaymentIntentID != "" || got.ChargeAttemptSeq != 0 {
 		t.Errorf("hosted decline moved the invoice: %s/%q/seq %d", got.PaymentStatus, got.StripePaymentIntentID, got.ChargeAttemptSeq)
 	}
-	if invoices.failedEventEnqueues != 0 || email.sends != 0 || len(dunning.calls) != 0 {
-		t.Errorf("events=%d emails=%d dunning=%d for a hosted decline, want 0/0/0", invoices.failedEventEnqueues, email.sends, len(dunning.calls))
+	if invoices.failedEventEnqueues != 0 || email.sends != 0 {
+		t.Errorf("events=%d emails=%d for a hosted decline, want 0/0", invoices.failedEventEnqueues, email.sends)
 	}
 }
 
@@ -219,46 +184,11 @@ func TestChargeDecline_AttemptRowCarriesItsTrigger(t *testing.T) {
 	invoices := newMockInvoiceUpdater()
 	snapshot := pendingSnapshot()
 	invoices.invoices["inv_1"] = snapshot
-	s, _, _ := newDeclineStripe(declineClient("pi_X"), invoices)
+	s, _ := newDeclineStripe(declineClient("pi_X"), invoices)
 
-	_, _ = s.ChargeInvoiceForDunningRetry(postgres.WithLivemode(context.Background(), true), "t1", snapshot, testHold, "cus_stripe", "pm_test")
-	if got := invoices.attemptTrigger["pi_X"]; got != domain.ChargeTriggerDunningRetry {
-		t.Fatalf("attempt trigger %q, want %q — the attempt row was written after the report", got, domain.ChargeTriggerDunningRetry)
-	}
-}
-
-// failingOnceDunning fails its first StartDunning, as a DB blip during the
-// charge call's inline start would.
-type failingOnceDunning struct{ calls int }
-
-func (f *failingOnceDunning) StartDunning(_ context.Context, _, invoiceID, _ string, _ domain.DunningStartCause) (domain.InvoiceDunningRun, error) {
-	f.calls++
-	if f.calls <= 3 { // startDunningWithRetry tries three times
-		return domain.InvoiceDunningRun{}, errors.New("db blip")
-	}
-	return domain.InvoiceDunningRun{ID: "drun_1", InvoiceID: invoiceID}, nil
-}
-
-// The charge call recorded and announced the decline, but its dunning start
-// failed. The webhook that follows is not the first notice, yet it must
-// still start dunning, so the run does not wait for the backfill sweep.
-func TestChargeDecline_WebhookRedrivesAFailedDunningStart(t *testing.T) {
-	invoices := newMockInvoiceUpdater()
-	snapshot := pendingSnapshot()
-	invoices.invoices["inv_1"] = snapshot
-	dunning := &failingOnceDunning{}
-	s := NewStripe(declineClient("pi_X"), invoices, newMockWebhookStore(), nil, dunning)
-
-	_, _ = s.ChargeInvoice(postgres.WithLivemode(context.Background(), true), "t1", snapshot, testHold, "cus_stripe", "pm_test")
-	if dunning.calls != 3 {
-		t.Fatalf("inline StartDunning attempts %d, want 3 (all failing)", dunning.calls)
-	}
-	if err := s.SettleFailed(postgres.WithLivemode(context.Background(), true), "t1", invoices.invoices["inv_1"],
-		PaymentFailure{PaymentIntentID: "pi_X", Message: "Your card was declined."}, SourceWebhook); err != nil {
-		t.Fatalf("webhook SettleFailed: %v", err)
-	}
-	if dunning.calls != 4 {
-		t.Fatalf("StartDunning calls %d, want 4 — the webhook must re-drive the failed start", dunning.calls)
+	_, _ = s.ChargeInvoiceNow(postgres.WithLivemode(context.Background(), true), "t1", snapshot, testHold, "cus_stripe", "pm_test")
+	if got := invoices.attemptTrigger["pi_X"]; got != domain.ChargeTriggerChargeNow {
+		t.Fatalf("attempt trigger %q, want %q — the attempt row was written after the report", got, domain.ChargeTriggerChargeNow)
 	}
 }
 
@@ -278,7 +208,7 @@ func TestSettleFailed_LostChargeReport_WebhookRecordsTheNewestAttempt(t *testing
 		{InvoiceID: "inv_1", StripePaymentIntentID: "pi_A", Trigger: domain.ChargeTriggerAutoCharge},
 		{InvoiceID: "inv_1", StripePaymentIntentID: "pi_B", Trigger: domain.ChargeTriggerAutoCharge},
 	}
-	s, email, _ := newDeclineStripe(&mockStripeClient{}, invoices)
+	s, email := newDeclineStripe(&mockStripeClient{}, invoices)
 
 	if err := s.SettleFailed(context.Background(), "t1", invoices.invoices["inv_1"],
 		PaymentFailure{PaymentIntentID: "pi_B", Message: "declined"}, SourceWebhook); err != nil {
@@ -301,7 +231,7 @@ func TestSettleFailed_HostedAttemptTheInvoiceHolds_Records(t *testing.T) {
 		ID: "inv_1", TenantID: "t1", CustomerID: "cus_1", Status: domain.InvoiceFinalized,
 		PaymentStatus: domain.PaymentProcessing, StripePaymentIntentID: "pi_H", ChargeAttemptSeq: 4,
 	}
-	s, _, dunning := newDeclineStripe(&mockStripeClient{}, invoices)
+	s, _ := newDeclineStripe(&mockStripeClient{}, invoices)
 
 	if err := s.SettleFailed(context.Background(), "t1", invoices.invoices["inv_1"],
 		PaymentFailure{PaymentIntentID: "pi_H", Message: "authentication abandoned", Purpose: PurposeHostedInvoicePay}, SourceReconciler); err != nil {
@@ -309,8 +239,5 @@ func TestSettleFailed_HostedAttemptTheInvoiceHolds_Records(t *testing.T) {
 	}
 	if got := invoices.invoices["inv_1"]; got.PaymentStatus != domain.PaymentFailed {
 		t.Fatalf("payment_status %q, want failed — the invoice was waiting on this attempt", got.PaymentStatus)
-	}
-	if len(dunning.calls) != 1 {
-		t.Errorf("StartDunning calls %d, want 1", len(dunning.calls))
 	}
 }

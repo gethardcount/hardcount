@@ -58,8 +58,6 @@ export interface AnalyticsOverview {
   paid_invoices: number;
   /** Finalized invoices whose payment has not succeeded. All currencies. */
   open_invoices: number;
-  /** Dunning runs (automatic payment retries) still in progress. */
-  dunning_active: number;
   /**
      * Issued credit notes whose refund failed or has an unknown
      * result, has stayed pending for 72 hours since the note last

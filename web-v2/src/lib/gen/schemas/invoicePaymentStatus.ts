@@ -19,8 +19,9 @@
  *   its minimum charge (see `amount_below_minimum`).
  * - `processing`: Stripe is still working on a charge.
  * - `succeeded`: the invoice is paid.
- * - `failed`: the last charge was declined or refused. Dunning, when
- *   a policy is on, retries it.
+ * - `failed`: the last charge was declined or refused. Nothing charges
+ *   it again on its own: collect it with
+ *   `POST /v1/invoices/{id}/collect`, record a payment, or void it.
  * - `unknown`: a Stripe charge is being confirmed, or its answer was
  *   unclear. Every card charge shows it for the moment the charge
  *   takes: Hardcount records the Stripe payment on the invoice
@@ -30,8 +31,7 @@
  *   tell whether Stripe took the money. A few minutes later it reads
  *   that payment from Stripe and records what happened: paid,
  *   declined, or nothing charged. After "nothing charged" the invoice
- *   goes back to `pending` (`failed` after a dunning retry) and is
- *   charged again as usual.
+ *   goes back to `pending` and is charged again as usual.
  */
 export type InvoicePaymentStatus = typeof InvoicePaymentStatus[keyof typeof InvoicePaymentStatus];
 

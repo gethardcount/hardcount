@@ -4,7 +4,7 @@ import { openedDialog } from './fixtures/dialog'
 import { createCustomer, createPlan, createSubscription, tokensMeter, type Plan } from './fixtures/seed'
 
 // Setting up what you sell and how you collect, through the screen: a meter,
-// a plan and the plan's price; a ready-made recipe; and dunning policies.
+// a plan and the plan's price; and a ready-made recipe.
 // Each journey makes its own data, does the job on screen, then reads the API
 // and checks that the page shows what the API holds. One test per kind of
 // setup. The arithmetic behind the amounts is tested in Go.
@@ -57,15 +57,6 @@ interface RecipePreview {
     }[]
   }
 }
-interface DunningPolicy {
-  enabled: boolean
-  retry_days: number[]
-  final_subscription_action: string
-  final_invoice_action: string
-  created_at: string
-  updated_at: string
-}
-
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
@@ -325,10 +316,8 @@ test('install a recipe: the preview lists what it will create at the markup type
       new RegExp(`^· ${escapeRegExp(p.meter + (labels(p.dimension_match) ? ` (${labels(p.dimension_match)})` : ''))} — `)))
     await expect(section('Plan')).toHaveText(objects.plans.map(p =>
       `· ${p.name} — ${p.currency}`))
-    // A recipe creates only the catalog: no retry policy, no webhook
-    // endpoint (ADR-130 §15).
+    // A recipe creates only the catalog: no webhook endpoint (ADR-130 §15).
     expect(Object.keys(objects).sort()).toEqual(['meters', 'plans'])
-    await expect(dialog.getByText('Payment retries')).toHaveCount(0)
 
     // Install: the page lands on the new plan.
     const installing = apiCall(page, 'POST', new RegExp(`/recipes/${KEY}/instantiate$`))
@@ -386,65 +375,6 @@ test('install a recipe: the preview lists what it will create at the markup type
   expect(plans.filter(p => p.name === planName).map(p => p.id)).toEqual(instance.created_objects.plan_ids)
   const meters = (await api<{ data: Meter[] }>('GET', '/meters')).data
   expect(meters.filter(m => m.event_name === 'tokens').map(m => m.id)).toEqual(instance.created_objects.meter_ids)
-})
-
-// The account's one retry policy is shared by every spec running at once, so
-// this test answers the policy route itself: first with no policy, then with
-// whatever the form saved.
-test('retry policy: with none the tab says retries are not set up, the form starts from a new account\'s policy and Save creates it; the saved policy fills the form', async ({ page }) => {
-  let stored: DunningPolicy | null = null
-  const puts: unknown[] = []
-  await page.route(url => url.pathname === '/v1/dunning/policy', async route => {
-    if (route.request().method() === 'PUT') {
-      const body = route.request().postDataJSON() as Omit<DunningPolicy, 'created_at' | 'updated_at'>
-      puts.push(body)
-      stored = { ...body, created_at: '2026-11-25T10:00:00Z', updated_at: `2026-11-25T10:00:0${puts.length}Z` }
-      return route.fulfill({ json: stored })
-    }
-    return stored
-      ? route.fulfill({ json: stored })
-      : route.fulfill({ status: 404, json: { error: { type: 'invalid_request_error', code: 'not_found', message: 'dunning_policy not found' } } })
-  })
-
-  await page.goto('/dunning?tab=policy')
-  await expect(page.getByRole('tab', { name: 'Policy', selected: true })).toBeVisible()
-  await expect(page.getByText('Retries are not set up', { exact: true }).first()).toBeVisible()
-  const form = page.getByRole('form', { name: 'Retry policy' })
-  const days = field(form, 'Days before each retry').getByRole('textbox')
-  // With no policy the form starts from the one a new account gets: three
-  // retries, then nothing changes.
-  await expect(days).toHaveValue('3, 4, 7')
-  await expect(form.getByText(/^The subscription keeps billing as normal\. The unpaid invoice stays open and due\./)).toBeVisible()
-
-  // One list of waits in days: the first after the failed payment, each next
-  // one after the retry before it. A wait that is not whole days is refused
-  // before it is sent.
-  await days.fill('2, 3, 36h')
-  await expect(form.getByText('Each wait is a whole number of days from 1 to 30.', { exact: true })).toBeVisible()
-  await expect(form.getByRole('button', { name: 'Save' })).toBeDisabled()
-  await days.fill('2, 3, 5')
-  await expect(form.getByText('3 retries, on day 2, 5 and 10 after the failed payment or missing card.', { exact: true })).toBeVisible()
-  // The sentence under the final actions follows the choice.
-  await field(form, 'Do this to the subscription').getByRole('combobox').click()
-  await page.getByRole('option', { name: 'Cancel the subscription' }).click()
-  await expect(form.getByText(/^The subscription is canceled\. The unpaid invoice stays open and due\./)).toBeVisible()
-  await field(form, 'Do this to the subscription').getByRole('combobox').click()
-  await page.getByRole('option', { name: 'Leave it active' }).click()
-  await expect(form.getByText(/^The subscription keeps billing as normal\. The unpaid invoice stays open and due\./)).toBeVisible()
-  await form.getByRole('button', { name: 'Save' }).click()
-  await expect(toasts(page).getByText('Policy saved', { exact: true })).toBeVisible()
-  expect(puts).toEqual([{ enabled: true, retry_days: [2, 3, 5], final_subscription_action: 'none', final_invoice_action: 'none' }])
-  await expect(page.getByText('Retries are not set up', { exact: true })).toHaveCount(0)
-
-  // The form now shows the saved policy. Turned off, the tab says so, and a
-  // second Save replaces the policy whole.
-  await expect(days).toHaveValue('2, 3, 5')
-  await form.getByRole('switch').click()
-  await expect(form.getByRole('switch')).not.toBeChecked()
-  await days.fill('2, 3, 5, 7')
-  await form.getByRole('button', { name: 'Save' }).click()
-  await expect(page.getByText('Retries are turned off', { exact: true }).first()).toBeVisible()
-  expect(puts[1]).toEqual({ enabled: false, retry_days: [2, 3, 5, 7], final_subscription_action: 'none', final_invoice_action: 'none' })
 })
 
 // A plan priced per model and token type reads as a rate card: one row per

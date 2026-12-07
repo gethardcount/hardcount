@@ -14,7 +14,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/dunning"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
@@ -49,9 +48,6 @@ func testDeps(db *postgres.DB) BootstrapDeps {
 			return u, err
 		},
 		CreateKeyTx: auth.NewService(db, audit.NewLogger(db)).CreateKeyTx,
-		// The real seed writer: the tenant package may not import dunning,
-		// but its tests may (the arch boundary skips _test files).
-		SeedDunningTx: dunning.NewService(dunning.NewPostgresStore(db), nil, nil).SeedPoliciesTx,
 	}
 }
 

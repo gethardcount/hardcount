@@ -158,7 +158,6 @@ new reset, or you send a new setup link.
      expired before the emails ran out of tries (a reset link after 1 hour,
      a setup link after 24 hours). The user asks for a new reset with
      **Forgot password?**; send a new setup link from the customer's page.
-   - A payment reminder whose invoice was paid since is skipped, not sent.
    - To accept the loss instead, tell the affected customers.
 
 ## Verify

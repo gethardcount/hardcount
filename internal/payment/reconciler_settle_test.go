@@ -10,7 +10,7 @@ import (
 )
 
 // recordingSettler captures what the reconciler routes through the settlement
-// primitive (ADR-049 Phase 2). The primitive's side-effects (dunning, event,
+// primitive (ADR-049 Phase 2). The primitive's side-effects (mark, event,
 // email) are proven in settlement_test.go; these tests assert the reconciler
 // DELEGATES — terminal status → SettleSucceeded/SettleFailed with the right
 // args — which is the convergence that closes the silent-under-collection gap.
@@ -20,12 +20,11 @@ type recordingSettler struct {
 }
 
 type settledCall struct {
-	invoiceID     string
-	piID          string
-	failMsg       string
-	suppressEmail bool
-	declineCode   string // #966: what the reconciler read from last_payment_error
-	declinedCard  string
+	invoiceID    string
+	piID         string
+	failMsg      string
+	declineCode  string // #966: what the reconciler read from last_payment_error
+	declinedCard string
 }
 
 func (r *recordingSettler) SettleSucceeded(_ context.Context, _ string, inv domain.Invoice, piID string, _ int64, _ SettlementSource) error {
@@ -34,14 +33,14 @@ func (r *recordingSettler) SettleSucceeded(_ context.Context, _ string, inv doma
 }
 
 func (r *recordingSettler) SettleFailed(_ context.Context, _ string, inv domain.Invoice, f PaymentFailure, _ SettlementSource) error {
-	r.failed = append(r.failed, settledCall{invoiceID: inv.ID, piID: f.PaymentIntentID, failMsg: f.Message, suppressEmail: failureEmailSuppressed(f.Purpose),
+	r.failed = append(r.failed, settledCall{invoiceID: inv.ID, piID: f.PaymentIntentID, failMsg: f.Message,
 		declineCode: f.DeclineCode, declinedCard: f.PaymentMethodID})
 	return nil
 }
 
 // TestReconciler_RecoveredFailureRoutesThroughSettler is the Phase 2 keystone:
 // a dropped payment_failed webhook recovered by the reconciler must route
-// through the primitive (so dunning + event + email fire), NOT a bare write.
+// through the primitive (so the event and email fire), NOT a bare write.
 func TestReconciler_RecoveredFailureRoutesThroughSettler(t *testing.T) {
 	store := newMockReconcileStore(domain.Invoice{
 		ID: "inv_1", TenantID: "t1", PaymentStatus: domain.PaymentUnknown,
@@ -63,33 +62,8 @@ func TestReconciler_RecoveredFailureRoutesThroughSettler(t *testing.T) {
 	if len(rec.failed) != 1 || rec.failed[0].invoiceID != "inv_1" || rec.failed[0].piID != "pi_1" {
 		t.Fatalf("SettleFailed: got %+v, want one call for inv_1/pi_1 (not a bare write)", rec.failed)
 	}
-	if rec.failed[0].suppressEmail {
-		t.Error("a plain auto-charge failure must NOT suppress the customer email")
-	}
 	if len(rec.succeeded) != 0 {
 		t.Errorf("unexpected SettleSucceeded calls: %+v", rec.succeeded)
-	}
-}
-
-// TestReconciler_DunningRetryFailureSuppressesEmail proves the reconciler
-// replicates the webhook's email suppression from the PI purpose — a recovered
-// dunning-retry failure must NOT double-notify (dunning sent its own email).
-func TestReconciler_DunningRetryFailureSuppressesEmail(t *testing.T) {
-	store := newMockReconcileStore(domain.Invoice{
-		ID: "inv_1", TenantID: "t1", PaymentStatus: domain.PaymentUnknown,
-		StripePaymentIntentID: "pi_dr",
-	})
-	client := &mockStripeClient{piStates: map[string]PaymentIntentResult{
-		"pi_dr": {ID: "pi_dr", Status: "requires_payment_method", Purpose: "dunning_retry"},
-	}}
-	rec := &recordingSettler{}
-	r := NewReconciler(client, store, rec, time.Second)
-
-	if _, errs := r.Run(postgres.WithLivemode(context.Background(), true), 10); len(errs) != 0 {
-		t.Fatalf("errs: %v", errs)
-	}
-	if len(rec.failed) != 1 || !rec.failed[0].suppressEmail {
-		t.Fatalf("SettleFailed: got %+v, want suppressEmail=true for a dunning_retry PI", rec.failed)
 	}
 }
 
@@ -141,7 +115,7 @@ func TestReconciler_StillInFlightProcessingSkipped(t *testing.T) {
 // TestReconciler_RaceGuardSkipsWebhookWinner: the sweep listed a stale snapshot,
 // but the webhook settled the invoice during the GetPaymentIntent round-trip.
 // The fresh re-read sees it already paid → the reconciler must NOT re-settle
-// (no duplicate receipt / dunning-advance).
+// (no duplicate receipt).
 func TestReconciler_RaceGuardSkipsWebhookWinner(t *testing.T) {
 	paidAt := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
 	store := newMockReconcileStore(domain.Invoice{

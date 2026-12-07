@@ -193,8 +193,9 @@ api() {
 # (domain.InvoiceWebhookData leaves them out of webhooks for the same
 # reason):
 #   attention         the dashboard notice: it reads whether Stripe and SMTP
-#                     are set up, the clock and the dunning run, and its
-#                     wording is the dashboard's, which releases change.
+#                     are set up, the clock and the invoice's related rows,
+#                     and its wording is the dashboard's, which releases
+#                     change.
 #   recovery_warning  the notice before recording a payment against a
 #                     written-off invoice, read the same way.
 # Every stored field stays in, timestamps included: an upgrade must not

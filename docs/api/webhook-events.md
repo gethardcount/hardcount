@@ -12,8 +12,7 @@ an example message. How messages are delivered, signed and retried:
   object the API returns for that resource, as it was when Hardcount made
   the event.
 - **"Also in `data`"** lists the other keys an event carries beside the
-  resource. Each is always sent, even when it is empty, such as `applied` on
-  `dunning.escalated`.
+  resource. Each is always sent, even when it is empty.
 - **The examples are the real shape of each message.** Hardcount sends the
   body on one line, with its keys in this order; it is indented here. Tests
   check every example against the code that builds the message
@@ -1186,9 +1185,9 @@ A subscription was created.
 ### `subscription.canceled`
 
 A subscription was canceled. `canceled_by` says who canceled it:
-`operator` (a dashboard user or an API key), `customer`, `dunning`
-(Hardcount's automatic payment retries ran out) or `system` (Hardcount
-itself). A cancel by dunning says `dunning`.
+`operator` (a dashboard user or an API key), `customer` or `system`
+(Hardcount itself). An event made before the upgrade to migration 00278 can
+say `dunning`: Hardcount's automatic payment retries ran out.
 
 **Also in `data`:** `canceled_by`.
 
@@ -1217,131 +1216,6 @@ itself). A cancel by dunning says `dunning`.
     }
   },
   "event_type": "subscription.canceled",
-  "id": "hc_whevt_golden"
-}
-```
-
-</details>
-
-## Dunning: `data.dunning_run`
-
-Dunning is Hardcount retrying a failed payment on a schedule.
-`data.dunning_run` is the run as `GET /v1/dunning/runs/{id}` returns it
-under `run`: its invoice, state, attempts and how it was resolved. Four
-fields the API adds when you read a run are left out: `invoice_number`,
-`invoice_amount_due_cents`, `invoice_currency` and `max_retry_attempts`.
-
-### `dunning.started`
-
-Payment retries started for an invoice.
-
-**Also in `data`:** nothing.
-
-<details>
-<summary>Example message</summary>
-
-```json
-{
-  "created_at": "2026-10-01T12:00:00Z",
-  "data": {
-    "dunning_run": {
-      "attempt_count": 4,
-      "created_at": "2026-09-17T12:00:00Z",
-      "customer_id": "hc_cus_golden",
-      "id": "hc_drun_golden",
-      "invoice_id": "hc_inv_golden",
-      "last_attempt_at": "2026-10-01T11:00:00Z",
-      "paused": false,
-      "reason": "payment_failed",
-      "resolution": "retries_exhausted",
-      "resolved_at": "2026-10-01T12:00:00Z",
-      "state": "escalated",
-      "tenant_id": "hc_ten_golden",
-      "updated_at": "2026-10-01T12:00:00Z"
-    }
-  },
-  "event_type": "dunning.started",
-  "id": "hc_whevt_golden"
-}
-```
-
-</details>
-
-### `dunning.escalated`
-
-Payment retries ran out, and the final action from your policy was taken.
-`final_subscription_action` and `final_invoice_action` are your policy's;
-`applied` is what was done to this invoice, such as
-`subscription_canceled+invoice_marked_uncollectible`, and empty when nothing
-applied.
-
-**Also in `data`:** `final_subscription_action`, `final_invoice_action`,
-`applied`.
-
-<details>
-<summary>Example message</summary>
-
-```json
-{
-  "created_at": "2026-10-01T12:00:00Z",
-  "data": {
-    "applied": "subscription_canceled+invoice_marked_uncollectible",
-    "dunning_run": {
-      "attempt_count": 4,
-      "created_at": "2026-09-17T12:00:00Z",
-      "customer_id": "hc_cus_golden",
-      "id": "hc_drun_golden",
-      "invoice_id": "hc_inv_golden",
-      "last_attempt_at": "2026-10-01T11:00:00Z",
-      "paused": false,
-      "reason": "payment_failed",
-      "resolution": "retries_exhausted",
-      "resolved_at": "2026-10-01T12:00:00Z",
-      "state": "escalated",
-      "tenant_id": "hc_ten_golden",
-      "updated_at": "2026-10-01T12:00:00Z"
-    },
-    "final_invoice_action": "mark_uncollectible",
-    "final_subscription_action": "cancel"
-  },
-  "event_type": "dunning.escalated",
-  "id": "hc_whevt_golden"
-}
-```
-
-</details>
-
-### `dunning.resolved`
-
-Payment retries ended early, for example because the invoice was paid or
-someone resolved it by hand. The run's `resolution` says why.
-
-**Also in `data`:** nothing.
-
-<details>
-<summary>Example message</summary>
-
-```json
-{
-  "created_at": "2026-10-01T12:00:00Z",
-  "data": {
-    "dunning_run": {
-      "attempt_count": 4,
-      "created_at": "2026-09-17T12:00:00Z",
-      "customer_id": "hc_cus_golden",
-      "id": "hc_drun_golden",
-      "invoice_id": "hc_inv_golden",
-      "last_attempt_at": "2026-10-01T11:00:00Z",
-      "paused": false,
-      "reason": "payment_failed",
-      "resolution": "retries_exhausted",
-      "resolved_at": "2026-10-01T12:00:00Z",
-      "state": "escalated",
-      "tenant_id": "hc_ten_golden",
-      "updated_at": "2026-10-01T12:00:00Z"
-    }
-  },
-  "event_type": "dunning.resolved",
   "id": "hc_whevt_golden"
 }
 ```

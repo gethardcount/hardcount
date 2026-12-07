@@ -25,10 +25,11 @@ export interface SentEmail {
   id: string;
   /**
      * Which email it is: the invoice, a payment receipt, a failed
-     * payment notice, a request to add a payment method
-     * (`payment_setup_request`, no longer sent; older emails keep it),
-     * a payment reminder (`dunning_warning`), a final notice
-     * (`dunning_escalation`), or a credit note.
+     * payment notice, or a credit note. Three are no longer sent, and
+     * older emails keep them: a request to add a payment method
+     * (`payment_setup_request`), and the payment reminder
+     * (`dunning_warning`) and final notice (`dunning_escalation`) of
+     * the automatic payment retries.
      */
   email_type: SentEmailEmailType;
   /**
@@ -44,9 +45,8 @@ export interface SentEmail {
      * `skipped`: Hardcount did not send it because its invoice was
      * paid, voided or marked uncollectible while it waited. Only the
      * payment requests are skipped (failed payment notice, payment
-     * reminder, final notice, payment setup request); a final notice
-     * or payment setup request still goes out for an uncollectible
-     * invoice.
+     * setup request); a payment setup request still goes out for an
+     * uncollectible invoice.
      */
   status: SentEmailStatus;
   /** The number of the invoice the email is about. */

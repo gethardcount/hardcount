@@ -2,15 +2,18 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/dunning"
 	"github.com/gethardcount/hardcount/internal/email"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/payment"
@@ -84,7 +87,7 @@ type hardDeclineRig struct {
 	cards     *latestCardFetcher
 	charges   *scriptedCharges
 	charger   *payment.Stripe
-	retrier   *paymentRetrierAdapter
+	setups    *compositePaymentSetupStore
 	invSvc    *invoice.Service
 }
 
@@ -98,11 +101,10 @@ func newHardDeclineRig(t *testing.T, name string) *hardDeclineRig {
 	r.invoices = invoice.NewPostgresStore(db)
 	r.pmStripe = &pmCardStripe{}
 	r.pmSvc = paymentmethods.NewService(paymentmethods.NewPostgresStore(db), r.pmStripe, nil)
-	setups := &compositePaymentSetupStore{customers: r.customers, pms: r.pmSvc}
+	r.setups = &compositePaymentSetupStore{customers: r.customers, pms: r.pmSvc}
 	r.charges = &scriptedCharges{}
-	// Production wiring (router.go), minus the dunning starter: these tests
-	// drive the retry directly.
-	r.charger = payment.NewStripe(r.charges, r.invoices, payment.NewPostgresWebhookStore(db), setups)
+	// Production wiring (router.go).
+	r.charger = payment.NewStripe(r.charges, r.invoices, payment.NewPostgresWebhookStore(db), r.setups)
 	// The card-saving webhooks, wired as router.go does: setup_intent.succeeded
 	// and checkout.session.completed attach through the payment-methods
 	// service; a SetupIntent with no Hardcount metadata is matched by its Stripe
@@ -111,9 +113,8 @@ func newHardDeclineRig(t *testing.T, name string) *hardDeclineRig {
 	r.charger.SetCardFetcher(r.cards)
 	r.charger.SetPaymentMethodAttacher(r.pmSvc)
 	r.charger.SetCustomerResolver(&stripeCustomerResolverAdapter{customers: r.customers})
-	r.retrier = &paymentRetrierAdapter{charger: r.charger, invoiceStore: r.invoices, paymentSetups: setups, stripeReady: stripeConnectedForTest{connected: true}}
 	r.invSvc = invoice.NewService(r.invoices, nil, tenant.NewSettingsStore(db))
-	r.invSvc.SetPaymentMethodReader(setups)
+	r.invSvc.SetPaymentMethodReader(r.setups)
 	r.invSvc.SetCardRefusalReader(r.invoices)
 	return r
 }
@@ -197,6 +198,61 @@ func (r *hardDeclineRig) chargeAsCycle(inv domain.Invoice, stripeCustomerID, pm 
 	return r.charger.ChargeInvoice(r.ctx, r.tenantID, inv, hold, stripeCustomerID, pm)
 }
 
+// collect presses Collect payment on the invoice, through the real handler:
+// it reads the customer's default card, skips one the bank refused for good
+// on this invoice, and charges the rest. It returns the HTTP status and body.
+func (r *hardDeclineRig) collect(invID string) (int, string) {
+	r.t.Helper()
+	h := invoice.NewHandler(r.invSvc, nil, nil, invoice.HandlerDeps{Charger: r.charger, PaymentSetups: r.setups})
+	req := httptest.NewRequest(http.MethodPost, "/"+invID+"/collect", nil)
+	req = req.WithContext(auth.WithTenantID(r.ctx, r.tenantID))
+	rec := httptest.NewRecorder()
+	h.Routes().ServeHTTP(rec, req)
+	return rec.Code, rec.Body.String()
+}
+
+// collectRefusesTheCard checks Collect answers 409 card_refused, charging
+// nothing.
+func (r *hardDeclineRig) collectRefusesTheCard(invID string) {
+	r.t.Helper()
+	before := len(r.charges.charged)
+	if code, body := r.collect(invID); code != http.StatusConflict || !strings.Contains(body, `"code":"card_refused"`) {
+		r.t.Fatalf("collect: %d %s, want 409 card_refused", code, body)
+	}
+	if len(r.charges.charged) != before {
+		r.t.Fatalf("Stripe charges %v, want none from the refused Collect", r.charges.charged)
+	}
+}
+
+// collectPays checks Collect answers 200 and the invoice is paid.
+func (r *hardDeclineRig) collectPays(invID string) {
+	r.t.Helper()
+	if code, body := r.collect(invID); code != http.StatusOK {
+		r.t.Fatalf("collect: %d %s, want 200", code, body)
+	}
+	if got := r.invoice(invID); got.Status != domain.InvoicePaid {
+		r.t.Errorf("invoice %s after Collect, want paid", got.Status)
+	}
+}
+
+// holdAt is the invoice's charge hold, or nil when none is set.
+func (r *hardDeclineRig) holdAt(id string) *time.Time {
+	r.t.Helper()
+	tx, err := r.db.BeginTx(r.ctx, postgres.TxBypass, "")
+	if err != nil {
+		r.t.Fatalf("begin: %v", err)
+	}
+	defer postgres.Rollback(tx)
+	var at sql.NullTime
+	if err := tx.QueryRowContext(r.ctx, `SELECT auto_charge_claimed_until FROM invoices WHERE id = $1`, id).Scan(&at); err != nil {
+		r.t.Fatalf("read hold: %v", err)
+	}
+	if !at.Valid {
+		return nil
+	}
+	return &at.Time
+}
+
 func (r *hardDeclineRig) finalizedInvoice(custID, num string) domain.Invoice {
 	r.t.Helper()
 	inv, err := r.invoices.CreateWithLineItems(r.ctx, r.tenantID, domain.Invoice{
@@ -251,16 +307,15 @@ func (r *hardDeclineRig) invoice(id string) domain.Invoice {
 }
 
 // #966, real Postgres and production wiring: the cycle charge's card is
-// reported lost. The decline lands on the attempt row with the card; every
-// dunning retry then charges nothing while that card is the default. The
-// customer then saves a new card through the update link: because the bank
-// refused the default for good, the new card replaces it as the default
-// (ADR-126; review of #1225 — before, it was added beside the refused card,
-// every later retry skipped, and the run exhausted although the customer had
-// done what they were asked). The notice returns to an ordinary decline and
-// the next retry charges the new card.
-func TestHardDecline_RetrySkipsTheRefusedCardUntilANewCardArrives_RealStore(t *testing.T) {
-	r := newHardDeclineRig(t, "Hard Decline Retry")
+// reported lost. The decline lands on the attempt row with the card; Collect
+// payment then charges nothing while that card is the default. The customer
+// then saves a new card through the update link: because the bank refused the
+// default for good, the new card replaces it as the default (ADR-126; review
+// of #1225 — before, it was added beside the refused card, and Collect still
+// skipped although the customer had done what they were asked). The notice
+// returns to an ordinary decline and Collect charges the new card.
+func TestHardDecline_CollectSkipsTheRefusedCardUntilANewCardArrives_RealStore(t *testing.T) {
+	r := newHardDeclineRig(t, "Hard Decline Collect")
 	custID := r.customerWithCard("lost", "pm_lost")
 	inv := r.finalizedInvoice(custID, "INV-HD-1")
 	r.charges.answers = []scriptedCharge{
@@ -286,27 +341,17 @@ func TestHardDecline_RetrySkipsTheRefusedCardUntilANewCardArrives_RealStore(t *t
 		t.Errorf("attention %q, want payment.card_refused", code)
 	}
 
-	retry := func() error {
-		t.Helper()
-		return r.retrier.RetryPayment(r.ctx, r.tenantID, inv.ID, custID)
-	}
-
-	// Dunning retries skip the refused card. Twice in a row: the first skip
-	// must release the charge lease, or the second would come back as an
-	// uncounted transient skip instead.
+	// Collect skips the refused card. Twice in a row: the first refusal must
+	// release the charge hold, or the second would answer payment_in_flight
+	// instead.
 	for i := 1; i <= 2; i++ {
-		if err := retry(); !errors.Is(err, domain.ErrCardNeedsReplacing) {
-			t.Fatalf("retry %d: %v, want ErrCardNeedsReplacing", i, err)
-		}
-	}
-	if len(r.charges.charged) != 1 {
-		t.Fatalf("Stripe charges %v, want only the first — the refused card must not be charged again", r.charges.charged)
+		r.collectRefusesTheCard(inv.ID)
 	}
 
 	// The customer saves a new card through the update link. The bank
 	// refused the default for good, so the new card becomes the default
 	// with no operator step: the notice returns to an ordinary decline
-	// (Retry is useful again), and the next retry charges the new card.
+	// (Collect is useful again), and Collect charges the new card.
 	fresh := r.addCard(custID, "pm_new")
 	if !fresh.IsDefault {
 		t.Fatal("the new card was added beside the refused default; it must replace it as the default")
@@ -320,25 +365,20 @@ func TestHardDecline_RetrySkipsTheRefusedCardUntilANewCardArrives_RealStore(t *t
 	if code := r.attentionCode(inv.ID); code != "payment.declined" {
 		t.Errorf("attention after the card was replaced: %q, want payment.declined", code)
 	}
-	if err := retry(); err != nil {
-		t.Fatalf("retry on the replaced card: %v", err)
-	}
+	r.collectPays(inv.ID)
 	if want := []string{"pm_lost", "pm_new"}; len(r.charges.charged) != 2 || r.charges.charged[1] != "pm_new" {
 		t.Fatalf("Stripe charges %v, want %v", r.charges.charged, want)
 	}
-	if got := r.invoice(inv.ID); got.Status != domain.InvoicePaid {
-		t.Errorf("invoice %s after the retry on the new card, want paid", got.Status)
-	}
 }
 
-// Control: an ordinary decline does not stop the next retry from charging
+// Control: an ordinary decline does not stop Collect payment from charging
 // the same card. A card saved by a path that is not a Hardcount setup flow is
-// added beside the working default and does not change which card the retry
+// added beside the working default and does not change which card Collect
 // charges: a hosted-page payment's card (checkout.session.completed, which
 // takes the newest card on the Stripe customer as a guess) and a SetupIntent
 // Hardcount did not create (no hardcount metadata, matched by its Stripe customer).
-func TestHardDecline_OrdinaryDeclineIsRetriedOnTheSameCard_RealStore(t *testing.T) {
-	r := newHardDeclineRig(t, "Ordinary Decline Retry")
+func TestHardDecline_OrdinaryDeclineIsCollectedOnTheSameCard_RealStore(t *testing.T) {
+	r := newHardDeclineRig(t, "Ordinary Decline Collect")
 	custID := r.customerWithCard("nsf", "pm_nsf")
 	inv := r.finalizedInvoice(custID, "INV-HD-2")
 	r.charges.answers = []scriptedCharge{
@@ -358,51 +398,30 @@ func TestHardDecline_OrdinaryDeclineIsRetriedOnTheSameCard_RealStore(t *testing.
 		t.Fatalf("cards on file = %d (%v), want 3: the default and the two saved beside it", len(pms), err)
 	}
 
-	err := r.retrier.RetryPayment(r.ctx, r.tenantID, inv.ID, custID)
-	var re *dunning.RetryError
-	if !errors.As(err, &re) || re.PaymentIntentID != "pi_nsf_2" || re.Ask != domain.DeclineAskNone {
-		t.Fatalf("retry: %#v, want a counted decline on pi_nsf_2 that does not ask for a new card", err)
+	if code, body := r.collect(inv.ID); code == http.StatusOK {
+		t.Fatalf("collect: %d %s, want the decline", code, body)
 	}
 	if len(r.charges.charged) != 2 || r.charges.charged[1] != "pm_nsf" {
 		t.Errorf("Stripe charges %v, want the same card charged again", r.charges.charged)
 	}
-}
-
-// A dunning retry sends no charge with less time left than the charge and what
-// follows it take. It is an uncounted skip that frees the hold, so the next
-// retry charges.
-func TestDunningRetry_LittleTimeLeft_ChargesNothing_RealStore(t *testing.T) {
-	r := newHardDeclineRig(t, "Retry Near Its End")
-	custID := r.customerWithCard("short", "pm_short")
-	inv := r.finalizedInvoice(custID, "INV-SHORT-1")
-	r.charges.answers = []scriptedCharge{
-		{err: stripeDeclined("pi_short_1", "insufficient_funds", "Your card has insufficient funds.")},
-		{pi: "pi_short_2"},
+	if got := r.invoice(inv.ID); got.StripePaymentIntentID != "pi_nsf_2" {
+		t.Errorf("invoice on %q, want the second decline's pi_nsf_2", got.StripePaymentIntentID)
 	}
-	_, _ = r.chargeAsCycle(inv, "cus_stripe_short", "pm_short")
-
-	short, cancel := context.WithTimeout(r.ctx, 40*time.Second)
-	defer cancel()
-	if err := r.retrier.RetryPayment(short, r.tenantID, inv.ID, custID); !errors.Is(err, dunning.ErrTransientSkip) || len(r.charges.charged) != 1 {
-		t.Fatalf("with 40s left: %v, charges %v; want an uncounted skip and no second charge", err, r.charges.charged)
-	}
-	enough, cancelEnough := context.WithTimeout(r.ctx, 55*time.Second)
-	defer cancelEnough()
-	if err := r.retrier.RetryPayment(enough, r.tenantID, inv.ID, custID); err != nil || len(r.charges.charged) != 2 {
-		t.Errorf("with 55s left: %v, charges %v; want the card charged", err, r.charges.charged)
+	if code := r.attentionCode(inv.ID); code != "payment.declined" {
+		t.Errorf("attention %q, want payment.declined: an ordinary decline does not ask for a new card", code)
 	}
 }
 
 // E2/H3 (Stripe sandbox walk, 2026-10-22): after an ordinary decline the
 // customer, or the operator for them, saves a new card through a Hardcount setup
 // flow. That card becomes the default (ADR-021, amended), as the success
-// page promises, and the next retry charges it. Before, it sat beside the
-// declining card, and every retry charged the old card again. Driven through
+// page promises, and Collect payment charges it. Before, it sat beside the
+// declining card, and every charge went to the old card again. Driven through
 // the real setup_intent.succeeded handler, once per setup flow: the
 // operator's Add payment method link, and two sessions made before the
 // upgrade and finished after: one from the removed card-update link and one
 // with no purpose (from the removed POST /v1/checkout/setup).
-func TestSetupLinkCard_AfterOrdinaryDecline_NextRetryChargesIt_RealStore(t *testing.T) {
+func TestSetupLinkCard_AfterOrdinaryDecline_CollectChargesIt_RealStore(t *testing.T) {
 	for _, purpose := range []string{"portal_add_payment_method", "payment_update_token", ""} {
 		name := purpose
 		if name == "" {
@@ -430,14 +449,9 @@ func TestSetupLinkCard_AfterOrdinaryDecline_NextRetryChargesIt_RealStore(t *test
 			r.setupIntentSucceeded("evt_e2_"+name, "cus_stripe_e2", "pm_4242", meta)
 			r.assertOnlyDefault(custID, "pm_4242")
 
-			if err := r.retrier.RetryPayment(r.ctx, r.tenantID, inv.ID, custID); err != nil {
-				t.Fatalf("retry on the new card: %v", err)
-			}
+			r.collectPays(inv.ID)
 			if len(r.charges.charged) != 2 || r.charges.charged[1] != "pm_4242" {
-				t.Fatalf("Stripe charges %v, want the retry to charge pm_4242", r.charges.charged)
-			}
-			if got := r.invoice(inv.ID); got.Status != domain.InvoicePaid {
-				t.Errorf("invoice %s after the retry on the new card, want paid", got.Status)
+				t.Fatalf("Stripe charges %v, want Collect to charge pm_4242", r.charges.charged)
 			}
 		})
 	}
@@ -445,10 +459,10 @@ func TestSetupLinkCard_AfterOrdinaryDecline_NextRetryChargesIt_RealStore(t *test
 
 // The decline reaches Hardcount only through the payment_intent.payment_failed
 // webhook (the charge call's own report was lost). The webhook puts the
-// decline code and card on record just the same, so the retry still skips
-// the card, and a retry that itself draws a hard decline is flagged for the
-// "use a different card" warning.
-func TestHardDecline_WebhookReportStopsTheRetry_RealStore(t *testing.T) {
+// decline code and card on record just the same, so Collect payment still
+// skips the card, and a Collect that itself draws a hard decline shows the
+// "use a different card" notice.
+func TestHardDecline_WebhookReportStopsCollect_RealStore(t *testing.T) {
 	r := newHardDeclineRig(t, "Hard Decline Webhook")
 	custID := r.customerWithCard("stolen", "pm_stolen")
 	inv := r.finalizedInvoice(custID, "INV-HD-3")
@@ -468,28 +482,22 @@ func TestHardDecline_WebhookReportStopsTheRetry_RealStore(t *testing.T) {
 	if code, err := r.invoices.RetryBlockingDecline(r.ctx, r.tenantID, inv.ID, "pm_stolen"); err != nil || code != "stolen_card" {
 		t.Fatalf("RetryBlockingDecline = %q, %v, want stolen_card", code, err)
 	}
-	if err := r.retrier.RetryPayment(r.ctx, r.tenantID, inv.ID, custID); !errors.Is(err, domain.ErrCardNeedsReplacing) {
-		t.Fatalf("retry: %v, want ErrCardNeedsReplacing", err)
-	}
-	if len(r.charges.charged) != 0 {
-		t.Errorf("Stripe charges %v, want none", r.charges.charged)
-	}
+	r.collectRefusesTheCard(inv.ID)
 
 	// A second card arrives and replaces the refused default by itself. The
-	// bank refuses it too (picked up): that retry is a counted decline flagged
-	// for the new-card warning.
+	// bank refuses it too (picked up): the notice asks for a new card, and
+	// the next Collect skips that card as well.
 	if second := r.addCard(custID, "pm_second"); !second.IsDefault {
 		t.Fatal("the second card did not replace the refused default")
 	}
 	r.charges.answers = []scriptedCharge{{err: stripeDeclined("pi_pickup_1", "pickup_card", "Your card was declined.")}}
-	err := r.retrier.RetryPayment(r.ctx, r.tenantID, inv.ID, custID)
-	var re *dunning.RetryError
-	if !errors.As(err, &re) || re.PaymentIntentID != "pi_pickup_1" || re.Ask != domain.DeclineAskNewCard {
-		t.Fatalf("retry on the second card: %#v, want a counted pickup_card decline asking for a new card", err)
+	if code, body := r.collect(inv.ID); code == http.StatusOK {
+		t.Fatalf("collect on the second card: %d %s, want the pickup_card decline", code, body)
 	}
-	if err := r.retrier.RetryPayment(r.ctx, r.tenantID, inv.ID, custID); !errors.Is(err, domain.ErrCardNeedsReplacing) {
-		t.Fatalf("next retry: %v, want ErrCardNeedsReplacing (the second card is refused too)", err)
+	if code := r.attentionCode(inv.ID); code != "payment.card_refused" {
+		t.Errorf("attention %q, want payment.card_refused", code)
 	}
+	r.collectRefusesTheCard(inv.ID)
 	if len(r.charges.charged) != 1 {
 		t.Errorf("Stripe charges %v, want one (the second card, once)", r.charges.charged)
 	}
@@ -522,9 +530,7 @@ func TestHardDecline_CardAlreadySavedBesideReplacesTheRefusedDefault_RealStore(t
 		t.Fatal("re-attaching the spare card did not replace the refused default")
 	}
 	r.assertOnlyDefault(custID, "pm_spare")
-	if err := r.retrier.RetryPayment(r.ctx, r.tenantID, inv.ID, custID); err != nil {
-		t.Fatalf("retry on the spare card: %v", err)
-	}
+	r.collectPays(inv.ID)
 	if len(r.charges.charged) != 2 || r.charges.charged[1] != "pm_spare" {
 		t.Errorf("Stripe charges %v, want the spare card charged second", r.charges.charged)
 	}
@@ -532,10 +538,10 @@ func TestHardDecline_CardAlreadySavedBesideReplacesTheRefusedDefault_RealStore(t
 
 // Review of #1360 (round 2): the payment-failed email for a card the bank
 // refused for good must not tell the customer the card won't be charged
-// again. Only dunning retries skip it (RetryBlockingDecline is per invoice
-// and per retry): Collect payment on the same invoice, and the charge of the
-// customer's next invoice, both charge that card, and each sends the email
-// again. Real Postgres, the production outbox sender.
+// again. Collect payment skips it on this invoice (RetryBlockingDecline is
+// per invoice), but the charge of the customer's next invoice charges that
+// card, and sends the email again. Real Postgres, the production outbox
+// sender.
 func TestHardDecline_PaymentFailedEmailDoesNotPromiseTheCardIsNotChargedAgain_RealStore(t *testing.T) {
 	r := newHardDeclineRig(t, "Hard Decline Email Copy")
 	r.charger.SetEmailPaymentFailed(email.NewOutboxSender(email.NewOutboxStore(r.db)), &customerEmailFetcherAdapter{store: r.customers})
@@ -543,22 +549,18 @@ func TestHardDecline_PaymentFailedEmailDoesNotPromiseTheCardIsNotChargedAgain_Re
 	lost := func(pi string) scriptedCharge {
 		return scriptedCharge{err: stripeDeclined(pi, "lost_card", "Your card was declined.")}
 	}
-	r.charges.answers = []scriptedCharge{lost("pi_x_1"), lost("pi_x_2"), lost("pi_x_3")}
+	r.charges.answers = []scriptedCharge{lost("pi_x_1"), lost("pi_x_2")}
 
 	first := r.finalizedInvoice(custID, "INV-X-1")
 	if _, err := r.chargeAsCycle(first, "cus_stripe_lostx", "pm_lostx"); err == nil {
 		t.Fatal("the lost-card charge returned no error")
-	}
-	// Collect payment on the same invoice: the same claim and charge call.
-	if _, err := r.chargeAsCycle(r.invoice(first.ID), "cus_stripe_lostx", "pm_lostx"); err == nil {
-		t.Fatal("Collect on the lost card returned no error")
 	}
 	// The customer's next invoice charges the default card, still pm_lostx.
 	second := r.finalizedInvoice(custID, "INV-X-2")
 	if _, err := r.chargeAsCycle(second, "cus_stripe_lostx", "pm_lostx"); err == nil {
 		t.Fatal("the next invoice's charge returned no error")
 	}
-	if want := []string{"pm_lostx", "pm_lostx", "pm_lostx"}; strings.Join(r.charges.charged, ",") != strings.Join(want, ",") {
+	if want := []string{"pm_lostx", "pm_lostx"}; strings.Join(r.charges.charged, ",") != strings.Join(want, ",") {
 		t.Fatalf("Stripe charges %v, want %v", r.charges.charged, want)
 	}
 
@@ -581,7 +583,7 @@ func TestHardDecline_PaymentFailedEmailDoesNotPromiseTheCardIsNotChargedAgain_Re
 		}
 		reasons = append(reasons, reason)
 	}
-	if len(reasons) != 3 {
+	if len(reasons) != 2 {
 		t.Fatalf("payment-failed emails %q, want one per charge", reasons)
 	}
 	for i, reason := range reasons {
@@ -589,7 +591,7 @@ func TestHardDecline_PaymentFailedEmailDoesNotPromiseTheCardIsNotChargedAgain_Re
 			t.Errorf("email %d reason %q does not ask for a different card", i+1, reason)
 		}
 		if strings.Contains(strings.ToLower(reason), "again") {
-			t.Errorf("email %d reason %q says the card won't be tried again; Collect and the next invoice charge it", i+1, reason)
+			t.Errorf("email %d reason %q says the card won't be tried again; the next invoice charges it", i+1, reason)
 		}
 	}
 }

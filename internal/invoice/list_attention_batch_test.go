@@ -48,22 +48,6 @@ func (r *countingCustomers) GetMany(_ context.Context, _ string, ids []string) (
 	return out, nil
 }
 
-type countingDunning struct {
-	escalated map[string]bool
-	calls     int
-}
-
-func (r *countingDunning) ListRunsByInvoices(_ context.Context, _ string, ids []string) ([]domain.InvoiceDunningRun, error) {
-	r.calls++
-	var out []domain.InvoiceDunningRun
-	for _, id := range ids {
-		if r.escalated[id] {
-			out = append(out, domain.InvoiceDunningRun{InvoiceID: id, State: domain.DunningEscalated})
-		}
-	}
-	return out, nil
-}
-
 type countingPages struct {
 	live  map[string]bool
 	calls int
@@ -102,7 +86,6 @@ func TestList_AttentionReadsOncePerPage(t *testing.T) {
 
 	pms := &countingPMReader{ready: map[string]bool{}}
 	custs := &countingCustomers{email: map[string]string{}}
-	runs := &countingDunning{escalated: map[string]bool{}}
 	pages := &countingPages{live: map[string]bool{}}
 	stripe := &countingStripe{}
 
@@ -137,9 +120,6 @@ func TestList_AttentionReadsOncePerPage(t *testing.T) {
 		if i%2 == 0 {
 			custs.email[custID] = custID + "@acme.test"
 		}
-		if i%4 == 0 {
-			runs.escalated[inv.ID] = true
-		}
 		if i%8 == 3 {
 			pages.live[inv.ID] = true
 		}
@@ -148,7 +128,6 @@ func TestList_AttentionReadsOncePerPage(t *testing.T) {
 	svc := NewService(store, nil, newMemNumberer())
 	svc.SetPaymentMethodReader(pms)
 	svc.SetCustomerReader(custs)
-	svc.SetDunningRunReader(runs)
 	svc.SetPaymentPageReader(pages)
 	svc.SetStripeChecker(stripe)
 
@@ -161,7 +140,7 @@ func TestList_AttentionReadsOncePerPage(t *testing.T) {
 	}
 
 	for name, calls := range map[string]int{
-		"payment readiness": pms.calls, "customer email": custs.calls, "dunning runs": runs.calls,
+		"payment readiness": pms.calls, "customer email": custs.calls,
 		"payment pages": pages.calls, "stripe credentials": stripe.calls,
 	} {
 		if calls != 1 {
@@ -177,7 +156,6 @@ func TestList_AttentionReadsOncePerPage(t *testing.T) {
 		awaitsNoCard := !atc.HasPaymentMethod && raw.Status == domain.InvoiceFinalized && raw.PaymentStatus == domain.PaymentPending
 		if awaitsNoCard {
 			atc.CustomerHasEmail = custs.email[raw.CustomerID] != ""
-			atc.DunningEscalated = runs.escalated[raw.ID]
 		}
 		if raw.Status == domain.InvoiceFinalized && (raw.PaymentStatus == domain.PaymentPending || raw.PaymentStatus == domain.PaymentFailed) {
 			atc.PaymentPageOpen = pages.live[raw.ID]
@@ -199,7 +177,6 @@ func TestGet_AttentionMatchesListRow(t *testing.T) {
 	}
 	svc := NewService(store, nil, newMemNumberer())
 	svc.SetCustomerReader(&countingCustomers{email: map[string]string{"cus_1": "a@acme.test"}})
-	svc.SetDunningRunReader(&countingDunning{escalated: map[string]bool{"inv_1": true}})
 	svc.SetStripeChecker(&countingStripe{})
 
 	one, err := svc.Get(ctx, "t1", "inv_1")
@@ -210,11 +187,11 @@ func TestGet_AttentionMatchesListRow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
-	// Escalated run + email on file: every fact the page-of-one read reached
-	// the banner.
-	if one.Attention == nil || one.Attention.Code != "payment.dunning_exhausted" ||
+	// No card + email on file: every fact the page-of-one read reached the
+	// banner.
+	if one.Attention == nil || one.Attention.Code != "payment.no_payment_method" ||
 		!strings.Contains(one.Attention.Message, "\nThe invoice is emailed to the customer once.") {
-		t.Fatalf("get attention = %+v, want dunning_exhausted saying the invoice is emailed", one.Attention)
+		t.Fatalf("get attention = %+v, want no_payment_method saying the invoice is emailed", one.Attention)
 	}
 	if !reflect.DeepEqual(one.Attention, list[0].Attention) {
 		t.Fatalf("get attention %+v != list row attention %+v", one.Attention, list[0].Attention)

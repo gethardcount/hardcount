@@ -34,8 +34,12 @@ import (
 // table when the backup predates it (migration 00223), write the marker
 // with its anchor, and pause billing, the job that charges cards. It stays
 // paused after the catch-up, until the operator has redone the changes made
-// after the backup, such as an invoice marked paid outside Stripe. The anchor
-// is read before the pause, which clears the lease's heartbeat. A database
+// after the backup, such as an invoice marked paid outside Stripe. They also
+// pause dunning, which retries failed payments, in a backup from before
+// migration 00278: going back to such a release restores its backup with
+// this release's scripts/restore.sh. On a database at this release no lease
+// has that role, and the statement changes nothing. The anchor is read
+// before the pauses, which clear the leases' heartbeats. A database
 // that is already marked keeps its marker and anchor: it may be a backup of
 // a restore that never caught up.
 //
@@ -57,11 +61,13 @@ SELECT $1::text, GREATEST(
     (SELECT max(received_at) FROM public.stripe_webhook_events))
 ON CONFLICT (id) DO NOTHING`
 	restorePauseBillingSQL = `SELECT public.leader_pause('billing', 'restore', 'database restored: run hardcount restore catch-up, then resume billing')`
+	restorePauseDunningSQL = `SELECT public.leader_pause('dunning', 'restore', 'database restored: run hardcount restore catch-up, then resume dunning after billing')`
 )
 
-var restoreMarkStatements = []string{restoreTableSQL, restoreMarkSQL, restorePauseBillingSQL}
+var restoreMarkStatements = []string{restoreTableSQL, restoreMarkSQL, restorePauseBillingSQL, restorePauseDunningSQL}
 
-// restorePausedRoles are the jobs the marking statements pause.
+// restorePausedRoles are the jobs the marking statements pause on a database
+// at this release.
 var restorePausedRoles = []string{"billing"}
 
 const (
@@ -149,6 +155,9 @@ func markRestored(ctx context.Context, db *postgres.DB, setBy string, force bool
 	}
 	if _, err := tx.ExecContext(ctx, restorePauseBillingSQL); err != nil {
 		return restoreMarker{}, fmt.Errorf("pause billing: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, restorePauseDunningSQL); err != nil {
+		return restoreMarker{}, fmt.Errorf("pause dunning: %w", err)
 	}
 	m, _, err := readRestoreMarker(ctx, tx)
 	if err != nil {

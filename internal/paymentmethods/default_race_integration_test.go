@@ -195,8 +195,7 @@ func TestSetDefault_RacingAnAttachThatTakesTheDefault(t *testing.T) {
 // default card and the newest card at once leaves the remaining card as
 // the default. Without the lock, the default's removal chose the newest
 // card to promote, found it removed once the other removal committed, and
-// committed with no default. Auto-charge then found no card, and dunning
-// started with no_payment_method.
+// committed with no default. Auto-charge then found no card.
 func TestDetachAndRebalance_ConcurrentRemovals_LeaveADefault(t *testing.T) {
 	r := newCardRace(t)
 	def := r.addCard(t, "pm_default")

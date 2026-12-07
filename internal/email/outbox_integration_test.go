@@ -153,7 +153,7 @@ func TestEmailOutbox_ProcessBatch_RetryBackoff(t *testing.T) {
 	tenantID := testutil.CreateTestTenant(t, db, "Email Outbox Retry")
 	store := email.NewOutboxStore(db)
 
-	id, err := store.EnqueueStandalone(ctx, tenantID, email.TypeDunningWarning, map[string]any{"to": "x@y.z"})
+	id, err := store.EnqueueStandalone(ctx, tenantID, email.TypePaymentFailed, map[string]any{"to": "x@y.z"})
 	if err != nil {
 		t.Fatalf("enqueue: %v", err)
 	}
@@ -413,27 +413,22 @@ func TestEmailOutbox_Counts(t *testing.T) {
 // fakeDeliverer satisfies email.EmailDeliverer — captures the last call so
 // tests can assert which Send* method was invoked with which arguments.
 type fakeDeliverer struct {
-	calls             int
-	lastType          string
-	lastTenant        string
-	lastTo            string
-	lastName          string
-	lastInvoice       string
-	lastAmount        int64
-	lastTakenBack     int64
-	lastByBank        bool
-	lastCurrency      string
-	lastAttemptN      int
-	lastMaxN          int
-	lastNextDate      string
-	lastFailureReason string
-	lastAction        string
-	lastReason        string
-	lastUpdateURL     string
-	lastPDF           []byte
-	lastPublicToken   string
-	lastCc            []string
-	lastWrittenOff    bool
+	calls           int
+	lastType        string
+	lastTenant      string
+	lastTo          string
+	lastName        string
+	lastInvoice     string
+	lastAmount      int64
+	lastTakenBack   int64
+	lastByBank      bool
+	lastCurrency    string
+	lastReason      string
+	lastUpdateURL   string
+	lastPDF         []byte
+	lastPublicToken string
+	lastCc          []string
+	lastWrittenOff  bool
 }
 
 func (f *fakeDeliverer) SendInvoice(_ context.Context, tenantID, to string, cc []string, name, inv string, total int64, cur string, pdf []byte, publicToken string, writtenOff bool) error {
@@ -458,23 +453,6 @@ func (f *fakeDeliverer) SendPaymentReceipt(_ context.Context, tenantID, to strin
 	f.lastType, f.lastTenant, f.lastTo, f.lastName, f.lastInvoice = email.TypePaymentReceipt, tenantID, to, name, inv
 	f.lastAmount, f.lastCurrency = amount, cur
 	f.lastCc = cc
-	f.lastPublicToken = publicToken
-	return nil
-}
-func (f *fakeDeliverer) SendDunningWarning(_ context.Context, tenantID, to string, cc []string, name, inv string, n, max int, next, failureReason, publicToken string, _ domain.DeclineAsk) error {
-	f.calls++
-	f.lastCc = cc
-	f.lastType, f.lastTenant, f.lastTo, f.lastName, f.lastInvoice = email.TypeDunningWarning, tenantID, to, name, inv
-	f.lastAttemptN, f.lastMaxN, f.lastNextDate = n, max, next
-	f.lastFailureReason = failureReason
-	f.lastPublicToken = publicToken
-	return nil
-}
-func (f *fakeDeliverer) SendDunningEscalation(_ context.Context, tenantID, to string, cc []string, name, inv string, outcome domain.DunningEscalationOutcome, publicToken string) error {
-	f.calls++
-	f.lastCc = cc
-	f.lastType, f.lastTenant, f.lastTo, f.lastName, f.lastInvoice = email.TypeDunningEscalation, tenantID, to, name, inv
-	f.lastAction = outcome.Reason()
 	f.lastPublicToken = publicToken
 	return nil
 }
@@ -531,22 +509,14 @@ func callDeliverer(ctx context.Context, d email.EmailDeliverer, row email.Outbox
 		CreditTakenBackCents int64    `json:"credit_taken_back_cents"`
 		ReturnedByBank       bool     `json:"returned_by_bank"`
 		Currency             string   `json:"currency"`
-		AttemptNumber        int      `json:"attempt_number"`
-		Trigger              string   `json:"trigger"`
-		MaxAttempts          int      `json:"max_attempts"`
-		NextRetryDate        string   `json:"next_retry_date"`
-		Reason               string   `json:"reason"`
-		// Mirrors outboxMessage.EscalationOutcome. This struct is a
-		// hand-maintained twin of the production payload, so a field added
-		// there and not here decodes to zero and the assertion silently
-		// passes against nothing.
-		EscalationOutcome  domain.DunningEscalationOutcome `json:"escalation_outcome"`
-		FailureReason      string                          `json:"failure_reason"`
-		CardNeedsReplacing bool                            `json:"card_needs_replacing"`
-		DeclineAsk         domain.DeclineAsk               `json:"decline_ask"`
-		InvoiceWrittenOff  bool                            `json:"invoice_written_off"`
-		PublicToken        string                          `json:"public_token"`
-		PDF                []byte                          `json:"pdf"`
+		// This struct is a hand-maintained twin of the production payload
+		// (outboxMessage), so a field added there and not here decodes to
+		// zero and the assertion silently passes against nothing.
+		Reason            string            `json:"reason"`
+		DeclineAsk        domain.DeclineAsk `json:"decline_ask"`
+		InvoiceWrittenOff bool              `json:"invoice_written_off"`
+		PublicToken       string            `json:"public_token"`
+		PDF               []byte            `json:"pdf"`
 	}
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return err
@@ -556,10 +526,6 @@ func callDeliverer(ctx context.Context, d email.EmailDeliverer, row email.Outbox
 		return d.SendInvoice(ctx, row.TenantID, m.To, m.Cc, m.CustomerName, m.InvoiceNumber, m.AmountCents, m.Currency, m.PDF, m.PublicToken, m.InvoiceWrittenOff)
 	case email.TypePaymentReceipt:
 		return d.SendPaymentReceipt(ctx, row.TenantID, m.To, m.Cc, m.CustomerName, m.InvoiceNumber, m.AmountCents, m.Currency, m.PublicToken, nil)
-	case email.TypeDunningWarning:
-		return d.SendDunningWarning(ctx, row.TenantID, m.To, m.Cc, m.CustomerName, m.InvoiceNumber, m.AttemptNumber, m.MaxAttempts, m.NextRetryDate, m.FailureReason, m.PublicToken, m.DeclineAsk)
-	case email.TypeDunningEscalation:
-		return d.SendDunningEscalation(ctx, row.TenantID, m.To, m.Cc, m.CustomerName, m.InvoiceNumber, m.EscalationOutcome, m.PublicToken)
 	case email.TypePaymentFailed:
 		return d.SendPaymentFailed(ctx, row.TenantID, m.To, m.Cc, m.CustomerName, m.InvoiceNumber, m.Reason, m.PublicToken, m.DeclineAsk)
 	case email.TypeCreditNote:

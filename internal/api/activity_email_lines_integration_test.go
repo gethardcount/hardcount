@@ -16,16 +16,15 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// TestActivityLines_DunningRunAndSentEmails is the activity line standard's
-// test for the Dunning page's recovery timeline and the customer's Sent
-// emails card (ADR-128, PR 5 of its plan). Both APIs carry a `line` on every
-// row, in the same words the invoice's Activity card uses for the same
-// event, with no Recorded time.
+// TestActivityLines_SentEmails is the activity line standard's test for the
+// customer's Sent emails card (ADR-128, PR 5 of its plan). The API carries a
+// `line` on every row, in the same words the invoice's Activity card uses for
+// the same email, with no Recorded time.
 //
-// The story: a one-off invoice is finalized with no card on file, so payment
-// recovery starts; the operator emails the invoice and records an offline
-// payment, which ends recovery.
-func TestActivityLines_DunningRunAndSentEmails(t *testing.T) {
+// The story: a one-off invoice is finalized with no Stripe connected, so the
+// customer is emailed the invoice; the operator emails it again and records
+// an offline payment.
+func TestActivityLines_SentEmails(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	// A configured server queues the invoice email; no dispatcher runs in
 	// the test, so the lines read "queued".
@@ -33,20 +32,13 @@ func TestActivityLines_DunningRunAndSentEmails(t *testing.T) {
 	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
 	defer ts.Close()
 
-	tenantID := testutil.CreateTestTenant(t, db, "Activity Dunning Emails Co")
+	tenantID := testutil.CreateTestTenant(t, db, "Activity Emails Co")
 	key := createAPIKeyWithMode(t, db, tenantID, false)
 	call := func(method, path string, req flowReq) flowResp {
 		t.Helper()
 		req.bearer = key
 		return flowDo(t, ts, method, path, req)
 	}
-
-	// With a dunning policy, finalizing an invoice that has no card on file
-	// starts payment recovery. The first policy becomes the default.
-	call("PUT", "/v1/dunning/policy", flowReq{body: map[string]any{
-		"final_subscription_action": "cancel", "final_invoice_action": "none",
-		"enabled": true, "retry_days": []int{3, 3},
-	}}).want(t, 200, "create dunning policy")
 
 	customerID := flowStr(call("POST", "/v1/customers", flowReq{body: map[string]any{
 		"external_id": "activity-lines-real", "display_name": "Activity lines real", "email": "billing@activity-lines.test",
@@ -60,34 +52,7 @@ func TestActivityLines_DunningRunAndSentEmails(t *testing.T) {
 	call("POST", "/v1/invoices/"+invoiceID+"/record-payment", flowReq{body: map[string]any{"note": "Wire 1042"}}).want(t, 200, "record payment")
 
 	invoiceRows := flowList(call("GET", "/v1/invoices/"+invoiceID+"/payment-timeline", flowReq{}).want(t, 200, "invoice timeline").body, "events")
-	runs := flowList(call("GET", "/v1/dunning/runs?invoice_id="+invoiceID, flowReq{}).want(t, 200, "list runs").body, "data")
-	if len(runs) != 1 {
-		t.Fatalf("invoice has %d payment-recovery runs, want 1", len(runs))
-	}
-	detail := call("GET", "/v1/dunning/runs/"+flowStr(runs[0], "id"), flowReq{}).want(t, 200, "get run").body
-	if d, _ := detail["degraded"].([]any); len(d) != 0 {
-		t.Errorf("Dunning page degraded lanes %v", d)
-	}
-	dunningRows := flowList(detail, "events")
 	emailRows := flowList(call("GET", "/v1/customers/"+customerID+"/sent-emails", flowReq{}).want(t, 200, "sent emails").body, "data")
-
-	// The Dunning page reads as the standard words it, in the order it
-	// happened. Nothing is folded there: the run's end shows.
-	dunningLines := linesOf(t, dunningRows)
-	if got, want := summaries(normalizeLines(dunningLines)), []string{
-		"Payment recovery started | Automatic",
-		"Payment recovery ended | Invoice paid · Automatic",
-	}; !reflect.DeepEqual(got, want) {
-		t.Errorf("Dunning page lines\n got: %q\nwant: %q", got, want)
-	}
-	if len(dunningLines) == 2 {
-		if p := dunningLines[0]["problem"]; p != "No payment method on file. Reminders ask the customer to pay the invoice." {
-			t.Errorf("payment recovery started: problem %q", p)
-		}
-		if dunningLines[0]["tone"] != "warning" || dunningLines[1]["tone"] != "success" {
-			t.Errorf("tones: started %v, ended %v; want warning, success", dunningLines[0]["tone"], dunningLines[1]["tone"])
-		}
-	}
 
 	// The Sent emails card names the invoice, linked, and who it went to.
 	emailLines := linesOf(t, emailRows)
@@ -104,8 +69,8 @@ func TestActivityLines_DunningRunAndSentEmails(t *testing.T) {
 			t.Errorf("Sent emails line %v: link %v, want the invoice %s", l["title"], link, invoiceID)
 		}
 	}
-	// One event, one wording: a row on the Dunning page or the Sent emails
-	// card says what the invoice's Activity card says for the same event.
+	// One email, one wording: a row on the Sent emails card says what the
+	// invoice's Activity card says for the same email.
 	onInvoice := map[string]map[string]any{}
 	for _, e := range invoiceRows {
 		if l, ok := e["line"].(map[string]any); ok {
@@ -113,17 +78,6 @@ func TestActivityLines_DunningRunAndSentEmails(t *testing.T) {
 		}
 	}
 	compared := 0
-	for _, e := range dunningRows {
-		il, ok := onInvoice["dunning:"+fmt.Sprint(e["id"])]
-		if !ok {
-			continue // folded on the invoice page
-		}
-		compared++
-		dl, _ := e["line"].(map[string]any)
-		if got, want := normalizeLines([]map[string]any{dl}), normalizeLines([]map[string]any{il}); !reflect.DeepEqual(got, want) {
-			t.Errorf("event %v: the Dunning page and the invoice page word it differently\nDunning: %s\ninvoice: %s", e["id"], mustJSON(got), mustJSON(want))
-		}
-	}
 	for _, e := range emailRows {
 		il, ok := onInvoice["email:"+fmt.Sprint(e["id"])]
 		if !ok {
@@ -137,8 +91,8 @@ func TestActivityLines_DunningRunAndSentEmails(t *testing.T) {
 			}
 		}
 	}
-	if compared < 2 {
-		t.Errorf("only %d rows could be matched with the invoice page; want the recovery start and the invoice email", compared)
+	if compared != 2 {
+		t.Errorf("%d emails could be matched with the invoice page; want both", compared)
 	}
 }
 

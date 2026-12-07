@@ -19,7 +19,6 @@ export const InvoicePaymentTimelineDegradedItem = {
   audit: 'audit',
   credit_notes: 'credit_notes',
   emails: 'emails',
-  dunning: 'dunning',
   charge_attempts: 'charge_attempts',
   disputes: 'disputes',
   stripe_refunds: 'stripe_refunds',

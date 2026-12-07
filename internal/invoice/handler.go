@@ -1341,10 +1341,10 @@ type TimelineEvent struct {
 	// FULL-PRECISION source instant (the serialized Timestamp truncates
 	// to seconds — sorting it inverted same-second pairs, the 2026-07-19
 	// subscription-timeline class). tieRank orders true same-instant
-	// cascades causally: one action's writes share its instant (a final
-	// retry's escalation and the write-off it causes), and source-major
-	// insertion rendered "Marked uncollectible" above the escalation
-	// that caused it. See sortInvoiceTimeline.
+	// cascades causally: one action's writes share its instant (a failed
+	// charge and the payment-failed email it causes), and source-major
+	// insertion rendered the email above the charge that caused it. See
+	// sortInvoiceTimeline.
 	// ID is a stable per-row key for the SPA. Source rows use their own
 	// row id (outbox id, attempt id, credit-note id);
 	// synthesized lifecycle rows derive a deterministic one from the

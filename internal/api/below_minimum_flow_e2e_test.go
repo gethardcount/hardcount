@@ -23,8 +23,8 @@ import (
 const (
 	minChargePIRefusal       = `{"error":{"type":"invalid_request_error","code":"amount_too_small","param":"amount","message":"Amount must be at least $0.50 usd"}}`
 	minChargeCheckoutRefusal = `{"error":{"type":"invalid_request_error","code":"amount_too_small","message":"The Checkout Session's total amount due must add up to at least $0.50 usd"}}`
-	// A charge at or above the minimum is declined, so a payment recovery
-	// starts the ordinary way.
+	// A charge at or above the minimum is declined: an ordinary failed
+	// payment.
 	minChargeDecline = `{"error":{"type":"card_error","code":"card_declined","decline_code":"generic_decline","message":"Your card was declined.","payment_intent":{"id":"pi_min_declined_%d","object":"payment_intent","status":"requires_payment_method"}}}`
 )
 
@@ -126,9 +126,8 @@ func (s *minChargeStripe) count(call string) int {
 // Stripe answering as it does (400 amount_too_small):
 //
 //   - finalizing charges once; the refusal is not a decline: the invoice stays
-//     open and unpaid, the auto-charge queue drops it, no payment recovery
-//     starts, the customer gets no email, and the notice tells the operator
-//     what to do;
+//     open and unpaid, the auto-charge queue drops it, the customer gets no
+//     email, and the notice tells the operator what to do;
 //   - Collect payment asks Stripe again (Stripe answers at once, nothing is
 //     charged) and answers with the refusal, and pays the invoice from a
 //     credit balance that covers it;
@@ -137,13 +136,10 @@ func (s *minChargeStripe) count(call string) int {
 //   - the hosted page offers no Pay button; for a customer with no card a
 //     Pay click is the first charge, and Stripe's refusal of it is recorded
 //     like a charge's: the payment page is freed at once instead of holding
-//     charges for an hour, and the no-card payment recovery ends (B);
-//   - a payment recovery started by a decline ends when its own retry gets
-//     this answer, once credits bring the amount below the minimum, without a
-//     warning email to the customer (C);
+//     charges for an hour (B);
 //   - the stamp is Stripe's latest answer, not a permanent fact: once Stripe
 //     would take the amount, Collect asks it again and records the new
-//     answer, and the hosted page offers Pay again (D).
+//     answer, and the hosted page offers Pay again (C).
 func TestE2E_BelowStripeMinimum_NotADecline(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	// A configured server queues customer emails, so an email Hardcount wrongly
@@ -153,11 +149,7 @@ func TestE2E_BelowStripeMinimum_NotADecline(t *testing.T) {
 	// only with these addresses set; they have no default.
 	t.Setenv("HOSTED_INVOICE_BASE_URL", "https://billing.min-charge.test")
 	t.Setenv("CUSTOMER_PORTAL_URL", "https://app.min-charge.test")
-	// A fake clock that starts now, so D's first retry can fall due.
-	start := time.Now().UTC().Truncate(time.Second)
-	wall := clock.NewFake(start)
-	srv := NewServer(db, wall, nil)
-	ts := httptest.NewServer(srv)
+	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
 	defer ts.Close()
 
 	tenantID := testutil.CreateTestTenant(t, db, "Min Charge Co")
@@ -167,11 +159,6 @@ func TestE2E_BelowStripeMinimum_NotADecline(t *testing.T) {
 		req.bearer = key
 		return flowDo(t, ts, method, path, req)
 	}
-	call("PUT", "/v1/dunning/policy", flowReq{body: map[string]any{
-		"final_subscription_action": "cancel", "final_invoice_action": "none",
-		"enabled": true, "retry_days": []int{1, 3},
-	}}).want(t, 200, "create dunning policy")
-
 	if _, err := tenantstripe.NewStore(db).Upsert(callerCtx(tenantID, false), tenantstripe.UpsertInput{
 		TenantID: tenantID, Livemode: false, SecretKey: "sk_test_min_charge", PublishableKey: "pk_test_min_charge",
 	}); err != nil {
@@ -215,14 +202,10 @@ func TestE2E_BelowStripeMinimum_NotADecline(t *testing.T) {
 		t.Helper()
 		return flowObj(call("GET", "/v1/invoices/"+id, flowReq{}).want(t, 200, "get invoice").body, "invoice")
 	}
-	runsOf := func(invoiceID string) []map[string]any {
-		t.Helper()
-		return flowList(call("GET", "/v1/dunning/runs?invoice_id="+invoiceID, flowReq{}).want(t, 200, "list dunning runs").body, "data")
-	}
 	customerEmails := func(invoiceID string) int {
 		t.Helper()
 		return flowCount(t, db, `SELECT count(*) FROM email_outbox
-			WHERE tenant_id = $1 AND email_type IN ('payment_failed', 'dunning_warning', 'dunning_escalation')
+			WHERE tenant_id = $1 AND email_type = 'payment_failed'
 			  AND payload->>'invoice_number' = (SELECT invoice_number FROM invoices WHERE id = $2)`, tenantID, invoiceID)
 	}
 	actionCodes := func(att map[string]any) []string {
@@ -265,9 +248,6 @@ func TestE2E_BelowStripeMinimum_NotADecline(t *testing.T) {
 		t.Fatalf("charges sent at finalize: %d, want 1", n)
 	}
 	belowMinimum("after finalize", getInvoice(invA))
-	if runs := runsOf(invA); len(runs) != 0 {
-		t.Errorf("payment recovery runs on invoice A: %v, want none", runs)
-	}
 	if n := customerEmails(invA); n != 0 {
 		t.Errorf("payment-failure emails for invoice A: %d, want none", n)
 	}
@@ -283,9 +263,6 @@ func TestE2E_BelowStripeMinimum_NotADecline(t *testing.T) {
 		t.Errorf("charges sent after Collect: %d, want 2 (Collect asks Stripe again)", n)
 	}
 	belowMinimum("after collect", getInvoice(invA))
-	if runs := runsOf(invA); len(runs) != 0 {
-		t.Errorf("payment recovery runs on invoice A after Collect: %v, want none", runs)
-	}
 	// The payment timeline shows each refusal (finalize, Collect) as a
 	// warning that nothing was charged, never as a failed payment.
 	lineKinds := func(id string) map[string][]map[string]any {
@@ -341,14 +318,10 @@ func TestE2E_BelowStripeMinimum_NotADecline(t *testing.T) {
 	// only the hosted Pay click learns the amount is too small. Stripe
 	// refuses the session, and Hardcount records the refusal as it does for a
 	// charge: the claim is released, the invoice reads as below the minimum,
-	// the page has no Pay button, and the payment recovery the card-less
-	// finalize started ends, so no reminder or final action follows. A
-	// second click is refused before Stripe is asked.
+	// and the page has no Pay button. A second click is refused before
+	// Stripe is asked.
 	custB := newCustomer("b")
 	invB := newInvoice(custB, "One-off")
-	if runs := runsOf(invB); len(runs) != 1 || flowStr(runs[0], "state") != "active" {
-		t.Fatalf("invoice B runs after a card-less finalize: %v, want one active run", runs)
-	}
 	tokenB := flowStr(getInvoice(invB), "public_token")
 	for i := 1; i <= 2; i++ {
 		res := flowDo(t, ts, "POST", "/v1/public/invoices/"+tokenB+"/checkout", flowReq{})
@@ -367,95 +340,35 @@ func TestE2E_BelowStripeMinimum_NotADecline(t *testing.T) {
 	if pageB["pay_enabled"] != false || flowStr(pageB, "pay_unavailable_reason") != "amount_below_minimum" {
 		t.Errorf("hosted page B: pay_enabled=%v reason=%q, want false and amount_below_minimum", pageB["pay_enabled"], flowStr(pageB, "pay_unavailable_reason"))
 	}
-	if runs := runsOf(invB); len(runs) != 1 || flowStr(runs[0], "state") != "resolved" || flowStr(runs[0], "resolution") != "amount_below_minimum" {
-		t.Errorf("invoice B run after the refused Pay click: %v, want resolved with amount_below_minimum", runs)
-	}
 	if n := customerEmails(invB); n != 0 {
 		t.Errorf("payment-failure emails for invoice B: %d, want none", n)
 	}
 
-	// C: an $0.80 invoice is declined at finalize, so recovery starts and
-	// the invoice leaves the auto-charge queue. A $0.50 credit then leaves
-	// $0.30, which the first retry applies before it charges: Stripe refuses
-	// the charge, and the retry ends recovery at its own instant.
-	custC := newCustomer("c")
-	saveCard(custC, "pm_min_c")
-	idC := flowStr(call("POST", "/v1/invoices", flowReq{body: map[string]any{
-		"customer_id": custC,
-		"line_items":  []map[string]any{{"description": "Small usage", "quantity": 1, "unit_amount_cents": 80}},
-	}}).want(t, 201, "create invoice C").body, "id")
-	call("POST", "/v1/invoices/"+idC+"/finalize", flowReq{}).want(t, 200, "finalize C")
-	if inv := getInvoice(idC); flowStr(inv, "payment_status") != "failed" {
-		t.Fatalf("invoice C after the declined finalize: payment_status %v, want failed", inv["payment_status"])
-	}
-	runs := runsOf(idC)
-	if len(runs) != 1 || flowStr(runs[0], "state") != "active" {
-		t.Fatalf("invoice C runs after the decline: %v, want one active run", runs)
-	}
-	call("POST", "/v1/credits/grant", flowReq{body: map[string]any{
-		"customer_id": custC, "currency": "USD", "amount_cents": 50, "description": "Goodwill",
-	}}).want(t, 201, "grant credit C")
-	warningsBefore := flowCount(t, db, `SELECT count(*) FROM email_outbox WHERE tenant_id = $1 AND email_type = 'dunning_warning'`, tenantID)
-	charges := stripe.count("POST /v1/payment_intents")
-	tickAt(t, srv, wall, tenantID, start.Add(2*24*time.Hour))
-	if got := stripe.count("POST /v1/payment_intents") - charges; got != 1 {
-		t.Errorf("charges sent on C's tick: %d, want 1 (the first retry; the refusal ends recovery)", got)
-	}
-	runs = runsOf(idC)
-	if len(runs) != 1 || flowStr(runs[0], "state") != "resolved" || flowStr(runs[0], "resolution") != "amount_below_minimum" {
-		t.Errorf("invoice C run after the tick: %v, want resolved with amount_below_minimum", runs)
-	}
-	if len(runs) == 1 && flowInt(runs[0], "attempt_count") != 1 {
-		t.Errorf("invoice C run attempt_count %v, want 1", runs[0]["attempt_count"])
-	}
-	invC := getInvoice(idC)
-	belowMinimum("invoice C after the tick", invC)
-	if flowInt(invC, "amount_due_cents") != 30 {
-		t.Errorf("invoice C amount due %d, want 30 after the credit", flowInt(invC, "amount_due_cents"))
-	}
-	if n := flowCount(t, db, `SELECT count(*) FROM email_outbox WHERE tenant_id = $1 AND email_type = 'dunning_warning'`, tenantID) - warningsBefore; n != 0 {
-		t.Errorf("dunning warning emails on C's tick: %d, want none", n)
-	}
-	// The retry's own row tells the refusal; the charge is not shown again
-	// as a failed payment beside it.
-	kindsC := lineKinds(idC)
-	if rows := kindsC["payment_recovery.retry_refused"]; len(rows) != 1 {
-		t.Errorf("invoice C timeline retry-refused rows %v, want one", rows)
-	}
-	if rows := kindsC["payment.below_minimum"]; len(rows) != 0 {
-		t.Errorf("invoice C timeline shows the retry's refusal again as its own row: %v", rows)
-	}
-	for _, l := range kindsC["payment.failed"] {
-		if strings.Contains(flowStr(l, "problem"), "at least $0.50") {
-			t.Errorf("invoice C timeline shows the below-minimum refusal as a failed payment: %v", l)
-		}
-	}
-
-	// D: Stripe's answer changes. A $0.30 invoice is refused at finalize;
+	// C: Stripe's answer changes. A $0.30 invoice is refused at finalize;
 	// then Stripe's minimum for it drops (the account now settles in the
 	// charge's currency, so no conversion). Collect asks Stripe again rather
 	// than answering from the stamp, Stripe's new answer (here a decline) is
 	// recorded, and the invoice no longer reads as below the minimum: the
 	// notice is the decline's and the hosted page offers Pay.
-	custD := newCustomer("d")
-	saveCard(custD, "pm_min_d")
-	idD := newInvoice(custD, "Converted month")
-	belowMinimum("invoice D after finalize", getInvoice(idD))
+	custC := newCustomer("c")
+	saveCard(custC, "pm_min_c")
+	idC := newInvoice(custC, "Converted month")
+	belowMinimum("invoice C after finalize", getInvoice(idC))
 	stripe.setMinimum(25)
-	charges = stripe.count("POST /v1/payment_intents")
-	collectD := call("POST", "/v1/invoices/"+idD+"/collect", flowReq{})
+	charges := stripe.count("POST /v1/payment_intents")
+	collectC := call("POST", "/v1/invoices/"+idC+"/collect", flowReq{})
 	if got := stripe.count("POST /v1/payment_intents") - charges; got != 1 {
-		t.Errorf("charges sent by Collect on D: %d, want 1 (Collect asks Stripe again)", got)
+		t.Errorf("charges sent by Collect on C: %d, want 1 (Collect asks Stripe again)", got)
 	}
-	if collectD.errCode() == "amount_below_minimum" {
-		t.Errorf("Collect on D answered from the stamp: status %d body %s", collectD.status, collectD.raw)
+	if collectC.errCode() == "amount_below_minimum" {
+		t.Errorf("Collect on C answered from the stamp: status %d body %s", collectC.status, collectC.raw)
 	}
-	invD := getInvoice(idD)
-	if flowStr(invD, "payment_status") != "failed" || flowStr(flowObj(invD, "attention"), "reason") == "amount_below_minimum" {
-		t.Errorf("invoice D after the decline: payment_status %v attention %v, want failed and not below the minimum", invD["payment_status"], invD["attention"])
+	invC := getInvoice(idC)
+	if flowStr(invC, "payment_status") != "failed" || flowStr(flowObj(invC, "attention"), "reason") == "amount_below_minimum" {
+		t.Errorf("invoice C after the decline: payment_status %v attention %v, want failed and not below the minimum", invC["payment_status"], invC["attention"])
 	}
-	pageD := flowDo(t, ts, "GET", "/v1/public/invoices/"+flowStr(invD, "public_token"), flowReq{}).want(t, 200, "hosted page D").body
-	if pageD["pay_enabled"] != true {
-		t.Errorf("hosted page D: pay_enabled=%v reason=%q, want Pay offered again", pageD["pay_enabled"], flowStr(pageD, "pay_unavailable_reason"))
+	pageC := flowDo(t, ts, "GET", "/v1/public/invoices/"+flowStr(invC, "public_token"), flowReq{}).want(t, 200, "hosted page C").body
+	if pageC["pay_enabled"] != true {
+		t.Errorf("hosted page C: pay_enabled=%v reason=%q, want Pay offered again", pageC["pay_enabled"], flowStr(pageC, "pay_unavailable_reason"))
 	}
 }

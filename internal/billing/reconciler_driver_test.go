@@ -73,15 +73,13 @@ func TestScheduler_ReconcilerOrder(t *testing.T) {
 		paymentReconciler: &fakePaymentReconciler{order: &order},
 		taxRetrier:        &fakeTaxRetrier{order: &order},
 		cnTaxReversals:    &fakeCNTaxReversals{order: &order},
-		engine:            &Engine{}, // wires dunning_backfill (Name() only; never Reconcile'd here)
 	}
 
 	var got []string
 	for _, r := range s.reconcilers() {
 		got = append(got, r.Name())
 	}
-	// dunning_backfill runs LAST — an order-independent backstop on already-failed invoices.
-	want := []string{"payment_unknown", "tax_retry", "tax_commit", "tax_reversal", "cn_tax_reversal", "dunning_backfill"}
+	want := []string{"payment_unknown", "tax_retry", "tax_commit", "tax_reversal", "cn_tax_reversal"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("reconciler order:\n got %v\nwant %v", got, want)
 	}

@@ -729,7 +729,7 @@ func TestDispatch_WildcardEndpoint(t *testing.T) {
 		Events: []string{"*"},
 	})
 
-	_ = svc.dispatchFromOutbox(ctx, "", "t1", "dunning.started", map[string]any{})
+	_ = svc.dispatchFromOutbox(ctx, "", "t1", "invoice.paid", map[string]any{})
 	// Delivery is synchronous in test mode
 
 	if len(store.deliveries) != 1 {

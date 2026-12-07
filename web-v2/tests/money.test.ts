@@ -1,12 +1,11 @@
 // Pins "an invoice's amount is shown in the invoice's currency". The bug class
 // renders perfectly: a €1,200.00 invoice read "$1,200.00" in Record offline
-// payment, Dunning resolve and the credit-note dialog because the call sites
+// payment and the credit-note dialog because the call sites
 // fell back to the workspace default.
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import {
   amountsByCurrencyText,
-  atRiskText,
   formatCents,
   formatCentsBare,
   formatCompactCents,
@@ -14,7 +13,6 @@ import {
   outstandingText,
   sumByCurrency,
 } from '../src/lib/money.ts'
-import { dunningRunAmount } from '../src/lib/invoiceTerminal.ts'
 
 test('an explicit currency wins over the workspace default', () => {
   assert.equal(formatCents(120000, 'EUR'), '€1,200.00')
@@ -58,23 +56,6 @@ test('an unknown currency code is shown as the code, never as the default symbol
   assert.equal(formatCents(500, 'XYZ'), 'XYZ 5.00')
 })
 
-test('the Dunning list shows the invoice amount of a run, a void included', () => {
-  // Showing what was owed turned every voided run on the Resolved tab into
-  // $0.00 (sign-off of #1328); the column is "Amount", the invoice's amount.
-  assert.equal(
-    dunningRunAmount({ invoice_amount_due_cents: 2900, invoice_currency: 'USD' }, { status: 'voided', amount_due_cents: 2900, currency: 'USD' }),
-    '$29.00',
-  )
-  // A paid run's invoice shows what paid it, not the zeroed amount_due.
-  assert.equal(
-    dunningRunAmount({ invoice_amount_due_cents: 0, invoice_currency: 'EUR' }, { status: 'paid', amount_due_cents: 0, amount_paid_cents: 930, currency: 'EUR' }),
-    '€9.30',
-  )
-  // The join is the fallback when the invoice did not load.
-  assert.equal(dunningRunAmount({ invoice_amount_due_cents: 4200, invoice_currency: 'EUR' }), '€42.00')
-  assert.equal(dunningRunAmount({}), null)
-})
-
 test('outstanding names every currency it sums', () => {
   assert.equal(
     outstandingText(5, [
@@ -109,8 +90,8 @@ test('outstanding skips zero rows and says only the count when nothing is owed',
   assert.equal(outstandingText(2, [{ currency: 'USD', amount_cents: 0 }]), '2 open invoices')
 })
 
-// The customer page and the Dunning card after the workspace default moved
-// from USD to CAD: USD invoices' amounts read CA$.
+// The customer page after the workspace default moved from USD to CAD: USD
+// invoices' amounts read CA$.
 test('an aggregate over invoices lists each currency, never the default', () => {
   assert.equal(amountsByCurrencyText([{ currency: 'USD', amount_cents: 73900 }]), '$739.00')
   assert.equal(
@@ -133,15 +114,6 @@ test('an aggregate over invoices lists each currency, never the default', () => 
     ]),
     '$1.00 + €2.00 + 2 other currencies',
   )
-})
-
-test('At risk shows every currency with runs, not the default-only figure', () => {
-  assert.equal(
-    atRiskText({ at_risk_cents: 0, currency: 'CAD', at_risk_by_currency: [{ currency: 'USD', amount_cents: 73900 }] }),
-    '$739.00',
-  )
-  // Nothing at risk: zero in the default currency.
-  assert.equal(atRiskText({ at_risk_cents: 0, currency: 'CAD', at_risk_by_currency: [] }), 'CA$0.00')
 })
 
 // The Home revenue chart's Y axis wrote a literal "$": a GBP workspace read

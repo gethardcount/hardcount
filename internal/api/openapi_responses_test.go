@@ -20,7 +20,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/dashmembers"
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/dunning"
 	"github.com/gethardcount/hardcount/internal/gate"
 	"github.com/gethardcount/hardcount/internal/hostedinvoice"
 	"github.com/gethardcount/hardcount/internal/integrations/litellm"
@@ -61,10 +60,6 @@ var responseTypes = map[string][]any{
 	"Customer":                    {domain.Customer{}},
 	"CustomerBillingProfile":      {domain.CustomerBillingProfile{}},
 	"CustomerUsage":               {usage.CustomerUsageResult{}},
-	"DunningPolicy":               {domain.DunningPolicy{}},
-	"DunningRun":                  {domain.InvoiceDunningRun{}},
-	"DunningRunEvent":             {dunning.RunEvent{}},
-	"DunningStats":                {dunning.Stats{}},
 	"HeldUsageGroup":              {usage.HeldUsageGroup{}},
 	"HeldUsageReleaseResult":      {usage.ReleaseResult{}},
 	"HostedInvoice":               {hostedinvoice.HostedInvoicePayload{}},
@@ -117,7 +112,6 @@ const mapLiteral = "The handler writes a map literal, so there is no Go type to 
 var responsesNotChecked = map[string]string{
 	"AuditLogFilters":        mapLiteral,
 	"CustomerOverview":       mapLiteral,
-	"DunningRunDetail":       mapLiteral,
 	"InvoicePaymentTimeline": mapLiteral,
 	"InvoiceWithLineItems":   mapLiteral,
 	"ReadinessReport":        mapLiteral,
@@ -133,8 +127,6 @@ var literalFieldTypes = map[string]any{
 	"CustomerOverview.active_subscriptions":                      domain.Subscription{},
 	"CustomerOverview.recent_invoices":                           domain.Invoice{},
 	"CustomerOverview.outstanding_balance":                       invoice.OutstandingBalance{},
-	"DunningRunDetail.run":                                       domain.InvoiceDunningRun{},
-	"DunningRunDetail.events":                                    dunning.RunEvent{},
 	"InvoicePaymentTimeline.events":                              invoice.TimelineEvent{},
 	"InvoiceWithLineItems.invoice":                               domain.Invoice{},
 	"InvoiceWithLineItems.line_items":                            domain.InvoiceLineItem{},

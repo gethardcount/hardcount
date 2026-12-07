@@ -14,8 +14,8 @@
 
 /**
  * Where the row comes from: `lifecycle` (created, finalized, paid,
- * voided, written off), `payment` (a charge attempt), `dunning` (a
- * payment retry run), `email` (an email to the customer),
+ * voided, written off), `payment` (a charge attempt), `email` (an
+ * email to the customer),
  * `credit_note`, `dispute` or `stripe_refund` (a refund made in
  * Stripe outside Hardcount).
  */
@@ -25,7 +25,6 @@ export type InvoiceTimelineEventSource = typeof InvoiceTimelineEventSource[keyof
 export const InvoiceTimelineEventSource = {
   lifecycle: 'lifecycle',
   payment: 'payment',
-  dunning: 'dunning',
   email: 'email',
   credit_note: 'credit_note',
   dispute: 'dispute',

@@ -24,14 +24,6 @@ func (r *recordingDeliverer) SendPaymentReceipt(_ context.Context, _, _ string, 
 	r.sent = append(r.sent, TypePaymentReceipt)
 	return nil
 }
-func (r *recordingDeliverer) SendDunningWarning(_ context.Context, _, _ string, _ []string, _, _ string, _, _ int, _, _, _ string, _ domain.DeclineAsk) error {
-	r.sent = append(r.sent, TypeDunningWarning)
-	return nil
-}
-func (r *recordingDeliverer) SendDunningEscalation(_ context.Context, _, _ string, _ []string, _, _ string, _ domain.DunningEscalationOutcome, _ string) error {
-	r.sent = append(r.sent, TypeDunningEscalation)
-	return nil
-}
 func (r *recordingDeliverer) SendPaymentFailed(_ context.Context, _, _ string, _ []string, _, _, _, _ string, _ domain.DeclineAsk) error {
 	r.sent = append(r.sent, TypePaymentFailed)
 	return nil
@@ -88,16 +80,16 @@ func TestDispatcherStalenessGate(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("obsolete action-required row returns ErrEmailObsolete, nothing sent", func(t *testing.T) {
-		for _, typ := range []string{TypePaymentFailed, TypeDunningWarning, TypeDunningEscalation} {
+		for _, st := range []string{"paid", "voided", "uncollectible", "gone"} {
 			sender := &recordingDeliverer{}
 			d := NewDispatcher(nil, sender, DispatcherConfig{}, leader.AlwaysLead{})
-			d.SetSettledChecker(&recordingChecker{state: "paid"})
-			err := d.handle(ctx, rowOf(typ))
+			d.SetSettledChecker(&recordingChecker{state: st})
+			err := d.handle(ctx, rowOf(TypePaymentFailed))
 			if !errors.Is(err, ErrEmailObsolete) {
-				t.Errorf("%s: want ErrEmailObsolete, got %v", typ, err)
+				t.Errorf("%s invoice: want ErrEmailObsolete, got %v", st, err)
 			}
 			if len(sender.sent) != 0 {
-				t.Errorf("%s: obsolete row was SENT — the exact bug this gate closes", typ)
+				t.Errorf("%s invoice: obsolete row was SENT — the exact bug this gate closes", st)
 			}
 		}
 	})
@@ -123,40 +115,6 @@ func TestDispatcherStalenessGate(t *testing.T) {
 		d.SetSettledChecker(&recordingChecker{state: ""})
 		if err := d.handle(ctx, offer); err != nil || len(sender.sent) != 1 {
 			t.Errorf("offer on an unpaid top-up: %v, sent %v; want it sent", err, sender.sent)
-		}
-	})
-
-	t.Run("uncollectible does NOT mute the escalation that announces it", func(t *testing.T) {
-		// mark_uncollectible marks the invoice uncollectible in the same
-		// breath as it enqueues this email, so a blanket settled-gate
-		// skipped it every time and the customer was never told (FLOW I6
-		// walk, VLX-000016). payment_failed and dunning_warning stay muted
-		// below: those really are stale on a written-off invoice.
-		sender := &recordingDeliverer{}
-		d := NewDispatcher(nil, sender, DispatcherConfig{}, leader.AlwaysLead{})
-		d.SetSettledChecker(&recordingChecker{state: "uncollectible"})
-		if err := d.handle(ctx, rowOf(TypeDunningEscalation)); err != nil {
-			t.Fatalf("escalation must deliver on uncollectible: %v", err)
-		}
-		if len(sender.sent) != 1 {
-			t.Fatal("the escalation announcing the write-off was skipped — the customer is never told")
-		}
-		for _, typ := range []string{TypePaymentFailed, TypeDunningWarning} {
-			s2 := &recordingDeliverer{}
-			d2 := NewDispatcher(nil, s2, DispatcherConfig{}, leader.AlwaysLead{})
-			d2.SetSettledChecker(&recordingChecker{state: "uncollectible"})
-			if err := d2.handle(ctx, rowOf(typ)); !errors.Is(err, ErrEmailObsolete) {
-				t.Errorf("%s on an uncollectible invoice must stay muted, got %v", typ, err)
-			}
-		}
-		// paid/voided still mute the escalation itself.
-		for _, st := range []string{"paid", "voided"} {
-			s3 := &recordingDeliverer{}
-			d3 := NewDispatcher(nil, s3, DispatcherConfig{}, leader.AlwaysLead{})
-			d3.SetSettledChecker(&recordingChecker{state: st})
-			if err := d3.handle(ctx, rowOf(TypeDunningEscalation)); !errors.Is(err, ErrEmailObsolete) {
-				t.Errorf("escalation on a %s invoice must stay muted, got %v", st, err)
-			}
 		}
 	})
 

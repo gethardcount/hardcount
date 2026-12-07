@@ -58,9 +58,6 @@ func TestRunBootstrap_OwnerEmailIsOneBareAddress(t *testing.T) {
 		CreateKeyTx: func(context.Context, *sql.Tx, string, auth.CreateKeyInput) (auth.CreateKeyResult, error) {
 			return auth.CreateKeyResult{}, errors.New("must not be reached")
 		},
-		SeedDunningTx: func(context.Context, *sql.Tx, string, func(domain.DunningPolicy, bool) error) error {
-			return errors.New("must not be reached")
-		},
 	}
 	run := func(email string) error {
 		_, err := RunBootstrap(context.Background(), nil, deps, BootstrapOpts{OwnerEmail: email, OwnerPassword: "a-strong-password-12ch"})

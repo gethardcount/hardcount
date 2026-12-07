@@ -27,7 +27,7 @@ import (
 //   - the no-tax resolver (the engine fails without one, as production always
 //     wires one);
 //   - the collect fakes below: no payment method on file, a charger that
-//     fails if reached, a recording no-PM notifier, a no-op dunning starter.
+//     fails if reached, a recording no-PM notifier.
 //
 // A test adds what its flow needs with the engine's setters. One that wraps a
 // store or wants other fakes calls billing.NewEngine itself. A nil clk means
@@ -41,7 +41,6 @@ func newRealEngine(db *postgres.DB, clk clock.Clock) *billing.Engine {
 	)
 	e.SetIntervalReader(subs)
 	e.SetTaxProviderResolver(tax.NewResolver(nil))
-	e.SetDunningStarter(testDunningStarter{})
 	e.SetStripeReadiness(testStripeConnected{})
 	e.SetInvoiceEmailer(&testInvoiceEmailer{})
 	return e
@@ -68,15 +67,6 @@ func (testChargerSentinel) ChargeInvoice(_ context.Context, _ string, inv domain
 	return inv, errors.New("testChargerSentinel: flow reached ChargeInvoice without a real charger fake")
 }
 
-// testDunningResolver satisfies the required DunningResolver for engines
-// whose flows can settle an invoice (credit-cover settles resolve dunning).
-type testDunningResolver struct{ resolved []string }
-
-func (d *testDunningResolver) ResolveByInvoice(_ context.Context, _, invoiceID string, _ domain.DunningResolution) error {
-	d.resolved = append(d.resolved, invoiceID)
-	return nil
-}
-
 // testStripeConnected reports Stripe connected, so a saved card is charged.
 type testStripeConnected struct{}
 
@@ -89,15 +79,6 @@ type testInvoiceEmailer struct{ got []string }
 func (m *testInvoiceEmailer) EmailInvoice(_ context.Context, _, invoiceID string) (domain.NotifyOutcome, error) {
 	m.got = append(m.got, invoiceID)
 	return domain.NotifySent, nil
-}
-
-// testDunningStarter is a no-op starter for integration engines whose flow can
-// reach the collector's no-card arm (it starts no-payment dunning there).
-// Tests that assert on dunning wire their own.
-type testDunningStarter struct{}
-
-func (testDunningStarter) StartDunning(context.Context, string, string, string, domain.DunningStartCause) error {
-	return nil
 }
 
 // cnGrantAdapter bridges credit.Service → creditnote.CreditGranter so a

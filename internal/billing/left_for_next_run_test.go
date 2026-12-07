@@ -206,23 +206,14 @@ func TestCollect_RefusedClaimSaysWhatIsLeft(t *testing.T) {
 
 // A cancel's final invoice (FinalizeCancelInvoice) is collected at the
 // instant bound on its context, and its credits are applied then: the cancel
-// request's instant, or dunning's escalation's.
+// request's instant.
 func TestFinalizeCancelInvoice_CollectsAtTheCallersInstant(t *testing.T) {
-	for _, c := range []struct {
-		name string
-		at   time.Time
-	}{
-		{"an invoice collected under a context bound to a cancel request", time.Date(2026, 5, 3, 0, 0, 0, 0, time.UTC)},
-		{"an invoice collected under a context bound to an escalation", time.Date(2026, 5, 10, 6, 0, 0, 0, time.UTC)},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			inv, applier, _, engine := leftHarness(t)
-			ctx := clock.WithEffectiveNow(postgres.WithLivemode(context.Background(), false), c.at)
+	at := time.Date(2026, 5, 3, 0, 0, 0, 0, time.UTC)
+	inv, applier, _, engine := leftHarness(t)
+	ctx := clock.WithEffectiveNow(postgres.WithLivemode(context.Background(), false), at)
 
-			engine.FinalizeCancelInvoice(ctx, domain.Subscription{ID: "sub_1", TenantID: "t1"}, inv.invoices[0])
-			if len(applier.at) != 1 || !applier.at[0].Equal(c.at) {
-				t.Errorf("credits applied at %v; want once, at %v", applier.at, c.at)
-			}
-		})
+	engine.FinalizeCancelInvoice(ctx, domain.Subscription{ID: "sub_1", TenantID: "t1"}, inv.invoices[0])
+	if len(applier.at) != 1 || !applier.at[0].Equal(at) {
+		t.Errorf("credits applied at %v; want once, at %v", applier.at, at)
 	}
 }

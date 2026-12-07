@@ -74,8 +74,8 @@ type Sender struct {
 	settings SettingsGetter
 
 	// stripeReady answers whether the customer can pay an invoice online,
-	// for the invoice and escalation emails' copy and button. Required:
-	// without it those sends fail with ErrNoStripeCheck.
+	// for the invoice email's copy and button. Required: without it that
+	// send fails with ErrNoStripeCheck.
 	stripeReady StripeReadiness
 }
 
@@ -181,8 +181,8 @@ and team invites can be delivered from this server.
 // look up branding per email. Called from wire.go; optional for tests.
 func (s *Sender) SetSettingsGetter(g SettingsGetter) { s.settings = g }
 
-// SetStripeReadiness wires the check behind the invoice and escalation
-// emails' pay wording (canPayOnline). Required in the server.
+// SetStripeReadiness wires the check behind the invoice email's pay
+// wording (canPayOnline). Required in the server.
 func (s *Sender) SetStripeReadiness(r StripeReadiness) { s.stripeReady = r }
 
 // canPayOnline reports whether the customer can pay tenantID's invoice on the

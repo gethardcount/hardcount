@@ -58,7 +58,7 @@ func TestChargeDecline_IncorrectNumberAsErrorCode_IsAHardDecline(t *testing.T) {
 	invoices.invoices["inv_1"] = snapshot
 	withCannedConfirm(t, http.StatusPaymentRequired, `{"error": `+incorrectNumberErrorJSON+`}`)
 	email := &recordingFailedEmail{}
-	s := NewStripe(NewLiveStripeClient(NewStripeClients(fixedCreds{})), invoices, newMockWebhookStore(), nil, &recordingDunningStarter{})
+	s := NewStripe(NewLiveStripeClient(NewStripeClients(fixedCreds{})), invoices, newMockWebhookStore(), nil)
 	s.SetEmailPaymentFailed(email, staticCustomerEmail{})
 
 	_, err := s.ChargeInvoice(auth.WithTenantID(postgres.WithLivemode(context.Background(), true), "t1"), "t1", snapshot, testHold, "cus_stripe", "pm_on_file")
@@ -103,7 +103,7 @@ func TestChargeDecline_OtherErrorCodeWithoutDeclineCode_StaysOrdinary(t *testing
 	  "type": "card_error"}}`
 	withCannedConfirm(t, http.StatusPaymentRequired, body)
 	email := &recordingFailedEmail{}
-	s := NewStripe(NewLiveStripeClient(NewStripeClients(fixedCreds{})), invoices, newMockWebhookStore(), nil, &recordingDunningStarter{})
+	s := NewStripe(NewLiveStripeClient(NewStripeClients(fixedCreds{})), invoices, newMockWebhookStore(), nil)
 	s.SetEmailPaymentFailed(email, staticCustomerEmail{})
 
 	_, err := s.ChargeInvoice(auth.WithTenantID(postgres.WithLivemode(context.Background(), true), "t1"), "t1", snapshot, testHold, "cus_stripe", "pm_on_file")
@@ -146,7 +146,7 @@ func TestWebhookPaymentFailed_IncorrectNumberAsErrorCode(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			invoices := newMockInvoiceUpdater()
 			invoices.invoices["inv_1"] = pendingSnapshot()
-			s, _, _ := newDeclineStripe(&mockStripeClient{}, invoices)
+			s, _ := newDeclineStripe(&mockStripeClient{}, invoices)
 			if err := s.HandleWebhook(context.Background(), "t1", domain.StripeWebhookEvent{
 				StripeEventID: "evt_" + tc.name, EventType: "payment_intent.payment_failed",
 				PaymentIntentID: "pi_web", InvoiceID: "inv_1", FailureMessage: "Your card number is incorrect.",

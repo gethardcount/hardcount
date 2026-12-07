@@ -4,9 +4,8 @@
 // reached only the open mode's cache left the other one with the old
 // default currency: after a switch, Create plan offered the old currency.
 //
-// The analytics figures on Home, the at-risk total on Dunning and the credit
-// note totals are scoped to, or ordered by, the default currency on the
-// server. When it changes, those reads are marked stale in both modes.
+// The analytics figures on Home and the credit note totals are scoped to, or
+// ordered by, the default currency on the server. When it changes, those reads are marked stale in both modes.
 import { QueryClient } from '@tanstack/react-query'
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
@@ -19,7 +18,6 @@ const settingsKey = getGetTenantSettingsQueryKey()
 const currencyFigures = [
   ['dashboard-overview', '30d'],
   ['dashboard-chart', '30d'],
-  ['dunning-stats'],
   ['credit-notes', 'stats'],
 ]
 // A read that does not depend on the default currency.

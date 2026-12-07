@@ -26,8 +26,8 @@ One of these:
   with `warning_`. An inquiry can close without becoming a chargeback.
 - **Hardcount records the dispute.** It records each dispute against the
   invoice the payment paid, and sends the two webhook events. The invoice
-  stays paid and no payment retries start, because only you know whether
-  the customer still owes the money.
+  stays paid and nothing charges the customer again, because only you know
+  whether the customer still owes the money.
 - **A loss on a top-up's own payment is recorded by Hardcount.** The bank
   returned money that paid for prepaid credit, so Hardcount writes one
   credit note for it and takes back the unused credit that money paid for

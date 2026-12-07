@@ -10,7 +10,7 @@ import { z } from 'zod'
 import { toast } from 'sonner'
 import { invalidateMoneySurfaces } from '@/lib/invalidateMoney'
 import { invoiceLineRate } from '@/lib/priceDisplay'
-import { api, downloadPDF, formatCents, formatRate, formatLineQuantity, formatDateTime, formatTaxRate, getCurrencySymbol, dunningFinalStepNext, type DunningRun, type Invoice as ApiInvoice, type CreditNote } from '@/lib/api'
+import { api, downloadPDF, formatCents, formatRate, formatLineQuantity, formatDateTime, formatTaxRate, getCurrencySymbol, type Invoice as ApiInvoice, type CreditNote } from '@/lib/api'
 import { formatCivilPeriod, formatInvoiceDate, formatYMDInTZ, usageFilterEndYMD } from '@/lib/dates'
 import { canIssueCreditNote, canRefundUnusedCredit } from '@/lib/creditNoteCeilings'
 import { IssueCreditDialog } from '@/components/IssueCreditDialog'
@@ -167,7 +167,6 @@ const LANE_LABELS: Record<string, string> = {
   audit: 'action history',
   credit_notes: 'credit notes',
   emails: 'customer notifications',
-  dunning: 'payment recovery',
   disputes: 'disputes',
   charge_attempts: 'payment attempts',
   stripe_refunds: 'refunds made in Stripe',
@@ -326,9 +325,9 @@ export default function InvoiceDetailPage() {
   // server's order.
   const timelineLines = timeline.flatMap(e => (e.line ? [e.line] : []))
   // Lane-degradation disclosure: the server names any side-source
-  // (credit notes, emails, payment events, payment recovery) whose
-  // fetch failed — without the banner, a timeline missing its dunning
-  // rows is indistinguishable from an invoice that never saw dunning.
+  // (credit notes, emails, payment events) whose fetch failed — without
+  // the banner, a timeline missing those rows is indistinguishable from
+  // an invoice that never had them.
   const timelineDegraded = timelineData?.degraded ?? []
   const timelineTruncated = timelineData?.truncated ?? false
 
@@ -358,7 +357,7 @@ export default function InvoiceDetailPage() {
   const defaultCard = (paymentMethodsList?.data ?? []).find(pm => pm.is_default)
   const hasPaymentMethod = !!defaultCard
 
-  // Dunning runs + operator-context (diagnosis/resolution) card. Shown
+  // Operator-context (diagnosis/resolution) card. Shown
   // only when the invoice is in an actionable mid-flight state — the
   // operator can still influence outcome by retrying tax, attaching a
   // PM, or charging. Hidden on:
@@ -373,18 +372,6 @@ export default function InvoiceDetailPage() {
   const showOperatorContext =
     invoice?.tax_status === 'pending' ||
     (!!invoice && invoiceAwaitingPayment(invoice))
-  const { data: dunningRunsData } = useQuery({
-    queryKey: ['invoice-dunning-runs', id],
-    queryFn: () => api.listDunningRuns(`invoice_id=${id}`).then(r => r.data || []),
-    enabled: !!id && !!showOperatorContext,
-  })
-  // Active run when one exists; otherwise the ESCALATED run — hiding the
-  // run the moment recovery gives up made the Diagnostic row vanish at
-  // exactly the point the operator most needs to see it (2026-07-22
-  // audit, P1-4). Resolved runs stay hidden: the invoice settled.
-  const activeDunningRun =
-    (dunningRunsData ?? []).find(r => r.state === 'active') ??
-    (dunningRunsData ?? []).find(r => r.state === 'escalated')
 
   const { data: settings, isSuccess: settingsLoaded } = useTenantSettings()
 
@@ -480,7 +467,7 @@ export default function InvoiceDetailPage() {
   })
 
   // Stripe-parity operator actions on finalized / uncollectible invoices.
-  // markUncollectibleMutation halts dunning + flips status to bad debt.
+  // markUncollectibleMutation halts collection + flips status to bad debt.
   // recordPaymentMutation accepts an operator-recorded out-of-band payment
   // (cheque, wire, cash) — works on both finalized-unpaid AND uncollectible
   // (the Stripe "we wrote it off but they paid after all" recovery path).
@@ -1557,14 +1544,11 @@ export default function InvoiceDetailPage() {
       </Card>
 
       {/* Payment details — the supporting facts (tax retries, the Stripe
-          payment id, the recovery schedule), collapsed
-          BELOW the invoice so nothing stacks above it. Facts the notice
+          payment id), collapsed BELOW the invoice so nothing stacks above
+          it. Facts the notice
           already states are left out. Hidden on terminal states. */}
       {showOperatorContext && (
-        <OperatorContextCard
-          invoice={invoice}
-          dunningRun={activeDunningRun}
-        />
+        <OperatorContextCard invoice={invoice} />
       )}
 
       {/* Terminal-state banners (Paid, Voided) intentionally not
@@ -1572,14 +1556,14 @@ export default function InvoiceDetailPage() {
           (with ADR-020's "Invoice paid · via Visa •••• 4242"
           coalesced row) carry the same information. Stripe / Lago /
           Recurly all follow this pattern: banners are reserved for
-          attention-required states (declined, dunning, tax pending);
+          attention-required states (declined, tax pending);
           terminal states trust the header. ADR-020 / 2026-05-05
           cleanup. */}
 
       {/* Activity Timeline — chronology of lifecycle + payment events.
           Replaces the older "Payment Activity" framing now that
           lifecycle anchors (created, finalized, scheduled) sit
-          alongside Stripe + dunning events. */}
+          alongside Stripe events. */}
       {(timeline.length > 0 || timelineDegraded.length > 0) && showsActivity(invoice) && (
         <Card className={cn('mt-6', invoice.status === 'voided' && 'opacity-60')}>
           <CardHeader className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
@@ -1711,7 +1695,7 @@ export default function InvoiceDetailPage() {
 
       {/* Mark Uncollectible Confirm — Stripe-parity bad-debt write-off.
           Distinct from Void: invoice stays on the books, halts
-          dunning, no credits reversed, no PaymentIntent cancelled.
+          collection, no credits reversed, no PaymentIntent cancelled.
           Subscription stays active (operator decides separately). */}
       <TypedConfirmDialog
         open={showMarkUncollectibleConfirm}
@@ -1883,27 +1867,20 @@ export default function InvoiceDetailPage() {
 }
 
 // OperatorContextCard is the collapsed "Payment details" section below the
-// invoice: tax retries, the Stripe payment id and the recovery schedule. The
+// invoice: tax retries and the Stripe payment id. The
 // notice above the invoice says what is wrong and what to do; this section
 // holds the supporting facts and never repeats the notice, nor the Stripe
 // decline its Provider response already shows.
-function OperatorContextCard({
-  invoice,
-  dunningRun,
-}: {
-  invoice: Invoice
-  dunningRun?: DunningRun
-}) {
+function OperatorContextCard({ invoice }: { invoice: Invoice }) {
   const taxState = invoice.tax_status === 'pending' ? 'Retrying' : null
 
   // Nothing to show → no section. A freshly finalized invoice awaiting its
-  // first charge has no tax issue, no attempt and no recovery run.
+  // first charge has no tax issue and no attempt.
   const hasAny =
     !!taxState ||
     (invoice.tax_retry_count ?? 0) > 0 ||
     !!invoice.tax_deferred_at ||
-    !!invoice.stripe_payment_intent_id ||
-    !!dunningRun
+    !!invoice.stripe_payment_intent_id
   if (!hasAny) return null
 
   return (
@@ -1946,55 +1923,6 @@ function OperatorContextCard({
               </>
             )}
 
-            {dunningRun && (() => {
-              // For a card-less invoice the scheduled recovery step can't
-              // collect (it re-discovers no card, counts an attempt, sends a
-              // reminder) — so labelling it "Next retry: <date>" told the
-              // operator a charge would happen when it won't (2026-07-22
-              // audit, P1-3). Relabel to "Next reminder" and, once the run
-              // has escalated, drop the future-step line entirely. Real
-              // decline recovery (has-card) keeps "Next retry". attempt 0 is
-              // humanized to match the Dunning list's "No retries yet" (P2-2).
-              // With every retry used, the scheduled step is the final
-              // action (waiting for the invoice grace, or tried again after
-              // it failed), never a charge: "Final step", not "Next retry".
-              const finalStep = dunningFinalStepNext(dunningRun)
-              const cardless =
-                invoice.attention?.reason === 'no_payment_method' ||
-                invoice.attention?.reason === 'dunning_exhausted'
-              const escalated = dunningRun.state === 'escalated'
-              const attemptLabel =
-                dunningRun.attempt_count === 0
-                  ? 'No retries yet'
-                  : `${dunningRun.attempt_count} ${dunningRun.attempt_count === 1 ? 'retry' : 'retries'}`
-              return (
-                <>
-                  <dt className="text-xs text-muted-foreground">Payment recovery</dt>
-                  <dd className="text-foreground">
-                    {escalated ? 'Ended' : dunningRun.state === 'active' ? 'Running' : dunningRun.state}
-                    <span className="text-xs text-muted-foreground"> · {attemptLabel}</span>
-                  </dd>
-
-                  {dunningRun.next_action_at && !escalated && (
-                    <>
-                      <dt className="text-xs text-muted-foreground">{finalStep ? 'Final step' : cardless ? 'Next reminder' : 'Next retry'}</dt>
-                      <dd className="text-foreground">
-                        {formatDateTime(dunningRun.next_action_at)}
-                        {finalStep && (
-                          <span className="block text-xs text-muted-foreground">All retries used. No more charges; the retry policy's final action runs then.</span>
-                        )}
-                        {cardless && !finalStep && (
-                          <span className="block text-xs text-muted-foreground">Won't charge until a card is added.</span>
-                        )}
-                        {invoice.attention?.code === 'payment.page_open' && (
-                          <span className="block text-xs text-muted-foreground">On hold while the customer's payment page is open.</span>
-                        )}
-                      </dd>
-                    </>
-                  )}
-                </>
-              )
-            })()}
           </dl>
         </CardContent>
       </details>

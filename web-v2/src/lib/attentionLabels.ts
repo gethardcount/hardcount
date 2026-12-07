@@ -14,7 +14,6 @@ const REASON_LABELS: Record<string, string> = {
   awaiting_payment: 'Awaiting first charge',
   topup_awaiting_payment: 'Awaiting payment',
   no_payment_method: 'No payment method',
-  dunning_exhausted: 'Payment recovery ended',
   // A double charge, an amount or currency mismatch, or a payment that
   // arrived on a voided invoice: someone must look at it.
   payment_anomaly: 'Payment needs review',

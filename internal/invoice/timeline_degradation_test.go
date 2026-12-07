@@ -32,20 +32,6 @@ func (f *emailLaneFake) ListByInvoice(context.Context, string, string, string) (
 	return nil, f.err
 }
 
-type dunningLaneFake struct {
-	runsErr   error
-	eventsErr error
-	runs      []domain.InvoiceDunningRun
-}
-
-func (f *dunningLaneFake) ListRunsByInvoice(context.Context, string, string) ([]domain.InvoiceDunningRun, error) {
-	return f.runs, f.runsErr
-}
-
-func (f *dunningLaneFake) ListEvents(context.Context, string, string) ([]domain.InvoiceDunningEvent, error) {
-	return nil, f.eventsErr
-}
-
 type timelineResp struct {
 	Events    []map[string]any `json:"events"`
 	Degraded  []string         `json:"degraded"`
@@ -54,8 +40,8 @@ type timelineResp struct {
 
 // TestPaymentTimeline_DegradationDisclosure locks the 2026-07-19 audit
 // finding 4: side-lane fetch failures were swallowed (`if err == nil`) —
-// a timeline missing its dunning rows was indistinguishable from an
-// invoice that never saw dunning, and the credit-note lane's store cap
+// a timeline missing its email rows was indistinguishable from an
+// invoice that sent none, and the credit-note lane's store cap
 // truncated silently. Lane failures now degrade loudly (`degraded` names
 // the lanes, the lifecycle core still renders) and the CN cap discloses
 // via `truncated`.
@@ -97,12 +83,11 @@ func TestPaymentTimeline_DegradationDisclosure(t *testing.T) {
 		boom := fmt.Errorf("lane down")
 		h.creditNotes = &cnLaneFake{err: boom}
 		h.emailEvents = &emailLaneFake{err: boom}
-		h.dunningTimeline = &dunningLaneFake{runsErr: boom}
 
 		resp := fetch(t, h, inv.ID)
 		// "stripe" is no longer a lane: webhook rows stopped being a
 		// display source at ADR-103 (payments render from charge attempts).
-		want := []string{"credit_notes", "emails", "dunning"}
+		want := []string{"credit_notes", "emails"}
 		if len(resp.Degraded) != len(want) {
 			t.Fatalf("degraded: got %v, want %v", resp.Degraded, want)
 		}
@@ -117,18 +102,6 @@ func TestPaymentTimeline_DegradationDisclosure(t *testing.T) {
 		}
 		if len(resp.Events) == 0 {
 			t.Error("lifecycle rows must survive side-lane failures — got an empty timeline")
-		}
-	})
-
-	t.Run("a single run's events failing degrades the dunning lane once", func(t *testing.T) {
-		h, inv := seed(t)
-		h.dunningTimeline = &dunningLaneFake{
-			runs:      []domain.InvoiceDunningRun{{ID: "run_1"}, {ID: "run_2"}},
-			eventsErr: fmt.Errorf("events down"),
-		}
-		resp := fetch(t, h, inv.ID)
-		if len(resp.Degraded) != 1 || resp.Degraded[0] != "dunning" {
-			t.Errorf("degraded: got %v, want exactly [dunning] (disclosed once, not per run)", resp.Degraded)
 		}
 	})
 

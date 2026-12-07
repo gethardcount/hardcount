@@ -20,9 +20,8 @@
  * `skipped`: Hardcount did not send it because its invoice was
  * paid, voided or marked uncollectible while it waited. Only the
  * payment requests are skipped (failed payment notice, payment
- * reminder, final notice, payment setup request); a final notice
- * or payment setup request still goes out for an uncollectible
- * invoice.
+ * setup request); a payment setup request still goes out for an
+ * uncollectible invoice.
  */
 export type SentEmailStatus = typeof SentEmailStatus[keyof typeof SentEmailStatus];
 

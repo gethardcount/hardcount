@@ -117,10 +117,8 @@ func TestCycleClose_TaxInclusiveManual_ChargesThePrices(t *testing.T) {
 			manual := &outageTax{Provider: tax.NewManualProvider(tc.rate, "VAT")}
 			manual.down.Store(true)
 			engine.SetTaxProviderResolver(fixedTaxResolver{manual})
-			engine.SetDunningStarter(testDunningStarter{})
 			engine.SetStripeReadiness(testStripeConnected{})
 			engine.SetInvoiceEmailer(&testInvoiceEmailer{})
-			engine.SetDunningResolver(&testDunningResolver{})
 
 			if n, failures := engine.RunCycleForTenant(ctx, tenantID, 50); n != 1 || len(failures) != 0 {
 				t.Fatalf("cycle close = %d invoice(s), failures %v; want 1, none", n, failures)
@@ -246,7 +244,6 @@ func newComposedRig(t *testing.T, db *postgres.DB, name string, rate float64) co
 		nil, settings, testPaymentSetupsNoPM{}, testChargerSentinel{}, clock.Real(),
 	)
 	engine.SetTaxProviderResolver(tax.NewResolver(nil))
-	engine.SetDunningStarter(testDunningStarter{})
 	engine.SetStripeReadiness(testStripeConnected{})
 	engine.SetInvoiceEmailer(&testInvoiceEmailer{})
 	svc := invoice.NewService(invoices, clock.Real(), settings)

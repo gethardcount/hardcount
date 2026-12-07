@@ -2,7 +2,7 @@ import type { QueryClient } from '@tanstack/react-query'
 
 // Every query family that renders a customer's credit balance or an
 // invoice's owed/paid state. A mutation that MOVES money — credit
-// grant/adjust, credit-note create/issue/void, dunning resolution, a
+// grant/adjust, credit-note create/issue/void, a recorded payment, a
 // cancel's final invoice spending credit — must invalidate ALL of
 // them, not just its own page's list: the balance renders under
 // ['customer-balance', id] on CustomerDetail but ['credits', …] on the
@@ -29,14 +29,11 @@ export function invalidateMoneySurfaces(
   qc.invalidateQueries({ queryKey: ['dashboard-recent-invoices'] })
   qc.invalidateQueries({ queryKey: ['dashboard-overview'] })
   // An invoice's paid/void state also shows in the sidebar counts, the
-  // Dunning list and cards, the invoice page's dunning row, the customer's
-  // "Last invoice", the subscription's invoices and the command palette.
+  // customer's "Last invoice", the subscription's invoices and the command
+  // palette.
   // These were missing, so after a payment or a void they kept the old state
   // until their cache ran out and the page changed (sweep E10).
   qc.invalidateQueries({ queryKey: ['layout', 'analytics-overview'] })
-  qc.invalidateQueries({ queryKey: ['dunning-runs'] })
-  qc.invalidateQueries({ queryKey: ['dunning-stats'] })
-  qc.invalidateQueries({ queryKey: invoiceId ? ['invoice-dunning-runs', invoiceId] : ['invoice-dunning-runs'] })
   qc.invalidateQueries({ queryKey: customerId ? ['last-invoice', customerId] : ['last-invoice'] })
   qc.invalidateQueries({ queryKey: ['subscription-invoices'] })
   qc.invalidateQueries({ queryKey: ['command-palette', 'invoices'] })
@@ -44,14 +41,13 @@ export function invalidateMoneySurfaces(
 
 // The reads the server scopes to, or orders by, the account's default
 // currency: Home's figures and revenue chart (GET /v1/analytics/overview and
-// /revenue-chart), the Dunning page's at-risk total and the credit note
-// totals (the default currency first). A Settings save that changes the
+// /revenue-chart) and the credit note totals (the default currency
+// first). A Settings save that changes the
 // default currency invalidates them, so no page keeps the old currency's
 // figures.
 export function invalidateDefaultCurrencyFigures(qc: QueryClient) {
   qc.invalidateQueries({ queryKey: ['dashboard-overview'] })
   qc.invalidateQueries({ queryKey: ['dashboard-chart'] })
-  qc.invalidateQueries({ queryKey: ['dunning-stats'] })
   qc.invalidateQueries({ queryKey: ['credit-notes', 'stats'] })
 }
 

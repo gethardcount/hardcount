@@ -43,43 +43,6 @@ type shRig struct {
 	stripe    *Stripe
 	rec       *Reconciler
 	checkout  *CheckoutSessionStore
-	dunning   *shDunning
-}
-
-// shDunning counts StartDunning and the recovered resolves, safely across
-// goroutines.
-type shDunning struct {
-	mu       sync.Mutex
-	started  []string
-	resolved []string
-}
-
-func (d *shDunning) StartDunning(_ context.Context, _ string, invoiceID, _ string, _ domain.DunningStartCause) (domain.InvoiceDunningRun, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.started = append(d.started, invoiceID)
-	return domain.InvoiceDunningRun{ID: "drun_" + invoiceID, InvoiceID: invoiceID}, nil
-}
-
-func (d *shDunning) ResolveByInvoice(_ context.Context, _, invoiceID string, res domain.DunningResolution) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if res == domain.ResolutionPaymentRecovered {
-		d.resolved = append(d.resolved, invoiceID)
-	}
-	return nil
-}
-
-func (d *shDunning) resolvedCount(invoiceID string) int {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	n := 0
-	for _, id := range d.resolved {
-		if id == invoiceID {
-			n++
-		}
-	}
-	return n
 }
 
 type shEmails struct{ store *customer.PostgresStore }
@@ -117,10 +80,8 @@ func newSHRig(t *testing.T, name string) *shRig {
 	sender := email.NewOutboxSender(email.NewOutboxStore(db))
 	emails := shEmails{store: r.customers}
 	r.fake = newFakeStripe()
-	r.dunning = &shDunning{}
 
-	r.stripe = NewStripe(r.fake, r.invoices, NewPostgresWebhookStore(db), nil, r.dunning)
-	r.stripe.SetDunningResolver(r.dunning)
+	r.stripe = NewStripe(r.fake, r.invoices, NewPostgresWebhookStore(db), nil)
 	r.stripe.SetCardFetcher(shCards{})
 	r.stripe.SetAnomalyRecorder(r.invoices)
 	r.stripe.SetEmailReceipt(sender, emails)
@@ -169,9 +130,8 @@ func stripeCustomerOf(inv domain.Invoice) string { return "cus_stripe_" + inv.In
 type chargeKind string
 
 const (
-	autoCharge   chargeKind = "auto-charge"
-	dunningRetry chargeKind = "dunning retry"
-	collect      chargeKind = "Collect payment"
+	autoCharge chargeKind = "auto-charge"
+	collect    chargeKind = "Collect payment"
 )
 
 // errNotClaimed: the initiator's claim refused the invoice, so it charged
@@ -192,7 +152,7 @@ func (r *shRig) chargeAs(ctx context.Context, kind chargeKind, invoiceID, card s
 	if err != nil {
 		return domain.Invoice{}, err
 	}
-	return r.chargeUnder(ctx, kind, c, inv, card)
+	return r.chargeUnder(ctx, c, inv, card)
 }
 
 // crash runs fn and reports whether it died at a fakeCrash: what a crash
@@ -308,13 +268,13 @@ func (r *shRig) receipts() int {
 
 // assertNoSecondCharge runs every way a second payment could start, with the
 // customer's default card changed, and requires each to charge nothing: the
-// auto-charge sweep, a dunning retry, Collect payment and the hosted page.
+// auto-charge sweep, Collect payment and the hosted page.
 // It counts the PaymentIntents at Stripe, so a claim that wrongly let a
 // charge through fails here even if the invoice state looked fine.
 func (r *shRig) assertNoSecondCharge(invoiceID string) {
 	r.t.Helper()
 	before := r.fake.countPIs()
-	for _, kind := range []chargeKind{autoCharge, dunningRetry, collect} {
+	for _, kind := range []chargeKind{autoCharge, collect} {
 		_, err := r.chargeAs(r.ctx, kind, invoiceID, "pm_card_changed")
 		if !errors.Is(err, errNotClaimed) {
 			r.t.Errorf("%s with a changed card: err = %v, want its claim refused while the charge hold is set", kind, err)
@@ -388,8 +348,8 @@ func (r *shRig) crashAfterCharge(inv domain.Invoice, kind chargeKind, status str
 // saved; no webhook ever arrives. None of the ways to a second payment gets
 // through — a changed card, another charge kind, a key Stripe no longer
 // remembers after 24 hours, the hosted page — and one reconciler run records
-// the payment Stripe took: paid, one receipt, one payment.succeeded, the
-// dunning run resolved as recovered, still one PaymentIntent.
+// the payment Stripe took: paid, one receipt, one payment.succeeded, still
+// one PaymentIntent.
 func TestStaleHold_CrashAfterStripeCharged_NoSecondPayment(t *testing.T) {
 	r := newSHRig(t, "SH Crash After Charge")
 	inv := r.seed("INV-SH-CRASH")
@@ -407,13 +367,10 @@ func TestStaleHold_CrashAfterStripeCharged_NoSecondPayment(t *testing.T) {
 
 	r.runClean()
 	r.assertPaidOnce(inv.ID, charged.id)
-	if n := r.dunning.resolvedCount(inv.ID); n != 1 {
-		t.Errorf("dunning resolved as recovered %d times, want 1", n)
-	}
 }
 
-// 2. The caller's deadline ends while Stripe is still confirming (a dunning
-// retry's 15 s, auto-charge's 30 s), or the caller is cancelled (a Collect
+// 2. The caller's deadline ends while Stripe is still confirming
+// (auto-charge's 30 s), or the caller is cancelled (a Collect
 // request whose browser went away). Either way the invoice already says
 // unknown on the PaymentIntent, stamped before the confirm, so there is
 // nothing to save once the caller's context is over, and no difference between
@@ -425,7 +382,6 @@ func TestStaleHold_CallerDeadlineEndsDuringTheCall(t *testing.T) {
 		kind   chargeKind
 		cancel bool // the request context is cancelled, not timed out
 	}{
-		{kind: dunningRetry},
 		{kind: autoCharge},
 		{kind: collect, cancel: true},
 	} {
@@ -629,7 +585,7 @@ func TestStaleHold_WhatTheSweepFinds(t *testing.T) {
 		pi := r.crashAfterCharge(inv, autoCharge, "requires_payment_method")
 		r.ageHold(inv.ID, staleSweepAge)
 		r.runClean()
-		// A bank said no, so it is a failed payment (dunning follows), as its
+		// A bank said no, so it is a failed payment, as its
 		// lost webhook would have recorded: the stamp, then the decline.
 		got := r.get(inv.ID)
 		if r.hold(inv.ID) != nil || got.ChargeAttemptSeq != inv.ChargeAttemptSeq+2 || got.PaymentStatus != domain.PaymentFailed || got.StripePaymentIntentID != pi.id {
@@ -688,7 +644,7 @@ func TestStaleHold_StalledCharger_SendsNothing(t *testing.T) {
 		}
 		bPI := r.fake.onlyPI()
 
-		_, err = r.chargeUnder(r.ctx, autoCharge, a, snapshotA, "pm_card_1")
+		_, err = r.chargeUnder(r.ctx, a, snapshotA, "pm_card_1")
 		if !errors.Is(err, ErrPaymentTransient) {
 			t.Errorf("A after waking: err = %v, want ErrPaymentTransient (it no longer holds the invoice)", err)
 		}
@@ -711,7 +667,7 @@ func TestStaleHold_StalledCharger_SendsNothing(t *testing.T) {
 		if _, _, err := r.invoices.MarkPaidCardSettlementTransition(r.ctx, r.tenantID, inv.ID, "pi_older_attempt", time.Now().UTC(), 0, nil); err != nil {
 			t.Fatal(err)
 		}
-		_, err = r.chargeUnder(r.ctx, autoCharge, a, snapshotA, "pm_card_1")
+		_, err = r.chargeUnder(r.ctx, a, snapshotA, "pm_card_1")
 		if !errors.Is(err, ErrPaymentTransient) {
 			t.Errorf("A after waking: err = %v, want ErrPaymentTransient (the invoice was settled meanwhile)", err)
 		}
@@ -900,7 +856,7 @@ func TestStaleHold_Concurrency(t *testing.T) {
 
 		var wg sync.WaitGroup
 		start := make(chan struct{})
-		kinds := []chargeKind{autoCharge, dunningRetry, collect, autoCharge, dunningRetry, collect}
+		kinds := []chargeKind{autoCharge, collect, autoCharge, collect}
 		errs := make([]error, len(kinds)+2)
 		for i, k := range kinds {
 			wg.Add(1)

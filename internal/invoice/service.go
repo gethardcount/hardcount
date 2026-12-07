@@ -1079,7 +1079,7 @@ type attentionFacts struct {
 	paymentReady    map[string]bool                       // customer id → ready payment method
 	hasEmail        map[string]bool                       // customer id → email on file
 	pageLive        map[string]bool                       // invoice id → hosted payment page live
-	refusedCard     map[string]string                     // invoice id → decline code that stops Collect charging the default card
+	refusedCard     map[string]string                     // invoice id → decline code that makes Retry the wrong offer for the default card
 	dispute         map[string]domain.InvoiceDispute      // invoice id → newest lost dispute, else newest open chargeback
 	refundReview    map[string]domain.InvoiceStripeRefund // invoice id → the refund made in Stripe its notice shows (StripeRefundsNeedingReview)
 }

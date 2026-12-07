@@ -8,7 +8,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/dunning"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
@@ -28,11 +27,10 @@ func TestBootstrap_AuditsItsProvisioning(t *testing.T) {
 	userStore := user.NewPostgresStore(db)
 
 	res, err := tenant.RunBootstrap(ctx, db, tenant.BootstrapDeps{
-		HashPassword:  user.HashPassword,
-		CreateUserTx:  userStore.CreateInTx,
-		CreateKeyTx:   auth.NewService(db, logger).CreateKeyTx,
-		SeedDunningTx: dunning.NewService(dunning.NewPostgresStore(db), nil, nil).SeedPoliciesTx,
-		Audit:         logger,
+		HashPassword: user.HashPassword,
+		CreateUserTx: userStore.CreateInTx,
+		CreateKeyTx:  auth.NewService(db, logger).CreateKeyTx,
+		Audit:        logger,
 	}, tenant.BootstrapOpts{
 		TenantName: "Bootstrap Audit Co",
 		OwnerEmail: "owner@bootstrap-audit.test",
@@ -83,19 +81,6 @@ func TestBootstrap_AuditsItsProvisioning(t *testing.T) {
 			t.Errorf("api_key rows in the live=%v log: got %+v, want exactly the create row of %s", k.live, got, key.ID)
 		}
 	}
-	// The seeded dunning policies (ADR-123): one row per mode, each in its
-	// own mode's log. The live one is here; the test-mode one below.
-	if got := byResource["dunning_policy"]; len(got) != 1 {
-		t.Errorf("live dunning_policy rows: got %d, want 1", len(got))
-	}
-	testRows, _, err := logger.Query(postgres.WithLivemode(ctx, false), res.Tenant.ID, audit.QueryFilter{ResourceType: "dunning_policy"})
-	if err != nil {
-		t.Fatalf("query test-mode audit log: %v", err)
-	}
-	if len(testRows) != 1 || testRows[0].Metadata["action"] != "bootstrap_provisioned" {
-		t.Errorf("test-mode dunning_policy rows: got %+v, want exactly one bootstrap_provisioned row", testRows)
-	}
-
 	// The key MATERIAL must never reach the append-only log.
 	for _, r := range rows {
 		for k, v := range r.Metadata {

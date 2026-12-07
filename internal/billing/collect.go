@@ -84,7 +84,7 @@ func collectFailureNext(err error) string {
 	case errors.As(err, &notMade):
 		return notMade.OperatorSafeMessage()
 	case errors.As(err, &pe) && !pe.Unknown:
-		return "Stripe refused the charge, so the invoice is marked failed and out of the auto-charge queue; payment recovery retries it if the account has it on"
+		return "Stripe refused the charge, so the invoice is marked failed and out of the auto-charge queue; it waits for Collect payment, a payment or a void"
 	case errors.As(err, &pe):
 		return "Stripe's answer was unclear, so Hardcount asks Stripe what happened before anything charges the invoice again"
 	default:

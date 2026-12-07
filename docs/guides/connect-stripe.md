@@ -202,8 +202,8 @@ credit the customer holds, then charges the card for the rest.
 
 To see a failure, save `4000 0000 0000 0341` on another customer. Stripe
 saves it, then declines every charge. The invoice's payment goes to
-`failed`, `payment.failed` is sent, and dunning starts: Hardcount's
-automatic payment retries for an unpaid invoice.
+`failed` and `payment.failed` is sent. Nothing charges it again on its
+own: **Collect payment** on the invoice's page tries again.
 
 ## 5. Disputes
 

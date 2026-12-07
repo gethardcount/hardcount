@@ -14,9 +14,10 @@
 
 /**
  * The event's data: the resource the event is about, under the
- * resource's name (`invoice`, `subscription`, `customer`,
- * `payment_method`, `dunning_run` or `credit_balance`), as the
- * API returns it, and the few keys the event adds beside it.
+ * resource's name (`invoice`, `subscription`, `payment_method` or
+ * `credit_balance`; `customer` or `dunning_run` on an event stored
+ * before Hardcount stopped sending those), as the API returns it,
+ * and the few keys the event adds beside it.
  * [Webhook events](https://gethardcount.com/docs/api/webhook-events/) lists what each
  * event carries;
  * `payment.dispute_opened` and `payment.dispute_closed` carry a

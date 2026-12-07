@@ -5,7 +5,7 @@ import { ATTENTION_LISTS, homeAttentionLines } from '../src/lib/homeAttention.ts
 
 test('no counts, or zero counts: no lines', () => {
   assert.deepEqual(homeAttentionLines({}), [])
-  assert.deepEqual(homeAttentionLines({ failed: 0, retrying: 0, open: 0, refunds: 0 }), [])
+  assert.deepEqual(homeAttentionLines({ failed: 0, open: 0, refunds: 0 }), [])
 })
 
 test('failed payments count open invoices and open that list, with no period', () => {
@@ -13,12 +13,6 @@ test('failed payments count open invoices and open that list, with no period', (
   assert.equal(line.text, '3 open invoices with a failed payment')
   assert.equal(line.to, '/invoices?status=finalized&payment_status=failed')
   assert.equal(homeAttentionLines({ failed: 1 })[0].text, '1 open invoice with a failed payment')
-})
-
-test('payment retry opens Dunning filtered to active runs', () => {
-  const [line] = homeAttentionLines({ retrying: 2 })
-  assert.equal(line.text, '2 invoices in payment retry')
-  assert.equal(line.to, '/dunning?state=active')
 })
 
 test('open invoices show the amount owed, and the count alone when nothing is', () => {
@@ -71,14 +65,13 @@ test('the top-up lines open the invoice list filtered to them, singular and plur
 // Critical lines come first, then warnings, then information, each group in
 // the order below.
 test('the lines are ordered critical, then warning, then information', () => {
-  const lines = homeAttentionLines({ outOfCredit: 1, lowOnCredit: 2, disputedTopups: 3, unrecordedReturns: 4, failed: 5, retrying: 6, refunds: 7, open: 8 })
+  const lines = homeAttentionLines({ outOfCredit: 1, lowOnCredit: 2, disputedTopups: 3, unrecordedReturns: 4, failed: 5, refunds: 7, open: 8 })
   assert.deepEqual(lines.map(l => [l.severity, l.text]), [
     ['danger', '3 top-up payments are disputed'],
     ['danger', '4 top-ups have a refund or lost dispute not recorded yet'],
     ['danger', '5 open invoices with a failed payment'],
     ['danger', '7 refunds need attention'],
     ['warning', '1 credit balance has run out'],
-    ['warning', '6 invoices in payment retry'],
     ['info', '2 credit balances are low'],
     ['info', '8 open invoices'],
   ])

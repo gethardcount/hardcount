@@ -196,7 +196,7 @@ Each container keeps at most five compressed 10 MB log files (Docker's `local` l
 
 ## 5. Connect email
 
-Hardcount sends invoices, receipts, payment reminders, password resets and team invites through your email provider's SMTP server.
+Hardcount sends invoices, receipts, payment-failed emails, password resets and team invites through your email provider's SMTP server.
 
 1. Add your provider's SMTP settings to `.env`. Use an address on a domain you have set up with your provider for `SMTP_FROM`.
 
@@ -367,7 +367,6 @@ Check each line before the first real customer.
 - [ ] You can sign in at `https://billing.example.com`.
 - [ ] A password-reset email arrived, and its link opens your `https://` address.
 - [ ] **Settings → Payments** reads **Stripe test mode connected**, and a test charge worked ([Stripe end-to-end test](dev/stripe-end-to-end-test.md)).
-- [ ] **Payment retries → Policy** shows the retry policy you want. Dunning means retrying a failed card payment and emailing the customer. A new account starts with three retries over two weeks, then the subscription keeps billing and the invoice stays open. Edit it if you want the subscription canceled or the invoice written off instead.
 - [ ] `/var/log/hardcount-backup.log` shows a nightly backup, a copy is off the VM, and a restore test passed.
 - [ ] `.env` is stored somewhere safe, apart from the backups.
 - [ ] If you collect metrics: `METRICS_TOKEN` is set, and Prometheus sends it. See [What to watch](self-host.md#what-to-watch).

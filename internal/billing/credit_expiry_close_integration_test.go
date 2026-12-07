@@ -119,10 +119,8 @@ func newExpiryEnv(t *testing.T, name string, taxProvider tax.Provider) *expiryEn
 	)
 	e.SetIntervalReader(env.subs)
 	e.SetTaxProviderResolver(resolver)
-	e.SetDunningStarter(testDunningStarter{})
 	e.SetStripeReadiness(testStripeConnected{})
 	e.SetInvoiceEmailer(&testInvoiceEmailer{})
-	e.SetDunningResolver(&testDunningResolver{})
 	x.eng = e
 	return x
 }

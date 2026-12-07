@@ -236,9 +236,6 @@ func TestClaimAutoCharge_LeaseExpiryAndRelease(t *testing.T) {
 	if h, _ := store.ClaimAutoCharge(ctx, tenantID, inv.ID); h.Held() {
 		t.Fatal("claim on an expired hold must be refused: its charge may have taken the money (#976)")
 	}
-	if h, _ := store.ClaimChargeForDunningRetry(ctx, tenantID, inv.ID); h.Held() {
-		t.Fatal("dunning claim on an expired hold must be refused (#976)")
-	}
 	if h, _ := store.ClaimChargeForManualCollect(ctx, tenantID, inv.ID); h.Held() {
 		t.Fatal("collect claim on an expired hold must be refused (#976)")
 	}
@@ -389,9 +386,6 @@ func TestClaimAutoCharge_UpdatedAtStable(t *testing.T) {
 // TestClaimAutoCharge_ListsStayClaimBlind: a held claim must NOT hide the
 // invoice from the sweep's list — only the claim consults the lease, so the
 // list stays a plain read of the queue and the CAS is the single gate.
-// (Originally the enrollment-starvation regression, adversarial-review flaw 2,
-// when a no-payment dunning sweep shared the list; that sweep is gone,
-// ADR-116.)
 func TestClaimAutoCharge_ListsStayClaimBlind(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -413,94 +407,7 @@ func TestClaimAutoCharge_ListsStayClaimBlind(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatal("a claimed invoice vanished from ListAutoChargePending — dunning enrollment shares this list and would be starved (card-less invoices never enter dunning)")
-	}
-}
-
-// TestClaimChargeForDunningRetry_CrossPathExclusion (HA hazard #11):
-// the sweep claim and the dunning-retry claim share ONE lease column —
-// whichever path claims first, the other is refused. Their Stripe
-// idempotency keys differ by construction (purpose suffix), so this
-// mutual exclusion is the only double-charge guard between them.
-func TestClaimChargeForDunningRetry_CrossPathExclusion(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	ctx := postgres.WithLivemode(context.Background(), false)
-	tenantID := testutil.CreateTestTenant(t, db, "Claim CrossPath")
-	store := invoice.NewPostgresStore(db)
-
-	// Sweep first, dunning refused.
-	a := seedClaimableInvoice(t, db, ctx, tenantID, "INV-XPATH-A")
-	if h, _ := store.ClaimAutoCharge(ctx, tenantID, a.ID); !h.Held() {
-		t.Fatal("sweep claim must succeed")
-	}
-	if h, _ := store.ClaimChargeForDunningRetry(ctx, tenantID, a.ID); h.Held() {
-		t.Fatal("dunning claim must be refused while the sweep holds the lease — concurrent charges have divergent keys Stripe cannot dedupe")
-	}
-
-	// Dunning first, sweep refused.
-	b := seedClaimableInvoice(t, db, ctx, tenantID, "INV-XPATH-B")
-	if h, _ := store.ClaimChargeForDunningRetry(ctx, tenantID, b.ID); !h.Held() {
-		t.Fatal("dunning claim must succeed")
-	}
-	if h, _ := store.ClaimAutoCharge(ctx, tenantID, b.ID); h.Held() {
-		t.Fatal("sweep claim must be refused while dunning holds the lease")
-	}
-}
-
-// TestClaimChargeForDunningRetry_StatusMatrix pins the deliberate
-// predicate asymmetry between the two claims:
-//   - 'pending'  → both paths may claim (card-less enrolled + card attached);
-//   - 'failed'   → dunning only (the normal retry state; the sweep's list
-//     never returns failed invoices);
-//   - 'unknown'  → NEITHER — an ambiguous outcome may be a real payment
-//     and must wait for the reconciler. This is the same-tick
-//     N=1 window: billing half's unknown outcome followed
-//     seconds later by the dunning half's due retry.
-func TestClaimChargeForDunningRetry_StatusMatrix(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	ctx := postgres.WithLivemode(context.Background(), false)
-	tenantID := testutil.CreateTestTenant(t, db, "Claim StatusMatrix")
-	store := invoice.NewPostgresStore(db)
-
-	set := func(t *testing.T, id, status string) {
-		t.Helper()
-		tx, err := db.BeginTx(context.Background(), postgres.TxBypass, "")
-		if err != nil {
-			t.Fatalf("begin: %v", err)
-		}
-		if _, err := tx.Exec(`UPDATE invoices SET payment_status=$1, auto_charge_claimed_until=NULL WHERE id=$2`, status, id); err != nil {
-			_ = tx.Rollback()
-			t.Fatalf("set status: %v", err)
-		}
-		if err := tx.Commit(); err != nil {
-			t.Fatalf("commit: %v", err)
-		}
-	}
-
-	inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-STATUS-MATRIX")
-
-	// pending: dunning claimable.
-	if h, _ := store.ClaimChargeForDunningRetry(ctx, tenantID, inv.ID); !h.Held() {
-		t.Fatal("dunning claim on 'pending' must succeed (card-less enrolled, card attached)")
-	}
-
-	// failed: dunning claimable, sweep NOT.
-	set(t, inv.ID, "failed")
-	if h, _ := store.ClaimChargeForDunningRetry(ctx, tenantID, inv.ID); !h.Held() {
-		t.Fatal("dunning claim on 'failed' must succeed (the normal retry state)")
-	}
-	set(t, inv.ID, "failed")
-	if h, _ := store.ClaimAutoCharge(ctx, tenantID, inv.ID); h.Held() {
-		t.Fatal("sweep claim on 'failed' must be refused — dunning owns failed invoices")
-	}
-
-	// unknown: NEITHER path may charge — reconciler territory.
-	set(t, inv.ID, "unknown")
-	if h, _ := store.ClaimChargeForDunningRetry(ctx, tenantID, inv.ID); h.Held() {
-		t.Fatal("dunning claim on 'unknown' must be refused — the ambiguous PI may be a real payment; blind re-charge is the same-tick double-charge window")
-	}
-	if h, _ := store.ClaimAutoCharge(ctx, tenantID, inv.ID); h.Held() {
-		t.Fatal("sweep claim on 'unknown' must be refused")
+		t.Fatal("a claimed invoice vanished from ListAutoChargePending: the list must stay a plain read of the queue")
 	}
 }
 
@@ -508,7 +415,7 @@ func TestClaimChargeForDunningRetry_StatusMatrix(t *testing.T) {
 // operator-collect claim added by the 2026-07-21 snapshot-race audit:
 // manual collect was the one charge initiator outside the lease ring —
 // it charged a handler snapshot with no mutual exclusion against the
-// sweep/dunning and no post-credit reload. The claim shares the
+// sweep and no post-credit reload. The claim shares the
 // auto_charge_claimed_until lease, so holding it excludes every other
 // initiator; 'unknown' is rejected (reconciler-owned); release frees it.
 func TestClaimChargeForManualCollect_SharedLeaseAndPredicate(t *testing.T) {

@@ -20,10 +20,9 @@
  * - `paid`: settled, by card, credit, an offline payment or a credit
  *   note that left nothing due.
  * - `voided`: cancelled. Nothing is owed. Voiding is final.
- * - `uncollectible`: written off as bad debt, by you
- *   (`POST /v1/invoices/{id}/mark-uncollectible`) or by a dunning
- *   policy's final action. Hardcount stops collecting it, but it stays
- *   on the books and can still be paid.
+ * - `uncollectible`: written off as bad debt
+ *   (`POST /v1/invoices/{id}/mark-uncollectible`). Hardcount stops
+ *   collecting it, but it stays on the books and can still be paid.
  */
 export type InvoiceStatus = typeof InvoiceStatus[keyof typeof InvoiceStatus];
 

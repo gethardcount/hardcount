@@ -41,7 +41,6 @@ var allowedCrossDomainImports = map[string][]string{
 	"creditnote":     {"audit", "auth", "tax"},
 	"customer":       {"audit", "auth", "tax"},
 	"dashmembers":    {"audit", "auth", "session"},
-	"dunning":        {"auth"},
 	"email":          {"audit"}, // audit = ResolveActor stamps each outbox row's actor (ADR-128 PR 6)
 	"gate":           {"auth"},
 	"hostedinvoice":  {"auth", "invoice"},                      // auth = customer-actor ctx stamping for the public checkout audit row (ADR-090 PR4)

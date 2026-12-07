@@ -418,14 +418,12 @@ func TestClassifyInvoiceAttention_UnqueuedNoCardAwaitsPayment(t *testing.T) {
 	inv.PaymentStatus = domain.PaymentPending
 	inv.UpdatedAt = time.Now()
 
-	for _, escalated := range []bool{false, true} {
-		att := classifyInvoiceAttention(inv, attentionContext{CustomerHasEmail: true, StripeConnected: true, DunningEscalated: escalated})
-		if att == nil || att.Reason != domain.AttentionReasonAwaitingPayment {
-			t.Fatalf("escalated=%v: attention = %+v, want %s", escalated, att, domain.AttentionReasonAwaitingPayment)
-		}
-		if strings.Contains(att.Message, "charged automatically") {
-			t.Errorf("escalated=%v: message promises an automatic charge: %q", escalated, att.Message)
-		}
+	att := classifyInvoiceAttention(inv, attentionContext{CustomerHasEmail: true, StripeConnected: true})
+	if att == nil || att.Reason != domain.AttentionReasonAwaitingPayment {
+		t.Fatalf("attention = %+v, want %s", att, domain.AttentionReasonAwaitingPayment)
+	}
+	if strings.Contains(att.Message, "charged automatically") {
+		t.Errorf("message promises an automatic charge: %q", att.Message)
 	}
 }
 
@@ -577,41 +575,6 @@ func TestClassifyTaxAttention_RetryPolicyTruth(t *testing.T) {
 	})
 }
 
-// TestClassifyInvoiceAttention_DunningExhausted pins the escalated-run state
-// (2026-07-22 audit, P1-4): once the invoice's dunning run has escalated,
-// the banner must stop implying recovery is still running — it names the
-// exhaustion and keeps charge-on-attach as the fix. Mutation seam: drop the
-// atc.DunningEscalated branch and every assertion here fails.
-func TestClassifyInvoiceAttention_DunningExhausted(t *testing.T) {
-	inv := draft()
-	inv.Status = domain.InvoiceFinalized
-	inv.PaymentStatus = domain.PaymentPending
-	inv.AutoChargePending = true
-	inv.UpdatedAt = time.Now()
-
-	att := classifyInvoiceAttention(inv, attentionContext{
-		HasPaymentMethod: false, CustomerHasEmail: true, DunningEscalated: true, StripeConnected: true,
-	})
-	if att == nil {
-		t.Fatal("expected attention")
-	}
-	if att.Reason != domain.AttentionReasonDunningExhausted {
-		t.Fatalf("reason = %s, want %s", att.Reason, domain.AttentionReasonDunningExhausted)
-	}
-	if att.Code != "payment.dunning_exhausted" {
-		t.Errorf("code = %s, want payment.dunning_exhausted", att.Code)
-	}
-	if want := "Retries stopped; this invoice is charged automatically once the customer adds a card.\nThe invoice is emailed to the customer once."; att.Message != want {
-		t.Errorf("escalated banner must state retries stopped and keep charge-on-attach as the fix, got %q", att.Message)
-	}
-	if !strings.Contains(att.Detail, "ended without collecting") {
-		t.Errorf("escalated detail must state recovery ended, got %q", att.Detail)
-	}
-	if got := actionCodes(att); !sameActions(got, domain.AttentionActionAddPaymentMethod) {
-		t.Errorf("escalated must offer the customer page, got %v", got)
-	}
-}
-
 // TestClassifyInvoiceAttention_SinceIsUpdatedAt: a banner's `since` is the
 // invoice's last write, not its issue instant.
 func TestClassifyInvoiceAttention_SinceIsUpdatedAt(t *testing.T) {
@@ -641,9 +604,9 @@ func TestClassifyInvoiceAttention_SinceIsUpdatedAt(t *testing.T) {
 // only for rows whose charge was in flight when the removal deployed. The
 // banner stays for those, and
 // it must fire ONLY while a payment is genuinely in flight — a
-// written-off invoice sitting at `failed` is every dunning-exhausted write-off
-// in the system, and lighting those up would put a permanent banner on the
-// most common terminal state there is.
+// written-off invoice sitting at `failed` is the usual write-off, and
+// lighting those up would put a permanent banner on the most common
+// terminal state there is.
 func TestRecoveryInFlight_NarrowByDesign(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -652,7 +615,7 @@ func TestRecoveryInFlight_NarrowByDesign(t *testing.T) {
 		want    bool
 	}{
 		{"written off + recovery in flight", domain.InvoiceUncollectible, domain.PaymentProcessing, true},
-		{"written off + failed (every dunning exhaustion)", domain.InvoiceUncollectible, domain.PaymentFailed, false},
+		{"written off + failed", domain.InvoiceUncollectible, domain.PaymentFailed, false},
 		{"written off + pending", domain.InvoiceUncollectible, domain.PaymentPending, false},
 		{"written off + unknown", domain.InvoiceUncollectible, domain.PaymentUnknown, false},
 		{"voided + processing", domain.InvoiceVoided, domain.PaymentProcessing, false},
@@ -979,24 +942,21 @@ func TestNeedsConfirmationAttention_HostedPayOff(t *testing.T) {
 		LastPaymentError: "This payment requires authentication.",
 		UpdatedAt:        time.Date(2026, 11, 4, 9, 0, 0, 0, time.UTC),
 	}
-	for _, retrying := range []bool{true, false} {
-		att := classifyInvoiceAttention(failed, attentionContext{
-			HasPaymentMethod: true, RetryBlockingDeclineCode: domain.AuthenticationRequiredCode,
-			DunningRetrying: retrying, HostedPayOff: true,
-		})
-		if att == nil || att.Code != "payment.authentication_required" {
-			t.Fatalf("retrying=%v: attention %+v, want payment.authentication_required", retrying, att)
-		}
-		checkShape(t, att.Message)
-		if !strings.Contains(att.Message, "HOSTED_INVOICE_BASE_URL") || !strings.Contains(att.Detail, "HOSTED_INVOICE_BASE_URL") {
-			t.Errorf("retrying=%v: message/detail do not name the setting:\n%s\n%s", retrying, att.Message, att.Detail)
-		}
-		if strings.Contains(att.Message, "email them the payment link") {
-			t.Errorf("retrying=%v: message still sends the operator to a link that doesn't exist: %q", retrying, att.Message)
-		}
-		if len(att.Actions) != 0 {
-			t.Errorf("retrying=%v: actions = %v, want none (the payment email would carry no link)", retrying, actionCodes(att))
-		}
+	att := classifyInvoiceAttention(failed, attentionContext{
+		HasPaymentMethod: true, RetryBlockingDeclineCode: domain.AuthenticationRequiredCode, HostedPayOff: true,
+	})
+	if att == nil || att.Code != "payment.authentication_required" {
+		t.Fatalf("attention %+v, want payment.authentication_required", att)
+	}
+	checkShape(t, att.Message)
+	if !strings.Contains(att.Message, "HOSTED_INVOICE_BASE_URL") || !strings.Contains(att.Detail, "HOSTED_INVOICE_BASE_URL") {
+		t.Errorf("message/detail do not name the setting:\n%s\n%s", att.Message, att.Detail)
+	}
+	if strings.Contains(att.Message, "email them the payment link") {
+		t.Errorf("message still sends the operator to a link that doesn't exist: %q", att.Message)
+	}
+	if len(att.Actions) != 0 {
+		t.Errorf("actions = %v, want none (the payment email would carry no link)", actionCodes(att))
 	}
 }
 
@@ -1008,21 +968,19 @@ func TestRefusedCardAttention_HostedPayOff(t *testing.T) {
 		LastPaymentError: "Your card was declined.",
 		UpdatedAt:        time.Date(2026, 11, 4, 9, 0, 0, 0, time.UTC),
 	}
-	for _, retrying := range []bool{true, false} {
-		on := classifyInvoiceAttention(failed, attentionContext{HasPaymentMethod: true, RetryBlockingDeclineCode: "stolen_card", DunningRetrying: retrying})
-		off := classifyInvoiceAttention(failed, attentionContext{HasPaymentMethod: true, RetryBlockingDeclineCode: "stolen_card", DunningRetrying: retrying, HostedPayOff: true})
-		if on == nil || off == nil || on.Code != "payment.card_refused" || off.Code != "payment.card_refused" {
-			t.Fatalf("retrying=%v: got %+v / %+v, want payment.card_refused", retrying, on, off)
-		}
-		if !strings.Contains(on.Detail, "hosted invoice page") {
-			t.Errorf("retrying=%v: with the page working, detail no longer offers it: %q", retrying, on.Detail)
-		}
-		if strings.Contains(off.Detail, "hosted invoice page") {
-			t.Errorf("retrying=%v: with no hosted address, detail still offers the page: %q", retrying, off.Detail)
-		}
-		if strings.HasSuffix(off.Detail, " ") {
-			t.Errorf("retrying=%v: detail ends with a space: %q", retrying, off.Detail)
-		}
+	on := classifyInvoiceAttention(failed, attentionContext{HasPaymentMethod: true, RetryBlockingDeclineCode: "stolen_card"})
+	off := classifyInvoiceAttention(failed, attentionContext{HasPaymentMethod: true, RetryBlockingDeclineCode: "stolen_card", HostedPayOff: true})
+	if on == nil || off == nil || on.Code != "payment.card_refused" || off.Code != "payment.card_refused" {
+		t.Fatalf("got %+v / %+v, want payment.card_refused", on, off)
+	}
+	if !strings.Contains(on.Detail, "hosted invoice page") {
+		t.Errorf("with the page working, detail no longer offers it: %q", on.Detail)
+	}
+	if strings.Contains(off.Detail, "hosted invoice page") {
+		t.Errorf("with no hosted address, detail still offers the page: %q", off.Detail)
+	}
+	if strings.HasSuffix(off.Detail, " ") {
+		t.Errorf("detail ends with a space: %q", off.Detail)
 	}
 }
 
@@ -1200,9 +1158,9 @@ func TestClassifyInvoiceAttention_DuplicateChargeAfterOfflinePayment(t *testing.
 
 // TestNoPaymentMethodCopy_NoStripe: while Stripe is not connected for the
 // invoice's mode no card can be added online. The notice says so, says what
-// happened to the invoice email, and offers the customer page. Once recovery
-// has ended it says retries stopped. Mutation: drop the !StripeConnected
-// branch (the notice promises a charge once a card is added).
+// happened to the invoice email, and offers the customer page. Mutation: drop
+// the !StripeConnected branch (the notice promises a charge once a card is
+// added).
 func TestNoPaymentMethodCopy_NoStripe(t *testing.T) {
 	const (
 		line1   = "Stripe isn't connected in this mode, so no card can be added online."
@@ -1211,25 +1169,22 @@ func TestNoPaymentMethodCopy_NoStripe(t *testing.T) {
 		off     = "This server can't send email, so the invoice was not emailed to the customer."
 	)
 	cases := []struct {
-		name                      string
-		hasEmail, emailOff, ended bool
-		reason                    domain.AttentionReason
-		message                   string
+		name               string
+		hasEmail, emailOff bool
+		message            string
 	}{
-		{"email", true, false, false, domain.AttentionReasonNoPaymentMethod, line1 + "\n" + sent},
-		{"no email", false, false, false, domain.AttentionReasonNoPaymentMethod, line1 + "\n" + noEmail},
-		{"email off", true, true, false, domain.AttentionReasonNoPaymentMethod, line1 + "\n" + off},
-		{"no email and email off", false, true, false, domain.AttentionReasonNoPaymentMethod, line1 + "\n" + noEmail},
-		{"recovery ended", true, false, true, domain.AttentionReasonDunningExhausted, "Retries stopped; " + line1 + "\n" + sent},
+		{"email", true, false, line1 + "\n" + sent},
+		{"no email", false, false, line1 + "\n" + noEmail},
+		{"email off", true, true, line1 + "\n" + off},
+		{"no email and email off", false, true, line1 + "\n" + noEmail},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			att := classifyInvoiceAttention(noPMInvoice(), attentionContext{
 				StripeConnected: false, CustomerHasEmail: tc.hasEmail, InvoiceEmailOff: tc.emailOff,
-				DunningEscalated: tc.ended,
 			})
-			if att == nil || att.Reason != tc.reason {
-				t.Fatalf("got %+v, want %s", att, tc.reason)
+			if att == nil || att.Reason != domain.AttentionReasonNoPaymentMethod {
+				t.Fatalf("got %+v, want %s", att, domain.AttentionReasonNoPaymentMethod)
 			}
 			if att.Message != tc.message {
 				t.Errorf("message =\n%q\nwant\n%q", att.Message, tc.message)
@@ -1259,32 +1214,29 @@ func TestNoPaymentMethodCopy_NoStripe(t *testing.T) {
 func TestNoPaymentMethodCopy_StripeConnected(t *testing.T) {
 	const (
 		line1   = "This invoice is charged automatically once the customer adds a card."
-		ended   = "Retries stopped; this invoice is charged automatically once the customer adds a card."
 		sent    = "The invoice is emailed to the customer once."
 		noEmail = "The invoice is emailed only to customers with an email address; add one on the customer page."
 		off     = "This server can't send email, so the invoice was not emailed to the customer."
 	)
 	cases := []struct {
-		name                               string
-		hasEmail, emailOff, ended, copyOff bool
-		reason                             domain.AttentionReason
-		message, detail                    string
+		name                        string
+		hasEmail, emailOff, copyOff bool
+		message, detail             string
 	}{
-		{"email", true, false, false, false, domain.AttentionReasonNoPaymentMethod, line1 + "\n" + sent, "The customer page sends the customer a link to add a card."},
-		{"no email", false, false, false, false, domain.AttentionReasonNoPaymentMethod, line1 + "\n" + noEmail, "The customer page sends"},
-		{"email off", true, true, false, false, domain.AttentionReasonNoPaymentMethod, line1 + "\n" + off, "The customer page sends"},
-		{"no email and email off", false, true, false, false, domain.AttentionReasonNoPaymentMethod, line1 + "\n" + noEmail, "The customer page sends"},
-		{"no customer page link", true, false, false, true, domain.AttentionReasonNoPaymentMethod, line1 + "\n" + sent, "set CUSTOMER_PORTAL_URL"},
-		{"recovery ended", true, false, true, false, domain.AttentionReasonDunningExhausted, ended + "\n" + sent, "ended without collecting"},
+		{"email", true, false, false, line1 + "\n" + sent, "The customer page sends the customer a link to add a card."},
+		{"no email", false, false, false, line1 + "\n" + noEmail, "The customer page sends"},
+		{"email off", true, true, false, line1 + "\n" + off, "The customer page sends"},
+		{"no email and email off", false, true, false, line1 + "\n" + noEmail, "The customer page sends"},
+		{"no customer page link", true, false, true, line1 + "\n" + sent, "set CUSTOMER_PORTAL_URL"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			att := classifyInvoiceAttention(noPMInvoice(), attentionContext{
 				StripeConnected: true, CustomerHasEmail: tc.hasEmail, InvoiceEmailOff: tc.emailOff,
-				DunningEscalated: tc.ended, SetupLinkCopyOff: tc.copyOff,
+				SetupLinkCopyOff: tc.copyOff,
 			})
-			if att == nil || att.Reason != tc.reason {
-				t.Fatalf("got %+v, want %s", att, tc.reason)
+			if att == nil || att.Reason != domain.AttentionReasonNoPaymentMethod {
+				t.Fatalf("got %+v, want %s", att, domain.AttentionReasonNoPaymentMethod)
 			}
 			if att.Message != tc.message {
 				t.Errorf("message =\n%q\nwant\n%q", att.Message, tc.message)
@@ -1307,46 +1259,40 @@ func TestNoPaymentMethodCopy_StripeConnected(t *testing.T) {
 // bank wants the customer to confirm read "The customer's card was declined"
 // and offered Retry payment. The notice says what the bank asked, offers the
 // payment link (the hosted page runs 3-D Secure), never Retry or Update
-// payment method, and promises retries only while one is scheduled.
+// payment method, and says no automatic retry is scheduled.
 func TestNeedsConfirmationAttention(t *testing.T) {
 	failed := domain.Invoice{
 		ID: "inv_1", Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentFailed,
 		LastPaymentError: "This payment requires authentication. If the customer is off session, ask them to return to your application and complete the payment.",
 		UpdatedAt:        time.Date(2026, 10, 22, 21, 0, 0, 0, time.UTC),
 	}
-	for _, retrying := range []bool{true, false} {
-		att := classifyInvoiceAttention(failed, attentionContext{
-			HasPaymentMethod: true, RetryBlockingDeclineCode: domain.AuthenticationRequiredCode, DunningRetrying: retrying,
-		})
-		if att == nil || att.Code != "payment.authentication_required" || att.Reason != domain.AttentionReasonPaymentFailed {
-			t.Fatalf("retrying=%v: attention %+v, want payment_failed / payment.authentication_required", retrying, att)
-		}
-		checkShape(t, att.Message)
-		if !strings.Contains(att.Message, "bank needs them to confirm") || strings.Contains(strings.ToLower(att.Message), "declin") {
-			t.Errorf("retrying=%v: message %q, want the bank's request and no decline", retrying, att.Message)
-		}
-		if !sameActions(actionCodes(att), domain.AttentionActionSendReminder) {
-			t.Errorf("retrying=%v: actions %v, want only send_reminder", retrying, actionCodes(att))
-		}
-		if att.Severity != domain.AttentionSeverityWarning {
-			t.Errorf("retrying=%v: severity %s, want warning", retrying, att.Severity)
-		}
-		// Stripe's developer text stays labelled as the provider's, never
-		// Hardcount's own words.
-		if att.ProviderResponse != failed.LastPaymentError || strings.Contains(att.Detail, "off session") {
-			t.Errorf("retrying=%v: provider response %q / detail %q", retrying, att.ProviderResponse, att.Detail)
-		}
-		// 3-D Secure can pass without a challenge, so the bank may not ask.
-		if strings.Contains(att.Detail, "bank asks them") || !strings.Contains(att.Detail, "bank may ask them to confirm") {
-			t.Errorf("retrying=%v: detail must say the bank may ask, not that it will:\n%s", retrying, att.Detail)
-		}
-		promises := strings.Contains(att.Detail, "keeps its schedule")
-		if promises != retrying {
-			t.Errorf("retrying=%v: detail promises retries = %v:\n%s", retrying, promises, att.Detail)
-		}
-		if !retrying && !strings.Contains(att.Detail, "No automatic retry is scheduled") {
-			t.Errorf("retrying=false: detail does not say no retry is scheduled:\n%s", att.Detail)
-		}
+	att := classifyInvoiceAttention(failed, attentionContext{
+		HasPaymentMethod: true, RetryBlockingDeclineCode: domain.AuthenticationRequiredCode,
+	})
+	if att == nil || att.Code != "payment.authentication_required" || att.Reason != domain.AttentionReasonPaymentFailed {
+		t.Fatalf("attention %+v, want payment_failed / payment.authentication_required", att)
+	}
+	checkShape(t, att.Message)
+	if !strings.Contains(att.Message, "bank needs them to confirm") || strings.Contains(strings.ToLower(att.Message), "declin") {
+		t.Errorf("message %q, want the bank's request and no decline", att.Message)
+	}
+	if !sameActions(actionCodes(att), domain.AttentionActionSendReminder) {
+		t.Errorf("actions %v, want only send_reminder", actionCodes(att))
+	}
+	if att.Severity != domain.AttentionSeverityWarning {
+		t.Errorf("severity %s, want warning", att.Severity)
+	}
+	// Stripe's developer text stays labelled as the provider's, never
+	// Hardcount's own words.
+	if att.ProviderResponse != failed.LastPaymentError || strings.Contains(att.Detail, "off session") {
+		t.Errorf("provider response %q / detail %q", att.ProviderResponse, att.Detail)
+	}
+	// 3-D Secure can pass without a challenge, so the bank may not ask.
+	if strings.Contains(att.Detail, "bank asks them") || !strings.Contains(att.Detail, "bank may ask them to confirm") {
+		t.Errorf("detail must say the bank may ask, not that it will:\n%s", att.Detail)
+	}
+	if !strings.Contains(att.Detail, "No automatic retry is scheduled") {
+		t.Errorf("detail does not say no retry is scheduled:\n%s", att.Detail)
 	}
 
 	// Controls: a hard decline is still "needs a different card", and an
@@ -1354,7 +1300,7 @@ func TestNeedsConfirmationAttention(t *testing.T) {
 	if att := classifyInvoiceAttention(failed, attentionContext{HasPaymentMethod: true, RetryBlockingDeclineCode: "stolen_card"}); att == nil || att.Code != "payment.card_refused" {
 		t.Errorf("hard decline: attention %+v, want payment.card_refused", att)
 	}
-	att := classifyInvoiceAttention(failed, attentionContext{HasPaymentMethod: true})
+	att = classifyInvoiceAttention(failed, attentionContext{HasPaymentMethod: true})
 	if att == nil || att.Code != "payment.declined" || !sameActions(actionCodes(att), domain.AttentionActionUpdatePaymentMethod, domain.AttentionActionRetryPayment) {
 		t.Errorf("ordinary decline: attention %+v, want payment.declined with Update payment method and Retry payment", att)
 	}

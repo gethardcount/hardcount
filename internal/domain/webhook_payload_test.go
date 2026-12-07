@@ -91,27 +91,6 @@ func goldenPaymentMethod() PaymentMethodView {
 	}
 }
 
-func goldenDunningRun() InvoiceDunningRun {
-	return InvoiceDunningRun{
-		ID:               "hc_drun_golden",
-		TenantID:         "hc_ten_golden",
-		InvoiceID:        "hc_inv_golden",
-		CustomerID:       "hc_cus_golden",
-		State:            DunningEscalated,
-		Reason:           "payment_failed",
-		AttemptCount:     4,
-		LastAttemptAt:    at(-time.Hour),
-		ResolvedAt:       at(0),
-		Resolution:       ResolutionRetriesExhausted,
-		CreatedAt:        goldenAt.Add(-14 * 24 * time.Hour),
-		UpdatedAt:        goldenAt,
-		InvoiceNumber:    "read-time only",
-		InvoiceAmountDue: 999,
-		InvoiceCurrency:  "XXX",
-		MaxRetryAttempts: 4,
-	}
-}
-
 func goldenCreditBalance() CreditBalance {
 	return CreditBalance{
 		CustomerID: "hc_cus_golden", Currency: "USD", BalanceCents: 900,
@@ -166,13 +145,6 @@ func goldenWebhookData(t *testing.T, eventType string) map[string]any {
 		return SubscriptionWebhookData(goldenSubscription(), nil)
 	case EventSubscriptionCanceled:
 		return SubscriptionWebhookData(goldenSubscription(), map[string]any{"canceled_by": "operator"})
-	case EventDunningStarted, EventDunningResolved:
-		return DunningRunWebhookData(goldenDunningRun(), nil)
-	case EventDunningEscalated:
-		return DunningRunWebhookData(goldenDunningRun(), map[string]any{
-			"final_subscription_action": "cancel", "final_invoice_action": "mark_uncollectible",
-			"applied": "subscription_canceled+invoice_marked_uncollectible",
-		})
 	case EventCreditBalanceRecovered:
 		return CreditBalanceWebhookData(goldenCreditBalance(), nil)
 	case EventCreditBalanceDepleted:
@@ -257,12 +229,6 @@ func TestWebhookData_LeavesOutReadTimeFields(t *testing.T) {
 	if _, ok := sub["current_billing_period_display"]; ok {
 		t.Error("subscription resource carries current_billing_period_display")
 	}
-	run := DunningRunWebhookData(goldenDunningRun(), nil)["dunning_run"].(map[string]any)
-	for _, k := range []string{"invoice_number", "invoice_amount_due_cents", "invoice_currency", "max_retry_attempts"} {
-		if _, ok := run[k]; ok {
-			t.Errorf("dunning run resource carries list-read field %q", k)
-		}
-	}
 }
 
 // TestWebhookData_KeepsLargeAmountsExact: amounts are json.Number in the
@@ -291,7 +257,8 @@ func TestWebhookEventCustomerID(t *testing.T) {
 		// A customer.* event stored before migration 00275 names the customer by id.
 		{"customer.email_bounced", map[string]any{"customer": map[string]any{"id": "hc_cus_golden"}, "reason": "x"}, "hc_cus_golden"},
 		{EventPaymentMethodAttached, PaymentMethodWebhookData(goldenPaymentMethod(), nil), "hc_cus_golden"},
-		{EventDunningStarted, DunningRunWebhookData(goldenDunningRun(), nil), "hc_cus_golden"},
+		// A dunning.* event stored before migration 00278 names it in its run.
+		{"dunning.started", map[string]any{"dunning_run": map[string]any{"customer_id": "hc_cus_golden"}}, "hc_cus_golden"},
 		{EventCreditBalanceLow, CreditBalanceWebhookData(goldenCreditBalance(), nil), "hc_cus_golden"},
 		// An event stored before ADR-131 carried customer_id at the top.
 		{EventInvoicePaid, map[string]any{"invoice_id": "hc_inv_old", "customer_id": "hc_cus_old"}, "hc_cus_old"},

@@ -1,7 +1,7 @@
 # ADR-036: Dunning campaigns model (multi-policy-per-tenant)
 
 **Date:** 2026-05-16
-**Status:** Accepted (amended 2026-05-16 — terminal-action set + pause-semantics fix; amended 2026-07-05 — initial-default-at-first-create + no-policy = deliberate skip; amended 2026-10-17 — new accounts start with a seeded default, [ADR-123](123-new-accounts-start-with-a-default-dunning-policy.md); amended 2026-10-22 — a collection pause does not stop open runs; amended 2026-10-22 — a dunning pause lifts when its invoice is paid; amended 2026-10-23 — the schedule is one list of days, `retry_days`; **the terminal-action half is SUPERSEDED by [ADR-112](112-dunning-exhaustion-settles-two-questions.md), 2026-08-05**; see Amendment sections below); amended 2026-11-25: one policy per account and mode, no named policies and no per-customer assignment; amended 2026-11-29: pausing collection is removed
+**Status:** Deprecated (2026-12-07: dunning is removed, see the [amendment](#amendment-2026-12-07-dunning-is-removed)). Accepted (amended 2026-05-16 — terminal-action set + pause-semantics fix; amended 2026-07-05 — initial-default-at-first-create + no-policy = deliberate skip; amended 2026-10-17 — new accounts start with a seeded default, [ADR-123](123-new-accounts-start-with-a-default-dunning-policy.md); amended 2026-10-22 — a collection pause does not stop open runs; amended 2026-10-22 — a dunning pause lifts when its invoice is paid; amended 2026-10-23 — the schedule is one list of days, `retry_days`; **the terminal-action half is SUPERSEDED by [ADR-112](112-dunning-exhaustion-settles-two-questions.md), 2026-08-05**; see Amendment sections below); amended 2026-11-25: one policy per account and mode, no named policies and no per-customer assignment; amended 2026-11-29: pausing collection is removed
 
 > ⚠️ **The 2026-05-16 amendment below describes a `final_action` column that no
 > longer exists.** [ADR-112](112-dunning-exhaustion-settles-two-questions.md)
@@ -593,3 +593,12 @@ attempts, and its card would be charged and declined every hour or two
 until the fix ships. While the flag is true, the due-run list leaves the
 run out and `processRun` skips it. No API route sets it, and no Hardcount
 code does. The flag stays until a panicking run is handled in the code.
+
+## Amendment 2026-12-07: dunning is removed
+
+Hardcount no longer retries a declined payment, sends payment reminders or
+takes a final action. Migration 00278 drops the policies, the runs and their
+events. A declined invoice stays open until the operator collects it again,
+records a payment or voids it, and Home lists the open invoices with a failed
+payment. This decision no longer applies; it records what earlier releases
+did.

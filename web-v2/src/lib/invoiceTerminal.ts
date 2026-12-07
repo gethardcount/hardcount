@@ -176,25 +176,3 @@ export function invoiceAwaitingPayment(inv: InvoiceMoneyInput): boolean {
     !invoicePaymentSucceeded(inv) &&
     inv.payment_status !== 'processing'
 }
-
-type DunningRunInvoiceJoin = { invoice_amount_due_cents?: number; invoice_currency?: string }
-
-// The server-side join, for a run whose invoice did not load on the page. It
-// leaves the currency empty when it found no invoice.
-function dunningJoinAmount(run: DunningRunInvoiceJoin): string | null {
-  if (run.invoice_currency && run.invoice_amount_due_cents !== undefined) {
-    return formatCents(run.invoice_amount_due_cents, run.invoice_currency)
-  }
-  return null
-}
-
-/**
- * The Dunning list's "Amount": the run's invoice amount (invoiceAmountCents),
- * so a run closed by a void reads the amount it was voided at. Showing what
- * was owed instead turned the whole Resolved tab into $0.00 rows (sign-off of
- * #1328).
- */
-export function dunningRunAmount(run: DunningRunInvoiceJoin, inv?: InvoiceMoneyInput): string | null {
-  if (inv) return formatCents(invoiceAmountCents(inv), inv.currency)
-  return dunningJoinAmount(run)
-}
