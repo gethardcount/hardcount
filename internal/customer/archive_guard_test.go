@@ -13,24 +13,41 @@ import (
 
 // fakeSubChecker satisfies SubscriptionChecker with canned answers.
 type fakeSubChecker struct {
-	subs       []NonTerminalSubscription
 	currencies []SubscriptionCurrency
 	err        error
-}
-
-func (f *fakeSubChecker) NonTerminalForCustomer(_ context.Context, _ *sql.Tx, _ string) ([]NonTerminalSubscription, error) {
-	return f.subs, f.err
 }
 
 func (f *fakeSubChecker) PlanCurrencies(_ context.Context, _ *sql.Tx, _ string) ([]SubscriptionCurrency, error) {
 	return f.currencies, f.err
 }
 
-func newArchiveTestSvc(t *testing.T, checker SubscriptionChecker) (*Service, domain.Customer) {
+// fakePlanEnder counts an archive's calls to PlanEnder. end answers
+// ErrPlanChanged the first `changed` times.
+type fakePlanEnder struct {
+	changed                     int
+	prepared, ended, afterCalls int
+}
+
+func (f *fakePlanEnder) PrepareEndPlan(context.Context, string, string) (func(*sql.Tx) error, func(), error) {
+	f.prepared++
+	return func(*sql.Tx) error {
+		if f.changed > 0 {
+			f.changed--
+			return ErrPlanChanged
+		}
+		f.ended++
+		return nil
+	}, func() { f.afterCalls++ }, nil
+}
+
+func newArchiveTestSvc(t *testing.T, checker SubscriptionChecker, ender PlanEnder) (*Service, domain.Customer) {
 	t.Helper()
 	svc := NewService(newMemoryStore())
 	if checker != nil {
 		svc.SetSubscriptionChecker(checker)
+	}
+	if ender != nil {
+		svc.SetPlanEnder(ender)
 	}
 	cust, err := svc.Create(context.Background(), "t1", CreateInput{
 		ExternalID: "cus_guard", DisplayName: "Guard", Email: "g@example.test",
@@ -41,77 +58,57 @@ func newArchiveTestSvc(t *testing.T, checker SubscriptionChecker) (*Service, dom
 	return svc, cust
 }
 
-// TestArchive_BlockedWhileSubsBill locks ADR-067: archive is a 409-BLOCK
-// while ANY subscription still bills, never an auto-cancel. Mutation seam:
-// remove the checker call in Update and every blocked case silently archives.
-func TestArchive_BlockedWhileSubsBill(t *testing.T) {
-	for _, status := range []string{"active"} {
-		t.Run(status, func(t *testing.T) {
-			svc, cust := newArchiveTestSvc(t, &fakeSubChecker{subs: []NonTerminalSubscription{{ID: "sub_1", Status: status}}})
-			_, err := svc.Update(context.Background(), "t1", cust.ID, UpdateInput{Status: "archived"})
-			if !errors.Is(err, errs.ErrInvalidState) {
-				t.Fatalf("archive with %s sub: err = %v, want InvalidState (409)", status, err)
-			}
-			if !strings.Contains(err.Error(), "sub_1") {
-				t.Errorf("409 message must name the blocking subscription: %q", err.Error())
-			}
-			got, _ := svc.Get(context.Background(), "t1", cust.ID)
-			if got.Status == domain.CustomerStatusArchived {
-				t.Fatal("customer archived despite billing subscriptions")
-			}
-		})
-	}
-}
-
-// TestArchiveBlockedMessage locks the refusal's wording: subscriptions by
-// name (the id only when a subscription has no name), the count, and the
-// pronoun that matches it. The dashboard shows this sentence as the toast
-// body, so an id here is an id on screen.
-func TestArchiveBlockedMessage(t *testing.T) {
-	cases := []struct {
-		name string
-		subs []NonTerminalSubscription
-		want string
+// An archive ends the plan on its transaction, then runs the end's
+// after-commit step (ADR-067, amended 2026-12-08). A plan that changed while
+// its end was priced is priced again once; a second change answers 409
+// concurrent_change, and the customer stays active.
+func TestArchive_EndsThePlan(t *testing.T) {
+	for name, tc := range map[string]struct {
+		changed, wantPrepared, wantEnded int
 	}{
-		{"one named", []NonTerminalSubscription{{ID: "hc_sub_1", Name: "Pro monthly"}},
-			"This customer has 1 subscription that still bills (Pro monthly). Cancel it first; archiving doesn't stop billing."},
-		{"two, one unnamed", []NonTerminalSubscription{{ID: "hc_sub_1", Name: "Pro monthly"}, {ID: "hc_sub_2"}},
-			"This customer has 2 subscriptions that still bill (Pro monthly, hc_sub_2). Cancel them first; archiving doesn't stop billing."},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := archiveBlockedMessage(tc.subs); got != tc.want {
-				t.Errorf("got  %q\nwant %q", got, tc.want)
+		"ends it":             {0, 1, 1},
+		"priced again once":   {1, 2, 1},
+		"changed on each try": {2, 2, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ender := &fakePlanEnder{changed: tc.changed}
+			svc, cust := newArchiveTestSvc(t, nil, ender)
+			_, err := svc.Update(context.Background(), "t1", cust.ID, UpdateInput{Status: "archived"})
+			got, _ := svc.Get(context.Background(), "t1", cust.ID)
+			if tc.wantEnded == 0 {
+				if errs.Code(err) != "concurrent_change" || got.Status == domain.CustomerStatusArchived {
+					t.Fatalf("archive: %v, status %s; want concurrent_change and still active", err, got.Status)
+				}
+			} else if err != nil || got.Status != domain.CustomerStatusArchived {
+				t.Fatalf("archive: %v, status %s; want archived", err, got.Status)
+			}
+			if ender.prepared != tc.wantPrepared || ender.ended != tc.wantEnded || ender.afterCalls != tc.wantEnded {
+				t.Errorf("prepared %d, ended %d, after-commit %d; want %d, %d, %d",
+					ender.prepared, ender.ended, ender.afterCalls, tc.wantPrepared, tc.wantEnded, tc.wantEnded)
 			}
 		})
 	}
 }
 
-// TestArchive_AllowedWhenOnlyTerminalSubs: canceled-only (checker reports
-// nothing non-terminal) → archive succeeds; unarchive always succeeds.
-func TestArchive_AllowedWhenOnlyTerminalSubs(t *testing.T) {
-	svc, cust := newArchiveTestSvc(t, &fakeSubChecker{})
-	upd, err := svc.Update(context.Background(), "t1", cust.ID, UpdateInput{Status: "archived"})
-	if err != nil {
-		t.Fatalf("archive with no billing subs: %v", err)
+// Unarchiving ends nothing and gives no plan back.
+func TestUnarchive_EndsNothing(t *testing.T) {
+	ender := &fakePlanEnder{}
+	svc, cust := newArchiveTestSvc(t, nil, ender)
+	if _, err := svc.Update(context.Background(), "t1", cust.ID, UpdateInput{Status: "archived"}); err != nil {
+		t.Fatalf("archive: %v", err)
 	}
-	if upd.Status != domain.CustomerStatusArchived {
-		t.Fatalf("status = %s, want archived", upd.Status)
-	}
-	// Unarchive is never guarded.
-	upd, err = svc.Update(context.Background(), "t1", cust.ID, UpdateInput{Status: "active"})
-	if err != nil || upd.Status != domain.CustomerStatusActive {
-		t.Fatalf("unarchive: err=%v status=%s", err, upd.Status)
+	upd, err := svc.Update(context.Background(), "t1", cust.ID, UpdateInput{Status: "active"})
+	if err != nil || upd.Status != domain.CustomerStatusActive || ender.prepared != 1 {
+		t.Fatalf("unarchive: %v, status %s, ends prepared %d; want active and 1", err, upd.Status, ender.prepared)
 	}
 }
 
-// TestArchive_FailsClosedWithoutChecker: an unwired checker must refuse the
-// archive rather than silently permit one that keeps billing.
-func TestArchive_FailsClosedWithoutChecker(t *testing.T) {
-	svc, cust := newArchiveTestSvc(t, nil)
-	_, err := svc.Update(context.Background(), "t1", cust.ID, UpdateInput{Status: "archived"})
-	if err == nil {
-		t.Fatal("archive without a wired checker must fail closed")
+// TestArchive_FailsClosedWithoutPlanEnder: an archive that cannot end the
+// plan is refused, not saved with the plan still billing.
+func TestArchive_FailsClosedWithoutPlanEnder(t *testing.T) {
+	svc, cust := newArchiveTestSvc(t, nil, nil)
+	if _, err := svc.Update(context.Background(), "t1", cust.ID, UpdateInput{Status: "archived"}); err == nil {
+		t.Fatal("archive without a wired plan ender must fail closed")
 	}
 }
 
@@ -120,7 +117,7 @@ func TestArchive_FailsClosedWithoutChecker(t *testing.T) {
 // could relabel a subscription's prices in another currency. A profile with
 // no currency checks nothing, so it still saves.
 func TestBillingProfileCurrency_FailsClosedWithoutChecker(t *testing.T) {
-	svc, cust := newArchiveTestSvc(t, nil)
+	svc, cust := newArchiveTestSvc(t, nil, nil)
 	if _, err := svc.UpsertBillingProfile(context.Background(), "t1", domain.CustomerBillingProfile{
 		CustomerID: cust.ID, Currency: "USD",
 	}); err == nil {
@@ -143,7 +140,7 @@ func TestBillingProfileCurrency_Guard(t *testing.T) {
 	// Mismatch: a subscription priced in USD, profile wants EUR.
 	svc, cust := newArchiveTestSvc(t, &fakeSubChecker{currencies: []SubscriptionCurrency{
 		{Code: "sub-1", Currency: "USD"},
-	}})
+	}}, nil)
 	_, err := svc.UpsertBillingProfile(context.Background(), "t1", domain.CustomerBillingProfile{
 		CustomerID: cust.ID, Currency: "EUR",
 	})

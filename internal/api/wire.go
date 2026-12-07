@@ -355,6 +355,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	// The billing engine.
 	customerSvc.SetSubscriptionChecker(&subscriptionCheckerAdapter{subs: subStore})
 	customerSvc.SetPlanStarter(subSvc)
+	customerSvc.SetPlanEnder(planEnderAdapter{subs: subSvc})
 	customerSvc.SetTaxFlusher(invoiceSvc)
 	paymentReadiness := &paymentReadinessAdapter{customers: customerStore, pms: paymentMethodsSvc}
 	engine := billing.NewEngine(subStore, usageStore, pricingSvc,

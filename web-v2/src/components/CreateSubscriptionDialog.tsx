@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { useMutation } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
 
-import { listAll, type Customer, type Plan } from '@/lib/api'
+import { listAll, type Plan } from '@/lib/api'
 import { createSubscription, getCustomer, listCustomerPaymentMethods } from '@/lib/gen/queries.gen'
 import type { Subscription } from '@/lib/gen/schemas/subscription'
 import { applyApiError } from '@/lib/formErrors'
@@ -32,9 +32,9 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 
-// One create-subscription form for every entry point, with the parent ID
-// pre-filled. It asks for the customer and the plan; the name and code are
-// made at submit (lib/subscriptionCode).
+// The Subscriptions page's create form. It asks for the customer and the
+// plan; the name and code are made at submit (lib/subscriptionCode). The
+// customer page puts a customer on a plan with CustomerPlanDialog.
 const schema = z.object({
   customer_id: z.string().min(1, 'Customer is required'),
   plan_id: z.string().min(1, 'Plan is required'),
@@ -42,21 +42,12 @@ const schema = z.object({
 
 type FormData = z.infer<typeof schema>
 
-function emptyDefaults(customerId: string): FormData {
-  return {
-    customer_id: customerId,
-    plan_id: '',
-  }
-}
+const emptyDefaults: FormData = { customer_id: '', plan_id: '' }
 
 interface Props {
   open: boolean
   onOpenChange: (open: boolean) => void
   plans: Plan[]
-  // When set, the customer picker is hidden and customer_id is locked
-  // to this customer (CustomerDetail entry point). When unset, the
-  // dialog renders its own server-searched picker.
-  lockedCustomer?: Customer
   onCreated: (sub: Subscription) => void
 }
 
@@ -64,21 +55,17 @@ export function CreateSubscriptionDialog({
   open,
   onOpenChange,
   plans,
-  lockedCustomer,
   onCreated,
 }: Props) {
   const form = useForm<FormData>({
     resolver: zodResolver(schema),
-    defaultValues: emptyDefaults(lockedCustomer?.id ?? ''),
+    defaultValues: emptyDefaults,
   })
 
-  // Reset on close so the next open starts clean. Also re-sync the
-  // locked customer in case the parent mounts before its customer
-  // query resolves.
+  // Reset on close so the next open starts clean.
   useEffect(() => {
-    if (!open) form.reset(emptyDefaults(lockedCustomer?.id ?? ''))
-    else if (lockedCustomer) form.setValue('customer_id', lockedCustomer.id)
-  }, [open, lockedCustomer, form])
+    if (!open) form.reset(emptyDefaults)
+  }, [open, form])
 
   // The create as sent, its code and Idempotency-Key with it. An answer that
   // could not be read keeps it, so the next press replays it; an answer that
@@ -98,7 +85,7 @@ export function CreateSubscriptionDialog({
       if (!send) {
         const plan = plans.find(p => p.id === data.plan_id)
         if (!plan) throw new Error('Choose a plan from the list.')
-        const customer = lockedCustomer ?? await getCustomer(data.customer_id)
+        const customer = await getCustomer(data.customer_id)
         const names = newSubscriptionNames(customer, plan)
         const holders = await listAll<{ code: string }>('/subscriptions', { search: names.code })
         send = {
@@ -131,9 +118,7 @@ export function CreateSubscriptionDialog({
     },
     onError: (err) => {
       setAttempt(prev => afterAnswer(prev, err))
-      // A fixed customer has no field on screen, so an answer about it
-      // (customer_has_plan) shows as a toast.
-      applyApiError(form, err, lockedCustomer ? ['plan_id'] : ['customer_id', 'plan_id'])
+      applyApiError(form, err, ['customer_id', 'plan_id'])
     },
   })
 
@@ -156,30 +141,28 @@ export function CreateSubscriptionDialog({
                 a lost answer is held: a press resends that try, not what the
                 fields show. */}
             <fieldset disabled={held || mutation.isPending} className="space-y-5">
-              {!lockedCustomer && (
-                <FormField
-                  control={form.control}
-                  name="customer_id"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Customer</FormLabel>
-                      <FormControl>
-                        {/* Server-searched picker (P11): the old native select
-                            rendered from the page's display-ref customer list —
-                            customers with no existing subscription (or past the
-                            50-row page) were absent, so their FIRST subscription
-                            was uncreatable from the dashboard. */}
-                        <CustomerCombobox
-                          value={field.value}
-                          onChange={field.onChange}
-                          placeholder="Search customers..."
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              )}
+              <FormField
+                control={form.control}
+                name="customer_id"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Customer</FormLabel>
+                    <FormControl>
+                      {/* Server-searched picker (P11): the old native select
+                          rendered from the page's display-ref customer list —
+                          customers with no existing subscription (or past the
+                          50-row page) were absent, so their FIRST subscription
+                          was uncreatable from the dashboard. */}
+                      <CustomerCombobox
+                        value={field.value}
+                        onChange={field.onChange}
+                        placeholder="Search customers..."
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
 
               <FormField
                 control={form.control}

@@ -86,6 +86,7 @@ var responseTypes = map[string][]any{
 	"SentEmail":                   {customer.SentEmailRow{}},
 	"StripeConnection":            {domain.StripeProviderCredentials{}},
 	"Subscription":                {domain.Subscription{}},
+	"CustomerPlanChange":          {subscription.PlanChange{}},
 	"SubscriptionTimelineEvent":   {subscription.TimelineEvent{}},
 	"Tenant":                      {domain.Tenant{}},
 	"TenantSettings":              {tenant.SettingsResponse{}},

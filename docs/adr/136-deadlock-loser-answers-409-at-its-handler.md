@@ -1,7 +1,7 @@
 # ADR-136: A deadlock loser answers 409 at its handler; no in-process retry
 
 **Date:** 2026-11-09
-**Status:** Accepted (amended 2026-11-10: a lock wait that Postgres ended answers the same `409`, and six more routes answer it; [amendment](#amendment-2026-11-10-a-lock-wait-postgres-ended-answers-the-same-409-on-six-more-routes); manual invoice create converts too, [amendment](#amendment-2026-11-10-later-manual-invoice-create-converts); amended 2026-11-29: the add and remove item routes are removed, [amendment](#amendment-2026-11-29-the-add-and-remove-item-routes-are-removed); amended 2026-11-29 (later): a cancel no longer answers `invoice_changed`, [amendment](#amendment-2026-11-29-later-a-cancel-no-longer-answers-invoice_changed); amended 2026-11-30: no closer reads a threshold invoice, and the billing-thresholds route is removed, [amendment](#amendment-2026-11-30-no-threshold-invoice-read-and-no-billing-thresholds-route); amended 2026-11-30 (later): the plan change routes replace the item route, [amendment](#amendment-2026-11-30-the-plan-change-routes-replace-the-item-route); amended 2026-12-06: the plan change routes are removed, see the [amendment](#amendment-2026-12-06-the-plan-change-routes-are-removed); amended 2026-12-06 (later): the scheduled cancel routes are removed, see the [amendment](#amendment-2026-12-06-later-the-scheduled-cancel-routes-are-removed); amended 2026-12-07: credit note issue is removed, see the [amendment](#amendment-2026-12-07-credit-note-issue-is-removed); amended 2026-12-08: customer create, plan update and recipe install convert, see the [amendment](#amendment-2026-12-08-customer-create-plan-update-and-recipe-install-convert))
+**Status:** Accepted (amended 2026-11-10: a lock wait that Postgres ended answers the same `409`, and six more routes answer it; [amendment](#amendment-2026-11-10-a-lock-wait-postgres-ended-answers-the-same-409-on-six-more-routes); manual invoice create converts too, [amendment](#amendment-2026-11-10-later-manual-invoice-create-converts); amended 2026-11-29: the add and remove item routes are removed, [amendment](#amendment-2026-11-29-the-add-and-remove-item-routes-are-removed); amended 2026-11-29 (later): a cancel no longer answers `invoice_changed`, [amendment](#amendment-2026-11-29-later-a-cancel-no-longer-answers-invoice_changed); amended 2026-11-30: no closer reads a threshold invoice, and the billing-thresholds route is removed, [amendment](#amendment-2026-11-30-no-threshold-invoice-read-and-no-billing-thresholds-route); amended 2026-11-30 (later): the plan change routes replace the item route, [amendment](#amendment-2026-11-30-the-plan-change-routes-replace-the-item-route); amended 2026-12-06: the plan change routes are removed, see the [amendment](#amendment-2026-12-06-the-plan-change-routes-are-removed); amended 2026-12-06 (later): the scheduled cancel routes are removed, see the [amendment](#amendment-2026-12-06-later-the-scheduled-cancel-routes-are-removed); amended 2026-12-07: credit note issue is removed, see the [amendment](#amendment-2026-12-07-credit-note-issue-is-removed); amended 2026-12-08: customer create, plan update and recipe install convert, see the [amendment](#amendment-2026-12-08-customer-create-plan-update-and-recipe-install-convert); amended 2026-12-08 (later): the customer plan routes convert, and an archive ends the plan, see the [amendment](#amendment-2026-12-08-later-the-customer-plan-routes-convert-and-an-archive-ends-the-plan))
 
 ## Summary
 
@@ -243,3 +243,24 @@ Separately, two writes that give the role to two plans of one mode at once
 meet on the unique index of migration 00286. The plan update and the recipe
 install answer the second with `409` `concurrent_change`
 (`pricing.defaultRaceAsConflict`); it is not a deadlock or a lock wait.
+
+## Amendment 2026-12-08 (later): the customer plan routes convert, and an archive ends the plan
+
+One-plan PR 3 adds the customer plan routes, which take the customer-rules
+lock, and makes an archive end the plan. Both plan routes call
+`respond.ConcurrentChangeAsConflict` in `subscription.Handler.respondPlanChange`:
+
+| Route | The one transaction | Before it | After the commit |
+|---|---|---|---|
+| `POST /v1/customers/{id}/plan` | `subscription.Service.MovePlan` → `WithCustomerRulesLock`: the old record's end, its final invoice, and the new record | A period that had ended is billed first (`closeEndedPeriods`), whose compare-and-set never bills it twice | The final invoice's collection only logs |
+| `DELETE /v1/customers/{id}/plan` | `Service.EndPlan`: the end and its final invoice | The same | The same. The idempotency layer keeps no key for a `DELETE` |
+
+`PATCH /v1/customers/{id}` with `status: archived` now ends the plan in its
+transaction, so its row in the 2026-11-10 table changes: before the
+transaction it bills a period that had ended, as a cancel does, and after
+the commit the final invoice's collection only logs.
+
+When the plan changes while one of these prices its final invoice, it
+prices once more on its own, as a cancel does; a second change answers
+`409` `concurrent_change` in its own words. It is not a deadlock or a lock
+wait.

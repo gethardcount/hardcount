@@ -81,6 +81,7 @@ var requestBodies = map[string]requestBody{
 	"POST /v1/plans/{id}/prices":                                        {body: pricing.PriceInput{}},
 	"PATCH /v1/plans/{id}/prices/{price_id}":                            {body: domain.PriceShape{}},
 	"POST /v1/subscriptions":                                            {body: subscription.CreateInput{}},
+	"POST /v1/customers/{id}/plan":                                      {body: subscription.MovePlanInput{}},
 	"POST /v1/usage-events":                                             {body: usage.APIEvent{}, undocumented: map[string]string{"properties": propertiesRefused}},
 	"POST /v1/usage-events/batch":                                       {body: []usage.APIEvent{}, undocumented: map[string]string{"[].properties": propertiesRefused}},
 	"POST /v1/usage-events/backfill":                                    {body: usage.APIEvent{}, undocumented: map[string]string{"properties": propertiesRefused}},

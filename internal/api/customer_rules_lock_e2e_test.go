@@ -201,17 +201,19 @@ func TestE2E_CustomerLock_ProfileCurrencyRacesCreate(t *testing.T) {
 }
 
 // TestE2E_CustomerLock_ArchiveRacesCreate: an archive and a create for one
-// customer at the same moment. Archive is refused while a subscription bills
-// (ADR-067), and a create is refused for an archived customer. Whichever
-// takes the customer-rules lock first, the other sees it: the customer never
-// ends archived with a billing subscription.
+// customer at the same moment. Archiving ends the customer's plan (ADR-067,
+// amended 2026-12-08), and a create is refused for an archived customer.
+// Whichever takes the customer-rules lock first, the other sees it: the
+// customer never ends archived with a billing subscription.
 func TestE2E_CustomerLock_ArchiveRacesCreate(t *testing.T) {
-	// The create holds the lock at its insert; the archive waits,
-	// then counts the new subscription.
+	// The create holds the lock at its insert; the archive priced no plan,
+	// waits, then finds the new subscription under the lock, prices its end
+	// again and ends it.
 	//
 	// Mutation-verify: drop the lock from createInTx, or from
-	// WithCustomerRulesLock, or run Service.Update's archive check before
-	// WithCustomerRulesLock → the archive answers 200.
+	// WithCustomerRulesLock, or drop the archive's check under the lock
+	// (planEnd.checkTx) → the customer ends archived with the subscription
+	// billing.
 	t.Run("create_first", func(t *testing.T) {
 		r := newLagRigBare(t, 0)
 		ctx := t.Context()
@@ -226,14 +228,11 @@ func TestE2E_CustomerLock_ArchiveRacesCreate(t *testing.T) {
 
 		codeC, rawC := create.wait(t, "the create")
 		codeA, rawA := archive.wait(t, "the archive")
-		if codeC != http.StatusCreated {
-			t.Fatalf("the create = %d %s, want 201", codeC, rawC)
+		if codeC != http.StatusCreated || codeA != http.StatusOK {
+			t.Fatalf("the create = %d %s, the archive = %d %s; want 201 and 200", codeC, rawC, codeA, rawA)
 		}
-		if errCode, msg := apiErr(rawA); codeA != http.StatusConflict || errCode != "invalid_state" || !strings.Contains(msg, "(pro-team)") {
-			t.Fatalf("the archive = %d %s, want 409 invalid_state naming subscription pro-team", codeA, rawA)
-		}
-		if got := r.customerField(r.custID, "status"); got != "active" {
-			t.Fatalf("customer status = %v, want active: it was archived with a subscription that bills", got)
+		if got, n := r.customerField(r.custID, "status"), r.liveSubs(r.custID); got != "archived" || n != 0 {
+			t.Fatalf("customer %v with %d live subscriptions, want archived with 0: the archive ends the plan the create made", got, n)
 		}
 	})
 

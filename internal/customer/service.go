@@ -58,16 +58,6 @@ type TaxFlusher interface {
 	RetryCustomerDataErrors(ctx context.Context, tenantID, customerID string) (int, []error)
 }
 
-// NonTerminalSubscription is one still-billing subscription blocking an
-// archive (ADR-067).
-type NonTerminalSubscription struct {
-	ID     string
-	Status string
-	// Name is the subscription's display name (its code when it has none):
-	// the archive refusal names subscriptions the way the page lists them.
-	Name string
-}
-
 // SubscriptionCurrency is the currency of one plan a live subscription bills
 // on: what the billing-profile currency guard compares against.
 type SubscriptionCurrency struct {
@@ -76,8 +66,8 @@ type SubscriptionCurrency struct {
 	Currency string
 }
 
-// SubscriptionChecker reads a customer's subscriptions for the archive and
-// currency guards. Narrow interface wired via SetSubscriptionChecker
+// SubscriptionChecker reads a customer's subscription for the currency
+// guard. Narrow interface wired via SetSubscriptionChecker
 // (precedent: SetStripeSyncer) so the customer package keeps the
 // zero-peer-import rule; implemented by an adapter over the subscription
 // store in api/adapters.go.
@@ -86,12 +76,26 @@ type SubscriptionCurrency struct {
 // holds it (Store.WithCustomerRulesLock). Subscription creates hold the same
 // lock, so the answer counts every one that committed first.
 type SubscriptionChecker interface {
-	// NonTerminalForCustomer returns the subscription that still bills, the
-	// active one; empty when there is none.
-	NonTerminalForCustomer(ctx context.Context, tx *sql.Tx, customerID string) ([]NonTerminalSubscription, error)
 	// PlanCurrencies returns the plan currency of the customer's active
 	// subscription; empty when there is none (ADR-100).
 	PlanCurrencies(ctx context.Context, tx *sql.Tx, customerID string) ([]SubscriptionCurrency, error)
+}
+
+// ErrPlanChanged says the customer's plan changed after PlanEnder priced its
+// end. Nothing was written, and the archive prices it again.
+var ErrPlanChanged = errors.New("customer: the plan changed while its end was priced")
+
+// PlanEnder ends a customer's plan when they are archived (ADR-067, amended
+// 2026-12-08). Implemented over *subscription.Service by an adapter in
+// api/adapters.go, which turns its own error into ErrPlanChanged.
+type PlanEnder interface {
+	// PrepareEndPlan prices the end with no transaction open (ADR-139). end
+	// runs on the archive's transaction, which holds the customer-rules
+	// lock: it ends the active plan and writes its final invoice, or does
+	// nothing for a customer with no plan. It answers ErrPlanChanged, having
+	// written nothing, when the plan changed since. afterCommit runs once
+	// the archive committed: it collects the final invoice from credit.
+	PrepareEndPlan(ctx context.Context, tenantID, customerID string) (end func(tx *sql.Tx) error, afterCommit func(), err error)
 }
 
 // PlanStarter puts a customer being created on a plan, on the create's
@@ -117,6 +121,7 @@ type Service struct {
 	taxFlusher   TaxFlusher
 	subChecker   SubscriptionChecker
 	planStarter  PlanStarter
+	planEnder    PlanEnder
 	auditLogger  AuditEmitter
 }
 
@@ -149,6 +154,13 @@ func (s *Service) SetSubscriptionChecker(c SubscriptionChecker) {
 // plan, and one that names a plan is refused.
 func (s *Service) SetPlanStarter(p PlanStarter) {
 	s.planStarter = p
+}
+
+// SetPlanEnder wires the end of a customer's plan when they are archived.
+// Production always wires it (api/wire.go). Unwired, an archive is refused:
+// it would leave the plan billing an archived customer.
+func (s *Service) SetPlanEnder(p PlanEnder) {
+	s.planEnder = p
 }
 
 // SetTaxFlusher wires the per-customer tax-retry flush fired after a
@@ -327,6 +339,11 @@ type UpdateInput struct {
 // other, and the second applies its fields to the row the first saved, so
 // neither writes back a field it did not send. An archive and a subscription
 // create are ordered the same way. The Stripe sync runs after the commit.
+//
+// Archiving ends the customer's plan in the same transaction (ADR-067,
+// amended 2026-12-08). When the plan changed while its end was priced,
+// nothing was written, and the update runs again once, as a cancel does; a
+// second change answers 409 concurrent_change.
 func (s *Service) Update(ctx context.Context, tenantID, id string, input UpdateInput) (domain.Customer, error) {
 	// Checks that read only the input run before the lock.
 	name := strings.TrimSpace(input.DisplayName)
@@ -347,7 +364,50 @@ func (s *Service) Update(ctx context.Context, tenantID, id string, input UpdateI
 
 	var updated domain.Customer
 	var emailChanged bool
-	err := s.store.WithCustomerRulesLock(ctx, tenantID, id, func(tx *sql.Tx, locked domain.Customer) error {
+	var err error
+	for attempt := 1; attempt <= 2; attempt++ {
+		updated, emailChanged, err = s.updateOnce(ctx, tenantID, id, input, name, email, status)
+		if !errors.Is(err, ErrPlanChanged) {
+			break
+		}
+	}
+	if errors.Is(err, ErrPlanChanged) {
+		return domain.Customer{}, errs.InvalidState("the customer's plan changed while they were archived; send the request again").WithCode("concurrent_change")
+	}
+	if err != nil {
+		return domain.Customer{}, err
+	}
+	// The email is the one field an edit changes at Stripe, so only an email
+	// change is pushed. The billing profile is pushed when it is saved, so a
+	// profile sync that failed is not repeated by a customer edit. The edit
+	// has committed: a failed sync is logged, and the next email change
+	// pushes again.
+	if s.stripeSyncer != nil && updated.StripeCustomerID != "" && emailChanged {
+		if syncErr := s.stripeSyncer.SyncCustomer(ctx, updated.StripeCustomerID, updated.Email); syncErr != nil {
+			slog.WarnContext(ctx, "failed to sync customer update to Stripe",
+				"tenant_id", tenantID, "customer_id", id,
+				"stripe_customer_id", updated.StripeCustomerID, "error", syncErr)
+		}
+	}
+	return updated, nil
+}
+
+// updateOnce is one attempt of Update: the end of the plan priced first when
+// the input archives, then the customer's rules and write under the lock,
+// then the plan's after-commit step.
+func (s *Service) updateOnce(ctx context.Context, tenantID, id string, input UpdateInput, name, email string, status domain.CustomerStatus) (updated domain.Customer, emailChanged bool, err error) {
+	endPlan, afterCommit := func(*sql.Tx) error { return nil }, func() {}
+	if status == domain.CustomerStatusArchived {
+		if s.planEnder == nil {
+			// Fail closed: an archive that cannot end the plan would leave it
+			// billing an archived customer.
+			return domain.Customer{}, false, errors.New("plan ender not wired: an archive cannot end the plan")
+		}
+		if endPlan, afterCommit, err = s.planEnder.PrepareEndPlan(ctx, tenantID, id); err != nil {
+			return domain.Customer{}, false, err
+		}
+	}
+	err = s.store.WithCustomerRulesLock(ctx, tenantID, id, func(tx *sql.Tx, locked domain.Customer) error {
 		next := locked
 		if name != "" {
 			next.DisplayName = name
@@ -356,30 +416,14 @@ func (s *Service) Update(ctx context.Context, tenantID, id string, input UpdateI
 			next.Email = email
 		}
 		if status != "" {
-			// Archive = 409-BLOCK while any subscription still bills, never
-			// auto-cancel (ADR-067). Auto-cancel would run the immediate-cancel
-			// billing path — a final invoice for the usage so far + auto-charge
-			// of the saved card — turning "archive to stop billing" into N
-			// surprise charges.
-			// Archive only hides the customer + blocks NEW subscriptions;
-			// existing unpaid invoices remain collectible (collection is
-			// invoice-driven). The operator cancels subs first, then
-			// archives. The check runs under the lock, so a create that
-			// committed before it is counted, and one that comes later waits
-			// and then sees the archive.
+			// Archiving ends the plan and bills the usage so far on a final
+			// invoice, which credit pays; unpaid invoices stay collectible.
+			// It runs under the lock, so a create that committed first is
+			// ended, and one that comes later waits and then sees the archive
+			// (ADR-067, amended 2026-12-08). Unarchiving gives no plan back.
 			if status == domain.CustomerStatusArchived && locked.Status != domain.CustomerStatusArchived {
-				if s.subChecker == nil {
-					// Fail closed: an unenforced archive silently keeps charging
-					// the customer against explicit operator intent — the exact
-					// HIGH this guard exists to prevent.
-					return fmt.Errorf("subscription checker not wired: cannot verify archive safety")
-				}
-				blocking, err := s.subChecker.NonTerminalForCustomer(ctx, tx, id)
-				if err != nil {
-					return fmt.Errorf("check subscriptions before archive: %w", err)
-				}
-				if len(blocking) > 0 {
-					return errs.InvalidState(archiveBlockedMessage(blocking))
+				if err := endPlan(tx); err != nil {
+					return err
 				}
 			}
 			next.Status = status
@@ -411,22 +455,10 @@ func (s *Service) Update(ctx context.Context, tenantID, id string, input UpdateI
 		return err
 	})
 	if err != nil {
-		return domain.Customer{}, err
+		return domain.Customer{}, false, err
 	}
-	// The email is the one field an edit changes at Stripe, so only an email
-	// change is pushed. The billing profile is pushed when it is saved, so a
-	// profile sync that failed is not repeated by a customer edit. The edit
-	// has committed: a failed sync is logged, and the next email change
-	// pushes again.
-	if s.stripeSyncer != nil && updated.StripeCustomerID != "" && emailChanged {
-		if syncErr := s.stripeSyncer.SyncCustomer(ctx, updated.StripeCustomerID, updated.Email); syncErr != nil {
-			slog.WarnContext(ctx, "failed to sync customer update to Stripe",
-				"tenant_id", tenantID, "customer_id", id,
-				"stripe_customer_id", updated.StripeCustomerID, "error", syncErr)
-		}
-	}
-
-	return updated, nil
+	afterCommit()
+	return updated, emailChanged, nil
 }
 
 // deriveProfileStatus answers exactly one question: can the invoice
@@ -649,26 +681,4 @@ func (s *Service) GetBillingProfile(ctx context.Context, tenantID, customerID st
 // handlers) enforce identical rules from one source.
 func normalizeAdditionalEmails(list []string, primaryEmail string) ([]string, error) {
 	return domain.NormalizeAdditionalEmails(list, primaryEmail)
-}
-
-// archiveBlockedMessage is the refusal to archive a customer whose
-// subscriptions still bill (ADR-067). It names them as the customer page
-// lists them, by name, not by id: "Pro monthly" means something to the
-// operator reading it, "hc_sub_d9o…" does not. A subscription with no name
-// falls back to its id so it can still be found.
-func archiveBlockedMessage(blocking []NonTerminalSubscription) string {
-	names := make([]string, 0, len(blocking))
-	for _, b := range blocking {
-		name := b.Name
-		if name == "" {
-			name = b.ID
-		}
-		names = append(names, name)
-	}
-	what, them := "1 subscription that still bills", "it"
-	if len(blocking) > 1 {
-		what, them = fmt.Sprintf("%d subscriptions that still bill", len(blocking)), "them"
-	}
-	return fmt.Sprintf("This customer has %s (%s). Cancel %s first; archiving doesn't stop billing.",
-		what, strings.Join(names, ", "), them)
 }

@@ -85,13 +85,27 @@ type Store interface {
 	// its currency check there.
 	CreateWithCheck(ctx context.Context, tenantID string, s domain.Subscription, check func(tx *sql.Tx, created domain.Subscription) error) (domain.Subscription, error)
 
-	// CreateForNewCustomerTx puts a customer created on tx on sub.PlanID, or
-	// on the default plan of tx's mode when sub.PlanID is empty. The record
-	// takes the plan's name, and its id as its code. found is false, and
-	// nothing is written, when no plan is named and the mode has no default.
-	// A named plan this account does not have in this mode is refused as
-	// invalid (plan_id), and an archived one as invalid state.
-	CreateForNewCustomerTx(ctx context.Context, tx *sql.Tx, tenantID string, sub domain.Subscription) (created domain.Subscription, found bool, err error)
+	// CreateOnPlanTx puts sub.CustomerID on sub.PlanID on tx, or on the
+	// default plan of tx's mode when sub.PlanID is empty: for a customer
+	// create, and for a move. It reads the plan under the customer-rules
+	// lock (taken again, it does not wait). The record takes the plan's
+	// name, and its id as its code. found is false, and nothing is written,
+	// when no plan is named and the mode has no default. A named plan this
+	// account does not have in this mode is refused as invalid (plan_id),
+	// and an archived one as invalid state.
+	CreateOnPlanTx(ctx context.Context, tx *sql.Tx, tenantID string, sub domain.Subscription) (created domain.Subscription, found bool, err error)
+
+	// WithCustomerRulesLock opens a tenant transaction, takes the
+	// customer-rules lock (postgres.LockCustomerRulesTx), reads the
+	// customer's status on it and calls fn. It commits when fn returns nil.
+	// NotFound (customer) when row-level security shows no such customer.
+	WithCustomerRulesLock(ctx context.Context, tenantID, customerID string, fn func(tx *sql.Tx, status domain.CustomerStatus) error) error
+
+	// ActiveByCustomer returns the customer's active subscription; found is
+	// false when they have none. ActiveByCustomerTx reads it on the
+	// caller's transaction.
+	ActiveByCustomer(ctx context.Context, tenantID, customerID string) (sub domain.Subscription, found bool, err error)
+	ActiveByCustomerTx(ctx context.Context, tx *sql.Tx, customerID string) (sub domain.Subscription, found bool, err error)
 
 	Get(ctx context.Context, tenantID, id string) (domain.Subscription, error)
 	List(ctx context.Context, filter ListFilter) ([]domain.Subscription, int, error)
@@ -124,6 +138,9 @@ type Store interface {
 	// with no ends_at, ADR-101) at `at`, no later than the period end, before
 	// billFn runs.
 	CancelAtomicWithBill(ctx context.Context, tenantID, id string, expected PeriodSnapshot, at time.Time, billFn func(tx *sql.Tx, canceled domain.Subscription) error) (domain.Subscription, error)
+	// CancelTx is CancelAtomicWithBill on the caller's transaction, which it
+	// does not commit.
+	CancelTx(ctx context.Context, tx *sql.Tx, id string, expected PeriodSnapshot, at time.Time, billFn func(tx *sql.Tx, canceled domain.Subscription) error) (domain.Subscription, error)
 
 	// ListPlanIntervals reads the subscription's full billing-interval
 	// history in a transaction of its own; ListPlanIntervalsTx reads it on

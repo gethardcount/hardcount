@@ -44,14 +44,16 @@ const (
 // holds it until tx ends. Every customer-scoped writer of a rule between a
 // customer and their subscription takes it: one currency, no new business on
 // an archived customer, and a customer update read and written as one step.
-// Those are subscription creates, customer updates and billing-profile
-// writes. Each one reads the state its rule checks after it gets the lock, so
+// Those are subscription creates, customer creates and updates (an archive
+// ends the plan), billing-profile writes, and a move or end of a customer's
+// plan. Each one reads the state its rule checks after it gets the lock, so
 // it sees every earlier holder's commit. One active subscription per customer
 // needs no lock: a unique index holds it (migration 00283).
 //
 // A taker takes it before plans, invoices, credit notes, the tenant's number
 // row, the credit ledger lock and the payment-method lock, and holds no
-// subscription row but its own (ADR-130 §8). It conflicts only with itself:
+// subscription row but the customer's own: the one it ends or creates
+// (ADR-130 §8). It conflicts only with itself:
 // usage ingest and a foreign-key check on the customer row do not wait for
 // it.
 func LockCustomerRulesTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string) error {

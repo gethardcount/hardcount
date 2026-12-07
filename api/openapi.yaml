@@ -495,6 +495,19 @@ components:
         expires_at: "2026-11-04T15:00:00Z"
         created_at: "2026-10-28T15:00:00Z"
 
+    CustomerPlanChange:
+      description: |
+        A plan change's answer: the customer as they are after it, and the
+        final invoice of the plan it ended.
+      allOf:
+        - $ref: "#/components/schemas/Customer"
+        - type: object
+          properties:
+            final_invoice_id:
+              type: string
+              description: |
+                The invoice that billed the ended plan's usage so far. Left
+                out when no plan ended, or when it had nothing to bill.
     Customer:
       type: object
       description: |
@@ -546,7 +559,7 @@ components:
           type: string
           enum: [active, archived]
           description: |
-            `archived` blocks new subscriptions for the customer. Its
+            `archived` ends the customer's plan and blocks new ones. Its
             unpaid invoices stay collectible.
         stop_when_credit_runs_out:
           type: boolean
@@ -563,7 +576,7 @@ components:
           description: |
             The plan the customer is on: the plan of their active
             subscription. `null` when they have none. Set it when you create
-            the customer.
+            the customer, or change it with `POST /v1/customers/{id}/plan`.
         created_at:
           type: string
           format: date-time
@@ -8831,9 +8844,11 @@ paths:
         Changes only the fields you send. An empty `display_name` or `email`
         is ignored, so you cannot clear the email here.
 
-        - `status: archived` is refused with 409 `invalid_state` while the
-          customer has an active subscription, which still bills.
-          Cancel those subscriptions first.
+        - `status: archived` ends the customer's plan in the same
+          transaction, as `DELETE /v1/customers/{id}/plan` does: the usage
+          so far is billed on a final invoice, paid from credit, and
+          `subscription.canceled` is sent. Unpaid invoices stay owed.
+          `status: active` gives no plan back.
         - `additional_emails` replaces the whole CC list; `[]` clears it.
           Entries are lowercased and deduplicated, and may not equal the
           primary email. More than 10 after deduplication is refused with
@@ -8877,8 +8892,8 @@ paths:
                   type: string
                   enum: [active, archived]
                   description: |
-                    `archived` blocks new subscriptions for the customer.
-                    `active` lifts that.
+                    `archived` ends the customer's plan and blocks new
+                    ones. `active` lifts that, and gives no plan back.
                 additional_emails:
                   type: array
                   maxItems: 10
@@ -8950,12 +8965,13 @@ paths:
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "409":
           description: |
-            Archive refused because an active subscription still bills
-            (`invalid_state`). The message names the subscriptions. Code
-            `concurrent_change`: Postgres stopped the update because of another
-            change to the same records (it broke a deadlock, or ended a wait for
-            a lock), so the customer is unchanged; send the same request again,
-            with the same `Idempotency-Key`.
+            The customer is unchanged. Code `unbilled_period`, on an archive:
+            a billing period of the plan ended and could not be invoiced;
+            retry billing first. Code `concurrent_change`: another change to
+            the same records stopped the update (Postgres broke a deadlock or
+            ended a wait for a lock), or, on an archive, the plan changed
+            twice while its final invoice was priced. Send the same request
+            again, with the same `Idempotency-Key`.
           content:
             application/json:
               schema:
@@ -8963,8 +8979,8 @@ paths:
               example:
                 error:
                   type: invalid_request_error
-                  code: invalid_state
-                  message: This customer has 1 subscription that still bills (Acme Pro). Cancel it first; archiving doesn't stop billing.
+                  code: concurrent_change
+                  message: the customer's plan changed while they were archived; send the request again
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
@@ -8989,6 +9005,228 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /v1/customers/{id}/plan:
+    post:
+      tags: [Customers]
+      summary: Move a customer to a plan
+      operationId: moveCustomerPlan
+      description: |
+        Puts the customer on `plan_id` now, or gives a plan to a customer
+        with none. A customer already on the plan is left as they are, even
+        when it is archived.
+
+        The plan's first month runs from 00:00 today, in the account's time
+        zone, to the 1st. It bills usage from 00:00 today, or from the end
+        of a plan of theirs that ended today. So a customer on another plan
+        has it ended first, in the same transaction: the usage so far is
+        billed on a final invoice at the old plan's prices, paid from
+        credit, and the new plan bills from the move. A meter only the new
+        plan prices is billed from 00:00 today.
+
+        Sends `subscription.canceled` for the old plan, then
+        `subscription.created` for the new one.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: id
+          in: path
+          required: true
+          description: The customer's ID (`hc_cus_…`).
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [plan_id]
+              properties:
+                plan_id:
+                  type: string
+                  description: The plan to put the customer on (`hc_pln_…`).
+            example:
+              plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
+      responses:
+        "200":
+          description: |
+            The customer on the plan, with the final invoice of the plan it
+            ended.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomerPlanChange"
+              example:
+                id: hc_cus_dakhnk2q3gpgqfoq5c0g
+                tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
+                external_id: acme-42
+                display_name: Acme Inc
+                email: billing@acme.example
+                additional_emails:
+                  - finance@acme.example
+                status: active
+                stop_when_credit_runs_out: true
+                plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
+                final_invoice_id: hc_inv_db3k1q2q3gpgqfoq5c3g
+                created_at: "2026-09-30T16:20:00Z"
+                updated_at: "2026-09-30T16:20:00Z"
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: No customer with this ID in this account and mode.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: invalid_request_error
+                  code: not_found
+                  message: customer not found
+                  request_id: req_dbjg652q3gpgqfoq5cd0
+        "409":
+          description: |
+            Nothing changed. Code `invalid_state`: the customer is archived,
+            the plan is archived, or the plan bills in another currency than
+            the customer's billing profile. Code `unbilled_period`: a billing
+            period of the old plan ended and could not be invoiced; retry
+            billing first. Code `concurrent_change`: another change to the
+            same records stopped the move (Postgres broke a deadlock or ended
+            a wait for a lock), or the plan changed twice while the final
+            invoice was priced. Send the same request again, with the same
+            `Idempotency-Key`. A period that had ended and was billed first
+            stays billed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: invalid_request_error
+                  code: invalid_state
+                  message: customer is archived — unarchive them before you give them a plan
+                  request_id: req_dbjg652q3gpgqfoq5cd0
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "422":
+          description: |
+            `plan_id` is missing, or names no plan in this account and mode
+            (`param: plan_id`), or the body has another field (`param`
+            names it).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: invalid_request_error
+                  code: validation_error
+                  message: plan "hc_pln_missing" not found
+                  param: plan_id
+                  request_id: req_dbjg652q3gpgqfoq5cd0
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    delete:
+      tags: [Customers]
+      summary: End a customer's plan
+      operationId: endCustomerPlan
+      description: |
+        Ends the customer's plan now and keeps the customer. The usage so
+        far is billed on a final invoice at the plan's prices, paid from
+        credit; what credit does not cover stays owed. A customer with no
+        plan is left as they are. Takes no body.
+
+        Sends `subscription.canceled`. The customer's usage after this is
+        recorded and not billed, unless they get a plan again the same day:
+        that plan bills it from this end. With `stop_when_credit_runs_out`
+        on, the gate refuses them.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The customer's ID (`hc_cus_…`).
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The customer with no plan, and the final invoice.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomerPlanChange"
+              example:
+                id: hc_cus_dakhnk2q3gpgqfoq5c0g
+                tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
+                external_id: acme-42
+                display_name: Acme Inc
+                email: billing@acme.example
+                additional_emails:
+                  - finance@acme.example
+                status: active
+                stop_when_credit_runs_out: true
+                plan_id: null
+                final_invoice_id: hc_inv_db3k1q2q3gpgqfoq5c3g
+                created_at: "2026-09-30T16:20:00Z"
+                updated_at: "2026-09-30T16:20:00Z"
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: No customer with this ID in this account and mode.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: invalid_request_error
+                  code: not_found
+                  message: customer not found
+                  request_id: req_dbjg652q3gpgqfoq5cd0
+        "409":
+          description: |
+            The plan did not end. Code `unbilled_period`: a billing period
+            ended and could not be invoiced; retry billing first. Code
+            `concurrent_change`: another change to the same records stopped
+            the end (Postgres broke a deadlock or ended a wait for a lock),
+            or the plan changed twice while the final invoice was priced.
+            Send the same request again.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: invalid_request_error
+                  code: concurrent_change
+                  message: Another change to the same records ran at the same time, so this request stopped before it finished. Send it again.
+                  request_id: req_dbjg652q3gpgqfoq5cd0
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "422":
+          description: |
+            The request has a body with a field (`param` names it). This
+            route takes no body: send none, `{}` or `null`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: invalid_request_error
+                  code: validation_error
+                  message: unknown field "plan_id"
+                  param: plan_id
+                  request_id: req_dbjg652q3gpgqfoq5cd0
+        "429":
+          $ref: "#/components/responses/RateLimited"
   /v1/customers/{id}/billing-profile:
     put:
       tags: [Customers]

@@ -925,27 +925,30 @@ type subscriptionCheckerAdapter struct {
 	subs subscriptionReader
 }
 
-// subscriptionReader is the subscription reads the archive and currency
-// guards need, on the guard's transaction. Satisfied by
-// *subscription.PostgresStore.
+// subscriptionReader is the subscription read the currency guard needs, on
+// the guard's transaction. Satisfied by *subscription.PostgresStore.
 type subscriptionReader interface {
-	ActiveByCustomerTx(ctx context.Context, tx *sql.Tx, customerID string) (domain.Subscription, bool, error)
 	CustomerSubPlanCurrenciesTx(ctx context.Context, tx *sql.Tx, customerID string) ([]subscription.SubPlanCurrency, error)
 }
 
-// NonTerminalForCustomer reads the customer's active subscription, one at
-// most. The customer service calls it under the customer-rules lock, which
-// creates also take, so a create cannot add one during the read.
-func (a *subscriptionCheckerAdapter) NonTerminalForCustomer(ctx context.Context, tx *sql.Tx, customerID string) ([]customer.NonTerminalSubscription, error) {
-	sub, found, err := a.subs.ActiveByCustomerTx(ctx, tx, customerID)
-	if err != nil || !found {
-		return nil, err
+// planEnderAdapter ends a customer's plan for the customer archive, over
+// subscription.Service, and gives the customer package its own error for a
+// plan that changed while its end was priced.
+type planEnderAdapter struct{ subs *subscription.Service }
+
+func (a planEnderAdapter) PrepareEndPlan(ctx context.Context, tenantID, customerID string) (func(tx *sql.Tx) error, func(), error) {
+	end, afterCommit, err := a.subs.PrepareEndPlan(ctx, tenantID, customerID)
+	if err != nil {
+		return nil, nil, planChangedAsCustomer(err)
 	}
-	name := sub.DisplayName
-	if name == "" {
-		name = sub.Code
+	return func(tx *sql.Tx) error { return planChangedAsCustomer(end(tx)) }, afterCommit, nil
+}
+
+func planChangedAsCustomer(err error) error {
+	if errors.Is(err, subscription.ErrPeriodMoved) {
+		return customer.ErrPlanChanged
 	}
-	return []customer.NonTerminalSubscription{{ID: sub.ID, Status: string(sub.Status), Name: name}}, nil
+	return err
 }
 
 // PlanCurrencies is the currency pin's own query (ADR-100 G3): the plan

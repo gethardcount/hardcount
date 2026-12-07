@@ -370,6 +370,8 @@ var routeTable = map[routeKey]routeDecl{
 	{"GET", "/v1/customers"}:                      needs(customerRead).withPaging().withQuery("dir", "external_id", "ids", "plan", "search", "sort", "status"),
 	{"POST", "/v1/customers"}:                     needs(customerWrite).withAudit(explicit("customer.Service.Create (LogInTx)")),
 	{"GET", "/v1/customers/{id}"}:                 needs(customerRead),
+	{"POST", "/v1/customers/{id}/plan"}:           needs(subscriptionWrite).withAudit(explicit("subscription.Service.MovePlan (LogInTx)")),
+	{"DELETE", "/v1/customers/{id}/plan"}:         needs(subscriptionWrite).withAudit(explicit("subscription.Service.EndPlan (LogInTx)")),
 	{"PATCH", "/v1/customers/{id}"}:               needs(customerWrite).withAudit(explicit("customer.Handler.update (Log)")),
 	{"GET", "/v1/customers/{id}/billing-profile"}: needs(customerRead),
 	{"PUT", "/v1/customers/{id}/billing-profile"}: needs(customerWrite).withAudit(explicit("customer.Handler.upsertBillingProfile (Log)")),

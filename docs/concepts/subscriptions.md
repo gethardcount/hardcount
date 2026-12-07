@@ -2,14 +2,13 @@
 
 A subscription puts a customer on a plan and bills it period after period. This page covers its statuses, what changes them, how
 billing periods are dated, how to move a customer to another plan, and what
-happens when the subscription is canceled.
+happens when the subscription is canceled or the customer archived.
 
 A subscription holds one plan, set when it is created (`plan_id`). Its
 usage is billed by the plan's prices at the end of each period. A customer
 has one active subscription at a time: a second create answers
-`409 customer_has_plan`. To bill a customer for more meters, put them on a
-plan that prices them: cancel the subscription, then create one on that
-plan.
+`409 customer_has_plan`. To bill a customer for more meters, move them to a
+plan that prices them ([Another plan](#another-plan)).
 
 ## Statuses
 
@@ -24,15 +23,17 @@ bill. Its first invoice is made when its first period ends.
 
 ## What changes a subscription
 
-The routes are under `/v1/subscriptions`, except the customer create,
-`POST /v1/customers`. Each change sends a
+The routes are under `/v1/subscriptions`, except those on the customer.
+Each change sends a
 [webhook](../api/webhook-events.md#subscriptions-datasubscription).
 
 | From | Caused by | Webhook | To |
 |---|---|---|---|
 | (new) | `POST /` | `subscription.created` | `active` |
 | (new) | `POST /v1/customers` with a plan ([below](#a-plan-from-the-customer-create)) | `subscription.created` | `active` |
-| `active` | `POST /{id}/cancel` | `subscription.canceled` | `canceled` |
+| (new) | `POST /v1/customers/{id}/plan` on a customer with none | `subscription.created` | `active` |
+| `active` | `POST /v1/customers/{id}/plan` with another plan ([below](#another-plan)) | `subscription.canceled`, then `subscription.created` for the new one | `canceled` |
+| `active` | `POST /{id}/cancel`, `DELETE /v1/customers/{id}/plan`, or archiving the customer | `subscription.canceled` | `canceled` |
 
 A subscription bills whether or not the customer has saved a card. Its
 invoices are paid from the customer's prepaid credit, never charged to a card
@@ -68,9 +69,35 @@ period after it runs to the next 1st.
 
 ## Another plan
 
-A subscription keeps its plan. To move a customer to another plan, cancel
-the subscription now (see [Cancel](#cancel)), which bills the usage so far,
-and create a new subscription on the other plan.
+`POST /v1/customers/{id}/plan` with `plan_id` moves the customer now, in one
+transaction. Their subscription ends as a [cancel](#cancel) ends it: the
+usage so far is billed on a final invoice at the old plan's prices, paid
+from credit. A subscription on the new plan starts, named after it. Its
+first period runs from 00:00 today, in the billing timezone, to the 1st,
+and it bills usage from the move, so the usage before the move is billed
+once, on the final invoice. A meter only the new plan prices is billed from
+00:00 today. The answer is the customer, with `final_invoice_id` when the
+old plan had usage to bill.
+
+The same route puts a customer with no plan on one. That plan bills their
+usage from 00:00 today, or from the end of a plan of theirs that ended
+today. A move to the plan the customer has changes nothing, even when that
+plan is archived. A move is refused with `409 invalid_state` for an
+archived customer or an archived plan, and for a plan billed in another
+currency than the customer's billing profile; with `409 unbilled_period`
+as a cancel is.
+
+`DELETE /v1/customers/{id}/plan` ends the plan and keeps the customer. The
+usage so far is billed on a final invoice. Their usage after it is recorded
+and not billed, unless they get a plan again the same day: that plan bills
+it from the end. On a customer with no plan it changes nothing.
+
+## Archive a customer
+
+Archiving a customer (`status: archived` on `PATCH /v1/customers/{id}`)
+ends their plan in the same transaction, as `DELETE /v1/customers/{id}/plan`
+does. Their unpaid invoices stay owed. An archived customer cannot be put on
+a plan, and restoring them (`status: active`) gives no plan back.
 
 ## Cancel
 

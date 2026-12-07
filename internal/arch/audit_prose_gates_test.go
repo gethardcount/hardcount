@@ -67,6 +67,7 @@ var markSkipCallers = map[string]markSkipCaller{
 	"internal/billing/create_preview_handler.go": {1, "invoice create_preview — read-only dry run"},
 	"internal/recipe/handler.go":                 {1, "recipe preview — read-only render"},
 	"internal/recipe/service.go":                 {1, "recipe re-apply that installs nothing"},
+	"internal/subscription/plan_change.go":       {2, "a move to the plan the customer has, and the end of a plan for a customer with none: both change nothing"},
 	"internal/tenant/settings.go":                {1, "settings save that changed no field"},
 	"internal/usage/handler.go":                  {1, "duplicate usage ingest — idempotency key already exists, no event row written"},
 	"internal/usage/held_handler.go":             {2, "held-usage release or discard that found no held row to change (nothing held, every meter still missing, or every row after the customer's current time)"},
