@@ -18,7 +18,7 @@ import (
 // breaker refusing the call and credentials that could not be read both stop
 // the charge before any request leaves, so the hold speaks for no lost
 // charge. Kept, it blocked the invoice (every charge, the hosted page, void,
-// offline payment, dunning) until the stale-hold sweep asked Stripe: an hour
+// offline payment) until the stale-hold sweep asked Stripe: an hour
 // or more, for every invoice charged while the shared breaker was open.
 //
 // A 429 is the control: stripe-go may have resent the request after a

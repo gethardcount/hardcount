@@ -54,25 +54,21 @@ func pendingSnapshot() domain.Invoice {
 	}
 }
 
-// A decline whose invoice was paid during the call must not start dunning:
-// StartDunning has no paid check, so gating on the pre-call snapshot dunned a
-// paid invoice — retries, warning emails, possibly a cancel final action.
-func TestChargeInvoice_DeclineAfterMidChargePayment_NoDunning(t *testing.T) {
+// A decline whose invoice was paid during the call is returned, and the paid
+// row stays paid: the decline's stamp carries the pre-call seq, which the
+// payment moved on.
+func TestChargeInvoice_DeclineAfterMidChargePayment_KeepsThePaidRow(t *testing.T) {
 	invoices, snapshot := paidMidCharge()
 	client := &mockStripeClient{shouldFail: true, failErr: &PaymentError{
 		Message: "card_declined", PaymentIntentID: "pi_decline", Unknown: false,
 	}}
-	dunning := &recordingDunningStarter{}
-	stripe := NewStripe(client, invoices, newMockWebhookStore(), nil, dunning)
+	stripe := NewStripe(client, invoices, newMockWebhookStore(), nil)
 
 	if _, err := stripe.ChargeInvoice(context.Background(), "t1", snapshot, testHold, "cus_stripe", "pm_test"); err == nil {
 		t.Fatal("want the decline returned: it is the truth about this attempt")
 	}
 	if got := invoices.invoices["inv_1"]; got.Status != domain.InvoicePaid || got.StripePaymentIntentID != "" || !got.PaidOutOfBand {
 		t.Fatalf("paid row overwritten: %s/%s/%q", got.Status, got.PaymentStatus, got.StripePaymentIntentID)
-	}
-	if len(dunning.calls) != 0 {
-		t.Fatalf("StartDunning called %d times on an invoice paid during the charge; want 0", len(dunning.calls))
 	}
 }
 
@@ -82,7 +78,7 @@ func TestChargeInvoice_DeclineAfterMidChargePayment_NoDunning(t *testing.T) {
 func TestChargeInvoice_PaidBeforeTheStamp_ConfirmsNothing(t *testing.T) {
 	invoices, snapshot := paidMidCharge()
 	client := &mockStripeClient{piID: "pi_async", chargeStatus: "processing"}
-	stripe := NewStripe(client, invoices, newMockWebhookStore(), nil, &recordingDunningStarter{})
+	stripe := NewStripe(client, invoices, newMockWebhookStore(), nil)
 
 	_, err := stripe.ChargeInvoice(postgres.WithLivemode(context.Background(), true), "t1", snapshot, testHold, "cus_stripe", "pm_test")
 	if !errors.Is(err, ErrPaymentTransient) {
@@ -132,7 +128,7 @@ func TestChargeInvoice_ConfirmTimeout_NeverOverwritesARecordedOutcome(t *testing
 
 	t.Run("paid during the call: stays paid", func(t *testing.T) {
 		invoices, snapshot := paidMidCharge()
-		stripe := NewStripe(&mockStripeClient{piID: "pi_T", shouldFail: true, failErr: timeout}, invoices, newMockWebhookStore(), nil, nil)
+		stripe := NewStripe(&mockStripeClient{piID: "pi_T", shouldFail: true, failErr: timeout}, invoices, newMockWebhookStore(), nil)
 		_, _ = stripe.ChargeInvoice(postgres.WithLivemode(context.Background(), true), "t1", snapshot, testHold, "cus_stripe", "pm_test")
 		if got := invoices.invoices["inv_1"]; got.PaymentStatus != domain.PaymentSucceeded {
 			t.Fatalf("paid invoice overwritten: %s, want succeeded", got.PaymentStatus)
@@ -141,10 +137,10 @@ func TestChargeInvoice_ConfirmTimeout_NeverOverwritesARecordedOutcome(t *testing
 
 	t.Run("own decline recorded during the call: not overwritten", func(t *testing.T) {
 		invoices, snapshot := declinedMidCharge()
-		stripe := NewStripe(&mockStripeClient{piID: "pi_T", shouldFail: true, failErr: timeout}, invoices, newMockWebhookStore(), nil, nil)
+		stripe := NewStripe(&mockStripeClient{piID: "pi_T", shouldFail: true, failErr: timeout}, invoices, newMockWebhookStore(), nil)
 		_, _ = stripe.ChargeInvoice(postgres.WithLivemode(context.Background(), true), "t1", snapshot, testHold, "cus_stripe", "pm_test")
 		if got := invoices.invoices["inv_1"]; got.PaymentStatus != domain.PaymentFailed || got.StripePaymentIntentID != "pi_X" {
-			t.Fatalf("recorded decline overwritten: %s/%q, want failed/pi_X (still retryable by dunning)", got.PaymentStatus, got.StripePaymentIntentID)
+			t.Fatalf("recorded decline overwritten: %s/%q, want failed/pi_X", got.PaymentStatus, got.StripePaymentIntentID)
 		}
 	})
 
@@ -152,7 +148,7 @@ func TestChargeInvoice_ConfirmTimeout_NeverOverwritesARecordedOutcome(t *testing
 		invoices := newMockInvoiceUpdater()
 		snapshot := pendingSnapshot()
 		invoices.invoices["inv_1"] = snapshot
-		stripe := NewStripe(&mockStripeClient{piID: "pi_T", shouldFail: true, failErr: timeout}, invoices, newMockWebhookStore(), nil, nil)
+		stripe := NewStripe(&mockStripeClient{piID: "pi_T", shouldFail: true, failErr: timeout}, invoices, newMockWebhookStore(), nil)
 		_, _ = stripe.ChargeInvoice(postgres.WithLivemode(context.Background(), true), "t1", snapshot, testHold, "cus_stripe", "pm_test")
 		if got := invoices.invoices["inv_1"]; got.PaymentStatus != domain.PaymentUnknown || got.StripePaymentIntentID != "pi_T" {
 			t.Fatalf("after the timeout: %s on %q, want unknown on pi_T", got.PaymentStatus, got.StripePaymentIntentID)
@@ -161,7 +157,7 @@ func TestChargeInvoice_ConfirmTimeout_NeverOverwritesARecordedOutcome(t *testing
 }
 
 // The stamp must carry the seq the attempt's idempotency key was built from,
-// not a constant: a dunning retry starts from an invoice that already records
+// not a constant: Collect payment starts from an invoice that already records
 // earlier attempts. With nothing recorded during the call, its decline lands.
 func TestChargeInvoice_RetryAfterEarlierAttempts_StampLands(t *testing.T) {
 	invoices := newMockInvoiceUpdater()
@@ -173,7 +169,7 @@ func TestChargeInvoice_RetryAfterEarlierAttempts_StampLands(t *testing.T) {
 	client := &mockStripeClient{shouldFail: true, failErr: &PaymentError{
 		Message: "card_declined", PaymentIntentID: "pi_X", Unknown: false,
 	}}
-	stripe := NewStripe(client, invoices, newMockWebhookStore(), nil, &recordingDunningStarter{})
+	stripe := NewStripe(client, invoices, newMockWebhookStore(), nil)
 
 	_, _ = stripe.ChargeInvoice(postgres.WithLivemode(context.Background(), true), "t1", snapshot, testHold, "cus_stripe", "pm_test")
 	if got := invoices.invoices["inv_1"]; got.StripePaymentIntentID != "pi_X" || got.ChargeAttemptSeq != 5 {
@@ -205,8 +201,8 @@ func (s *takenOverStore) StampChargeOutcome(ctx context.Context, tenantID, id st
 // and another attempt puts its own PaymentIntent on the invoice. The refused
 // stamp then finds the invoice naming that other PaymentIntent: in flight on
 // it, or already failed on it. That row is not this charge's outcome:
-// returned as such, a dunning retry would wait on a payment it did not make,
-// or count that payment's decline as its own. A row the other writer paid is
+// returned as such, the caller would wait on a payment it did not make, or
+// count that payment's decline as its own. A row the other writer paid is
 // the invoice's outcome and is returned.
 func TestChargeInvoice_ProcessingStampRefused_InvoiceNamesAnotherAttempt(t *testing.T) {
 	for _, tc := range []struct {
@@ -235,7 +231,7 @@ func TestChargeInvoice_ProcessingStampRefused_InvoiceNamesAnotherAttempt(t *test
 			}
 			base.invoices["inv_1"] = inv
 			client := &mockStripeClient{piID: "pi_mine", chargeStatus: "processing"}
-			stripe := NewStripe(client, &takenOverStore{mockInvoiceUpdater: base, then: tc.then}, newMockWebhookStore(), nil, &recordingDunningStarter{})
+			stripe := NewStripe(client, &takenOverStore{mockInvoiceUpdater: base, then: tc.then}, newMockWebhookStore(), nil)
 
 			got, err := stripe.ChargeInvoice(postgres.WithLivemode(context.Background(), true), "t1", inv, testHold, "cus_stripe", "pm_test")
 			if tc.wantErr && err == nil {

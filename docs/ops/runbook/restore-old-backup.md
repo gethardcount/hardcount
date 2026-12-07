@@ -10,7 +10,7 @@ This page finishes a restore whose backup is too old for `hardcount restore catc
 
 The catch-up reads Stripe's events from 3 days before the backup. Stripe lists events for 30 days only, and the catch-up keeps a day of margin, so it refuses a backup more than 26 days old. Until you finish, keep Hardcount from charging on the restored data:
 
-- billing and dunning stay paused, as the restore left them;
+- billing stays paused, as the restore left it;
 - [Start Hardcount](../restore.md#start-hardcount) blocks the payment pages at your proxy and holds your app's calls that charge or refund, until step 6 here;
 - only the person doing this restore uses the dashboard, and only for these steps. Its buttons, such as **Charge now**, charge cards.
 
@@ -66,4 +66,4 @@ A payment page already open at Stripe stays open: blocking `/v1/public/` does no
 
 ## Verify
 
-The [Resume billing, then dunning](../restore.md#resume-billing-then-dunning) checks of the restore pass: `due` falls to 0 once billing has run.
+The [Resume billing](../restore.md#resume-billing) checks of the restore pass: `due` falls to 0 once billing has run.

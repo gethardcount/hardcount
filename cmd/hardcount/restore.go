@@ -32,11 +32,14 @@ import (
 
 // The statements that mark a database as restored. They create the marker
 // table when the backup predates it (migration 00223), write the marker
-// with its anchor, and pause the two jobs that charge cards: billing, and
-// dunning, which retries failed payments. Both stay paused after the
-// catch-up, until the operator has redone the changes made after the
-// backup, such as an invoice marked paid outside Stripe. The anchor is read
-// before the pauses, which clear the two leases' heartbeats. A database
+// with its anchor, and pause billing, the job that charges cards. It stays
+// paused after the catch-up, until the operator has redone the changes made
+// after the backup, such as an invoice marked paid outside Stripe. They also
+// pause dunning, which retries failed payments, in a backup from before
+// migration 00278: going back to such a release restores its backup with
+// this release's scripts/restore.sh. On a database at this release no lease
+// has that role, and the statement changes nothing. The anchor is read
+// before the pauses, which clear the leases' heartbeats. A database
 // that is already marked keeps its marker and anchor: it may be a backup of
 // a restore that never caught up.
 //
@@ -63,8 +66,9 @@ ON CONFLICT (id) DO NOTHING`
 
 var restoreMarkStatements = []string{restoreTableSQL, restoreMarkSQL, restorePauseBillingSQL, restorePauseDunningSQL}
 
-// restorePausedRoles are the jobs the marking statements pause.
-var restorePausedRoles = []string{"billing", "dunning"}
+// restorePausedRoles are the jobs the marking statements pause on a database
+// at this release.
+var restorePausedRoles = []string{"billing"}
 
 const (
 	// stripeRedeliveryWindow is how long Stripe keeps resending a webhook
@@ -373,13 +377,12 @@ func restoreBegin(args []string) int {
 	}
 	var out strings.Builder
 	printMarker(&out, m, true)
-	out.WriteString("Billing and dunning are paused. Hardcount will not start until you run 'hardcount restore catch-up'.\n")
+	out.WriteString("Billing is paused. Hardcount will not start until you run 'hardcount restore catch-up'.\n")
 	fmt.Print(out.String())
 	return 0
 }
 
-// restoreStatus prints the marker and whether billing and dunning are
-// paused. It reads only.
+// restoreStatus prints the marker and whether billing is paused. It reads only.
 func restoreStatus() int {
 	pool, _, err := openOwnerPool()
 	if err != nil {
@@ -534,7 +537,7 @@ func restoreCatchUp(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return catchUpRetry
 	}
-	fmt.Println("catch-up complete; billing and dunning are still paused")
+	fmt.Println("catch-up complete; billing is still paused")
 	return catchUpDone
 }
 

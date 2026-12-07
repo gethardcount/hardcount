@@ -147,8 +147,6 @@ var (
 	usageIngest       = permission(auth.PermUsageIngest)
 	invoiceRead       = permission(auth.PermInvoiceRead)
 	invoiceWrite      = permission(auth.PermInvoiceWrite)
-	dunningRead       = permission(auth.PermDunningRead)
-	dunningWrite      = permission(auth.PermDunningWrite)
 	apikeyRead        = permission(auth.PermAPIKeyRead)
 	apikeyWrite       = permission(auth.PermAPIKeyWrite)
 )
@@ -350,10 +348,6 @@ var routeTable = map[routeKey]routeDecl{
 	{"POST", "/v1/settings/stripe"}:                 needs(apikeyWrite).withAudit(explicit("tenantstripe.Handler.connect (Log)")),
 	{"DELETE", "/v1/settings/stripe/{mode}"}:        needs(apikeyWrite).withAudit(explicit("tenantstripe.Handler.delete (Log)")),
 	{"PATCH", "/v1/settings/stripe/{mode}/webhook"}: needs(apikeyWrite).withAudit(explicit("tenantstripe.Handler.setWebhook (Log)")),
-	// The account's dunning policy for the request's mode.
-	{"GET", "/v1/dunning/policy"}: needs(dunningRead),
-	{"PUT", "/v1/dunning/policy"}: needs(dunningWrite).withAudit(explicit("dunning.Handler.putPolicy (Log)")),
-	{"GET", "/v1/dunning/stats"}:  needs(dunningRead),
 	// Outbound webhooks.
 	{"GET", "/v1/webhook-endpoints/endpoints"}:                                      needs(apikeyWrite).withPaging(),
 	{"POST", "/v1/webhook-endpoints/endpoints"}:                                     needs(apikeyWrite).withAudit(explicit("webhook.Handler.createEndpoint (Log)")).withShowOnce(),
@@ -469,8 +463,4 @@ var routeTable = map[routeKey]routeDecl{
 	{"GET", "/v1/credits/balance/{customer_id}/live"}: needs(usageIngest),
 	{"GET", "/v1/credits/grants/{customer_id}"}:       needs(customerWrite).withQuery("include_exhausted"),
 	{"GET", "/v1/credits/ledger/{customer_id}"}:       needs(customerWrite).withPaging().withQuery("dir", "entry_type", "sort"),
-
-	// --- dunning runs -------------------------------------------------------
-	{"GET", "/v1/dunning/runs"}:      needs(dunningRead).withPaging().withQuery("invoice_id", "state"),
-	{"GET", "/v1/dunning/runs/{id}"}: needs(dunningRead),
 }

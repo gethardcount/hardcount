@@ -15,8 +15,8 @@ back silently, and what nobody uses is gone.
   work reads one time. In subscriptions: trials, pausing collection, seat
   counts, changes in the middle of a period and spend thresholds are
   removed, and a subscription holds one plan.
-- **After that:** the rest of subscriptions, then invoices, payments,
-  dunning and signing in.
+- **After that:** the rest of subscriptions, then invoices, payments
+  and signing in.
 
 The first items under [Next](#next) are built beside this work, one at a
 time. A release goes out when a part is finished. Where a part holds

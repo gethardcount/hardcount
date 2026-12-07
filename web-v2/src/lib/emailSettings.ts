@@ -39,7 +39,7 @@ export function emailSetupSummary(s: EmailSettingsStatus): EmailSetupSummary {
       state: 'off',
       label: 'Not set up',
       title: "This server can't send email",
-      body: 'Invoices, receipts, payment reminders, password resets and team invites all fail until SMTP_HOST is set on the server.',
+      body: 'Invoices, receipts, payment-failed emails, password resets and team invites all fail until SMTP_HOST is set on the server.',
       missingLinks,
     }
   }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -33,8 +32,8 @@ import (
 //     here goes red;
 //   - settle it with Service.SettleZeroDue (MarkPaid, which does not read the
 //     hold): ..._ChargeHold_SettlesNothing goes red;
-//   - gate the dunning resolve on settled.Status instead of the store's paid
-//     flag: ..._SettledByAnother_ResolvesNothing goes red.
+//   - gate the settle branch on settled.Status instead of the store's paid
+//     flag: ..._SettledByAnother_AnswersAlreadyPaid goes red.
 
 // leaveOpenAtZero puts the invoice where a failed credit-covered settle leaves
 // it: its 5000c covered by credit, nothing due, still finalized and unpaid.
@@ -53,32 +52,12 @@ func leaveOpenAtZero(t *testing.T, db *postgres.DB, invoiceID string) {
 	}
 }
 
-// countingDunning counts the dunning resolutions Collect writes.
-type countingDunning struct {
-	mu          sync.Mutex
-	resolutions []domain.DunningResolution
-}
-
-func (d *countingDunning) ResolveByInvoice(_ context.Context, _, _ string, resolution domain.DunningResolution) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.resolutions = append(d.resolutions, resolution)
-	return nil
-}
-
-func (d *countingDunning) count() int {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return len(d.resolutions)
-}
-
 type openAtZeroRig struct {
 	t        *testing.T
 	db       *postgres.DB
 	ctx      context.Context
 	tenantID string
 	inv      domain.Invoice
-	dunning  *countingDunning
 	h        *invoice.Handler
 }
 
@@ -98,9 +77,8 @@ func newOpenAtZeroRig(t *testing.T, db *postgres.DB, name string, paymentStatus 
 		pg.SetOutboxEnqueuer(webhook.NewOutboxStore(db))
 		store = pg
 	}
-	dunning := &countingDunning{}
-	h := invoice.NewHandler(invoice.NewService(store, nil, tenant.NewSettingsStore(db)), nil, nil, invoice.HandlerDeps{Dunning: dunning})
-	return &openAtZeroRig{t: t, db: db, ctx: ctx, tenantID: tenantID, inv: inv, dunning: dunning, h: h}
+	h := invoice.NewHandler(invoice.NewService(store, nil, tenant.NewSettingsStore(db)), nil, nil, invoice.HandlerDeps{})
+	return &openAtZeroRig{t: t, db: db, ctx: ctx, tenantID: tenantID, inv: inv, h: h}
 }
 
 func (r *openAtZeroRig) invoice() domain.Invoice {
@@ -138,9 +116,6 @@ func TestCollect_OpenAtZero_SettlesWithNoCharge(t *testing.T) {
 			if n := r.paidEvents(); n != 1 {
 				t.Fatalf("%d invoice.paid rows, want 1", n)
 			}
-			if n := r.dunning.count(); n != 1 {
-				t.Fatalf("%d dunning resolutions, want 1", n)
-			}
 
 			rr = postCollect(t, r.h, r.tenantID, r.inv.ID)
 			if rr.Code != http.StatusConflict {
@@ -148,9 +123,6 @@ func TestCollect_OpenAtZero_SettlesWithNoCharge(t *testing.T) {
 			}
 			if n := r.paidEvents(); n != 1 {
 				t.Fatalf("%d invoice.paid rows after collect again, want 1", n)
-			}
-			if n := r.dunning.count(); n != 1 {
-				t.Fatalf("%d dunning resolutions after collect again, want 1", n)
 			}
 		})
 	}
@@ -182,9 +154,6 @@ func TestCollect_OpenAtZero_ChargeHold_SettlesNothing(t *testing.T) {
 			if n := r.paidEvents(); n != 0 {
 				t.Fatalf("%d invoice.paid rows, want 0", n)
 			}
-			if n := r.dunning.count(); n != 0 {
-				t.Fatalf("%d dunning resolutions, want 0", n)
-			}
 			if !holdIsSet(t, db, r.inv.ID) {
 				t.Fatal("Collect cleared the charge hold")
 			}
@@ -192,8 +161,8 @@ func TestCollect_OpenAtZero_ChargeHold_SettlesNothing(t *testing.T) {
 	}
 }
 
-// settledByAnother is the real store, except that another writer (a dunning
-// retry, say) settles the invoice between Collect's read and its settle.
+// settledByAnother is the real store, except that another writer (a second
+// Collect, say) settles the invoice between Collect's read and its settle.
 type settledByAnother struct {
 	*invoice.PostgresStore
 }
@@ -208,7 +177,7 @@ func (s settledByAnother) SettleZeroDue(ctx context.Context, tenantID, id string
 // When another writer settles the invoice first, Collect's settle finds it
 // paid. Collect answers that it is already paid and fires nothing: the
 // writer that settled it owns the effects.
-func TestCollect_OpenAtZero_SettledByAnother_ResolvesNothing(t *testing.T) {
+func TestCollect_OpenAtZero_SettledByAnother_AnswersAlreadyPaid(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	pg := invoice.NewPostgresStore(db)
 	pg.SetOutboxEnqueuer(webhook.NewOutboxStore(db))
@@ -223,8 +192,5 @@ func TestCollect_OpenAtZero_SettledByAnother_ResolvesNothing(t *testing.T) {
 	}
 	if n := r.paidEvents(); n != 1 {
 		t.Fatalf("%d invoice.paid rows, want 1", n)
-	}
-	if n := r.dunning.count(); n != 0 {
-		t.Fatalf("%d dunning resolutions from Collect, want 0", n)
 	}
 }

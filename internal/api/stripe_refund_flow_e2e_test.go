@@ -326,8 +326,8 @@ func (f *refundFlow) timeline(invID string) []map[string]any {
 // made in the Stripe dashboard becomes one issued credit note whose card
 // refund is that refund. Hardcount calls nothing at Stripe for the refund,
 // reverses the tax once, queues payment.refunded_in_stripe once, writes the
-// audit rows, and leaves the invoice paid with no dunning and no credit
-// ledger entry. A Hardcount refund after it is refused up front.
+// audit rows, and leaves the invoice paid with no credit ledger entry. A
+// Hardcount refund after it is refused up front.
 func TestE2E_StripeRefund_RecordedAsCreditNote(t *testing.T) {
 	db, ts, _, register := newRefundServer(t)
 	f := newRefundFlow(t, db, ts, "Refund recorded Co")
@@ -399,8 +399,8 @@ func TestE2E_StripeRefund_RecordedAsCreditNote(t *testing.T) {
 		t.Errorf("credit note tax_transaction_id = %q, want the reversal", got)
 	}
 
-	// The invoice is untouched: paid, nothing due, no notice; no dunning, no
-	// credit ledger entry.
+	// The invoice is untouched: paid, nothing due, no notice; no credit
+	// ledger entry.
 	after := f.invoice(invID)
 	for _, k := range []string{"status", "payment_status", "amount_paid_cents", "amount_due_cents", "total_amount_cents", "paid_at"} {
 		if fmt.Sprint(after[k]) != fmt.Sprint(before[k]) {
@@ -409,9 +409,6 @@ func TestE2E_StripeRefund_RecordedAsCreditNote(t *testing.T) {
 	}
 	if after["attention"] != nil {
 		t.Errorf("attention = %v, want none: the books are right", after["attention"])
-	}
-	if n := flowCount(t, db, `SELECT count(*) FROM invoice_dunning_runs WHERE invoice_id = $1`, invID); n != 0 {
-		t.Errorf("dunning runs: %d, want 0", n)
 	}
 	if n := flowCount(t, db, `SELECT count(*) FROM customer_credit_ledger WHERE customer_id = $1`, f.customerID); n != 0 {
 		t.Errorf("credit ledger entries: %d, want 0", n)

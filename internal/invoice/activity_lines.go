@@ -1,7 +1,6 @@
 package invoice
 
 import (
-	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -122,17 +121,13 @@ func voidedLine(inv domain.Invoice, actor *activity.Actor) activity.Line {
 }
 
 // uncollectibleLine is I-4. writtenOff is the amount the write-off canceled,
-// nil when no record says it. byRecovery is set when payment recovery wrote
-// the invoice off as its final action.
-func uncollectibleLine(inv domain.Invoice, writtenOff *int64, byRecovery bool, actor *activity.Actor) activity.Line {
+// nil when no record says it.
+func uncollectibleLine(inv domain.Invoice, writtenOff *int64, actor *activity.Actor) activity.Line {
 	l := activity.Line{
 		Kind: "invoice.marked_uncollectible", Title: "Invoice marked uncollectible", Tone: activity.ToneWarning, Actor: actor,
 	}
 	if writtenOff != nil {
 		l.Amount = activity.Amount(*writtenOff, inv.Currency)
-	}
-	if byRecovery {
-		l.Detail = append(l.Detail, activity.Text("Payment retries ran out"))
 	}
 	return l
 }
@@ -142,21 +137,11 @@ func cardText(brand, last4 string) string {
 	return strings.TrimPrefix(formatPaymentCardDetail(brand, last4), "via ")
 }
 
-// retriesText is "After 1 retry" / "After 3 retries".
-func retriesText(n int) string {
-	if n == 1 {
-		return "After 1 retry"
-	}
-	return fmt.Sprintf("After %d retries", n)
-}
-
-// paidLine is I-5 and I-6. retries is the payment-recovery attempt count when
-// recovery was running (0 otherwise). note is the reference an operator typed
-// with an offline payment. byNote links the credit note that left nothing due
-// and so marked the invoice paid (ADR-061 amendment 2026-10-19), nil when a
-// payment or credit did: the row names the note, never the retries, which all
-// failed.
-func paidLine(inv domain.Invoice, retries int, note string, actor *activity.Actor, byNote *activity.Part) activity.Line {
+// paidLine is I-5 and I-6. note is the reference an operator typed with an
+// offline payment. byNote links the credit note that left nothing due and so
+// marked the invoice paid (ADR-061 amendment 2026-10-19), nil when a payment
+// or credit did.
+func paidLine(inv domain.Invoice, note string, actor *activity.Actor, byNote *activity.Part) activity.Line {
 	amount := activity.Amount(inv.AmountPaidCents, inv.Currency)
 	if inv.PaidOutOfBand {
 		// "Recorded" is only the timestamp word (ADR-104 Invariant C), and the
@@ -170,13 +155,9 @@ func paidLine(inv domain.Invoice, retries int, note string, actor *activity.Acto
 	l := activity.Line{Kind: "invoice.paid", Title: "Invoice paid", Tone: activity.ToneSuccess, Amount: amount, Actor: actor}
 	if byNote != nil {
 		l.Detail = append(l.Detail, activity.Segment{activity.T("Nothing left due after credit note "), *byNote})
-		retries = 0
 	}
 	if c := cardText(inv.PaymentCardBrand, inv.PaymentCardLast4); c != "" {
 		l.Detail = append(l.Detail, activity.Text(c))
-	}
-	if retries > 0 {
-		l.Detail = append(l.Detail, activity.Text(retriesText(retries)))
 	}
 	if inv.StripePaymentIntentID == "" && inv.CreditsAppliedCents > 0 {
 		l.Detail = append(l.Detail, activity.Text("Paid with credits"))
@@ -185,9 +166,10 @@ func paidLine(inv domain.Invoice, retries int, note string, actor *activity.Acto
 }
 
 // attemptActor names who made a charge attempt, from the attempt's trigger:
-// a dunning retry is always Hardcount's own. Since migration 00189 the attempt
-// row records its actor and Charge now has its own trigger (charge_now), but
-// this line does not read them yet: rows written before then have no actor,
+// a payment retry, made before migration 00278, is always Hardcount's own.
+// Since migration 00189 the attempt row records its actor and Charge now has
+// its own trigger (charge_now), but this line does not read them yet: rows
+// written before then have no actor,
 // and naming one changes what the dashboard shows, which waits for the
 // invoice page's own PR (ADR-128 §5). Until then the other triggers name no
 // one.
@@ -197,10 +179,6 @@ func attemptActor(a domain.InvoiceChargeAttempt) *activity.Actor {
 	}
 	return nil
 }
-
-// kindRetryRefused is the dunning retry row for a charge Stripe refused as
-// below its minimum; renderChargeAttempts lets it tell that charge.
-const kindRetryRefused = "payment_recovery.retry_refused"
 
 // attemptLine is I-7a/b/c: one charge attempt the timeline shows as its own
 // row.
@@ -212,7 +190,7 @@ func attemptLine(a domain.InvoiceChargeAttempt, inv domain.Invoice) activity.Lin
 		l.Problem = activity.DeclineReason(a.DeclineCode, a.ProviderReason)
 	case domain.ChargeAttemptBelowMinimum:
 		// Stripe refused the amount, not the card: a warning, not a failed
-		// payment, with the words the dunning retry row uses.
+		// payment.
 		l.Kind, l.Title, l.Tone = "payment.below_minimum", "Charge refused by Stripe", activity.ToneWarning
 		l.Problem = "The amount is below Stripe's minimum charge. Nothing was charged."
 	case domain.ChargeAttemptUnknown:
@@ -322,197 +300,6 @@ func emailLine(evt EmailEventRow, cn *activity.Part) (activity.Line, bool) {
 		return activity.EmailLine(evt.email(), activity.Segment{*cn})
 	}
 	return activity.EmailLine(evt.email())
-}
-
-// emailClauseOf is a payment-recovery email's one appearance: a clause in the
-// meta of the retry or retries-ran-out row it belongs to.
-func emailClauseOf(evt EmailEventRow) activity.Segment {
-	if c := activity.EmailClause(evt.email()); c != "" {
-		return activity.Text(c)
-	}
-	return nil
-}
-
-// isNoPMRetry reports a retry that charged nothing because there was no
-// card: the cause vocabulary, or the legacy sentinel our own single writer
-// stored before normalization.
-func isNoPMRetry(reason string) bool {
-	return reason == string(domain.DunningCauseNoPaymentMethod) || reason == domain.ErrNoPaymentMethodOnRetry.Error()
-}
-
-// The outcome tokens an escalated event's reason joins with "+"
-// (domain.DunningEscalationOutcome.Reason). Only earlier releases, whose
-// policies could pause collection, wrote tokenSubscriptionPaused; it is kept
-// so their events still read.
-const (
-	tokenSubscriptionPaused   = "subscription_paused"
-	tokenSubscriptionCanceled = "subscription_canceled"
-	tokenInvoiceWrittenOff    = "invoice_marked_uncollectible"
-)
-
-// escalationTokens splits an escalated event's reason into its outcome
-// tokens.
-func escalationTokens(reason string) map[string]bool {
-	out := map[string]bool{}
-	for _, t := range strings.Split(reason, "+") {
-		if t = strings.TrimSpace(t); t != "" {
-			out[t] = true
-		}
-	}
-	return out
-}
-
-// escalationProblem says what exhaustion did, from the outcome tokens.
-// writeOffShown leaves the write-off out when the invoice's own
-// "Invoice marked uncollectible" row already says it.
-func escalationProblem(reason string, writeOffShown bool) string {
-	tokens := escalationTokens(reason)
-	if len(tokens) == 0 {
-		return "Nothing else changes; the invoice stays open."
-	}
-	var parts []string
-	if tokens[tokenSubscriptionPaused] {
-		parts = append(parts, "Collection paused")
-	}
-	if tokens[tokenSubscriptionCanceled] {
-		parts = append(parts, "Subscription canceled")
-	}
-	if tokens[tokenInvoiceWrittenOff] && !writeOffShown {
-		parts = append(parts, "Invoice marked uncollectible")
-	}
-	for t := range tokens {
-		if t != tokenSubscriptionPaused && t != tokenSubscriptionCanceled && t != tokenInvoiceWrittenOff {
-			slog.Warn("invoice timeline: escalated event carries an outcome token with no words", "token", t)
-		}
-	}
-	return strings.Join(parts, " · ")
-}
-
-// recoveryOutcome is a payment-recovery run's end, from the run's resolution
-// column: the one the Dunning page's badge reads, so the two can't disagree.
-func recoveryOutcome(res domain.DunningResolution) (string, activity.Tone, bool) {
-	switch res {
-	case domain.ResolutionPaymentRecovered:
-		return "Invoice paid", activity.ToneSuccess, true
-	case domain.ResolutionInvoiceVoided:
-		return "Invoice voided", activity.ToneNeutral, true
-	case domain.ResolutionInvoiceNotCollectible:
-		return "Invoice marked uncollectible", activity.ToneNeutral, true
-	case domain.ResolutionAmountBelowMinimum:
-		return "Amount below Stripe's minimum charge", activity.ToneWarning, true
-	}
-	return "", activity.ToneNeutral, false
-}
-
-// dunningContext is what a payment-recovery row needs besides its event.
-type dunningContext struct {
-	run domain.InvoiceDunningRun
-	// writeOffShown: the invoice has its own "marked uncollectible" row.
-	writeOffShown bool
-	// email is the payment-recovery email this row carries as a clause.
-	email *EmailEventRow
-	// sub links the subscription an escalation canceled (or, in an earlier
-	// release, paused).
-	sub *activity.Part
-	// resolvedBy is the actor of an operator's resolve, from the run's audit
-	// row; nil when no such row exists.
-	resolvedBy *activity.Actor
-	// invoicePaid: the invoice is paid. A retry that succeeded on a paid
-	// invoice is the recovery itself; on an unpaid one it is the anomaly
-	// I-7c names.
-	invoicePaid bool
-}
-
-// dunningLine is I-14 to I-17, and I-18 for an event type with no writer.
-func dunningLine(evt domain.InvoiceDunningEvent, dc dunningContext) activity.Line {
-	l := activity.Line{Tone: activity.ToneNeutral, Actor: activity.Automatic()}
-	switch evt.EventType {
-	case domain.DunningEventStarted:
-		l.Kind, l.Title = "payment_recovery.started", "Payment recovery started"
-		if evt.Reason == string(domain.DunningCauseNoPaymentMethod) {
-			l.Tone = activity.ToneWarning
-			// True with Stripe connected or not: both reminders ask the
-			// customer to pay the invoice. "Until the customer adds one" was
-			// false without Stripe, where no card can be added (ADR-060
-			// amendment 2026-10-30).
-			l.Problem = "No payment method on file. Reminders ask the customer to pay the invoice."
-		}
-		// After a decline, the Payment failed row above it says why.
-	case domain.DunningEventRetryAttempted:
-		switch {
-		case evt.Reason == "succeeded" && dc.invoicePaid:
-			// The invoice page folds it into "Invoice paid · After N
-			// retries"; the Dunning page, which has no invoice rows, shows
-			// it as the retry that recovered the invoice.
-			l.Kind, l.Title, l.Tone = "payment_recovery.retry_succeeded", fmt.Sprintf("Payment retry %d succeeded", evt.AttemptCount), activity.ToneSuccess
-		case evt.Reason == "succeeded":
-			// A recovery on an invoice that is not marked paid is the
-			// anomaly I-7c names.
-			l.Kind, l.Title, l.Tone = "payment.succeeded", "Payment succeeded", activity.ToneWarning
-			l.Problem = "The invoice is not marked paid yet."
-		case isNoPMRetry(evt.Reason):
-			l.Kind, l.Title, l.Tone = "payment_recovery.retry_not_attempted", fmt.Sprintf("Payment retry %d not attempted", evt.AttemptCount), activity.ToneWarning
-			l.Problem = "No payment method on file"
-		case evt.Reason == domain.DunningRetryReasonCardRefused:
-			l.Kind, l.Title, l.Tone = "payment_recovery.retry_not_attempted", fmt.Sprintf("Payment retry %d not attempted", evt.AttemptCount), activity.ToneWarning
-			l.Problem = "The bank refused this card for good. The customer needs to add a different card."
-		case evt.Reason == domain.DunningRetryReasonNeedsConfirmation:
-			l.Kind, l.Title, l.Tone = "payment_recovery.retry_not_attempted", fmt.Sprintf("Payment retry %d not attempted", evt.AttemptCount), activity.ToneWarning
-			l.Problem = "The bank asked the customer to confirm this payment. They can pay and confirm it on the hosted invoice page."
-		case evt.Reason == domain.DunningRetryReasonBelowMinimum:
-			// Stripe refused the amount, not the card: nothing was charged
-			// and recovery ends on it.
-			l.Kind, l.Title, l.Tone = kindRetryRefused, fmt.Sprintf("Payment retry %d refused by Stripe", evt.AttemptCount), activity.ToneWarning
-			l.Problem = "The amount is below Stripe's minimum charge. Nothing was charged."
-		case evt.Reason == domain.DunningRetryReasonPaymentProcessing:
-			// Stripe has the payment and has not finished it (#1289). Its
-			// outcome is a row of its own: "Payment retry N failed", matched
-			// to its charge attempt, or "Invoice paid".
-			l.Kind, l.Title = "payment_recovery.retry_processing", fmt.Sprintf("Payment retry %d is processing", evt.AttemptCount)
-		default:
-			// A real decline. The attempt row's decline code, when it is
-			// absorbed, replaces this provider text (renderChargeAttempts).
-			l.Kind, l.Title, l.Tone = "payment_recovery.retry_failed", fmt.Sprintf("Payment retry %d failed", evt.AttemptCount), activity.ToneFailure
-			l.Problem = activity.StripWrapper(evt.Reason)
-		}
-		// The attempt's warning email follows its failure, not the processing
-		// row before it.
-		if dc.email != nil && evt.Reason != "succeeded" && evt.Reason != domain.DunningRetryReasonPaymentProcessing {
-			if c := emailClauseOf(*dc.email); c != nil {
-				l.Detail = append(l.Detail, c)
-			}
-		}
-	case domain.DunningEventEscalated:
-		l.Kind, l.Title, l.Tone = "payment_recovery.retries_ran_out", "Payment retries ran out", activity.ToneWarning
-		l.Problem = escalationProblem(evt.Reason, dc.writeOffShown)
-		tokens := escalationTokens(evt.Reason)
-		if dc.sub != nil && (tokens[tokenSubscriptionPaused] || tokens[tokenSubscriptionCanceled]) {
-			l.Detail = append(l.Detail, activity.Segment{*dc.sub})
-		}
-		if dc.email != nil {
-			if c := emailClauseOf(*dc.email); c != nil {
-				l.Detail = append(l.Detail, c)
-			}
-		}
-	case domain.DunningEventResolved:
-		l.Kind, l.Title = "payment_recovery.ended", "Payment recovery ended"
-		// Automatic unless the run's audit trail names an operator's resolve.
-		l.Actor = dc.resolvedBy
-		if l.Actor == nil {
-			l.Actor = activity.Automatic()
-		}
-		if outcome, tone, ok := recoveryOutcome(dc.run.Resolution); ok {
-			l.Detail = append(l.Detail, activity.Text(outcome))
-			l.Tone = tone
-		} else {
-			slog.Warn("invoice timeline: resolved payment-recovery run has a resolution with no words",
-				"run_id", dc.run.ID, "resolution", string(dc.run.Resolution))
-		}
-	default:
-		slog.Warn("invoice timeline: payment-recovery event type with no words", "event_type", string(evt.EventType), "event_id", evt.ID)
-		l.Kind, l.Title = "payment_recovery.updated", "Payment recovery updated"
-	}
-	return l
 }
 
 // humanizeCode turns a provider's snake_case code into plain words:

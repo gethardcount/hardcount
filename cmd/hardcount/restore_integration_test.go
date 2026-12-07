@@ -45,9 +45,9 @@ func pausedBy(t *testing.T, admin *sql.DB, role string) string {
 }
 
 // `hardcount restore begin` marks the database with its anchor, the newest
-// instant the restored data shows Hardcount running, and pauses the two
-// jobs that charge cards, billing and dunning. The anchor is read before
-// the pauses, which clear the heartbeats. A second begin keeps the first
+// instant the restored data shows Hardcount running, and pauses billing, the
+// job that charges cards. The anchor is read before the pause, which clears
+// the heartbeat. A second begin keeps the first
 // marker, even after newer rows arrive, and the catch-up's clear lets
 // serve start.
 func TestRestoreBegin_AnchorPauseAndClear(t *testing.T) {
@@ -56,11 +56,11 @@ func TestRestoreBegin_AnchorPauseAndClear(t *testing.T) {
 	ctx := context.Background()
 	base := time.Date(2026, 10, 19, 3, 0, 0, 0, time.UTC)
 
-	// Billing holds its lease with the newest heartbeat. Dunning's last tick
-	// and the newest webhook are older.
+	// Billing holds its lease with the newest heartbeat. The email outbox's
+	// last tick and the newest webhook are older.
 	mustExec(t, admin, `INSERT INTO leader_leases (role, holder_token, holder_id, acquired_at, heartbeat_at, expires_at, last_tick_ended_at)
 		VALUES ('billing', 1, 'copy-1', $1, $2, $3, $4)`, base.Add(-time.Minute), base.Add(-2*time.Second), base.Add(8*time.Second), base.Add(-time.Hour))
-	mustExec(t, admin, `INSERT INTO leader_leases (role, holder_token, last_tick_ended_at) VALUES ('dunning', 1, $1)`, base.Add(-30*time.Second))
+	mustExec(t, admin, `INSERT INTO leader_leases (role, holder_token, last_tick_ended_at) VALUES ('email_outbox', 1, $1)`, base.Add(-30*time.Second))
 	tenantID := testutil.CreateTestTenant(t, postgres.NewDB(admin, 5*time.Second), "restore-begin")
 	insertWebhookEvent(t, admin, tenantID, "evt_old", base.Add(-10*time.Minute))
 
@@ -72,10 +72,8 @@ func TestRestoreBegin_AnchorPauseAndClear(t *testing.T) {
 	if !m.Anchor.Valid || !m.Anchor.Time.Equal(base.Add(-2*time.Second)) || m.SetBy != "hardcount restore begin" {
 		t.Fatalf("marker %+v, want anchor %s (billing's heartbeat) set by hardcount restore begin", m, base.Add(-2*time.Second))
 	}
-	for _, role := range []string{"billing", "dunning"} {
-		if by := pausedBy(t, admin, role); by != "restore" {
-			t.Fatalf("%s paused by %q, want restore", role, by)
-		}
+	if by := pausedBy(t, admin, "billing"); by != "restore" {
+		t.Fatalf("billing paused by %q, want restore", by)
 	}
 
 	// A newer webhook, then begin again: the first marker stays.
@@ -100,6 +98,28 @@ func TestRestoreBegin_AnchorPauseAndClear(t *testing.T) {
 	}
 }
 
+// A backup from before migration 00278 still has the dunning job, which
+// retries failed payments. Going back to that release restores the backup
+// with this release's marking, then starts the old release on it, so the
+// marking pauses dunning too. The test gives the table that role back.
+func TestRestoreBegin_PausesDunningInABackupFromBefore00278(t *testing.T) {
+	testutil.SetupTestDB(t)
+	admin := testutil.AdminPool(t)
+	mustExec(t, admin, `ALTER TABLE leader_leases DROP CONSTRAINT leader_leases_role_check`)
+	t.Cleanup(func() {
+		mustExec(t, admin, `DELETE FROM leader_leases WHERE role = 'dunning'`)
+		mustExec(t, admin, `ALTER TABLE leader_leases ADD CONSTRAINT leader_leases_role_check CHECK (role = ANY (ARRAY['billing'::text, 'webhook_outbox'::text, 'email_outbox'::text, 'webhook_delivery'::text]))`)
+	})
+	mustExec(t, admin, `INSERT INTO leader_leases (role, holder_token) VALUES ('billing', 1), ('dunning', 1)`)
+
+	if _, err := markRestored(context.Background(), postgres.NewDB(admin, 5*time.Second), "hardcount restore begin", false); err != nil {
+		t.Fatal(err)
+	}
+	if by := pausedBy(t, admin, "dunning"); by != "restore" {
+		t.Fatalf("dunning paused by %q, want restore", by)
+	}
+}
+
 // serve checks the marker only when it starts. So `restore begin` refuses a
 // database a copy of Hardcount is running on: the copy would keep charging,
 // and its lease writes would move the anchor past the backup. A lease
@@ -109,7 +129,7 @@ func TestRestoreBegin_RefusesADatabaseACopyRunsOn(t *testing.T) {
 	admin := testutil.AdminPool(t)
 	ctx := context.Background()
 	mustExec(t, admin, `INSERT INTO leader_leases (role, holder_token, last_tick_ended_at) VALUES ('webhook_outbox', 1, now() - interval '3 seconds')`)
-	mustExec(t, admin, `INSERT INTO leader_leases (role, holder_token) VALUES ('billing', 1), ('dunning', 1)`)
+	mustExec(t, admin, `INSERT INTO leader_leases (role, holder_token) VALUES ('billing', 1)`)
 	owner := postgres.NewDB(admin, 5*time.Second)
 
 	if _, err := markRestored(ctx, owner, "hardcount restore begin", false); !errors.Is(err, errDatabaseServed) {

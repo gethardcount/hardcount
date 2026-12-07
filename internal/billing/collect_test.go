@@ -145,14 +145,14 @@ func TestCollectInvoice(t *testing.T) {
 		}
 	})
 
-	t.Run("decline → flag cleared: dunning is the one retry owner", func(t *testing.T) {
+	t.Run("decline → flag cleared: the sweep never charges it again", func(t *testing.T) {
 		e, invoices, _, inv := collectFixture()
 		e.paymentSetups = &fakePaymentSetups{ready: true, stripeCustomerID: "cus_stripe"}
 		e.charger = &fakeChargerDecline{store: invoices}
 
 		e.CollectInvoice(ctx, "t1", inv.ID, nil)
 		if autoChargePending(t, invoices, inv.ID) {
-			t.Error("a decline hands the invoice to dunning; the sweep must not also retry it")
+			t.Error("a decline leaves the queue: the sweep must not charge the refused card again")
 		}
 	})
 
@@ -226,14 +226,12 @@ func TestCollect_Credits(t *testing.T) {
 		}
 	})
 
-	t.Run("full credit → settled paid, no charge, dunning resolved", func(t *testing.T) {
+	t.Run("full credit → settled paid, no charge", func(t *testing.T) {
 		e, invoices, notifier, inv := collectFixture()
 		e.paymentSetups = &fakePaymentSetups{ready: true, stripeCustomerID: "cus_stripe"}
 		charger := &recordingCharger{}
 		e.charger = charger
 		e.credits = &fakeCreditApplier{inv: invoices, applyCents: 5000}
-		resolver := &recordingDunningResolver{}
-		e.SetDunningResolver(resolver)
 
 		e.CollectInvoice(ctx, "t1", inv.ID, nil)
 		if len(charger.got) != 0 {
@@ -242,9 +240,6 @@ func TestCollect_Credits(t *testing.T) {
 		got, _ := invoices.GetInvoice(ctx, "t1", inv.ID)
 		if got.Status != domain.InvoicePaid || got.AutoChargePending {
 			t.Errorf("invoice = %s pending=%v, want paid and dequeued", got.Status, got.AutoChargePending)
-		}
-		if len(resolver.resolved) != 1 {
-			t.Errorf("credit settle must resolve dunning, got %d", len(resolver.resolved))
 		}
 		if len(notifier.sent) != 0 {
 			t.Errorf("no email on a settled invoice, got %d", len(notifier.sent))
@@ -276,7 +271,6 @@ func TestCollect_ZeroDueSettles(t *testing.T) {
 	ctx := postgres.WithLivemode(context.Background(), false)
 	e, invoices, notifier, inv := collectFixture()
 	invoices.invoices[0].AmountDueCents = 0 // e.g. a credit note covered it
-	e.SetDunningResolver(&recordingDunningResolver{})
 	e.paymentSetups = &fakePaymentSetups{ready: true, stripeCustomerID: "cus_stripe"}
 	charger := &recordingCharger{}
 	e.charger = charger
@@ -356,9 +350,9 @@ func (c refusingCharger) ChargeInvoice(_ context.Context, _ string, inv domain.I
 	return inv, &payment.PaymentError{Message: "No such PaymentMethod"}
 }
 
-// Any DEFINITE failure hands the invoice to dunning, not only a decline with a
-// decline_code: the charger has already marked it failed and started dunning,
-// so the queue flag must not stay set beside it.
+// Any DEFINITE failure takes the invoice out of the queue, not only a decline
+// with a decline_code: the charger has already marked it failed, so the queue
+// flag must not stay set beside it.
 func TestCollect_DefiniteFailureWithoutDeclineCode_ClearsFlag(t *testing.T) {
 	e, invoices, _, inv := collectFixture()
 	e.paymentSetups = &fakePaymentSetups{ready: true, stripeCustomerID: "cus_stripe"}
@@ -369,7 +363,7 @@ func TestCollect_DefiniteFailureWithoutDeclineCode_ClearsFlag(t *testing.T) {
 		t.Errorf("an unusual refusal is surfaced to the caller, got errs=%v", errs)
 	}
 	if autoChargePending(t, invoices, inv.ID) {
-		t.Error("a definite failure must clear the queue flag: dunning owns the retries")
+		t.Error("a definite failure must clear the queue flag: the sweep must not charge it again")
 	}
 }
 
@@ -449,18 +443,18 @@ func (c cardRefusingCharger) ChargeInvoice(_ context.Context, _ string, inv doma
 }
 
 // A card refusal with no decline code is a decline: the charger has already
-// marked the invoice failed and started dunning, so collection returns no
-// error and the queue flag does not stay set beside it.
+// marked the invoice failed, so collection returns no error and the queue
+// flag does not stay set beside it.
 func TestCollect_CardRefusalWithoutDeclineCodeIsADecline(t *testing.T) {
 	e, invoices, _, inv := collectFixture()
 	e.paymentSetups = &fakePaymentSetups{ready: true, stripeCustomerID: "cus_stripe"}
 	e.charger = cardRefusingCharger{store: invoices}
 
 	if _, errs := e.processAutoCharge(postgres.WithLivemode(context.Background(), false), inv, nil); len(errs) != 0 {
-		t.Errorf("errors = %v, want none: a card refusal is dunning's, not an error", errs)
+		t.Errorf("errors = %v, want none: a card refusal is the customer's to fix, not an error", errs)
 	}
 	if autoChargePending(t, invoices, inv.ID) {
-		t.Error("a definite failure must clear the queue flag: dunning owns the retries")
+		t.Error("a definite failure must clear the queue flag: the sweep must not charge it again")
 	}
 }
 

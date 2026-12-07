@@ -57,7 +57,7 @@ const (
 	readNoPermission = `{"error":{"message":"The provided key 'rk_test_****' does not have the required permissions for this endpoint on account 'acct_x'. Having the 'rak_payment_intent_read' permission would allow this request to continue.","type":"invalid_request_error"}}`
 
 	piSucceeded = `{"id":"pi_a","object":"payment_intent","status":"succeeded","created":1760000100,"amount_received":5000,
-		"metadata":{"hardcount_invoice_id":"inv_1","hardcount_purpose":"dunning_retry"},
+		"metadata":{"hardcount_invoice_id":"inv_1","hardcount_purpose":"topup"},
 		"latest_charge":{"id":"ch_a","object":"charge","refunded":false}}`
 	piRefunded = `{"id":"pi_b","object":"payment_intent","status":"succeeded","created":1760000050,"amount_received":5000,
 		"metadata":{"hardcount_invoice_id":"inv_1"},
@@ -88,7 +88,7 @@ func TestGetPaymentIntent_ReadsWhatTheSweepsActOn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.Status != domain.ProviderPISucceeded || a.InvoiceID != "inv_1" || a.Purpose != "dunning_retry" || a.AmountReceivedCents != 5000 || a.CreatedAt != 1760000100 || !a.Charged {
+	if a.Status != domain.ProviderPISucceeded || a.InvoiceID != "inv_1" || a.Purpose != "topup" || a.AmountReceivedCents != 5000 || a.CreatedAt != 1760000100 || !a.Charged {
 		t.Errorf("pi_a = %+v", a)
 	}
 	if q := stub.requests[0].URL.Query(); len(q) != 0 {

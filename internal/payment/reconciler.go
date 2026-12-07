@@ -51,7 +51,7 @@ type ReconcileInvoiceStore interface {
 
 // Settler is the shared payment-settlement primitive (ADR-049): it owns the
 // complete terminal-transition side-effects (mark, card stamp,
-// payment.succeeded/failed event, dunning, customer email) plus the
+// payment.succeeded/failed event, customer email) plus the
 // out-of-order guard. Implemented by *Stripe. The reconciler routes its
 // recovered terminals through it so a dropped-webhook recovery fires the SAME
 // consequences as the webhook — closing the silent-under-collection gap.
@@ -82,7 +82,7 @@ type Reconciler struct {
 	now                 func() time.Time // the cutoffs for stale rows only (when a row counts as stale); no settle writes it
 	breaker             *breaker.Breaker // optional; skip reconcile ticks when breaker is open
 	// settler routes recovered terminals through the shared settlement
-	// primitive so they fire the full side-effects (dunning/event/email).
+	// primitive so they fire the full side-effects (event, email).
 	settler Settler
 	// hostedLedger + hostedReader drive the hosted-page sweep
 	// (reconciler_hosted.go). Nil-tolerant: unwired, that sweep is skipped.
@@ -331,7 +331,7 @@ func (r *Reconciler) reconcileOne(ctx context.Context, inv domain.Invoice) (bool
 			// The charge's own confirm may have landed between the read and
 			// the cancel, as a decline Stripe then let the cancel follow. Read
 			// it again: an answer on it (answered) is recorded as the
-			// decline it was (its code stops dunning re-charging a lost or
+			// decline it was (its code stops Collect re-charging a lost or
 			// stolen card, and the customer is told); none means no bank was
 			// asked, ended with no email.
 			after, err := r.client.GetPaymentIntent(ctx, res.ID)
@@ -374,10 +374,11 @@ func (r *Reconciler) reconcileOne(ctx context.Context, inv domain.Invoice) (bool
 
 // settleDeclined reports a PaymentIntent that asked a bank and took no money
 // (declined, or canceled after a decline) through the settlement primitive,
-// as the webhook does. The PI purpose travels with the report: it decides the
-// customer email (failureEmailSuppressed). The decline code and card ride
+// as the webhook does. The PI purpose travels with the report: it marks a
+// hosted Checkout attempt, which never moves the invoice. The decline code
+// and card ride
 // along (#966): a hard decline the charge response never reported must still
-// stop the next dunning retry from charging that card. So does Stripe's card
+// stop Collect from charging that card. So does Stripe's card
 // message, the customer email's reason, as on the webhook; the "reconciled:"
 // text is the invoice's only.
 func (r *Reconciler) settleDeclined(ctx context.Context, inv domain.Invoice, res PaymentIntentResult) (bool, error) {
@@ -386,7 +387,7 @@ func (r *Reconciler) settleDeclined(ctx context.Context, inv domain.Invoice, res
 
 // endWithoutPayment ends an unknown invoice's attempt whose PaymentIntent
 // took no payment: the invoice goes back where a charge picks it up
-// (EndAttemptWithoutPayment), with no email and no dunning. A write that
+// (EndAttemptWithoutPayment), with no email. A write that
 // fails or does not apply stamps the row with what Stripe showed, so it
 // rotates instead of heading the queue every tick.
 func (r *Reconciler) endWithoutPayment(ctx context.Context, inv domain.Invoice, paymentIntentID, providerStatus, reason string) (bool, error) {
@@ -422,8 +423,8 @@ func (r *Reconciler) recordSync(ctx context.Context, inv domain.Invoice, provide
 
 // settle re-reads the invoice fresh (race guard: a webhook may have settled it
 // during the GetPaymentIntent round-trip) and routes the terminal transition
-// through the settlement primitive so it fires the full side-effects (dunning,
-// event, email, card stamp) — identical to the webhook (ADR-049 Phase 2).
+// through the settlement primitive so it fires the full side-effects (event,
+// email, card stamp) — identical to the webhook (ADR-049 Phase 2).
 // Falls back to legacy bare writes when no settler is wired (test-only).
 func (r *Reconciler) settle(ctx context.Context, inv domain.Invoice, piID string, capturedCents int64, purpose, failMsg string, kind terminalKind, providerStatus, declineCode, declinedCard, cardMessage string) (bool, error) {
 	// Fresh re-read so a webhook that won the race during the round-trip is
@@ -435,7 +436,7 @@ func (r *Reconciler) settle(ctx context.Context, inv domain.Invoice, piID string
 	}
 	// Already settled by another path during the round-trip — the webhook won;
 	// skip to avoid a duplicate receipt (succeeded) or a duplicate
-	// dunning-advance + email (failed).
+	// payment-failed email (failed).
 	if fresh.Status == domain.InvoicePaid ||
 		fresh.PaymentStatus == domain.PaymentSucceeded ||
 		fresh.PaymentStatus == domain.PaymentFailed {

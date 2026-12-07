@@ -19,8 +19,7 @@ import type { AttentionSeverity } from './attentionSeverity';
  * Why an invoice needs your attention now, and what to do about it.
  * Hardcount works it out each time the invoice is read, from the
  * invoice's tax and payment state and related facts (the customer's
- * card, the dunning run, disputes, refunds made in Stripe); it is never
- * stored. The invoice
+ * card, disputes, refunds made in Stripe); it is never stored. The invoice
  * leaves it out when nothing needs attention. `GET /v1/invoices`,
  * `GET /v1/invoices/{id}` and the finalize, retry-tax and
  * rotate-public-token responses carry it; the other invoice responses
@@ -34,7 +33,7 @@ export interface Attention {
      * what happens and what to do. Facts that must show up front
      * follow on more lines, separated by a newline (`\n`), one sentence
      * each and up to two lines in all, such as what happened to the
-     * invoice email on `no_payment_method` and `dunning_exhausted`.
+     * invoice email on `no_payment_method`.
      * The wording can change between releases; switch on
      * `reason` and `code`, not on this text.
      */

@@ -57,7 +57,7 @@ func TestMustValidate_CoversEveryCollaborator(t *testing.T) {
 		// maintainer would, in lockstep with the struct: a change means a
 		// collaborator was added or removed, so update the wiring in wire.go
 		// and this count deliberately.
-		const collaborators = 20
+		const collaborators = 18
 		if nilCount != collaborators {
 			t.Errorf("zero engine names %d nil collaborators, expected %d — Engine's dep set changed; update router wiring + this count deliberately", nilCount, collaborators)
 		}

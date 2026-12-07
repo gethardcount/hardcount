@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -23,13 +22,12 @@ import (
 // (G2 design, approved before go-live). The real trigger: the tenant rolls
 // their Stripe key (the old one now answers 401) or swaps in a restricted key
 // without PaymentIntent write access (403). Before, both read as a definite
-// failure: the invoice marked failed, a dunning attempt used, Stripe's
-// sentence in the customer's email, and on the last attempt the final action.
+// failure: the invoice marked failed and Stripe's sentence in the customer's
+// email.
 //
 // Real Postgres and production wiring: the real Stripe client (only its HTTP
 // replies are canned), the real charger, the real tenantstripe service for
-// the key and its Settings mark, the real dunning service and retry adapter,
-// and the real Collect handler.
+// the key and its Settings mark, and the real Collect handler.
 
 const (
 	keyStripe401 = `{"error":{"message":"Invalid API Key provided: sk_test_****abcd","type":"invalid_request_error"}}`
@@ -69,20 +67,11 @@ func (s *keyStripeStub) set(status int, body string) {
 	s.status, s.body = status, body
 }
 
-// lazyDunningStarter starts dunning on the rig's dunning service, which is
-// built after the charger it retries through.
-type lazyDunningStarter struct{ d *dunningRetryRig }
-
-func (l lazyDunningStarter) StartDunning(ctx context.Context, tenantID, invoiceID, customerID string, cause domain.DunningStartCause) (domain.InvoiceDunningRun, error) {
-	return l.d.svc.StartDunning(ctx, tenantID, invoiceID, customerID, cause)
-}
-
 type keyRefusedRig struct {
-	*dunningRetryRig
-	stub   *keyStripeStub
-	creds  *tenantstripe.Store
-	live   *payment.Stripe
-	setups payment.PaymentSetupStore
+	*hardDeclineRig
+	stub  *keyStripeStub
+	creds *tenantstripe.Store
+	live  *payment.Stripe
 }
 
 // newKeyRefusedRig wires the charger as router.go does, over the real Stripe
@@ -90,8 +79,8 @@ type keyRefusedRig struct {
 // tenant has no key for the mode.
 func newKeyRefusedRig(t *testing.T, name string, connected bool, status int, body string) *keyRefusedRig {
 	t.Helper()
-	d := newDunningRetryRig(t, name)
-	r := &keyRefusedRig{dunningRetryRig: d, stub: &keyStripeStub{status: status, body: body}, creds: tenantstripe.NewStore(d.db)}
+	d := newHardDeclineRig(t, name)
+	r := &keyRefusedRig{hardDeclineRig: d, stub: &keyStripeStub{status: status, body: body}, creds: tenantstripe.NewStore(d.db)}
 	if connected {
 		if _, err := r.creds.Upsert(auth.WithTenantID(d.ctx, d.tenantID), tenantstripe.UpsertInput{
 			TenantID: d.tenantID, Livemode: false, SecretKey: "sk_test_rolled_abcd", PublishableKey: "pk_test_abcd",
@@ -101,10 +90,8 @@ func newKeyRefusedRig(t *testing.T, name string, connected bool, status int, bod
 	}
 	keys := tenantstripe.NewService(r.creds, nil)
 	client := payment.NewLiveStripeClient(payment.NewStripeClientsWithHTTPClient(keys, &http.Client{Transport: r.stub}))
-	r.setups = d.retrier.paymentSetups
-	r.live = payment.NewStripe(client, d.invoices, payment.NewPostgresWebhookStore(d.db), r.setups, lazyDunningStarter{d})
+	r.live = payment.NewStripe(client, d.invoices, payment.NewPostgresWebhookStore(d.db), d.setups)
 	r.live.SetKeyHealth(keys)
-	d.useCharger(r.live)
 	return r
 }
 
@@ -123,7 +110,7 @@ func (r *keyRefusedRig) count(q string, args ...any) int {
 }
 
 // assertNothingWritten checks the invoice is as the refused charge found it,
-// with no attempt row, no hold, no dunning run and no email.
+// with no attempt row, no hold and no email.
 func (r *keyRefusedRig) assertNothingWritten(before domain.Invoice) {
 	r.t.Helper()
 	got := r.invoice(before.ID)
@@ -139,9 +126,6 @@ func (r *keyRefusedRig) assertNothingWritten(before domain.Invoice) {
 	}
 	if at := r.holdAt(before.ID); at != nil {
 		r.t.Errorf("charge hold still set (%v): Collect would be blocked after the key is fixed", *at)
-	}
-	if n := r.count(`SELECT count(*) FROM invoice_dunning_runs WHERE invoice_id = $1`, before.ID); n != 0 {
-		r.t.Errorf("dunning runs = %d, want 0", n)
 	}
 	if n := r.count(`SELECT count(*) FROM email_outbox WHERE tenant_id = $1`, r.tenantID); n != 0 {
 		r.t.Errorf("emails queued = %d, want 0: no customer email for a refused key", n)
@@ -189,7 +173,7 @@ func keyUnusableTotal(t *testing.T, reason string) float64 {
 // is released; Settings shows the refused key; the metric counts it.
 //
 // Mutation seams: drop the 401/403 branch in CreatePaymentIntent → the
-// invoice is failed, has an attempt row and a dunning run. Drop the
+// invoice is failed and has an attempt row. Drop the
 // releaseUnsentHold call → the second claim fails.
 func TestChargeInvoice_RefusedKey_RealPostgres(t *testing.T) {
 	t.Run("401 with a key connected", func(t *testing.T) {
@@ -243,49 +227,6 @@ func TestChargeInvoice_RefusedKey_RealPostgres(t *testing.T) {
 		if got := keyUnusableTotal(t, "not_configured") - before; got != 1 {
 			t.Errorf("hardcount_stripe_key_unusable_total{reason=not_configured} rose by %v, want 1", got)
 		}
-	})
-}
-
-// A dunning retry meets a restricted key (403): the attempt is not counted,
-// no retry event or warning email, and on the last attempt the final action
-// does not run, because no final charge was made.
-//
-// Mutation seam: make StripeKeyError wrap ErrStripeNotConfigured (a
-// *PaymentError) → the retry is counted and the final action runs.
-func TestDunningRetry_RefusedKey_NotCounted(t *testing.T) {
-	t.Run("an ordinary attempt", func(t *testing.T) {
-		r := newKeyRefusedRig(t, "Key Refused Retry", true, http.StatusForbidden, keyStripe403)
-		custID := r.customerWithCard("keyretry", "pm_keyretry")
-		inv := r.dunnedInvoice(custID, "INV-KEY-RETRY")
-		before := r.dueRun(inv.ID, custID, 1)
-
-		r.tick()
-		if n := r.stub.count(); n != 1 {
-			t.Fatalf("Stripe received %d creates, want 1", n)
-		}
-		r.assertNotCounted(before)
-		if at := r.holdAt(inv.ID); at != nil {
-			t.Errorf("charge hold still set (%v) after a refused key", *at)
-		}
-		if got := r.invoice(inv.ID); got.LastPaymentError != inv.LastPaymentError || got.ChargeAttemptSeq != inv.ChargeAttemptSeq {
-			t.Errorf("invoice error %q seq %d, want unchanged %q seq %d", got.LastPaymentError, got.ChargeAttemptSeq, inv.LastPaymentError, inv.ChargeAttemptSeq)
-		}
-	})
-
-	t.Run("the last attempt", func(t *testing.T) {
-		r := newKeyRefusedRig(t, "Key Refused Final", true, http.StatusForbidden, keyStripe403)
-		custID := r.customerWithCard("keyfinal", "pm_keyfinal")
-		inv := r.dunnedInvoice(custID, "INV-KEY-FINAL")
-		before := r.dueRun(inv.ID, custID, r.policy.Retries()-1)
-
-		r.tick()
-		if got := r.invoice(inv.ID); got.Status != domain.InvoiceFinalized {
-			t.Errorf("invoice %s, want finalized: the final action ran after a refused key", got.Status)
-		}
-		if evs := r.events(before.ID, domain.DunningEventEscalated); len(evs) != 0 {
-			t.Errorf("escalated events %+v, want none", evs)
-		}
-		r.assertNotCounted(before)
 	})
 }
 

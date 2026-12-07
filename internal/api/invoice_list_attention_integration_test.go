@@ -13,7 +13,6 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/dunning"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/paymentmethods"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
@@ -36,9 +35,9 @@ func (c *tenantTxCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQue
 
 // Issue #1142: GET /v1/invoices took ~110 ms for 25 rows because every row
 // read its own attention facts (payment setup, Stripe credentials, and for
-// unpaid rows customer, dunning run, payment page), each its own
-// transaction. Real Postgres, production wiring (router.go): the page now
-// costs the same number of transactions at 7 rows as at 47, and every
+// unpaid rows customer and payment page), each its own transaction. Real
+// Postgres, production wiring (router.go): the page now costs the same number
+// of transactions at 6 rows as at 46, and every
 // batched fact still reaches its row's banner, the same banner Get shows.
 func TestInvoiceList_AttentionCostIsPerPage_RealStore(t *testing.T) {
 	db := testutil.SetupTestDB(t)
@@ -104,12 +103,6 @@ func TestInvoiceList_AttentionCostIsPerPage_RealStore(t *testing.T) {
 	noCardEmail := newInvoice("nocard-email", newCustomer("nocard-email", "nocard@acme.test", false), "", domain.InvoiceFinalized, domain.PaymentPending)
 	noCardNoEmail := newInvoice("nocard-noemail", newCustomer("nocard-noemail", "", false), "", domain.InvoiceFinalized, domain.PaymentPending)
 
-	escalatedCust := newCustomer("escalated", "esc@acme.test", false)
-	escalated := newInvoice("escalated", escalatedCust, "", domain.InvoiceFinalized, domain.PaymentPending)
-	exec(`INSERT INTO dunning_policies (id, tenant_id, retry_days) VALUES ('hc_dpol_1142', $1, '[3, 3, 3]')`, tenantID)
-	exec(`INSERT INTO invoice_dunning_runs (id, tenant_id, invoice_id, customer_id, state, attempt_count, last_attempt_at, resolved_at, resolution)
-		VALUES ('hc_drun_1142', $1, $2, $3, 'escalated', 3, now(), now(), 'retries_exhausted')`, tenantID, escalated, escalatedCust)
-
 	pageOpen := newInvoice("page", newCustomer("page", "page@acme.test", false), "", domain.InvoiceFinalized, domain.PaymentPending)
 	exec(`INSERT INTO checkout_sessions (id, tenant_id, invoice_id, livemode, amount_cents, currency, status)
 		VALUES ($1, $2, $3, false, 5000, 'USD', 'open')`, postgres.NewID("hc_cks"), tenantID, pageOpen)
@@ -127,7 +120,6 @@ func TestInvoiceList_AttentionCostIsPerPage_RealStore(t *testing.T) {
 		pms:       paymentmethods.NewService(paymentmethods.NewPostgresStore(traced), nil, nil),
 	})
 	svc.SetCustomerReader(custStore)
-	svc.SetDunningRunReader(dunning.NewPostgresStore(traced))
 	svc.SetSubscriptionReader(subscription.NewPostgresStore(traced))
 	svc.SetPaymentPageReader(invStore)
 	svc.SetStripeChecker(stripeConnectedForTest{connected: true})
@@ -162,7 +154,6 @@ func TestInvoiceList_AttentionCostIsPerPage_RealStore(t *testing.T) {
 		scheduled:     "payment.scheduled",         // ready card, queued at finalize: payment readiness
 		noCardEmail:   "payment.no_payment_method", // no card
 		noCardNoEmail: "payment.no_payment_method", // no card
-		escalated:     "payment.dunning_exhausted", // escalated run: dunning
 		pageOpen:      "payment.page_open",         // live checkout: payment pages
 		paid:          "",                          // settled: no banner
 	} {
@@ -203,8 +194,8 @@ func TestInvoiceList_AttentionCostIsPerPage_RealStore(t *testing.T) {
 			smallTx, len(rows), bigTx, len(bigRows))
 	}
 	// List (1) + readiness (customers, payment methods: 2) + email (1) +
-	// dunning (1) + payment pages (1).
-	if bigTx > 6 {
-		t.Errorf("tenant transactions for a %d-row page = %d, want <= 6", len(bigRows), bigTx)
+	// payment pages (1).
+	if bigTx > 5 {
+		t.Errorf("tenant transactions for a %d-row page = %d, want <= 5", len(bigRows), bigTx)
 	}
 }

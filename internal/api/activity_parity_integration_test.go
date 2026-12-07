@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http/httptest"
 	"reflect"
@@ -188,9 +187,4 @@ func summaries(lines []map[string]any) []string {
 		out = append(out, s+" | "+strings.Join(meta, " · "))
 	}
 	return out
-}
-
-func mustJSON(v any) string {
-	b, _ := json.MarshalIndent(v, "", "  ")
-	return string(b)
 }

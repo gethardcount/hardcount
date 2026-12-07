@@ -74,9 +74,7 @@ type PaymentSetupGetter interface {
 //     their actor (ADR-128 rule 4): lifecycle rows are derived from invoice
 //     state columns, so their actor lives only in the audit log;
 //   - a credit note's rows (resource "credit_note") give its issue actor
-//     and a failed refund's provider reason;
-//   - a payment-recovery run's rows (resource "dunning_run") give the
-//     actor of an operator's resolve.
+//     and a failed refund's provider reason.
 //
 // Exact keys only (action + the frozen-vocabulary metadata
 // discriminator), never a time-window match. Consumer-defined; backed by
@@ -116,19 +114,6 @@ type PaymentCanceler interface {
 	ExpireCheckoutSessions(ctx context.Context, tenantID string, inv domain.Invoice)
 }
 
-// DunningResolver resolves active dunning runs when an invoice is voided or
-// paid: Service.AfterVoid on every void, and this handler on a write-off or
-// an offline payment.
-type DunningResolver interface {
-	ResolveByInvoice(ctx context.Context, tenantID, invoiceID string, resolution domain.DunningResolution) error
-}
-
-// DunningTimelineFetcher fetches dunning data for payment timeline.
-type DunningTimelineFetcher interface {
-	ListRunsByInvoice(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceDunningRun, error)
-	ListEvents(ctx context.Context, tenantID, runID string) ([]domain.InvoiceDunningEvent, error)
-}
-
 // EmailSender sends invoice-related emails. ctx must carry livemode
 // (set by auth middleware) so the underlying enqueue / brand lookup
 // stamps the right tenant_settings + email_outbox row.
@@ -166,10 +151,6 @@ type EmailEventRow struct {
 	EmailType string
 	Status    string // pending / dispatched / failed / skipped
 	To        string // resolved from payload
-	// AttemptNumber pairs a dunning_warning email with the retry
-	// attempt it warns about (payload attempt_number = run.AttemptCount
-	// at send time). 0 for non-dunning types and legacy rows.
-	AttemptNumber int
 	// Trigger names why the row was enqueued (payload trigger), for
 	// types where two visually-identical rows can share one invoice: a
 	// card-update email sent before migration 00274 (finalize_no_pm /
@@ -220,23 +201,21 @@ var validRefundReasons = map[string]bool{
 }
 
 type Handler struct {
-	svc             *Service
-	customers       CustomerGetter
-	settings        TenantSettingsReader
-	creditNotes     CreditNoteLister
-	pdfCreditNotes  IssuedCreditNoteLister
-	charger         PaymentCharger
-	paymentSetups   PaymentSetupGetter
-	dunning         DunningResolver
-	emailEvents     EmailEventLister
-	topupGrants     TopupGrantReader
-	dunningTimeline DunningTimelineFetcher
-	emailSender     EmailSender
-	refundIssuer    RefundIssuer
-	auditLogger     auditWriter
-	auditStamps     AuditStampFetcher
-	subscriptions   SubscriptionLabeler
-	collector       Collector
+	svc            *Service
+	customers      CustomerGetter
+	settings       TenantSettingsReader
+	creditNotes    CreditNoteLister
+	pdfCreditNotes IssuedCreditNoteLister
+	charger        PaymentCharger
+	paymentSetups  PaymentSetupGetter
+	emailEvents    EmailEventLister
+	topupGrants    TopupGrantReader
+	emailSender    EmailSender
+	refundIssuer   RefundIssuer
+	auditLogger    auditWriter
+	auditStamps    AuditStampFetcher
+	subscriptions  SubscriptionLabeler
+	collector      Collector
 	// emailConfigured is whether this server can send email (SMTP_HOST set).
 	// Sends are queued, so a queued email on a server with no SMTP fails
 	// later, out of the operator's sight. The send and resend actions refuse
@@ -259,23 +238,19 @@ type HandlerDeps struct {
 	IssuedCreditNotes IssuedCreditNoteLister
 	Charger           PaymentCharger
 	PaymentSetups     PaymentSetupGetter
-	Dunning           DunningResolver
-	DunningTimeline   DunningTimelineFetcher
 	RefundIssuer      RefundIssuer
 }
 
 func NewHandler(svc *Service, customers CustomerGetter, settings TenantSettingsReader, deps HandlerDeps) *Handler {
 	return &Handler{
-		svc:             svc,
-		customers:       customers,
-		settings:        settings,
-		creditNotes:     deps.CreditNotes,
-		pdfCreditNotes:  deps.IssuedCreditNotes,
-		charger:         deps.Charger,
-		paymentSetups:   deps.PaymentSetups,
-		dunning:         deps.Dunning,
-		dunningTimeline: deps.DunningTimeline,
-		refundIssuer:    deps.RefundIssuer,
+		svc:            svc,
+		customers:      customers,
+		settings:       settings,
+		creditNotes:    deps.CreditNotes,
+		pdfCreditNotes: deps.IssuedCreditNotes,
+		charger:        deps.Charger,
+		paymentSetups:  deps.PaymentSetups,
+		refundIssuer:   deps.RefundIssuer,
 	}
 }
 
@@ -303,7 +278,7 @@ func (h *Handler) SetCollector(c Collector) { h.collector = c }
 // SetEmailEvents wires the email_outbox lister used by the timeline
 // to surface customer-notification events. Optional — when nil, the
 // timeline omits the email rows but the rest of it (lifecycle,
-// charge attempts, credit notes, dunning) renders unchanged.
+// charge attempts, credit notes) renders unchanged.
 func (h *Handler) SetEmailEvents(lister EmailEventLister) {
 	h.emailEvents = lister
 }
@@ -337,10 +312,7 @@ func (h *Handler) Routes() chi.Router {
 	// out-of-band collection. Stripe's equivalent is the
 	// paid_out_of_band=true flag on POST /v1/invoices/{id}/pay.
 	r.Post("/{id}/record-payment", h.recordOfflinePayment)
-	// Stripe-parity uncollectible mark — operator-driven path. The
-	// dunning automation reaches this same service method via the
-	// mark_uncollectible final-action; this endpoint lets the
-	// operator do it directly without waiting for retries.
+	// Stripe-parity uncollectible mark, the operator's write-off.
 	r.Post("/{id}/mark-uncollectible", h.markUncollectible)
 	r.Get("/{id}/payment-timeline", h.paymentTimeline)
 	r.Get("/{id}/unused-credit", h.unusedCredit)
@@ -610,7 +582,7 @@ func (h *Handler) void(w http.ResponseWriter, r *http.Request) {
 
 	// Service.Void is the whole void: the status flip, the credit reversal,
 	// the audit row and invoice.voided in one transaction, then AfterVoid's
-	// legs (stop collection at Stripe, tax reversal, close the dunning run),
+	// legs (stop collection at Stripe, tax reversal),
 	// the same for every void path.
 	inv, err := h.svc.Void(r.Context(), tenantID, id)
 	if err != nil {
@@ -621,10 +593,7 @@ func (h *Handler) void(w http.ResponseWriter, r *http.Request) {
 }
 
 // markUncollectible is the operator's bad-debt write-off. The write and its
-// event happen in invoice.Service.MarkUncollectible, the writer dunning's
-// final action uses too. This handler also closes the invoice's dunning run,
-// open or escalated, as invoice_not_collectible, so retries stop at once
-// (Stripe and Recurly stop dunning on a write-off too).
+// event happen in invoice.Service.MarkUncollectible.
 func (h *Handler) markUncollectible(w http.ResponseWriter, r *http.Request) {
 	if !respond.NoBody(w, r) {
 		return
@@ -643,17 +612,6 @@ func (h *Handler) markUncollectible(w http.ResponseWriter, r *http.Request) {
 	// used to live here — added under the mistaken belief no row existed — made
 	// every operator mark-uncollectible produce TWO identical audit rows.
 
-	// Close the invoice's dunning run. Best-effort: the write-off has
-	// committed, so a failure is logged. An active run then closes at its next
-	// retry; an escalated one stays escalated, which beside a written-off
-	// invoice is how a write-off policy ends too and needs nothing.
-	if h.dunning != nil {
-		if err := h.dunning.ResolveByInvoice(r.Context(), tenantID, id, domain.ResolutionInvoiceNotCollectible); err != nil {
-			slog.WarnContext(r.Context(), "the invoice is written off but closing its dunning run failed; an active run closes at its next retry; an escalated one stays escalated, which beside a written-off invoice needs nothing",
-				"invoice_id", id, "error", err)
-		}
-	}
-
 	respond.JSON(w, r, http.StatusOK, inv)
 }
 
@@ -671,8 +629,7 @@ type RecordPaymentInput struct {
 // Amount is implicit (full amount_due); partial payments deferred to
 // when a customer asks. paid_at is the request's time.
 //
-// The service closes the invoice's dunning run and expires its open
-// Checkout page after the commit.
+// The service expires the invoice's open Checkout page after the commit.
 func (h *Handler) recordOfflinePayment(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 	id := chi.URLParam(r, "id")
@@ -869,7 +826,7 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 
 	// Per-invoice charge lease (2026-07-21 snapshot-race audit): manual
 	// collect was the one charge initiator outside the mutual-exclusion
-	// ring — a concurrent sweep/dunning charge, or a credit apply landing
+	// ring — a concurrent sweep charge, or a credit apply landing
 	// between the read above and the charge below, meant a double charge
 	// or an overcharge at the stale pre-credit amount. The claim's CAS
 	// re-asserts the chargeable predicate against committed truth.
@@ -896,8 +853,8 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 	// zero-due branch below, whose whole premise is "settle without a card
 	// charge", was unreachable without one.
 	//
-	// Bad-debt recovery is where that bites hardest: goodwill credit issued
-	// during dunning is exactly how a written-off invoice gets covered, and the
+	// Bad-debt recovery is where that bites hardest: goodwill credit is
+	// exactly how a written-off invoice gets covered, and the
 	// customer who was written off is the least likely to have a working card
 	// on file.
 	inv, err = h.svc.ApplyCreditBalance(r.Context(), tenantID, id)
@@ -926,14 +883,9 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 			respond.FromError(w, r, collectUnavailable(respond.ConcurrentChangeAsConflict(r, serr)), "invoice")
 			return
 		}
-		// A credit-paid invoice is recovered exactly as a card-paid one is, so
-		// its dunning run closes the same way. Without this the run stayed
-		// active at $0: a no-card run's next retry is days away and
-		// the dunning tick only touches due runs. SettleZeroDue can return the
-		// invoice unsettled (not finalized, or no longer pending); a run on an
-		// unpaid invoice stays open.
+		// SettleZeroDue can return the invoice unsettled (not finalized, or
+		// no longer pending); only a settle this call made is audited.
 		if settled.Status == domain.InvoicePaid {
-			h.resolveDunningRecovered(r.Context(), tenantID, id)
 			h.auditNoChargeCollect(r.Context(), tenantID, settled, "credit")
 		}
 		respond.JSON(w, r, http.StatusOK, settled)
@@ -949,7 +901,7 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if ps.SetupStatus != domain.PaymentSetupReady || ps.StripeCustomerID == "" {
-		// Provably pre-Stripe — free the lease so sweep/dunning aren't
+		// Provably pre-Stripe — free the lease so the sweep isn't
 		// locked out for the window. Any credit already applied STAYS applied:
 		// it was legitimately owed to this invoice, and amount_due is now
 		// correct for whatever settles it later.
@@ -961,7 +913,6 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 	// A card the bank refused for good on this invoice (lost, stolen and the
 	// rest of domain.IsHardDecline, #966) is not charged again: the charge
 	// cannot succeed, and the card networks charge merchants for retrying it.
-	// Dunning retries already skip it; Collect used to charge it anyway.
 	// Provably pre-Stripe, so the hold is released. A read error refuses too:
 	// "no refusal" is not known.
 	refusedCode, err := h.svc.CardRefusedForGood(r.Context(), tenantID, id, ps.StripePaymentMethodID)
@@ -995,18 +946,6 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 		}
 		respond.FromError(w, r, err, "payment")
 		return
-	}
-
-	// A paid invoice ends its dunning run as recovered. Only a paid one: the
-	// charge also returns without an error when Stripe is still processing
-	// the payment, or when another writer settled the invoice first. A
-	// processing payment keeps its run. Its settle resolves the run if it
-	// succeeds, and the run continues on its schedule if it fails; resolving
-	// it here would leave a payment that later fails with no dunning run.
-	// For a paid invoice this is a second try: the settle has already
-	// resolved the run, best effort.
-	if charged.Status == domain.InvoicePaid {
-		h.resolveDunningRecovered(r.Context(), tenantID, id)
 	}
 
 	// Explicit audit row for the money-movement action — "Collected payment on
@@ -1120,8 +1059,8 @@ func collectUnavailable(err error) error {
 // due. A credit-covered settle that failed after its credit was applied
 // leaves one. No charge is sent, so it takes no charge claim: the settle
 // re-reads the invoice under its row lock and refuses while a charge hold is
-// set. The dunning resolve and the audit row fire only when this call
-// settled the invoice; a writer that settled it first owns them.
+// set. The audit row is written only when this call settled the invoice; a
+// writer that settled it first owns it.
 func (h *Handler) collectNothingDue(w http.ResponseWriter, r *http.Request, tenantID, id string) {
 	settled, paid, err := h.svc.SettleZeroDueWithoutClaim(r.Context(), tenantID, id)
 	if err != nil {
@@ -1147,7 +1086,6 @@ func (h *Handler) collectNothingDue(w http.ResponseWriter, r *http.Request, tena
 		respond.FromError(w, r, errNoAmountDue, "invoice")
 		return
 	}
-	h.resolveDunningRecovered(r.Context(), tenantID, id)
 	// "nothing_due": nothing was left to pay when Collect ran, so Collect
 	// applied no credit itself. credits_applied_cents shows what covered it.
 	h.auditNoChargeCollect(r.Context(), tenantID, settled, "nothing_due")
@@ -1177,20 +1115,6 @@ func (h *Handler) releaseCollectHold(ctx context.Context, tenantID, invoiceID st
 	if err := h.svc.ReleaseChargeClaim(ctx, tenantID, invoiceID, hold); err != nil {
 		slog.WarnContext(ctx, "collect payment: releasing the charge hold failed — the invoice waits for the stale-hold sweep",
 			"invoice_id", invoiceID, "error", err)
-	}
-}
-
-// resolveDunningRecovered closes the invoice's active dunning run, if any, as
-// payment_recovered after collect settled it, whether by card or from credit.
-// Best-effort: the payment has already committed, so a failure is logged: an
-// active run closes at its next retry; an escalated one stays open until
-// resolved by hand (runbook: Force-resolve a stuck dunning run).
-func (h *Handler) resolveDunningRecovered(ctx context.Context, tenantID, invoiceID string) {
-	if h.dunning == nil {
-		return
-	}
-	if err := h.dunning.ResolveByInvoice(ctx, tenantID, invoiceID, domain.ResolutionPaymentRecovered); err != nil {
-		slog.WarnContext(ctx, "failed to resolve dunning after collect payment", "invoice_id", invoiceID, "error", err)
 	}
 }
 
@@ -1341,20 +1265,13 @@ func (h *Handler) retryTax(w http.ResponseWriter, r *http.Request) {
 }
 
 // Causal tie-ranks for same-instant timeline cascades (one action's
-// writes share its instant, such as a card-less finalize and the dunning
-// start it causes; the rank encodes their causal order so ties never
+// writes share its instant, such as a finalize and the charge it causes;
+// the rank encodes their causal order so ties never
 // render effect-before-cause). Gaps left for future event kinds.
 const (
-	rankInvoiceCreated   = 10
-	rankInvoiceFinalized = 20
-	// A charge attempt CAUSES the dunning campaign that follows it, so a
-	// same-instant decline must sort above "Payment recovery started"
-	// (ADR-103 — with one payment owner the two are separate rows, and
-	// effect-before-cause would be visible).
+	rankInvoiceCreated    = 10
+	rankInvoiceFinalized  = 20
 	rankChargeAttempt     = 25
-	rankDunningStarted    = 30 // dunning_started, retry_scheduled
-	rankRetryAttempted    = 40
-	rankEscalated         = 50
 	rankLifecycleTerminal = 60 // paid / voided / uncollectible
 	// A top-up's credit is added by its payment, in the same transaction.
 	rankCreditAdded = 61
@@ -1366,24 +1283,10 @@ const (
 	rankStripeRefund = 72
 	// A dispute opens after the payment it disputes, and closes after it
 	// opened.
-	rankDisputeOpened   = 74
-	rankDisputeClosed   = 76
-	rankDunningResolved = 80
-	rankEmail           = 90 // last: an email follows the event it announces (ADR-104)
+	rankDisputeOpened = 74
+	rankDisputeClosed = 76
+	rankEmail         = 90 // last: an email follows the event it announces (ADR-104)
 )
-
-func dunningEventRank(eventType domain.DunningEventType) int {
-	switch eventType {
-	case domain.DunningEventRetryAttempted:
-		return rankRetryAttempted
-	case domain.DunningEventEscalated:
-		return rankEscalated
-	case domain.DunningEventResolved:
-		return rankDunningResolved
-	default: // dunning_started, retry_scheduled, future kinds
-		return rankDunningStarted
-	}
-}
 
 // lifecycleAuditRows joins an invoice's audit entries to the lifecycle
 // event types they transition (ADR-104 Invariant A, corrected boundary №2;
@@ -1438,17 +1341,17 @@ type TimelineEvent struct {
 	// FULL-PRECISION source instant (the serialized Timestamp truncates
 	// to seconds — sorting it inverted same-second pairs, the 2026-07-19
 	// subscription-timeline class). tieRank orders true same-instant
-	// cascades causally: one action's writes share its instant (a final
-	// retry's escalation and the write-off it causes), and source-major
-	// insertion rendered "Marked uncollectible" above the escalation
-	// that caused it. See sortInvoiceTimeline.
+	// cascades causally: one action's writes share its instant (a failed
+	// charge and the payment-failed email it causes), and source-major
+	// insertion rendered the email above the charge that caused it. See
+	// sortInvoiceTimeline.
 	// ID is a stable per-row key for the SPA. Source rows use their own
-	// row id (outbox id, attempt id, dunning event id, credit-note id);
+	// row id (outbox id, attempt id, credit-note id);
 	// synthesized lifecycle rows derive a deterministic one from the
 	// invoice id + kind. Composite timestamp keys collided the moment
 	// rows shared an instant (ADR-104).
 	ID              string `json:"id"`
-	Source          string `json:"source"` // "stripe" / "dunning" / "lifecycle" / "email" / "credit_note" / "dispute" / "stripe_refund"
+	Source          string `json:"source"` // "stripe" / "lifecycle" / "email" / "credit_note" / "dispute" / "stripe_refund"
 	EventType       string `json:"event_type"`
 	Status          string `json:"status"`
 	Description     string `json:"description"`
@@ -1456,24 +1359,19 @@ type TimelineEvent struct {
 	AmountCents     *int64 `json:"amount_cents,omitempty"`
 	Currency        string `json:"currency,omitempty"`
 	PaymentIntentID string `json:"payment_intent_id,omitempty"`
-	AttemptCount    int    `json:"attempt_count,omitempty"`
 	sortAt          time.Time
 	tieRank         int
 	// Detail is a sub-line rendered beneath the row's main
 	// description. Used today on invoice.paid for the payment
 	// instrument ("via Visa •••• 4242"); generic enough that
-	// future event types can attach their own context (e.g.
-	// "after 3 retry attempts" on the same row in the dunning-
-	// recovered case). Empty = no sub-line. ADR-020.
+	// future event types can attach their own context. Empty = no
+	// sub-line. ADR-020.
 	Detail string `json:"detail,omitempty"`
 	// Line is the row as the activity line standard words it (ADR-128).
 	// Description, Detail, Error, Status, AmountCents and Currency above
 	// are filled from it (fillFromLine), so a client that reads only the
 	// older fields shows the same words.
 	Line activity.Line `json:"line"`
-	// dunningEventID is the payment-recovery event a row tells; empty on
-	// every other row. RecoveryRunLines keys the Dunning page's lines by it.
-	dunningEventID string
 }
 
 // fillFromLine stamps the line's id and time and copies its words into the
@@ -1494,66 +1392,31 @@ func (e *TimelineEvent) fillFromLine() {
 	}
 }
 
-func piFromEventMetadata(meta map[string]any) string {
-	pi, _ := meta["payment_intent_id"].(string)
-	return pi
-}
-
 // renderChargeAttempts renders the charge-attempt facts — the single
 // source of payment rows on the timeline (ADR-103).
 //
-// Exactly three suppressions, all exact-keyed, no heuristics:
-//
-//   - a dunning row already carrying this attempt's PaymentIntent
-//     absorbs it: the campaign row ("Payment retry 2 failed" with
-//     its cause subline) is the richer telling of the same charge, and
-//     it lifts the attempt's provider reason + amount onto itself;
-//   - a SUCCEEDED attempt on a paid invoice defers to the "Invoice
-//     paid" lifecycle row. That row is the superset — an invoice can
-//     also become paid with no charge at all (credits, an offline
-//     payment, a $0 total) — so it owns the success story;
-//   - a dunning retry's below-minimum attempt defers to the retry's own
-//     row ("Payment retry N refused by Stripe"). Stripe made no
-//     PaymentIntent to key on, but a run ends at its one below-minimum
-//     retry, so each run has at most one such row and one such attempt:
-//     as many of these attempts are absorbed as there are rows, and one
-//     renders for each row that is missing.
+// One suppression: a SUCCEEDED attempt on a paid invoice defers to the
+// "Invoice paid" lifecycle row. That row is the superset — an invoice can
+// also become paid with no charge at all (credits, an offline payment, a $0
+// total) — so it owns the success story.
 //
 // `pending` attempts never render (in flight; the attention banner owns
 // that), and a succeeded attempt on a NOT-paid invoice does render —
 // that shape is an anomaly worth seeing.
 func renderChargeAttempts(events []TimelineEvent, attempts []domain.InvoiceChargeAttempt, inv domain.Invoice) []TimelineEvent {
-	dunningIdxByPI := recoveryRowsByPI(events)
-	retryRefusedRows := 0
-	for _, e := range events {
-		if e.Line.Kind == kindRetryRefused {
-			retryRefusedRows++
-		}
-	}
 	sawSucceeded := false
 	for _, a := range attempts {
 		if a.Outcome == domain.ChargeAttemptSucceeded {
 			sawSucceeded = true
 		}
 		switch a.Outcome {
-		case domain.ChargeAttemptFailed, domain.ChargeAttemptUnknown:
-		case domain.ChargeAttemptBelowMinimum:
-			if a.Trigger == domain.ChargeTriggerDunningRetry && retryRefusedRows > 0 {
-				retryRefusedRows--
-				continue
-			}
+		case domain.ChargeAttemptFailed, domain.ChargeAttemptUnknown, domain.ChargeAttemptBelowMinimum:
 		case domain.ChargeAttemptSucceeded:
 			if inv.PaidAt != nil {
 				// The paid lifecycle row owns this success's story.
 				continue
 			}
 		default: // pending
-			continue
-		}
-		// The dunning row tells this charge better — hand it the
-		// provider facts and drop the attempt row.
-		if idx, ok := dunningIdxByPI[a.StripePaymentIntentID]; ok && a.StripePaymentIntentID != "" {
-			liftAttempt(&events[idx], a, inv)
 			continue
 		}
 		events = append(events, chargeAttemptRow(a, inv))
@@ -1681,12 +1544,6 @@ func metaNumber(m map[string]any, key string) (int64, bool) {
 	return 0, false
 }
 
-// dunningRunEvents is one payment-recovery run and its events.
-type dunningRunEvents struct {
-	run    domain.InvoiceDunningRun
-	events []domain.InvoiceDunningEvent
-}
-
 func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	tenantID := auth.TenantID(ctx)
@@ -1711,8 +1568,8 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 
 	// Lane-degradation disclosure (2026-07-19 audit, finding 4): a
 	// side-lane fetch failure used to be swallowed (`if err == nil`) — the
-	// lane silently vanished, and a timeline missing its dunning rows is
-	// indistinguishable from an invoice that never saw dunning. The core
+	// lane silently vanished, and a timeline missing its email rows is
+	// indistinguishable from an invoice that never sent one. The core
 	// lifecycle rows come from the invoice row itself (a failure there
 	// 500s above); side lanes degrade LOUDLY instead: named in `degraded`,
 	// logged, and bannered by the UI. `truncated` discloses the one capped
@@ -1768,45 +1625,13 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Customer emails. The payment-recovery emails (reminder, final notice)
-	// are not rows of their own: each is a clause on the retry or
-	// retries-ran-out row it belongs to, and its own entry lives on the
-	// customer page's Sent emails card (Stripe shape —
-	// docs.stripe.com/invoicing/send-email lists the email log on the
-	// customer page). Reminders pair with their retry by the payload's
-	// attempt_number = run.AttemptCount at send time (exact key, no index
-	// heuristics); the payload carries no run id, so across multiple runs on
-	// one invoice a repeated attempt number keeps the newest email —
-	// accepted display nuance on an already-rare shape.
+	// Customer emails.
 	var emails []EmailEventRow
-	reminderByAttempt := map[int]EmailEventRow{}
-	var escalationEmail *EmailEventRow
 	if h.emailEvents != nil {
 		if list, err := h.emailEvents.ListByInvoice(ctx, tenantID, inv.ID, inv.InvoiceNumber); err != nil {
 			degrade("emails", err)
 		} else {
-			emails, reminderByAttempt, escalationEmail = recoveryEmails(list)
-		}
-	}
-
-	// Payment-recovery runs and their events. ListRuns returns created_at
-	// DESC — reverse so multi-run invoices append run 1 before run 2.
-	var dunningRuns []dunningRunEvents
-	if h.dunningTimeline != nil {
-		if runs, err := h.dunningTimeline.ListRunsByInvoice(ctx, tenantID, id); err != nil {
-			degrade("dunning", err)
-		} else {
-			slices.Reverse(runs)
-			for _, run := range runs {
-				evts, err := h.dunningTimeline.ListEvents(ctx, tenantID, run.ID)
-				if err != nil {
-					// One run's events failing still loses a slice of the
-					// lane — disclose it, don't just skip the run.
-					degrade("dunning", err)
-					continue
-				}
-				dunningRuns = append(dunningRuns, dunningRunEvents{run: run, events: evts})
-			}
+			emails = list
 		}
 	}
 
@@ -1836,23 +1661,6 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 	attempts, aerr := h.svc.ListChargeAttempts(ctx, tenantID, inv.ID)
 	if aerr != nil {
 		degrade("charge_attempts", aerr)
-	}
-
-	// What the payment-recovery events tell the lifecycle rows: how many
-	// retries ran (the paid row says "After N retries"), and whether
-	// exhaustion wrote the invoice off (the uncollectible row says "Payment
-	// retries ran out").
-	maxAttemptCount := 0
-	writtenOffByRecovery := false
-	for _, re := range dunningRuns {
-		for _, evt := range re.events {
-			if evt.AttemptCount > maxAttemptCount {
-				maxAttemptCount = evt.AttemptCount
-			}
-			if evt.EventType == domain.DunningEventEscalated && escalationTokens(evt.Reason)[tokenInvoiceWrittenOff] {
-				writtenOffByRecovery = true
-			}
-		}
 	}
 
 	sub := h.subscriptionLink(ctx, tenantID, inv)
@@ -1912,7 +1720,7 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 			writtenOff = &n
 		}
 		addLifecycle("uncollectible", "invoice.marked_uncollectible", *inv.UncollectibleAt, rankLifecycleTerminal,
-			uncollectibleLine(inv, writtenOff, writtenOffByRecovery, lifecycleActor("invoice.marked_uncollectible")))
+			uncollectibleLine(inv, writtenOff, lifecycleActor("invoice.marked_uncollectible")))
 	}
 	// Each issued credit note's audit trail, read once: the paid row and the
 	// credit-note rows both use it.
@@ -1925,7 +1733,7 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 	if inv.PaidAt != nil {
 		// A credit note that left nothing due marked the invoice paid when
 		// its issue row says so (ADR-061 amendment 2026-10-19): the paid row
-		// names it, and whoever issued it, instead of the failed retries.
+		// names it, and whoever issued it.
 		var byNote *activity.Part
 		var byNoteActor *activity.Actor
 		for _, cn := range cns {
@@ -1937,17 +1745,6 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 					byNoteActor = actorFrom(&ec)
 				}
 			}
-		}
-		// "After N retries" when payment recovery was running — NOT on a
-		// bad-debt recovery. A written-off invoice's retries all FAILED —
-		// that is why it was written off — so crediting a later payment to
-		// them would show the count of failures as the cause of success.
-		// The write-off stamp is the discriminator: it is set only on
-		// invoices whose collection was abandoned, and it survives the
-		// recovery.
-		retries := 0
-		if inv.UncollectibleAt == nil && byNote == nil {
-			retries = maxAttemptCount
 		}
 		var note string
 		if e, ok := lifecycle["invoice.paid"]; ok {
@@ -1961,9 +1758,8 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 		if byNote != nil {
 			rank = rankPaidByNote
 		}
-		i := addLifecycle("paid", "invoice.paid", *inv.PaidAt, rank,
-			paidLine(inv, retries, note, actor, byNote))
-		events[i].AttemptCount = retries
+		addLifecycle("paid", "invoice.paid", *inv.PaidAt, rank,
+			paidLine(inv, note, actor, byNote))
 		if grant != nil {
 			addLifecycle("credit_added", "credit.added", *inv.PaidAt, rankCreditAdded,
 				creditAddedLine(grant.cents, inv.Currency, grant.expiresAt))
@@ -2059,14 +1855,6 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	// Payment-recovery rows, with the invoice page's folds: a row the
-	// invoice's own lifecycle row already tells is left out.
-	events = append(events, recoveryRows(recoveryRowsInput{
-		inv: inv, runs: dunningRuns, reminders: reminderByAttempt, escalation: escalationEmail, sub: sub,
-		resolvedBy: func(runID string) *activity.Actor { return resolvedByIn(auditRows("dunning_run", runID)) },
-		fold:       true,
-	})...)
-
 	// Card disputes: an opened row at Stripe's creation time, and a closed
 	// row once Stripe closes it.
 	if derr == nil {
@@ -2080,9 +1868,6 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Payments render from ONE owner: the charge-attempt facts (ADR-103).
-	// A dunning row that already carries the attempt's PaymentIntent
-	// absorbs it (the campaign row is the richer telling of the same
-	// charge) — an EXACT id match. Everything else renders as its own row.
 	if aerr == nil {
 		events = renderChargeAttempts(events, attempts, inv)
 	}

@@ -164,10 +164,8 @@ func newFailoverEngine(db *postgres.DB, now time.Time) *billing.Engine {
 	)
 	e.SetIntervalReader(subStore)
 	e.SetTaxProviderResolver(tax.NewResolver(nil))
-	e.SetDunningStarter(testDunningStarter{})
 	e.SetStripeReadiness(testStripeConnected{})
 	e.SetInvoiceEmailer(&testInvoiceEmailer{})
-	e.SetDunningResolver(&testDunningResolver{})
 	return e
 }
 

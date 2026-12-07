@@ -345,26 +345,10 @@ func (e *Engine) attemptSub(ctx context.Context, sub domain.Subscription, grace,
 // operator without it: a failed attempt by attemptSub, the two reads here.
 //
 // No invoice grace (ADR-120): the operator is acting on this subscription
-// now, so its ended period is closed now. It is BillDue with grace 0.
+// now, so its ended period is closed now. subscription.Service calls it too,
+// before an operator's write to the subscription, such as an immediate cancel.
 func (e *Engine) BillDueNow(ctx context.Context, tenantID, subscriptionID string) (int, error) {
-	return e.BillDue(ctx, tenantID, subscriptionID, 0)
-}
-
-// BillDue is BillDueNow honouring an invoice grace: a due instant counts only
-// once grace has passed after it (billSubscription). After a clean attempt,
-// the subscription counts as a failure only if it is still due at now minus
-// grace, so a period still inside its grace is not a failure.
-//   - Grace 0 bills every ended period now. Retry-billing passes it, and so
-//     does subscription.Service.closeEndedPeriods before an operator's write
-//     to the subscription, such as an immediate cancel.
-//   - Dunning's final cancel passes INVOICE_GRACE_PERIOD (ADR-120
-//     amendment): a catch-up over several ended periods bills those past
-//     their grace and leaves the newest.
-func (e *Engine) BillDue(ctx context.Context, tenantID, subscriptionID string, grace time.Duration) (int, error) {
 	logArgs := []any{"run", "operator_retry"}
-	if grace > 0 {
-		logArgs = []any{"run", "close_with_grace"}
-	}
 	sub, err := e.subs.Get(ctx, tenantID, subscriptionID)
 	if err != nil {
 		// No row was read, so there is nothing to record a failure against.
@@ -373,7 +357,7 @@ func (e *Engine) BillDue(ctx context.Context, tenantID, subscriptionID string, g
 		}, logArgs...)...)
 		return 0, fmt.Errorf("read subscription %s: %w", subscriptionID, err)
 	}
-	n, err := e.attemptSub(ctx, sub, grace, rowBudget, logArgs...)
+	n, err := e.attemptSub(ctx, sub, 0, rowBudget, logArgs...)
 	if errors.Is(err, errBillingGated) {
 		// A billing run saved a failure between the caller's clear and this
 		// attempt. The response shows that record.
@@ -389,7 +373,7 @@ func (e *Engine) BillDue(ctx context.Context, tenantID, subscriptionID string, g
 		}, logArgs...)...)
 		return n, fmt.Errorf("re-read subscription %s: %w", subscriptionID, err)
 	}
-	if fresh.BillingFailure == nil && domain.BillingDueAt(fresh, e.clock.Now(ctx).Add(-grace)) {
+	if fresh.BillingFailure == nil && domain.BillingDueAt(fresh, e.clock.Now(ctx)) {
 		e.reportBillFailure(ctx, fresh, n, errStillDue, logArgs...)
 		return n, errStillDue
 	}

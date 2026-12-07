@@ -340,7 +340,7 @@ export default function HostedInvoicePage() {
     }
     if (invoice.status === 'uncollectible') {
       // Collection is closed on this invoice, so there is no Pay button —
-      // the dunning-escalation email links here, and without this banner
+      // an earlier email's link still leads here, and without this banner
       // the customer lands on a dead end with no explanation.
       return (
         <div

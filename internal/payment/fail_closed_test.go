@@ -23,7 +23,7 @@ func (f credsFetcher) GetPlaintext(context.Context, string, bool) (tenantstripe.
 }
 
 // A credential READ error is a retryable "nothing reached Stripe", not the
-// definite "Stripe not configured" that spent a dunning attempt. No
+// definite "Stripe not configured" that marked the invoice failed. No
 // credentials is still "not configured".
 func TestStripeClient_CredentialReadErrorIsTransient(t *testing.T) {
 	ctx := auth.WithTenantID(postgres.WithLivemode(context.Background(), true), "t1")
@@ -86,7 +86,7 @@ func TestChargeInvoice_CredentialReadErrorLeavesInvoiceUntouched(t *testing.T) {
 	snapshot := pendingSnapshot()
 	invoices.invoices["inv_1"] = snapshot
 	transient := fmt.Errorf("%w: stripe credential lookup: %v", ErrPaymentTransient, errBlip)
-	s := NewStripe(&mockStripeClient{shouldFail: true, failErr: transient}, invoices, newMockWebhookStore(), nil, nil)
+	s := NewStripe(&mockStripeClient{shouldFail: true, failErr: transient}, invoices, newMockWebhookStore(), nil)
 
 	_, err := s.ChargeInvoice(postgres.WithLivemode(context.Background(), true), "t1", snapshot, testHold, "cus_stripe", "pm_test")
 	if !errors.Is(err, ErrPaymentTransient) {

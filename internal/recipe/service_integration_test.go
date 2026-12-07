@@ -111,9 +111,6 @@ func TestService_Instantiate_BuildsFullGraph(t *testing.T) {
 	if n := countRows(t, f.db, tenantID, "plans"); n != 1 {
 		t.Errorf("plans row count: got %d, want 1", n)
 	}
-	if n := countRows(t, f.db, tenantID, "dunning_policies"); n != 0 {
-		t.Errorf("dunning_policies row count: got %d, want 0", n)
-	}
 	if n := countRows(t, f.db, tenantID, "webhook_endpoints"); n != 0 {
 		t.Errorf("webhook_endpoints row count: got %d, want 0", n)
 	}

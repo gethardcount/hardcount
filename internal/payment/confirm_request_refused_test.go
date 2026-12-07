@@ -48,7 +48,7 @@ func TestConfirmPaymentIntent_RequestRefusal_NamesNoPaymentIntent(t *testing.T) 
 				t.Fatalf("err = %#v, want a definite refusal", err)
 			}
 			if pe.PaymentIntentID != "" {
-				t.Errorf("PaymentIntentID = %q on a refused confirm request: afterConfirmError reads a named definite failure as a bank's decline (the payment-failed email, dunning, and no cancel)", pe.PaymentIntentID)
+				t.Errorf("PaymentIntentID = %q on a refused confirm request: afterConfirmError reads a named definite failure as a bank's decline (the payment-failed email, and no cancel)", pe.PaymentIntentID)
 			}
 		})
 	}
@@ -81,7 +81,7 @@ func TestChargeInvoice_ConfirmRequestRefused_NoCustomerEmail(t *testing.T) {
 			invoices.invoices["inv_1"] = snapshot
 			stub := withCannedConfirm(t, http.StatusBadRequest, tc.body)
 			email := &recordingFailedEmail{}
-			s := NewStripe(NewLiveStripeClient(NewStripeClients(fixedCreds{})), invoices, newMockWebhookStore(), nil, &recordingDunningStarter{})
+			s := NewStripe(NewLiveStripeClient(NewStripeClients(fixedCreds{})), invoices, newMockWebhookStore(), nil)
 			s.SetEmailPaymentFailed(email, staticCustomerEmail{})
 
 			_, err := s.ChargeInvoice(auth.WithTenantID(postgres.WithLivemode(context.Background(), true), "t1"), "t1", snapshot, testHold, "cus_stripe", "pm_on_file")

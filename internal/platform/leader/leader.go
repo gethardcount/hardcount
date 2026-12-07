@@ -34,14 +34,13 @@ type Role string
 
 const (
 	RoleBilling         Role = "billing"
-	RoleDunning         Role = "dunning"
 	RoleWebhookOutbox   Role = "webhook_outbox"
 	RoleEmailOutbox     Role = "email_outbox"
 	RoleWebhookDelivery Role = "webhook_delivery"
 )
 
 // Roles is every role a binary may lead.
-var Roles = []Role{RoleBilling, RoleDunning, RoleWebhookOutbox, RoleEmailOutbox, RoleWebhookDelivery}
+var Roles = []Role{RoleBilling, RoleWebhookOutbox, RoleEmailOutbox, RoleWebhookDelivery}
 
 // The lease timings are compiled in, like the tick interval. A mis-set TTL
 // would mean two leaders at once with no error, so it is not a setting.
@@ -120,9 +119,9 @@ func WithToken(ctx context.Context, role Role, token int64) context.Context {
 
 // Fence returns the token that a leader-only store method must prove for
 // role want in its claim statement. It returns ErrNoToken when ctx was never
-// led, and ErrWrongRole when ctx was led for a different role. A billing
-// tick that reaches a dunning store method is a wiring bug, not a follower,
-// and must not pass on the strength of the wrong lease.
+// led, and ErrWrongRole when ctx was led for a different role. A tick that
+// reaches another role's store method is a wiring bug, not a follower, and
+// must not pass on the strength of the wrong lease.
 func Fence(ctx context.Context, want Role) (int64, error) {
 	v, ok := ctx.Value(tokenKey{}).(tokens)
 	if !ok || len(v) == 0 {

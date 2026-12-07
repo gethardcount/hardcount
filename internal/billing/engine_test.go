@@ -49,9 +49,9 @@ func billingTestClock() clock.Clock {
 
 // TestRetryPendingCharges_CardDeclineDoesNotEscalate locks in the
 // expected-vs-fatal classification fix. A Stripe card decline is a
-// routine business outcome handled by dunning (ChargeInvoice fires
-// inline StartDunning + stamps payment_status=failed on the invoice),
-// NOT an infrastructure failure, so the sweep counts no error for it.
+// routine business outcome (ChargeInvoice stamps payment_status=failed on
+// the invoice), NOT an infrastructure failure, so the sweep counts no error
+// for it.
 func TestRetryPendingCharges_CardDeclineDoesNotEscalate(t *testing.T) {
 	inv := &mockInvoices{
 		invoices: []domain.Invoice{{
@@ -76,11 +76,10 @@ func TestRetryPendingCharges_CardDeclineDoesNotEscalate(t *testing.T) {
 	if len(errs) != 0 {
 		t.Errorf("decline must not escalate; got %d errors: %v", len(errs), errs)
 	}
-	// AutoChargePending must be cleared so the next sweep doesn't
-	// re-pick the same invoice — dunning's retry schedule drives the
-	// next attempt.
+	// AutoChargePending must be cleared so the next sweep doesn't charge
+	// the refused card again.
 	if inv.invoices[0].AutoChargePending {
-		t.Error("AutoChargePending should be cleared after decline (dunning takes over)")
+		t.Error("AutoChargePending should be cleared after decline")
 	}
 }
 
@@ -198,11 +197,6 @@ func wireBaseTax(e *Engine) *Engine {
 	}
 	if e.invoiceEmailer == nil {
 		e.invoiceEmailer = &fakeInvoiceEmailer{}
-	}
-	// The collector starts no-payment dunning for a card-less invoice, so
-	// any fixture that reaches the no-PM arm needs a starter.
-	if e.dunningStarter == nil {
-		e.dunningStarter = &recordingDunningStarter{}
 	}
 	return e
 }
@@ -775,23 +769,6 @@ func (m *mockInvoices) ListAutoChargePending(_ context.Context, after walk.Key, 
 	return keysetPage(result, after, limit), nil
 }
 
-// ListFailedWithoutDunningRun models only the invoice-level predicates; the
-// "no dunning run" NOT EXISTS is a DB concern the
-// fake can't see (the real coverage is the real-Postgres backfill test).
-func (m *mockInvoices) ListFailedWithoutDunningRun(_ context.Context, olderThan time.Time, limit int) ([]domain.Invoice, error) {
-	var result []domain.Invoice
-	for _, inv := range m.invoices {
-		if inv.PaymentStatus == domain.PaymentFailed && inv.Status == domain.InvoiceFinalized &&
-			inv.AmountDueCents > 0 && inv.UpdatedAt.Before(olderThan) {
-			result = append(result, inv)
-			if len(result) >= limit {
-				break
-			}
-		}
-	}
-	return result, nil
-}
-
 func (m *mockInvoices) SetTaxTransaction(_ context.Context, _, id string, taxTransactionID string) error {
 	for i, inv := range m.invoices {
 		if inv.ID == id {
@@ -1059,18 +1036,17 @@ func TestBillOnePeriod_NeedsNextBillingAt(t *testing.T) {
 }
 
 // A cancel's final invoice is issued, created and due from the instant the
-// cancel runs at, which its caller bound, whatever its cancel instant (at).
-// Dunning's final action binds the escalation: the invoice is dated at it. A
+// cancel runs at, which its caller bound, whatever its cancel instant (at). A
 // cancel instant earlier than the bound instant still dates the invoice at
 // the bound instant.
 func TestPlanCancelBill_TheFinalInvoiceIsDatedAtTheBoundInstant(t *testing.T) {
-	escalation := time.Date(2026, 3, 20, 6, 0, 0, 0, time.UTC)
+	bound := time.Date(2026, 3, 20, 6, 0, 0, 0, time.UTC)
 	for _, c := range []struct {
 		name      string
 		at, bound time.Time
 	}{
-		{"dunning's cancel, bound to the escalation", escalation, escalation},
-		{"an earlier cancel instant, bound to a later one", escalation.Add(-48 * time.Hour), escalation},
+		{"a cancel at its bound instant", bound, bound},
+		{"an earlier cancel instant, bound to a later one", bound.Add(-48 * time.Hour), bound},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			engine, subs, _, _, invoices := setupEngine()
@@ -1097,9 +1073,8 @@ func TestPlanCancelBill_TheFinalInvoiceIsDatedAtTheBoundInstant(t *testing.T) {
 	}
 }
 
-// A subscription's due check runs at the instant its caller bound, as
-// dunning's final action binds the escalation: at an escalation before the
-// next renewal nothing is due; at a bound instant after it the period is
+// A subscription's due check runs at the instant its caller bound: bound
+// before the next renewal, nothing is due; bound after it, the period is
 // billed.
 func TestBillDue_DueAtTheCallersInstant(t *testing.T) {
 	renewal := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC) // sub_1's next_billing_at
@@ -1115,7 +1090,7 @@ func TestBillDue_DueAtTheCallersInstant(t *testing.T) {
 			engine, _, _, _, invoices := setupEngine()
 			ctx := clock.WithEffectiveNow(postgres.WithLivemode(context.Background(), false), c.bound)
 
-			n, err := engine.BillDue(ctx, "t1", "sub_1", 0)
+			n, err := engine.BillDueNow(ctx, "t1", "sub_1")
 			if err != nil || n != c.billed || len(invoices.invoices) != c.billed {
 				t.Errorf("billed %d, error %v, %d invoices; want %d", n, err, len(invoices.invoices), c.billed)
 			}

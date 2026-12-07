@@ -71,7 +71,7 @@ func TestEndUnstampedAttempt_CallerContextEnded_ClearsTheHoldAndMovesTheCounter(
 }
 
 // The stale-hold sweep reads open invoices first. Only an open invoice's hold
-// refuses anyone (charges, the hosted page, void, offline payment, dunning),
+// refuses anyone (charges, the hosted page, void, offline payment),
 // so when a run's time budget cuts the drain, a settled invoice's leftover
 // hold must not take an open one's place, however old it is.
 func TestListStaleChargeHolds_OpenInvoicesFirst(t *testing.T) {

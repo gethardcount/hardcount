@@ -3,36 +3,20 @@ package recipe
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"testing"
 
-	"github.com/gethardcount/hardcount/internal/dunning"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
 // TestService_Instantiate_TouchesOnlyTheCatalog: an install creates meters,
-// a plan and its prices, and nothing else (ADR-130 §15, approved 2026-10-23).
-// It creates no dunning policy, so the policy the account was created with
-// stays the default (ADR-123), and no webhook endpoint. The install record
-// and its audit row name only catalog objects.
+// a plan and its prices, and nothing else (ADR-130 §15, approved 2026-10-23):
+// no webhook endpoint. The install record and its audit row name only
+// catalog objects.
 func TestService_Instantiate_TouchesOnlyTheCatalog(t *testing.T) {
 	f := newRecipeFixture(t)
 	tenantID := testutil.CreateTestTenant(t, f.db, "catalog only")
 	ctx := postgres.WithLivemode(context.Background(), false)
-	dunningSvc := dunning.NewService(dunning.NewPostgresStore(f.db), nil, nil)
-
-	tx, err := f.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
-	if err := dunningSvc.SeedPoliciesTx(ctx, tx, tenantID, nil); err != nil {
-		postgres.Rollback(tx)
-		t.Fatalf("seed: %v", err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatalf("commit seed: %v", err)
-	}
 
 	for _, key := range []string{"anthropic_style", "openai_style"} {
 		inst, err := f.svc.Instantiate(ctx, tenantID, key, nil, InstantiateOptions{})
@@ -54,12 +38,6 @@ func TestService_Instantiate_TouchesOnlyTheCatalog(t *testing.T) {
 		}
 	}
 
-	if n := countRows(t, f.db, tenantID, "dunning_policies"); n != 1 {
-		t.Errorf("dunning_policies in test mode: %d, want 1 (the seeded one)", n)
-	}
-	if p, err := dunningSvc.GetPolicy(ctx, tenantID); err != nil || fmt.Sprint(p.RetryDays) != "[3 4 7]" {
-		t.Errorf("policy = %+v (%v), want the seeded one, retry_days [3 4 7]", p, err)
-	}
 	if n := countRows(t, f.db, tenantID, "webhook_endpoints"); n != 0 {
 		t.Errorf("webhook_endpoints: %d, want 0", n)
 	}

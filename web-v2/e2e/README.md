@@ -27,10 +27,6 @@ the screen, and that the main things an operator does work end to end.
 - `subscriptions.spec.ts` changes subscriptions on screen. A cancel needs
   CANCEL typed, then reads "Ended" on the page and in the list. Each journey
   checks the page and the toast against the API.
-- `dunning.spec.ts` opens a payment-retry run's invoice from its row and
-  closes the run by recording an offline payment there. The run is made the
-  real way: a customer with no card on file is billed, under the account's
-  retry policy.
 - `account-setup.spec.ts` sets up what an operator sells and how they
   collect. It creates a meter and a plan, then adds the plan's price for the
   meter, which applies at once while no one has subscribed. It checks that
@@ -39,10 +35,7 @@ the screen, and that the main things an operator does work end to end.
   installs a recipe, which creates only a meter, a plan and its prices, then
   installs it again. It checks that a plan with a subscriber says price
   changes wait for the next period, and that the upcoming invoice shows what
-  the API previews. It fills in the account's retry policy on the Payment
-  retries page's Policy tab, first with no policy and
-  then over the saved one. The policy is shared by every spec running at
-  once, so the browser answers its route itself.
+  the API previews.
 - `invoices.spec.ts` takes invoices through their life on screen: a one-off
   invoice from draft to finalized, through the Finalize confirmation (and
   Save & send), the Finalize confirmation's email line with Stripe connected
@@ -90,8 +83,8 @@ the screen, and that the main things an operator does work end to end.
   row shows its delivery status. A refresh that fails says so and keeps the
   list. A later page is not read again by itself, and the pager leads back.
 - `activity.spec.ts` takes screenshots of the activity cards for people to
-  compare: the invoice and subscription Activity cards, a Dunning run and the
-  customer's Sent emails, at 1440px and 390px wide. A person reads the
+  compare: the invoice and subscription Activity cards and the customer's
+  Sent emails, at 1440px and 390px wide. A person reads the
   shots. The files go to `activity-shots/`, which CI uploads as the
   `activity-shots` artifact on every run (see
   [Activity screenshots](#activity-screenshots)).

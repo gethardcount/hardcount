@@ -15,8 +15,7 @@ import (
 )
 
 // voidRig is the real router and database, a test-mode key, one customer,
-// and the credit service the engine and the dunning retry apply credit
-// through.
+// and the credit service the engine applies credit through.
 type voidRig struct {
 	t        *testing.T
 	ctx      context.Context

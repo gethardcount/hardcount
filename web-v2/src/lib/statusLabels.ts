@@ -93,18 +93,6 @@ export function subscriptionStatus(sub: SubscriptionStatusInput): StatusDisplay 
   }
 }
 
-// dunningRunStatus is a dunning run's badge. An active run is a payment
-// being chased, so it is amber, not the green "active" means elsewhere; an
-// escalated one ran out of retries. The words match the Dunning page's tabs.
-export function dunningRunStatus(state: string): StatusDisplay {
-  switch (state) {
-    case 'active': return { label: 'Active', tone: 'warning' }
-    case 'escalated': return { label: 'Escalated', tone: 'danger' }
-    case 'resolved': return { label: 'Resolved', tone: 'success' }
-  }
-  return { label: humanizeStatus(state), tone: 'neutral' }
-}
-
 // sentEmailStatus is a sent email's badge on the customer page: where the
 // email is in our outbox. "Dispatched" is our word for handed to the mail
 // server, so the customer-facing reader sees "Sent".

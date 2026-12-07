@@ -97,12 +97,6 @@ type UnbilledUsageReader interface {
 	UnbilledUsage(ctx context.Context, tenantID, customerID string) (map[string]int64, error)
 }
 
-// DunningResolver closes the invoice's dunning run, active or escalated, after
-// a credit note has marked the invoice paid. dunning.Service implements it.
-type DunningResolver interface {
-	ResolveByInvoice(ctx context.Context, tenantID, invoiceID string, resolution domain.DunningResolution) error
-}
-
 // CheckoutExpirer expires, at Stripe, the Checkout sessions still open for an
 // invoice. payment.Stripe implements it.
 type CheckoutExpirer interface {
@@ -297,7 +291,6 @@ type Service struct {
 	// read, two reads of the time in one action could differ, and a store's
 	// stamp could fall on another time than the action's.
 	clock           clock.Clock
-	dunning         DunningResolver
 	checkoutExpirer CheckoutExpirer
 	// Refunds made in Stripe outside Hardcount (ADR-134): see
 	// SetStripeRefundRecording and SetRefundReader.
@@ -330,12 +323,6 @@ func (s *Service) SetAuditLogger(a AuditEmitter) { s.audit = a }
 // SetClock wires the server's clock (see the clock field). The router passes
 // the clock the server bills by; the default is the machine's.
 func (s *Service) SetClock(c clock.Clock) { s.clock = c }
-
-// SetDunningResolver wires the dunning service, so a credit note that marks
-// a dunned invoice paid also closes its dunning run. Without it an escalated
-// run stays escalated, because the dunning ticks skip escalated runs. Optional:
-// nil leaves the run to its next due tick (unit-test fakes).
-func (s *Service) SetDunningResolver(r DunningResolver) { s.dunning = r }
 
 // SetCheckoutExpirer wires the payment adapter, so a credit note that lowers
 // what an unpaid invoice asks for expires the customer's open Checkout page.
@@ -1933,17 +1920,6 @@ func (s *Service) Issue(ctx context.Context, tenantID, id string) (domain.Credit
 		}
 	}
 
-	// The invoice is paid: close its dunning run now. An active run would
-	// close at its next retry, days away; an escalated one never would, since
-	// the dunning ticks skip escalated runs. Best-effort, after the commit,
-	// like every other settle path's resolve.
-	if settled && s.dunning != nil {
-		if err := s.dunning.ResolveByInvoice(ctx, tenantID, cn.InvoiceID, domain.ResolutionPaymentRecovered); err != nil {
-			slog.WarnContext(ctx, "credit note marked the invoice paid but closing its dunning run failed; an active run closes at its next retry; an escalated one stays open until resolved by hand (runbook: Force-resolve a stuck dunning run)",
-				"credit_note_id", cn.ID, "invoice_id", cn.InvoiceID, "error", err)
-		}
-	}
-
 	// A note that lowered what is owed leaves any Checkout page the customer
 	// still has open asking for the old amount, or, when nothing is left due,
 	// still taking a payment. Expire it, on a context the caller cannot
@@ -2003,10 +1979,9 @@ func (s *Service) issueUnpaidTx(ctx context.Context, tx *sql.Tx, tenantID string
 	// A note that leaves nothing due marks the invoice paid on this tx,
 	// with invoice.paid (ADR-061 amendment 2026-10-19; Stripe: a credit
 	// note that "reduces the balance of an open invoice to 0" makes it
-	// paid). Before, the invoice stayed open at $0: no charge path takes a
-	// $0 invoice, and dunning closed the run as recovered with the invoice
-	// still unpaid, or ran its final action on it. The store leaves the
-	// invoice open while a charge hold is set.
+	// paid). Otherwise the invoice would stay open at $0, since no charge
+	// path takes a $0 invoice. The store leaves the invoice open while a
+	// charge hold is set.
 	if applied.AmountDueCents == 0 {
 		if _, settled, err = s.invoices.SettleZeroDueTx(ctx, tx, tenantID, cn.InvoiceID, clock.Now(ctx)); err != nil {
 			return 0, 0, false, fmt.Errorf("mark the invoice paid: %w", err)

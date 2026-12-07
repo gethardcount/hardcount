@@ -45,7 +45,7 @@ func TestChargeDecline_AuthenticationRequired_AsksTheCustomerToConfirm(t *testin
 		invoices.invoices["inv_1"] = snapshot
 		withCannedConfirm(t, http.StatusPaymentRequired, authRequiredErrorJSON(withDeclineCode))
 		email := &recordingFailedEmail{}
-		s := NewStripe(NewLiveStripeClient(NewStripeClients(fixedCreds{})), invoices, newMockWebhookStore(), nil, &recordingDunningStarter{})
+		s := NewStripe(NewLiveStripeClient(NewStripeClients(fixedCreds{})), invoices, newMockWebhookStore(), nil)
 		s.SetEmailPaymentFailed(email, staticCustomerEmail{})
 
 		_, err := s.ChargeInvoice(auth.WithTenantID(postgres.WithLivemode(context.Background(), true), "t1"), "t1", snapshot, testHold, "cus_stripe", "pm_on_file")
@@ -74,7 +74,7 @@ func TestWebhookAndReconciler_AuthenticationRequiredAsErrorCode(t *testing.T) {
 		"payment_method": {"id": "pm_3ds", "object": "payment_method", "type": "card"}, "type": "card_error"}`
 	invoices := newMockInvoiceUpdater()
 	invoices.invoices["inv_1"] = pendingSnapshot()
-	s, _, _ := newDeclineStripe(&mockStripeClient{}, invoices)
+	s, _ := newDeclineStripe(&mockStripeClient{}, invoices)
 	if err := s.HandleWebhook(context.Background(), "t1", domain.StripeWebhookEvent{
 		StripeEventID: "evt_3ds", EventType: "payment_intent.payment_failed",
 		PaymentIntentID: "pi_web", InvoiceID: "inv_1", FailureMessage: "Your card was declined.",

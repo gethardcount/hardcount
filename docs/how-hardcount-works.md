@@ -3,7 +3,7 @@
 Hardcount turns what your customers use into a paid invoice. Your app tells
 Hardcount what each customer used. Hardcount counts it, prices it, makes the
 invoice, and charges the card through Stripe. When a payment fails, Hardcount
-tries again.
+emails the customer and lists the invoice for you on Home.
 
 Think of a taxi meter. It counts the distance, the fare card says what each
 kilometre costs, and at the end you get a receipt and pay by card. Hardcount
@@ -15,8 +15,6 @@ flowchart TB
     B -->|"quantity"| C["Price<br/>turns it into money"]
     C -->|"period ends"| D["Invoice"]
     D -->|"saved card"| E["Stripe charge"]
-    E -->|"card declined"| F["Payment retries"]
-    F -->|"try again"| E
 ```
 
 ## Prepaid credit comes first
@@ -82,26 +80,22 @@ usage and never refuses it
    covers it all, the invoice is marked paid with no charge. Otherwise, if
    the customer has a saved card and your Stripe account is connected,
    Hardcount asks Stripe to charge that card for what is left. With no saved
-   card, Hardcount starts dunning, its automatic payment retries (step 6).
-   Once email is set up, it also emails the customer the invoice. Once they
-   add a card, the next billing run charges it.
+   card, the invoice waits for one: once email is set up, Hardcount emails the
+   customer the invoice, and once they add a card, the next billing run
+   charges it.
 
    **You see:** the invoice reads **Paid**, with a "Credits applied" line
    if credit paid part of it. The payment shows in your Stripe dashboard.
 
-6. **A failed payment is tried again.** When a charge fails, Hardcount starts
-   dunning: it retries the charge on a schedule and, once email is set up,
-   emails the customer. Each retry first uses any credit the customer got
-   since the last try, so credit added later can pay an older invoice. If
-   every retry fails, it does what your dunning policy says. The policy
-   makes two separate choices. For the subscription: cancel it, or do
-   nothing. For the invoice: write it off, or leave it open.
+6. **A failed payment waits for you.** When a charge fails, Hardcount sends a
+   `payment.failed` webhook and, once email is set up, emails the customer.
+   Nothing charges the invoice again on its own. **Collect payment** on the
+   invoice's page charges the card again, first using any credit the
+   customer got since; you can also record a payment made another way, or
+   void the invoice.
 
-   **You see:** the invoice on the **Payment retries** page while it is
-   being retried. The schedule is under **Payment retries → Policy**: one
-   policy for the account, used for every customer. A new account starts
-   with three retries over two weeks, after which the subscription keeps
-   billing and the invoice stays open.
+   **You see:** a line on **Home** for the open invoices with a failed
+   payment. The invoice's page says what failed and what to do.
 
 ## See it without waiting a month
 

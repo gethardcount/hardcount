@@ -174,8 +174,8 @@ type Service struct {
 	// clock is the server's clock: the router's clk, the one the engine
 	// bills by. Every invoice action runs on a time bound before it reaches
 	// the service: a request's by the API (api.bindRequestTime), with one
-	// read of the server's clock; a job's row, its own; dunning's final
-	// action, its run's. Each entry point keeps that time. Work that arrives
+	// read of the server's clock; a job's row, its own. Each entry point
+	// keeps that time. Work that arrives
 	// with no instant bound (a job's row, or the connect fan-out's) reads this
 	// clock once (clock.EnsureEffectiveNow).
 	// Without that read, two reads of the time in one action could differ,
@@ -190,7 +190,6 @@ type Service struct {
 	paymentMethods PaymentMethodReader
 	stripeChecker  StripeChecker
 	customerReader CustomerReader
-	dunningReader  DunningRunReader
 	subReader      SubscriptionReader
 	customerSearch CustomerSearcher
 	topupCredit    TopupCreditReader
@@ -201,13 +200,10 @@ type Service struct {
 	creditApplier  CreditApplier
 	currencyFacts  CustomerCurrencyFacts
 	audit          AuditLogger
-	// collectionStopper and dunningResolver are AfterVoid's Stripe and
-	// dunning legs. After an offline payment, dunningResolver closes the
-	// dunning run and collectionStopper expires the Checkout sessions;
-	// collectionStopper also expires them after a write-off. Only a test
-	// leaves them unwired.
+	// collectionStopper is AfterVoid's Stripe leg. It also expires the
+	// Checkout sessions after an offline payment and after a write-off. Only
+	// a test leaves it unwired.
 	collectionStopper PaymentCanceler
-	dunningResolver   DunningResolver
 	// invoiceEmailOff is true when this server cannot send email at all
 	// (SMTP_HOST unset), so the collector's invoice email for an invoice no
 	// card can pay is refused. Read by the no-payment-method notice. Zero
@@ -244,15 +240,9 @@ func (s *Service) SetSetupLinkCopyConfigured(configured bool) { s.setupLinkCopyO
 // Satisfied by *payment.Stripe.
 func (s *Service) SetCollectionStopper(p PaymentCanceler) { s.collectionStopper = p }
 
-// SetDunningResolver wires the dunning leg every committed void runs
-// (AfterVoid): close the invoice's active run as invoice_voided. Satisfied
-// by *dunning.Service.
-func (s *Service) SetDunningResolver(d DunningResolver) { s.dunningResolver = d }
-
 // AuditLogger is the narrow audit-write interface the service uses to
 // record state-changing operations that are reachable from multiple
-// entry points (the HTTP handler and dunning's MarkUncollectible final
-// action). Same pattern as subscription.Service — single canonical
+// entry points. Same pattern as subscription.Service — single canonical
 // audit row regardless of which path triggered the transition.
 type AuditLogger interface {
 	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
@@ -405,22 +395,6 @@ func (s *Service) SetPaymentMethodReader(r PaymentMethodReader) {
 	s.paymentMethods = r
 }
 
-// DunningRunReader is the narrow dunning lookup the attention classifier
-// uses to detect an ESCALATED run on a no-PM invoice (2026-07-22
-// payment-surfacing audit, P1-4): once automatic recovery has exhausted
-// and the policy's final action fired, the banner must stop implying
-// recovery is still running. Satisfied by *dunning.PostgresStore.
-// No run is the common case and simply means "not escalated". One read
-// covers a list page (issue #1142); invoices without a run are absent.
-type DunningRunReader interface {
-	ListRunsByInvoices(ctx context.Context, tenantID string, invoiceIDs []string) ([]domain.InvoiceDunningRun, error)
-}
-
-// SetDunningRunReader wires the dunning-run lookup (see DunningRunReader).
-func (s *Service) SetDunningRunReader(r DunningRunReader) {
-	s.dunningReader = r
-}
-
 // SubscriptionReader is the narrow subscription lookup Create uses to
 // confirm an operator-supplied subscription id is the caller's. The read is
 // tenant- and mode-scoped. Satisfied by *subscription.PostgresStore.
@@ -509,12 +483,13 @@ func (s *Service) SetPaymentPageReader(r PaymentPageReader) {
 	s.paymentPages = r
 }
 
-// CardRefusalReader reports, for a page of invoices, the ones whose next
-// dunning retry would skip the customer's current default card: invoice id →
-// Stripe's decline code, a hard decline (#966) or authentication_required.
-// Satisfied by *PostgresStore (RetryBlockingDeclinesOnDefaultCards), the same
-// rule the dunning retry skips the card on. RetryBlockingDecline asks the same
-// of one invoice and one card: the card a Collect is about to charge.
+// CardRefusalReader reports, for a page of invoices, the ones where the bank
+// refused the customer's current default card in a way the customer must act
+// on: invoice id → Stripe's decline code, a hard decline (#966) or
+// authentication_required (domain.NeedsCustomerAction). Satisfied by
+// *PostgresStore (RetryBlockingDeclinesOnDefaultCards). RetryBlockingDecline
+// asks the same of one invoice and one card: the card a Collect is about to
+// charge.
 type CardRefusalReader interface {
 	RetryBlockingDeclinesOnDefaultCards(ctx context.Context, tenantID string, invoiceIDs []string) (map[string]string, error)
 	RetryBlockingDecline(ctx context.Context, tenantID, invoiceID, stripePaymentMethodID string) (string, error)
@@ -671,8 +646,8 @@ func (s *Service) requireCustomer(ctx context.Context, tenantID, customerID stri
 // the caller's tenant and mode, and that it belongs to this customer. Same
 // reason as the customer read above: the foreign key on
 // invoices.subscription_id is on the id alone, so it says nothing about
-// tenant, mode or owner. Dunning and the cycle slot both act on the
-// invoice's subscription, so another
+// tenant, mode or owner. The cycle slot acts on the invoice's
+// subscription, so another
 // customer's id would make this invoice act on that customer's account.
 // Both columns are write-once, so checking here at create closes it.
 // Unwired reader (narrow unit tests) skips the read.
@@ -746,8 +721,8 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 	// (customer, period) without colliding.
 
 	// Uppercase ISO-4217 — the canonical case across the system: the tenant
-	// default currency is "USD" (tenant.DefaultSettings) and the analytics /
-	// dunning revenue-by-currency queries filter with a case-SENSITIVE
+	// default currency is "USD" (tenant.DefaultSettings) and the analytics
+	// revenue-by-currency queries filter with a case-SENSITIVE
 	// `currency = $1` against it, so a stored "usd" would silently drop out
 	// of revenue/at-risk sums. The store insert normalizes again as the
 	// single chokepoint for all callers (incl. the cycle engine's "usd"
@@ -784,7 +759,7 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 	}
 	// The org billing timezone is stamped on the invoice at create, as every
 	// engine writer does (ADR-077). Without it the PDF, hosted page and
-	// dunning email render Issued/Due/Paid dates in UTC while the period and
+	// invoice email render Issued/Due/Paid dates in UTC while the period and
 	// the dashboard use the tenant zone, so the two disagree near midnight.
 	billingLoc := domain.LoadLocationOrUTC(ts.Timezone)
 
@@ -1051,7 +1026,7 @@ func (s *Service) SettleZeroDueWithoutClaim(ctx context.Context, tenantID, id st
 
 // ClaimChargeForManualCollect takes the per-invoice charge hold for the
 // operator's Collect Payment action — the same hold the auto-charge sweep
-// and dunning retry take, so no two initiators charge one invoice
+// takes, so no two initiators charge one invoice
 // concurrently (2026-07-21 snapshot-race audit). The zero ChargeHold = the
 // claim was refused: another charge holds the invoice, a lost charge waits
 // for the stale-hold sweep (ADR-127), a hosted page is live, or the invoice
@@ -1094,7 +1069,7 @@ func (s *Service) attachAttention(ctx context.Context, inv domain.Invoice) domai
 // attentionFacts is what the attention classifier needs from outside the
 // invoice row, read for a whole page at once. Before issue #1142 every row
 // read its own facts — a payment-setup read (customer + payment methods), a
-// Stripe-credential read and, for unpaid rows, customer, dunning and
+// Stripe-credential read and, for unpaid rows, customer and
 // payment-page reads — each its own transaction. A 25-row page cost ~75-175
 // transactions, ~110 ms. Batched, a page costs a fixed handful whatever its
 // size. The per-row guards below decide WHICH ids join each batch, so a row
@@ -1103,10 +1078,8 @@ type attentionFacts struct {
 	stripeConnected bool
 	paymentReady    map[string]bool                       // customer id → ready payment method
 	hasEmail        map[string]bool                       // customer id → email on file
-	escalated       map[string]bool                       // invoice id → dunning run escalated
 	pageLive        map[string]bool                       // invoice id → hosted payment page live
-	refusedCard     map[string]string                     // invoice id → decline code that stops retries charging the default card
-	retrying        map[string]bool                       // invoice id → a charge retry is still to come (RetryScheduled)
+	refusedCard     map[string]string                     // invoice id → decline code that makes Retry the wrong offer for the default card
 	dispute         map[string]domain.InvoiceDispute      // invoice id → newest lost dispute, else newest open chargeback
 	refundReview    map[string]domain.InvoiceStripeRefund // invoice id → the refund made in Stripe its notice shows (StripeRefundsNeedingReview)
 }
@@ -1206,7 +1179,7 @@ func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page 
 	// the payment, changes only the payment-failure notice, so only failed,
 	// finalized invoices join the read. A read error leaves it empty:
 	// the notice then shows the ordinary decline, which still leads with
-	// Update payment method. Read before the dunning runs, which it gates.
+	// Update payment method.
 	if s.cardRefusals != nil {
 		ids := distinct(page, func(inv domain.Invoice) string {
 			if inv.Status == domain.InvoiceFinalized && inv.PaymentStatus == domain.PaymentFailed {
@@ -1221,42 +1194,6 @@ func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page 
 					"tenant_id", tenantID, "invoices", len(ids))
 			}
 			f.refusedCard = refused
-		}
-	}
-
-	// Same guard for the dunning-escalated signal (P1-4): only the
-	// finalized-unpaid-no-PM invoices that reach classifyNoPaymentMethod
-	// join the read. No run / read errors leave the zero-value (false) — the
-	// banner shows the normal pre-escalation copy, which is the safe
-	// direction of drift.
-	//
-	// The refused-card notice (#966), and the must-confirm one, join the same
-	// read: each may say that
-	// retries keep their schedule only while a charge retry is still to come
-	// (InvoiceDunningRun.RetryScheduled: active, not paused, attempts left
-	// under the policy). No run, or a read error, leaves retrying false, and the notice
-	// then says no retry is scheduled — the direction that still sends the
-	// operator to get a new card, rather than waiting on a retry that may
-	// never run.
-	if s.dunningReader != nil {
-		ids := distinct(page, func(inv domain.Invoice) string {
-			if queuedWithNoCard(inv, f.paymentReady[inv.CustomerID]) || f.refusedCard[inv.ID] != "" {
-				return inv.ID
-			}
-			return ""
-		})
-		if len(ids) > 0 {
-			if runs, err := s.dunningReader.ListRunsByInvoices(ctx, tenantID, ids); err == nil {
-				f.escalated = make(map[string]bool, len(runs))
-				f.retrying = make(map[string]bool, len(runs))
-				for _, run := range runs {
-					f.escalated[run.InvoiceID] = run.State == domain.DunningEscalated
-					// A run with every attempt used stays active while its final
-					// action waits for the invoice grace or is re-attempted after
-					// it failed; its next tick runs only the action, never a charge.
-					f.retrying[run.InvoiceID] = run.RetryScheduled()
-				}
-			}
 		}
 	}
 
@@ -1392,11 +1329,9 @@ func (s *Service) decorateInvoice(ctx context.Context, inv domain.Invoice, f att
 	atc.HasPaymentMethod = inv.CustomerID != "" && f.paymentReady[inv.CustomerID]
 	if queuedWithNoCard(inv, atc.HasPaymentMethod) {
 		atc.CustomerHasEmail = f.hasEmail[inv.CustomerID]
-		atc.DunningEscalated = f.escalated[inv.ID]
 	}
 	atc.PaymentPageOpen = f.pageLive[inv.ID]
 	atc.RetryBlockingDeclineCode = f.refusedCard[inv.ID]
-	atc.DunningRetrying = f.retrying[inv.ID]
 	if d, ok := f.dispute[inv.ID]; ok {
 		switch d.Status {
 		case domain.DisputeLost:
@@ -1951,16 +1886,12 @@ func (s *Service) voidEffectsTx(ctx context.Context, tx *sql.Tx, tenantID string
 //     sessions, then cancel its PaymentIntent. Money first.
 //  2. Reverse the upstream tax. It stamps tax_reversed_at, which the event
 //     queued before it does not carry.
-//  3. Resolve the invoice's active dunning run as invoice_voided. A caller
-//     that resolves the run itself afterwards (the dunning handler) loses
-//     the resolve CAS and gets the resolved row back.
 //
 // Each leg is best-effort, and a crash before one loses nothing durable:
 // the void's own transaction closed Hardcount's checkout claims, a Checkout
 // session expires within an hour at Stripe, and a payment that still lands
 // raises the paid-on-voided anomaly (ADR-068); RetryPendingTaxReversal
-// re-drives the reversal (tax_reversed_at stays NULL); dunning's next tick
-// on the run resolves it (processRun reads the voided invoice).
+// re-drives the reversal (tax_reversed_at stays NULL).
 func (s *Service) AfterVoid(ctx context.Context, tenantID string, voided domain.Invoice) {
 	// The void has committed, so the legs run on when the caller's context
 	// ends (an API timeout, a client disconnect).
@@ -1979,17 +1910,10 @@ func (s *Service) AfterVoid(ctx context.Context, tenantID string, voided domain.
 	// Best-effort post-commit: a failure here is logged ERROR and recovered by
 	// RetryPendingTaxReversal, so the return is deliberately ignored.
 	_ = s.reverseInvoiceTax(ctx, tenantID, voided, "inv_taxrev_"+voided.ID)
-	if s.dunningResolver != nil {
-		if err := s.dunningResolver.ResolveByInvoice(ctx, tenantID, voided.ID, domain.ResolutionInvoiceVoided); err != nil {
-			slog.WarnContext(ctx, "the invoice is voided but closing its dunning run failed; an active run closes at its next retry; an escalated one stays open until resolved by hand (runbook: Force-resolve a stuck dunning run)",
-				"invoice_id", voided.ID, "error", err)
-		}
-	}
 }
 
 // MarkUncollectible flips a finalized-but-unpaid invoice to
-// status='uncollectible'. Stripe-standard semantics (ADR-036
-// amendment): operator (or dunning's mark_uncollectible final action)
+// status='uncollectible'. Stripe-standard semantics: the operator
 // acknowledges the receivable won't be collected; the invoice stays
 // in financial reporting but no further collection is attempted.
 // Distinct from Void, which annuls the invoice.
@@ -1998,18 +1922,6 @@ func (s *Service) AfterVoid(ctx context.Context, tenantID string, voided domain.
 // uncollectible (idempotent) states. Voided is allowed to transition
 // only one direction (voided is terminal), so this errors on it too.
 func (s *Service) MarkUncollectible(ctx context.Context, tenantID, id string) (domain.Invoice, error) {
-	return s.MarkUncollectibleThen(ctx, tenantID, id, nil)
-}
-
-// MarkUncollectibleThen is MarkUncollectible with then (nil = none) run in
-// the write-off's transaction: after the status flip and the charge-hold
-// check, while the invoice's row lock is held, before
-// invoice.marked_uncollectible is queued. An error from then rolls the
-// write-off back and is returned unwrapped. Dunning passes the run's
-// escalation, so a write-off it makes commits only with that escalation
-// (ADR-112 amendment 2026-11-09). then reads nothing outside tx: the row
-// lock is held while it runs.
-func (s *Service) MarkUncollectibleThen(ctx context.Context, tenantID, id string, then func(tx *sql.Tx) error) (domain.Invoice, error) {
 	inv, err := s.store.Get(ctx, tenantID, id)
 	if err != nil {
 		return domain.Invoice{}, err
@@ -2051,13 +1963,7 @@ func (s *Service) MarkUncollectibleThen(ctx context.Context, tenantID, id string
 	// the unknown sweep finds later still settles it; a stale hold on a
 	// pending or failed one confirmed nothing (domain.PaymentBlocksActionHeld).
 	updated, err := s.store.UpdateStatusWithReversalPrior(ctx, tenantID, id, domain.InvoiceUncollectible, func(tx *sql.Tx, locked domain.Invoice) error {
-		if err := s.refuseWhileChargeHeld(ctx, tx, locked, domain.ActionMarkUncollectible); err != nil {
-			return err
-		}
-		if then != nil {
-			return then(tx)
-		}
-		return nil
+		return s.refuseWhileChargeHeld(ctx, tx, locked, domain.ActionMarkUncollectible)
 	})
 	if err != nil {
 		return domain.Invoice{}, err
@@ -2097,7 +2003,7 @@ func (s *Service) MarkUncollectibleThen(ctx context.Context, tenantID, id string
 	// The write-off has committed, and its transaction queued
 	// invoice.marked_uncollectible (the store's statusChangedTx). The legs
 	// below run on when the caller's context ends (an API timeout, a client
-	// disconnect, a dunning tick stopping), as in AfterVoid. The audit row
+	// disconnect), as in AfterVoid. The audit row
 	// goes first: it is a local write, and the Stripe expiry after it can take
 	// as long as Stripe does.
 	ctx, cancel := run.Detach(ctx, stepsBudget)
@@ -2143,8 +2049,7 @@ func (s *Service) MarkUncollectibleThen(ctx context.Context, tenantID, id string
 // (e.g. "Cheque #1234", "Wire 2026-05-20"). Not surfaced in
 // customer-facing payloads. Empty string is permitted.
 //
-// After the commit it closes the invoice's dunning run and expires any
-// Checkout page still open for it.
+// After the commit it expires any Checkout page still open for it.
 func (s *Service) RecordOfflinePayment(ctx context.Context, tenantID, id, note string) (domain.Invoice, error) {
 	inv, err := s.store.Get(ctx, tenantID, id)
 	if err != nil {
@@ -2183,8 +2088,8 @@ func (s *Service) RecordOfflinePayment(ctx context.Context, tenantID, id, note s
 	now := s.clock.Now(ctx)
 	// MarkPaidOffline atomically flips status='paid',
 	// payment_status='succeeded', amount_paid=amount_due, amount_due=0 — the
-	// same end state as a successful engine charge, so reports, the customer
-	// balance and dunning scans treat the recovery identically — and records
+	// same end state as a successful engine charge, so reports and the
+	// customer balance treat the recovery identically — and records
 	// how the money came: paid_out_of_band, with no PaymentIntent (Stripe's
 	// paid_out_of_band). Nothing was charged at Stripe, so there is no
 	// PaymentIntent to record, and no card to refund.
@@ -2239,15 +2144,6 @@ func (s *Service) RecordOfflinePayment(ctx context.Context, tenantID, id, note s
 	// the payment is recorded whatever happens to the request.
 	stepsCtx, cancel := run.Detach(ctx, stepsBudget)
 	defer cancel()
-	// Close the invoice's dunning run, active or escalated. The dunning ticks
-	// skip an escalated run, so nothing else would close it. This comes before
-	// the Stripe call below, which can be slow.
-	if s.dunningResolver != nil {
-		if err := s.dunningResolver.ResolveByInvoice(stepsCtx, tenantID, updated.ID, domain.ResolutionPaymentRecovered); err != nil {
-			slog.WarnContext(ctx, "the offline payment is recorded but closing the invoice's dunning run failed; an active run closes at its next retry; an escalated one stays open until resolved by hand (runbook: Force-resolve a stuck dunning run)",
-				"invoice_id", updated.ID, "error", err)
-		}
-	}
 	// The customer may still have a Checkout page open for this invoice, and
 	// Stripe would take a second payment through it. Expire it. A failed
 	// expiry leaves the page until it ends (at most an hour); a payment
@@ -2503,8 +2399,8 @@ func (s *Service) RetryTax(ctx context.Context, tenantID, invoiceID string) (dom
 	}
 	// Still owed after finalize: nothing more to do here. The finalize
 	// queued the invoice for collection (auto_charge_pending), and the
-	// auto-charge sweep is its collector: credits, the card, a decline into
-	// dunning, or the invoice email.
+	// auto-charge sweep is its collector: credits, the card, or the invoice
+	// email.
 	return s.attachAttention(stepsCtx, final), nil
 }
 

@@ -1,6 +1,6 @@
 import {
   LayoutDashboard, Users, FileText, CreditCard, Tag, Wallet, Settings,
-  Receipt, AlertTriangle, ScrollText, Key, BarChart3, Webhook,
+  Receipt, ScrollText, Key, BarChart3, Webhook,
   type LucideIcon,
 } from 'lucide-react'
 
@@ -9,7 +9,7 @@ import {
 // from the other.
 //
 // It follows the operator's job: the customers and the money they bring in,
-// day to day; then what is set once (prices, payment retries); then
+// day to day; then what is set once (prices); then
 // developer tooling. Labels are sentence case; every item has its own icon.
 export interface NavItem {
   to: string
@@ -49,7 +49,6 @@ export const NAV_SECTIONS: NavSection[] = [
     title: 'Setup',
     items: [
       { to: '/pricing', label: 'Pricing', icon: Tag, hint: 'What you charge, and what providers charge you', owns: ['/plans/', '/meters/'] },
-      { to: '/dunning', label: 'Payment retries', icon: AlertTriangle, hint: 'Failed payments, and when they are retried' },
     ],
   },
   {

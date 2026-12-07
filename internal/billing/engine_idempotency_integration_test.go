@@ -40,7 +40,7 @@ type cycleRig struct {
 func newCycleRig(t *testing.T, name string, periodStart, now time.Time) *cycleRig {
 	t.Helper()
 	db := testutil.SetupTestDB(t) // skips on -short
-	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleBilling, leader.RoleDunning)
+	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleBilling)
 	tenantID := testutil.CreateTestTenant(t, db, name)
 	cust, err := customer.NewPostgresStore(db).Create(ctx, tenantID, domain.Customer{ExternalID: "cus_cycle", DisplayName: "Cycle Customer"})
 	if err != nil {

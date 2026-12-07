@@ -14,7 +14,8 @@
 
 /**
  * Why an invoice needs your attention, as a closed code. A code is never
- * reused for another meaning; a retired code stays reserved.
+ * reused for another meaning; a retired code stays reserved
+ * (`dunning_exhausted`, retired with automatic payment retries).
  * `Attention.code` carries the open, provider-specific sub-code.
  * - `tax_calculation_failed`: the tax provider could not calculate
  *   tax. The cause is in `code`.
@@ -63,9 +64,6 @@
  *   first run after a card is added. The customer is emailed the
  *   invoice once. When Stripe is not connected for the invoice's mode,
  *   no card can be added online. `message` says which applies.
- * - `dunning_exhausted`: the customer still has no card and automatic
- *   recovery has ended without collecting; the policy's final action
- *   ran.
  * - `dispute_lost`: the customer disputed a payment on the invoice with
  *   their bank, and the dispute closed as `lost`, so the bank took the
  *   money back. The invoice stays paid. On an ordinary invoice you
@@ -110,8 +108,7 @@
  *   Stripe account settles in; Stripe's reply, in
  *   `provider_response`, names it. Nothing was charged, the invoice
  *   stays `finalized` with `payment_status` `pending`, it is not
- *   charged again automatically, dunning does not start (a run already
- *   open ends), and the customer is not emailed. Void it or record a
+ *   charged again automatically, and the customer is not emailed. Void it or record a
  *   payment. `POST /v1/invoices/{id}/collect` applies the customer's
  *   credit balance and marks the invoice paid if that covers it, and
  *   otherwise asks Stripe again. Stripe's answer can change (for a
@@ -132,7 +129,6 @@ export const AttentionReason = {
   awaiting_payment: 'awaiting_payment',
   topup_awaiting_payment: 'topup_awaiting_payment',
   no_payment_method: 'no_payment_method',
-  dunning_exhausted: 'dunning_exhausted',
   dispute_lost: 'dispute_lost',
   dispute_open: 'dispute_open',
   dispute_won_after_loss: 'dispute_won_after_loss',

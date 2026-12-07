@@ -23,7 +23,7 @@ You can still take part, and you are credited for it:
 **Rules for every change:**
 
 - **Send one change. Run it yourself, and be able to explain every line.**
-- **Money and billing state** (invoices, payments, credits, dunning, subscriptions, tax) follow the [money-path playbook](docs/dev/money-path-robustness-playbook.md).
+- **Money and billing state** (invoices, payments, credits, subscriptions, tax) follow the [money-path playbook](docs/dev/money-path-robustness-playbook.md).
 - **AI help is fine.** End each commit an AI tool helped with in an `Assisted-by:` line, such as `Assisted-by: Claude Code`.
 
 ## Development setup

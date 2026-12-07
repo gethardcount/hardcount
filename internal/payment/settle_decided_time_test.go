@@ -18,7 +18,7 @@ func TestSettle_ALivePaymentSettlesOnEveryPath(t *testing.T) {
 
 	t.Run("the hosted-session sweep, paid", func(t *testing.T) {
 		inv := finalizedPendingInvoice()
-		r, updater, _ := sweepHarness(inv, &mockStripeClient{piStates: map[string]PaymentIntentResult{
+		r, updater := sweepHarness(inv, &mockStripeClient{piStates: map[string]PaymentIntentResult{
 			"pi_hosted": {ID: "pi_hosted", Status: "succeeded", AmountReceivedCents: inv.AmountDueCents},
 		}})
 		r.SetHostedSessions(
@@ -42,7 +42,7 @@ func TestSettle_ALivePaymentSettlesOnEveryPath(t *testing.T) {
 	} {
 		t.Run("a payment's event, "+c.event.EventType, func(t *testing.T) {
 			invoices, webhooks := processingInvoice()
-			s := NewStripe(&mockStripeClient{}, invoices, webhooks, nil, &recordingDunningStarter{})
+			s := NewStripe(&mockStripeClient{}, invoices, webhooks, nil)
 			if err := s.HandleWebhook(live(), "t1", c.event); err != nil {
 				t.Fatalf("HandleWebhook: %v", err)
 			}
@@ -58,7 +58,7 @@ func TestSettle_ALivePaymentSettlesOnEveryPath(t *testing.T) {
 	}{{"succeeded", domain.PaymentSucceeded}, {"canceled", domain.PaymentFailed}} {
 		t.Run("the reconciler's sweep, "+c.status, func(t *testing.T) {
 			inv := unknownPaymentInvoice()
-			r, updater, _ := sweepHarness(inv, &mockStripeClient{piStates: map[string]PaymentIntentResult{
+			r, updater := sweepHarness(inv, &mockStripeClient{piStates: map[string]PaymentIntentResult{
 				"pi_sweep": {ID: "pi_sweep", Status: c.status, AmountReceivedCents: inv.AmountDueCents, Charged: true},
 			}})
 			if _, errs := r.Run(live(), 10); len(errs) != 0 {
@@ -81,7 +81,7 @@ func TestSettle_ALivePaymentSettlesOnEveryPath(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			invoices := newMockInvoiceUpdater()
 			invoices.invoices["inv_1"] = finalizedPendingInvoice()
-			s := NewStripe(c.client, invoices, newMockWebhookStore(), nil, &recordingDunningStarter{})
+			s := NewStripe(c.client, invoices, newMockWebhookStore(), nil)
 			_, _ = s.ChargeInvoice(live(), "t1", invoices.invoices["inv_1"], testHold, "cus_stripe_abc", "pm_test")
 			if got := invoices.invoices["inv_1"]; got.PaymentStatus != c.want {
 				t.Errorf("payment status %s; want %s", got.PaymentStatus, c.want)
@@ -91,8 +91,8 @@ func TestSettle_ALivePaymentSettlesOnEveryPath(t *testing.T) {
 }
 
 // A settle reads its time from the server's clock (clock.AtArrival), the one
-// the router passes and the engine bills by, not the machine's: paid_at, the failed stamp and dunning's start are at the
-// server's now.
+// the router passes and the engine bills by, not the machine's: paid_at and
+// the failed stamp are at the server's now.
 func TestSettle_RealTimeIsTheServersClock(t *testing.T) {
 	serverNow := time.Date(2025, 6, 3, 10, 0, 0, 0, time.UTC)
 	live := func() context.Context { return postgres.WithLivemode(context.Background(), true) }
@@ -113,17 +113,13 @@ func TestSettle_RealTimeIsTheServersClock(t *testing.T) {
 		inv := unknownPaymentInvoice()
 		updater := &stampTimeUpdater{mockInvoiceUpdater: newMockInvoiceUpdater()}
 		updater.invoices[inv.ID] = inv
-		dunning := &recordingDunningStarter{}
-		s := NewStripe(&mockStripeClient{}, updater, newMockWebhookStore(), nil, dunning)
+		s := NewStripe(&mockStripeClient{}, updater, newMockWebhookStore(), nil)
 		s.SetClock(clock.NewFake(serverNow))
 		if err := s.SettleFailed(live(), "t1", inv, PaymentFailure{PaymentIntentID: "pi_sweep", Message: "card declined"}, SourceWebhook); err != nil {
 			t.Fatalf("SettleFailed: %v", err)
 		}
 		if !updater.failedAt.Equal(serverNow) {
 			t.Errorf("failed stamp at %v; want the server's %v", updater.failedAt, serverNow)
-		}
-		if len(dunning.calls) != 1 || !dunning.calls[0].at.Equal(serverNow) {
-			t.Errorf("dunning starts %+v; want one at the server's %v", dunning.calls, serverNow)
 		}
 	})
 }

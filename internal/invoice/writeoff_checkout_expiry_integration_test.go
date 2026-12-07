@@ -32,8 +32,7 @@ func (r *stopperRecorder) ExpireCheckoutSessions(_ context.Context, _ string, in
 // with the page open could still pay a written-off invoice (ADR-110 closes
 // self-service payment on one). A write-off does not cancel the
 // PaymentIntent: only a void does. Every write-off goes through
-// Service.MarkUncollectible (the operator endpoint, dunning's final action
-// and dunning's invoice_not_collectible resolve), so it is tested here.
+// Service.MarkUncollectible (the operator endpoint), so it is tested here.
 //
 // Mutation: drop the expiry call from MarkUncollectible → expired is empty.
 func TestMarkUncollectible_ExpiresCheckoutSessions(t *testing.T) {
@@ -68,7 +67,7 @@ func TestMarkUncollectible_ExpiresCheckoutSessions(t *testing.T) {
 
 // endingStopper is the Stripe expiry. With endCaller set it is slow enough
 // that the caller's context ends while it runs (the request's 30s timeout, a
-// client disconnect, a dunning tick stopping), so it cancels that context. It
+// client disconnect), so it cancels that context. It
 // records whether the context it was handed was still live.
 type endingStopper struct {
 	endCaller context.CancelFunc

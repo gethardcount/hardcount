@@ -15,9 +15,9 @@ import (
 // Stripe raises this type when the idempotency key was ALREADY USED with
 // different parameters. The one thing it proves is that an attempt under this
 // key reached Stripe; a PaymentIntent may be live and charging right now.
-// Calling that a definite failure stamped payment_status='failed', started
-// dunning inline, told the customer their card had failed, and let the next
-// retry open a SECOND PaymentIntent beside the live one.
+// Calling that a definite failure stamped payment_status='failed', told the
+// customer their card had failed, and let the next charge open a SECOND
+// PaymentIntent beside the live one.
 //
 // Unknown=true routes it to the payment reconciler instead — the component
 // whose whole job is resolving "an attempt may exist at Stripe".
@@ -33,15 +33,15 @@ func TestClassifyStripeError_IdempotencyConflictIsAmbiguous(t *testing.T) {
 	}
 	if !pe.Unknown {
 		t.Error("an idempotency conflict was classified as a DEFINITE failure — it proves the " +
-			"opposite (an attempt under this key reached Stripe), so this starts dunning on a " +
-			"customer whose charge may be succeeding and frees a retry to open a second PaymentIntent")
+			"opposite (an attempt under this key reached Stripe), so this marks failed a " +
+			"customer whose charge may be succeeding and frees the next charge to open a second PaymentIntent")
 	}
 }
 
 // TestClassifyStripeError_RealRejectionsStayDefinite is the negative control:
 // widening ambiguity is not free. A card decline classified as Unknown would
-// stop dunning from starting inline and leave the invoice waiting on a
-// reconciler round-trip that has nothing to resolve.
+// leave the invoice waiting on a reconciler round-trip that has nothing to
+// resolve, instead of recording the failure inline.
 func TestClassifyStripeError_RealRejectionsStayDefinite(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -55,7 +55,7 @@ func TestClassifyStripeError_RealRejectionsStayDefinite(t *testing.T) {
 			pe := classifyStripeError(&stripe.Error{Type: tc.typ, Msg: "rejected"})
 			if pe.Unknown {
 				t.Errorf("%s classified as ambiguous — Stripe rejected the request outright, "+
-					"no charge occurred, and dunning should start inline", tc.name)
+					"no charge occurred, and the failure should be recorded inline", tc.name)
 			}
 			if pe.Card != tc.card {
 				t.Errorf("%s: Card = %v, want %v", tc.name, pe.Card, tc.card)
@@ -101,8 +101,8 @@ func TestClassifyStripeError_DefiniteIsAnAllowList(t *testing.T) {
 	}
 
 	// Negative control (mirrors TestClassifyStripeError_RealRejectionsStayDefinite):
-	// the allow-list must not silently widen either, or declines stop starting
-	// dunning inline.
+	// the allow-list must not silently widen either, or declines stop being
+	// recorded inline.
 	if classifyStripeError(&stripe.Error{Type: stripe.ErrorTypeCard, Msg: "declined"}).Unknown {
 		t.Error("card decline became ambiguous — the allow-list widened")
 	}

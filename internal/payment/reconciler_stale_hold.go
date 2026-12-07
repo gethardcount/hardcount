@@ -32,8 +32,8 @@ const (
 )
 
 // sweepStaleChargeHolds clears charge holds whose charger is gone (a crash, a
-// shutdown, a cancelled caller). Every claim, the hosted page, void, offline
-// payment and dunning's final action refuse while a hold is set.
+// shutdown, a cancelled caller). Every claim, the hosted page, void and
+// offline payment refuse while a hold is set.
 //
 // It asks Stripe nothing. A charge puts its PaymentIntent on the invoice as an
 // unknown outcome before it confirms (sendCharge, StampPendingConfirm), in a

@@ -59,16 +59,14 @@ type Engine struct {
 	// creditBalances and customerSubs are the two reads LiveCreditBalance
 	// composes (live_balance.go): the customer's spendable credit per
 	// currency, and the customer's subscriptions.
-	creditBalances  CreditBalanceReader
-	customerSubs    CustomerSubscriptionLister
-	taxProviders    TaxProviderResolver
-	taxCalcStore    TaxCalculationWriter
-	clock           clock.Clock
-	stripeReady     StripeReadiness
-	invoiceEmailer  InvoiceEmailer
-	dunningStarter  DunningStarter
-	dunningResolver DunningResolver
-	auditLogger     AuditWriter
+	creditBalances CreditBalanceReader
+	customerSubs   CustomerSubscriptionLister
+	taxProviders   TaxProviderResolver
+	taxCalcStore   TaxCalculationWriter
+	clock          clock.Clock
+	stripeReady    StripeReadiness
+	invoiceEmailer InvoiceEmailer
+	auditLogger    AuditWriter
 	// invoiceGrace is INVOICE_GRACE_PERIOD (ADR-120): how long after a period
 	// ends the billing runs wait before they close it. See SetInvoiceGrace.
 	invoiceGrace time.Duration
@@ -176,9 +174,8 @@ func (e *Engine) emitFinalizeAuditTx(ctx context.Context, tx *sql.Tx, inv domain
 // payment method could be read, card or no card (ADR-060 amendment
 // 2026-10-30):
 //   - not connected: nothing is charged, not even a saved card; the customer
-//     is emailed the invoice itself (InvoiceEmailer) and no-payment dunning
-//     starts;
-//   - connected, no card: the same email and dunning;
+//     is emailed the invoice itself (InvoiceEmailer);
+//   - connected, no card: the same email;
 //   - connected, with a card: the card is charged.
 //
 // REQUIRED; wire via SetStripeReadiness.
@@ -201,51 +198,6 @@ type StripeReadiness interface {
 // REQUIRED; wire via SetInvoiceEmailer.
 type InvoiceEmailer interface {
 	EmailInvoice(ctx context.Context, tenantID, invoiceID string) (domain.NotifyOutcome, error)
-}
-
-// DunningStarter enrolls a stuck invoice into a dunning campaign.
-//
-// Why this exists: a card DECLINE already starts dunning inline
-// (ChargeInvoice → StartDunning), so the declined-card customer is
-// escalated toward a terminal (cancel/uncollectible). But an
-// invoice with NO resolvable payment method is only flagged
-// auto_charge_pending + emailed once, then visited by RetryPendingCharges
-// every tick with nothing to charge — with no escalation it would sit unpaid
-// for good. Routing the no-card invoice into the SAME dunning machine gives it
-// the same escalation-to-terminal the declined-card path gets. The invoice
-// stays queued while the run escalates, so a card added mid-campaign is
-// charged on the next visit.
-//
-// StartDunning is idempotent (one run per invoice, lifetime), so calling
-// it every tick for the same candidate is safe — an invoice that already
-// has a run (e.g. from a prior decline) is a no-op. A "dunning disabled"
-// outcome is a deliberate skip (the adapter swallows it), matching the
-// declined-card path's behaviour when dunning is off.
-//
-// REQUIRED — boot fails closed if unwired (#442); the old nil skip left
-// card-less invoices out of dunning forever. Wire in wire.go via
-// SetDunningStarter.
-type DunningStarter interface {
-	StartDunning(ctx context.Context, tenantID, invoiceID, customerID string, cause domain.DunningStartCause) error
-}
-
-// DunningResolver resolves an invoice's active dunning run when the engine
-// settles the invoice itself. The collection (processAutoCharge, run by the
-// auto-charge sweep and by the collect right after a period close or other
-// finalize) marks an invoice paid with no charge when nothing is owed: born
-// at zero, covered by credits, or reduced to zero by a credit note. That
-// settle does not go through invoice.Service, which resolves dunning on its
-// own paths. Without the resolve, a paid invoice keeps an active run: a stale
-// badge, and on the run's next due tick dunning.processRun could send a
-// dunning email or take the final action (cancel the subscription).
-//
-// The resolve is idempotent (no active run: no-op), so it runs on every such
-// settle. It runs after the commit and is best-effort: a failure is logged
-// and never fails the settle. dunning.processRun's check for a paid invoice
-// is the durable backstop. REQUIRED (MustValidate); wire via
-// SetDunningResolver.
-type DunningResolver interface {
-	ResolveByInvoice(ctx context.Context, tenantID, invoiceID string, resolution domain.DunningResolution) error
 }
 
 // CreditApplier applies customer credits to an invoice before it is charged.
@@ -273,12 +225,7 @@ type PaymentReadiness interface {
 	ResolveForCharge(ctx context.Context, tenantID, customerID string) (stripeCustomerID string, stripePaymentMethodID string, err error)
 }
 
-// InvoiceCharger creates a Stripe PaymentIntent for a finalized invoice, with
-// no tag on it. A caller that must tag the PaymentIntent calls
-// *payment.Stripe's own method: the dunning retrier calls
-// ChargeInvoiceForDunningRetry, which sets hardcount_purpose=dunning_retry so
-// the webhook does not send a second payment-failed email. So the engine
-// package needs no charge options.
+// InvoiceCharger creates a Stripe PaymentIntent for a finalized invoice.
 //
 // hold is the charge hold the caller's claim returned (ADR-127): the charge
 // re-checks it right before sending and sends nothing without it.
@@ -396,13 +343,6 @@ type InvoiceWriter interface {
 	// owed and why. Nothing gates on it.
 	ChargeClaimStateOf(ctx context.Context, tenantID, id string) (domain.ChargeClaimState, error)
 	ListAutoChargePending(ctx context.Context, after walk.Key, limit int) ([]domain.Invoice, error)
-	// ListFailedWithoutDunningRun lists finalized, still-owed invoices in
-	// payment_status 'failed' that have no dunning run, for the
-	// dunning_backfill reconciler. SettleFailed starts dunning after its
-	// commit, so a crash there, or a StartDunning that failed every retry,
-	// leaves such an invoice. olderThan is the cool-off that lets the normal
-	// start come first.
-	ListFailedWithoutDunningRun(ctx context.Context, olderThan time.Time, limit int) ([]domain.Invoice, error)
 	SetAutoChargePending(ctx context.Context, tenantID, id string, pending bool) error
 	// SetTaxTransaction persists the upstream provider's tax_transaction
 	// reference (Stripe: tx_xxx) after CommitTax succeeds. Required for
@@ -507,9 +447,8 @@ const taxCalculationExpiryMargin = time.Hour
 
 // rowBudget bounds one row of a billing tick, with everything it starts: one
 // period's close (a call to Stripe Tax, 92s at its limit, the tax's commit, and
-// the collect, which sends a charge only with time left for it), one queued
-// invoice's collection, or one dunning enrolment. The tick goes on with the next
-// row.
+// the collect, which sends a charge only with time left for it), or one queued
+// invoice's collection. The tick goes on with the next row.
 const rowBudget = 5 * time.Minute
 
 // commitBudget bounds a tax retry's write, with the finalize that runs inside
@@ -712,8 +651,8 @@ func settingsForTaxDocument(ts domain.TenantSettings, upstreamRef string) domain
 // SetStripeReadiness wires the Stripe-connected check. The collection
 // (processAutoCharge) reads it for every owed invoice whose payment method
 // could be read. Not connected, it charges nothing, not even a saved card:
-// it emails the invoice and starts no-payment dunning. Connected with no
-// card, it sends the card-setup email. See StripeReadiness.
+// it emails the invoice. Connected with no card, it emails the invoice too.
+// See StripeReadiness.
 func (e *Engine) SetStripeReadiness(r StripeReadiness) {
 	e.stripeReady = r
 }
@@ -725,24 +664,6 @@ func (e *Engine) SetInvoiceEmailer(m InvoiceEmailer) {
 	e.invoiceEmailer = m
 }
 
-// SetDunningStarter wires the dunning enroller. The collection
-// (processAutoCharge) uses it to start no-payment dunning for an owed
-// invoice with no card, or with Stripe not connected. The invoice then
-// reaches the dunning policy's final action (cancel the subscription, write
-// off the invoice, or leave both to the operator) instead of only being
-// revisited by RetryPendingCharges. EnrollFailedWithoutDunning uses it too.
-// See DunningStarter.
-func (e *Engine) SetDunningStarter(d DunningStarter) {
-	e.dunningStarter = d
-}
-
-// SetDunningResolver wires the resolver that closes an invoice's active
-// dunning run when the engine's collection marks the invoice paid with no
-// charge. See DunningResolver.
-func (e *Engine) SetDunningResolver(d DunningResolver) {
-	e.dunningResolver = d
-}
-
 // SetInvoiceGrace sets INVOICE_GRACE_PERIOD (ADR-120). Usage reaches Hardcount
 // some time after it happens, so the two billing runs (the scheduler's
 // RunCycle and the operator's POST /v1/billing/run) close a period only once
@@ -751,26 +672,9 @@ func (e *Engine) SetDunningResolver(d DunningResolver) {
 // as soon as it is due.
 //
 // Other period closes do not wait. An operator acting on one subscription
-// (a cancel, or retry billing) closes the ended period now. Dunning's final
-// cancel does wait: it closes through BillDue with the same grace
-// (subscription.Service.SetInvoiceGrace).
+// (a cancel, or retry billing) closes the ended period now.
 func (e *Engine) SetInvoiceGrace(d time.Duration) {
 	e.invoiceGrace = d
-}
-
-// resolveDunningRecovered resolves an invoice's active dunning run as payment
-// recovered, after the engine settled the invoice itself (not through
-// invoice.Service, which resolves dunning on its own paths). It moves no
-// money, and no active run is a no-op. It runs after the settle committed,
-// so a failure is logged and never fails the settle; dunning.processRun's
-// check for a paid invoice is the durable backstop.
-func (e *Engine) resolveDunningRecovered(ctx context.Context, tenantID, invoiceID string) {
-	// Resolve the run, with no nil check: dunningResolver is required
-	// (MustValidate refuses to boot without it).
-	if err := e.dunningResolver.ResolveByInvoice(ctx, tenantID, invoiceID, domain.ResolutionPaymentRecovered); err != nil {
-		slog.WarnContext(ctx, "failed to resolve dunning after background credit settle",
-			"invoice_id", invoiceID, "error", err)
-	}
 }
 
 // usageInterval is one [start, end) range in which a meter was on the
@@ -1669,7 +1573,7 @@ const maxPeriodsPerSubPerCall = 10000
 // call; after downtime it bills every missed period here.
 //
 // next_billing_at is due once grace has passed after it, at the instant
-// bound on ctx (a run's row, a request, or dunning's escalation). grace is
+// bound on ctx (a run's row or a request). grace is
 // the run's invoice grace (ADR-120; 0 for the operator's one-subscription
 // close). So after downtime the older periods bill at once, and the newest
 // waits for its grace. The due queries (GetDueBilling, GetDueBillingForTenant)
@@ -2167,7 +2071,7 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 
 	// Collect the invoice now (processAutoCharge): apply credits, mark it
 	// paid if nothing is owed, else charge the card; with no card, or no
-	// Stripe, email the customer and start dunning. The finalize write
+	// Stripe, email the customer. The finalize write
 	// already queued the invoice for the auto-charge sweep
 	// (RetryPendingCharges), so a crash here leaves it to the next sweep. Credits apply at now, the
 	// period's boundary: the credits valid then are the ones used. A draft
@@ -2199,7 +2103,7 @@ func (e *Engine) nextInvoiceNumber(ctx context.Context, tx *sql.Tx, tenantID str
 // invoice a cancel wrote:
 //   - the Stripe Tax commit (CommitTax);
 //   - collection (CollectInvoice): credits, then the charge, or with no card
-//     or no Stripe an email to the customer and dunning.
+//     or no Stripe an email to the customer.
 //
 // The invoice may be finalized or a draft (tax pending). A draft is left
 // alone: it has no calculation to commit, and CollectInvoice skips it.
@@ -2642,57 +2546,6 @@ func autoChargePendingKey(inv domain.Invoice) walk.Key {
 	return walk.Key{At: inv.CreatedAt, ID: inv.ID}
 }
 
-// failedDunningBackfillCoolOff is how long a failed invoice waits after its
-// last update before EnrollFailedWithoutDunning considers it. SettleFailed
-// starts dunning itself in the common case; the sweep only catches a crash,
-// or a start that failed after all its retries. The payment reconciler waits
-// the same way before it reads unknown and processing charges.
-const failedDunningBackfillCoolOff = 10 * time.Minute
-
-// EnrollFailedWithoutDunning starts dunning for each finalized invoice that
-// has payment_status='failed', an amount due above zero, no dunning run in
-// any state (a resolved run counts as one), and a last update over
-// failedDunningBackfillCoolOff ago, so none stays failed for good. The
-// scheduler runs it (the dunning_backfill reconciler) in ctx's livemode.
-// SettleFailed starts dunning after its commit, best-effort. A crash there,
-// or a StartDunning that fails after its retries, leaves the invoice failed
-// with no run. A later report of the same decline would start it, but Stripe
-// may send none. StartDunning is idempotent. Its rows go through
-// enrollStalledForDunning, so the adapter swallows a "dunning disabled"
-// answer.
-func (e *Engine) EnrollFailedWithoutDunning(ctx context.Context, limit int) (int, []error) {
-	// List the invoices last updated more than the cool-off ago, by the wall
-	// clock: updated_at is a real write time. dunningStarter needs no nil
-	// check: MustValidate refuses to boot without it.
-	olderThan := time.Now().UTC().Add(-failedDunningBackfillCoolOff) //nolint:forbidigo // wall-clock: the cool-off is a real-world duration against updated_at
-	pending, err := e.invoices.ListFailedWithoutDunningRun(ctx, olderThan, limit)
-	if err != nil {
-		return 0, []error{fmt.Errorf("list failed-without-dunning for backfill: %w", err)}
-	}
-	return e.enrollStalledForDunning(ctx, pending, domain.DunningCausePaymentFailed)
-}
-
-// enrollStalledForDunning starts dunning for each invoice in pending with the
-// idempotent StartDunning. Each invoice gets its own instant, from which
-// StartDunning counts the first retry. The adapter swallows a "dunning
-// disabled" answer as a deliberate skip. Other errors are collected per
-// invoice, so one bad row does not stop the loop.
-func (e *Engine) enrollStalledForDunning(ctx context.Context, pending []domain.Invoice, cause domain.DunningStartCause) (int, []error) {
-	swept := 0
-	var errs []error
-	for _, inv := range pending {
-		rowCtx, cancel := run.Limit(clock.EnsureEffectiveNow(ctx, e.clock), rowBudget) // one instant for this invoice's work; the tick binds none
-		err := e.dunningStarter.StartDunning(rowCtx, inv.TenantID, inv.ID, inv.CustomerID, cause)
-		cancel()
-		if err != nil {
-			errs = append(errs, fmt.Errorf("enroll invoice %s for dunning: %w", inv.ID, err))
-			continue
-		}
-		swept++
-	}
-	return swept, errs
-}
-
 // stripeConnected reports whether the tenant has Stripe connected in ctx's
 // mode (live or test). Its callers, the auto-charge sweep and
 // CollectInvoice, always put a mode on ctx; a ctx with none is an error,
@@ -2734,7 +2587,7 @@ func (e *Engine) emailInvoiceOnce(ctx context.Context, inv domain.Invoice) {
 
 // processAutoCharge collects one finalized invoice: it applies credits, then
 // charges the saved card, settles a zero amount due, or, with no card or no
-// Stripe connected, emails the customer and starts dunning. The sweep
+// Stripe connected, emails the customer the invoice once. The sweep
 // (RetryPendingCharges) calls it for each queued invoice, and CollectInvoice
 // once right after a finalize, so collection has one implementation.
 //
@@ -2746,8 +2599,8 @@ func (e *Engine) emailInvoiceOnce(ctx context.Context, inv domain.Invoice) {
 //
 // What a charge's outcome returns:
 //   - a card refusal, with a decline_code or without: no error.
-//     ChargeInvoice already stamped payment_status='failed' and started
-//     dunning, which takes over;
+//     ChargeInvoice already stamped payment_status='failed', sent
+//     payment.failed and emailed the customer;
 //   - credits that could not be applied, or a transient answer: a
 //     chargeNotMade (domain.ErrLeftForNextRun) that says what is left. The
 //     sweep logs it and a later run collects the invoice;
@@ -2861,11 +2714,6 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 			errs = append(errs, fmt.Errorf("settle zero-due invoice %s: %w", inv.ID, err))
 			return charged, errs
 		}
-		// Resolve any active dunning run here: this settle did not go through
-		// invoice.Service, which resolves dunning on its own paths.
-		// Best-effort: dunning.processRun's check for a paid invoice is the
-		// backstop.
-		e.resolveDunningRecovered(ctx, inv.TenantID, inv.ID)
 		charged++
 		slog.Info("auto-charge: nothing owed, marked paid", "invoice_id", inv.ID)
 		return charged, errs
@@ -2882,8 +2730,8 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 	}
 	// Whether Stripe is connected for the invoice's mode (ADR-060
 	// amendment 2026-10-30), read before anything is sent or charged. A
-	// failed read is not "not connected": nothing is sent or charged, no
-	// dunning starts, and the sweep counts the error; the invoice stays
+	// failed read is not "not connected": nothing is sent or charged, and
+	// the sweep counts the error; the invoice stays
 	// queued, so the next visit reads it again.
 	connected := false
 	if err == nil {
@@ -2896,40 +2744,20 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 	}
 	if err != nil || stripePMID == "" || stripeCusID == "" || !connected {
 		// No card, or no Stripe to charge one with: email the customer the
-		// invoice once and start dunning. That includes a card saved before
-		// Stripe was disconnected: charging it fails as "Stripe not
-		// configured", and the sweep would skip it on every visit with no
-		// email and no dunning run. A failed resolve is not "no card", so it
-		// sends nothing; a later sweep reads the card again.
+		// invoice once. That includes a card saved before Stripe was
+		// disconnected: charging it fails as "Stripe not configured", and the
+		// sweep would skip it on every visit with no email. A failed resolve
+		// is not "no card", so it sends nothing; a later sweep reads the card
+		// again.
 		if err == nil && inv.InvoiceEmailedAt == nil {
 			e.emailInvoiceOnce(ctx, inv)
 		}
-		// Start no-payment dunning when the invoice is owed after credits and
-		// no card was found, so it reaches a final action (cancel or
-		// write-off) instead of waiting for good. It starts only here (a
-		// decline's dunning starts in ChargeInvoice): only here has the
-		// credit step succeeded and still left money owed, under this
-		// invoice's charge hold. A job that only read the queue could start
-		// dunning on an invoice whose credits were about to cover it, or
-		// whose credit apply had just failed.
-		// A failed resolve is not "no card", so it starts nothing.
-		// StartDunning is idempotent: one run per invoice, ever. The run
-		// starts with or without Stripe: without it, its reminders ask
-		// the customer to pay the invoice and its retries charge nothing,
-		// and it still ends in the policy's final action.
-		if err == nil {
-			if derr := e.dunningStarter.StartDunning(ctx, inv.TenantID, inv.ID, inv.CustomerID, domain.DunningCauseNoPaymentMethod); derr != nil {
-				// Left queued: the next sweep retries the start.
-				errs = append(errs, fmt.Errorf("start no-payment dunning for %s: %w", inv.ID, derr))
-			}
-		}
 		// Nothing reached Stripe (no card to charge): release the charge
 		// hold, so a card attached now is charged without waiting for the
-		// hold to expire. The invoice stays queued on purpose, and the sweep visits
-		// it every tick (it reads the whole queue). That visit charges it
-		// once a card is attached, settles it if credits arrive, retries an
-		// email that was skipped, and starts dunning once the tenant has a
-		// policy.
+		// hold to expire. The invoice stays queued on purpose, and the sweep
+		// visits it every tick (it reads the whole queue). That visit charges
+		// it once a card is attached, settles it if credits arrive, and
+		// retries an email that was skipped.
 		release()
 		return charged, errs
 	}
@@ -2951,33 +2779,30 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 	if err != nil {
 		// Below Stripe's minimum charge: not a decline and not an error of
 		// this sweep. The charger recorded it (the invoice stays pending,
-		// out of this queue, with the operator's notice) and ended any
-		// payment recovery on it; nothing else is owed here.
+		// out of this queue, with the operator's notice); nothing else is
+		// owed here.
 		if errors.Is(err, domain.ErrBelowMinimumCharge) {
 			slog.Info("auto-charge: Stripe refused the amount as below its minimum charge; left for the operator",
 				"invoice_id", inv.ID)
 			return charged, errs
 		}
 		// A definite failure (a decline, or Stripe refused the charge
-		// outright): ChargeInvoice recorded payment_status='failed' and
-		// started dunning:
+		// outright): ChargeInvoice recorded payment_status='failed':
 		//   - a decline through SettleFailed, which its
 		//     payment_intent.payment_failed webhook also runs;
 		//   - a failure with no PaymentIntent through
 		//     stampFailedWithoutPayment.
-		// EnrollFailedWithoutDunning starts a run whose start was lost.
-		// Clear auto_charge_pending: dunning's retry schedule drives every
-		// later attempt, so the sweep never retries it too (ADR-116).
+		// Clear auto_charge_pending: the sweep never charges a declined
+		// invoice again (ADR-116). The operator's Collect payment does.
 		//
 		// Cleared even if the charger could not record 'failed' (it logs
 		// CRITICAL then). Keeping the invoice queued would re-charge it
 		// under the same idempotency key with rebuilt parameters (amount
 		// after credits, a swapped card), which
 		// Stripe rejects as an idempotency conflict, and that parks the
-		// invoice as unknown for good. Dunning's run, which retries under
-		// its own key, and the payment_failed webhook take it from here: the
-		// charge call wrote its attempt row before reporting, so the webhook
-		// records the decline as the invoice's newest attempt.
+		// invoice as unknown for good. The payment_failed webhook takes it
+		// from here: the charge call wrote its attempt row before reporting,
+		// so the webhook records the decline as the invoice's newest attempt.
 		var pe *payment.PaymentError
 		if errors.As(err, &pe) && !pe.Unknown {
 			if err := e.invoices.SetAutoChargePending(ctx, inv.TenantID, inv.ID, false); err != nil {
@@ -2986,12 +2811,13 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 				// only invoices whose payment is pending.
 				slog.Warn("failed to clear auto_charge_pending", "invoice_id", inv.ID, "error", err)
 			}
-			// Log a refused card at INFO or WARN: dunning retries it. Return
+			// Log a refused card at INFO or WARN: it is the customer's to fix,
+			// and the operator sees it on the invoice. Return
 			// any other refusal (a wrong parameter, a customer or payment
 			// method Stripe does not know), so the sweep counts it as an
 			// error.
 			if level := pe.LogLevel(); level < slog.LevelError {
-				slog.LogAttrs(ctx, level, "auto-charge declined; dunning will retry on schedule",
+				slog.LogAttrs(ctx, level, "auto-charge declined; the invoice waits for Collect payment, a payment or a void",
 					slog.String("invoice_id", inv.ID), slog.String("decline_code", pe.DeclineCode), slog.Any("error", err))
 			} else {
 				errs = append(errs, fmt.Errorf("charge invoice %s refused: %w", inv.ID, err))
@@ -3000,9 +2826,9 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 		}
 		// Transient (an open breaker, a rate limit, unreadable credentials,
 		// a refused Stripe key, an unclear answer before the confirm): no
-		// payment was confirmed and dunning is not bumped. Whether a later
-		// run can claim the invoice depends on what the charger did with its
-		// hold, so chargeNotMadeFor reads the invoice as stored.
+		// payment was confirmed and nothing counts as a decline. Whether a
+		// later run can claim the invoice depends on what the charger did
+		// with its hold, so chargeNotMadeFor reads the invoice as stored.
 		if errors.Is(err, payment.ErrPaymentTransient) {
 			if nerr := e.chargeNotMadeFor(ctx, inv, "Stripe could not take the charge just then", err); nerr != nil {
 				errs = append(errs, nerr)
@@ -3296,7 +3122,7 @@ func (e *Engine) TenantLocation(ctx context.Context, tenantID string) (*time.Loc
 // engine writes. 0 is a real setting ("Due on receipt": due_at ==
 // issued_at), not "unset": the column is NOT NULL DEFAULT 30, so unset never
 // reads as 0. A failed settings read is an error, never a Net 30 guess: a
-// wrong due date moves reminders and dunning by up to a year. The caller
+// wrong due date moves reminders by up to a year. The caller
 // fails instead, and a failed period close is retried (ADR-119). A negative
 // value is refused.
 func (e *Engine) netPaymentTermDays(ctx context.Context, tenantID string) (int, error) {

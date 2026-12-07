@@ -80,10 +80,6 @@ import type {
   DiscardHeldUsage200,
   DiscardHeldUsageBody,
   DismissInvoiceStripeRefundBody,
-  DunningPolicy,
-  DunningPolicyInput,
-  DunningRunDetail,
-  DunningStats,
   Error,
   ExportAuditLogCsvParams,
   ExportCustomersCsvParams,
@@ -145,8 +141,6 @@ import type {
   ListCustomerSentEmailsParams,
   ListCustomers200,
   ListCustomersParams,
-  ListDunningRuns200,
-  ListDunningRunsParams,
   ListHeldUsage200,
   ListInvoiceDisputesParams,
   ListInvoiceStripeRefundsParams,
@@ -959,8 +953,7 @@ export const getUpdateCustomerUrl = (id: string,) => {
  *
  * - `status: archived` is refused with 409 `invalid_state` while the
  *   customer has an active subscription, which still bills.
- *   Cancel those subscriptions first. Archiving does not stop dunning
- *   (the retries of failed payments) on unpaid invoices.
+ *   Cancel those subscriptions first.
  * - `additional_emails` replaces the whole CC list; `[]` clears it.
  *   Entries are lowercased and deduplicated, and may not equal the
  *   primary email. More than 10 after deduplication is refused with
@@ -1254,8 +1247,9 @@ export const getListCustomerSentEmailsUrl = (id: string,
 
 /**
  * Billing emails tied to this customer's invoices from the last 30 days,
- * newest first: invoice, payment receipt, payment failed, payment setup
- * request, payment reminder, final notice, and credit note emails.
+ * newest first: invoice, payment receipt, payment failed and credit
+ * note emails, and older payment setup request, payment reminder and
+ * final notice emails.
  * Emails not tied to an invoice (such as a link sent with
  * `POST /v1/customers/{customer_id}/payment-methods/send-setup-email`)
  * are not listed.
@@ -5840,7 +5834,7 @@ export const getCancelSubscriptionUrl = (id: string,) => {
  * invoice for the usage in the part of the current period that has
  * been used. After the transaction commits, the final invoice is
  * collected. No invoice that already exists changes: an unpaid one
- * stays owed, and its payment retries go on. To give money back,
+ * stays owed. To give money back,
  * issue a credit note.
  *
  * If a billing period has already ended, it is billed first, as the
@@ -7481,9 +7475,8 @@ export const getVoidInvoiceUrl = (id: string,) => {
  *
  * After the void, Hardcount stops collection at Stripe (expires open
  * Checkout sessions and cancels the PaymentIntent where Stripe allows
- * it), sends the `invoice.voided` webhook event, reverses the tax with
- * the tax provider, and resolves any active dunning run with
- * `invoice_voided`.
+ * it), sends the `invoice.voided` webhook event, and reverses the tax
+ * with the tax provider.
  *
  * A paid invoice cannot be voided: issue a credit note instead. The
  * route takes no body.
@@ -7559,14 +7552,12 @@ export const getMarkInvoiceUncollectibleUrl = (id: string,) => {
 
 /**
  * Moves a `finalized` invoice to `uncollectible` (a bad-debt write-off).
- * Hardcount stops collecting it: the automatic charge and dunning
- * leave it alone. The invoice can still be paid later, for example
- * with `POST /v1/invoices/{id}/record-payment`. Tax is not reversed.
- * The route takes no body.
+ * Hardcount stops collecting it: the automatic charge leaves it alone.
+ * The invoice can still be paid later, for example with
+ * `POST /v1/invoices/{id}/record-payment`. Tax is not reversed. The
+ * route takes no body.
  *
- * Resolves any active dunning run with `invoice_not_collectible`, so
- * payment retries stop. Fires the `invoice.marked_uncollectible`
- * webhook event.
+ * Fires the `invoice.marked_uncollectible` webhook event.
  *
  * Asks Stripe to expire any Checkout session still open for the
  * invoice. If Stripe refuses or cannot be reached, the session stays
@@ -7657,8 +7648,8 @@ export const getRecordInvoicePaymentUrl = (id: string,) => {
  * The invoice gets `paid_out_of_band: true` and no
  * `stripe_payment_intent_id`, so there is no card to refund later.
  *
- * Resolves any active dunning run with `payment_recovered`. Sends the
- * `invoice.paid` and `invoice.payment_recorded` webhook events; the
+ * Sends the `invoice.paid` and `invoice.payment_recorded` webhook
+ * events; the
  * second carries `recovered_from`, the status the invoice was paid
  * from. The optional `note` is stored in the audit log, cut to 500
  * bytes.
@@ -7831,13 +7822,10 @@ export const getCollectInvoicePaymentUrl = (id: string,) => {
  *    saved payment method with a Stripe PaymentIntent.
  *
  * A paid invoice sends the `invoice.paid` webhook event (and
- * `payment.succeeded` for a card payment), and any active dunning run
- * is resolved with `payment_recovered`. A payment Stripe is still
- * processing answers 200 with `payment_status: processing`, and the
- * dunning run stays open until the payment settles. A declined card
- * answers 502;
- * the invoice's `payment_status` becomes `failed`, and dunning starts
- * when the account's dunning policy is enabled. Check
+ * `payment.succeeded` for a card payment). A payment Stripe is still
+ * processing answers 200 with `payment_status: processing`. A declined
+ * card answers 502; the invoice's `payment_status` becomes `failed`,
+ * `payment.failed` is sent and the customer is emailed. Check
  * `payment_status` on the returned invoice.
  *
  * A top-up (`billing_reason` `topup`) is charged here while it is a
@@ -8020,7 +8008,7 @@ export const getGetInvoicePaymentTimelineUrl = (id: string,) => {
  * Returns everything that happened to an invoice, oldest first:
  * lifecycle steps (created, finalized, paid, voided, marked
  * uncollectible), charge attempts (source `payment`, event_type
- * `charge_attempt.succeeded|failed|unknown|below_minimum`), dunning retries, credit
+ * `charge_attempt.succeeded|failed|unknown|below_minimum`), credit
  * notes, customer emails, and card disputes (source `dispute`, a
  * `payment.dispute_opened` row and, once Stripe closes the dispute, a
  * `payment.dispute_closed` row; both at Stripe's own time), and refunds
@@ -8968,8 +8956,7 @@ export const getIssueCreditNoteUrl = (id: string,) => {
  * - Unpaid invoice (`finalized` or `uncollectible`): the invoice's
  *   amount due goes down, and customer credit the note displaces goes
  *   back to the customer's balance. If nothing is left due, the
- *   invoice is marked `paid`, `invoice.paid` is sent and its dunning
- *   run closes.
+ *   invoice is marked `paid` and `invoice.paid` is sent.
  * - Paid invoice: the refund part is sent to Stripe, the credit part is
  *   added to the customer's credit balance, and the out-of-band part
  *   is recorded. A note created while the invoice was unpaid, with no
@@ -9514,13 +9501,12 @@ export const getFinalizeInvoiceUrl = (id: string,) => {
  *    A successful charge marks the invoice paid, sends `invoice.paid`
  *    and `payment.succeeded`, and queues a receipt email to the
  *    customer when they have an email address. A declined charge sets
- *    `payment_status` to `failed`, sends `payment.failed`, and starts
- *    dunning when the account's dunning policy is enabled.
+ *    `payment_status` to `failed`, sends `payment.failed`, and emails
+ *    the customer.
  * 3. When no card can pay it (none is on file, or Stripe is not
  *    connected for the invoice's mode), the customer is emailed the
  *    invoice, once, when they have an email address and the server can
- *    send email. `invoice_emailed_at` records it. Dunning starts when
- *    the policy is enabled.
+ *    send email. `invoice_emailed_at` records it.
  *
  * The response is the invoice after collection: paid, failed, or still
  * queued. A collection step that does not finish is not an error
@@ -12204,7 +12190,7 @@ export const getInstantiateRecipeUrl = (key: string,) => {
  * Installs the recipe in one transaction: it creates the recipe's
  * meters, reusing a meter that has the same `event_name`, then a new plan with the recipe's prices, then the
  * install record. If a step fails, nothing is installed. It creates
- * nothing else: no dunning policy and no webhook endpoint. Reusing a
+ * nothing else: no webhook endpoint. Reusing a
  * meter that other plans price changes none of their prices. When the
  * plan's code is taken, the new plan gets the first free code with `_2`,
  * `_3` and so on added.
@@ -13233,514 +13219,6 @@ export function useGetAnalyticsUsage<TData = Awaited<ReturnType<typeof getAnalyt
 
 
 
-
-export const getListDunningRunsUrl = (params?: ListDunningRunsParams,) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? 'null' : String(value))
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0 ? `/v1/dunning/runs?${stringifiedParams}` : `/v1/dunning/runs`
-}
-
-/**
- * Dunning is the process of retrying a failed invoice payment on a
- * schedule. A dunning run tracks those retries for one invoice. Runs
- * are listed newest first, each with its invoice's number, amount due
- * and currency, and its policy's retry count.
- * @summary List dunning runs
- */
-export const listDunningRuns = async (params?: ListDunningRunsParams, options?: RequestInit): Promise<ListDunningRuns200> => {
-
-  return orvalClient<ListDunningRuns200>(getListDunningRunsUrl(params),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getListDunningRunsQueryKey = (params?: ListDunningRunsParams,) => {
-    return [
-    `/v1/dunning/runs`, ...(params ? [params] : [])
-    ] as const;
-    }
-
-
-export const getListDunningRunsQueryOptions = <TData = Awaited<ReturnType<typeof listDunningRuns>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(params?: ListDunningRunsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDunningRuns>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getListDunningRunsQueryKey(params);
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof listDunningRuns>>> = () => listDunningRuns(params, requestOptions);
-
-
-
-
-
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listDunningRuns>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type ListDunningRunsQueryResult = NonNullable<Awaited<ReturnType<typeof listDunningRuns>>>
-export type ListDunningRunsQueryError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse
-
-
-export function useListDunningRuns<TData = Awaited<ReturnType<typeof listDunningRuns>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(
- params: undefined |  ListDunningRunsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDunningRuns>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof listDunningRuns>>,
-          TError,
-          Awaited<ReturnType<typeof listDunningRuns>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListDunningRuns<TData = Awaited<ReturnType<typeof listDunningRuns>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(
- params?: ListDunningRunsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDunningRuns>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof listDunningRuns>>,
-          TError,
-          Awaited<ReturnType<typeof listDunningRuns>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListDunningRuns<TData = Awaited<ReturnType<typeof listDunningRuns>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(
- params?: ListDunningRunsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDunningRuns>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary List dunning runs
- */
-
-export function useListDunningRuns<TData = Awaited<ReturnType<typeof listDunningRuns>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(
- params?: ListDunningRunsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDunningRuns>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getListDunningRunsQueryOptions(params,options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-
-export const getGetDunningRunUrl = (id: string,) => {
-
-
-
-
-  return `/v1/dunning/runs/${id}`
-}
-
-/**
- * Returns the run and its history, oldest first. Each event carries
- * `line`, the event in the words the invoice's activity timeline uses.
- * A source that cannot be read is named in `degraded` instead of
- * failing the call.
- * @summary Get a dunning run with its events
- */
-export const getDunningRun = async (id: string, options?: RequestInit): Promise<DunningRunDetail> => {
-
-  return orvalClient<DunningRunDetail>(getGetDunningRunUrl(id),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getGetDunningRunQueryKey = (id: string,) => {
-    return [
-    `/v1/dunning/runs/${id}`
-    ] as const;
-    }
-
-
-export const getGetDunningRunQueryOptions = <TData = Awaited<ReturnType<typeof getDunningRun>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDunningRun>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getGetDunningRunQueryKey(id);
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getDunningRun>>> = () => getDunningRun(id, requestOptions);
-
-
-
-
-
-   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getDunningRun>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type GetDunningRunQueryResult = NonNullable<Awaited<ReturnType<typeof getDunningRun>>>
-export type GetDunningRunQueryError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse
-
-
-export function useGetDunningRun<TData = Awaited<ReturnType<typeof getDunningRun>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(
- id: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDunningRun>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getDunningRun>>,
-          TError,
-          Awaited<ReturnType<typeof getDunningRun>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetDunningRun<TData = Awaited<ReturnType<typeof getDunningRun>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(
- id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDunningRun>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getDunningRun>>,
-          TError,
-          Awaited<ReturnType<typeof getDunningRun>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetDunningRun<TData = Awaited<ReturnType<typeof getDunningRun>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(
- id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDunningRun>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary Get a dunning run with its events
- */
-
-export function useGetDunningRun<TData = Awaited<ReturnType<typeof getDunningRun>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(
- id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDunningRun>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getGetDunningRunQueryOptions(id,options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-
-export const getGetDunningStatsUrl = () => {
-
-
-
-
-  return `/v1/dunning/stats`
-}
-
-/**
- * Counts of dunning runs by state, and the amount still due on active
- * and escalated runs whose invoice is still open. `at_risk_cents`
- * covers only invoices in the account's default currency, named in
- * `currency`; `at_risk_by_currency` has every currency.
- * @summary Get dunning totals
- */
-export const getDunningStats = async ( options?: RequestInit): Promise<DunningStats> => {
-
-  return orvalClient<DunningStats>(getGetDunningStatsUrl(),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getGetDunningStatsQueryKey = () => {
-    return [
-    `/v1/dunning/stats`
-    ] as const;
-    }
-
-
-export const getGetDunningStatsQueryOptions = <TData = Awaited<ReturnType<typeof getDunningStats>>, TError = UnauthorizedResponse | ForbiddenResponse | RateLimitedResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDunningStats>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getGetDunningStatsQueryKey();
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getDunningStats>>> = () => getDunningStats(requestOptions);
-
-
-
-
-
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getDunningStats>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type GetDunningStatsQueryResult = NonNullable<Awaited<ReturnType<typeof getDunningStats>>>
-export type GetDunningStatsQueryError = UnauthorizedResponse | ForbiddenResponse | RateLimitedResponse
-
-
-export function useGetDunningStats<TData = Awaited<ReturnType<typeof getDunningStats>>, TError = UnauthorizedResponse | ForbiddenResponse | RateLimitedResponse>(
-  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDunningStats>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getDunningStats>>,
-          TError,
-          Awaited<ReturnType<typeof getDunningStats>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetDunningStats<TData = Awaited<ReturnType<typeof getDunningStats>>, TError = UnauthorizedResponse | ForbiddenResponse | RateLimitedResponse>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDunningStats>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getDunningStats>>,
-          TError,
-          Awaited<ReturnType<typeof getDunningStats>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetDunningStats<TData = Awaited<ReturnType<typeof getDunningStats>>, TError = UnauthorizedResponse | ForbiddenResponse | RateLimitedResponse>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDunningStats>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary Get dunning totals
- */
-
-export function useGetDunningStats<TData = Awaited<ReturnType<typeof getDunningStats>>, TError = UnauthorizedResponse | ForbiddenResponse | RateLimitedResponse>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDunningStats>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getGetDunningStatsQueryOptions(options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-
-export const getGetDunningPolicyUrl = () => {
-
-
-
-
-  return `/v1/dunning/policy`
-}
-
-/**
- * The account's dunning policy for this mode: how failed payments
- * are retried and what happens when the retries run out. It governs
- * every payment retry in the mode. A new account starts with one in
- * each mode (retries on day 3, 7 and 14, then no final action).
- * @summary Get the dunning policy
- */
-export const getDunningPolicy = async ( options?: RequestInit): Promise<DunningPolicy> => {
-
-  return orvalClient<DunningPolicy>(getGetDunningPolicyUrl(),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getGetDunningPolicyQueryKey = () => {
-    return [
-    `/v1/dunning/policy`
-    ] as const;
-    }
-
-
-export const getGetDunningPolicyQueryOptions = <TData = Awaited<ReturnType<typeof getDunningPolicy>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDunningPolicy>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getGetDunningPolicyQueryKey();
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getDunningPolicy>>> = () => getDunningPolicy(requestOptions);
-
-
-
-
-
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getDunningPolicy>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type GetDunningPolicyQueryResult = NonNullable<Awaited<ReturnType<typeof getDunningPolicy>>>
-export type GetDunningPolicyQueryError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse
-
-
-export function useGetDunningPolicy<TData = Awaited<ReturnType<typeof getDunningPolicy>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(
-  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDunningPolicy>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getDunningPolicy>>,
-          TError,
-          Awaited<ReturnType<typeof getDunningPolicy>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetDunningPolicy<TData = Awaited<ReturnType<typeof getDunningPolicy>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDunningPolicy>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getDunningPolicy>>,
-          TError,
-          Awaited<ReturnType<typeof getDunningPolicy>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetDunningPolicy<TData = Awaited<ReturnType<typeof getDunningPolicy>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDunningPolicy>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary Get the dunning policy
- */
-
-export function useGetDunningPolicy<TData = Awaited<ReturnType<typeof getDunningPolicy>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDunningPolicy>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getGetDunningPolicyQueryOptions(options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-
-export const getPutDunningPolicyUrl = () => {
-
-
-
-
-  return `/v1/dunning/policy`
-}
-
-/**
- * Creates the account's dunning policy for this mode, or replaces
- * every setting of the one it has with the body. This is not a
- * partial update: all four settings are required, and a body that
- * leaves one out is refused with 422, `param` naming it.
- *
- * A disabled policy starts no dunning for a payment that fails from
- * then on; runs already started keep retrying. Runs already started
- * follow a new schedule and new final actions from their next step,
- * so a schedule shorter than the retries a run has made ends that run
- * with the final actions.
- * @summary Set the dunning policy
- */
-export const putDunningPolicy = async (dunningPolicyInput: DunningPolicyInput, options?: RequestInit): Promise<DunningPolicy> => {
-
-  return orvalClient<DunningPolicy>(getPutDunningPolicyUrl(),
-  {
-    ...options,
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(dunningPolicyInput)
-  }
-);}
-
-
-
-
-
-export const getPutDunningPolicyMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | Error | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putDunningPolicy>>, TError,{data: DunningPolicyInput}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof putDunningPolicy>>, TError,{data: DunningPolicyInput}, TContext> => {
-
-const mutationKey = ['putDunningPolicy'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putDunningPolicy>>, {data: DunningPolicyInput}> = (props) => {
-          const {data} = props ?? {};
-
-          return  putDunningPolicy(data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type PutDunningPolicyMutationResult = NonNullable<Awaited<ReturnType<typeof putDunningPolicy>>>
-    export type PutDunningPolicyMutationBody = DunningPolicyInput
-    export type PutDunningPolicyMutationError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | Error | RateLimitedResponse
-
-    /**
- * @summary Set the dunning policy
- */
-export const usePutDunningPolicy = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | Error | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putDunningPolicy>>, TError,{data: DunningPolicyInput}, TContext>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof putDunningPolicy>>,
-        TError,
-        {data: DunningPolicyInput},
-        TContext
-      > => {
-      return useMutation(getPutDunningPolicyMutationOptions(options), queryClient);
-    }
 
 export const getIngestLitellmSpendUrl = () => {
 
@@ -14961,7 +14439,7 @@ export const getBootstrapUrl = () => {
  * query string.
  *
  * In one transaction it creates the first account with its default
- * settings, a dunning policy in each mode, its owner user, a test secret
+ * settings, its owner user, a test secret
  * key and a live secret key. The response is the only place the keys
  * appear, and the password too when Hardcount generated it. The
  * response has `Cache-Control: no-store`.

@@ -15,13 +15,13 @@ type PollableInvoice = {
 // pollIntervalForInvoice picks a refetch cadence based on the invoice's
 // transient state. Detail pages plug this into useQuery({ refetchInterval })
 // so the operator sees webhook-driven updates (Stripe payment.succeeded,
-// tax retry resolution, dunning resolution) without manually refreshing.
+// tax retry resolution, a hosted-page payment) without manually refreshing.
 //
 // Cadences are tuned to the speed of the underlying signal:
 //   - 2s  for in-flight charges (processing/unknown) — Stripe webhook
 //          typically lands within 1-3s
-//   - 5s  for tax-retry / payment-failed / dunning-active — backend
-//          retries operate on second-to-minute scales
+//   - 5s  for tax-retry / payment-failed — the tax retry and the
+//          customer's hosted-page payment land on second-to-minute scales
 //   - 10s for awaiting-first-charge / setup-pending — slower changes,
 //          gentler load
 //   - false for terminal states (paid/voided/draft) — refetchOnWindowFocus
@@ -42,8 +42,7 @@ export function pollIntervalForInvoice(invoice?: PollableInvoice): number | fals
   if (invoice.status === 'uncollectible' && !paymentIsUnresolved(invoice.payment_status)) return false
   // Just-paid invoices keep polling slowly for ~30s to catch trailing
   // events: receipt email lands 1-5s after MarkPaid (outbox dispatcher
-  // drains async), dunning resolution fires after MarkPaid for
-  // recovered-via-retry invoices, card-detail stamping (ADR-020) is a
+  // drains async), card-detail stamping (ADR-020) is a
   // second write after MarkPaid. Cutting polling the instant
   // payment_status flips to 'paid' makes the activity log appear
   // missing those rows. Same trailing-poll pattern Stripe Dashboard
@@ -58,7 +57,7 @@ export function pollIntervalForInvoice(invoice?: PollableInvoice): number | fals
   }
   // In-flight charge — webhook resolution imminent.
   if (invoice.payment_status === 'processing' || invoice.payment_status === 'unknown') return 2000
-  // Tax retry, dunning active, or post-decline waiting for retry.
+  // Tax retry, or a decline waiting for the operator or the customer.
   if (invoice.tax_status === 'pending') return 5000
   if (invoice.payment_status === 'failed') return 5000
   // Awaiting first charge / customer setup.

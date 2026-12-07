@@ -11,12 +11,12 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// The two reads that stop a dunning retry from charging a card, on the real
-// store: authentication_required (the bank wants the customer to confirm the
-// payment) on the card's newest decline stops it, and a later ordinary
-// decline is the newer answer and ends it; a hard decline on the card stops
-// it whatever came after. The per-invoice read (the retry) and the page read
-// (the notice, for the default card) agree.
+// The two reads of the decline that needs the customer, on the real store:
+// authentication_required (the bank wants the customer to confirm the
+// payment) on the card's newest decline counts, and a later ordinary decline
+// is the newer answer and ends it; a hard decline on the card counts
+// whatever came after. The per-invoice read (Collect payment) and the page
+// read (the notice, for the default card) agree.
 func TestRetryBlockingDecline_ConfirmIsTheNewestAnswerAHardDeclineIsFinal_RealStore(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)

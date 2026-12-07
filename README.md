@@ -104,7 +104,7 @@ The gaps Hardcount is built for:
 | The gap | What Hardcount does |
 |---|---|
 | **Stripe Billing takes a cut:** 0.7% of billing volume on its pay-as-you-go plan, and its basic usage billing can't price each model and token type on one meter. | **No Stripe Billing fee.** Stripe still charges the card. One meter prices every model and token type. |
-| **Key parts sit behind a paid licence,** such as automatic failed-payment retries and invoice previews in Lago. | **One free edition.** MIT, with no paid edition. |
+| **Key parts sit behind a paid licence,** such as invoice previews in Lago. | **One free edition.** MIT, with no paid edition. |
 | **Some are heavy to run:** Flexprice's default setup runs nine services, including Kafka and ClickHouse. | **One Go program, Postgres and Redis.** The ready-made Compose setup runs five small containers. |
 | **A customer can cost you more than they pay,** because AI costs move with usage. | **Margin per customer and per model,** from the provider cost Hardcount records on each usage event as it arrives. OpenMeter and Flexprice report cost too. |
 
@@ -138,7 +138,7 @@ Stripe still charges its normal card fee, and Stripe Tax's fee if you use it. Ev
 
 - **Pricing:** a rate per unit, per model and token type on one meter; prepaid credit that later usage draws down. [AI pricing](docs/ai-pricing.md)
 - **Billing you can trust:** Hardcount never bills the same period twice, because the database refuses a second invoice for it. Every usage line on an invoice links to the events behind it. [How Hardcount keeps a bill right](docs/ENGINEERING.md)
-- **Getting paid:** cards through Stripe, with automatic retries and emails when a payment fails. Customers can also pay another way, such as a bank transfer, and you mark the invoice paid. [Payment failure handling](docs/payments.md)
+- **Getting paid:** cards through Stripe, with emails when a payment fails. Customers can also pay another way, such as a bank transfer, and you mark the invoice paid.
 - **Running it:** one Go program with its background jobs inside, Postgres and Redis. No telemetry and no licence check. [Self-host](docs/self-host.md)
 
 Every feature: [What Hardcount does](docs/features.md).

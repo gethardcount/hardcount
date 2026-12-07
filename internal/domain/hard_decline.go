@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"errors"
 	"sort"
 )
 
@@ -61,11 +60,3 @@ func HardDeclineCodes() []string {
 	sort.Strings(out)
 	return out
 }
-
-// ErrCardNeedsReplacing is what a dunning retry returns when it charged
-// nothing because the bank refused the customer's default card for good on
-// this invoice. Like ErrNoPaymentMethodOnRetry, the retry provably never
-// reached Stripe, and it still counts as an attempt: Stripe Billing keeps
-// its schedule and attempt count for a hard decline, and charges only once
-// it sees a new payment method.
-var ErrCardNeedsReplacing = errors.New("the bank refused the default card for good; a different card is needed")

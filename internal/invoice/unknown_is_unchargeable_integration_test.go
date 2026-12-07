@@ -55,13 +55,6 @@ func TestUnknownPaymentIsUnchargeableByEveryClaimPath(t *testing.T) {
 				return store.ClaimChargeForManualCollect(ctx, tenantID, inv.ID)
 			},
 		},
-		{
-			name: "ClaimChargeForDunningRetry",
-			what: "a dunning retry",
-			claim: func(inv domain.Invoice) (domain.ChargeHold, error) {
-				return store.ClaimChargeForDunningRetry(ctx, tenantID, inv.ID)
-			},
-		},
 	}
 
 	// "Unknown" on a PaymentIntent: what every charge writes before it

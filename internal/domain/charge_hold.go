@@ -8,8 +8,7 @@ import (
 // three meanings:
 //
 //   - NULL: no charge is outstanding.
-//   - Set, in the future: its owner is working (a charge, or dunning's final
-//     action).
+//   - Set, in the future: its owner, a charge, is working.
 //   - Set, in the past (stale): its charger is gone (a crash, a caller's
 //     deadline, a lost answer). On an invoice still pending or failed that
 //     charge never confirmed a payment: a charge puts its PaymentIntent on

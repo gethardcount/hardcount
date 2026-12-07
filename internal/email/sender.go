@@ -74,15 +74,15 @@ type Sender struct {
 	settings SettingsGetter
 
 	// stripeReady answers whether the customer can pay an invoice online,
-	// for the invoice and escalation emails' copy and button. Required:
-	// without it those sends fail with ErrNoStripeCheck.
+	// for the invoice email's copy and button. Required: without it that
+	// send fails with ErrNoStripeCheck.
 	stripeReady StripeReadiness
 }
 
 // StripeReadiness reports whether a tenant has Stripe connected for a mode:
 // the check the hosted invoice page makes before it offers Pay. Implemented
 // by *payment.StripeClients (HasFor), the same reader the auto-charge
-// collector and the dunning retrier use. A read error is an error, never
+// collector uses. A read error is an error, never
 // "not connected".
 type StripeReadiness interface {
 	HasFor(ctx context.Context, tenantID string, livemode bool) (bool, error)
@@ -169,7 +169,7 @@ func (s *Sender) SendTestEmail(ctx context.Context, tenantID, to string) error {
 	subject := "Hardcount test email"
 	body := `This is a test email from Hardcount.
 
-If you can read it, invoices, receipts, payment reminders, password resets
+If you can read it, invoices, receipts, payment-failed emails, password resets
 and team invites can be delivered from this server.
 
 — Hardcount
@@ -181,8 +181,8 @@ and team invites can be delivered from this server.
 // look up branding per email. Called from wire.go; optional for tests.
 func (s *Sender) SetSettingsGetter(g SettingsGetter) { s.settings = g }
 
-// SetStripeReadiness wires the check behind the invoice and escalation
-// emails' pay wording (canPayOnline). Required in the server.
+// SetStripeReadiness wires the check behind the invoice email's pay
+// wording (canPayOnline). Required in the server.
 func (s *Sender) SetStripeReadiness(r StripeReadiness) { s.stripeReady = r }
 
 // canPayOnline reports whether the customer can pay tenantID's invoice on the
@@ -466,86 +466,6 @@ func (s *Sender) SendPaymentReceipt(ctx context.Context, tenantID, to string, cc
 	})
 }
 
-// SendDunningWarning notifies a customer about a failed retry. Body
-// includes the latest decline reason (so the customer can act —
-// insufficient_funds → top up; lost_card → swap card). There is no
-// final-attempt tone: the dunning service skips the warning on the
-// exhausting attempt (N-1 warnings, then ONE escalation email — see
-// willExhaustThisAttempt in internal/dunning/service.go).
-// CTA is a "Pay invoice" button on the hosted invoice page (Stripe
-// Checkout there handles both PM update and pay).
-func (s *Sender) SendDunningWarning(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber string, attemptNumber, maxAttempts int, nextRetryDate, failureReason, publicToken string, ask domain.DeclineAsk) error {
-	brand := s.brandingFor(ctx, tenantID)
-	hostedURL := s.hostedInvoiceURL(publicToken)
-
-	// A card the bank refused for good (#966), a payment the bank wants the
-	// customer to confirm, and a retry that found no card on file get their
-	// own copy: no retry date is promised, because no retry can succeed.
-	subject, contentHTML, ctaURL, ctaLabel := renderDunningWarningHTML(customerName, invoiceNumber, attemptNumber, maxAttempts, nextRetryDate, failureReason, hostedURL)
-	textBody := dunningWarningTextBody(customerName, invoiceNumber, attemptNumber, maxAttempts, nextRetryDate, failureReason, hostedURL)
-	switch ask {
-	case domain.DeclineAskNewCard:
-		subject, contentHTML, ctaURL, ctaLabel = renderCardRefusedWarningHTML(customerName, invoiceNumber, hostedURL)
-		textBody = cardRefusedWarningTextBody(customerName, invoiceNumber, hostedURL)
-	case domain.DeclineAskConfirm:
-		subject, contentHTML, ctaURL, ctaLabel = renderConfirmPaymentHTML(customerName, invoiceNumber, hostedURL)
-		textBody = confirmPaymentTextBody(customerName, invoiceNumber, hostedURL)
-	case domain.DeclineAskAddCard:
-		subject, contentHTML, ctaURL, ctaLabel = renderNoCardWarningHTML(customerName, invoiceNumber, hostedURL)
-		textBody = noCardWarningTextBody(customerName, invoiceNumber, hostedURL)
-	case domain.DeclineAskPayInvoice:
-		subject, contentHTML, ctaURL, ctaLabel = renderPayInvoiceReminderHTML(customerName, invoiceNumber, hostedURL)
-		textBody = payInvoiceReminderTextBody(customerName, invoiceNumber, hostedURL)
-	}
-	htmlBody, err := renderLayout(layoutInputs{
-		Subject: subject, CompanyName: brand.CompanyName, LogoURL: brand.LogoURL,
-		BrandColor: brand.BrandColor, SupportURL: brand.SupportURL,
-		Content: template.HTML(contentHTML), CTAURL: ctaURL, CTALabel: ctaLabel,
-	})
-	if err != nil {
-		return fmt.Errorf("render dunning warning html: %w", err)
-	}
-
-	return s.sendRich(ctx, richMessage{
-		TenantID: tenantID, To: to, Cc: cc, Subject: subject,
-		TextBody: textBody, HTMLBody: htmlBody, FromName: brand.CompanyName,
-	})
-}
-
-// SendDunningEscalation emails the "retries exhausted" escalation. An invoice
-// that is not written off is still owed, and the email asks the customer to
-// pay it through the link only when the hosted page will offer Pay
-// (canPayOnline). A run with no Stripe connected still ends here (ADR-060
-// amendment 2026-10-30), so the check is read for every such invoice.
-func (s *Sender) SendDunningEscalation(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber string, outcome domain.DunningEscalationOutcome, publicToken string) error {
-	brand := s.brandingFor(ctx, tenantID)
-	hostedURL := s.hostedInvoiceURL(publicToken)
-
-	payOnline := false
-	if !outcome.InvoiceWrittenOff {
-		var err error
-		if payOnline, err = s.canPayOnline(ctx, tenantID); err != nil {
-			return fmt.Errorf("dunning escalation email: read the Stripe connection: %w", err)
-		}
-	}
-
-	subject, contentHTML, ctaURL, ctaLabel := renderDunningEscalationHTML(customerName, invoiceNumber, outcome, hostedURL, payOnline)
-	htmlBody, err := renderLayout(layoutInputs{
-		Subject: subject, CompanyName: brand.CompanyName, LogoURL: brand.LogoURL,
-		BrandColor: brand.BrandColor, SupportURL: brand.SupportURL,
-		Content: template.HTML(contentHTML), CTAURL: ctaURL, CTALabel: ctaLabel,
-	})
-	if err != nil {
-		return fmt.Errorf("render dunning escalation html: %w", err)
-	}
-	textBody := dunningEscalationTextBody(customerName, invoiceNumber, outcome, hostedURL, payOnline)
-
-	return s.sendRich(ctx, richMessage{
-		TenantID: tenantID, To: to, Cc: cc, Subject: subject,
-		TextBody: textBody, HTMLBody: htmlBody, FromName: brand.CompanyName,
-	})
-}
-
 // SendPaymentFailed notifies a customer about a failed charge. ask
 // DeclineAskConfirm sends the "confirm your payment" copy instead: the bank
 // wants the customer to confirm it, and nothing was declined.
@@ -748,58 +668,6 @@ func receiptTextBody(customerName, invoiceNumber, amount, hostedURL string, cred
 	return b.String()
 }
 
-func dunningWarningTextBody(customerName, invoiceNumber string, attemptNumber, maxAttempts int, nextRetryDate, failureReason, hostedURL string) string {
-	// No final-attempt branch — mirrors renderDunningWarningHTML: the
-	// dunning service never sends a warning on the exhausting attempt.
-	var b strings.Builder
-	fmt.Fprintf(&b, "Hi %s,\n\n", customerName)
-	fmt.Fprintf(&b, "%s\n", retryFailedSentence(invoiceNumber, attemptNumber, maxAttempts))
-	if strings.TrimSpace(failureReason) != "" {
-		fmt.Fprintf(&b, "Reason: %s\n", failureReason)
-	}
-	fmt.Fprintf(&b, "\n%s\n\n", retryNextSentence(nextRetryDate))
-	if hostedURL != "" {
-		fmt.Fprintf(&b, "Pay invoice: %s\n", hostedURL)
-	}
-	return b.String()
-}
-
-// noCardWarningTextBody is the plain-text part of the no-card warning
-// (renderNoCardWarningHTML).
-func noCardWarningTextBody(customerName, invoiceNumber, hostedURL string) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "Hi %s,\n\n", customerName)
-	fmt.Fprintf(&b, "%s\n%s\n\n", noCardSentence(invoiceNumber), payOrContactAsk(hostedURL != ""))
-	if hostedURL != "" {
-		fmt.Fprintf(&b, "Pay invoice: %s\n", hostedURL)
-	}
-	return b.String()
-}
-
-// payInvoiceReminderTextBody is the plain-text part of the pay-the-invoice
-// reminder (renderPayInvoiceReminderHTML).
-func payInvoiceReminderTextBody(customerName, invoiceNumber, hostedURL string) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "Hi %s,\n\n", customerName)
-	fmt.Fprintf(&b, "%s\n%s\n\n", unpaidSentence(invoiceNumber), payInvoiceAsk(hostedURL != ""))
-	if hostedURL != "" {
-		fmt.Fprintf(&b, "View invoice: %s\n", hostedURL)
-	}
-	return b.String()
-}
-
-// cardRefusedWarningTextBody is the plain-text part of the "use a different
-// card" warning (renderCardRefusedWarningHTML).
-func cardRefusedWarningTextBody(customerName, invoiceNumber, hostedURL string) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "Hi %s,\n\n", customerName)
-	fmt.Fprintf(&b, "%s\n%s\n\n", cardRefusedSentence(invoiceNumber), cardRefusedAsk)
-	if hostedURL != "" {
-		fmt.Fprintf(&b, "Pay invoice: %s\n", hostedURL)
-	}
-	return b.String()
-}
-
 // confirmPaymentTextBody is the plain-text part of the "confirm your
 // payment" email (renderConfirmPaymentHTML).
 func confirmPaymentTextBody(customerName, invoiceNumber, hostedURL string) string {
@@ -808,25 +676,6 @@ func confirmPaymentTextBody(customerName, invoiceNumber, hostedURL string) strin
 	fmt.Fprintf(&b, "%s\n%s\n\n", confirmPaymentSentence(invoiceNumber), confirmPaymentAsk(hostedURL != ""))
 	if hostedURL != "" {
 		fmt.Fprintf(&b, "Pay invoice: %s\n", hostedURL)
-	}
-	return b.String()
-}
-
-func dunningEscalationTextBody(customerName, invoiceNumber string, outcome domain.DunningEscalationOutcome, hostedURL string, payOnline bool) string {
-	// Same customer copy as the HTML alternative (dunningEscalationCopy).
-	// Pre-fix this text part still rendered the raw internal enum —
-	// "Action taken: mark_uncollectible", the exact P13 symptom, shown to
-	// every text-only client — and offered a "Resolve invoice" link even
-	// for invoices the hosted page refuses payment on.
-	sentence, offerPay := dunningEscalationCopy(outcome, payOnline)
-	var b strings.Builder
-	fmt.Fprintf(&b, "Hi %s,\n\n%s\n\n%s\n\n", customerName, escalationLead(invoiceNumber), sentence)
-	if hostedURL != "" {
-		if offerPay {
-			fmt.Fprintf(&b, "Pay invoice: %s\n", hostedURL)
-		} else {
-			fmt.Fprintf(&b, "View invoice: %s\n", hostedURL)
-		}
 	}
 	return b.String()
 }

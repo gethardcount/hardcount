@@ -35,8 +35,9 @@ const (
 // webhookFamilyResource maps an event family (the event type before its
 // first dot) to the resource every event of the family carries. payment.*
 // carries the invoice the payment was for: Hardcount has no payment object.
-// Nothing sends a customer.* event since migration 00275; the family stays so
-// the events list still names the customer of one stored before.
+// Nothing sends a customer.* event since migration 00275, nor a dunning.*
+// event since 00278; the families stay so the events list still names the
+// resource of one stored before.
 var webhookFamilyResource = map[string]string{
 	"invoice":        WebhookResourceInvoice,
 	"payment":        WebhookResourceInvoice,
@@ -95,10 +96,6 @@ var webhookEventExtras = map[string][]string{
 	EventSubscriptionCreated:  {},
 	EventSubscriptionCanceled: {"canceled_by"},
 
-	EventDunningStarted:   {},
-	EventDunningEscalated: {"final_subscription_action", "final_invoice_action", "applied"},
-	EventDunningResolved:  {},
-
 	EventCreditBalanceLow:       {"reason", "threshold_cents"},
 	EventCreditBalanceDepleted:  {"reason"},
 	EventCreditBalanceRecovered: {},
@@ -133,17 +130,6 @@ func SubscriptionWebhookData(sub Subscription, extra map[string]any) map[string]
 // the event's extras.
 func PaymentMethodWebhookData(pm PaymentMethodView, extra map[string]any) map[string]any {
 	return webhookData(WebhookResourcePaymentMethod, pm, extra)
-}
-
-// DunningRunWebhookData is the data of a dunning.* event: the run as
-// GET /v1/dunning/runs/{id} returns it under "run", plus the event's extras.
-// Left out: the invoice and policy figures the run lists join in.
-func DunningRunWebhookData(run InvoiceDunningRun, extra map[string]any) map[string]any {
-	run.InvoiceNumber = ""
-	run.InvoiceAmountDue = 0
-	run.InvoiceCurrency = ""
-	run.MaxRetryAttempts = 0
-	return webhookData(WebhookResourceDunningRun, run, extra)
 }
 
 // CreditBalanceWebhookData is the data of a credit.* event: the customer's

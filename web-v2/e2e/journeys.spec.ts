@@ -430,14 +430,14 @@ test('new invoice at phone width fits the dialog', async ({ page }) => {
   expect(await boxInside(send, dialog)).toBe(true)
 })
 
-test('Ctrl+K opens any page, including the ones it used to miss', async ({ page }) => {
+test('Ctrl+K opens a page from the menu', async ({ page }) => {
   await page.goto('/customers')
   await expect(page.getByRole('heading', { level: 1, name: 'Customers', exact: true })).toBeVisible()
   await page.keyboard.press('Control+k')
   const palette = page.getByRole('dialog')
-  await palette.getByPlaceholder('Search customers, invoices, subscriptions...').fill('retries')
-  await palette.getByRole('option', { name: /^Payment retries/ }).click()
-  await expect(page.getByRole('heading', { level: 1, name: 'Payment retries', exact: true })).toBeVisible()
+  await palette.getByPlaceholder('Search customers, invoices, subscriptions...').fill('pricing')
+  await palette.getByRole('option', { name: /^Pricing/ }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Pricing', exact: true })).toBeVisible()
 })
 
 test('Ctrl+K names an invoice the way the invoice page does', async ({ page }) => {
@@ -1331,14 +1331,13 @@ test('each Home attention line counts the rows of the list it opens', async ({ p
   // still shows, without an amount.
   const totals: Record<string, number> = {
     '/v1/invoices status=finalized payment_status=failed': 3,
-    '/v1/dunning/runs state=active': 2,
     '/v1/invoices status=finalized': 5,
     '/v1/credits/balances balance=out': 1,
     '/v1/credits/balances balance=low': 2,
     '/v1/invoices attention=dispute_open': 1,
     '/v1/invoices attention=outside_return_unrecorded': 2,
   }
-  await page.route(url => url.searchParams.get('limit') === '1' && ['/v1/invoices', '/v1/dunning/runs', '/v1/credits/balances'].includes(url.pathname), route => {
+  await page.route(url => url.searchParams.get('limit') === '1' && ['/v1/invoices', '/v1/credits/balances'].includes(url.pathname), route => {
     const url = new URL(route.request().url())
     const filters = [...url.searchParams].filter(([k]) => k !== 'limit').map(([k, v]) => `${k}=${v}`).join(' ')
     const n = totals[`${url.pathname} ${filters}`]
@@ -1356,7 +1355,6 @@ test('each Home attention line counts the rows of the list it opens', async ({ p
     /^2 top-ups have a refund or lost dispute not recorded yet/,
     /^3 open invoices with a failed payment/,
     /^1 credit balance has run out/,
-    /^2 invoices in payment retry/,
     /^2 credit balances are low/,
     /^5 open invoices(?! with)/,
   ])
@@ -1365,7 +1363,6 @@ test('each Home attention line counts the rows of the list it opens', async ({ p
   await expect(lines.filter({ hasText: 'top-up payment is disputed' })).toHaveAttribute('href', '/invoices?attention=dispute_open')
   await expect(lines.filter({ hasText: 'not recorded yet' })).toHaveAttribute('href', '/invoices?attention=outside_return_unrecorded')
   await expect(lines.filter({ hasText: '3 open invoices with a failed payment' })).toHaveAttribute('href', '/invoices?status=finalized&payment_status=failed')
-  await expect(lines.filter({ hasText: '2 invoices in payment retry' })).toHaveAttribute('href', '/dunning?state=active')
   await expect(lines.filter({ hasText: /^5 open invoices(?! with)/ })).toHaveAttribute('href', '/invoices?status=finalized')
   await expect(lines.filter({ hasText: 'outstanding' })).toHaveCount(0)
 
@@ -1376,12 +1373,7 @@ test('each Home attention line counts the rows of the list it opens', async ({ p
   await expect(page).toHaveURL(/\/invoices$/)
   await page.goto('/')
 
-  // The retry line opens Payment retries already filtered to the runs it counted.
-  await lines.filter({ hasText: 'in payment retry' }).click()
-  await expect(page).toHaveURL(/\/dunning\?state=active$/)
-
   // The credit line opens the Credit page with the filter on, and it can be cleared.
-  await page.goto('/')
   await lines.filter({ hasText: 'run out' }).click()
   await expect(page).toHaveURL(/\/credits\?balance=out$/)
   await expect(page.getByRole('main').getByText(/^Out of credit/)).toBeVisible()

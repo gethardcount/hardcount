@@ -9,7 +9,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/leader"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
@@ -125,53 +124,6 @@ func TestInvoiceEmail_SettledAndWrittenOffIgnoreTheStripeConnection(t *testing.T
 	}
 }
 
-// A dunning run with no Stripe connected still ends in the policy's final
-// actions (ADR-060 amendment 2026-10-30), and the final notice offered a
-// "Pay invoice" button and "settle it using the link below". The hosted page
-// it links can't take a payment, so the notice now asks the customer to pay
-// as arranged and offers "View invoice", for every outcome that leaves the
-// invoice owed. With Stripe connected it is unchanged.
-func TestEscalation_NoOnlinePaymentOffersViewNotPay(t *testing.T) {
-	const hosted = "https://pay.example.com/invoice/tok"
-	for _, o := range []domain.DunningEscalationOutcome{
-		{},
-		{SubscriptionCanceled: true},
-	} {
-		_, rawHTML, ctaURL, ctaLabel := renderDunningEscalationHTML("Ada", "INV-0042", o, hosted, false)
-		text := dunningEscalationTextBody("Ada", "INV-0042", o, hosted, false)
-		if ctaURL != hosted || ctaLabel != "View invoice" {
-			t.Errorf("outcome %+v: CTA %q %q, want View invoice on the hosted page", o, ctaLabel, ctaURL)
-		}
-		for part, body := range map[string]string{"html": stdhtml.UnescapeString(rawHTML), "text": text} {
-			if !strings.Contains(body, escalationLead("INV-0042")) || !strings.Contains(body, payAsArranged) {
-				t.Errorf("outcome %+v: %s part does not say it is unpaid and to pay as arranged:\n%s", o, part, body)
-			}
-			assertNoPayWording(t, part, body)
-		}
-		if !strings.Contains(text, "View invoice: "+hosted) {
-			t.Errorf("outcome %+v: text part has no view link:\n%s", o, text)
-		}
-
-		// Control: with Stripe connected the notice is unchanged.
-		_, _, _, payLabel := renderDunningEscalationHTML("Ada", "INV-0042", o, hosted, true)
-		payText := dunningEscalationTextBody("Ada", "INV-0042", o, hosted, true)
-		if payLabel != "Pay invoice" || !strings.Contains(payText, "Pay invoice: "+hosted) || strings.Contains(payText, payAsArranged) {
-			t.Errorf("CONTROL outcome %+v: with Stripe the CTA is %q and the text part:\n%s", o, payLabel, payText)
-		}
-	}
-	// The subscription clause still leads the sentence.
-	if sentence, offerPay := dunningEscalationCopy(domain.DunningEscalationOutcome{SubscriptionCanceled: true}, false); offerPay ||
-		sentence != "Your subscription has been canceled. The outstanding balance remains due. "+payAsArranged {
-		t.Errorf("canceled, no Stripe: %q offerPay=%v", sentence, offerPay)
-	}
-	// Written off: already closed for online payment, whatever Stripe says.
-	for _, payOnline := range []bool{true, false} {
-		if sentence, offerPay := dunningEscalationCopy(writtenOffOutcome, payOnline); offerPay || sentence != closedForOnlinePayment {
-			t.Errorf("written off, payOnline=%v: %q offerPay=%v", payOnline, sentence, offerPay)
-		}
-	}
-}
-
 // sentParts is the decoded HTML and text parts of the last message srv took.
 func sentParts(t *testing.T, srv *scriptedSMTP) (html, text string) {
 	t.Helper()
@@ -251,60 +203,6 @@ func TestDispatcher_InvoiceEmailSaysWhatTheHostedPageCanDo(t *testing.T) {
 	}
 }
 
-// The final notice reads the same check on the same path: with no Stripe it
-// offers "View invoice" and asks to pay as arranged; with Stripe, "Pay
-// invoice". A written-off invoice's notice is already closed for online
-// payment, so it does not ask.
-func TestDispatcher_EscalationSaysWhatTheHostedPageCanDo(t *testing.T) {
-	send := func(t *testing.T, check *stripeCheck, outcome domain.DunningEscalationOutcome) (html, text string) {
-		t.Helper()
-		srv := newScriptedSMTP(t)
-		s := newCCTestSender(t, srv)
-		s.hostedInvoiceBaseURL = "https://pay.example.com"
-		s.SetStripeReadiness(check)
-		d := NewDispatcher(nil, s, DispatcherConfig{}, leader.AlwaysLead{})
-		row := rowOf(TypeDunningEscalation)
-		row.Livemode = true
-		row.Payload = map[string]any{
-			"to": "ap@acme.test", "customer_name": "Ada", "invoice_number": "INV-0042",
-			"public_token": "tok_abc", "escalation_outcome": outcome,
-		}
-		if err := d.handle(context.Background(), row); err != nil {
-			t.Fatalf("handle: %v", err)
-		}
-		return sentParts(t, srv)
-	}
-
-	noStripe := &stripeCheck{connected: false}
-	html, text := send(t, noStripe, domain.DunningEscalationOutcome{SubscriptionCanceled: true})
-	if got := noStripe.askedModes(); len(got) != 1 || got[0] != (askedMode{"t1", true}) {
-		t.Errorf("Stripe check asked %+v, want once for t1 in live mode", got)
-	}
-	if !strings.Contains(html, ">View invoice<") || !strings.Contains(text, "View invoice: https://pay.example.com/invoice/tok_abc") {
-		t.Errorf("no Stripe: want View invoice in both parts\nhtml:\n%s\ntext:\n%s", html, text)
-	}
-	for part, body := range map[string]string{"html": html, "text": text} {
-		if !strings.Contains(body, payAsArranged) {
-			t.Errorf("no Stripe: %s part does not ask to pay as arranged:\n%s", part, body)
-		}
-		assertNoPayWording(t, part, body)
-	}
-
-	html, text = send(t, &stripeCheck{connected: true}, domain.DunningEscalationOutcome{SubscriptionCanceled: true})
-	if !strings.Contains(html, ">Pay invoice<") || !strings.Contains(text, "Pay invoice: https://pay.example.com/invoice/tok_abc") {
-		t.Errorf("CONTROL with Stripe: want Pay invoice in both parts\nhtml:\n%s\ntext:\n%s", html, text)
-	}
-
-	failing := &stripeCheck{err: errors.New("db down")}
-	html, _ = send(t, failing, writtenOffOutcome)
-	if n := len(failing.askedModes()); n != 0 {
-		t.Errorf("written off: Stripe check asked %d times, want 0", n)
-	}
-	if !strings.Contains(html, ">View invoice<") || !strings.Contains(html, closedForOnlinePayment) {
-		t.Errorf("written off: want View invoice and %q:\n%s", closedForOnlinePayment, html)
-	}
-}
-
 // A failed read is not "not connected" and not "connected": the send fails,
 // nothing reaches the customer, and the outbox retries the row. So does a
 // Sender with no check wired, and a ctx with no mode.
@@ -331,10 +229,6 @@ func TestSendInvoice_StripeCheckFailureSendsNothing(t *testing.T) {
 			err := s.SendInvoice(tc.ctx, "t1", "ap@acme.test", nil, "Ada", "INV-0042", 6000, "usd", nil, "tok_abc", false)
 			if !errors.Is(err, tc.want) {
 				t.Errorf("invoice send error %v, want %v", err, tc.want)
-			}
-			err = s.SendDunningEscalation(tc.ctx, "t1", "ap@acme.test", nil, "Ada", "INV-0042", noOutcome, "tok_abc")
-			if !errors.Is(err, tc.want) {
-				t.Errorf("escalation send error %v, want %v", err, tc.want)
 			}
 			if n := messagesSent(srv); n != 0 {
 				t.Errorf("%d messages reached SMTP, want none", n)

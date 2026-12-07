@@ -55,7 +55,7 @@ func stampOutcome(t *testing.T, db *postgres.DB, store *invoice.PostgresStore, c
 //
 // Refused cases must leave the winner's row exactly as it was, seq included.
 // Applied cases are the negative controls: writes the guard must not block (a
-// dunning retry starting from the previous attempt's failure, a void or
+// new charge starting from the previous attempt's failure, a void or
 // write-off that landed mid-charge, a failure with no PaymentIntent).
 func TestStampChargeOutcome_OutcomeRecordedDuringTheCallWins(t *testing.T) {
 	db := testutil.SetupTestDB(t)

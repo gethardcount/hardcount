@@ -12,7 +12,7 @@
       }
     ]
   },
-  "description": "Hardcount billing engine — operator-grade observability. Imports against any Prometheus datasource scraping /metrics. Panels grouped by concern: HTTP, Billing engine, Payments, Dunning, Outboxes, System.",
+  "description": "Hardcount billing engine — operator-grade observability. Imports against any Prometheus datasource scraping /metrics. Panels grouped by concern: HTTP, Billing engine, Payments, Outboxes, System.",
   "editable": true,
   "graphTooltip": 1,
   "panels": [
@@ -222,42 +222,6 @@
     {
       "collapsed": false,
       "gridPos": { "h": 1, "w": 24, "x": 0, "y": 49 },
-      "id": 400,
-      "title": "Dunning",
-      "type": "row"
-    },
-    {
-      "datasource": "Prometheus",
-      "title": "Dunning runs processed",
-      "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 50 },
-      "id": 12,
-      "targets": [
-        {
-          "expr": "sum by (outcome) (rate(hardcount_dunning_runs_processed_total[5m])) * 60",
-          "legendFormat": "{{outcome}}/min",
-          "refId": "A"
-        }
-      ]
-    },
-    {
-      "datasource": "Prometheus",
-      "title": "Active dunning runs",
-      "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 50 },
-      "id": 13,
-      "targets": [
-        {
-          "expr": "hardcount_dunning_active_runs",
-          "legendFormat": "active",
-          "refId": "A"
-        }
-      ],
-      "description": "Scrape-time gauge (cmd/hardcount's queue-depth gauges, shipped 2026-07-06): counts invoice_dunning_runs WHERE state='active'. A value of -1 means the count query itself failed."
-    },
-    {
-      "collapsed": false,
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 58 },
       "id": 500,
       "title": "Outboxes",
       "type": "row"
@@ -266,7 +230,7 @@
       "datasource": "Prometheus",
       "title": "Webhook deliveries",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 59 },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 50 },
       "id": 14,
       "targets": [
         {
@@ -280,7 +244,7 @@
       "datasource": "Prometheus",
       "title": "Outbox queue depth",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 59 },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 50 },
       "id": 15,
       "targets": [
         {
@@ -298,7 +262,7 @@
     },
     {
       "collapsed": false,
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 67 },
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 58 },
       "id": 600,
       "title": "System",
       "type": "row"
@@ -307,7 +271,7 @@
       "datasource": "Prometheus",
       "title": "Audit rows lost (PAGE if > 0)",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 68 },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 59 },
       "id": 16,
       "targets": [
         {
@@ -333,7 +297,7 @@
       "datasource": "Prometheus",
       "title": "Writes refused: audit row not written (ALERT if > 0 for 5m)",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 76 },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 67 },
       "id": 19,
       "targets": [
         {
@@ -359,7 +323,7 @@
       "datasource": "Prometheus",
       "title": "Usage events ingested",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 68 },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 59 },
       "id": 17,
       "targets": [
         {
@@ -373,7 +337,7 @@
       "datasource": "Prometheus",
       "title": "Credit operations",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 84 },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 75 },
       "id": 18,
       "targets": [
         {

@@ -30,16 +30,15 @@ func (u *stampTimeUpdater) MarkPaymentFailedReportingTransition(ctx context.Cont
 
 // sweepHarness is the reconciler wired as production wires it, with the real
 // settler. inv is in both stores.
-func sweepHarness(inv domain.Invoice, client *mockStripeClient) (*Reconciler, *stampTimeUpdater, *recordingDunningStarter) {
+func sweepHarness(inv domain.Invoice, client *mockStripeClient) (*Reconciler, *stampTimeUpdater) {
 	updater := &stampTimeUpdater{mockInvoiceUpdater: newMockInvoiceUpdater()}
 	updater.invoices[inv.ID] = inv
 	if inv.StripePaymentIntentID != "" {
 		updater.byPI[inv.StripePaymentIntentID] = inv.ID
 	}
-	dunning := &recordingDunningStarter{}
-	settler := NewStripe(client, updater, newMockWebhookStore(), nil, dunning)
+	settler := NewStripe(client, updater, newMockWebhookStore(), nil)
 	r := NewReconciler(client, newMockReconcileStore(inv), settler, time.Second)
-	return r, updater, dunning
+	return r, updater
 }
 
 // A test-mode ctx with no instant bound: what the billing tick gives.
@@ -56,7 +55,7 @@ func unknownPaymentInvoice() domain.Invoice {
 // row's instant.
 func TestSweep_AnInvoiceIsPaidWhenStripesAnswerArrives(t *testing.T) {
 	inv := unknownPaymentInvoice()
-	r, updater, _ := sweepHarness(inv, &mockStripeClient{piStates: map[string]PaymentIntentResult{
+	r, updater := sweepHarness(inv, &mockStripeClient{piStates: map[string]PaymentIntentResult{
 		"pi_sweep": {ID: "pi_sweep", Status: "succeeded", AmountReceivedCents: 5000},
 	}})
 	arrival := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC) // far from the row's instant, read from the machine

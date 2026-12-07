@@ -4,7 +4,7 @@ The checklist for a change to money or a billing state, so it never charges twic
 
 ## When this applies
 
-Your change writes, reacts to, or branches on the state of an invoice, a payment, a credit, a [dunning run](../glossary.md#payments-and-collection), a subscription or a tax record.
+Your change writes, reacts to, or branches on the state of an invoice, a payment, a credit, a subscription or a tax record.
 
 1. [List every place](#list-every-place-first) that touches the state, before you write code.
 2. Answer [the checklist](#the-checklist): yes, no, or "n/a, because …". A "no" blocks the pull request.
@@ -57,10 +57,10 @@ A webhook was marked handled, its effect failed, and Stripe's retry was dropped.
 
 Dunning cancelled a subscription while its invoice was being paid.
 
-5. **Is each state change one conditional `UPDATE`, with effects fired only by the winner?** The `UPDATE`, a CAS (compare-and-set) in the code, names the states the row may come from ([code standard](code-standard.md#errors-state-and-structure)). A call that changed no row lost the race, and fires nothing. Copy: `internal/dunning/postgres.go:UpdateRunIfActive`.
-6. **Do all writers go through one function that holds the guard and the validation?** That includes a `…Tx` variant, a bulk save and a recipe. One that skips a check names the earlier check that covers it. If no function fits, extend one first. Copy: `internal/dunning/service.go:resolveRunAt`, `internal/dunning/service.go:normalizeAndValidatePolicy`, `internal/invoice/postgres.go:markPaidLockedTx`.
-7. **Does each action that cannot be undone re-read its precondition right before it fires?** That means cancel, [void](../glossary.md#subscriptions-and-invoices) and mark-uncollectible: a check made before a Stripe call is stale after it. If the read fails, nothing fires, and the record is tried again. Copy: the late paid re-check in `internal/dunning/service.go:exhaustRun`.
-8. **Does a transaction lock the invoice row before it writes a row that belongs to the invoice?** A settle (the transaction that records a payment) locks the invoice first. A writer that writes its row first deadlocks with it: its foreign-key check waits for the invoice, and the settle for the row. Copy: the "Lock order" comments in `internal/dunning/postgres.go`.
+5. **Is each state change one conditional `UPDATE`, with effects fired only by the winner?** The `UPDATE`, a CAS (compare-and-set) in the code, names the states the row may come from ([code standard](code-standard.md#errors-state-and-structure)). A call that changed no row lost the race, and fires nothing. Copy: `internal/invoice/postgres.go:EndAttemptWithoutPayment`.
+6. **Do all writers go through one function that holds the guard and the validation?** That includes a `…Tx` variant, a bulk save and a recipe. One that skips a check names the earlier check that covers it. If no function fits, extend one first. Copy: `internal/invoice/postgres.go:markPaidLockedTx`.
+7. **Does each action that cannot be undone re-read its precondition right before it fires?** That means cancel, [void](../glossary.md#subscriptions-and-invoices) and mark-uncollectible: a check made before a Stripe call is stale after it. If the read fails, nothing fires, and the record is tried again. Copy: the check `internal/invoice/service.go:MarkUncollectible` runs again under the row lock.
+8. **Does a transaction lock the invoice row before it writes a row that belongs to the invoice?** A settle (the transaction that records a payment) locks the invoice first. A writer that writes its row first deadlocks with it: its foreign-key check waits for the invoice, and the settle for the row. Copy: the lock order of `internal/creditnote/topup.go:issueNoteTx`.
 
 ### E. Crash or hidden error
 
@@ -79,7 +79,7 @@ A credit read one invoice for a period that had two.
 
 An invoice with no card was retried for auto-charge forever.
 
-12. **Can every record reach an end state?** Every state has a writer that moves it on, also when the final action fails. A dunning retry with no definite answer returns `dunning.ErrTransientSkip` and uses up no attempt. A job that works a list reads it to the end with a cursor on the columns it orders by, or stamps each row it looked at. Then rows it could not finish never hold back the rows behind them. The cursor is `walk.Walk` (`internal/platform/walk`): range over it and keep the job's own loop body.
+12. **Can every record reach an end state?** Every state has a writer that moves it on, also when the final action fails. An automatic charge that Stripe could not take leaves the invoice for the next run (`domain.ErrLeftForNextRun`), and counts as no decline. A job that works a list reads it to the end with a cursor on the columns it orders by, or stamps each row it looked at. Then rows it could not finish never hold back the rows behind them. The cursor is `walk.Walk` (`internal/platform/walk`): range over it and keep the job's own loop body.
 
 ### H. Tenant leak
 
@@ -106,7 +106,7 @@ A race or a crash between two writes always gets an automated test. A money rule
 
 1. **Collision (items 1, 4).** Run the change twice, together and in turn. Assert one effect, the error code (`invoice_billing_period_taken`) and an unchanged second run. Copy: `internal/billing/engine_idempotency_integration_test.go:TestBilling_PeriodSlotTaken_FailsBillKeepsPeriod`, `internal/billing/engine_concurrency_integration_test.go:TestConcurrentBilling_ExactlyOneInvoice`.
 2. **Real Postgres (items 3, 13).** Make a transaction's second write fail and assert the first is gone. For tenant isolation, write as two tenants and read as one with no `WHERE`: it must see only its own rows. Copy: `internal/platform/postgres/rls_isolation_test.go`.
-3. **A fake that races (items 5, 7).** A concurrent-resolver fake commits the competing change at the external call, or between the read and the write. Assert by count that the winner fired once and the loser changed nothing. Copy: `resolvingCanceler` and `resolvingRetrier` in `internal/dunning/resolve_on_settle_test.go`.
+3. **A fake that races (items 5, 7).** A concurrent-resolver fake commits the competing change at the external call, or between the read and the write. Assert by count that the winner fired once and the loser changed nothing. Copy: `settledByAnother` in `internal/invoice/collect_open_at_zero_integration_test.go`.
 4. **Break it once.** Remove the `WHERE` condition, the rows-changed check, the re-read or the line the fix added, and watch a test fail. A line no test misses is not proven.
 5. **A race for each pair of writers (item 8).** Two writers that lock the same rows get one real-Postgres test that runs them together. Copy: `internal/payment/settle_once_concurrent_integration_test.go:TestSettleSucceeded_ConcurrentSources_RecordsOnce`.
 6. **Compare with today (a change to an amount or a date).** Run the old and the new calculation over the shapes real writers produce. Every difference falls in a class you name, each with one case worked by hand and its expected value. No case may get worse than today: where the new rule cannot be right, keep today's answer and name the case.

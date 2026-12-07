@@ -715,7 +715,7 @@ export default function CustomerDetailPage() {
               platforms vary — Recurly explicitly lacks this surface, so
               this isn't an industry-converging pattern. Kept for the
               operator-audit gap it fills ("did the customer get the
-              dunning warning?"). */}
+              failed-payment email?"). */}
           <Card>
             <CardHeader>
               <div className="flex items-center justify-between">

@@ -39,14 +39,6 @@ var (
 		},
 	)
 
-	dunningRunsProcessed = promauto.NewCounterVec(
-		prometheus.CounterOpts{
-			Name: "hardcount_dunning_runs_processed_total",
-			Help: "Total dunning runs processed by outcome.",
-		},
-		[]string{"outcome"},
-	)
-
 	autoChargeRetries = promauto.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "hardcount_auto_charge_retries_total",
@@ -115,13 +107,6 @@ func recordBillingCycleDuration(seconds float64) {
 // recordBillingCycleError increments the billing cycle error counter.
 func recordBillingCycleError() {
 	billingCycleErrors.Inc()
-}
-
-// recordDunningRun records the outcome of a processed dunning run
-// ("succeeded" or "failed"). The runbook's dunning-machinery alert on
-// {outcome="failed"} needs this split, or failed runs would show in no metric.
-func recordDunningRun(outcome string) {
-	dunningRunsProcessed.WithLabelValues(outcome).Inc()
 }
 
 // recordAutoChargeRetry records an auto-charge retry result ("succeeded" or "failed").

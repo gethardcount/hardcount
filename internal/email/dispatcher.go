@@ -39,8 +39,6 @@ type EmailDeliverer interface {
 	SendInvoice(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber string, totalCents int64, currency string, pdfBytes []byte, publicToken string, writtenOff bool) error
 	SendTopupOffer(ctx context.Context, tenantID, to string, cc []string, customerName string, payCents int64, credit domain.TopupCredit, currency, publicToken string) error
 	SendPaymentReceipt(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber string, amountCents int64, currency, publicToken string, credit *domain.TopupCredit) error
-	SendDunningWarning(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber string, attemptNumber, maxAttempts int, nextRetryDate, failureReason, publicToken string, ask domain.DeclineAsk) error
-	SendDunningEscalation(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber string, outcome domain.DunningEscalationOutcome, publicToken string) error
 	SendPaymentFailed(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber, reason, publicToken string, ask domain.DeclineAsk) error
 	SendCreditNote(ctx context.Context, tenantID, to string, cc []string, customerName, creditNoteNumber, invoiceNumber string, amountCents, creditTakenBackCents int64, returnedByBank bool, currency string, pdfBytes []byte) error
 	SendPaymentSetupLink(ctx context.Context, tenantID, to, customerName, operatorNote, setupURL string) error
@@ -131,29 +129,13 @@ type InvoiceSettledChecker interface {
 // SetSettledChecker wires the staleness gate (see handle).
 func (d *Dispatcher) SetSettledChecker(c InvoiceSettledChecker) { d.settled = c }
 
-// escalationAnnounces reports the one case where a terminal invoice must
-// NOT mute its email: a dunning escalation whose final action is
-// mark_uncollectible marks the invoice uncollectible in the same breath
-// as it enqueues the email that ANNOUNCES that outcome. The blanket
-// settled-gate therefore skipped it every single time — the customer
-// was never told, and the template's uncollectible branch ("View
-// invoice" instead of a Pay CTA that would dead-end) was unreachable in
-// production. paid/voided still mute it: there the escalation genuinely
-// no longer describes reality.
-func escalationAnnounces(emailType, terminalState string) bool {
-	return emailType == TypeDunningEscalation && terminalState == "uncollectible"
-}
-
 // actionRequiredTypes are the email types whose ENTIRE purpose collapses
-// once the invoice settles: "update your payment method", "payment
-// failed", "we'll retry on <date>", "action taken — balance due". The
-// informational types (invoice document, receipt, credit note) stay
+// once the invoice settles: the payment-failed email and a top-up's offer.
+// The informational types (invoice document, receipt, credit note) stay
 // deliverable regardless — a paid invoice's document is still the
 // customer's record.
 var actionRequiredTypes = map[string]bool{
-	TypePaymentFailed:     true,
-	TypeDunningWarning:    true,
-	TypeDunningEscalation: true,
+	TypePaymentFailed: true,
 	// A top-up's offer asks the customer to buy credit: once the top-up is
 	// paid or withdrawn, the link sells nothing.
 	TypeTopupOffer: true,
@@ -196,7 +178,7 @@ func (d *Dispatcher) handle(ctx context.Context, row OutboxRow) error {
 			slog.Warn("email staleness check failed — sending anyway (fail-open)",
 				"outbox_id", row.ID, "email_type", row.EmailType,
 				"invoice", invoice, "error", cerr)
-		} else if state != "" && !escalationAnnounces(row.EmailType, state) {
+		} else if state != "" {
 			return &ObsoleteError{InvoiceNumber: invoice, State: state}
 		}
 	}
@@ -218,17 +200,11 @@ func (d *Dispatcher) handle(ctx context.Context, row OutboxRow) error {
 	case TypePaymentReceipt:
 		return d.sender.SendPaymentReceipt(ctx, row.TenantID, msg.To, msg.Cc, msg.CustomerName, msg.InvoiceNumber,
 			msg.AmountCents, msg.Currency, msg.PublicToken, msg.topupCredit())
-	case TypeDunningWarning:
-		return d.sender.SendDunningWarning(ctx, row.TenantID, msg.To, msg.Cc, msg.CustomerName, msg.InvoiceNumber,
-			msg.AttemptNumber, msg.MaxAttempts, msg.NextRetryDate, msg.FailureReason, msg.PublicToken, msg.declineAsk())
-	case TypeDunningEscalation:
-		return d.sender.SendDunningEscalation(ctx, row.TenantID, msg.To, msg.Cc, msg.CustomerName, msg.InvoiceNumber,
-			msg.EscalationOutcome, msg.PublicToken)
 	case TypePaymentFailed:
 		// Only reason: a row the previous release queued holds its reason in
 		// failure_reason, unfiltered (outboxMessage.Reason).
 		return d.sender.SendPaymentFailed(ctx, row.TenantID, msg.To, msg.Cc, msg.CustomerName, msg.InvoiceNumber,
-			msg.Reason, msg.PublicToken, msg.declineAsk())
+			msg.Reason, msg.PublicToken, msg.DeclineAsk)
 	case TypePaymentSetupLink:
 		return d.sender.SendPaymentSetupLink(ctx, row.TenantID, msg.To, msg.CustomerName,
 			msg.OperatorNote, msg.SetupURL)

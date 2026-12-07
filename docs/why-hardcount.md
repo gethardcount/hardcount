@@ -39,11 +39,9 @@ project is ahead, [How Hardcount compares](comparison.md) says so.
    usage telemetry, no vendor endpoint.
 
 4. **Open-source engines hold back key parts behind a paid licence.** Some
-   keep failed-payment retries, previews or wallets in a paid edition
-   ([which ones](comparison.md)).
-   **Hardcount instead:** one MIT licence with nothing held back. Failed-payment
-   retries, credit notes, refunds, invoice previews and the audit log are
-   all in it.
+   keep previews or wallets in a paid edition ([which ones](comparison.md)).
+   **Hardcount instead:** one MIT licence with nothing held back. Credit
+   notes, refunds, invoice previews and the audit log are all in it.
 
 5. **They are heavy to run yourself.** Flexprice's default setup runs nine
    services, including Kafka and ClickHouse

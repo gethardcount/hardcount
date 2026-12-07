@@ -50,7 +50,6 @@ alerting tier: what should page someone, and what is only informational.
 | `hardcount_auto_charge_queued_invoices{mode}` | > 5000 sustained | The charge sweep visits every queued invoice each tick, so a large queue makes it slow. See the note below the table |
 | `hardcount_billing_oldest_due_age_seconds{mode}` | > 2× billing interval | A subscription has been due that long, and it is not counted in `hardcount_billing_failing_subscriptions`. See [A subscription is due but not billed](background-job-stuck.md#a-subscription-is-due-but-not-billed) |
 | `hardcount_billing_failing_subscriptions{state="parked",mode="live"}` | > 0 | A subscription has not been invoiced and nothing will retry it. Eight billing attempts failed. See [Billing failing](billing-failing.md) |
-| `hardcount_dunning_runs_processed_total{outcome="failed"}` | rate > 0.5/s | Dunning (the automatic retries of failed payments) is struggling |
 | `hardcount_webhook_deliveries_total{status="failed"}` | sustained failure | Customer's webhook endpoint down, redirecting, or signature wrong. Or Hardcount gave up a delivery it could not finish. See [A webhook endpoint keeps failing](webhook-endpoint-failing.md) |
 | `hardcount_stripe_breaker_state` | == 2 (open; 0=closed, 1=half_open) | Stripe API circuit breaker tripped |
 | `hardcount_email_outbox_pending` | > 1000 | Email dispatcher stuck or SMTP provider issue (−1 = the metric query itself failed) |
@@ -112,10 +111,8 @@ Notes on three rows:
   effect at once, `POST /v1/billing/run` and invoices created through the
   API
 - `hardcount_http_requests_in_flight`: requests this replica is answering now
-- `hardcount_dunning_active_runs`: active dunning runs across every account
-  and both modes (−1 = the count query failed)
 - `hardcount_leader_held{role}`: 1 while a replica holds the role's lease (a
-  tick is running), else 0. Roles: `billing`, `dunning`, `webhook_outbox`,
+  tick is running), else 0. Roles: `billing`, `webhook_outbox`,
   `email_outbox`, `webhook_delivery`. A 1 that stays
   while `hardcount_leader_last_tick_age_seconds` grows is a tick still
   running: a long billing drain (`hardcount_billing_due_subscriptions`

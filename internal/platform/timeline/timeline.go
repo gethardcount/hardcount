@@ -6,10 +6,9 @@
 //     serialized copy. RFC3339 strings truncate to seconds, which can put
 //     same-second pairs in the wrong order (#518, #521).
 //  2. Exact ties order by cause. Work that binds one instant (a close:
-//     finalize, dunning start, escalate, write-off, resolve) dates every row
-//     it writes at that instant. Insertion order there groups rows by
-//     source, which can show "Marked uncollectible" above the escalation
-//     that caused it. Ties need an explicit causal rule, chosen by the
+//     finalize, then the charge it starts) dates every row it writes at that
+//     instant. Insertion order there groups rows by source, which can show
+//     an effect above its cause. Ties need an explicit causal rule, chosen by the
 //     surface: a rank, or an id in creation order.
 //
 // SortStable is shaped on purpose so that a new surface cannot adopt it

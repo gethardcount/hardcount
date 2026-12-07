@@ -113,8 +113,8 @@ func TestTwoStep_ConfirmAnswerLost_NamesThePayment(t *testing.T) {
 	r.assertPaidAndHoldFreed(inv.ID, pi.id)
 }
 
-// The caller's deadline ends while Stripe is still confirming (dunning 15 s,
-// auto-charge 30 s). The invoice is unknown on its PaymentIntent.
+// The caller's deadline ends while Stripe is still confirming (auto-charge's
+// 30 s). The invoice is unknown on its PaymentIntent.
 func TestTwoStep_DeadlineEndsDuringConfirm(t *testing.T) {
 	r := newTwoStepRig(t, "A2 Deadline")
 	inv := r.seed("INV-A2-DEADLINE")
@@ -204,7 +204,7 @@ func (r *shRig) paymentFailedEmails() int {
 // and skipped it on every tick: the invoice was stuck. Now it cancels the
 // PaymentIntent first (a confirm arriving later is refused) and ends the
 // attempt as one that charged nothing: back to pending, no payment-failed
-// email, no dunning, the attempt row closed. The next charge takes one payment.
+// email, the attempt row closed. The next charge takes one payment.
 func TestTwoStep_ConfirmNeverArrived_CanceledThenChargedOnce(t *testing.T) {
 	r := newTwoStepRig(t, "A2 Never Arrived")
 	inv := r.seed("INV-A2-NEVER")
@@ -227,9 +227,6 @@ func TestTwoStep_ConfirmNeverArrived_CanceledThenChargedOnce(t *testing.T) {
 	}
 	if n := r.paymentFailedEmails(); n != 0 {
 		t.Errorf("payment-failed emails = %d, want 0: no bank saw a charge", n)
-	}
-	if n := len(r.dunning.started); n != 0 {
-		t.Errorf("dunning runs started = %d, want 0", n)
 	}
 	if a := r.attemptsOf(inv.ID); len(a) != 1 || a[0].Outcome != domain.ChargeAttemptFailed || a[0].ProviderReason != domain.AttemptReasonNeverConfirmed {
 		t.Errorf("attempt rows = %+v, want one failed row saying nothing was charged", a)
@@ -408,8 +405,8 @@ func TestTwoStep_CrashBetweenStampAndConfirm(t *testing.T) {
 	}
 }
 
-// A decline is still per attempt: the next attempt (a dunning retry) gets a
-// new PaymentIntent under the next key, as today.
+// A decline is still per attempt: the next attempt (Collect payment) gets a
+// new PaymentIntent under the next key.
 func TestTwoStep_Decline_NextAttemptIsANewPaymentIntent(t *testing.T) {
 	r := newTwoStepRig(t, "A2 Decline")
 	inv := r.seed("INV-A2-DECLINE")
@@ -423,8 +420,8 @@ func TestTwoStep_Decline_NextAttemptIsANewPaymentIntent(t *testing.T) {
 		t.Fatalf("after the decline: %s seq %d hold %v; want failed, seq %d, no hold",
 			got.PaymentStatus, got.ChargeAttemptSeq, r.hold(inv.ID), inv.ChargeAttemptSeq+2)
 	}
-	if _, err := r.chargeAs(r.ctx, dunningRetry, inv.ID, "pm_card_2"); err != nil {
-		t.Fatalf("dunning retry: %v", err)
+	if _, err := r.chargeAs(r.ctx, collect, inv.ID, "pm_card_2"); err != nil {
+		t.Fatalf("Collect payment: %v", err)
 	}
 	got = r.get(inv.ID)
 	if got.Status != domain.InvoicePaid || r.fake.countPIs() != 2 {

@@ -20,7 +20,7 @@ import (
 // on the written grounds that "handlers keep the *audit.Logger concrete type and
 // fail loudly at compile time instead." BOTH HALVES OF THAT WERE FALSE. MOST of
 // those handlers take an INTERFACE (pricing.AuditWriter, subscription.auditRecorder,
-// invoice.auditWriter, dunning.AuditWriter, …), so a nil emitter does not even
+// invoice.auditWriter, …), so a nil emitter does not even
 // fail to type-check — and every one of them, INCLUDING the two that do hold the
 // concrete *audit.Logger (customerH, creditNoteH), nil-GUARDS its emission and
 // silently skips it. A concrete type buys nothing when the field is still nil-able

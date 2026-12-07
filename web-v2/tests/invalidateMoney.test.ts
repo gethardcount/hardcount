@@ -1,6 +1,6 @@
 // Pins the cache families a money change refreshes. The bug renders
-// perfectly: after a payment or a void, the sidebar counts, the Dunning list
-// and the customer's "Last invoice" kept the old state until their 30-second
+// perfectly: after a payment or a void, the sidebar counts and the
+// customer's "Last invoice" kept the old state until their 30-second
 // cache ran out and the page changed (sweep E10), because their keys were not
 // on this list.
 import { test } from 'vitest'
@@ -11,9 +11,6 @@ import { invalidateMoneySurfaces } from '../src/lib/invalidateMoney.ts'
 // Each key is the one its screen uses (grep the queryKey to find it).
 const MONEY_KEYS: readonly (readonly unknown[])[] = [
   ['layout', 'analytics-overview'], // sidebar counts
-  ['dunning-runs', 1, ''], // Dunning list
-  ['dunning-stats'], // Dunning cards
-  ['invoice-dunning-runs', 'inv_1'], // the invoice page's dunning row
   ['last-invoice', 'cus_1', 'sub_1'], // customer page, "Last invoice"
   ['subscription-invoices', 'sub_1'], // subscription page, Invoices
   ['command-palette', 'invoices', ''], // command palette

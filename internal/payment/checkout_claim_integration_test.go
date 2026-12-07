@@ -97,7 +97,7 @@ func TestClaimOpen_ConcurrentDoublePOST_OneWinner(t *testing.T) {
 
 // TestClaimOpen_PayableRecheck: the claim tx re-verifies the invoice under
 // FOR SHARE — paid/voided → ErrInvoiceNotPayable; a processing charge →
-// ErrChargeInFlight (dunning-retry racing the Pay click); a stale caller
+// ErrChargeInFlight (an auto-charge racing the Pay click); a stale caller
 // amount is re-anchored to the locked row's amount_due.
 func TestClaimOpen_PayableRecheck(t *testing.T) {
 	db := testutil.SetupTestDB(t)

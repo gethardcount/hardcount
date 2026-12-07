@@ -162,20 +162,14 @@ func TestCancelAudit_SharedFate(t *testing.T) {
 	// The audit row and the outbound subscription.canceled webhook are
 	// written in the SAME transaction, so they must name the same canceler.
 	// Pre-fix the webhook hardcoded "operator" while the audit row inferred
-	// a background actor — one transaction, two contradictory claims.
-	// Background machinery now STAMPS its identity (WithCancelOrigin) rather
-	// than either writer guessing from the absence of a request actor.
+	// a background actor — one transaction, two contradictory claims. Both
+	// now read the same label (cancelActorLabel).
 	t.Run("background cancel: audit row and outbound webhook name the same canceler", func(t *testing.T) {
 		cases := []struct {
 			name string
 			ctx  func(context.Context) context.Context
 			want string
 		}{
-			{
-				name: "dunning stamps its origin",
-				ctx:  func(c context.Context) context.Context { return WithCancelOrigin(c, "dunning") },
-				want: "dunning",
-			},
 			{
 				// An unstamped background canceller is honestly "system" —
 				// never a guess at whichever background path happens to

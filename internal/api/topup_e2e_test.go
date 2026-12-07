@@ -94,7 +94,7 @@ func TestAddLineItem_TopupIsFrozen(t *testing.T) {
 
 // An unpaid top-up owes nothing, so it stays out of every figure of money
 // owed, even after a declined charge.
-func TestTopup_UnpaidIsOutOfHomeOpenListOutstandingAndDunning(t *testing.T) {
+func TestTopup_UnpaidIsOutOfHomeOpenListOutstandingAndAutoCharge(t *testing.T) {
 	e := newTopupEnv(t, "Topup Unpaid Co")
 	customerID, id := e.create(t)
 	// A declined saved-card charge leaves the draft payment_status failed;
@@ -125,18 +125,13 @@ func TestTopup_UnpaidIsOutOfHomeOpenListOutstandingAndDunning(t *testing.T) {
 	if n, owed := flowInt(cust, "outstanding_balance", "unpaid_count"), flowInt(cust, "outstanding_balance", "total_cents"); n != 0 || owed != 0 {
 		t.Errorf("Outstanding: %d unpaid, %d cents, want none", n, owed)
 	}
-	store := invoice.NewPostgresStore(e.db)
-	failed, err := store.ListFailedWithoutDunningRun(ctx, time.Now().Add(time.Hour), 100)
+	queued, err := invoice.NewPostgresStore(e.db).ListAutoChargePending(ctx, walk.Key{}, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
-	queued, err := store.ListAutoChargePending(ctx, walk.Key{}, 100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, inv := range append(failed, queued...) {
+	for _, inv := range queued {
 		if inv.ID == id {
-			t.Errorf("the top-up is listed for dunning or automatic collection")
+			t.Errorf("the top-up is listed for automatic collection")
 		}
 	}
 }

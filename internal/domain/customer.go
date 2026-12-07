@@ -39,7 +39,7 @@ type Customer struct {
 	DisplayName string `json:"display_name"`
 	Email       string `json:"email,omitempty"`
 	// AdditionalEmails are CC'd on billing documents and billing-state emails
-	// (invoice, receipt, dunning, payment failed, credit note). They are never
+	// (invoice, receipt, payment failed, credit note). They are never
 	// CC'd on emails that carry a credential (setup links, resets, invites).
 	// They are stored encrypted next to email, as a JSON array under the same
 	// encryptor. The service validates them, allows at most 10, and

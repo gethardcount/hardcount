@@ -14,15 +14,11 @@ import (
 // they live in row data; adding new types is append-only.
 //
 // payment_failed: a Stripe charge attempt failed (decline, insufficient
-//
-//	funds, etc.). Used for both immediate post-decline notifications
-//	AND dunning retry escalations.
+// funds, etc.).
 const (
-	TypeInvoice           = "invoice"
-	TypePaymentReceipt    = "payment_receipt"
-	TypeDunningWarning    = "dunning_warning"
-	TypeDunningEscalation = "dunning_escalation"
-	TypePaymentFailed     = "payment_failed"
+	TypeInvoice        = "invoice"
+	TypePaymentReceipt = "payment_receipt"
+	TypePaymentFailed  = "payment_failed"
 	// TypePaymentSetupLink is the operator-initiated "add a payment
 	// method" email (operator clicks Send setup email on a customer
 	// page).
@@ -71,11 +67,8 @@ type outboxMessage struct {
 	// CreditCents and CreditValidDays are the credit a top-up sells, on its
 	// offer and its receipt (domain.TopupCredit). A receipt row without
 	// credit_cents is an ordinary invoice's receipt.
-	CreditCents     int64  `json:"credit_cents,omitempty"`
-	CreditValidDays *int   `json:"credit_valid_days,omitempty"`
-	AttemptNumber   int    `json:"attempt_number,omitempty"`
-	MaxAttempts     int    `json:"max_attempts,omitempty"`
-	NextRetryDate   string `json:"next_retry_date,omitempty"`
+	CreditCents     int64 `json:"credit_cents,omitempty"`
+	CreditValidDays *int  `json:"credit_valid_days,omitempty"`
 	// Reason is the payment_failed email's reason line: Stripe's message
 	// for a card error, or the different-card message
 	// (payment.customerFailureReason). The previous release's settle
@@ -83,30 +76,11 @@ type outboxMessage struct {
 	// be Hardcount's own "reconciled: requires_payment_method"); the dispatcher
 	// never read that for payment_failed, and still doesn't.
 	Reason string `json:"reason,omitempty"`
-	// FailureReason carries the latest decline message for the
-	// dunning_warning template. Surfaced inline so the customer can act
-	// (insufficient_funds → top up).
-	FailureReason string `json:"failure_reason,omitempty"`
-	// DeclineAsk selects the copy of a dunning warning or payment-failed
-	// email: "new_card" for a card the bank refused for good (#966),
-	// "confirm" for a payment the bank wants the customer to confirm
+	// DeclineAsk selects the copy of a payment-failed email: "new_card" for a
+	// card the bank refused for good (#966), "confirm" for a payment the bank
+	// wants the customer to confirm
 	// (authentication_required). Empty is the ordinary copy.
 	DeclineAsk domain.DeclineAsk `json:"decline_ask,omitempty"`
-	// CardNeedsReplacing is the older binary's flag for the dunning
-	// warning's "use a different card" copy. It is still written beside
-	// DeclineAsk "new_card", so an older replica sending the row picks the
-	// same copy, and read when DeclineAsk is empty, for rows the older
-	// binary queued. "confirm" has no older-binary flag: an older replica
-	// sends a confirm reminder as the ordinary warning, with a retry date,
-	// until every copy is upgraded (CHANGELOG, #1360).
-	CardNeedsReplacing bool `json:"card_needs_replacing,omitempty"`
-	// EscalationOutcome is what dunning's exhaustion actually did to this
-	// invoice (ADR-112) — it replaced the single `action` verb, which could
-	// not describe a policy that both cancels and writes off. Rows enqueued
-	// by the previous binary decode to the zero value, which renders the
-	// NEUTRAL sentence: degraded but not false, since neutral copy asserts
-	// no state change rather than the wrong one.
-	EscalationOutcome domain.DunningEscalationOutcome `json:"escalation_outcome,omitempty"`
 	// SetupURL + OperatorNote carry the operator-initiated
 	// "add a payment method" email payload (TypePaymentSetupLink).
 	// SetupURL is the Stripe Checkout setup-session URL; OperatorNote
@@ -135,15 +109,6 @@ type outboxMessage struct {
 	PDF               []byte `json:"pdf,omitempty"`
 }
 
-// declineAsk is the copy the row asks for: DeclineAsk, or for a row an older
-// binary queued, "new_card" when it set CardNeedsReplacing.
-func (m outboxMessage) declineAsk() domain.DeclineAsk {
-	if m.DeclineAsk == domain.DeclineAskNone && m.CardNeedsReplacing {
-		return domain.DeclineAskNewCard
-	}
-	return m.DeclineAsk
-}
-
 // topupCredit is the credit a receipt names: nil unless the row is a
 // top-up's receipt.
 func (m outboxMessage) topupCredit() *domain.TopupCredit {
@@ -161,8 +126,7 @@ func (m outboxMessage) topupCredit() *domain.TopupCredit {
 // rendered PDF. Sent rows are kept as the delivery record, so without
 // this these values would stay readable in the database for as long as
 // the row exists. Every other key stays; the invoice timeline and the
-// Sent-emails panel read to, invoice_number, attempt_number and trigger
-// from sent rows.
+// Sent-emails panel read to, invoice_number and trigger from sent rows.
 //
 // A new outboxMessage field must be added here or to the kept list in
 // TestOutboxMessage_EveryPayloadKeyIsClassified.
@@ -179,8 +143,8 @@ var scrubbedPayloadKeys = []string{
 // input, so building the literal is safe.
 var scrubbedPayloadSQL = `payload - '{` + strings.Join(scrubbedPayloadKeys, ",") + `}'::text[]`
 
-// OutboxSender satisfies the four domain email interfaces (invoice.EmailSender,
-// dunning.EmailNotifier, payment.EmailReceipt, payment.EmailPaymentUpdate) by
+// OutboxSender satisfies the domain email interfaces (invoice.EmailSender,
+// payment.EmailReceipt, payment.EmailPaymentFailed) by
 // enqueueing a row into email_outbox instead of calling SMTP directly. The
 // dispatcher drains the queue asynchronously.
 //
@@ -284,39 +248,6 @@ func (s *OutboxSender) SendTopupOffer(ctx context.Context, tenantID, invoiceID, 
 		CreditCents:     credit.CreditCents,
 		CreditValidDays: credit.ValidDays,
 		PublicToken:     publicToken,
-	})
-}
-
-// SendDunningWarningTx enqueues a dunning-warning email on the caller's
-// transaction, so the dunning reschedule and its email commit together
-// (ADR-040). Satisfies dunning.EmailNotifier.
-func (s *OutboxSender) SendDunningWarningTx(ctx context.Context, tx *sql.Tx, tenantID, to string, cc []string, customerName, invoiceNumber string, attemptNumber, maxAttempts int, nextRetryDate, failureReason, publicToken string, ask domain.DeclineAsk) error {
-	return s.enqueueTx(ctx, tx, tenantID, TypeDunningWarning, outboxMessage{
-		To:                 to,
-		Cc:                 cc,
-		CustomerName:       customerName,
-		InvoiceNumber:      invoiceNumber,
-		AttemptNumber:      attemptNumber,
-		MaxAttempts:        maxAttempts,
-		NextRetryDate:      nextRetryDate,
-		FailureReason:      failureReason,
-		PublicToken:        publicToken,
-		DeclineAsk:         ask,
-		CardNeedsReplacing: ask == domain.DeclineAskNewCard,
-	})
-}
-
-// SendDunningEscalationTx enqueues a dunning-escalation email on the caller's
-// transaction, so the escalation write and its email commit together
-// (ADR-040). Satisfies dunning.EmailNotifier.
-func (s *OutboxSender) SendDunningEscalationTx(ctx context.Context, tx *sql.Tx, tenantID, to string, cc []string, customerName, invoiceNumber string, outcome domain.DunningEscalationOutcome, publicToken string) error {
-	return s.enqueueTx(ctx, tx, tenantID, TypeDunningEscalation, outboxMessage{
-		To:                to,
-		Cc:                cc,
-		CustomerName:      customerName,
-		InvoiceNumber:     invoiceNumber,
-		EscalationOutcome: outcome,
-		PublicToken:       publicToken,
 	})
 }
 

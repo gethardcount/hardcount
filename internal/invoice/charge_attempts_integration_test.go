@@ -224,7 +224,7 @@ func TestChargeAttempt_SettleTransitionsResolveOutcomeAtomically(t *testing.T) {
 	simAt := ps.AddDate(0, 0, 3)
 	if err := store.RecordChargeAttempt(clock.WithEffectiveNow(ctx, simAt), tenantID, domain.InvoiceChargeAttempt{
 		InvoiceID: paid.ID, StripePaymentIntentID: "pi_atomic_ok",
-		Trigger: domain.ChargeTriggerDunningRetry, Outcome: domain.ChargeAttemptPending,
+		Trigger: domain.ChargeTriggerAutoCharge, Outcome: domain.ChargeAttemptPending,
 		AmountCents: 2500, OccurredAt: time.Now().UTC(),
 	}); err != nil {
 		t.Fatalf("chokepoint insert: %v", err)
@@ -242,7 +242,7 @@ func TestChargeAttempt_SettleTransitionsResolveOutcomeAtomically(t *testing.T) {
 	if got[0].Outcome != domain.ChargeAttemptSucceeded {
 		t.Fatalf("outcome not resolved in-tx: %+v", got[0])
 	}
-	if got[0].Trigger != domain.ChargeTriggerDunningRetry {
+	if got[0].Trigger != domain.ChargeTriggerAutoCharge {
 		t.Fatalf("settle overwrote the chokepoint's trigger: %s", got[0].Trigger)
 	}
 	if !got[0].EffectiveAt.Equal(simAt) {

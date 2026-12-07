@@ -138,9 +138,8 @@ func humanizeDeclineCode(code string) string {
 // ErrPaymentTransient signals that this charge request charged nothing, so
 // the invoice state is unchanged: the circuit breaker was open, the
 // credentials could not be read, Stripe refused the request with 429, or
-// Stripe refused the key (StripeKeyError). The
-// scheduler/dunning path should treat this as "skip this tick" and not tick
-// the dunning attempt count, unlike a real payment failure.
+// Stripe refused the key (StripeKeyError). A caller treats it as "skip this
+// tick" and does not mark the invoice failed, unlike a real payment failure.
 //
 // A 429 speaks only for the request it answers. When stripe-go resent a
 // confirm after a network error, the first send under the same key may still
@@ -180,13 +179,13 @@ var ErrStripeCredentialsUnavailable error = &notSentError{cause: "Stripe credent
 // tenant's API key (401: the key is invalid or was rolled; 403: a restricted
 // key without permission to create PaymentIntents) or because no key is
 // connected for this mode. The key is wrong, not the card, so it is not a
-// decline: no dunning attempt is used, the invoice is not marked failed, and
+// decline: the invoice is not marked failed, and
 // no customer email carries Stripe's sentence. The operator is told instead
 // (a metric, an ERROR line, and the Settings → Payments notice).
 //
 // It wraps ErrPaymentTransient so every charge caller skips the tick
-// unchanged. It must not be or wrap a *PaymentError: the auto-charge sweep,
-// the dunning retry and Collect all check errors.As(*PaymentError) with
+// unchanged. It must not be or wrap a *PaymentError: the auto-charge sweep
+// and Collect both check errors.As(*PaymentError) with
 // Unknown=false before ErrPaymentTransient, and would count it as a decline.
 // So ErrStripeNotConfigured, itself a PaymentError that refunds, the
 // checkout sync and the stale-hold sweep read, is not wrapped either.
@@ -238,7 +237,7 @@ func (e *StripeKeyError) OperatorErrorCode() string { return "stripe_key_unusabl
 // Hardcount does with it.
 //
 // It must not be or wrap a *PaymentError, for the reason StripeKeyError
-// gives: the auto-charge sweep, the dunning retry and Collect all read a
+// gives: the auto-charge sweep and Collect both read a
 // *PaymentError with Unknown=false as a decline. Nor ErrPaymentTransient:
 // that leaves the invoice queued, and the sweep would ask Stripe every tick.
 type BelowMinimumError struct {
@@ -302,17 +301,15 @@ func isRateLimited(err error) bool {
 
 // declineCodeOf is the code that says why Stripe refused a card: the error's
 // decline_code, or, on a card_error that has none, the error's code when that
-// code stops dunning from charging the card again: a hard decline
-// (domain.IsHardDecline, #966) or authentication_required
-// (domain.IsAuthenticationRequired). Stripe sends incorrect_number either
+// code needs the customer to act (domain.NeedsCustomerAction): a hard decline
+// (domain.IsHardDecline, #966) or authentication_required. Stripe sends incorrect_number either
 // way: as the bank's decline code under card_declined, or as its own error
 // code with no decline code
 // (https://docs.stripe.com/testing#declined-payments, "Incorrect number
 // decline"). authentication_required is a decline code and an error code
 // too (https://docs.stripe.com/declines/codes,
 // https://docs.stripe.com/error-codes). Any other error code stays out, so
-// that decline keeps Stripe's own message and the ordinary retry schedule,
-// as before.
+// that decline keeps Stripe's own message.
 func declineCodeOf(errType, code, declineCode string) string {
 	// error_on_requires_action fails a payment the bank wants confirmed with
 	// code authentication_required and decline code
@@ -324,7 +321,7 @@ func declineCodeOf(errType, code, declineCode string) string {
 	if declineCode != "" {
 		return declineCode
 	}
-	if errType == string(stripe.ErrorTypeCard) && domain.RetryBlock(code) != nil {
+	if errType == string(stripe.ErrorTypeCard) && domain.NeedsCustomerAction(code) {
 		return code
 	}
 	return ""
@@ -369,15 +366,15 @@ func classifyStripeError(err error) *PaymentError {
 	// running, and stripe-go retries a network error under the same key. So a
 	// dropped connection on a request Stripe is still running comes back as
 	// 409 "key in use", and the first request can still charge the card.
-	// Read by its type (invalid_request_error), it marked the invoice failed
-	// and started dunning, whose next retry sends a new key: a second charge.
+	// Read by its type (invalid_request_error), it marked the invoice failed,
+	// and the next charge sends a new key: a second charge.
 	// The other 409, "same key, different parameters" (idempotency_error),
 	// was already unclear and is handled as before.
 	if stripeErr.HTTPStatusCode == http.StatusConflict {
 		pe.Unknown = true
 		// Not a decline either, whatever its type: Stripe sends declines as
 		// 402. A decline code here would land on the unknown attempt row,
-		// where RetryBlockingDecline reads it and stops dunning from charging
+		// where RetryBlockingDecline reads it and stops Collect from charging
 		// the card (#966), and the API would say "Card was declined".
 		pe.DeclineCode = ""
 		return pe
@@ -400,10 +397,10 @@ func classifyStripeError(err error) *PaymentError {
 		// a PaymentIntent may well be live and charging right now.
 		//
 		// Classifying it as a definite failure stamped payment_status='failed',
-		// started dunning inline, told the customer their card had failed, and
-		// freed the next retry to mint a SECOND PaymentIntent alongside the
-		// first. Unknown routes it to the reconciler instead, which is the
-		// component whose entire job is "an attempt may exist at Stripe — go
+		// told the customer their card had failed, and freed the next charge
+		// to mint a SECOND PaymentIntent alongside the first. Unknown routes
+		// it to the reconciler instead, which is the component whose entire
+		// job is "an attempt may exist at Stripe — go
 		// find out". Found 2026-07-30 auditing the idempotency-key seed (#678).
 		//
 		// The key is logged at the call site precisely for this case: Stripe's
@@ -455,7 +452,7 @@ func NewLiveStripeClient(clients *StripeClients) *LiveStripeClient {
 // tenant has no credentials for this mode, ErrStripeCredentialsUnavailable
 // (an ErrPaymentTransient: nothing was sent to Stripe; retry) when the
 // credentials could not be read. A lookup blip used to read as "not
-// configured" — a definite failure that spent a dunning attempt.
+// configured" — a definite failure.
 func (c *LiveStripeClient) client(ctx context.Context) (*stripe.Client, error) {
 	// A nil receiver (a caller built without StripeClients) answers not
 	// configured.

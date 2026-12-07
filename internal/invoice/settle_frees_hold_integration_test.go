@@ -127,7 +127,7 @@ func TestSettle_FreesTheChargeHoldOfTheAttemptItEnds(t *testing.T) {
 		if held(t, inv.ID) {
 			t.Fatal("setup: the first failure frees the first attempt's hold")
 		}
-		if hold, err := store.ClaimChargeForDunningRetry(ctx, tenantID, inv.ID); err != nil || !hold.Held() {
+		if hold, err := store.ClaimChargeForManualCollect(ctx, tenantID, inv.ID); err != nil || !hold.Held() {
 			t.Fatalf("the next charger's claim: held=%v err=%v", hold.Held(), err)
 		}
 		fail(t, inv.ID, "pi_slow") // Stripe redelivers the webhook
@@ -143,7 +143,7 @@ func TestSettle_FreesTheChargeHoldOfTheAttemptItEnds(t *testing.T) {
 	// failure and leave that charger's hold.
 	t.Run("a failure that moves an invoice not in flight leaves a claimed hold", func(t *testing.T) {
 		inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-SFH-claimed")
-		if hold, err := store.ClaimChargeForDunningRetry(ctx, tenantID, inv.ID); err != nil || !hold.Held() {
+		if hold, err := store.ClaimChargeForManualCollect(ctx, tenantID, inv.ID); err != nil || !hold.Held() {
 			t.Fatalf("claim: held=%v err=%v", hold.Held(), err)
 		}
 		if res := fail(t, inv.ID, "pi_late"); !res.Recorded {
@@ -247,7 +247,7 @@ func TestSettle_FirstChargersTailLeavesTheNextAttemptAlone(t *testing.T) {
 	}
 
 	// Charger B claims the failed invoice and stamps pi_B.
-	h2, err := store.ClaimChargeForDunningRetry(ctx, tenantID, inv.ID)
+	h2, err := store.ClaimChargeForManualCollect(ctx, tenantID, inv.ID)
 	if err != nil || !h2.Held() {
 		t.Fatalf("B's claim: held=%v err=%v", h2.Held(), err)
 	}

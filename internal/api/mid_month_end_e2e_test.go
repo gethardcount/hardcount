@@ -114,7 +114,7 @@ func TestE2E_MidMonthEnd_RealignsToTheFirst(t *testing.T) {
 			"idempotency_key": fmt.Sprintf("mid-month-%d", step),
 		})
 		assertStatus(t, resp, 201)
-		tickAt(t, srv, wall, tenantID, c.end.Add(26*time.Hour))
+		tickAt(t, srv, wall, c.end.Add(26*time.Hour))
 
 		if got := periodEnd(); !got.Equal(c.next) {
 			t.Fatalf("close %d: the next period ends %s, want %s", step, got.Format(time.DateOnly), c.next.Format(time.DateOnly))

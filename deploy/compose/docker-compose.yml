@@ -189,7 +189,7 @@ services:
   # The operator dashboard (web-v2), built from source into a static-SPA
   # nginx image. Without it the compose stack handed out "dashboard owner
   # credentials" with nothing to log into — every operator surface
-  # (Stripe connect, dunning, margin, invoices) needed a laptop `npm run
+  # (Stripe connect, margin, invoices) needed a laptop `npm run
   # dev`. Served behind the front proxy on the SAME origin as the API, so
   # no CORS and no build-time VITE_API_URL.
   hardcount-dashboard:

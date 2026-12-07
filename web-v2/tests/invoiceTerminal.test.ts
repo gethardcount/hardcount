@@ -90,8 +90,8 @@ test('invoiceDueCents: a void owes nothing; everything else owes amount_due', ()
 })
 
 test('invoiceAmountCents: a list row shows the invoice amount, not what is owed', () => {
-  // A void keeps amount_due; the Invoices and Dunning lists show it under
-  // "Amount" (sign-off of #1328: every void read $0.00 there).
+  // A void keeps amount_due; the Invoices list shows it under "Amount"
+  // (sign-off of #1328: every void read $0.00 there).
   assert.equal(invoiceAmountCents({ ...base, status: 'voided' }), 2900)
   assert.equal(invoiceAmountCents({ ...base, status: 'uncollectible' }), 2900)
   // Paid: what paid it, card plus customer credit; amount_due was zeroed.

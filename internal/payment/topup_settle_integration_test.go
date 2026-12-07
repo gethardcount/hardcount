@@ -267,7 +267,8 @@ func TestTopup_PaymentSucceeded_IssuesPaysAndGrantsInOneTransaction(t *testing.T
 }
 
 // The saved-card sale charges the draft; a decline leaves it a draft to
-// charge again, and the customer, who owes nothing, gets no email.
+// charge again and sends payment.failed, and the customer, who owes nothing,
+// gets no email.
 func TestTopup_SavedCard_SuccessIssuesAndDeclineLeavesADraftWithNoEmail(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		r := newTopupRig(t, "topup-card-ok")
@@ -300,6 +301,9 @@ func TestTopup_SavedCard_SuccessIssuesAndDeclineLeavesADraftWithNoEmail(t *testi
 		}
 		if n := r.count(t, `SELECT count(*) FROM email_outbox WHERE tenant_id = $1 AND email_type = $2`, r.tenantID, email.TypePaymentFailed); n != 0 {
 			t.Errorf("payment-failed emails = %d, want 0: a top-up owes nothing until it is paid", n)
+		}
+		if n := r.count(t, `SELECT count(*) FROM webhook_outbox WHERE event_type = $1 AND payload->'invoice'->>'id' = $2`, domain.EventPaymentFailed, draft.ID); n != 1 {
+			t.Errorf("payment.failed events = %d, want 1", n)
 		}
 	})
 }

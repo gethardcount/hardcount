@@ -72,19 +72,13 @@ type askDeliverer struct {
 	asks    []domain.DeclineAsk
 }
 
-func (a *askDeliverer) SendDunningWarning(_ context.Context, _, _ string, _ []string, _, _ string, _, _ int, _, reason, _ string, ask domain.DeclineAsk) error {
-	a.reasons, a.asks = append(a.reasons, reason), append(a.asks, ask)
-	return nil
-}
-
 func (a *askDeliverer) SendPaymentFailed(_ context.Context, _, _ string, _ []string, _, _, reason, _ string, ask domain.DeclineAsk) error {
 	a.reasons, a.asks = append(a.reasons, reason), append(a.asks, ask)
 	return nil
 }
 
-// The dispatcher sends a queued row with the copy and the reason it was
-// queued with: decline_ask, or for a row an older binary queued,
-// card_needs_replacing. A payment-failed email's reason is read from reason,
+// The dispatcher sends a queued payment-failed email with the copy and the
+// reason it was queued with: decline_ask, and the reason read from reason,
 // where the settle transaction writes the customer's reason. The previous
 // release wrote failure_reason there, unfiltered (Hardcount's own text, such as
 // "reconciled: requires_payment_method"), and it is not shown.
@@ -96,12 +90,6 @@ func TestDispatcher_SendsTheQueuedCopyAndReason(t *testing.T) {
 		wantAsk    domain.DeclineAsk
 		wantReason string
 	}{
-		{"warning, confirm", TypeDunningWarning, map[string]any{"decline_ask": "confirm"}, domain.DeclineAskConfirm, ""},
-		{"warning, new card", TypeDunningWarning, map[string]any{"decline_ask": "new_card", "card_needs_replacing": true}, domain.DeclineAskNewCard, ""},
-		{"warning, no card on file", TypeDunningWarning, map[string]any{"decline_ask": "add_card"}, domain.DeclineAskAddCard, ""},
-		{"warning, Stripe not connected", TypeDunningWarning, map[string]any{"decline_ask": "pay_invoice"}, domain.DeclineAskPayInvoice, ""},
-		{"warning queued by the older binary", TypeDunningWarning, map[string]any{"card_needs_replacing": true}, domain.DeclineAskNewCard, ""},
-		{"warning, ordinary", TypeDunningWarning, map[string]any{"failure_reason": "Your card has insufficient funds."}, domain.DeclineAskNone, "Your card has insufficient funds."},
 		{"payment failed, confirm", TypePaymentFailed, map[string]any{"decline_ask": "confirm"}, domain.DeclineAskConfirm, ""},
 		{"payment failed, settle transaction", TypePaymentFailed, map[string]any{"reason": "Your card was declined."}, domain.DeclineAskNone, "Your card was declined."},
 		{"payment failed, queued by the previous release", TypePaymentFailed, map[string]any{"failure_reason": "reconciled: requires_payment_method"}, domain.DeclineAskNone, ""},

@@ -49,7 +49,7 @@ import (
 func TestLiteLLM_WedgeE2E(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	// livemode=false test partition; tenant bound below for the handler path.
-	baseCtx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleBilling, leader.RoleDunning)
+	baseCtx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleBilling)
 
 	customerStore := customer.NewPostgresStore(db)
 	pricingStore := pricing.NewPostgresStore(db)

@@ -42,7 +42,9 @@ const (
 	// apart from the automatic charges. The attempt's actor columns say who
 	// asked.
 	ChargeTriggerChargeNow ChargeAttemptTrigger = "charge_now"
-	// ChargeTriggerDunningRetry: the same charge path, for a dunning retry.
+	// ChargeTriggerDunningRetry: an automatic payment retry. Only releases
+	// before migration 00278 wrote it; the invoice history still shows the
+	// attempts it made.
 	ChargeTriggerDunningRetry ChargeAttemptTrigger = "dunning_retry"
 	// ChargeTriggerExternal: a settle path recorded a PaymentIntent that
 	// Hardcount did not create in its own charge call (hosted Checkout
@@ -54,7 +56,7 @@ const (
 // its own (ADR-102). It is written when the PaymentIntent is created, and
 // settle paths upsert it, keyed by PaymentIntent, as they learn the outcome.
 // So the invoice's timeline can show every attempt exactly once, without
-// borrowing the dunning subsystem's events or the webhook stream's rows.
+// borrowing the webhook stream's rows.
 type InvoiceChargeAttempt struct {
 	ID                    string
 	TenantID              string
@@ -67,9 +69,9 @@ type InvoiceChargeAttempt struct {
 	// otherwise, and on rows written before migration 181).
 	DeclineCode string
 	// StripePaymentMethodID is the card the attempt charged. With
-	// DeclineCode it tells a dunning retry whether the card it is about to
-	// charge was refused for good on this invoice (IsHardDecline), or whether
-	// the bank asked the customer to confirm its last charge
+	// DeclineCode it tells Collect whether the card it is about to charge
+	// was refused for good on this invoice (IsHardDecline), or whether the
+	// bank asked the customer to confirm its last charge
 	// (IsAuthenticationRequired).
 	StripePaymentMethodID string
 	AmountCents           int64
@@ -125,7 +127,8 @@ type PaymentFailureResult struct {
 
 // AttemptStanding is where a reported PaymentIntent sits in the invoice's
 // own attempt history (invoice_charge_attempts), among the attempts Hardcount
-// made itself (auto_charge, charge_now, dunning_retry). Hardcount writes that
+// made itself (auto_charge, charge_now, and dunning_retry before migration
+// 00278). Hardcount writes that
 // row when its charge call returns, before it reports the outcome. The
 // charge lease makes Hardcount's charges run one at a time, so the row order
 // is the attempt order.

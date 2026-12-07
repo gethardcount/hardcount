@@ -76,29 +76,10 @@ func (oneKey) GetPlaintext(context.Context, string, bool) (tenantstripe.Plaintex
 }
 
 // liveCharger is router.go's charger over the real Stripe client, sending
-// through stub, with dunning started on starter.
-func liveCharger(h collectHarness, stub http.RoundTripper, starter payment.DunningStarter) *payment.Stripe {
+// through stub.
+func liveCharger(h collectHarness, stub http.RoundTripper) *payment.Stripe {
 	client := payment.NewLiveStripeClient(payment.NewStripeClientsWithHTTPClient(oneKey{}, &http.Client{Transport: stub}))
-	return payment.NewStripe(client, h.invoices, payment.NewPostgresWebhookStore(h.db), nil, starter)
-}
-
-// countingDunning counts StartDunning calls.
-type countingDunning struct {
-	mu sync.Mutex
-	n  int
-}
-
-func (c *countingDunning) StartDunning(_ context.Context, _, invoiceID, _ string, _ domain.DunningStartCause) (domain.InvoiceDunningRun, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.n++
-	return domain.InvoiceDunningRun{ID: "drun_x", InvoiceID: invoiceID}, nil
-}
-
-func (c *countingDunning) count() int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.n
+	return payment.NewStripe(client, h.invoices, payment.NewPostgresWebhookStore(h.db), nil)
 }
 
 func (h collectHarness) chargeAttemptRows(t *testing.T, invoiceID string) int {
@@ -128,7 +109,7 @@ func (h collectHarness) assertUntouched(t *testing.T, before domain.Invoice) {
 			got.Status, got.PaymentStatus, got.LastPaymentError)
 	}
 	if !got.AutoChargePending {
-		t.Error("auto_charge_pending cleared: the invoice was handed to dunning for a refused key")
+		t.Error("auto_charge_pending cleared: the invoice left the queue for a refused key")
 	}
 	if got.ChargeAttemptSeq != before.ChargeAttemptSeq {
 		t.Errorf("charge_attempt_seq %d, want %d", got.ChargeAttemptSeq, before.ChargeAttemptSeq)
@@ -141,8 +122,8 @@ func (h collectHarness) assertUntouched(t *testing.T, before domain.Invoice) {
 	}
 }
 
-// The sweep meets a refused key: the invoice stays queued, untouched, and no
-// dunning starts. Once the key works, the next sweep charges it: recovery
+// The sweep meets a refused key: the invoice stays queued and untouched. Once
+// the key works, the next sweep charges it: recovery
 // needs nothing from a person beyond fixing the key.
 //
 // Mutation seam: drop the 401/403 branch in CreatePaymentIntent → the first
@@ -152,8 +133,7 @@ func TestAutoChargeSweep_RefusedKey_StaysQueuedAndRecovers(t *testing.T) {
 	h := newCollectHarness(t)
 	inv := h.seed(t, "INV-KEY-401")
 	stub := &stripeReply{status: http.StatusUnauthorized, body: keyRefused401}
-	dun := &countingDunning{}
-	e := h.newEng(testPaymentSetupsReady{}, liveCharger(h, stub, dun), nil)
+	e := h.newEng(testPaymentSetupsReady{}, liveCharger(h, stub))
 
 	for tick := 0; tick < 2; tick++ {
 		e.RetryPendingCharges(h.ctx, 50, nil)
@@ -162,9 +142,6 @@ func TestAutoChargeSweep_RefusedKey_StaysQueuedAndRecovers(t *testing.T) {
 		t.Errorf("Stripe received %d creates over 2 ticks, want 2 (one per due invoice per tick)", calls)
 	}
 	h.assertUntouched(t, inv)
-	if n := dun.count(); n != 0 {
-		t.Errorf("dunning started %d times for a refused key", n)
-	}
 
 	// The operator pastes the new key; Stripe now charges the card.
 	stub.set(http.StatusOK, `{"id":"pi_after_key_fix","object":"payment_intent","status":"succeeded","amount":5000,"currency":"usd"}`)
@@ -178,25 +155,24 @@ func TestAutoChargeSweep_RefusedKey_StaysQueuedAndRecovers(t *testing.T) {
 	}
 }
 
-// Collision: the auto-charge sweep and a dunning retry reach the same invoice
+// Collision: the auto-charge sweep and Collect payment reach the same invoice
 // while the key is refused. They share the hold, so the two never send at
 // once; each refused charge writes nothing and releases the hold.
-func TestAutoChargeSweepAndDunningRetry_RefusedKey_OneAtATimeNoWrites(t *testing.T) {
+func TestAutoChargeSweepAndCollect_RefusedKey_OneAtATimeNoWrites(t *testing.T) {
 	h := newCollectHarness(t)
 	inv := h.seed(t, "INV-KEY-RACE")
 	stub := &stripeReply{status: http.StatusUnauthorized, body: keyRefused401, delay: 50 * time.Millisecond}
-	dun := &countingDunning{}
-	charger := liveCharger(h, stub, dun)
-	e := h.newEng(testPaymentSetupsReady{}, charger, nil)
+	charger := liveCharger(h, stub)
+	e := h.newEng(testPaymentSetupsReady{}, charger)
 
 	var (
 		wg     sync.WaitGroup
 		mu     sync.Mutex
 		claims int
 	)
-	retry := func() {
-		// What the production retry adapter does: claim, then charge.
-		hold, err := h.invoices.ClaimChargeForDunningRetry(h.ctx, h.tenantID, inv.ID)
+	collect := func() {
+		// What Collect payment does: claim, then charge.
+		hold, err := h.invoices.ClaimChargeForManualCollect(h.ctx, h.tenantID, inv.ID)
 		if err != nil || !hold.Held() {
 			return
 		}
@@ -208,14 +184,14 @@ func TestAutoChargeSweepAndDunningRetry_RefusedKey_OneAtATimeNoWrites(t *testing
 			t.Errorf("get: %v", err)
 			return
 		}
-		if _, err := charger.ChargeInvoiceForDunningRetry(h.ctx, h.tenantID, fresh, hold, "cus_stripe", "pm_card"); err == nil {
-			t.Error("a dunning retry succeeded against a refused key")
+		if _, err := charger.ChargeInvoiceNow(h.ctx, h.tenantID, fresh, hold, "cus_stripe", "pm_card"); err == nil {
+			t.Error("Collect payment succeeded against a refused key")
 		}
 	}
 	for i := 0; i < 3; i++ {
 		wg.Add(2)
 		go func() { defer wg.Done(); e.RetryPendingCharges(h.ctx, 50, nil) }()
-		go func() { defer wg.Done(); retry() }()
+		go func() { defer wg.Done(); collect() }()
 	}
 	wg.Wait()
 
@@ -227,13 +203,10 @@ func TestAutoChargeSweepAndDunningRetry_RefusedKey_OneAtATimeNoWrites(t *testing
 		t.Fatal("no charge reached Stripe; the race did not run")
 	}
 	mu.Lock()
-	retryClaims := claims
+	collectClaims := claims
 	mu.Unlock()
-	if retryClaims > calls {
-		t.Errorf("%d dunning claims but %d Stripe calls: a claim sent nothing", retryClaims, calls)
+	if collectClaims > calls {
+		t.Errorf("%d Collect claims but %d Stripe calls: a claim sent nothing", collectClaims, calls)
 	}
 	h.assertUntouched(t, inv)
-	if n := dun.count(); n != 0 {
-		t.Errorf("dunning started %d times for a refused key", n)
-	}
 }

@@ -76,26 +76,21 @@ func TestIssue_ExpiresCheckoutWhenItLowersWhatIsOwed(t *testing.T) {
 	})
 }
 
-// endingResolver closes nothing; it ends the caller's context, as a request
-// that times out right after the commit would.
-type endingResolver struct{ endCaller context.CancelFunc }
-
-func (r endingResolver) ResolveByInvoice(context.Context, string, string, domain.DunningResolution) error {
-	r.endCaller()
-	return nil
-}
-
-// claimRecorder notes, at the expiry, whether its context is live and the
-// status of the invoice's checkout claim as another connection sees it.
+// claimRecorder ends the caller's context, as a request that times out right
+// after the commit would, then notes whether the expiry's context is still
+// live and the status of the invoice's checkout claim as another connection
+// sees it.
 type claimRecorder struct {
-	t       *testing.T
-	r       *overCreditRig
-	claimID string
-	live    []bool
-	claim   []string
+	t         *testing.T
+	r         *overCreditRig
+	claimID   string
+	endCaller context.CancelFunc
+	live      []bool
+	claim     []string
 }
 
 func (c *claimRecorder) ExpireCheckoutSessions(ctx context.Context, _ string, _ domain.Invoice) {
+	c.endCaller()
 	c.live = append(c.live, ctx.Err() == nil)
 	tx, err := c.r.db.BeginTx(c.r.ctx, postgres.TxBypass, "")
 	if err != nil {
@@ -123,12 +118,8 @@ func TestIssue_CheckoutExpiryIsDetachedAndAfterTheCommit(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(r.ctx)
 	defer cancel()
-	rec := &claimRecorder{t: t, r: r, claimID: "hc_cs_detached"}
+	rec := &claimRecorder{t: t, r: r, claimID: "hc_cs_detached", endCaller: cancel}
 	r.notes.SetCheckoutExpirer(rec)
-	// A note for everything due settles the invoice, so Issue closes its
-	// dunning run after the commit and before the expiry; that is where the
-	// caller's context ends.
-	r.notes.SetDunningResolver(endingResolver{endCaller: cancel})
 
 	cn, err := r.notes.Create(r.ctx, r.tenantID, creditnote.CreateInput{
 		InvoiceID: r.inv.ID,

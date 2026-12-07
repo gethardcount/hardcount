@@ -47,27 +47,6 @@ func NewSettingsStore(db *postgres.DB) *SettingsStore {
 	return &SettingsStore{db: db}
 }
 
-// ListTenantIDs enumerates every tenant. Used by background schedulers
-// (dunning sweep, approaching-due reminders) that must iterate all tenants
-// and cannot carry a per-tenant context. The tenants table itself has no
-// RLS, so this query runs on the bare pool without a transaction.
-func (s *SettingsStore) ListTenantIDs(ctx context.Context) ([]string, error) {
-	rows, err := s.db.Pool.QueryContext(ctx, `SELECT id FROM tenants`)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
-}
-
 // DefaultSettings returns a fresh TenantSettings populated with
 // Hardcount defaults. Single source of truth for "what does an
 // uninitialized tenant look like" — used by SettingsStore.Get
@@ -620,7 +599,7 @@ func validateSettings(ts *domain.TenantSettings) error {
 
 	// Canonical UPPERCASE before persisting — ValidateCurrency accepts
 	// any case, and a stored "usd" breaks every currency equality
-	// filter downstream (analytics, dunning; bitten once already).
+	// filter downstream (analytics; bitten once already).
 	ts.DefaultCurrency = strings.ToUpper(strings.TrimSpace(ts.DefaultCurrency))
 	if err := domain.ValidateCurrency(ts.DefaultCurrency); err != nil {
 		return errs.Invalid("default_currency", err.Error())

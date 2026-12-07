@@ -23,18 +23,13 @@ func (r *shRig) claim(kind chargeKind, invoiceID string) (chargeClaim, error) {
 	switch kind {
 	case autoCharge:
 		h, err = r.invoices.ClaimAutoCharge(r.ctx, r.tenantID, invoiceID)
-	case dunningRetry:
-		h, err = r.invoices.ClaimChargeForDunningRetry(r.ctx, r.tenantID, invoiceID)
 	case collect:
 		h, err = r.invoices.ClaimChargeForManualCollect(r.ctx, r.tenantID, invoiceID)
 	}
 	return chargeClaim{hold: h}, err
 }
 
-func (r *shRig) chargeUnder(ctx context.Context, kind chargeKind, c chargeClaim, inv domain.Invoice, card string) (domain.Invoice, error) {
-	if kind == dunningRetry {
-		return r.stripe.ChargeInvoiceForDunningRetry(ctx, r.tenantID, inv, c.hold, stripeCustomerOf(inv), card)
-	}
+func (r *shRig) chargeUnder(ctx context.Context, c chargeClaim, inv domain.Invoice, card string) (domain.Invoice, error) {
 	return r.stripe.ChargeInvoice(ctx, r.tenantID, inv, c.hold, stripeCustomerOf(inv), card)
 }
 

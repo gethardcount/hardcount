@@ -69,7 +69,7 @@ func TestTerminalTransitions_ClearAutoChargePending(t *testing.T) {
 		inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-ACP-UPDPAY")
 		stampOutcome(t, db, store, ctx, tenantID, inv.ID, domain.PaymentFailed, "pi_acp_f", "card_declined")
 		if !acp(inv.ID) {
-			t.Error("a FAILED payment must keep the flag — the invoice is still on the charge track (dunning/collect)")
+			t.Error("a FAILED payment must keep the flag — the invoice is still on the charge track (Collect payment)")
 		}
 		if _, err := store.MarkPaid(ctx, tenantID, inv.ID, "pi_acp_s", time.Now().UTC()); err != nil {
 			t.Fatalf("settle: %v", err)

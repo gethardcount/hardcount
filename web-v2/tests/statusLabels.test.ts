@@ -1,7 +1,7 @@
 // One status vocabulary: each state has one label and one tone everywhere.
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
-import { dunningRunStatus, genericStatus, humanizeStatus, invoicePaymentChip, invoiceStatus, sentEmailStatus, subscriptionStatus, webhookStatus } from '../src/lib/statusLabels.ts'
+import { genericStatus, humanizeStatus, invoicePaymentChip, invoiceStatus, sentEmailStatus, subscriptionStatus, webhookStatus } from '../src/lib/statusLabels.ts'
 
 const now = Date.parse('2026-10-16T12:00:00Z')
 
@@ -65,15 +65,6 @@ test('invoicePaymentChip never repeats what the invoice badge already says', () 
   // A payment state the badge does not carry still shows.
   assert.deepEqual(invoicePaymentChip({ status: 'finalized', payment_status: 'pending' }), { label: 'Pending', tone: 'warning' })
   assert.deepEqual(invoicePaymentChip({ status: 'finalized', payment_status: 'unknown' }), { label: 'Unknown', tone: 'neutral' })
-})
-
-// A dunning run being chased is amber, never the green "active" means for a
-// subscription; the words match the Dunning page's tabs.
-test('a dunning run reads Active in amber, Escalated in red, Resolved in green', () => {
-  assert.deepEqual(dunningRunStatus('active'), { label: 'Active', tone: 'warning' })
-  assert.deepEqual(dunningRunStatus('escalated'), { label: 'Escalated', tone: 'danger' })
-  assert.deepEqual(dunningRunStatus('resolved'), { label: 'Resolved', tone: 'success' })
-  assert.deepEqual(genericStatus('active'), { label: 'Active', tone: 'success' }, 'control: a subscription or customer stays green')
 })
 
 // A sent email says where it is in the outbox, in words a reader knows:

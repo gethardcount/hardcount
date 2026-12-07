@@ -308,8 +308,8 @@ func (s *Service) Update(ctx context.Context, tenantID, id string, input UpdateI
 			// of the saved card — turning "archive to stop billing" into N
 			// surprise charges.
 			// Archive only hides the customer + blocks NEW subscriptions;
-			// existing unpaid invoices remain collectible and dunning continues
-			// (both are invoice-driven). The operator cancels subs first, then
+			// existing unpaid invoices remain collectible (collection is
+			// invoice-driven). The operator cancels subs first, then
 			// archives. The check runs under the lock, so a create that
 			// committed before it is counted, and one that comes later waits
 			// and then sees the archive.
@@ -429,7 +429,7 @@ func (s *Service) UpsertBillingProfile(ctx context.Context, tenantID string, bp 
 		return domain.CustomerBillingProfile{}, errs.Invalid("country", "must be an ISO-3166 alpha-2 country code (e.g. 'IN', 'US')")
 	}
 	// Currency: normalize to canonical UPPERCASE (lowercase broke
-	// analytics/dunning filters once), format-validate, and — the money
+	// analytics filters once), format-validate, and — the money
 	// guard — reject a currency that mismatches a still-billing
 	// subscription's plan currency. The profile currency OVERRIDES the plan
 	// currency at every invoice writer, so a mismatch silently

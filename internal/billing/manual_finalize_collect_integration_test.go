@@ -63,10 +63,8 @@ func TestManualFinalize_CollectsThroughTheEngine_E2E(t *testing.T) {
 		creditSvc, settings, testPaymentSetupsReady{}, charger, clock.Real(),
 	)
 	engine.SetTaxProviderResolver(tax.NewResolver(nil))
-	engine.SetDunningStarter(testDunningStarter{})
 	engine.SetStripeReadiness(testStripeConnected{})
 	engine.SetInvoiceEmailer(&testInvoiceEmailer{})
-	engine.SetDunningResolver(&testDunningResolver{})
 
 	h := invoice.NewHandler(svc, customers, settings, invoice.HandlerDeps{})
 	h.SetCollector(engine)

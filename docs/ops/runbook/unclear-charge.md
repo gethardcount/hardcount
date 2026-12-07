@@ -10,15 +10,14 @@ in the table, then follow its Check, Fix and Verify. Back to the
 |---|---|
 | Invoices show `payment_unconfirmed` for hours, and the invoice has a Stripe PaymentIntent | [Unconfirmed, with a PaymentIntent](#unconfirmed-with-a-paymentintent) |
 | `reconciler error` in the logs with `get payment intent`, on every billing run for the same invoice | [Unconfirmed, with a PaymentIntent](#unconfirmed-with-a-paymentintent) |
-| An invoice says "Stripe still hasn't confirmed this payment", its payment is `processing`, or its activity shows "Payment retry N is processing" for days | [Processing for days](#processing-for-days) |
+| An invoice says "Stripe still hasn't confirmed this payment", or its payment is `processing`, for days | [Processing for days](#processing-for-days) |
 | An invoice stays Pending or Failed for more than two hours and refuses **Collect payment** with "A charge on this invoice is being confirmed with Stripe", or `hardcount_stale_charge_hold_resolutions_total{result="failed"}` rising | [A charge hold that does not clear](#a-charge-hold-that-does-not-clear) |
 | Incomplete payments in the Stripe dashboard that Hardcount never confirmed | [How a charge reaches Stripe](#how-a-charge-reaches-stripe) |
 
 ## How a charge reaches Stripe
 
 Every charge Hardcount makes without the customer present takes three steps.
-That is the automatic charge, a dunning retry (Hardcount's retrying of a
-failed card payment) and **Collect payment**
+That is the automatic charge and **Collect payment**
 ([ADR-137](../../adr/137-charge-stamps-invoice-before-confirming.md)).
 
 1. Create the Stripe PaymentIntent (PI), unconfirmed. No money moves.
@@ -99,10 +98,12 @@ after the charge began, and until the invoice's last change is a minute old.
 | `requires_payment_method` (declined), or `canceled` after a charge or a payment error | Records a failed payment, as for any declined charge. |
 
 **An attempt that ends with no payment.** A canceled PI is final: Stripe
-refuses a confirm that arrives later. The invoice goes back to `pending`
-(`failed` after a dunning retry), with no payment-failed email. It is
-charged again as usual, under a new idempotency key. An automatic charge can
-go out in the same billing run.
+refuses a confirm that arrives later. The invoice goes back to `pending`,
+with no payment-failed email, and is charged again as usual, under a new
+idempotency key. An automatic charge can go out in the same billing run. If
+a bank declined the invoice before, or it was out of the automatic charge's
+queue, it goes back to `failed`: Home lists it, and **Collect payment**
+charges it.
 
 **A payment refunded at Stripe before Hardcount read it** is still that
 payment: the invoice is marked paid, and the refund shows on it as
@@ -167,22 +168,8 @@ it again. Hardcount refuses to charge an invoice whose payment is `unknown`
      later.
    - It moves no money. A payment Stripe took still settles the invoice
      later: it moves from uncollectible to paid.
-   - It closes the invoice's dunning run.
    - When Stripe can never show the PI, the reconciler still tries to read
      it on each run, and logs a `reconciler error` line for it each time.
-4. A write-off closes the invoice's dunning run without the policy's final
-   action (cancel the subscription). Check whether that action was due:
-   - Find the run with `GET /v1/dunning/runs?invoice_id=<invoice id>`, then
-     the account's policy with `GET /v1/dunning/policy`, using a key of the
-     run's mode. Every run follows that policy as it is now.
-   - If the run's `attempt_count` has reached its `max_retry_attempts` (the
-     number of entries in the policy's `retry_days`) and the policy's
-     `final_subscription_action` is `cancel`, cancel the subscription by
-     hand on its page. Dunning held the cancel because a payment was in
-     flight.
-   - With no run, or with retries left, the final action was never due. The
-     charge went out before dunning started or before its last retry.
-
 **Verify:** the query above no longer returns the invoice, and the invoice
 no longer shows `payment_unconfirmed`.
 
@@ -190,15 +177,12 @@ no longer shows `payment_unconfirmed`.
 
 **Symptom:** an invoice's `payment_status` is `processing`, and after 6 hours
 its notice reads "Stripe still hasn't confirmed this payment after 6 hours,
-so check it in Stripe." Dunning is Hardcount's retrying of a failed card
-payment, and a dunning run is the retries for one invoice. When a dunning
-retry made the payment, its activity shows "Payment retry N is processing",
-and its dunning run stays under Active on the Payment retries page with no new retry.
+so check it in Stripe."
 
 **Why:** Stripe has the payment and has not finished it. Card payments end
 within seconds; a payment method that settles later, such as a bank debit,
 can take days. While the payment is processing, Hardcount does not charge the
-invoice, retry it or run dunning's final action. Void, write-off and offline
+invoice. Void, write-off and offline
 payment are refused. The payment's webhook ends the wait. Without one, the
 reconciler reads the PaymentIntent on each scheduled run once the payment is
 30 minutes old, and records what Stripe said.
@@ -207,17 +191,14 @@ reconciler reads the PaymentIntent on each scheduled run once the payment is
 
 ```sql
 SET app.bypass_rls = 'on';
-SELECT i.id, i.stripe_payment_intent_id, i.provider_payment_status, i.provider_synced_at,
-       r.id AS run_id, r.state, r.attempt_count, r.next_action_at, r.awaiting_payment_intent_id
-FROM invoices i
-LEFT JOIN invoice_dunning_runs r ON r.invoice_id = i.id
-WHERE i.payment_status = 'processing' AND i.updated_at < now() - interval '1 day'
+SELECT id, stripe_payment_intent_id, provider_payment_status, provider_synced_at
+FROM invoices
+WHERE payment_status = 'processing' AND updated_at < now() - interval '1 day'
 LIMIT 20;
 ```
 
 `provider_payment_status` is the PaymentIntent's status at Stripe when the
-reconciler last read it (`provider_synced_at`). `awaiting_payment_intent_id`
-is set when the run waits on this payment.
+reconciler last read it (`provider_synced_at`).
 
 **Fix:**
 
@@ -229,11 +210,8 @@ is set when the run waits on this payment.
   lines start with `reconcile:`. It settles the payment on its next run.
 
 **Verify:** the query no longer returns the invoice. A payment that
-succeeded marks the invoice paid and closes its dunning run as recovered. One
-that failed puts the invoice back to `failed`. Its run stays active with
-`awaiting_payment_intent_id` empty, the customer gets that retry's reminder,
-and the next retry is due at the failure plus the policy's next wait. On the
-last retry the policy's final action follows instead.
+succeeded marks the invoice paid. One that failed puts the invoice back to
+`failed`, as any decline does.
 
 <!-- The anchor below keeps older links to this page's former "Interrupted" section working. -->
 <a id="interrupted-hardcount-cannot-ask-stripe"></a>
@@ -253,8 +231,7 @@ stays longer.
 
 - An invoice stays Pending or Failed for more than two hours. **Collect
   payment**, void and offline payment answer: "A charge on this invoice is
-  being confirmed with Stripe." Dunning does not retry it, and its final
-  action waits.
+  being confirmed with Stripe."
 - `hardcount_stale_charge_hold_resolutions_total{result="failed"}` rising.
 
 **Why:** the reconciler counts each hold it checks in
@@ -287,8 +264,8 @@ ORDER BY auto_charge_claimed_until;
 
 Read each row by its hold (`auto_charge_claimed_until`):
 
-- **In the future:** the hold was taken less than 5 minutes ago, by a charge
-  or by dunning's final action. A charge is running, or it stopped without
+- **In the future:** the hold was taken less than 5 minutes ago, by a
+  charge. A charge is running, or it stopped without
   a definite answer.
 - **Ended less than 10 minutes ago:** the reconciler has not looked yet.
 - **Ended earlier:** the reconciler clears it on its next run, once

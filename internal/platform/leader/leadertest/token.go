@@ -13,8 +13,8 @@ import (
 
 // Token acquires each role for one hour on admin, bypassing cadence and
 // pause, and returns base with the tokens attached. One ctx can then drive
-// several roles' leader-only store methods, as an end-to-end test that bills
-// and then runs dunning does. t.Cleanup releases the rows. A test using it
+// several roles' leader-only store methods, as an end-to-end test that
+// drives more than one role does. t.Cleanup releases the rows. A test using it
 // must not run in parallel with another test that holds the same role,
 // because the row is cluster state.
 func Token(t *testing.T, admin *sql.DB, base context.Context, roles ...leader.Role) context.Context {

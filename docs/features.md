@@ -39,7 +39,7 @@ full access ([Roadmap](roadmap.md#later)).
 | Discounts | Credit, or a plan of the customer's own with lower prices. There are no coupons or per-customer prices: credit and plans do the job. | [The Hardcount API](api-surface.md#credits-and-refunds) |
 | Invoices | PDF invoices, a hosted invoice page the customer opens from a secure link, and emails with your branding. | [How Hardcount works](how-hardcount-works.md) |
 | Invoice preview | See the next invoice before it is made. The preview shows the subtotal only, without tax or credits. | [The Hardcount API](api-surface.md#invoices-and-billing) |
-| Dunning | When a card payment fails, Hardcount retries it on a schedule and, once email is set up, emails the customer. If every retry fails, it does what your policy says. | [How Hardcount works](how-hardcount-works.md) |
+| Failed payments | When a card payment fails, Hardcount sends `payment.failed` and, once email is set up, emails the customer. The invoice stays open until you collect it again, record a payment or void it; Home lists the ones with a failed payment. | [How Hardcount works](how-hardcount-works.md) |
 
 ## Credits and refunds
 
@@ -60,7 +60,7 @@ full access ([Roadmap](roadmap.md#later)).
 | Webhooks kept in the database | Every webhook is saved in the same transaction as the change that caused it, then delivered and retried from the database. | [Webhooks](webhooks.md#three-rules-for-your-receiver) |
 | Signed webhooks | Every webhook is signed. When you rotate the secret, both the old and the new secret sign each message for 72 hours. | [Webhooks](webhooks.md#verifying-signatures) |
 | Live webhook log | Watch webhooks as they go out, with every delivery attempt. | [Webhooks](webhooks.md#retries) |
-| Emails kept in a queue | Customer emails wait in a queue in the database, and a send that fails is retried. Payment receipts, failed-payment and dunning emails are saved with the change. Others, such as the invoice email, are queued just after it, so a crash at that moment can drop one. | [Email setup](ops/email-setup.md) |
+| Emails kept in a queue | Customer emails wait in a queue in the database, and a send that fails is retried. Payment receipts and failed-payment emails are saved with the change. Others, such as the invoice email, are queued just after it, so a crash at that moment can drop one. | [Email setup](ops/email-setup.md) |
 
 Everything shipped, by date: [CHANGELOG](../CHANGELOG.md).
 

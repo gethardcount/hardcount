@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import { api, apiListAll, uniq } from './fixtures/api'
-import { billedCustomer, createCustomer, createPlan, retriesOn, type Customer, type Subscription } from './fixtures/seed'
+import { billedCustomer, createCustomer, createPlan, type Customer, type Subscription } from './fixtures/seed'
 
 // Screenshots of the activity cards, for a person to compare before and after
 // a change to activity lines (ADR-128). They are not a pass/fail check: the
@@ -14,10 +14,8 @@ const WIDTHS = [1440, 390]
 const SHOTS_DIR = path.join(import.meta.dirname, '..', 'activity-shots')
 
 interface Person extends Customer { email: string }
-interface Invoice { id: string; invoice_number: string }
-interface DunningRun { state: string }
 
-// A story makes its data, then opens three pages and takes two shots on each.
+// A story makes its data, then opens its pages and takes two shots on each.
 test.describe.configure({ timeout: 120_000 })
 
 // The call the dashboard makes, on the signed-in person's session, so the
@@ -74,53 +72,8 @@ async function shootCard(page: Page, target: Locator, name: string) {
   await atEachWidth(page, name, file => target.screenshot({ path: file, animations: 'disabled' }))
 }
 
-const STATE_FILTER: Record<string, string> = { active: 'Active', escalated: 'Escalated', resolved: 'Resolved' }
-const RUNS_PAGE_SIZE = 25
-
-// The Dunning page has no link to a single run and reads no URL parameters,
-// so the run is found as a person finds it: filter by its state, then page
-// through. The shot is the run's row and its open recovery timeline.
-async function shootDunningRun(page: Page, invoice: Invoice, name: string) {
-  const [run] = (await api<{ data: DunningRun[] }>('GET', `/dunning/runs?invoice_id=${invoice.id}`)).data
-  expect(run, `invoice ${invoice.invoice_number} has a dunning run`).toBeTruthy()
-  await page.goto('/dunning')
-  await page.getByRole('button', { name: STATE_FILTER[run.state] ?? 'All', exact: true }).click()
-
-  const link = page.getByRole('link', { name: invoice.invoice_number, exact: true })
-  const showing = page.getByText(/^Showing \d+–\d+ of \d+$/)
-  for (let p = 1; !(await link.isVisible()); p++) {
-    // .first(): the row and the page counter can both be on screen.
-    await expect(link.or(showing).first()).toBeVisible()
-    if (await link.isVisible()) break
-    if (p >= 40) throw new Error(`run for ${invoice.invoice_number} not found in ${p} pages`)
-    await page.getByLabel('Go to next page').click()
-    await expect(page.getByText(new RegExp(`^Showing ${p * RUNS_PAGE_SIZE + 1}–`))).toBeVisible()
-  }
-
-  const runRow = page.getByRole('row').filter({ has: link })
-  // The open/close chevron is the row's first button. It has no accessible
-  // name, and this spec does not change the page.
-  await runRow.getByRole('button').first().click()
-  const timeline = page.getByRole('row').filter({ hasText: 'Recovery timeline' })
-  await expect(timeline).toBeVisible()
-  await expect(timeline.getByText('Loading timeline...')).toHaveCount(0)
-
-  const runs = page.getByRole('main').locator('[data-slot="card"]').filter({ has: runRow })
-  await atEachWidth(page, name, async file => {
-    const [box, top, bottom] = await Promise.all([runs.boundingBox(), runRow.boundingBox(), timeline.boundingBox()])
-    if (!box || !top || !bottom) throw new Error('the run rows are not on screen')
-    await page.screenshot({
-      path: file,
-      animations: 'disabled',
-      clip: { x: box.x, y: top.y, width: box.width, height: bottom.y + bottom.height - top.y },
-    })
-  })
-}
-
-test('activity shots: an unpaid final invoice through emails, a credit note and an offline payment (invoice, Dunning run, Sent emails)', async ({ page }) => {
-  await retriesOn()
-  // A cancel invoices the usage so far. With no card on file, payment
-  // recovery starts at once.
+test('activity shots: an unpaid final invoice through emails, a credit note and an offline payment (invoice, Sent emails)', async ({ page }) => {
+  // A cancel invoices the usage so far, with no card on file.
   const billed = await billedCustomer()
   const customer = billed.customer as Person
   const invoice = billed.invoice
@@ -141,7 +94,6 @@ test('activity shots: an unpaid final invoice through emails, a credit note and 
 
   await page.goto(`/invoices/${invoice.id}`)
   await shootCard(page, card(page, 'Activity'), 'invoice')
-  await shootDunningRun(page, invoice, 'dunning')
   await page.goto(`/customers/${customer.id}`)
   const sent = card(page, /^Sent emails/)
   await expect(sent).toContainText(/Sent emails \(\d+\)/)

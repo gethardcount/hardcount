@@ -1,7 +1,7 @@
 # ADR-126: A card the bank refused for good is not retried until another card is the default
 
 **Date:** 2026-10-18
-**Status:** Accepted (amended 2026-10-22, 2026-10-23, 2026-10-29)
+**Status:** Accepted (amended 2026-10-22, 2026-10-23, 2026-10-29, and 2026-12-07: dunning is removed and Collect's refusal stays, see the [amendment](#amendment-2026-12-07-dunning-is-removed))
 
 ## Summary
 
@@ -263,7 +263,7 @@ decline for nothing. Sagar decided on 2026-10-22 that the server refuses it.
 Decision:
 
 1. **The server refuses.** Before charging, Collect asks the same question
-   the dunning retry asks (`RetryBlockingDecline`), for the card it is about
+   the dunning retry asked (`RetryBlockingDecline`), for the card it is about
    to charge on this invoice. A hard decline answers 409 with code
    `card_refused`, names Stripe's decline code, and says what to do instead:
    a setup link for a different card, or the hosted invoice page. Nothing
@@ -278,6 +278,14 @@ Decision:
    it is not final, and the operator may be charging right after the
    customer confirmed. The customer's next invoice still charges the card,
    as Stripe Billing does.
+
+
+## Amendment 2026-12-07: dunning is removed
+
+Migration 00278 removes dunning, so no retry charges any card. The
+2026-10-29 amendment stands: **Collect payment** refuses a card refused for
+good on that invoice with `409` `card_refused`, and charges a card that
+became the default since.
 
 ## References
 

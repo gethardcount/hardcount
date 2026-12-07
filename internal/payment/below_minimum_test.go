@@ -33,7 +33,7 @@ func TestCreatePaymentIntent_BelowMinimumIsItsOwnOutcome(t *testing.T) {
 		t.Fatalf("err = %#v, want a BelowMinimumError carrying Stripe's sentence", err)
 	}
 	if !errors.Is(err, domain.ErrBelowMinimumCharge) {
-		t.Errorf("err does not match domain.ErrBelowMinimumCharge, which billing and dunning test for")
+		t.Errorf("err does not match domain.ErrBelowMinimumCharge, which billing tests for")
 	}
 	var pe *PaymentError
 	if errors.As(err, &pe) {
@@ -57,29 +57,23 @@ func TestCreatePaymentIntent_BelowMinimumIsItsOwnOutcome(t *testing.T) {
 }
 
 // Whichever charge gets the refusal (the auto-charge sweep or finalize,
-// Collect payment, a dunning retry), the invoice stays open and unpaid, out of
-// the auto-charge queue and marked for the operator; nothing starts dunning or
-// emails the customer; the hold is released; and a payment recovery running
-// on it ends, by dunning itself for its own retry and through the resolver
-// for the rest.
+// Collect payment), the invoice stays open and unpaid, out of the auto-charge
+// queue and marked for the operator; nothing emails the customer; and the
+// hold is released.
 func TestChargeInvoice_BelowMinimum_NotADecline(t *testing.T) {
 	type charge func(s *Stripe, ctx context.Context, inv domain.Invoice) (domain.Invoice, error)
 	for _, tc := range []struct {
-		name        string
-		charge      charge
-		trigger     domain.ChargeAttemptTrigger
-		resolveHere bool
-		from        domain.InvoicePaymentStatus
+		name    string
+		charge  charge
+		trigger domain.ChargeAttemptTrigger
+		from    domain.InvoicePaymentStatus
 	}{
 		{"auto-charge", func(s *Stripe, ctx context.Context, inv domain.Invoice) (domain.Invoice, error) {
 			return s.ChargeInvoice(ctx, "t1", inv, testHold, "cus_stripe", "pm_test")
-		}, domain.ChargeTriggerAutoCharge, true, domain.PaymentPending},
+		}, domain.ChargeTriggerAutoCharge, domain.PaymentPending},
 		{"collect payment on a failed invoice", func(s *Stripe, ctx context.Context, inv domain.Invoice) (domain.Invoice, error) {
 			return s.ChargeInvoiceNow(ctx, "t1", inv, testHold, "cus_stripe", "pm_test")
-		}, domain.ChargeTriggerChargeNow, true, domain.PaymentFailed},
-		{"dunning retry", func(s *Stripe, ctx context.Context, inv domain.Invoice) (domain.Invoice, error) {
-			return s.ChargeInvoiceForDunningRetry(ctx, "t1", inv, testHold, "cus_stripe", "pm_test")
-		}, domain.ChargeTriggerDunningRetry, false, domain.PaymentFailed},
+		}, domain.ChargeTriggerChargeNow, domain.PaymentFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			withCannedStripe(t, http.StatusBadRequest, stripeAmountTooSmall)
@@ -90,11 +84,8 @@ func TestChargeInvoice_BelowMinimum_NotADecline(t *testing.T) {
 			inv.AutoChargePending = tc.from == domain.PaymentPending
 			inv.ChargeAttemptSeq = 4
 			invoices.invoices[inv.ID] = inv
-			starter := &recordingDunningStarter{}
-			resolver := &recordingDunningResolver{}
 			emails := &recordingFailedEmail{}
-			s := NewStripe(NewLiveStripeClient(NewStripeClients(fixedCreds{})), invoices, newMockWebhookStore(), nil, starter)
-			s.SetDunningResolver(resolver)
+			s := NewStripe(NewLiveStripeClient(NewStripeClients(fixedCreds{})), invoices, newMockWebhookStore(), nil)
 			s.SetEmailPaymentFailed(emails, staticCustomerEmail{})
 
 			_, err := tc.charge(s, auth.WithTenantID(postgres.WithLivemode(context.Background(), true), "t1"), inv)
@@ -109,9 +100,6 @@ func TestChargeInvoice_BelowMinimum_NotADecline(t *testing.T) {
 			if !strings.Contains(got.LastPaymentError, "at least $0.50") || got.ChargeAttemptSeq != 5 {
 				t.Errorf("last_payment_error %q seq %d, want Stripe's sentence and the seq moved to 5", got.LastPaymentError, got.ChargeAttemptSeq)
 			}
-			if len(starter.calls) != 0 {
-				t.Errorf("StartDunning called %d times, want none", len(starter.calls))
-			}
 			if emails.sends != 0 {
 				t.Errorf("payment-failed emails %d, want none", emails.sends)
 			}
@@ -122,30 +110,21 @@ func TestChargeInvoice_BelowMinimum_NotADecline(t *testing.T) {
 				invoices.chargeAttempts[0].Trigger != tc.trigger || !strings.Contains(invoices.chargeAttempts[0].ProviderReason, "at least $0.50") {
 				t.Errorf("attempt rows %+v, want one below_minimum %s attempt with Stripe's sentence", invoices.chargeAttempts, tc.trigger)
 			}
-			switch {
-			case tc.resolveHere && (len(resolver.calls) != 1 || resolver.calls[0].resolution != domain.ResolutionAmountBelowMinimum):
-				t.Errorf("dunning resolves %+v, want one amount_below_minimum", resolver.calls)
-			case !tc.resolveHere && len(resolver.calls) != 0:
-				t.Errorf("dunning resolves %+v, want none: dunning ends its own run at the retry's instant", resolver.calls)
-			}
 		})
 	}
 }
 
 // The hosted page's Checkout Session refusal is recorded as a charge's is,
-// minus the parts that belong to a charge: the invoice is stamped and the
-// payment recovery on it ends (a card-less invoice's no-card run among them),
-// with no attempt row (no charge was made) and no charge hold to release.
-func TestRecordCheckoutBelowMinimum_StampsAndEndsRecovery(t *testing.T) {
+// minus the parts that belong to a charge: the invoice is stamped, with no
+// attempt row (no charge was made) and no charge hold to release.
+func TestRecordCheckoutBelowMinimum_Stamps(t *testing.T) {
 	invoices := newMockInvoiceUpdater()
 	inv := pendingSnapshot()
 	inv.AmountDueCents = 30
 	inv.AutoChargePending = true
 	inv.ChargeAttemptSeq = 2
 	invoices.invoices[inv.ID] = inv
-	resolver := &recordingDunningResolver{}
 	s := NewStripe(NewLiveStripeClient(NewStripeClients(fixedCreds{})), invoices, newMockWebhookStore(), nil)
-	s.SetDunningResolver(resolver)
 
 	s.RecordCheckoutBelowMinimum(auth.WithTenantID(context.Background(), "t1"), "t1", inv,
 		&BelowMinimumError{Message: "The Checkout Session's total amount due must add up to at least $0.50 usd"})
@@ -155,9 +134,6 @@ func TestRecordCheckoutBelowMinimum_StampsAndEndsRecovery(t *testing.T) {
 		!strings.Contains(got.LastPaymentError, "at least $0.50") {
 		t.Errorf("invoice after the refusal: below_minimum_at=%v auto_charge_pending=%v payment_status=%s last_payment_error=%q, want stamped, out of the queue, pending, Stripe's sentence",
 			got.BelowMinimumAt, got.AutoChargePending, got.PaymentStatus, got.LastPaymentError)
-	}
-	if len(resolver.calls) != 1 || resolver.calls[0].resolution != domain.ResolutionAmountBelowMinimum {
-		t.Errorf("dunning resolves %+v, want one amount_below_minimum", resolver.calls)
 	}
 	if len(invoices.chargeAttempts) != 0 || len(invoices.leaseReleases) != 0 {
 		t.Errorf("attempt rows %d, hold releases %d, want none: no charge was made", len(invoices.chargeAttempts), len(invoices.leaseReleases))

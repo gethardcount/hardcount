@@ -2,7 +2,6 @@ package billing_test
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -13,13 +12,10 @@ import (
 	"github.com/gethardcount/hardcount/internal/billing"
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/dunning"
 	"github.com/gethardcount/hardcount/internal/email"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/payment"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
-	"github.com/gethardcount/hardcount/internal/platform/leader"
-	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/run"
 	"github.com/gethardcount/hardcount/internal/pricing"
@@ -76,7 +72,7 @@ type collectHarness struct {
 	ctx       context.Context
 	tenantID  string
 	invoices  *invoice.PostgresStore
-	newEng    func(ps billing.PaymentReadiness, ch billing.InvoiceCharger, ds billing.DunningStarter) *billing.Engine
+	newEng    func(ps billing.PaymentReadiness, ch billing.InvoiceCharger) *billing.Engine
 	seed      func(t *testing.T, num string) domain.Invoice
 	seedOwing func(t *testing.T, num string, cents int64) domain.Invoice
 	db        *postgres.DB
@@ -93,20 +89,15 @@ func newCollectHarness(t *testing.T) collectHarness {
 	customerStore := customer.NewPostgresStore(db)
 	clk := clock.NewFake(time.Now().UTC().Truncate(time.Microsecond)) // what Postgres stores, so a time read back compares equal
 
-	newEng := func(ps billing.PaymentReadiness, ch billing.InvoiceCharger, ds billing.DunningStarter) *billing.Engine {
+	newEng := func(ps billing.PaymentReadiness, ch billing.InvoiceCharger) *billing.Engine {
 		e := billing.NewEngine(
 			&subStoreAdapter{subStore}, &usageStoreAdapter{usage.NewPostgresStore(db)},
 			&pricingStoreAdapter{pricing.NewPostgresStore(db)}, &invoiceStoreAdapter{invoiceStore},
 			nil, tenant.NewSettingsStore(db), ps, ch, clk,
 		)
 		e.SetTaxProviderResolver(tax.NewResolver(nil))
-		e.SetDunningStarter(testDunningStarter{})
 		e.SetStripeReadiness(testStripeConnected{})
 		e.SetInvoiceEmailer(&testInvoiceEmailer{})
-		e.SetDunningResolver(&testDunningResolver{})
-		if ds != nil {
-			e.SetDunningStarter(ds)
-		}
 		return e
 	}
 	// seed writes a finalized, unpaid invoice through the real store: the
@@ -143,9 +134,9 @@ func TestCollect_TheWriteAfterTheAnswerIsDatedWhenItArrives_RealStore(t *testing
 	inv := h.seed(t, "INV-ARRIVAL")
 	stub := &stripeReply{}
 	stub.set(200, `{"id":"pi_arrival","object":"payment_intent","status":"succeeded","amount":5000,"currency":"usd"}`)
-	charger := liveCharger(h, stub, &countingDunning{})
+	charger := liveCharger(h, stub)
 	charger.SetClock(h.clock)
-	e := h.newEng(testPaymentSetupsReady{}, charger, nil)
+	e := h.newEng(testPaymentSetupsReady{}, charger)
 
 	action := h.clock.Now(h.ctx).Add(-time.Minute)
 	e.CollectInvoice(clock.WithEffectiveNow(h.ctx, action), h.tenantID, inv.ID, nil)
@@ -179,7 +170,7 @@ func TestCollect_CrashAfterFinalize_SweepChargesExactlyOnce(t *testing.T) {
 	}
 
 	charger := &countingCharger{store: h.invoices}
-	e := h.newEng(testPaymentSetupsReady{}, charger, nil)
+	e := h.newEng(testPaymentSetupsReady{}, charger)
 	for tick := 0; tick < 3; tick++ {
 		e.RetryPendingCharges(h.ctx, 50, nil)
 	}
@@ -196,7 +187,7 @@ func TestCollect_NudgeAndSweepRace_ChargesOnce(t *testing.T) {
 	h := newCollectHarness(t)
 	inv := h.seed(t, "INV-RACE-1")
 	charger := &countingCharger{delay: 50 * time.Millisecond, store: h.invoices}
-	e := h.newEng(testPaymentSetupsReady{}, charger, nil)
+	e := h.newEng(testPaymentSetupsReady{}, charger)
 
 	var wg sync.WaitGroup
 	var started atomic.Int32
@@ -219,170 +210,13 @@ func TestCollect_NudgeAndSweepRace_ChargesOnce(t *testing.T) {
 	}
 }
 
-// dunningServiceStarter adapts the real dunning.Service to the engine's
-// DunningStarter, the way api.dunningStarterAdapter does.
-type dunningServiceStarter struct{ svc *dunning.Service }
-
-func (d dunningServiceStarter) StartDunning(ctx context.Context, tenantID, invoiceID, customerID string, cause domain.DunningStartCause) error {
-	_, err := d.svc.StartDunning(ctx, tenantID, invoiceID, customerID, cause)
-	return err
-}
-
-// The collector starts no-payment dunning for a card-less invoice, against
-// the real dunning store: one run (cause no_payment_method) however many
-// ticks revisit it, and none at all for a customer with a card.
-func TestCollector_StartsNoPaymentDunning_RealStore(t *testing.T) {
-	h := newCollectHarness(t)
-	dstore := dunning.NewPostgresStore(h.db)
-	if _, err := dstore.PutPolicy(h.ctx, h.tenantID, domain.DunningPolicy{
-		Enabled: true, RetryDays: []int{3, 3, 3},
-		FinalSubscriptionAction: domain.SubActionNone, FinalInvoiceAction: domain.InvActionNone,
-	}); err != nil {
-		t.Fatalf("upsert policy: %v", err)
-	}
-	starter := dunningServiceStarter{svc: dunning.NewService(dstore, nil, nil)}
-
-	cardless := h.seed(t, "INV-NOCARD-1")
-	e := h.newEng(testPaymentSetupsNoPM{}, testChargerSentinel{}, starter)
-	for tick := 0; tick < 3; tick++ {
-		e.RetryPendingCharges(h.ctx, 50, nil)
-	}
-	run, err := dstore.GetRunByInvoice(h.ctx, h.tenantID, cardless.ID)
-	if err != nil {
-		t.Fatalf("card-less invoice must have a dunning run: %v", err)
-	}
-	if run.Reason != string(domain.DunningCauseNoPaymentMethod) {
-		t.Errorf("run reason = %q, want %q", run.Reason, domain.DunningCauseNoPaymentMethod)
-	}
-
-	withCard := h.seed(t, "INV-CARD-1")
-	h.newEng(testPaymentSetupsReady{}, &countingCharger{store: h.invoices}, starter).RetryPendingCharges(h.ctx, 50, nil)
-	if _, err := dstore.GetRunByInvoice(h.ctx, h.tenantID, withCard.ID); err == nil {
-		t.Error("a customer with a card must not be dunned as no_payment_method")
-	}
-}
-
-// The first retry counts from when collection failed, not from the invoice's
-// issue date or billing period (found walking FLOW I10, 2026-10-11: an
-// invoice issued 10 days into its period was anchored on the period start,
-// so its first retry was already past and ran at once). Real store and real
-// engine — the production wiring — so the failure is dated at the sweep row's
-// instant, read from the engine's clock, as it is live.
-func TestCollector_FirstRetryCountsFromTheFailure_RealStore(t *testing.T) {
-	h := newCollectHarness(t)
-	dstore := dunning.NewPostgresStore(h.db)
-	if _, err := dstore.PutPolicy(h.ctx, h.tenantID, domain.DunningPolicy{
-		Enabled: true, RetryDays: []int{3, 3, 3},
-		FinalSubscriptionAction: domain.SubActionNone, FinalInvoiceAction: domain.InvActionNone,
-	}); err != nil {
-		t.Fatalf("upsert policy: %v", err)
-	}
-	failedAt := h.clock.Now(h.ctx) // the sweep row's instant: the engine's clock, fixed in the harness
-	svc := dunning.NewService(dstore, nil, nil)
-	e := h.newEng(testPaymentSetupsNoPM{}, testChargerSentinel{}, dunningServiceStarter{svc: svc})
-
-	cust, err := customer.NewPostgresStore(h.db).Create(h.ctx, h.tenantID, domain.Customer{ExternalID: "cus_anchor", DisplayName: "Anchor"})
-	if err != nil {
-		t.Fatalf("create customer: %v", err)
-	}
-	periodStart := time.Now().UTC().Add(-10 * 24 * time.Hour)
-	issued := periodStart.Add(time.Hour)
-	inv, err := h.invoices.CreateWithLineItems(h.ctx, h.tenantID, domain.Invoice{
-		CustomerID: cust.ID, InvoiceNumber: "INV-ANCHOR-1",
-		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
-		Currency: "USD", SubtotalCents: 5000, TotalAmountCents: 5000, AmountDueCents: 5000,
-		BillingPeriodStart: periodStart, BillingPeriodEnd: periodStart.Add(30 * 24 * time.Hour),
-		IssuedAt: &issued,
-	}, nil)
-	if err != nil {
-		t.Fatalf("create invoice: %v", err)
-	}
-
-	e.RetryPendingCharges(clock.WithoutInstant(h.ctx), 50, nil) // a job's tick, with no instant, as the scheduler runs it
-
-	run, err := dstore.GetRunByInvoice(h.ctx, h.tenantID, inv.ID)
-	if err != nil {
-		t.Fatalf("card-less invoice must have a dunning run: %v", err)
-	}
-	grace := 3 * 24 * time.Hour
-	if run.NextActionAt == nil || !run.NextActionAt.Equal(failedAt.Add(grace)) {
-		t.Errorf("first retry = %v, want %v, the failure plus 3 days (issued %v would give %v)",
-			run.NextActionAt, failedAt.Add(grace), issued, issued.Add(grace))
-	}
-}
-
-type decliningRetrier struct{}
-
-func (decliningRetrier) RetryPayment(context.Context, string, string, string) error {
-	return fmt.Errorf("card declined")
-}
-
-// A retry that runs late — the scheduler was down, or its first retry was
-// mis-anchored in the past — schedules the next one from when it ran, not
-// from when it was due. Dated from when it was due, each later retry would be
-// in the past too and fire on the next tick.
-func TestProcessDueRuns_LateWallClockRetryKeepsCadence_RealStore(t *testing.T) {
-	h := newCollectHarness(t)
-	dstore := dunning.NewPostgresStore(h.db)
-	if _, err := dstore.PutPolicy(h.ctx, h.tenantID, domain.DunningPolicy{
-		Enabled: true, RetryDays: []int{3, 3, 5},
-		FinalSubscriptionAction: domain.SubActionNone, FinalInvoiceAction: domain.InvActionNone,
-	}); err != nil {
-		t.Fatalf("upsert policy: %v", err)
-	}
-	before := time.Now().UTC().Truncate(time.Microsecond)
-	svc := dunning.NewService(dstore, decliningRetrier{}, nil)
-
-	inv := h.seed(t, "INV-CADENCE-1")
-	// No instant on ctx: the failure that starts dunning reads the server's clock.
-	run, err := svc.StartDunning(clock.WithoutInstant(h.ctx), h.tenantID, inv.ID, inv.CustomerID, domain.DunningCausePaymentFailed)
-	if err != nil {
-		t.Fatalf("start dunning: %v", err)
-	}
-	// The first retry is ten days overdue.
-	overdue := time.Now().UTC().Add(-10 * 24 * time.Hour)
-	execTx(t, h.db, h.ctx, h.tenantID, `UPDATE invoice_dunning_runs SET next_action_at = $1 WHERE id = $2`, overdue, run.ID)
-
-	tick := leadertest.Token(t, testutil.AdminPool(t), clock.WithoutInstant(h.ctx), leader.RoleDunning) // a led dunning tick, with no instant, as the scheduler runs it
-	if _, errs := svc.ProcessDueRuns(tick, h.tenantID, 20); len(errs) > 0 {
-		t.Fatalf("process due runs: %v", errs)
-	}
-	got, err := dstore.GetRunByInvoice(h.ctx, h.tenantID, inv.ID)
-	if err != nil {
-		t.Fatalf("get run: %v", err)
-	}
-	if got.AttemptCount != 1 {
-		t.Fatalf("attempt_count = %d, want 1 (one retry per tick)", got.AttemptCount)
-	}
-	if got.NextActionAt == nil || got.NextActionAt.Before(before.Add(72*time.Hour)) {
-		t.Errorf("next retry = %v, want at least %v (when this retry ran + 72h); %v would fire on the next tick",
-			got.NextActionAt, before.Add(72*time.Hour), overdue.Add(72*time.Hour))
-	}
-}
-
-// execTx runs one statement in its own tenant transaction.
-func execTx(t *testing.T, db *postgres.DB, ctx context.Context, tenantID, q string, args ...any) {
-	t.Helper()
-	tx, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
-	defer postgres.Rollback(tx)
-	if _, err := tx.ExecContext(ctx, q, args...); err != nil {
-		t.Fatalf("exec %q: %v", q, err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatalf("commit: %v", err)
-	}
-}
-
 // A collect whose invoice row stays locked ends with its run. The invoice is
 // still queued, so the sweep after the lock is gone charges it, once.
 func TestCollect_LockedInvoice_EndsAtItsDeadline(t *testing.T) {
 	h := newCollectHarness(t)
 	inv := h.seed(t, "INV-LOCKED")
 	charger := &countingCharger{store: h.invoices}
-	e := h.newEng(testPaymentSetupsReady{}, charger, nil)
+	e := h.newEng(testPaymentSetupsReady{}, charger)
 	release := testutil.HoldLock(t, testutil.AdminPool(t), `SELECT 1 FROM invoices WHERE id = $1 FOR UPDATE`, inv.ID)
 
 	ctx, cancel := run.Detach(h.ctx, 300*time.Millisecond)
@@ -415,7 +249,7 @@ func TestCollect_LockedInvoice_EndsAtItsDeadline(t *testing.T) {
 func TestCollect_RunNearItsEnd_SendsNoCharge(t *testing.T) {
 	h := newCollectHarness(t)
 	charger := &countingCharger{store: h.invoices}
-	e := h.newEng(testPaymentSetupsReady{}, charger, nil)
+	e := h.newEng(testPaymentSetupsReady{}, charger)
 	collect := func(inv domain.Invoice, left time.Duration) {
 		ctx, cancel := run.Detach(h.ctx, left)
 		defer cancel()
@@ -472,7 +306,7 @@ func TestCollect_SettleCut_TheWebhookSettlesOnce(t *testing.T) {
 	var release func()
 	charger := liveCharger(h, confirmGate{stub, func() {
 		release = testutil.HoldLock(t, admin, `SELECT 1 FROM invoices WHERE id = $1 FOR UPDATE`, inv.ID)
-	}}, &countingDunning{})
+	}})
 	charger.SetEmailReceipt(email.NewOutboxSender(email.NewOutboxStore(h.db)), oneRecipient{})
 	receipts := func() (n int) {
 		if err := admin.QueryRowContext(h.ctx, `SELECT count(*) FROM email_outbox WHERE tenant_id = $1 AND email_type = $2`, h.tenantID, email.TypePaymentReceipt).Scan(&n); err != nil {
@@ -480,7 +314,7 @@ func TestCollect_SettleCut_TheWebhookSettlesOnce(t *testing.T) {
 		}
 		return n
 	}
-	e := h.newEng(testPaymentSetupsReady{}, charger, nil)
+	e := h.newEng(testPaymentSetupsReady{}, charger)
 
 	done := make(chan struct{})
 	go func() {

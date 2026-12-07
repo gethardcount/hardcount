@@ -3,7 +3,6 @@ package billing
 import (
 	"context"
 	"log/slog"
-	"sync"
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/platform/leader"
@@ -13,16 +12,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/run"
 	"github.com/gethardcount/hardcount/internal/platform/scheduler"
 )
-
-// DunningProcessor processes due dunning runs.
-type DunningProcessor interface {
-	ProcessDueRuns(ctx context.Context, tenantID string, limit int) (int, []error)
-}
-
-// TenantLister lists all tenant IDs for background processing.
-type TenantLister interface {
-	ListTenantIDs(ctx context.Context) ([]string, error)
-}
 
 // CreditExpirer expires credit grants past their expiry date.
 type CreditExpirer interface {
@@ -84,11 +73,9 @@ type PaymentReconciler interface {
 	Run(ctx context.Context, limit int) (int, []error)
 }
 
-// Scheduler runs the billing cycle engine and dunning processor on a periodic interval.
+// Scheduler runs the billing cycle engine on a periodic interval.
 type Scheduler struct {
 	engine            *Engine
-	dunning           DunningProcessor
-	tenants           TenantLister
 	credits           CreditExpirer
 	idempotencyClean  IdempotencyCleaner
 	loginThrottle     LoginThrottleCleaner
@@ -102,7 +89,7 @@ type Scheduler struct {
 	clock             clock.Clock
 }
 
-func NewScheduler(engine *Engine, interval time.Duration, batch int, dunning DunningProcessor, tenants TenantLister, clk clock.Clock, credits ...CreditExpirer) *Scheduler {
+func NewScheduler(engine *Engine, interval time.Duration, batch int, clk clock.Clock, credits ...CreditExpirer) *Scheduler {
 	if interval <= 0 {
 		interval = 1 * time.Hour
 	}
@@ -112,7 +99,7 @@ func NewScheduler(engine *Engine, interval time.Duration, batch int, dunning Dun
 	if clk == nil {
 		clk = clock.Real()
 	}
-	s := &Scheduler{engine: engine, dunning: dunning, tenants: tenants, interval: interval, batch: batch, clock: clk}
+	s := &Scheduler{engine: engine, interval: interval, batch: batch, clock: clk}
 	if len(credits) > 0 {
 		s.credits = credits[0]
 	}
@@ -176,15 +163,9 @@ func (s *Scheduler) SetOnRun(fn func()) {
 	s.onRun = fn
 }
 
-// Start runs the scheduler's two roles, billing and dunning, as separate
-// leader-gated loops (ADR-114), and blocks until ctx is cancelled.
-//   - One replica can run dunning while another finishes a long billing tick.
-//   - A Postgres failover or a frozen process never leaves either role
-//     running twice.
-//
-// The two loops can also run at once on one replica. That is safe for the
-// reason it is safe across replicas: they share nothing but the claims each
-// takes on single rows.
+// Start runs the billing role as a leader-gated loop (ADR-114), and blocks
+// until ctx is cancelled. A Postgres failover or a frozen process never
+// leaves the role running twice.
 func (s *Scheduler) Start(ctx context.Context) {
 	if s.gate == nil {
 		slog.Error("billing scheduler: no leader gate wired — refusing to start ungated")
@@ -194,28 +175,17 @@ func (s *Scheduler) Start(ctx context.Context) {
 		"interval", s.interval.String(),
 		"batch_size", s.batch,
 	)
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		// onRun fires on every poll, also on a replica that does not lead
-		// billing: /health/ready and
-		// hardcount_scheduler_last_run_timestamp_seconds mean "this replica's
-		// loop is alive". When billing last ran in the cluster is in the
-		// leader_leases row.
-		scheduler.Run(ctx, leader.RoleBilling, s.interval, s.gate, s.runBillingHalf, s.onRun)
-	}()
-	go func() {
-		defer wg.Done()
-		scheduler.Run(ctx, leader.RoleDunning, s.interval, s.gate, s.runDunningHalf, nil)
-	}()
-	wg.Wait()
+	// onRun fires on every poll, also on a replica that does not lead
+	// billing: /health/ready and
+	// hardcount_scheduler_last_run_timestamp_seconds mean "this replica's
+	// loop is alive". When billing last ran in the cluster is in the
+	// leader_leases row.
+	scheduler.Run(ctx, leader.RoleBilling, s.interval, s.gate, s.runBillingTick, s.onRun)
 }
 
-// runBillingHalf runs one tick of the billing role, the leader-gated loop
+// runBillingTick runs one tick of the billing role, the leader-gated loop
 // that moves money: recovery reconcilers, auto-charge retries, billing due
-// subscriptions and credit expiry. Dunning is a separate role, so two
-// replicas can share the roles instead of one replica running every job.
+// subscriptions and credit expiry.
 //
 // Mode fan-out: every mode-scoped step runs once per livemode (live, then
 // test) under a ctx set to that mode, so its TxTenant transactions see that
@@ -231,7 +201,7 @@ func (s *Scheduler) Start(ctx context.Context) {
 //   - the gate releases the lease as not completed;
 //   - hardcount_leader_lease_lost_total{reason="panicked"} counts it, and its
 //     alert pages.
-func (s *Scheduler) runBillingHalf(ctx context.Context) {
+func (s *Scheduler) runBillingTick(ctx context.Context) {
 	start := time.Now() //nolint:forbidigo // wall-clock: measures how long the tick took
 	var panics scheduler.Panics
 
@@ -254,17 +224,15 @@ func (s *Scheduler) runBillingHalf(ctx context.Context) {
 }
 
 // runBillingCycleForMode runs a single mode's half-cycle, in the step order
-// below: reconcile → auto-charge retry (which also starts no-payment dunning
-// for a card-less invoice) → bill → expire credits.
+// below: reconcile → auto-charge retry → bill → expire credits.
 // Called twice per tick — once with ctx livemode=true, once with
 // livemode=false. Logs are tagged with the mode so operators can distinguish
 // partitions.
 //
 // There is NO scheduled "approaching-due"/reminder step here, and never has
-// been: payment reminders are dunning-driven (runDunningHalf) or operator-
-// triggered (AttentionActionSendReminder). The claim was stale prose from #13.
+// been: a payment reminder is the operator's (AttentionActionSendReminder).
 //
-// Each step runs under panics' guard (see runBillingHalf). live is the only
+// Each step runs under panics' guard (see runBillingTick). live is the only
 // source of the mode: every step reads it off ctx, set here.
 func (s *Scheduler) runBillingCycleForMode(ctx context.Context, live bool, panics *scheduler.Panics) {
 	ctx = postgres.WithLivemode(ctx, live)
@@ -286,7 +254,7 @@ func (s *Scheduler) runBillingCycleForMode(ctx context.Context, live bool, panic
 	runReconcilers(ctx, mode, s.reconcilers(), s.batch, panics)
 
 	// 0. Collect queued invoices: charge, settle $0, or (no card) email the
-	// setup link and start no-payment dunning. Visits every queued invoice,
+	// invoice once. Visits every queued invoice,
 	// page by page, so the card-less ones, which stay queued, never hold back
 	// the rest. The engine logs the sweep summary; it stamps liveness each
 	// time it reads a page of invoices, before working it.
@@ -396,67 +364,6 @@ func (s *Scheduler) runCrossModeCleanup(ctx context.Context, panics *scheduler.P
 			if cleaned > 0 {
 				slog.Info("old sign-in throttle rows cleaned up", "count", cleaned)
 				recordScheduledCleanup("login_throttle", cleaned)
-			}
-		}()
-	}
-}
-
-// runDunningHalf runs the leader-gated half that advances dunning state.
-// Held behind a separate lock key so a replica can win dunning even if
-// another replica is currently running the (longer-lived) billing half.
-//
-// Fans out per livemode (live then test) so ProcessDueRuns — which opens
-// TxTenant and relies on ctx livemode for RLS — sees both partitions.
-// Tenant discovery runs once (ListTenantIDs is not mode-partitioned);
-// per-tenant dunning work is what needs the fan-out.
-//
-// Each tenant runs under one Panics guard: a tenant whose dunning panics
-// stops, every other tenant still runs in both modes, and the first panic is
-// raised again at the end (see runBillingHalf).
-func (s *Scheduler) runDunningHalf(ctx context.Context) {
-	if s.dunning == nil || s.tenants == nil {
-		return
-	}
-
-	tenantIDs, err := s.tenants.ListTenantIDs(ctx)
-	if err != nil {
-		slog.Error("dunning: failed to list tenants", "error", err)
-		return
-	}
-
-	var panics scheduler.Panics
-	for _, live := range []bool{true, false} {
-		s.runDunningForMode(ctx, live, tenantIDs, &panics)
-	}
-	panics.Repanic()
-}
-
-// runDunningForMode processes due dunning runs for every tenant under the
-// given livemode. Called twice per tick.
-func (s *Scheduler) runDunningForMode(ctx context.Context, live bool, tenantIDs []string, panics *scheduler.Panics) {
-	// live is the only source of the mode; see runBillingCycleForMode.
-	ctx = postgres.WithLivemode(ctx, live)
-
-	mode := "live"
-	if !live {
-		mode = "test"
-	}
-	for _, tid := range tenantIDs {
-		func() {
-			defer panics.Guard("step", "dunning", "mode", mode, "tenant_id", tid)
-			processed, dErrs := s.dunning.ProcessDueRuns(ctx, tid, 20)
-			// One "failed" increment per error (a per-run failure or the
-			// list query itself) — the series the runbook's
-			// {outcome="failed"} dunning-machinery alert watches.
-			for _, e := range dErrs {
-				slog.Error("dunning error", "mode", mode, "tenant_id", tid, "error", e)
-				recordDunningRun("failed")
-			}
-			for i := 0; i < processed; i++ {
-				recordDunningRun("succeeded")
-			}
-			if processed > 0 {
-				slog.Info("dunning runs processed", "mode", mode, "tenant_id", tid, "processed", processed)
 			}
 		}()
 	}

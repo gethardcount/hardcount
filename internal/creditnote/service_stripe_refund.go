@@ -100,7 +100,7 @@ var errRefundInvoiceNotPaidYet = errors.New("refund of a payment on an invoice n
 // external legs: the refund leg skips (the note holds the refund id, so
 // Hardcount calls nothing at Stripe), and the tax reversal runs, recovered by
 // its sweep if it fails. The invoice itself is never written. Nothing here
-// starts dunning, writes the credit ledger or emails the customer.
+// writes the credit ledger or emails the customer.
 func (s *Service) RecordStripeRefund(ctx context.Context, tenantID string, snap domain.StripeRefundSnapshot) (domain.StripeRefundRecordResult, error) {
 	if s.refunds == nil || s.piInvoices == nil || s.outbox == nil {
 		return domain.StripeRefundRecordResult{}, fmt.Errorf("recording refunds made in Stripe is not wired (call SetStripeRefundRecording)")

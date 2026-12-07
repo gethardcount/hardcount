@@ -29,7 +29,6 @@ All the routes are under `/v1/subscriptions`. Each change sends a
 |---|---|---|---|
 | (new) | `POST /` | `subscription.created` | `active` |
 | `active` | `POST /{id}/cancel` | `subscription.canceled` | `canceled` |
-| `active` | Hardcount, when the payment retries for an unpaid invoice (dunning) run out and the dunning policy says cancel | `subscription.canceled` | `canceled` |
 
 A subscription bills whether or not the customer has saved a card. Its
 first invoice is collected like any other. Once email is set up, a customer
@@ -59,7 +58,7 @@ makes a final invoice for the usage of the part of the period so far. It
 collects that invoice like any other.
 
 - The cancel changes no invoice that already exists: an unpaid one stays
-  owed and its payment retries go on, and a draft stays a draft until it is
+  owed, and a draft stays a draft until it is
   finalized.
 - To give money back, issue a credit note on the invoice, or grant credit
   with `POST /v1/credits/grant`.

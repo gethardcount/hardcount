@@ -142,7 +142,6 @@ The default 20 connections carried 1,200 requests a second for one account in th
 | `webhook_outbox` | One row per webhook queued | Rows with `status='dispatched'` can be deleted at any age; Hardcount does not delete them. Keep `failed` rows: [the runbook](runbook/webhook-outbox-backed-up.md#send-failed-rows-again) sends them again. |
 | `webhook_events`, `webhook_deliveries` | Every webhook Hardcount sends, and every try | All. Replay and timelines read them. |
 | `stripe_webhook_events` | Every event Stripe sends | At least 90 days |
-| `invoice_dunning_events` | Every payment-retry step | As long as the invoice |
 | `invoices`, `invoice_line_items`, `credit_notes`, `credit_note_line_items` | Each invoice, line and credit note | All. These are financial records. |
 | `subscriptions`, `customers`, `customer_billing_profiles` | Slowly | All. There is no automatic deletion of a customer's personal data yet. |
 

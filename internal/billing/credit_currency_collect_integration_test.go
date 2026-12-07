@@ -107,10 +107,8 @@ func TestCollect_CreditInAnotherCurrencyIsNotApplied(t *testing.T) {
 	)
 	e.SetIntervalReader(subStore)
 	e.SetTaxProviderResolver(tax.NewResolver(nil))
-	e.SetDunningStarter(testDunningStarter{})
 	e.SetStripeReadiness(testStripeConnected{})
 	e.SetInvoiceEmailer(&testInvoiceEmailer{})
-	e.SetDunningResolver(&testDunningResolver{})
 
 	if n, err := e.BillDueNow(clock.WithEffectiveNow(ctx, periodEnd.Add(time.Hour)), tenantID, sub.ID); err != nil || n != 1 {
 		t.Fatalf("close the period: %d invoices, %v; want 1", n, err)

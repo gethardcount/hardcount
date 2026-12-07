@@ -17,9 +17,9 @@ Stripe troubleshooting is out of scope.
 | `hardcount_email_outbox_failing_emails` or `hardcount_email_outbox_oldest_due_age_seconds` firing, emails dead-lettered, or customers report missing invoice emails | [Emails not going out](email-outbox-backed-up.md) |
 | `hardcount_webhook_outbox_oldest_pending_age_seconds` firing, or `webhook_outbox` rows dead-lettered | [Webhook outbox backed up](webhook-outbox-backed-up.md) |
 | One customer's webhook endpoint keeps failing (`hardcount_webhook_deliveries_total{status="failed"}`) | [A webhook endpoint keeps failing](webhook-endpoint-failing.md) |
-| `hardcount_stripe_breaker_state == 2`, or dunning retries skipped | [Stripe circuit breaker open](stripe-circuit-breaker-open.md) |
+| `hardcount_stripe_breaker_state == 2`, or automatic charges skipped | [Stripe circuit breaker open](stripe-circuit-breaker-open.md) |
 | Invoices stuck with an unconfirmed payment for hours, or `reconciler error` in the logs with `get payment intent` on every billing run for the same invoice | [A charge's result is unclear](unclear-charge.md#unconfirmed-with-a-paymentintent) |
-| A payment `processing` for days, or a dunning retry that "is processing" | [A charge's result is unclear: processing](unclear-charge.md#processing-for-days) |
+| A payment `processing` for days | [A charge's result is unclear: processing](unclear-charge.md#processing-for-days) |
 | An account sees another account's data | [Data leak between accounts suspected](rls-leak-suspected.md) |
 | LiteLLM spend 503s, or Hardcount spend short of LiteLLM's | [LiteLLM spend gap after an outage](litellm-spend-gap.md) |
 | A replica will not boot and names Redis | [A replica will not start](replica-will-not-start.md) |
@@ -31,7 +31,7 @@ Stripe troubleshooting is out of scope.
 | `hardcount migrate` or the start-up stops with `this database was made by Velox` | [The database was made by Velox](migration-failed-midway.md#the-database-was-made-by-velox) |
 | An upgrade stops with `waited 5s for a table lock` | [A database upgrade stopped: table lock](migration-failed-midway.md#it-waited-5s-for-a-table-lock) |
 | `hardcount_stripe_key_unusable_total` rising, or "Stripe refused this tenant's API key" in the logs: charges paused until the key is fixed in Settings → Payments | [Health checks, alerts and logs](monitoring.md) |
-| An invoice notice reads "Customer must confirm payment", or a payment retry was not attempted because the bank wants the customer to confirm | [The customer's bank wants them to confirm a payment](customer-must-confirm-payment.md) |
+| An invoice notice reads "Customer must confirm payment" | [The customer's bank wants them to confirm a payment](customer-must-confirm-payment.md) |
 | An invoice notice reads "Below Stripe's minimum charge", or a customer's hosted page has no Pay button for a small amount | [An invoice is below Stripe's minimum charge](below-stripe-minimum.md) |
 | `hardcount_stale_charge_hold_resolutions_total{result="failed"}` rising, or an invoice that refuses **Collect payment** with "A charge on this invoice is being confirmed with Stripe" for more than two hours | [A charge's result is unclear: a charge hold that does not clear](unclear-charge.md#a-charge-hold-that-does-not-clear) |
 | An invoice says "after a lost dispute", a `payment.dispute_opened` or `payment.dispute_closed` webhook, or Stripe emails about a dispute | [Card disputes](card-disputes.md) |
@@ -92,8 +92,6 @@ tables without account data (`leader_leases`, `leader_status`,
   cannot claim anything.
 - **Outbox**: a table of emails or webhooks waiting to be sent.
 - **Dead-lettered**: set aside as `failed` and never tried again on its own.
-- **Dunning**: retrying a failed card payment and emailing the customer. A
-  **dunning run** is the retries for one unpaid invoice.
 - **Charge hold**: a 5-minute claim on an invoice while Hardcount charges
   it, so only one charge runs at a time.
 - **Reconciler**: the check that asks Stripe what happened to a payment
@@ -109,8 +107,9 @@ tables without account data (`leader_leases`, `leader_status`,
 
 - [Health checks, alerts and logs](monitoring.md): the health endpoints,
   which metrics should page someone, and the log lines to search.
-- [Manual fixes](manual-interventions.md): resolving a dunning run, marking
-  an invoice paid, and a customer with no usable card.
+- [Manual fixes](manual-interventions.md): marking an invoice paid, a
+  customer with no usable card, and skipping emails and webhooks queued
+  before a restore.
 - [Escalation](escalation.md): what to do for SEV-1, SEV-2 and SEV-3
   incidents.
 - [Failure-mode entries](../../failure-modes/rfm-001-wal-pool-exhaustion.md):

@@ -140,7 +140,7 @@ func TestActivityDates_BornFinalized(t *testing.T) {
 	r.use("cancel", 100)
 	wall.Set(frozen.AddDate(0, 0, 10))
 	r.call("POST", "/v1/subscriptions/"+cancelSub+"/cancel", flowReq{}).want(t, 200, "cancel now")
-	tickAt(t, r.srv, wall, r.tenantID, frozen.AddDate(0, 1, 2))
+	tickAt(t, r.srv, wall, frozen.AddDate(0, 1, 2))
 
 	seen := map[string]int{}
 	for _, subID := range []string{cycleSub, cancelSub} {
@@ -170,9 +170,9 @@ func TestActivityDates_BornFinalized(t *testing.T) {
 // (the webhook's entry point, on a ctx with no instant bound) and the real
 // invoice store.
 //
-// Collision: a Hardcount-made dunning retry whose failure webhook commits before
-// the charge call records its attempt. The early report stamps the time it was
-// settled at; the retry's own write carries its slot and must win,
+// Collision: a Hardcount-made automatic charge whose failure webhook commits
+// before the charge call records its attempt. The early report stamps the time
+// it was settled at; the charge's own write carries its instant and must win,
 // because the writer that made the attempt owns its facts (the trigger_source
 // rule). Mutation check: keep the existing effective_at in RecordChargeAttempt
 // and the collision arm fails.
@@ -237,22 +237,22 @@ func TestActivityDates_HostedPageAttempts(t *testing.T) {
 		}
 	})
 
-	t.Run("a dunning retry's failure webhook beats its attempt write", func(t *testing.T) {
+	t.Run("an automatic charge's failure webhook beats its attempt write", func(t *testing.T) {
 		id := newInvoice("collide")
-		slot := time.Now().UTC().Add(-36 * time.Hour).Truncate(time.Microsecond) // the retry's contracted instant
-		hostedFailure(id, "pi_retry_collide", "dunning_retry")
+		slot := time.Now().UTC().Add(-36 * time.Hour).Truncate(time.Microsecond) // the charge's instant
+		hostedFailure(id, "pi_auto_collide", "")
 		if err := hr.invoices.RecordChargeAttempt(clock.WithEffectiveNow(hr.ctx, slot), hr.tenantID, domain.InvoiceChargeAttempt{
-			InvoiceID: id, StripePaymentIntentID: "pi_retry_collide", Trigger: domain.ChargeTriggerDunningRetry,
+			InvoiceID: id, StripePaymentIntentID: "pi_auto_collide", Trigger: domain.ChargeTriggerAutoCharge,
 			Outcome: domain.ChargeAttemptFailed, AmountCents: 4900, OccurredAt: time.Now().UTC(),
 		}); err != nil {
 			t.Fatalf("record attempt: %v", err)
 		}
-		a := attempt(id, "pi_retry_collide")
-		if a.Trigger != domain.ChargeTriggerDunningRetry {
-			t.Errorf("attempt trigger = %s, want dunning_retry", a.Trigger)
+		a := attempt(id, "pi_auto_collide")
+		if a.Trigger != domain.ChargeTriggerAutoCharge {
+			t.Errorf("attempt trigger = %s, want auto_charge", a.Trigger)
 		}
 		if !a.EffectiveAt.Equal(slot) {
-			t.Errorf("attempt effective_at = %v, want the retry's slot %v (the report that arrived first stamped its own time)", a.EffectiveAt, slot)
+			t.Errorf("attempt effective_at = %v, want the charge's instant %v (the report that arrived first stamped its own time)", a.EffectiveAt, slot)
 		}
 	})
 }

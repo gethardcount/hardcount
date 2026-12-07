@@ -151,10 +151,10 @@ func checkEventResource(t *testing.T, what string, ev outboxEvent, api map[strin
 	}
 }
 
-// TestE2E_WebhookPayloads_InvoicePaymentDunningPaymentMethod drives the
-// invoice.*, payment.*, dunning.* and payment_method.* emitters through the
-// API and Stripe's webhooks.
-func TestE2E_WebhookPayloads_InvoicePaymentDunningPaymentMethod(t *testing.T) {
+// TestE2E_WebhookPayloads_InvoicePaymentPaymentMethod drives the invoice.*,
+// payment.* and payment_method.* emitters through the API and Stripe's
+// webhooks.
+func TestE2E_WebhookPayloads_InvoicePaymentPaymentMethod(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
 	defer ts.Close()
@@ -168,10 +168,6 @@ func TestE2E_WebhookPayloads_InvoicePaymentDunningPaymentMethod(t *testing.T) {
 	}
 	events := &webhookCursor{t: t, db: db, tenantID: tenantID}
 
-	call("PUT", "/v1/dunning/policy", flowReq{body: map[string]any{
-		"final_subscription_action": "cancel", "final_invoice_action": "none",
-		"enabled": true, "retry_days": []int{3, 3},
-	}}).want(t, 200, "create dunning policy")
 	customerID := flowStr(call("POST", "/v1/customers", flowReq{body: map[string]any{
 		"external_id": "webhook-payload", "display_name": "Webhook Payload Customer", "email": "ap@payload.test",
 	}}).want(t, 201, "create customer").body, "id")
@@ -181,14 +177,6 @@ func TestE2E_WebhookPayloads_InvoicePaymentDunningPaymentMethod(t *testing.T) {
 		t.Helper()
 		return flowObj(call("GET", "/v1/invoices/"+id, flowReq{}).want(t, 200, "get invoice").body, "invoice")
 	}
-	getRun := func(invoiceID string) map[string]any {
-		t.Helper()
-		runs := flowList(call("GET", "/v1/dunning/runs?invoice_id="+invoiceID, flowReq{}).want(t, 200, "list dunning runs").body, "data")
-		if len(runs) != 1 {
-			t.Fatalf("invoice %s has %d dunning runs, want 1", invoiceID, len(runs))
-		}
-		return flowObj(call("GET", "/v1/dunning/runs/"+flowStr(runs[0], "id"), flowReq{}).want(t, 200, "get dunning run").body, "run")
-	}
 	newInvoice := func(desc string, cents int64) string {
 		t.Helper()
 		id := flowStr(call("POST", "/v1/invoices", flowReq{body: map[string]any{
@@ -196,29 +184,26 @@ func TestE2E_WebhookPayloads_InvoicePaymentDunningPaymentMethod(t *testing.T) {
 			"line_items":  []map[string]any{{"description": desc, "quantity": 1, "unit_amount_cents": cents}},
 		}}).want(t, 201, "create invoice: "+desc).body, "id")
 		call("POST", "/v1/invoices/"+id+"/finalize", flowReq{}).want(t, 200, "finalize: "+desc)
-		got := events.next("finalize "+desc, domain.EventInvoiceFinalized, domain.EventDunningStarted)
+		got := events.next("finalize "+desc, domain.EventInvoiceFinalized)
 		checkEventResource(t, "invoice.finalized "+desc, got[domain.EventInvoiceFinalized], getInvoice(id))
-		checkEventResource(t, "dunning.started "+desc, got[domain.EventDunningStarted], getRun(id))
 		return id
 	}
 
 	// An offline payment.
 	idA := newInvoice("Offline payment", 12000)
 	call("POST", "/v1/invoices/"+idA+"/record-payment", flowReq{body: map[string]any{"note": "Wire ref P-1"}}).want(t, 200, "record payment")
-	got := events.next("record payment", domain.EventInvoicePaid, domain.EventInvoicePaymentRecorded, domain.EventDunningResolved)
+	got := events.next("record payment", domain.EventInvoicePaid, domain.EventInvoicePaymentRecorded)
 	checkEventResource(t, "invoice.paid (offline)", got[domain.EventInvoicePaid], getInvoice(idA))
 	checkEventResource(t, "invoice.payment_recorded", got[domain.EventInvoicePaymentRecorded], getInvoice(idA))
 	if r := got[domain.EventInvoicePaymentRecorded].Data["recovered_from"]; r != "finalized" {
 		t.Errorf("invoice.payment_recorded recovered_from = %v, want finalized", r)
 	}
-	checkEventResource(t, "dunning.resolved (paid)", got[domain.EventDunningResolved], getRun(idA))
 
 	// A void.
 	idD := newInvoice("Voided", 3000)
 	call("POST", "/v1/invoices/"+idD+"/void", flowReq{}).want(t, 200, "void")
-	got = events.next("void", domain.EventInvoiceVoided, domain.EventDunningResolved)
+	got = events.next("void", domain.EventInvoiceVoided)
 	checkEventResource(t, "invoice.voided", got[domain.EventInvoiceVoided], getInvoice(idD))
-	checkEventResource(t, "dunning.resolved (voided)", got[domain.EventDunningResolved], getRun(idD))
 
 	// A write-off, then the money arrives offline.
 	idE := newInvoice("Written off", 2500)
@@ -267,13 +252,12 @@ func TestE2E_WebhookPayloads_InvoicePaymentDunningPaymentMethod(t *testing.T) {
 
 	idB := newInvoice("Card payment", 4500)
 	deliver(stripeEvent("evt_wp_b", "payment_intent.succeeded", piObject("pi_wp_b", idB, 4500, map[string]any{"status": "succeeded"})), "payment_intent.succeeded")
-	got = events.next("card payment", domain.EventInvoicePaid, domain.EventPaymentSucceeded, domain.EventDunningResolved)
+	got = events.next("card payment", domain.EventInvoicePaid, domain.EventPaymentSucceeded)
 	// The card used is stamped on the invoice after the payment commits.
 	checkEventResource(t, "invoice.paid (card)", got[domain.EventInvoicePaid], getInvoice(idB),
 		"payment_card_brand", "payment_card_last4", "updated_at")
 	checkEventResource(t, "payment.succeeded", got[domain.EventPaymentSucceeded], getInvoice(idB),
 		"payment_card_brand", "payment_card_last4", "updated_at")
-	checkEventResource(t, "dunning.resolved (card)", got[domain.EventDunningResolved], getRun(idB))
 
 	deliver(stripeEvent("evt_wp_b2", "payment_intent.succeeded", piObject("pi_wp_b2", idB, 4500, map[string]any{"status": "succeeded"})), "second payment_intent.succeeded")
 	got = events.next("second charge", domain.EventPaymentDuplicateCharge)
@@ -293,7 +277,7 @@ func TestE2E_WebhookPayloads_InvoicePaymentDunningPaymentMethod(t *testing.T) {
 	// and names it.
 	idF := newInvoice("Short charge", 5000)
 	deliver(stripeEvent("evt_wp_f", "payment_intent.succeeded", piObject("pi_wp_f", idF, 4000, map[string]any{"status": "succeeded"})), "short payment_intent.succeeded")
-	got = events.next("short charge", domain.EventInvoicePaid, domain.EventPaymentSucceeded, domain.EventPaymentAmountMismatch, domain.EventDunningResolved)
+	got = events.next("short charge", domain.EventInvoicePaid, domain.EventPaymentSucceeded, domain.EventPaymentAmountMismatch)
 	mis := got[domain.EventPaymentAmountMismatch]
 	// The anomaly is recorded in the payment's transaction, so the event
 	// carries it; only the card stamp comes after the commit.
@@ -313,7 +297,7 @@ func TestE2E_WebhookPayloads_InvoicePaymentDunningPaymentMethod(t *testing.T) {
 	idG := newInvoice("Other currency", 6000)
 	before := getInvoice(idG)
 	deliver(stripeEvent("evt_wp_g", "payment_intent.succeeded", piObject("pi_wp_g", idG, 6000, map[string]any{"status": "succeeded", "currency": "eur"})), "payment_intent.succeeded in EUR")
-	got = events.next("other currency", domain.EventPaymentCurrencyMismatch, domain.EventInvoicePaid, domain.EventPaymentSucceeded, domain.EventDunningResolved)
+	got = events.next("other currency", domain.EventPaymentCurrencyMismatch, domain.EventInvoicePaid, domain.EventPaymentSucceeded)
 	cur := got[domain.EventPaymentCurrencyMismatch]
 	checkEventResource(t, "payment.currency_mismatch", cur, before)
 	if cur.Data["incoming_payment_intent_id"] != "pi_wp_g" || cur.Data["captured_cents"] != float64(6000) {
@@ -566,10 +550,9 @@ func TestE2E_WebhookPayloads_CreditBalance(t *testing.T) {
 	checkEventResource(t, "credit.balance_depleted", got[domain.EventCreditBalanceDepleted], balance("USD"))
 }
 
-// TestE2E_WebhookPayloads_EngineAndDunning drives the engine's and dunning's
-// emitters: a cycle close, and the dunning run on its invoice exhausting into
-// a cancel and a write-off.
-func TestE2E_WebhookPayloads_EngineAndDunning(t *testing.T) {
+// TestE2E_WebhookPayloads_Engine drives the engine's emitters: a cycle
+// close.
+func TestE2E_WebhookPayloads_Engine(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	start := time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)
 	wall := clock.NewFake(start)
@@ -585,10 +568,6 @@ func TestE2E_WebhookPayloads_EngineAndDunning(t *testing.T) {
 	}
 	events := &webhookCursor{t: t, db: db, tenantID: tenantID}
 
-	call("PUT", "/v1/dunning/policy", map[string]any{
-		"enabled": true, "retry_days": []int{1},
-		"final_subscription_action": "cancel", "final_invoice_action": "mark_uncollectible",
-	}).want(t, 200, "create dunning policy")
 	meterID := flowStr(call("POST", "/v1/meters", map[string]any{
 		"event_name": "wpe_calls", "name": "Calls", "unit": "calls",
 	}).want(t, 201, "create meter").body, "id")
@@ -596,84 +575,25 @@ func TestE2E_WebhookPayloads_EngineAndDunning(t *testing.T) {
 		"code": "wpe-plan", "name": "wpe-plan", "currency": "USD",
 		"prices": []map[string]any{{"meter_id": meterID, "unit_amount_cents": "1"}},
 	}).want(t, 201, "create plan").body, "id")
-	newSub := func(code, planID string) string {
-		t.Helper()
-		customerID := flowStr(call("POST", "/v1/customers", map[string]any{
-			"external_id": code, "display_name": code, "email": code + "@payload.test",
-		}).want(t, 201, "create customer "+code).body, "id")
-		return flowStr(call("POST", "/v1/subscriptions", map[string]any{
-			"code": code, "display_name": code, "customer_id": customerID,
-			"plan_id": planID,
-		}).want(t, 201, "create "+code).body, "id")
-	}
-	getSub := func(id string) map[string]any {
-		t.Helper()
-		return call("GET", "/v1/subscriptions/"+id, nil).want(t, 200, "get subscription").body
-	}
 	getInvoice := func(id string) map[string]any {
 		t.Helper()
 		return flowObj(call("GET", "/v1/invoices/"+id, nil).want(t, 200, "get invoice").body, "invoice")
 	}
-	getRun := func(invoiceID string) map[string]any {
-		t.Helper()
-		runs := flowList(call("GET", "/v1/dunning/runs?invoice_id="+invoiceID, nil).want(t, 200, "list dunning runs").body, "data")
-		if len(runs) != 1 {
-			t.Fatalf("invoice %s has %d dunning runs, want 1", invoiceID, len(runs))
-		}
-		return flowObj(call("GET", "/v1/dunning/runs/"+flowStr(runs[0], "id"), nil).want(t, 200, "get dunning run").body, "run")
-	}
 	events.next("setup")
 
 	// A cycle close bills the first month's usage.
-	sub := newSub("wpe-sub", planID)
+	customerID := flowStr(call("POST", "/v1/customers", map[string]any{
+		"external_id": "wpe-sub", "display_name": "wpe-sub", "email": "wpe-sub@payload.test",
+	}).want(t, 201, "create customer").body, "id")
+	call("POST", "/v1/subscriptions", map[string]any{
+		"code": "wpe-sub", "display_name": "wpe-sub", "customer_id": customerID, "plan_id": planID,
+	}).want(t, 201, "create subscription")
 	call("POST", "/v1/usage-events", map[string]any{
 		"external_customer_id": "wpe-sub", "event_name": "wpe_calls", "quantity": 4900, "idempotency_key": "wpe-use-1",
 	}).want(t, 201, "report usage")
 	closeAt := start.AddDate(0, 1, 0).Add(time.Hour)
-	tickAt(t, srv, wall, tenantID, closeAt)
-	got := events.next("cycle close", domain.EventSubscriptionCreated, domain.EventInvoiceFinalized, domain.EventDunningStarted)
+	tickAt(t, srv, wall, closeAt)
+	got := events.next("cycle close", domain.EventSubscriptionCreated, domain.EventInvoiceFinalized)
 	cycle := got[domain.EventInvoiceFinalized]
-	cycleID := flowStr(cycle.Data["invoice"].(map[string]any), "id")
-	checkEventResource(t, "invoice.finalized (cycle)", cycle, getInvoice(cycleID))
-	checkEventResource(t, "dunning.started", got[domain.EventDunningStarted], getRun(cycleID))
-
-	// Its one retry fails: dunning cancels the subscription and writes the
-	// invoice off.
-	tickAt(t, srv, wall, tenantID, closeAt.Add(2*24*time.Hour))
-	got = events.next("dunning exhausted", domain.EventDunningEscalated, domain.EventSubscriptionCanceled, domain.EventInvoiceMarkedUncollectible)
-	esc := got[domain.EventDunningEscalated]
-	checkEventResource(t, "dunning.escalated", esc, getRun(cycleID))
-	if esc.Data["final_subscription_action"] != "cancel" || esc.Data["final_invoice_action"] != "mark_uncollectible" {
-		t.Errorf("dunning.escalated actions = %v / %v, want cancel / mark_uncollectible", esc.Data["final_subscription_action"], esc.Data["final_invoice_action"])
-	}
-	checkEventResource(t, "subscription.canceled (dunning)", got[domain.EventSubscriptionCanceled], getSub(sub))
-	// Dunning made the cancel: the event and the cancel's audit row both say
-	// dunning.
-	if by := got[domain.EventSubscriptionCanceled].Data["canceled_by"]; by != "dunning" {
-		t.Errorf("subscription.canceled (dunning) canceled_by = %v, want dunning", by)
-	}
-	if by := cancelAuditCanceledBy(t, call, sub); by != "dunning" {
-		t.Errorf("cancel audit row canceled_by = %q, want dunning", by)
-	}
-	// The subscription's timeline says why, from that row.
-	timeline, err := json.Marshal(call("GET", "/v1/subscriptions/"+sub+"/timeline", nil).want(t, 200, "get timeline").body)
-	if err != nil {
-		t.Fatalf("encode timeline: %v", err)
-	}
-	if !strings.Contains(string(timeline), "Payment retries ran out") {
-		t.Errorf("timeline does not say the cancel was dunning's (Payment retries ran out): %s", timeline)
-	}
-	checkEventResource(t, "invoice.marked_uncollectible (dunning)", got[domain.EventInvoiceMarkedUncollectible], getInvoice(cycleID))
-}
-
-// cancelAuditCanceledBy reads canceled_by off the subscription's one cancel
-// audit row, through GET /v1/audit-log.
-func cancelAuditCanceledBy(t *testing.T, call func(method, path string, body any) flowResp, subID string) string {
-	t.Helper()
-	rows := flowList(call("GET", "/v1/audit-log?resource_type=subscription&resource_id="+subID+"&action="+domain.AuditActionCancel, nil).
-		want(t, 200, "list cancel audit rows").body, "data")
-	if len(rows) != 1 {
-		t.Fatalf("subscription %s has %d cancel audit rows, want 1", subID, len(rows))
-	}
-	return flowStr(rows[0], "metadata", "canceled_by")
+	checkEventResource(t, "invoice.finalized (cycle)", cycle, getInvoice(flowStr(cycle.Data["invoice"].(map[string]any), "id")))
 }

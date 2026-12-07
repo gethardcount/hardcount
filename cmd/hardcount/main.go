@@ -164,7 +164,7 @@ func serve() {
 	db := postgres.NewDB(appPool, cfg.DB.QueryTimeout)
 	registerMetrics(prometheus.DefaultRegisterer, appPool, db, cfg.InvoiceGracePeriod)
 
-	// Leader gate (ADR-114). Each singleton loop (billing, dunning, the two
+	// Leader gate (ADR-114). Each singleton loop (billing, the two
 	// outbox dispatchers and webhook delivery retry) runs one tick at a time
 	// under a lease in leader_leases. Each role's
 	// claim statement re-checks the lease token in SQL. Every statement stands alone, so the gate is
@@ -206,7 +206,7 @@ func serve() {
 	// the first billing tick after its end plus the grace, so an operator
 	// needs both to know when invoices are built.
 	slog.Info("invoice grace period", "invoice_grace_period", cfg.InvoiceGracePeriod, "billing_interval", billingInterval)
-	scheduler := billing.NewScheduler(server.BillingEngine, billingInterval, 50, server.DunningSvc, server.SettingsStore, nil, server.CreditSvc)
+	scheduler := billing.NewScheduler(server.BillingEngine, billingInterval, 50, nil, server.CreditSvc)
 	// api.NewServer always builds these services, so wire them without nil
 	// checks. The scheduler skips a worker whose service is nil, which tests
 	// rely on. A nil check here would hide a wiring bug by turning off a
@@ -450,7 +450,7 @@ Commands:
   migrate rollback     Undo the latest migration (APP_ENV=local only; never
                        below 259, the baseline)
   restore begin        Mark a database restored from a snapshot or to a point
-                       in time, and pause billing and dunning.
+                       in time, and pause billing.
                        scripts/restore.sh does this for a dump. serve
                        refuses to start until the catch-up finishes.
                        Refused while a copy of Hardcount runs on the
@@ -460,7 +460,7 @@ Commands:
                        --stripe-key <tenant>:<live|test>=@<file>,
                        --since <time>
   restore status       Show whether the database is marked as restored, and
-                       whether billing and dunning are paused
+                       whether billing is paused
   version              Print version
   help                 Show this help
 

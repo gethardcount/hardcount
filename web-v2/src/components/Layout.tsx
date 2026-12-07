@@ -36,9 +36,9 @@ import { DiscardChangesDialog, hasUnsavedChanges } from '@/components/UnsavedCha
 type NavItem = { to: string; icon: LucideIcon; label: string }
 
 function NavLink({
-  item, pathname, onClick, count, badgeTone = 'info',
+  item, pathname, onClick, count,
 }: {
-  item: NavItem & { owns?: string[] }; pathname: string; onClick?: () => void; count?: number; badgeTone?: 'info' | 'warning'
+  item: NavItem & { owns?: string[] }; pathname: string; onClick?: () => void; count?: number
 }) {
   const { to, icon: Icon, label } = item
   // Prefix match keeps the section highlighted on detail pages
@@ -72,14 +72,7 @@ function NavLink({
               {label}
             </div>
             {count != null && count > 0 && (
-              <span className={cn(
-                'text-2xs font-medium rounded-full px-1.5 min-w-[18px] text-center',
-                // Invoices in payment retry need watching, not alarm: amber,
-                // the same colour as the Dashboard's row for the same count.
-                badgeTone === 'warning'
-                  ? 'bg-warning text-foreground dark:text-background'
-                  : 'bg-muted text-muted-foreground border border-border',
-              )}>
+              <span className="text-2xs font-medium rounded-full px-1.5 min-w-[18px] text-center bg-muted text-muted-foreground border border-border">
                 {count}
               </span>
             )}
@@ -308,7 +301,7 @@ export function Layout() {
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [])
 
-  // Sidebar nav badges (open invoices count, active dunning count).
+  // Sidebar nav badge: the open invoices count.
   // Stale data is fine — these are background hints; the page-change
   // refresh above gives the operator a near-real-time count.
   const analyticsQuery = useQuery({
@@ -320,7 +313,6 @@ export function Layout() {
     if (!ov) return {}
     const counts: Record<string, number> = {}
     if (ov.open_invoices > 0) counts['/invoices'] = ov.open_invoices
-    if (ov.dunning_active > 0) counts['/dunning'] = ov.dunning_active
     return counts
   }, [analyticsQuery.data])
 
@@ -394,7 +386,6 @@ export function Layout() {
                 pathname={location.pathname}
                 onClick={closeSidebar}
                 count={navCounts[item.to]}
-                badgeTone={item.to === '/dunning' ? 'warning' : 'info'}
               />
             ))}
           </div>

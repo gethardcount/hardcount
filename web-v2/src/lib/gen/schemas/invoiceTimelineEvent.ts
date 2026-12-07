@@ -32,23 +32,23 @@ export interface InvoiceTimelineEvent {
   timestamp: string;
   /**
      * Where the row comes from: `lifecycle` (created, finalized, paid,
-     * voided, written off), `payment` (a charge attempt), `dunning` (a
-     * payment retry run), `email` (an email to the customer),
+     * voided, written off), `payment` (a charge attempt), `email` (an
+     * email to the customer),
      * `credit_note`, `dispute` or `stripe_refund` (a refund made in
      * Stripe outside Hardcount).
      */
   source: InvoiceTimelineEventSource;
   /**
      * Machine name of the event, for example `invoice.finalized`,
-     * `charge_attempt.failed`, `retry_attempted`, `credit_note.issued`
-     * or `payment.dispute_opened`.
+     * `charge_attempt.failed`, `credit_note.issued` or
+     * `payment.dispute_opened`.
      */
   event_type: string;
   /** The line's tone in older words, read by the dashboard's dot. */
   status: InvoiceTimelineEventStatus;
   /** The line's title. */
   description: string;
-  /** The line's meta line as text, its actor last, for example "Visa •••• 4242 · After 2 retries". Absent when empty. */
+  /** The line's meta line as text, its actor last, for example "Visa •••• 4242 · Automatic". Absent when empty. */
   detail?: string;
   /** The line's problem. Absent when there is none. */
   error?: string;
@@ -56,9 +56,7 @@ export interface InvoiceTimelineEvent {
   amount_cents?: number;
   /** The currency of `amount_cents`. Absent when the row has no amount. */
   currency?: string;
-  /** The Stripe PaymentIntent the row is about, on payment, dunning, dispute and refund rows that name one. Absent otherwise. */
+  /** The Stripe PaymentIntent the row is about, on payment, dispute and refund rows that name one. Absent otherwise. */
   payment_intent_id?: string;
-  /** On dunning rows, the run's retry count at the event; on the paid row, the retries that ran before payment. Absent when 0. */
-  attempt_count?: number;
   line: ActivityLine;
 }

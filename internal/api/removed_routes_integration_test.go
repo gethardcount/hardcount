@@ -63,21 +63,14 @@ func TestRemovedRoutes_AnswerNotFound(t *testing.T) {
 	const itemID = "hc_si_3f9c0e2a1b4d5c6e7f8a9b0c"
 	// No row holds a customer price override any more, so no id names one.
 	const overrideID = "hc_cpo_daof442q3gpgqfoq5cag"
-	// A dunning policy, so finalizing an invoice with no card opens a run.
-	call("PUT", "/v1/dunning/policy", map[string]any{
-		"final_subscription_action": "cancel", "final_invoice_action": "none",
-		"enabled": true, "retry_days": []int{3, 3},
-	}).want(t, 200, "create dunning policy")
-	dunnedID := flowStr(call("POST", "/v1/invoices", map[string]any{
+	// An unpaid invoice for the payment retry cases. No row holds a retry run
+	// or policy any more, so no id names one.
+	unpaidID := flowStr(call("POST", "/v1/invoices", map[string]any{
 		"customer_id": customerID,
-		"line_items":  []map[string]any{{"description": "Dunned service", "quantity": 1, "unit_amount_cents": 4200}},
+		"line_items":  []map[string]any{{"description": "Unpaid service", "quantity": 1, "unit_amount_cents": 4200}},
 	}).want(t, 201, "create invoice").body, "id")
-	call("POST", "/v1/invoices/"+dunnedID+"/finalize", nil).want(t, 200, "finalize")
-	runs := flowList(call("GET", "/v1/dunning/runs?invoice_id="+dunnedID, nil).want(t, 200, "list dunning runs").body, "data")
-	if len(runs) != 1 {
-		t.Fatalf("invoice %s has %d dunning runs, want 1", dunnedID, len(runs))
-	}
-	runID := flowStr(runs[0], "id")
+	call("POST", "/v1/invoices/"+unpaidID+"/finalize", nil).want(t, 200, "finalize")
+	const runID = "hc_drun_x"
 
 	// An outbound event for the two webhook cases. Events reach the table
 	// through the outbox worker, which this server does not run, so the
@@ -167,45 +160,73 @@ func TestRemovedRoutes_AnswerNotFound(t *testing.T) {
 			method: "GET", path: "/v1/meter-pricing-rules",
 			keptMethod: "GET", kept: "/v1/plans/" + planID + "/prices",
 		},
-		// A run is closed on its invoice: record a payment, void, or write off.
+		// Hardcount no longer retries failed payments: nothing replaces the
+		// runs, their totals or the policy. A declined invoice waits for
+		// Collect payment, a recorded payment or a void. The kept call reads
+		// the invoice.
+		{
+			name:   "dunning runs list",
+			method: "GET", path: "/v1/dunning/runs?invoice_id=" + unpaidID,
+			keptMethod: "GET", kept: "/v1/invoices/" + unpaidID,
+		},
+		{
+			name:   "dunning run",
+			method: "GET", path: "/v1/dunning/runs/" + runID,
+			keptMethod: "GET", kept: "/v1/invoices/" + unpaidID,
+		},
 		{
 			name:   "dunning run resolve",
 			method: "POST", path: "/v1/dunning/runs/" + runID + "/resolve",
 			body:       map[string]any{"resolution": "invoice_voided"},
-			keptMethod: "POST", kept: "/v1/invoices/" + dunnedID + "/void",
+			keptMethod: "GET", kept: "/v1/invoices/" + unpaidID,
 		},
-		// An account has one dunning policy per mode.
+		{
+			name:   "dunning stats",
+			method: "GET", path: "/v1/dunning/stats",
+			keptMethod: "GET", kept: "/v1/invoices/" + unpaidID,
+		},
+		{
+			name:   "dunning policy",
+			method: "GET", path: "/v1/dunning/policy",
+			keptMethod: "GET", kept: "/v1/invoices/" + unpaidID,
+		},
+		{
+			name:   "dunning policy set",
+			method: "PUT", path: "/v1/dunning/policy",
+			body:       map[string]any{"enabled": true, "retry_days": []int{3}},
+			keptMethod: "GET", kept: "/v1/invoices/" + unpaidID,
+		},
 		{
 			name:   "dunning policies list",
 			method: "GET", path: "/v1/dunning/policies",
-			keptMethod: "GET", kept: "/v1/dunning/policy",
+			keptMethod: "GET", kept: "/v1/invoices/" + unpaidID,
 		},
 		{
 			name:   "dunning policy create",
 			method: "POST", path: "/v1/dunning/policies",
 			body:       map[string]any{"name": "Second", "enabled": true, "retry_days": []int{3}},
-			keptMethod: "GET", kept: "/v1/dunning/policy",
+			keptMethod: "GET", kept: "/v1/invoices/" + unpaidID,
 		},
 		{
 			name:   "dunning policy by id",
 			method: "GET", path: "/v1/dunning/policies/hc_dpol_x",
-			keptMethod: "GET", kept: "/v1/dunning/policy",
+			keptMethod: "GET", kept: "/v1/invoices/" + unpaidID,
 		},
 		{
 			name:   "dunning policy patch",
 			method: "PATCH", path: "/v1/dunning/policies/hc_dpol_x",
 			body:       map[string]any{"enabled": false},
-			keptMethod: "GET", kept: "/v1/dunning/policy",
+			keptMethod: "GET", kept: "/v1/invoices/" + unpaidID,
 		},
 		{
 			name:   "dunning policy delete",
 			method: "DELETE", path: "/v1/dunning/policies/hc_dpol_x",
-			keptMethod: "GET", kept: "/v1/dunning/policy",
+			keptMethod: "GET", kept: "/v1/invoices/" + unpaidID,
 		},
 		{
 			name:   "dunning policy set-default",
 			method: "POST", path: "/v1/dunning/policies/hc_dpol_x/set-default",
-			keptMethod: "GET", kept: "/v1/dunning/policy",
+			keptMethod: "GET", kept: "/v1/invoices/" + unpaidID,
 		},
 		// A subscription bills from its creation, so nothing replaces the
 		// trial operations. The kept call reads the subscription they name.

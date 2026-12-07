@@ -586,8 +586,8 @@ func (h *Handler) createCheckoutSession(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		// Typed claim-protocol outcomes get honest 409s (ADR-068), not a
 		// misleading stripe_error 502: the invoice settled/voided under us,
-		// or a charge is mid-flight (dunning auto-retry racing the Pay
-		// click, or a drifted session the customer just completed) —
+		// or a charge is mid-flight (the auto-charge sweep or Collect racing
+		// the Pay click, or a drifted session the customer just completed) —
 		// retrying won't help, and paying again is exactly the double
 		// charge this protocol prevents.
 		if errs.Code(err) == errs.CodeStripeNotConnected {

@@ -62,7 +62,7 @@ func TestRetryPendingCharges_LockedInvoice_TheNextIsWorked(t *testing.T) {
 	h := newCollectHarness(t)
 	stuck, next := h.seed(t, "INV-TICK-1"), h.seedOwing(t, "INV-TICK-2", 0)
 	charger := &countingCharger{store: h.invoices}
-	e := h.newEng(testPaymentSetupsReady{}, charger, nil)
+	e := h.newEng(testPaymentSetupsReady{}, charger)
 	release := testutil.HoldLock(t, testutil.AdminPool(t), `SELECT 1 FROM invoices WHERE id = $1 FOR UPDATE`, stuck.ID)
 
 	endsIn(t, func() { billing.RetryPendingChargesWithin(e, h.ctx, 500*time.Millisecond) })

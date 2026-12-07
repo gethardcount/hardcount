@@ -41,9 +41,7 @@ func TestAutoChargeClaim_ClaimAndReadAreOneList(t *testing.T) {
 }
 
 // The claim's in-flight conditions are the shared definition
-// (domain.ChargeNotInFlight), in the same order and with the same answers,
-// so the dunning due lists refuse exactly what the claim calls held or on
-// the hosted page.
+// (domain.ChargeNotInFlight), in the same order and with the same answers.
 func TestAutoChargeClaim_UsesTheSharedInFlightConditions(t *testing.T) {
 	at := 0
 	for _, want := range domain.ChargeNotInFlight("invoices") {

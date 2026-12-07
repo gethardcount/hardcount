@@ -59,7 +59,6 @@ var residualOwnTxAuditWriters = map[string]int{}
 // hiding in a handler file would be mis-bucketed here, not missed.
 var requestScopedOwnTxWriters = map[string]int{
 	"billing/run":    1,
-	"dunning/update": 1,
 	"webhook/create": 1,
 	// update ×3: endpoint PATCH, the event replay, and the single-receiver
 	// delivery replay (endpoint drill-down).
@@ -79,7 +78,7 @@ var requestScopedOwnTxWriters = map[string]int{
 // its own-tx emission is request-scoped service code behind HTTP routes, the
 // same class as the ~50 post-commit handler routes tracked by the route
 // registry, not scheduler work.
-var backgroundPkgs = []string{"../billing", "../dunning", "../webhook", "../payment"}
+var backgroundPkgs = []string{"../billing", "../webhook", "../payment"}
 
 // Any audit-shaped own-tx Log call: ANY receiver (e.auditLogger, aw, s.audit),
 // ANY ctx expression (ctx, auditCtx, r.Context()). The previous pattern

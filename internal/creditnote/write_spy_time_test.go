@@ -24,15 +24,6 @@ func (s *refundWriteStore) UpdateRefundStatusAudited(ctx context.Context, tenant
 	return s.memStore.UpdateRefundStatusAudited(ctx, tenantID, id, w, emit)
 }
 
-// instantDunning records the instant each dunning close's ctx carries.
-type instantDunning struct{ at []time.Time }
-
-func (d *instantDunning) ResolveByInvoice(ctx context.Context, _, _ string, _ domain.DunningResolution) error {
-	at, _ := clock.EffectiveNow(ctx)
-	d.at = append(d.at, at)
-	return nil
-}
-
 // instantReverser records the instant each tax reversal's ctx carries.
 type instantReverser struct{ at []time.Time }
 
@@ -56,8 +47,8 @@ func (s *instantSender) SendCreditNote(ctx context.Context, tenantID, to string,
 }
 
 // spiedWrite is a credit-note entry point whose action's time is seen
-// through spies at its writes: the refund status; the dunning close and the
-// tax reversal; the email. run returns every instant the spies saw, and want
+// through spies at its writes: the refund status; the tax reversal; the
+// email. run returns every instant the spies saw, and want
 // is how many it must see.
 type spiedWrite struct {
 	name string
@@ -79,27 +70,26 @@ func spiedWrites() []spiedWrite {
 			}
 			return store.at
 		}},
-		{"an issue that pays the invoice: its dunning close and tax reversal", 2, func(t *testing.T, ctx context.Context) []time.Time {
+		{"an issue that pays the invoice: its tax reversal", 1, func(t *testing.T, ctx context.Context) []time.Time {
 			store := newMemStore()
 			store.notes["hc_cn_settles"] = domain.CreditNote{
 				ID: "hc_cn_settles", TenantID: "t1", InvoiceID: "inv_card", CustomerID: "cus_1",
 				Status: domain.CreditNoteDraft, Currency: "USD", TotalCents: 5362, RefundStatus: domain.RefundNone,
 			}
 			// The invoice is unpaid and owes exactly the note, so the issue
-			// marks it paid (the dunning close) and reverses its tax.
+			// marks it paid and reverses its tax.
 			inv := cardInvoice()
 			inv.Status, inv.PaymentStatus, inv.AmountPaidCents, inv.AmountDueCents = domain.InvoiceFinalized, domain.PaymentPending, 0, 5362
 			inv.TaxStatus = domain.InvoiceTaxOK
 			inv.TaxTransactionID = "tax_inv_card"
 			svc := cnService(store, inv, nil)
-			d, rev := &instantDunning{}, &instantReverser{}
-			svc.SetDunningResolver(d)
+			rev := &instantReverser{}
 			svc.SetTaxReverser(rev)
 			got, err := svc.Issue(ctx, "t1", "hc_cn_settles")
 			if err != nil || got.Status != domain.CreditNoteIssued {
 				t.Fatalf("Issue: status %s, err %v; want issued", got.Status, err)
 			}
-			return append(d.at, rev.at...)
+			return rev.at
 		}},
 		{"a credit note's email", 1, func(t *testing.T, ctx context.Context) []time.Time {
 			store := newMemStore()

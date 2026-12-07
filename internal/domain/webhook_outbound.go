@@ -99,9 +99,8 @@ const (
 	EventInvoiceVoided    = "invoice.voided"
 	// EventInvoiceMarkedUncollectible matches Stripe's event of the same name
 	// (https://docs.stripe.com/api/events/types#event_types-invoice.marked_uncollectible).
-	// It fires when an invoice moves to status=uncollectible: through
-	// dunning's mark_uncollectible final action, or through
-	// POST /v1/invoices/{id}/mark-uncollectible.
+	// It fires when POST /v1/invoices/{id}/mark-uncollectible moves an
+	// invoice to status=uncollectible.
 	// Subscribers should treat it as a bad-debt write-off: stop expecting
 	// payment, and leave the invoice out of receivables and revenue
 	// rollups.
@@ -171,9 +170,6 @@ const (
 	EventPaymentRefundedInStripe = "payment.refunded_in_stripe"
 	EventSubscriptionCreated     = "subscription.created"
 	EventSubscriptionCanceled    = "subscription.canceled"
-	EventDunningStarted          = "dunning.started"
-	EventDunningEscalated        = "dunning.escalated"
-	EventDunningResolved         = "dunning.resolved"
 	// The credit balance events fire when the balance value crosses a line
 	// (ADR-078). Each ledger-writing transaction computes SUM(amount_cents)
 	// before and after, and enqueues the event in the same transaction
@@ -242,9 +238,6 @@ var KnownWebhookEventTypes = map[string]bool{
 	EventPaymentMethodUpdated:           true,
 	EventSubscriptionCreated:            true,
 	EventSubscriptionCanceled:           true,
-	EventDunningStarted:                 true,
-	EventDunningEscalated:               true,
-	EventDunningResolved:                true,
 	EventCreditBalanceLow:               true,
 	EventCreditBalanceDepleted:          true,
 	EventCreditBalanceRecovered:         true,

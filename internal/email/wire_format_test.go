@@ -44,7 +44,7 @@ func TestWireFormat_EverySendPath(t *testing.T) {
 	s.SetSettingsGetter(fixedSettings{ts: domain.TenantSettings{
 		CompanyName: `Müller "Großhandel" \ Logistik GmbH & Co. KG — Kreditorenbuchhaltung Abteilung Süd`,
 	}})
-	// Stripe is connected, so the invoice and escalation emails offer to pay.
+	// Stripe is connected, so the invoice email offers to pay.
 	s.SetStripeReadiness(&stripeCheck{connected: true})
 	ctx := postgres.WithLivemode(context.Background(), false)
 
@@ -74,21 +74,6 @@ func TestWireFormat_EverySendPath(t *testing.T) {
 		{"topup-offer", func() error {
 			return s.SendTopupOffer(ctx, "t1", "ap@acme.test", []string{"finance@acme.test"}, cust, 4500, domain.TopupCredit{CreditCents: 5000}, "eur", "tok_abc")
 		}, []string{cust, "Buy credit: https://pay.example.com/invoice/tok_abc"}},
-		{"dunning-warning", func() error {
-			return s.SendDunningWarning(ctx, "t1", "ap@acme.test", nil, cust, "INV-000123", 1, 4, "2026-10-20", "insufficient_funds", "tok_abc", domain.DeclineAskNone)
-		}, []string{cust, "insufficient_funds"}},
-		{"dunning-warning-card-refused", func() error {
-			return s.SendDunningWarning(ctx, "t1", "ap@acme.test", nil, cust, "INV-000123", 1, 4, "2026-10-20", "", "tok_abc", domain.DeclineAskNewCard)
-		}, []string{cust, "different card"}},
-		{"dunning-warning-no-card", func() error {
-			return s.SendDunningWarning(ctx, "t1", "ap@acme.test", nil, cust, "INV-000123", 1, 4, "2026-10-20", "", "tok_abc", domain.DeclineAskAddCard)
-		}, []string{cust, noCardSentence("INV-000123")}},
-		{"dunning-warning-no-stripe", func() error {
-			return s.SendDunningWarning(ctx, "t1", "ap@acme.test", nil, cust, "INV-000123", 1, 4, "2026-10-20", "", "tok_abc", domain.DeclineAskPayInvoice)
-		}, []string{cust, unpaidSentence("INV-000123"), "View invoice: https://pay.example.com/invoice/tok_abc"}},
-		{"dunning-escalation", func() error {
-			return s.SendDunningEscalation(ctx, "t1", "ap@acme.test", nil, cust, "INV-000123", domain.DunningEscalationOutcome{}, "tok_abc")
-		}, []string{cust}},
 		{"payment-failed", func() error {
 			return s.SendPaymentFailed(ctx, "t1", "ap@acme.test", nil, cust, "INV-000123", "card_declined", "tok_abc", domain.DeclineAskNone)
 		}, []string{cust, "card_declined"}},

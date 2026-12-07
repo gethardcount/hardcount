@@ -49,7 +49,7 @@ func TestIsPermanentSendError_UnknownTypeBeatsBounceScan(t *testing.T) {
 func TestDispatcherEveryDeclaredTypeDispatches(t *testing.T) {
 	ctx := context.Background()
 	all := []string{
-		TypeInvoice, TypePaymentReceipt, TypeDunningWarning, TypeDunningEscalation,
+		TypeInvoice, TypePaymentReceipt,
 		TypePaymentFailed, TypePaymentSetupLink,
 		TypePasswordReset, TypeMemberInvite, TypeCreditNote, TypeTopupOffer,
 	}

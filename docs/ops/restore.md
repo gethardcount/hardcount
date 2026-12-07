@@ -2,20 +2,20 @@
 
 This page brings Hardcount's database back from a backup, after data loss or a lost server. It is for whoever runs Hardcount. Setting up the backups, and testing that they restore, is on [Back up Hardcount](backup-considerations.md).
 
-A restore takes the database back to the moment of the backup, so everything written after it is gone from Hardcount. Stripe still holds the payments, refunds, disputes and saved cards made since. So a restored database is marked, and Hardcount refuses to start on it until `hardcount restore catch-up` has applied what Stripe did since the backup. The two jobs that charge cards stay paused after that: billing, which makes and charges invoices, and dunning, which retries failed payments. They wait until you have redone the changes made after the backup.
+A restore takes the database back to the moment of the backup, so everything written after it is gone from Hardcount. Stripe still holds the payments, refunds, disputes and saved cards made since. So a restored database is marked, and Hardcount refuses to start on it until `hardcount restore catch-up` has applied what Stripe did since the backup. Billing, the job that makes and charges invoices, stays paused after that. It waits until you have redone the changes made after the backup.
 
 **How to run the commands.** On one VM (the [Docker Compose install](../production-one-vm.md)), run the `docker compose` commands in `/opt/hardcount/deploy/compose`, and the SQL in the database shell: `docker compose exec postgres psql -U hardcount -d hardcount`. Elsewhere, run `hardcount` with the same settings as the server, and the SQL in `psql` as the database owner, the user in `DATABASE_URL`. Keep the `SET app.bypass_rls = 'on';` that starts some blocks. Without it, an owner that is not a superuser, as on a managed database, sees no rows and changes none, with no error ([why](runbook/index.md#before-you-start)).
 
 ## The steps in order
 
 1. Stop Hardcount, pick the backup, and get the server ready ([Before you restore](#before-you-restore)).
-2. [Restore](#restore) the backup. This marks the database as restored and pauses billing and dunning.
+2. [Restore](#restore) the backup. This marks the database as restored and pauses billing.
 3. [Bring the schema up to date](#bring-the-schema-up-to-date).
 4. [Check the restored database](#check-the-restored-database), before the catch-up writes to Stripe.
 5. [Run the catch-up](#run-the-catch-up), and acknowledge what it lists.
 6. [Start Hardcount](#start-hardcount), with the payment pages blocked and the calls that charge held.
 7. [Redo the changes made after the backup](#redo-the-changes-made-after-the-backup), and [handle what the catch-up listed](#handle-what-the-catch-up-listed).
-8. [Resume billing, then dunning](#resume-billing-then-dunning).
+8. [Resume billing](#resume-billing).
 
 A backup more than 26 days old cannot be caught up. The catch-up reads Stripe's events from 3 days before the backup, and Stripe lists events for 30 days, less a day of margin. Follow [Restore a backup older than 26 days](runbook/restore-old-backup.md) in place of step 5.
 
@@ -66,7 +66,7 @@ A backup more than 26 days old cannot be caught up. The catch-up reads Stripe's 
 
 ### From a dump
 
-`scripts/restore.sh` restores the dump in one transaction: either all of it is restored, or nothing changes. The same transaction marks the database as restored and pauses billing and dunning. It needs `pg_restore` and `psql` on the machine that runs it.
+`scripts/restore.sh` restores the dump in one transaction: either all of it is restored, or nothing changes. The same transaction marks the database as restored and pauses billing. It needs `pg_restore` and `psql` on the machine that runs it.
 
 1. Run it against the target database. Put your file's name in the last line.
 
@@ -102,7 +102,7 @@ A backup more than 26 days old cannot be caught up. The catch-up reads Stripe's 
 
 Restore with your provider's or your tool's own restore command. If it made a new instance, change `DATABASE_URL` and `APP_DATABASE_URL` to its address. Then, before anything else, mark the database as restored. On one VM, run `docker compose run --rm hardcount-api restore begin`; elsewhere, `hardcount restore begin`.
 
-**You see:** `Marked as restored at … by hardcount restore begin.`, the anchor line, and `Billing and dunning are paused. Hardcount will not start until you run 'hardcount restore catch-up'.` The anchor is the last time the restored data shows Hardcount running, a few seconds before the snapshot.
+**You see:** `Marked as restored at … by hardcount restore begin.`, the anchor line, and `Billing is paused. Hardcount will not start until you run 'hardcount restore catch-up'.` The anchor is the last time the restored data shows Hardcount running, a few seconds before the snapshot.
 
 It refuses, with exit code `2`, when a background job wrote to the database in the last minute: a copy of Hardcount still runs on it. Stop it (item 1), and run `restore begin` again. A copy that ran on the restored database also moved the anchor past the backup: pass the catch-up `--since` with a time three days before the backup. If the restore itself finished less than a minute ago, wait a minute and run it again.
 
@@ -145,7 +145,7 @@ WHERE status IN ('finalized', 'uncollectible')
 RETURNING id, invoice_number;
 ```
 
-**You see:** one row for each such invoice. Keep the list. If one of those charges took money, the payment is in Stripe, and [the catch-up](#run-the-catch-up) records it from Stripe's events. Billing stays paused until you resume it, so nothing charges these invoices before then. Before you [resume billing](#resume-billing-then-dunning), look up each invoice on the list in Stripe (search by the invoice's ID), and record a payment that the catch-up did not ([Mark an invoice paid](runbook/manual-interventions.md#mark-an-invoice-paid-offline-payment-received)).
+**You see:** one row for each such invoice. Keep the list. If one of those charges took money, the payment is in Stripe, and [the catch-up](#run-the-catch-up) records it from Stripe's events. Billing stays paused until you resume it, so nothing charges these invoices before then. Before you [resume billing](#resume-billing), look up each invoice on the list in Stripe (search by the invoice's ID), and record a payment that the catch-up did not ([Mark an invoice paid](runbook/manual-interventions.md#mark-an-invoice-paid-offline-payment-received)).
 
 ## Check the restored database
 
@@ -197,7 +197,7 @@ Elsewhere, run `hardcount restore catch-up` with the server's settings, which in
 2. reads every Stripe payment, refund, dispute and saved card from 72 hours before the anchor, and applies them, oldest first, as Stripe's webhooks would have;
 3. lists what it must not apply. That is a payment whose invoice the restore lost or left as a draft, a refund that would refund or reverse tax a second time, and an event it could not apply.
 
-**You see:** the anchor and the time it read events from, a line for each account, such as `hc_ten_… live: payment pages closed 1; events 37 (…): applied 12, already recorded 23, not this account's 2, held with a listed payment or refund 0`, and then `catch-up complete; billing and dunning are still paused`. Hardcount can start now.
+**You see:** the anchor and the time it read events from, a line for each account, such as `hc_ten_… live: payment pages closed 1; events 37 (…): applied 12, already recorded 23, not this account's 2, held with a listed payment or refund 0`, and then `catch-up complete; billing is still paused`. Hardcount can start now.
 
 If it stops, its exit code says what to do. Running it again is safe: an event already applied is not applied twice.
 
@@ -216,7 +216,7 @@ Test-mode accounts never stop it: their problems are reported only.
 2. For an event listed as `failed:`, run the catch-up again first: one that failed for a moment applies then. A `payment_intent.succeeded` that fails on every run is a payment Hardcount did not record: handle it as a listed payment before you acknowledge it.
 3. Run it again with `--acknowledge` and the id of each listed payment (`pi_…`), refund (`re_…`) and event (`evt_…`), such as `restore catch-up --acknowledge pi_… --acknowledge re_…`. Pass the same `--stripe-key` flags as before, if you used any. An acknowledged payment or refund is recorded with no change. An acknowledged event is tried once more, and recorded without being applied only if it fails again.
 
-**You see:** each listed line ends with `acknowledged`, then `catch-up complete; billing and dunning are still paused`.
+**You see:** each listed line ends with `acknowledged`, then `catch-up complete; billing is still paused`.
 
 **A key for this run only.** `--stripe-key <account>:<live|test>=@<file>` reads a Stripe secret key of that mode from a file, and uses it for this run without saving it. Use it for exit `4`, and for an account that connected Stripe, or changed its key, after the backup. The catch-up reads only the accounts the restored database has keys for, and says nothing of the others.
 
@@ -263,7 +263,7 @@ DELETE FROM stripe_provider_credentials WHERE tenant_id = 'hc_ten_…' AND livem
 
    Elsewhere, use your Hardcount address followed by `/health/ready`.
 
-   **You see:** perhaps a few `502` lines while it starts, then `"status":"ok"`. Billing and dunning are still paused: `SELECT role, paused_by FROM leader_status WHERE role IN ('billing', 'dunning');` shows `restore` on both.
+   **You see:** perhaps a few `502` lines while it starts, then `"status":"ok"`. Billing is still paused: `SELECT role, paused_by FROM leader_status WHERE role = 'billing';` shows `restore`.
 5. **Save each key you gave the catch-up with `--stripe-key`.** Hardcount still holds the account's old key, or none, so its charges fail. In that account's dashboard, open **Settings → Payments** and save the current keys. An account that connected Stripe after the backup has no connection in the restored database: connect it again as in [Connect Stripe](../production-one-vm.md#6-connect-stripe). That gives its webhook a new address, so change its endpoint in Stripe too.
 
 ### Queued emails and webhooks
@@ -274,9 +274,9 @@ The safe default: leave the rows `pending`, and accept a few duplicates. Webhook
 
 ## Redo the changes made after the backup
 
-The restore removed every change made after the backup time. Make them again while billing and dunning are paused, in this order:
+The restore removed every change made after the backup time. Make them again while billing is paused, in this order:
 
-1. **First, what stops a payment:** an invoice voided, written off or marked paid outside Stripe after the backup. Until you redo it, its payment link takes payment again, and dunning would retry it. If you kept the old database, the audit log query in step 5 finds them.
+1. **First, what stops a payment:** an invoice voided, written off or marked paid outside Stripe after the backup. Until you redo it, its payment link takes payment again. If you kept the old database, the audit log query in step 5 finds them.
 2. **What the catch-up listed:** handle each line you copied, as [Handle what the catch-up listed](#handle-what-the-catch-up-listed) says. Creating a subscription or an invoice again bills it and charges the card, so a listed payment's credit must exist before your app or your team repeats anything for its customer.
 3. **End the holds** of [Start Hardcount](#start-hardcount). Unblock the payment pages (with the one-VM Caddy, remove the `respond` line and reload Caddy), let your app make its calls again, and let your team back into the dashboard. Customers can then use the card links you sent.
 4. **Your app's calls.** Have your app send again every usage event it sent after the backup time, with the same `idempotency_key`: Hardcount counts each key once, and an event that is not sent again is not billed. Then have it repeat its other calls. The IDs it saved for objects created after the backup no longer exist.
@@ -321,7 +321,7 @@ Each line names a refund made after the backup, of a payment the restored databa
   - `refund.created`, `refund.updated`, `refund.failed`, `charge.refund.updated`: if the refund's metadata has `hardcount_cn_id`, follow [Refunds a restore's catch-up did not apply](runbook/restore-listed-refunds.md#fix). Otherwise follow [A refund made in Stripe](runbook/refund-made-in-stripe.md).
   - `charge.dispute.created`, `charge.dispute.updated`, `charge.dispute.closed`: see [Card disputes](runbook/card-disputes.md).
 
-## Resume billing, then dunning
+## Resume billing
 
 1. **Resume billing.** If it was paused before the backup for another reason, leave it paused until you know why someone paused it.
 
@@ -342,14 +342,7 @@ Each line names a refund made after the backup, of a payment the restored databa
    ```
 
    **You see:** `last_tick_age_s` starts again from a few seconds when the run ends, and `due` falls to 0. `1 hour` is the default invoice grace, `INVOICE_GRACE_PERIOD`: use your value if you set one. A subscription whose billing fails stays counted: see [Subscriptions whose billing is failing](runbook/billing-failing.md). If nothing changes, see [A background job is stuck](runbook/background-job-stuck.md).
-3. **Resume dunning,** which retries the failed payments that are due. Leave it paused if it was paused before the backup for another reason.
 
-   ```sql
-   SELECT leader_unpause('dunning');
-   SELECT role, paused_at IS NOT NULL AS paused FROM leader_status WHERE role IN ('billing', 'dunning');
-   ```
-
-   **You see:** `t`, then `paused` is `f` on both rows.
-4. **Turn the nightly backup on again**, if you turned it off: `sudo mv ~/hardcount-backup /etc/cron.d/`.
+3. **Turn the nightly backup on again**, if you turned it off: `sudo mv ~/hardcount-backup /etc/cron.d/`.
 
 **Next:** [Health checks, alerts and logs](runbook/monitoring.md).

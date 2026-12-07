@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gethardcount/hardcount/internal/dunning"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/payment"
 )
@@ -22,7 +21,6 @@ func TestOutboxSender_SatisfiesAllInterfaces(t *testing.T) {
 	var s *OutboxSender
 	var (
 		_ invoice.EmailSender        = s
-		_ dunning.EmailNotifier      = s
 		_ payment.EmailReceipt       = s
 		_ payment.EmailPaymentFailed = s
 	)
@@ -54,9 +52,7 @@ func TestOutboxMessage_EveryPayloadKeyIsClassified(t *testing.T) {
 	keptAfterSend := map[string]bool{
 		"to": true, "cc": true, "customer_name": true, "invoice_number": true, "invoice_id": true,
 		"credit_note_number": true, "amount_cents": true, "currency": true,
-		"attempt_number": true, "max_attempts": true,
-		"next_retry_date": true, "reason": true, "failure_reason": true,
-		"escalation_outcome": true, "operator_note": true, "inviter_email": true,
+		"reason": true, "operator_note": true, "inviter_email": true,
 		"tenant_name": true, "invoice_written_off": true,
 		"invitee_has_account": true,
 		// A top-up's credit amount and validity, the credit a note on a
@@ -64,9 +60,8 @@ func TestOutboxMessage_EveryPayloadKeyIsClassified(t *testing.T) {
 		// facts, no link or token.
 		"credit_cents": true, "credit_valid_days": true, "credit_taken_back_cents": true,
 		"returned_by_bank": true,
-		// A yes/no on which warning copy was sent (#966): no link, no token.
-		"card_needs_replacing": true,
-		"decline_ask":          true,
+		// Which payment-failed copy was sent: no link, no token.
+		"decline_ask": true,
 	}
 	scrubbed := map[string]bool{}
 	for _, k := range scrubbedPayloadKeys {
@@ -88,7 +83,7 @@ func TestOutboxMessage_EveryPayloadKeyIsClassified(t *testing.T) {
 	}
 	// Keys the readers of sent rows depend on; scrubbing one breaks the
 	// invoice timeline or the Sent-emails panel.
-	for _, k := range []string{"to", "invoice_number", "attempt_number", "trigger"} {
+	for _, k := range []string{"to", "invoice_number", "trigger"} {
 		if scrubbed[k] {
 			t.Errorf("%q is read from sent rows and must not be scrubbed", k)
 		}

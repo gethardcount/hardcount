@@ -87,7 +87,6 @@ func TestOverviewResponse_JSONShape(t *testing.T) {
 		UsageBilledByCurrency: []CurrencyAmount{{Currency: "USD", AmountCents: 2_000_00}},
 		PaidInvoices:          156,
 		OpenInvoices:          12,
-		DunningActive:         2,
 		UsageEvents:           12_345,
 	}
 
@@ -106,7 +105,7 @@ func TestOverviewResponse_JSONShape(t *testing.T) {
 		"revenue", "revenue_prev", "outstanding_by_currency", "credit_balance_by_currency",
 		"credit_sold_by_currency", "usage_billed_by_currency",
 		"paid_invoices", "open_invoices",
-		"dunning_active", "refunds_needing_attention", "usage_events",
+		"refunds_needing_attention", "usage_events",
 	}
 	for _, field := range expected {
 		if _, ok := m[field]; !ok {
