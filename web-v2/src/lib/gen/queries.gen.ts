@@ -7749,10 +7749,11 @@ export const getCollectInvoicePaymentUrl = (id: string,) => {
  *
  * A paid invoice sends the `invoice.paid` webhook event (and
  * `payment.succeeded` for a card payment). A payment Stripe is still
- * processing answers 200 with `payment_status: processing`. A declined
- * card answers 402; the invoice's `payment_status` becomes `failed`,
- * `payment.failed` is sent and the customer is emailed. Check
- * `payment_status` on the returned invoice.
+ * processing answers 200 with `payment_status: processing`: check
+ * `payment_status` on the returned invoice. A declined card answers
+ * 402; the invoice's `payment_status` becomes `failed`,
+ * `payment.failed` is sent and the customer is emailed, except for a
+ * top-up.
  *
  * A top-up (`billing_reason` `topup`) is charged here while it is a
  * draft. No credit balance is applied to it: it is what buys credit.
