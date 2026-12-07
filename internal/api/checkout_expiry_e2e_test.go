@@ -18,7 +18,7 @@ import (
 // An invoice's open Checkout page is expired at Stripe once the invoice stops
 // asking for that money. Recording an offline payment, or issuing a credit
 // note that lowers what an unpaid invoice asks for, expires the open session
-// after its commit, as a void and a write-off do.
+// after its commit, as a void does.
 func TestE2E_CheckoutPageExpiresWhenTheInvoiceStopsAsking(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	// The hosted page takes payment only with these addresses set.

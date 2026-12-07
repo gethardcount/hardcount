@@ -169,8 +169,8 @@ moment: 0 when credit or a credit note covered the rest.
 
 Someone recorded a payment made outside Hardcount, such as a bank transfer
 or a cheque. `recovered_from` is the status the invoice was paid from:
-`finalized`, `uncollectible`, or `draft` for a top-up, which the payment
-numbered and issued.
+`finalized`; `uncollectible`, for an invoice written off on v0.12.0 or
+earlier; or `draft` for a top-up, which the payment numbered and issued.
 
 **Also in `data`:** `recovered_from`.
 
@@ -224,67 +224,6 @@ numbered and issued.
     "recovered_from": "uncollectible"
   },
   "event_type": "invoice.payment_recorded",
-  "id": "hc_whevt_golden"
-}
-```
-
-</details>
-
-### `invoice.marked_uncollectible`
-
-An invoice was written off as bad debt.
-
-**Also in `data`:** nothing.
-
-<details>
-<summary>Example message</summary>
-
-```json
-{
-  "created_at": "2026-10-01T12:00:00Z",
-  "data": {
-    "invoice": {
-      "amount_due_cents": 0,
-      "amount_paid_cents": 10825,
-      "billing_period_end": "2026-10-01T12:00:00Z",
-      "billing_period_start": "2026-09-01T12:00:00Z",
-      "billing_reason": "subscription_cycle",
-      "billing_timezone": "UTC",
-      "created_at": "2026-10-01T12:00:00Z",
-      "credits_applied_cents": 0,
-      "currency": "USD",
-      "customer_id": "hc_cus_golden",
-      "discount_cents": 0,
-      "due_at": "2026-10-01T12:00:00Z",
-      "id": "hc_inv_golden",
-      "invoice_number": "HC-000042",
-      "issued_at": "2026-10-01T12:00:00Z",
-      "metadata": {
-        "order": "A-1"
-      },
-      "net_payment_term_days": 0,
-      "paid_at": "2026-10-01T12:01:00Z",
-      "paid_out_of_band": false,
-      "payment_card_brand": "visa",
-      "payment_card_last4": "4242",
-      "payment_status": "succeeded",
-      "status": "paid",
-      "stripe_payment_intent_id": "pi_golden",
-      "subscription_id": "hc_sub_golden",
-      "subtotal_cents": 10000,
-      "tax_amount_cents": 825,
-      "tax_country": "US",
-      "tax_inclusive": false,
-      "tax_name": "Sales tax",
-      "tax_provider": "manual",
-      "tax_rate": 8.25,
-      "tax_status": "ok",
-      "tenant_id": "hc_ten_golden",
-      "total_amount_cents": 10825,
-      "updated_at": "2026-10-01T12:01:00Z"
-    }
-  },
-  "event_type": "invoice.marked_uncollectible",
   "id": "hc_whevt_golden"
 }
 ```
@@ -502,6 +441,8 @@ it, because the customer saw it there and can try again.
 ### `payment.duplicate_charge`
 
 A second charge succeeded on an invoice that was already paid. Refund it.
+This includes a card charge whose result was not known when someone
+recorded a payment made outside Hardcount.
 
 The invoice's `stripe_payment_intent_id` is the other charge, the one
 Hardcount recorded on the paid invoice. It is left out when Hardcount
@@ -707,9 +648,10 @@ or none.
 
 ### `payment.received_on_voided_invoice`
 
-Money arrived for a voided invoice. Refund it. The invoice is as it was
-when the charge arrived: its `stripe_payment_intent_id` may be this charge,
-an earlier one, or none.
+Money arrived for a voided invoice. Refund it. This includes a card charge
+whose result was not known when the invoice was voided. The invoice is as
+it was when the charge arrived: its `stripe_payment_intent_id` may be this
+charge, an earlier one, or none.
 
 **Also in `data`:** `incoming_payment_intent_id`, `captured_cents`.
 

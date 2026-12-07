@@ -283,3 +283,12 @@ The hosted invoice page is the one public payment page this decision covers.
 The written-off notice in the dashboard no longer emails a card link from the
 invoice: it offers the customer's page, whose **Add payment method** emails or
 copies one.
+
+## Amendment 2026-12-07: invoices are no longer written off
+
+The write-off route (`POST /v1/invoices/{id}/mark-uncollectible`), its
+dashboard action and the `invoice.marked_uncollectible` event are removed;
+migration 00280 takes the event off webhook endpoints. Nothing moves an
+invoice to `uncollectible` now. An invoice written off on v0.12.0 or earlier
+keeps its status and can still be paid or voided, so the rules above for it
+stay in force. To stop collecting an invoice, void it.

@@ -1070,7 +1070,7 @@ func TestClassify_AmountBelowMinimum(t *testing.T) {
 
 // TestUnconfirmedWithAPaymentIntentKeepsTheWaitingCopy: a charge that is
 // being confirmed resolves itself, so the notice says to wait and offers no
-// write-off.
+// action.
 func TestUnconfirmedWithAPaymentIntentKeepsTheWaitingCopy(t *testing.T) {
 	confirming := domain.Invoice{
 		Status:                domain.InvoiceFinalized,
@@ -1090,7 +1090,7 @@ func TestUnconfirmedWithAPaymentIntentKeepsTheWaitingCopy(t *testing.T) {
 		t.Error("a resolvable charge should still tell the operator to wait")
 	}
 	if len(att.Actions) != 0 {
-		t.Errorf("a charge that resolves itself must not offer a write-off, got %+v", att.Actions)
+		t.Errorf("a charge that resolves itself must offer no action, got %+v", att.Actions)
 	}
 	if !strings.Contains(att.Detail, "Check the payment in Stripe") {
 		t.Errorf("detail must keep the stuck-for-hours advice, got %q", att.Detail)

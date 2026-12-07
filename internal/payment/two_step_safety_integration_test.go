@@ -209,38 +209,10 @@ func TestTwoStep_Reconciler_CancelRefused_DoesNotEndTheAttempt(t *testing.T) {
 	r.assertPaidAndHoldFreed(inv.ID, pi.id)
 }
 
-// An unclear charge Stripe can never be asked about (the key revoked) can be
-// written off: the exit the sweep's error names.
-func TestTwoStep_UnclearCharge_StripeRefusesForGood_WriteOffIsTheExit(t *testing.T) {
-	r := newSHRig(t, "TS Unclear Write Off")
-	inv := r.seed("INV-TS-UNCLEARWO")
-	r.fake.queueConfirm(fakeMode{kind: fakeSave500})
-	if _, err := r.chargeAs(r.ctx, autoCharge, inv.ID, "pm_card_1"); err == nil {
-		t.Fatal("want the 500")
-	}
-	r.fake.setCustomer(stripeCustomerOf(inv), "auth")
-	r.ageHold(inv.ID, staleSweepAge)
-	r.ageUpdated(inv.ID, 5*time.Minute)
-	_ = r.run()
-	if got := r.get(inv.ID); got.PaymentStatus != domain.PaymentUnknown {
-		t.Fatalf("setup: %s, want unknown (Stripe cannot be asked)", got.PaymentStatus)
-	}
-	if _, err := r.invSvc.MarkUncollectible(r.ctx, r.tenantID, inv.ID); err != nil {
-		t.Fatalf("write-off of an unclear charge Stripe cannot be asked about: %v, want allowed", err)
-	}
-	// Stripe answers again later: the payment it took settles the write-off.
-	r.fake.setCustomer(stripeCustomerOf(inv), "")
-	r.ageUpdated(inv.ID, 5*time.Minute)
-	r.runClean()
-	if got := r.get(inv.ID); got.Status != domain.InvoicePaid {
-		t.Fatalf("after Stripe answered: %s, want paid (uncollectible → paid)", got.Status)
-	}
-}
-
 // The charge's PaymentIntent is not in the tenant's Stripe account any more
 // (the account was switched): a refusal that will not heal. The invoice stays
 // unknown on it, so nothing charges it again, the check is stamped so it
-// rotates, and write-off is the exit.
+// rotates, and void is the exit.
 func TestUnknown_PaymentIntentGoneFromAccount_KeptAndStamped(t *testing.T) {
 	r := newSHRig(t, "SH PI Gone")
 	inv := r.seed("INV-SH-PIGONE")
@@ -260,8 +232,8 @@ func TestUnknown_PaymentIntentGoneFromAccount_KeptAndStamped(t *testing.T) {
 	if _, err := r.chargeAs(r.ctx, autoCharge, inv.ID, "pm_card_1"); !errors.Is(err, errNotClaimed) {
 		t.Errorf("a charge on the unknown invoice: err = %v, want its claim refused", err)
 	}
-	if _, err := r.invSvc.MarkUncollectible(r.ctx, r.tenantID, inv.ID); err != nil {
-		t.Fatalf("write-off: %v, want allowed (the exit when Stripe can never answer)", err)
+	if _, err := r.invSvc.Void(r.ctx, r.tenantID, inv.ID); err != nil {
+		t.Fatalf("void: %v, want allowed (the exit when Stripe can never answer)", err)
 	}
 }
 

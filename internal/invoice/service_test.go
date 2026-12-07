@@ -1006,11 +1006,6 @@ func (c *captureAuditInvoice) Log(_ context.Context, _, action, resourceType, re
 	return nil
 }
 
-// TestMarkUncollectible_ReversesUpstreamTaxTransaction mirrors the
-// void path: finalize commits a tax_transaction; marking the invoice
-// uncollectible must reverse it so the authority's records stop
-// reporting the tax as collected. Stripe Tax docs explicitly mention
-// both void and uncollectible.
 func TestVoid_PartialTaxReversalAfterPriorCreditNote(t *testing.T) {
 	// Bug #5 regression: a finalized-unpaid invoice that already had a credit
 	// note issued (which reversed its own tax slice via ModePartial) must, on
@@ -1110,76 +1105,12 @@ func TestVoid_CreditApplied_TaxNotUnderReversed(t *testing.T) {
 	}
 }
 
-// TestMarkUncollectible_DoesNotReverseTax is the ADR-111 decision, inverted
-// from the test it replaces.
-//
-// A write-off changes who PAID, not what was SOLD, so it has no tax leg. The
-// old test asserted the opposite and passed for months — the behaviour it
-// pinned shipped a machine-driven under-remit: park an invoice, write it off
-// (its only legal exit), the reversal fires, then the ADR-108 search finds the
-// charge succeeded and settles it PAID with its tax un-reported.
-//
-// The negative control below is the load-bearing half: VOID must still
-// reverse. Without it, a fix that simply disabled reverseInvoiceTax entirely
-// would pass — and that would strand real tax on annulled sales.
-func TestMarkUncollectible_DoesNotReverseTax(t *testing.T) {
-	store := newMemStore()
-	svc := NewService(store, nil, newMemNumberer())
-	rev := &fakeTaxReverser{}
-	svc.SetTaxReverser(rev)
-	ctx := context.Background()
-
-	seed := func() string {
-		inv, _ := svc.Create(ctx, "t1", CreateInput{
-			CustomerID: "c", SubscriptionID: "s",
-			BillingPeriodStart: time.Now(), BillingPeriodEnd: time.Now().AddDate(0, 1, 0),
-		})
-		if _, err := svc.Finalize(ctx, "t1", inv.ID); err != nil {
-			t.Fatalf("finalize: %v", err)
-		}
-		stale := store.invoices[inv.ID]
-		stale.TaxTransactionID = "tx_committed_at_finalize"
-		store.invoices[inv.ID] = stale
-		return inv.ID
-	}
-
-	writtenOff := seed()
-	if _, err := svc.MarkUncollectible(ctx, "t1", writtenOff); err != nil {
-		t.Fatalf("MarkUncollectible: %v", err)
-	}
-	if len(rev.calls) != 0 {
-		t.Fatalf("a write-off reversed tax (%d calls) — it has no tax leg; the sale still happened and the tax was correctly reported (ADR-111)", len(rev.calls))
-	}
-
-	// Negative control: void DOES reverse — the supply is annulled.
-	voided := seed()
-	if _, err := svc.Void(ctx, "t1", voided); err != nil {
-		t.Fatalf("Void: %v", err)
-	}
-	if len(rev.calls) != 1 {
-		t.Fatalf("VOID reversal calls: got %d want 1 — voiding annuls the supply and must still reverse", len(rev.calls))
-	}
-	if rev.calls[0].OriginalTransactionID != "tx_committed_at_finalize" {
-		t.Errorf("OriginalTransactionID: got %q", rev.calls[0].OriginalTransactionID)
-	}
-	if rev.calls[0].Mode != tax.ReversalModeFull {
-		t.Errorf("Mode: got %q want full", rev.calls[0].Mode)
-	}
-}
-
-// TestUncollectibleThenVoid_ReversesExactlyOnce keeps the DECISION of the
-// product-audit G1 regression it replaces — a written-off invoice that is later
-// voided must never double-reverse its tax (which would UNDER-remit output tax)
-// — and updates the mechanism.
-//
-// Before ADR-111 that took two reversal calls sharing an invoice-stable
-// reference, relying on Stripe to dedup them. Now the write-off has no tax leg
-// at all, so exactly one call is made and the guarantee is STRUCTURAL rather
-// than provider-dependent: there is no second call to dedup.
-//
-// The stable reference is still asserted, because it is what makes a RETRY of
-// the void-path reversal converge (RetryPendingTaxReversal re-drives it).
-func TestUncollectibleThenVoid_ReversesExactlyOnce(t *testing.T) {
+// TestVoid_WrittenOffInvoice_ReversesTaxOnce: voiding an invoice written off
+// before write-offs were removed reverses its tax once, under the
+// invoice-stable reference. A write-off never reversed tax (ADR-111), so the
+// void's is the only call, and the stable reference is what makes a retry
+// of it converge (RetryPendingTaxReversal re-drives it).
+func TestVoid_WrittenOffInvoice_ReversesTaxOnce(t *testing.T) {
 	store := newMemStore()
 	svc := NewService(store, nil, newMemNumberer())
 	rev := &fakeTaxReverser{}
@@ -1198,14 +1129,8 @@ func TestUncollectibleThenVoid_ReversesExactlyOnce(t *testing.T) {
 	stale.TotalAmountCents = 11000
 	stale.AmountDueCents = 11000
 	stale.AmountPaidCents = 0
+	stale.Status = domain.InvoiceUncollectible
 	store.invoices[inv.ID] = stale
-
-	if _, err := svc.MarkUncollectible(ctx, "t1", inv.ID); err != nil {
-		t.Fatalf("MarkUncollectible: %v", err)
-	}
-	if len(rev.calls) != 0 {
-		t.Fatalf("the write-off reversed tax (%d calls) — ADR-111: no tax leg", len(rev.calls))
-	}
 
 	if _, err := svc.Void(ctx, "t1", inv.ID); err != nil {
 		t.Fatalf("Void of an uncollectible invoice should be allowed: %v", err)
@@ -1218,49 +1143,6 @@ func TestUncollectibleThenVoid_ReversesExactlyOnce(t *testing.T) {
 	}
 	if rev.calls[0].OriginalTransactionID != "tx_committed" {
 		t.Errorf("OriginalTransactionID: got %q want tx_committed", rev.calls[0].OriginalTransactionID)
-	}
-}
-
-// TestMarkUncollectible_WritesAudit locks in the audit row of a write-off,
-// so Activity shows the transition. It is written in the service, so every
-// caller gets it. The store queues invoice.marked_uncollectible
-// (TestMarkUncollectible_ProcessStopsAfterCommit_EventIsQueued).
-func TestMarkUncollectible_WritesAudit(t *testing.T) {
-	svc := NewService(newMemStore(), nil, newMemNumberer())
-	audit := &captureAuditInvoice{}
-	svc.SetAuditLogger(audit)
-	ctx := context.Background()
-
-	inv, _ := svc.Create(ctx, "t1", CreateInput{
-		CustomerID: "c", SubscriptionID: "s",
-		BillingPeriodStart: time.Now(), BillingPeriodEnd: time.Now().AddDate(0, 1, 0),
-	})
-	if _, err := svc.Finalize(ctx, "t1", inv.ID); err != nil {
-		t.Fatalf("finalize: %v", err)
-	}
-
-	out, err := svc.MarkUncollectible(ctx, "t1", inv.ID)
-	if err != nil {
-		t.Fatalf("MarkUncollectible: %v", err)
-	}
-	if out.Status != domain.InvoiceUncollectible {
-		t.Errorf("status: got %q, want uncollectible", out.Status)
-	}
-	// Three rows — the fixture builds the invoice THROUGH the service, and
-	// both of its steps are audited paths in their own right: Create emits the
-	// manual-create row (ADR-090, replacing the middleware catch-all's guess),
-	// Finalize the canonical finalize row. MarkUncollectible's row is the LAST.
-	if len(audit.entries) != 3 {
-		t.Fatalf("audit entries: got %d, want 3 (create + finalize + marked_uncollectible)", len(audit.entries))
-	}
-	if a := audit.entries[0]; a.action != string(domain.AuditActionCreate) {
-		t.Errorf("first audit action: got %v, want create", a.action)
-	}
-	if a := audit.entries[1]; a.action != string(domain.AuditActionFinalize) {
-		t.Errorf("second audit action: got %v, want finalize", a.action)
-	}
-	if a := audit.entries[2]; a.metadata["action"] != "marked_uncollectible" {
-		t.Errorf("audit metadata.action: got %v, want marked_uncollectible", a.metadata["action"])
 	}
 }
 
@@ -1314,12 +1196,13 @@ func TestRecordOfflinePayment(t *testing.T) {
 		}
 	})
 
-	t.Run("uncollectible → paid (Stripe recovery)", func(t *testing.T) {
+	t.Run("uncollectible → paid (written off before write-offs were removed)", func(t *testing.T) {
 		svc, _ := mkSvc()
 		inv := mkFinalized(svc)
-		if _, err := svc.MarkUncollectible(ctx, "t1", inv.ID); err != nil {
-			t.Fatalf("setup mark uncollectible: %v", err)
-		}
+		store := svc.store.(*memStore)
+		writtenOff := store.invoices[inv.ID]
+		writtenOff.Status = domain.InvoiceUncollectible
+		store.invoices[inv.ID] = writtenOff
 		out, err := svc.RecordOfflinePayment(ctx, "t1", inv.ID, "")
 		if err != nil {
 			t.Fatalf("RecordOfflinePayment from uncollectible: %v", err)

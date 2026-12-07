@@ -181,8 +181,7 @@ export function invoiceShowsCollect(inv: InvoiceMoneyInput, hasPaymentMethod: bo
 
 /**
  * Open with no payment succeeded or processing. An unclear charge ('unknown':
- * Stripe has not confirmed it yet) still awaits payment, and Mark
- * uncollectible is the one action the server allows on it.
+ * Stripe has not confirmed it yet) still awaits payment.
  */
 export function invoiceAwaitingPayment(inv: InvoiceMoneyInput): boolean {
   return inv.status === 'finalized' &&

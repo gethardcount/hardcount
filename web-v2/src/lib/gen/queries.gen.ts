@@ -7480,6 +7480,13 @@ export const getVoidInvoiceUrl = (id: string,) => {
  *
  * A paid invoice cannot be voided: issue a credit note instead. The
  * route takes no body.
+ *
+ * An invoice whose payment is `unknown` (a card charge Stripe has not
+ * answered) can be voided once that charge's hold on the invoice has
+ * ended, 5 minutes after it began; until then the call answers
+ * `409 payment_in_flight`. If that charge succeeds later, it does not
+ * pay the invoice: Hardcount flags it with
+ * `payment.received_on_voided_invoice`, for you to refund.
  * @summary Void an invoice
  */
 export const voidInvoice = async (id: string, options?: RequestInit): Promise<Invoice> => {
@@ -7542,97 +7549,6 @@ export const useVoidInvoice = <TError = InvalidBodyResponse | UnauthorizedRespon
       return useMutation(getVoidInvoiceMutationOptions(options), queryClient);
     }
 
-export const getMarkInvoiceUncollectibleUrl = (id: string,) => {
-
-
-
-
-  return `/v1/invoices/${id}/mark-uncollectible`
-}
-
-/**
- * Moves a `finalized` invoice to `uncollectible` (a bad-debt write-off).
- * Hardcount stops collecting it: the automatic charge leaves it alone.
- * The invoice can still be paid later, for example with
- * `POST /v1/invoices/{id}/record-payment`. Tax is not reversed. The
- * route takes no body.
- *
- * Fires the `invoice.marked_uncollectible` webhook event.
- *
- * Asks Stripe to expire any Checkout session still open for the
- * invoice. If Stripe refuses or cannot be reached, the session stays
- * payable until it expires, at most an hour after it opened.
- *
- * A cancel of its subscription does not change it.
- *
- * An invoice whose payment is `unknown` (a charge whose answer from
- * Stripe was unclear) can be written off once that charge is no longer
- * being sent, a few minutes after it started; until then the call
- * answers `409 payment_in_flight`. If the charge did succeed, the
- * invoice is still marked paid when Hardcount reads the payment from
- * Stripe or its event arrives.
- * @summary Write off an invoice as uncollectible
- */
-export const markInvoiceUncollectible = async (id: string, options?: RequestInit): Promise<Invoice> => {
-
-  return orvalClient<Invoice>(getMarkInvoiceUncollectibleUrl(id),
-  {
-    ...options,
-    method: 'POST'
-
-
-  }
-);}
-
-
-
-
-
-export const getMarkInvoiceUncollectibleMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof markInvoiceUncollectible>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof markInvoiceUncollectible>>, TError,{id: string}, TContext> => {
-
-const mutationKey = ['markInvoiceUncollectible'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof markInvoiceUncollectible>>, {id: string}> = (props) => {
-          const {id} = props ?? {};
-
-          return  markInvoiceUncollectible(id,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type MarkInvoiceUncollectibleMutationResult = NonNullable<Awaited<ReturnType<typeof markInvoiceUncollectible>>>
-
-    export type MarkInvoiceUncollectibleMutationError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse
-
-    /**
- * @summary Write off an invoice as uncollectible
- */
-export const useMarkInvoiceUncollectible = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof markInvoiceUncollectible>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof markInvoiceUncollectible>>,
-        TError,
-        {id: string},
-        TContext
-      > => {
-      return useMutation(getMarkInvoiceUncollectibleMutationOptions(options), queryClient);
-    }
-
 export const getRecordInvoicePaymentUrl = (id: string,) => {
 
 
@@ -7661,6 +7577,13 @@ export const getRecordInvoicePaymentUrl = (id: string,) => {
  * On a written-off invoice, read its `recovery_warning` first: it says
  * when the payment will not reconcile on its own. The payment is still
  * recorded.
+ *
+ * An invoice whose payment is `unknown` (a card charge Stripe has not
+ * answered) takes a payment once that charge's hold on the invoice has
+ * ended, 5 minutes after it began; until then the call answers
+ * `409 payment_in_flight`. If that charge succeeds later, it does not
+ * pay the invoice again: Hardcount flags it with
+ * `payment.duplicate_charge`, for you to refund.
  * @summary Record a payment made outside Stripe
  */
 export const recordInvoicePayment = async (id: string,

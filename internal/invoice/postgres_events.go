@@ -125,8 +125,8 @@ func (s *PostgresStore) mintPublicTokenTx(ctx context.Context, tx *sql.Tx, inv d
 }
 
 // statusChangedTx queues the event of a status flip on its transaction and
-// returns the invoice as tx leaves it: invoice.finalized (finalizedTx),
-// invoice.voided or invoice.marked_uncollectible. It reads the row again,
+// returns the invoice as tx leaves it: invoice.finalized (finalizedTx) or
+// invoice.voided. It reads the row again,
 // so the event shows what the caller's in-transaction writes did to it. A
 // void's tax reversal stamps the row after the commit, so the event never
 // carries that stamp.
@@ -143,8 +143,6 @@ func (s *PostgresStore) statusChangedTx(ctx context.Context, tx *sql.Tx, tenantI
 		return s.finalizedTx(ctx, tx, tenantID, inv)
 	case domain.InvoiceVoided:
 		err = s.enqueueInvoiceEventTx(ctx, tx, tenantID, domain.EventInvoiceVoided, inv, nil)
-	case domain.InvoiceUncollectible:
-		err = s.enqueueInvoiceEventTx(ctx, tx, tenantID, domain.EventInvoiceMarkedUncollectible, inv, nil)
 	default:
 		err = fmt.Errorf("statusChangedTx: no event for status %q", status)
 	}

@@ -18,7 +18,8 @@ func (r *recordingStopper) StopCollection(_ context.Context, _ string, inv domai
 	r.stopped = append(r.stopped, inv.ID)
 }
 
-// ExpireCheckoutSessions is a write-off's leg; these tests void.
+// ExpireCheckoutSessions is the leg of an offline payment and a credit note;
+// these tests void.
 func (*recordingStopper) ExpireCheckoutSessions(context.Context, string, domain.Invoice) {}
 
 // A committed void stops collection at Stripe, once (AfterVoid).

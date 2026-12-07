@@ -1152,8 +1152,8 @@ func (s *Service) reliefPrecheck(ctx context.Context, tenantID string, input Com
 	// Status gates. A paid top-up stays paid (void-of-paid is blocked), so
 	// these pre-tx reads cannot regress under us; the money inputs are frozen
 	// later by the grant row lock. An unpaid top-up is a draft that granted
-	// nothing. A top-up is never written off: it goes from draft to paid, and
-	// only a finalized invoice can be marked uncollectible.
+	// nothing. A top-up was never written off: it goes from draft to paid,
+	// and only a finalized invoice could be marked uncollectible.
 	switch {
 	case inv.Status == domain.InvoiceVoided:
 		return ctx, domain.Invoice{}, 0, errs.InvalidState("This top-up was withdrawn before it was paid, so it granted no credit to refund.")

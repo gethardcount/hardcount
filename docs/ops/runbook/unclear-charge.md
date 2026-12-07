@@ -33,9 +33,9 @@ Hardcount confirms only a PI that step 2 put on the invoice. So for the
 second or so that a charge takes, the invoice shows "Confirming payment"
 (`payment_unconfirmed`). Then it is paid, failed or processing.
 
-While the invoice is `unknown`, Hardcount refuses a void, an offline
-payment, a credit note, a second charge and **Pay** on the hosted invoice
-page. A write-off is allowed once no charge holds the invoice.
+While the invoice is `unknown`, Hardcount refuses a credit note, a second
+charge and **Pay** on the hosted invoice page. A void or an offline payment
+is refused while a charge holds the invoice, and allowed once none does.
 
 Where a charge stops decides what it leaves:
 
@@ -127,16 +127,20 @@ event arrives.
 
 ```sql
 SET app.bypass_rls = 'on';
-SELECT id, payment_status, stripe_payment_intent_id, provider_payment_status,
+SELECT id, status, payment_status, stripe_payment_intent_id, provider_payment_status,
        provider_synced_at, auto_charge_claimed_until, updated_at
 FROM invoices
 WHERE payment_status = 'unknown' AND stripe_payment_intent_id <> ''
   AND updated_at < now() - interval '1 hour'
+  AND NOT (status = 'voided'
+       AND payment_anomaly_payment_intent_id IS NOT DISTINCT FROM stripe_payment_intent_id)
 LIMIT 20;
 ```
 
 `provider_payment_status` is the PI's status at Stripe when the reconciler
-last read it, and `provider_synced_at` is when it last tried. The
+last read it, and `provider_synced_at` is when it last tried. A voided
+invoice whose charge was later flagged as money to refund stays `unknown`
+and is left out: its outcome is known. The
 reconciler's own log lines start with `reconcile:`; a PI it skips because it
 is still processing is logged at DEBUG only. A PI it cannot read logs
 `reconciler error` on each run, with
@@ -161,15 +165,23 @@ it again. Hardcount refuses to charge an invoice whose payment is `unknown`
    again as usual.
 3. **Stripe can never show the PI** (the key is revoked for good, or the
    account now uses another Stripe account), or the customer paid another
-   way: mark the invoice uncollectible.
-   - The write-off is allowed once no charge holds the invoice, 5 minutes
-     after the charge began. Until then it is refused with "A charge on
-     this invoice is being confirmed with Stripe"; try again a few minutes
-     later.
-   - It moves no money. A payment Stripe took still settles the invoice
-     later: it moves from uncollectible to paid.
-   - When Stripe can never show the PI, the reconciler still tries to read
-     it on each run, and logs a `reconciler error` line for it each time.
+   way. First, if the Stripe account can still be opened, look at the PI in
+   Stripe's own dashboard: if it succeeded, the money is there, and the
+   next run that can read it records it. Otherwise:
+   - The customer paid another way: **Record payment** on the invoice.
+   - Nothing was paid, and Stripe can never be asked: **Void invoice**.
+   - Both are allowed once no charge holds the invoice, 5 minutes after the
+     charge began. Until then they are refused with "A charge on this
+     invoice is being confirmed with Stripe"; try again a few minutes later.
+   - Neither moves money. If Stripe took the payment after all, it does not
+     pay the invoice: it is flagged for you to refund in Stripe,
+     `payment.received_on_voided_invoice` after a void (the reconciler or
+     the webhook finds it), `payment.duplicate_charge` after a recorded
+     payment (only the webhook can, since the invoice no longer names the
+     PI).
+   - After a void, while Stripe can never show the PI, the reconciler still
+     tries to read it on each run, and logs a `reconciler error` line for it
+     each time.
 **Verify:** the query above no longer returns the invoice, and the invoice
 no longer shows `payment_unconfirmed`.
 
@@ -182,8 +194,7 @@ so check it in Stripe."
 **Why:** Stripe has the payment and has not finished it. Card payments end
 within seconds; a payment method that settles later, such as a bank debit,
 can take days. While the payment is processing, Hardcount does not charge the
-invoice. Void, write-off and offline
-payment are refused. The payment's webhook ends the wait. Without one, the
+invoice. Void and offline payment are refused. The payment's webhook ends the wait. Without one, the
 reconciler reads the PaymentIntent on each scheduled run once the payment is
 30 minutes old, and records what Stripe said.
 

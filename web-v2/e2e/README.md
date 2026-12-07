@@ -41,7 +41,7 @@ the screen, and that the main things an operator does work end to end.
   Save & send), the Finalize confirmation's email line with Stripe connected
   (the Stripe connection and the server's email setting are set in the
   browser), a credit note before and
-  after an offline payment, void and write-off, and the credit notes page.
+  after an offline payment, a void, and the credit notes page.
   Each journey checks the dashboard and the customer's payment page against
   the API. The customer's page must wait for the account settings, and New
   invoice must then start at their payment terms: the browser holds the

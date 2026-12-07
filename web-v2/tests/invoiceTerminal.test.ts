@@ -158,7 +158,7 @@ test('payment predicates: collect, awaiting payment, in flight', () => {
   assert.equal(invoiceCanCollect({ ...open, status: 'draft', billing_reason: 'manual' }), false)
 
   // Awaiting payment: open, nothing succeeded or processing. An unclear charge
-  // (unknown) still awaits, and Mark uncollectible is the one action allowed.
+  // (unknown) still awaits.
   assert.equal(invoiceAwaitingPayment(open), true)
   assert.equal(invoiceAwaitingPayment({ ...open, payment_status: 'unknown' }), true)
   assert.equal(invoiceAwaitingPayment({ ...open, payment_status: 'processing' }), false)

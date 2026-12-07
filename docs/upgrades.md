@@ -99,6 +99,39 @@ Until step 2 is done, usage that LiteLLM sends is refused, and a gateway
 gets no answer from the gate: it serves or refuses as you set it to when
 Hardcount cannot answer.
 
+### Migration 00280: invoices are no longer written off
+
+Hardcount no longer marks an invoice uncollectible. **To stop collecting an
+invoice, void it; for a customer who paid another way, record the
+payment.** `POST /v1/invoices/{id}/mark-uncollectible` answers `404`, the
+invoice's page has no **Mark uncollectible**, and
+`invoice.marked_uncollectible` is no longer sent. If your own code calls the
+route, call `POST /v1/invoices/{id}/void` instead.
+
+Invoices written off before keep their `uncollectible` status and date. You
+can still void one or record a payment on it, and a card payment Stripe
+takes for one still pays it.
+
+**A card charge with no answer from Stripe** (payment status `unknown`) can
+now be voided or paid another way once the charge's 5-minute hold on the
+invoice ends; it could only be written off before. If Stripe took the
+payment after all, it is flagged for you to refund:
+`payment.received_on_voided_invoice` after a void,
+`payment.duplicate_charge` after a recorded payment.
+
+**The upgrade also** removes `invoice.marked_uncollectible` from each
+webhook endpoint's events, and switches off an endpoint left with none.
+`invoice.*` and `*` stay. To list the endpoints it changes, run on v0.12.0,
+as the database owner:
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT tenant_id, livemode, id, url, events
+FROM webhook_endpoints
+WHERE events ? 'invoice.marked_uncollectible'
+ORDER BY tenant_id, livemode, id;
+```
+
 ### Migration 00279: usage invoices are paid from credit only
 
 **No card is charged for an invoice a subscription's billing makes.** The
@@ -209,8 +242,9 @@ ORDER BY r.tenant_id, r.livemode, r.next_action_at;
 
 If your retry policy canceled the subscription or marked the invoice
 uncollectible at the end, do it by hand once you stop collecting one of
-these: **Cancel** on the subscription's page, **Mark uncollectible** on the
-invoice's page.
+these: **Cancel** on the subscription's page, **Void invoice** on the
+invoice's page (invoices are no longer written off:
+[Migration 00280](#migration-00280-invoices-are-no-longer-written-off)).
 
 **The upgrade also:**
 

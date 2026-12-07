@@ -426,7 +426,6 @@ var routeTable = map[routeKey]routeDecl{
 	{"POST", "/v1/invoices/{id}/disputes/{dispute_id}/record-loss"}:         needs(invoiceWrite).withAudit(explicit("creditnote.Service.TakeBackForLostDisputeTx (LogInTx)")),
 	{"POST", "/v1/invoices/{id}/finalize"}:                                  needs(invoiceWrite).withAudit(explicit("invoice.Service.Finalize (LogInTx)")),
 	{"POST", "/v1/invoices/{id}/line-items"}:                                needs(invoiceWrite).withAudit(explicit("invoice.Service.AddLineItem (LogInTx)")),
-	{"POST", "/v1/invoices/{id}/mark-uncollectible"}:                        needs(invoiceWrite).withAudit(explicit("invoice.Service.MarkUncollectible (Log)")),
 	{"GET", "/v1/invoices/{id}/payment-timeline"}:                           needs(invoiceRead),
 	{"GET", "/v1/invoices/{id}/unused-credit"}:                              needs(invoiceRead).withQuery("credit_cents"),
 	{"GET", "/v1/invoices/{id}/pdf"}:                                        needs(invoiceRead),

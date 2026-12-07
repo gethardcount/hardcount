@@ -65,15 +65,6 @@ test.describe('signed out', () => {
     await expect(page.getByText('invoice not found')).toHaveCount(0)
   })
 
-  test('a written-off invoice tells the customer who to contact', async ({ page }) => {
-    const { invoice } = await billedCustomer()
-    await api('POST', `/invoices/${invoice.id}/mark-uncollectible`)
-    await page.goto(`/invoice/${invoice.public_token}`)
-    await expect(page.getByText('This invoice is closed')).toBeVisible()
-    await expect(page.getByText(/Contact .+ to pay it\./)).toBeVisible()
-    await expect(page.getByText(/contact support/i)).toHaveCount(0)
-  })
-
   test('a reset or invite link with a dead code says the link is no longer valid, as the API does', async ({ page }) => {
     const answer = (path: RegExp) => page.waitForResponse(r => path.test(new URL(r.url()).pathname))
 

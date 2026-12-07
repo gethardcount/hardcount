@@ -49,7 +49,7 @@ A row has up to three lines, and its time sits on the right:
    - Two outcomes of one event share one title. The difference goes in the
      problem line or the meta line.
 3. **Money only when the event moves money, asks for it, or cancels money
-   owed** (a void or a write-off).
+   owed** (a void, or a write-off from v0.12.0 or earlier).
    - It goes right after the title, in the document's own currency.
    - The dashboard's one money formatter prints it: `$1,234.50`, `CA$12.00`.
      Never cents, never `¢`, never `12.00 CAD`.
@@ -71,7 +71,8 @@ A row has up to three lines, and its time sits on the right:
    person who has never seen the code understand it?
    - Write decline reasons about the cardholder, not to them: "Card declined:
      insufficient funds", not "Your card has insufficient funds."
-   - "Uncollectible" is the one word for an invoice written off as bad debt.
+   - "Uncollectible" is the one word for an invoice written off as bad debt
+     (on v0.12.0 or earlier).
 6. **One time rule.**
    - A row is dated at the instant the event happened. The dashboard shows
      it in the account's time zone.

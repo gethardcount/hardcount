@@ -97,14 +97,6 @@ const (
 	EventInvoiceFinalized = "invoice.finalized"
 	EventInvoicePaid      = "invoice.paid"
 	EventInvoiceVoided    = "invoice.voided"
-	// EventInvoiceMarkedUncollectible matches Stripe's event of the same name
-	// (https://docs.stripe.com/api/events/types#event_types-invoice.marked_uncollectible).
-	// It fires when POST /v1/invoices/{id}/mark-uncollectible moves an
-	// invoice to status=uncollectible.
-	// Subscribers should treat it as a bad-debt write-off: stop expecting
-	// payment, and leave the invoice out of receivables and revenue
-	// rollups.
-	EventInvoiceMarkedUncollectible = "invoice.marked_uncollectible"
 	// EventInvoicePaymentRecorded fires when an operator records an
 	// out-of-band payment (cheque, wire, cash). It is distinct from
 	// invoice.paid (collected by the engine through a PaymentIntent), so
@@ -223,7 +215,6 @@ var KnownWebhookEventTypes = map[string]bool{
 	EventInvoiceFinalized:               true,
 	EventInvoicePaid:                    true,
 	EventInvoiceVoided:                  true,
-	EventInvoiceMarkedUncollectible:     true,
 	EventInvoicePaymentRecorded:         true,
 	EventPaymentSucceeded:               true,
 	EventPaymentFailed:                  true,

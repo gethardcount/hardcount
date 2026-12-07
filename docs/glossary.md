@@ -163,7 +163,8 @@ follows.
   a one-off draft that is not a top-up; a subscription's draft keeps the lines billing gave it.
   Finalized: issued and owed. Paid. Void: canceled, as if the debt never
   existed (the API calls it `voided`). Uncollectible: written off as bad
-  debt, but kept for the records. [More](concepts/invoices.md#statuses)
+  debt on v0.12.0 or earlier, but kept for the records.
+  [More](concepts/invoices.md#statuses)
 - **usage invoice**: An invoice a subscription's billing makes, for a
   period's usage or at a cancel. It is paid from the customer's prepaid
   credit only: no card is charged for it, and what credit does not cover is
@@ -294,14 +295,12 @@ follows.
   when what is due changes.
   [More](ops/runbook/billing-failing.md), and
   [the decision](adr/119-billing-failure-record-keyed-to-the-due-instant.md)
-- **write-off**: Marking an invoice uncollectible. Hardcount stops collecting
-  it, but keeps it in the records. Nothing charges it again and its tax is
-  not reversed, but you can still record a payment made outside Stripe.
-  Hardcount asks Stripe to close a Checkout page still open for it; if Stripe
-  refuses, the page stays payable until it expires, at most an hour after
-  it opened. A cancel of its subscription leaves it as it is. An operator
-  writes an invoice off.
-  [More](concepts/invoices.md#how-an-invoice-changes), and
+- **write-off**: Marking an invoice uncollectible, which v0.12.0 and
+  earlier did. Hardcount stops collecting it, but keeps it in the records.
+  Nothing charges it again and its tax is not reversed, but you can still
+  record a payment made outside Stripe, or void it. To stop collecting an
+  invoice now, void it.
+  [More](upgrades.md#migration-00280-invoices-are-no-longer-written-off), and
   [the decision](adr/110-written-off-invoices-close-self-service-payment.md)
 
 ## Costs and margin

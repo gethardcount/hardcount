@@ -12,7 +12,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/email"
-	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
@@ -709,9 +708,8 @@ func TestStaleHold_LateRelease_KeepsTheOtherOwnersHold(t *testing.T) {
 
 // 11. Stripe will not answer: not connected for this mode, or the key
 // rejected. The invoice stays unknown on its PaymentIntent, so nothing charges
-// it; void and offline payment are refused; write-off is allowed (it moves no
-// money). Once Stripe answers, the payment it took settles the invoice, a
-// written-off one included (uncollectible → paid).
+// it. Once Stripe answers, the payment it took settles the invoice. (Void and
+// offline payment are its exits meanwhile: unclear_charge_exits_*.)
 func TestStaleHold_StripeCannotAnswer(t *testing.T) {
 	connected := func(on bool) func(f *fakeStripe, _ string) {
 		return func(f *fakeStripe, _ string) {
@@ -745,46 +743,14 @@ func TestStaleHold_StripeCannotAnswer(t *testing.T) {
 			}
 			r.assertNoSecondCharge(inv.ID)
 
-			if _, err := r.invSvc.Void(r.ctx, r.tenantID, inv.ID); !errors.Is(err, errs.ErrInvalidState) {
-				t.Errorf("void on an unclear charge: err = %v, want refused (its charge may have taken the money)", err)
-			}
-			if _, err := r.invSvc.RecordOfflinePayment(r.ctx, r.tenantID, inv.ID, "wire"); !errors.Is(err, errs.ErrInvalidState) {
-				t.Errorf("offline payment on an unclear charge: err = %v, want refused (the customer could pay twice)", err)
-			}
-			if _, err := r.invSvc.MarkUncollectible(r.ctx, r.tenantID, inv.ID); err != nil {
-				t.Fatalf("write-off on an unclear charge: %v, want allowed (it moves no money; the exit when Stripe cannot answer)", err)
-			}
-
-			// Stripe answers again: the payment it took settles the write-off.
+			// Stripe answers again: the payment it took settles the invoice.
 			tc.fix(r.fake, stripeCustomerOf(inv))
 			r.ageUpdated(inv.ID, 5*time.Minute)
 			r.exec(`UPDATE invoices SET provider_synced_at = NULL WHERE id = $1`, inv.ID)
 			r.runClean()
-			if got := r.get(inv.ID); got.Status != domain.InvoicePaid || got.StripePaymentIntentID != charged.id {
-				t.Fatalf("once Stripe answered: %s on %q, want paid on %q (uncollectible → paid)", got.Status, got.StripePaymentIntentID, charged.id)
-			}
+			r.assertPaidOnce(inv.ID, charged.id)
 		})
 	}
-
-	t.Run("written off, then the sweep finds the payment: uncollectible → paid", func(t *testing.T) {
-		r := newSHRig(t, "SH Written Off Then Found")
-		inv := r.seed("INV-SH-WO-FOUND")
-		charged := r.crashAfterCharge(inv, autoCharge, "")
-		r.ageHold(inv.ID, staleSweepAge)
-		if _, err := r.invSvc.MarkUncollectible(r.ctx, r.tenantID, inv.ID); err != nil {
-			t.Fatalf("write-off on an unclear charge: %v", err)
-		}
-		r.ageUpdated(inv.ID, 5*time.Minute)
-		r.runClean()
-		got := r.get(inv.ID)
-		if got.Status != domain.InvoicePaid || got.StripePaymentIntentID != charged.id {
-			t.Fatalf("after the sweep: %s with PI %q, want paid with %q (a write-off moves no money; the found payment settles it)",
-				got.Status, got.StripePaymentIntentID, charged.id)
-		}
-		if r.hold(inv.ID) != nil {
-			t.Error("hold kept after the payment was recorded")
-		}
-	})
 }
 
 // 12. A read that fails is a failed check, never "nothing at Stripe": the
@@ -1047,19 +1013,19 @@ func TestStaleHold_OneRunDrainsEveryPage(t *testing.T) {
 	}
 }
 
-// 19. The charge's payment still processing on a written-off invoice is
-// followed until it ends: the invoice stays unknown on it, the unknown sweep
-// keeps reading it, and when it succeeds (its webhook lost) the money is
-// recorded. The leftover hold is cleared meanwhile: it no longer watches
+// 19. The charge's payment still processing on a voided invoice is followed
+// until it ends: the invoice stays unknown on it, the unknown sweep keeps
+// reading it, and when it succeeds (its webhook lost) the money is flagged
+// to refund. The leftover hold is cleared meanwhile: it no longer watches
 // anything.
 func TestStaleHold_ProcessingTheInvoiceDoesNotFollow_KeptUntilItEnds(t *testing.T) {
-	t.Run("on a written-off invoice: followed, then recorded once it succeeds", func(t *testing.T) {
-		r := newSHRig(t, "SH Processing Written Off")
-		inv := r.seed("INV-SH-PROC-WO")
+	t.Run("on a voided invoice: followed, then flagged once it succeeds", func(t *testing.T) {
+		r := newSHRig(t, "SH Processing Voided")
+		inv := r.seed("INV-SH-PROC-VOID")
 		pi := r.crashAfterCharge(inv, autoCharge, "processing")
 		r.ageHold(inv.ID, staleSweepAge)
-		if _, err := r.invSvc.MarkUncollectible(r.ctx, r.tenantID, inv.ID); err != nil {
-			t.Fatalf("write-off of an unclear charge: %v", err)
+		if _, err := r.invSvc.Void(r.ctx, r.tenantID, inv.ID); err != nil {
+			t.Fatalf("void of an unclear charge: %v", err)
 		}
 		r.ageUpdated(inv.ID, 5*time.Minute)
 		r.runClean()
@@ -1072,11 +1038,11 @@ func TestStaleHold_ProcessingTheInvoiceDoesNotFollow_KeptUntilItEnds(t *testing.
 		r.exec(`UPDATE invoices SET provider_synced_at = NULL WHERE id = $1`, inv.ID)
 		r.runClean()
 		got := r.get(inv.ID)
-		if got.Status != domain.InvoicePaid || got.StripePaymentIntentID != pi.id {
-			t.Fatalf("after it succeeded: %s with PI %q, want paid with %q (uncollectible → paid)", got.Status, got.StripePaymentIntentID, pi.id)
+		if got.Status != domain.InvoiceVoided || got.PaymentAnomalyKind != domain.EventPaymentReceivedOnVoidedInvoice {
+			t.Fatalf("after it succeeded: %s, anomaly %q; want voided with %s", got.Status, got.PaymentAnomalyKind, domain.EventPaymentReceivedOnVoidedInvoice)
 		}
 		if r.hold(inv.ID) != nil {
-			t.Error("hold kept after the payment was recorded")
+			t.Error("hold kept after the payment was flagged")
 		}
 	})
 

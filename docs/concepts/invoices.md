@@ -42,7 +42,7 @@ More: [Usage events: late usage](usage-events.md#late-usage).
 | `finalized` | Issued and owed. The dashboard shows it as **Open** while money is due. |
 | `paid` | Settled, by card, by credit, by a credit note (a document that lowers what the customer owes), or by a payment you recorded. |
 | `voided` | Canceled, as if it never existed. |
-| `uncollectible` | Written off: Hardcount stops collecting it, but keeps it in your records. |
+| `uncollectible` | Written off on v0.12.0 or earlier: Hardcount stops collecting it, but keeps it in your records. Nothing moves an invoice here now. |
 
 A period's invoice is made already `finalized`. It stays a `draft` only
 while its tax cannot be worked out yet. A one-off invoice starts as a
@@ -62,15 +62,15 @@ Each route is under `/v1/invoices/{id}`.
 | `finalized` | Hardcount collects it: credit, then, for an invoice you made, the card. A usage invoice is paid from credit only | `paid` | `invoice.paid`; `payment.succeeded` for a card payment |
 | `finalized`, `uncollectible` | `POST …/record-payment`, for a payment made outside Hardcount | `paid` | `invoice.payment_recorded` and `invoice.paid` |
 | `draft`, `finalized`, `uncollectible` | `POST …/void` | `voided` | `invoice.voided` |
-| `finalized` | `POST …/mark-uncollectible` | `uncollectible` | `invoice.marked_uncollectible` |
 
 - A `paid` invoice cannot be voided. Issue a credit note instead.
-- While a card payment may still go through, a void, a write-off or a
-  recorded payment is refused with a `409`, usually
-  `payment_in_flight`. Wait for the payment to settle
-  ([Payments](payments.md#when-the-answer-is-unclear)). An invoice whose
-  payment is `unknown` can still be written off a few minutes after the
-  charge.
+- While a card payment may still go through, a void or a recorded payment
+  is refused with a `409`, usually `payment_in_flight`. Wait for the
+  payment to settle ([Payments](payments.md#when-the-answer-is-unclear)).
+  An invoice whose payment is `unknown` can still be voided, or take a
+  recorded payment, 5 minutes after the charge began. If that charge
+  succeeds later, it is flagged for you to refund.
+- To stop collecting an invoice, void it.
 - A void gives back any credit the invoice used, to the credit grants it
   came from ([Credits](credits.md#credit-given-back)).
 - A draft sends no webhook. A period's invoice that is made already
@@ -182,7 +182,6 @@ until you issue it with `POST /v1/credit-notes/{id}/issue`, or at once with
 | `invoice.paid` | Nothing is left due, whatever paid it. |
 | `invoice.payment_recorded` | You recorded a payment made outside Hardcount. |
 | `invoice.voided` | The invoice is voided. |
-| `invoice.marked_uncollectible` | The invoice is written off. |
 | `payment.succeeded`, `payment.failed` | A card charge succeeded or failed ([Payments](payments.md#webhooks)). |
 
 More: every event, with an example message: [Webhook events](../api/webhook-events.md#invoices-datainvoice).

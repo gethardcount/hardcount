@@ -17,16 +17,16 @@ import (
 
 // #975. A card charge between its claim and its outcome leaves the invoice at
 // payment_status 'pending' (or 'failed', on a retry) and writes only the
-// 5-minute charge hold, auto_charge_claimed_until. Void, write-off and
-// offline payment used to check payment_status alone, on a copy read before
-// the row lock, so all three went through while Stripe could be taking the
-// money: a charge then succeeded on a voided invoice, or the customer paid
-// twice after an offline payment.
+// 5-minute charge hold, auto_charge_claimed_until. Void and offline payment
+// used to check payment_status alone, on a copy read before the row lock, so
+// both went through while Stripe could be taking the money: a charge then
+// succeeded on a voided invoice, or the customer paid twice after an offline
+// payment.
 //
 // Every hold below is taken by the REAL claim method, so the row is in the
 // shape a charge in progress leaves it.
 
-// operatorAction is one of the three guarded actions, run through the real
+// operatorAction is one of the two guarded actions, run through the real
 // service.
 type operatorAction struct {
 	name string
@@ -38,15 +38,12 @@ var heldChargeActions = []operatorAction{
 	{"void", func(ctx context.Context, svc *invoice.Service, tenantID, id string) (domain.Invoice, error) {
 		return svc.Void(ctx, tenantID, id)
 	}, domain.InvoiceVoided},
-	{"write-off", func(ctx context.Context, svc *invoice.Service, tenantID, id string) (domain.Invoice, error) {
-		return svc.MarkUncollectible(ctx, tenantID, id)
-	}, domain.InvoiceUncollectible},
 	{"offline payment", func(ctx context.Context, svc *invoice.Service, tenantID, id string) (domain.Invoice, error) {
 		return svc.RecordOfflinePayment(ctx, tenantID, id, "wire")
 	}, domain.InvoicePaid},
 }
 
-// requireChargeInProgressRefusal asserts the 409 the three actions share and
+// requireChargeInProgressRefusal asserts the 409 the two actions share and
 // that the invoice was left exactly where the charge found it.
 func requireChargeInProgressRefusal(t *testing.T, store *invoice.PostgresStore, ctx context.Context, tenantID, id string, got domain.Invoice, err error) {
 	t.Helper()
@@ -88,7 +85,7 @@ func claimAuto(t *testing.T, store *invoice.PostgresStore, ctx context.Context, 
 	}
 }
 
-func TestChargeHold_RefusesVoidWriteOffAndOfflinePayment(t *testing.T) {
+func TestChargeHold_RefusesVoidAndOfflinePayment(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "Charge Hold Guard")
@@ -127,60 +124,37 @@ func TestChargeHold_RefusesVoidWriteOffAndOfflinePayment(t *testing.T) {
 			}
 		})
 
-		t.Run(a.name+"/expired hold: refused, except write-off", func(t *testing.T) {
-			// A hold that ended with no result saved: its charge may have taken
-			// the money (ADR-127, #976). Void and offline payment wait for the
-			// stale-hold sweep to ask Stripe. Write-off is allowed: it moves no
-			// money, a payment found later still settles the invoice, and it is
-			// the exit when Stripe can never answer.
+		t.Run(a.name+"/expired hold: refused", func(t *testing.T) {
+			// A hold that ended with no result saved (ADR-127, #976): the
+			// action waits for the stale-hold sweep to clear it.
 			inv := seedClaimableInvoice(t, db, ctx, tenantID, num("EXP"))
 			claimAuto(t, store, ctx, tenantID, inv.ID)
 			expireLease(t, db, inv.ID)
 			got, err := a.run(ctx, svc, tenantID, inv.ID)
-			if a.want == domain.InvoiceUncollectible {
-				if err != nil {
-					t.Fatalf("write-off on an expired hold must be allowed, got %v", err)
-				}
-				if got.Status != a.want {
-					t.Fatalf("status %s, want %s", got.Status, a.want)
-				}
-				return
-			}
 			requireHoldRefusal(t, store, ctx, tenantID, inv.ID, got, err)
 		})
-	}
-}
 
-// TestChargeHold_UnknownInvoice_WriteOffWaitsForALiveHold: an unknown
-// outcome keeps its hold (the charge path releases it only on a definite
-// outcome). Write-off is its exit for a customer who paid another way. While
-// its hold is live a request for it may still reach Stripe, so the write-off
-// waits a few minutes like every other action; once the hold has ended, the
-// write-off goes through (ADR-127 amendment 2026-10-29). Void stays refused
-// throughout.
-func TestChargeHold_UnknownInvoice_WriteOffWaitsForALiveHold(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	ctx := postgres.WithLivemode(context.Background(), false)
-	tenantID := testutil.CreateTestTenant(t, db, "Charge Hold Unknown")
-	store := invoice.NewPostgresStore(db)
-	svc := invoice.NewService(store, nil, tenant.NewSettingsStore(db))
+		// An unknown outcome keeps its hold (the charge path releases it only
+		// on a definite outcome). While it is live a request for it may still
+		// reach Stripe, so the action waits; once it has ended, void and
+		// offline payment are the exits (ADR-127 amendment 2026-10-29,
+		// ADR-137).
+		t.Run(a.name+"/unknown: waits for a live hold, then allowed", func(t *testing.T) {
+			inv := seedClaimableInvoice(t, db, ctx, tenantID, num("UNK"))
+			claimAuto(t, store, ctx, tenantID, inv.ID)
+			stampOutcome(t, db, store, ctx, tenantID, inv.ID, domain.PaymentUnknown, "pi_unclear_"+num("UNK"), "timeout")
+			got, err := a.run(ctx, svc, tenantID, inv.ID)
+			requireHoldRefusal(t, store, ctx, tenantID, inv.ID, got, err)
 
-	inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-HOLD-UNKNOWN")
-	claimAuto(t, store, ctx, tenantID, inv.ID)
-	stampOutcome(t, db, store, ctx, tenantID, inv.ID, domain.PaymentUnknown, "pi_unclear", "timeout")
-	if _, err := svc.Void(ctx, tenantID, inv.ID); err == nil {
-		t.Fatal("an unknown invoice must refuse a void")
-	}
-	got, err := svc.MarkUncollectible(ctx, tenantID, inv.ID)
-	requireHoldRefusal(t, store, ctx, tenantID, inv.ID, got, err)
-
-	setHoldAgo(t, db, inv.ID, 20*time.Minute)
-	got, err = svc.MarkUncollectible(ctx, tenantID, inv.ID)
-	if err != nil {
-		t.Fatalf("an unknown invoice whose hold has ended must be writable-off: %v", err)
-	}
-	if got.Status != domain.InvoiceUncollectible {
-		t.Fatalf("status %s, want uncollectible", got.Status)
+			setHoldAgo(t, db, inv.ID, 20*time.Minute)
+			got, err = a.run(ctx, svc, tenantID, inv.ID)
+			if err != nil {
+				t.Fatalf("an unknown invoice whose hold has ended must be allowed: %v", err)
+			}
+			if got.Status != a.want {
+				t.Fatalf("status %s, want %s", got.Status, a.want)
+			}
+		})
 	}
 }
 

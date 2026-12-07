@@ -1,6 +1,6 @@
 # ADR-111: A write-off has no tax leg
 
-**Status:** Accepted (2026-08-05)
+**Status:** Accepted (2026-08-05; amended 2026-12-07: no new write-offs)
 
 > ℹ️ **Reader note (2026-08-06):** this ADR's decision — a write-off has no tax
 > leg — stands in full. But its prose describes `RecoveryBlocksCharge`, the
@@ -250,3 +250,15 @@ Two consequences to know:
   built with. Before, the 23-hour guard forced a "Retry tax", which picked up
   an address or tax ID changed since the draft was built. "Retry tax" on such
   a draft is refused until the calculation expires.
+
+## Amendment 2026-12-07: invoices are no longer written off
+
+The write-off route (`POST /v1/invoices/{id}/mark-uncollectible`), its
+dashboard action and the `invoice.marked_uncollectible` event are removed;
+migration 00280 takes the event off webhook endpoints. Nothing moves an
+invoice to `uncollectible` now. An invoice written off on v0.12.0 or earlier
+keeps its status and can still be paid or voided, so the rules above for it
+stay in force. To stop collecting an invoice, void it.
+
+Its tax rule still holds for those invoices: a void of one reverses its tax
+once, with the invoice's own reference (`inv_taxrev_<id>`).

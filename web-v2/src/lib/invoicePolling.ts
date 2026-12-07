@@ -31,8 +31,9 @@ export function pollIntervalForInvoice(invoice?: PollableInvoice): number | fals
   // Drafts + voided are terminal-no-trailing-events.
   //
   // uncollectible is terminal only while no payment on it is unresolved. An
-  // invoice can be written off while its charge is unclear ('unknown': Stripe
-  // has not confirmed it yet), and is marked paid if that charge succeeded.
+  // invoice could be written off on v0.12.0 while its charge was unclear
+  // ('unknown': Stripe had not confirmed it), and is marked paid if that
+  // charge succeeds.
   // Treated as terminal, the page would keep the in-flight banner, which
   // stops a second operator charging again, until a manual reload: no
   // settle, no paid row, no status flip.

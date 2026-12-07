@@ -107,8 +107,8 @@ type Collector interface {
 // the session expiry is what stops those). Every void runs it from
 // Service.AfterVoid.
 //
-// ExpireCheckoutSessions is a write-off's: the same session expiry, without
-// the PaymentIntent cancel. Service.MarkUncollectible runs it.
+// ExpireCheckoutSessions is the same session expiry, without the
+// PaymentIntent cancel. Service.RecordOfflinePayment runs it.
 type PaymentCanceler interface {
 	StopCollection(ctx context.Context, tenantID string, inv domain.Invoice)
 	ExpireCheckoutSessions(ctx context.Context, tenantID string, inv domain.Invoice)
@@ -312,8 +312,6 @@ func (h *Handler) Routes() chi.Router {
 	// out-of-band collection. Stripe's equivalent is the
 	// paid_out_of_band=true flag on POST /v1/invoices/{id}/pay.
 	r.Post("/{id}/record-payment", h.recordOfflinePayment)
-	// Stripe-parity uncollectible mark, the operator's write-off.
-	r.Post("/{id}/mark-uncollectible", h.markUncollectible)
 	r.Get("/{id}/payment-timeline", h.paymentTimeline)
 	r.Get("/{id}/unused-credit", h.unusedCredit)
 	r.Get("/{id}/disputes", h.listDisputes)
@@ -589,29 +587,6 @@ func (h *Handler) void(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "invoice")
 		return
 	}
-	respond.JSON(w, r, http.StatusOK, inv)
-}
-
-// markUncollectible is the operator's bad-debt write-off. The write and its
-// event happen in invoice.Service.MarkUncollectible.
-func (h *Handler) markUncollectible(w http.ResponseWriter, r *http.Request) {
-	if !respond.NoBody(w, r) {
-		return
-	}
-	tenantID := auth.TenantID(r.Context())
-	id := chi.URLParam(r, "id")
-
-	inv, err := h.svc.MarkUncollectible(r.Context(), tenantID, id)
-	if err != nil {
-		respond.FromError(w, r, err, "invoice")
-		return
-	}
-
-	// The marked_uncollectible audit row is written by service.MarkUncollectible
-	// (the canonical writer, with richer metadata). The handler-level write that
-	// used to live here — added under the mistaken belief no row existed — made
-	// every operator mark-uncollectible produce TWO identical audit rows.
-
 	respond.JSON(w, r, http.StatusOK, inv)
 }
 
@@ -1304,7 +1279,8 @@ const (
 // ADR-128 rule 4). EXACT keys only: the top-level action for
 // create/finalize/void, the frozen-vocabulary metadata discriminator for
 // the two update-flavored transitions (ADR-090 froze the action set, so
-// mark-uncollectible and record-payment ride action=update). Earliest
+// record-payment, and a write-off before write-offs were removed, ride
+// action=update). Earliest
 // row wins — each transition happens once, and Query returns
 // newest-first, so the walk runs backwards. A transition with no audit
 // row is simply absent: its timeline row names no actor, honest for

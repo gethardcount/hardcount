@@ -371,7 +371,7 @@ test('an open invoice: a credit note lowers what is owed, an offline payment set
   // Nothing is left to collect, so the collection actions are gone.
   const menu = await invoiceActions(page)
   await expect(menu.getByRole('menuitem', { name: 'Issue credit note' })).toBeVisible()
-  for (const gone of ['Record offline payment', 'Mark uncollectible', 'Void invoice']) {
+  for (const gone of ['Record offline payment', 'Void invoice']) {
     await expect(menu.getByRole('menuitem', { name: gone })).toHaveCount(0)
   }
   await page.keyboard.press('Escape')
@@ -417,8 +417,8 @@ test('an open invoice: a credit note lowers what is owed, an offline payment set
   await expect(credits.getByText(`Balance ${usd(balance)} · Usage not invoiced`)).toBeVisible()
 })
 
-test('closing an unpaid invoice: void gives back the credit it used, a write-off closes it, and the payment page says so', async ({ page }) => {
-  const [voidable, writeOff] = await Promise.all([invoicePaidPartlyByCredit(1000), billedCustomer()])
+test('voiding an unpaid invoice gives back the credit it used, and the payment page says so', async ({ page }) => {
+  const voidable = await invoicePaidPartlyByCredit(1000)
 
   // Void. The invoice used $10.00 of credit at finalize; voiding returns it.
   const { customer, invoice } = voidable
@@ -455,24 +455,6 @@ test('closing an unpaid invoice: void gives back the credit it used, a write-off
   await expect(page.getByText(`Voided on ${day(voided.voided_at!, voided.billing_timezone)} — this invoice is no longer owed.`)).toBeVisible()
   await expect(page.getByRole('button', { name: /^Pay/ })).toHaveCount(0)
   await expect(page.getByText(/Online payment isn.t set up/)).toHaveCount(0)
-
-  // Write off.
-  const { invoice: open } = writeOff
-  await page.goto(`/invoices/${open.id}`)
-  await (await invoiceActions(page)).getByRole('menuitem', { name: 'Mark uncollectible' }).click()
-  const writeOffDialog = page.getByRole('alertdialog', { name: 'Mark invoice uncollectible' })
-  await writeOffDialog.getByLabel(/^Type WRITE OFF to confirm/).fill('WRITE OFF')
-  await writeOffDialog.getByRole('button', { name: 'Mark uncollectible' }).click()
-  await expect(writeOffDialog).toBeHidden()
-
-  const written = await getInvoice(open.id)
-  expect(written.invoice.status).toBe('uncollectible')
-  await expect(statusPill(page, 'Uncollectible')).toBeVisible()
-  await expect(page.getByText('Written off', { exact: true })).toBeVisible()
-
-  await page.goto(`/invoice/${written.invoice.public_token}`)
-  await expect(page.getByText('This invoice is closed')).toBeVisible()
-  await expect(page.getByRole('button', { name: /^Pay/ })).toHaveCount(0)
 })
 
 test('a voided invoice in euros owes €0.00 on its page', async ({ page }) => {

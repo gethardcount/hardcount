@@ -23,7 +23,6 @@ func TestInFlightRefusalsAnswerOneCode(t *testing.T) {
 	inFlight := domain.Invoice{
 		InvoiceNumber:         "INV-INFLIGHT",
 		Status:                domain.InvoiceFinalized,
-		PaymentStatus:         domain.PaymentUnknown,
 		StripePaymentIntentID: "pi_1",
 		AmountDueCents:        5000,
 		CustomerID:            "cus_1",
@@ -31,20 +30,25 @@ func TestInFlightRefusalsAnswerOneCode(t *testing.T) {
 	}
 	cases := []struct {
 		name    string
+		payment domain.InvoicePaymentStatus
 		body    string
 		handler func(h *Handler) http.HandlerFunc
 	}{
-		{"void", "{}", func(h *Handler) http.HandlerFunc { return h.void }},
-		{"collect", "{}", func(h *Handler) http.HandlerFunc { return h.collectPayment }},
+		// A void waits for a processing payment; an unknown one with no charge
+		// hold can be voided.
+		{"void", domain.PaymentProcessing, "{}", func(h *Handler) http.HandlerFunc { return h.void }},
+		{"collect", domain.PaymentUnknown, "{}", func(h *Handler) http.HandlerFunc { return h.collectPayment }},
 		// send validates its payload before reaching the gate, so it needs one.
-		{"send", `{"email":"a@b.test"}`, func(h *Handler) http.HandlerFunc { return h.sendEmail }},
+		{"send", domain.PaymentUnknown, `{"email":"a@b.test"}`, func(h *Handler) http.HandlerFunc { return h.sendEmail }},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			store := newMemStore()
-			inv, err := store.Create(ctx, "t1", inFlight)
+			seed := inFlight
+			seed.PaymentStatus = tc.payment
+			inv, err := store.Create(ctx, "t1", seed)
 			if err != nil {
 				t.Fatalf("seed invoice: %v", err)
 			}

@@ -668,15 +668,12 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 		return domain.Invoice{}, err
 	}
 	// Finalized, or an unpaid top-up (ADR-113: nothing initiates money against
-	// a written-off invoice). This belt gate is not redundant with the claims: every claim
-	// reads BEFORE the handler re-reads the invoice, so a MarkUncollectible
-	// landing between claim and charge arrives here carrying `uncollectible`
-	// — and until 2026-08-06 this line admitted it, which would have minted a
-	// PaymentIntent against a debt the books say is dead. Found by the ADR-113
-	// removal sweep. Since #975 the write-off (and void) refuse while the
-	// charge hold is live, but the status CAS itself still does not read the
-	// hold, so a write-off that lands after the hold lapsed (a charger stalled
-	// past five minutes) still reaches here; keep the gate.
+	// a written-off or voided invoice). This belt gate is not redundant with
+	// the claims: every claim reads BEFORE the handler re-reads the invoice,
+	// and a void refuses only while the charge hold is live (#975), so a void
+	// that lands after the hold lapsed (a charger stalled past five minutes)
+	// arrives here. Until 2026-08-06 this line admitted a written-off
+	// invoice, which would have minted a PaymentIntent against a dead debt.
 	if !inv.OpenForPayment() {
 		return notSent("invoice not open", errs.InvalidState(fmt.Sprintf("can only charge a finalized invoice, current status: %s", inv.Status)).WithCode("not_payable"))
 	}

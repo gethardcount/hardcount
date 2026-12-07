@@ -444,9 +444,8 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.I
 // decided on it misses a charge that started after the read (#975). A closure
 // error rolls the flip back.
 //
-// Last, it queues the move's event on tx (invoice.voided or
-// invoice.marked_uncollectible) and returns the invoice as tx leaves it, the
-// closure's writes included (statusChangedTx).
+// Last, it queues the move's event on tx (invoice.voided) and returns the
+// invoice as tx leaves it, the closure's writes included (statusChangedTx).
 func (s *PostgresStore) UpdateStatusWithReversalPrior(ctx context.Context, tenantID, id string, status domain.InvoiceStatus, fn func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -489,25 +488,23 @@ func (s *PostgresStore) UpdateStatusWithReversalPrior(ctx context.Context, tenan
 // closure's writes; FinalizeDraft runs it on the tx it opens.
 //
 // The UPDATE carries an in-SQL allowed-source CAS (ADR-078 D5). The service
-// guards (Void's paid/in-flight checks, Finalize's draft check,
-// MarkUncollectible's switch) read an EARLIER snapshot on a different tx —
+// guards (Void's paid/in-flight checks, Finalize's draft check) read an
+// EARLIER snapshot on a different tx —
 // without the predicate, a pay-vs-void race flips paid→voided, voiding an
 // invoice the customer just paid, and a void-vs-finalize race resurrects an
 // annulled invoice. The CAS covers status only. Payment state and the
-// charge hold are checked by Void and MarkUncollectible on the row their
-// locking variant reads (#975), not here: this body also serves
-// draft→finalized. Allowed sources per target (matching the service-layer
-// state machine): finalized←draft; voided←draft/finalized/uncollectible
-// (never paid — "issue a credit note instead"); uncollectible←finalized.
+// charge hold are checked by Void on the row its locking variant reads
+// (#975), not here: this body also serves draft→finalized. Allowed sources
+// per target (matching the service-layer state machine): finalized←draft;
+// voided←draft/finalized/uncollectible (never paid — "issue a credit note
+// instead"). Nothing writes uncollectible any more: an invoice written off
+// before write-offs were removed can still be voided or paid.
 // 0 rows → re-read → typed conflict with the actual current status.
 func (s *PostgresStore) updateStatusInTx(ctx context.Context, tx *sql.Tx, id string, status domain.InvoiceStatus) (domain.Invoice, error) {
 	now := clock.Now(ctx)
-	var voidedAt, uncollectibleAt *time.Time
+	var voidedAt *time.Time
 	if status == domain.InvoiceVoided {
 		voidedAt = &now
-	}
-	if status == domain.InvoiceUncollectible {
-		uncollectibleAt = &now
 	}
 
 	var allowedSources []string
@@ -516,8 +513,6 @@ func (s *PostgresStore) updateStatusInTx(ctx context.Context, tx *sql.Tx, id str
 		allowedSources = []string{string(domain.InvoiceDraft)}
 	case domain.InvoiceVoided:
 		allowedSources = []string{string(domain.InvoiceDraft), string(domain.InvoiceFinalized), string(domain.InvoiceUncollectible)}
-	case domain.InvoiceUncollectible:
-		allowedSources = []string{string(domain.InvoiceFinalized)}
 	default:
 		// No current caller flips to any other status via this path (paid
 		// is owned by markPaidReportingTransition). Fail loud rather than
@@ -528,19 +523,18 @@ func (s *PostgresStore) updateStatusInTx(ctx context.Context, tx *sql.Tx, id str
 	var inv domain.Invoice
 	// The auto-charge flag moves with the status in this same write.
 	// Finalize (draft→finalized) of an unpaid invoice queues it for
-	// collection (collectionQueuedAtFinalize). Void and uncollectible
-	// retire it: there is nothing left to collect. Settle clears it at the
+	// collection (collectionQueuedAtFinalize). Void retires it: there is
+	// nothing left to collect. Settle clears it at the
 	// markPaidReportingTransition choke point the same way.
 	err := tx.QueryRowContext(ctx, `
-		UPDATE invoices SET status = $1, voided_at = $2,
-			uncollectible_at = COALESCE($3, uncollectible_at), updated_at = $4,
+		UPDATE invoices SET status = $1, voided_at = $2, updated_at = $3,
 			auto_charge_pending = CASE
-				WHEN $1 IN ('voided', 'uncollectible') THEN FALSE
+				WHEN $1 = 'voided' THEN FALSE
 				WHEN $1 = 'finalized' AND payment_status = 'pending' THEN TRUE
 				ELSE auto_charge_pending END
-		WHERE id = $5 AND status = ANY($6)
+		WHERE id = $4 AND status = ANY($5)
 		RETURNING `+invCols,
-		status, postgres.NullableTime(voidedAt), postgres.NullableTime(uncollectibleAt), now, id,
+		status, postgres.NullableTime(voidedAt), now, id,
 		allowedSources,
 	).Scan(s.scanInvDest(&inv)...)
 
@@ -564,9 +558,9 @@ func (s *PostgresStore) updateStatusInTx(ctx context.Context, tx *sql.Tx, id str
 			return domain.Invoice{}, err
 		}
 	}
-	// Void / uncollectible exit the payable state: close open checkout claims
-	// in the SAME tx (ADR-068 choke-point rule — see markPaidReportingTransition).
-	if status == domain.InvoiceVoided || status == domain.InvoiceUncollectible {
+	// Void exits the payable state: close open checkout claims in the SAME
+	// tx (ADR-068 choke-point rule — see markPaidReportingTransition).
+	if status == domain.InvoiceVoided {
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE checkout_sessions SET status = 'invoice_settled', updated_at = now()
 			WHERE invoice_id = $1 AND status = 'open'
@@ -734,10 +728,10 @@ func runOnFinalizedTx(tx *sql.Tx, inv domain.Invoice, onFinalized func(tx *sql.T
 // StampPendingConfirm already moved.
 //
 // Writes that do not record an outcome leave the seq alone and so do not
-// block the stamp: a void or write-off that lands mid-charge still gets it,
-// and on those rows it is the reconciler's only handle on a PaymentIntent that
-// may have captured. Since #975 both refuse while the charge hold is live, so
-// they land mid-charge only once the hold has lapsed under a stalled charger.
+// block the stamp: a void that lands mid-charge still gets it, and on that
+// row it is the reconciler's only handle on a PaymentIntent that may have
+// captured. Since #975 a void refuses while the charge hold is live, so it
+// lands mid-charge only once the hold has lapsed under a stalled charger.
 //
 // The CAS is in the UPDATE's own WHERE, so under READ COMMITTED it is
 // re-checked against a concurrent settle's committed row after waiting on its
@@ -1304,9 +1298,8 @@ func (s *PostgresStore) markPaidReportingTransition(ctx context.Context, tenantI
 		}
 	}
 	// An offline payment's event says which status the invoice was paid
-	// from, which the paid row no longer holds. That is the status read
-	// under the row lock above, so a write-off that committed after the
-	// caller's own read still shows.
+	// from, which the paid row no longer holds: the status read under the
+	// row lock above.
 	if kind == settleOffline {
 		if err := s.enqueueInvoiceEventTx(ctx, tx, tenantID, domain.EventInvoicePaymentRecorded, inv,
 			map[string]any{"recovered_from": status}); err != nil {
@@ -2804,8 +2797,8 @@ func (s *PostgresStore) EndUnstampedAttempt(ctx context.Context, tenantID, id st
 // The caller must hold the invoice's row lock on tx —
 // every claim takes that lock before it writes the hold, so the answer cannot
 // change before tx commits. Read on the database's clock (the claims write the
-// hold with now(), so a Go-side compare would mix clocks). Void, write-off and
-// offline payment refuse on it (#975, PaymentBlocksActionHeld).
+// hold with now(), so a Go-side compare would mix clocks). Void and offline
+// payment refuse on it (#975, PaymentBlocksActionHeld).
 func (s *PostgresStore) ChargeHeldTx(ctx context.Context, tx *sql.Tx, id string) (domain.ChargeHoldState, error) {
 	var until sql.NullTime
 	var live bool
@@ -3038,9 +3031,8 @@ func (s *PostgresStore) MarkStaleHoldChecked(ctx context.Context, tenantID, id s
 // EndAttemptWithoutPayment ends a charge attempt whose PaymentIntent took no
 // payment and never will: no confirm got an answer from a bank, and it is
 // canceled at Stripe. The reconciler calls it for an invoice left unknown on
-// that PaymentIntent, open or written off (a write-off is allowed on an
-// unknown invoice once its hold has ended, and credit note drafts waiting on
-// the payment are released by this write).
+// that PaymentIntent, open, voided or written off (credit note drafts
+// waiting on the payment are released by this write).
 //
 // The invoice goes back where a charge picks it up. 'pending' while the
 // automatic charge will take it: it is still queued and no bank declined it.
@@ -3051,6 +3043,11 @@ func (s *PostgresStore) MarkStaleHoldChecked(ctx context.Context, tenantID, id s
 // a bank's answer. The hold and last_payment_error are cleared. The counter is left: it moved
 // when this PaymentIntent was stamped on the invoice (ADR-105), so the next
 // charge already sends a new key.
+//
+// A voided invoice takes it too: an operator may void an unknown invoice
+// once its hold has ended, and the void cancels the PaymentIntent. It ends
+// 'pending' (or 'failed' after an earlier decline), as any voided invoice,
+// so the unknown sweep stops reading it.
 //
 // A compare-and-set on the invoice still being unknown on this PaymentIntent:
 // a webhook or another sweep that settled it since makes this a no-op
@@ -3074,7 +3071,7 @@ func (s *PostgresStore) EndAttemptWithoutPayment(ctx context.Context, tenantID, 
 				  OR (status = 'finalized' AND NOT auto_charge_pending)
 				THEN 'failed' ELSE 'pending' END
 		WHERE id = $1 AND payment_status = 'unknown' AND stripe_payment_intent_id = $2
-		  AND (`+openForPaymentSQL+` OR status = 'uncollectible')
+		  AND (`+openForPaymentSQL+` OR status IN ('uncollectible', 'voided'))
 		RETURNING payment_status
 	`, id, paymentIntentID).Scan(&status)
 	if err == sql.ErrNoRows {
@@ -3272,6 +3269,11 @@ func (s *PostgresStore) listInflightPayments(ctx context.Context, status domain.
 		  -- for Stripe's answer, and a check now would cancel a payment that
 		  -- is about to succeed. The hold ends within minutes.
 		  AND (auto_charge_claimed_until IS NULL OR auto_charge_claimed_until < now())
+		  -- Not a voided invoice whose charge has been flagged as a payment to
+		  -- refund (payment.received_on_voided_invoice): its outcome is known,
+		  -- and it stays unknown because a voided invoice is never paid.
+		  AND NOT (status = 'voided'
+		       AND payment_anomaly_payment_intent_id IS NOT DISTINCT FROM stripe_payment_intent_id)
 		-- Least-recently-observed first, never-observed ahead of everything
 		-- (migration 0167). This replaced ORDER BY updated_at ASC, which was a
 		-- liveness sink: the reconciler writes NOTHING when it finds a

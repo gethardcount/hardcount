@@ -149,24 +149,13 @@ func TestEntryPoints_RunOnTheDecidedTime(t *testing.T) {
 		}
 	})
 
-	// Their stamps are written by the database store: TestVoidAndWriteOff_
-	// StampTheDecidedTime pins voided_at and uncollectible_at. Here, that each
-	// succeeds and reads no clock.
+	// Its stamp is written by the database store: TestVoid_StampsTheDecidedTime
+	// pins voided_at. Here, that it succeeds and reads no clock.
 	t.Run("a void reads no clock of its own", func(t *testing.T) {
 		svc, store, res := newSvc()
 		inv := seed(t, store, domain.Invoice{Status: domain.InvoiceFinalized, AmountDueCents: 5000})
 		if _, err := svc.Void(atDecidedTime(), "t1", inv.ID); err != nil {
 			t.Fatalf("Void: %v", err)
-		}
-		if res.reads != 0 {
-			t.Errorf("clock reads %d; want none", res.reads)
-		}
-	})
-	t.Run("a write-off reads no clock of its own", func(t *testing.T) {
-		svc, store, res := newSvc()
-		inv := seed(t, store, domain.Invoice{Status: domain.InvoiceFinalized, AmountDueCents: 5000})
-		if _, err := svc.MarkUncollectible(atDecidedTime(), "t1", inv.ID); err != nil {
-			t.Fatalf("MarkUncollectible: %v", err)
 		}
 		if res.reads != 0 {
 			t.Errorf("clock reads %d; want none", res.reads)

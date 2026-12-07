@@ -55,8 +55,8 @@ func stampOutcome(t *testing.T, db *postgres.DB, store *invoice.PostgresStore, c
 //
 // Refused cases must leave the winner's row exactly as it was, seq included.
 // Applied cases are the negative controls: writes the guard must not block (a
-// new charge starting from the previous attempt's failure, a void or
-// write-off that landed mid-charge, a failure with no PaymentIntent).
+// new charge starting from the previous attempt's failure, a void that
+// landed mid-charge, a failure with no PaymentIntent).
 func TestStampChargeOutcome_OutcomeRecordedDuringTheCallWins(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -124,10 +124,9 @@ func TestStampChargeOutcome_OutcomeRecordedDuringTheCallWins(t *testing.T) {
 		// so it must not refuse this attempt's outcome.
 		{"previous attempt's decline webhook lands mid-call (after its sync decline)", syncDecline("pi_W"), markFailed("pi_W"), domain.PaymentProcessing, "pi_X", true},
 		{"previous attempt's decline webhook redelivered mid-call", markFailed("pi_W"), markFailed("pi_W"), domain.PaymentProcessing, "pi_X", true},
-		// Applied — voided / written off mid-charge: the stamp is the
-		// reconciler's only handle on a PaymentIntent that may have captured.
+		// Applied — voided mid-charge: the stamp is the reconciler's only
+		// handle on a PaymentIntent that may have captured.
 		{"voided mid-charge, then processing", none, setStatus(domain.InvoiceVoided), domain.PaymentProcessing, "pi_X", true},
-		{"written off mid-charge, then processing", none, setStatus(domain.InvoiceUncollectible), domain.PaymentProcessing, "pi_X", true},
 		{"no interleaving, processing", none, none, domain.PaymentProcessing, "pi_X", true},
 	}
 

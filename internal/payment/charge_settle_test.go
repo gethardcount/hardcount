@@ -248,13 +248,11 @@ func TestChargeLease_ReleasedOnDefinitiveOutcomes(t *testing.T) {
 
 // TestChargeInvoice_RefusesWrittenOff_BeforeStripe: the ADR-113 belt gate.
 //
-// Every claim refuses uncollectible, but the claims read BEFORE the handler
-// re-reads the invoice — a MarkUncollectible landing in that gap (the status
-// CAS does not consult the charge lease, and PaymentBlocksAction does not
-// block on `failed`) arrives at chargeInvoice carrying `uncollectible`. Until
-// 2026-08-06 this admitted it and would have minted a real PaymentIntent
-// against a written-off debt. The assertion on client.calls is the load-
-// bearing half: the refusal must happen BEFORE any Stripe call.
+// Every claim refuses uncollectible (an invoice written off before
+// write-offs were removed); chargeInvoice refuses one that reaches it
+// anyway. Until 2026-08-06 it admitted one and would have minted a real
+// PaymentIntent against a written-off debt. The assertion on client.calls is
+// the load-bearing half: the refusal must happen BEFORE any Stripe call.
 //
 // Both arms in one test: the finalized invoice must still reach Stripe — or
 // the gate would have silently disabled charging.

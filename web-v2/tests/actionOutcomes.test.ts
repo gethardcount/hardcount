@@ -19,7 +19,6 @@ import {
   marginCardView,
   newInvoiceOutcome,
   recordStripeRefundOutcome,
-  writeOffOutcome,
 } from '../src/lib/actionOutcomes.ts'
 import { errorSentence } from '../src/lib/errorCopy.ts'
 
@@ -100,13 +99,6 @@ test('invoice page: an unpaid top-up is withdrawn, paid and sent as a top-up', (
   for (const a of ['voided', 'payment_recorded', 'email_sent'] as const) {
     assert.doesNotMatch(invoicePageOutcome(a, topup).title, /Invoice|Prepaid credit/)
   }
-})
-
-test('write-off: the message names the invoice and fits the six-word notice shape', () => {
-  const o = writeOffOutcome('INV-1')
-  assert.deepEqual(o, { tone: 'success', title: 'INV-1 marked uncollectible' })
-  const words = o.title.split(/\s+/).length
-  assert.ok(words <= 6, `${words} words`)
 })
 
 test('new invoice: each result gets its own single message', () => {

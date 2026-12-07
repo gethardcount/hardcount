@@ -6,7 +6,6 @@ type InvoiceAction string
 
 const (
 	ActionVoid                 InvoiceAction = "void"
-	ActionMarkUncollectible    InvoiceAction = "mark_uncollectible"
 	ActionRecordOfflinePayment InvoiceAction = "record_offline_payment"
 	ActionIssueCreditNote      InvoiceAction = "issue_credit_note"
 	ActionCollectPayment       InvoiceAction = "collect_payment"
@@ -38,15 +37,16 @@ type PaymentBlock struct {
 //     on purpose, because they differ per action.
 //   - In flight: the charge is resolving on the PaymentIntent the invoice
 //     names, so every action is refused and the operator is told to wait.
-//     Write-off of an 'unknown' charge is the one exception, below.
+//     Void and offline payment of an 'unknown' charge are the exception,
+//     below.
 func PaymentBlocksAction(inv Invoice, action InvoiceAction) PaymentBlock {
 	if !inv.PaymentInFlight() {
 		return PaymentBlock{}
 	}
 
-	// An unpaid top-up is a draft, so the write-off below does not apply to
-	// it (only a finalized invoice can be written off): while its charge is
-	// in flight there is nothing an operator can do but wait for Stripe.
+	// An unpaid top-up is a draft whose only exit is its payment: while its
+	// charge is in flight there is nothing an operator can do but wait for
+	// Stripe.
 	if inv.UnpaidTopup() {
 		return PaymentBlock{
 			Blocked: true,
@@ -55,14 +55,15 @@ func PaymentBlocksAction(inv Invoice, action InvoiceAction) PaymentBlock {
 		}
 	}
 
-	// An unclear charge (payment status unknown) can be
-	// written off: the deliberate carve-out, for a customer who paid another
-	// way. Writing it off moves no money, and a payment Stripe completes later
-	// still settles the invoice as paid. It is also the exit when Stripe cannot
-	// be asked at all (the key revoked, the PaymentIntent gone from the
-	// account). A charge request that may still reach Stripe is refused by
+	// An unclear charge (payment status unknown) can be voided or paid
+	// offline: the exits for a customer who paid another way, and for a
+	// charge Stripe cannot be asked about (the key revoked, the PaymentIntent
+	// gone from the account). Neither moves money. A payment Stripe took
+	// after all is flagged for a refund, as payment.received_on_voided_invoice
+	// or payment.duplicate_charge, and does not settle the invoice. A charge
+	// request that may still reach Stripe is refused by
 	// PaymentBlocksActionHeld's live-hold rule.
-	if inv.PaymentStatus == PaymentUnknown && action == ActionMarkUncollectible {
+	if inv.PaymentStatus == PaymentUnknown && (action == ActionVoid || action == ActionRecordOfflinePayment) {
 		return PaymentBlock{}
 	}
 
@@ -74,8 +75,8 @@ func PaymentBlocksAction(inv Invoice, action InvoiceAction) PaymentBlock {
 }
 
 // PaymentBlocksActionHeld is PaymentBlocksAction plus the charge hold, for
-// the three actions that settle what is owed: void, write-off and offline
-// payment (#975, ADR-127). The charge hold
+// the two actions that settle what is owed: void and offline payment (#975,
+// ADR-127). The charge hold
 // (invoices.auto_charge_claimed_until) is the claim that a charge writes on
 // the invoice while it works. hold is the
 // invoice's hold, read in the same transaction as inv with the invoice row
@@ -92,19 +93,12 @@ func PaymentBlocksAction(inv Invoice, action InvoiceAction) PaymentBlock {
 //
 // How the hold is read:
 //   - On a 'pending' or 'failed' invoice, a live hold refuses every action,
-//     and so does a stale one (ADR-127), except write-off. A stale hold
-//     there confirmed nothing, so there is no payment to find: a charge
-//     confirms only after StampPendingConfirm has made the invoice 'unknown'
-//     on its PaymentIntent. The
-//     stale-hold sweep clears the hold without asking Stripe, and moves the
-//     counter so the next charge sends a new key, on its first run at least
-//     10 minutes after the hold ends (hourly in production; later while the
-//     sweep is down). Write-off need not wait for it: a charger whose hold
-//     has gone stale cannot stamp (StampPendingConfirm needs a live hold), so
-//     it can no longer confirm a payment.
-//   - On an 'unknown' invoice only a live hold counts: write-off waits
-//     while the charge that left the outcome unclear may still be resending
-//     to Stripe (ADR-127 amendment 2026-10-29, ADR-137).
+//     and so does a stale one (ADR-127). The stale-hold sweep clears it
+//     without asking Stripe, on its first run at least 10 minutes after the
+//     hold ends (hourly in production; later while the sweep is down).
+//   - On an 'unknown' invoice only a live hold counts: void and offline
+//     payment wait while the charge that left the outcome unclear may still
+//     be resending to Stripe (ADR-127 amendment 2026-10-29, ADR-137).
 //   - Any other invoice ignores the hold. PaymentBlocksAction already
 //     decides 'processing'.
 func PaymentBlocksActionHeld(inv Invoice, action InvoiceAction, hold ChargeHoldState) PaymentBlock {
@@ -117,9 +111,7 @@ func PaymentBlocksActionHeld(inv Invoice, action InvoiceAction, hold ChargeHoldS
 	if inv.PaymentStatus != PaymentPending && inv.PaymentStatus != PaymentFailed {
 		return PaymentBlock{}
 	}
-	switch {
-	case hold == ChargeHoldLive,
-		hold == ChargeHoldStale && action != ActionMarkUncollectible:
+	if hold != ChargeHoldNone {
 		return PaymentBlock{
 			Blocked: true,
 			Code:    "payment_in_flight",
@@ -144,8 +136,6 @@ func inFlightMessage(action InvoiceAction) string {
 	switch action {
 	case ActionVoid:
 		return why + " — wait for it to report an outcome before voiding, so a paid invoice is not annulled"
-	case ActionMarkUncollectible:
-		return why + " — wait for it to report an outcome before writing this off"
 	case ActionRecordOfflinePayment:
 		return why + " — wait for it to report an outcome before recording an offline payment"
 	case ActionIssueCreditNote:

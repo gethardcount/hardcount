@@ -1,7 +1,7 @@
 # ADR-137: A charge puts its PaymentIntent on the invoice before confirming it
 
 **Date:** 2026-11-10
-**Status:** Accepted
+**Status:** Accepted (amended 2026-12-07: void and a recorded payment are the exits of an unclear charge)
 **Supersedes:** [ADR-107](107-unknown-is-terminal-until-a-human.md)'s parked
 state and [ADR-127](127-a-lost-charge-result-is-resolved-by-asking-stripe.md)'s customer-list
 check, for charges this version makes.
@@ -284,3 +284,31 @@ still pending or failed, the hold is cleared and the counter moved. On any
 other invoice, a written-off or voided one among them, the hold is cleared
 and the counter stays. A failure settle frees the hold of the attempt it
 ends without checking a token.
+
+## Amendment 2026-12-07: void and recorded payment are the exits of an unclear charge
+
+With the write-off removed (ADR-110, amendment 2026-12-07), a void and a
+recorded payment take its place as the exits of an invoice whose payment is
+`unknown`. Both are refused while a charge holds the invoice, and allowed
+once its hold has ended, through the same `PaymentBlocksActionHeld` rule the
+write-off used. A credit note and a collect stay refused on `unknown`.
+
+Neither settles a payment Stripe reports later:
+
+- After a void, the unknown sweep keeps reading the PaymentIntent. A success
+  is flagged as `payment.received_on_voided_invoice`, and the sweep stops
+  reading it. A decline moves the payment to `failed` and sends no email. A
+  PaymentIntent canceled with no answer leaves the payment `pending`.
+- After a recorded payment, the invoice is paid and no longer names the
+  PaymentIntent, so the sweep stops. Only the webhook reports a late
+  success, flagged as `payment.duplicate_charge`; a late decline changes
+  nothing.
+
+So "an offline payment, a void or a credit note cannot land while a confirm
+is at Stripe" (Consequences) now holds for a void and an offline payment
+while the hold is live. The hold lasts 5 minutes and the confirm call 30
+seconds at most, so only a confirm stalled past its hold can meet one; its
+success is then flagged as above.
+
+The unknown sweep runs once per billing tick (hourly in production), so an
+operator can act before Hardcount has asked Stripe once.
