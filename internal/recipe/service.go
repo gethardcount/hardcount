@@ -255,7 +255,8 @@ type InstantiateOptions struct {
 }
 
 // Instantiate applies a recipe for tenantID in one transaction, in this
-// order: meters, each plan with its prices, the instance row, then the
+// order: meters, each plan with its prices, the default role when asked
+// (with an audit row for the plan that lost it), the instance row, then the
 // audit row. Any failure rolls back all of it, so partial state never
 // reaches the tenant. It writes only the catalog (ADR-130 §15). Apply is an
 // idempotent event (ADR-085). A second call on an installed recipe is a
@@ -342,7 +343,8 @@ func (s *Service) Instantiate(
 	// (ADR-085). The plan is created with its prices, so a silent $0 bill
 	// from an unwired price cannot happen. There is also no question of
 	// whether an existing plan matches. The operator owns the plan once it
-	// exists, and the recipe never changes or reuses one. On a code
+	// exists. The recipe never reuses one, and changes another plan only to
+	// take the default role from it (DefaultForNewCustomers). On a code
 	// collision, with an earlier recipe's plan or another plan, the new plan
 	// gets a unique code (`_2`, `_3`, …). The existing plan is never
 	// renamed. The plan's currency is the recipe's, and its prices take it.

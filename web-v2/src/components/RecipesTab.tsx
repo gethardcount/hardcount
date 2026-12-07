@@ -166,7 +166,8 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
   // new customers yet; the operator's own tick wins.
   const { data: plans } = useQuery({ queryKey: ['plans'], queryFn: api.listPlans, enabled: !installed })
   const [newCustomersTick, setNewCustomersTick] = useState<boolean | null>(null)
-  const giveNewCustomers = newCustomersTick ?? (plans ? !plans.data.some(p => p.default_for_new_customers) : false)
+  const currentDefault = plans?.data.find(p => p.default_for_new_customers)
+  const giveNewCustomers = newCustomersTick ?? (plans ? !currentDefault : false)
 
   const detailQuery = useQuery({
     queryKey: ['recipe', recipe.key],
@@ -196,7 +197,8 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
     onSuccess: (res) => {
       toast.success(`Installed ${recipe.name}`)
       // The Plans and Meters tab counts sit beside this tab.
-      for (const key of ['recipes', 'plans', 'meters']) {
+      // 'plan': with the role given, the page of the plan that lost it.
+      for (const key of ['recipes', 'plans', 'plan', 'meters']) {
         queryClient.invalidateQueries({ queryKey: [key] })
       }
       onClose()
@@ -267,10 +269,17 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
         </div>
 
         {!installed && (
-          <label className="flex items-center gap-2 cursor-pointer">
-            <Checkbox checked={giveNewCustomers} onCheckedChange={(v) => setNewCustomersTick(v === true)} />
-            <span className="text-sm">New customers get this plan</span>
-          </label>
+          <div>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <Checkbox checked={giveNewCustomers} disabled={!plans} onCheckedChange={(v) => setNewCustomersTick(v === true)} />
+              <span className="text-sm">New customers get this plan</span>
+            </label>
+            {giveNewCustomers && currentDefault && (
+              <p className="text-xs text-muted-foreground mt-1 ml-6">
+                New customers start on {currentDefault.name} now. Customers already on it stay on it.
+              </p>
+            )}
+          </div>
         )}
 
         {/* Preview */}

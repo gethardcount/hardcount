@@ -1,6 +1,7 @@
 -- Builds the unique index that gives each account one default plan per mode
 -- (00285). Setting the role on a plan clears it from the other in the same
--- transaction (pricing.PostgresStore.UpdatePlan).
+-- transaction (pricing.PostgresStore.UpdatePlan and MakeDefaultTx); two at
+-- once, and the index refuses the second.
 -- +goose NO TRANSACTION
 -- +goose Up
 SET lock_timeout = 0;

@@ -169,3 +169,59 @@ func TestPostgresStore_PlanPrices(t *testing.T) {
 		t.Errorf("tenant B lists %v, %v; want nothing", byPlan, err)
 	}
 }
+
+// Two writes give the default role to two plans of one mode at once. The
+// second one's clear cannot see the first one's plan, which has not
+// committed, so the unique index refuses its write when the first commits,
+// and the store answers concurrent_change, not a 500 that idempotency would
+// keep. An open transaction stands in for the first write.
+func TestPostgresStore_DefaultRoleRace(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	store := pricing.NewPostgresStore(db)
+	ctx := postgres.WithLivemode(context.Background(), false)
+	tenantID := testutil.CreateTestTenant(t, db, "Test")
+	var plans []domain.Plan
+	for _, code := range []string{"a", "b"} {
+		p, err := store.CreatePlan(ctx, tenantID, domain.Plan{Code: code, Name: code, Currency: "USD", Status: domain.PlanActive})
+		if err != nil {
+			t.Fatalf("create %s: %v", code, err)
+		}
+		plans = append(plans, p)
+	}
+
+	first, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer postgres.Rollback(first)
+	if _, err := first.ExecContext(ctx, `UPDATE plans SET default_for_new_customers = true WHERE id = $1`, plans[0].ID); err != nil {
+		t.Fatalf("first write: %v", err)
+	}
+	second := make(chan error, 1)
+	go func() {
+		_, _, err := store.UpdatePlan(ctx, tenantID, plans[1].ID, func(p domain.Plan) (domain.Plan, error) {
+			p.DefaultForNewCustomers = true
+			return p, nil
+		})
+		second <- err
+	}()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		var n int
+		if err := db.Pool.QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
+			AND wait_event_type = 'Lock' AND query LIKE '%UPDATE plans SET name%'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the second write never waited on the first")
+		}
+	}
+	if err := first.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-second; errs.Code(err) != "concurrent_change" {
+		t.Errorf("second write: %v, want concurrent_change", err)
+	}
+}

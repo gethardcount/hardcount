@@ -24,8 +24,9 @@ bill. Its first invoice is made when its first period ends.
 
 ## What changes a subscription
 
-The routes are under `/v1/subscriptions`, but for the customer create. Each
-change sends a [webhook](../api/webhook-events.md#subscriptions-datasubscription).
+The routes are under `/v1/subscriptions`, except the customer create,
+`POST /v1/customers`. Each change sends a
+[webhook](../api/webhook-events.md#subscriptions-datasubscription).
 
 | From | Caused by | Webhook | To |
 |---|---|---|---|

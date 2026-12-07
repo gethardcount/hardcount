@@ -283,7 +283,8 @@ function NewCustomersCard({ plan }: { plan: PlanDetail }) {
     setSaving(true)
     try {
       await api.updatePlan(plan.id, { default_for_new_customers: on })
-      queryClient.invalidateQueries({ queryKey: ['plan', plan.id] })
+      // Every plan page: the plan that lost the role has its own.
+      queryClient.invalidateQueries({ queryKey: ['plan'] })
       queryClient.invalidateQueries({ queryKey: ['plans'] })
       toast.success(on ? `New customers now start on ${plan.name}` : 'New customers now start with no plan')
     } catch (err) {
@@ -293,6 +294,9 @@ function NewCustomersCard({ plan }: { plan: PlanDetail }) {
       setConfirming(false)
     }
   }
+
+  // The card needs the plan list to name the plan that has the role.
+  if (!plans) return null
 
   let line: string
   if (plan.default_for_new_customers) line = 'New customers start on this plan.'

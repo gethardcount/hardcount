@@ -8496,6 +8496,7 @@ paths:
               email: billing@acme.example
               additional_emails:
                 - finance@acme.example
+              plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
       responses:
         "201":
           description: |
@@ -21005,6 +21006,11 @@ paths:
             at the same time created the meter (`param: event_name`), the plan
             code (`param: code`) or this recipe's install
             (`param: recipe_key`) first. Retry.
+
+            With `default_for_new_customers`, also `concurrent_change`:
+            another write made a plan the default at the same time, or a
+            write to the plan that had the role held it too long. Nothing is
+            installed; send the request again.
           content:
             application/json:
               schema:

@@ -51,14 +51,20 @@ func TestCustomerCreate_StartsOnAPlan(t *testing.T) {
 		t.Errorf("create naming plan B: plan_id %v, want %s", c3["plan_id"], r.planB)
 	}
 
-	// A plan the account does not have, or an archived one, creates nothing.
+	// A plan the mode does not have, or an archived one, creates nothing:
+	// no customer, and no audit row for one.
 	r.must(http.MethodPatch, "/v1/plans/"+r.planC, at, map[string]any{"status": "archived"}, http.StatusOK)
+	testMode := r.must(http.MethodPost, "/v1/plans", at, map[string]any{"code": "test_mode", "name": "test_mode", "currency": "USD"}, http.StatusCreated)["id"].(string)
+	r.exec(`UPDATE plans SET livemode = false WHERE id = $1`, testMode)
+	const customerCreates = `SELECT count(*) FROM audit_log WHERE resource_type = 'customer' AND action = 'create'`
+	audited := flowCount(t, r.db, customerCreates)
 	for name, refused := range map[string]struct {
 		planID string
 		status int
 	}{
-		"unknown plan":  {"hc_pln_missing", http.StatusUnprocessableEntity},
-		"archived plan": {r.planC, http.StatusConflict},
+		"unknown plan":         {"hc_pln_missing", http.StatusUnprocessableEntity},
+		"plan of another mode": {testMode, http.StatusUnprocessableEntity},
+		"archived plan":        {r.planC, http.StatusConflict},
 	} {
 		code, raw := r.do(http.MethodPost, "/v1/customers", at, map[string]any{"external_id": "refused", "display_name": "R", "plan_id": refused.planID})
 		if code != refused.status {
@@ -67,6 +73,9 @@ func TestCustomerCreate_StartsOnAPlan(t *testing.T) {
 		if n := r.must(http.MethodGet, "/v1/customers?external_id=refused", at, nil, http.StatusOK)["total"]; n != 0.0 {
 			t.Errorf("%s: %v customers created, want 0", name, n)
 		}
+	}
+	if n := flowCount(t, r.db, customerCreates); n != audited {
+		t.Errorf("customer create audit rows after the refusals: %d, want %d", n, audited)
 	}
 
 	// ?plan=none lists the customers with no plan: lag_cust only.
@@ -109,6 +118,10 @@ func TestDefaultPlan_RoleMoves(t *testing.T) {
 	}
 	if b := r.must(http.MethodGet, "/v1/plans/"+r.planB, at, nil, http.StatusOK); b["default_for_new_customers"] != false {
 		t.Errorf("B after the recipe took the role: default_for_new_customers %v, want false", b["default_for_new_customers"])
+	}
+	if n := flowCount(t, r.db, `SELECT count(*) FROM audit_log WHERE resource_type = 'plan' AND resource_id = $1
+		AND metadata->>'default_moved_to' = $2`, r.planB, recipePlan); n != 1 {
+		t.Errorf("audit lines saying B lost the role to the recipe's plan: %d, want 1", n)
 	}
 
 	// false leaves the mode with no default: a new customer starts with none.

@@ -171,7 +171,11 @@ func (h *Handler) instantiate(w http.ResponseWriter, r *http.Request) {
 		DefaultForNewCustomers: req.DefaultForNewCustomers,
 	})
 	if err != nil {
-		respond.FromError(w, r, err, "recipe")
+		// Answers a lost deadlock or an ended lock wait with 409: taking the
+		// default role writes the plan that had it, which can wait behind a
+		// write to that plan. The install is one transaction, so nothing was
+		// saved (ADR-136).
+		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "recipe")
 		return
 	}
 	// An install writes its audit row inside the service's coordinator

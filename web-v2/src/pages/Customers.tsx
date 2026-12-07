@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react'
 import { genericStatus } from '@/lib/statusLabels'
 import { StatusBadge } from '@/components/StatusBadge'
+import { Badge } from '@/components/ui/badge'
 import { usePageTitle } from '@/hooks/usePageTitle'
 import { Link, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -57,7 +58,7 @@ import {
 } from '@/components/ui/form'
 import { TableSkeleton } from '@/components/ui/TableSkeleton'
 
-import { Plus, Search, Download, Loader2, ArrowUpDown, ArrowUp, ArrowDown, Users, X } from 'lucide-react'
+import { Plus, Search, Download, Loader2, ArrowUpDown, ArrowUp, ArrowDown, Users } from 'lucide-react'
 import { EmptyState } from '@/components/EmptyState'
 
 const createCustomerSchema = z.object({
@@ -156,7 +157,11 @@ export default function CustomersPage() {
   const createMutation = useMutation({
     mutationFn: ({ plan_id, ...data }: CreateCustomerData) => api.createCustomer({ ...data, plan_id: plan_id || undefined }),
     onSuccess: (created) => {
-      queryClient.invalidateQueries({ queryKey: ['customers'] })
+      // A create on a plan also adds a subscription, and changes Home's
+      // count of customers with no plan.
+      for (const key of ['customers', 'subscriptions', 'plan-subscriptions', 'home-attention']) {
+        queryClient.invalidateQueries({ queryKey: [key] })
+      }
       toast.success(`Customer "${created.display_name}" created`)
       setShowCreate(false)
       form.reset()
@@ -247,10 +252,17 @@ export default function CustomersPage() {
             ))}
           </div>
           {filterPlan === 'none' && (
-            <Button variant="outline" size="sm" onClick={() => setUrlState({ plan: '', page: '1' })}>
+            <Badge variant="secondary" className="gap-1">
               With no plan
-              <X size={14} className="ml-1.5" aria-label="Show all" />
-            </Button>
+              <button
+                type="button"
+                onClick={() => setUrlState({ plan: '', page: '1' })}
+                className="ml-0.5 hover:text-foreground"
+                aria-label="Clear plan filter"
+              >
+                ×
+              </button>
+            </Badge>
           )}
           <div className="relative flex-1">
             <Search size={16} className="absolute left-3 top-2.5 text-muted-foreground" />
@@ -278,7 +290,7 @@ export default function CustomersPage() {
                   debouncedSearch
                     ? `No customers match “${debouncedSearch}”`
                     : filterPlan
-                      ? 'Every customer has a plan'
+                      ? `Every ${filterStatus ? `${filterStatus} ` : ''}customer has a plan`
                       : `No ${filterStatus} customers`
                 }
                 description="Try a different filter to see more results."
@@ -483,17 +495,21 @@ export default function CustomersPage() {
                         onChange={field.onChange}
                         className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                       >
-                        <option value="">{defaultPlan ? `${defaultPlan.name} (new customers' plan)` : 'No plan'}</option>
+                        <option value="">{!plans ? 'Loading plans…' : defaultPlan ? `${defaultPlan.name} (new customers' plan)` : 'No plan'}</option>
                         {activePlans.filter(p => p !== defaultPlan).map(p => (
                           <option key={p.id} value={p.id}>{p.name}</option>
                         ))}
                       </select>
                     </FormControl>
-                    <FormDescription>
-                      {defaultPlan
-                        ? 'Billing starts today. Each month is billed on the 1st.'
-                        : 'No plan is set for new customers. Choose one here, or set one on a plan\'s page.'}
-                    </FormDescription>
+                    {plans && (
+                      <FormDescription>
+                        {field.value || defaultPlan
+                          ? 'Billing starts today. Each month is billed on the 1st.'
+                          : activePlans.length > 0
+                            ? 'No plan is set for new customers. Choose one here, or set one on a plan\'s page.'
+                            : 'You have no active plan yet, so they start with no plan.'}
+                      </FormDescription>
+                    )}
                     <FormMessage />
                   </FormItem>
                 )}

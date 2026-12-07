@@ -285,6 +285,7 @@ func TestOnePlanPerSubscription_UpAndDown(t *testing.T) {
 	// The engine closes multi-3's period as it would have closed si_m3's.
 	closeAt := time.Date(2026, 12, 1, 1, 0, 0, 0, time.UTC)
 	clk := clock.NewFake(closeAt)
+	addColumnsTheCodeReads(t, db)
 	srv := api.NewServer(postgres.NewDB(db, 30*time.Second), clk, nil)
 	split := onePlanScalar[string](t, db, `SELECT id FROM subscriptions WHERE code = 'multi-3' AND livemode`)
 	at := postgres.WithLivemode(clock.WithEffectiveNow(ctx, closeAt), true)

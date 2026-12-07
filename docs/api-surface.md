@@ -138,6 +138,7 @@ refused with `422`.
 | `POST` | `/v1/plans/{id}/prices` | Add a price to a plan: a meter, the labels its events must carry, and a rate |
 | `PATCH` | `/v1/plans/{id}/prices/{price_id}` | Change a price's rate |
 | `GET` | `/v1/plans` | List plans, with their prices |
+| `PATCH` | `/v1/plans/{id}` | Rename or archive a plan. With `default_for_new_customers`, make it the plan new customers start on |
 
 **A price belongs to a plan.** Two plans can price one meter differently.
 When an event fits more than one price of the plan, the price with the most
@@ -170,7 +171,6 @@ A subscription puts a customer on a plan.
 | `POST` | `/v1/customers` | Create a customer, on the plan `plan_id` names or on the default plan |
 | `GET` | `/v1/customers/{id}` | Read a customer, with their `plan_id` |
 | `GET` | `/v1/customers?plan=none` | List the customers with no plan |
-| `PATCH` | `/v1/plans/{id}` | With `default_for_new_customers`, make the plan new customers start on |
 | `GET` | `/v1/customers?external_id=…` | Find a customer by your own ID |
 | `POST` | `/v1/subscriptions` | Create a subscription. It starts now. |
 | `GET` | `/v1/subscriptions/{id}` | Read a subscription, with its plan |

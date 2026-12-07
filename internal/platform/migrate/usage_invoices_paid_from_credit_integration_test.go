@@ -144,6 +144,7 @@ func TestUsageInvoicesPaidFromCredit_RequeuesOpenUsageInvoices(t *testing.T) {
 	}
 
 	at := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	addColumnsTheCodeReads(t, db)
 	srv := api.NewServer(postgres.NewDB(db, 30*time.Second), clock.NewFake(at), nil)
 	ctx = postgres.WithLivemode(clock.WithEffectiveNow(ctx, at), true)
 	// Stripe redelivers B-1's decline: it is recorded, and B-1 stays queued.
