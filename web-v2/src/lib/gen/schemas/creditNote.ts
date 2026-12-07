@@ -18,14 +18,17 @@ import type { DocumentBillTo } from './documentBillTo';
 import type { DocumentSupplier } from './documentSupplier';
 
 /**
- * A credit note reduces what a customer owes on an invoice, or gives
- * money back after it was paid. On an unpaid invoice it lowers
- * `amount_due_cents`. On a paid invoice its total is split three ways:
- * refund to the card (`refund_amount_cents`), credit to the customer's
- * balance (`credit_amount_cents`), and money returned another way
- * (outside Stripe: `out_of_band_amount_cents`). Amounts are whole numbers in the
- * currency's minor unit (cents for USD). The credit note routes and
- * `POST /v1/invoices/{id}/refund` return it.
+ * A credit note records money given back on a paid invoice: a refund
+ * made in Stripe (recorded by Hardcount or linked with
+ * `stripe_refund_id`), a top-up's commit relief, or a dispute the
+ * customer's bank won. Its total is split three ways: refund to the
+ * card (`refund_amount_cents`), credit to the customer's balance
+ * (`credit_amount_cents`), and money returned another way (outside
+ * Stripe: `out_of_band_amount_cents`). Notes from releases before
+ * migration 00281 may also have lowered an unpaid invoice's
+ * `amount_due_cents` or added to the credit balance; Hardcount makes
+ * neither now. Amounts are whole numbers in the currency's minor unit
+ * (cents for USD). The credit note routes return it.
  */
 export interface CreditNote {
   /** Unique identifier of the credit note, starting `hc_cn_`. */
@@ -44,14 +47,15 @@ export interface CreditNote {
      */
   credit_note_number: string;
   /**
-     * `draft`: created but not applied; it can be issued or voided.
-     * `issued`: applied to the invoice and final. `voided`: cancelled
-     * before it was issued.
+     * `issued`: final. Every note is issued when it is made.
+     * `voided`: a note an earlier release cancelled before it was
+     * issued. `draft` no longer occurs: the upgrade to migration 00281
+     * needs every draft issued or voided first.
      */
   status: CreditNoteStatus;
   /**
-     * Why the note was made, as given when it was created. A refund
-     * made with `POST /v1/invoices/{id}/refund` carries its refund
+     * Why the note was made, as given when it was created. A refund an
+     * earlier release made with its refund route carries its refund
      * reason (`duplicate`, `fraudulent`, `requested_by_customer` or
      * `other`).
      */
@@ -77,8 +81,9 @@ export interface CreditNote {
   refund_amount_cents: number;
   /**
      * Part of the total added to the customer's credit balance, in the
-     * currency's minor unit (cents for USD). 0 on a note against an
-     * unpaid invoice.
+     * currency's minor unit (cents for USD). Only notes from releases
+     * before migration 00281 have one: 0 on every note Hardcount makes
+     * now.
      */
   credit_amount_cents: number;
   /**

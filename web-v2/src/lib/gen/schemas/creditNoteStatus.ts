@@ -13,9 +13,10 @@
  */
 
 /**
- * `draft`: created but not applied; it can be issued or voided.
- * `issued`: applied to the invoice and final. `voided`: cancelled
- * before it was issued.
+ * `issued`: final. Every note is issued when it is made.
+ * `voided`: a note an earlier release cancelled before it was
+ * issued. `draft` no longer occurs: the upgrade to migration 00281
+ * needs every draft issued or voided first.
  */
 export type CreditNoteStatus = typeof CreditNoteStatus[keyof typeof CreditNoteStatus];
 

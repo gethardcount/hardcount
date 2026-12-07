@@ -438,25 +438,21 @@ export const api = {
   // Every note's count and the issued notes' money per currency, from the
   // server: the list is a page of at most 100 rows and cannot be the source.
   getCreditNoteStats: () => apiRequest<CreditNoteStats>('GET', '/credit-notes/stats'),
-  // The key is required: an issued note can refund a card, and the server's
-  // per-invoice cap stops over-crediting but not a repeat. A retry sent with
-  // the same key gets the first request's answer instead of a second note.
+  // Records a refund made in Stripe outside Hardcount as a credit note
+  // (ADR-134): stripe_refund_id is the refund, refund_amount_cents its amount,
+  // nothing goes to the credit balance, and auto_issue is true. The key is
+  // required: a retry sent with the same key gets the first request's answer
+  // instead of a second note.
   createCreditNote: (data: {
     invoice_id: string
     reason: string
-    refund_amount_cents?: number
-    credit_amount_cents?: number
+    refund_amount_cents: number
+    credit_amount_cents?: 0
     out_of_band_amount_cents?: number
-    refund_type?: string
-    auto_issue?: boolean
-    // A refund made in Stripe outside Hardcount, linked as this note's card
-    // refund (ADR-134): refund_amount_cents must be its amount, nothing goes
-    // to the credit balance, and auto_issue must be true.
-    stripe_refund_id?: string
+    auto_issue: true
+    stripe_refund_id: string
     lines: { description: string; quantity: number; unit_amount_cents: number }[]
   }, idempotencyKey: string) => apiRequest<CreditNote>('POST', '/credit-notes', data, { idempotencyKey }),
-  issueCreditNote: (id: string) => apiRequest<CreditNote>('POST', `/credit-notes/${id}/issue`),
-  voidCreditNote: (id: string) => apiRequest<CreditNote>('POST', `/credit-notes/${id}/void`),
   retryCreditNoteRefund: (id: string) => apiRequest<CreditNote>('POST', `/credit-notes/${id}/retry-refund`),
 
   // Recipes (pricing templates) — see docs/dev/design/recipes.md

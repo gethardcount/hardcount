@@ -352,8 +352,6 @@ export * from './recipePriceDimensionMatch';
 export * from './recordInvoicePaymentBody';
 export * from './recoveryWarning';
 export * from './recoveryWarningCode';
-export * from './refundInvoiceBody';
-export * from './refundInvoiceBodyReason';
 export * from './releaseHeldUsageBody';
 export * from './requestPasswordReset200';
 export * from './requestPasswordReset200EmailDelivery';

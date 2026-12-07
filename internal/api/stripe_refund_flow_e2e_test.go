@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenantstripe"
@@ -126,6 +127,9 @@ func (f *refundFlow) answer(call string, form url.Values) (int, string, bool) {
 		amount, _ := strconv.ParseInt(form.Get("amount"), 10, 64)
 		return 200, refundJSON(id, form.Get("payment_intent"), amount, status,
 			map[string]string{"hardcount_cn_id": form.Get("metadata[hardcount_cn_id]")}), true
+	case call == "GET /v1/refunds":
+		// Retry refund looks for an earlier attempt of the note's refund.
+		return 200, `{"object":"list","data":[],"has_more":false,"url":"/v1/refunds"}`, true
 	case strings.HasPrefix(call, "GET /v1/refunds/"):
 		id := strings.TrimPrefix(call, "GET /v1/refunds/")
 		f.mu.Lock()
@@ -151,6 +155,14 @@ func (f *refundFlow) answer(call string, form url.Values) (int, string, bool) {
 		return 200, fmt.Sprintf(`{"id":"tax_rev_%s","object":"tax.transaction","type":"reversal"}`, form.Get("reference")), true
 	}
 	return 0, "", false
+}
+
+// earlierFailedNote writes an earlier release's issued note numbered number
+// on paid invoice invID, whose card refund of cents failed, and returns its id.
+func (f *refundFlow) earlierFailedNote(invID, number string, cents int64) string {
+	f.t.Helper()
+	ctx := postgres.WithLivemode(f.t.Context(), false)
+	return testutil.EarlierReleaseRefundNote(f.t, ctx, f.db, f.tenantID, invID, number, cents, domain.RefundFailed, "")
 }
 
 func refundJSON(id, pi string, amount int64, status string, md map[string]string) string {
@@ -438,15 +450,6 @@ func TestE2E_StripeRefund_RecordedAsCreditNote(t *testing.T) {
 	if len(titles) != 1 || titles[0] != "Refunded in Stripe" {
 		t.Errorf("timeline credit-note rows = %v, want one \"Refunded in Stripe\"", titles)
 	}
-
-	// The refund cap counts the recorded note: a Hardcount refund is refused
-	// before Stripe is asked.
-	if r := f.call("POST", "/v1/invoices/"+invID+"/refund", map[string]any{"reason": "requested_by_customer"}); r.status/100 == 2 {
-		t.Errorf("Hardcount refund after the recorded one answered %d: %s", r.status, r.raw)
-	}
-	if n := f.refundCalls(); n != 0 {
-		t.Errorf("refund calls at Stripe after the refused refund: %d, want 0", n)
-	}
 }
 
 // TestE2E_StripeRefund_RedeliveryAndConcurrentDeliveries: the same event
@@ -519,7 +522,8 @@ func TestE2E_StripeRefund_RedeliveryAndConcurrentDeliveries(t *testing.T) {
 // TestE2E_StripeRefund_HardcountOwnRefundBeforeItsNoteIsSaved: Hardcount's
 // own refund webhook arrives while Hardcount's refund call is still at
 // Stripe, before the note's refund id is saved (the concurrent-resolver
-// fake: the stub delivers it from inside the refund call). Its
+// fake: the stub delivers it from inside the refund call). The refund is a
+// retry of an earlier release's note whose card refund failed. Its
 // hardcount_cn_id metadata marks it Hardcount's, so it is never recorded as
 // a refund made in Stripe: the delivery asks for redelivery, and the
 // redelivery after the id is saved lands on the note. One note, one refund.
@@ -528,6 +532,7 @@ func TestE2E_StripeRefund_HardcountOwnRefundBeforeItsNoteIsSaved(t *testing.T) {
 	f := newRefundFlow(t, db, ts, "Refund own Co")
 	register(f)
 	invID, pi := f.paidInvoice("rf_own", 5000, 0)
+	cnID := f.earlierFailedNote(invID, "CN-RF-OWN", 2000)
 
 	var inner flowResp
 	var innerEvent map[string]any
@@ -538,7 +543,7 @@ func TestE2E_StripeRefund_HardcountOwnRefundBeforeItsNoteIsSaved(t *testing.T) {
 		}, time.Now())
 		inner = f.deliver(innerEvent)
 	}
-	f.call("POST", "/v1/invoices/"+invID+"/refund", map[string]any{"amount_cents": 2000, "reason": "requested_by_customer"}).want(t, 200, "Hardcount refund")
+	f.call("POST", "/v1/credit-notes/"+cnID+"/retry-refund", nil).want(t, 200, "retry refund")
 	f.duringRefund = nil
 
 	if inner.status != 500 {
@@ -622,23 +627,28 @@ func TestE2E_StripeRefund_PartialRefunds(t *testing.T) {
 }
 
 // TestE2E_StripeRefund_OverCreditedIsFlaggedAndDismissed: after a $50 note
-// to the credit balance, a full $100 card refund in Stripe passes the card
-// cap but not the creditable cap. It is flagged, never a partial note; the
-// operator dismisses it with a note, which clears the notice.
+// that records a $10 refund made in Stripe and $40 paid back out of band, a
+// $90 card refund in Stripe passes the card cap but not the creditable cap.
+// It is flagged, never a partial note; the operator dismisses it with a note,
+// which clears the notice.
 func TestE2E_StripeRefund_OverCreditedIsFlaggedAndDismissed(t *testing.T) {
 	db, ts, _, register := newRefundServer(t)
 	f := newRefundFlow(t, db, ts, "Refund over-credit Co")
 	register(f)
 	invID, pi := f.paidInvoice("rf_over", 10000, 0)
+	f.mu.Lock()
+	f.stripeRefunds["re_over_first"] = refundJSON("re_over_first", pi, 1000, "succeeded", nil)
+	f.mu.Unlock()
 	f.call("POST", "/v1/credit-notes", map[string]any{
-		"invoice_id": invID, "reason": "goodwill", "auto_issue": true, "credit_amount_cents": 5000,
+		"invoice_id": invID, "reason": "goodwill", "auto_issue": true, "stripe_refund_id": "re_over_first",
+		"refund_amount_cents": 1000, "out_of_band_amount_cents": 4000,
 		"lines": []map[string]any{{"description": "Goodwill", "quantity": 1, "unit_amount_cents": 5000}},
-	}).want(t, 201, "credit-balance note")
+	}).want(t, 201, "linked note")
 
 	created := time.Now().Add(-time.Minute).Truncate(time.Second).UTC()
-	f.deliver(refundEvent("evt_rf_over", "refund.created", refundSpec{id: "re_over", pi: pi, status: "succeeded", amount: 10000, created: created}, created)).want(t, 200, "refund.created")
+	f.deliver(refundEvent("evt_rf_over", "refund.created", refundSpec{id: "re_over", pi: pi, status: "succeeded", amount: 9000, created: created}, created)).want(t, 200, "refund.created")
 	if n := len(f.notes(invID)); n != 1 {
-		t.Errorf("credit notes: %d, want 1 (the credit-balance note only)", n)
+		t.Errorf("credit notes: %d, want 1 (the linked note only)", n)
 	}
 	rows := f.refundRows(invID)
 	if len(rows) != 1 || flowStr(rows[0], "outcome") != "needs_review" || flowStr(rows[0], "review_reason") != "exceeds_creditable" {
@@ -646,15 +656,15 @@ func TestE2E_StripeRefund_OverCreditedIsFlaggedAndDismissed(t *testing.T) {
 	}
 	att := flowObj(f.invoice(invID), "attention")
 	if flowStr(att, "reason") != "refunded_in_stripe" || flowStr(att, "code") != "payment.refunded_in_stripe.exceeds_creditable" ||
-		!strings.Contains(flowStr(att, "message"), "100.00") {
+		!strings.Contains(flowStr(att, "message"), "90.00") {
 		t.Errorf("attention = %v, want the refunded_in_stripe notice naming the amount", att)
 	}
 	if n := f.events("re_over"); n != 1 {
 		t.Errorf("payment.refunded_in_stripe events: %d, want 1 (sent when flagged)", n)
 	}
 
-	d := f.call("POST", "/v1/invoices/"+invID+"/stripe-refunds/re_over/dismiss", map[string]any{"note": "took the goodwill credit back by hand"}).want(t, 200, "dismiss")
-	if flowStr(d.body, "outcome") != "dismissed" || flowStr(d.body, "dismissed_note") != "took the goodwill credit back by hand" || flowStr(d.body, "dismissed_at") == "" {
+	d := f.call("POST", "/v1/invoices/"+invID+"/stripe-refunds/re_over/dismiss", map[string]any{"note": "took the goodwill payment back by hand"}).want(t, 200, "dismiss")
+	if flowStr(d.body, "outcome") != "dismissed" || flowStr(d.body, "dismissed_note") != "took the goodwill payment back by hand" || flowStr(d.body, "dismissed_at") == "" {
 		t.Errorf("dismissed refund = %s", d.raw)
 	}
 	if att := f.invoice(invID)["attention"]; att != nil {
@@ -845,29 +855,19 @@ func TestE2E_StripeRefund_Ordering(t *testing.T) {
 }
 
 // TestE2E_StripeRefund_FailedHardcountRefundReplacedInStripe: Hardcount's
-// refund on a note fails, and the operator refunds the same amount in the
-// Stripe dashboard. The dashboard refund is flagged with the true reason (a
-// note's refund failed), Retry refund on the note is refused so the customer
-// is not refunded twice, and attaching the dashboard refund to the note
-// settles it: one note, its refund succeeded, the tax reversed once.
+// refund on an earlier release's note failed, and the operator refunds the
+// same amount in the Stripe dashboard. The dashboard refund is flagged with
+// the true reason (a note's refund failed), Retry refund on the note is
+// refused so the customer is not refunded twice, and attaching the dashboard
+// refund to the note settles it: one note, its refund succeeded, no tax
+// reversed again.
 func TestE2E_StripeRefund_FailedHardcountRefundReplacedInStripe(t *testing.T) {
 	db, ts, _, register := newRefundServer(t)
 	f := newRefundFlow(t, db, ts, "Refund replaced Co")
 	register(f)
 	invID, pi := f.paidInvoice("rf_repl", 10000, 1000)
 	f.useStripeTax()
-
-	f.mu.Lock()
-	f.refundStatus = "failed"
-	f.mu.Unlock()
-	cn := f.call("POST", "/v1/invoices/"+invID+"/refund", map[string]any{"amount_cents": 5500, "reason": "requested_by_customer"}).want(t, 200, "Hardcount refund").body
-	cnID := flowStr(cn, "id")
-	if flowStr(cn, "refund_status") != "failed" {
-		t.Fatalf("Hardcount refund status = %q, want failed", flowStr(cn, "refund_status"))
-	}
-	if n := f.stub.count("POST /v1/tax/transactions/create_reversal"); n != 1 {
-		t.Fatalf("tax reversals after the note: %d, want 1", n)
-	}
+	cnID := f.earlierFailedNote(invID, "CN-RF-REPL", 5500)
 
 	created := time.Now().Add(-time.Minute).Truncate(time.Second).UTC()
 	f.deliver(refundEvent("evt_rf_repl", "refund.created", refundSpec{id: "re_repl", pi: pi, status: "succeeded", amount: 5500, created: created}, created)).want(t, 200, "dashboard refund")
@@ -904,8 +904,8 @@ func TestE2E_StripeRefund_FailedHardcountRefundReplacedInStripe(t *testing.T) {
 	if n := len(f.notes(invID)); n != 1 {
 		t.Errorf("credit notes after the attach: %d, want 1", n)
 	}
-	if n := f.stub.count("POST /v1/tax/transactions/create_reversal"); n != 1 {
-		t.Errorf("tax reversals after the attach: %d, want 1", n)
+	if n := f.stub.count("POST /v1/tax/transactions/create_reversal"); n != 0 {
+		t.Errorf("tax reversals after the attach: %d, want 0", n)
 	}
 	if n := f.refundCalls(); n != before {
 		t.Errorf("refund calls at Stripe after the attach: %d, want %d", n, before)

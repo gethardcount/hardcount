@@ -40,7 +40,7 @@ More: [Usage events: late usage](usage-events.md#late-usage).
 |---|---|
 | `draft` | Not issued. Nothing is charged or emailed. You can add lines to a one-off draft. A subscription's draft keeps the lines and the tax that the billing run gave it. |
 | `finalized` | Issued and owed. The dashboard shows it as **Open** while money is due. |
-| `paid` | Settled, by card, by credit, by a credit note (a document that lowers what the customer owes), or by a payment you recorded. |
+| `paid` | Settled, by card, by credit, or by a payment you recorded. Before migration 00281, also by a credit note that left nothing due. |
 | `voided` | Canceled, as if it never existed. |
 | `uncollectible` | Written off on v0.12.0 or earlier: Hardcount stops collecting it, but keeps it in your records. Nothing moves an invoice here now. |
 
@@ -63,7 +63,8 @@ Each route is under `/v1/invoices/{id}`.
 | `finalized`, `uncollectible` | `POST …/record-payment`, for a payment made outside Hardcount | `paid` | `invoice.payment_recorded` and `invoice.paid` |
 | `draft`, `finalized`, `uncollectible` | `POST …/void` | `voided` | `invoice.voided` |
 
-- A `paid` invoice cannot be voided. Issue a credit note instead.
+- A `paid` invoice cannot be voided. Refund it in Stripe, which Hardcount
+  records as a credit note, or grant the customer credit.
 - While a card payment may still go through, a void or a recorded payment
   is refused with a `409`, usually `payment_in_flight`. Wait for the
   payment to settle ([Payments](payments.md#when-the-answer-is-unclear)).
@@ -160,19 +161,29 @@ billing run applies $1.84 of it: `credits_applied_cents` is 684,
 
 ## Credit notes
 
-A credit note lowers what a customer owes on an invoice. Create one with
-`POST /v1/credit-notes` on a `finalized` or `paid` invoice. It is a draft
-until you issue it with `POST /v1/credit-notes/{id}/issue`, or at once with
-`"auto_issue": true`. Only a draft credit note can be voided.
+A credit note records money given back on a paid invoice. It is issued
+when it is made, and it cannot be voided. Hardcount writes one:
 
-- **On an unpaid invoice,** it lowers `amount_due_cents`. If nothing is
-  left due, the invoice is marked `paid`. If the credit note is for more
-  than what is still due, the extra part gives back credit that the invoice
-  used. That credit returns to the credit grants it came from
-  ([Credits](credits.md#credit-given-back)).
-- **On a paid invoice,** its total is split between a refund to the card,
-  credit to the customer's balance, and money you returned outside
-  Hardcount. With no split given, all of it goes to the credit balance.
+- **For a refund made in Stripe.** Hardcount records it by itself, or
+  flags it on the invoice for you to record with `POST /v1/credit-notes`
+  and its `stripe_refund_id`
+  ([A refund made in Stripe](../ops/runbook/refund-made-in-stripe.md)).
+- **For a top-up's unused credit refunded** (`commit_relief`), and for a
+  dispute the customer's bank won on a top-up's payment
+  ([Sell prepaid credit](../guides/sell-prepaid-credit.md)).
+
+No credit note lowers an unpaid invoice or adds credit. Instead:
+
+- **Usage billed too high:** grant the customer credit
+  (`POST /v1/credits/grant`).
+- **An unpaid invoice that is wrong:** void it and make a new one.
+- **A paid invoice you made:** refund it in Stripe.
+- **Money paid back for an invoice paid outside Stripe, or taken back by
+  the bank in a lost dispute:** record it in your own books.
+
+Credit notes from releases before migration 00281 may also have lowered an
+unpaid invoice or added credit. They keep their documents
+([Upgrades](../upgrades.md#migration-00281-credit-notes-only-record-refunds)).
 
 ## Webhooks
 

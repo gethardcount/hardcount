@@ -355,64 +355,10 @@ func (e ccyEnv) ledgerCurrency(t *testing.T, what, where string, args ...any) st
 	return got[0]
 }
 
-// T5 (routes): the rows a credit note, a commit invoice and its void write
-// take the invoice's currency, through the production adapters.
-//
-// Mutation-verify: hardcode "USD" where creditnote.Issue builds its grant
-// input → both credit-note subtests read USD, red.
+// T5 (routes): the commit grant a top-up writes takes the invoice's currency,
+// through the production adapters.
 func TestCreditCurrency_DerivedRowsTakeTheInvoiceCurrency(t *testing.T) {
 	e := newCcyEnv(t, "Credit Derived Currency")
-
-	finalized := func(cust string, lines []map[string]any) string {
-		t.Helper()
-		id := flowStr(e.call(t, "POST", "/v1/invoices", map[string]any{
-			"customer_id": cust, "currency": "EUR", "line_items": lines,
-		}).want(t, 201, "create EUR invoice").body, "id")
-		e.call(t, "POST", "/v1/invoices/"+id+"/finalize", nil).want(t, 200, "finalize EUR invoice")
-		return id
-	}
-	addOn := []map[string]any{{"description": "Setup", "line_type": "add_on", "quantity": 1, "unit_amount_cents": 3000}}
-	issueNote := func(invoiceID string, cents int64, creditCents int64) {
-		t.Helper()
-		body := map[string]any{
-			"invoice_id": invoiceID, "reason": "order_change", "auto_issue": true,
-			"lines": []map[string]any{{"description": "credit", "quantity": 1, "unit_amount_cents": cents}},
-		}
-		if creditCents > 0 {
-			body["credit_amount_cents"] = creditCents
-		}
-		e.call(t, "POST", "/v1/credit-notes", body).want(t, 201, "issue credit note")
-	}
-
-	t.Run("credit note on a paid invoice credits the balance in the invoice currency", func(t *testing.T) {
-		cust := e.customer(t, "ccy-derived-paid")
-		inv := finalized(cust, addOn)
-		e.call(t, "POST", "/v1/invoices/"+inv+"/record-payment", map[string]any{"note": "wire"}).want(t, 200, "record payment")
-		issueNote(inv, 1000, 1000)
-		if c := e.ledgerCurrency(t, "credit-note grant", "invoice_id = $1 AND source_credit_note_id IS NOT NULL", inv); c != "EUR" {
-			t.Errorf("credit-note grant currency %q, want EUR", c)
-		}
-		if got := e.balances(t, cust); got["EUR"] != 1000 || len(got) != 1 {
-			t.Errorf("balances %v, want EUR 1000", got)
-		}
-	})
-
-	t.Run("credit note on an unpaid invoice returns the applied credit in its currency", func(t *testing.T) {
-		cust := e.customer(t, "ccy-derived-unpaid")
-		e.grant(t, cust, "EUR", 2000)
-		inv := finalized(cust, addOn)
-		e.call(t, "POST", "/v1/invoices/"+inv+"/collect", nil)
-		if got := flowInt(e.call(t, "GET", "/v1/invoices/"+inv, nil).want(t, 200, "get invoice").body, "invoice", "credits_applied_cents"); got != 2000 {
-			t.Fatalf("credits applied %d, want 2000", got)
-		}
-		issueNote(inv, 2500, 0)
-		if c := e.ledgerCurrency(t, "credits returned", "invoice_id = $1 AND source_credit_note_id IS NOT NULL", inv); c != "EUR" {
-			t.Errorf("credits-returned grant currency %q, want EUR", c)
-		}
-		if got := e.balances(t, cust); got["EUR"] != 1500 || len(got) != 1 {
-			t.Errorf("balances %v, want EUR 1500 (2500 note: 1000 off the due, 1500 back to the balance)", got)
-		}
-	})
 
 	t.Run("a top-up's commit grant takes its currency", func(t *testing.T) {
 		cust := e.customer(t, "ccy-derived-commit")

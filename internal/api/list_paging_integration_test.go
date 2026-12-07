@@ -186,11 +186,8 @@ func TestListRoutes_OnePagingStyle(t *testing.T) {
 		finalInvoice = id(call("POST", "/v1/invoices", map[string]any{"customer_id": cusB, "line_items": line}).want(t, 201, "invoice"))
 		call("POST", "/v1/invoices/"+finalInvoice+"/finalize", nil).want(t, 200, "finalize")
 	}
-	for range 2 {
-		call("POST", "/v1/credit-notes", map[string]any{
-			"invoice_id": finalInvoice, "reason": "paging",
-			"lines": []map[string]any{{"description": "x", "quantity": 1, "unit_amount_cents": 100}},
-		}).want(t, 201, "credit note")
+	for _, num := range []string{"CN-PAGING-1", "CN-PAGING-2"} {
+		testutil.EarlierReleaseCreditNote(t, postgres.WithLivemode(t.Context(), false), db, tenantID, finalInvoice, num, 100)
 	}
 	for _, c := range []string{cusA, cusA, cusB} {
 		call("POST", "/v1/credits/grant", map[string]any{

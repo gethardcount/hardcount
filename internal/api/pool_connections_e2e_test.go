@@ -123,44 +123,6 @@ func TestE2E_PoolConnections_AsManyInstallsAtOnceAsConnections(t *testing.T) {
 	}
 }
 
-// Issuing one credit note many times at once, when each has its transaction and
-// the pool has no connection left: one issues it, and each of the others ends
-// its transaction before it reads what the note has become.
-func TestE2E_PoolConnections_OneCreditNoteIssuedManyTimesAtOnce(t *testing.T) {
-	const issues = 6
-	r := newPoolRig(t)
-	admin := testutil.AdminPool(t)
-	inv := flowStr(r.call(http.MethodPost, "/v1/invoices", map[string]any{
-		"customer_id": r.customer(0), "line_items": []map[string]any{{"description": "Work", "quantity": 1, "unit_amount_cents": 5000}},
-	}, 201), "id")
-	r.call(http.MethodPost, "/v1/invoices/"+inv+"/finalize", nil, 200)
-	note := flowStr(r.call(http.MethodPost, "/v1/credit-notes", map[string]any{
-		"invoice_id": inv, "reason": "goodwill", "lines": []map[string]any{{"description": "Off", "quantity": 1, "unit_amount_cents": 1000}},
-	}, 201), "id")
-	held := hold(t, admin, `SELECT 1 FROM invoices WHERE id = $1 FOR UPDATE`, inv)
-	r.capPool(issues)
-	codes := make(chan int, issues)
-	for range issues {
-		r.running.Go(func() {
-			code, _ := serveJSON(r.srv, r.auth, http.MethodPost, "/v1/credit-notes/"+note+"/issue", context.Background(), map[string]any{})
-			codes <- code
-		})
-	}
-	testutil.WaitForLockWaiters(t, context.Background(), admin, "", issues)
-	r.capPool(issues - 1)
-	held.release()
-	for i := range issues {
-		select {
-		case code := <-codes:
-			if code != http.StatusOK {
-				t.Errorf("issue answered %d, want 200", code)
-			}
-		case <-time.After(10 * time.Second):
-			t.Fatalf("%d of %d issues answered in 10 s", i, issues)
-		}
-	}
-}
-
 type poolRig struct {
 	t        *testing.T
 	db       *postgres.DB

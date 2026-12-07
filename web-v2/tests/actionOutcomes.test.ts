@@ -183,18 +183,18 @@ test('Retry refund refused over an unrecorded refund made in Stripe is told apar
   assert.equal(isStripeRefundUnresolved(null), false)
 })
 
-// An API error as lib/api throws it, for the request Issue credit note sends.
+// An API error as lib/api throws it, for a credit note create.
 // replayed: the answer is the stored answer of an earlier try under the same
 // key (the server's Idempotent-Replayed header).
 function apiError(message: string, status: number, code?: string, replayed?: boolean): Error {
   return Object.assign(new Error(message), { status, code, method: 'POST', replayed })
 }
 
-// Issue credit note can start a card refund. A try whose answer does not
-// settle it may have made the note, so the dialog says the result is
-// unknown and the next try sends the same Idempotency-Key: the server then
+// A credit note create, such as a top-up's relief, can start a card refund.
+// A try whose answer does not settle it may have made the note, so the
+// dialog says the result is unknown and the next try sends the same Idempotency-Key: the server then
 // returns that note instead of making a second one.
-test('Issue credit note: a try that may have made the note reads as unknown, so the next try keeps its key', () => {
+test('A credit note create: a try that may have made the note reads as unknown, so the next try keeps its key', () => {
   const unknown: [string, unknown][] = [
     ['no answer', apiError('Failed to fetch', 0, 'network')],
     ['no answer in 40 seconds', apiError('No response from the server within 40 seconds.', 0, 'timeout')],
@@ -215,7 +215,7 @@ test('Issue credit note: a try that may have made the note reads as unknown, so 
 // same key is still running. That try may still make the note, so the key is
 // kept, and the dialog says to issue again in a moment: never that the try
 // failed, which would invite a new note under a new key.
-test('Issue credit note: a try still running under the key keeps the key and says to issue again in a moment', () => {
+test('A credit note create: a try still running under the key keeps the key and says to issue again in a moment', () => {
   const err = apiError('A request with this Idempotency-Key is still running. Retry in a moment with the same key.', 409, 'conflict_idempotency')
   for (const earlierUnknown of [false, true]) {
     assert.deepEqual(issueCreditFailure(err, earlierUnknown), { unknown: true, settles: false, message: ISSUE_CREDIT_UNANSWERED }, `earlier unknown: ${earlierUnknown}`)
@@ -229,7 +229,7 @@ test('Issue credit note: a try still running under the key keeps the key and say
 // that is unavailable (503), such as a failed reservation of the key. They
 // say nothing about an earlier try under the key, so the key is kept.
 // Dropping it would let the next try make a second note.
-test('Issue credit note: a refusal before the server reads the key keeps the key, and says unknown only after an unknown try', () => {
+test('A credit note create: a refusal before the server reads the key keeps the key, and says unknown only after an unknown try', () => {
   const beforeTheKey: [string, Error][] = [
     ['the session check', apiError('missing credentials — sign in at /login or send Authorization: Bearer hc_secret_...', 401, 'unauthorized')],
     ['the cross-site check', apiError('cross-site request blocked', 403, 'forbidden')],
@@ -243,7 +243,7 @@ test('Issue credit note: a refusal before the server reads the key keeps the key
   }
 })
 
-test('Issue credit note: a refusal is a known failure in the server sentence, and the next try is a new note', () => {
+test('A credit note create: a refusal is a known failure in the server sentence, and the next try is a new note', () => {
   const refusals: [Error, string][] = [
     [apiError('credit note total exceeds what is still creditable on this invoice', 409, 'invalid_state'), 'Credit note total exceeds what is still creditable on this invoice.'],
     [apiError('reason is required', 422, 'validation_error'), 'Reason is required.'],
@@ -259,7 +259,7 @@ test('Issue credit note: a refusal is a known failure in the server sentence, an
   }
 })
 
-test('Issue credit note: other values under a kept key are refused, and the sentence says why in plain words', () => {
+test('A credit note create: other values under a kept key are refused, and the sentence says why in plain words', () => {
   const err = apiError('This Idempotency-Key was first used by another caller or with a different request. Use a new key for a new request.', 422, 'idempotency_error')
   assert.deepEqual(issueCreditFailure(err, true), { unknown: false, settles: true, message: ISSUE_CREDIT_VALUES_DIFFER })
   assert.doesNotMatch(ISSUE_CREDIT_VALUES_DIFFER, /idempotent|parameters/i)
@@ -271,7 +271,7 @@ test('Issue credit note: other values under a kept key are refused, and the sent
 // made one. Keeping the key would only replay the 5xx for 24 hours. A try
 // the server never recorded an answer for (it died during the try) has
 // ended too.
-test('Issue credit note: a try that ended without saying whether it made the note settles the key, and says to check the amounts', () => {
+test('A credit note create: a try that ended without saying whether it made the note settles the key, and says to check the amounts', () => {
   const ended: [string, Error][] = [
     ['a stored server fault', apiError('an internal error occurred', 500, 'internal_error', true)],
     ['a stored timeout', apiError('the request ran past its time limit', 504, 'timeout', true)],

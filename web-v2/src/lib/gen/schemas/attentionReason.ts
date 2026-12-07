@@ -67,7 +67,7 @@
  * - `dispute_lost`: the customer disputed a payment on the invoice with
  *   their bank, and the dispute closed as `lost`, so the bank took the
  *   money back. The invoice stays paid. On an ordinary invoice you
- *   record the loss. On a top-up whose own payment was disputed,
+ *   record the loss in your own books. On a top-up whose own payment was disputed,
  *   Hardcount records it as a credit note that takes back the unused
  *   credit the money paid for, and the notice is a warning with the
  *   figures; it is critical while that note is not written yet

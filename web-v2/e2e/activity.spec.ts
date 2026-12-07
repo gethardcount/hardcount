@@ -72,20 +72,13 @@ async function shootCard(page: Page, target: Locator, name: string) {
   await atEachWidth(page, name, file => target.screenshot({ path: file, animations: 'disabled' }))
 }
 
-test('activity shots: an unpaid final invoice through emails, a credit note and an offline payment (invoice, Sent emails)', async ({ page }) => {
+test('activity shots: an unpaid final invoice through emails and an offline payment (invoice, Sent emails)', async ({ page }) => {
   // A cancel invoices the usage so far, with no card on file.
   const billed = await billedCustomer()
   const customer = billed.customer as Person
   const invoice = billed.invoice
 
   await asPerson(page, 'POST', `/invoices/${invoice.id}/send`, { email: customer.email })
-  const note = await api<{ id: string }>('POST', '/credit-notes', {
-    invoice_id: invoice.id,
-    reason: 'Billing error',
-    auto_issue: true,
-    lines: [{ description: 'Billing error', quantity: 1, unit_amount_cents: 1000 }],
-  })
-  await asPerson(page, 'POST', `/credit-notes/${note.id}/send`, { email: customer.email })
   // Before the payment: an email still queued when the invoice is paid is
   // not sent, and whether that happens would depend on timing.
   await waitForEmailsSent(customer.id)

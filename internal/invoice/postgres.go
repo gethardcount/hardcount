@@ -496,8 +496,8 @@ func (s *PostgresStore) UpdateStatusWithReversalPrior(ctx context.Context, tenan
 // charge hold are checked by Void on the row its locking variant reads
 // (#975), not here: this body also serves draft→finalized. Allowed sources
 // per target (matching the service-layer state machine): finalized←draft;
-// voided←draft/finalized/uncollectible (never paid — "issue a credit note
-// instead"). Nothing writes uncollectible any more: an invoice written off
+// voided←draft/finalized/uncollectible (never paid). Nothing writes
+// uncollectible any more: an invoice written off
 // before write-offs were removed can still be voided or paid.
 // 0 rows → re-read → typed conflict with the actual current status.
 func (s *PostgresStore) updateStatusInTx(ctx context.Context, tx *sql.Tx, id string, status domain.InvoiceStatus) (domain.Invoice, error) {
@@ -1448,19 +1448,10 @@ func (s *PostgresStore) markPaidLockedTx(ctx context.Context, tx *sql.Tx, tenant
 	// amount_paid_cents records the CURRENT amount_due (what the PaymentIntent was
 	// created for), NOT Stripe's actual captured amount. Holds because the PI is
 	// created for exactly amount_due and capture is synchronous + full on the
-	// card-on-file path. KNOWN EDGE class: on an ASYNC / SCA charge
-	// (payment_status='processing'), a credit note that reduces amount_due AFTER
-	// PI-create but BEFORE this settle would record amount_paid BELOW the captured
-	// amount, under-reporting the refund cap (creditnote refund is capped at
-	// amount_paid).
-	// PART A + PART B are now CLOSED (ADR-059, 2026-06-22), so amount_due-at-settle
-	// == the captured amount for both the operator and the automated path:
-	//   PART A — creditnote.Service.Create rejects an amount_due-reducing CN while
-	//     the payment is in flight (operator 409).
-	//   PART B — creditnote.Service.Issue leaves a note drafted before the
-	//     charge started a draft until the payment settles, so amount_due
-	//     stays full through this settle.
-	// PART C remains, but is NOT reachable today: recording amount_paid from the
+	// card-on-file path. No credit note lowers amount_due any more, so nothing
+	// can lower it between PI-create and this settle (ADR-059 closed the same
+	// edge for credit notes while they could).
+	// One case remains, but is NOT reachable today: recording amount_paid from the
 	// PI's amount_received (vs re-reading amount_due) is only load-bearing under
 	// PARTIAL capture, and Hardcount is PaymentIntent-only full-capture (no
 	// partial/manual-capture flow). Revisit if partial capture is added.
@@ -1511,10 +1502,10 @@ func (s *PostgresStore) markPaidLockedTx(ctx context.Context, tx *sql.Tx, tenant
 	// invoice.paid — enqueued in the SAME tx as the finalized/uncollectible →
 	// paid transition. Callers reach here only for an invoice that is not paid
 	// yet (markPaidReportingTransition's already-paid branch returns first;
-	// SettleZeroDueTx admits only an open invoice), so this fires EXACTLY ONCE,
+	// settleZeroDueTx admits only an open invoice), so this fires EXACTLY ONCE,
 	// and it covers every settlement path (card via SettleSucceeded,
 	// credits-cover, offline record-payment, the reconciler's
-	// bare-MarkPaid fallback, and a credit note that leaves nothing due)
+	// bare-MarkPaid fallback, and a zero-due settle)
 	// without each needing its own dispatch. ADR-040 transactional outbox: if the tx rolls
 	// back, no event; if it commits, the dispatcher delivers.
 	if s.outbox != nil {
@@ -1578,13 +1569,12 @@ func (s *PostgresStore) SetPaymentCard(ctx context.Context, tenantID, id, brand,
 }
 
 // LockForCreditNoteTx locks the invoice row on the caller's coordinator tx and
-// returns it as it is under the lock. Credit-note Issue() takes it before
-// anything else and decides from this row, because the amount still due and the
-// payment state can both move between its earlier read and its transaction (a
-// credit application, a settle, a void). FOR NO KEY UPDATE serializes with
-// those writers without blocking the foreign-key checks of rows that reference
-// the invoice. A note that leaves nothing due marks the invoice paid on this
-// tx (SettleZeroDueTx).
+// returns it as it is under the lock. A credit note's issue (commit relief, or
+// a note that records a refund made in Stripe) takes it before anything else
+// and decides from this row, because the payment state can move between its
+// earlier read and its transaction (a settle, a void). FOR NO KEY UPDATE
+// serializes with those writers without blocking the foreign-key checks of
+// rows that reference the invoice.
 func (s *PostgresStore) LockForCreditNoteTx(ctx context.Context, tx *sql.Tx, tenantID, id string) (domain.Invoice, error) {
 	var inv domain.Invoice
 	err := tx.QueryRowContext(ctx,
@@ -1599,104 +1589,18 @@ func (s *PostgresStore) LockForCreditNoteTx(ctx context.Context, tx *sql.Tx, ten
 	return inv, nil
 }
 
-// ApplyCreditNoteTx applies an issued credit note to an open receivable on the
-// caller's coordinator tx, so it commits atomically with the note's
-// draft→issued CAS (ADR-061, creditnote.Issue): amount_due goes down by
-// reduceCents, and creditsReturnedCents of customer credits are taken back off
-// the invoice (the caller grants them to the balance on the same tx). The two
-// add up to the note's total.
-//
-// An open receivable is a finalized or written-off (uncollectible) invoice
-// not yet paid: a write-off ends collection, not what is owed, so a note
-// drafted before the write-off lowers what a written-off invoice asks for as
-// it does an unpaid one's (ADR-050 amendment 2026-10-23). A written-off
-// invoice left with nothing due stays written off: SettleZeroDueTx settles
-// only a finalized one.
-//
-// Both subtractions are exact. A note that asks for more than is due, or to
-// take back more credits than are applied, is refused with
-// credit_note_exceeds_invoice: a silent clamp here relieved an invoice by more
-// than its total (ADR-061 amendment, 2026-10-12).
-//
-// The single-CAS-gated-caller invariant — exactly one Issue() reaches this per
-// credit note — makes the reduction idempotent by construction, so no
-// source-dedup row is needed. A reviewer adding a second caller of this method
-// MUST reintroduce (tenant, source) dedup; see ADR-061.
-func (s *PostgresStore) ApplyCreditNoteTx(ctx context.Context, tx *sql.Tx, tenantID, id string, reduceCents, creditsReturnedCents int64) (domain.Invoice, error) {
-	if reduceCents < 0 || creditsReturnedCents < 0 {
-		return domain.Invoice{}, fmt.Errorf("apply credit note: negative amount (reduce %d, credits returned %d)", reduceCents, creditsReturnedCents)
-	}
-	now := clock.Now(ctx)
-	var inv domain.Invoice
-	err := tx.QueryRowContext(ctx, `
-		UPDATE invoices SET
-			amount_due_cents = amount_due_cents - $1,
-			credits_applied_cents = credits_applied_cents - $2,
-			updated_at = $3
-		WHERE id = $4 AND status IN ('finalized', 'uncollectible') AND payment_status <> 'succeeded'
-		  AND amount_due_cents >= $1 AND credits_applied_cents >= $2
-		RETURNING `+invCols,
-		reduceCents, creditsReturnedCents, now, id,
-	).Scan(s.scanInvDest(&inv)...)
-
-	if err == sql.ErrNoRows {
-		// Either no such invoice, or it is no longer an open receivable: the
-		// caller (credit-note Issue) chose the "reduce amount due" branch from
-		// a read taken before its tx, and a payment (or a finalize/void) landed
-		// since. Refuse, so its tx rolls back and the note stays a draft; the
-		// next Issue decides from the invoice's current state (a paid one is
-		// credited to the balance).
-		var status, payment string
-		var due, applied int64
-		rerr := tx.QueryRowContext(ctx, `SELECT status, payment_status, amount_due_cents, credits_applied_cents FROM invoices WHERE id = $1`, id).Scan(&status, &payment, &due, &applied)
-		if rerr == sql.ErrNoRows {
-			return domain.Invoice{}, errs.ErrNotFound
-		}
-		if rerr != nil {
-			return domain.Invoice{}, rerr
-		}
-		if (status == string(domain.InvoiceFinalized) || status == string(domain.InvoiceUncollectible)) && payment != string(domain.PaymentSucceeded) {
-			return domain.Invoice{}, errs.InvalidState(fmt.Sprintf(
-				"credit note asks to reduce invoice %s by %d with %d due and to return %d credits with %d applied",
-				id, reduceCents, due, creditsReturnedCents, applied)).
-				WithCode("credit_note_exceeds_invoice")
-		}
-		return domain.Invoice{}, errs.InvalidState(fmt.Sprintf(
-			"invoice %s is %s/%s, not an open receivable; the credit note will be re-applied against its current state", id, status, payment)).
-			WithCode("invoice_not_open_receivable")
-	}
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	// Any amount_due change invalidates an open checkout claim (its session
-	// was minted for the OLD amount): close it in the SAME tx so the next
-	// POST mints at the new amount. creditnote.Service.Issue expires the
-	// stale-amount Stripe session after its commit (ADR-068; partial credit
-	// and credit-to-zero alike).
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE checkout_sessions SET status = 'superseded', updated_at = now()
-		WHERE invoice_id = $1 AND status = 'open'
-	`, id); err != nil {
-		return domain.Invoice{}, fmt.Errorf("supersede checkout claims on credit apply: %w", err)
-	}
-	return inv, nil
-}
-
-// SettleZeroDueTx marks an open invoice with nothing left due as paid, on the
+// settleZeroDueTx marks an open invoice with nothing left due as paid, on the
 // caller's transaction: the ADR-066 zero-due terminal, with invoice.paid in
-// the same transaction. Stripe does the same for a credit note: one that
-// "reduces the balance of an open invoice to 0" makes the invoice paid. The
-// caller holds the invoice row lock on tx.
+// the same transaction. The caller holds the invoice row lock on tx.
 //
 // It settles only a finalized invoice whose payment is pending or failed, with
 // nothing due, tax ok, and no charge hold. Any hold refuses: a live one is a
 // charge at work, whose outcome settles the invoice, and a stale one
 // (ADR-127) may have taken the money.
 //
-// Not settling is an answer, not an error: it returns the row and false, so
-// the caller's transaction (a credit note's issue) still commits. paid
+// Not settling is an answer, not an error: it returns the row and false. paid
 // reports whether this call settled the invoice.
-func (s *PostgresStore) SettleZeroDueTx(ctx context.Context, tx *sql.Tx, tenantID, id string, paidAt time.Time) (domain.Invoice, bool, error) {
+func (s *PostgresStore) settleZeroDueTx(ctx context.Context, tx *sql.Tx, tenantID, id string, paidAt time.Time) (domain.Invoice, bool, error) {
 	var inv domain.Invoice
 	if err := tx.QueryRowContext(ctx, `SELECT `+invCols+` FROM invoices WHERE id = $1`, id).
 		Scan(s.scanInvDest(&inv)...); err != nil {
@@ -1726,7 +1630,7 @@ func (s *PostgresStore) SettleZeroDueTx(ctx context.Context, tx *sql.Tx, tenantI
 	return paid, true, nil
 }
 
-// SettleZeroDue is SettleZeroDueTx in a transaction of its own, which locks
+// SettleZeroDue is settleZeroDueTx in a transaction of its own, which locks
 // the invoice row first. The manual finalize's collect step calls it, through
 // Service.SettleZeroDue.
 func (s *PostgresStore) SettleZeroDue(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, bool, error) {
@@ -1743,7 +1647,7 @@ func (s *PostgresStore) SettleZeroDue(ctx context.Context, tenantID, id string, 
 		}
 		return domain.Invoice{}, false, fmt.Errorf("lock invoice for the zero-due settle: %w", err)
 	}
-	inv, paid, err := s.SettleZeroDueTx(ctx, tx, tenantID, id, paidAt)
+	inv, paid, err := s.settleZeroDueTx(ctx, tx, tenantID, id, paidAt)
 	if err != nil {
 		return domain.Invoice{}, false, err
 	}
@@ -3031,8 +2935,7 @@ func (s *PostgresStore) MarkStaleHoldChecked(ctx context.Context, tenantID, id s
 // EndAttemptWithoutPayment ends a charge attempt whose PaymentIntent took no
 // payment and never will: no confirm got an answer from a bank, and it is
 // canceled at Stripe. The reconciler calls it for an invoice left unknown on
-// that PaymentIntent, open, voided or written off (credit note drafts
-// waiting on the payment are released by this write).
+// that PaymentIntent, open, voided or written off.
 //
 // The invoice goes back where a charge picks it up. 'pending' while the
 // automatic charge will take it: it is still queued and no bank declined it.
@@ -4271,8 +4174,8 @@ func (s *PostgresStore) RecordChargeAttempt(ctx context.Context, tenantID string
 // wrote, not yet ended (clock_timestamp, not the transaction's start, so a
 // charger paused after BEGIN does not pass on an ended hold), the counter its
 // idempotency key was built from, the invoice still finalized and open for a
-// charge, and the amount due still the PaymentIntent's (a credit note issued
-// since the charge read the invoice must not be overcharged). The stale-hold sweep's clear is a compare-and-set on the same
+// charge, and the amount due still the PaymentIntent's (credit applied since
+// the charge read the invoice must not be overcharged). The stale-hold sweep's clear is a compare-and-set on the same
 // row, so exactly one of the two wins: a charger that stalled past its hold
 // either stamps before the sweep (which then leaves the invoice to the unknown
 // sweep) or finds the hold gone and confirms nothing.

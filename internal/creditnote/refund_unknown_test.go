@@ -60,10 +60,7 @@ func TestIssue_RefundResultUnknownOrFailed(t *testing.T) {
 			svc, _, _, refunder := setupRefundSvc(t)
 			refunder.failWith = tc.err
 
-			cn, err := svc.CreateRefund(context.Background(), "t1", RefundInput{InvoiceID: "inv_paid", Reason: "fraudulent"})
-			if err != nil {
-				t.Fatalf("CreateRefund must issue the note and record the refund leg, not fail: %v", err)
-			}
+			cn := issueFullRefund(t, svc)
 			if cn.Status != domain.CreditNoteIssued {
 				t.Fatalf("status = %q, want issued", cn.Status)
 			}
@@ -82,10 +79,7 @@ func TestIssue_RefundResultUnknownOrFailed(t *testing.T) {
 func issueUnknownRefund(t *testing.T, svc *Service, refunder *fakeRefunder) domain.CreditNote {
 	t.Helper()
 	refunder.failWith = errRefundNoAnswer
-	cn, err := svc.CreateRefund(context.Background(), "t1", RefundInput{InvoiceID: "inv_paid", Reason: "fraudulent"})
-	if err != nil {
-		t.Fatalf("CreateRefund: %v", err)
-	}
+	cn := issueFullRefund(t, svc)
 	if cn.RefundStatus != refundUnknown {
 		t.Fatalf("refund_status after an unclear answer = %q, want unknown", cn.RefundStatus)
 	}
@@ -311,10 +305,7 @@ func TestRetryRefund_ResendStripeDidNotRunStaysUnknown(t *testing.T) {
 	// Control: the same error on the first request is "failed".
 	svc2, _, _, refunder2 := setupRefundSvc(t)
 	refunder2.failWith = errRefundNotRun
-	cn2, err := svc2.CreateRefund(context.Background(), "t1", RefundInput{InvoiceID: "inv_paid", Reason: "fraudulent"})
-	if err != nil {
-		t.Fatalf("CreateRefund: %v", err)
-	}
+	cn2 := issueFullRefund(t, svc2)
 	if cn2.RefundStatus != domain.RefundFailed {
 		t.Fatalf("refund_status after a first request Stripe did not run = %q, want failed", cn2.RefundStatus)
 	}
@@ -329,16 +320,15 @@ func safeMessage(err error) string {
 	return ""
 }
 
-// Issue and Retry refund asked for through the API (POST
-// /v1/credit-notes/{id}/issue, /retry-refund) run on the request's context,
-// which the route's Timeout middleware ends after 30 seconds
-// (internal/api/router.go). (A refund, CreateRefund, runs on its own steps
-// budget; its last subtest below.)
+// Retry refund asked for through the API (POST
+// /v1/credit-notes/{id}/retry-refund) runs on the request's context, which
+// the route's Timeout middleware ends after 30 seconds
+// (internal/api/router.go).
 // The Stripe client also allows 30 seconds, but its clock starts later, so
 // when Stripe hangs, the request context ends first, during the Stripe call.
 // The write that records the unclear result must still land. A database write
 // on an ended context is refused, which used to leave a retried note at
-// "failed" (the #965 label) and an issued one at "none".
+// "failed" (the #965 label).
 func TestRefund_RequestEndsDuringTheStripeCall(t *testing.T) {
 	t.Parallel()
 	// The audit row rides the same write, so it must not use the ended
@@ -404,59 +394,6 @@ func TestRefund_RequestEndsDuringTheStripeCall(t *testing.T) {
 			t.Fatalf("returned refund id = %q, want re_fake_1", out.StripeRefundID)
 		}
 	})
-
-	// The issue endpoint (POST /v1/credit-notes/{id}/issue) runs Issue on
-	// the request's context.
-	t.Run("Issue records unknown with its key and returns the issued note", func(t *testing.T) {
-		t.Parallel()
-		svc, store, _, refunder := setupRefundSvc(t)
-		svc.SetAuditLogger(ctxAudit{})
-		draft, err := svc.Create(context.Background(), "t1", CreateInput{
-			InvoiceID: "inv_paid", Reason: "fraudulent", RefundAmountCents: 1000,
-			Lines: []CreditLineInput{{Description: "Refund", Quantity: 1, UnitAmountCents: 1000}},
-		})
-		if err != nil {
-			t.Fatalf("create the draft: %v", err)
-		}
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		refunder.duringCreate = cancel
-
-		// The API answers with this note, so the caller sees "unknown"
-		// rather than an error after the note was issued.
-		cn, err := svc.Issue(ctx, "t1", draft.ID)
-		if err != nil {
-			t.Fatalf("Issue: %v (want the issued note with refund_status unknown)", err)
-		}
-		if cn.Status != domain.CreditNoteIssued || cn.RefundStatus != refundUnknown {
-			t.Fatalf("returned note = (%q, %q), want (issued, unknown)", cn.Status, cn.RefundStatus)
-		}
-		got := store.notes[cn.ID]
-		if got.RefundStatus != refundUnknown || got.RefundUnknownKey != "hardcount_cn_"+cn.ID {
-			t.Fatalf("stored refund leg = (%q, key %q), want (unknown, hardcount_cn_%s)", got.RefundStatus, got.RefundUnknownKey, cn.ID)
-		}
-	})
-
-	// A refund (CreateRefund) runs its create, issue and Stripe call on a
-	// context the request cannot cancel, so the request ending during the
-	// Stripe call does not cut it: the refund completes and its outcome is
-	// recorded.
-	t.Run("a refund whose request ends during the Stripe call completes", func(t *testing.T) {
-		t.Parallel()
-		svc, store, _, refunder := setupRefundSvc(t)
-		svc.SetAuditLogger(ctxAudit{})
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		refunder.duringCreate = cancel
-
-		cn, err := svc.CreateRefund(ctx, "t1", RefundInput{InvoiceID: "inv_paid", Reason: "fraudulent"})
-		if err != nil {
-			t.Fatalf("CreateRefund: %v (want the issued note with the refund made)", err)
-		}
-		if cn.Status != domain.CreditNoteIssued || cn.RefundStatus != domain.RefundSucceeded || store.notes[cn.ID].RefundStatus != domain.RefundSucceeded {
-			t.Fatalf("note = (%q, %q), stored %q; want issued and succeeded", cn.Status, cn.RefundStatus, store.notes[cn.ID].RefundStatus)
-		}
-	})
 }
 
 // ctxAudit is an audit logger whose insert is refused once its context has
@@ -466,8 +403,8 @@ type ctxAudit struct{}
 func (ctxAudit) LogInTx(ctx context.Context, _ *sql.Tx, _ audit.Entry) error { return ctx.Err() }
 
 // seedIssuedNoneRefund is an issued note whose refund leg has no recorded
-// outcome: Issue sent hardcount_cn_<id> to Stripe (or was about to), then crashed
-// or lost its write before recording the answer.
+// outcome: its issue sent hardcount_cn_<id> to Stripe (or was about to), then
+// crashed or lost its write before recording the answer.
 func seedIssuedNoneRefund(t *testing.T, store *memStore) domain.CreditNote {
 	t.Helper()
 	cn, err := store.Create(context.Background(), "t1", domain.CreditNote{
@@ -550,7 +487,7 @@ func TestRetryRefund_NoneResendsTheIssueRequest(t *testing.T) {
 // Stripe refused the API key) is logged as a refund not made, never as one
 // Stripe refused: Stripe saw no refund to refuse. A refusal is logged as one.
 // Not parallel: it swaps the default logger.
-func TestCreateRefund_RefundNotRun_IsNotLoggedAsRefused(t *testing.T) {
+func TestIssue_RefundNotRun_IsNotLoggedAsRefused(t *testing.T) {
 	var logs bytes.Buffer
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
@@ -566,9 +503,8 @@ func TestCreateRefund_RefundNotRun_IsNotLoggedAsRefused(t *testing.T) {
 		logs.Reset()
 		svc, _, _, refunder := setupRefundSvc(t)
 		refunder.failWith = tc.err
-		cn, err := svc.CreateRefund(context.Background(), "t1", RefundInput{InvoiceID: "inv_paid", Reason: "fraudulent"})
-		if err != nil || cn.RefundStatus != domain.RefundFailed {
-			t.Fatalf("%v: note %q, err %v; want the note issued with its refund failed", tc.err, cn.RefundStatus, err)
+		if cn := issueFullRefund(t, svc); cn.RefundStatus != domain.RefundFailed {
+			t.Fatalf("%v: note %q; want the note issued with its refund failed", tc.err, cn.RefundStatus)
 		}
 		if !strings.Contains(logs.String(), "level=ERROR msg=\""+tc.said) || strings.Contains(logs.String(), tc.not) {
 			t.Errorf("%v: logged %q, want %q at ERROR and not %q", tc.err, logs.String(), tc.said, tc.not)

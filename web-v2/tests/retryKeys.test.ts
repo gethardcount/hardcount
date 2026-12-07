@@ -1,5 +1,5 @@
 // A money dialog's Idempotency-Key lives in the page that opens the dialog,
-// one per target (Issue credit note: one per invoice). Before, the key lived
+// one per target (Refund unused credit: one per invoice). Before, the key lived
 // in the dialog, so closing and reopening it after a lost answer sent a new
 // key, and the server made a second credit note.
 import { test } from 'vitest'

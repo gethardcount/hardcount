@@ -10,9 +10,8 @@
 // whether it moved (observed live 2026-08-03: $30.00 of failed legs shown as
 // money returned to cards).
 //
-// Contrast creditNoteCeilings.ts, which counts failed legs on purpose: the
-// over-refund ceiling mirrors the server cap and errs toward counting; a
-// "money returned" figure must be true.
+// The server's over-refund cap counts failed legs on purpose: it errs toward
+// counting. A "money returned" figure must be true.
 
 import { amountsByCurrencyText, formatCentsBare } from './money'
 import type { CreditNoteStats } from './gen/schemas/creditNoteStats'

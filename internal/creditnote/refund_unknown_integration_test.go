@@ -106,16 +106,38 @@ func TestRefundUnknown_RealStore(t *testing.T) {
 		}
 	}
 
+	// seedCardRefund is an issued note with a card refund on a paid invoice
+	// with a PaymentIntent, its refund leg at status (and refundID, if any).
+	seedCardRefund := func(t *testing.T, suffix string, status domain.RefundStatus, refundID string) domain.CreditNote {
+		t.Helper()
+		cust, inv := seedInvoiceForCN(t, db, tenantID, suffix, domain.InvoicePaid, domain.PaymentSucceeded, "pi_"+suffix)
+		cn, err := store.Create(ctx, tenantID, domain.CreditNote{
+			InvoiceID: inv.ID, CustomerID: cust.ID, CreditNoteNumber: "CN-" + suffix,
+			Status: domain.CreditNoteIssued, Reason: "fraudulent",
+			SubtotalCents: 5000, TotalCents: 5000, RefundAmountCents: 5000,
+			Currency: "USD", RefundStatus: domain.RefundNone,
+		})
+		if err != nil {
+			t.Fatalf("seed credit note: %v", err)
+		}
+		if status != domain.RefundNone {
+			if err := store.UpdateRefundStatus(ctx, tenantID, cn.ID, status, refundID); err != nil {
+				t.Fatalf("stamp refund leg: %v", err)
+			}
+		}
+		return cn
+	}
+
+	// A note whose issue sent its card refund and recorded no answer: Retry
+	// resends the issue's request, hardcount_cn_<id>.
 	t.Run("an unclear answer is stored as unknown, and Retry resends the same key", func(t *testing.T) {
-		_, inv := seedInvoiceForCN(t, db, tenantID, "unk-resend", domain.InvoicePaid, domain.PaymentSucceeded, "pi_unk_resend")
+		cn := seedCardRefund(t, "unk-resend", domain.RefundNone, "")
 		refunder := &keyRecordingRefunder{err: outcomeRefundErr{unknown: true}, refundID: "re_unk_resent"}
 		svc := creditnote.NewService(store, invStore, refunder)
 		svc.SetStripeRefundRecording(store, invStore, nil)
-		svc.SetNumberGenerator(&seqNumbers{prefix: "UNKRESEND"})
 
-		cn, err := svc.CreateRefund(ctx, tenantID, creditnote.RefundInput{InvoiceID: inv.ID, Reason: "requested_by_customer"})
-		if err != nil {
-			t.Fatalf("CreateRefund: %v", err)
+		if _, err := svc.RetryRefund(ctx, tenantID, cn.ID); err == nil {
+			t.Fatal("RetryRefund returned no error for an unclear answer")
 		}
 		got, err := store.Get(ctx, tenantID, cn.ID)
 		if err != nil {
@@ -151,26 +173,6 @@ func TestRefundUnknown_RealStore(t *testing.T) {
 		}
 		if !keyCleared {
 			t.Fatal("refund_unknown_key is still set after the refund's result became known")
-		}
-	})
-
-	t.Run("a refusal is stored as failed", func(t *testing.T) {
-		_, inv := seedInvoiceForCN(t, db, tenantID, "unk-refused", domain.InvoicePaid, domain.PaymentSucceeded, "pi_unk_refused")
-		refunder := &keyRecordingRefunder{err: outcomeRefundErr{unknown: false}}
-		svc := creditnote.NewService(store, invStore, refunder)
-		svc.SetStripeRefundRecording(store, invStore, nil)
-		svc.SetNumberGenerator(&seqNumbers{prefix: "UNKREFUSED"})
-
-		cn, err := svc.CreateRefund(ctx, tenantID, creditnote.RefundInput{InvoiceID: inv.ID, Reason: "requested_by_customer"})
-		if err != nil {
-			t.Fatalf("CreateRefund: %v", err)
-		}
-		got, err := store.Get(ctx, tenantID, cn.ID)
-		if err != nil {
-			t.Fatalf("get: %v", err)
-		}
-		if got.RefundStatus != domain.RefundFailed {
-			t.Fatalf("stored refund_status = %q, want failed", got.RefundStatus)
 		}
 	})
 
@@ -228,66 +230,6 @@ func TestRefundUnknown_RealStore(t *testing.T) {
 		}
 		if err := store.UpdateRefundStatusAudited(ctx, tenantID, cn.ID, creditnote.RefundStatusWrite{Status: domain.RefundFailed, ExpectedPriorRefundID: "re_unk_race", UnknownKey: key}, nil); err == nil {
 			t.Fatal("store accepted a request key with status failed")
-		}
-	})
-
-	// seedCardRefund is an issued note with a card refund on a paid invoice
-	// with a PaymentIntent, its refund leg at status (and refundID, if any).
-	seedCardRefund := func(t *testing.T, suffix string, status domain.RefundStatus, refundID string) domain.CreditNote {
-		t.Helper()
-		cust, inv := seedInvoiceForCN(t, db, tenantID, suffix, domain.InvoicePaid, domain.PaymentSucceeded, "pi_"+suffix)
-		cn, err := store.Create(ctx, tenantID, domain.CreditNote{
-			InvoiceID: inv.ID, CustomerID: cust.ID, CreditNoteNumber: "CN-" + suffix,
-			Status: domain.CreditNoteIssued, Reason: "fraudulent",
-			SubtotalCents: 5000, TotalCents: 5000, RefundAmountCents: 5000,
-			Currency: "USD", RefundStatus: domain.RefundNone,
-		})
-		if err != nil {
-			t.Fatalf("seed credit note: %v", err)
-		}
-		if status != domain.RefundNone {
-			if err := store.UpdateRefundStatus(ctx, tenantID, cn.ID, status, refundID); err != nil {
-				t.Fatalf("stamp refund leg: %v", err)
-			}
-		}
-		return cn
-	}
-
-	// The issue endpoint (POST /v1/credit-notes/{id}/issue) runs Issue on the
-	// request's context, which the route's Timeout middleware ends after 30
-	// seconds. When Stripe hangs, that context ends during the Stripe call,
-	// and Postgres refuses a transaction begun on it. The write that records
-	// the unclear result must still land.
-	t.Run("a request that ends during the Stripe call still stores unknown at issue", func(t *testing.T) {
-		_, inv := seedInvoiceForCN(t, db, tenantID, "unk-deadline-issue", domain.InvoicePaid, domain.PaymentSucceeded, "pi_unk_deadline_issue")
-		refunder := &keyRecordingRefunder{}
-		svc := creditnote.NewService(store, invStore, refunder)
-		svc.SetStripeRefundRecording(store, invStore, nil)
-		svc.SetNumberGenerator(&seqNumbers{prefix: "UNKDLISSUE"})
-		svc.SetAuditLogger(audit.NewLogger(db)) // its row rides the same write
-		// The issue endpoint runs Issue on the request's context. (A refund,
-		// CreateRefund, runs on a context the request cannot cancel.)
-		draft, err := svc.Create(ctx, tenantID, creditnote.CreateInput{
-			InvoiceID: inv.ID, Reason: "requested_by_customer", RefundAmountCents: inv.TotalAmountCents,
-			Lines: []creditnote.CreditLineInput{{Description: "Refund", Quantity: 1, UnitAmountCents: inv.TotalAmountCents}},
-		})
-		if err != nil {
-			t.Fatalf("create the draft: %v", err)
-		}
-		reqCtx, cancel := context.WithCancel(ctx)
-		defer cancel()
-		refunder.during = cancel
-
-		cn, err := svc.Issue(reqCtx, tenantID, draft.ID)
-		if err != nil {
-			t.Fatalf("Issue: %v (want the issued note with refund_status unknown)", err)
-		}
-		got, err := store.Get(ctx, tenantID, cn.ID)
-		if err != nil {
-			t.Fatalf("get: %v", err)
-		}
-		if got.RefundStatus != refundStatusUnknown || got.RefundUnknownKey != "hardcount_cn_"+cn.ID {
-			t.Fatalf("stored refund leg = (%q, key %q), want (unknown, hardcount_cn_%s)", got.RefundStatus, got.RefundUnknownKey, cn.ID)
 		}
 	})
 

@@ -20,6 +20,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/gate"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/tenant"
+	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
@@ -27,10 +28,6 @@ import (
 // ADR-080 relief pair (the production adapter is package-private).
 type reliefGranterAdapter struct{ svc *credit.Service }
 
-func (a reliefGranterAdapter) GrantForCreditNoteTx(ctx context.Context, tx *sql.Tx, tenantID, cnID string, in creditnote.CreditGrantInput) error {
-	_, err := a.svc.GrantForCreditNoteTx(ctx, tx, tenantID, cnID, credit.CreditNoteReturnInput{Currency: in.Currency, CustomerID: in.CustomerID, AmountCents: in.AmountCents, Description: in.Description, InvoiceID: in.InvoiceID, InvoicePaid: in.InvoicePaid, InvoiceTotalCents: in.InvoiceTotalCents})
-	return err
-}
 func (a reliefGranterAdapter) LockTopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (creditnote.TopupGrant, int64, bool, error) {
 	g, spendable, found, err := a.svc.LockTopupGrantAndBalanceTx(ctx, tx, tenantID, invoiceID, at)
 	return creditnote.TopupGrant(g), spendable, found, err
@@ -277,16 +274,8 @@ func TestCommitRelief_Gates(t *testing.T) {
 		t.Fatalf("unpaid relief: err = %v, want 409 naming the withdrawal", err)
 	}
 
-	// Ordinary line-based CN on the PAID top-up → routes to relief.
-	payOffline(t, h, ctx, inv.ID)
-	if _, err := cnSvc.Create(ctx, h.tenantID, creditnote.CreateInput{
-		InvoiceID: inv.ID, Reason: "refund",
-		Lines: []creditnote.CreditLineInput{{Description: "x", Quantity: 1, UnitAmountCents: 100}},
-	}); !errors.Is(err, errs.ErrInvalidState) || !strings.Contains(err.Error(), "commit_relief") {
-		t.Fatalf("line CN on paid commit: err = %v, want 409 naming commit_relief", err)
-	}
-
 	// Explicit r beyond what is unused → 422 with the live figure; no CN row.
+	payOffline(t, h, ctx, inv.ID)
 	drain(t, h, ctx, 9500, 3)
 	if _, err := cnSvc.CreateAndIssueCommitRelief(ctx, h.tenantID, creditnote.CommitReliefInput{
 		InvoiceID: inv.ID, RetireCents: 1000,
@@ -317,14 +306,6 @@ func TestCommitRelief_Gates(t *testing.T) {
 		if n := len(reliefNotes(t, ctx, cnSvc, h.tenantID, id)); n != 0 {
 			t.Errorf("%s: %d credit notes, want none", name, n)
 		}
-	}
-	// A line-based note reads the same definition: the invoice with a commit
-	// line and another billing reason is not a top-up, so it takes one.
-	if _, err := cnSvc.Create(ctx, h.tenantID, creditnote.CreateInput{
-		InvoiceID: notTopup.ID, Reason: "refund",
-		Lines: []creditnote.CreditLineInput{{Description: "x", Quantity: 1, UnitAmountCents: 100}},
-	}); err != nil {
-		t.Errorf("line note on a commit line that is not a top-up: %v, want it created", err)
 	}
 }
 
@@ -580,17 +561,13 @@ func TestCardRefundable_OneFigure(t *testing.T) {
 			}
 		}},
 		{"a note whose card refund failed", 3600, func(t *testing.T, inv domain.Invoice, _ string, topup bool) {
-			r.cards.refuseNext("charge_disputed")
 			var cn domain.CreditNote
 			var err error
 			if topup {
+				r.cards.refuseNext("charge_disputed")
 				cn, err = r.relief(creditnote.CommitReliefInput{InvoiceID: inv.ID, RetireCents: 6000})
 			} else {
-				cn, err = r.svc.Create(r.ctx, r.h.tenantID, creditnote.CreateInput{InvoiceID: inv.ID, Reason: "r", RefundAmountCents: 5400, AutoIssue: true,
-					Lines: []creditnote.CreditLineInput{{Description: "x", Quantity: 1, UnitAmountCents: 5400}}})
-				if err == nil {
-					cn, err = r.svc.Issue(r.ctx, r.h.tenantID, cn.ID)
-				}
+				cn, err = r.svc.Get(r.ctx, r.h.tenantID, testutil.EarlierReleaseRefundNote(t, r.ctx, r.h.db, r.h.tenantID, inv.ID, "CN-"+inv.InvoiceNumber, 5400, domain.RefundFailed, ""))
 			}
 			if err != nil || cn.RefundStatus != domain.RefundFailed {
 				t.Fatalf("note: refund status %s, err %v; want failed", cn.RefundStatus, err)
@@ -610,29 +587,6 @@ func TestCardRefundable_OneFigure(t *testing.T) {
 		return inv, pi
 	}
 	for _, st := range states {
-		t.Run("create: "+st.name, func(t *testing.T) {
-			inv, pi := ordinary(t)
-			st.set(t, inv, pi, false)
-			creditable := inv.TotalAmountCents
-			for _, cn := range reliefNotes(t, r.ctx, r.svc, r.h.tenantID, inv.ID) {
-				creditable -= cn.TotalCents
-			}
-			create := func(cents int64) error {
-				_, err := r.svc.Create(r.ctx, r.h.tenantID, creditnote.CreateInput{InvoiceID: inv.ID, Reason: "r", RefundAmountCents: cents,
-					Lines: []creditnote.CreditLineInput{{Description: "x", Quantity: 1, UnitAmountCents: cents}}})
-				return err
-			}
-			if st.left+1 <= creditable {
-				if err := create(st.left + 1); !errors.Is(err, errs.ErrValidation) || errs.Field(err) != "refund_amount_cents" {
-					t.Errorf("a card refund of %d with %d left: %v, want 422 on refund_amount_cents", st.left+1, st.left, err)
-				}
-			}
-			if st.left > 0 {
-				if err := create(st.left); err != nil {
-					t.Errorf("a card refund of the %d left: %v", st.left, err)
-				}
-			}
-		})
 		t.Run("recorder: "+st.name, func(t *testing.T) {
 			inv, pi := ordinary(t)
 			st.set(t, inv, pi, false)
@@ -668,39 +622,22 @@ func TestCardRefundable_OneFigure(t *testing.T) {
 		})
 	}
 
-	// A lost dispute is not part of the figure: it stops every path that
-	// sends a refund to the card (relief's is in TestCommitRelief_DisputeGuard)
-	// and none that records a refund already made, which Stripe allowed
-	// before the dispute.
+	// A lost dispute is not part of the figure: it stops the paths that send
+	// a refund to the card, relief (TestCommitRelief_DisputeGuard) and Retry
+	// refund, and none that records a refund already made, which Stripe
+	// allowed before the dispute.
 	t.Run("after a lost dispute", func(t *testing.T) {
 		inv, pi := ordinary(t)
 		r.dispute(t, "du_fig_"+inv.ID, pi, domain.DisputeLost, 3000, "usd")
-		if _, err := r.svc.Create(r.ctx, r.h.tenantID, creditnote.CreateInput{InvoiceID: inv.ID, Reason: "r", RefundAmountCents: 100,
-			Lines: []creditnote.CreditLineInput{{Description: "x", Quantity: 1, UnitAmountCents: 100}}}); !errors.Is(err, errs.ErrValidation) || errs.Field(err) != "refund_amount_cents" || !strings.Contains(err.Error(), "dispute") {
-			t.Errorf("a card refund on a note: %v, want 422 on refund_amount_cents naming the dispute", err)
-		}
-		for _, amount := range []int64{0, 100} {
-			if _, err := r.svc.CreateRefund(r.ctx, r.h.tenantID, creditnote.RefundInput{InvoiceID: inv.ID, AmountCents: amount, Reason: "requested_by_customer"}); !errors.Is(err, errs.ErrInvalidState) || !strings.Contains(err.Error(), "dispute") {
-				t.Errorf("the refund route (amount %d): %v, want 409 naming the dispute", amount, err)
-			}
-		}
 		if row := r.refund(t, inv.ID, pi, 2000, domain.StripeRefundSucceeded); row.Outcome != domain.StripeRefundRecordedAsCreditNote {
 			t.Errorf("a refund made in Stripe before the loss: %s (%s), want recorded", row.Outcome, row.ReviewReason)
 		}
 	})
 	t.Run("Retry refund after a lost dispute", func(t *testing.T) {
 		inv, pi := ordinary(t)
-		r.cards.refuseNext("charge_disputed")
-		failed, err := r.svc.Create(r.ctx, r.h.tenantID, creditnote.CreateInput{InvoiceID: inv.ID, Reason: "r", RefundAmountCents: 1000, AutoIssue: true,
-			Lines: []creditnote.CreditLineInput{{Description: "x", Quantity: 1, UnitAmountCents: 1000}}})
-		if err == nil && failed.Status != domain.CreditNoteIssued {
-			failed, err = r.svc.Issue(r.ctx, r.h.tenantID, failed.ID)
-		}
-		if err != nil || failed.RefundStatus != domain.RefundFailed {
-			t.Fatalf("note: refund status %s, err %v; want failed", failed.RefundStatus, err)
-		}
+		failed := testutil.EarlierReleaseRefundNote(t, r.ctx, r.h.db, r.h.tenantID, inv.ID, "CN-"+inv.InvoiceNumber, 1000, domain.RefundFailed, "")
 		r.dispute(t, "du_fig_retry_"+inv.ID, pi, domain.DisputeLost, 3000, "usd")
-		if _, err := r.svc.RetryRefund(r.ctx, r.h.tenantID, failed.ID); !errors.Is(err, errs.ErrInvalidState) || !strings.Contains(err.Error(), "dispute") {
+		if _, err := r.svc.RetryRefund(r.ctx, r.h.tenantID, failed); !errors.Is(err, errs.ErrInvalidState) || !strings.Contains(err.Error(), "dispute") {
 			t.Errorf("Retry refund: %v, want 409 naming the dispute", err)
 		}
 	})
@@ -854,9 +791,9 @@ func (a *auditRows) action(resourceID, action string) bool {
 // (charge_disputed, when a chargeback opened during the relief) is a dead end
 // unless the operator says the money was returned another way. That moves
 // the refund to out_of_band, audited, and the refund is no longer failed. It
-// is refused while the refund is pending, succeeded or never ran. An ordinary
-// credit note has the same dead end and the same way out, and Retry refund
-// names it where the refund can never succeed.
+// is refused while the refund is pending, succeeded or never ran. A refund
+// note an earlier release wrote by hand has the same dead end and the same
+// way out, and Retry refund names it where the refund can never succeed.
 func TestCommitRelief_FailedCardRefundReachesAnEnd(t *testing.T) {
 	h, ctx := newCommitHarness(t, "Relief Refund Dead End")
 	refunds := &stripeRefunds{}
@@ -879,21 +816,20 @@ func TestCommitRelief_FailedCardRefundReachesAnEnd(t *testing.T) {
 		}
 		return cn
 	}
-	ordinary := func(t *testing.T, pi string) domain.CreditNote {
+	failedRelief := func(t *testing.T, pi string) domain.CreditNote {
 		t.Helper()
-		invID := h.seedPayable(t, ctx, h.custID, 5000, int(refunds.n.Load())+100)
+		refunds.refuseNext("charge_disputed")
+		return relief(t, pi)
+	}
+	earlier := func(t *testing.T, pi string) domain.CreditNote {
+		t.Helper()
+		invID := h.seedPayable(t, ctx, h.custID, 5000, 100)
 		if _, err := h.invStore.MarkPaid(ctx, h.tenantID, invID, pi, time.Now().UTC()); err != nil {
 			t.Fatalf("pay: %v", err)
 		}
-		cn, err := cnSvc.Create(ctx, h.tenantID, creditnote.CreateInput{
-			InvoiceID: invID, Reason: "requested_by_customer", RefundAmountCents: 5000,
-			Lines: []creditnote.CreditLineInput{{Description: "refund", Quantity: 1, UnitAmountCents: 5000}},
-		})
+		cn, err := cnSvc.Get(ctx, h.tenantID, testutil.EarlierReleaseRefundNote(t, ctx, h.db, h.tenantID, invID, "CN-END", 5000, domain.RefundFailed, ""))
 		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		if cn, err = cnSvc.Issue(ctx, h.tenantID, cn.ID); err != nil {
-			t.Fatalf("issue: %v", err)
+			t.Fatalf("get: %v", err)
 		}
 		return cn
 	}
@@ -901,9 +837,8 @@ func TestCommitRelief_FailedCardRefundReachesAnEnd(t *testing.T) {
 	for _, kind := range []struct {
 		name string
 		note func(*testing.T, string) domain.CreditNote
-	}{{"relief", relief}, {"ordinary note", ordinary}} {
+	}{{"relief", failedRelief}, {"earlier release's note", earlier}} {
 		t.Run(kind.name, func(t *testing.T) {
-			refunds.refuseNext("charge_disputed")
 			cn := kind.note(t, "pi_end_failed_"+kind.name)
 			if cn.RefundStatus != domain.RefundFailed || cn.RefundAmountCents == 0 {
 				t.Fatalf("refund status %s of %d, want failed", cn.RefundStatus, cn.RefundAmountCents)

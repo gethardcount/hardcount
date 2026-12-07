@@ -18,7 +18,6 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/billing"
-	"github.com/gethardcount/hardcount/internal/creditnote"
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/invoice"
@@ -642,20 +641,19 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 		requireOneCancel(t, r.ctx, r.db, r.tenantID, r.subID)
 	})
 
-	// (f) An operator credit note on the last period's paid invoice, written
-	// while the final invoice is priced. It moves nothing the cancel's
-	// snapshot holds, so there is no second plan, and the cancel writes no
-	// note of its own: the paid invoice carries only the operator's.
+	// (f) An operator's credit note on the last period's paid invoice,
+	// recording a refund made in Stripe, written while the final invoice is
+	// priced. It moves nothing the cancel's snapshot holds, so there is no
+	// second plan, and the cancel writes no note of its own: the paid invoice
+	// carries only the operator's.
 	t.Run("operator credit note on the period's invoice", func(t *testing.T) {
 		const noteCents = 3000
 		r := newUsageCancelRig(t, db, "P1-23 operator note during pricing", cancelRigOpts{usageUnits: 3000})
 		evidenced(r)
+		linkRefund(r, "re_during_pricing", noteCents)
 		var pe probeErrs
 		p := changeDuringFirstCall(r, &pe, "operator credit note", func(ctx context.Context) error {
-			_, err := r.cn.Create(ctx, r.tenantID, creditnote.CreateInput{
-				InvoiceID: r.lastPaidID, Reason: "goodwill",
-				Lines: []creditnote.CreditLineInput{{Description: "goodwill", Quantity: 1, UnitAmountCents: noteCents}},
-			})
+			_, err := linkedCreditNote(ctx, r.cn, r.tenantID, r.lastPaidID, "re_during_pricing", noteCents)
 			return err
 		})
 		r.cancelImmediately(t)

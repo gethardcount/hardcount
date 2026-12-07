@@ -302,39 +302,25 @@ Hardcount sends to your configured endpoints.
 
 ---
 
-## Step 7 — Refund via credit note
+## Step 7 — Refund in Stripe, recorded as a credit note
 
-Issue a [credit note](../glossary.md) against the paid invoice from step 4. A
-credit note is the document that records money credited or refunded against
-an invoice.
+Refund the paid invoice from step 4 in Stripe. Hardcount records the refund
+as a [credit note](../glossary.md), the document that records money given
+back on an invoice. Use its PaymentIntent (PI) ID, `stripe_payment_intent_id`
+on the invoice:
 
 ```bash
-curl -s -X POST http://localhost:8080/v1/credit-notes \
-  -b /tmp/hardcount-cookies.txt \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "invoice_id": "<hc_inv_...>",
-    "reason": "duplicate",
-    "lines": [
-      {"description": "Refund - full invoice amount", "quantity": 1, "unit_amount_cents": 2900}
-    ],
-    "refund_amount_cents": 2900,
-    "auto_issue": true
-  }'
+stripe refunds create --api-key $STRIPE_SK --payment-intent <pi_...>
 ```
 
 **You see:**
 
-- The credit note, with `status=issued`.
-- Because `refund_amount_cents` is set, Hardcount calls `refunds.Create` against
-  Stripe, and the refund lands on the same charge.
-- A `charge.refunded` webhook flows back. The credit note's `refund_status`
-  flips to `succeeded`, and `stripe_refund_id` is populated.
-
-A credit note has three allocation fields: `refund_amount_cents`,
-`credit_amount_cents` and `out_of_band_amount_cents`. If you leave all three
-at zero on a paid invoice, Hardcount defaults to `credit_amount = total`. That is
-a customer-balance credit with **no** Stripe refund.
+- A `refund.created` event flows back through the CLI tunnel.
+- The invoice has a credit note for the refund: `GET /v1/credit-notes?invoice_id=<hc_inv_...>`
+  shows it with `status=issued`, `refund_status=succeeded`,
+  `recorded_from_stripe=true` and the refund's `stripe_refund_id`.
+- Hardcount made no refund call of its own: the Stripe dashboard shows one
+  refund on the charge.
 
 ---
 

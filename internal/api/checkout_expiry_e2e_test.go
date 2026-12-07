@@ -16,9 +16,8 @@ import (
 )
 
 // An invoice's open Checkout page is expired at Stripe once the invoice stops
-// asking for that money. Recording an offline payment, or issuing a credit
-// note that lowers what an unpaid invoice asks for, expires the open session
-// after its commit, as a void does.
+// asking for that money. Recording an offline payment expires the open
+// session after its commit, as a void does.
 func TestE2E_CheckoutPageExpiresWhenTheInvoiceStopsAsking(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	// The hosted page takes payment only with these addresses set.
@@ -98,38 +97,12 @@ func TestE2E_CheckoutPageExpiresWhenTheInvoiceStopsAsking(t *testing.T) {
 	expires := func(sessionID string) int {
 		return stripe.count("POST /v1/checkout/sessions/" + sessionID + "/expire")
 	}
-	creditNote := func(invoiceID string, cents int) {
-		t.Helper()
-		call("POST", "/v1/credit-notes", map[string]any{
-			"invoice_id": invoiceID, "reason": "Discount agreed", "auto_issue": true,
-			"lines": []map[string]any{{"description": "Discount", "quantity": 1, "unit_amount_cents": cents}},
-		}).want(t, 201, "issue credit note")
-	}
-
 	t.Run("an offline payment", func(t *testing.T) {
 		inv := newInvoice("offline")
 		session := openPage(inv)
 		call("POST", "/v1/invoices/"+inv+"/record-payment", map[string]any{"note": "wire"}).want(t, 200, "record offline payment")
 		if n := expires(session); n != 1 {
 			t.Errorf("expire calls for %s = %d, want 1: the paid invoice's page would take a second payment", session, n)
-		}
-	})
-
-	t.Run("a credit note for part of what is owed", func(t *testing.T) {
-		inv := newInvoice("partial")
-		session := openPage(inv)
-		creditNote(inv, 2000)
-		if n := expires(session); n != 1 {
-			t.Errorf("expire calls for %s = %d, want 1: the page still asks for the old amount", session, n)
-		}
-	})
-
-	t.Run("a credit note for all of what is owed", func(t *testing.T) {
-		inv := newInvoice("all")
-		session := openPage(inv)
-		creditNote(inv, 5000)
-		if n := expires(session); n != 1 {
-			t.Errorf("expire calls for %s = %d, want 1: nothing is owed, yet the page would take a payment", session, n)
 		}
 	})
 }

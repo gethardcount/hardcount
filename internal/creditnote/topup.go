@@ -270,17 +270,6 @@ func (s *Service) cardRoomTx(ctx context.Context, tx *sql.Tx, inv domain.Invoice
 	return cardRoom{CardRefunds: refunds, lost: lost, refundable: inv.CardRefundableCents(committed)}, nil
 }
 
-// cardRoom reads the invoice's cardRoom on a transaction of its own, for a
-// figure checked again under the lock.
-func (s *Service) cardRoom(ctx context.Context, tenantID string, inv domain.Invoice) (cardRoom, error) {
-	tx, err := s.store.BeginTx(ctx, tenantID)
-	if err != nil {
-		return cardRoom{}, err
-	}
-	defer postgres.Rollback(tx)
-	return s.cardRoomTx(ctx, tx, inv, "")
-}
-
 // disputeLossReason is the reason of the note that records a lost dispute.
 const disputeLossReason = "Payment reversed in a dispute"
 

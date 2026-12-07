@@ -36,9 +36,9 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 // relief). It shows only what the server's preview says (lib/topupRefund),
 // reads the preview again for "Part of it" as the amount is typed, and sends
 // relief the preview's own split. The page keeps the Idempotency-Key per
-// invoice (retryKeys), as for Issue credit note: a try after a result
-// unknown, also after the dialog was closed and opened again, sends the same
-// key and gets the first try's note back.
+// invoice (retryKeys): a try after a result unknown, also after the dialog
+// was closed and opened again, sends the same key and gets the first try's
+// note back.
 export function RefundUnusedCreditDialog({ invoice, customerName, retryKeys, onClose, onRefunded }: {
   invoice: { id: string; customer_id: string; currency: string }
   customerName: string

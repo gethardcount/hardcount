@@ -16,38 +16,38 @@ import type { CreateCreditNoteBodyLinesItem } from './createCreditNoteBodyLinesI
 import type { CreateCreditNoteBodyRefundType } from './createCreditNoteBodyRefundType';
 
 export type CreateCreditNoteBody = {
-  /** The invoice to credit. It must be `finalized` or `paid`. */
+  /** The invoice to credit. It must be `paid`. */
   invoice_id: string;
   /**
-     * Why you are crediting, printed on the note. Required for a
-     * line-based note. For a relief, `commit_relief.reason` wins;
+     * Why you are crediting, printed on the note. Required with
+     * `stripe_refund_id`. For a relief, `commit_relief.reason` wins;
      * this one is used when that is empty, and `commit_relief`
      * is the reason when both are empty.
      */
   reason?: string;
-  /** The credited amounts, tax included. At least one line for a line-based note; none with `commit_relief`. */
+  /** The credited amounts, tax included. At least one line with `stripe_refund_id`; none with `commit_relief`. */
   lines?: CreateCreditNoteBodyLinesItem[];
-  /** Part of the total refunded to the card, in the currency's minor unit (cents for USD). Paid invoices only. Not with commit_relief; put the relief's split inside commit_relief. */
+  /** The amount of the refund `stripe_refund_id` names, in the currency's minor unit (cents for USD). Not with commit_relief; put the relief's split inside commit_relief. */
   refund_amount_cents?: number;
-  /** Part of the total added to the customer's credit balance, in the currency's minor unit (cents for USD). Paid invoices only. Not with commit_relief. */
+  /** 0 or left out. A credit note sends nothing to the credit balance; to give the customer credit, grant it (`POST /v1/credits/grant`). */
   credit_amount_cents?: number;
-  /** Part of the total returned another way (outside Stripe), in the currency's minor unit (cents for USD). Paid invoices only. Not with commit_relief; put the relief's split inside commit_relief. */
+  /** With `stripe_refund_id`, the part of the total returned another way (outside Stripe), in the currency's minor unit (cents for USD). Not with commit_relief; put the relief's split inside commit_relief. */
   out_of_band_amount_cents?: number;
   /**
-     * Older single-channel form. On a paid invoice whose three
-     * `*_amount_cents` fields are all 0, `refund` or `credit`
-     * puts the whole note in that channel. Not with commit_relief.
+     * Older single-channel form, refused now (`422`): send
+     * `refund_amount_cents` with `stripe_refund_id`.
      */
   refund_type?: CreateCreditNoteBodyRefundType;
   /**
-     * True issues the note in the same call. If the issue fails,
-     * the draft is voided and the error is returned. Defaults to
-     * false (the note stays a draft).
+     * Must be true with `stripe_refund_id`: the refund is
+     * already made, so its note is issued at once. A relief is
+     * issued at once without it.
      */
   auto_issue?: boolean;
   /**
-     * Links a refund made in Stripe outside Hardcount as this
-     * note's card refund, like Stripe's `refunds[]`: Hardcount
+     * Required unless `commit_relief` is sent. Links a refund
+     * made in Stripe outside Hardcount as this note's card
+     * refund, like Stripe's `refunds[]`: Hardcount
      * reads the refund from Stripe and calls nothing else
      * there for it. The refund must be of the payment that paid
      * this invoice, not made by Hardcount, and succeeded;

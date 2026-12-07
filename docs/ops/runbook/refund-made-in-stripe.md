@@ -18,8 +18,7 @@ One of these:
 ## Why
 
 - **A credit note is how Hardcount knows money went back.** A credit note is a
-  document that lowers what a customer owes on an invoice, or records money
-  given back after it was paid. The invoice page, the customer's invoice page,
+  document that records money given back on a paid invoice. The invoice page, the customer's invoice page,
   the PDF, the refund limit and the Stripe Tax reversal all read credit notes.
 - **Hardcount writes the credit note itself when the refund is plain,** once
   Stripe says it succeeded (a pending refund waits). The refund becomes an
@@ -109,7 +108,7 @@ The same steps through the API follow. Act on a `needs_review` refund by its
 | `seen_late` | If no credit note on the invoice records it yet, record it (step 1). If you already recorded it by hand, dismiss it (step 2). |
 | `invoice_not_paid` | Check the invoice's payments in Stripe. Once the invoice is paid, record it (step 1); otherwise dismiss it. |
 | `exceeds_card_refundable` | The refund is more than the card payment had left after the card refunds of the invoice's credit notes and the refunds made in Stripe that no credit note holds. Check the payment in Stripe, record the difference in your own books, and dismiss it. |
-| `exceeds_creditable` | An earlier credit note already gave part of the invoice back another way, for example as account credit. If that credit was not meant as well, take it back from the customer's balance. Then dismiss it. |
+| `exceeds_creditable` | An earlier credit note already gave part of the invoice back another way: money returned outside Stripe, or, from a release before migration 00281, account credit. If that was not meant as well, take it back from the customer: account credit from their balance. Then dismiss it. |
 | `credit_note_not_written` | Hardcount has not written this refund's credit note yet; record it as a credit note (step 1). On a top-up it takes back the credit the refund paid for, which the customer can spend until then, so the notice is critical. It happens when Hardcount could not read the customer's usage not invoiced yet as the refund arrived (the log line `refund made in Stripe on a top-up recorded without its credit note`). A refund of a top-up is otherwise recorded by Hardcount itself. |
 | `currency_mismatch` | Record it in your own books and dismiss it. |
 

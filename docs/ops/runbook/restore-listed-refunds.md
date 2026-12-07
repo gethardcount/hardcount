@@ -8,7 +8,7 @@ The catch-up printed lines under `Refunds not applied, because applying them cou
 
 ## Why
 
-Each is a refund of a payment the restored database holds, made after the backup, which the restored database does not hold. The invoice shows that money as refundable again: until you have handled the refund, issue no credit note that refunds its invoice. Where this page has you record the refund in your own books only, the invoice keeps showing that amount as refundable. Lower any later refund or credit on that invoice by the amount, by hand.
+Each is a refund of a payment the restored database holds, made after the backup, which the restored database does not hold. The invoice shows that money as refundable again: until you have handled the refund, make no other refund of its invoice. Where this page has you record the refund in your own books only, the invoice keeps showing that amount as refundable. Lower any later refund or credit on that invoice by the amount, by hand.
 
 - **`made by Hardcount for credit note hc_cn_…`:** Hardcount made the refund for a credit note the restore lost, or left without the refund's ID. Applied as a webhook, it would be acknowledged with no record.
 - **`made in Stripe; the invoice was reported to Stripe Tax`:** someone refunded in Stripe after the backup. The old server may have recorded it as a credit note and reversed its tax in Stripe Tax. Applied again, it would reverse the tax a second time.

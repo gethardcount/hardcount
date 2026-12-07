@@ -254,9 +254,16 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		r.draftInv = id(create("POST", "/v1/invoices", map[string]any{"customer_id": r.cus, "line_items": line}))
 		r.finalInv = id(create("POST", "/v1/invoices", map[string]any{"customer_id": cus2, "line_items": line}))
 		create("POST", "/v1/invoices/"+r.finalInv+"/finalize", nil)
-		r.creditNote = id(create("POST", "/v1/credit-notes", map[string]any{
-			"invoice_id": r.finalInv, "reason": "seed", "lines": []map[string]any{{"description": "x", "quantity": 1, "unit_amount_cents": 100}},
-		}))
+		// No route makes a credit note on an unpaid invoice now: an earlier
+		// release's note stands in, in the invoice's account and mode.
+		var noteTenant string
+		var noteLive bool
+		bypass(func(q func(string, ...any) *sqlRow) {
+			if err := q(`SELECT tenant_id, livemode FROM invoices WHERE id = $1`, r.finalInv).Scan(&noteTenant, &noteLive); err != nil {
+				t.Fatalf("seed %s: read the invoice's account: %v", tag, err)
+			}
+		})
+		r.creditNote = testutil.EarlierReleaseCreditNote(t, postgres.WithLivemode(context.Background(), noteLive), db, noteTenant, r.finalInv, "CN-SCOPE-"+strings.ToUpper(tag), 100)
 		r.hook = id(create("POST", "/v1/webhook-endpoints/endpoints", map[string]any{"url": "http://localhost:9001/" + tag})["endpoint"].(map[string]any))
 		r.rate = id(create("PUT", "/v1/provider-costs", map[string]any{
 			"provider": "openai", "model": "model-" + tag, "token_type": "input", "unit_cost_cents": "0.0001",
@@ -420,17 +427,16 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		{"subscription cancel [path subscription]", "POST", at("/v1/subscriptions/%s/cancel", sub), none, 404, "", 200},
 
 		// --- invoice and credit note ids ---
+		// A commit relief reads the invoice first; the caller's own invoice
+		// is no top-up, so it is refused on that.
 		{"credit note create [invoice_id]", "POST", fixed("/v1/credit-notes"), func(_, f scopeRefs) any {
-			return map[string]any{"invoice_id": f.finalInv, "reason": "r", "lines": []map[string]any{{"description": "x", "quantity": 1, "unit_amount_cents": 100}}}
-		}, 404, "", 201},
+			return map[string]any{"invoice_id": f.finalInv, "commit_relief": map[string]any{"retire_all": true}}
+		}, 404, "", 422},
 		{"invoice add line item [path invoice]", "POST", at("/v1/invoices/%s/line-items", inv), func(_, _ scopeRefs) any { return line[0] }, 404, "", 201},
 		{"invoice send [path invoice]", "POST", at("/v1/invoices/%s/send", inv), func(_, _ scopeRefs) any {
 			return map[string]any{"email": "billing@example.com"}
 		}, 404, "", 0},
 		{"invoice collect [path invoice]", "POST", at("/v1/invoices/%s/collect", inv), none, 404, "", 0},
-		{"invoice refund [path invoice]", "POST", at("/v1/invoices/%s/refund", inv), func(_, _ scopeRefs) any {
-			return map[string]any{"amount_cents": 100, "reason": "requested_by_customer"}
-		}, 404, "", 0},
 		{"invoice retry tax [path invoice]", "POST", at("/v1/invoices/%s/retry-tax", inv), none, 404, "", 0},
 		{"invoice rotate public token [path invoice]", "POST", at("/v1/invoices/%s/rotate-public-token", inv), none, 404, "", 0},
 		{"invoice record payment [path invoice]", "POST", at("/v1/invoices/%s/record-payment", inv), func(_, _ scopeRefs) any {
@@ -444,8 +450,6 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		}, 404, "", 0},
 		{"credit note retry refund [path credit note]", "POST", at("/v1/credit-notes/%s/retry-refund", note), none, 404, "", 0},
 		{"credit note returned another way [path credit note]", "POST", at("/v1/credit-notes/%s/mark-returned-another-way", note), none, 404, "", 0},
-		{"credit note void [path credit note]", "POST", at("/v1/credit-notes/%s/void", note), none, 404, "", 0},
-		{"credit note issue [path credit note]", "POST", at("/v1/credit-notes/%s/issue", note), none, 404, "", 200},
 
 		// --- webhook endpoint and API key ids ---
 		{"webhook endpoint update [path endpoint]", "PATCH", at("/v1/webhook-endpoints/endpoints/%s", hook), func(_, _ scopeRefs) any {

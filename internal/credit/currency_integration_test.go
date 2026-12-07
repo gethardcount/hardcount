@@ -542,20 +542,8 @@ func TestCurrency_EveryWriterRequiresOne(t *testing.T) {
 		t.Errorf("adjust with no currency: err %v, want a currency field error", err)
 	}
 
-	tx, err := r.db.BeginTx(r.ctx, postgres.TxTenant, r.tenantID)
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
-	_, err = r.svc.GrantForCreditNoteTx(r.ctx, tx, r.tenantID, "hc_cn_writers", credit.CreditNoteReturnInput{
-		CustomerID: cust, AmountCents: 100, Description: "credit note", InvoiceID: "hc_inv_writers",
-	})
-	postgres.Rollback(tx)
-	if err == nil {
-		t.Error("credit-note grant with no currency: accepted, want an error")
-	}
-
 	inv := r.invoiceIn(cust, "EUR", 1000, "HC-WRITERS-COMMIT")
-	tx, err = r.db.BeginTx(r.ctx, postgres.TxTenant, r.tenantID)
+	tx, err := r.db.BeginTx(r.ctx, postgres.TxTenant, r.tenantID)
 	if err != nil {
 		t.Fatalf("begin: %v", err)
 	}

@@ -300,7 +300,7 @@
       "id": "subscription.proration_failed/change_type=remove",
       "kind": "subscription.proration_not_applied",
       "title": "Proration not applied",
-      "problem": "The item was removed, but its prorated credit was not issued. Issue a credit note by hand.",
+      "problem": "The item was removed, but its prorated credit was not issued. Grant it to the customer as credit by hand.",
       "detail": [
         [
           {
@@ -313,7 +313,7 @@
     },
     "text": [
       "Proration not applied",
-      "problem: The item was removed, but its prorated credit was not issued. Issue a credit note by hand.",
+      "problem: The item was removed, but its prorated credit was not issued. Grant it to the customer as credit by hand.",
       "meta: Seat",
       "tone: warning"
     ]
@@ -341,7 +341,7 @@
       "id": "subscription.net_negative_usage/named",
       "kind": "subscription.usage_below_zero",
       "title": "Usage below zero billed as zero",
-      "problem": "Usage corrections were larger than the usage they offset. If an earlier invoice billed that usage, issue a credit note on it.",
+      "problem": "Usage corrections were larger than the usage they offset. If an earlier invoice billed that usage, grant the customer that amount as credit.",
       "detail": [
         [
           {
@@ -354,7 +354,7 @@
     },
     "text": [
       "Usage below zero billed as zero",
-      "problem: Usage corrections were larger than the usage they offset. If an earlier invoice billed that usage, issue a credit note on it.",
+      "problem: Usage corrections were larger than the usage they offset. If an earlier invoice billed that usage, grant the customer that amount as credit.",
       "meta: API calls -120",
       "tone: warning"
     ]
@@ -365,7 +365,7 @@
       "id": "subscription.net_negative_usage/two meters",
       "kind": "subscription.usage_below_zero",
       "title": "Usage below zero billed as zero",
-      "problem": "Usage corrections were larger than the usage they offset. If an earlier invoice billed that usage, issue a credit note on it.",
+      "problem": "Usage corrections were larger than the usage they offset. If an earlier invoice billed that usage, grant the customer that amount as credit.",
       "detail": [
         [
           {
@@ -383,7 +383,7 @@
     },
     "text": [
       "Usage below zero billed as zero",
-      "problem: Usage corrections were larger than the usage they offset. If an earlier invoice billed that usage, issue a credit note on it.",
+      "problem: Usage corrections were larger than the usage they offset. If an earlier invoice billed that usage, grant the customer that amount as credit.",
       "meta: API calls -120 · Tokens -0.5",
       "tone: warning"
     ]
@@ -394,7 +394,7 @@
       "id": "subscription.net_negative_usage/event name only",
       "kind": "subscription.usage_below_zero",
       "title": "Usage below zero billed as zero",
-      "problem": "Usage corrections were larger than the usage they offset. If an earlier invoice billed that usage, issue a credit note on it.",
+      "problem": "Usage corrections were larger than the usage they offset. If an earlier invoice billed that usage, grant the customer that amount as credit.",
       "detail": [
         [
           {
@@ -407,7 +407,7 @@
     },
     "text": [
       "Usage below zero billed as zero",
-      "problem: Usage corrections were larger than the usage they offset. If an earlier invoice billed that usage, issue a credit note on it.",
+      "problem: Usage corrections were larger than the usage they offset. If an earlier invoice billed that usage, grant the customer that amount as credit.",
       "meta: api_calls -120",
       "tone: warning"
     ]
@@ -418,7 +418,7 @@
       "id": "subscription.net_negative_usage/meter_key only",
       "kind": "subscription.usage_below_zero",
       "title": "Usage below zero billed as zero",
-      "problem": "Usage corrections were larger than the usage they offset. If an earlier invoice billed that usage, issue a credit note on it.",
+      "problem": "Usage corrections were larger than the usage they offset. If an earlier invoice billed that usage, grant the customer that amount as credit.",
       "detail": [
         [
           {
@@ -431,7 +431,7 @@
     },
     "text": [
       "Usage below zero billed as zero",
-      "problem: Usage corrections were larger than the usage they offset. If an earlier invoice billed that usage, issue a credit note on it.",
+      "problem: Usage corrections were larger than the usage they offset. If an earlier invoice billed that usage, grant the customer that amount as credit.",
       "meta: api_calls -120",
       "tone: warning"
     ]

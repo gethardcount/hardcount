@@ -1786,7 +1786,7 @@ func (s *Service) Void(ctx context.Context, tenantID, id string) (domain.Invoice
 // voided, and neither can one whose charge is in flight.
 func voidRefusal(inv domain.Invoice) error {
 	if inv.Status == domain.InvoicePaid {
-		return errs.InvalidState("cannot void a paid invoice — issue a credit note instead")
+		return errs.InvalidState("cannot void a paid invoice — refund it in Stripe, which Hardcount records as a credit note, or grant the customer credit")
 	}
 	if inv.Status == domain.InvoiceVoided {
 		return errs.InvalidState("invoice is already voided")

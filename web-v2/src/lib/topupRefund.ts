@@ -166,8 +166,8 @@ export const REFUND_VALUES_DIFFER = 'The figures changed since the first try. Ch
 // conflict_idempotency), and the key is kept.
 export const REFUND_UNANSWERED = "The first try hasn't answered yet. Refund again in a moment: that can't refund twice."
 
-// refundFailure reads a failed relief with Issue credit note's key rules
-// (issueCreditFailure), in a refund's words: a result unknown, or a try still
+// refundFailure reads a failed relief with issueCreditFailure's key rules, in
+// a refund's words, which replace each of its messages: a result unknown, or a try still
 // running, keeps the invoice's key, so a later try gets the first try's note
 // back; a refusal is the server's sentence.
 export function refundFailure(err: unknown, earlierUnknown: boolean): IssueCreditFailure {
@@ -178,9 +178,9 @@ export function refundFailure(err: unknown, earlierUnknown: boolean): IssueCredi
   return code === 'idempotency_error' ? { ...f, message: REFUND_VALUES_DIFFER } : f
 }
 
-// keepRefundKey applies a failed try to the invoice's kept key, as Issue
-// credit note does: an answer that settles drops it, and a result unknown
-// marks it, so a later try still reads as unknown.
+// keepRefundKey applies a failed try to the invoice's kept key: an answer
+// that settles drops it, and a result unknown marks it, so a later try still
+// reads as unknown.
 export function keepRefundKey(keys: RetryKeys, invoiceId: string, f: IssueCreditFailure): void {
   if (f.settles) keys.settle(invoiceId)
   else if (f.unknown) keys.markUnknown(invoiceId)

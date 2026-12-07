@@ -125,7 +125,7 @@ func TestActivityLines_SubscriptionWire(t *testing.T) {
 			actor:   "person/alice@example.com"},
 		"aud_crossed": {title: "Spend threshold crossed", status: "neutral", detail: "Invoice HC-000123 issued early · $50.00", actor: "automatic/"},
 		"aud_below_zero": {title: "Usage below zero billed as zero", status: "warning", detail: "API calls -120",
-			problem: "Usage corrections were larger than the usage they offset. If an earlier invoice billed that usage, issue a credit note on it.",
+			problem: "Usage corrections were larger than the usage they offset. If an earlier invoice billed that usage, grant the customer that amount as credit.",
 			actor:   "automatic/"},
 		"aud_canceled":       {title: "Subscription canceled", status: "neutral", detail: "Scheduled cancellation", actor: "automatic/"},
 		"aud_item_added":     {title: "Item added", status: "neutral", actor: "person/alice@example.com"},

@@ -215,7 +215,7 @@ func grantAuditMetadata(out domain.CreditLedgerEntry) map[string]any {
 // arrives must always be recorded with its grant, so nothing here refuses one.
 // The store still refuses an empty currency, and the fund-once partial unique
 // index (migration 0136) aborts the tx on a second grant for one invoice —
-// never caught here (poisoned-tx; see GrantForCreditNoteTx's contract). Flat
+// never caught here: the tx is poisoned, and the whole payment rolls back. Flat
 // args so the invoice store's consumer-side CommitFunder interface is
 // satisfied directly (zero cross-domain imports).
 func (s *Service) GrantCommitForInvoiceTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, invoiceID, invoiceNumber, currency string, amountCents int64, expiresAt *time.Time) (domain.CreditLedgerEntry, error) {
@@ -318,104 +318,6 @@ func topupGrant(st commitGrantState) TopupGrant {
 	return g
 }
 
-// CreditNoteReturnInput is the credit a credit note hands to the customer's
-// balance, from creditnote.Issue.
-type CreditNoteReturnInput struct {
-	CustomerID  string
-	Currency    string // the invoice's (ADR-129)
-	AmountCents int64
-	Description string
-	InvoiceID   string
-	// InvoicePaid: the note is on a paid invoice and the amount is its credit
-	// channel. The balance rises by exactly the amount: the note's drawn
-	// share (pro rata to how the invoice was paid) goes back to the blocks it
-	// came from where it stays spendable, the rest is new credit with no
-	// expiry. Unset: the note is on an unpaid invoice and the amount is the
-	// applied credit it relieves, every cent drawn credit.
-	InvoicePaid bool
-	// InvoiceTotalCents is the invoice's total, the base of the pro-rata
-	// split. Required when InvoicePaid is set.
-	InvoiceTotalCents int64
-}
-
-// GrantForCreditNoteTx is the credit-note grant, on the caller's coordinator
-// tx, so the ledger entry commits atomically with the credit note's
-// draft→issued CAS (ADR-061, creditnote.Issue). It is a credit return
-// (ADR-132). On an unpaid invoice the credit the note relieves goes back to
-// the blocks it was drawn from, with their expiry and kind, last drawn
-// first. On a paid invoice the balance rises by exactly the note's credit
-// amount: its drawn share goes back to its blocks only where it stays
-// spendable, and the rest is new credit. Stripe reinstates no credit grant on
-// a credit note.
-//
-// The 0093 (tenant, CN) dedup index still backs uniqueness, but the issue CAS
-// makes a duplicate UNREACHABLE — exactly one Issue() reaches the grant per
-// credit note. A conflict is returned, never swallowed: it fails the whole
-// Issue() rather than committing a poisoned tx. Given the CAS invariant it
-// never fires; if it does, the invariant is broken.
-//
-// It checks the amount and the description as Grant does, and writes the
-// same in-tx "grant" audit row (ADR-090). It runs at the instant bound on its
-// caller's ctx.
-func (s *Service) GrantForCreditNoteTx(ctx context.Context, tx *sql.Tx, tenantID, creditNoteID string, input CreditNoteReturnInput) (domain.CreditReturn, error) {
-	if creditNoteID == "" {
-		return domain.CreditReturn{}, errs.Required("credit_note_id")
-	}
-	if input.CustomerID == "" {
-		return domain.CreditReturn{}, errs.Required("customer_id")
-	}
-	if input.InvoiceID == "" {
-		return domain.CreditReturn{}, errs.Required("invoice_id")
-	}
-	currency, err := normalizeCurrency(input.Currency)
-	if err != nil {
-		return domain.CreditReturn{}, err
-	}
-	if input.AmountCents <= 0 {
-		return domain.CreditReturn{}, errs.Invalid("amount_cents", "must be greater than 0")
-	}
-	if input.AmountCents > 100_000_000 {
-		return domain.CreditReturn{}, errs.Invalid("amount_cents", grantCapMessage)
-	}
-	desc := strings.TrimSpace(input.Description)
-	if desc == "" {
-		return domain.CreditReturn{}, errs.Required("description")
-	}
-	if len(desc) > 500 {
-		return domain.CreditReturn{}, errs.Invalid("description", "must be at most 500 characters")
-	}
-	if input.InvoicePaid && input.InvoiceTotalCents <= 0 {
-		// A caller bug, not bad input: the paid branch always has the invoice.
-		return domain.CreditReturn{}, fmt.Errorf("credit note %s on paid invoice %s: invoice total %d is not positive", creditNoteID, input.InvoiceID, input.InvoiceTotalCents)
-	}
-	out, res, err := s.store.ReturnCreditTx(ctx, tx, tenantID, ReturnEntry{
-		CustomerID:         input.CustomerID,
-		InvoiceID:          input.InvoiceID,
-		Currency:           currency,
-		AmountCents:        input.AmountCents,
-		Description:        desc,
-		SourceCreditNoteID: creditNoteID,
-		PaidInvoice:        input.InvoicePaid,
-		InvoiceTotalCents:  input.InvoiceTotalCents,
-		At:                 clock.Now(ctx),
-	})
-	if err != nil {
-		return domain.CreditReturn{}, err
-	}
-	if s.auditLogger != nil {
-		if err := s.auditLogger.LogInTx(ctx, tx, audit.Entry{
-			Action:        domain.AuditActionGrant,
-			ResourceType:  "credit",
-			ResourceID:    out.ID,
-			ResourceLabel: out.Description,
-			Metadata:      grantAuditMetadata(out),
-		}); err != nil {
-			return domain.CreditReturn{}, fmt.Errorf("audit emission: %w", err)
-		}
-	}
-	return res, nil
-}
-
 // ApplyToInvoice deducts credits from a customer's balance AND reduces the
 // invoice's amount_due_cents in a single atomic transaction. Either both
 // happen or neither does — there is no window where the ledger is debited
@@ -487,11 +389,12 @@ func (s *Service) ReverseForInvoiceTx(ctx context.Context, tx *sql.Tx, tenantID,
 		return domain.CreditReturn{}, nil // No credits were applied to this invoice
 	}
 
-	// A credit note issued against this invoice while it was unpaid may already
-	// have returned some of those credits to the balance (creditnote.Issue,
-	// ADR-061 amendment 2026-10-12). Hand back only what is still applied.
-	// Every credit-note grant on a voidable invoice is such a return: the other
-	// kind is written for a PAID invoice, which cannot be voided.
+	// A credit note issued against this invoice while it was unpaid, before
+	// credit notes stopped doing so, may already have returned some of those
+	// credits to the balance (ADR-061 amendment 2026-10-12). Hand back only
+	// what is still applied. Every credit-note grant on a voidable invoice is
+	// such a return: the other kind was written for a PAID invoice, which
+	// cannot be voided.
 	totalUsed := used.UsedCents - used.ReturnedCents
 	if totalUsed <= 0 {
 		return domain.CreditReturn{}, nil // Credit notes already returned everything that was applied

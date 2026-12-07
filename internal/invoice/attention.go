@@ -950,12 +950,11 @@ func classifyPaymentAnomaly(inv domain.Invoice) *domain.Attention {
 
 // classifyDisputeLost reports a payment the customer's bank took back after a
 // lost dispute (#979). On an ordinary invoice Hardcount records the loss and
-// changes nothing else, so the invoice still reads paid and its books
-// overstate what was collected until the operator acts: Critical, no action
-// button (the decision is the operator's: a credit note, or a write-off in
-// their own books). The Stripe dispute id goes in Detail, where the Stripe
-// dashboard search needs it. A loss on a top-up's own payment is recorded by
-// Hardcount (classifyTopupDisputeLost).
+// changes nothing else, so the invoice still reads paid and its figures
+// overstate what was collected: Critical, with no action button, because the
+// operator records the loss in their own books. The Stripe dispute id goes in
+// Detail, where the Stripe dashboard search needs it. A loss on a top-up's
+// own payment is recorded by Hardcount (classifyTopupDisputeLost).
 func classifyDisputeLost(inv domain.Invoice, d domain.InvoiceDispute, atc attentionContext) *domain.Attention {
 	since := inv.UpdatedAt
 	if d.ClosedAt != nil {
@@ -974,9 +973,8 @@ func classifyDisputeLost(inv domain.Invoice, d domain.InvoiceDispute, atc attent
 		Reason:   domain.AttentionReasonDisputeLost,
 		Code:     "payment.dispute_lost",
 		Message: "The customer's bank took back " + domain.FormatMoneyMinor(d.AmountCents, d.Currency) +
-			" after a lost dispute, so record it with a credit note or write it off in your books.",
-		Detail: detail + " Hardcount leaves the invoice paid and moves no money." +
-			" To record the loss, issue a credit note with the amount as returned another way (out_of_band_amount_cents), not as a card refund: the bank already returned it.",
+			" after a lost dispute, so record the loss in your own books.",
+		Detail: detail + " Hardcount leaves the invoice paid and moves no money.",
 		DocURL: docURL("dispute-lost"),
 		Since:  &since,
 	}

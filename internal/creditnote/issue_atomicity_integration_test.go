@@ -2,7 +2,6 @@ package creditnote_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -16,127 +15,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/tax"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
-
-// failingGranterTx fails the in-tx grant — the exact internal-effect failure the
-// Issue() coordinator tx must roll the draft→issued CAS back from (ADR-061).
-type failingGranterTx struct{}
-
-func (failingGranterTx) GrantForCreditNoteTx(context.Context, *sql.Tx, string, string, creditnote.CreditGrantInput) error {
-	return errors.New("injected in-tx grant failure")
-}
-func (failingGranterTx) TopupGrantAndBalanceTx(context.Context, *sql.Tx, string, string, time.Time) (creditnote.TopupGrant, int64, bool, error) {
-	return creditnote.TopupGrant{}, 0, false, nil
-}
-func (failingGranterTx) LockTopupGrantAndBalanceTx(context.Context, *sql.Tx, string, string, time.Time) (creditnote.TopupGrant, int64, bool, error) {
-	return creditnote.TopupGrant{}, 0, false, nil
-}
-func (failingGranterTx) RetireForTopupNoteTx(context.Context, *sql.Tx, string, string, string, string, int64, int64, int64, bool) (int64, error) {
-	return 0, errors.New("not a commit test")
-}
-
-// TestIssue_GrantFailure_RollsBackCAS is the real-Postgres proof of the ADR-061
-// atomicity guarantee: when the INTERNAL credit grant fails inside Issue()'s
-// coordinator tx, the draft→issued CAS rolls back WITH it — so the credit note
-// stays 'draft' and the formerly-possible issued-but-ungranted orphan cannot
-// exist. Pre-PR2 the CAS committed in its OWN tx, so a grant failure left a CN
-// shown as completed with no balance credit and no automatic recovery. The
-// in-memory double can't model rollback; this proves it against real tx
-// semantics, then confirms a clean re-drive (with a working granter) succeeds.
-func TestIssue_GrantFailure_RollsBackCAS(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	ctx := postgres.WithLivemode(context.Background(), false)
-	tenantID := testutil.CreateTestTenant(t, db, "CN Issue Atomicity")
-
-	cust, err := customer.NewPostgresStore(db).Create(ctx, tenantID, domain.Customer{
-		ExternalID: "cus_issueatom", DisplayName: "Issue Atom",
-	})
-	if err != nil {
-		t.Fatalf("create customer: %v", err)
-	}
-
-	now := time.Now().UTC()
-	issued := now
-	inv, err := invoice.NewPostgresStore(db).CreateWithLineItems(ctx, tenantID, domain.Invoice{
-		CustomerID:         cust.ID,
-		InvoiceNumber:      "INV-ISSUEATOM-1",
-		Status:             domain.InvoicePaid,
-		PaymentStatus:      domain.PaymentSucceeded,
-		Currency:           "USD",
-		SubtotalCents:      10000,
-		TotalAmountCents:   10000,
-		AmountDueCents:     0,
-		AmountPaidCents:    10000,
-		BillingPeriodStart: now.Add(-30 * 24 * time.Hour),
-		BillingPeriodEnd:   now,
-		IssuedAt:           &issued,
-	}, nil)
-	if err != nil {
-		t.Fatalf("create invoice: %v", err)
-	}
-
-	store := creditnote.NewPostgresStore(db)
-	cn, err := store.Create(ctx, tenantID, domain.CreditNote{
-		InvoiceID:         inv.ID,
-		CustomerID:        cust.ID,
-		CreditNoteNumber:  "CN-ISSUEATOM-1",
-		Status:            domain.CreditNoteDraft,
-		Reason:            "fraudulent",
-		SubtotalCents:     5000,
-		TotalCents:        5000,
-		CreditAmountCents: 5000, // credit-type → Issue() takes the in-tx grant path
-		Currency:          "USD",
-		RefundStatus:      domain.RefundNone,
-	})
-	if err != nil {
-		t.Fatalf("create credit note: %v", err)
-	}
-
-	// --- Failure path: the in-tx grant errors → the CAS must roll back. ---
-	failSvc := creditnote.NewService(store, invoice.NewPostgresStore(db), nil, failingGranterTx{})
-	if _, err := failSvc.Issue(ctx, tenantID, cn.ID); err == nil {
-		t.Fatal("expected Issue to fail when the in-tx grant errors")
-	}
-
-	got, err := store.Get(ctx, tenantID, cn.ID)
-	if err != nil {
-		t.Fatalf("get credit note after failed issue: %v", err)
-	}
-	if got.Status != domain.CreditNoteDraft {
-		t.Fatalf("status after grant failure: got %q, want draft — the CAS must roll back with the failed grant (no issued-but-ungranted orphan)", got.Status)
-	}
-	if got.IssuedAt != nil {
-		t.Errorf("issued_at must be nil after rollback, got %v", got.IssuedAt)
-	}
-
-	// --- Recovery path: a clean re-drive (working granter) now succeeds. ---
-	okSvc := creditnote.NewService(store, invoice.NewPostgresStore(db), nil, okGranterTx{})
-	if _, err := okSvc.Issue(ctx, tenantID, cn.ID); err != nil {
-		t.Fatalf("re-issue after a clean rollback should succeed: %v", err)
-	}
-	got, err = store.Get(ctx, tenantID, cn.ID)
-	if err != nil {
-		t.Fatalf("get credit note after re-issue: %v", err)
-	}
-	if got.Status != domain.CreditNoteIssued {
-		t.Errorf("status after clean re-drive: got %q, want issued", got.Status)
-	}
-}
-
-// okGranterTx is the working-granter counterpart used by the recovery leg.
-type okGranterTx struct{}
-
-func (okGranterTx) GrantForCreditNoteTx(context.Context, *sql.Tx, string, string, creditnote.CreditGrantInput) error {
-	return nil
-}
-func (okGranterTx) TopupGrantAndBalanceTx(context.Context, *sql.Tx, string, string, time.Time) (creditnote.TopupGrant, int64, bool, error) {
-	return creditnote.TopupGrant{}, 0, false, nil
-}
-func (okGranterTx) LockTopupGrantAndBalanceTx(context.Context, *sql.Tx, string, string, time.Time) (creditnote.TopupGrant, int64, bool, error) {
-	return creditnote.TopupGrant{}, 0, false, nil
-}
-func (okGranterTx) RetireForTopupNoteTx(context.Context, *sql.Tx, string, string, string, string, int64, int64, int64, bool) (int64, error) {
-	return 0, nil
-}
 
 // reversalFixture is one tenant and customer with the two stores the tax
 // reversal tests use.
@@ -202,6 +80,9 @@ func (f *reversalFixture) invoiceWith(num, provider string, taxCents int64, calc
 	if err != nil {
 		f.t.Fatalf("create invoice %s: %v", num, err)
 	}
+	// Paid by card: the payment a refund made in Stripe refunds.
+	inv.StripePaymentIntentID = "pi_" + num
+	execBypassCN(f.t, f.db, `UPDATE invoices SET stripe_payment_intent_id = $1 WHERE id = $2`, inv.StripePaymentIntentID, inv.ID)
 	if taxTx != "" {
 		if err := f.invoices.SetTaxTransaction(f.ctx, f.tenantID, inv.ID, taxTx); err != nil {
 			f.t.Fatalf("stamp tax tx %s: %v", num, err)
@@ -228,6 +109,33 @@ func (f *reversalFixture) issue(num string, inv domain.Invoice, totalCents int64
 		f.t.Fatalf("issue %s: won=%v err=%v", num, won, err)
 	}
 	return f.note(cn.ID)
+}
+
+// recordRefund records a refund made in Stripe of cents on inv's card
+// payment, which RecordStripeRefund issues as a credit note in one
+// transaction and then reverses its tax, and returns the note as stored.
+func (f *reversalFixture) recordRefund(svc *creditnote.Service, inv domain.Invoice, cents int64) domain.CreditNote {
+	f.t.Helper()
+	at := time.Now().UTC().Truncate(time.Second)
+	res, err := svc.RecordStripeRefund(f.ctx, f.tenantID, domain.StripeRefundSnapshot{
+		StripeEventID: "evt_" + inv.ID, EventAt: at, StripeRefundID: "re_" + inv.ID,
+		StripePaymentIntentID: inv.StripePaymentIntentID, AmountCents: cents, Currency: "usd",
+		Status: domain.StripeRefundSucceeded, CreatedAt: at,
+	})
+	if err != nil || res.CreditNoteID == "" {
+		f.t.Fatalf("record refund: %+v, err %v; want it recorded as a credit note", res, err)
+	}
+	return f.note(res.CreditNoteID)
+}
+
+// recorder is a service that records refunds made in Stripe on f's stores,
+// reversing tax with rev.
+func (f *reversalFixture) recorder(rev creditnote.TaxReverser) *creditnote.Service {
+	svc := creditnote.NewService(f.notes, f.invoices, nil)
+	svc.SetNumberGenerator(&seqNumbers{prefix: "REV"})
+	svc.SetStripeRefundRecording(f.notes, f.invoices, nopOutbox{})
+	svc.SetTaxReverser(rev)
+	return svc
 }
 
 func (f *reversalFixture) note(id string) domain.CreditNote {
@@ -341,31 +249,17 @@ func TestIssue_MarksTheTaxReversalOwed_InTheIssueStatement(t *testing.T) {
 	})
 }
 
-// The recovery through a service issue path, on real Postgres. Issue commits
-// the note with its marker; the reversal call after the commit fails; the
-// sweep, once the provider answers, stores the reversal and clears the marker.
+// The recovery through a service issue path, on real Postgres. Recording a
+// refund made in Stripe commits its note with the marker; the reversal call
+// after the commit fails; the sweep, once the provider answers, stores the
+// reversal and clears the marker.
 func TestIssue_ReversalFails_TheSweepMakesIt(t *testing.T) {
 	f := newReversalFixture(t, "CN Reversal Through Issue")
 	inv := f.invoice("INV-ISSUE-REV", "stripe_tax", 1000, "tx_upstream_issue")
-	draft, err := f.notes.Create(f.ctx, f.tenantID, domain.CreditNote{
-		InvoiceID: inv.ID, CustomerID: f.custID, CreditNoteNumber: "CN-ISSUE-REV",
-		Status: domain.CreditNoteDraft, Reason: "fraudulent",
-		SubtotalCents: 5000, TaxAmountCents: 500, TotalCents: 5500,
-		CreditAmountCents: 5500, // a credit-type note: Issue takes the in-tx grant path
-		Currency:          "USD", RefundStatus: domain.RefundNone,
-	})
-	if err != nil {
-		t.Fatalf("create draft: %v", err)
-	}
-
-	svc := creditnote.NewService(f.notes, f.invoices, nil, okGranterTx{})
-	svc.SetTaxReverser(failingReverser{})
-	if _, err := svc.Issue(f.ctx, f.tenantID, draft.ID); err != nil {
-		t.Fatalf("Issue: %v (a failed tax reversal must not fail the issue)", err)
-	}
-	got := f.note(draft.ID)
-	if got.Status != domain.CreditNoteIssued || !got.TaxReversalPending || got.TaxTransactionID != "" {
-		t.Fatalf("after Issue with the provider down: status=%s pending=%v tx=%q, want issued, marked, no reversal", got.Status, got.TaxReversalPending, got.TaxTransactionID)
+	svc := f.recorder(failingReverser{})
+	draft := f.recordRefund(svc, inv, 5500)
+	if got := draft; got.Status != domain.CreditNoteIssued || got.TaxAmountCents != 500 || !got.TaxReversalPending || got.TaxTransactionID != "" {
+		t.Fatalf("after the issue with the provider down: status=%s tax=%d pending=%v tx=%q, want issued, 500 of tax, marked, no reversal", got.Status, got.TaxAmountCents, got.TaxReversalPending, got.TaxTransactionID)
 	}
 	if !f.listed(draft.ID) {
 		t.Fatal("the issued note must be listed for the reversal sweep")
@@ -376,7 +270,7 @@ func TestIssue_ReversalFails_TheSweepMakesIt(t *testing.T) {
 	if n, sweepErrs := svc.RetryPendingCreditNoteTaxReversal(f.ctx, 50); n != 1 || len(sweepErrs) != 0 {
 		t.Fatalf("sweep with the provider back: reversed=%d errs=%v, want 1 and none", n, sweepErrs)
 	}
-	got = f.note(draft.ID)
+	got := f.note(draft.ID)
 	if got.TaxTransactionID != "tx_reversal_by_sweep" || got.TaxReversalPending {
 		t.Fatalf("after the sweep: tx=%q pending=%v, want the reversal stored and the marker cleared", got.TaxTransactionID, got.TaxReversalPending)
 	}
@@ -398,24 +292,10 @@ func TestIssue_ReversalFails_TheSweepMakesIt(t *testing.T) {
 func TestIssue_ZeroTaxInvoice_ReversalFails_TheSweepMakesIt(t *testing.T) {
 	f := newReversalFixture(t, "CN Zero Tax Reversal")
 	inv := f.invoice("INV-ZERO-REV", "stripe_tax", 0, "tx_upstream_zero")
-	draft, err := f.notes.Create(f.ctx, f.tenantID, domain.CreditNote{
-		InvoiceID: inv.ID, CustomerID: f.custID, CreditNoteNumber: "CN-ZERO-REV",
-		Status: domain.CreditNoteDraft, Reason: "fraudulent",
-		SubtotalCents: 4000, TotalCents: 4000,
-		CreditAmountCents: 4000,
-		Currency:          "USD", RefundStatus: domain.RefundNone,
-	})
-	if err != nil {
-		t.Fatalf("create draft: %v", err)
-	}
-
-	svc := creditnote.NewService(f.notes, f.invoices, nil, okGranterTx{})
-	svc.SetTaxReverser(failingReverser{})
-	if _, err := svc.Issue(f.ctx, f.tenantID, draft.ID); err != nil {
-		t.Fatalf("Issue: %v", err)
-	}
+	svc := f.recorder(failingReverser{})
+	draft := f.recordRefund(svc, inv, 4000)
 	if got := f.note(draft.ID); !got.TaxReversalPending || got.TaxTransactionID != "" {
-		t.Fatalf("after Issue with the provider down: pending=%v tx=%q, want marked and no reversal", got.TaxReversalPending, got.TaxTransactionID)
+		t.Fatalf("after the issue with the provider down: pending=%v tx=%q, want marked and no reversal", got.TaxReversalPending, got.TaxTransactionID)
 	}
 	if !f.listed(draft.ID) {
 		t.Fatal("the note must be listed for the reversal sweep")

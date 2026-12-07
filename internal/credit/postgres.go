@@ -969,13 +969,8 @@ func (s *PostgresStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, cust
 
 	// Any amount_due change invalidates an open checkout claim — its Stripe
 	// session was minted for the OLD amount, and a customer paying it after
-	// this credit overpays (ADR-068). The CN-issue writer
-	// (invoice.ApplyCreditNoteTx) carries this same supersede; THIS writer
-	// lost it when the live credit path moved off the since-deleted
-	// invoice.ApplyCredits (found by the 2026-07-21 derived-data audit —
-	// the supersede + its test were stranded on the dead method). The
-	// settle-time sweep expires any superseded row whose Stripe session is
-	// still live.
+	// this credit overpays (ADR-068). The settle-time sweep expires any
+	// superseded row whose Stripe session is still live.
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE checkout_sessions SET status = 'superseded', updated_at = now()
 		WHERE invoice_id = $1 AND tenant_id = $2 AND status = 'open'

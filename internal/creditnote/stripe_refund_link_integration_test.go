@@ -11,6 +11,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/creditnote"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/invoice"
+	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
@@ -34,6 +35,15 @@ func (nopOutbox) Enqueue(context.Context, *sql.Tx, string, string, map[string]an
 }
 
 type oneRefundReader struct{ facts domain.StripeRefundFacts }
+
+// linkRefund wires svc to record refunds made in Stripe and to read refundID
+// from Stripe: a succeeded refund of cents of payment pi.
+func linkRefund(svc *creditnote.Service, db *postgres.DB, refundID, pi string, cents int64) {
+	svc.SetStripeRefundRecording(creditnote.NewPostgresStore(db), invoice.NewPostgresStore(db), nopOutbox{})
+	svc.SetRefundReader(oneRefundReader{facts: domain.StripeRefundFacts{
+		ID: refundID, PaymentIntentID: pi, AmountCents: cents, Currency: "usd", Status: domain.StripeRefundSucceeded,
+	}})
+}
 
 func (r oneRefundReader) ReadRefund(context.Context, string) (domain.StripeRefundFacts, error) {
 	return r.facts, nil
@@ -104,13 +114,19 @@ func TestLinkAtCreate_IssueFailureLeavesNoHiddenDraft(t *testing.T) {
 		t.Error("the refund is no longer flagged after the failed link: the notice would clear with nothing recorded")
 	}
 
+	// The create and the issue run on the instant the request bound, so the
+	// note is created and issued at the same time.
 	auditor.fail = false
-	cn, err := svc.Create(ctx, tenantID, input)
+	at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+	cn, err := svc.Create(clock.WithEffectiveNow(ctx, at), tenantID, input)
 	if err != nil {
 		t.Fatalf("link: %v", err)
 	}
 	if cn.Status != domain.CreditNoteIssued || cn.StripeRefundID != "re_link_f1" || !cn.RecordedFromStripe {
 		t.Errorf("linked note = %+v, want issued, holding re_link_f1", cn)
+	}
+	if !cn.CreatedAt.Equal(at) || cn.IssuedAt == nil || !cn.IssuedAt.Equal(at) {
+		t.Errorf("created %v, issued %v; want both at the request's %v", cn.CreatedAt, cn.IssuedAt, at)
 	}
 	if needsReview() {
 		t.Error("the refund is still flagged after the link")

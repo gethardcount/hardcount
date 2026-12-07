@@ -26,9 +26,6 @@ import (
 // A function that opens its transaction itself is outside it: the pool tests
 // hold those (TestE2E_PoolConnections_*, TestPoolConnections_*).
 var txConnectionAllowed = map[string]string{
-	"internal/creditnote/service.go create s.invoices.Get":                                                          "only when the caller has no transaction",
-	"internal/creditnote/service.go create s.invoices.ListLineItems":                                                "only when the caller has no transaction",
-	"internal/creditnote/service.go create s.store.CreateUnderInvoiceLockAudited":                                   "only when the caller has no transaction",
 	"internal/creditnote/service_stripe_refund.go refundBlockedByStripeRefund s.refunds.ListStripeRefundsByInvoice": "only when the caller has no transaction",
 	"internal/invoice/service.go RetryTax s.finalizeHook":                                                           "builds the finalize hook, which runs on tx",
 	"internal/subscription/service.go refuseOtherCurrency s.profiles.GetBillingProfile":                             "only when the caller has no transaction",

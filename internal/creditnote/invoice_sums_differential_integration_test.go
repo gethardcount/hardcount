@@ -90,11 +90,8 @@ func TestInvoiceSums_MatchThePagedSumsUnderAPage(t *testing.T) {
 			t.Fatalf("invoice %s has %d notes; the old sums are only right under one page", id, len(notes))
 		}
 		// The old code, verbatim in its filters.
-		var oldCredited, oldIssued int64
+		var oldIssued int64
 		for _, cn := range notes {
-			if cn.Status != domain.CreditNoteVoided {
-				oldCredited += cn.TotalCents
-			}
 			if cn.Status == domain.CreditNoteIssued {
 				oldIssued += cn.TotalCents
 			}
@@ -108,9 +105,9 @@ func TestInvoiceSums_MatchThePagedSumsUnderAPage(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if sums.CreditedCents != oldCredited || sums.IssuedCents != oldIssued || issued != oldIssued {
-			t.Errorf("invoice %s (%d notes): credited %d/%d issued %d (store) %d (service)/%d (new/old)",
-				id, len(notes), sums.CreditedCents, oldCredited, sums.IssuedCents, issued, oldIssued)
+		if sums.IssuedCents != oldIssued || issued != oldIssued {
+			t.Errorf("invoice %s (%d notes): issued %d (store) %d (service)/%d (new/old)",
+				id, len(notes), sums.IssuedCents, issued, oldIssued)
 		}
 	}
 }

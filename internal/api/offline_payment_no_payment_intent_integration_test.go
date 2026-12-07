@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/platform/clock"
@@ -111,31 +110,6 @@ func TestOfflinePayment_LeavesNoPaymentIntent_EveryReader(t *testing.T) {
 			}
 			if len(paidRows) != 1 || flowStr(paidRows[0], "description") != "Offline payment received" || flowInt(paidRows[0], "amount_cents") != due {
 				t.Errorf("timeline paid rows = %v, want one \"Offline payment received\" row for %d", paidRows, due)
-			}
-
-			// No card to refund: a refund allocation is refused, and says why.
-			refused := call("POST", "/v1/credit-notes", flowReq{body: map[string]any{
-				"invoice_id": c.id, "reason": "Billing error", "auto_issue": true, "refund_amount_cents": 1000,
-				"lines": []map[string]any{{"description": "Billing error", "quantity": 1, "unit_amount_cents": 1000}},
-			}})
-			if refused.status != 422 || !strings.Contains(refused.errMessage(), "not paid by card") {
-				t.Errorf("credit note refunding to a card: %d %q, want 422 saying the invoice was not paid by card", refused.status, refused.errMessage())
-			}
-			direct := call("POST", "/v1/invoices/"+c.id+"/refund", flowReq{body: map[string]any{"amount_cents": 1000, "reason": "requested_by_customer"}})
-			if direct.status != 409 || !strings.Contains(direct.errMessage(), "paid outside Stripe") {
-				t.Errorf("direct refund: %d %q, want 409 saying the invoice was paid outside Stripe", direct.status, direct.errMessage())
-			}
-			// Money returned outside Hardcount is recorded as such.
-			cn := call("POST", "/v1/credit-notes", flowReq{body: map[string]any{
-				"invoice_id": c.id, "reason": "Billing error", "auto_issue": true, "out_of_band_amount_cents": 1000,
-				"lines": []map[string]any{{"description": "Billing error", "quantity": 1, "unit_amount_cents": 1000}},
-			}}).want(t, 201, "credit note returned outside Hardcount")
-			if flowInt(cn.body, "refund_amount_cents") != 0 || flowInt(cn.body, "out_of_band_amount_cents") != 1000 {
-				t.Errorf("credit note channels refund %d out_of_band %d, want 0/1000",
-					flowInt(cn.body, "refund_amount_cents"), flowInt(cn.body, "out_of_band_amount_cents"))
-			}
-			if s := flowStr(cn.body, "refund_status"); s != "" && s != "none" {
-				t.Errorf("credit note refund_status = %q, want none: no Stripe refund runs", s)
 			}
 		})
 	}

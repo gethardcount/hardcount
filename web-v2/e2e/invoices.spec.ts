@@ -3,7 +3,7 @@ import { api, apiListAll, usd, usdBalance, uniq } from './fixtures/api'
 import { openedDialog } from './fixtures/dialog'
 import { billedCustomer, createCustomer, invoicesFor, type Invoice } from './fixtures/seed'
 
-// Invoices through the screen: issue one, settle it, correct it, close it.
+// Invoices through the screen: issue one, settle it, close it.
 // Each journey does the steps an operator does, then reads the API and checks
 // that the dashboard and the customer's payment page show what it holds. One
 // test per kind of flow. The arithmetic behind the figures is tested in Go.
@@ -20,21 +20,9 @@ interface InvoiceDetail extends Invoice {
   net_payment_term_days: number
 }
 interface LineItem { description: string; quantity: string; unit_amount_decimal: string; amount_cents: number }
-interface CreditNote {
-  id: string
-  credit_note_number: string
-  status: string
-  total_cents: number
-  credit_amount_cents: number
-  refund_amount_cents: number
-}
 
 function getInvoice(id: string) {
   return api<{ invoice: InvoiceDetail; line_items: LineItem[] }>('GET', `/invoices/${id}`)
-}
-
-async function creditNotesFor(invoiceId: string): Promise<CreditNote[]> {
-  return (await api<{ data: CreditNote[] }>('GET', `/credit-notes?invoice_id=${invoiceId}`)).data
 }
 
 async function creditBalance(customerId: string): Promise<number> {
@@ -42,8 +30,8 @@ async function creditBalance(customerId: string): Promise<number> {
 }
 
 // Lets the next POST to `pathname` reach the server, then drops the answer on
-// its way back to the browser, as when a slow request, such as a refund,
-// outlasts the browser's wait. serverStatus is what the server answered. keys
+// its way back to the browser, as when a slow request outlasts the browser's
+// wait. serverStatus is what the server answered. keys
 // is the Idempotency-Key of each POST to the path from then on, the dropped
 // one first. With `hold`, the dropped request waits for it before it goes to
 // the server, so the test can act while the request is still out.
@@ -69,36 +57,9 @@ async function dropNextAnswer(page: Page, pathname: string, hold?: Promise<void>
   return { serverStatus, keys }
 }
 
-// Answers the next "Issue credit note" request in the browser, in the API's
-// error shape, so it never reaches the server. It stands for an answer the
-// test cannot make the server give, such as a failed reservation of the
-// key. The promise resolves once the answer is sent.
-async function answerNextCreditNote(page: Page, status: number, code: string, message: string, headers: Record<string, string> = {}) {
-  let answered = false
-  let done!: () => void
-  const sent = new Promise<void>(resolve => { done = resolve })
-  await page.route(url => url.pathname === '/v1/credit-notes', async route => {
-    if (answered || route.request().method() !== 'POST') return route.fallback()
-    answered = true
-    await route.fulfill({
-      status,
-      contentType: 'application/json',
-      headers,
-      body: JSON.stringify({ error: { type: 'api_error', code, message } }),
-    })
-    done()
-  })
-  return sent
-}
-
 // A calendar date as the dashboard and the payment page print it: "Nov 18, 2026".
 function day(iso: string, timeZone: string | undefined): string {
   return new Date(iso).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: timeZone || 'UTC' })
-}
-
-// Cents as typed into a money field: 3900 → "39.00".
-function dollars(cents: number): string {
-  return (cents / 100).toFixed(2)
 }
 
 // Opens the invoice page's ⋯ menu.
@@ -123,21 +84,6 @@ function figure(scope: Page | Locator, label: string) {
 function recentInvoice(page: Page, invoiceNumber: string) {
   const card = page.locator('[data-slot="card"]').filter({ has: page.getByText('Recent invoices', { exact: true }) })
   return card.getByRole('link').filter({ hasText: invoiceNumber })
-}
-
-// The Credit Notes page's "Issue credit note": pick the customer, then the
-// invoice, and the invoice page's own dialog opens for that invoice.
-async function issueFromCreditNotesPage(page: Page, customerName: string, invoiceNumber: string) {
-  await page.getByRole('button', { name: 'Issue credit note' }).first().click()
-  const picker = page.getByRole('dialog', { name: 'Choose an invoice to credit' })
-  await picker.getByRole('button', { name: 'Select a customer...' }).click()
-  await page.getByPlaceholder('Search...').fill(customerName)
-  await page.getByRole('option', { name: new RegExp(customerName) }).click()
-  await picker.getByRole('button', { name: new RegExp(invoiceNumber) }).click()
-  await expect(picker).toBeHidden()
-  const dialog = await openedDialog(page, 'Issue credit note')
-  await expect(dialog.getByText(invoiceNumber, { exact: true })).toBeVisible()
-  return dialog
 }
 
 // A one-off invoice for $49.00 that used `creditCents` of the customer's
@@ -331,47 +277,38 @@ test('finalize confirmation with Stripe connected: the no-card email is promised
   expect((await getInvoice(draft.id)).invoice.status).toBe('draft')
 })
 
-test('an open invoice: a credit note lowers what is owed, an offline payment settles it, and a credit note on the paid invoice goes to the credit balance', async ({ page }) => {
-  const { customer, invoice } = await billedCustomer()
+test('an open invoice: an offline payment settles it, and neither the open nor the paid invoice offers a credit note', async ({ page }) => {
+  const { invoice } = await billedCustomer()
   const id = uniq()
   expect(invoice.status).toBe('finalized')
-  const balanceBefore = await creditBalance(customer.id)
   await page.goto(`/invoices/${invoice.id}`)
 
-  // A credit note on the unpaid invoice lowers its amount due by the note.
-  await (await invoiceActions(page)).getByRole('menuitem', { name: 'Issue credit note' }).click()
-  const unpaidDialog = await openedDialog(page, 'Issue credit note')
-  await unpaidDialog.getByLabel('Reason').fill('Billing error')
-  await unpaidDialog.getByLabel(/^Amount/).fill('10.00')
-  await unpaidDialog.getByRole('button', { name: 'Issue credit note' }).click()
-  await expect(unpaidDialog).toBeHidden()
-
-  const [unpaidNote] = await creditNotesFor(invoice.id)
-  expect(unpaidNote).toMatchObject({ status: 'issued', total_cents: 1000, credit_amount_cents: 0, refund_amount_cents: 0 })
-  const reduced = (await getInvoice(invoice.id)).invoice
-  expect(reduced.amount_due_cents).toBe(invoice.amount_due_cents - unpaidNote.total_cents)
-  await expect(page.getByText(`Credit ${unpaidNote.credit_note_number}`)).toBeVisible()
-  await expect(figure(page, 'Amount due')).toContainText(usd(reduced.amount_due_cents))
+  // No hand-made credit note: an unpaid invoice that is wrong is voided and
+  // made again.
+  const open = await invoiceActions(page)
+  await expect(open.getByRole('menuitem', { name: 'Void invoice' })).toBeVisible()
+  await expect(open.getByRole('menuitem', { name: 'Issue credit note' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
 
   // Record an offline payment: paid, nothing due, and the activity names it.
   await (await invoiceActions(page)).getByRole('menuitem', { name: 'Record offline payment' }).click()
   const record = page.getByRole('dialog', { name: 'Record offline payment' })
-  await expect(record).toContainText(`The full ${usd(reduced.amount_due_cents)} is recorded as paid.`)
+  await expect(record).toContainText(`The full ${usd(invoice.amount_due_cents)} is recorded as paid.`)
   await record.getByLabel('Reference (optional)').fill(`Wire e2e-${id}`)
   await record.getByRole('button', { name: 'Record payment' }).click()
   await expect(record).toBeHidden()
 
   const paid = (await getInvoice(invoice.id)).invoice
-  expect(paid).toMatchObject({ status: 'paid', amount_due_cents: 0, amount_paid_cents: reduced.amount_due_cents })
+  expect(paid).toMatchObject({ status: 'paid', amount_due_cents: 0, amount_paid_cents: invoice.amount_due_cents })
   const timeline = await api<{ events: { event_type: string; description: string }[] }>('GET', `/invoices/${invoice.id}/payment-timeline`)
   expect(timeline.events).toContainEqual(expect.objectContaining({ event_type: 'invoice.paid', description: 'Offline payment received' }))
   await expect(statusPill(page, 'Paid')).toBeVisible()
   await expect(figure(page, 'Amount due')).toContainText(usd(0))
   await expect(page.getByText('Offline payment received', { exact: true })).toBeVisible()
-  // Nothing is left to collect, so the collection actions are gone.
+  // Nothing is left to collect, so the collection actions are gone, and a
+  // paid invoice is refunded in Stripe, not with a hand-made credit note.
   const menu = await invoiceActions(page)
-  await expect(menu.getByRole('menuitem', { name: 'Issue credit note' })).toBeVisible()
-  for (const gone of ['Record offline payment', 'Void invoice']) {
+  for (const gone of ['Record offline payment', 'Void invoice', 'Issue credit note']) {
     await expect(menu.getByRole('menuitem', { name: gone })).toHaveCount(0)
   }
   await page.keyboard.press('Escape')
@@ -384,37 +321,6 @@ test('an open invoice: a credit note lowers what is owed, an offline payment set
   await expect(figure(page, 'Amount paid')).toContainText(usd(paid.amount_paid_cents))
   await expect(page.getByRole('button', { name: /^Pay/ })).toHaveCount(0)
   await expect(page.getByText(/Online payment isn.t set up/)).toHaveCount(0)
-  // The credit note issued before payment is a row of its own, so the rows
-  // add up to what was paid (M-04).
-  const noteRow = page.getByRole('term').filter({ hasText: `Credit note ${unpaidNote.credit_note_number}` }).locator('..')
-  await expect(noteRow).toContainText(`−${usd(unpaidNote.total_cents)}`)
-
-  // A credit note on the paid invoice: it was paid outside Stripe, so there
-  // is no card to refund, and the whole note goes to the credit balance.
-  await page.goto(`/invoices/${invoice.id}`)
-  await (await invoiceActions(page)).getByRole('menuitem', { name: 'Issue credit note' }).click()
-  const paidDialog = await openedDialog(page, 'Issue credit note')
-  await paidDialog.getByLabel('Reason').fill('Goodwill credit')
-  await paidDialog.getByLabel(/^Amount/).fill(dollars(paid.amount_paid_cents))
-  await expect(paidDialog.getByLabel(/^Refund to card/)).toBeDisabled()
-  await expect(paidDialog.getByLabel('Credit balance')).toHaveValue(dollars(paid.amount_paid_cents))
-  await paidDialog.getByRole('button', { name: 'Issue credit note' }).click()
-  await expect(paidDialog).toBeHidden()
-
-  const paidNote = (await creditNotesFor(invoice.id)).find(n => n.id !== unpaidNote.id)
-  expect(paidNote).toMatchObject({ status: 'issued', credit_amount_cents: paid.amount_paid_cents, refund_amount_cents: 0 })
-  const balance = await creditBalance(customer.id)
-  expect(balance).toBe(balanceBefore + paidNote!.credit_amount_cents)
-  await expect(page.getByText(`${usd(paidNote!.credit_amount_cents)} → credit`)).toBeVisible()
-  // The customer's page lists it under Refunds and credits.
-  await page.goto(`/invoice/${paid.public_token}`)
-  const back = page.getByRole('region', { name: 'Refunds and credits' })
-  await expect(back.getByRole('listitem').filter({ hasText: `Credit note ${paidNote!.credit_note_number}` }))
-    .toContainText(`${usd(paidNote!.credit_amount_cents)} added to your account credit`)
-  await page.goto(`/customers/${customer.id}`)
-  const credits = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Credit', exact: true }) })
-  // The balance is beside the credit left, which takes off any usage not invoiced yet.
-  await expect(credits.getByText(`Balance ${usd(balance)} · Usage not invoiced`)).toBeVisible()
 })
 
 test('voiding an unpaid invoice gives back the credit it used, and the payment page says so', async ({ page }) => {
@@ -442,7 +348,7 @@ test('voiding an unpaid invoice gives back the credit it used, and the payment p
   await expect(figure(page, 'Amount due')).toContainText(usd(0))
   const menu = await invoiceActions(page)
   await expect(menu.getByRole('menuitem', { name: 'Download PDF' })).toBeVisible()
-  for (const gone of ['Record offline payment', 'Issue credit note', 'Void invoice']) {
+  for (const gone of ['Record offline payment', 'Void invoice']) {
     await expect(menu.getByRole('menuitem', { name: gone })).toHaveCount(0)
   }
   await page.keyboard.press('Escape')
@@ -473,108 +379,6 @@ test('a voided invoice in euros owes €0.00 on its page', async ({ page }) => {
   await page.goto(`/invoices/${draft.id}`)
   await expect(statusPill(page, 'Void')).toBeVisible()
   await expect(figure(page, 'Amount due')).toContainText('€0.00')
-})
-
-test('the credit notes page issues a note against an invoice, and issues or voids a draft', async ({ page }) => {
-  const { customer, invoice } = await billedCustomer()
-  await page.goto('/credit-notes')
-
-  // Issue a note from the page: it opens the invoice page's dialog, whose
-  // ceiling is what is still creditable on that invoice, and the invoice's
-  // amount due drops by the note.
-  const dialog = await issueFromCreditNotesPage(page, customer.display_name, invoice.invoice_number)
-  await expect(dialog.getByText(`max ${usd(invoice.total_amount_cents)}`, { exact: true })).toBeVisible()
-  await dialog.getByLabel('Reason').fill('Billing error')
-  await dialog.getByLabel(/^Amount/).fill('12.00')
-  await dialog.getByRole('button', { name: 'Issue credit note' }).click()
-  await expect(dialog).toBeHidden()
-
-  const [issued] = await creditNotesFor(invoice.id)
-  expect(issued).toMatchObject({ status: 'issued', total_cents: 1200 })
-  expect((await getInvoice(invoice.id)).invoice.amount_due_cents).toBe(invoice.amount_due_cents - issued.total_cents)
-  await page.getByPlaceholder('Search by number, customer, invoice, or reason...').fill(invoice.invoice_number)
-  const row = (note: CreditNote) => page.getByRole('row').filter({ has: page.getByText(note.credit_note_number, { exact: true }) })
-  await expect(row(issued)).toContainText('Issued')
-  await expect(row(issued)).toContainText(usd(issued.total_cents))
-  await expect(row(issued)).toContainText('applied to invoice')
-
-  // Drafts come only from the API (the dashboard issues at once). One is
-  // issued from its row, the other voided.
-  const draftNote = (cents: number, reason: string) => api<CreditNote>('POST', '/credit-notes', {
-    invoice_id: invoice.id, reason, lines: [{ description: reason, quantity: 1, unit_amount_cents: cents }],
-  })
-  const toIssue = await draftNote(500, 'E2E second note')
-  const toVoid = await draftNote(300, 'E2E third note')
-  expect([toIssue.status, toVoid.status]).toEqual(['draft', 'draft'])
-  await page.reload()
-
-  // The tab counts are the server's, so the Draft tab keeps its count while
-  // the Issued tab is open.
-  await page.getByRole('button', { name: /^Issued/ }).click()
-  await expect(page.getByRole('button', { name: /^Draft\s*\d+$/ })).toBeVisible()
-  await page.getByRole('button', { name: /^All/ }).click()
-
-  // A row's actions are in its "⋯" menu.
-  await row(toIssue).getByRole('button', { name: /^Actions for / }).click()
-  await page.getByRole('menuitem', { name: 'Issue', exact: true }).click()
-  await page.getByRole('alertdialog', { name: 'Issue credit note' }).getByRole('button', { name: 'Issue credit note' }).click()
-  await expect(row(toIssue)).toContainText('Issued')
-
-  await row(toVoid).getByRole('button', { name: /^Actions for / }).click()
-  await page.getByRole('menuitem', { name: 'Void', exact: true }).click()
-  const voidDialog = page.getByRole('alertdialog', { name: 'Void credit note' })
-  await voidDialog.getByLabel(/^Type VOID to confirm/).fill('VOID')
-  await voidDialog.getByRole('button', { name: 'Void credit note' }).click()
-  await expect(voidDialog).toBeHidden()
-  await expect(row(toVoid).locator('[data-slot="badge"]')).toHaveText('Void')
-
-  const notes = await creditNotesFor(invoice.id)
-  expect(notes.find(n => n.id === toIssue.id)?.status).toBe('issued')
-  expect(notes.find(n => n.id === toVoid.id)?.status).toBe('voided')
-  // Issuing the draft lowered the amount due; voiding the other changed nothing.
-  expect((await getInvoice(invoice.id)).invoice.amount_due_cents)
-    .toBe(invoice.amount_due_cents - issued.total_cents - toIssue.total_cents)
-})
-
-test('issuing a credit note again after its answer was lost makes one note, from the invoice page and the credit notes page', async ({ page }) => {
-  const { customer, invoice } = await billedCustomer()
-  const issueButton = (dialog: Locator) => dialog.getByRole('button', { name: 'Issue credit note' })
-
-  // Invoice page: the first answer is lost, so the operator clicks again. The
-  // server answers with the note it already made, and makes no second one.
-  let drop = await dropNextAnswer(page, '/v1/credit-notes')
-  await page.goto(`/invoices/${invoice.id}`)
-  await (await invoiceActions(page)).getByRole('menuitem', { name: 'Issue credit note' }).click()
-  const fromInvoice = await openedDialog(page, 'Issue credit note')
-  await fromInvoice.getByLabel('Reason').fill('E2E lost answer')
-  await fromInvoice.getByLabel(/^Amount/).fill('10.00')
-  await issueButton(fromInvoice).click()
-  expect(await drop.serverStatus, 'the first try reached the server and made the note').toBe(201)
-  await issueButton(fromInvoice).click()
-  await expect(fromInvoice).toBeHidden()
-  expect(await creditNotesFor(invoice.id)).toHaveLength(1)
-
-  // Credit notes page: the same, through the invoice it opens.
-  const openListDialog = async () => {
-    const dialog = await issueFromCreditNotesPage(page, customer.display_name, invoice.invoice_number)
-    await dialog.getByLabel('Reason').fill('E2E lost answer')
-    await dialog.getByLabel(/^Amount/).fill('5.00')
-    return dialog
-  }
-  drop = await dropNextAnswer(page, '/v1/credit-notes')
-  await page.goto('/credit-notes')
-  const fromList = await openListDialog()
-  await issueButton(fromList).click()
-  expect(await drop.serverStatus, 'the first try reached the server and made the note').toBe(201)
-  await issueButton(fromList).click()
-  await expect(fromList).toBeHidden()
-  expect(await creditNotesFor(invoice.id)).toHaveLength(2)
-
-  // Opening the dialog again starts a new action: the same values make a new note.
-  const again = await openListDialog()
-  await issueButton(again).click()
-  await expect(again).toBeHidden()
-  expect(await creditNotesFor(invoice.id)).toHaveLength(3)
 })
 
 // New invoice starts at the account's payment terms (Settings, Payment terms)
@@ -796,171 +600,6 @@ test('a failed refresh keeps the invoice page and an open dialog, and Retry reco
   await page.unroute(route)
   await notice.getByRole('button', { name: 'Retry', exact: true }).click()
   await expect(notice).toHaveCount(0)
-})
-
-// Issue credit note after a lost answer. The note may have been made, so
-// the dialog says the result is unknown, not "Failed to fetch". It reads
-// the invoice's notes again, so its amounts count a note that landed. The
-// page keeps the Idempotency-Key, so a try after closing and reopening the
-// dialog sends the same key and gets the first note back. An answer that
-// settles the try, here the server's 422 for other values under that key,
-// lets the next try make a new note. Both pages that open the dialog do this.
-test('Issue credit note after a lost answer says the result is unknown, counts the note, and keeps its key when reopened', async ({ page }) => {
-  const { customer, invoice } = await billedCustomer()
-  const keys: (string | undefined)[] = []
-  page.on('request', req => {
-    if (req.method() === 'POST' && new URL(req.url()).pathname === '/v1/credit-notes') keys.push(req.headers()['idempotency-key'])
-  })
-  const issueButton = (dialog: Locator) => dialog.getByRole('button', { name: 'Issue credit note' })
-  const fill = async (dialog: Locator, amount: string) => {
-    // The dialog puts the focus on Reason as it opens. Typing before that
-    // can land in the wrong box.
-    await expect(dialog.getByLabel('Reason')).toBeFocused()
-    await dialog.getByLabel('Reason').fill('E2E result unknown')
-    await dialog.getByLabel(/^Amount/).fill(amount)
-  }
-  const unknownResult = (dialog: Locator) => dialog.getByRole('status').filter({ hasText: 'Result unknown' })
-
-  // Invoice page: the answer to a 10.00 note is lost.
-  let drop = await dropNextAnswer(page, '/v1/credit-notes')
-  await page.goto(`/invoices/${invoice.id}`)
-  const openFromInvoice = async () => {
-    await (await invoiceActions(page)).getByRole('menuitem', { name: 'Issue credit note' }).click()
-    return page.getByRole('dialog', { name: 'Issue credit note' })
-  }
-  let dialog = await openFromInvoice()
-  await fill(dialog, '10.00')
-  await issueButton(dialog).click()
-  expect(await drop.serverStatus, 'the first try reached the server and made the note').toBe(201)
-  await expect(unknownResult(dialog)).toContainText('The credit note may have been made.')
-  await expect(dialog.getByText('Failed to fetch')).toHaveCount(0)
-  await expect(dialog.getByText(`${usd(1000)} of ${usd(invoice.total_amount_cents)} already credited by earlier credit notes.`)).toBeVisible()
-
-  // Closed and opened again, it counts the note and sends the same key, so
-  // the server returns the note it made.
-  await dialog.getByRole('button', { name: 'Cancel' }).click()
-  await expect(dialog).toBeHidden()
-  dialog = await openFromInvoice()
-  await expect(dialog.getByText(`max ${usd(invoice.total_amount_cents - 1000)}`)).toBeVisible()
-  await fill(dialog, '10.00')
-  await issueButton(dialog).click()
-  await expect(dialog).toBeHidden()
-  expect(await creditNotesFor(invoice.id), 'the try after reopening got the first note back').toHaveLength(1)
-  expect(keys[0], 'the first try sends a key').toBeTruthy()
-  expect(keys, 'the try after reopening sends the same key').toEqual([keys[0], keys[0]])
-
-  // Credit notes page: the answer to a 5.00 note is lost, and the dialog is
-  // opened again for the same invoice. Other values under the kept key are
-  // refused, which settles the try, so the next click makes a new note.
-  drop = await dropNextAnswer(page, '/v1/credit-notes')
-  await page.goto('/credit-notes')
-  dialog = await issueFromCreditNotesPage(page, customer.display_name, invoice.invoice_number)
-  await fill(dialog, '5.00')
-  await issueButton(dialog).click()
-  expect(await drop.serverStatus, 'the first try reached the server and made the note').toBe(201)
-  await expect(unknownResult(dialog)).toBeVisible()
-  await dialog.getByRole('button', { name: 'Cancel' }).click()
-  await expect(dialog).toBeHidden()
-  dialog = await issueFromCreditNotesPage(page, customer.display_name, invoice.invoice_number)
-  await expect(dialog.getByText(`max ${usd(invoice.total_amount_cents - 1500)}`)).toBeVisible()
-  await fill(dialog, '6.00')
-  await issueButton(dialog).click()
-  await expect(dialog.getByText('Nothing was issued.', { exact: false })).toBeVisible()
-  expect(await creditNotesFor(invoice.id), 'other values under the kept key make nothing').toHaveLength(2)
-  await issueButton(dialog).click()
-  await expect(dialog).toBeHidden()
-
-  const notes = await creditNotesFor(invoice.id)
-  expect(notes.map(n => n.total_cents).sort((a, b) => a - b)).toEqual([500, 600, 1000])
-  expect(keys.slice(2, 4), 'the try after reopening sends the same key').toEqual([keys[2], keys[2]])
-  expect(keys[4], 'the refusal settles the try, so the next one has a new key').toBeTruthy()
-  expect(keys[4], 'the refusal settles the try, so the next one has a new key').not.toBe(keys[2])
-  expect(keys, 'one request per click').toHaveLength(5)
-})
-
-// Issue credit note after a lost answer, then an answer that says nothing
-// about the lost try: a 503 for a key the server could not reserve. The
-// dialog still says the result is unknown and keeps the key. Then a 409 that
-// says the lost try is still running: the dialog says to issue again in a
-// moment and keeps the key, so the next try gets the first note back. Then a
-// server error that the server stored under
-// the key and sends again (Idempotent-Replayed): that try has ended, so the
-// dialog says to check the amounts, and the next try makes a new note.
-test('Issue credit note keeps its key through an answer that says nothing about the lost try, and drops it once that try has ended', async ({ page }) => {
-  const { invoice } = await billedCustomer()
-  const keys: (string | undefined)[] = []
-  page.on('request', req => {
-    if (req.method() === 'POST' && new URL(req.url()).pathname === '/v1/credit-notes') keys.push(req.headers()['idempotency-key'])
-  })
-  const issueButton = (dialog: Locator) => dialog.getByRole('button', { name: 'Issue credit note' })
-  const fill = async (dialog: Locator, amount: string) => {
-    // The dialog puts the focus on Reason as it opens. Typing before that
-    // can land in the wrong box.
-    await expect(dialog.getByLabel('Reason')).toBeFocused()
-    await dialog.getByLabel('Reason').fill('E2E key kept')
-    await dialog.getByLabel(/^Amount/).fill(amount)
-  }
-  const unknownResult = (dialog: Locator) => dialog.getByRole('status').filter({ hasText: 'Result unknown' })
-  const openDialog = async () => {
-    await (await invoiceActions(page)).getByRole('menuitem', { name: 'Issue credit note' }).click()
-    return page.getByRole('dialog', { name: 'Issue credit note' })
-  }
-
-  // The answer to a 10.00 note is lost.
-  const drop = await dropNextAnswer(page, '/v1/credit-notes')
-  await page.goto(`/invoices/${invoice.id}`)
-  let dialog = await openDialog()
-  await fill(dialog, '10.00')
-  await issueButton(dialog).click()
-  expect(await drop.serverStatus, 'the first try reached the server and made the note').toBe(201)
-  await expect(unknownResult(dialog)).toContainText('The credit note may have been made.')
-
-  // The next try is turned away before the server reads its key.
-  let sent = answerNextCreditNote(page, 503, 'idempotency_unavailable', 'could not record the idempotency key — retry the request with the same key', { 'Retry-After': '1' })
-  await issueButton(dialog).click()
-  await sent
-  await expect(issueButton(dialog), 'the dialog has read the answer').toBeEnabled()
-  await expect(unknownResult(dialog)).toContainText('The credit note may have been made.')
-  await expect(dialog.getByText('Could not record the idempotency key', { exact: false })).toHaveCount(0)
-
-  // The next try finds the lost try still running: the server answers 409 at
-  // once, and the dialog says to issue again in a moment.
-  sent = answerNextCreditNote(page, 409, 'conflict_idempotency', 'A request with this Idempotency-Key is still running. Retry in a moment with the same key.')
-  await issueButton(dialog).click()
-  await sent
-  await expect(issueButton(dialog), 'the dialog has read the answer').toBeEnabled()
-  await expect(unknownResult(dialog)).toContainText("The first try hasn't answered yet. Issue again in a moment with the same values")
-  await expect(dialog.getByText('Idempotency-Key', { exact: false })).toHaveCount(0)
-
-  // The key was kept, so the next try gets the first note back.
-  await issueButton(dialog).click()
-  await expect(dialog).toBeHidden()
-  expect(await creditNotesFor(invoice.id), 'the try after the 503 and the 409 got the first note back').toHaveLength(1)
-  expect(keys, 'every try sends the first key').toEqual([keys[0], keys[0], keys[0], keys[0]])
-
-  // A 5.00 note gets a bare server error. Its next try gets that error
-  // again, stored under the key: the first try has ended.
-  dialog = await openDialog()
-  await fill(dialog, '5.00')
-  sent = answerNextCreditNote(page, 500, 'internal_error', 'an internal error occurred')
-  await issueButton(dialog).click()
-  await sent
-  await expect(unknownResult(dialog)).toContainText('The credit note may have been made.')
-  sent = answerNextCreditNote(page, 500, 'internal_error', 'an internal error occurred', { 'Idempotent-Replayed': 'true' })
-  await issueButton(dialog).click()
-  await sent
-  await expect(unknownResult(dialog)).toContainText('The earlier try with these values ended without saying whether it made the note.')
-
-  // The amounts count no 5.00 note, so the next try makes one, with a new key.
-  await expect(dialog.getByText(`max ${usd(invoice.total_amount_cents - 1000)}`)).toBeVisible()
-  await issueButton(dialog).click()
-  await expect(dialog).toBeHidden()
-  const notes = await creditNotesFor(invoice.id)
-  expect(notes.map(n => n.total_cents).sort((a, b) => a - b)).toEqual([500, 1000])
-  expect(keys[5], 'the stored error is sent again for the same key').toBe(keys[4])
-  expect(keys[6], 'the try after it has a new key').toBeTruthy()
-  expect(keys[6], 'the try after it has a new key').not.toBe(keys[4])
-  expect(keys, 'one request per click').toHaveLength(7)
 })
 
 // The list finds a customer's invoices by the customer: search matches the

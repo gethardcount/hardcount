@@ -18,8 +18,8 @@ import (
 // (ADR-128): the standard's words, in the order they happened, with no
 // Recorded time.
 //
-// The story: a one-off invoice is finalized, emailed, reduced by a credit
-// note and paid offline; a second one is finalized and voided. No Stripe is
+// The story: a one-off invoice is finalized, emailed and paid offline; a
+// second one is finalized and voided. No Stripe is
 // connected, so each finalize also emails the customer the invoice itself
 // (ADR-060 amendment 2026-10-30).
 func TestActivityParity_InvoiceOperatorScenarios(t *testing.T) {
@@ -59,10 +59,6 @@ func TestActivityParity_InvoiceOperatorScenarios(t *testing.T) {
 
 	paidID := newInvoice("paid invoice")
 	call("POST", "/v1/invoices/"+paidID+"/send", flowReq{body: map[string]any{"email": "billing@parity.test"}}).want(t, 200, "email invoice")
-	call("POST", "/v1/credit-notes", flowReq{body: map[string]any{
-		"invoice_id": paidID, "reason": "Billing error", "auto_issue": true,
-		"lines": []map[string]any{{"description": "Billing error", "quantity": 1, "unit_amount_cents": 1000}},
-	}}).want(t, 201, "credit note")
 	call("POST", "/v1/invoices/"+paidID+"/record-payment", flowReq{body: map[string]any{"note": "Wire 1042"}}).want(t, 200, "record payment")
 
 	voidID := newInvoice("voided invoice")
@@ -80,8 +76,7 @@ func TestActivityParity_InvoiceOperatorScenarios(t *testing.T) {
 			// The finalize's own invoice email (no Stripe), then the operator's.
 			"Invoice email queued | To billing@parity.test",
 			"Invoice email queued | To billing@parity.test",
-			"Credit note issued · 1000 | <number> · Billing error · by API key",
-			"Offline payment received · 3900 | Wire 1042 · by API key",
+			"Offline payment received · 4900 | Wire 1042 · by API key",
 		}},
 		{"voided invoice", timeline(voidID), []string{
 			"Invoice created | by API key",

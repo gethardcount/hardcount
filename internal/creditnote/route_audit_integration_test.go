@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -126,12 +127,11 @@ func seedInvoiceForCN(t *testing.T, db *postgres.DB, tenantID, suffix string, st
 	return cust, created
 }
 
-// TestCreateAudit_SharedFate pins the ADR-090 emission on the DRAFT CREATE
-// (POST /v1/credit-notes) — the route that until now relied on the middleware
-// catch-all guessing "create credit_note {id}" from the URL. The create row is
-// built by the service and written on the credit-note INSERT's own transaction,
-// so both directions hold: the note and its evidence commit together, and an
-// emission failure leaves neither.
+// TestCreateAudit_SharedFate pins the ADR-090 emission on the create (POST
+// /v1/credit-notes) of a note that records a refund made in Stripe. The
+// create row is built by the service and written on the credit-note INSERT's
+// own transaction, with the issued row, so both directions hold: the note and
+// its evidence commit together, and an emission failure leaves neither.
 func TestCreateAudit_SharedFate(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -141,34 +141,47 @@ func TestCreateAudit_SharedFate(t *testing.T) {
 	invStore := invoice.NewPostgresStore(db)
 	logger := audit.NewLogger(db)
 
-	t.Run("create commits the note and exactly one create row", func(t *testing.T) {
-		cust, inv := seedInvoiceForCN(t, db, tenantID, "create-ok", domain.InvoiceFinalized, domain.PaymentPending, "")
-
+	// link creates, on a paid invoice of its own, a note of 30.00 that records
+	// a refund of 30.00 made in Stripe, with emitter writing the audit rows.
+	link := func(t *testing.T, suffix string, emitter creditnote.AuditEmitter) (domain.Customer, domain.Invoice, domain.CreditNote, error) {
+		t.Helper()
+		pi := "pi_" + suffix
+		cust, inv := seedInvoiceForCN(t, db, tenantID, suffix, domain.InvoicePaid, domain.PaymentSucceeded, pi)
 		svc := creditnote.NewService(store, invStore, nil)
-		svc.SetNumberGenerator(&seqNumbers{prefix: "CREATEOK"})
-		svc.SetAuditLogger(logger)
-
+		svc.SetNumberGenerator(&seqNumbers{prefix: strings.ToUpper(suffix)})
+		svc.SetAuditLogger(emitter)
+		svc.SetStripeRefundRecording(store, invStore, nopOutbox{})
+		svc.SetRefundReader(oneRefundReader{facts: domain.StripeRefundFacts{
+			ID: "re_" + suffix, PaymentIntentID: pi, AmountCents: 3000, Currency: "usd", Status: domain.StripeRefundSucceeded,
+		}})
 		cn, err := svc.Create(ctx, tenantID, creditnote.CreateInput{
-			InvoiceID: inv.ID,
-			Reason:    "order_change",
-			Lines: []creditnote.CreditLineInput{
-				{Description: "over-billed seats", Quantity: 2, UnitAmountCents: 1500},
-			},
+			InvoiceID: inv.ID, Reason: "order_change", AutoIssue: true,
+			RefundAmountCents: 3000, StripeRefundID: "re_" + suffix,
+			Lines: []creditnote.CreditLineInput{{Description: "over-billed seats", Quantity: 2, UnitAmountCents: 1500}},
 		})
+		return cust, inv, cn, err
+	}
+
+	t.Run("create commits the note, one create row and one issued row", func(t *testing.T) {
+		cust, inv, cn, err := link(t, "create-ok", logger)
 		if err != nil {
 			t.Fatalf("Create: %v", err)
 		}
-		if cn.Status != domain.CreditNoteDraft {
-			t.Fatalf("status: got %q, want draft", cn.Status)
+		if cn.Status != domain.CreditNoteIssued {
+			t.Fatalf("status: got %q, want issued", cn.Status)
 		}
 
 		rows := cnAuditRows(ctx, t, logger, tenantID, cn.ID)
-		if len(rows) != 1 {
-			t.Fatalf("want exactly one audit row for the create; got %+v", rows)
+		counts := map[string]int{}
+		var row domain.AuditEntry
+		for _, r := range rows {
+			counts[r.Action]++
+			if r.Action == domain.AuditActionCreate {
+				row = r
+			}
 		}
-		row := rows[0]
-		if row.Action != domain.AuditActionCreate {
-			t.Errorf("action: got %q, want %q", row.Action, domain.AuditActionCreate)
+		if len(rows) != 2 || counts[domain.AuditActionCreate] != 1 || counts["credit_note.issued"] != 1 {
+			t.Fatalf("want one create + one credit_note.issued row; got %+v", rows)
 		}
 		if row.ResourceType != "credit_note" || row.ResourceID != cn.ID {
 			t.Errorf("resource: got %s/%s, want credit_note/%s", row.ResourceType, row.ResourceID, cn.ID)
@@ -194,20 +207,8 @@ func TestCreateAudit_SharedFate(t *testing.T) {
 	})
 
 	t.Run("emit failure rolls the credit note back entirely", func(t *testing.T) {
-		_, inv := seedInvoiceForCN(t, db, tenantID, "create-fail", domain.InvoiceFinalized, domain.PaymentPending, "")
-
 		emitter := &failingCNEmitter{}
-		svc := creditnote.NewService(store, invStore, nil)
-		svc.SetNumberGenerator(&seqNumbers{prefix: "CREATEFAIL"})
-		svc.SetAuditLogger(emitter)
-
-		_, err := svc.Create(ctx, tenantID, creditnote.CreateInput{
-			InvoiceID: inv.ID,
-			Reason:    "order_change",
-			Lines: []creditnote.CreditLineInput{
-				{Description: "must roll back", Quantity: 1, UnitAmountCents: 2500},
-			},
-		})
+		_, inv, _, err := link(t, "create-fail", emitter)
 		if !errors.Is(err, errInjectedEmit) {
 			t.Fatalf("want the injected emission error surfaced (shared fate); got %v", err)
 		}
@@ -222,248 +223,6 @@ func TestCreateAudit_SharedFate(t *testing.T) {
 		}
 		if len(cns) != 0 {
 			t.Fatalf("credit note leaked from a failed audit emission: %+v", cns)
-		}
-	})
-
-	t.Run("auto-issue emits one create row and one issued row", func(t *testing.T) {
-		// The AutoIssue handler path = Create then Issue. On an UNPAID source the
-		// issue reduces amount_due (no granter needed), so the two facts are the
-		// create and the issue — never a second create.
-		_, inv := seedInvoiceForCN(t, db, tenantID, "create-autoissue", domain.InvoiceFinalized, domain.PaymentPending, "")
-
-		svc := creditnote.NewService(store, invStore, nil)
-		svc.SetNumberGenerator(&seqNumbers{prefix: "AUTOISSUE"})
-		svc.SetAuditLogger(logger)
-
-		cn, err := svc.Create(ctx, tenantID, creditnote.CreateInput{
-			InvoiceID: inv.ID,
-			Reason:    "duplicate",
-			Lines: []creditnote.CreditLineInput{
-				{Description: "auto-issued", Quantity: 1, UnitAmountCents: 4000},
-			},
-			AutoIssue: true,
-		})
-		if err != nil {
-			t.Fatalf("Create: %v", err)
-		}
-		issued, err := svc.Issue(ctx, tenantID, cn.ID)
-		if err != nil {
-			t.Fatalf("Issue: %v", err)
-		}
-		if issued.Status != domain.CreditNoteIssued {
-			t.Fatalf("status: got %q, want issued", issued.Status)
-		}
-
-		rows := cnAuditRows(ctx, t, logger, tenantID, cn.ID)
-		if len(rows) != 2 {
-			t.Fatalf("want exactly two audit rows (create + issued); got %+v", rows)
-		}
-		counts := map[string]int{}
-		for _, r := range rows {
-			counts[r.Action]++
-		}
-		if counts[domain.AuditActionCreate] != 1 || counts["credit_note.issued"] != 1 {
-			t.Fatalf("want one create + one credit_note.issued row; got %v", counts)
-		}
-	})
-}
-
-// TestVoidAudit_SharedFate pins the ADR-090 emission on POST
-// /v1/credit-notes/{id}/void. The flip is CAS-gated (draft→voided), so the row
-// can only evidence a transition that actually happened: a lost CAS (someone
-// else already voided) writes nothing, and an emission failure rolls the flip
-// back. Drafts are seeded through the store directly, so the ONLY row a test
-// can see is the void row.
-func TestVoidAudit_SharedFate(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	ctx := postgres.WithLivemode(context.Background(), false)
-	tenantID := testutil.CreateTestTenant(t, db, "CN Void Audit")
-
-	store := creditnote.NewPostgresStore(db)
-	invStore := invoice.NewPostgresStore(db)
-	logger := audit.NewLogger(db)
-
-	seedDraft := func(t *testing.T, suffix string) domain.CreditNote {
-		t.Helper()
-		cust, inv := seedInvoiceForCN(t, db, tenantID, suffix, domain.InvoiceFinalized, domain.PaymentPending, "")
-		cn, err := store.Create(ctx, tenantID, domain.CreditNote{
-			InvoiceID:         inv.ID,
-			CustomerID:        cust.ID,
-			CreditNoteNumber:  "CN-VOIDAUDIT-" + suffix,
-			Status:            domain.CreditNoteDraft,
-			Reason:            "order_change",
-			SubtotalCents:     5000,
-			TotalCents:        5000,
-			CreditAmountCents: 5000,
-			Currency:          "USD",
-			RefundStatus:      domain.RefundNone,
-		})
-		if err != nil {
-			t.Fatalf("seed draft credit note: %v", err)
-		}
-		return cn
-	}
-
-	t.Run("void commits the flip and exactly one void row", func(t *testing.T) {
-		cn := seedDraft(t, "void-ok")
-
-		svc := creditnote.NewService(store, invStore, nil)
-		svc.SetNumberGenerator(&seqNumbers{prefix: "VOIDOK"})
-		svc.SetAuditLogger(logger)
-
-		voided, err := svc.Void(ctx, tenantID, cn.ID)
-		if err != nil {
-			t.Fatalf("Void: %v", err)
-		}
-		if voided.Status != domain.CreditNoteVoided {
-			t.Fatalf("status: got %q, want voided", voided.Status)
-		}
-
-		rows := cnAuditRows(ctx, t, logger, tenantID, cn.ID)
-		if len(rows) != 1 {
-			t.Fatalf("want exactly one audit row for the void; got %+v", rows)
-		}
-		row := rows[0]
-		if row.Action != domain.AuditActionVoid {
-			t.Errorf("action: got %q, want %q", row.Action, domain.AuditActionVoid)
-		}
-		if row.ResourceLabel != cn.CreditNoteNumber {
-			t.Errorf("resource_label: got %q, want %q", row.ResourceLabel, cn.CreditNoteNumber)
-		}
-		if row.Metadata["credit_note_number"] != cn.CreditNoteNumber {
-			t.Errorf("metadata credit_note_number: got %v, want %q", row.Metadata["credit_note_number"], cn.CreditNoteNumber)
-		}
-		if row.Metadata["invoice_id"] != cn.InvoiceID {
-			t.Errorf("metadata invoice_id: got %v, want %s", row.Metadata["invoice_id"], cn.InvoiceID)
-		}
-		if row.Metadata["customer_id"] != cn.CustomerID {
-			t.Errorf("metadata customer_id: got %v, want %s", row.Metadata["customer_id"], cn.CustomerID)
-		}
-	})
-
-	t.Run("emit failure rolls the void back", func(t *testing.T) {
-		cn := seedDraft(t, "void-fail")
-
-		emitter := &failingCNEmitter{}
-		svc := creditnote.NewService(store, invStore, nil)
-		svc.SetNumberGenerator(&seqNumbers{prefix: "VOIDFAIL"})
-		svc.SetAuditLogger(emitter)
-
-		if _, err := svc.Void(ctx, tenantID, cn.ID); !errors.Is(err, errInjectedEmit) {
-			t.Fatalf("want the injected emission error surfaced (shared fate); got %v", err)
-		}
-		if emitter.calls != 1 {
-			t.Fatalf("emit fired %d times, want exactly 1 (the test is vacuous otherwise)", emitter.calls)
-		}
-
-		got, err := store.Get(ctx, tenantID, cn.ID)
-		if err != nil {
-			t.Fatalf("get credit note: %v", err)
-		}
-		if got.Status != domain.CreditNoteDraft {
-			t.Fatalf("status: got %q, want draft — the void must roll back with its failed audit emission", got.Status)
-		}
-		if got.VoidedAt != nil {
-			t.Errorf("voided_at must be unset after rollback; got %v", got.VoidedAt)
-		}
-		if rows := cnAuditRows(ctx, t, logger, tenantID, cn.ID); len(rows) != 0 {
-			t.Errorf("audit row leaked from a rolled-back void: %+v", rows)
-		}
-	})
-
-	t.Run("already-voided note is rejected and emits nothing", func(t *testing.T) {
-		cn := seedDraft(t, "void-twice")
-
-		svc := creditnote.NewService(store, invStore, nil)
-		svc.SetNumberGenerator(&seqNumbers{prefix: "VOIDTWICE"})
-		svc.SetAuditLogger(logger)
-
-		if _, err := svc.Void(ctx, tenantID, cn.ID); err != nil {
-			t.Fatalf("first Void: %v", err)
-		}
-		if _, err := svc.Void(ctx, tenantID, cn.ID); err == nil {
-			t.Fatal("a second Void must be rejected — the note is already voided")
-		}
-
-		rows := cnAuditRows(ctx, t, logger, tenantID, cn.ID)
-		if len(rows) != 1 {
-			t.Fatalf("want exactly one void row across two attempts (no fabricated second void); got %+v", rows)
-		}
-	})
-
-	// The guard rejects an ALREADY-issued note before the CAS is ever reached.
-	// That is the easy half; the subtest after this one exercises the race the
-	// CAS actually exists for.
-	t.Run("void of an already-issued note is rejected by the guard and emits nothing", func(t *testing.T) {
-		cn := seedDraft(t, "void-lostcas")
-
-		svc := creditnote.NewService(store, invStore, nil)
-		svc.SetNumberGenerator(&seqNumbers{prefix: "VOIDLOST"})
-		svc.SetAuditLogger(logger)
-
-		won, err := store.TransitionStatus(ctx, tenantID, cn.ID, domain.CreditNoteDraft, domain.CreditNoteIssued)
-		if err != nil || !won {
-			t.Fatalf("seed the concurrent issue: won=%v err=%v", won, err)
-		}
-		if _, err := svc.Void(ctx, tenantID, cn.ID); err == nil {
-			t.Fatal("void of an issued credit note must be rejected")
-		}
-
-		got, err := store.Get(ctx, tenantID, cn.ID)
-		if err != nil {
-			t.Fatalf("get credit note: %v", err)
-		}
-		if got.Status != domain.CreditNoteIssued {
-			t.Fatalf("status: got %q, want issued — the blind write must not clobber the issued state", got.Status)
-		}
-		if rows := cnAuditRows(ctx, t, logger, tenantID, cn.ID); len(rows) != 0 {
-			t.Errorf("audit row emitted for a void that never happened: %+v", rows)
-		}
-	})
-
-	// THE RACE THE CAS EXISTS FOR. Void's guards read the note on a DIFFERENT
-	// transaction than its flip, so an Issue() can land in between: the guard
-	// sees 'draft' and admits the void, while the row is already 'issued' with
-	// the customer's credit granted. Pre-fix, Void then blind-wrote 'voided'
-	// over it — credit granted against a note recorded as void, and (because
-	// the over-credit ceiling sums only non-voided notes) the same money
-	// creditable a second time.
-	//
-	// A stale-read store reproduces that interleaving deterministically: the
-	// guard is handed a 'draft' snapshot while the DB row is already 'issued'.
-	// The CAS must LOSE — no flip, no audit row, and a truthful error.
-	t.Run("void that loses the CAS mid-flight leaves the issued state and emits nothing", func(t *testing.T) {
-		cn := seedDraft(t, "void-caslost-race")
-
-		draftSnapshot, err := store.Get(ctx, tenantID, cn.ID)
-		if err != nil {
-			t.Fatalf("snapshot the draft: %v", err)
-		}
-
-		// The concurrent Issue() commits — the note is now issued in the DB.
-		won, err := store.TransitionStatus(ctx, tenantID, cn.ID, domain.CreditNoteDraft, domain.CreditNoteIssued)
-		if err != nil || !won {
-			t.Fatalf("seed the concurrent issue: won=%v err=%v", won, err)
-		}
-
-		// ...but Void's guard still sees the pre-issue snapshot.
-		svc := creditnote.NewService(staleReadStore{Store: store, stale: draftSnapshot}, invStore, nil)
-		svc.SetNumberGenerator(&seqNumbers{prefix: "VOIDRACE"})
-		svc.SetAuditLogger(logger)
-
-		if _, err := svc.Void(ctx, tenantID, cn.ID); err == nil {
-			t.Fatal("a void that loses the CAS must return an error, not silently report success")
-		}
-
-		got, err := store.Get(ctx, tenantID, cn.ID)
-		if err != nil {
-			t.Fatalf("get credit note: %v", err)
-		}
-		if got.Status != domain.CreditNoteIssued {
-			t.Fatalf("status: got %q, want issued — the losing void must not clobber the issued state (this is the money bug)", got.Status)
-		}
-		if rows := cnAuditRows(ctx, t, logger, tenantID, cn.ID); len(rows) != 0 {
-			t.Errorf("audit row emitted for a void the CAS rejected: %+v", rows)
 		}
 	})
 }

@@ -74,8 +74,6 @@ var markSkipCallers = map[string]markSkipCaller{
 	"internal/user/handler.go":                   {3, "logout with NO cookie; logout with a stale cookie (both revoke nothing); a password reset that issued no token — unknown address OR an account over its send cap, which share ONE fixed-200 path (that fixedness is the enumeration defence)"},
 	"internal/api/adapters.go":                   {2, "hosted-invoice payment-session reuse — a second Pay click returns the same Stripe session, no new claim row"},
 	"internal/api/middleware/idempotency.go":     {1, "idempotency replay — the cached response of a request whose original DID emit"},
-	"internal/creditnote/handler.go":             {1, "credit-note issue that defers"},
-	"internal/creditnote/service.go":             {1, "credit-note issue that lost to another issue of the same note"},
 }
 
 // TestMarkSkipCallers_MatchTheCode is the gate on the class that drifted in all

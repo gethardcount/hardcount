@@ -1,23 +1,25 @@
 package api
 
 import (
-	"fmt"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
+	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// An operator waives an invoice with a credit note for what is due, and the
-// invoice is marked paid (G3, #1306). Revenue routes on a paid invoice and
-// must not assume the customer paid money for it. This test drives the real
-// server over real Postgres.
+// Before migration 00281 an operator could waive an invoice with a credit
+// note for what was due, and the invoice was marked paid (G3, #1306). Those
+// invoices are still read: Revenue routes on a paid invoice and must not
+// assume the customer paid money for it. This test drives the real server
+// over real Postgres.
 
 // TestE2E_Revenue_CountsWhatPaidTheInvoice: Revenue and the revenue chart
-// count what customers paid for each invoice, not its total. A credit note lowers an unpaid invoice's amount
-// due and leaves its total as it was, so summing totals counted the waived
+// count what customers paid for each invoice, not its total. An earlier
+// release's credit note lowered an unpaid invoice's amount due and left its
+// total as it was, so summing totals counted the waived
 // part as revenue: an invoice waived in full added its whole total, in the
 // month it was waived (G3 made it paid).
 //
@@ -51,11 +53,11 @@ func TestE2E_Revenue_CountsWhatPaidTheInvoice(t *testing.T) {
 		call("POST", "/v1/invoices/"+id+"/finalize", flowReq{}).want(t, 200, "finalize "+what)
 		return id
 	}
-	creditNote := func(invID string, cents int) {
-		call("POST", "/v1/credit-notes", flowReq{body: map[string]any{
-			"invoice_id": invID, "reason": "Waived", "auto_issue": true,
-			"lines": []map[string]any{{"description": "Waived", "quantity": 1, "unit_amount_cents": cents}},
-		}}).want(t, 201, fmt.Sprintf("credit note of %d on %s", cents, invID))
+	// An earlier release's credit note lowered what an unpaid invoice asked
+	// for; one for all of it settled the invoice, paid with no money.
+	creditNote := func(invID string, cents int64) {
+		ctx := postgres.WithLivemode(t.Context(), false)
+		testutil.EarlierReleaseCreditNote(t, ctx, db, tenantID, invID, "CN-WAIVED-"+invID[len(invID)-6:], cents)
 	}
 
 	paid := invoice("paid with money", 3000)

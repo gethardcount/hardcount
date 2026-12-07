@@ -192,8 +192,9 @@ export function isStripeRefundUnresolved(err: unknown): boolean {
   return typeof err === 'object' && err !== null && (err as { code?: unknown }).code === STRIPE_REFUND_UNRESOLVED
 }
 
-// What Issue credit note says when its request fails, and whether the
-// invoice's Idempotency-Key (lib/retryKeys) is kept for the next try. A note
+// What a failed credit note create means, and whether the invoice's
+// Idempotency-Key (lib/retryKeys) is kept for the next try. Refund unused
+// credit reads it (lib/topupRefund refundFailure), in its own words. A note
 // can start a card refund. So the dialog must tell a try that may have made
 // the note from one the server refused, and must keep the key while a try
 // under it may have made one. The next try then sends the key again, and the

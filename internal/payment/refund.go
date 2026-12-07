@@ -148,10 +148,9 @@ func NewStripeRefunder(clients *StripeClients) *StripeRefunder {
 //
 // `idempotencyKey` is mandatory in production — same key + same params
 // returns the existing refund without creating a duplicate. Hardcount passes
-// `hardcount_cn_<credit_note_id>` so that a credit-note Issue() retry after
-// a partial failure (e.g. DB hiccup on the post-refund credit grant
-// step) hits Stripe's cache and gets back the original refund_id,
-// not a second refund.
+// `hardcount_cn_<credit_note_id>` so that a retry of a credit note's refund
+// after a partial failure hits Stripe's cache and gets back the original
+// refund_id, not a second refund.
 //
 // Without this protection, the pre-fix shape was: Stripe refund
 // succeeds → in-memory refund_id set → credit grant fails → function

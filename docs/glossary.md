@@ -191,15 +191,14 @@ follows.
 ## Credits
 
 - **credit grant / credit block**: Credit added to a customer's balance.
-  Examples: a prepaid commit, free promotional credit, a goodwill credit,
-  or credit from a credit note. The balance is a ledger of
+  Examples: a prepaid commit, free promotional credit, or a goodwill
+  credit. The balance is a ledger of
   grant, usage, expiry and adjustment entries. Each grant is a block that
   invoices draw down when billed: promotional credit first, then the
   soonest to expire, then the oldest. A draw-down updates the grant entry's
-  used amount in place. A void, or a credit note on an unpaid invoice,
-  puts drawn credit back on the grants it came from, with their expiry and
-  kind. A share of an expired grant expires at once. A credit note on a paid
-  invoice always adds its full credit to the balance.
+  used amount in place. A void puts drawn credit back on the grants it
+  came from, with their expiry and kind. A share of an expired grant
+  expires at once.
   [More](concepts/credits.md), and
   [the decision](adr/132-returned-credit-goes-back-to-its-grants.md)
 - **prepaid commit**: Usage credit the customer pays for up front, sold on
@@ -224,14 +223,13 @@ follows.
   used before other credit. Within each, the credit that expires soonest
   goes first. A commit's own purchase invoice can never be paid with credit.
   [More](concepts/credits.md#the-order-credit-is-spent)
-- **credit note (CN)**: A document that lowers what a customer owes on an
-  invoice. On an unpaid invoice it lowers the amount due; if nothing is left
-  due, the invoice is marked paid. If the credit note is for more than what
-  was due, the extra part gives back credit that the invoice used. On a
-  paid one,
-  its total is split between a refund to the card, credit to the
-  customer's balance, and money returned another way (out of band). Its
-  status is draft, issued or voided; only a draft can be voided.
+- **credit note (CN)**: A document that records money given back on a paid
+  invoice: a refund made in Stripe, a top-up's unused credit refunded, or a
+  dispute the customer's bank won on a top-up's payment. Its total is split
+  between a refund to the card and money returned another way (out of
+  band). It is issued when it is made. Notes from releases before migration
+  00281 may also have lowered an unpaid invoice, added credit to the
+  balance, or been voided.
   [More](concepts/invoices.md#credit-notes), and
   [the decision](adr/038-credit-note-three-channel-allocation.md)
 - **returned another way**: Money paid back to the customer outside Stripe:

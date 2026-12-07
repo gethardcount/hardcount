@@ -1506,7 +1506,7 @@ components:
         - `dispute_lost`: the customer disputed a payment on the invoice with
           their bank, and the dispute closed as `lost`, so the bank took the
           money back. The invoice stays paid. On an ordinary invoice you
-          record the loss. On a top-up whose own payment was disputed,
+          record the loss in your own books. On a top-up whose own payment was disputed,
           Hardcount records it as a credit note that takes back the unused
           credit the money paid for, and the notice is a warning with the
           figures; it is critical while that note is not written yet
@@ -4973,7 +4973,7 @@ components:
       properties:
         draft_count:
           type: integer
-          description: Credit notes in `draft`.
+          description: Credit notes in `draft`, 0 since migration 00281 (every note is issued when it is made).
         issued_count:
           type: integer
           description: Credit notes in `issued`.
@@ -5034,14 +5034,17 @@ components:
     CreditNote:
       type: object
       description: |
-        A credit note reduces what a customer owes on an invoice, or gives
-        money back after it was paid. On an unpaid invoice it lowers
-        `amount_due_cents`. On a paid invoice its total is split three ways:
-        refund to the card (`refund_amount_cents`), credit to the customer's
-        balance (`credit_amount_cents`), and money returned another way
-        (outside Stripe: `out_of_band_amount_cents`). Amounts are whole numbers in the
-        currency's minor unit (cents for USD). The credit note routes and
-        `POST /v1/invoices/{id}/refund` return it.
+        A credit note records money given back on a paid invoice: a refund
+        made in Stripe (recorded by Hardcount or linked with
+        `stripe_refund_id`), a top-up's commit relief, or a dispute the
+        customer's bank won. Its total is split three ways: refund to the
+        card (`refund_amount_cents`), credit to the customer's balance
+        (`credit_amount_cents`), and money returned another way (outside
+        Stripe: `out_of_band_amount_cents`). Notes from releases before
+        migration 00281 may also have lowered an unpaid invoice's
+        `amount_due_cents` or added to the credit balance; Hardcount makes
+        neither now. Amounts are whole numbers in the currency's minor unit
+        (cents for USD). The credit note routes return it.
       required:
         - id
         - invoice_id
@@ -5085,14 +5088,15 @@ components:
           type: string
           enum: [draft, issued, voided]
           description: |
-            `draft`: created but not applied; it can be issued or voided.
-            `issued`: applied to the invoice and final. `voided`: cancelled
-            before it was issued.
+            `issued`: final. Every note is issued when it is made.
+            `voided`: a note an earlier release cancelled before it was
+            issued. `draft` no longer occurs: the upgrade to migration 00281
+            needs every draft issued or voided first.
         reason:
           type: string
           description: |
-            Why the note was made, as given when it was created. A refund
-            made with `POST /v1/invoices/{id}/refund` carries its refund
+            Why the note was made, as given when it was created. A refund an
+            earlier release made with its refund route carries its refund
             reason (`duplicate`, `fraudulent`, `requested_by_customer` or
             `other`).
         subtotal_cents:
@@ -5124,8 +5128,9 @@ components:
           format: int64
           description: |
             Part of the total added to the customer's credit balance, in the
-            currency's minor unit (cents for USD). 0 on a note against an
-            unpaid invoice.
+            currency's minor unit (cents for USD). Only notes from releases
+            before migration 00281 have one: 0 on every note Hardcount makes
+            now.
         out_of_band_amount_cents:
           type: integer
           format: int64
@@ -10858,25 +10863,17 @@ paths:
       summary: Create a credit note
       operationId: createCreditNote
       description: |
-        Creates a credit note against a `finalized` or `paid` invoice. A
-        credit note is a document that reduces what the customer owes, or
-        gives money back after payment. There are two shapes.
+        Creates and issues a credit note on a `paid` invoice. A credit note
+        records money given back after payment. There are two shapes.
 
-        Lines, for most invoices. Send `lines`; their amounts include tax,
-        and the note's tax is its share of the invoice's tax.
-        - On an unpaid invoice, leave the three `*_amount_cents` fields out:
-          the note lowers the amount due when it is issued. It can be at
-          most the amount due plus the customer credit applied.
-        - On a paid invoice, split the note's total across
-          `refund_amount_cents` (back to the card), `credit_amount_cents` (to
-          the customer's credit balance) and `out_of_band_amount_cents`
-          (returned another way, outside Stripe). The three must add up to the total. With
-          all three 0, the whole note goes to the credit balance, or to the
-          channel `refund_type` names. The refund part can be at most what
-          was paid by card less the refunds on earlier notes.
-        - All notes on an invoice together can be at most its total.
-        - The note is a `draft` until you issue it, unless `auto_issue` is
-          true. Issuing applies it (see `POST /v1/credit-notes/{id}/issue`).
+        A refund made in Stripe. Send `stripe_refund_id`, `auto_issue` true,
+        `refund_amount_cents` (that refund's amount) and `lines`; their
+        amounts include tax, and the note's tax is its share of the
+        invoice's tax. Any rest of the lines' total goes in
+        `out_of_band_amount_cents` (returned another way, outside Stripe).
+        All notes on an invoice together can be at most its total. Hardcount
+        records a refund made in Stripe as a note by itself; link one here
+        when Hardcount flagged it on the invoice (`refunded_in_stripe`).
 
         Commit relief, for paid top-ups only (`billing_reason` `topup`).
         Commit relief takes back the credit a customer has not used and gives
@@ -10886,20 +10883,21 @@ paths:
         less the usage not invoiced yet. Hardcount retires the credit and
         works out the cash to give back at the price the customer paid for
         it, so a discounted top-up is refunded at the discounted rate, never
-        at face value. The note is created and issued in one step. Its cash
-        goes to the card or out of band, never to the credit balance; the
-        card gets at most what it paid less every refund of that payment,
-        refunds made in Stripe included. Relief is refused while the
-        customer's bank holds a chargeback on the payment (an appeal
-        included). After the bank won it, nothing more goes to the card:
-        send the cash as `out_of_band_amount_cents`, once the loss's own
-        credit note is written. An unpaid top-up granted no credit: void it
-        to withdraw it.
+        at face value. Its cash goes to the card or out of band, never to
+        the credit balance; the card gets at most what it paid less every
+        refund of that payment, refunds made in Stripe included. Relief is
+        refused while the customer's bank holds a chargeback on the payment
+        (an appeal included). After the bank won it, nothing more goes to
+        the card: send the cash as `out_of_band_amount_cents`, once the
+        loss's own credit note is written. An unpaid top-up granted no
+        credit: void it to withdraw it.
 
-        A note with `stripe_refund_id` records a refund already made in
-        Stripe; see that field. On a top-up it also takes back the unused
-        credit the refund paid for (`commit_retired_cents`). Nothing is
-        emailed; send the note with `POST /v1/credit-notes/{id}/send`.
+        A body with neither is refused (`422`, `param` `stripe_refund_id`).
+        To give credit for usage billed too high, grant it
+        (`POST /v1/credits/grant`). To correct an unpaid invoice, void it
+        and make a new one. To refund a paid invoice, refund it in Stripe.
+        Nothing is emailed; send the note with
+        `POST /v1/credit-notes/{id}/send`.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -10912,17 +10910,17 @@ paths:
               properties:
                 invoice_id:
                   type: string
-                  description: The invoice to credit. It must be `finalized` or `paid`.
+                  description: The invoice to credit. It must be `paid`.
                 reason:
                   type: string
                   description: |
-                    Why you are crediting, printed on the note. Required for a
-                    line-based note. For a relief, `commit_relief.reason` wins;
+                    Why you are crediting, printed on the note. Required with
+                    `stripe_refund_id`. For a relief, `commit_relief.reason` wins;
                     this one is used when that is empty, and `commit_relief`
                     is the reason when both are empty.
                 lines:
                   type: array
-                  description: The credited amounts, tax included. At least one line for a line-based note; none with `commit_relief`.
+                  description: The credited amounts, tax included. At least one line with `stripe_refund_id`; none with `commit_relief`.
                   items:
                     type: object
                     properties:
@@ -10940,31 +10938,31 @@ paths:
                         description: Credit per unit, tax included, in the currency's minor unit (cents for USD). 1 or more.
                 refund_amount_cents:
                   type: integer
-                  description: Part of the total refunded to the card, in the currency's minor unit (cents for USD). Paid invoices only. Not with commit_relief; put the relief's split inside commit_relief.
+                  description: The amount of the refund `stripe_refund_id` names, in the currency's minor unit (cents for USD). Not with commit_relief; put the relief's split inside commit_relief.
                 credit_amount_cents:
                   type: integer
-                  description: Part of the total added to the customer's credit balance, in the currency's minor unit (cents for USD). Paid invoices only. Not with commit_relief.
+                  description: 0 or left out. A credit note sends nothing to the credit balance; to give the customer credit, grant it (`POST /v1/credits/grant`).
                 out_of_band_amount_cents:
                   type: integer
-                  description: Part of the total returned another way (outside Stripe), in the currency's minor unit (cents for USD). Paid invoices only. Not with commit_relief; put the relief's split inside commit_relief.
+                  description: With `stripe_refund_id`, the part of the total returned another way (outside Stripe), in the currency's minor unit (cents for USD). Not with commit_relief; put the relief's split inside commit_relief.
                 refund_type:
                   type: string
                   enum: [refund, credit]
                   description: |
-                    Older single-channel form. On a paid invoice whose three
-                    `*_amount_cents` fields are all 0, `refund` or `credit`
-                    puts the whole note in that channel. Not with commit_relief.
+                    Older single-channel form, refused now (`422`): send
+                    `refund_amount_cents` with `stripe_refund_id`.
                 auto_issue:
                   type: boolean
                   description: |
-                    True issues the note in the same call. If the issue fails,
-                    the draft is voided and the error is returned. Defaults to
-                    false (the note stays a draft).
+                    Must be true with `stripe_refund_id`: the refund is
+                    already made, so its note is issued at once. A relief is
+                    issued at once without it.
                 stripe_refund_id:
                   type: string
                   description: |
-                    Links a refund made in Stripe outside Hardcount as this
-                    note's card refund, like Stripe's `refunds[]`: Hardcount
+                    Required unless `commit_relief` is sent. Links a refund
+                    made in Stripe outside Hardcount as this note's card
+                    refund, like Stripe's `refunds[]`: Hardcount
                     reads the refund from Stripe and calls nothing else
                     there for it. The refund must be of the payment that paid
                     this invoice, not made by Hardcount, and succeeded;
@@ -11018,15 +11016,17 @@ paths:
                       description: Optional. Part of the cash returned another way (outside Stripe).
             example:
               invoice_id: hc_inv_dbj84b2q3gpgqfoq5c40
-              reason: Service outage on Oct 14
+              reason: Refund made in Stripe
+              auto_issue: true
+              stripe_refund_id: re_3QJ4Zx2eZvKYlo2C0x8b1mYq
+              refund_amount_cents: 1000
               lines:
-                - description: Credit for the Oct 14 outage
+                - description: Refund for the Oct 14 outage
                   quantity: 1
                   unit_amount_cents: 1000
-              credit_amount_cents: 1000
       responses:
         "201":
-          description: The credit note, a draft unless `auto_issue` was true or it is a commit relief.
+          description: The issued credit note.
           content:
             application/json:
               schema:
@@ -11037,18 +11037,20 @@ paths:
                 invoice_id: hc_inv_dbj84b2q3gpgqfoq5c40
                 customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
                 credit_note_number: CN-000004
-                status: draft
-                reason: Service outage on Oct 14
+                status: issued
+                reason: Refund made in Stripe
                 subtotal_cents: 1000
                 tax_amount_cents: 0
                 total_cents: 1000
-                refund_amount_cents: 0
-                credit_amount_cents: 1000
+                refund_amount_cents: 1000
+                credit_amount_cents: 0
                 out_of_band_amount_cents: 0
                 currency: USD
-                refund_status: none
-                recorded_from_stripe: false
+                refund_status: succeeded
+                stripe_refund_id: re_3QJ4Zx2eZvKYlo2C0x8b1mYq
+                recorded_from_stripe: true
                 tax_reversal_pending: false
+                issued_at: "2026-11-04T08:00:00Z"
                 created_at: "2026-11-04T08:00:00Z"
                 recorded_at: "2026-11-04T08:00:00Z"
                 updated_at: "2026-11-04T08:00:00Z"
@@ -11073,10 +11075,8 @@ paths:
         "409":
           description: |
             The invoice's state refuses the note. Code `invalid_state`: the
-            invoice is a draft, voided or written off, already fully
-            credited, or bought prepaid credit (use commit relief or
-            `stripe_refund_id` when it is paid, void it when it is unpaid); a
-            relief on an unpaid or withdrawn top-up, one with no unused
+            invoice is already fully credited; a relief on an unpaid or
+            withdrawn top-up, one with no unused
             credit, one whose payment is already returned in full, or one of
             a customer with an issued invoice still to draw on the credit; or
             a `stripe_refund_id` that a credit note already records, or that
@@ -11089,11 +11089,6 @@ paths:
             not written yet; write it with
             `POST /v1/invoices/{id}/disputes/{dispute_id}/record-loss` first.
             Code `payment_in_flight`: a charge on the invoice is unresolved.
-            Code `concurrent_change`: with `auto_issue`, Postgres stopped the
-            issue because of another change to the same records (it broke a
-            deadlock, or ended a wait for a lock), and the note made was voided;
-            send the same request again, with the same `Idempotency-Key`, to
-            make and issue a new one.
           content:
             application/json:
               schema:
@@ -11102,22 +11097,23 @@ paths:
                 error:
                   type: invalid_request_error
                   code: invalid_state
-                  message: cannot create credit notes for voided invoices
+                  message: invoice has already been fully credited
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           description: |
-            Code `validation_error`, with `param` naming the field: a missing
+            Code `validation_error`, with `param` naming the field: neither
+            `stripe_refund_id` nor `commit_relief` (`param`
+            `stripe_refund_id`; the message says what to do instead); an
+            invoice that is not paid; `auto_issue` not true; a missing
             `reason` or `lines`; a line with a quantity or amount below 1, or
             naming another invoice's line; a note above what the invoice can
             still be credited; amounts that do not add up to the total; a
-            refund above what the card has left, after the refunds of earlier
-            notes and the refunds made in Stripe that no note holds; a refund
-            to the card of a payment the customer's bank took back in a
-            dispute (`param` `refund_amount_cents`: route it to
-            `credit_amount_cents` or `out_of_band_amount_cents`); a
-            `stripe_refund_id` that does not qualify; a relief on an invoice
+            `credit_amount_cents` or `refund_type`; a refund above what the
+            card has left, after the refunds of earlier notes and the refunds
+            made in Stripe that no note holds; a `stripe_refund_id` that does
+            not qualify; a relief on an invoice
             that is not a top-up, one above the unused credit, one whose
             `retire_cents` pays for more cash than the payment has left, one
             whose `retire_cents` returns the last of the payment (send
@@ -16069,8 +16065,9 @@ paths:
         it), sends the `invoice.voided` webhook event, and reverses the tax
         with the tax provider.
 
-        A paid invoice cannot be voided: issue a credit note instead. The
-        route takes no body.
+        A paid invoice cannot be voided: refund it in Stripe, which Hardcount
+        records as a credit note, or grant the customer credit. The route
+        takes no body.
 
         An invoice whose payment is `unknown` (a card charge Stripe has not
         answered), other than an unpaid top-up, can be voided once that
@@ -16175,7 +16172,7 @@ paths:
                 error:
                   type: invalid_request_error
                   code: invalid_state
-                  message: cannot void a paid invoice — issue a credit note instead
+                  message: cannot void a paid invoice — refund it in Stripe, which Hardcount records as a credit note, or grant the customer credit
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
@@ -16737,170 +16734,6 @@ paths:
                   code: collect_unavailable
                   message: the payment could not be started, and no card was charged — retry the request
                   request_id: req_dbjg652q3gpgqfoq5cd0
-
-  /v1/invoices/{id}/refund:
-    post:
-      tags: [Invoices]
-      summary: Refund a paid invoice
-      operationId: refundInvoice
-      description: |
-        Refunds a `paid` invoice to the customer's card. Hardcount creates and
-        issues a credit note (a document that reduces what the customer
-        owes) for the refund, and sends the refund to Stripe.
-
-        Leave out `amount_cents`, or send 0, to refund what was paid by card
-        less the refunds on the invoice's credit notes that are not voided. A
-        refund that failed or is not finished counts too: retry it with
-        `POST /v1/credit-notes/{id}/retry-refund`. If other credit notes
-        already cover part of the invoice, the refund stops at what is left of
-        the invoice total. The response is the credit note. Check its
-        `refund_status`: if Stripe refused the refund, it is `failed`. If
-        Stripe gave no clear answer, it is `unknown`: the customer may
-        already be refunded, so don't refund again in the Stripe Dashboard.
-        Retry either with `POST /v1/credit-notes/{id}/retry-refund`.
-
-        Only invoices paid by card through Stripe can be refunded here. For
-        an invoice paid outside Stripe, create a credit note with
-        `out_of_band_amount_cents`. For an invoice that bought prepaid
-        credit, use commit relief (`commit_relief` on
-        `POST /v1/credit-notes`). Nothing is emailed; send the credit note
-        with `POST /v1/credit-notes/{id}/send`.
-      parameters:
-        - $ref: "#/components/parameters/IdempotencyKey"
-        - name: id
-          in: path
-          required: true
-          description: The paid invoice's id (`hc_inv_…`).
-          schema:
-            type: string
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [reason]
-              properties:
-                amount_cents:
-                  type: integer
-                  format: int64
-                  minimum: 0
-                  description: Amount to refund. 0 or absent refunds what was paid by card less the refunds on the invoice's credit notes that are not voided, up to what is left of the invoice total.
-                reason:
-                  type: string
-                  enum: [duplicate, fraudulent, requested_by_customer, other]
-                  description: Why you are refunding, stored as the credit note's `reason`.
-                description:
-                  type: string
-                  description: 'Text for the credit note line. Defaults to "Refund: <reason>".'
-            example:
-              amount_cents: 3750
-              reason: requested_by_customer
-              description: Refund of October token usage
-      responses:
-        "200":
-          description: The issued refund credit note.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/CreditNote"
-              example:
-                id: hc_cn_dbkrtc2q3gpgqfoq5c5g
-                tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                invoice_id: hc_inv_dbj84b2q3gpgqfoq5c40
-                customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-                credit_note_number: CN-000003
-                status: issued
-                reason: requested_by_customer
-                subtotal_cents: 3750
-                tax_amount_cents: 0
-                total_cents: 3750
-                refund_amount_cents: 3750
-                credit_amount_cents: 0
-                out_of_band_amount_cents: 0
-                currency: USD
-                issued_at: "2026-11-03T10:15:00Z"
-                refund_status: succeeded
-                stripe_refund_id: re_3QHk2fLkdIwHu7ix1b2c3d4e
-                recorded_from_stripe: false
-                bill_to_snapshot:
-                  display_name: Acme Inc
-                  legal_name: Acme Incorporated
-                  email: billing@acme.example
-                  address_line1: 100 Market Street
-                  city: San Francisco
-                  state: CA
-                  postal_code: "94105"
-                  country: US
-                supplier_snapshot:
-                  name: Example Labs Inc
-                  email: billing@examplelabs.example
-                  address_line1: 1 Congress Avenue
-                  city: Austin
-                  state: TX
-                  postal_code: "78701"
-                  country: US
-                tax_reversal_pending: false
-                created_at: "2026-11-03T10:15:00Z"
-                recorded_at: "2026-11-03T10:15:00Z"
-                updated_at: "2026-11-03T10:15:02Z"
-        "400":
-          $ref: "#/components/responses/InvalidBody"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          description: No invoice with this id in this account and mode.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: not_found
-                  message: invoice not found
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "409":
-          description: |
-            Code `invalid_state`. The invoice is not paid, was paid outside
-            Stripe, has no payment to refund, is already fully refunded or
-            credited, bought prepaid credit (use commit relief), or its
-            payment was taken back by the customer's bank in a dispute, so
-            nothing more goes back to the card: the customer already has the
-            money.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: invalid_state
-                  message: can only refund paid invoices
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "422":
-          description: |
-            Validation error: missing or unknown `reason`, a negative
-            amount, an amount above what is left to refund, refunds are
-            not configured, or an unknown field (`param` names it; the body
-            must use only the fields listed here). A misspelled amount such
-            as `amount` is refused rather than read as a full refund.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: validation_error
-                  message: "reason must be one of: duplicate, fraudulent, requested_by_customer, other"
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
 
   /v1/invoices/{id}/payment-timeline:
     get:
@@ -17699,144 +17532,6 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
-  /v1/credit-notes/{id}/issue:
-    post:
-      tags: [CreditNotes]
-      summary: Issue a draft credit note
-      operationId: issueCreditNote
-      description: |
-        Moves a `draft` credit note to `issued` and applies it. The route
-        takes no body.
-        - Unpaid invoice (`finalized` or `uncollectible`): the invoice's
-          amount due goes down, and customer credit the note displaces goes
-          back to the customer's balance. If nothing is left due, the
-          invoice is marked `paid` and `invoice.paid` is sent.
-        - Paid invoice: the refund part is sent to Stripe, the credit part is
-          added to the customer's credit balance, and the out-of-band part
-          is recorded. A note created while the invoice was unpaid, with no
-          split, puts its whole total in the credit balance.
-        - Either way, the note's share of the tax is reversed with the tax
-          provider when the provider recorded the invoice's tax.
-
-        Check the returned `status` and `refund_status`:
-        - A refund Stripe refused still returns 200, with `refund_status`
-          `failed`. A refund with no clear answer from Stripe returns 200
-          with `unknown`: the customer may already be refunded. Retry either
-          with `POST /v1/credit-notes/{id}/retry-refund`.
-        - If the invoice's charge is still running, nothing changes and the
-          note stays `draft`. Issue it again once the charge has settled.
-        - If the invoice was voided, the draft is voided instead and
-          returned with `status` `voided`.
-      parameters:
-        - $ref: "#/components/parameters/IdempotencyKey"
-        - name: id
-          in: path
-          required: true
-          description: The draft credit note's id (`hc_cn_…`).
-          schema:
-            type: string
-      responses:
-        "200":
-          description: Credit note after the issue attempt.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/CreditNote"
-              example:
-                id: hc_cn_dbkrtc2q3gpgqfoq5c5h
-                tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                invoice_id: hc_inv_dbj84b2q3gpgqfoq5c40
-                customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-                credit_note_number: CN-000004
-                status: issued
-                reason: Service outage on Oct 14
-                subtotal_cents: 1000
-                tax_amount_cents: 0
-                total_cents: 1000
-                refund_amount_cents: 0
-                credit_amount_cents: 1000
-                out_of_band_amount_cents: 0
-                currency: USD
-                issued_at: "2026-11-04T08:05:00Z"
-                refund_status: none
-                recorded_from_stripe: false
-                bill_to_snapshot:
-                  display_name: Acme Inc
-                  legal_name: Acme Incorporated
-                  email: billing@acme.example
-                  address_line1: 100 Market Street
-                  city: San Francisco
-                  state: CA
-                  postal_code: "94105"
-                  country: US
-                supplier_snapshot:
-                  name: Example Labs Inc
-                  email: billing@examplelabs.example
-                  address_line1: 1 Congress Avenue
-                  city: Austin
-                  state: TX
-                  postal_code: "78701"
-                  country: US
-                tax_reversal_pending: false
-                created_at: "2026-11-04T08:00:00Z"
-                recorded_at: "2026-11-04T08:00:00Z"
-                updated_at: "2026-11-04T08:05:00Z"
-        "400":
-          $ref: "#/components/responses/InvalidBody"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          description: No credit note with this id in this account and mode.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: not_found
-                  message: credit note not found
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "409":
-          description: |
-            Nothing was issued. Code `invalid_state`: the credit note is not a
-            draft. Code `credit_note_exceeds_invoice`: on an unpaid invoice,
-            the note is now more than the amount due plus the credit applied
-            (the invoice changed after the draft was made). Code
-            `concurrent_change`: Postgres stopped the issue because of another
-            change to the same records (it broke a deadlock, or ended a wait for
-            a lock); send the same request again, with the same
-            `Idempotency-Key`.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: invalid_state
-                  message: can only issue draft credit notes
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "422":
-          description: The request has a body with a field. This route takes no body (`param` names the field).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: validation_error
-                  message: unknown field "auto_issue"
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: auto_issue
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/credit-notes/{id}/attach-stripe-refund:
     post:
       tags: [CreditNotes]
@@ -18251,102 +17946,6 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
-  /v1/credit-notes/{id}/void:
-    post:
-      tags: [CreditNotes]
-      summary: Void a draft credit note
-      operationId: voidCreditNote
-      description: |
-        Cancels a `draft` credit note. Nothing is applied or refunded. Issued
-        credit notes are final and cannot be voided. The route takes no
-        body.
-      parameters:
-        - $ref: "#/components/parameters/IdempotencyKey"
-        - name: id
-          in: path
-          required: true
-          description: The credit note id (`hc_cn_…`).
-          schema:
-            type: string
-      responses:
-        "200":
-          description: Credit note voided.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/CreditNote"
-              example:
-                id: hc_cn_dbkrtc2q3gpgqfoq5c5h
-                tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                invoice_id: hc_inv_dbj84b2q3gpgqfoq5c40
-                customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-                credit_note_number: CN-000004
-                status: voided
-                reason: Service outage on Oct 14
-                subtotal_cents: 1000
-                tax_amount_cents: 0
-                total_cents: 1000
-                refund_amount_cents: 0
-                credit_amount_cents: 1000
-                out_of_band_amount_cents: 0
-                currency: USD
-                voided_at: "2026-11-04T09:00:00Z"
-                refund_status: none
-                recorded_from_stripe: false
-                tax_reversal_pending: false
-                created_at: "2026-11-04T08:00:00Z"
-                recorded_at: "2026-11-04T08:00:00Z"
-                updated_at: "2026-11-04T09:00:00Z"
-        "400":
-          $ref: "#/components/responses/InvalidBody"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          description: No credit note with this id in this account and mode.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: not_found
-                  message: credit note not found
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "409":
-          description: |
-            Code `invalid_state`. The note is already voided, is issued, or
-            its refund was already sent to Stripe.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: invalid_state
-                  message: cannot void an issued credit note — issued credit notes are final financial documents
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "422":
-          description: The request has a body with a field. This route takes no body (`param` names the field).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: validation_error
-                  message: unknown field "reason"
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: reason
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/credit-notes/{id}/pdf:
     get:
       tags: [CreditNotes]
@@ -18412,9 +18011,8 @@ paths:
           issues it.
         - Moves the invoice to `finalized`, copies the customer and company
           details onto it (`bill_to_snapshot`, `supplier_snapshot`,
-          `footer`), issues any credit note held on the draft, creates the
-          hosted-page `public_token`, and records the tax with Stripe Tax
-          when that is the provider.
+          `footer`), creates the hosted-page `public_token`, and records
+          the tax with Stripe Tax when that is the provider.
         - Sends the `invoice.finalized` webhook event. Its
           `amount_due_cents` is before customer credit is applied.
 

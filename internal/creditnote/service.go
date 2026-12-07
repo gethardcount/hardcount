@@ -71,19 +71,9 @@ type InvoiceReader interface {
 	// no second connection while it holds its locks (ADR-139).
 	GetTx(ctx context.Context, tx *sql.Tx, tenantID, id string) (domain.Invoice, error)
 	ListLineItemsTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string) ([]domain.InvoiceLineItem, error)
-	// LockForCreditNoteTx locks the invoice row on Issue()'s coordinator tx and
-	// returns it as it is under the lock; Issue() decides from that row.
+	// LockForCreditNoteTx locks the invoice row on a note's issuing tx and
+	// returns it as it is under the lock; the issue decides from that row.
 	LockForCreditNoteTx(ctx context.Context, tx *sql.Tx, tenantID, id string) (domain.Invoice, error)
-	// ApplyCreditNoteTx reduces amount_due by reduceCents and takes
-	// creditsReturnedCents of applied customer credits back off the invoice, on
-	// the caller's coordinator tx, so both commit atomically with Issue()'s
-	// draft→issued CAS (ADR-061). It refuses rather than clamps when either
-	// exceeds what the invoice holds.
-	ApplyCreditNoteTx(ctx context.Context, tx *sql.Tx, tenantID, id string, reduceCents, creditsReturnedCents int64) (domain.Invoice, error)
-	// SettleZeroDueTx marks the invoice paid on Issue()'s coordinator tx when
-	// nothing is left due, unless a charge hold is set; paid reports whether
-	// it did. Not settling is not an error.
-	SettleZeroDueTx(ctx context.Context, tx *sql.Tx, tenantID, id string, paidAt time.Time) (inv domain.Invoice, paid bool, err error)
 	// DisputesTx returns every dispute recorded on the invoice's payment
 	// paymentIntentID, on the caller's tx, with no lock.
 	DisputesTx(ctx context.Context, tx *sql.Tx, invoiceID, paymentIntentID string) ([]domain.InvoiceDispute, error)
@@ -95,12 +85,6 @@ type InvoiceReader interface {
 // internal/api adapts the engine to it.
 type UnbilledUsageReader interface {
 	UnbilledUsage(ctx context.Context, tenantID, customerID string) (map[string]int64, error)
-}
-
-// CheckoutExpirer expires, at Stripe, the Checkout sessions still open for an
-// invoice. payment.Stripe implements it.
-type CheckoutExpirer interface {
-	ExpireCheckoutSessions(ctx context.Context, tenantID string, inv domain.Invoice)
 }
 
 // Refunder processes refunds via the payment provider.
@@ -199,15 +183,8 @@ func afterRefundCall(ctx context.Context) (context.Context, context.CancelFunc) 
 	return run.Record(ctx)
 }
 
-// CreditGranter is the credit ledger as Issue() and the commit relief use it.
+// CreditGranter is the credit ledger as a note on a top-up uses it.
 type CreditGranter interface {
-	// GrantForCreditNoteTx grants on the caller's coordinator tx, so the credit
-	// ledger entry commits atomically with Issue()'s draft→issued CAS (ADR-061).
-	// Credit the invoice drew from credit blocks goes back to those blocks,
-	// with their expiry and kind (ADR-132).
-	// The 0093 dedup index still backs it, but the CAS makes it unreachable: a
-	// dedup conflict here would mean a second CAS winner, which cannot happen.
-	GrantForCreditNoteTx(ctx context.Context, tx *sql.Tx, tenantID, creditNoteID string, input CreditGrantInput) error
 	// LockTopupGrantAndBalanceTx reads, on the caller's tx, the grant the
 	// top-up funded and the customer's spendable balance in its currency at
 	// `at`, under the customer's credit lock and the grant's row lock.
@@ -251,25 +228,6 @@ type NumberGenerator interface {
 	NextCreditNoteNumberTx(ctx context.Context, tx *sql.Tx, tenantID string) (string, error)
 }
 
-type CreditGrantInput struct {
-	CustomerID string
-	// Currency is the invoice's: the credit is the money the note returns
-	// (ADR-129).
-	Currency    string
-	AmountCents int64
-	Description string
-	InvoiceID   string
-	// InvoicePaid is set on the paid branch: the amount is the note's credit
-	// channel, and the customer's balance rises by exactly that amount. The
-	// note's drawn share, pro rata to how the invoice was paid, goes back to
-	// the grants it came from where it stays spendable (ADR-132). Unset on the
-	// unpaid branch, where the amount is applied credit the note relieves.
-	InvoicePaid bool
-	// InvoiceTotalCents is the invoice's total, the base of that pro-rata
-	// split. Set with InvoicePaid.
-	InvoiceTotalCents int64
-}
-
 type Service struct {
 	store    Store
 	invoices InvoiceReader
@@ -290,8 +248,7 @@ type Service struct {
 	// bound reads this clock once (clock.EnsureEffectiveNow). Without that
 	// read, two reads of the time in one action could differ, and a store's
 	// stamp could fall on another time than the action's.
-	clock           clock.Clock
-	checkoutExpirer CheckoutExpirer
+	clock clock.Clock
 	// Refunds made in Stripe outside Hardcount (ADR-134): see
 	// SetStripeRefundRecording and SetRefundReader.
 	refunds      StripeRefundStore
@@ -301,9 +258,9 @@ type Service struct {
 	unbilled     UnbilledUsageReader
 }
 
-// AuditEmitter is the narrow in-tx audit seam (ADR-090). Issue() emits the
-// credit_note.issued row on its own coordinator tx — one canonical row for
-// every issue.
+// AuditEmitter is the narrow in-tx audit seam (ADR-090). Every issue writes
+// the credit_note.issued row on its own coordinator tx — one canonical row
+// for every issue.
 type AuditEmitter interface {
 	LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
 }
@@ -316,18 +273,13 @@ func NewService(store Store, invoices InvoiceReader, refunder Refunder, credits 
 	return s
 }
 
-// SetAuditLogger wires in-tx audit emission for Issue()/relief (ADR-090).
+// SetAuditLogger wires in-tx audit emission for the note writes (ADR-090).
 // Optional — nil skips emission (unit-test fakes).
 func (s *Service) SetAuditLogger(a AuditEmitter) { s.audit = a }
 
 // SetClock wires the server's clock (see the clock field). The router passes
 // the clock the server bills by; the default is the machine's.
 func (s *Service) SetClock(c clock.Clock) { s.clock = c }
-
-// SetCheckoutExpirer wires the payment adapter, so a credit note that lowers
-// what an unpaid invoice asks for expires the customer's open Checkout page.
-// A setter until this service takes its dependencies at construction.
-func (s *Service) SetCheckoutExpirer(e CheckoutExpirer) { s.checkoutExpirer = e }
 
 // SetUnbilledUsageReader wires the unbilled usage commit relief counts as
 // used. A setter because the billing engine that reads it is built with this
@@ -369,22 +321,11 @@ func (s *Service) SetTaxReverser(tr TaxReverser) {
 	s.taxRev = tr
 }
 
-// CreateInput is the public payload for POST /v1/credit-notes. Three
-// allocation fields mirror Stripe (`refund_amount` / `credit_amount` /
-// `out_of_band_amount`) and Lago (`refund_amount_cents` /
-// `credit_amount_cents` / `offset_amount_cents`): the operator splits
-// the total across (a) Stripe refund to the payment method,
-// (b) restore-to-customer-credit-balance, and (c) handled outside
-// Stripe (cash, ACH, manual adjustment).
-//
-// For paid invoices, the three amounts must sum to the CN total. For
-// unpaid invoices the allocation is ignored (the CN reduces amount_due
-// directly; if customer credits were applied to the invoice after the note
-// was sized, Issue returns the credits it displaces to the balance). If the caller leaves all three fields zero on a paid
-// invoice, the default is `credit_amount = total` — the safest fallback
-// (no cash movement, restorable later). Legacy callers can pass
-// RefundType="refund"/"credit" and the field is translated to the
-// equivalent single-channel split.
+// CreateInput is the body of POST /v1/credit-notes without commit_relief: a
+// note that records a refund made in Stripe outside Hardcount (ADR-134).
+// refund_amount_cents is that refund's amount, the part that went back to the
+// card; out_of_band_amount_cents is any part returned another way. The lines
+// sum to the note's total, tax included.
 type CreateInput struct {
 	InvoiceID            string            `json:"invoice_id"`
 	Reason               string            `json:"reason"`
@@ -392,13 +333,11 @@ type CreateInput struct {
 	RefundAmountCents    int64             `json:"refund_amount_cents"`
 	CreditAmountCents    int64             `json:"credit_amount_cents"`
 	OutOfBandAmountCents int64             `json:"out_of_band_amount_cents"`
-	// RefundType is the legacy single-channel selector ("refund" |
-	// "credit"). Kept for back-compat — callers that set it have the
-	// matching allocation field populated automatically when the new
-	// fields are all zero. New integrations should use the three
-	// explicit *_cents fields directly.
+	// RefundType is the old single-channel selector ("refund" | "credit").
+	// It is refused with stripe_refund_id, and at the top level with
+	// commit_relief.
 	RefundType string `json:"refund_type,omitempty"`
-	AutoIssue  bool   `json:"auto_issue"` // create + issue atomically
+	AutoIssue  bool   `json:"auto_issue"` // must be true: the note is issued at once
 	// StripeRefundID links a refund made in Stripe outside Hardcount as this
 	// note's card refund (ADR-134): refund_amount_cents must be the refund's
 	// amount, the refund must be of this invoice's payment and not made by
@@ -417,187 +356,96 @@ type CreditLineInput struct {
 	UnitAmountCents   int64  `json:"unit_amount_cents"`
 }
 
-func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput) (domain.CreditNote, error) {
-	// In-flight payment gate. An OPERATOR credit note must not reduce an
-	// invoice's amount_due while its payment is in flight (processing/unknown):
-	// at settle, MarkPaid records amount_paid off the now-lower amount_due
-	// (invoice/postgres.go KNOWN EDGE), under-sizing the refund cap. So block it
-	// — the operator settles or cancels the payment first. Consistent with
-	// Stripe's open-payment lifecycle posture (it blocks void/edit/uncollectible
-	// while a payment is open) and with our own RecordPayment guard
-	// (invoice/service.go: "a charge is already in flight … wait or cancel").
-	//
-	// payment_status is the sufficient signal: a PAID invoice reads 'succeeded'
-	// and takes the refund/credit-balance branch (never reduces amount_due), so
-	// it is never gated. A draft created before the charge started is held by
-	// Issue() instead, until the payment settles (ADR-059). Not-found falls
-	// through to create(), which raises the canonical not-found/validation
-	// error; any other read error fails — the gate cannot be skipped on a read
-	// it could not make.
-	if input.InvoiceID != "" {
-		inv, err := s.invoices.Get(ctx, tenantID, input.InvoiceID)
-		switch {
-		case err == nil:
-			if b := domain.PaymentBlocksAction(inv, domain.ActionIssueCreditNote); b.Blocked {
-				return domain.CreditNote{}, errs.InvalidState(b.Message).WithCode(b.Code)
-			}
-		case !errors.Is(err, errs.ErrNotFound):
-			return domain.CreditNote{}, fmt.Errorf("read invoice for the in-flight payment check: %w", err)
-		}
-	}
-	input.linked = nil
-	if strings.TrimSpace(input.StripeRefundID) != "" && input.InvoiceID != "" {
-		input.StripeRefundID = strings.TrimSpace(input.StripeRefundID)
-		link, err := s.checkLinkedStripeRefund(ctx, tenantID, input)
-		if err != nil {
-			return domain.CreditNote{}, err
-		}
-		input.linked = link
-		return s.createAndIssueLinked(ctx, tenantID, input)
-	}
-	return s.create(ctx, tenantID, input, nil)
-}
+// errNoteNeedsARefund refuses a create with no refund to record. A credit
+// note no longer lowers what an invoice asks for or adds to the credit
+// balance; the message names what does each.
+const errNoteNeedsARefund = "send the id of a refund made in Stripe to record it as a credit note, or a commit_relief block to refund a top-up's unused credit. To give a customer credit, grant it (POST /v1/credits/grant); to correct an invoice that is not paid, void it and create a new one."
 
-// create is Create's tx-aware core. tx==nil uses the store's own transaction
-// (the operator HTTP path). A non-nil tx threads the credit-note insert into
-// the CALLER's transaction (coordinator-owned *sql.Tx, ADR-056) so the note
-// commits ATOMICALLY with the caller's other writes — used by
-// createAndIssueLinked, which issues the note on the same transaction. With a
-// tx, the invoice and its lines are read on it too (ADR-139): the caller
-// holds its locks while create runs, and a read on another connection would
-// hold them while it waits for one, the pool stall P1-23 removed.
-func (s *Service) create(ctx context.Context, tenantID string, input CreateInput, tx *sql.Tx) (domain.CreditNote, error) {
-	getInvoice := func() (domain.Invoice, error) {
-		if tx != nil {
-			return s.invoices.GetTx(ctx, tx, tenantID, input.InvoiceID)
-		}
-		return s.invoices.Get(ctx, tenantID, input.InvoiceID)
-	}
-	listLines := func() ([]domain.InvoiceLineItem, error) {
-		if tx != nil {
-			return s.invoices.ListLineItemsTx(ctx, tx, tenantID, input.InvoiceID)
-		}
-		return s.invoices.ListLineItems(ctx, tenantID, input.InvoiceID)
-	}
+// Create records a refund made in Stripe outside Hardcount as a credit note
+// on the paid invoice it refunded, issued in the transaction that creates
+// it (createAndIssueLinked).
+func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput) (domain.CreditNote, error) {
 	if input.InvoiceID == "" {
 		return domain.CreditNote{}, errs.Required("invoice_id")
 	}
+	input.StripeRefundID = strings.TrimSpace(input.StripeRefundID)
+	if input.StripeRefundID == "" {
+		return domain.CreditNote{}, errs.Invalid("stripe_refund_id", errNoteNeedsARefund)
+	}
+	link, err := s.checkLinkedStripeRefund(ctx, tenantID, input)
+	if err != nil {
+		return domain.CreditNote{}, err
+	}
+	input.linked = link
+	return s.createAndIssueLinked(ctx, tenantID, input)
+}
+
+// createLinkedTx inserts, on the caller's transaction, the note that records
+// the refund made in Stripe input.linked names. inv is the paid invoice as
+// the caller locked it. The invoice's lines are read on tx too (ADR-139):
+// the caller holds its locks while this runs, and a read on another
+// connection would hold them while it waits for one.
+func (s *Service) createLinkedTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, input CreateInput) (domain.CreditNote, error) {
 	if strings.TrimSpace(input.Reason) == "" {
 		return domain.CreditNote{}, errs.Required("reason")
 	}
 	if err := checkLines(input.Lines); err != nil {
 		return domain.CreditNote{}, err
 	}
-
-	// Verify invoice exists and is finalized or paid
-	inv, err := getInvoice()
-	if err != nil {
-		return domain.CreditNote{}, fmt.Errorf("invoice not found: %w", err)
-	}
-	if inv.Status == domain.InvoiceVoided {
-		return domain.CreditNote{}, errs.InvalidState("cannot create credit notes for voided invoices")
-	}
-	// A draft is edited, not credited, and a written-off invoice takes no new
-	// note.
-	if inv.Status != domain.InvoiceFinalized && inv.Status != domain.InvoicePaid {
-		return domain.CreditNote{}, errs.InvalidState("can only create credit notes for finalized or paid invoices")
-	}
-	// ADR-078 D4: an invoice that bought prepaid credit is a cash instrument
-	// and takes no ordinary credit note. A refund note would return cash
-	// while the credit stays drawable (a credit-settled one would add a
-	// second grant), and line caps are wrong where cash differs from face on
-	// a discounted commit. Only a paid top-up gets here with a commit line:
-	// a top-up is issued by its payment. Its notes take credit back: commit
-	// relief, and a refund made in Stripe linked at create, which passes here
-	// and takes its credit back in buildFn. Checked in the shared core so both
-	// create paths carry the same rule.
-	if inv.BillingReason == domain.BillingReasonTopup && input.linked == nil {
-		return domain.CreditNote{}, errs.InvalidState(
-			"This invoice sold prepaid credit, so refund it with a commit_relief block on POST /v1/credit-notes, which refunds the unused credit at the price paid; to record a refund made in Stripe on it, send that refund's stripe_refund_id.")
-	}
-
-	lineRows, subtotal, err := noteLines(input, listLines)
+	lineRows, subtotal, err := noteLines(input, func() ([]domain.InvoiceLineItem, error) {
+		return s.invoices.ListLineItemsTx(ctx, tx, tenantID, inv.ID)
+	})
 	if err != nil {
 		return domain.CreditNote{}, err
 	}
 
-	// Build + insert the credit note under a per-invoice advisory lock so the
-	// over-credit / over-refund caps are evaluated against a snapshot that
-	// can't change underneath us. Two concurrent Create calls for the same
-	// invoice serialize on the lock: the second sees the first's note in
-	// `existingCNs` and is capped correctly, closing the TOCTOU where both
-	// read the same pre-state and both inserted past the invoice total.
-	if input.StripeRefundID != "" && input.linked == nil {
-		// Only Create checks a linked refund against Stripe; no other caller
-		// may name one.
-		return domain.CreditNote{}, errs.Invalid("stripe_refund_id", "a refund made in Stripe is linked only through POST /v1/credit-notes")
-	}
-	// linkRow is the refund's row the note records, set by buildFn when the
-	// note links a refund made in Stripe that Hardcount flagged.
+	// The note is built under the invoice's credit-note lock, so the caps
+	// read the notes already on the invoice as they are when it is inserted:
+	// two notes created at once on one invoice cannot both fit a cap only
+	// one of them fits.
+	//
+	// linkRow is the refund's row the note records, set by buildFn when
+	// Hardcount flagged that refund.
 	var linkRow *domain.InvoiceStripeRefund
 	buildFn := func(lockTx *sql.Tx, existingCNs []domain.CreditNote) (domain.CreditNote, error) {
-		// A linked refund made in Stripe (ADR-134) that a note already
-		// records is refused as such, before the caps that note now fills.
-		if input.linked != nil {
-			var err error
-			if linkRow, err = s.linkUnderLockTx(ctx, lockTx, input.InvoiceID, input.linked, existingCNs); err != nil {
-				return domain.CreditNote{}, err
-			}
+		// A refund that a note already records is refused as such, before
+		// the caps that note now fills.
+		var err error
+		if linkRow, err = s.linkUnderLockTx(ctx, lockTx, inv.ID, input.linked, existingCNs); err != nil {
+			return domain.CreditNote{}, err
 		}
-		// Validate: total credit notes cannot exceed invoice total.
-		// For unpaid invoices, also cap at current amount_due.
-		existingTotal, existingTaxReversed, err := noteSums(input.InvoiceID, existingCNs)
+		existingTotal, existingTaxReversed, err := noteSums(inv.ID, existingCNs)
 		if err != nil {
 			return domain.CreditNote{}, err
 		}
 		if err := fitsCreditable(inv, subtotal, existingTotal); err != nil {
 			return domain.CreditNote{}, err
 		}
-		// For unpaid invoices, a credit note cannot exceed what the invoice can
-		// still be relieved of: the amount due plus the customer credits
-		// applied to it (Issue returns the credits a note displaces).
-		// This is an early refusal, not a guarantee: a draft reserves nothing,
-		// and both figures can move before the draft is issued. Issue() is
-		// where the note is fitted to the invoice as it then stands.
-		if inv.Status == domain.InvoiceFinalized && subtotal > inv.UnpaidRelievableCents() {
-			return domain.CreditNote{}, errs.Invalid("lines", fmt.Sprintf(
-				"credit note amount (%s) exceeds what this invoice can still be credited (%s due plus %s of applied credits)",
-				moneyText(subtotal, inv.Currency), moneyText(inv.AmountDueCents, inv.Currency), moneyText(inv.CreditsAppliedCents, inv.Currency)))
-		}
-
-		var card cardRoom
-		if inv.Status == domain.InvoicePaid {
-			except := ""
-			if input.linked != nil {
-				except = input.linked.facts.ID // counted once, as this note's card refund
-			}
-			if card, err = s.cardRoomTx(ctx, lockTx, inv, except); err != nil {
-				return domain.CreditNote{}, err
-			}
-		}
-		cn, err := buildCreditNote(input, inv, subtotal, existingTotal, existingTaxReversed, card, input.linked == nil)
+		// The refund is counted once, as this note's card refund.
+		card, err := s.cardRoomTx(ctx, lockTx, inv, input.linked.facts.ID)
 		if err != nil {
 			return domain.CreditNote{}, err
 		}
-		if input.linked != nil {
-			// The note records a refund made in Stripe (ADR-134): its card
-			// refund is that refund, already done.
-			cn.StripeRefundID = input.linked.facts.ID
-			cn.RefundStatus = input.linked.facts.Status.CreditNoteRefundStatus()
-			cn.RecordedFromStripe = true
-			// On a top-up it takes back the unused credit the refund paid
-			// for, under the customer's credit lock.
-			if inv.BillingReason == domain.BillingReasonTopup {
-				hold, err := s.holdTopupGrantTx(ctx, lockTx, tenantID, inv, input.linked.unbilledCents)
-				if err != nil {
-					return domain.CreditNote{}, err
-				}
-				room, err := documentsRoom(inv, existingCNs, card)
-				if err != nil {
-					return domain.CreditNote{}, err
-				}
-				cn.CommitRetiredCents = hold.takesBackFor(subtotal, room)
+		cn, err := buildCreditNote(input, inv, subtotal, existingTotal, existingTaxReversed, card)
+		if err != nil {
+			return domain.CreditNote{}, err
+		}
+		// Its card refund is that refund, already done.
+		cn.StripeRefundID = input.linked.facts.ID
+		cn.RefundStatus = input.linked.facts.Status.CreditNoteRefundStatus()
+		cn.RecordedFromStripe = true
+		// On a top-up it takes back the unused credit the refund paid for,
+		// under the customer's credit lock.
+		if inv.BillingReason == domain.BillingReasonTopup {
+			hold, err := s.holdTopupGrantTx(ctx, lockTx, tenantID, inv, input.linked.unbilledCents)
+			if err != nil {
+				return domain.CreditNote{}, err
 			}
+			room, err := documentsRoom(inv, existingCNs, card)
+			if err != nil {
+				return domain.CreditNote{}, err
+			}
+			cn.CommitRetiredCents = hold.takesBackFor(subtotal, room)
 		}
 		// The number row comes last before the insert, after the customer's
 		// credit lock a top-up's note takes (topup.go).
@@ -605,63 +453,28 @@ func (s *Service) create(ctx context.Context, tenantID string, input CreateInput
 		return cn, err
 	}
 
-	// ADR-090 in-tx emission. The `create` row rides the SAME transaction as the
-	// header+lines insert — the store's own tx on the operator HTTP path, the
-	// caller's coordinator tx on the linked-refund path — so a credit note can
-	// never commit without its evidence (nor evidence without the note), and
-	// both create paths carry the identical row (the own-tx/caller-tx divergence
-	// ADR-090 §3 closed for grants).
-	//
-	// Fires once per INSERTED row: a build rejection (cap, allocation) returns
-	// before the insert and records nothing. An AUTO-ISSUE create emits this one
-	// `create` row here and the separate `credit_note.issued` row in Issue() —
-	// two rows for two facts, never a duplicate create.
-	//
-	// The commit-relief coordinator (CreateAndIssueCommitRelief) deliberately
-	// does NOT route through here: it creates+issues in a single tx with no draft
-	// ever observable, and its `credit_note.issued` row is the canonical evidence.
-	var emit func(tx *sql.Tx, created domain.CreditNote) error
-	if s.audit != nil {
-		emit = func(tx *sql.Tx, created domain.CreditNote) error {
-			return s.audit.LogInTx(ctx, tx, audit.Entry{
-				Action:        domain.AuditActionCreate,
-				ResourceType:  "credit_note",
-				ResourceID:    created.ID,
-				ResourceLabel: created.CreditNoteNumber,
-				Metadata:      createdMetadata(created, inv),
-			})
+	// The insert writes the create audit row (ADR-090) and marks the flagged
+	// refund row recorded, on the same transaction, so none commits without
+	// the others. A build refusal returns before the insert and writes
+	// nothing.
+	emit := func(tx *sql.Tx, created domain.CreditNote) error {
+		if linkRow != nil {
+			if _, err := s.refunds.LinkStripeRefundTx(ctx, tx, linkRow.ID, created.ID); err != nil {
+				return err
+			}
 		}
-	}
-	if input.linked != nil {
-		// The flagged row the note records is marked recorded on the
-		// transaction that inserts the note.
-		audited := emit
-		emit = func(tx *sql.Tx, created domain.CreditNote) error {
-			if linkRow != nil {
-				if _, err := s.refunds.LinkStripeRefundTx(ctx, tx, linkRow.ID, created.ID); err != nil {
-					return err
-				}
-			}
-			if audited != nil {
-				return audited(tx, created)
-			}
+		if s.audit == nil {
 			return nil
 		}
+		return s.audit.LogInTx(ctx, tx, audit.Entry{
+			Action:        domain.AuditActionCreate,
+			ResourceType:  "credit_note",
+			ResourceID:    created.ID,
+			ResourceLabel: created.CreditNoteNumber,
+			Metadata:      createdMetadata(created, inv),
+		})
 	}
-
-	var cn domain.CreditNote
-	if tx != nil {
-		// Coordinator-owned tx: the credit note commits atomically with the
-		// caller's other writes (its issue, on the linked-refund path).
-		cn, err = s.store.CreateUnderInvoiceLockTxAudited(ctx, tx, tenantID, input.InvoiceID, lineRows, buildFn, emit)
-	} else {
-		cn, err = s.store.CreateUnderInvoiceLockAudited(ctx, tenantID, input.InvoiceID, lineRows, buildFn, emit)
-	}
-	if err != nil {
-		return domain.CreditNote{}, err
-	}
-
-	return cn, nil
+	return s.store.CreateUnderInvoiceLockTxAudited(ctx, tx, tenantID, inv.ID, lineRows, buildFn, emit)
 }
 
 // checkLines refuses a note with no line, or a line with no quantity or no
@@ -837,13 +650,11 @@ func (s *Service) reversePendingTax(ctx context.Context, cn domain.CreditNote) e
 }
 
 // buildCreditNote runs the tax breakout, the three-channel allocation and the
-// card refund cap, returning the credit note to insert, not numbered yet.
-// Called inside CreateUnderInvoiceLock with the lock-stable sums of the notes
-// already on the invoice; card is the invoice's cardRoom read under the same
-// lock, used only on a paid invoice. sending says the note's card refund is
-// one Hardcount will send, which a lost dispute stops; a note that records a
-// refund already made in Stripe sends nothing.
-func buildCreditNote(input CreateInput, inv domain.Invoice, subtotal, existingTotal, existingTaxReversed int64, card cardRoom, sending bool) (domain.CreditNote, error) {
+// card refund cap for a note that records a refund made in Stripe, returning
+// the credit note to insert, not numbered yet. Called under the invoice's
+// credit-note lock with the lock-stable sums of the notes already on the
+// invoice; card is the invoice's cardRoom read under the same lock.
+func buildCreditNote(input CreateInput, inv domain.Invoice, subtotal, existingTotal, existingTaxReversed int64, card cardRoom) (domain.CreditNote, error) {
 	// Break out proportional tax from the gross subtotal. The invoice's
 	// tax_amount / total_amount ratio tells us what fraction of the gross
 	// was tax; apply the same ratio to the CN's gross subtotal so a
@@ -940,10 +751,6 @@ func buildCreditNote(input CreateInput, inv domain.Invoice, subtotal, existingTo
 		}
 
 		money := func(cents int64) string { return moneyText(cents, inv.Currency) }
-		if sending && card.lost && refundAmount > 0 {
-			return domain.CreditNote{}, errNothingMoreToTheCard(fmt.Sprintf(
-				"route the %s to credit_amount_cents or out_of_band_amount_cents.", money(refundAmount)))
-		}
 		// Card refund cap: no more to the card than it has left (cardRoom).
 		// Stripe refuses an over-refund too (`amount_too_large`), but only
 		// after the note exists.
@@ -954,11 +761,11 @@ func buildCreditNote(input CreateInput, inv domain.Invoice, subtotal, existingTo
 			// re-route the money, not to lower it.
 			if !inv.HasCardPayment() {
 				return domain.CreditNote{}, errs.Invalid("refund_amount_cents", fmt.Sprintf(
-					"this invoice was not paid by card, so there is no card to refund (%s requested) — route the amount to credit_amount_cents or out_of_band_amount_cents.",
+					"this invoice was not paid by card, so there is no card to refund (%s requested) — route the amount to out_of_band_amount_cents.",
 					money(refundAmount)))
 			}
 			return domain.CreditNote{}, errs.Invalid("refund_amount_cents", fmt.Sprintf(
-				"refund amount (%s) exceeds payment-method refundable (%s) — %s paid via card, %s already refunded by credit notes, %s by refunds made in Stripe that no credit note holds. Reduce refund_amount_cents and route the rest to credit_amount_cents or out_of_band_amount_cents.",
+				"refund amount (%s) exceeds payment-method refundable (%s) — %s paid via card, %s already refunded by credit notes, %s by refunds made in Stripe that no credit note holds. Reduce refund_amount_cents and route the rest to out_of_band_amount_cents.",
 				money(refundAmount), money(card.refundable), money(inv.AmountPaidCents), money(card.NotesCents), money(card.StripeCents)))
 		}
 	}
@@ -1047,8 +854,8 @@ func unusedCredit(g TopupGrant, spendableCents, unbilledCents int64) int64 {
 // and nothing sweeps it: if it never runs, the note's refund stays 'none',
 // which the needs-attention list shows after an hour, and only Retry refund
 // sends it. The tax reversal is swept.
-// Deliberately create-and-issue (no draft): a draft would neither reserve the
-// cap nor survive Issue()'s re-derived allocation.
+// Deliberately create-and-issue (no draft): a draft would not reserve the
+// cap.
 //
 // It refunds the smaller of the unused credit at the request's instant and
 // the worth of what the payment's documents still allow (reliefCredit). The
@@ -1073,7 +880,7 @@ func (s *Service) CreateAndIssueCommitRelief(ctx context.Context, tenantID strin
 
 	// The transaction takes the credit back, then Stripe is asked for the
 	// refund. Both run on a ctx the caller cannot cancel, taken before the
-	// transaction, as CreateRefund takes its own: a client that hangs up, or
+	// transaction: a client that hangs up, or
 	// the route's time limit, between the commit and the Stripe call would
 	// leave the credit taken back and the refund never sent.
 	ctx, cancel := run.Detach(ctx, stepsBudget)
@@ -1106,8 +913,8 @@ func (s *Service) CreateAndIssueCommitRelief(ctx context.Context, tenantID strin
 		return domain.CreditNote{}, err
 	}
 
-	// ADR-090 in-tx emission — mirrors Issue()'s row so relief CNs are as
-	// visible as ordinary issues, with the credit taken back and its grant.
+	// ADR-090 in-tx emission: the credit_note.issued row, with the credit
+	// taken back and its grant.
 	if err := s.auditIssuedTx(ctx, tx, cn, map[string]any{
 		"refund_amount_cents": cn.RefundAmountCents,
 		"credit_amount_cents": cn.CreditAmountCents,
@@ -1120,8 +927,8 @@ func (s *Service) CreateAndIssueCommitRelief(ctx context.Context, tenantID strin
 		return domain.CreditNote{}, fmt.Errorf("commit relief tx: %w", err)
 	}
 
-	// External legs (Stripe refund / tax reversal) — shared with Issue(),
-	// idempotency-keyed and self-healing.
+	// External legs (Stripe refund / tax reversal), idempotency-keyed and
+	// self-healing.
 	return s.runPostIssueExternalLegs(ctx, tenantID, cn.ID, cn, inv)
 }
 
@@ -1147,7 +954,7 @@ func (s *Service) reliefPrecheck(ctx context.Context, tenantID string, input Com
 	}
 	// A top-up's one line sells the credit (ADR-078 amendment 2026-11-24).
 	if inv.BillingReason != domain.BillingReasonTopup {
-		return ctx, domain.Invoice{}, 0, errs.Invalid("invoice_id", "This invoice is not a top-up, so it has no prepaid credit to refund; use an ordinary credit note instead.")
+		return ctx, domain.Invoice{}, 0, errs.Invalid("invoice_id", "This invoice is not a top-up, so it has no prepaid credit to refund. To record a refund made in Stripe on it, send that refund's stripe_refund_id without commit_relief.")
 	}
 	// Status gates. A paid top-up stays paid (void-of-paid is blocked), so
 	// these pre-tx reads cannot regress under us; the money inputs are frozen
@@ -1539,180 +1346,10 @@ func (s *Service) paymentLost(ctx context.Context, tenantID string, inv domain.I
 	return lost, err
 }
 
-// RefundInput describes a direct refund against a paid invoice. It bypasses
-// the usual line-item ceremony by synthesizing a single-line credit note from
-// the caller's amount + reason. Used by the invoice /refund endpoint (FEAT-2).
-type RefundInput struct {
-	InvoiceID   string
-	AmountCents int64 // 0 = refund the full remaining refundable amount
-	Reason      string
-	Description string // optional line-item description; defaults based on reason
-}
-
-// CreateRefund creates and issues a refund credit note for a paid invoice in
-// one call. This is the "direct refund" entry point exposed at
-// POST /invoices/{id}/refund — operators who just want to issue a refund don't
-// need to know about credit notes as a data model.
-//
-// Delegates all validation (invoice must be paid, refund must not exceed paid
-// amount, must not exceed invoice total) to Service.Create by shaping a
-// synthetic CreateInput. On Issue failure, voids the draft credit note so the
-// caller sees a clean rollback rather than an orphan draft.
-func (s *Service) CreateRefund(ctx context.Context, tenantID string, input RefundInput) (domain.CreditNote, error) {
-	if input.InvoiceID == "" {
-		return domain.CreditNote{}, errs.Required("invoice_id")
-	}
-	if strings.TrimSpace(input.Reason) == "" {
-		return domain.CreditNote{}, errs.Required("reason")
-	}
-
-	inv, err := s.invoices.Get(ctx, tenantID, input.InvoiceID)
-	if err != nil {
-		return domain.CreditNote{}, fmt.Errorf("invoice not found: %w", err)
-	}
-	if inv.Status != domain.InvoicePaid {
-		return domain.CreditNote{}, errs.InvalidState("can only refund paid invoices")
-	}
-	// No card behind the payment: say which kind of payment it was.
-	if !inv.HasCardPayment() {
-		if !inv.PaidOutOfBand {
-			return domain.CreditNote{}, errs.InvalidState("invoice has no associated payment to refund")
-		}
-		return domain.CreditNote{}, errs.InvalidState("invoice was paid outside Stripe — there is no card to refund; issue a credit note allocated to out_of_band_amount_cents instead")
-	}
-
-	// After the bank won a dispute on the payment Hardcount sends nothing more
-	// to its card: the customer has the money, and Stripe would refuse it.
-	if lost, err := s.paymentLost(ctx, tenantID, inv); err != nil {
-		return domain.CreditNote{}, err
-	} else if lost {
-		return domain.CreditNote{}, errs.InvalidState("The customer's bank reversed this payment in a dispute, so nothing more can go back to the card.")
-	}
-
-	// No amount: refund the most Create's two caps allow, what can still go
-	// back to the card (cardRoom), but no more than the invoice can still be
-	// credited (a note to the customer's balance or settled outside Stripe
-	// uses up part of the invoice too). Create checks both again under the
-	// invoice lock.
-	amount := input.AmountCents
-	if amount == 0 {
-		sums, err := s.store.InvoiceSums(ctx, tenantID, input.InvoiceID)
-		if err != nil {
-			return domain.CreditNote{}, err
-		}
-		card, err := s.cardRoom(ctx, tenantID, inv)
-		if err != nil {
-			return domain.CreditNote{}, err
-		}
-		if card.refundable <= 0 {
-			return domain.CreditNote{}, errs.InvalidState("invoice has already been fully refunded")
-		}
-		refundable := card.refundable
-		creditable := inv.TotalAmountCents - sums.CreditedCents
-		if creditable <= 0 {
-			return domain.CreditNote{}, errs.InvalidState("invoice has already been fully credited")
-		}
-		amount = min(refundable, creditable)
-	}
-	if amount <= 0 {
-		return domain.CreditNote{}, errs.Invalid("amount_cents", "must be greater than 0")
-	}
-
-	description := strings.TrimSpace(input.Description)
-	if description == "" {
-		description = "Refund: " + strings.TrimSpace(input.Reason)
-	}
-
-	// The note is created, then issued (Stripe's refund call is inside the
-	// issue), then voided if the issue fails. Create and Issue run on a ctx
-	// the caller cannot cancel, taken before Create, so a client that
-	// disconnects (or the route timeout) cannot leave a draft half-way: a
-	// draft still counts toward the invoice's refunded total, and the next
-	// full refund would be refused. The void takes its own ctx
-	// (settleFailedIssue). Still possible: a server stop between Create's
-	// commit and Issue leaves a draft and logs nothing; it shows as a draft
-	// in the credit notes list and holds the refund until voided.
-	ctx, cancel := run.Detach(ctx, stepsBudget)
-	defer cancel()
-	cn, err := s.Create(ctx, tenantID, CreateInput{
-		InvoiceID:         input.InvoiceID,
-		Reason:            input.Reason,
-		RefundAmountCents: amount,
-		Lines: []CreditLineInput{{
-			Description:     description,
-			Quantity:        1,
-			UnitAmountCents: amount,
-		}},
-	})
-	if err != nil {
-		return domain.CreditNote{}, err
-	}
-
-	issued, err := s.Issue(ctx, tenantID, cn.ID)
-	if err != nil {
-		if note, out := s.settleFailedIssue(ctx, tenantID, cn, err); out == noteIssued {
-			return note, nil
-		}
-		return domain.CreditNote{}, err
-	}
-	return issued, nil
-}
-
-// failedIssueOutcome is what settleFailedIssue found after an Issue error.
-type failedIssueOutcome int
-
-const (
-	// draftVoided: the draft is voided; a resend makes and issues a new note.
-	draftVoided failedIssueOutcome = iota
-	// noteIssued: Issue committed and then failed (on its read after the
-	// commit, for example); the note is issued and its refund recorded.
-	noteIssued
-	// draftStays: the void failed; the draft stays (logged at ERROR).
-	draftStays
-)
-
-// settleFailedIssue is what a create-then-issue does when Issue returned an
-// error (CreateRefund, and the create endpoint with auto_issue): void the
-// draft so it stops counting toward the invoice's refunded total. The void
-// runs on a record's context: the issue may have used up the steps budget,
-// and a void on that ctx would fail for certain. If the record's 10 seconds are
-// not enough, the draft stays: no refund was sent, but the draft counts
-// against the invoice's refundable amount until an operator voids it.
-//
-// Void refuses (invalid state) when the note is issued after all: Issue
-// committed, and its refund leg ran. Then the note is read again and, if it
-// is issued, returned as it is (with its real refund status): answering an
-// error would tell the caller the refund failed, and a new refund would pay
-// twice. A note found voided meanwhile counts as voided. Any other failure
-// leaves the draft, and the ERROR line names it.
-func (s *Service) settleFailedIssue(ctx context.Context, tenantID string, cn domain.CreditNote, issueErr error) (domain.CreditNote, failedIssueOutcome) {
-	vctx, vcancel := run.Record(ctx)
-	defer vcancel()
-	_, verr := s.Void(vctx, tenantID, cn.ID)
-	if verr == nil {
-		return domain.CreditNote{}, draftVoided
-	}
-	if errors.Is(verr, errs.ErrInvalidState) {
-		if cur, gerr := s.store.Get(vctx, tenantID, cn.ID); gerr == nil {
-			switch cur.Status {
-			case domain.CreditNoteIssued:
-				slog.WarnContext(ctx, "credit note: its issue returned an error after it committed; answering with the issued note",
-					"credit_note_id", cn.ID, "invoice_id", cn.InvoiceID, "refund_status", cur.RefundStatus, "issue_error", issueErr)
-				return cur, noteIssued
-			case domain.CreditNoteVoided:
-				return domain.CreditNote{}, draftVoided
-			}
-		}
-	}
-	slog.ErrorContext(ctx, "credit note created but its issue failed, and voiding the draft failed too; the draft stays: void it from the credit notes list",
-		"credit_note_id", cn.ID, "invoice_id", cn.InvoiceID, "issue_error", issueErr, "void_error", verr)
-	return domain.CreditNote{}, draftStays
-}
-
-// stepsBudget bounds a refund's create and issue (with its Stripe call), a
-// relief's transaction and refund, and Issue's Checkout expiry, each run on a
-// ctx their caller cannot cancel. A refund takes it before the create, and a
-// relief before its transaction: a unit that calls Stripe between its
+// stepsBudget bounds a linked note's create and tax reversal, and a relief's
+// transaction and refund, each run on a ctx their caller cannot cancel. A
+// linked note takes it before the create, and a relief before its
+// transaction: a unit that calls Stripe between its
 // transactions takes one steps budget before its first transaction
 // (docs/dev/code-standard.md). 5 minutes is above three Stripe calls at their
 // limit, so a call that can still succeed is not cut.
@@ -1772,225 +1409,6 @@ func (s *Service) IssuedCreditedCents(ctx context.Context, tenantID, invoiceID s
 	return sums.IssuedCents, nil
 }
 
-var errNotDraft = errs.InvalidState("can only issue draft credit notes")
-
-// Issue issues a draft credit note: the issue and its money effect (on the
-// source invoice's amount due, or the customer's balance) commit on one
-// transaction, and a Stripe refund and the tax reversal follow the commit.
-// While the source cannot take the note (issueHeld), holdIssue voids it or
-// leaves it a draft. A note that is not a draft is refused. ctx carries the
-// action's instant, bound by the caller.
-func (s *Service) Issue(ctx context.Context, tenantID, id string) (domain.CreditNote, error) {
-	cn, err := s.store.Get(ctx, tenantID, id)
-	if err != nil {
-		return domain.CreditNote{}, err
-	}
-	if cn.Status != domain.CreditNoteDraft {
-		return domain.CreditNote{}, errNotDraft
-	}
-
-	// A first read of the source invoice, outside any transaction. It only
-	// spares a transaction when the note plainly cannot issue yet; the row
-	// locked inside the coordinator tx below is what every decision is made
-	// from.
-	inv, err := s.invoices.Get(ctx, tenantID, cn.InvoiceID)
-	if err != nil {
-		return domain.CreditNote{}, fmt.Errorf("get invoice: %w", err)
-	}
-	if issueHeld(inv) {
-		return s.holdIssue(ctx, tenantID, cn, inv)
-	}
-
-	// Coordinator transaction (ADR-056 / ADR-061). The draft→issued CAS and the
-	// INTERNAL money effect — amount_due reduction (unpaid) or credit grant
-	// (paid) — commit ATOMICALLY on this one tx:
-	//   - crash mid-tx  → both roll back; the note stays 'draft' and a second
-	//     Issue runs cleanly.
-	//   - crash post-commit → the note is 'issued' AND the effect is applied
-	//     together; a re-entry loses the CAS (won=false) and never re-applies.
-	// So the reduction/grant is idempotent BY CONSTRUCTION — there is exactly
-	// ONE caller of each (here), gated by the CAS, so a second application is
-	// impossible without a second CAS win, which cannot happen. (This is why
-	// PR2 carries NO source-dedup row; ADR-061 records it as the deferred first
-	// brick of the amount_due-derived-ledger. A reviewer adding a second caller
-	// of ApplyCreditNoteTx/GrantForCreditNoteTx MUST reintroduce the dedup.)
-	// External effects (Stripe refund, upstream tax reversal) cannot share a DB
-	// tx, so they run POST-commit, idempotency-keyed and recoverable.
-	tx, err := s.store.BeginTx(ctx, tenantID)
-	if err != nil {
-		return domain.CreditNote{}, fmt.Errorf("begin issue tx: %w", err)
-	}
-	defer postgres.Rollback(tx)
-
-	// Lock the invoice row first (ADR-078 order: invoice row, then the customer
-	// advisory lock and ledger rows the grant below takes) and decide from it.
-	// Between the read above and this lock a payment may have settled, credits
-	// may have been applied, or the invoice may have been voided; each changes
-	// which branch is right or how much is still due.
-	inv, err = s.invoices.LockForCreditNoteTx(ctx, tx, tenantID, cn.InvoiceID)
-	if err != nil {
-		return domain.CreditNote{}, fmt.Errorf("lock invoice: %w", err)
-	}
-	if issueHeld(inv) {
-		// Release the row before the hold's own write (the orphan void).
-		postgres.Rollback(tx)
-		return s.holdIssue(ctx, tenantID, cn, inv)
-	}
-
-	won, err := s.store.TransitionStatusTx(ctx, tx, tenantID, id, domain.CreditNoteDraft, domain.CreditNoteIssued)
-	if err != nil {
-		return domain.CreditNote{}, fmt.Errorf("claim issue transition: %w", err)
-	}
-	if !won {
-		// Another call moved the note first. The transaction ends before the
-		// read, which takes a connection of its own.
-		postgres.Rollback(tx)
-		cur, err := s.store.Get(ctx, tenantID, id)
-		if err != nil {
-			return domain.CreditNote{}, err
-		}
-		if cur.Status != domain.CreditNoteIssued {
-			return domain.CreditNote{}, errNotDraft
-		}
-		// Another issue won and wrote the audit row; this one changed nothing.
-		audit.MarkSkip(ctx)
-		return cur, nil
-	}
-
-	// What the note did to an unpaid invoice, for the audit row below.
-	var dueReduced, creditsReturned int64
-	// Whether the note left nothing due and so marked the invoice paid.
-	var settled bool
-	if inv.PaymentStatus == domain.PaymentSucceeded {
-		// Re-derive the three-channel allocation from the CURRENT invoice
-		// state. The allocation persisted at Create is frozen against the
-		// invoice status AT THAT TIME: a CN created while the invoice was
-		// still unpaid (InvoiceFinalized) skips Create's paid-invoice
-		// block entirely, so all three channels land at zero. If that
-		// invoice is then paid BEFORE the CN is issued, this Issue path
-		// sees a paid invoice but a CN with zero allocations — neither the
-		// refund leg nor the credit-grant leg fires, and the refund/credit
-		// silently vanishes (the CN issues as a no-op). Mirror Create's
-		// paid-invoice default: grant the full CN total to credit balance.
-		// Persisted IN the coordinator tx so it commits with the CAS.
-		if cn.RefundAmountCents == 0 && cn.CreditAmountCents == 0 && cn.OutOfBandAmountCents == 0 && cn.TotalCents > 0 {
-			cn.CreditAmountCents = cn.TotalCents
-			if err := s.store.UpdateAllocationTx(ctx, tx, tenantID, id, cn.RefundAmountCents, cn.CreditAmountCents, cn.OutOfBandAmountCents); err != nil {
-				return domain.CreditNote{}, fmt.Errorf("re-derive credit-note allocation at issue: %w", err)
-			}
-		}
-
-		// INTERNAL effect — grant credit to the customer's balance IN the
-		// coordinator tx (ADR-061). A grant failure rolls the draft→issued CAS
-		// back together, so the issued-but-ungranted orphan (formerly a deferred
-		// liveness gap) structurally cannot exist. The Stripe refund leg is
-		// EXTERNAL and runs post-commit below.
-		if cn.CreditAmountCents > 0 && s.credits != nil {
-			if err := s.credits.GrantForCreditNoteTx(ctx, tx, tenantID, cn.ID, CreditGrantInput{
-				CustomerID:  cn.CustomerID,
-				Currency:    inv.Currency, // the money refunded is the invoice's (ADR-129)
-				AmountCents: cn.CreditAmountCents,
-				Description: fmt.Sprintf("Credit note %s — %s", cn.CreditNoteNumber, cn.Reason),
-				InvoiceID:   cn.InvoiceID,
-				// The balance rises by this whole amount; its drawn share goes
-				// back to the grants it came from where it stays spendable
-				// (ADR-132).
-				InvoicePaid:       true,
-				InvoiceTotalCents: inv.TotalAmountCents,
-			}); err != nil {
-				return domain.CreditNote{}, fmt.Errorf("grant credit: %w", err)
-			}
-		}
-	} else {
-		dueReduced, creditsReturned, settled, err = s.issueUnpaidTx(ctx, tx, tenantID, cn, inv)
-		if err != nil {
-			return domain.CreditNote{}, err
-		}
-	}
-
-	if err := s.emitIssuedTx(ctx, tx, cn, dueReduced, creditsReturned, settled); err != nil {
-		return domain.CreditNote{}, err
-	}
-
-	// Commit the CAS + internal effect atomically. From here the credit note is
-	// durably issued; the remaining steps are EXTERNAL and recover independently.
-	if tx != nil {
-		if err := tx.Commit(); err != nil {
-			return domain.CreditNote{}, fmt.Errorf("commit issue tx: %w", err)
-		}
-	}
-
-	// A note that lowered what is owed leaves any Checkout page the customer
-	// still has open asking for the old amount, or, when nothing is left due,
-	// still taking a payment. Expire it, on a context the caller cannot
-	// cancel. After a partial note, a page opened in the instant between the
-	// commit and this call is expired too; that costs no money. A failed
-	// expiry leaves the old page until it ends (at most an hour).
-	if dueReduced > 0 && s.checkoutExpirer != nil {
-		stepsCtx, cancel := run.Detach(ctx, stepsBudget)
-		s.checkoutExpirer.ExpireCheckoutSessions(stepsCtx, tenantID, inv)
-		cancel()
-	}
-
-	// inv is the invoice as locked, before this note: the refund leg reads
-	// its payment status, and a note that marked it paid must not look like a
-	// note on a paid invoice there.
-	return s.runPostIssueExternalLegs(ctx, tenantID, id, cn, inv)
-}
-
-// issueUnpaidTx is Issue's unpaid branch on the caller's tx, after the
-// draft→issued CAS: it lowers what the invoice asks for, returns credits the
-// note relieves beyond that, and marks the invoice paid when nothing is left
-// due. It is the one caller of ApplyCreditNoteTx (ADR-061).
-func (s *Service) issueUnpaidTx(ctx context.Context, tx *sql.Tx, tenantID string, cn domain.CreditNote, inv domain.Invoice) (dueReduced, creditsReturned int64, settled bool, err error) {
-	// Invoice not yet paid — reduce amount_due IN the coordinator tx. The
-	// draft→issued CAS guarantees exactly one caller reaches here per credit
-	// note, so the reduction is idempotent by construction (see Issue's
-	// coordinator-tx comment): a concurrent/retried Issue() can't double-reduce.
-	//
-	// The note was sized when it was drafted, and customer credits may have
-	// been applied to the invoice since, so less may be due now than the
-	// note's total. The note reduces what is still due; the rest of it
-	// relieves the part those credits covered, so that many credits come
-	// off the invoice and go back to the customer's balance on this same
-	// tx. Without this the invoice was relieved by more than its total and
-	// the customer's credits were spent on nothing (ADR-061 amendment,
-	// 2026-10-12).
-	dueReduced = min(cn.TotalCents, inv.AmountDueCents)
-	creditsReturned = cn.TotalCents - dueReduced
-	if creditsReturned > 0 && s.credits == nil {
-		return 0, 0, false, fmt.Errorf("credit note %s returns %d credits to the balance but no credit granter is wired", cn.ID, creditsReturned)
-	}
-	applied, err := s.invoices.ApplyCreditNoteTx(ctx, tx, tenantID, cn.InvoiceID, dueReduced, creditsReturned)
-	if err != nil {
-		return 0, 0, false, fmt.Errorf("reduce invoice amount: %w", err)
-	}
-	if creditsReturned > 0 {
-		if err := s.credits.GrantForCreditNoteTx(ctx, tx, tenantID, cn.ID, CreditGrantInput{
-			CustomerID:  cn.CustomerID,
-			Currency:    inv.Currency, // the credits came off this invoice, in its currency
-			AmountCents: creditsReturned,
-			Description: fmt.Sprintf("Credit note %s — credits returned from invoice %s", cn.CreditNoteNumber, inv.InvoiceNumber),
-			InvoiceID:   cn.InvoiceID,
-		}); err != nil {
-			return 0, 0, false, fmt.Errorf("return credits to balance: %w", err)
-		}
-	}
-	// A note that leaves nothing due marks the invoice paid on this tx,
-	// with invoice.paid (ADR-061 amendment 2026-10-19; Stripe: a credit
-	// note that "reduces the balance of an open invoice to 0" makes it
-	// paid). Otherwise the invoice would stay open at $0, since no charge
-	// path takes a $0 invoice. The store leaves the invoice open while a
-	// charge hold is set.
-	if applied.AmountDueCents == 0 {
-		if _, settled, err = s.invoices.SettleZeroDueTx(ctx, tx, tenantID, cn.InvoiceID, clock.Now(ctx)); err != nil {
-			return 0, 0, false, fmt.Errorf("mark the invoice paid: %w", err)
-		}
-	}
-
-	return dueReduced, creditsReturned, settled, nil
-}
-
 // emitIssuedTx writes the credit_note.issued audit row on the issuing tx,
 // on the CAS-won path only (ADR-090).
 func (s *Service) emitIssuedTx(ctx context.Context, tx *sql.Tx, cn domain.CreditNote, dueReduced, creditsReturned int64, settled bool) error {
@@ -2037,75 +1455,9 @@ func (s *Service) auditIssuedTx(ctx context.Context, tx *sql.Tx, cn domain.Credi
 	return nil
 }
 
-// issueHeld reports whether a draft credit note cannot issue against its
-// source invoice as it stands: the source was voided, or its charge is still
-// in flight. holdIssue carries out the matching outcome. An operator reaches
-// both with a draft created on a finalized invoice and issued later: the
-// invoice can be voided, or a charge can start, in between.
-//
-// A written-off (uncollectible) source is not held: it is billed but unpaid,
-// so a note drafted before the write-off issues on the unpaid branch and
-// lowers what it asks for (ADR-050 amendment 2026-10-23). A write-off
-// reverses no tax (ADR-111), so the note's own tax reversal is the first for
-// its slice.
-func issueHeld(inv domain.Invoice) bool {
-	return inv.Status == domain.InvoiceVoided || inv.PaymentInFlight()
-}
-
-// holdIssue is what Issue() does instead of issuing when issueHeld(inv): void
-// an orphaned draft, or leave the draft for a later Issue. It runs outside the
-// coordinator tx.
-func (s *Service) holdIssue(ctx context.Context, tenantID string, cn domain.CreditNote, inv domain.Invoice) (domain.CreditNote, error) {
-	// Orphan guard. The source was voided after this draft was created — Void
-	// already reversed the invoice's tax and zeroed its receivable, so there
-	// is nothing left to relieve. Issuing now would (unpaid branch) re-reverse
-	// the same tax transaction (double under-remit) against a terminal
-	// invoice. Void the draft so it never applies. Pure status flip on a
-	// never-applied draft — no money movement, no tax call.
-	if inv.Status == domain.InvoiceVoided {
-		// The draft→voided flip is a REAL committed mutation on a money
-		// document — it carries its evidence in the same tx (ADR-090;
-		// previously this path had zero audit rows once the handler's
-		// post-hoc row was deleted).
-		var emit func(tx *sql.Tx) error
-		if s.audit != nil {
-			emit = func(tx *sql.Tx) error {
-				return s.audit.LogInTx(ctx, tx, audit.Entry{
-					Action:        domain.AuditActionVoid,
-					ResourceType:  "credit_note",
-					ResourceID:    cn.ID,
-					ResourceLabel: cn.CreditNoteNumber,
-					Metadata: map[string]any{
-						"action":        "orphan_draft_voided",
-						"invoice_id":    cn.InvoiceID,
-						"customer_id":   cn.CustomerID,
-						"source_status": string(inv.Status),
-					},
-				})
-			}
-		}
-		if _, terr := s.store.TransitionStatusAudited(ctx, tenantID, cn.ID, domain.CreditNoteDraft, domain.CreditNoteVoided, emit); terr != nil {
-			return domain.CreditNote{}, fmt.Errorf("void orphaned credit note draft (source %s %s): %w", cn.InvoiceID, inv.Status, terr)
-		}
-		slog.InfoContext(ctx, "voided orphaned credit note draft (source annulled before issue)",
-			"credit_note_id", cn.ID, "invoice_id", cn.InvoiceID, "source_status", string(inv.Status))
-		return s.store.Get(ctx, tenantID, cn.ID)
-	}
-
-	// Defer-until-settle gate (ADR-059). The source's charge is still in flight
-	// (processing/unknown) — its captured amount is unknown. Issuing now would
-	// either reduce amount_due before MarkPaid records the captured amount
-	// (under-record / undersized refund cap) or relieve a charge that may yet
-	// succeed. Leave the note a draft: the caller issues it again once the
-	// source reaches a terminal payment state, and the paid/unpaid branch then
-	// selects the correct channel.
-	slog.InfoContext(ctx, "credit note issue deferred until the source payment settles",
-		"credit_note_id", cn.ID, "invoice_id", cn.InvoiceID, "payment_status", string(inv.PaymentStatus))
-	return cn, nil
-}
-
-// runPostIssueExternalLegs runs the POST-COMMIT external effects shared by
-// Issue() and CreateAndIssueCommitRelief (ADR-080): the Stripe refund leg
+// runPostIssueExternalLegs runs the POST-COMMIT external effects of a note's
+// issue (commit relief, and a note recording a refund made in Stripe, whose
+// refund is already done; ADR-080): the Stripe refund leg
 // (idempotency-keyed hardcount_cn_<id>, refund_status persisted) and the
 // upstream tax reversal (partial mode, sweep-recovered). A crash after the
 // coordinator tx commits leaves the tax reversal to its sweep. Nothing sweeps
@@ -2285,7 +1637,7 @@ func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID, id str
 // `none`, it resends Issue's request (hardcount_cn_<id>).
 //
 // Rejects when:
-//   - CN status != issued (drafts use Issue(); voided CNs are terminal)
+//   - CN status != issued (a draft or a voided note has no refund to send)
 //   - refund_status not in (failed, unknown, pending, none) — succeeded is final
 //   - refund_amount_cents == 0 (credit-only CN; no Stripe leg exists)
 //   - refunder not wired (Stripe not connected)
@@ -2657,82 +2009,6 @@ func (s *Service) ApplyRefundWebhook(ctx context.Context, tenantID, stripeRefund
 		}
 	}
 	return s.store.ApplyRefundWebhookStatusAudited(ctx, tenantID, stripeRefundID, status, emit)
-}
-
-func (s *Service) Void(ctx context.Context, tenantID, id string) (domain.CreditNote, error) {
-	cn, err := s.store.Get(ctx, tenantID, id)
-	if err != nil {
-		return domain.CreditNote{}, err
-	}
-	if cn.Status == domain.CreditNoteVoided {
-		return domain.CreditNote{}, errs.InvalidState("credit note is already voided")
-	}
-	// Industry standard: only draft credit notes can be voided.
-	// Once issued, a credit note is a financial document — side effects
-	// (invoice reduction, credit grants, Stripe refunds) have already occurred.
-	// To correct a mistake on an issued CN, create a new invoice or adjustment.
-	if cn.Status == domain.CreditNoteIssued {
-		return domain.CreditNote{}, errs.InvalidState("cannot void an issued credit note — issued credit notes are final financial documents")
-	}
-	// Refuse to void a draft CN whose Stripe refund leg already executed.
-	// CreateRefund() voids the draft as a best-effort rollback when Issue()
-	// returns an error — but Issue() persists the Stripe refund_id BEFORE
-	// the credit-grant / tax-reversal steps, so an error after the refund
-	// leg succeeded leaves a draft CN that ALREADY pushed cash back to the
-	// payment method. The over-refund cap in Create()/CreateRefund() sums
-	// RefundAmountCents only over non-voided CNs, so voiding this CN would
-	// drop its executed refund from that ceiling — a later CN could then
-	// refund the same money again (double refund). Keep the CN un-voided so
-	// it stays counted; the operator reconciles the partially-issued CN
-	// (e.g. RetryRefund / re-Issue) instead.
-	if cn.StripeRefundID != "" || cn.RefundStatus == domain.RefundSucceeded {
-		return domain.CreditNote{}, errs.InvalidState("cannot void a credit note whose refund has already been processed — voiding would drop the executed refund from the over-refund cap and allow a duplicate refund. Reconcile the existing refund instead.")
-	}
-
-	// ADR-090 in-tx emission. The flip is a CAS (draft→voided), not the former
-	// blind `UPDATE … WHERE id=$1`: an audit row may only evidence a transition
-	// that PROVABLY happened, and only the CAS can prove it — a zero-row flip
-	// records nothing. draft is the sole voidable state (the two guards above
-	// reject issued and voided), so it is the only legal from-status.
-	var emit func(tx *sql.Tx) error
-	if s.audit != nil {
-		emit = func(tx *sql.Tx) error {
-			return s.audit.LogInTx(ctx, tx, audit.Entry{
-				Action:        domain.AuditActionVoid,
-				ResourceType:  "credit_note",
-				ResourceID:    cn.ID,
-				ResourceLabel: cn.CreditNoteNumber,
-				Metadata: map[string]any{
-					"credit_note_number": cn.CreditNoteNumber,
-					"invoice_id":         cn.InvoiceID,
-					"customer_id":        cn.CustomerID,
-				},
-			})
-		}
-	}
-	won, err := s.store.TransitionStatusAudited(ctx, tenantID, id, domain.CreditNoteDraft, domain.CreditNoteVoided, emit)
-	if err != nil {
-		return domain.CreditNote{}, err
-	}
-	if !won {
-		// The note left 'draft' between the guard reads above and the flip (a
-		// concurrent Issue() or Void()). Nothing was written and nothing was
-		// recorded — re-read and return the canonical error for its CURRENT
-		// state rather than reporting a void that didn't happen.
-		cur, gerr := s.store.Get(ctx, tenantID, id)
-		if gerr != nil {
-			return domain.CreditNote{}, gerr
-		}
-		switch cur.Status {
-		case domain.CreditNoteVoided:
-			return domain.CreditNote{}, errs.InvalidState("credit note is already voided")
-		case domain.CreditNoteIssued:
-			return domain.CreditNote{}, errs.InvalidState("cannot void an issued credit note — issued credit notes are final financial documents")
-		default:
-			return domain.CreditNote{}, errs.InvalidState(fmt.Sprintf("credit note is no longer voidable (current status: %s)", cur.Status))
-		}
-	}
-	return s.store.Get(ctx, tenantID, id)
 }
 
 // errReturnedAnotherWay answers an action on a card refund the operator

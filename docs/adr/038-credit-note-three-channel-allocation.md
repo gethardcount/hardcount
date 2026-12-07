@@ -1,7 +1,7 @@
 # ADR-038: Credit notes use three explicit allocation channels (Stripe + Lago shape)
 
 **Date:** 2026-05-24
-**Status:** Accepted
+**Status:** Accepted (amended 2026-12-07: a new note has no credit part, see the [amendment](#amendment-2026-12-07-a-new-note-has-no-credit-part))
 
 ## Summary
 
@@ -84,3 +84,14 @@ Dashboard `IssueCreditDialog` (in `web-v2/src/pages/InvoiceDetail.tsx`) replaces
 - Memories: `feedback_verify_stripe_parity_claims`, `feedback_peer_set_matters`, `feedback_stripe_parity_framing`, `feedback_no_belt_and_suspenders`
 - Stripe: [Create credit note API](https://docs.stripe.com/api/credit_notes/create)
 - Lago: [Create credit note API](https://getlago.com/docs/api-reference/credit-notes/create)
+
+## Amendment 2026-12-07: a new note has no credit part
+
+Migration 00281 ends the hand-made credit note. A note now records a refund
+made in Stripe, a top-up's refund of unused credit, or a dispute lost on a
+top-up's payment, always on a paid invoice. Two channels remain:
+`refund_amount_cents` and `out_of_band_amount_cents`. `credit_amount_cents`
+is 0 on every new note, and `refund_type` is refused with a `422`. No note
+lowers an unpaid invoice. To give a customer credit, grant it
+(`POST /v1/credits/grant`). The over-refund cap is unchanged. Notes written
+before keep their credit part.

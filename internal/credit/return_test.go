@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 )
 
@@ -268,9 +267,9 @@ func TestReverseForInvoiceTx_ReturnsWhatIsStillApplied(t *testing.T) {
 }
 
 // A return judges expiry at the instant bound on ctx, not the wall clock. The
-// void and the credit-note grant both pass it to the store as At.
+// void passes it to the store as At.
 //
-// Mutation-verify: pass time.Now() as At in either method → red.
+// Mutation-verify: pass time.Now() as At → red.
 func TestReturns_UseTheBoundInstant(t *testing.T) {
 	boundAt := time.Date(2027, 1, 15, 9, 0, 0, 0, time.UTC)
 	ctx := clock.WithEffectiveNow(context.Background(), boundAt)
@@ -284,75 +283,12 @@ func TestReturns_UseTheBoundInstant(t *testing.T) {
 	if _, err := svc.ReverseForInvoiceTx(ctx, nil, "t1", "cus_1", "inv_1", ""); err != nil {
 		t.Fatalf("ReverseForInvoiceTx: %v", err)
 	}
-	if _, err := svc.GrantForCreditNoteTx(ctx, nil, "t1", "cn_1", CreditNoteReturnInput{
-		CustomerID: "cus_1", Currency: "USD", AmountCents: 100, Description: "note", InvoiceID: "inv_2",
-	}); err != nil {
-		t.Fatalf("GrantForCreditNoteTx: %v", err)
-	}
-	if len(store.returns) != 2 {
-		t.Fatalf("returns = %d, want 2", len(store.returns))
+	if len(store.returns) != 1 {
+		t.Fatalf("returns = %d, want 1", len(store.returns))
 	}
 	for i, r := range store.returns {
 		if !r.At.Equal(boundAt) {
 			t.Errorf("return %d At = %v, want the bound %v", i, r.At, boundAt)
 		}
-	}
-}
-
-// The credit-note grant is a return for the note, carrying whether the
-// invoice was paid, after its own checks.
-func TestGrantForCreditNoteTx_IsAReturnForTheNote(t *testing.T) {
-	ctx := context.Background()
-	valid := CreditNoteReturnInput{CustomerID: "cus_1", Currency: "usd", AmountCents: 500, Description: " Credit note CN-1 ", InvoiceID: "inv_1", InvoicePaid: true, InvoiceTotalCents: 10000}
-
-	store := newMemStore()
-	svc := NewService(store)
-	if _, err := svc.GrantForCreditNoteTx(ctx, nil, "t1", "cn_1", valid); err != nil {
-		t.Fatalf("GrantForCreditNoteTx: %v", err)
-	}
-	if len(store.returns) != 1 {
-		t.Fatalf("returns = %d, want 1", len(store.returns))
-	}
-	got := store.returns[0]
-	if got.SourceCreditNoteID != "cn_1" || got.SourceInvoiceReversalID != "" || !got.PaidInvoice ||
-		got.Currency != "USD" || got.Description != "Credit note CN-1" || got.AmountCents != 500 || got.At.IsZero() ||
-		got.InvoiceTotalCents != 10000 {
-		t.Errorf("return entry = %+v", got)
-	}
-
-	// A paid note needs the invoice total, the base of its pro-rata split.
-	noTotal := valid
-	noTotal.InvoiceTotalCents = 0
-	if _, err := NewService(newMemStore()).GrantForCreditNoteTx(ctx, nil, "t1", "cn_3", noTotal); err == nil {
-		t.Error("paid note with no invoice total: accepted, want an error")
-	}
-
-	refused := []struct {
-		name  string
-		cnID  string
-		edit  func(*CreditNoteReturnInput)
-		field string
-	}{
-		{"no credit note", "", func(*CreditNoteReturnInput) {}, "credit_note_id"},
-		{"no customer", "cn_2", func(i *CreditNoteReturnInput) { i.CustomerID = "" }, "customer_id"},
-		{"no invoice", "cn_2", func(i *CreditNoteReturnInput) { i.InvoiceID = "" }, "invoice_id"},
-		{"no currency", "cn_2", func(i *CreditNoteReturnInput) { i.Currency = "" }, "currency"},
-		{"zero amount", "cn_2", func(i *CreditNoteReturnInput) { i.AmountCents = 0 }, "amount_cents"},
-		{"over the cap", "cn_2", func(i *CreditNoteReturnInput) { i.AmountCents = 100_000_001 }, "amount_cents"},
-		{"no description", "cn_2", func(i *CreditNoteReturnInput) { i.Description = "  " }, "description"},
-	}
-	for _, tc := range refused {
-		t.Run(tc.name, func(t *testing.T) {
-			in := valid
-			tc.edit(&in)
-			store := newMemStore()
-			_, err := NewService(store).GrantForCreditNoteTx(ctx, nil, "t1", tc.cnID, in)
-			if errs.Field(err) != tc.field {
-				t.Errorf("err = %v (field %q), want field %q", err, errs.Field(err), tc.field)
-			}
-			if len(store.returns) != 0 {
-				t.Error("a refused input reached the store")
-			}
-		})
 	}
 }

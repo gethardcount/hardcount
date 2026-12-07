@@ -268,7 +268,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	// Invoices.
 	invoiceSvc := invoice.NewService(invoiceStore, clk, settingsStore)
 	invoiceSvc.SetCollectionStopper(stripeAdapter)
-	creditNoteSvc.SetCheckoutExpirer(stripeAdapter)
 	invoiceSvc.SetStripeRefunds(creditNoteSvc)
 	tenantStripeSvc.SetStuckRetrier(invoiceSvc)
 	invoiceH := invoice.NewHandler(invoiceSvc, customerStore, settingsStore, invoice.HandlerDeps{
@@ -276,7 +275,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 		IssuedCreditNotes: &creditNoteListerAdapter{svc: creditNoteSvc},
 		Charger:           stripeAdapter,
 		PaymentSetups:     paymentSetupStore,
-		RefundIssuer:      &refundIssuerAdapter{svc: creditNoteSvc},
 	})
 
 	// The reconciler asks Stripe for a charge whose outcome is unknown or

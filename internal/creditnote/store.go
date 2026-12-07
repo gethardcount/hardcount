@@ -17,15 +17,10 @@ type Store interface {
 	// TOCTOU on concurrent Create, and guaranteeing a header can never commit
 	// without its lines (no orphan credit notes on partial failure).
 	CreateUnderInvoiceLock(ctx context.Context, tenantID, invoiceID string, lines []domain.CreditNoteLineItem, build func(tx *sql.Tx, existing []domain.CreditNote) (domain.CreditNote, error)) (domain.CreditNote, error)
-	// CreateUnderInvoiceLockAudited is CreateUnderInvoiceLock with the ADR-090
-	// in-tx emission: emit runs on the insert's own tx with the CREATED row, so
-	// the credit note and its `create` evidence commit or roll back together.
-	CreateUnderInvoiceLockAudited(ctx context.Context, tenantID, invoiceID string, lines []domain.CreditNoteLineItem, build func(tx *sql.Tx, existing []domain.CreditNote) (domain.CreditNote, error), emit func(tx *sql.Tx, created domain.CreditNote) error) (domain.CreditNote, error)
-	// CreateUnderInvoiceLockTxAudited is CreateUnderInvoiceLockAudited on the
+	// CreateUnderInvoiceLockTxAudited is CreateUnderInvoiceLock on the
 	// CALLER's tx (coordinator-owned, ADR-056), so the credit note commits
 	// atomically with the caller's other writes — the caller owns
-	// Begin/Commit/Rollback. The create row rides the caller's tx, so both
-	// create paths carry identical evidence (ADR-090 §3).
+	// Begin/Commit/Rollback. emit writes the create row on that tx (ADR-090).
 	CreateUnderInvoiceLockTxAudited(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, lines []domain.CreditNoteLineItem, build func(tx *sql.Tx, existing []domain.CreditNote) (domain.CreditNote, error), emit func(tx *sql.Tx, created domain.CreditNote) error) (domain.CreditNote, error)
 	// CreateUnderInvoiceLockDynamicTx: build returns the header AND lines —
 	// for callers whose amounts derive from state read under locks taken
@@ -51,12 +46,13 @@ type Store interface {
 	// ClaimFailedRefundForRetry moves an issued note's failed card refund to
 	// pending, as a CAS; false when it is no longer failed.
 	ClaimFailedRefundForRetry(ctx context.Context, tenantID, creditNoteID string) (bool, error)
-	// BeginTx opens the RLS-scoped coordinator tx Issue() owns (ADR-056/061):
-	// the draft→issued CAS and the internal money effect commit together.
+	// BeginTx opens the RLS-scoped coordinator tx a note's create-and-issue
+	// owns (ADR-056/061): the note, its issue and its money effect commit
+	// together.
 	BeginTx(ctx context.Context, tenantID string) (*sql.Tx, error)
 	Get(ctx context.Context, tenantID, id string) (domain.CreditNote, error)
 	List(ctx context.Context, filter ListFilter) ([]domain.CreditNote, error)
-	// InvoiceSums adds up every credit note on one invoice, in one query
+	// InvoiceSums adds up the issued credit notes on one invoice, in one query
 	// with no page limit.
 	InvoiceSums(ctx context.Context, tenantID, invoiceID string) (InvoiceSums, error)
 	// ListIssuedByInvoice returns every issued credit note on one invoice,
@@ -73,15 +69,10 @@ type Store interface {
 	// evidence a flip that provably happened (ADR-090).
 	//
 	// TransitionStatus is a compare-and-swap status flip: it succeeds (won=true)
-	// only if the credit note is currently in `from`. Used to serialize the
-	// draft→issued transition against concurrent/retried Issue() calls.
+	// only if the credit note is currently in `from`.
 	TransitionStatus(ctx context.Context, tenantID, id string, from, to domain.CreditNoteStatus) (bool, error)
-	// TransitionStatusAudited emits on the CAS tx, only when the CAS won
-	// (ADR-090) — the orphan-void guard uses it so the draft→voided flip
-	// carries its evidence.
-	TransitionStatusAudited(ctx context.Context, tenantID, id string, from, to domain.CreditNoteStatus, emit func(tx *sql.Tx) error) (bool, error)
 	// TransitionStatusTx is TransitionStatus on the caller's coordinator tx, so
-	// the CAS commits atomically with Issue()'s internal money effect.
+	// the CAS commits with the note's insert and its other writes.
 	TransitionStatusTx(ctx context.Context, tx *sql.Tx, tenantID, id string, from, to domain.CreditNoteStatus) (bool, error)
 	UpdateRefundStatus(ctx context.Context, tenantID, id string, status domain.RefundStatus, stripeRefundID string) error
 	// UpdateRefundStatusAudited is UpdateRefundStatus with the ADR-090 in-tx
@@ -100,13 +91,6 @@ type Store interface {
 	// emission on the same tx, ONLY when the monotonic guard actually
 	// flipped a row (ADR-090) — stale redeliveries record nothing.
 	ApplyRefundWebhookStatusAudited(ctx context.Context, tenantID, stripeRefundID string, status domain.RefundStatus, emit func(tx *sql.Tx, cn domain.CreditNote) error) error
-	// UpdateAllocation persists the three-channel allocation
-	// (refund / credit / out-of-band). Used by Issue() to re-derive the
-	// allocation from the current invoice state when a CN created against
-	// a then-unpaid invoice is issued after that invoice became paid.
-	UpdateAllocation(ctx context.Context, tenantID, id string, refundCents, creditCents, outOfBandCents int64) error
-	// UpdateAllocationTx is UpdateAllocation on the caller's coordinator tx.
-	UpdateAllocationTx(ctx context.Context, tx *sql.Tx, tenantID, id string, refundCents, creditCents, outOfBandCents int64) error
 	// SetTaxTransaction persists the reversal transaction id returned by
 	// the tax provider at Issue time.
 	SetTaxTransaction(ctx context.Context, tenantID, id string, taxTransactionID string) error
@@ -150,9 +134,6 @@ type CurrencyStats struct {
 // InvoiceSums is what the credit notes on one invoice add up to, in minor
 // units of the invoice's currency.
 type InvoiceSums struct {
-	// CreditedCents is the total of every note not voided, drafts included:
-	// the part of the invoice already credited, which caps the next note.
-	CreditedCents int64
 	// IssuedCents is the total of the issued notes, each of which reversed
 	// its own share of the invoice's tax.
 	IssuedCents int64
