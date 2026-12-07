@@ -66,13 +66,11 @@ dimension. A LiteLLM proxy does this for you: Hardcount turns a name such as
   inference and batch prices are not applied.
 
 The two AI recipes share the `tokens` meter, so you can apply both. Each
-adds its own plan with its own prices, in the plan's currency. One customer
-cannot be on both plans at once. Two active subscriptions of one customer
-cannot price the same meter, so usage is never billed twice. Hardcount refuses the second subscription
-with 409. It also refuses, with 409 `meter_overlap`, a price that would add
-the meter to a plan when a customer on that plan has another subscription
-that prices the meter. To sell both providers' models to one customer,
-apply one recipe, then add the other provider's model prices to its plan.
+adds its own plan with its own prices, in the plan's currency. A customer
+has one plan at a time, so one customer cannot be on both plans: Hardcount
+refuses a second subscription with `409` `customer_has_plan`. To sell both
+providers' models to one customer, apply one recipe, then add the other
+provider's model prices to its plan.
 
 To see the recipes, and to apply one with your own plan name:
 

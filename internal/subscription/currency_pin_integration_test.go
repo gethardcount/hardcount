@@ -14,10 +14,9 @@ import (
 
 // TestCurrencyPin is the real-Postgres proof of the ADR-100 customer
 // currency pin. The engine relabels rule-computed cents under one invoice
-// currency without conversion, so every write that binds a plan to a
-// subscription must keep the customer's billing in ONE currency. Each clause is proven
-// in both directions (refusal + coherent twin), including the
-// profile-set-first ordering.
+// currency without conversion, so a create must keep the customer's billing
+// in ONE currency: a plan in another currency than the billing profile's is
+// refused, and one in the same currency passes.
 func TestCurrencyPin(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -38,14 +37,11 @@ func TestCurrencyPin(t *testing.T) {
 			Status: domain.PlanActive,
 		}, meterID)
 	}
-	// Distinct meters so the meter-overlap guard stays out of the way.
 	usdA := newPlan("pin-usd-a", "USD", "mtr_pin_a")
 	eurC := newPlan("pin-eur-c", "EUR", "mtr_pin_c")
-	eurD := newPlan("pin-eur-d", "EUR", "mtr_pin_d")
 
 	svc := NewService(NewPostgresStore(db), nil)
 	svc.SetPlanReader(pricingStore)
-	svc.SetPlanMeterReader(pricingStore)
 	svc.SetProfileReader(custStore)
 
 	create := func(code, planID string) (domain.Subscription, error) {
@@ -77,20 +73,5 @@ func TestCurrencyPin(t *testing.T) {
 	// Coherent twin: EUR plan under the EUR profile passes.
 	if _, err := create("pin-eur-ok", eurC.ID); err != nil {
 		t.Fatalf("EUR sub under EUR profile must pass: %v", err)
-	}
-
-	// Cross-sub pin: with an EUR sub live, clearing the profile does not
-	// unpin — a USD sub still refuses, naming the existing sub.
-	if _, err := custStore.UpsertBillingProfile(ctx, tenantID, domain.CustomerBillingProfile{
-		CustomerID: cust.ID, Currency: "", ProfileStatus: domain.BillingProfileIncomplete,
-	}); err != nil {
-		t.Fatalf("clear profile: %v", err)
-	}
-	_, err = create("pin-usd-vs-sub", usdA.ID)
-	wantRefusal(err, "pin-eur-ok", "cross-sub pin")
-
-	// Same-currency second sub passes (different meter).
-	if _, err := create("pin-eur-second", eurD.ID); err != nil {
-		t.Fatalf("second EUR sub must pass: %v", err)
 	}
 }

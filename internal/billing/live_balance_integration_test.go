@@ -198,27 +198,6 @@ func (lf *liveFixture) exec(t *testing.T, query string, args ...any) {
 	}
 }
 
-// addSub gives the fixture customer a second subscription by raw SQL. The
-// subscription service refuses two live subscriptions on one meter
-// (rejectMeterOverlap), so the shared-meter case can only be built this way.
-func (lf *liveFixture) addSub(t *testing.T, planID string, start, end time.Time) string {
-	t.Helper()
-	subID := postgres.NewID("hc_sub")
-	now := time.Now().UTC()
-	lf.exec(t, `
-		INSERT INTO subscriptions (
-			id, tenant_id, code, display_name, customer_id, plan_id, status,
-			current_billing_period_start, current_billing_period_end, next_billing_at,
-			created_at, updated_at, livemode
-		) VALUES ($1, $2, $3, 'Second Sub', $4, $5, 'active', $6, $7, $7, $8, $8, false)
-	`, subID, lf.tenantID, "code-"+subID, lf.customerID, planID, start, end, now)
-	lf.exec(t, `
-		INSERT INTO billing_intervals (tenant_id, subscription_id, plan_id, starts_at, source, livemode)
-		VALUES ($1, $2, $3, $4, 'create', false)
-	`, lf.tenantID, subID, planID, start)
-	return subID
-}
-
 // closeEveryPeriod ends every subscription's period just ahead of now, runs
 // the real cycle close, and returns how many invoices it produced. The settled
 // balance afterwards is what the engine actually drew, the ground truth the
@@ -357,70 +336,6 @@ func TestLiveBalance_ExpiredGrantNotYetSwept_NotSpendable(t *testing.T) {
 	}
 }
 
-// (b) Each subscription's usage is counted over that subscription's own
-// current period. One window (the latest-started subscription's) for every
-// meter missed the other subscription's earlier usage.
-func TestLiveBalance_TwoSubscriptionsDifferentCycles_EachOwnWindow(t *testing.T) {
-	lf := newLiveFixture(t, "Live Balance Two Cycles", 10000)
-
-	tokens, err := lf.pricingSvc.CreateMeter(lf.ctx, lf.tenantID, pricing.CreateMeterInput{
-		EventName: "tokens", Name: "Tokens", Unit: "tokens",
-	})
-	if err != nil {
-		t.Fatalf("create meter: %v", err)
-	}
-	planB, _, err := lf.pricingSvc.CreatePlan(lf.ctx, lf.tenantID, pricing.CreatePlanInput{
-		Code: "pln_tokens", Name: "Tokens Plan", Currency: "USD",
-		Prices: []pricing.PriceInput{{MeterID: tokens.ID, PriceShape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(1)}}},
-	})
-	if err != nil {
-		t.Fatalf("create plan: %v", err)
-	}
-	// The fixture subscription's period opened 3 days ago; this one's opened
-	// 10 days ago.
-	startB := lf.cycleStart.Add(-7 * 24 * time.Hour)
-	lf.addSub(t, planB.ID, startB, startB.Add(30*24*time.Hour))
-
-	lf.ingestUsage(t, lf.ctx, 10, 100)                                      // $10.00 of calls, in the fixture sub's period
-	lf.insertUsage(t, tokens.ID, 2000, lf.cycleStart.Add(-2*24*time.Hour))  // $20.00 of tokens, 5 days ago
-	lf.insertUsage(t, lf.meterID, 400, lf.cycleStart.Add(-2*24*time.Hour))  // $4.00 of calls BEFORE the fixture sub's period: its last close billed that
-	lf.insertUsage(t, tokens.ID, 700, startB.Add(-24*time.Hour))            // $7.00 of tokens before either period
-	lf.insertUsage(t, lf.meterID, 300, lf.cycleStart.Add(-10*24*time.Hour)) // $3.00 of calls before either period
-
-	if got := lf.estimated(t); got != 7000 {
-		t.Errorf("estimated remaining = %d, want 7000 ($100 less $10 calls and $20 tokens); 9000 applies the later subscription's window to the tokens meter", got)
-	}
-	if n := lf.closeEveryPeriod(t); n != 2 {
-		t.Fatalf("cycle close produced %d invoices, want 2", n)
-	}
-	if got := lf.balance(t); got != 7000 {
-		t.Errorf("settled balance after both closes = %d, want 7000 (what the estimate said)", got)
-	}
-}
-
-// Two subscriptions sharing one meter. The subscription service refuses this
-// (rejectMeterOverlap) because usage is aggregated per customer and meter with
-// no subscription key, so each subscription's close bills the same events.
-// If such rows exist anyway, the estimate matches what the closes will draw:
-// the shared usage once per subscription.
-func TestLiveBalance_TwoSubscriptionsSharedMeter_MatchesClose(t *testing.T) {
-	lf := newLiveFixture(t, "Live Balance Shared Meter", 10000)
-
-	startB := lf.cycleStart.Add(-7 * 24 * time.Hour)
-	lf.addSub(t, lf.planID, startB, startB.Add(30*24*time.Hour))
-	lf.ingestUsage(t, lf.ctx, 15, 100) // $15.00 of calls, inside both periods
-
-	if got := lf.estimated(t); got != 7000 {
-		t.Errorf("estimated remaining = %d, want 7000: each subscription's close bills the $15; 8500 counts it once and disagrees with the engine", got)
-	}
-	if n := lf.closeEveryPeriod(t); n != 2 {
-		t.Fatalf("cycle close produced %d invoices, want 2", n)
-	}
-	if got := lf.balance(t); got != 7000 {
-		t.Errorf("settled balance after both closes = %d, want 7000 (what the estimate said)", got)
-	}
-}
-
 // The estimate never goes below zero; the parts show how far past it the
 // customer is.
 func TestLiveBalance_FlooredAtZero_PartsShowTheOverage(t *testing.T) {
@@ -460,9 +375,8 @@ func TestLiveBalance_NoActiveSubscription_EqualsSettled(t *testing.T) {
 	}
 }
 
-// The gate's figure is in a currency the customer is invoiced in, whatever other
-// credit they hold, the least of several, and there is none without an active
-// subscription.
+// The gate's figure is in the currency the customer is invoiced in, whatever
+// other credit they hold, and there is none without an active subscription.
 func TestInvoicedCredit(t *testing.T) {
 	lf := newLiveFixture(t, "Invoiced Credit", 10000)
 	expect := func(when, currency string, cents int64, want bool) {
@@ -476,18 +390,6 @@ func TestInvoicedCredit(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect("invoiced in USD, with less EUR", "USD", 10000, true)
-
-	// The service refuses a customer two currencies, so the second
-	// subscription is made by raw SQL, as one from before that rule.
-	eur, _, err := lf.pricingSvc.CreatePlan(lf.ctx, lf.tenantID, pricing.CreatePlanInput{
-		Code: "pln_eur", Name: "EUR Plan", Currency: "EUR",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now().UTC()
-	lf.addSub(t, eur.ID, now.AddDate(0, 0, -1), now.AddDate(0, 1, 0))
-	expect("invoiced in both", "EUR", 1, true)
 
 	lf.exec(t, `UPDATE subscriptions SET status = 'canceled', canceled_at = now() WHERE customer_id = $1`, lf.customerID)
 	expect("no active subscription", "", 0, false)
@@ -556,28 +458,6 @@ func TestLiveBalance_DashboardAggregatesOncePerMeter(t *testing.T) {
 	}
 	if memo.Queries() != 1 || memo.Hits() != 1 {
 		t.Errorf("usage aggregations: %d reached the database and %d were reused; want 1 and 1 (one meter, two readers)", memo.Queries(), memo.Hits())
-	}
-}
-
-// The live read pages through a customer's subscriptions: more than one page
-// of them must not hide an active one from the figure.
-func TestLiveBalance_CountsEverySubscriptionPastOnePage(t *testing.T) {
-	lf := newLiveFixture(t, "Live Balance Paging", 10000)
-	lf.ingestUsage(t, lf.ctx, 25, 100) // $25.00 on the fixture subscription
-
-	empty, _, err := lf.pricingSvc.CreatePlan(lf.ctx, lf.tenantID, pricing.CreatePlanInput{
-		Code: "pln_no_meters", Name: "No Meters", Currency: "USD",
-	})
-	if err != nil {
-		t.Fatalf("create plan: %v", err)
-	}
-	// 100 newer active subscriptions with nothing to bill fill the first page
-	// (the list is newest first), leaving the fixture's on the second.
-	for i := 0; i < 100; i++ {
-		lf.addSub(t, empty.ID, lf.cycleStart, lf.cycleEnd)
-	}
-	if got := lf.live(t).UnbilledUsageCents; got != 2500 {
-		t.Errorf("unbilled usage = %d, want 2500; 0 means the read stopped at the first page of subscriptions", got)
 	}
 }
 

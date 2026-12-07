@@ -131,7 +131,9 @@ export function CreateSubscriptionDialog({
     },
     onError: (err) => {
       setAttempt(prev => afterAnswer(prev, err))
-      applyApiError(form, err, ['customer_id', 'plan_id'])
+      // A fixed customer has no field on screen, so an answer about it
+      // (customer_has_plan) shows as a toast.
+      applyApiError(form, err, lockedCustomer ? ['plan_id'] : ['customer_id', 'plan_id'])
     },
   })
 

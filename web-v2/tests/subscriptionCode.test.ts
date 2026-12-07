@@ -37,7 +37,7 @@ test('a lost answer resends the same key and body', () => {
 
 test('any other answer that was read starts fresh: a new key and a new read', () => {
   for (const read of [
-    new ApiError('already on the plan', 409, { code: 'already_on_plan', method: 'POST' }),
+    new ApiError('already has a plan', 409, { code: 'customer_has_plan', method: 'POST' }),
     new ApiError('taken', 409, { code: 'already_exists', field: 'code', method: 'POST' }),
   ]) {
     assert.equal(afterAnswer(attempt, read), null)

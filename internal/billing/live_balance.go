@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/subscription"
 )
 
 // CreditBalanceReader reads the credit a customer can spend right now, per
@@ -23,15 +22,15 @@ type CreditBalanceReader interface {
 	BalanceAfterDraws(ctx context.Context, tenantID, customerID string) (map[string]int64, error)
 }
 
-// CustomerSubscriptionLister lists a customer's subscriptions. Implemented by
-// *subscription.PostgresStore.
-type CustomerSubscriptionLister interface {
-	List(ctx context.Context, filter subscription.ListFilter) ([]domain.Subscription, int, error)
+// ActiveSubscriptionReader reads a customer's active subscription; found is
+// false when there is none. Implemented by *subscription.PostgresStore.
+type ActiveSubscriptionReader interface {
+	ActiveByCustomer(ctx context.Context, tenantID, customerID string) (sub domain.Subscription, found bool, err error)
 }
 
 // SetLiveBalanceReaders wires the two reads LiveCreditBalance composes.
 // Required by the boot wiring check.
-func (e *Engine) SetLiveBalanceReaders(credits CreditBalanceReader, subs CustomerSubscriptionLister) {
+func (e *Engine) SetLiveBalanceReaders(credits CreditBalanceReader, subs ActiveSubscriptionReader) {
 	e.creditBalances = credits
 	e.customerSubs = subs
 }
@@ -42,23 +41,23 @@ func (e *Engine) SetLiveBalanceReaders(credits CreditBalanceReader, subs Custome
 //
 //	estimated remaining = max(spendable balance - unbilled usage, 0)
 //
-// Unbilled usage is what the period close would bill for usage if every
-// active subscription closed now: each over its own current period, with
+// Unbilled usage is what the period close would bill for usage if the
+// customer's active subscription closed now: over its current period, with
 // the per-meter windows and prices the close uses (unbilledUsageCents). It
 // lives in the engine because the figure is right only while it prices
 // usage the way the close does.
 //
-// A subscription's unbilled usage counts in the currency its close invoice
-// will be issued in (Engine.invoiceCurrency, which sets that currency), so
-// it is set against the credit that invoice can draw. The result lists the
-// union of the ledger's currencies and the subscriptions', sorted.
+// The unbilled usage counts in the currency the close invoice will be issued
+// in (Engine.invoiceCurrency, which sets that currency), so it is set against
+// the credit that invoice can draw. The result lists the ledger's currencies
+// and that one, sorted.
 //
 // It leaves out these, so the figure can read high: tax, amounts due on
 // unpaid invoices, and a grant that expires before the period closes
 // (spendable now, but gone when the close draws credit).
 //
-// The reads are separate transactions: the balance, the subscriptions, then
-// per subscription its billing intervals and per meter its usage. A period
+// The reads are separate transactions: the balance, the subscription, then
+// its billing intervals and per meter its usage. A period
 // close that commits between them can make one answer wrong. For example,
 // the balance is read before the close's invoice draws on it, and the usage
 // after the close moved the period on: the closed period's usage is in
@@ -66,8 +65,8 @@ func (e *Engine) SetLiveBalanceReaders(credits CreditBalanceReader, subs Custome
 // right. A caller that stores the figure, or acts when it crosses a level,
 // must close that gap first.
 //
-// Cost: one usage aggregation per meter window per subscription, each a scan
-// of that customer's events in the window. Callers poll and cache; this is
+// Cost: one usage aggregation per meter window, each a scan of that
+// customer's events in the window. Callers poll and cache; this is
 // not a per-request check.
 func (e *Engine) LiveCreditBalance(ctx context.Context, tenantID, customerID string) (domain.CreditLiveBalance, error) {
 	if e.creditBalances == nil || e.customerSubs == nil {
@@ -77,18 +76,13 @@ func (e *Engine) LiveCreditBalance(ctx context.Context, tenantID, customerID str
 	if err != nil {
 		return domain.CreditLiveBalance{}, fmt.Errorf("live credit balance: read balance: %w", err)
 	}
-	unbilled, err := e.unbilledByCurrency(ctx, tenantID, customerID)
+	u, err := e.unbilled(ctx, tenantID, customerID)
 	if err != nil {
 		return domain.CreditLiveBalance{}, err
 	}
-	currencies := make([]string, 0, len(balances)+len(unbilled))
-	for c := range balances {
-		currencies = append(currencies, c)
-	}
-	for c := range unbilled {
-		if _, ok := balances[c]; !ok {
-			currencies = append(currencies, c)
-		}
+	currencies := slices.Collect(maps.Keys(balances))
+	if _, ok := balances[u.currency]; u.found && !ok {
+		currencies = append(currencies, u.currency)
 	}
 	sort.Strings(currencies)
 	out := domain.CreditLiveBalance{
@@ -97,7 +91,7 @@ func (e *Engine) LiveCreditBalance(ctx context.Context, tenantID, customerID str
 		ComputedAt: e.clock.Now(ctx),
 	}
 	for _, c := range currencies {
-		live, err := liveCurrency(c, balances[c], unbilled[c])
+		live, err := liveCurrency(c, balances[c], u.in(c))
 		if err != nil {
 			return domain.CreditLiveBalance{}, err
 		}
@@ -108,9 +102,8 @@ func (e *Engine) LiveCreditBalance(ctx context.Context, tenantID, customerID str
 
 // InvoicedCredit is what is left of the customer's credit in the currency their
 // close invoice is issued in, the one whose credit it draws, less what their
-// issued invoices still have to draw. A customer invoiced in several gets the
-// one with the least left. false: no active subscription, so no invoice. The
-// gate (GET /v1/gate) refuses on it.
+// issued invoices still have to draw. false: no active subscription, so no
+// invoice. The gate (GET /v1/gate) refuses on it.
 //
 // Its reads are separate transactions, as LiveCreditBalance's are: the gate
 // reads the customer's marks before and after, and a period that closed in
@@ -123,50 +116,53 @@ func (e *Engine) InvoicedCredit(ctx context.Context, tenantID, customerID string
 	if err != nil {
 		return domain.CreditLiveCurrency{}, false, fmt.Errorf("invoiced credit: read balance: %w", err)
 	}
-	unbilled, err := e.unbilledByCurrency(ctx, tenantID, customerID)
+	u, err := e.unbilled(ctx, tenantID, customerID)
+	if err != nil || !u.found {
+		return domain.CreditLiveCurrency{}, false, err
+	}
+	live, err := liveCurrency(u.currency, balances[u.currency], u.cents)
 	if err != nil {
 		return domain.CreditLiveCurrency{}, false, err
 	}
-	var least domain.CreditLiveCurrency
-	found := false
-	for _, c := range slices.Sorted(maps.Keys(unbilled)) {
-		live, err := liveCurrency(c, balances[c], unbilled[c])
-		if err != nil {
-			return domain.CreditLiveCurrency{}, false, err
-		}
-		if !found || live.EstimatedRemainingCents < least.EstimatedRemainingCents {
-			least, found = live, true
-		}
-	}
-	return least, found, nil
+	return live, true, nil
 }
 
-// unbilledByCurrency sums the unbilled usage of each active subscription in the
-// currency its close invoice is issued in. A subscription with no usage has an
-// entry of 0.
-func (e *Engine) unbilledByCurrency(ctx context.Context, tenantID, customerID string) (map[string]int64, error) {
-	subs, err := e.billableSubscriptions(ctx, tenantID, customerID)
+// unbilledUsage is the unbilled usage of the customer's active subscription,
+// in the currency its close invoice is issued in. found is false when the
+// customer has no active subscription.
+type unbilledUsage struct {
+	found    bool
+	currency string
+	cents    int64
+}
+
+// in is the unbilled usage in currency, 0 when it is in another one.
+func (u unbilledUsage) in(currency string) int64 {
+	if u.found && u.currency == currency {
+		return u.cents
+	}
+	return 0
+}
+
+// unbilled reads the customer's active subscription and its unbilled usage.
+// A customer has at most one (migration 00283's unique index).
+func (e *Engine) unbilled(ctx context.Context, tenantID, customerID string) (unbilledUsage, error) {
+	sub, found, err := e.customerSubs.ActiveByCustomer(ctx, tenantID, customerID)
 	if err != nil {
-		return nil, fmt.Errorf("live credit balance: list subscriptions: %w", err)
+		return unbilledUsage{}, fmt.Errorf("live credit balance: read the active subscription: %w", err)
 	}
-	unbilled := map[string]int64{}
-	for _, sub := range subs {
-		cents, planCurrency, err := e.unbilledUsageCents(ctx, sub)
-		if err != nil {
-			// No partial figure: leaving one subscription out would report
-			// more credit than the customer has.
-			return nil, fmt.Errorf("live credit balance: subscription %s: %w", sub.ID, err)
-		}
-		currency, err := e.invoiceCurrency(ctx, sub, planCurrency)
-		if err != nil {
-			return nil, fmt.Errorf("live credit balance: subscription %s currency: %w", sub.ID, err)
-		}
-		cur := strings.ToUpper(currency)
-		if unbilled[cur], err = addCents(unbilled[cur], cents); err != nil {
-			return nil, fmt.Errorf("live credit balance: unbilled usage in %s: %w", cur, err)
-		}
+	if !found {
+		return unbilledUsage{}, nil
 	}
-	return unbilled, nil
+	cents, planCurrency, err := e.unbilledUsageCents(ctx, sub)
+	if err != nil {
+		return unbilledUsage{}, fmt.Errorf("live credit balance: subscription %s: %w", sub.ID, err)
+	}
+	currency, err := e.invoiceCurrency(ctx, sub, planCurrency)
+	if err != nil {
+		return unbilledUsage{}, fmt.Errorf("live credit balance: subscription %s currency: %w", sub.ID, err)
+	}
+	return unbilledUsage{found: true, currency: strings.ToUpper(currency), cents: cents}, nil
 }
 
 // liveCurrency is the live position in one currency. The unbilled usage comes
@@ -183,32 +179,6 @@ func liveCurrency(currency string, balance, unbilled int64) (domain.CreditLiveCu
 		UnbilledUsageCents:      unbilled,
 		EstimatedRemainingCents: max(remaining, 0),
 	}, nil
-}
-
-// billableSubscriptions returns the customer's subscriptions whose stored
-// current period the close will bill: every active one. It pages to the end
-// because the list is capped per call, and a customer's canceled history
-// must not push a live subscription off the page.
-func (e *Engine) billableSubscriptions(ctx context.Context, tenantID, customerID string) ([]domain.Subscription, error) {
-	const page = 100
-	var out []domain.Subscription
-	for offset := 0; ; offset += page {
-		subs, _, err := e.customerSubs.List(ctx, subscription.ListFilter{
-			TenantID:   tenantID,
-			CustomerID: customerID,
-			Status:     string(domain.SubscriptionActive),
-			Limit:      page,
-			Offset:     offset,
-		})
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, subs...)
-		if len(subs) < page {
-			break
-		}
-	}
-	return out, nil
 }
 
 // unbilledUsageCents sums the usage amounts the period close would bill for
@@ -256,9 +226,8 @@ type currentPeriod struct {
 // subscription of the customer stopped billing the meter (usageFloors.start).
 //
 // Usage is aggregated per customer and meter, with no subscription key, the
-// same as the close. Two live subscriptions on one meter would each bill the
-// same events, which is why the subscription service refuses that setup
-// (rejectMeterOverlap).
+// same as the close. A customer has one active subscription (migration
+// 00283), so no other subscription bills the same events now.
 func (e *Engine) rateCurrentPeriod(ctx context.Context, sub domain.Subscription) (currentPeriod, error) {
 	if sub.CurrentBillingPeriodStart == nil || sub.CurrentBillingPeriodEnd == nil {
 		return currentPeriod{}, nil

@@ -271,7 +271,7 @@ func TestFailedClose_ThenSuccess_DrawsTheGrantLiveAtThePeriodEnd(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			x := newExpiryEnv(t, "Expiry Failed Close "+tc.name, nil)
 			sub := x.dueSub(t, "sub-failed-close", x.planBad, x.periodEnd)
-			grant := x.backdatedGrant(t, x.custID, 3000, x.periodEnd.Add(tc.expiry))
+			grant := x.backdatedGrant(t, sub.CustomerID, 3000, x.periodEnd.Add(tc.expiry))
 
 			x.pricing.fail = tc.fail
 			func() {
@@ -306,7 +306,7 @@ func TestFailedClose_ThenSuccess_DrawsTheGrantLiveAtThePeriodEnd(t *testing.T) {
 			}
 			x.leftDue(t, "the period invoice", inv, 1900)
 			x.expire(t)
-			if sum, n, expired := x.ledger(t, x.custID); sum != 0 || n != 0 || expired != 0 {
+			if sum, n, expired := x.ledger(t, sub.CustomerID); sum != 0 || n != 0 || expired != 0 {
 				t.Errorf("ledger after the close: sum=%d expiry entries=%d expired=%d, want 0/0/0 (the grant paid the period; nothing was left to expire)", sum, n, expired)
 			}
 		})
@@ -408,7 +408,7 @@ func TestTaxDeferredClose_RetryTaxLater_DrawsTheGrant(t *testing.T) {
 	taxp.down.Store(true)
 	x := newExpiryEnv(t, "Expiry Tax Deferred Close", taxp)
 	sub := x.dueSub(t, "sub-tax-deferred", x.planOK, x.periodEnd)
-	grant := x.backdatedGrant(t, x.custID, 3000, x.periodEnd.Add(6*time.Hour))
+	grant := x.backdatedGrant(t, sub.CustomerID, 3000, x.periodEnd.Add(6*time.Hour))
 
 	if n, errs := x.eng.RunCycle(x.ctx, 50, nil); n != 1 || len(errs) > 0 {
 		t.Fatalf("close: generated=%d errs=%v, want 1 invoice", n, errs)
@@ -557,8 +557,9 @@ func TestCycleClose_GrantValidThroughTheLastDay_PaysThePeriodInvoice(t *testing.
 	x.periodEnd = time.Date(2025, 12, 1, 0, 0, 0, 0, ny)
 	x.clock.Set(time.Date(2025, 12, 1, 1, 0, 0, 0, ny))
 
-	sub := x.subFor(t, x.custID, "sub-valid-through", x.planOK)
-	grant := x.backdatedGrant(t, x.custID, 2000, x.periodEnd)
+	cust := x.customer(t, "valid_through")
+	sub := x.subFor(t, cust, "sub-valid-through", x.planOK)
+	grant := x.backdatedGrant(t, cust, 2000, x.periodEnd)
 
 	oldCust := x.customer(t, "valid_through_old_shape")
 	oldSub := x.subFor(t, oldCust, "sub-valid-through-old", x.planOK)

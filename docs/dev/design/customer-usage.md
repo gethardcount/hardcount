@@ -152,14 +152,14 @@ func (s *Service) GetCustomerUsage(
     cust, err := s.customers.Get(ctx, tenantID, customerID)
     if err != nil { return CustomerUsageResult{}, err } // 404 propagates
 
-    subs, err := s.subscriptions.ListLiveByCustomer(ctx, tenantID, customerID)
+    sub, found, err := s.subscriptions.ActiveByCustomer(ctx, tenantID, customerID)
     if err != nil { return CustomerUsageResult{}, err }
 
-    from, to, source, err := resolvePeriod(period, subs) // current cycle vs explicit
+    from, to, source, err := resolvePeriod(period, sub, found) // current cycle vs explicit
     if err != nil { return CustomerUsageResult{}, err }
 
-    // Walk the union of meter IDs across the customer's subscribed plans.
-    meterIDs := collectMeterIDs(subs)
+    // Walk the meter IDs of the customer's plan.
+    meterIDs := collectMeterIDs(sub)
     rated, err := s.usage.RateForCustomer(ctx, tenantID, customerID, meterIDs, from, to)
     if err != nil { return CustomerUsageResult{}, err }
 
@@ -171,7 +171,7 @@ func (s *Service) GetCustomerUsage(
 
 ### Period resolution
 
-- **Default (no `from`/`to`):** each subscription is rated over its own current period (ADR-130 §10). The response's period runs from the earliest start to the latest end of those periods, and each meter's daily buckets are read over its own subscription's period. With no rated subscription, the period is the current cycle of the subscription that started last.
+- **Default (no `from`/`to`):** the customer's active subscription is rated over its current period (ADR-130 §10), which is the response's period and the window of each meter's daily buckets. A customer has one active subscription at a time (migration 00283).
 - **Explicit:** parse `from` / `to`, validate `from < to`, validate window ≤ 1 year (configurable via env at v2).
 - **Cap to 1 year** because the LATERAL JOIN cost grows linearly with row count; one year of high-volume usage events on a multi-dim meter is already 100M+ rows for active tenants. We surface this as a 400 rather than silently degrading.
 
@@ -213,7 +213,7 @@ Delivered as `internal/usage/customer_usage_integration_test.go` (real Postgres:
 - One aggregate query per meter on the customer's subscribed plans. For a typical customer on 1 plan with 1 multi-dim meter and 12 rules, the LATERAL JOIN runs once over the customer's in-cycle events.
 - `usage_events` is already indexed on `(tenant_id, customer_id, timestamp)` — the period scan is a range scan on this index, not a full-table scan.
 - Target: < 100ms p95 for the typical customer (10K events / cycle). Target: < 500ms p99 for the heavy customer (1M events / cycle, 12 dimension rules). Beyond that, we add per-day rollups (deferred to v2 if it ever becomes a problem).
-- No N+1: `subscriptions.ListLiveByCustomer` is one query; the per-meter aggregate is one query per meter (typically 1–3). No per-event call-out.
+- No N+1: `subscriptions.ActiveByCustomer` is one query; the per-meter aggregate is one query per meter (typically 1–3). No per-event call-out.
 
 ## Decimal & numeric considerations
 

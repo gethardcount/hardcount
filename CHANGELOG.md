@@ -35,6 +35,7 @@ original text.
 - **The `invoice.marked_uncollectible` event leaves each webhook endpoint's list, and an endpoint that listed only it is turned off.** Invoices are no longer written off. The first query in [Migration 00280](docs/upgrades.md#migration-00280-invoices-are-no-longer-written-off) lists the endpoints it changes.
 - **An invoice paid outside Stripe whose card charge is still open is read from Stripe after the upgrade, and a charge that succeeded is flagged as `payment.duplicate_charge`.** The second query in [Migration 00280](docs/upgrades.md#migration-00280-invoices-are-no-longer-written-off) lists them.
 - **Run the query in [Migration 00281](docs/upgrades.md#migration-00281-credit-notes-only-record-refunds) before you upgrade: a draft credit note stops the upgrade, which names it.** On v0.12.0, issue or void each draft. A draft whose card refund already went out: issue it.
+- **Run the query in [Migration 00282](docs/upgrades.md#migration-00282-a-customer-has-one-plan) before you upgrade: a customer with two or more active subscriptions stops the upgrade, which names them.** On v0.12.0, cancel all but one, or put the customer on one new plan that holds every price they pay. Stopped there, v0.12.0 no longer runs on the database.
 - **A meter that counts, or takes the highest or the latest value, sums after the upgrade, which stops and names them while one has a price that can still make a bill.** List yours first ([query and steps](docs/upgrades.md#migration-00266-a-meter-sums-its-events)).
 
 ### Added
@@ -59,6 +60,7 @@ original text.
 - **An invoice whose card charge Stripe has not answered (`unknown`) can be voided, or take a recorded payment, once the charge's hold ends, 5 minutes after it began.** Both waited for Stripe's answer before. If the charge succeeds later, it does not pay the invoice: it is flagged for you to refund, as `payment.received_on_voided_invoice` or `payment.duplicate_charge`, by the reconciler when Stripe's webhook is lost ([runbook](docs/ops/runbook/unclear-charge.md)).
 - **Breaking for API callers: `POST /v1/invoices/{id}/collect` answers a declined card `402` `card_declined` (type `card_error`), not `502` `provider_error`.** It answers `authentication_required` when the bank wants the customer to confirm. Branch on these codes. A `502` already stored under an `Idempotency-Key` comes back for that key's 24 hours ([Errors](docs/api/errors.md#402-payment-required)).
 - **A charge with no clear answer that ends with no payment leaves the invoice `failed` when only you charge it:** a bank declined it before, or it is out of the automatic charge's queue. Home lists it. It went back to `pending` before.
+- **Breaking for API callers: a customer has one active subscription at a time.** Creating a second answers `409` `customer_has_plan`: cancel the first before you create one on another plan. A price write no longer answers `meter_overlap`, and a create no longer answers `already_on_plan` ([upgrade](docs/upgrades.md#migration-00282-a-customer-has-one-plan)).
 
 ### Removed
 

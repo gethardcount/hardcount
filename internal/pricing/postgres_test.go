@@ -148,9 +148,6 @@ func TestPostgresStore_PlanPrices(t *testing.T) {
 	if len(at) != 3 || at[0].ID != prices[2].ID || at[1].ID != prices[1].ID || at[2].ID != prices[0].ID {
 		t.Errorf("claim order = %v, want the 2-label price, the 1-label price, then {}", at)
 	}
-	if meters, err := store.PlanMeterIDs(ctx, tenantID, plan.ID); err != nil || len(meters) != 1 || meters[0] != meter.ID {
-		t.Errorf("plan meters = %v, %v; want [%s]", meters, err, meter.ID)
-	}
 
 	// Row-level security: the other tenant reads no row of either table,
 	// with no tenant filter in the query.

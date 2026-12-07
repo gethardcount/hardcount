@@ -240,9 +240,9 @@ func (a *CostDashboardAssembler) GetByToken(ctx context.Context, token string) (
 	// Empty-state short-circuit. Without an active sub the usage path
 	// requires an explicit window; we don't have one here so we return
 	// the empty-state envelope directly.
-	activeSubs, err := a.subscriptions.ListLiveByCustomer(ctx, cust.TenantID, cust.ID)
+	_, found, err := a.subscriptions.ActiveByCustomer(ctx, cust.TenantID, cust.ID)
 	if err != nil {
-		return nil, fmt.Errorf("list subscriptions: %w", err)
+		return nil, fmt.Errorf("read the active subscription: %w", err)
 	}
 	// A failed credit read fails the response. Showing a zero balance to a
 	// customer who holds credit would be wrong and silent.
@@ -263,7 +263,7 @@ func (a *CostDashboardAssembler) GetByToken(ctx context.Context, token string) (
 	// entry is consistent with itself.
 	credits := mergeCredits(summary, live)
 
-	if len(activeSubs) == 0 {
+	if !found {
 		return CostDashboardProjection{
 			Credits:       credits,
 			CustomerID:    cust.ID,

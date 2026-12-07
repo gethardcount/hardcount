@@ -103,24 +103,24 @@ func TestGetDueBillingForTenant_ExcludesNotDue(t *testing.T) {
 	store := NewPostgresStore(db)
 	tenantID := testutil.CreateTestTenant(t, db, "Billing Run Excl")
 
-	cust, err := customer.NewPostgresStore(db).Create(ctx, tenantID, domain.Customer{
-		ExternalID: "cus_excl", DisplayName: "Excl",
-	})
-	if err != nil {
-		t.Fatalf("customer: %v", err)
-	}
 	past := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
 	future := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 	now := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
+	plan, err := pricing.NewPostgresStore(db).CreatePlan(ctx, tenantID, domain.Plan{
+		Code: "plan-excl", Name: "Excl", Currency: "USD",
+		Status: domain.PlanActive,
+	})
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
 
-	// Each subscription has its own plan: a customer has one per plan.
+	// Each subscription has its own customer: a customer has one plan.
 	mk := func(code string, next time.Time) string {
-		plan, err := pricing.NewPostgresStore(db).CreatePlan(ctx, tenantID, domain.Plan{
-			Code: "plan-" + code, Name: code, Currency: "USD",
-			Status: domain.PlanActive,
+		cust, err := customer.NewPostgresStore(db).Create(ctx, tenantID, domain.Customer{
+			ExternalID: "cus-" + code, DisplayName: code,
 		})
 		if err != nil {
-			t.Fatalf("plan: %v", err)
+			t.Fatalf("customer: %v", err)
 		}
 		s, err := store.Create(ctx, tenantID, domain.Subscription{
 			Code: code, DisplayName: code, CustomerID: cust.ID,

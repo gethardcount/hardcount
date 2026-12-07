@@ -58,9 +58,9 @@ type Engine struct {
 	profiles      BillingProfileReader
 	// creditBalances and customerSubs are the two reads LiveCreditBalance
 	// composes (live_balance.go): the customer's spendable credit per
-	// currency, and the customer's subscriptions.
+	// currency, and the customer's active subscription.
 	creditBalances CreditBalanceReader
-	customerSubs   CustomerSubscriptionLister
+	customerSubs   ActiveSubscriptionReader
 	taxProviders   TaxProviderResolver
 	taxCalcStore   TaxCalculationWriter
 	clock          clock.Clock
@@ -718,8 +718,10 @@ func mergeUsageIntervals(ivs []usageInterval) []usageInterval {
 //
 // A period starts at midnight of the day it started (ADR-012), and usage is
 // summed per customer and meter, with no subscription key. So a window that
-// opens at the period start can reach usage that is not this subscription's.
-// rejectMeterOverlap keeps two live subscriptions off one meter. So when
+// opens at the period start can reach usage that is not this subscription's:
+// a customer canceled at 14:00 and put on a new plan at once has a new
+// subscription whose period starts at 00:00 that day. A customer has one
+// active subscription at a time (migration 00283's unique index). So when
 // another subscription stopped billing the meter inside this window, it held
 // the meter before this one did, and the usage before that instant is its
 // to bill.

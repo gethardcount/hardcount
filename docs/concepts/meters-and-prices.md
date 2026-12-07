@@ -64,11 +64,8 @@ More: [AI pricing reference](../ai-pricing.md#how-hardcount-picks-the-price-for-
 ## Prices belong to the plan
 
 Each plan has its own prices, so two plans can charge different rates for
-one meter. One customer cannot have two active subscriptions that price the
-same meter, so no usage is billed twice. Hardcount refuses the second subscription with `409`. It also
-refuses, with `409 meter_overlap`, a new price that would add the meter to
-a plan when a customer on that plan has another subscription that prices
-the meter.
+one meter. A customer has one plan at a time, so no usage is billed twice:
+Hardcount refuses a second subscription with `409 customer_has_plan`.
 
 A price change takes effect at a period boundary, so a period is never
 billed at two rates:

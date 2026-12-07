@@ -155,14 +155,13 @@ first:
 |---|---|---|
 | `price_exists` | The plan already prices this meter with the same `dimension_match` | Change that price instead |
 | `price_conflict` | Another price on the plan and meter would take the same events with the same number of labels | Make one price more specific |
-| `meter_overlap` | A subscriber of the plan has another subscription with this meter, or has the plan twice | Price the meter on a new plan |
 
 **Subscriptions**
 
 | `code` | When | What to do |
 |---|---|---|
 | `unbilled_period` | A billing period has ended and could not be invoiced, so the change waits | Fix the billing failure (`POST /v1/subscriptions/{id}/retry-billing`), then try again |
-| `already_on_plan` | Creating a subscription when another active subscription of the customer is on the plan. The message names its code. | Cancel that subscription first, or choose another plan |
+| `customer_has_plan` | Creating a subscription for a customer who already has an active one. A customer has one plan at a time. | Cancel that subscription first |
 | `billing_not_failing` | `retry-billing` on a subscription whose billing is not failing | Nothing to do |
 
 **Invoices and payments**

@@ -909,9 +909,8 @@ components:
         returns a subscription returns this object.
 
         A subscription bills in one currency, the currency of its plan. A
-        customer who needs two plans has two subscriptions. A customer has
-        at most one `active` subscription on a plan, and two may not bill
-        the same meter. Usage is invoiced when a period ends.
+        customer has one `active` subscription at a time, so one plan.
+        Usage is invoiced when a period ends.
       required: [id, code, display_name, customer_id, status, created_at, updated_at]
       properties:
         id:
@@ -4010,11 +4009,8 @@ components:
           type: object
           description: |
             The window the response covers. With no `from` and `to`
-            (`current_billing_cycle`), each subscription is rated over its
-            own current billing period, and the period runs from the
-            earliest start to the latest end of those periods. A meter's
-            totals and daily `buckets` cover its own subscription's whole
-            period.
+            (`current_billing_cycle`), it is the current billing period of
+            the customer's active subscription.
           required: [from, to, source]
           properties:
             from:
@@ -9227,16 +9223,15 @@ paths:
       tags: [Customers]
       summary: Get the customer's usage and cost for a period
       description: |
-        Usage per meter on the customer's active subscriptions, priced the
+        Usage per meter on the customer's active subscription, priced the
         same way the invoice prices it. Send both `from` and `to`,
         or neither.
 
-        With neither, each subscription is rated over its own current billing
-        period, and `period` runs from the earliest start to the latest end of
-        those periods.
+        With neither, the subscription is rated over its current billing
+        period, and `period` is that period.
 
         With both, the window is `[from, to)`, at most one year long, and the
-        amounts are an estimate at each subscription's current prices.
+        amounts are an estimate at the subscription's current prices.
 
         Decimal quantities are returned as strings. If the daily series fails
         to load, `buckets` is empty and `warnings` says so.
@@ -10059,9 +10054,8 @@ paths:
                         enum: [subscription, no_subscription]
                         description: |
                           Check this before you show the period.
-                          `subscription`: the period runs from the earliest
-                          start to the latest end of the current billing
-                          periods of the customer's active subscriptions.
+                          `subscription`: the period is the current billing
+                          period of the customer's active subscription.
                           `no_subscription`: the customer has no active
                           subscription; `subscriptions`,
                           `usage` and `totals` are empty (`credits` is not),
@@ -10069,7 +10063,7 @@ paths:
                           range.
                   subscriptions:
                     type: array
-                    description: One entry per plan of each active subscription.
+                    description: The customer's active subscription, one entry.
                     items:
                       type: object
                       required: [id, plan_name, currency, current_period_start, current_period_end]
@@ -13212,9 +13206,7 @@ paths:
             on the plan and meter could take the same events with the same
             number of labels, so neither would win; the message names it. Add
             a label to make one more specific, or give a shared label another
-            value. `meter_overlap`: the meter is new to a used plan, and a
-            customer with a subscription on the plan already has it on
-            another of its subscriptions.
+            value.
           content:
             application/json:
               schema:
@@ -13437,15 +13429,12 @@ paths:
       description: |
         Creates a subscription that bills a customer for one plan. It starts
         now, `active` from today: its first period starts today in the
-        account's billing time zone. A customer who needs two plans gets two
-        subscriptions.
+        account's billing time zone.
 
-        The plan's currency must match the customer's billing profile and
-        the customer's other `active` subscriptions; canceled ones do not
-        count. The customer may have no other `active` subscription on the
-        plan, and the plan may not bill a meter
-        that another `active` subscription of the customer bills. The
-        customer and the plan must not be archived.
+        A customer has one plan at a time: while they have an `active`
+        subscription, a create answers `409` `customer_has_plan`. Canceled
+        ones do not count. The plan's currency must match the customer's
+        billing profile. The customer and the plan must not be archived.
 
         A subscription bills nothing when it is created: its first invoice
         comes when its first period ends.
@@ -13525,13 +13514,12 @@ paths:
         "409":
           description: |
             Code `already_exists` (`param: code`): another subscription in
-            this account and mode has this `code`. Code `already_on_plan`
-            (`param: plan_id`): the customer has another `active` subscription
-            on the plan; the message names its code. Code `invalid_state`: the
-            customer or the plan is archived; the plan bills a meter that
-            another `active` subscription of the customer already bills; or
-            the plan's currency differs from the customer's billing profile
-            or from the customer's other `active` subscriptions. Code `concurrent_change`: Postgres stopped the
+            this account and mode has this `code`. Code `customer_has_plan`
+            (`param: customer_id`): the customer already has an `active`
+            subscription; a customer has one plan at a time, so cancel it
+            first. Code `invalid_state`: the customer or the plan is
+            archived, or the plan's currency differs from the customer's
+            billing profile. Code `concurrent_change`: Postgres stopped the
             create because of another
             change to the same records (it broke a deadlock, or ended a wait for
             a lock), so nothing was created; send the same request again, with
@@ -14619,9 +14607,10 @@ paths:
         bill it; bill it with a one-off invoice if needed. Its 201 carries
         the `billing_status` Hardcount found (see the `billing_status`
         field): `after_close` while the subscription that invoiced the
-        period is active, and `outside_subscription` once it has ended. If another subscription has a billing period that holds the
-        event's time and is not invoiced yet, that period decides the status
-        instead.
+        period is active, and `outside_subscription` once it has ended. If
+        the customer's active subscription has a billing period that holds
+        the event's time and is not invoiced yet, that period decides the
+        status instead.
 
         Uses the same idempotency keys as `POST /v1/usage-events` and the
         batch route: a repeated `idempotency_key` returns 200 with the

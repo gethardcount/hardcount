@@ -25,16 +25,6 @@ type PlanReader interface {
 	GetPlan(ctx context.Context, tenantID, id string) (domain.Plan, error)
 }
 
-// PlanMeterReader returns every meter a plan has ever had a price for.
-// Service.rejectMeterOverlap compares them with the meters of the customer's
-// other active subscriptions, so that two subscriptions never bill one meter
-// (ADR-130). It takes every meter ever priced, not only today's prices, so
-// the check errs toward refusing. *pricing.PostgresStore implements it,
-// wired in wire.go.
-type PlanMeterReader interface {
-	PlanMeterIDs(ctx context.Context, tenantID, planID string) ([]string, error)
-}
-
 // TenantLocator resolves the tenant's billing timezone, the zone the engine
 // computes period boundaries in (ADR-058), so a subscription's period is
 // shown in it. *billing.Engine satisfies it (TenantLocation). Optional: when

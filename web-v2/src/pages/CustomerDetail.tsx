@@ -593,8 +593,10 @@ export default function CustomerDetailPage() {
                 <div className="flex items-center justify-between">
                   {/* No count until the list arrives: "(0)" read as "none" (W-17). */}
                   <CardTitle className="text-sm">Subscriptions{subsLoaded ? ` (${subsTotal})` : ''}</CardTitle>
-                  {/* With none yet, "Put on a plan" below is the one button. */}
-                  {!isArchived && !(subsLoaded && subsTotal === 0) && <Button size="sm" onClick={() => setShowCreateSub(true)}>Put on a plan</Button>}
+                  {/* A customer has one plan at a time, so this shows only
+                      once the list says none is active. With no subscription
+                      at all, "Put on a plan" below is the one button. */}
+                  {!isArchived && subsLoaded && activeSubs.length === 0 && subsTotal > 0 && <Button size="sm" onClick={() => setShowCreateSub(true)}>Put on a plan</Button>}
                 </div>
               </CardHeader>
               <CardContent className="p-0">

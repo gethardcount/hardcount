@@ -99,6 +99,55 @@ Until step 2 is done, usage that LiteLLM sends is refused, and a gateway
 gets no answer from the gate: it serves or refuses as you set it to when
 Hardcount cannot answer.
 
+### Migration 00282: a customer has one plan
+
+A customer now has one active subscription at a time, so one plan. Creating
+a second answers `409` `customer_has_plan`; cancel the first one before you
+create one on another plan. A price write no longer answers `409`
+`meter_overlap`, and a create no longer answers `already_on_plan`: neither
+can happen with one plan per customer.
+
+**The upgrade stops while any customer has two or more active
+subscriptions.** Which plan they keep is your decision.
+
+**Before you upgrade, run this query,** on v0.12.0 and as the database
+owner. It lists each customer with more than one:
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT s.tenant_id, s.livemode, s.customer_id, c.external_id,
+       string_agg(s.code, ', ' ORDER BY s.code) AS active_subscriptions
+FROM subscriptions s
+JOIN customers c ON c.id = s.customer_id
+WHERE s.status = 'active'
+GROUP BY s.tenant_id, s.livemode, s.customer_id, c.external_id
+HAVING count(*) > 1
+ORDER BY s.tenant_id, s.livemode DESC, c.external_id;
+```
+
+**You see:** no rows, or one row for each customer with more than one
+active subscription. For each one, on v0.12.0, do one of these:
+
+- **Keep one plan:** cancel the other subscriptions. Each cancel bills that
+  subscription's usage so far on a final invoice.
+- **Keep billing every meter:** make a plan that holds the prices of all
+  the customer's plans. Then cancel the customer's subscriptions and put
+  them on the new plan. The final invoices bill the usage up to the
+  cancels, and the new plan bills it from then on.
+
+When the query shows no rows, stop every copy of v0.12.0 and upgrade.
+
+**There is no statement to fix this by hand.** A subscription canceled in
+SQL gets no final invoice, so its usage since its period began is never
+billed.
+
+**If the upgrade stopped here,** with `migration 00282 gives each customer
+one active subscription, and these customers have more`, it changed
+nothing, and the migrations before it stay applied. v0.12.0 does not run on
+this database. Restore the backup you took before the upgrade, start
+v0.12.0, do one of the steps above for each customer the error names, and
+upgrade again.
+
 ### Migration 00281: credit notes only record refunds
 
 A credit note no longer lowers what an invoice asks for or adds credit to a

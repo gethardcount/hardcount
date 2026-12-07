@@ -14,9 +14,8 @@
 
 /**
  * Check this before you show the period.
- * `subscription`: the period runs from the earliest
- * start to the latest end of the current billing
- * periods of the customer's active subscriptions.
+ * `subscription`: the period is the current billing
+ * period of the customer's active subscription.
  * `no_subscription`: the customer has no active
  * subscription; `subscriptions`,
  * `usage` and `totals` are empty (`credits` is not),

@@ -85,28 +85,6 @@ func (r *lockOrderRig) meterPlans(t *testing.T, key string) (meterID string, lo,
 	return m.ID, plans[1], plans[0]
 }
 
-// sub creates a subscription in the given status over lockOrderPS to
-// lockOrderPE on plan.
-func (r *lockOrderRig) sub(t *testing.T, code string, status domain.SubscriptionStatus, plan domain.Plan) domain.Subscription {
-	t.Helper()
-	in := domain.Subscription{
-		Code: code, DisplayName: code, CustomerID: r.custID,
-		Status:                    status,
-		CurrentBillingPeriodStart: &lockOrderPS,
-		CurrentBillingPeriodEnd:   &lockOrderPE,
-		NextBillingAt:             &lockOrderPE,
-		PlanID:                    plan.ID,
-	}
-	if status == domain.SubscriptionActive {
-		in.StartedAt = &lockOrderPS
-	}
-	created, err := r.store.Create(clock.WithEffectiveNow(r.ctx, lockOrderPS), r.tenantID, in)
-	if err != nil {
-		t.Fatalf("create subscription %s: %v", code, err)
-	}
-	return created
-}
-
 // waitBlockedBy returns once a backend in the test database waits on a lock
 // held by a backend whose statement contains blockerLike.
 func waitBlockedBy(t *testing.T, ctx context.Context, admin *sql.DB, blockerLike string) {

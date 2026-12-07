@@ -17,11 +17,11 @@ type CustomerLookup interface {
 	Get(ctx context.Context, tenantID, id string) (domain.Customer, error)
 }
 
-// SubscriptionLister lists a customer's active subscriptions, oldest first,
-// and reads one by id, so CreatePreview can choose a subscription when the
-// request names none. Implemented by *subscription.PostgresStore.
+// SubscriptionLister reads a customer's active subscription, and one by id,
+// so CreatePreview can choose a subscription when the request names none.
+// Implemented by *subscription.PostgresStore.
 type SubscriptionLister interface {
-	ListLiveByCustomer(ctx context.Context, tenantID, customerID string) ([]domain.Subscription, error)
+	ActiveByCustomer(ctx context.Context, tenantID, customerID string) (domain.Subscription, bool, error)
 	Get(ctx context.Context, tenantID, id string) (domain.Subscription, error)
 }
 
@@ -64,9 +64,8 @@ type CreatePreviewPeriod struct {
 //
 //   - CustomerID: required. The customer to preview against. Cross-tenant
 //     IDs surface as 404 via the RLS-safe customer lookup.
-//   - SubscriptionID: optional. When omitted, the service picks the
-//     customer's primary active subscription (most recent
-//     cycle start wins). When passed, the service verifies the sub
+//   - SubscriptionID: optional. When omitted, the service uses the
+//     customer's active subscription. When passed, the service verifies the sub
 //     belongs to the customer (defensive against the rare double-typo
 //     case).
 //   - Period: optional. Defaults to the resolved subscription's current
@@ -81,7 +80,7 @@ type CreatePreviewRequest struct {
 // CreatePreview produces a dry-run invoice preview for the customer's
 // next billing event. Composition order:
 //  1. Customer existence (RLS makes cross-tenant IDs return ErrNotFound).
-//  2. Subscription resolution (explicit ID, or pick primary active sub).
+//  2. Subscription resolution (explicit ID, or the active subscription).
 //  3. Period resolution (explicit window, or sub's current cycle).
 //  4. Defer to the engine: previewCycle (mirrors the cycle close) for the
 //     default window, previewWithWindow for an explicit one.
@@ -122,11 +121,10 @@ func (s *PreviewService) CreatePreview(ctx context.Context, tenantID string, req
 //   - subscriptionID set: read it; ErrNotFound becomes a 404. A subscription
 //     of another customer is a 422 validation_error, in case the caller
 //     mistyped both ids into a pair that exists but does not match.
-//   - subscriptionID empty: the customer's active subscription whose current
-//     period started last (pickPrimarySubscription, the customer usage
-//     view's choice too). With none, a 422 with code
-//     customer_has_no_subscription, the code the customer usage endpoint
-//     answers too, so the dashboard handles both with one branch.
+//   - subscriptionID empty: the customer's active subscription. With none,
+//     a 422 with code customer_has_no_subscription, the code the customer
+//     usage endpoint answers too, so the dashboard handles both with one
+//     branch.
 func (s *PreviewService) resolveSubscription(ctx context.Context, tenantID, customerID, subscriptionID string) (domain.Subscription, error) {
 	subscriptionID = strings.TrimSpace(subscriptionID)
 
@@ -144,39 +142,19 @@ func (s *PreviewService) resolveSubscription(ctx context.Context, tenantID, cust
 		return sub, nil
 	}
 
-	subs, err := s.subscriptions.ListLiveByCustomer(ctx, tenantID, customerID)
+	sub, found, err := s.subscriptions.ActiveByCustomer(ctx, tenantID, customerID)
 	if err != nil {
-		return domain.Subscription{}, fmt.Errorf("list subscriptions: %w", err)
+		return domain.Subscription{}, fmt.Errorf("read the active subscription: %w", err)
 	}
-
-	primary, ok := pickPrimarySubscription(subs)
-	if !ok {
+	// An active subscription with no current period (old data) has nothing
+	// to preview either: the same answer customer usage gives.
+	if !found || sub.CurrentBillingPeriodStart == nil || sub.CurrentBillingPeriodEnd == nil {
 		return domain.Subscription{}, errs.Invalid(
 			"customer_id",
 			"customer has no active subscription; pass subscription_id explicitly to preview a non-active sub",
 		).WithCode("customer_has_no_subscription")
 	}
-	return primary, nil
-}
-
-// pickPrimarySubscription picks, of active subscriptions listed oldest first,
-// the one whose current period started last; of two that started together,
-// the newest. The usage summary makes the same pick (usage.resolvePeriod).
-func pickPrimarySubscription(subs []domain.Subscription) (domain.Subscription, bool) {
-	var primary *domain.Subscription
-	for i := range subs {
-		sub := &subs[i]
-		if sub.CurrentBillingPeriodStart == nil || sub.CurrentBillingPeriodEnd == nil {
-			continue
-		}
-		if primary == nil || !sub.CurrentBillingPeriodStart.Before(*primary.CurrentBillingPeriodStart) {
-			primary = sub
-		}
-	}
-	if primary == nil {
-		return domain.Subscription{}, false
-	}
-	return *primary, true
+	return sub, nil
 }
 
 // resolveCreatePreviewPeriod decides the [from, to) window to preview.

@@ -183,7 +183,7 @@ The read answers:
 ```
 
 `balances` has one entry per currency: each currency the customer holds
-credit in, and each currency an active subscription will invoice usage in.
+credit in, and the currency their active subscription will invoice usage in.
 No entry in the customer's currency means no credit in it.
 
 | Field | Meaning |
@@ -382,8 +382,6 @@ below.
 - Every invoice that has already drawn on the credit.
 - The metered usage of the current period, priced with the same rules the
   invoice will use.
-- Each subscription counted over its own billing period, when a customer has
-  more than one.
 
 **A grant that has passed its expiry date is not counted**, even before
 Hardcount writes the expiry to the ledger. Hardcount waits to write it while

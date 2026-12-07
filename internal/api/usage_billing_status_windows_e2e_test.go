@@ -64,38 +64,6 @@ func TestBillingStatus_HeldReleaseCountsTheUnbilledMetric(t *testing.T) {
 	}
 }
 
-// TestBillingStatus_AnotherSubscriptionsGraceIsNotChecked: subscription A
-// (plan A, calls only) runs from Apr 1, and B (plan C, no meter) from Apr
-// 10. Neither prices seats. A seats event inside both open periods is
-// not_on_plan. A seats event after B's period end, before B's invoice is
-// built, is in B's next period, which Hardcount does not check: it carries no
-// status, although A's open period holds it and does not price seats. This
-// is the stated rule (review round 4 on #1390). After B's invoice is built,
-// the same kind of event is not_on_plan again. No invoice bills a seats
-// event.
-func TestBillingStatus_AnotherSubscriptionsGraceIsNotChecked(t *testing.T) {
-	r := newLagRigWith(t, WithInvoiceGrace(e2eGrace))
-	subA := r.subID
-	r.newMeter("seats")
-	subB := r.newSub("sub-b", r.planC, lagP0.AddDate(0, 0, 9))
-	r.run(lagB.Add(2 * time.Hour))
-	bEnd := *r.sub().CurrentBillingPeriodEnd
-
-	out := r.postLabelled("seats", "seats-before", bEnd.Add(-2*time.Hour), bEnd.Add(-time.Hour), 3, nil)
-	wantStatus(t, "seats event inside both open periods", out, "not_on_plan")
-	out = r.postLabelled("seats", "seats-in-b-grace", bEnd.Add(10*time.Minute), bEnd.Add(20*time.Minute), 3, nil)
-	wantStatus(t, "seats event after B's period end, before B's invoice", out, "")
-
-	r.run(bEnd.Add(2 * time.Hour))
-	out = r.postLabelled("seats", "seats-after-b-close", bEnd.Add(3*time.Hour), bEnd.Add(3*time.Hour), 3, nil)
-	wantStatus(t, "seats event after B's invoice", out, "not_on_plan")
-
-	r.run(lagP2.Add(2 * time.Hour))
-	if got := usageOf(r.invoicesOf(subA)) + usageOf(r.invoicesOf(subB)); got != 0 {
-		t.Errorf("usage billed = %dc, want 0c: no plan prices seats", got)
-	}
-}
-
 // TestBillingStatus_OutsideSubscription_CreatedLaterThatDay pins a later
 // change, a create: a subscription created at 15:00 on day D starts its
 // first period at midnight of D (ADR-012), so it bills an event answered

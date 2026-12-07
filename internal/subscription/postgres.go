@@ -3,7 +3,6 @@ package subscription
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -120,9 +119,8 @@ func (s *PostgresStore) createInTx(ctx context.Context, tx *sql.Tx, tenantID str
 	now := clock.Now(ctx)
 
 	// The customer-rules lock comes before the insert, so the customer's
-	// status and every check after it (the meter check below, the currency
-	// check CreateWithCheck runs) read what earlier creates and customer
-	// updates committed.
+	// status and the currency check CreateWithCheck runs read what earlier
+	// creates and customer updates committed.
 	status, err := lockCustomerRulesTx(ctx, tx, tenantID, sub.CustomerID)
 	if errors.Is(err, errs.ErrNotFound) {
 		return domain.Subscription{}, errs.NotFound("customer")
@@ -132,12 +130,6 @@ func (s *PostgresStore) createInTx(ctx context.Context, tx *sql.Tx, tenantID str
 	}
 	if status == domain.CustomerStatusArchived {
 		return domain.Subscription{}, errs.InvalidState("customer is archived — unarchive the customer before creating a subscription")
-	}
-
-	// Before the insert, so a customer already on the plan gets
-	// already_on_plan and not a taken code.
-	if err := refuseSecondOnPlanTx(ctx, tx, sub.CustomerID, sub.PlanID); err != nil {
-		return domain.Subscription{}, err
 	}
 
 	// The plan's foreign-key check takes the plan FOR KEY SHARE, so a price
@@ -158,14 +150,18 @@ func (s *PostgresStore) createInTx(ctx context.Context, tx *sql.Tx, tenantID str
 		now,
 	), &sub)
 
-	if err != nil {
-		if postgres.UniqueViolationConstraint(err) != "" {
-			return domain.Subscription{}, errs.AlreadyExists("code",
-				fmt.Sprintf("subscription code %q already exists", sub.Code))
-		}
-		return domain.Subscription{}, err
+	// A customer has one plan at a time: migration 00283's unique index on
+	// active subscriptions refuses a second one, in this transaction.
+	switch postgres.UniqueViolationConstraint(err) {
+	case "":
+	case "idx_subscriptions_one_active_per_customer":
+		return domain.Subscription{}, errs.AlreadyExists("customer_id",
+			"this customer already has an active subscription, and a customer has one plan at a time; cancel it first").WithCode("customer_has_plan")
+	default:
+		return domain.Subscription{}, errs.AlreadyExists("code",
+			fmt.Sprintf("subscription code %q already exists", sub.Code))
 	}
-	if err := refuseMeterOverlapTx(ctx, tx, sub.ID, sub.PlanID); err != nil {
+	if err != nil {
 		return domain.Subscription{}, err
 	}
 
@@ -250,44 +246,31 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.S
 	return subs, total, nil
 }
 
-// ListLiveByCustomer returns every active subscription of the customer,
-// oldest first, in one read with no count and no page. A customer with more
-// than 1000 is an error, so no caller works on a part of them.
-func (s *PostgresStore) ListLiveByCustomer(ctx context.Context, tenantID, customerID string) ([]domain.Subscription, error) {
+// ActiveByCustomer returns the customer's active subscription. A customer has
+// at most one (migration 00283's unique index). found is false when they have
+// none.
+func (s *PostgresStore) ActiveByCustomer(ctx context.Context, tenantID, customerID string) (sub domain.Subscription, found bool, err error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
-		return nil, err
+		return domain.Subscription{}, false, err
 	}
 	defer postgres.Rollback(tx)
-	return s.ListLiveByCustomerTx(ctx, tx, customerID)
+	return s.ActiveByCustomerTx(ctx, tx, customerID)
 }
 
-// ListLiveByCustomerTx is ListLiveByCustomer on the caller's transaction.
-func (s *PostgresStore) ListLiveByCustomerTx(ctx context.Context, tx *sql.Tx, customerID string) ([]domain.Subscription, error) {
-	rows, err := tx.QueryContext(ctx, `
+// ActiveByCustomerTx is ActiveByCustomer on the caller's transaction.
+func (s *PostgresStore) ActiveByCustomerTx(ctx context.Context, tx *sql.Tx, customerID string) (sub domain.Subscription, found bool, err error) {
+	err = scanSubRow(tx.QueryRowContext(ctx, `
 		SELECT `+qualifiedSubCols("s")+` FROM subscriptions s
 		WHERE s.customer_id = $1 AND s.status = 'active'
-		ORDER BY s.created_at ASC, s.id ASC LIMIT 1001
-	`, customerID)
+	`, customerID), &sub)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Subscription{}, false, nil
+	}
 	if err != nil {
-		return nil, err
+		return domain.Subscription{}, false, err
 	}
-	defer func() { _ = rows.Close() }()
-	var subs []domain.Subscription
-	for rows.Next() {
-		var sub domain.Subscription
-		if err := scanSubRow(rows, &sub); err != nil {
-			return nil, err
-		}
-		subs = append(subs, sub)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if len(subs) > 1000 {
-		return nil, fmt.Errorf("customer %s has more than 1000 active subscriptions", customerID)
-	}
-	return subs, nil
+	return sub, true, nil
 }
 
 // CancelAtomicWithBill cancels the subscription at `at` and runs billFn in
@@ -681,10 +664,10 @@ func (s *PostgresStore) ClearBillingFailure(ctx context.Context, tenantID, id st
 // A create takes it, after it reads the clock, before it locks its plan and
 // before any invoice, credit note or invoice number; a customer update and a
 // billing-profile write take it too (postgres.LockCustomerRulesTx). The harm
-// it prevents: two such writers for one customer at once would each pass the
-// checks across the customer's subscriptions (a second subscription on the
-// plan, a meter another one bills, a second currency) and both commit, so
-// usage would be invoiced twice or in two currencies.
+// it prevents: a create and an archive, or a create and a billing-profile
+// write, for one customer at once would each pass its check and both commit,
+// leaving a subscription that bills an archived customer, or invoices in a
+// currency the profile does not use.
 func lockCustomerRulesTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string) (domain.CustomerStatus, error) {
 	if err := postgres.LockCustomerRulesTx(ctx, tx, tenantID, customerID); err != nil {
 		return "", err
@@ -698,123 +681,6 @@ func lockCustomerRulesTx(ctx context.Context, tx *sql.Tx, tenantID, customerID s
 		return "", fmt.Errorf("read customer %s: %w", customerID, err)
 	}
 	return status, nil
-}
-
-// refuseSecondOnPlanTx refuses to put a customer on planID when another active
-// subscription of the customer has planID as its plan. Two would bill the
-// plan's usage twice.
-//
-// A create calls it holding the customer-rules lock (lockCustomerRulesTx)
-// until it commits, so it reads what another create committed.
-func refuseSecondOnPlanTx(ctx context.Context, tx *sql.Tx, customerID, planID string) error {
-	var code string
-	err := tx.QueryRowContext(ctx, `
-		SELECT code FROM subscriptions
-		WHERE customer_id = $1 AND status = 'active' AND plan_id = $2
-		ORDER BY code
-		LIMIT 1`, customerID, planID).Scan(&code)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("check for another subscription on the plan: %w", err)
-	}
-	return errs.AlreadyExists("plan_id", fmt.Sprintf(
-		"subscription %q of this customer already has this plan; cancel that subscription, or choose another plan",
-		code)).WithCode("already_on_plan")
-}
-
-// refuseMeterOverlapTx runs the double-billing guard
-// (Service.rejectMeterOverlap) again on the write's transaction, after the
-// write: planID, which the write just put on subscription subID as its
-// plan_id, must price no meter that another active subscription of the
-// customer prices.
-//
-// Against other subscription writers the check is complete: a create holds
-// lockCustomerRulesTx from before this check until commit, so it reads
-// another create's committed subscription.
-//
-// Against price writes: the service checked the plan's meters before the
-// transaction, and a price for a new meter can commit in between. A price
-// write holds its plan FOR UPDATE, and the write's foreign-key check holds
-// the plan FOR KEY SHARE before this check. So a price that committed first
-// is read here, and a later one waits, then sees the subscription and
-// refuses the meter (pricing's 409 meter_overlap). A price write takes no
-// customer lock, so one race is left (ADR-130 Risks): a price for meter M
-// added to plan A, which the customer is on, and a create of the customer's
-// subscription on plan B, which prices M, can both commit.
-func refuseMeterOverlapTx(ctx context.Context, tx *sql.Tx, subID, planID string) error {
-	var meterID, code string
-	err := tx.QueryRowContext(ctx, `
-		SELECT pp.meter_id, s2.code
-		FROM subscriptions own
-		JOIN plan_prices pp ON pp.plan_id = $2
-		JOIN subscriptions s2 ON s2.customer_id = own.customer_id AND s2.status = 'active' AND s2.id <> own.id
-		JOIN plan_prices pb ON pb.meter_id = pp.meter_id AND pb.plan_id = s2.plan_id
-		WHERE own.id = $1
-		ORDER BY pp.meter_id, s2.code
-		LIMIT 1`, subID, planID).Scan(&meterID, &code)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("check meter overlap: %w", err)
-	}
-	return errMeterOverlap(code, meterID)
-}
-
-// errMeterOverlap is the double-billing guard's refusal: subscription code
-// of the same customer already bills meterID.
-func errMeterOverlap(code, meterID string) error {
-	return errs.InvalidState(fmt.Sprintf(
-		"subscription %q already bills meter %s for this customer — usage would be invoiced twice; cancel that subscription first, or pick a plan that does not bill it",
-		code, meterID))
-}
-
-// FindMeterConflicts: one query over the customer's active subscriptions and
-// the meters their plans have ever priced, limited to meterIDs.
-//
-// A subscription that has planID is left out: the write refuses it as a second
-// subscription on the plan (refuseSecondOnPlanTx).
-func (s *PostgresStore) FindMeterConflicts(ctx context.Context, tenantID, customerID, planID string, meterIDs []string) ([]MeterConflict, error) {
-	if len(meterIDs) == 0 {
-		return nil, nil
-	}
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	defer postgres.Rollback(tx)
-
-	candidates, err := json.Marshal(meterIDs)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := tx.QueryContext(ctx, `
-		SELECT DISTINCT m.meter_id, sub.id, sub.code
-		FROM subscriptions sub
-		JOIN plan_prices m
-		  ON m.plan_id = sub.plan_id
-		WHERE sub.customer_id = $1
-		  AND sub.status = 'active'
-		  AND sub.plan_id <> $3
-		  AND m.meter_id IN (SELECT jsonb_array_elements_text($2::jsonb))
-		ORDER BY m.meter_id, sub.code`,
-		customerID, string(candidates), planID)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-
-	var conflicts []MeterConflict
-	for rows.Next() {
-		var c MeterConflict
-		if err := rows.Scan(&c.MeterID, &c.SubscriptionID, &c.SubscriptionCode); err != nil {
-			return nil, err
-		}
-		conflicts = append(conflicts, c)
-	}
-	return conflicts, rows.Err()
 }
 
 // ---------------------------------------------------------------------------
@@ -1054,32 +920,29 @@ func (s *PostgresStore) StreamForExport(ctx context.Context, tenantID string, fr
 	return rows.Err()
 }
 
-// CustomerSubPlanCurrencies returns the distinct (sub code, plan currency)
-// pairs across the customer's active subscriptions, excluding one sub id
-// ("" excludes none). Backs the ADR-100 customer currency pin: one
-// customer's live billing stays in one currency.
-func (s *PostgresStore) CustomerSubPlanCurrencies(ctx context.Context, tenantID, customerID, excludeSubID string) ([]SubPlanCurrency, error) {
+// CustomerSubPlanCurrencies returns the (sub code, plan currency) pair of the
+// customer's active subscription, none when they have none. Backs the
+// ADR-100 currency checks of a billing profile and a manual invoice.
+func (s *PostgresStore) CustomerSubPlanCurrencies(ctx context.Context, tenantID, customerID string) ([]SubPlanCurrency, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return nil, err
 	}
 	defer postgres.Rollback(tx)
-	return s.CustomerSubPlanCurrenciesTx(ctx, tx, customerID, excludeSubID)
+	return s.CustomerSubPlanCurrenciesTx(ctx, tx, customerID)
 }
 
 // CustomerSubPlanCurrenciesTx is CustomerSubPlanCurrencies on the caller's
 // transaction.
-func (s *PostgresStore) CustomerSubPlanCurrenciesTx(ctx context.Context, tx *sql.Tx, customerID, excludeSubID string) ([]SubPlanCurrency, error) {
+func (s *PostgresStore) CustomerSubPlanCurrenciesTx(ctx context.Context, tx *sql.Tx, customerID string) ([]SubPlanCurrency, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT DISTINCT sub.code, p.currency
+		SELECT sub.code, p.currency
 		FROM subscriptions sub
 		JOIN plans p
 		  ON p.id = sub.plan_id
 		WHERE sub.customer_id = $1
-		  AND sub.status = 'active'
-		  AND sub.id <> $2
-		ORDER BY sub.code`,
-		customerID, excludeSubID)
+		  AND sub.status = 'active'`,
+		customerID)
 	if err != nil {
 		return nil, err
 	}

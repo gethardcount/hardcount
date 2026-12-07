@@ -200,10 +200,10 @@ func (s *Service) Release(ctx context.Context, tenantID string, in ReleaseInput)
 	if strings.TrimSpace(in.CustomerID) == "" {
 		return ReleaseResult{}, errs.Required("customer_id")
 	}
-	// The open periods are read BEFORE the write, as ingest reads them
+	// The open period is read BEFORE the write, as ingest reads it
 	// (open_period.go). A failed read refuses the release with nothing
 	// released.
-	periods, err := s.releasePeriods(ctx, tenantID, in)
+	period, err := s.releasePeriod(ctx, tenantID, in)
 	if err != nil {
 		return ReleaseResult{}, err
 	}
@@ -227,7 +227,7 @@ func (s *Service) Release(ctx context.Context, tenantID string, in ReleaseInput)
 		out.Released++
 		written = append(written, ReleasedUsage{At: r.EventAt, MeterID: in.MeterIDs[r.EventName], Labels: r.Dimensions})
 	}
-	classes := countReleased(&out, written, periods)
+	classes := countReleased(&out, written, period)
 	// The release has committed: count each written row answered with a
 	// billing_status, as every ingest door does (origin backfill, as written).
 	for i, row := range written {
@@ -316,17 +316,17 @@ type ReleasedUsage struct {
 	Labels map[string]any
 }
 
-// releasePeriods reads the customer's open periods. With no reader wired it
+// releasePeriod reads the customer's open period. With no reader wired it
 // reads nothing, and every row counts as outside.
-func (s *Service) releasePeriods(ctx context.Context, tenantID string, in ReleaseInput) ([]OpenPeriod, error) {
+func (s *Service) releasePeriod(ctx context.Context, tenantID string, in ReleaseInput) (*OpenPeriod, error) {
 	if s.periods == nil {
 		return nil, nil
 	}
-	periods, err := s.periods.OpenPeriods(ctx, tenantID, in.CustomerID)
+	p, err := s.periods.OpenPeriod(ctx, tenantID, in.CustomerID)
 	if err != nil {
-		return nil, fmt.Errorf("open periods: %w", err)
+		return nil, fmt.Errorf("open period: %w", err)
 	}
-	return periods, nil
+	return p, nil
 }
 
 // countReleased counts released rows into out by classify:
@@ -344,10 +344,10 @@ func (s *Service) releasePeriods(ctx context.Context, tenantID string, in Releas
 //     ends there.
 //
 // It returns each row's class, in the order of rows.
-func countReleased(out *ReleaseResult, rows []ReleasedUsage, periods []OpenPeriod) []Class {
+func countReleased(out *ReleaseResult, rows []ReleasedUsage, period *OpenPeriod) []Class {
 	classes := make([]Class, 0, len(rows))
 	for _, row := range rows {
-		c := classify(row.At, row.MeterID, row.Labels, periods)
+		c := classify(row.At, row.MeterID, row.Labels, period)
 		classes = append(classes, c)
 		switch c {
 		case InOpen, Later:

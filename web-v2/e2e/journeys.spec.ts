@@ -159,22 +159,28 @@ test('create a subscription for a customer', async ({ page }) => {
   await expect(page.getByRole('link', { name: plan.name })).toBeVisible()
 })
 
-// The server refuses a second subscription of one customer on one plan, and
-// the dialog shows its answer, which names the subscription already there.
-test('a customer already on the plan is not put on it again', async ({ page }) => {
+// A customer has one plan at a time: their page offers "Put on a plan" only
+// while no subscription of theirs is active, so after a cancel it is back.
+test('a customer is offered a plan only while none is active', async ({ page }) => {
   const plan = await createPlan()
   const customer = await createCustomer()
-  await api('POST', '/subscriptions', { code: `own-code-${uniq()}`, display_name: 'Own name', customer_id: customer.id, plan_id: plan.id })
-  const [first] = (await api<{ data: Subscription[] }>('GET', `/subscriptions?customer_id=${customer.id}`)).data
+  const sub = await api<Subscription>('POST', '/subscriptions', { code: `own-code-${uniq()}`, display_name: 'Own name', customer_id: customer.id, plan_id: plan.id })
   await page.goto(`/customers/${customer.id}`)
+  await expect(page.getByRole('link', { name: 'Own name' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Put on a plan' })).toHaveCount(0)
+
+  await api('POST', `/subscriptions/${sub.id}/cancel`)
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Put on a plan' })).toHaveCount(1)
+
+  // The page still offers a plan after one is made elsewhere: the dialog
+  // shows the server's refusal.
+  await api('POST', '/subscriptions', { code: `again-${uniq()}`, display_name: 'Again', customer_id: customer.id, plan_id: plan.id })
   await page.getByRole('button', { name: 'Put on a plan' }).click()
   const dialog = page.getByRole('dialog', { name: 'Put on a plan' })
   await dialog.getByLabel('Plan', { exact: true }).selectOption({ label: plan.name })
   await dialog.getByRole('button', { name: 'Put on a plan' }).click()
-  await expect(dialog.getByText(`"${first.code}" of this customer already has this plan`)).toBeVisible()
-
-  const subs = await api<{ data: Subscription[] }>('GET', `/subscriptions?customer_id=${customer.id}`)
-  expect(subs.data.map(s => s.id)).toEqual([first.id])
+  await expect(page.getByText('this customer already has an active subscription')).toBeVisible()
 })
 
 // A subscription bills nothing when it starts: its first invoice is its first

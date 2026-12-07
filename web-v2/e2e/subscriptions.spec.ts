@@ -89,9 +89,9 @@ test('cancel needs CANCEL typed and reads "Ended"', async ({ page }) => {
 // operators a paying customer had no subscription.
 test('the customer page counts the subscriptions it did not load, and says when a read failed', async ({ page }) => {
   const customer = await createCustomer()
-  const active = await createSubscription(customer.id, (await createPlan()).id)
   const canceled = await createSubscription(customer.id, (await createPlan()).id)
   await api('POST', `/subscriptions/${canceled.id}/cancel`)
+  const active = await createSubscription(customer.id, (await createPlan()).id)
   let failing = false
   await page.route(url => url.pathname === '/v1/subscriptions' && url.searchParams.get('customer_id') === customer.id, async route => {
     const status = new URL(route.request().url()).searchParams.get('status')

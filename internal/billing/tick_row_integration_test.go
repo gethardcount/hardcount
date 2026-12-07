@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/billing"
-	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
@@ -28,15 +27,9 @@ func endsIn(t *testing.T, f func()) {
 func TestRunCycle_LockedPeriod_IsCountedAndTheNextIsBilled(t *testing.T) {
 	env := newBillFailureEnv(t, "Tick Row Locked")
 	stuck := env.dueSub(t, "sub-stuck", env.planOK, env.periodEnd.Add(-time.Hour))
-	stuckCust := env.custID
-	other, err := customer.NewPostgresStore(env.db).Create(env.ctx, env.tenantID, domain.Customer{ExternalID: "cus_next", DisplayName: "Next"})
-	if err != nil {
-		t.Fatalf("customer: %v", err)
-	}
-	env.custID = other.ID
 	next := env.dueSub(t, "sub-next", env.planOK, env.periodEnd)
 	// The invoice's foreign key takes the customer's row.
-	release := testutil.HoldLock(t, env.admin, `SELECT 1 FROM customers WHERE id = $1 FOR UPDATE`, stuckCust)
+	release := testutil.HoldLock(t, env.admin, `SELECT 1 FROM customers WHERE id = $1 FOR UPDATE`, stuck.CustomerID)
 
 	endsIn(t, func() { billing.RunCycleWithin(env.engine, env.ctx, 500*time.Millisecond) })
 	if n := env.invoiceCount(t, next.ID); n != 1 {

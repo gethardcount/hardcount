@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -78,9 +79,9 @@ func newRecipeTenant(t *testing.T, db *postgres.DB, name string) *recipeTenant {
 			plan = p
 		}
 	}
-	planMeters, err := pricingStore.PlanMeterIDs(ctx, tenantID, plan.ID)
-	if plan.ID == "" || err != nil || len(planMeters) != 1 {
-		t.Fatalf("recipe plan not found or not on one meter: %+v (meters %v, %v)", plan, planMeters, err)
+	prices, err := pricingStore.PlanPricesAt(ctx, tenantID, plan.ID, time.Now())
+	if plan.ID == "" || err != nil || len(prices) == 0 || slices.ContainsFunc(prices, func(p domain.PlanPrice) bool { return p.MeterID != prices[0].MeterID }) {
+		t.Fatalf("recipe plan not found or not on one meter: %+v (prices %v, %v)", plan, prices, err)
 	}
 	cust, err := customerStore.Create(ctx, tenantID, domain.Customer{ExternalID: "cus_fam", DisplayName: "Families"})
 	if err != nil {
@@ -102,7 +103,7 @@ func newRecipeTenant(t *testing.T, db *postgres.DB, name string) *recipeTenant {
 
 	return &recipeTenant{
 		t: t, db: db, ctx: ctx, authCtx: auth.WithTenantID(ctx, tenantID),
-		tenantID: tenantID, customerID: cust.ID, subID: sub.ID, planID: plan.ID, meterID: planMeters[0],
+		tenantID: tenantID, customerID: cust.ID, subID: sub.ID, planID: plan.ID, meterID: prices[0].MeterID,
 		pricingSvc: pricingSvc, usageSvc: usageSvc, usageStore: usageStore,
 		invoiceStore: invoice.NewPostgresStore(db),
 		handler:      litellm.New(customerStore, pricingSvc, usageSvc, usageSvc),

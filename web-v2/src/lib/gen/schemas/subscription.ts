@@ -20,9 +20,8 @@ import type { SubscriptionStatus } from './subscriptionStatus';
  * returns a subscription returns this object.
  *
  * A subscription bills in one currency, the currency of its plan. A
- * customer who needs two plans has two subscriptions. A customer has
- * at most one `active` subscription on a plan, and two may not bill
- * the same meter. Usage is invoiced when a period ends.
+ * customer has one `active` subscription at a time, so one plan.
+ * Usage is invoiced when a period ends.
  */
 export interface Subscription {
   /** The subscription's ID (`hc_sub_…`). */

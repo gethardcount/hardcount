@@ -112,10 +112,12 @@ func TestDoctor_CleanSchemaIsQuiet_AndSeededViolationsAreCaught(t *testing.T) {
 	//             two lines carry different prices → still flagged (the
 	//             other-price exemption is one subscription's).
 	p0, t1, p1 := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 3, 10, 0, 0, 0, 0, time.UTC), time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
+	// Canceled, so one customer can hold them all (a customer has one active
+	// subscription); the checks below read their invoices.
 	seedSub := func(id string) {
-		mustExec(`INSERT INTO subscriptions (id, tenant_id, code, display_name, customer_id, plan_id, status,
+		mustExec(`INSERT INTO subscriptions (id, tenant_id, code, display_name, customer_id, plan_id, status, canceled_at,
 				current_billing_period_start, current_billing_period_end, next_billing_at)
-			VALUES ($1, $2, $1, $1, 'cus_doc1', 'pln_doc1', 'active', $3, $4, $4)`, id, tenantID, p1, p1.AddDate(0, 1, 0))
+			VALUES ($1, $2, $1, $1, 'cus_doc1', 'pln_doc1', 'canceled', $3, $3, $4, $4)`, id, tenantID, p1, p1.AddDate(0, 1, 0))
 	}
 	seedInvoice := func(id, subID, reason string, start, end time.Time) {
 		mustExec(`INSERT INTO invoices (id, tenant_id, customer_id, subscription_id, invoice_number, status, payment_status,

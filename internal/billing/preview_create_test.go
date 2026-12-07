@@ -30,10 +30,10 @@ func (s *stubCustomers) Get(_ context.Context, _, id string) (domain.Customer, e
 
 // stubSubscriptions implements SubscriptionLister so tests can control
 // the resolveSubscription branch (explicit ID happy path, mismatched
-// customer, implicit pick of latest active sub, zero-active-subs error).
+// customer, the active sub, no active sub error).
 type stubSubscriptions struct {
 	byID         map[string]domain.Subscription
-	byCustomerID map[string][]domain.Subscription
+	byCustomerID map[string]domain.Subscription
 }
 
 func (s *stubSubscriptions) Get(_ context.Context, _, id string) (domain.Subscription, error) {
@@ -43,8 +43,9 @@ func (s *stubSubscriptions) Get(_ context.Context, _, id string) (domain.Subscri
 	return domain.Subscription{}, errs.ErrNotFound
 }
 
-func (s *stubSubscriptions) ListLiveByCustomer(_ context.Context, _, customerID string) ([]domain.Subscription, error) {
-	return s.byCustomerID[customerID], nil
+func (s *stubSubscriptions) ActiveByCustomer(_ context.Context, _, customerID string) (domain.Subscription, bool, error) {
+	sub, ok := s.byCustomerID[customerID]
+	return sub, ok, nil
 }
 
 // timePtr returns a pointer to its argument — handy for setting
@@ -148,74 +149,6 @@ func TestResolveCreatePreviewPeriod(t *testing.T) {
 	}
 }
 
-func TestPickPrimarySubscription(t *testing.T) {
-	earlyStart := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
-	earlyEnd := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
-	lateStart := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
-	lateEnd := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
-
-	cases := []struct {
-		name   string
-		subs   []domain.Subscription
-		wantOk bool
-		wantID string
-	}{
-		{
-			name:   "empty input returns false",
-			subs:   nil,
-			wantOk: false,
-		},
-		{
-			name: "active sub without cycle is skipped",
-			subs: []domain.Subscription{
-				{ID: "s1", Status: domain.SubscriptionActive},
-			},
-			wantOk: false,
-		},
-		{
-			name: "single active sub picked",
-			subs: []domain.Subscription{
-				{ID: "s1", Status: domain.SubscriptionActive, CurrentBillingPeriodStart: timePtr(lateStart), CurrentBillingPeriodEnd: timePtr(lateEnd)},
-			},
-			wantOk: true,
-			wantID: "s1",
-		},
-		{
-			name: "the cycle that started last wins",
-			subs: []domain.Subscription{
-				{ID: "s1", Status: domain.SubscriptionActive, CurrentBillingPeriodStart: timePtr(earlyStart), CurrentBillingPeriodEnd: timePtr(earlyEnd)},
-				{ID: "s2", Status: domain.SubscriptionActive, CurrentBillingPeriodStart: timePtr(lateStart), CurrentBillingPeriodEnd: timePtr(lateEnd)},
-			},
-			wantOk: true,
-			wantID: "s2",
-		},
-		{
-			name: "cycles that started together: the newest subscription wins",
-			subs: []domain.Subscription{
-				{ID: "s1", Status: domain.SubscriptionActive, CurrentBillingPeriodStart: timePtr(lateStart), CurrentBillingPeriodEnd: timePtr(lateEnd)},
-				{ID: "s2", Status: domain.SubscriptionActive, CurrentBillingPeriodStart: timePtr(lateStart), CurrentBillingPeriodEnd: timePtr(lateEnd)},
-			},
-			wantOk: true,
-			wantID: "s2",
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got, ok := pickPrimarySubscription(tc.subs)
-			if ok != tc.wantOk {
-				t.Fatalf("ok: got %v want %v", ok, tc.wantOk)
-			}
-			if !ok {
-				return
-			}
-			if got.ID != tc.wantID {
-				t.Errorf("ID: got %q want %q", got.ID, tc.wantID)
-			}
-		})
-	}
-}
-
 func TestPreviewService_ResolveSubscription(t *testing.T) {
 	subActive := domain.Subscription{
 		ID:                        "hc_sub_active",
@@ -275,42 +208,33 @@ func TestPreviewService_ResolveSubscription(t *testing.T) {
 		}
 	})
 
-	t.Run("implicit picks most recent active sub", func(t *testing.T) {
-		earlyStart := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
-		earlyEnd := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
-		lateStart := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
-		lateEnd := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
+	t.Run("implicit picks the active sub", func(t *testing.T) {
 		svc := &PreviewService{
 			subscriptions: &stubSubscriptions{
-				byCustomerID: map[string][]domain.Subscription{
-					"hc_cus_abc": {
-						{ID: "old", CustomerID: "hc_cus_abc", Status: domain.SubscriptionActive, CurrentBillingPeriodStart: timePtr(earlyStart), CurrentBillingPeriodEnd: timePtr(earlyEnd)},
-						{ID: "new", CustomerID: "hc_cus_abc", Status: domain.SubscriptionActive, CurrentBillingPeriodStart: timePtr(lateStart), CurrentBillingPeriodEnd: timePtr(lateEnd)},
-					},
-				},
+				byCustomerID: map[string]domain.Subscription{"hc_cus_abc": subActive},
 			},
 		}
 		sub, err := svc.resolveSubscription(context.Background(), "t1", "hc_cus_abc", "")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if sub.ID != "new" {
-			t.Errorf("expected most recent sub 'new', got %q", sub.ID)
+		if sub.ID != "hc_sub_active" {
+			t.Errorf("expected the active sub, got %q", sub.ID)
 		}
 	})
 
-	t.Run("implicit with zero subs returns coded error", func(t *testing.T) {
-		svc := &PreviewService{
-			subscriptions: &stubSubscriptions{
-				byCustomerID: map[string][]domain.Subscription{},
-			},
-		}
-		_, err := svc.resolveSubscription(context.Background(), "t1", "hc_cus_abc", "")
-		if err == nil {
-			t.Fatal("expected error")
-		}
-		if errs.Code(err) != "customer_has_no_subscription" {
-			t.Errorf("code: got %q want customer_has_no_subscription", errs.Code(err))
+	t.Run("implicit with no active sub, or one with no period, returns coded error", func(t *testing.T) {
+		noPeriod := subActive
+		noPeriod.CurrentBillingPeriodStart, noPeriod.CurrentBillingPeriodEnd = nil, nil
+		for name, active := range map[string]map[string]domain.Subscription{
+			"none":      {},
+			"no period": {"hc_cus_abc": noPeriod},
+		} {
+			svc := &PreviewService{subscriptions: &stubSubscriptions{byCustomerID: active}}
+			_, err := svc.resolveSubscription(context.Background(), "t1", "hc_cus_abc", "")
+			if errs.Code(err) != "customer_has_no_subscription" {
+				t.Errorf("%s: code %q (err %v), want customer_has_no_subscription", name, errs.Code(err), err)
+			}
 		}
 	})
 }

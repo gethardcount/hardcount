@@ -26,10 +26,10 @@ type recordingLister struct {
 	called      bool
 }
 
-func (r *recordingLister) ListLiveByCustomer(ctx context.Context, _, _ string) ([]domain.Subscription, error) {
+func (r *recordingLister) ActiveByCustomer(ctx context.Context, _, _ string) (domain.Subscription, bool, error) {
 	r.called = true
 	r.gotLivemode = testutil.MustLivemode(ctx)
-	return nil, nil
+	return domain.Subscription{}, false, nil
 }
 
 // TestCostDashboard_PinsCustomerLivemode is the regression test for the

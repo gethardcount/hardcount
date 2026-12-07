@@ -32,14 +32,13 @@ type fakeSubLister struct {
 	subs []domain.Subscription
 }
 
-func (f *fakeSubLister) ListLiveByCustomer(_ context.Context, tenantID, customerID string) ([]domain.Subscription, error) {
-	out := []domain.Subscription{}
+func (f *fakeSubLister) ActiveByCustomer(_ context.Context, tenantID, customerID string) (domain.Subscription, bool, error) {
 	for _, s := range f.subs {
 		if s.TenantID == tenantID && s.CustomerID == customerID {
-			out = append(out, s)
+			return s, true, nil
 		}
 	}
-	return out, nil
+	return domain.Subscription{}, false, nil
 }
 
 type fakePricingReader struct {
@@ -88,8 +87,8 @@ func TestResolvePeriod(t *testing.T) {
 	leap1 := time.Date(2028, 1, 1, 0, 0, 0, 0, time.UTC)
 	leapDec31End := time.Date(2028, 12, 31, 23, 59, 59, 999_999_000, time.UTC)
 
-	subWithCycle := func(start, end time.Time) domain.Subscription {
-		return domain.Subscription{
+	subWithCycle := func(start, end time.Time) *domain.Subscription {
+		return &domain.Subscription{
 			ID:                        "sub_1",
 			TenantID:                  "t1",
 			Status:                    domain.SubscriptionActive,
@@ -101,7 +100,7 @@ func TestResolvePeriod(t *testing.T) {
 	cases := []struct {
 		name        string
 		period      CustomerUsagePeriod
-		subs        []domain.Subscription
+		sub         *domain.Subscription
 		wantSource  string
 		wantFrom    time.Time
 		wantTo      time.Time
@@ -109,14 +108,14 @@ func TestResolvePeriod(t *testing.T) {
 	}{
 		{
 			name:       "default to current cycle",
-			subs:       []domain.Subscription{subWithCycle(apr1, may1)},
+			sub:        subWithCycle(apr1, may1),
 			wantSource: "current_billing_cycle",
 			wantFrom:   apr1,
 			wantTo:     may1,
 		},
 		{
 			name:        "default with no active sub returns coded error",
-			subs:        nil,
+			sub:         nil,
 			wantErrCode: "customer_has_no_subscription",
 		},
 		{
@@ -170,21 +169,11 @@ func TestResolvePeriod(t *testing.T) {
 			period:      CustomerUsagePeriod{From: leap1, To: leap1.AddDate(1, 0, 0).Add(time.Microsecond)},
 			wantErrCode: "",
 		},
-		{
-			name: "multi-sub picks latest period start",
-			subs: []domain.Subscription{
-				subWithCycle(apr1, may1),
-				subWithCycle(may1, jun1),
-			},
-			wantSource: "current_billing_cycle",
-			wantFrom:   may1,
-			wantTo:     jun1,
-		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			from, to, source, err := resolvePeriod(tc.period, tc.subs)
+			from, to, source, err := resolvePeriod(tc.period, tc.sub)
 			if tc.wantSource == "" {
 				if err == nil {
 					t.Fatalf("expected error, got from=%v to=%v source=%s", from, to, source)

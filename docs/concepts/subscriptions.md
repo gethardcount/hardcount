@@ -5,9 +5,11 @@ billing periods are dated, how to move a customer to another plan, and what
 happens when the subscription is canceled.
 
 A subscription holds one plan, set when it is created (`plan_id`). Its
-usage is billed by the plan's prices at the end of each period. To bill a customer for two plans, create two subscriptions.
-A customer has at most one active subscription on a plan, and two may not
-bill the same meter.
+usage is billed by the plan's prices at the end of each period. A customer
+has one active subscription at a time: a second create answers
+`409 customer_has_plan`. To bill a customer for more meters, put them on a
+plan that prices them: cancel the subscription, then create one on that
+plan.
 
 ## Statuses
 

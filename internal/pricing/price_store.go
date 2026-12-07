@@ -277,29 +277,6 @@ func (s *PostgresStore) ListPrices(ctx context.Context, tenantID string, planIDs
 	return out, nil
 }
 
-// PlanMeterIDs returns every meter the plan has ever priced.
-func (s *PostgresStore) PlanMeterIDs(ctx context.Context, tenantID, planID string) ([]string, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	defer postgres.Rollback(tx)
-	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT meter_id FROM plan_prices WHERE plan_id = $1 ORDER BY meter_id`, planID)
-	if err != nil {
-		return nil, fmt.Errorf("read meters of plan %s: %w", planID, err)
-	}
-	defer func() { _ = rows.Close() }()
-	var out []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out = append(out, id)
-	}
-	return out, rows.Err()
-}
-
 // latestPricesOnMeterTx is every price row of the plan and meter, removed
 // ones included, each with its latest version.
 func latestPricesOnMeterTx(ctx context.Context, tx *sql.Tx, planID, meterID string) ([]priceRow, error) {
@@ -355,7 +332,7 @@ func (s *PostgresStore) WritePrice(ctx context.Context, tenantID, planID string,
 	}
 	switch ch.Op {
 	case PriceAdd:
-		target, out.ReAdded, err = s.addIdentityTx(ctx, tx, tenantID, planID, used, ch)
+		target, out.ReAdded, err = s.addIdentityTx(ctx, tx, tenantID, planID, ch)
 		if err != nil {
 			return PriceWrite{}, err
 		}
@@ -404,9 +381,8 @@ func (s *PostgresStore) WritePrice(ctx context.Context, tenantID, planID string,
 // checks of ADR-130 §4: an identical dimension_match on the plan and meter is
 // price_exists while that price takes part, and is added back (the same row,
 // the same id) when it was removed; a price that ties with one that takes
-// part is price_conflict; a meter new to a used plan must not overlap a
-// subscriber's other subscription (meter_overlap).
-func (s *PostgresStore) addIdentityTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, used bool, ch PriceChange) (priceRow, bool, error) {
+// part is price_conflict.
+func (s *PostgresStore) addIdentityTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, ch PriceChange) (priceRow, bool, error) {
 	// The meter must be the caller's: a foreign key check does not apply
 	// row-level security, so the insert alone would accept another tenant's
 	// or the other mode's meter.
@@ -426,11 +402,6 @@ func (s *PostgresStore) addIdentityTx(ctx context.Context, tx *sql.Tx, tenantID,
 	for _, r := range rows {
 		if domain.SameMatch(r.price.DimensionMatch, ch.Match) {
 			return r, true, nil // a removed price, added back
-		}
-	}
-	if used && len(rows) == 0 {
-		if err := refuseMeterOverlapTx(ctx, tx, planID, ch.MeterID); err != nil {
-			return priceRow{}, false, err
 		}
 	}
 	p, err := insertPriceTx(ctx, tx, tenantID, planID, ch.MeterID, ch.Match)
@@ -566,37 +537,6 @@ func writeVersionTx(ctx context.Context, tx *sql.Tx, tenantID, planID, priceID s
 		return writtenVersion{}, fmt.Errorf("write a version of price %s: %w", priceID, err)
 	}
 	return v, nil
-}
-
-// refuseMeterOverlapTx refuses a price that would add meterID to a used plan
-// when a customer with a live subscription on the plan has another live
-// subscription that has the meter or the plan:
-// each would bill the same usage (rejectMeterOverlap in the subscription
-// service is the same rule at subscription writes). Two on one plan are a pair
-// an earlier release allowed. A plan's meters are every meter it ever priced. It
-// reads without locks: a subscription created on another plan at the same
-// moment is not ordered with it (ADR-130 Risks).
-func refuseMeterOverlapTx(ctx context.Context, tx *sql.Tx, planID, meterID string) error {
-	var code string
-	err := tx.QueryRowContext(ctx, `
-		SELECT s2.code
-		FROM subscriptions s
-		JOIN subscriptions s2 ON s2.customer_id = s.customer_id AND s2.status = 'active' AND s2.id <> s.id
-		WHERE s.status = 'active'
-		  AND s.plan_id = $1
-		  AND (s2.plan_id = $1
-		       OR EXISTS (SELECT 1 FROM plan_prices pp WHERE pp.meter_id = $2 AND pp.plan_id = s2.plan_id))
-		ORDER BY s2.code
-		LIMIT 1`, planID, meterID).Scan(&code)
-	if err == sql.ErrNoRows {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("check the plan's subscribers for meter %s: %w", meterID, err)
-	}
-	return errs.InvalidState(fmt.Sprintf(
-		"A customer on this plan has another subscription, %q, with this meter or this plan, so the meter's usage would be invoiced twice. "+
-			"Price the meter on a new plan instead.", code)).WithCode(errs.CodeMeterOverlap)
 }
 
 // WritePricesTx adds prices to a plan created on tx. The plan has never

@@ -129,7 +129,7 @@ Each item waits until someone using Hardcount needs it:
 
 November 2026, v0.12.0 (see the [changelog](../CHANGELOG.md)):
 
-- **A subscription holds one plan.** A customer who needs two plans gets two subscriptions; a plan change is scheduled for the end of the period ([upgrade notes](upgrades.md#upgrade-to-v0120)).
+- **A subscription holds one plan** ([upgrade notes](upgrades.md#upgrade-to-v0120)).
 - **A plan's terms hold still once it is used:** its base fee and billing timing are fixed, and a customer has at most one active subscription on a plan.
 - **Charging an invoice says why it did not:** Collect refuses an invoice's state with `409` and a code for each cause, and answers `503` when it could not reach Stripe at all ([errors](api/errors.md#409-conflict)).
 

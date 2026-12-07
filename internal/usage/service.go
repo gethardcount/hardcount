@@ -278,10 +278,10 @@ func (s *Service) ingestAudited(ctx context.Context, tenantID string, input Inge
 	if err != nil {
 		return domain.UsageEvent{}, err
 	}
-	// Read the open periods before the write. A period the read shows as
+	// Read the open period before the write. A period the read shows as
 	// already invoiced was invoiced before this event existed, so no invoice
 	// counted it: that is what makes after_close true (open_period.go).
-	periods, err := s.openPeriodsFor(ctx, tenantID, prepared.CustomerID, periodCacheFrom(ctx))
+	period, err := s.openPeriodFor(ctx, tenantID, prepared.CustomerID, periodCacheFrom(ctx))
 	if err != nil {
 		return domain.UsageEvent{}, err
 	}
@@ -293,7 +293,7 @@ func (s *Service) ingestAudited(ctx context.Context, tenantID string, input Inge
 		// count here; batch and the LiteLLM doors count their own written
 		// rows.
 		recordUsageIngested(1)
-		s.markWritten(ctx, &event, classify(prepared.Timestamp, prepared.MeterID, prepared.Dimensions, periods))
+		s.markWritten(ctx, &event, classify(prepared.Timestamp, prepared.MeterID, prepared.Dimensions, period))
 	}
 	return event, storeFailure(err)
 }
@@ -480,12 +480,12 @@ func (s *Service) BatchIngest(ctx context.Context, tenantID string, events []Ing
 		return BatchResult{}, batchErrs
 	}
 
-	// Read the open periods before the write. A period the read shows as
+	// Read the open period before the write. A period the read shows as
 	// already invoiced was invoiced before this event existed, so no invoice
 	// counted it: that is what makes after_close true (open_period.go).
 	cache := periodCacheFrom(ctx)
 	for _, ev := range prepared {
-		if _, err := s.openPeriodsFor(ctx, tenantID, ev.CustomerID, cache); err != nil {
+		if _, err := s.openPeriodFor(ctx, tenantID, ev.CustomerID, cache); err != nil {
 			return BatchResult{}, []error{err}
 		}
 	}

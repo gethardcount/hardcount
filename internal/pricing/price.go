@@ -153,12 +153,6 @@ func (s *Service) PlanPricesAt(ctx context.Context, tenantID, planID string, at 
 	return s.store.PlanPricesAt(ctx, tenantID, planID, at)
 }
 
-// PlanMeterIDs returns every meter the plan has ever priced: the set the
-// overlap guard reads.
-func (s *Service) PlanMeterIDs(ctx context.Context, tenantID, planID string) ([]string, error) {
-	return s.store.PlanMeterIDs(ctx, tenantID, planID)
-}
-
 // priceEmission builds the in-tx audit row of a price write (ADR-090): the
 // content before and after, and when it applies. A never-used plan's write
 // replaces the earlier content, so the audit row is the only record of it.

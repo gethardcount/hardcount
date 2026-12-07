@@ -1,7 +1,7 @@
 # ADR-100: Currency coherence is enforced at every write — a guard ring, not engine reconciliation
 
 **Date:** 2026-07-26
-**Status:** Accepted (amended 2026-10-23 by [ADR-129](129-credit-carries-its-own-currency.md); amended 2026-11-10: G3's create pin and the profile guard run under the customer-rules lock; amended 2026-11-13: the profile guard reads every live subscription); superseded in part by [ADR-130](130-usage-prices-belong-to-the-plan.md) (G1, G2, G2b, G4 and the override currency clause are gone), built in PR-4 (#1386); amended 2026-11-30: one plan per subscription, see the [amendment](#amendment-2026-11-30-one-plan-per-subscription)
+**Status:** Accepted (amended 2026-10-23 by [ADR-129](129-credit-carries-its-own-currency.md); amended 2026-11-10: G3's create pin and the profile guard run under the customer-rules lock; amended 2026-11-13: the profile guard reads every live subscription); superseded in part by [ADR-130](130-usage-prices-belong-to-the-plan.md) (G1, G2, G2b, G4 and the override currency clause are gone), built in PR-4 (#1386); amended 2026-11-30: one plan per subscription, see the [amendment](#amendment-2026-11-30-one-plan-per-subscription); amended 2026-12-07: a customer has one plan, see the [amendment](#amendment-2026-12-07-a-customer-has-one-plan)
 
 **Superseded in part by [ADR-130](130-usage-prices-belong-to-the-plan.md)**, decided 2026-10-23 and built in PR-4 (#1386). Where this ADR differs, ADR-130 describes the code. G1, G2, G2b and ADR-070's override currency clause go, because a price and an override have no currency and take the plan's (PR-4). G4 goes whole: its `CreateRatingRuleTx` normalization, allowlist and republish clauses go with the rating-rule tables, and its recipe meter probe goes because recipe prices take the new plan's currency (PR-4). G3, G5 to G8 and the ADR-129 amendment stay.
 
@@ -115,3 +115,12 @@ against the subscription's current plan, then the profile currency and the
 customer's other active subscriptions, their scheduled plans included. The
 check against a subscription's other items is gone with the items. The
 engine's invoice currency is the profile's, else the subscription's plan's.
+
+## Amendment 2026-12-07: a customer has one plan
+
+A customer has one active subscription at a time (migration 00283's unique
+index, ADR-130's amendment of 2026-12-07). G3 on a create checks the plan's
+currency against the billing profile only: there is no other active
+subscription to check it against. The profile guard and a manual invoice
+still check the currency of the customer's active subscription, now one at
+most.

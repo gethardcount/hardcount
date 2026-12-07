@@ -131,16 +131,15 @@ func (r *lagRig) customerField(customerID, field string) any {
 	return r.must(http.MethodGet, "/v1/customers/"+customerID, lagP0, nil, http.StatusOK)[field]
 }
 
-// TestE2E_CustomerLock_TwoCreatesOneMeter: two creates for one customer, on
-// two plans that bill one meter, at the same moment. Both pass the service's
-// meter check, which reads only committed subscriptions. The first holds the
-// customer-rules lock while it waits at its insert. The second waits
-// for that lock, then its meter check on the transaction reads the first
-// subscription and refuses. Without the lock both commit, and every period
-// bills the meter's usage on both invoices.
+// TestE2E_CustomerLock_TwoCreatesAtOnce: two creates for one customer, on
+// two plans, at the same moment. A customer has one plan at a time, and only
+// the unique index on active subscriptions decides it, inside the create's
+// transaction: the second create answers 409 customer_has_plan, never a 500,
+// and one subscription is active.
 //
-// Mutation-verify: drop the lock from createInTx → both answer 201.
-func TestE2E_CustomerLock_TwoCreatesOneMeter(t *testing.T) {
+// Mutation-verify: drop the index's case from createInTx's error mapping →
+// the second answers already_exists on code.
+func TestE2E_CustomerLock_TwoCreatesAtOnce(t *testing.T) {
 	r := newLagRigBare(t, 0)
 	ctx := t.Context()
 	admin := testutil.AdminPool(t)
@@ -154,53 +153,11 @@ func TestE2E_CustomerLock_TwoCreatesOneMeter(t *testing.T) {
 
 	code1, raw1 := first.wait(t, "the first create")
 	code2, raw2 := second.wait(t, "the second create")
-	if n := r.liveSubs(r.custID); n != 1 {
-		t.Fatalf("%d live subscriptions bill meter %s, want 1 (first: %d %s; second: %d %s)", n, r.meterID, code1, raw1, code2, raw2)
-	}
 	if code1 != http.StatusCreated {
 		t.Fatalf("the first create = %d %s, want 201", code1, raw1)
 	}
-	if errCode, msg := apiErr(raw2); code2 != http.StatusConflict || errCode != "invalid_state" || !strings.Contains(msg, "already bills meter") {
-		t.Fatalf("the second create = %d %s, want 409 invalid_state naming the meter", code2, raw2)
-	}
-}
-
-// TestE2E_CustomerLock_TwoCreatesTwoCurrencies: two creates for one
-// customer, one in USD and one in EUR, at the same moment. A customer bills
-// in one currency (ADR-100), and the create's currency check reads only
-// committed subscriptions. It runs on the create's transaction, under the
-// customer-rules lock, so the second create checks against the first. The
-// plans bill no meter, so the meter check passes and the currency check
-// decides.
-//
-// Mutation-verify: move Service.Create's currency check back before
-// CreateWithCheck → both answer 201.
-func TestE2E_CustomerLock_TwoCreatesTwoCurrencies(t *testing.T) {
-	r := newLagRigBare(t, 0)
-	ctx := t.Context()
-	admin := testutil.AdminPool(t)
-	plan := func(code, currency string) string {
-		return r.must(http.MethodPost, "/v1/plans", lagP0, map[string]any{
-			"code": code, "name": code, "currency": currency,
-			"prices": []map[string]any{},
-		}, http.StatusCreated)["id"].(string)
-	}
-	usd, eur := plan("team_usd", "USD"), plan("team_eur", "EUR")
-
-	gate := holdPlanRow(t, ctx, admin, usd)
-	first := r.start(http.MethodPost, "/v1/subscriptions", lagP0, r.createBody("in-usd", usd))
-	testutil.WaitForLockWaitersOrDone(t, ctx, admin, "", 1, first.done)
-	second := r.start(http.MethodPost, "/v1/subscriptions", lagP0, r.createBody("in-eur", eur))
-	testutil.WaitForLockWaitersOrDone(t, ctx, admin, "", 2, second.done)
-	release(t, gate)
-
-	code1, raw1 := first.wait(t, "the USD create")
-	code2, raw2 := second.wait(t, "the EUR create")
-	if code1 != http.StatusCreated {
-		t.Fatalf("the USD create = %d %s, want 201", code1, raw1)
-	}
-	if errCode, msg := apiErr(raw2); code2 != http.StatusConflict || errCode != "invalid_state" || !strings.Contains(msg, "billing in USD") {
-		t.Fatalf("the EUR create = %d %s, want 409 invalid_state: the customer already has a subscription billing in USD", code2, raw2)
+	if errCode, _ := apiErr(raw2); code2 != http.StatusConflict || errCode != "customer_has_plan" {
+		t.Fatalf("the second create = %d %s, want 409 customer_has_plan", code2, raw2)
 	}
 	if n := r.liveSubs(r.custID); n != 1 {
 		t.Fatalf("%d live subscriptions, want 1", n)

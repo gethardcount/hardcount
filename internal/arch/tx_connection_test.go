@@ -28,8 +28,6 @@ import (
 var txConnectionAllowed = map[string]string{
 	"internal/creditnote/service_stripe_refund.go refundBlockedByStripeRefund s.refunds.ListStripeRefundsByInvoice": "only when the caller has no transaction",
 	"internal/invoice/service.go RetryTax s.finalizeHook":                                                           "builds the finalize hook, which runs on tx",
-	"internal/subscription/service.go refuseOtherCurrency s.profiles.GetBillingProfile":                             "only when the caller has no transaction",
-	"internal/subscription/service.go refuseOtherCurrency s.store.CustomerSubPlanCurrencies":                        "only when the caller has no transaction",
 }
 
 func TestFunctionsWithATxTakeNoOtherConnection(t *testing.T) {
