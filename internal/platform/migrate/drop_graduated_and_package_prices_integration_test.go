@@ -12,18 +12,22 @@ import (
 const shapesVersion = 277
 
 // shapesSeed has these prices, each on meter calls with labels of its own.
-// Every active subscription is in its December period, not billed yet:
-// sub_a is on plan a, sub_n on plan n since Dec 10 and on plan m before; no
-// one is on plan b.
+// Every subscription is in its December period, not billed yet: sub_a is
+// on plan a; sub_n is on plan n since Dec 10, on plan m from Nov 20 and on
+// plan k before; sub_c, on plan c, is canceled; no one is on plan b.
 //   - prc_grad (plan a): graduated, its only version;
 //   - prc_edit (plan a): package, then per_unit from Jan 1;
 //   - prc_old (plan a): graduated, then per_unit from Nov 1, before the
 //     period;
 //   - prc_rm (plan a): graduated, removed from Jan 1;
 //   - prc_unit (plan a): per_unit;
+//   - prc_cut (plan a): graduated, then per_unit from Dec 1, as the period
+//     starts;
 //   - prc_free (plan b): graduated, its only version;
 //   - prc_gone (plan b): package, removed on Nov 15;
 //   - prc_m (plan m): graduated, removed on Dec 20;
+//   - prc_k (plan k): graduated, then per_unit from Dec 15;
+//   - prc_c (plan c): graduated, then per_unit from Dec 5;
 //   - prc_t, in test mode (plan t): package, its only version.
 //
 // It is raw SQL: this release has no code that writes a graduated or a
@@ -31,16 +35,19 @@ const shapesVersion = 277
 const shapesSeed = `
 INSERT INTO tenants (id, name, status) VALUES ('ten_s', 'Shapes', 'active');
 INSERT INTO customers (id, tenant_id, external_id, display_name) VALUES
- ('cus_a', 'ten_s', 'c_a', 'C'), ('cus_n', 'ten_s', 'c_n', 'C');
+ ('cus_a', 'ten_s', 'c_a', 'C'), ('cus_n', 'ten_s', 'c_n', 'C'), ('cus_c', 'ten_s', 'c_c', 'C');
 INSERT INTO meters (id, tenant_id, event_name, name) VALUES ('mtr_s', 'ten_s', 'calls', 'Calls');
 INSERT INTO plans (id, tenant_id, code, name, currency) VALUES
  ('pln_a', 'ten_s', 'a', 'A', 'USD'), ('pln_b', 'ten_s', 'b', 'B', 'USD'),
- ('pln_m', 'ten_s', 'm', 'M', 'USD'), ('pln_n', 'ten_s', 'n', 'N', 'USD');
+ ('pln_m', 'ten_s', 'm', 'M', 'USD'), ('pln_n', 'ten_s', 'n', 'N', 'USD'),
+ ('pln_k', 'ten_s', 'k', 'K', 'USD'), ('pln_c', 'ten_s', 'c', 'C', 'USD');
 INSERT INTO plan_prices (id, tenant_id, plan_id, meter_id, dimension_match) VALUES
  ('prc_grad', 'ten_s', 'pln_a', 'mtr_s', '{"k": "grad"}'), ('prc_edit', 'ten_s', 'pln_a', 'mtr_s', '{"k": "edit"}'),
  ('prc_old', 'ten_s', 'pln_a', 'mtr_s', '{"k": "old"}'), ('prc_rm', 'ten_s', 'pln_a', 'mtr_s', '{"k": "rm"}'),
  ('prc_unit', 'ten_s', 'pln_a', 'mtr_s', '{"k": "unit"}'), ('prc_free', 'ten_s', 'pln_b', 'mtr_s', '{"k": "free"}'),
- ('prc_gone', 'ten_s', 'pln_b', 'mtr_s', '{"k": "gone"}'), ('prc_m', 'ten_s', 'pln_m', 'mtr_s', '{"k": "m"}');
+ ('prc_gone', 'ten_s', 'pln_b', 'mtr_s', '{"k": "gone"}'), ('prc_m', 'ten_s', 'pln_m', 'mtr_s', '{"k": "m"}'),
+ ('prc_cut', 'ten_s', 'pln_a', 'mtr_s', '{"k": "cut"}'), ('prc_k', 'ten_s', 'pln_k', 'mtr_s', '{"k": "k"}'),
+ ('prc_c', 'ten_s', 'pln_c', 'mtr_s', '{"k": "c"}');
 INSERT INTO plan_price_versions (id, tenant_id, price_id, valid_from, removed, mode, unit_amount_cents, tiers, package_size, package_amount_cents) VALUES
  ('ppv_grad', 'ten_s', 'prc_grad', '2026-08-01Z', false, 'graduated', NULL, '[{"up_to": null, "unit_amount_cents": "2"}]', NULL, NULL),
  ('ppv_edit1', 'ten_s', 'prc_edit', '2026-08-01Z', false, 'package', NULL, NULL, 100, 50),
@@ -54,13 +61,21 @@ INSERT INTO plan_price_versions (id, tenant_id, price_id, valid_from, removed, m
  ('ppv_gone1', 'ten_s', 'prc_gone', '2026-08-01Z', false, 'package', NULL, NULL, 100, 50),
  ('ppv_gone2', 'ten_s', 'prc_gone', '2026-11-15Z', true, NULL, NULL, NULL, NULL, NULL),
  ('ppv_m1', 'ten_s', 'prc_m', '2026-08-01Z', false, 'graduated', NULL, '[{"up_to": null, "unit_amount_cents": "2"}]', NULL, NULL),
- ('ppv_m2', 'ten_s', 'prc_m', '2026-12-20Z', true, NULL, NULL, NULL, NULL, NULL);
+ ('ppv_m2', 'ten_s', 'prc_m', '2026-12-20Z', true, NULL, NULL, NULL, NULL, NULL),
+ ('ppv_cut1', 'ten_s', 'prc_cut', '2026-08-01Z', false, 'graduated', NULL, '[{"up_to": null, "unit_amount_cents": "2"}]', NULL, NULL),
+ ('ppv_cut2', 'ten_s', 'prc_cut', '2026-12-01Z', false, 'per_unit', 8, NULL, NULL, NULL),
+ ('ppv_k1', 'ten_s', 'prc_k', '2026-08-01Z', false, 'graduated', NULL, '[{"up_to": null, "unit_amount_cents": "2"}]', NULL, NULL),
+ ('ppv_k2', 'ten_s', 'prc_k', '2026-12-15Z', false, 'per_unit', 7, NULL, NULL, NULL),
+ ('ppv_c1', 'ten_s', 'prc_c', '2026-08-01Z', false, 'graduated', NULL, '[{"up_to": null, "unit_amount_cents": "2"}]', NULL, NULL),
+ ('ppv_c2', 'ten_s', 'prc_c', '2026-12-05Z', false, 'per_unit', 6, NULL, NULL, NULL);
 INSERT INTO subscriptions (id, tenant_id, code, display_name, customer_id, status, plan_id, canceled_at,
                            started_at, current_billing_period_start, current_billing_period_end, next_billing_at) VALUES
  ('sub_a', 'ten_s', 'a', 'S', 'cus_a', 'active', 'pln_a', NULL, '2026-08-01Z', '2026-12-01Z', '2027-01-01Z', '2027-01-01Z'),
- ('sub_n', 'ten_s', 'n', 'S', 'cus_n', 'active', 'pln_n', NULL, '2026-08-01Z', '2026-12-01Z', '2027-01-01Z', '2027-01-01Z');
+ ('sub_n', 'ten_s', 'n', 'S', 'cus_n', 'active', 'pln_n', NULL, '2026-08-01Z', '2026-12-01Z', '2027-01-01Z', '2027-01-01Z'),
+ ('sub_c', 'ten_s', 'c', 'S', 'cus_c', 'canceled', 'pln_c', '2026-12-03Z', '2026-08-01Z', '2026-12-01Z', '2027-01-01Z', '2027-01-01Z');
 INSERT INTO billing_intervals (tenant_id, subscription_id, plan_id, starts_at, ends_at, source) VALUES
- ('ten_s', 'sub_n', 'pln_m', '2026-08-01Z', '2026-12-10Z', 'test'),
+ ('ten_s', 'sub_n', 'pln_k', '2026-08-01Z', '2026-11-20Z', 'test'),
+ ('ten_s', 'sub_n', 'pln_m', '2026-11-20Z', '2026-12-10Z', 'test'),
  ('ten_s', 'sub_n', 'pln_n', '2026-12-10Z', NULL, 'test');
 SELECT set_config('app.livemode', 'off', true);
 INSERT INTO meters (id, tenant_id, event_name, name) VALUES ('mtr_t', 'ten_s', 'calls', 'Calls');
@@ -71,8 +86,10 @@ INSERT INTO plan_price_versions (id, tenant_id, price_id, valid_from, removed, m
 
 // The upgrade stops while a graduated or package version can still price
 // usage, names each, in both modes, and changes nothing; the upgrade note's
-// query lists the same ones. A version superseded before the period, and a
-// removed one on a plan no one is on, do not stop it. The note's statement
+// query lists the same ones. These do not stop it: a version superseded
+// before the period or as it starts, one on a plan only a canceled
+// subscription is on or whose time is billed, and a removed one on a plan no
+// one is on. The note's statement
 // for a stopped database, run for each one, lets the upgrade run: the
 // columns go, the unread versions with them, and per_unit rates stay. Down
 // brings the columns back, and Up runs again.
@@ -161,11 +178,12 @@ func TestDropGraduatedAndPackagePrices_StopsWhileOneCanPrice(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// ppv_old1 and ppv_gone1 priced nothing: they go. The rest keep their
-	// rate, and the named ones have the statement's.
+	// ppv_old1, ppv_gone1, ppv_cut1, ppv_k1 and ppv_c1 priced nothing: they
+	// go. The rest keep their rate, and the named ones have the statement's.
 	wantRates := map[string]string{
 		"ppv_grad": "5", "ppv_edit1": "5", "ppv_edit2": "1", "ppv_old2": "3", "ppv_rm1": "5", "ppv_rm2": "removed",
 		"ppv_unit": "4", "ppv_free": "5", "ppv_gone2": "removed", "ppv_m1": "5", "ppv_m2": "removed", "ppv_t": "5",
+		"ppv_cut2": "8", "ppv_k2": "7", "ppv_c2": "6",
 	}
 	if len(rates) != len(wantRates) {
 		t.Errorf("versions after the upgrade: %v, want %v", rates, wantRates)

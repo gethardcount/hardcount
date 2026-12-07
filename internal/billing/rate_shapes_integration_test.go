@@ -19,9 +19,10 @@ import (
 // period equals what its invoice bills, and the live balance counts the same
 // amount. Each case is a price the other fixtures do not reach on every
 // path: a decimal rate with fractional quantities, a multi-dimension meter
-// with labelled prices and a catch-all, and a tax-inclusive tenant. Each case previews the open period (close mirror), reads the live
-// balance, sends the events again, previews again, and ends the period or
-// cancels: the close-mirror preview just before the end must equal the final
+// with labelled prices and a catch-all, and a tax-inclusive tenant. Each
+// case previews the open period (close mirror), reads the live balance,
+// sends the events again, previews again, and ends the period or cancels:
+// the close-mirror preview just before the end must equal the final
 // invoice's usage, and the live balance must equal that preview.
 func TestRateShapes_PreviewEqualsTheInvoice(t *testing.T) {
 	type event struct {

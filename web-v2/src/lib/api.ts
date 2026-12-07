@@ -1102,8 +1102,9 @@ export interface CustomerUsagePrice {
   dimension_match?: Record<string, string>
   quantity: string
   amount_cents: number
-  // Per-unit price in DECIMAL CENTS (nominal rate for flat rules, effective
-  // amount÷qty for tiered) — the SAME value the invoice line shows. Render with
+  // Per-unit price in DECIMAL CENTS: the price's rate, the SAME value the
+  // invoice line shows, or the effective amount÷qty when its windows were
+  // priced at different rates. Render with
   // formatRate so sub-cent rates never collapse to $0.00. Absent on the
   // FE-synthesized "__other__" catch-all bucket.
   unit_amount_decimal?: string

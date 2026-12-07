@@ -41,7 +41,7 @@ export interface InvoiceLineItem {
   description: string;
   /** The line's exact quantity as a decimal string, for example "3" or "1.5". Line amounts stay whole cents. */
   quantity: string;
-  /** The unit price, a decimal string of cents at full precision, for example "0.3" for $0.003. On a usage line it is the price's rate; on any other line, and on a usage line billed before the rate was stamped, it is `amount_cents` ÷ `quantity`. Line amounts and totals stay whole cents. */
+  /** The unit price, a decimal string of cents at full precision, for example "0.3" for $0.003. On a usage line it is the price's rate; on any other line, and on a usage line with no stamped rate (one billed before the stamp, or by a graduated or package price), it is `amount_cents` ÷ `quantity`. Line amounts and totals stay whole cents. */
   unit_amount_decimal: string;
   /**
      * The line's amount before tax, in the currency's minor unit (cents

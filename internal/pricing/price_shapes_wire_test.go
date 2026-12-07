@@ -1,28 +1,45 @@
 package pricing
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/gethardcount/hardcount/internal/domain"
 )
 
 // A price bills one rate per unit, unit_amount_cents (ADR-130 §3, as amended
-// 2026-12-07). The routes that write a price's content, POST and PATCH
-// /v1/plans/{plan_id}/prices, refuse the removed fields by name, "mode":
+// 2026-12-07). The routes that write a price's content, POST /v1/plans and
+// POST and PATCH /v1/plans/{plan_id}/prices, refuse the removed fields by
+// name, "mode":
 // "per_unit" too, and refuse a body with no rate, so an old client is told
 // rather than billed differently. A price is answered with its rate and
 // none of the removed fields.
 
 // shapeDoor posts one price body to a route, on a fresh store, and answers
-// with the status it wants for a good body.
+// with the status it wants for a good body. prefix starts the param of a
+// failed check on a price's field.
 type shapeDoor struct {
-	name string
-	ok   int
-	send func(t *testing.T, price string) *httptest.ResponseRecorder
+	name   string
+	ok     int
+	prefix string
+	send   func(t *testing.T, price string) *httptest.ResponseRecorder
 }
 
 var shapeDoors = []shapeDoor{
+	{
+		name:   "create",
+		ok:     http.StatusCreated,
+		prefix: "prices[0].",
+		send: func(t *testing.T, price string) *httptest.ResponseRecorder {
+			store := newMemStore()
+			meter, _ := store.CreateMeter(context.Background(), "tnt_test", domain.Meter{EventName: "calls", Name: "Calls"})
+			h := NewHandler(NewService(store))
+			return doJSON(t, h.createPlan, http.MethodPost, "/", `{"code":"p","name":"P","currency":"USD","prices":[{"meter_id":"`+meter.ID+`"`+lead(price)+`}]}`, nil)
+		},
+	},
 	{
 		name: "add",
 		ok:   http.StatusCreated,
@@ -68,21 +85,30 @@ func TestPriceShape_RateTakenRemovedFieldsRefused(t *testing.T) {
 			}
 		}
 
-		for _, tc := range []struct{ price, param string }{
-			{`"mode":"per_unit","unit_amount_cents":"1"`, "mode"},
-			{`"unit_amount_cents":"1","tiers":[{"up_to":null,"unit_amount_cents":"1"}]`, "tiers"},
-			{`"unit_amount_cents":"1","package_size":100`, "package_size"},
-			{`"unit_amount_cents":"1","package_amount_cents":"2"`, "package_amount_cents"},
-			{`"flat_amount_cents":"1"`, "flat_amount_cents"},
-			{``, "unit_amount_cents"},
+		// An unknown field is named by its bare key; a failed check on a
+		// price's field (checked) with the door's prefix.
+		for _, tc := range []struct {
+			price, param string
+			checked      bool
+		}{
+			{`"mode":"per_unit","unit_amount_cents":"1"`, "mode", false},
+			{`"unit_amount_cents":"1","tiers":[{"up_to":null,"unit_amount_cents":"1"}]`, "tiers", false},
+			{`"unit_amount_cents":"1","package_size":100`, "package_size", false},
+			{`"unit_amount_cents":"1","package_amount_cents":"2"`, "package_amount_cents", false},
+			{`"flat_amount_cents":"1"`, "flat_amount_cents", false},
+			{``, "unit_amount_cents", true},
 		} {
 			rr := door.send(t, tc.price)
 			if rr.Code != http.StatusUnprocessableEntity {
 				t.Errorf("%s %s: status %d, want 422; body %s", door.name, tc.price, rr.Code, rr.Body.String())
 				continue
 			}
-			if param, _ := errorParam(t, rr); param != tc.param {
-				t.Errorf("%s %s: 422 names %q, want %q", door.name, tc.price, param, tc.param)
+			want := tc.param
+			if tc.checked {
+				want = door.prefix + want
+			}
+			if param, _ := errorParam(t, rr); param != want {
+				t.Errorf("%s %s: 422 names %q, want %q", door.name, tc.price, param, want)
 			}
 		}
 	}

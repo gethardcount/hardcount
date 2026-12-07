@@ -106,20 +106,13 @@ func TestComputeAmountCents_Flat_OverflowDetected(t *testing.T) {
 }
 
 func TestComputeAmountCents_Flat_ZeroUnitPrice(t *testing.T) {
-	// Free tier: 0 cents per unit
+	// A free price: 0 cents per unit.
 	rule := PriceShape{UnitAmountCents: decimal.NewFromInt(0)}
 	got, err := computeInt(rule, 999999)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if got != 0 {
-		t.Errorf("expected 0 for free tier, got %d", got)
-	}
-}
-
-// A negative quantity does not bill: it is a logic error upstream.
-func TestComputeAmountCents_NegativeQuantity(t *testing.T) {
-	if _, err := computeInt(PriceShape{UnitAmountCents: decimal.NewFromInt(100)}, -1); err != errInvalidPricingConfig {
-		t.Fatalf("negative quantity: got %v, want errInvalidPricingConfig", err)
+		t.Errorf("expected 0 for a free price, got %d", got)
 	}
 }

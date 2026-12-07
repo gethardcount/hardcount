@@ -97,9 +97,9 @@ func TestPostgresStore_Plans(t *testing.T) {
 }
 
 // TestPostgresStore_PlanPrices: a plan's prices round-trip with their
-// rates and labels, list in creation order, resolve in claim order (the most labels first), and are invisible
-// to another tenant, with no tenant filter in the query: row-level security
-// filters them.
+// rates and labels, list in creation order, resolve in claim order (the
+// most labels first), and are invisible to another tenant, with no tenant
+// filter in the query: row-level security filters them.
 func TestPostgresStore_PlanPrices(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	store := pricing.NewPostgresStore(db)

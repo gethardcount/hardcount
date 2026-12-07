@@ -2367,8 +2367,9 @@ components:
           description: >
             The unit price, a decimal string of cents at full precision, for
             example "0.3" for $0.003. On a usage line it is the price's
-            rate; on any other line, and on a usage line billed before the
-            rate was stamped, it is `amount_cents` ÷ `quantity`.
+            rate; on any other line, and on a usage line with no stamped
+            rate (one billed before the stamp, or by a graduated or package
+            price), it is `amount_cents` ÷ `quantity`.
             Line amounts and totals stay whole cents.
         amount_cents:
           type: integer
@@ -13247,7 +13248,7 @@ paths:
         "422":
           description: |
             A field failed validation (a price names an unknown meter, a rate
-            is outside its limits), `status` is set to anything but `active`
+            is outside its limits or missing), `status` is set to anything but `active`
             (a plan is created active; archive it with PATCH), or the body
             has an unknown field, such as `meter_ids`. A failed check on a
             price's field names it with `prices[i].` first, such as

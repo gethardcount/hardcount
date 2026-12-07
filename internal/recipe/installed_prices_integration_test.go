@@ -21,8 +21,8 @@ import (
 
 // TestService_Instantiate_WritesTheRecipesPrices installs every built-in
 // recipe and checks each installed plan against its YAML file: the currency,
-// and every price's meter, match and rate, Haiku 5.5's two tiers
-// included. The YAML is read here with its own decoder, not the recipe
+// and every price's meter, match and rate, Haiku 5.5's two context
+// tiers included. The YAML is read here with its own decoder, not the recipe
 // parser, so a fault in the parser, the markup or the install shows as a
 // wrong price. Each recipe is installed twice, each time in a new account:
 // with no markup, where each amount is stored as the same text the file

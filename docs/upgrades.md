@@ -171,11 +171,16 @@ ORDER BY v.tenant_id, v.livemode DESC, p.code, v.price_id, v.valid_from;
   the upgrade, that usage would lose its price: it would bill at an earlier
   version's rate, at another price of the plan, or not at all. Do one of
   these first, on v0.12.0:
-  - **Bill a rate per unit from the next period:** change the price to
-    `per_unit` with `PATCH /v1/plans/{id}/prices/{price_id}`, or remove it.
-    On a plan no one has used, the change applies at once. On a used plan,
-    the period in progress keeps the old price: upgrade once that period
-    has ended and is billed. The query lists the version until then.
+  - **Bill a rate per unit from the next period:** a row with no `ends_at`
+    is a price's latest version. Change the price to `per_unit` with
+    `PATCH /v1/plans/{id}/prices/{price_id}`, or remove it. On a plan no one
+    has used, the change applies at once and the row goes. On a used plan,
+    the period in progress keeps the old price, and the row then has an
+    `ends_at`, the time of the change. A row with an `ends_at` needs no
+    change: the version prices only the time before it, and on a removed
+    price the API refuses one. Upgrade once every period that starts before
+    its `ends_at` has ended and is billed. The query lists the version until
+    then.
   - **Bill the period in progress at a rate per unit too:** run the
     statement below for each `version_id` the query lists, with the rate in
     cents. It works on v0.12.0 too. The period in progress, and an ended
@@ -187,8 +192,9 @@ the keys' salt, 00270 the scheduled plan changes, 00271 the base fees, 00272
 a plan's billing interval, 00273 `tax_on_failure`, 00274 the card-update
 links, 00275 bounce tracking and 00276 customer price overrides
 ([why](#if-the-upgrade-stops-with-a-refusal)). To let it go on, run this as
-the database owner for each version the error names, with the rate in cents
-it bills from then on, then start this release again:
+the database owner for each version the error names, with a rate in cents,
+then start this release again. What the version prices and is not billed
+yet, the period in progress included, then bills at that rate:
 
 ```sql
 SET app.bypass_rls = 'on';
@@ -456,9 +462,8 @@ ORDER BY s.tenant_id, mode, s.code;
 the day it started keeps its period in progress. Its close opens a short
 period to the next 1st, and each period after that is a calendar month. The
 short period has no fee, since migration 00271, but it is a period of its
-own, with its own invoice. A yearly
-plan with no active subscription becomes a monthly plan: check its prices
-before a customer goes on it.
+own, with its own invoice. A yearly plan with no active subscription
+becomes a monthly plan: check its prices before a customer goes on it.
 
 **If the upgrade already stopped here,** the database is at migration 00271,
 and v0.12.0 does not run on it: 00266 dropped `meters.aggregation`, 00269

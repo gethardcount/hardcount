@@ -48,7 +48,8 @@ test('no card when nothing fits a grid', () => {
 })
 
 test('a short list stays a list', () => {
-  // One model priced for input, output and cache reads: one row of a list reads fine.
+  // One model priced for input, output and cache reads would be a card of
+  // one row: it stays a list.
   assert.equal(buildRateCard([p({ token_type: 'input' }), p({ token_type: 'output' }), p({ token_type: 'cache_read' })]), null)
 })
 
