@@ -8,8 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shopspring/decimal"
-
 	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
@@ -83,18 +81,15 @@ func checkMatch(field string, m map[string]string) (map[string]string, error) {
 	return out, nil
 }
 
-// checkShape checks a price's amounts and shape and returns
-// the shape to store. prefix names the price in a field error.
+// checkShape checks a price's rate against domain.CheckRate, before anything
+// prices it, and returns the shape to store. prefix names the price in a
+// field error. Zero is a legal rate: "this dimension is free".
 func checkShape(prefix string, s domain.PriceShape) (domain.PriceShape, error) {
-	unit, tiers, pkg, err := checkRates(s.UnitAmountCents, s.Tiers, s.PackageAmountCents)
+	unit, err := domain.CheckRate("unit_amount_cents", s.UnitAmountCents)
 	if err != nil {
 		return domain.PriceShape{}, prefixField(prefix, err)
 	}
-	s.UnitAmountCents, s.Tiers, s.PackageAmountCents = unit, tiers, pkg
-	if err := validatePricingShape(s.Mode, s.UnitAmountCents, s.Tiers, s.PackageSize, s.PackageAmountCents); err != nil {
-		return domain.PriceShape{}, prefixField(prefix, err)
-	}
-	return s, nil
+	return domain.PriceShape{UnitAmountCents: unit}, nil
 }
 
 func prefixField(prefix string, err error) error {
@@ -103,50 +98,6 @@ func prefixField(prefix string, err error) error {
 		de.Field = prefix + de.Field
 	}
 	return err
-}
-
-// checkRates checks every amount of a price against domain.CheckRate and
-// returns the amounts to store. It runs in every mode, on the amounts the
-// mode does not use too (validatePricingShape then refuses any of those that
-// is not 0), and before anything prices them, so no arithmetic sees an amount
-// outside the limits.
-func checkRates(unit decimal.Decimal, tiers []domain.RatingTier, pkg decimal.Decimal) (decimal.Decimal, []domain.RatingTier, decimal.Decimal, error) {
-	var err error
-	if unit, err = domain.CheckRate("unit_amount_cents", unit); err != nil {
-		return decimal.Decimal{}, nil, decimal.Decimal{}, err
-	}
-	if tiers != nil {
-		checked := make([]domain.RatingTier, len(tiers))
-		for i, t := range tiers {
-			if t.UnitAmountCents, err = domain.CheckRate(fmt.Sprintf("tiers[%d].unit_amount_cents", i), t.UnitAmountCents); err != nil {
-				return decimal.Decimal{}, nil, decimal.Decimal{}, err
-			}
-			checked[i] = t
-		}
-		tiers = checked
-	}
-	if pkg, err = domain.CheckRate("package_amount_cents", pkg); err != nil {
-		return decimal.Decimal{}, nil, decimal.Decimal{}, err
-	}
-	return unit, tiers, pkg, nil
-}
-
-// validatePricingShape enforces the shape of a price at authoring time. It is
-// domain.CheckPriceShape: the mode's fields and only those (a field the mode
-// does not use must be zero, tiers empty). Its tier rules are the check
-// ComputeAmountCents runs, so a table authoring accepts always rates.
-//
-// Zero is a legal amount: "this dimension is free", and a zero-price tier
-// expresses an included allowance, "first 1M tokens free, then $2/M".
-func validatePricingShape(mode domain.PricingMode, unit decimal.Decimal, tiers []domain.RatingTier, pkgSize int64, pkg decimal.Decimal) error {
-	if err := domain.CheckPriceShape(mode, unit, tiers, pkgSize, pkg); err != nil {
-		var fe *domain.PriceFieldError
-		if errors.As(err, &fe) {
-			return errs.Invalid(fe.Field, fe.Reason)
-		}
-		return err
-	}
-	return nil
 }
 
 // AddPrice adds a price to the plan. On a plan no subscription has used it

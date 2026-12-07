@@ -13,13 +13,11 @@
  */
 
 /**
- * The shape of the line's price.
+ * The shape of the line's price. Every price bills per unit.
  */
 export type InvoicePreviewLinePricingMode = typeof InvoicePreviewLinePricingMode[keyof typeof InvoicePreviewLinePricingMode];
 
 
 export const InvoicePreviewLinePricingMode = {
   per_unit: 'per_unit',
-  graduated: 'graduated',
-  package: 'package',
 } as const;

@@ -977,13 +977,10 @@ export interface PlanDetail extends Plan {
   used: boolean
 }
 
-// How a price bills a quantity. Rates are decimal cents as strings.
+// How a price bills a quantity: quantity × unit_amount_cents, a decimal
+// string of cents.
 export interface PriceShape {
-  mode: string
-  unit_amount_cents?: string
-  tiers?: PriceTier[]
-  package_size?: number
-  package_amount_cents?: string
+  unit_amount_cents: string
 }
 
 export interface PriceInput extends PriceShape {
@@ -998,11 +995,7 @@ export interface PlanPrice {
   plan_id: string
   meter_id: string
   dimension_match: Record<string, string>
-  mode: string
   unit_amount_cents: string
-  tiers: PriceTier[]
-  package_size: number
-  package_amount_cents: string
   created_at: string
   updated_at: string
 }
@@ -1010,12 +1003,6 @@ export interface PlanPrice {
 export interface PriceWrite extends PlanPrice {
   effective: 'now' | 'next_period'
   removed?: boolean
-}
-
-// One graduated tier. up_to is null on the open last tier, and only there.
-export interface PriceTier {
-  up_to: number | null
-  unit_amount_cents: string
 }
 
 export interface UsageEvent {
@@ -1115,8 +1102,9 @@ export interface CustomerUsagePrice {
   dimension_match?: Record<string, string>
   quantity: string
   amount_cents: number
-  // Per-unit price in DECIMAL CENTS (nominal rate for flat rules, effective
-  // amount÷qty for tiered) — the SAME value the invoice line shows. Render with
+  // Per-unit price in DECIMAL CENTS: the price's rate, the SAME value the
+  // invoice line shows, or the effective amount÷qty when its windows were
+  // priced at different rates. Render with
   // formatRate so sub-cent rates never collapse to $0.00. Absent on the
   // FE-synthesized "__other__" catch-all bucket.
   unit_amount_decimal?: string

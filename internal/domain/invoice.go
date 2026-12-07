@@ -602,7 +602,8 @@ type InvoiceLineItem struct {
 	// lines fall back to the effective rate:
 	//   - base_fee and proration lines, where the effective rate is the true
 	//     figure;
-	//   - graduated and package usage, which is blended, with no single rate;
+	//   - graduated and package usage billed before migration 00277, which
+	//     is blended, with no single rate;
 	//   - add_on, discount and tax lines, whose whole-cent unit already
 	//     equals the nominal rate.
 	//
@@ -718,30 +719,16 @@ func (li InvoiceLineItem) ExactQuantity() decimal.Decimal {
 // derived from an amount and a quantity (amount ÷ quantity). It is capped at
 // 12 decimal places, like Stripe's unit_amount_decimal. It is the
 // full-precision rate that reconciles with the rounded line amount, and it
-// never collapses a sub-cent rate to 0. It is well defined for blended and
-// tiered lines with no single nominal rate. It returns 0 when quantity ≤ 0.
-// The invoice line, the usage Activity panel and the public cost dashboard
-// all use it, so the effective rate is computed the same way on every
-// surface.
+// never collapses a sub-cent rate to 0. It is well defined for a line with
+// no stamped rate: one built before the stamp, or priced graduated or
+// package before migration 00277. It returns 0 when quantity ≤ 0. The
+// invoice line and the usage Activity panel use it, so the effective rate is
+// computed the same way on both.
 func EffectiveUnitAmountDecimalFor(amountCents int64, quantity decimal.Decimal) decimal.Decimal {
 	if quantity.LessThanOrEqual(decimal.Zero) {
 		return decimal.Zero
 	}
 	return decimal.NewFromInt(amountCents).DivRound(quantity, 12)
-}
-
-// DisplayUnitAmountDecimalFor is the per-unit price to show for a price that
-// is resolved live (decimal cents): the configured nominal rate for
-// per_unit, else the effective amount÷quantity. It mirrors
-// InvoiceLineItem.DisplayUnitAmountDecimal, which reads the nominal rate
-// stamped at invoice build. It serves the surfaces that resolve the price
-// live (the usage Activity panel and the public cost dashboard), so the unit
-// price matches the invoice on every screen (ADR-054).
-func DisplayUnitAmountDecimalFor(rule PriceShape, amountCents int64, quantity decimal.Decimal) decimal.Decimal {
-	if nominal := NominalUnitAmountDecimal(rule); nominal != nil {
-		return *nominal
-	}
-	return EffectiveUnitAmountDecimalFor(amountCents, quantity)
 }
 
 // DisplayUnitAmountDecimal is the per-unit price to show on invoices (decimal

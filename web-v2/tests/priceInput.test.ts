@@ -56,8 +56,8 @@ test('an amount the form cannot read for sure is refused, never guessed', () => 
   }
 })
 
-// A tier limit or package size the form cannot read is refused. parseInt
-// turned a blank package size into 1 and "1000.5" into 1000, and saved them.
+// A unit count the form cannot read is refused. parseInt turned a blank into
+// 1 and "1000.5" into 1000, and saved them.
 test('a unit count is a whole number above 0, or refused', () => {
   assert.equal(wholeUnits('1000'), 1000)
   assert.equal(wholeUnits(' 100 '), 100)

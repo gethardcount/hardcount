@@ -345,7 +345,7 @@ func newManySubsCancelRig(t *testing.T, db *postgres.DB, name string, n int, tax
 	}
 	plan, _, err := pricingSvc.CreatePlan(ctx, tenantID, pricing.CreatePlanInput{
 		Code: "usage", Name: "Usage", Currency: "USD",
-		Prices: []pricing.PriceInput{{MeterID: meter.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}}},
+		Prices: []pricing.PriceInput{{MeterID: meter.ID, PriceShape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(1)}}},
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)

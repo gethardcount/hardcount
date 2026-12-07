@@ -24,11 +24,9 @@ plans:
     prices:
       - meter: tokens
         dimension_match: { model: m1, token_type: input }
-        mode: per_unit
         unit_amount_cents: '0.0003'
       - meter: tokens
         dimension_match: { model: m1, token_type: output }
-        mode: per_unit
         unit_amount_cents: '0.0015'
 `
 
@@ -65,7 +63,7 @@ func TestParseRecipe_CatalogOnly(t *testing.T) {
 	}
 	first, _ := prices[0].(map[string]any)
 	match, _ := first["dimension_match"].(map[string]any)
-	if first["meter"] != "tokens" || first["mode"] != "per_unit" || first["unit_amount_cents"] != "0.0003" ||
+	if first["meter"] != "tokens" || first["mode"] != nil || first["unit_amount_cents"] != "0.0003" ||
 		match["model"] != "m1" || match["token_type"] != "input" {
 		t.Errorf("first price = %v", first)
 	}

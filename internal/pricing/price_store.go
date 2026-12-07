@@ -45,7 +45,7 @@ var versionInForce = versionInForceAt("$2")
 // expression.
 func versionInForceAt(at string) string {
 	return `
-	SELECT v.id, v.removed, v.mode, v.unit_amount_cents, v.tiers, v.package_size, v.package_amount_cents, v.created_at
+	SELECT v.id, v.removed, v.unit_amount_cents, v.created_at
 	FROM plan_price_versions v
 	WHERE v.price_id = p.id
 	  AND v.valid_from <= ` + at + `
@@ -55,7 +55,7 @@ func versionInForceAt(at string) string {
 
 // latestVersion is a price's latest version: its content from now on.
 const latestVersion = `
-	SELECT v.id, v.removed, v.mode, v.unit_amount_cents, v.tiers, v.package_size, v.package_amount_cents, v.created_at
+	SELECT v.id, v.removed, v.unit_amount_cents, v.created_at
 	FROM plan_price_versions v
 	WHERE v.price_id = p.id
 	ORDER BY v.valid_from DESC
@@ -63,7 +63,7 @@ const latestVersion = `
 
 const priceIdentityColumns = `p.id, p.tenant_id, p.plan_id, p.meter_id, p.dimension_match, p.created_at`
 
-const versionColumns = `v.id, v.removed, v.mode, v.unit_amount_cents, v.tiers, v.package_size, v.package_amount_cents, v.created_at`
+const versionColumns = `v.id, v.removed, v.unit_amount_cents, v.created_at`
 
 // priceRow is a price with one of its versions.
 type priceRow struct {
@@ -78,15 +78,11 @@ func scanPriceRow(row rowScanner) (priceRow, error) {
 		match     []byte
 		versionID sql.NullString
 		removed   sql.NullBool
-		mode      sql.NullString
 		unit      decimal.NullDecimal
-		tiers     []byte
-		pkgSize   sql.NullInt64
-		pkgAmount decimal.NullDecimal
 		updated   sql.NullTime
 	)
 	err := row.Scan(&r.price.ID, &r.price.TenantID, &r.price.PlanID, &r.price.MeterID, &match, &r.price.CreatedAt,
-		&versionID, &removed, &mode, &unit, &tiers, &pkgSize, &pkgAmount, &updated)
+		&versionID, &removed, &unit, &updated)
 	if err == sql.ErrNoRows {
 		return priceRow{}, errs.ErrNotFound
 	}
@@ -107,15 +103,7 @@ func scanPriceRow(row rowScanner) (priceRow, error) {
 	if r.removed {
 		return r, nil
 	}
-	r.price.Mode = domain.PricingMode(mode.String)
 	r.price.UnitAmountCents = unit.Decimal
-	r.price.PackageSize = pkgSize.Int64
-	r.price.PackageAmountCents = pkgAmount.Decimal
-	if len(tiers) > 0 {
-		if err := json.Unmarshal(tiers, &r.price.Tiers); err != nil {
-			return priceRow{}, fmt.Errorf("decode tiers of price %s: %w", r.price.ID, err)
-		}
-	}
 	return r, nil
 }
 
@@ -561,39 +549,20 @@ func writeVersionTx(ctx context.Context, tx *sql.Tx, tenantID, planID, priceID s
 		}
 	}
 
-	var (
-		mode      sql.NullString
-		unit      decimal.NullDecimal
-		tiers     []byte
-		pkgSize   sql.NullInt64
-		pkgAmount decimal.NullDecimal
-	)
+	// A removal stores no rate.
+	var unit decimal.NullDecimal
 	if !removed {
-		mode = sql.NullString{String: string(shape.Mode), Valid: true}
-		switch shape.Mode {
-		case domain.PricingPerUnit:
-			unit = decimal.NullDecimal{Decimal: shape.UnitAmountCents, Valid: true}
-		case domain.PricingGraduated:
-			raw, err := json.Marshal([]domain.RatingTier(shape.Tiers))
-			if err != nil {
-				return writtenVersion{}, fmt.Errorf("encode tiers: %w", err)
-			}
-			tiers = raw
-		case domain.PricingPackage:
-			pkgSize = sql.NullInt64{Int64: shape.PackageSize, Valid: true}
-			pkgAmount = decimal.NullDecimal{Decimal: shape.PackageAmountCents, Valid: true}
-		}
+		unit = decimal.NullDecimal{Decimal: shape.UnitAmountCents, Valid: true}
 	}
 	validFrom := any(v.validFrom)
 	if v.infinite {
 		validFrom = "-infinity"
 	}
 	if err := tx.QueryRowContext(ctx, `
-		INSERT INTO plan_price_versions (id, tenant_id, price_id, valid_from, removed,
-			mode, unit_amount_cents, tiers, package_size, package_amount_cents)
-		VALUES ($1, $2, $3, $4::timestamptz, $5, $6, $7, $8, $9, $10)
+		INSERT INTO plan_price_versions (id, tenant_id, price_id, valid_from, removed, unit_amount_cents)
+		VALUES ($1, $2, $3, $4::timestamptz, $5, $6)
 		RETURNING created_at`,
-		v.id, tenantID, priceID, validFrom, removed, mode, unit, tiers, pkgSize, pkgAmount).Scan(&v.createdAt); err != nil {
+		v.id, tenantID, priceID, validFrom, removed, unit).Scan(&v.createdAt); err != nil {
 		return writtenVersion{}, fmt.Errorf("write a version of price %s: %w", priceID, err)
 	}
 	return v, nil

@@ -21,27 +21,6 @@ import (
 // The rig is ppRig (plan_prices_e2e_test.go): a subscription starts now,
 // and the period closes run at later instants on a fake clock.
 
-// shapePlan creates a plan with its prices, and returns its id and its
-// prices' ids in order.
-func (r *ppRig) shapePlan(code string, prices ...map[string]any) (string, []string) {
-	r.t.Helper()
-	if prices == nil {
-		prices = []map[string]any{}
-	}
-	body := map[string]any{
-		"code": code, "name": code, "currency": "USD", "prices": prices,
-	}
-	out := r.must(time.Time{}, http.MethodPost, "/v1/plans", body, http.StatusCreated)
-	var ids []string
-	for _, p := range flowList(out, "prices") {
-		ids = append(ids, flowStr(p, "id"))
-	}
-	if len(ids) != len(prices) {
-		r.t.Fatalf("plan %s: %d prices back, want %d: %v", code, len(ids), len(prices), out)
-	}
-	return flowStr(out, "id"), ids
-}
-
 // money is an invoice's totals, read outside tenant scope.
 type shapeMoney struct {
 	subtotal, total, credits, due int64
@@ -192,29 +171,6 @@ usage "tokens (prompt_over_100k · claude-haiku-5.5 · input)" qty=1000 amount=5
 usage "tokens (claude-sonnet-4.5 · input)" qty=100 amount=300 price=sonnet_in
 usage "tokens (claude-sonnet-4.5 · output)" qty=100 amount=1500 price=sonnet_out
 usage "tokens (units)" qty=20 amount=40 price=fallback`)
-}
-
-// TestPricingShapes_4_Overage: usage on a graduated price whose first 1,000
-// calls are free and whose last tier is open (up_to: null) at 2c a call.
-// 1,500 calls in the first period bill 500 × 2c = 1,000c on the period's
-// invoice, and the subscription has no other invoice.
-func TestPricingShapes_4_Overage(t *testing.T) {
-	r := newPPRig(t, "shape 4")
-	calls := r.meter("calls")
-	plan, ids := r.shapePlan("pro", map[string]any{
-		"meter_id": calls, "dimension_match": map[string]any{}, "mode": "graduated",
-		"tiers": []map[string]any{{"up_to": 1000, "unit_amount_cents": "0"}, {"up_to": nil, "unit_amount_cents": "2"}},
-	})
-	cust := r.customer("shape-4")
-	sub, p0, p1 := r.subscribe(time.Time{}, cust, plan)
-	r.ingest(time.Time{}, "shape-4", "calls", 1500, recent(p0), nil)
-	r.run(p1.Add(time.Hour))
-
-	if invs := r.invoices(sub); len(invs) != 1 {
-		t.Fatalf("%d invoices, want the period's invoice only: %+v", len(invs), invs)
-	}
-	wantLines(t, "the period's invoice", r.cycle(sub, p0), names(ids[0], "overage"), `
-usage "calls (units)" qty=1500 amount=1000 price=overage`)
 }
 
 // TestPricingShapes_6_PrepaidCommit: a customer pays 900c for 1,000c of

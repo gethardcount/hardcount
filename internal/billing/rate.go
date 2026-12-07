@@ -27,9 +27,9 @@ import (
 // close and the cancel log it and count it; a preview shows a warning.
 //
 // A window (UsageWindow) is the span of a period a plan bills a meter over.
-// Each window is priced by its own plan's prices, and tiers restart in each
-// window (ADR-130 §9). So a period that an earlier Hardcount release's plan
-// change split between two plans pricing one meter bills two lines.
+// Each window is priced by its own plan's prices (ADR-130 §9). So a period
+// that an earlier Hardcount release's plan change split between two plans
+// pricing one meter bills two lines.
 
 // PriceSource reads the meters and plan prices that rateUsageWindows prices
 // usage with. It is declared here, where it is used. planPrices implements
@@ -453,7 +453,6 @@ type ratedBucket struct {
 
 // rateUsageWindows prices each window's usage buckets in order, each at its
 // plan's pin (the instant the plan's prices are read at for the period).
-// Tiers restart in each window.
 //
 // It returns the buckets in order. On a failure it also returns the buckets
 // before the failure, so the period close and the cancel log what they left
@@ -569,7 +568,7 @@ func (b ratedBucket) invoiceLine(currency, suffix string) domain.InvoiceLineItem
 		AmountCents:              b.amount,
 		TotalAmountCents:         b.amount,
 		Currency:                 currency,
-		PricingMode:              string(b.price.Mode),
+		PricingMode:              string(domain.PricingPerUnit),
 		PriceID:                  b.price.ID,
 		DimensionMatch:           lineMatch(b.price),
 		NominalUnitAmountDecimal: nominalRate(b.price),
@@ -613,7 +612,7 @@ func (b ratedBucket) previewLine(currency string) PreviewLine {
 		Quantity:                 b.agg.Quantity,
 		UnitAmountCents:          b.unitAmount(),
 		AmountCents:              b.amount,
-		PricingMode:              string(b.price.Mode),
+		PricingMode:              string(domain.PricingPerUnit),
 		NominalUnitAmountDecimal: nominalRate(b.price),
 	}
 }

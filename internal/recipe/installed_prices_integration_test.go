@@ -21,8 +21,8 @@ import (
 
 // TestService_Instantiate_WritesTheRecipesPrices installs every built-in
 // recipe and checks each installed plan against its YAML file: the currency,
-// and every price's meter, match, mode and amounts, Haiku 5.5's two tiers
-// included. The YAML is read here with its own decoder, not the recipe
+// and every price's meter, match and rate, Haiku 5.5's two context
+// tiers included. The YAML is read here with its own decoder, not the recipe
 // parser, so a fault in the parser, the markup or the install shows as a
 // wrong price. Each recipe is installed twice, each time in a new account:
 // with no markup, where each amount is stored as the same text the file
@@ -121,7 +121,7 @@ func TestService_Instantiate_WritesTheRecipesPrices(t *testing.T) {
 					if diff := shapeDiff(t, w, factor, previewed[key]); diff != "" {
 						t.Errorf("%s: preview: %s", key, diff)
 					}
-					if markup == "" && w.Mode == "per_unit" && text[g.ID] != w.UnitAmountCents {
+					if markup == "" && text[g.ID] != w.UnitAmountCents {
 						t.Errorf("%s: stored as %q, file says %q", key, text[g.ID], w.UnitAmountCents)
 					}
 				}
@@ -133,8 +133,8 @@ func TestService_Instantiate_WritesTheRecipesPrices(t *testing.T) {
 	}
 }
 
-// storedRateText returns each per-unit price's rate as the database holds
-// it, by price id.
+// storedRateText returns each price's rate as the database holds it, by
+// price id.
 func storedRateText(t *testing.T, db *postgres.DB, tenantID string, prices []domain.PlanPrice) map[string]string {
 	t.Helper()
 	tx, err := db.BeginTx(postgres.WithLivemode(context.Background(), false), postgres.TxTenant, tenantID)
@@ -155,16 +155,9 @@ func storedRateText(t *testing.T, db *postgres.DB, tenantID string, prices []dom
 
 // yamlPrice is one price as the recipe file writes it.
 type yamlPrice struct {
-	Meter              string            `yaml:"meter"`
-	DimensionMatch     map[string]string `yaml:"dimension_match"`
-	Mode               string            `yaml:"mode"`
-	UnitAmountCents    string            `yaml:"unit_amount_cents"`
-	PackageSize        int64             `yaml:"package_size"`
-	PackageAmountCents string            `yaml:"package_amount_cents"`
-	Tiers              []struct {
-		UpTo            *int64 `yaml:"up_to"`
-		UnitAmountCents string `yaml:"unit_amount_cents"`
-	} `yaml:"tiers"`
+	Meter           string            `yaml:"meter"`
+	DimensionMatch  map[string]string `yaml:"dimension_match"`
+	UnitAmountCents string            `yaml:"unit_amount_cents"`
 }
 
 // yamlPrices reads the recipe file's one plan and returns its prices by
@@ -209,8 +202,8 @@ func priceKey(t *testing.T, meter string, match map[string]string) string {
 	return meter + " " + string(b)
 }
 
-// shapeDiff says how the stored shape differs from the file's with each
-// amount × factor, or "".
+// shapeDiff says how the stored rate differs from the file's × factor, or
+// "".
 func shapeDiff(t *testing.T, w yamlPrice, factor decimal.Decimal, g domain.PriceShape) string {
 	t.Helper()
 	dec := func(s string) decimal.Decimal {
@@ -223,24 +216,8 @@ func shapeDiff(t *testing.T, w yamlPrice, factor decimal.Decimal, g domain.Price
 		}
 		return d.Mul(factor)
 	}
-	if string(g.Mode) != w.Mode {
-		return fmt.Sprintf("mode %q, file says %q", g.Mode, w.Mode)
-	}
 	if !g.UnitAmountCents.Equal(dec(w.UnitAmountCents)) {
 		return fmt.Sprintf("unit_amount_cents %s, want %s", g.UnitAmountCents, dec(w.UnitAmountCents))
-	}
-	if g.PackageSize != w.PackageSize || !g.PackageAmountCents.Equal(dec(w.PackageAmountCents)) {
-		return fmt.Sprintf("package %d for %s, want %d for %s", g.PackageSize, g.PackageAmountCents, w.PackageSize, dec(w.PackageAmountCents))
-	}
-	if len(g.Tiers) != len(w.Tiers) {
-		return fmt.Sprintf("%d tiers, file says %d", len(g.Tiers), len(w.Tiers))
-	}
-	for i, wt := range w.Tiers {
-		gt := g.Tiers[i]
-		sameBound := (gt.UpTo == nil) == (wt.UpTo == nil) && (gt.UpTo == nil || *gt.UpTo == *wt.UpTo)
-		if !sameBound || !gt.UnitAmountCents.Equal(dec(wt.UnitAmountCents)) {
-			return fmt.Sprintf("tier %d differs from the file", i)
-		}
 	}
 	return ""
 }

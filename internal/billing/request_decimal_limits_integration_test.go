@@ -30,52 +30,33 @@ func TestRequestRates_ValidEdgesBillAsBefore(t *testing.T) {
 		rule      string
 		qty       []string
 		wantCents int64
-		// stored is the rate as Postgres must hold it, read back from the
-		// store.
-		stored func(unit decimal.Decimal, tiers []domain.RatingTier, pkg decimal.Decimal) string
-		want   string
+		// want is the rate as Postgres must hold it, read back from the store.
+		want string
 	}{
 		{
 			// 2.5e14 × 1e-12 = 250 cents.
 			name:      "per_unit, smallest rate",
-			rule:      `"mode":"per_unit","unit_amount_cents":"0.000000000001"`,
+			rule:      `"unit_amount_cents":"0.000000000001"`,
 			qty:       []string{"150000000000000", "100000000000000"},
 			wantCents: 250,
-			stored:    func(f decimal.Decimal, _ []domain.RatingTier, _ decimal.Decimal) string { return f.String() },
 			want:      "0.000000000001",
 		},
 		{
 			// 2 × 99999999.999999999999 = 199999999.999999999998, rounds to
 			// 200000000.
 			name:      "per_unit, large rate with 12 places",
-			rule:      `"mode":"per_unit","unit_amount_cents":"99999999.999999999999"`,
+			rule:      `"unit_amount_cents":"99999999.999999999999"`,
 			qty:       []string{"2"},
 			wantCents: 200000000,
-			stored:    func(f decimal.Decimal, _ []domain.RatingTier, _ decimal.Decimal) string { return f.String() },
 			want:      "99999999.999999999999",
 		},
 		{
-			// 1000 × 2.000000000005 + 500.5 × 0.999999999999
-			// = 2000.000000005 + 500.4999999994995 = 2500.5000000044995,
-			// rounds to 2501. With the 12th place dropped it would be 2500.
-			name:      "graduated, 12-place tiers",
-			rule:      `"mode":"graduated","tiers":[{"up_to":1000,"unit_amount_cents":"2.000000000005"},{"up_to":null,"unit_amount_cents":0.999999999999}]`,
-			qty:       []string{"1000", "500.5"},
-			wantCents: 2501,
-			stored: func(_ decimal.Decimal, t []domain.RatingTier, _ decimal.Decimal) string {
-				return t[0].UnitAmountCents.String()
-			},
-			want: "2.000000000005",
-		},
-		{
-			// One unit is one whole package: 0.500000000001 rounds to 1.
-			// With the 12th place dropped it would be 0.5, which rounds half
-			// to even: 0.
-			name:      "package amount with 12 places",
-			rule:      `"mode":"package","package_size":100,"package_amount_cents":"0.500000000001"`,
+			// 0.500000000001 rounds to 1. With the 12th place dropped it
+			// would be 0.5, which rounds half to even: 0.
+			name:      "per_unit, a rate with 12 places",
+			rule:      `"unit_amount_cents":"0.500000000001"`,
 			qty:       []string{"1"},
 			wantCents: 1,
-			stored:    func(_ decimal.Decimal, _ []domain.RatingTier, p decimal.Decimal) string { return p.String() },
 			want:      "0.500000000001",
 		},
 	}
@@ -105,7 +86,7 @@ func TestRequestRates_ValidEdgesBillAsBefore(t *testing.T) {
 				t.Fatalf("read price: %v (%d prices)", err, len(listed))
 			}
 			stored := listed[0]
-			if got := tc.stored(stored.UnitAmountCents, stored.Tiers, stored.PackageAmountCents); got != tc.want {
+			if got := stored.UnitAmountCents.String(); got != tc.want {
 				t.Errorf("stored rate %s, want %s", got, tc.want)
 			}
 
@@ -184,7 +165,7 @@ func TestRequestRates_LargeAmountsTaxedExactly(t *testing.T) {
 			}
 			h := pricing.NewHandler(lf.pricingSvc)
 			req := httptest.NewRequest(http.MethodPatch, "/"+lf.planID+"/prices/"+lf.priceID, strings.NewReader(
-				`{"mode":"per_unit","unit_amount_cents":"`+tc.rate+`"}`)).
+				`{"unit_amount_cents":"`+tc.rate+`"}`)).
 				WithContext(auth.WithTenantID(ctx, lf.tenantID))
 			rr := httptest.NewRecorder()
 			h.PlanRoutes().ServeHTTP(rr, req)

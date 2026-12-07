@@ -1,7 +1,7 @@
 # ADR-005: Integer Cents for Money
 
 **Date:** 2026-04-15
-**Status:** Accepted, amended twice. ADR-045 made per-unit rates decimal (2026-06-01). [ADR-130](130-usage-prices-belong-to-the-plan.md) §3 made a package's price decimal too (built in #1381).
+**Status:** Accepted, amended twice. ADR-045 made per-unit rates decimal (2026-06-01). [ADR-130](130-usage-prices-belong-to-the-plan.md) §3 made a package's price decimal too (built in #1381). Package prices are gone since 2026-12-07 ([ADR-130 amendment](130-usage-prices-belong-to-the-plan.md#amendment-2026-12-07-graduated-and-package-prices-are-removed)): the decimal rate is `unit_amount_cents`.
 
 ## Status
 Accepted

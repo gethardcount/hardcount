@@ -83,7 +83,7 @@ func meteredPlan(t *testing.T, ctx context.Context, svc *pricing.Service, tenant
 	}
 	plan, _, err := svc.CreatePlan(ctx, tenantID, pricing.CreatePlanInput{
 		Code: code, Name: "Pro", Currency: "USD",
-		Prices: []pricing.PriceInput{{MeterID: meter.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}}},
+		Prices: []pricing.PriceInput{{MeterID: meter.ID, PriceShape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(1)}}},
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)

@@ -24,7 +24,7 @@ type priceOn struct {
 
 // perUnitShape is a per_unit shape at cents per unit.
 func perUnitShape(cents string) domain.PriceShape {
-	return domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.RequireFromString(cents)}
+	return domain.PriceShape{UnitAmountCents: decimal.RequireFromString(cents)}
 }
 
 // catchAll is a per_unit price of meterID that takes every event.
@@ -117,14 +117,6 @@ type namedShape struct {
 
 func flatRule(name, cents string) namedShape {
 	return namedShape{name, perUnitShape(cents)}
-}
-
-func gradRule(name string, tiers []domain.RatingTier) namedShape {
-	return namedShape{name, domain.PriceShape{Mode: domain.PricingGraduated, Tiers: tiers}}
-}
-
-func packageRule(name string, size int64, cents string) namedShape {
-	return namedShape{name, domain.PriceShape{Mode: domain.PricingPackage, PackageSize: size, PackageAmountCents: decimal.RequireFromString(cents)}}
 }
 
 // createRule adds a price for match on the fixture's meter, in force from

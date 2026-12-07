@@ -594,7 +594,7 @@ func TestE2E_WebhookPayloads_EngineAndDunning(t *testing.T) {
 	}).want(t, 201, "create meter").body, "id")
 	planID := flowStr(call("POST", "/v1/plans", map[string]any{
 		"code": "wpe-plan", "name": "wpe-plan", "currency": "USD",
-		"prices": []map[string]any{{"meter_id": meterID, "mode": "per_unit", "unit_amount_cents": "1"}},
+		"prices": []map[string]any{{"meter_id": meterID, "unit_amount_cents": "1"}},
 	}).want(t, 201, "create plan").body, "id")
 	newSub := func(code, planID string) string {
 		t.Helper()

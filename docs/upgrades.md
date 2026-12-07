@@ -99,6 +99,117 @@ Until step 2 is done, usage that LiteLLM sends is refused, and a gateway
 gets no answer from the gate: it serves or refuses as you set it to when
 Hardcount cannot answer.
 
+### Migration 00277: graduated and package prices are removed
+
+Every price bills its usage at one rate per unit, `unit_amount_cents`. For
+a lower rate at volume, put the customer on a plan of their own. For an
+allowance, such as the first million tokens free, grant credit each period.
+
+**Before you upgrade, run this query,** on v0.12.0 and as the database owner.
+It lists each graduated or package price version that can still price
+usage, with its plan and meter. That is a price's latest version, on any
+plan, since a plan no one is on can be subscribed to; or a version that ends
+after the start of an active subscription's period not billed yet, on the
+subscription's plan or on an earlier plan with time not billed yet.
+
+```sql
+SET app.bypass_rls = 'on';
+WITH billed AS (
+  SELECT plan_id, current_billing_period_start AS at FROM subscriptions WHERE status = 'active'
+  UNION
+  SELECT b.plan_id, s.current_billing_period_start
+  FROM billing_intervals b JOIN subscriptions s ON s.id = b.subscription_id
+  WHERE s.status = 'active' AND (b.ends_at IS NULL OR b.ends_at > s.current_billing_period_start)
+), versions AS (
+  SELECT v.*, lead(v.valid_from) OVER (PARTITION BY v.price_id ORDER BY v.valid_from) AS ends_at
+  FROM plan_price_versions v
+)
+SELECT v.tenant_id, CASE WHEN v.livemode THEN 'live' ELSE 'test' END AS mode,
+       v.id AS version_id, v.price_id, p.code AS plan, m.event_name AS meter, pp.dimension_match,
+       v.mode AS price_mode, v.valid_from, v.ends_at
+FROM versions v
+JOIN plan_prices pp ON pp.id = v.price_id
+JOIN plans p ON p.id = pp.plan_id
+JOIN meters m ON m.id = pp.meter_id
+WHERE v.mode IN ('graduated', 'package')
+  AND (v.ends_at IS NULL OR EXISTS (SELECT 1 FROM billed WHERE billed.plan_id = p.id AND billed.at < v.ends_at))
+ORDER BY v.tenant_id, v.livemode DESC, p.code, v.price_id, v.valid_from;
+```
+
+On v0.11.0, a subscription's plans are on its items, so run this instead:
+
+```sql
+SET app.bypass_rls = 'on';
+WITH billed AS (
+  SELECT i.plan_id, s.current_billing_period_start AS at
+  FROM subscription_items i JOIN subscriptions s ON s.id = i.subscription_id
+  WHERE s.status = 'active' AND i.deleted_at IS NULL
+  UNION
+  SELECT b.plan_id, s.current_billing_period_start
+  FROM billing_intervals b JOIN subscriptions s ON s.id = b.subscription_id
+  WHERE s.status = 'active' AND (b.ends_at IS NULL OR b.ends_at > s.current_billing_period_start)
+), versions AS (
+  SELECT v.*, lead(v.valid_from) OVER (PARTITION BY v.price_id ORDER BY v.valid_from) AS ends_at
+  FROM plan_price_versions v
+)
+SELECT v.tenant_id, CASE WHEN v.livemode THEN 'live' ELSE 'test' END AS mode,
+       v.id AS version_id, v.price_id, p.code AS plan, m.event_name AS meter, pp.dimension_match,
+       v.mode AS price_mode, v.valid_from, v.ends_at
+FROM versions v
+JOIN plan_prices pp ON pp.id = v.price_id
+JOIN plans p ON p.id = pp.plan_id
+JOIN meters m ON m.id = pp.meter_id
+WHERE v.mode IN ('graduated', 'package')
+  AND (v.ends_at IS NULL OR EXISTS (SELECT 1 FROM billed WHERE billed.plan_id = p.id AND billed.at < v.ends_at))
+ORDER BY v.tenant_id, v.livemode DESC, p.code, v.price_id, v.valid_from;
+```
+
+- **No row:** there is nothing to do. The upgrade deletes the graduated and
+  package versions left: earlier versions of a price, which no period not
+  billed yet reads.
+- **A row:** the migration stops and names the price and the version. After
+  the upgrade, that usage would lose its price: it would bill at an earlier
+  version's rate, at another price of the plan, or not at all. Do one of
+  these first, on v0.12.0:
+  - **Bill a rate per unit from the next period:** a row with no `ends_at`
+    is a price's latest version. Change the price to `per_unit` with
+    `PATCH /v1/plans/{id}/prices/{price_id}`, or remove it. On a plan no one
+    has used, the change applies at once and the row goes. On a used plan,
+    the period in progress keeps the old price, and the row then has an
+    `ends_at`, the time of the change. A row with an `ends_at` needs no
+    change: the version prices only the time before it, and on a removed
+    price the API refuses one. Upgrade once every period that starts before
+    its `ends_at` has ended and is billed. The query lists the version until
+    then.
+  - **Bill the period in progress at a rate per unit too:** run the
+    statement below for each `version_id` the query lists, with the rate in
+    cents. It works on v0.12.0 too. The period in progress, and an ended
+    period not billed yet, then bill at that rate.
+
+**If the upgrade already stopped here,** the database is at migration 00276,
+and v0.12.0 does not run on it: 00266 dropped `meters.aggregation`, 00269
+the keys' salt, 00270 the scheduled plan changes, 00271 the base fees, 00272
+a plan's billing interval, 00273 `tax_on_failure`, 00274 the card-update
+links, 00275 bounce tracking and 00276 customer price overrides
+([why](#if-the-upgrade-stops-with-a-refusal)). To let it go on, run this as
+the database owner for each version the error names, with a rate in cents,
+then start this release again. What the version prices and is not billed
+yet, the period in progress included, then bills at that rate:
+
+```sql
+SET app.bypass_rls = 'on';
+UPDATE plan_price_versions
+SET mode = 'per_unit', unit_amount_cents = <rate>, tiers = NULL, package_size = NULL, package_amount_cents = NULL
+WHERE id = '<version_id>';
+```
+
+To keep the old prices for the period in progress, restore the backup taken
+before the upgrade instead, do the steps above on v0.12.0, and upgrade
+again.
+
+Code that calls the API stops sending `mode`, `tiers`, `package_size` and
+`package_amount_cents`, and sends `unit_amount_cents` on every price.
+
 ### Migration 00276: customer price overrides are removed
 
 A customer pays its plan's prices. To charge one customer less, put them on
@@ -351,10 +462,8 @@ ORDER BY s.tenant_id, mode, s.code;
 the day it started keeps its period in progress. Its close opens a short
 period to the next 1st, and each period after that is a calendar month. The
 short period has no fee, since migration 00271, but it is a period of its
-own, with its own invoice: graduated tiers start again from the first unit
-in it, and a package price charges a whole package for a part. A yearly
-plan with no active subscription becomes a monthly plan: check its prices
-before a customer goes on it.
+own, with its own invoice. A yearly plan with no active subscription
+becomes a monthly plan: check its prices before a customer goes on it.
 
 **If the upgrade already stopped here,** the database is at migration 00271,
 and v0.12.0 does not run on it: 00266 dropped `meters.aggregation`, 00269

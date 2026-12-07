@@ -110,7 +110,7 @@ func newMeteredFixture(t *testing.T, name string) *meteredFixture {
 	plan, prices, err := pricingSvc.CreatePlan(ctx, tenantID, pricing.CreatePlanInput{
 		Code: "pln_metered", Name: "Metered Plan",
 		Currency: "USD",
-		Prices:   []pricing.PriceInput{{MeterID: meter.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}}},
+		Prices:   []pricing.PriceInput{{MeterID: meter.ID, PriceShape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(1)}}},
 	})
 	if err != nil {
 		t.Fatalf("create plan: %v", err)

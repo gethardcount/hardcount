@@ -86,7 +86,7 @@ export async function billedCustomer() {
     currency: 'USD',
   })
   const meter = await createMeter()
-  await api('POST', `/plans/${plan.id}/prices`, { meter_id: meter.id, mode: 'per_unit', unit_amount_cents: '100' })
+  await api('POST', `/plans/${plan.id}/prices`, { meter_id: meter.id, unit_amount_cents: '100' })
   const customer = await createCustomer()
   const subscription = await createSubscription(customer.id, plan.id)
   await api('POST', '/usage-events', { external_customer_id: customer.external_id, event_name: meter.event_name, quantity: '49', idempotency_key: `e2e_${uniq()}` })

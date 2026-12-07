@@ -125,17 +125,6 @@ func markUp(prices []domain.RecipePrice, markup decimal.Decimal) ([]domain.Recip
 		if p.UnitAmountCents, err = raise("unit_amount_cents", p.UnitAmountCents); err != nil {
 			return nil, err
 		}
-		if p.PackageAmountCents, err = raise("package_amount_cents", p.PackageAmountCents); err != nil {
-			return nil, err
-		}
-		if p.Tiers != nil {
-			p.Tiers = slices.Clone(p.Tiers)
-			for j := range p.Tiers {
-				if p.Tiers[j].UnitAmountCents, err = raise("tiers.unit_amount_cents", p.Tiers[j].UnitAmountCents); err != nil {
-					return nil, err
-				}
-			}
-		}
 		out[i] = p
 	}
 	return out, nil

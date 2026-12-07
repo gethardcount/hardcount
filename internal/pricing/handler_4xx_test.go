@@ -118,7 +118,7 @@ func TestPricingHandler_RemovedFieldsRefused(t *testing.T) {
 		{"plan with meter_ids", `{"code":"p","name":"p","currency":"USD","meter_ids":["hc_mtr_1"]}`, "meter_ids", h.createPlan},
 		{"plan with a tax code", `{"code":"p","name":"p","currency":"USD","tax_code":"txcd_10103001"}`, "tax_code", h.createPlan},
 		{"plan patch with a tax code", `{"tax_code":""}`, "tax_code", h.updatePlan},
-		{"price with a priority", `{"meter_id":"hc_mtr_1","mode":"per_unit","unit_amount_cents":"1","priority":100}`, "priority", h.addPrice},
+		{"price with a priority", `{"meter_id":"hc_mtr_1","unit_amount_cents":"1","priority":100}`, "priority", h.addPrice},
 	} {
 		rr := doJSON(t, tc.fn, http.MethodPost, "/", tc.body, map[string]string{"id": "hc_pln_1"})
 		if rr.Code != http.StatusUnprocessableEntity || !bytes.Contains(rr.Body.Bytes(), []byte(tc.field)) {

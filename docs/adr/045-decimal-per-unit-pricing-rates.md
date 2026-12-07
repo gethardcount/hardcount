@@ -1,6 +1,6 @@
 # ADR-045: Decimal per-unit pricing rates + multi-dim cycle billing
 
-**Status:** Accepted; amended by [ADR-130](130-usage-prices-belong-to-the-plan.md) (decimal package rates, `flat` becomes `per_unit`, overage goes; built in #1381) and by the 2026-10-24 amendment below (rate limits; built)
+**Status:** Accepted; amended by [ADR-130](130-usage-prices-belong-to-the-plan.md) (decimal package rates, `flat` becomes `per_unit`, overage goes; built in #1381) and by the 2026-10-24 amendment below (rate limits; built). Since 2026-12-07 a price's only rate is `unit_amount_cents`: graduated tiers and package amounts are gone ([ADR-130 amendment](130-usage-prices-belong-to-the-plan.md#amendment-2026-12-07-graduated-and-package-prices-are-removed))
 **Date:** 2026-06-01
 **Relates to:** ADR-044 (canonical AI token metering model). Follows the
 precedent of ADR-042 (tax rate `bigint` bp → `NUMERIC`).

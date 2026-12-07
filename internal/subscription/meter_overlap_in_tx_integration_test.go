@@ -46,7 +46,7 @@ func TestStore_MeterOverlapCheckedOnTheWritesTransaction(t *testing.T) {
 	// runs no overlap check.
 	if _, err := r.pricing.AddPrice(r.ctx, r.tenantID, planP.ID, pricing.PriceInput{
 		MeterID:    meterID,
-		PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)},
+		PriceShape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(1)},
 	}); err != nil {
 		t.Fatalf("add price on plan P: %v", err)
 	}

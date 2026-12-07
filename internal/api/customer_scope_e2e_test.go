@@ -225,7 +225,7 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		plan := func(code string, cents int, meters []string) map[string]any {
 			prices := []map[string]any{}
 			for _, m := range meters {
-				prices = append(prices, map[string]any{"meter_id": m, "mode": "per_unit", "unit_amount_cents": "100"})
+				prices = append(prices, map[string]any{"meter_id": m, "unit_amount_cents": "100"})
 			}
 			return create("POST", "/v1/plans", map[string]any{
 				"code": code, "name": code, "currency": "USD",
@@ -387,16 +387,16 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		// --- meter and price ids ---
 		{"plan create [prices[].meter_id]", "POST", fixed("/v1/plans"), func(_, f scopeRefs) any {
 			return map[string]any{"code": "p-" + suffix(f.meter), "name": "p", "currency": "USD",
-				"prices": []map[string]any{{"meter_id": f.meter, "mode": "per_unit", "unit_amount_cents": "1"}}}
+				"prices": []map[string]any{{"meter_id": f.meter, "unit_amount_cents": "1"}}}
 		}, 422, "not found", 201},
 		{"plan price add [meter_id]", "POST", func(o, _ scopeRefs) string { return "/v1/plans/" + o.plan3 + "/prices" }, func(_, f scopeRefs) any {
-			return map[string]any{"meter_id": f.meter, "dimension_match": map[string]any{"k": "by-meter"}, "mode": "per_unit", "unit_amount_cents": "1"}
+			return map[string]any{"meter_id": f.meter, "dimension_match": map[string]any{"k": "by-meter"}, "unit_amount_cents": "1"}
 		}, 422, "not found", 201},
 		{"plan price add [path plan]", "POST", at("/v1/plans/%s/prices", func(f scopeRefs) string { return f.plan3 }), func(o, _ scopeRefs) any {
-			return map[string]any{"meter_id": o.meter, "dimension_match": map[string]any{"k": "by-path"}, "mode": "per_unit", "unit_amount_cents": "1"}
+			return map[string]any{"meter_id": o.meter, "dimension_match": map[string]any{"k": "by-path"}, "unit_amount_cents": "1"}
 		}, 404, "", 201},
 		{"plan price edit [path price]", "PATCH", func(o, f scopeRefs) string { return "/v1/plans/" + o.plan + "/prices/" + f.price }, func(_, _ scopeRefs) any {
-			return map[string]any{"mode": "per_unit", "unit_amount_cents": "2"}
+			return map[string]any{"unit_amount_cents": "2"}
 		}, 404, "", 200},
 		{"plan price remove [path price]", "DELETE", func(o, f scopeRefs) string { return "/v1/plans/" + o.plan + "/prices/" + f.price }, none, 404, "", 0},
 		{"plan update [path plan]", "PATCH", at("/v1/plans/%s", func(f scopeRefs) string { return f.plan2 }), func(_, _ scopeRefs) any {

@@ -27,15 +27,11 @@ A price is one usage rate of one plan. It names a meter, the labels an
 event must carry for the price to take it (`dimension_match`), and a rate.
 It is always in the plan's currency.
 
-A rate has one of three shapes, its `mode`:
+A price bills quantity × `unit_amount_cents`. For a lower rate at volume,
+put the customer on a plan of their own. For an allowance, such as the
+first million tokens free, grant credit each period.
 
-| `mode` | Bills | Fields |
-|---|---|---|
-| `per_unit` | quantity × `unit_amount_cents` | `unit_amount_cents` |
-| `graduated` | each tier's share of the quantity at the tier's rate | `tiers`: each `{up_to, unit_amount_cents}`; the last tier has `up_to: null` |
-| `package` | whole packages × `package_amount_cents`; a part package counts as a whole one | `package_size`, `package_amount_cents` |
-
-Amounts are in cents, the currency's smallest unit, and can have up to 12
+Rates are in cents, the currency's smallest unit, and can have up to 12
 decimal places. So `"0.0003"` cents per token is $3.00 per million tokens.
 Each invoice line is rounded to whole cents once, at the end. A half cent
 rounds to the even cent: 262.5 cents becomes 262, and 263.5 becomes 264.
@@ -98,9 +94,9 @@ An "AI API" plan in USD has three prices on a `tokens` meter:
 
 | Price | `dimension_match` | Rate |
 |---|---|---|
-| A | `{"model": "claude-sonnet-4.5", "token_type": "input"}` | `per_unit`, `0.0003` cents ($3.00 per million) |
-| B | `{"model": "claude-sonnet-4.5", "token_type": "output"}` | `per_unit`, `0.0015` cents ($15.00 per million) |
-| C | `{"model": "claude-sonnet-4.5"}` | `per_unit`, `0.0003` cents |
+| A | `{"model": "claude-sonnet-4.5", "token_type": "input"}` | `0.0003` cents ($3.00 per million) |
+| B | `{"model": "claude-sonnet-4.5", "token_type": "output"}` | `0.0015` cents ($15.00 per million) |
+| C | `{"model": "claude-sonnet-4.5"}` | `0.0003` cents |
 
 In June the customer's events add up to:
 
@@ -119,16 +115,6 @@ cache-read events. The invoice lines are:
 | Price C | 200,000 × 0.0003 = 60 cents | $0.60 |
 
 The subtotal is $3.00 + $2.62 + $0.60 = $6.22, before any tax.
-
-The other two shapes, on a `requests` meter:
-
-- **Graduated**, tiers `{up_to: 1000000, unit_amount_cents: "0.01"}` and
-  `{up_to: null, unit_amount_cents: "0.005"}`, for 1,500,000 requests:
-  1,000,000 × 0.01 = 10,000 cents, plus 500,000 × 0.005 = 2,500 cents.
-  The line is 12,500 cents, $125.00.
-- **Package**, `package_size: 1000` and `package_amount_cents: "50"`, for
-  2,500 requests: 2,500 ÷ 1,000 = 2.5, so 3 packages × 50 cents = 150
-  cents, $1.50.
 
 **Next:** how a subscription puts a customer on a plan:
 [Subscriptions](subscriptions.md).

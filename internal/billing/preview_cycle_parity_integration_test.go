@@ -115,7 +115,7 @@ func previewParityScenarios() []previewParityScenario {
 				pB, _ := createPlanWithPrices(t, f.db, f.ctx, f.tenantID, domain.Plan{
 					Code: "mu-b", Name: "mu-b", Currency: "USD",
 					Status: domain.PlanActive,
-				}, priceOn{meterID: meter.ID, shape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(10)}})
+				}, priceOn{meterID: meter.ID, shape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(10)}})
 				sub := f.splitSub(t, "sub-mu", day(10), pB.ID)
 				us := usage.NewPostgresStore(f.db)
 				for _, ev := range []struct {

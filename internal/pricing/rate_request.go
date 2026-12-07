@@ -4,43 +4,32 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/shopspring/decimal"
-
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// The price and plan bodies keep their rates raw, so every
-// bad rate is a 422 naming the field (domain.ParseDecimal) rather than a 400
-// for the whole body, and an exponent too large to read has its own message.
-// The limits are the service's (checkRates), so a Go caller such as the
-// recipe installer gets the same ones.
+// The price and plan bodies keep their rate raw, so a bad rate is a 422
+// naming the field (domain.ParseDecimal) rather than a 400 for the whole
+// body, and an exponent too large to read has its own message. The limits
+// are the service's (checkShape), so a Go caller such as the recipe
+// installer gets the same ones.
 
-// rateTierRequest is one graduated tier on the wire. up_to is a whole number,
-// or null for the open last tier.
-type rateTierRequest struct {
-	UpTo            *int64          `json:"up_to"`
+// shapeRequest is a price's content on the wire: its rate.
+type shapeRequest struct {
 	UnitAmountCents json.RawMessage `json:"unit_amount_cents"`
 }
 
-// shapeRequest is a price shape on the wire.
-type shapeRequest struct {
-	Mode               domain.PricingMode `json:"mode"`
-	UnitAmountCents    json.RawMessage    `json:"unit_amount_cents"`
-	Tiers              []rateTierRequest  `json:"tiers"`
-	PackageSize        int64              `json:"package_size"`
-	PackageAmountCents json.RawMessage    `json:"package_amount_cents"`
-}
-
+// shape reads the rate. It is required, so an empty body is refused rather
+// than stored as a free price; "0" is a free price.
 func (r shapeRequest) shape(prefix string) (domain.PriceShape, error) {
-	unit, tiers, pkg, err := parseRates(r.UnitAmountCents, r.Tiers, r.PackageAmountCents)
+	unit, ok, err := domain.ParseDecimal("unit_amount_cents", r.UnitAmountCents)
+	if err == nil && !ok {
+		err = errs.Invalid("unit_amount_cents", `is required: the price per unit in cents, "0" for a free price`)
+	}
 	if err != nil {
 		return domain.PriceShape{}, prefixField(prefix, err)
 	}
-	return domain.PriceShape{
-		Mode: r.Mode, UnitAmountCents: unit, Tiers: tiers,
-		PackageSize: r.PackageSize, PackageAmountCents: pkg,
-	}, nil
+	return domain.PriceShape{UnitAmountCents: unit}, nil
 }
 
 // priceRequest is POST /v1/plans/{plan_id}/prices and one entry of
@@ -126,24 +115,4 @@ func (r planRequest) input() (CreatePlanInput, error) {
 		Code: r.Code, Name: r.Name, Description: r.Description, Currency: r.Currency,
 		Prices: prices, Status: r.Status,
 	}, nil
-}
-
-// parseRates reads the amounts. An absent or null amount is 0, as it was
-// when the body decoded straight into decimals: a mode leaves the amounts it
-// does not use unset. An absent tiers stays nil.
-func parseRates(unitRaw json.RawMessage, tierReqs []rateTierRequest, pkgRaw json.RawMessage) (unit decimal.Decimal, tiers []domain.RatingTier, pkg decimal.Decimal, err error) {
-	if unit, _, err = domain.ParseDecimal("unit_amount_cents", unitRaw); err != nil {
-		return
-	}
-	if tierReqs != nil {
-		tiers = make([]domain.RatingTier, len(tierReqs))
-		for i, t := range tierReqs {
-			tiers[i].UpTo = t.UpTo
-			if tiers[i].UnitAmountCents, _, err = domain.ParseDecimal(fmt.Sprintf("tiers[%d].unit_amount_cents", i), t.UnitAmountCents); err != nil {
-				return
-			}
-		}
-	}
-	pkg, _, err = domain.ParseDecimal("package_amount_cents", pkgRaw)
-	return
 }

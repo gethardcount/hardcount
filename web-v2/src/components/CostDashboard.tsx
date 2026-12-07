@@ -776,9 +776,9 @@ function RuleRow({
   const qty = Number(rule.quantity)
   const pct = totalCents > 0 ? (rule.amount_cents / totalCents) * 100 : 0
   // Per-unit price to show, in decimal cents: the backend's unit_amount_decimal
-  // — the SAME nominal rate the invoice shows for flat rules (effective
-  // amount÷qty for tiered), authoritative because it is the rate the line
-  // was priced at. NO client-side fallback: if the backend didn't send it we
+  // — the price's rate, the SAME value the invoice shows (amount÷qty only
+  // when its windows were priced at different rates), authoritative because
+  // it is the rate the line was priced at. NO client-side fallback: if the backend didn't send it we
   // show no rate rather than re-deriving amount÷qty — an absent rate is then a
   // visible signal something's wrong, not silently papered over with a proxy
   // (no-heuristic-proxies / no-silent-fallbacks). Rendered via formatRate so a

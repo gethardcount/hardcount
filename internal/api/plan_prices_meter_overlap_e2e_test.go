@@ -42,7 +42,7 @@ func TestE2E_PlanPrices_NewMeter_RefusedWhenAnotherSubscriptionBillsIt(t *testin
 
 			before := r.count(`SELECT count(*) FROM plan_prices WHERE plan_id = $1`, plan)
 			code, out, raw := r.do(time.Time{}, http.MethodPost, "/v1/plans/"+plan+"/prices", map[string]any{
-				"meter_id": calls, "mode": "per_unit", "unit_amount_cents": "10",
+				"meter_id": calls, "unit_amount_cents": "10",
 			})
 			if code != tc.want || (tc.want == http.StatusConflict && flowStr(out, "error", "code") != "meter_overlap") {
 				t.Errorf("price write: %d %s, want %d", code, raw, tc.want)

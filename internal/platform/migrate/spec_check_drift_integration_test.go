@@ -65,7 +65,6 @@ func TestSpecEnumsMatchColumnChecks(t *testing.T) {
 		{"invoice_dunning_runs_resolution_check", "DunningRun", "resolution"},
 		{"invoice_dunning_events_event_type_check", "DunningRunEvent", "event_type"},
 		{"invoice_dunning_events_state_check", "DunningRunEvent", "state"},
-		{"plan_price_versions_mode_check", "PlanPrice", "mode"},
 		{"api_keys_key_type_check", "APIKey", "key_type"},
 		{"audit_log_actor_type_check", "AuditLogEntry", "actor_type"},
 		{"invoice_stripe_refunds_status_check", "InvoiceStripeRefund", "status"},

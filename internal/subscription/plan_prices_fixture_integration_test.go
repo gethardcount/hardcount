@@ -36,7 +36,7 @@ func createPlanPricing(t *testing.T, db *postgres.DB, ctx context.Context, tenan
 	adds := make([]pricing.PriceChange, 0, len(meterIDs))
 	for _, id := range meterIDs {
 		adds = append(adds, pricing.PriceChange{Op: pricing.PriceAdd, MeterID: id,
-			Shape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}})
+			Shape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(1)}})
 	}
 	created, _, err := pricing.NewPostgresStore(db).CreatePlanWithPrices(ctx, tenantID, plan, adds)
 	if err != nil {

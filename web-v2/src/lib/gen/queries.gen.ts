@@ -5277,7 +5277,7 @@ export const getUpdatePlanPriceUrl = (id: string,
 }
 
 /**
- * Changes the price's shape. Its meter and `dimension_match` are its
+ * Changes the price's rate. Its meter and `dimension_match` are its
  * identity and cannot change: add a price for other events instead. On a
  * plan no subscription has used, the change applies at once; on a used
  * plan, from each subscriber's next billing period. The current period

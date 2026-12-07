@@ -33,16 +33,14 @@ the screen, and that the main things an operator does work end to end.
   retry policy.
 - `account-setup.spec.ts` sets up what an operator sells and how they
   collect. It creates a meter and a plan, then adds the plan's price for the
-  meter, which applies at once while no one has subscribed. It saves a
-  graduated and a package price with labels. It checks that the price and
-  plan forms refuse "9,50", a package of 0 units, two
-  labels with one name and a blank plan name, each under its box, and send
-  nothing. It previews and installs a
-  recipe, which creates only a meter, a plan and its prices, then installs it
-  again. It checks that a plan with a subscriber says price changes wait for
-  the next period, and that the upcoming invoice shows what the API
-  previews. It fills in the account's retry
-  policy on the Payment retries page's Policy tab, first with no policy and
+  meter, which applies at once while no one has subscribed. It checks that
+  the price and plan forms refuse "9,50", two labels with one name and a
+  blank plan name, each under its box, and send nothing. It previews and
+  installs a recipe, which creates only a meter, a plan and its prices, then
+  installs it again. It checks that a plan with a subscriber says price
+  changes wait for the next period, and that the upcoming invoice shows what
+  the API previews. It fills in the account's retry policy on the Payment
+  retries page's Policy tab, first with no policy and
   then over the saved one. The policy is shared by every spec running at
   once, so the browser answers its route itself.
 - `invoices.spec.ts` takes invoices through their life on screen: a one-off

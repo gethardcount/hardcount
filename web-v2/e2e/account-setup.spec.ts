@@ -14,11 +14,7 @@ interface PlanPrice {
   id: string
   meter_id: string
   dimension_match: Record<string, string>
-  mode: string
   unit_amount_cents: string
-  tiers: { up_to: number | null; unit_amount_cents: string }[]
-  package_size: number
-  package_amount_cents: string
 }
 interface PriceWrite extends PlanPrice {
   effective: 'now' | 'next_period'
@@ -172,7 +168,7 @@ test('create a meter and a plan, then price the meter on the plan; the change ap
     await dialog.getByLabel(/^Price per unit/).fill('0.002')
   })
   // The dialog sends the rate in cents, exactly: $0.002 is 0.2 cents.
-  expect([written.meter_id, written.dimension_match, written.mode, written.unit_amount_cents, written.effective]).toEqual([meter.id, {}, 'per_unit', '0.2', 'now'])
+  expect([written.meter_id, written.dimension_match, written.unit_amount_cents, written.effective]).toEqual([meter.id, {}, '0.2', 'now'])
   await expect(toasts(page).getByText('Price saved.', { exact: true })).toBeVisible()
   const row = card(page, 'Usage prices (1)').getByTestId('plan-price-row')
   await expect(row).toHaveText(`${meterName}${meterKey}All events$0.002 / call`)
@@ -208,53 +204,9 @@ function usageRate(preview: Preview): number[] {
   return preview.lines.filter(l => l.line_type === 'usage').map(l => l.unit_amount_cents)
 }
 
-// The price form writes each price shape in the API's words: a graduated
-// price's last tier is open (up_to null), and a package price can be a
-// fraction of a cent. Labels make each price take its own events.
-test('the price form saves a graduated price with an open last tier, and a package price below a cent', async ({ page }) => {
-  const id = uniq()
-  const meter = await api<Meter>('POST', '/meters', { event_name: `e2e_shapes_${id}`, name: `E2E Shapes ${id}`, unit: 'unit' })
-  const plan = await api<PlanDetail>('POST', '/plans', { code: `e2e-shapes-${id}`, name: `E2E Shapes plan ${id}`, currency: 'USD' })
-  await page.goto(`/plans/${plan.id}`)
-
-  const tiered = await addPriceOnPage(page, meter.name, [['tier', 'a']], async dialog => {
-    await dialog.getByRole('combobox', { name: 'Pricing model' }).click()
-    await page.getByRole('option', { name: 'Graduated tiers' }).click()
-    // The last tier has no upper limit, so its box takes no number.
-    await expect(dialog.getByLabel('Tier 1 up to')).toBeEnabled()
-    await expect(dialog.getByLabel('Tier 2 up to')).toBeDisabled()
-    await expect(dialog.getByLabel('Tier 2 up to')).toHaveAttribute('placeholder', 'No limit')
-    // A new price starts blank, so nothing is saved that nobody typed.
-    await expect(dialog.getByLabel('Tier 1 up to')).toHaveValue('')
-    await expect(dialog.getByLabel('Tier 1 price')).toHaveValue('')
-    await dialog.getByRole('button', { name: 'Add price' }).click()
-    await expect(dialog.getByText('Tier 1: enter how many units the tier goes up to', { exact: false })).toBeVisible()
-    await dialog.getByLabel('Tier 1 up to').fill('1000')
-    await dialog.getByLabel('Tier 1 price').fill('0.10')
-    await dialog.getByLabel('Tier 2 price').fill('0.05')
-  })
-  expect([tiered.dimension_match, tiered.mode, tiered.tiers]).toEqual([{ tier: 'a' }, 'graduated', [{ up_to: 1000, unit_amount_cents: '10' }, { up_to: null, unit_amount_cents: '5' }]])
-  await expect(card(page, 'Usage prices (1)').getByTestId('plan-price-row').filter({ hasText: 'tier=a' })).toHaveText(
-    `${meter.name}${meter.event_name}tier=atiered / unit: up to 1,000 @ $0.10, beyond @ $0.05`)
-
-  const pkg = await addPriceOnPage(page, meter.name, [['tier', 'b']], async dialog => {
-    await dialog.getByRole('combobox', { name: 'Pricing model' }).click()
-    await page.getByRole('option', { name: 'Per package' }).click()
-    await expect(dialog.getByText('A part block is charged as a whole one.', { exact: false })).toBeVisible()
-    await expect(dialog.getByLabel('Units per package')).toHaveValue('')
-    await expect(dialog.getByLabel(/^Price per package/)).toHaveValue('')
-    await dialog.getByLabel('Units per package').fill('1000')
-    await dialog.getByLabel(/^Price per package/).fill('0.002')
-  })
-  // $0.002 a package is 0.2 cents, exactly.
-  expect([pkg.dimension_match, pkg.mode, pkg.package_size, pkg.package_amount_cents]).toEqual([{ tier: 'b' }, 'package', 1000, '0.2'])
-  await expect(card(page, 'Usage prices (2)').getByTestId('plan-price-row').filter({ hasText: 'tier=b' })).toHaveText(
-    `${meter.name}${meter.event_name}tier=b$0.002 per 1,000 unit`)
-})
-
 // The forms used to change what was typed and save it with a success toast:
-// a package of 0 units saved as 1, and a number box read "9,50" its own way. Two labels with one name saved as
-// one. Each is now refused under its box, and nothing is sent.
+// a number box read "9,50" its own way, and two labels with one name saved
+// as one. Each is now refused under its box, and nothing is sent.
 test('the price and plan forms refuse an amount they cannot read, under its box, and send nothing', async ({ page }) => {
   const id = uniq()
   const meter = await api<Meter>('POST', '/meters', { event_name: `e2e_strict_${id}`, name: `E2E Strict ${id}`, unit: 'unit' })
@@ -286,14 +238,6 @@ test('the price and plan forms refuse an amount they cannot read, under its box,
   await expect(dialog.getByLabel('Label 2 key')).toHaveAttribute('aria-invalid', 'true')
   await dialog.getByRole('button', { name: 'Remove label 2' }).click()
 
-  // A package of 0 units is refused, not saved as 1.
-  await dialog.getByRole('combobox', { name: 'Pricing model' }).click()
-  await page.getByRole('option', { name: 'Per package' }).click()
-  await dialog.getByLabel('Units per package').fill('0')
-  await dialog.getByLabel(/^Price per package/).fill('10.00')
-  await dialog.getByRole('button', { name: 'Add price' }).click()
-  await expect(dialog.getByText('Enter a whole number greater than 0, for example 100.', { exact: true })).toBeVisible()
-  await expect(dialog.getByLabel('Units per package')).toHaveAttribute('aria-invalid', 'true')
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await expect(dialog).toBeHidden()
 
@@ -319,7 +263,7 @@ test('a plan with a subscriber says price changes wait for the next period, and 
   })
   const plan = await api<PlanDetail>('POST', '/plans', {
     code: `e2e-notice-${id}`, name: `E2E Notice plan ${id}`, currency: 'USD',
-    prices: [{ meter_id: meter.id, mode: 'per_unit', unit_amount_cents: '2' }],
+    prices: [{ meter_id: meter.id, unit_amount_cents: '2' }],
   })
   const customer = await createCustomer()
   const subscription = await createSubscription(customer.id, plan.id)
@@ -517,7 +461,7 @@ test('a plan priced per model and token type reads as a rate card, with search',
     [{ model: 'gamma', context_tier: 'long', token_type: 'input' }, '0.0006'], [{ model: 'gamma', context_tier: 'long', token_type: 'output' }, '0.003'],
   ]
   for (const [match, cents] of rates) {
-    await api('POST', `/plans/${plan.id}/prices`, { meter_id: meter.id, dimension_match: match, mode: 'per_unit', unit_amount_cents: cents })
+    await api('POST', `/plans/${plan.id}/prices`, { meter_id: meter.id, dimension_match: match, unit_amount_cents: cents })
   }
 
   await page.goto(`/plans/${plan.id}`)
@@ -544,7 +488,7 @@ test('a plan priced per model and token type reads as a rate card, with search',
   // More prices than a glance takes in: search narrows the rows.
   for (const model of ['delta', 'epsilon']) {
     for (const t of ['input', 'output']) {
-      await api('POST', `/plans/${plan.id}/prices`, { meter_id: meter.id, dimension_match: { model, token_type: t }, mode: 'per_unit', unit_amount_cents: '0.0002' })
+      await api('POST', `/plans/${plan.id}/prices`, { meter_id: meter.id, dimension_match: { model, token_type: t }, unit_amount_cents: '0.0002' })
     }
   }
   await page.reload()

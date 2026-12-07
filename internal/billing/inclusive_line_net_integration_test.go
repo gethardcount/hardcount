@@ -72,7 +72,7 @@ func TestCycleClose_TaxInclusiveManual_ChargesThePrices(t *testing.T) {
 					t.Fatalf("create meter: %v", err)
 				}
 				meterIDs = append(meterIDs, m.ID)
-				prices = append(prices, pricing.PriceInput{MeterID: m.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}})
+				prices = append(prices, pricing.PriceInput{MeterID: m.ID, PriceShape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(1)}})
 			}
 			plan, _, err := pricingSvc.CreatePlan(ctx, tenantID, pricing.CreatePlanInput{
 				Code: "incl", Name: "Inclusive", Currency: "USD",

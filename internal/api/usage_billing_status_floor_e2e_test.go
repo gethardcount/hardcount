@@ -64,7 +64,7 @@ func TestBillingStatus_LaterPeriodWhileTheCloseIsBehind(t *testing.T) {
 	// have put them.
 	priceAt := lagB.AddDate(0, 0, 19)
 	added := r.must(http.MethodPost, "/v1/plans/"+plan+"/prices", priceAt, map[string]any{
-		"meter_id": tokens, "dimension_match": map[string]any{"model": "b"}, "mode": "per_unit", "unit_amount_cents": "1",
+		"meter_id": tokens, "dimension_match": map[string]any{"model": "b"}, "unit_amount_cents": "1",
 	}, http.StatusCreated)
 	if added["effective"] != "next_period" {
 		t.Fatalf("price add on a used plan: effective = %v, want next_period", added["effective"])

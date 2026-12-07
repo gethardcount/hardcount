@@ -80,7 +80,7 @@ func TestE2E_FullBillingCycle(t *testing.T) {
 			"name":     "Starter Plan",
 			"currency": "USD",
 			"prices": []map[string]any{{
-				"meter_id": meterID, "mode": "per_unit", "unit_amount_cents": "1000",
+				"meter_id": meterID, "unit_amount_cents": "1000",
 			}},
 		})
 		assertStatus(t, resp, 201)

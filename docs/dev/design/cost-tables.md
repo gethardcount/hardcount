@@ -4,6 +4,7 @@
 > - **Shipped:** v0.1.0, in [#373](https://github.com/gethardcount/hardcount/pull/373) (migration `0137_provider_cost_rates`). Design written 2026-07-05.
 > - **Current docs:** [See your margin](../../ai-pricing.md#see-your-margin) in the AI pricing reference. The current rules are [ADR-079](../../adr/079-provider-cost-tables.md). Where this page and the code disagree, the code wins.
 > - **2026-10-25:** the price and cost fields this page names were renamed ([ADR-130](../../adr/130-usage-prices-belong-to-the-plan.md) §3, [#1381](https://github.com/gethardcount/hardcount/pull/1381)): `flat`/`flat_amount_cents` is `per_unit`/`unit_amount_cents`, `graduated_tiers` is `tiers` (last tier `up_to: null`), a package rounds up with no overage, and a provider cost is `unit_cost_cents`, with `provider_cost_cents` and `cost_cents` on the wire.
+> - **2026-12-07:** graduated and package prices are removed: every price bills quantity × `unit_amount_cents` ([ADR-130 amendment](../../adr/130-usage-prices-belong-to-the-plan.md#amendment-2026-12-07-graduated-and-package-prices-are-removed)).
 
 **Status:** LOCKED for build (2026-07-05) after a 4-platform quote-verified
 sweep (workflow run wf_2edadfc3: 37/40 claims) and a 5-lens adversarial panel

@@ -97,10 +97,9 @@ func TestPostgresStore_Plans(t *testing.T) {
 }
 
 // TestPostgresStore_PlanPrices: a plan's prices round-trip with their
-// shapes (a graduated price's open last tier stays null), list in creation
-// order, resolve in claim order (the most labels first), and are invisible
-// to another tenant, with no tenant filter in the query: row-level security
-// filters them.
+// rates and labels, list in creation order, resolve in claim order (the
+// most labels first), and are invisible to another tenant, with no tenant
+// filter in the query: row-level security filters them.
 func TestPostgresStore_PlanPrices(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	store := pricing.NewPostgresStore(db)
@@ -112,13 +111,10 @@ func TestPostgresStore_PlanPrices(t *testing.T) {
 	if err != nil {
 		t.Fatalf("meter: %v", err)
 	}
-	upTo := int64(1000)
 	shapes := []pricing.PriceChange{
-		{Op: pricing.PriceAdd, MeterID: meter.ID, Shape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.RequireFromString("0.0003")}},
-		{Op: pricing.PriceAdd, MeterID: meter.ID, Match: map[string]string{"model": "a"}, Shape: domain.PriceShape{Mode: domain.PricingGraduated, Tiers: []domain.RatingTier{
-			{UpTo: &upTo, UnitAmountCents: decimal.Zero}, {UpTo: nil, UnitAmountCents: decimal.NewFromInt(2)},
-		}}},
-		{Op: pricing.PriceAdd, MeterID: meter.ID, Match: map[string]string{"model": "a", "token_type": "input"}, Shape: domain.PriceShape{Mode: domain.PricingPackage, PackageSize: 1000, PackageAmountCents: decimal.RequireFromString("0.2")}},
+		{Op: pricing.PriceAdd, MeterID: meter.ID, Shape: domain.PriceShape{UnitAmountCents: decimal.RequireFromString("0.0003")}},
+		{Op: pricing.PriceAdd, MeterID: meter.ID, Match: map[string]string{"model": "a"}, Shape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(2)}},
+		{Op: pricing.PriceAdd, MeterID: meter.ID, Match: map[string]string{"model": "a", "token_type": "input"}, Shape: domain.PriceShape{UnitAmountCents: decimal.RequireFromString("0.2")}},
 	}
 	plan, prices, err := store.CreatePlanWithPrices(ctx, tenantID, domain.Plan{
 		Code: "pro", Name: "Pro", Currency: "USD", Status: domain.PlanActive,
@@ -139,13 +135,10 @@ func TestPostgresStore_PlanPrices(t *testing.T) {
 		t.Fatalf("listed %+v, want the three in creation order", got)
 	}
 	if !got[0].UnitAmountCents.Equal(decimal.RequireFromString("0.0003")) || len(got[0].DimensionMatch) != 0 {
-		t.Errorf("per_unit price = %+v", got[0])
+		t.Errorf("first price = %+v", got[0])
 	}
-	if len(got[1].Tiers) != 2 || got[1].Tiers[0].UpTo == nil || *got[1].Tiers[0].UpTo != 1000 || got[1].Tiers[1].UpTo != nil {
-		t.Errorf("graduated tiers = %+v, want up_to 1000 then null", got[1].Tiers)
-	}
-	if got[2].PackageSize != 1000 || !got[2].PackageAmountCents.Equal(decimal.RequireFromString("0.2")) || got[2].DimensionMatch["token_type"] != "input" {
-		t.Errorf("package price = %+v", got[2])
+	if !got[2].UnitAmountCents.Equal(decimal.RequireFromString("0.2")) || got[2].DimensionMatch["token_type"] != "input" {
+		t.Errorf("third price = %+v", got[2])
 	}
 
 	at, err := store.PlanPricesAt(ctx, tenantID, plan.ID, time.Now().UTC())

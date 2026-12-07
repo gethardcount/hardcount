@@ -157,9 +157,8 @@ type CustomerUsagePrice struct {
 	Quantity       decimal.Decimal   `json:"quantity"`
 	AmountCents    int64             `json:"amount_cents"`
 	// UnitAmountDecimal is the per-unit price to display (decimal cents): the
-	// configured rate for per_unit, else the effective amount÷qty — the SAME
-	// value the invoice line shows (ADR-054, via
-	// domain.DisplayUnitAmountDecimalFor).
+	// price's rate, the same value the invoice line shows (ADR-054), or the
+	// effective amount÷qty when its windows were priced at different rates.
 	UnitAmountDecimal *string `json:"unit_amount_decimal,omitempty"`
 	// NoPrice marks the usage no price of the plan took: billing bills
 	// nothing for it. Surfaced as a row so a mislabeled dimension value (the
@@ -514,9 +513,9 @@ func (s *CustomerUsageService) composeMeters(ctx context.Context, tenantID strin
 	return out, warnings, nil
 }
 
-// unitAmountOf is the display rate of one price row: the rate the rater
-// stamped when every window of it agrees (a per_unit price's configured
-// rate), else the effective amount over the quantity.
+// unitAmountOf is the display rate of one price row: the price's rate when
+// every window of it was priced at the same one, else the effective amount
+// over the quantity.
 func unitAmountOf(rows []domain.RatedUsage, planID, priceID string, amount int64, qty decimal.Decimal) string {
 	var rate *decimal.Decimal
 	for _, r := range rows {

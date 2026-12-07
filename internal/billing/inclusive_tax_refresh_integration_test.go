@@ -217,9 +217,9 @@ func newRefreshRig(t *testing.T, db *postgres.DB, name string, inclusive bool, r
 	plan, _, err := pricingSvc.CreatePlan(ctx, tenantID, pricing.CreatePlanInput{
 		Code: "pro-incl", Name: "Pro", Currency: "USD",
 		Prices: []pricing.PriceInput{
-			{MeterID: seats.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}},
-			{MeterID: calls.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(1)}},
-			{MeterID: included.ID, PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.Zero}},
+			{MeterID: seats.ID, PriceShape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(1)}},
+			{MeterID: calls.ID, PriceShape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(1)}},
+			{MeterID: included.ID, PriceShape: domain.PriceShape{UnitAmountCents: decimal.Zero}},
 		},
 	})
 	if err != nil {

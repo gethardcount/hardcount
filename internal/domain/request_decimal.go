@@ -27,9 +27,8 @@ type DecimalLimits struct {
 var (
 	// QuantityLimits fit the NUMERIC(38,12) usage quantity columns.
 	QuantityLimits = DecimalLimits{IntDigits: 26, Scale: 12}
-	// rateLimits bound a price amount in cents: a per-unit rate, a tier
-	// rate or a package amount. A rate under 10^18 cents prices one unit
-	// (or one package) inside int64 cents, the type every invoice amount
+	// rateLimits bound a price's rate in cents. A rate under 10^18 cents
+	// prices one unit inside int64 cents, the type every invoice amount
 	// is held in. The 12 places are Stripe's unit_amount_decimal precision.
 	// The limit does not bound what a rate bills. Rate × quantity, the
 	// invoice's sum and its total with tax are each refused with
@@ -71,10 +70,9 @@ func CheckDecimal(field string, d decimal.Decimal, lim DecimalLimits) (decimal.D
 	return d, nil
 }
 
-// CheckRate checks a price amount in cents (a plan price's unit_amount_cents,
-// tier unit_amount_cents and package_amount_cents): inside rateLimits and 0
-// or more. A negative rate is a discount written the wrong way. Credits are
-// the discount primitive (ADR-039).
+// CheckRate checks a price's rate in cents, unit_amount_cents: inside
+// rateLimits and 0 or more. A negative rate is a discount written the
+// wrong way. Credits are the discount primitive (ADR-039).
 func CheckRate(field string, d decimal.Decimal) (decimal.Decimal, error) {
 	d, err := CheckDecimal(field, d, rateLimits)
 	if err != nil {

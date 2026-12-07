@@ -55,9 +55,12 @@ import (
 // anthropic_style 14.1.0 and openai_style 12.1.0 on 2026-12-06: the
 // descriptions say every recipe takes a markup_percent. A MINOR bump: with
 // no markup the prices are unchanged.
+// anthropic_style 15.0.0 and openai_style 13.0.0 on 2026-12-07: every price
+// bills per unit, so a recipe's price has no `mode`, and parseRecipe refuses
+// one. Prices are unchanged.
 var pinnedCatalog = map[string]string{
-	"anthropic_style@14.1.0": "5a2c785bfc5902ed40a4c7018276878d8b03a1cc01f3712ca22468ffb25893e2",
-	"openai_style@12.1.0":    "4890a0556ab49b6fb7576ee3a391e06e85585e39f322860d177feee89529a722",
+	"anthropic_style@15.0.0": "64430de0d909e31478ce5cccd9477fae29557a04203fe018d227d1c5a85328ab",
+	"openai_style@13.0.0":    "9eb35c5cc9ecb55b2878e48d8d327e3d405ad72a03f881e0d83f86395b5be926",
 }
 
 // TestRecipeCatalog_VersionMovesWithContent asserts every embedded recipe's

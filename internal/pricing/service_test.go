@@ -75,7 +75,7 @@ func TestCreatePlan(t *testing.T) {
 func TestCreatePlan_PricesChecked(t *testing.T) {
 	ctx := context.Background()
 	one := decimal.NewFromInt(1)
-	perUnit := domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: one}
+	perUnit := domain.PriceShape{UnitAmountCents: one}
 	long := strings.Repeat("k", 101)
 	tooMany := map[string]string{}
 	for i := 0; i < 17; i++ {
@@ -91,9 +91,7 @@ func TestCreatePlan_PricesChecked(t *testing.T) {
 		{"an empty value", "prices[1].dimension_match", PriceInput{MeterID: "m", DimensionMatch: map[string]string{"model": ""}, PriceShape: perUnit}},
 		{"a 101-character name", "prices[1].dimension_match", PriceInput{MeterID: "m", DimensionMatch: map[string]string{long: "v"}, PriceShape: perUnit}},
 		{"a 101-character value", "prices[1].dimension_match", PriceInput{MeterID: "m", DimensionMatch: map[string]string{"model": long}, PriceShape: perUnit}},
-		{"an unknown mode", "prices[1].mode", PriceInput{MeterID: "m", PriceShape: domain.PriceShape{Mode: "flat", UnitAmountCents: one}}},
-		{"a negative rate", "prices[1].unit_amount_cents", PriceInput{MeterID: "m", PriceShape: domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(-1)}}},
-		{"a package of size 0", "prices[1].package_size", PriceInput{MeterID: "m", PriceShape: domain.PriceShape{Mode: domain.PricingPackage, PackageAmountCents: one}}},
+		{"a negative rate", "prices[1].unit_amount_cents", PriceInput{MeterID: "m", PriceShape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(-1)}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := newMemStore()
@@ -122,24 +120,17 @@ func TestCreatePlan_PricesChecked(t *testing.T) {
 	}
 }
 
-// Zero rates are legal: a free dimension, or an included allowance ("first
-// 1M tokens free, then $2/M", a $0 first graduated tier). Negative rates
-// are refused: a discount is a credit (ADR-039).
+// A zero rate is legal: a free dimension. A negative rate is refused: a
+// discount is a credit (ADR-039).
 func TestAddPrice_ZeroRatesAllowedNegativeRefused(t *testing.T) {
 	ctx := context.Background()
-	upTo := int64(1_000_000)
 	for _, tc := range []struct {
 		name  string
 		shape domain.PriceShape
 		ok    bool
 	}{
-		{"a free per_unit price", domain.PriceShape{Mode: domain.PricingPerUnit}, true},
-		{"a free first tier", domain.PriceShape{Mode: domain.PricingGraduated, Tiers: []domain.RatingTier{
-			{UpTo: &upTo, UnitAmountCents: decimal.Zero}, {UpTo: nil, UnitAmountCents: decimal.RequireFromString("0.0002")},
-		}}, true},
-		{"a free package", domain.PriceShape{Mode: domain.PricingPackage, PackageSize: 1000}, true},
-		{"a negative per_unit rate", domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(-1)}, false},
-		{"a negative tier", domain.PriceShape{Mode: domain.PricingGraduated, Tiers: []domain.RatingTier{{UpTo: nil, UnitAmountCents: decimal.NewFromInt(-1)}}}, false},
+		{"a free price", domain.PriceShape{}, true},
+		{"a negative rate", domain.PriceShape{UnitAmountCents: decimal.NewFromInt(-1)}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := newMemStore()
@@ -165,17 +156,14 @@ func TestEditPrice_CheckedBeforeTheStore(t *testing.T) {
 	store := newMemStore()
 	plan, price := seedPlanWithPrice(store, "t")
 	svc := NewService(store)
-	upTo := int64(100)
-	if _, err := svc.EditPrice(ctx, "t", plan.ID, price.ID, domain.PriceShape{Mode: domain.PricingGraduated, Tiers: []domain.RatingTier{
-		{UpTo: &upTo, UnitAmountCents: decimal.NewFromInt(1)},
-	}}); errs.Field(err) != "tiers" {
-		t.Fatalf("a bounded last tier: %v, want a refusal on tiers", err)
+	if _, err := svc.EditPrice(ctx, "t", plan.ID, price.ID, domain.PriceShape{UnitAmountCents: decimal.NewFromInt(-1)}); errs.Field(err) != "unit_amount_cents" {
+		t.Fatalf("a negative rate: %v, want a refusal on unit_amount_cents", err)
 	}
 	if len(store.writes) != 0 {
 		t.Fatal("a refused edit reached the store")
 	}
 	store.used[plan.ID] = true
-	pw, err := svc.EditPrice(ctx, "t", plan.ID, price.ID, domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(3)})
+	pw, err := svc.EditPrice(ctx, "t", plan.ID, price.ID, domain.PriceShape{UnitAmountCents: decimal.NewFromInt(3)})
 	if err != nil {
 		t.Fatalf("edit: %v", err)
 	}

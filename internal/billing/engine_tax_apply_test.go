@@ -430,7 +430,7 @@ func TestRunCycle_TaxErrorAbortsBeforeInvoiceAndCycleAdvance(t *testing.T) {
 			"mtr_api": {ID: "mtr_api", Name: "API Calls", Unit: "calls"},
 		},
 		prices: map[string][]domain.PlanPrice{
-			"pln_1": {priceOf("prc_api", "mtr_api", domain.PriceShape{Mode: domain.PricingPerUnit, UnitAmountCents: decimal.NewFromInt(100)})},
+			"pln_1": {priceOf("prc_api", "mtr_api", domain.PriceShape{UnitAmountCents: decimal.NewFromInt(100)})},
 		},
 	}
 
