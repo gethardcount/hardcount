@@ -91,9 +91,7 @@ event, they would bill it wrong by the amount of this fix.
      - For example: usage 100, a correction of -150, and the row shows
        -50. Credit 50 units.
      - If the invoice is still unpaid, the next billing run pays it from
-       that credit. To give the money back instead, refund it in Stripe:
-       Hardcount records the refund as a credit note
-       ([A refund made in Stripe](refund-made-in-stripe.md)).
+       that credit.
   2. For each price you credited, [send an event](#send-the-matching-event)
      of the quantity you credited. The period's stored usage for that
      price is then what its invoice billed.
@@ -130,8 +128,8 @@ time.
 
 ## Verify
 
-The credit note is issued on the earlier invoice, and the customer's
-balance or refund shows it. For a correction sent by mistake, the
+The grant, with a description that names the earlier invoice, is in the
+customer's credit balance. For a correction sent by mistake, the
 late-usage one-off invoice is `finalized` or `paid`. Either way, the
 event from [Send the matching event](#send-the-matching-event) is in the
 Check's event list.

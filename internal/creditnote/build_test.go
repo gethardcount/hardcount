@@ -28,7 +28,7 @@ func TestCreate_RefusesANoteWithoutARefund(t *testing.T) {
 		if !errors.Is(err, errs.ErrValidation) || errs.Field(err) != "stripe_refund_id" {
 			t.Fatalf("%s: err = %v, want 422 on stripe_refund_id", name, err)
 		}
-		for _, want := range []string{"commit_relief", "POST /v1/credits/grant", "void it"} {
+		for _, want := range []string{"commit_relief", "POST /v1/credits/grant", "void it", "refund it in Stripe"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("%s: message %q does not name %q", name, err.Error(), want)
 			}

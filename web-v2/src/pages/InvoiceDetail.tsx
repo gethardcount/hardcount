@@ -421,8 +421,9 @@ export default function InvoiceDetailPage() {
     if (invoice?.subscription_id) {
       queryClient.invalidateQueries({ queryKey: ['subscription-invoices', invoice.subscription_id] })
     }
-    // Credits issued from this page land on the customer's balance —
-    // refresh every balance-bearing family too (2026-07-21 audit).
+    // A void or a refund of unused credit from this page moves the
+    // customer's balance, so every balance-bearing family is refreshed too
+    // (2026-07-21 audit).
     invalidateMoneySurfaces(queryClient, { customerId: invoice?.customer_id, invoiceId: id })
   }
 
@@ -725,8 +726,9 @@ export default function InvoiceDetailPage() {
                    drives the invoice toward a terminal state.
                 2. Customer-facing (Email, Copy Link, Rotate) —
                    surfaces or sends to the customer.
-                3. Document (Preview PDF, Download PDF, Issue Credit) —
-                   reference + bookkeeping actions.
+                3. Document (Preview PDF, Download PDF, Refund unused
+                   credit on a paid top-up) — reference + bookkeeping
+                   actions.
                 4. Destructive (Void) — last, separated.
 
               The menu always renders (even on draft where most rows

@@ -238,6 +238,7 @@ export default function CreditNotesPage() {
             <CardContent className="px-5 py-4">
               <p className="text-xs font-medium text-muted-foreground">Total credited</p>
               <p className="text-xl font-semibold text-foreground mt-1 tabular-nums">{stats.total}</p>
+              {stats.credited && <p className="text-xs mt-0.5 text-muted-foreground">{stats.credited} added to balances</p>}
             </CardContent>
           </Card>
           <Card>
@@ -255,8 +256,8 @@ export default function CreditNotesPage() {
           </Card>
           <Card>
             <CardContent className="px-5 py-4">
-              <p className="text-xs font-medium text-muted-foreground">Applied to Balance</p>
-              <p className="text-xl font-semibold text-success-foreground mt-1 tabular-nums">{stats.credited}</p>
+              <p className="text-xs font-medium text-muted-foreground">Returned another way</p>
+              <p className="text-xl font-semibold text-foreground mt-1 tabular-nums">{stats.returnedAnotherWay}</p>
             </CardContent>
           </Card>
           <Card>

@@ -101,8 +101,9 @@ Hardcount cannot answer.
 
 ### Migration 00281: credit notes only record refunds
 
-A credit note no longer lowers what an invoice asks for, adds credit to a
-customer's balance or refunds a card. **Each of those has another way now:**
+A credit note no longer lowers what an invoice asks for or adds credit to a
+customer's balance, and you can no longer make one that refunds the card of
+an invoice that is not a top-up. **Each of those has another way now:**
 
 - **A usage invoice that billed too much:** give the customer the amount as
   credit, with **Grant credit** on the customer's page or
@@ -150,6 +151,11 @@ v0.12.0 under **Credit notes** and issue it or void it. A draft with a
 `stripe_refund_id`, or a `refund_status` of `succeeded`, already refunded the
 card: issue it, which sends no second refund. Void refuses it. When the query
 shows no rows, upgrade.
+
+**There is no statement to fix a draft by hand.** A status changed in SQL
+skips what issuing or voiding does: the credit or lower amount due a draft
+gives, its tax reversal, and the refund limit that a draft with a refund
+already made still counts.
 
 **If the upgrade stopped here,** with `migration 00281 ends draft credit
 notes, and these are drafts`, it changed nothing, and the migrations before

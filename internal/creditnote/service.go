@@ -64,12 +64,9 @@ func createdMetadata(cn domain.CreditNote, inv domain.Invoice) map[string]any {
 // InvoiceReader reads invoice data for credit note validation.
 type InvoiceReader interface {
 	Get(ctx context.Context, tenantID, id string) (domain.Invoice, error)
-	ListLineItems(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceLineItem, error)
-	// GetTx and ListLineItemsTx read on the caller's transaction, with no
-	// lock. create uses them when it writes on a caller's transaction (a
-	// note that records a refund made in Stripe), so that transaction needs
-	// no second connection while it holds its locks (ADR-139).
-	GetTx(ctx context.Context, tx *sql.Tx, tenantID, id string) (domain.Invoice, error)
+	// ListLineItemsTx reads on the caller's transaction, with no lock. The
+	// linked create checks its lines with it, so that transaction needs no
+	// second connection while it holds its locks (ADR-139).
 	ListLineItemsTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string) ([]domain.InvoiceLineItem, error)
 	// LockForCreditNoteTx locks the invoice row on a note's issuing tx and
 	// returns it as it is under the lock; the issue decides from that row.
@@ -159,9 +156,10 @@ func (e *refundStillUnknownError) OperatorSafeMessage() string {
 }
 func (e *refundStillUnknownError) OperatorErrorCode() string { return "payment_outcome_unknown" }
 
-// issueRefundKey is the idempotency key of Issue's refund request. Issue
-// sends no other, so RetryRefund resends it for a note whose refund leg has
-// no recorded outcome.
+// issueRefundKey is the idempotency key of a note's first refund request,
+// sent once its issue commits (runPostIssueExternalLegs). That leg sends no
+// other, so RetryRefund resends it for a note whose refund has no recorded
+// outcome.
 func issueRefundKey(creditNoteID string) string { return "hardcount_cn_" + creditNoteID }
 
 // The two lines for a refund that failed: Stripe refused it, or Stripe ran
@@ -213,11 +211,12 @@ type TopupGrant struct {
 }
 
 // TaxReverser issues a reversal of the invoice's committed tax transaction.
-// Called from Issue when the invoice has a non-empty TaxTransactionID. The
-// implementation (billing.Engine.ReverseTax) sends the reversal to the
-// provider that made the transaction, Stripe Tax, whatever provider the
-// tenant has selected since. Optional — when nil, Issue proceeds without
-// reversing upstream tax (for tests; production always wires it).
+// Called once a note is issued, when the invoice has a non-empty
+// TaxTransactionID. The implementation (billing.Engine.ReverseTax) sends the
+// reversal to the provider that made the transaction, Stripe Tax, whatever
+// provider the tenant has selected since. Optional — when nil, notes are
+// issued without reversing upstream tax (for tests; production always wires
+// it).
 type TaxReverser interface {
 	ReverseTax(ctx context.Context, tenantID string, req tax.ReversalRequest) (*tax.ReversalResult, error)
 }
@@ -316,7 +315,7 @@ func (s *Service) MustRecordTopupReturns() {
 
 // SetTaxReverser wires the billing engine (or test stub) that issues
 // upstream tax reversals when a credit note is issued. Optional — when
-// unset, Issue skips the reversal step and logs.
+// unset, the reversal step is skipped.
 func (s *Service) SetTaxReverser(tr TaxReverser) {
 	s.taxRev = tr
 }
@@ -359,7 +358,7 @@ type CreditLineInput struct {
 // errNoteNeedsARefund refuses a create with no refund to record. A credit
 // note no longer lowers what an invoice asks for or adds to the credit
 // balance; the message names what does each.
-const errNoteNeedsARefund = "send the id of a refund made in Stripe to record it as a credit note, or a commit_relief block to refund a top-up's unused credit. To give a customer credit, grant it (POST /v1/credits/grant); to correct an invoice that is not paid, void it and create a new one."
+const errNoteNeedsARefund = "send the id of a refund made in Stripe to record it as a credit note, or a commit_relief block to refund a top-up's unused credit. To give a customer credit, grant it (POST /v1/credits/grant); to correct an invoice that is not paid, void it and create a new one; to refund a paid invoice, refund it in Stripe, which Hardcount records as a credit note."
 
 // Create records a refund made in Stripe outside Hardcount as a credit note
 // on the paid invoice it refunded, issued in the transaction that creates
@@ -692,82 +691,39 @@ func buildCreditNote(input CreateInput, inv domain.Invoice, subtotal, existingTo
 		netSubtotal = subtotal - taxAmount
 	}
 
-	// Three-channel allocation (Stripe + Lago shape, verified
-	// 2026-05-24). The operator allocates the CN total across:
-	//   refund_amount_cents     → Stripe refund to the original PM
-	//   credit_amount_cents     → restored to customer's credit balance
-	//   out_of_band_amount_cents → handled externally (cash, ACH,
-	//                              manual adjustment); audit-trail only
-	// The three values must sum to subtotal. New integrations should
-	// set the explicit fields. The legacy RefundType ("refund" |
-	// "credit") is honored when the new fields are all zero — the
-	// equivalent single-channel allocation is filled in.
-	//
-	// Refund cap: refund_amount_cents ≤ AmountPaidCents − already
-	// refunded by prior CNs. Hardcount cannot push more cash back to
-	// the PM than the customer actually paid via card.
-	//
-	// Default when paid invoice + all three zero + no legacy
-	// RefundType: full credit to balance (safest — no cash
-	// movement, restorable later).
-	var refundAmount, creditAmount, outOfBandAmount int64
-	if inv.Status == domain.InvoicePaid {
-		refundAmount = input.RefundAmountCents
-		creditAmount = input.CreditAmountCents
-		outOfBandAmount = input.OutOfBandAmountCents
-
-		// Legacy compatibility: if the caller used the old
-		// RefundType field and left all three explicit amounts
-		// zero, translate into the equivalent single-channel
-		// allocation. Removes the field's surface area without
-		// breaking existing SDK callers mid-flight.
-		if refundAmount == 0 && creditAmount == 0 && outOfBandAmount == 0 {
-			switch input.RefundType {
-			case "refund":
-				refundAmount = subtotal
-			case "credit", "":
-				creditAmount = subtotal
-			}
-		}
-
-		if refundAmount < 0 || creditAmount < 0 || outOfBandAmount < 0 {
-			return domain.CreditNote{}, errs.Invalid("allocation", "refund_amount_cents, credit_amount_cents, and out_of_band_amount_cents must all be ≥ 0")
-		}
-		// The three are each >= 0 (checked above); their sum is checked too.
-		allocated, aerr := domain.SumCents(refundAmount, creditAmount)
-		if aerr == nil {
-			allocated, aerr = domain.SumCents(allocated, outOfBandAmount)
-		}
-		if aerr != nil {
-			return domain.CreditNote{}, errs.Invalid("allocation", fmt.Sprintf(
-				"refund_amount_cents + credit_amount_cents + out_of_band_amount_cents must equal credit note total %s",
-				moneyText(subtotal, inv.Currency)))
-		}
-		if allocated != subtotal {
-			return domain.CreditNote{}, errs.Invalid("allocation", fmt.Sprintf(
-				"refund_amount_cents (%s) + credit_amount_cents (%s) + out_of_band_amount_cents (%s) = %s, must equal credit note total %s",
-				moneyText(refundAmount, inv.Currency), moneyText(creditAmount, inv.Currency), moneyText(outOfBandAmount, inv.Currency),
-				moneyText(allocated, inv.Currency), moneyText(subtotal, inv.Currency)))
-		}
-
+	// Allocation (ADR-038, amended 2026-12-07). Every note now records a
+	// refund made in Stripe on a paid invoice, so its total splits between
+	// refund_amount_cents (that refund, to the card) and
+	// out_of_band_amount_cents (money returned another way).
+	// credit_amount_cents is summed too, so a caller that sends one is
+	// refused unless the parts still add up; the callers send 0. The parts
+	// must each be 0 or more and add up to the total, and the card part must
+	// fit what the card has left (cardRoom): Stripe refuses an over-refund
+	// too (`amount_too_large`), but only after the note exists.
+	refundAmount, creditAmount, outOfBandAmount := input.RefundAmountCents, input.CreditAmountCents, input.OutOfBandAmountCents
+	if refundAmount < 0 || creditAmount < 0 || outOfBandAmount < 0 {
+		return domain.CreditNote{}, errs.Invalid("allocation", "refund_amount_cents, credit_amount_cents, and out_of_band_amount_cents must all be ≥ 0")
+	}
+	allocated, aerr := domain.SumCents(refundAmount, creditAmount)
+	if aerr == nil {
+		allocated, aerr = domain.SumCents(allocated, outOfBandAmount)
+	}
+	if aerr != nil {
+		return domain.CreditNote{}, errs.Invalid("allocation", fmt.Sprintf(
+			"refund_amount_cents + credit_amount_cents + out_of_band_amount_cents must equal credit note total %s",
+			moneyText(subtotal, inv.Currency)))
+	}
+	if allocated != subtotal {
+		return domain.CreditNote{}, errs.Invalid("allocation", fmt.Sprintf(
+			"refund_amount_cents (%s) + credit_amount_cents (%s) + out_of_band_amount_cents (%s) = %s, must equal credit note total %s",
+			moneyText(refundAmount, inv.Currency), moneyText(creditAmount, inv.Currency), moneyText(outOfBandAmount, inv.Currency),
+			moneyText(allocated, inv.Currency), moneyText(subtotal, inv.Currency)))
+	}
+	if refundAmount > card.refundable {
 		money := func(cents int64) string { return moneyText(cents, inv.Currency) }
-		// Card refund cap: no more to the card than it has left (cardRoom).
-		// Stripe refuses an over-refund too (`amount_too_large`), but only
-		// after the note exists.
-		if refundAmount > card.refundable {
-			// With no card behind the payment (offline, credits) the over-cap
-			// wording ("exceeds 0.00 paid via card") would misdescribe the
-			// cause. Name the rail instead — the operator's fix is to
-			// re-route the money, not to lower it.
-			if !inv.HasCardPayment() {
-				return domain.CreditNote{}, errs.Invalid("refund_amount_cents", fmt.Sprintf(
-					"this invoice was not paid by card, so there is no card to refund (%s requested) — route the amount to out_of_band_amount_cents.",
-					money(refundAmount)))
-			}
-			return domain.CreditNote{}, errs.Invalid("refund_amount_cents", fmt.Sprintf(
-				"refund amount (%s) exceeds payment-method refundable (%s) — %s paid via card, %s already refunded by credit notes, %s by refunds made in Stripe that no credit note holds. Reduce refund_amount_cents and route the rest to out_of_band_amount_cents.",
-				money(refundAmount), money(card.refundable), money(inv.AmountPaidCents), money(card.NotesCents), money(card.StripeCents)))
-		}
+		return domain.CreditNote{}, errs.Invalid("refund_amount_cents", fmt.Sprintf(
+			"refund amount (%s) exceeds payment-method refundable (%s) — %s paid via card, %s already refunded by credit notes, %s by refunds made in Stripe that no credit note holds. Reduce refund_amount_cents and route the rest to out_of_band_amount_cents.",
+			money(refundAmount), money(card.refundable), money(inv.AmountPaidCents), money(card.NotesCents), money(card.StripeCents)))
 	}
 
 	return domain.CreditNote{
@@ -1397,32 +1353,15 @@ func (s *Service) Stats(ctx context.Context, tenantID string) (Stats, error) {
 
 // IssuedCreditedCents sums the ISSUED credit notes against an invoice — the
 // ones whose tax reversal is filed under their own reference. A void reverses
-// the rest of the invoice's tax, so a draft must not be counted: it reverses
-// nothing and is voided when it next meets the voided invoice (the orphan
-// guard in Issue). Counting it under-reversed the tenant's output tax by its
-// share.
+// the rest of the invoice's tax, so a note that was never issued, which
+// reversed nothing, is not counted: counting it would under-reverse the
+// tenant's output tax by its share.
 func (s *Service) IssuedCreditedCents(ctx context.Context, tenantID, invoiceID string) (int64, error) {
 	sums, err := s.store.InvoiceSums(ctx, tenantID, invoiceID)
 	if err != nil {
 		return 0, err
 	}
 	return sums.IssuedCents, nil
-}
-
-// emitIssuedTx writes the credit_note.issued audit row on the issuing tx,
-// on the CAS-won path only (ADR-090).
-func (s *Service) emitIssuedTx(ctx context.Context, tx *sql.Tx, cn domain.CreditNote, dueReduced, creditsReturned int64, settled bool) error {
-	// ADR-090 in-tx emission — rides the coordinator tx with the CAS and
-	// the internal effect, and only on the CAS-won path (lost CAS, defers,
-	// and orphan-void produce no new issue fact). One canonical row for
-	// every issue.
-	return s.auditIssuedTx(ctx, tx, cn, map[string]any{
-		"refund_amount_cents":      cn.RefundAmountCents,
-		"credit_amount_cents":      cn.CreditAmountCents,
-		"amount_due_reduced_cents": dueReduced,
-		"credits_returned_cents":   creditsReturned,
-		"marked_invoice_paid":      settled, // the invoice's paid row names this note
-	})
 }
 
 // auditIssuedTx writes the credit_note.issued audit row on tx, the one
@@ -1557,7 +1496,7 @@ func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID, id str
 			}
 			if err := s.store.UpdateRefundStatusAudited(wctx, tenantID, id, RefundStatusWrite{Status: cn.RefundStatus, StripeRefundID: cn.StripeRefundID, ExpectedPriorRefundID: "", UnknownKey: unknownKey}, emit); err != nil {
 				// The note is issued (committed) and the refund leg already ran, so
-				// failing Issue now would only confuse its callers. The row stays
+				// failing the request now would only confuse its callers. The row stays
 				// refund_status='none' with a refund amount, which the needs-attention
 				// list surfaces after an hour; RetryRefund then adopts the refund
 				// Stripe minted (metadata search) instead of creating a second one.
@@ -1619,7 +1558,7 @@ func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID, id str
 // RetryRefund re-attempts the Stripe refund for an already-issued
 // credit note whose refund_status landed at `failed` (Stripe refused),
 // `unknown` (Stripe gave no clear answer, #965) or `pending` (no refunder
-// configured / no PI at Issue time, e.g. Stripe was wired up
+// configured / no PI at issue time, e.g. Stripe was wired up
 // afterwards). The credit-note itself stays issued — only the Stripe-
 // refund leg retries.
 //
@@ -1634,7 +1573,7 @@ func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID, id str
 // before any create (see the numbered contract below). The key moves
 // only after an outcome is recorded: from `unknown`, the retry resends
 // the unclear request under its own key (refund_unknown_key); from
-// `none`, it resends Issue's request (hardcount_cn_<id>).
+// `none`, it resends the first request (hardcount_cn_<id>).
 //
 // Rejects when:
 //   - CN status != issued (a draft or a voided note has no refund to send)
@@ -1668,12 +1607,12 @@ func (s *Service) RetryRefund(ctx context.Context, tenantID, id string) (domain.
 		}
 	case domain.RefundNone:
 		// An issued CN with a refund allocation but NO recorded outcome is
-		// the Issue-crash window: the external leg ran (or was about to)
+		// the issue-crash window: the external leg ran (or was about to)
 		// and the process died before the persist. The metadata search
 		// below recovers a minted refund; finding none, a create is the
 		// leg running for the first time. Refusing this state stranded the
 		// exact lost-response class the adoption machinery exists for.
-		// Issue's request may also still be running, so the create is a
+		// The first request may also still be running, so the create is a
 		// resend of it, under its key (see below).
 		if cn.RefundAmountCents <= 0 {
 			return domain.CreditNote{}, errs.InvalidState("credit-only credit note has no refund leg to retry")
@@ -1876,7 +1815,7 @@ func (s *Service) RetryRefund(ctx context.Context, tenantID, id string) (domain.
 	// The exceptions are `unknown` and `none`: no outcome was recorded for
 	// the last request, so the key must not move (money-path playbook, item
 	// 2). From `unknown` that request's key is stored; from `none` it is
-	// Issue's, the only key Issue sends. The search above finds the refund
+	// the first request's, issueRefundKey. The search above finds the refund
 	// once Stripe has made it; it cannot see one Stripe is still making,
 	// which Stripe's incident recovery can do later. Resending under the
 	// same key covers that: while the first request runs Stripe answers

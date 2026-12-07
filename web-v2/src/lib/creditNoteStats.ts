@@ -31,7 +31,11 @@ export interface CreditNoteStatFigures {
   refundPending: string | null
   /** Refund legs that failed, or null when there are none. */
   refundFailed: string | null
-  credited: string
+  /** Money returned another way (outside Stripe). */
+  returnedAnotherWay: string
+  /** Credit added to balances, which only notes from before migration 00281
+   * did, or null when there is none. */
+  credited: string | null
 }
 
 // creditNoteStatFigures words the server's totals for the page. Amounts in
@@ -53,7 +57,8 @@ export function creditNoteStatFigures(stats: CreditNoteStats): CreditNoteStatFig
     refunded: money('refunded_cents'),
     refundPending: text('refund_pending_cents'),
     refundFailed: text('refund_failed_cents'),
-    credited: money('credited_cents'),
+    returnedAnotherWay: money('out_of_band_cents'),
+    credited: text('credited_cents'),
   }
 }
 

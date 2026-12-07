@@ -227,19 +227,6 @@ func TestCreateAudit_SharedFate(t *testing.T) {
 	})
 }
 
-// staleReadStore hands Void's guard a stale snapshot of the credit note while
-// the real row has already moved on — the deterministic stand-in for a
-// concurrent Issue() landing between the guard read and the flip. Every other
-// method (including the CAS itself) goes to the real store.
-type staleReadStore struct {
-	creditnote.Store
-	stale domain.CreditNote
-}
-
-func (s staleReadStore) Get(_ context.Context, _, _ string) (domain.CreditNote, error) {
-	return s.stale, nil
-}
-
 // TestRetryRefundAudit_SharedFate pins the ADR-090 emission on POST
 // /v1/credit-notes/{id}/retry-refund — a MONEY path that re-fires a Stripe
 // refund. The row rides the refund-state persist and is gated on the state

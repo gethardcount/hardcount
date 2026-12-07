@@ -164,8 +164,8 @@ func (s *PostgresStore) LockInvoiceTx(ctx context.Context, tx *sql.Tx, tenantID,
 // insert's foreign-key check takes that row lock anyway, but only after the
 // tenant's number row; taking it here keeps one order for a note's writers:
 // the invoice row before the number row. FOR KEY SHARE does not conflict
-// with the FOR NO KEY UPDATE that Issue, the refund paths and the dispute
-// recorder take (ADR-061 amendment 2026-11-09). A missing row is left to the
+// with the FOR NO KEY UPDATE that a note's issue, the refund paths and the
+// dispute recorder take (ADR-061 amendment 2026-11-09). A missing row is left to the
 // insert's foreign-key check.
 func lockInvoiceForNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string) error {
 	if err := lockInvoiceTx(ctx, tx, tenantID, invoiceID); err != nil {
@@ -689,7 +689,7 @@ func (s *PostgresStore) stampIssuedPartiesTx(ctx context.Context, tx *sql.Tx, id
 // tx_xxx) returned by the tax provider, and clears tax_reversal_pending in the
 // same write: the reversal is recorded and no longer owed. Idempotency guard:
 // the credit note service checks for a non-empty value before calling
-// Provider.Reverse so a retried Issue does not create duplicate reversals.
+// Provider.Reverse so a retried reversal does not create duplicate reversals.
 func (s *PostgresStore) SetTaxTransaction(ctx context.Context, tenantID, id string, taxTransactionID string) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {

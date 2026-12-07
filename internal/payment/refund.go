@@ -259,7 +259,7 @@ func (r *StripeRefunder) ReadRefund(ctx context.Context, refundID string) (domai
 // hardcount_cn_id). Returns ("", "", nil) when none exists. This is the search
 // half of search-and-adopt (ADR-108's pattern, applied to refunds): it
 // recovers the lost-response shapes — a create that errored on the wire
-// after Stripe minted the refund, in either the original Issue leg (Hardcount
+// after Stripe minted the refund, in either the note's first refund leg (Hardcount
 // holds no id) or a later re-drive (Hardcount still holds a dead predecessor).
 //
 // Failed matches are deliberately NOT returned. Adopting a live twin is what

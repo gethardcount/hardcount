@@ -497,9 +497,6 @@ func (h *Handler) sendEmail(w http.ResponseWriter, r *http.Request) {
 	switch cn.Status {
 	case domain.CreditNoteIssued:
 		// sendable
-	case domain.CreditNoteDraft:
-		respond.Validation(w, r, "issue the credit note before sending — drafts are not final documents")
-		return
 	default:
 		respond.Validation(w, r, "a voided credit note cannot be sent")
 		return

@@ -500,8 +500,8 @@ func TestCommitRelief_PendingDrawSaysTheWayOut(t *testing.T) {
 }
 
 // TestCardRefundable_OneFigure: what can still go back to the card that paid
-// an invoice is one figure for an ordinary credit note's create, the
-// recorder of refunds made in Stripe and relief (the doctor check reads the
+// an invoice is one figure for the linked create, the recorder of refunds
+// made in Stripe and relief (the doctor check reads the
 // same SQL): what the card paid, less the card refunds of notes not voided,
 // failed ones too, and the refunds made in Stripe of that payment that no
 // note holds and that moved or may move money. A lost dispute is a guard on

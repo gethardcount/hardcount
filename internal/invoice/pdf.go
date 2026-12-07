@@ -857,7 +857,7 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 			// hosted invoice page's heading for the same notes
 			// (hostedinvoice.toViewCreditNotes). A CN is "completed" when at least
 			// one channel has settled — credit-balance and out-of-band
-			// are immediate at Issue time; the Stripe refund leg is
+			// are immediate at issue time; the Stripe refund leg is
 			// considered settled only on refund_status=succeeded so a
 			// pending/failed refund doesn't render as if it landed.
 			var completedCNs []CreditNoteInfo

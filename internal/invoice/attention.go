@@ -1155,7 +1155,7 @@ func classifyRefundedInStripe(inv domain.Invoice, r domain.InvoiceStripeRefund) 
 		record = "Check the payment in Stripe and record the difference in your own books, then dismiss it here."
 	case domain.StripeRefundReviewExceedsCreditable:
 		why = "the customer got back more than the invoice had left to credit, after a credit note that already gave part of it back another way"
-		record = "If that credit note's credit was not meant as well, take it back from the customer's balance; then dismiss the refund here."
+		record = "Check what that credit note gave back. If it was not meant as well, take it back from the customer; then dismiss the refund here."
 	default:
 		why = "Hardcount could not match it to the invoice"
 	}

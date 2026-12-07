@@ -310,7 +310,7 @@ A new refund or a dispute of a listed payment, made after you granted its credit
 
 ### Refunds not applied
 
-Each line names a refund made after the backup, of a payment the restored database holds. Hardcount made it for a credit note the restore lost, or someone made it in Stripe on an invoice reported to Stripe Tax. The invoice shows that money as refundable again: until you have handled the refund, issue no credit note that refunds its invoice. Handle each as [Refunds a restore's catch-up did not apply](runbook/restore-listed-refunds.md) says. Where that page has you record it in your own books only, the invoice keeps showing the amount as refundable.
+Each line names a refund made after the backup, of a payment the restored database holds. Hardcount made it for a credit note the restore lost, or someone made it in Stripe on an invoice reported to Stripe Tax. The invoice shows that money as refundable again: until you have handled the refund, make no other refund of its invoice. Handle each as [Refunds a restore's catch-up did not apply](runbook/restore-listed-refunds.md) says. Where that page has you record it in your own books only, the invoice keeps showing the amount as refundable.
 
 ### Events not applied
 

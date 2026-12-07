@@ -11,8 +11,8 @@ import (
 )
 
 // TestCreateCommitRelief_TopLevelSplitRefused: the relief's cash split lives
-// inside commit_relief. Sent at the top level (where an ordinary credit note
-// takes it) the split was ignored and the relief defaulted to a full card
+// inside commit_relief. Sent at the top level (where a linked note takes it)
+// the split was ignored and the relief defaulted to a full card
 // refund: after a lost dispute, the bank already returned the money, so the
 // customer would be paid back twice. The handler refuses each top-level split
 // field with a 422 naming it, before the service runs.

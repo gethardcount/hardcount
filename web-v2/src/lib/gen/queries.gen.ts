@@ -2837,7 +2837,8 @@ export const getCreateCreditNoteUrl = () => {
  * A body with neither is refused (`422`, `param` `stripe_refund_id`).
  * To give credit for usage billed too high, grant it
  * (`POST /v1/credits/grant`). To correct an unpaid invoice, void it
- * and make a new one. To refund a paid invoice, refund it in Stripe.
+ * and make a new one. To refund a paid invoice, refund it in Stripe,
+ * which Hardcount records as a credit note.
  * Nothing is emailed; send the note with
  * `POST /v1/credit-notes/{id}/send`.
  * @summary Create a credit note
@@ -5826,8 +5827,9 @@ export const getCancelSubscriptionUrl = (id: string,) => {
  * invoice for the usage in the part of the current period that has
  * been used. After the transaction commits, the final invoice is
  * collected. No invoice that already exists changes: an unpaid one
- * stays owed. To give money back,
- * issue a credit note.
+ * stays owed. To give money back, grant credit
+ * (`POST /v1/credits/grant`): a subscription's invoices are paid from
+ * credit.
  *
  * If a billing period has already ended, it is billed first, as the
  * billing run would bill it. The canceled subscription keeps its last `current_billing_period_*` and

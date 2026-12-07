@@ -225,8 +225,7 @@ func (s *Service) DocumentsRoom(ctx context.Context, tenantID string, inv domain
 // credit-note lock: the one figure every credit note's card refund fits
 // (domain.CardRefundsSQL). It checks that a refund fits, one already made in
 // Stripe included. lost says the bank won a dispute on the payment: a path
-// that sends a refund (relief's card leg, an ordinary note's, the refund
-// route, Retry refund) sends none then; a path that records one already made
+// that sends a refund (relief's card leg, Retry refund) sends none then; a path that records one already made
 // (the Stripe-refund recorder, the linked create) does.
 type cardRoom struct {
 	CardRefunds

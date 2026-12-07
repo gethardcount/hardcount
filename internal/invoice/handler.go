@@ -1603,7 +1603,8 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 	if inv.PaidAt != nil {
 		// A credit note that left nothing due marked the invoice paid when
 		// its issue row says so (ADR-061 amendment 2026-10-19): the paid row
-		// names it, and whoever issued it.
+		// names it, and whoever issued it. Only a note from before migration
+		// 00281 could.
 		var byNote *activity.Part
 		var byNoteActor *activity.Actor
 		for _, cn := range cns {
@@ -1648,7 +1649,7 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 		if cn.Status != domain.CreditNoteIssued || cn.IssuedAt == nil {
 			continue
 		}
-		// The issue row is written in the Issue transaction (ADR-090), so
+		// The issue row is written in the note's issuing transaction (ADR-090), so
 		// every issued note has one: it names who issued it. A failed card
 		// refund's provider reason is on its refund_status_changed row.
 		var issuedBy, markedBy *activity.Actor

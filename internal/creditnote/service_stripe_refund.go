@@ -766,10 +766,14 @@ func (s *Service) createAndIssueLinked(ctx context.Context, tenantID string, inp
 	if err != nil {
 		return domain.CreditNote{}, err
 	}
-	// The note sends nothing to the credit balance (checkLinkedStripeRefund),
-	// so issuing it grants nothing and changes no amount due; on a top-up it
+	// The issued audit row, on the note's transaction (ADR-090). The note
+	// sends nothing to the credit balance (checkLinkedStripeRefund), so
+	// issuing it grants nothing and changes no amount due; on a top-up it
 	// took its credit back on this transaction (issueCreatedTx).
-	if err := s.emitIssuedTx(ctx, tx, cn, 0, 0, false); err != nil {
+	if err := s.auditIssuedTx(ctx, tx, cn, map[string]any{
+		"refund_amount_cents": cn.RefundAmountCents,
+		"credit_amount_cents": cn.CreditAmountCents,
+	}); err != nil {
 		return domain.CreditNote{}, err
 	}
 	if err := tx.Commit(); err != nil {

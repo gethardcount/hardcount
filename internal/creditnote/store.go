@@ -92,7 +92,7 @@ type Store interface {
 	// flipped a row (ADR-090) — stale redeliveries record nothing.
 	ApplyRefundWebhookStatusAudited(ctx context.Context, tenantID, stripeRefundID string, status domain.RefundStatus, emit func(tx *sql.Tx, cn domain.CreditNote) error) error
 	// SetTaxTransaction persists the reversal transaction id returned by
-	// the tax provider at Issue time.
+	// the tax provider once the note is issued.
 	SetTaxTransaction(ctx context.Context, tenantID, id string, taxTransactionID string) error
 	// SetTaxReversalPending writes the tax-reversal marker on its own. Issuing
 	// sets it and SetTaxTransaction clears it; this is for the sweep to clear

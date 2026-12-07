@@ -169,8 +169,8 @@ The status tells you where the dispute is:
    record its payment as paid outside Hardcount
    (`POST /v1/invoices/{id}/record-payment`), since that money is back in
    your Stripe balance. A grant would give the credit with no price, so a
-   later refund could not work out its cash. On another invoice, undo the
-   loss in your own books. If you billed the customer again and they paid,
+   later refund could not work out its cash. On an invoice that is not a
+   top-up, undo the loss in your own books. If you billed the customer again and they paid,
    they have now paid twice: refund that invoice in Stripe, which Hardcount
    records as a credit note.
 

@@ -7,7 +7,6 @@ import { getCurrencySymbol } from '@/lib/api'
 import { NO_ANSWER_TITLE } from '@/lib/errorCopy'
 import { invalidateMoneySurfaces } from '@/lib/invalidateMoney'
 import { amountInputError, dollarsToWholeCents } from '@/lib/priceInput'
-import type { IssueCreditFailure } from '@/lib/actionOutcomes'
 import type { RetryKeys } from '@/lib/retryKeys'
 import {
   KEPT_BACK_LINE,
@@ -22,6 +21,7 @@ import {
   takesAllLine,
   unusedCreditLine,
   whereItGoes,
+  type RefundFailure,
 } from '@/lib/topupRefund'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { useSingleFlight } from '@/hooks/useSingleFlight'
@@ -48,7 +48,7 @@ export function RefundUnusedCreditDialog({ invoice, customerName, retryKeys, onC
 }) {
   const queryClient = useQueryClient()
   const [{ choice, partInput, movedToAll }, step] = useReducer(refundChoiceStep, { choice: 'all', partInput: '', movedToAll: false })
-  const [failure, setFailure] = useState<IssueCreditFailure | null>(null)
+  const [failure, setFailure] = useState<RefundFailure | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
   // A cleared amount is read at once, not after the pause.
