@@ -221,9 +221,6 @@ var (
 	// which the client shows the message under.
 	ErrValidation  = errors.New("validation error")
 	ErrUnavailable = errors.New("unavailable")
-	// ErrCardDeclined is the customer's card refusing a charge: the bank
-	// answered, and nothing was charged.
-	ErrCardDeclined = errors.New("card declined")
 )
 
 // CodeInvoiceBillingPeriodTaken says an invoice insert hit the

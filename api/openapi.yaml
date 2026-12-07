@@ -16501,10 +16501,11 @@ paths:
 
         A paid invoice sends the `invoice.paid` webhook event (and
         `payment.succeeded` for a card payment). A payment Stripe is still
-        processing answers 200 with `payment_status: processing`. A declined
-        card answers 402; the invoice's `payment_status` becomes `failed`,
-        `payment.failed` is sent and the customer is emailed. Check
-        `payment_status` on the returned invoice.
+        processing answers 200 with `payment_status: processing`: check
+        `payment_status` on the returned invoice. A declined card answers
+        402; the invoice's `payment_status` becomes `failed`,
+        `payment.failed` is sent and the customer is emailed, except for a
+        top-up.
 
         A top-up (`billing_reason` `topup`) is charged here while it is a
         draft. No credit balance is applied to it: it is what buys credit.
@@ -16593,9 +16594,9 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "402":
           description: |
-            The customer's card was declined, so nothing was charged. Code
-            `card_declined`: the message gives the bank's reason when Stripe
-            sent one. Code `authentication_required`: the bank wants the
+            The card did not pay, so nothing was charged. Code
+            `card_declined`: the bank declined it; the message gives the
+            reason when Stripe sent one. Code `authentication_required`: the bank wants the
             customer to confirm the payment, which a charge made without them
             can't do; send them the payment link, where they pay and confirm
             it. The answer is stored under the `Idempotency-Key`: the same key
@@ -16689,8 +16690,9 @@ paths:
         "502":
           description: |
             Stripe refused the charge request itself (code
-            `provider_error`), so nothing was charged. The message gives the
-            reason in plain words. Code `stripe_key_unusable`: Stripe refused this account's
+            `provider_error`), so nothing was charged. The message is a fixed
+            sentence; the invoice's `last_payment_error` gives Stripe's
+            reason. Code `stripe_key_unusable`: Stripe refused this account's
             API key, or none is connected for this mode; nothing was charged
             and the invoice is unchanged. Update the key under Settings →
             Payments, then retry. If Stripe refused the key while the payment

@@ -194,7 +194,7 @@ curl -s -X POST "$HARDCOUNT/v1/invoices/$UNPAID_ID/void" \
 
 **You see:** `{"status":"voided","invoice_number":""}`
 
-A charge on it afterwards is refused with `422`. A card payment that still
+A charge on it afterwards is refused with `409` `not_payable`. A card payment that still
 arrives is recorded as a payment on a voided invoice, which raises the
 `payment.received_on_voided_invoice` event and grants no credit. Refund that
 payment in Stripe: the customer paid for an offer you withdrew.
@@ -492,7 +492,7 @@ example after the customer adds a new one, collect the top-up with a new
 key: the handler's key keeps the first answer for 24 hours.
 
 **You see**, on a test server with no Stripe connected: the handler creates
-the top-up (`201`), and the charge answers `422` "customer has no payment
+the top-up (`201`), and the charge answers `409` "customer has no payment
 method set up". The top-up is a draft with `payment_status` `pending`, so
 the handler emails the payment link. That send answers `409`, because the
 payment page cannot take a card without Stripe, so the handler answers

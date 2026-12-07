@@ -917,9 +917,8 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 	// On the request's instant, as finalize's collect.
 	charged, err := h.charger.ChargeInvoiceNow(r.Context(), tenantID, inv, hold, ps.StripeCustomerID, ps.StripePaymentMethodID)
 	if err != nil {
-		// FromError answers a declined card 402 and any other Stripe
-		// refusal 502, with the error's OperatorSafeMessage: the reason in
-		// plain words, never Stripe's raw text (ADR-026).
+		// FromError answers a card error 402 and any other Stripe error
+		// 502, with the error's OperatorSafeMessage (ADR-026).
 		//
 		// Answer 503 when the charge stopped before its first request to
 		// Stripe: no card can have been charged, so Collect may be sent

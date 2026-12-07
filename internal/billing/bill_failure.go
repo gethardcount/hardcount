@@ -101,7 +101,7 @@ func billRetryWait(n int) (wait time.Duration, ok bool) {
 //
 // It does not implement errs.SafeMessageError on purpose. The helpers that
 // return it are shared with request paths (create, cancel), and the
-// HTTP responder turns any SafeMessageError into a 502 provider error.
+// HTTP responder turns a SafeMessageError into a 502 provider error.
 type billRefusal struct {
 	msg string
 	err error

@@ -101,15 +101,8 @@ func TestPaymentError_OperatorSafeMessage_UnknownPaymentReturnsGeneric(t *testin
 	}
 }
 
-// What Collect payment answers for each answer Stripe gives a confirm,
-// decoded by stripe-go and written by respond.FromError:
-//
-//   - a card error is 402 card_error, card_declined;
-//   - the bank asking the customer to confirm is 402 authentication_required;
-//   - a card error with no decline code gives Stripe's own sentence, or
-//     "Card was declined." when it has none;
-//   - a refused request stays 502 provider_error, and no answer 502
-//     payment_outcome_unknown.
+// Collect payment's answer when Stripe refuses the confirm: the error is
+// decoded by stripe-go and written by respond.FromError.
 func TestPaymentError_CollectAnswer(t *testing.T) {
 	ctx := auth.WithTenantID(postgres.WithLivemode(context.Background(), true), "t1")
 	cases := []struct {

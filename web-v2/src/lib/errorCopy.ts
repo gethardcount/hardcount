@@ -136,10 +136,10 @@ export function errorRequestId(err: unknown): string | undefined {
 //     The server stores a 5xx under the request's Idempotency-Key for this
 //     reason (internal/api/middleware/idempotency.go);
 //   - a charge Stripe never answered (payment_outcome_unknown).
-// A 5xx with its own code, such as Stripe refusing a request (provider_error),
-// says what happened, so it stays a failure. A caller title like "Failed to void" or
-// "Couldn't charge" would otherwise be a guess, so the toast says the result
-// is unknown instead.
+// A caller title like "Failed to void" or "Couldn't charge" would be a guess
+// then, so the toast says the result is unknown instead. A 5xx with its own
+// code, such as Stripe refusing a request (provider_error), says what
+// happened, so it stays a failure.
 export function outcomeUnknown(err: unknown): boolean {
   const api = asApiError(err)
   if (!api) return false
