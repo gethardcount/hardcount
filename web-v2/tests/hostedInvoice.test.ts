@@ -4,7 +4,7 @@ import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import {
   creditNoteBackText, hostedHasPdf, hostedHeading, hostedSubject, hostedTotalRows, loadErrorCopy, offerSentence, partyHeading,
-  payErrorCopy, paymentCheckCopy, payUnavailableCopy, testModeNotice, withdrawnSentence,
+  payErrorCopy, paymentCheckCopy, paymentCheckState, payUnavailableCopy, testModeNotice, withdrawnSentence,
 } from '../src/lib/hostedInvoice.ts'
 
 const base = { status: 'finalized', subtotal_cents: 56600, discount_cents: 0, tax_amount_cents: 0, total_amount_cents: 56600, credits_applied_cents: 0, amount_paid_cents: 0 }
@@ -116,4 +116,13 @@ test('an unpaid top-up\u2019s notices say "offer", never "invoice"', () => {
   assert.equal(testModeNotice(offer), 'Test mode — this offer is a test and no real payment will be collected.')
   assert.equal(payUnavailableCopy('', undefined, offer), "Online payment isn't set up for this offer. Contact the sender of this offer to arrange payment.")
   assert.equal(testModeNotice('invoice'), 'Test mode — this invoice is a test and no real payment will be collected.')
+})
+
+test('an unresolved payment is named on an open invoice, never on a voided one', () => {
+  assert.equal(paymentCheckState({ status: 'finalized', payment_status: 'unknown' }), 'unknown')
+  assert.equal(paymentCheckState({ status: 'finalized', payment_status: 'processing' }), 'processing')
+  assert.equal(paymentCheckState({ status: 'finalized', payment_status: 'pending' }), null)
+  // A charge left unclear when the invoice was voided: refunded if it went
+  // through, so "nothing further is needed" would be wrong.
+  assert.equal(paymentCheckState({ status: 'voided', payment_status: 'unknown' }), null)
 })

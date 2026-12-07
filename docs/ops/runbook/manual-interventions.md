@@ -28,9 +28,10 @@ hand: keep your own record of what you ran, when and why. Back to the [runbook i
    - **`requires_confirmation`:** a payment Hardcount created and has not
      confirmed, so it has taken no money. Hardcount confirms a payment only
      after putting it on the invoice. From then on the invoice's
-     `payment_status` is `unknown`, and step 2 is refused. Go on to step 2.
-     If it is refused, a charge may still confirm that payment: wait until
-     Hardcount has settled or canceled it, usually within about an hour.
+     `payment_status` is `unknown`, and step 2 is refused while the charge
+     holds the invoice, 5 minutes from the charge's start. Go on to step 2.
+     If it is refused, try again a few minutes later. If Stripe takes that
+     payment after all, Hardcount flags it for you to refund.
 
    Stripe's search is not offered to Stripe accounts in India. There,
    list the customer's payments instead, with the customer's
@@ -49,8 +50,11 @@ hand: keep your own record of what you ran, when and why. Back to the [runbook i
    `{"note": "Cheque #1234"}`). It also sends `invoice.paid` and writes the
    audit row. Record payment is refused while
    a card charge on the invoice is at Stripe: the invoice's `payment_status`
-   is `unknown` or `processing`, or a charge holds the invoice. Every charge
-   does this for the second or so it takes. If it lasts, see
+   is `processing`, or a charge holds the invoice. Every charge does this
+   for the second or so it takes. On an unclear charge (`unknown`) it is
+   allowed once the hold has ended, 5 minutes after the charge began; if
+   that charge succeeds later, it is flagged as `payment.duplicate_charge`
+   for you to refund. If it lasts, see
    [A charge's result is unclear](unclear-charge.md). Do not mark an
    invoice paid with SQL: an SQL update skips all of this.
 

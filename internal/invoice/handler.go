@@ -964,7 +964,7 @@ func collectRefusal(inv domain.Invoice) error {
 	case inv.PaymentStatus == domain.PaymentUnknown:
 		// Refuse, because the charge may have succeeded and a second one
 		// could charge twice. PaymentBlocksAction gives the code and the
-		// message that void, send and resend answer too.
+		// message that send and resend answer too.
 		b := domain.PaymentBlocksAction(inv, domain.ActionCollectPayment)
 		return errs.InvalidState(b.Message).WithCode(b.Code)
 	}

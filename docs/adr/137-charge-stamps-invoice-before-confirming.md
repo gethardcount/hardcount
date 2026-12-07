@@ -298,7 +298,8 @@ Neither settles a payment Stripe reports later:
 - After a void, the unknown sweep keeps reading the PaymentIntent. A success
   is flagged as `payment.received_on_voided_invoice`, and the sweep stops
   reading it. A decline moves the payment to `failed` and sends no email. A
-  PaymentIntent canceled with no answer leaves the payment `pending`.
+  PaymentIntent canceled with no answer leaves the payment `pending`, or
+  `failed` after an earlier decline.
 - After a recorded payment, the invoice is paid and no longer names the
   PaymentIntent, so the sweep stops. Only the webhook reports a late
   success, flagged as `payment.duplicate_charge`; a late decline changes

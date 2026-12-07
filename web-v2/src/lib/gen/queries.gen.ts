@@ -7482,8 +7482,8 @@ export const getVoidInvoiceUrl = (id: string,) => {
  * route takes no body.
  *
  * An invoice whose payment is `unknown` (a card charge Stripe has not
- * answered) can be voided once that charge's hold on the invoice has
- * ended, 5 minutes after it began; until then the call answers
+ * answered), other than an unpaid top-up, can be voided once that
+ * charge's hold on the invoice has ended, 5 minutes after it began; until then the call answers
  * `409 payment_in_flight`. If that charge succeeds later, it does not
  * pay the invoice: Hardcount flags it with
  * `payment.received_on_voided_invoice`, for you to refund.
@@ -7579,8 +7579,8 @@ export const getRecordInvoicePaymentUrl = (id: string,) => {
  * recorded.
  *
  * An invoice whose payment is `unknown` (a card charge Stripe has not
- * answered) takes a payment once that charge's hold on the invoice has
- * ended, 5 minutes after it began; until then the call answers
+ * answered), other than an unpaid top-up, takes a payment once that
+ * charge's hold on the invoice has ended, 5 minutes after it began; until then the call answers
  * `409 payment_in_flight`. If that charge succeeds later, it does not
  * pay the invoice again: Hardcount flags it with
  * `payment.duplicate_charge`, for you to refund.

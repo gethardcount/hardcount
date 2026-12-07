@@ -2,6 +2,8 @@
 // not an operator: they never see a server message or an error code, only
 // what happened and what they can do.
 
+import { invoicePaymentInFlight } from './invoiceTerminal'
+
 export interface HostedTotalsInput {
   status: string
   subtotal_cents: number
@@ -109,6 +111,14 @@ export function partyHeading(subject: HostedSubject): string {
 // refuses its PDF too).
 export function hostedHasPdf(subject: HostedSubject): boolean {
   return subject === 'invoice'
+}
+
+// paymentCheckState is the unresolved payment the page tells the customer
+// about, or null. A voided invoice says nothing of one: it is no longer owed,
+// and a charge that succeeds on it is refunded, never "nothing further".
+export function paymentCheckState(inv: { status?: string | null; payment_status?: string }): 'processing' | 'unknown' | null {
+  if (inv.status === 'voided') return null
+  return invoicePaymentInFlight({ ...inv, amount_due_cents: 0, currency: '' })
 }
 
 // paymentCheckCopy is what the page says in place of Pay while a payment is

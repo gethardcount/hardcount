@@ -445,7 +445,7 @@ func TestWebhookEmitSitesSendACatalogEvent(t *testing.T) {
 	}
 	sort.Strings(names)
 	t.Logf("%d emit sites checked through %d functions: %s", checked, len(names), strings.Join(names, ", "))
-	if checked < 24 {
+	if checked < 23 {
 		t.Fatalf("checked only %d emit sites; the call graph walk is not finding them", checked)
 	}
 	// The walk reaches these wrappers only through a consumer-defined

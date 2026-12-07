@@ -353,7 +353,9 @@ func decideStripeRefund(inv domain.Invoice, snap domain.StripeRefundSnapshot, fi
 		return stripeRefundDecision{outcome: domain.StripeRefundNotRefunded}, nil
 	case snap.Status != domain.StripeRefundSucceeded:
 		return stripeRefundDecision{outcome: domain.StripeRefundAwaiting}, nil
-	case !own && (paid || inv.Status == domain.InvoiceVoided || snap.StripePaymentIntentID == inv.PaymentAnomalyPaymentIntentID):
+	// A voided invoice was never paid, so even the payment it still names
+	// (a charge that succeeded after the void) is another payment.
+	case inv.Status == domain.InvoiceVoided || !own && (paid || snap.StripePaymentIntentID == inv.PaymentAnomalyPaymentIntentID):
 		return stripeRefundDecision{outcome: domain.StripeRefundOtherPayment}, nil
 	case !paid:
 		if snap.Young {

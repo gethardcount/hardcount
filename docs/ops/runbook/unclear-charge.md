@@ -74,8 +74,8 @@ through two channels. For example, you record a bank transfer as an offline
 payment while the customer also completes a payment in Stripe. Hardcount
 flags a second payment it learns about (`payment.duplicate_charge`) for you
 to refund in Stripe ([ADR-068](../../adr/068-checkout-session-dedup.md)).
-A charge Hardcount itself makes cannot be that second channel: while it is
-at Stripe the invoice is `unknown`, and an offline payment is refused.
+A charge Hardcount itself makes cannot be that second channel while it is
+at Stripe: the charge holds the invoice, and an offline payment is refused.
 
 ## Unconfirmed, with a PaymentIntent
 
@@ -166,8 +166,9 @@ it again. Hardcount refuses to charge an invoice whose payment is `unknown`
 3. **Stripe can never show the PI** (the key is revoked for good, or the
    account now uses another Stripe account), or the customer paid another
    way. First, if the Stripe account can still be opened, look at the PI in
-   Stripe's own dashboard: if it succeeded, the money is there, and the
-   next run that can read it records it. Otherwise:
+   Stripe's own dashboard. If it succeeded, the customer paid by card into
+   that account: **Record payment**, with the PI's id in the note.
+   Otherwise:
    - The customer paid another way: **Record payment** on the invoice.
    - Nothing was paid, and Stripe can never be asked: **Void invoice**.
    - Both are allowed once no charge holds the invoice, 5 minutes after the
@@ -183,7 +184,10 @@ it again. Hardcount refuses to charge an invoice whose payment is `unknown`
      tries to read it on each run, and logs a `reconciler error` line for it
      each time.
 **Verify:** the query above no longer returns the invoice, and the invoice
-no longer shows `payment_unconfirmed`.
+no longer shows `payment_unconfirmed`. The one exception is an invoice
+voided because Stripe can never show its PI: it stays in the query, and its
+`reconciler error` line and the `payment_unknown` error count go on each
+run.
 
 ## Processing for days
 
