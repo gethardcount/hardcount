@@ -2,8 +2,8 @@
 
 Hardcount is a billing system you run yourself, for teams that resell model
 access through their own LLM gateway, such as LiteLLM. You sell a customer
-credit, your gateway or your app sends usage, and Hardcount prices it, pays
-each invoice from the credit and charges the card through Stripe.
+credit, which they pay for by card through Stripe. Your gateway or your app
+sends usage, and Hardcount prices it and pays each invoice from the credit.
 
 **New here?** Read [How Hardcount works](how-hardcount-works.md), then run
 the [quick start](quick-start.md).

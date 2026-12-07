@@ -133,13 +133,17 @@ func escape(s string) string { return html.EscapeString(s) }
 // Pay button (ADR-110), so the email offers "View invoice" and asks the
 // customer to contact the seller, never "View & pay".
 //
+// paidFromCredit marks a usage invoice (domain.Invoice.PaidFromCreditOnly):
+// no card is charged for it and its hosted page has no Pay button, so the
+// email says the next credit purchase pays it and offers "View invoice".
+//
 // payOnline is whether the hosted page will offer Pay: the seller has Stripe
 // connected for the invoice's mode (Sender.canPayOnline). Without it the page
 // shows the invoice and says to contact the seller, so the email asks the
 // customer to pay as arranged and offers "View invoice". It is read only for
 // an owed invoice that is not written off and has a hosted page; the other
 // branches ignore it.
-func renderInvoiceHTML(customerName, invoiceNumber, amount string, hostedURL string, zeroDue, writtenOff, payOnline bool) (subject, contentHTML, ctaURL, ctaLabel string) {
+func renderInvoiceHTML(customerName, invoiceNumber, amount string, hostedURL string, zeroDue, writtenOff, paidFromCredit, payOnline bool) (subject, contentHTML, ctaURL, ctaLabel string) {
 	subject = "Invoice " + invoiceNumber + " — " + amount
 	if zeroDue {
 		subject = "Invoice " + invoiceNumber + " — no payment due"
@@ -170,6 +174,12 @@ func renderInvoiceHTML(customerName, invoiceNumber, amount string, hostedURL str
 		b.WriteString(`<p style="margin:0 0 16px;color:#4b5563;">This invoice is settled — no payment is needed. The PDF is attached for your records.</p>`)
 	case writtenOff:
 		b.WriteString(`<p style="margin:0 0 16px;color:#4b5563;">` + escape(closedForOnlinePayment) + ` The PDF is attached for your records.</p>`)
+		if hostedURL != "" {
+			ctaURL = hostedURL
+			ctaLabel = "View invoice"
+		}
+	case paidFromCredit:
+		b.WriteString(`<p style="margin:0 0 16px;color:#4b5563;">` + escape(paidFromCreditCopy) + ` The PDF is attached for your records.</p>`)
 		if hostedURL != "" {
 			ctaURL = hostedURL
 			ctaLabel = "View invoice"
@@ -297,6 +307,11 @@ func confirmPaymentAsk(hasLink bool) string {
 // invoice: the hosted page offers no Pay button (ADR-110) and nothing charges
 // it, but the money is still owed.
 const closedForOnlinePayment = "This invoice is closed for online payment. Please contact us to arrange payment."
+
+// paidFromCreditCopy tells the customer how a usage invoice is paid: no card
+// is charged for it, and what their credit did not cover comes out of their
+// next credit purchase. The hosted page says the same.
+const paidFromCreditCopy = "The amount due is paid from your prepaid credit, and is taken from your next credit purchase."
 
 // payAsArranged asks the customer to pay an owed invoice that can't be paid
 // online: the seller has no Stripe connected for the invoice's mode, so the

@@ -1,13 +1,15 @@
 # Payments
 
-Hardcount charges a customer's saved card through your own Stripe account,
-right after an invoice is issued. When a charge fails, it emails the
-customer, and the invoice waits for you
-([After a failed payment](#after-a-failed-payment)). Credit the customer holds pays an invoice
-before the card is charged. A customer can also pay on an invoice's hosted
-page, which is how a top-up, the invoice that sells credit, is usually paid
-([Sell prepaid credit](../guides/sell-prepaid-credit.md)). This page explains
-that flow, the payment statuses, and the webhooks your app gets.
+A customer pays by card, through your own Stripe account, for credit and for
+an invoice you make by hand. A top-up, the invoice that sells credit, is
+usually paid on its hosted page, or charged to their saved card
+([Sell prepaid credit](../guides/sell-prepaid-credit.md)). An invoice for a
+subscription's usage is paid from that credit, and no card is charged for it
+([Usage invoices](#usage-invoices)). An invoice you make by hand is charged
+to the saved card right after it is issued, after the credit. When a charge
+fails, Hardcount emails the customer, and the invoice waits for you
+([After a failed payment](#after-a-failed-payment)). This page explains that
+flow, the payment statuses, and the webhooks your app gets.
 
 Hardcount uses Stripe to save, charge and refund cards, and, if you choose,
 to work out tax. It does not use Stripe Billing or Stripe Invoices: the
@@ -20,7 +22,27 @@ it at Stripe. When you save a billing profile, Hardcount also sets the
 Stripe customer's name, address, phone, tax status and tax ID, and removes
 any other tax ID there. A change to the display name does not reach Stripe.
 
+## Usage invoices
+
+An invoice a subscription's billing makes is paid from the customer's
+prepaid credit only. Right after it is issued, Hardcount applies their
+credit. If credit covers it all, it is paid. Otherwise what is left stays
+due, and the invoice stays open:
+
+- No card is charged for it, and its hosted page has no **Pay** button.
+- Each billing run applies the customer's credit again, so their next credit
+  purchase pays it.
+- Until it is paid, the gate counts its amount due against the customer's
+  credit ([Stop usage when credit runs out](../stop-usage-when-credit-runs-out.md)).
+- Once email is set up, the customer is emailed the invoice once, saying the
+  amount due is taken from their next credit purchase.
+
+You can record a payment made another way, or void it. **Collect payment**
+applies the credit and answers `409` `paid_from_credit` when some is left.
+
 ## The flow
+
+This flow is for an invoice you make by hand.
 
 1. **The customer saves a card.** They enter it on a Stripe page, never on
    yours or Hardcount's. That page opens from a setup link you send, or
@@ -29,7 +51,7 @@ any other tax ID there. A change to the display name does not reach Stripe.
    payment method of another type that reaches Hardcount another way is
    listed with its type and never charged, so it never becomes the
    default.
-2. **An invoice is issued.** Hardcount first uses any credit the customer
+2. **The invoice is issued.** Hardcount first uses any credit the customer
    holds ([Credits](credits.md)). If credit covers it all, the invoice is
    paid and nothing is charged.
 3. **Hardcount charges the default card** for what is left, naming that
@@ -56,7 +78,7 @@ beside the invoice's own `status`.
 
 | `payment_status` | What it means |
 |---|---|
-| `pending` | Not charged yet: the invoice is waiting for a card or its first charge. |
+| `pending` | Not charged yet: the invoice is waiting for a card or its first charge, or, a usage invoice, for credit. |
 | `processing` | Stripe accepted the charge but has not finished it, as with some bank debits. |
 | `succeeded` | The money arrived. The invoice is `paid`. |
 | `failed` | Stripe declined the charge. The invoice stays open until you act. |

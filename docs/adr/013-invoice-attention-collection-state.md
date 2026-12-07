@@ -1,7 +1,7 @@
 # ADR-013: Invoice Attention — Honest Collection-State Surface
 
 **Date:** 2026-05-01
-**Status:** Accepted
+**Status:** Accepted (amended 2026-12-07: a usage invoice's notice, see the [amendment](#amendment-2026-12-07-a-usage-invoices-notice))
 
 ## Status
 Accepted
@@ -251,6 +251,16 @@ it's a visible constraint with a clear link to the fix.
   `send_invoice`) so `no_payment_method` framing can adapt to the
   customer's intended collection method (today the message
   accommodates both implicitly).
+
+## Amendment 2026-12-07: a usage invoice's notice
+
+A usage invoice is paid from credit only
+([ADR-088](088-credit-balance-applies-to-all-invoices.md#amendment-2026-12-07-a-usage-invoice-is-paid-from-credit-only)).
+While credit does not cover one, its notice is `paid_from_credit`, Info, with
+no action: nothing is failing and nothing waits on the operator. It comes
+before every pending notice that asks for or promises a card charge (below
+Stripe's minimum, no payment method, scheduled, awaiting). The dashboard
+hides **Collect payment** on it.
 
 ## Industry references
 

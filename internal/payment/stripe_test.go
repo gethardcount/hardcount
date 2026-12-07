@@ -426,7 +426,7 @@ func (m *mockInvoiceUpdater) MarkPaymentFailedReportingTransition(_ context.Cont
 	m.noteAttemptTrigger(piID, domain.ChargeTriggerExternal)
 	// The same rule the store applies under its row lock (domain-owned, so
 	// this fake cannot drift from it).
-	if !report.MovesInvoice(inv.Status, inv.PaymentStatus, inv.StripePaymentIntentID, inv.ChargeAttemptSeq, standing) {
+	if !report.MovesInvoice(inv.Status, inv.PaymentStatus, inv.PaidFromCreditOnly(), inv.StripePaymentIntentID, inv.ChargeAttemptSeq, standing) {
 		m.unrecordedFailures++
 		return inv, domain.PaymentFailureResult{}, nil
 	}

@@ -468,9 +468,10 @@ func sameIntervals(a, b []domain.PlanInterval) bool {
 const stepsBudget = 5 * time.Minute
 
 // collectFinalInvoice runs the after-commit steps of a committed cancel's
-// final invoice: FinalizeCancelInvoice commits its tax and collects it,
-// credits first, then the card (ADR-088). inv is empty when the cancel billed
-// nothing.
+// final invoice: FinalizeCancelInvoice commits its tax and collects it from
+// the customer's credit. It is a usage invoice, so no card is charged for it:
+// what credit does not cover is taken from their next credit purchase
+// (ADR-088, amended 2026-12-07). inv is empty when the cancel billed nothing.
 //
 // If a step fails here, its own sweep picks it up: RetryPendingTaxCommit for
 // the tax commit, the auto-charge sweep for the collection (the invoice was

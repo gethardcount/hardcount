@@ -75,7 +75,7 @@ flowchart LR
     A["Your gateway<br/>or LiteLLM"] -->|"usage events"| B
     B -->|"what is left"| A
     B -->|"period ends"| C["Invoice + PDF<br/>paid from credit"]
-    C -.->|"credit does not cover it"| D["Stripe charges<br/>the saved card"]
+    C -.->|"credit does not cover it"| D["Taken from the<br/>next top-up"]
 ```
 
 You sell a customer credit with a top-up: an invoice for credit that they pay by card on its page, or that you charge to their saved card. The credit arrives with the payment. [Sell prepaid credit, step by step](docs/guides/sell-prepaid-credit.md)

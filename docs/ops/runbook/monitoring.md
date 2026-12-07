@@ -78,9 +78,11 @@ alerting tier: what should page someone, and what is only informational.
 
 Notes on three rows:
 
-- **Queued auto-charges.** Invoices with no card stay queued on purpose:
-  adding a card charges them on the next visit. So a steady baseline is
-  normal.
+- **Queued auto-charges.** Two kinds of invoice stay queued on purpose: a
+  usage invoice that credit does not cover yet, which the customer's next
+  credit purchase pays on the next visit, and an invoice you made whose
+  customer has no card, which adding a card charges on the next visit. So a
+  steady baseline is normal.
 - **Pending tax reversals (credit notes).** The sweep tries each one again
   every tick, until the provider accepts it.
   A row for a tick or two is normal. A count that stays above zero for a

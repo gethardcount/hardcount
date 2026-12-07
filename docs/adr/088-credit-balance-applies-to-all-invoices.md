@@ -1,6 +1,6 @@
 # ADR-088: Customer credit balance applies to every invoice when it is collected, card charged the remainder
 
-**Status:** Accepted (2026-07-11; amended 2026-10-08, 2026-10-19; amended 2026-11-30: no threshold invoice is made, see the [amendment](#amendment-2026-11-30-no-threshold-invoice))
+**Status:** Accepted (2026-07-11; amended 2026-10-08, 2026-10-19; amended 2026-11-30: no threshold invoice is made, see the [amendment](#amendment-2026-11-30-no-threshold-invoice); amended 2026-12-07: no card is charged for a usage invoice, see the [amendment](#amendment-2026-12-07-a-usage-invoice-is-paid-from-credit-only))
 **Context:** ADR-087 recorded credit-apply presence as a per-site product
 decision (census D2, trap R1) rather than a refactor side-effect. This ADR is
 that decision, grounded in a 103-agent adversarially-verified survey of
@@ -8,6 +8,8 @@ primary vendor docs (Stripe, Chargebee, Lago, Orb, Metronome — all claims
 3-0 verified, 2026-07-11).
 
 ## Summary
+
+**Amended 2026-12-07:** a usage invoice is paid from credit only: what credit leaves is not charged to a card ([amendment](#amendment-2026-12-07-a-usage-invoice-is-paid-from-credit-only)).
 
 **Amended 2026-11-30:** billing thresholds are removed (migration 00259), so no threshold fire makes an invoice. Credit applies to every invoice that is still made, as below. The rest is kept as the record of what was decided.
 
@@ -153,3 +155,18 @@ in-place credit block are gone. Credit still applies, when the invoice is
 collected, to the invoices that remain: the period close, a subscription's
 first invoice, the final invoice of a cancel and one-off invoices. A
 `threshold` invoice still in your records is collected like any other.
+
+## Amendment 2026-12-07: a usage invoice is paid from credit only
+
+A usage invoice, one a subscription's billing makes
+(`domain.Invoice.PaidFromCreditOnly`), is no longer charged to a card for
+what credit leaves. Credit still applies first, when it is collected. What
+is left stays due, and the invoice stays queued (`auto_charge_pending`):
+each visit of the collector applies the customer's credit again, so their
+next credit purchase pays it, and the gate and the live balance count it
+against their credit until then. The collector emails the customer the
+invoice once, **Collect payment** answers `409` `paid_from_credit`, and the
+hosted page offers no **Pay**. An invoice the operator makes, and a top-up,
+keep this ADR's rule: credit first, then the card for the rest. Migration
+00279 put each open usage invoice back in the queue, and stops while a card
+payment on one waits for Stripe's answer.

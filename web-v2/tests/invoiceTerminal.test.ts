@@ -19,6 +19,7 @@ import {
   invoicePaymentInFlight,
   invoicePaymentSucceeded,
   invoiceRowAmount,
+  paidFromCredit,
 } from '../src/lib/invoiceTerminal.ts'
 
 test('uncollectible is terminal — the miss this module exists for', () => {
@@ -182,4 +183,11 @@ test('Collect payment is offered with a card, and on a below-minimum invoice wit
   // Still nothing to collect on a closed or settled invoice.
   assert.equal(invoiceShowsCollect({ ...open, status: 'voided' }, false, 'amount_below_minimum'), false)
   assert.equal(invoiceShowsCollect({ ...open, amount_due_cents: 0 }, true, 'amount_below_minimum'), false)
+  // A usage invoice is paid from credit: no card is charged for it.
+  assert.equal(invoiceShowsCollect(open, true, 'paid_from_credit'), false)
+})
+
+test('a usage invoice is one a subscription made, as the server says', () => {
+  for (const reason of ['subscription_cycle', 'subscription_cancel', 'threshold']) assert.equal(paidFromCredit({ billing_reason: reason }), true, reason)
+  for (const reason of ['manual', 'topup', '', undefined, null]) assert.equal(paidFromCredit({ billing_reason: reason }), false, String(reason))
 })

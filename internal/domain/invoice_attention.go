@@ -155,6 +155,13 @@ const (
 	// void it, record a payment made another way, or add the amount to the
 	// next invoice by hand. Lago parity (the invoice stays pending).
 	AttentionReasonAmountBelowMinimum AttentionReason = BelowMinimumCode
+
+	// AttentionReasonPaidFromCredit: a usage invoice (PaidFromCreditOnly)
+	// that credit does not cover yet. No card is charged for it. It stays
+	// queued: each billing run applies the customer's credit, so their next
+	// credit purchase settles it. The operator can record a payment made
+	// another way, or void it.
+	AttentionReasonPaidFromCredit AttentionReason = PaidFromCreditCode
 )
 
 // AttentionAction names the operator's recommended next step. Closed

@@ -17,10 +17,11 @@ import (
 var errInvoicePDF = errors.New("render invoice PDF")
 
 // TriggerAutoCollectNoCard labels the invoice email the auto-charge collector
-// sends when no card can pay the invoice. It is recorded on that send's audit
-// row; the operator's "Email invoice" row carries no trigger. Rows written
-// before migration 00274 say auto_collect_no_stripe, from when the email went
-// only to accounts without Stripe.
+// sends, recorded on that send's audit row. It sends one when no card pays
+// the invoice: a usage invoice, which credit pays, or a customer with no card.
+// The operator's "Email invoice" row carries no trigger. Rows written before
+// migration 00274 say auto_collect_no_stripe, from when the email went only to
+// accounts without Stripe.
 const TriggerAutoCollectNoCard = "auto_collect_no_card"
 
 // invoiceEmailRefusal is why the invoice email cannot be sent for inv, or nil.
@@ -125,7 +126,7 @@ func (h *Handler) emailInvoice(ctx context.Context, tenantID string, inv domain.
 		// AmountDueCents, not Total: the email template labels this figure
 		// "Amount due", and credits/partial payments make the two differ —
 		// telling a customer they owe the pre-credit total is wrong.
-		if err := h.emailSender.SendInvoice(ctx, tenantID, to, cc, bt.Name, inv.InvoiceNumber, inv.AmountDueCents, inv.Currency, pdfBytes, inv.PublicToken, inv.Status == domain.InvoiceUncollectible); err != nil {
+		if err := h.emailSender.SendInvoice(ctx, tenantID, to, cc, bt.Name, inv.InvoiceNumber, inv.AmountDueCents, inv.Currency, pdfBytes, inv.PublicToken, inv.Status == domain.InvoiceUncollectible, inv.PaidFromCreditOnly()); err != nil {
 			return err
 		}
 	}
@@ -154,11 +155,12 @@ func (h *Handler) emailInvoice(ctx context.Context, tenantID string, inv domain.
 }
 
 // Emailer sends the invoice email on the auto-charge collector's behalf
-// (billing.InvoiceEmailer): when no card can pay an owed invoice, the
-// customer is emailed the invoice itself, once. It is the operator's
-// "Email invoice" with no override: To is the customer's email address and CC
-// their stored list. It reads the handler's collaborators at send time, so it
-// sends exactly what the operator's action sends.
+// (billing.InvoiceEmailer): when no card pays an owed invoice (a usage
+// invoice, which credit pays, or a customer with no card), the customer is
+// emailed the invoice itself, once. It is the operator's "Email invoice" with
+// no override: To is the customer's email address and CC their stored list.
+// It reads the handler's collaborators at send time, so it sends exactly what
+// the operator's action sends.
 type Emailer struct{ h *Handler }
 
 // Emailer returns the handler's invoice email for the collector.

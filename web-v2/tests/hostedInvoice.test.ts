@@ -42,6 +42,10 @@ test('no Stripe keys: the page names who to contact', () => {
   assert.equal(payUnavailableCopy('Acme', 'online_payment_unavailable'), "Online payment isn't set up for this invoice. Contact Acme to arrange payment.")
 })
 
+test('a usage invoice: the line in place of Pay says the next credit purchase pays it', () => {
+  assert.equal(payUnavailableCopy('Acme', 'paid_from_credit'), 'The amount due is paid from your prepaid credit, and is taken from your next credit purchase.')
+})
+
 test('below the card minimum: the line in place of Pay says so, and who to contact', () => {
   assert.equal(payUnavailableCopy('Acme', 'amount_below_minimum'), payErrorCopy('amount_below_minimum', 'Acme', 409))
   assert.match(payUnavailableCopy('', 'amount_below_minimum'), /Contact the sender of this invoice to pay another way/)

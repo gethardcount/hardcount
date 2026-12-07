@@ -2,7 +2,7 @@
 
 ## Status
 
-Deprecated in part (2026-12-07: dunning is removed; the invoice email stays, see the [amendment](#amendment-2026-12-07-dunning-is-removed)). Accepted — 2026-06-23 (amended 2026-10-08, 2026-10-30, 2026-11-01 and 2026-12-07).
+Deprecated in part (2026-12-07: dunning is removed; the invoice email stays, see the [amendment](#amendment-2026-12-07-dunning-is-removed)). Accepted — 2026-06-23 (amended 2026-10-08, 2026-10-30, 2026-11-01 and 2026-12-07, the last also for a usage invoice, see the [amendment](#amendment-2026-12-07-a-usage-invoice-gets-the-invoice-email)).
 
 ## Summary
 
@@ -261,3 +261,14 @@ and gets no reminders. What the amendments above say about the invoice email
 stands: the customer is emailed the invoice once, Stripe connected or not,
 and with Stripe connected the auto-charge sweep charges a card they add on
 its next run.
+
+## Amendment (2026-12-07): a usage invoice gets the invoice email
+
+No card is charged for a usage invoice
+([ADR-088](088-credit-balance-applies-to-all-invoices.md#amendment-2026-12-07-a-usage-invoice-is-paid-from-credit-only)),
+so one that credit does not cover takes this ADR's invoice email, once, card
+on file or not. Its copy says the amount due is paid from prepaid credit and
+taken from the next credit purchase, and offers **View invoice**: its hosted
+page has no **Pay**. Credit is applied before the email is decided, so one
+credit covers is settled and gets no email. A card added later is not
+charged for it.

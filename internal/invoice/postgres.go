@@ -904,12 +904,12 @@ func (s *PostgresStore) MarkPaymentFailedReportingTransition(ctx context.Context
 	defer postgres.Rollback(tx)
 
 	var status, paymentStatus string
-	var notifiedPI, rowPI sql.NullString
+	var notifiedPI, rowPI, reason sql.NullString
 	var seq, amountDue int64
 	if err := tx.QueryRowContext(ctx,
-		`SELECT status, payment_status, failure_notified_pi, stripe_payment_intent_id, charge_attempt_seq, amount_due_cents
+		`SELECT status, payment_status, failure_notified_pi, stripe_payment_intent_id, charge_attempt_seq, amount_due_cents, billing_reason
 		 FROM invoices WHERE id = $1 FOR UPDATE`, id,
-	).Scan(&status, &paymentStatus, &notifiedPI, &rowPI, &seq, &amountDue); err != nil {
+	).Scan(&status, &paymentStatus, &notifiedPI, &rowPI, &seq, &amountDue, &reason); err != nil {
 		if err == sql.ErrNoRows {
 			return domain.Invoice{}, domain.PaymentFailureResult{}, errs.ErrNotFound
 		}
@@ -923,7 +923,8 @@ func (s *PostgresStore) MarkPaymentFailedReportingTransition(ctx context.Context
 			return domain.Invoice{}, domain.PaymentFailureResult{}, err
 		}
 	}
-	if !report.MovesInvoice(domain.InvoiceStatus(status), domain.InvoicePaymentStatus(paymentStatus), rowPI.String, seq, standing) {
+	paidFromCredit := domain.Invoice{BillingReason: domain.InvoiceBillingReason(reason.String)}.PaidFromCreditOnly()
+	if !report.MovesInvoice(domain.InvoiceStatus(status), domain.InvoicePaymentStatus(paymentStatus), paidFromCredit, rowPI.String, seq, standing) {
 		// Not the attempt the invoice waits on: its own attempt row is the
 		// only write. A paid invoice's attempt row still records the failure —
 		// the attempt did fail.

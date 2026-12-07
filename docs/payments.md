@@ -4,7 +4,10 @@ This is the operator's reference for each card payment failure case: what
 Hardcount does, and the gaps still open. How payments work is in
 [Payments](concepts/payments.md).
 
-Hardcount charges cards with Stripe PaymentIntents.
+Hardcount charges cards with Stripe PaymentIntents, for a top-up and for an
+invoice you make by hand. A usage invoice is paid from the customer's credit
+only, and no card is charged for it
+([Usage invoices](concepts/payments.md#usage-invoices)).
 
 ## Rules
 

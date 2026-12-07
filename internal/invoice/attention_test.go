@@ -792,6 +792,13 @@ func TestPaymentStateCopy_EveryBranch(t *testing.T) {
 		{"scheduled", queued(), withCard, domain.AttentionReasonPaymentScheduled, domain.AttentionSeverityInfo,
 			"The card on file is charged automatically, usually within an hour; use Charge now to collect it right away.",
 			"hourly by default", []domain.AttentionAction{domain.AttentionActionChargeNow}},
+		{"a usage invoice, card on file", func() domain.Invoice {
+			i := queued()
+			i.BillingReason = domain.BillingReasonSubscriptionCycle
+			return i
+		}(), withCard, domain.AttentionReasonPaidFromCredit, domain.AttentionSeverityInfo,
+			"Paid from the customer's prepaid credit: the amount due is taken from their next credit purchase.",
+			"No card is charged for a usage invoice", nil},
 		{"awaiting (not queued)", func() domain.Invoice { i := queued(); i.AutoChargePending = false; return i }(), withCard,
 			domain.AttentionReasonAwaitingPayment, domain.AttentionSeverityInfo,
 			"This invoice hasn't been charged yet; use Charge now, or email the customer a payment link.",

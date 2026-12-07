@@ -310,14 +310,18 @@ export interface Invoice {
   last_payment_error?: string;
   /**
      * True while the invoice is queued for the automatic charge, which
-     * applies credit and charges the saved card. Absent when false.
+     * applies credit and then charges the saved card. A usage invoice
+     * (one a subscription's billing made) is never charged to a card:
+     * it stays queued until credit pays it. Absent when false.
      */
   auto_charge_pending?: boolean;
   /**
      * When Hardcount itself emailed the customer this invoice, because
-     * no card could pay it: none was on file, or Stripe is not
-     * connected for the invoice's mode. The email is sent once. An invoice you email with `POST /v1/invoices/{id}/send`
-     * does not set it. Absent until then. On an invoice whose
+     * no card pays it. That is so for a usage invoice, which credit
+     * pays, and for an invoice whose customer had no card on file or
+     * whose mode has no Stripe connected. The email is sent once. An
+     * invoice you email with `POST /v1/invoices/{id}/send` does not
+     * set it. Absent until then. On an invoice whose
      * card-update email went out before the upgrade that removed it,
      * it is when that email was sent.
      */

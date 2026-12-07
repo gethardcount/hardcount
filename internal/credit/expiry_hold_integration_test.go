@@ -20,7 +20,7 @@ import (
 // invoice's period_end occurs before the credit grant's expires_at time").
 // The real trigger is a close that fails on billing day and waits on the
 // ADR-119 retry ladder while the grant passes expires_at; retiring the grant
-// then charges the card for usage the grant should have paid.
+// then leaves the customer owing usage the grant should have paid.
 
 // bypassExec runs one statement as the table owner in the test-mode
 // partition: the fixture writes production has no single writer for.

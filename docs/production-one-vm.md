@@ -10,7 +10,7 @@ At the end you have:
 
 - Hardcount at `https://billing.example.com`, with a certificate that renews itself.
 - Emails that reach your customers, with working links.
-- Your Stripe account connected, so invoices are charged to the customer's card.
+- Your Stripe account connected, so customers can buy credit by card and pay the invoices you make.
 - A nightly backup, and a restore you have tested.
 
 ## Before you start

@@ -146,12 +146,17 @@ const (
 )
 
 // MovesInvoice reports whether this report records its failure on an invoice
-// in the given state: its status, its payment status, the PaymentIntent it
-// holds, its charge_attempt_seq, and where the reported PaymentIntent stands
-// in its attempt history. The store applies it under the row lock. It lives
-// here so every implementation applies the same rule:
+// in the given state: its status, its payment status, whether it is paid from
+// credit only, the PaymentIntent it holds, its charge_attempt_seq, and where
+// the reported PaymentIntent stands in its attempt history. The store applies
+// it under the row lock. It lives here so every implementation applies the
+// same rule:
 //
 //   - A paid invoice: never.
+//   - A usage invoice waiting for credit (pending): never. No card is charged
+//     for it, so the report is about a charge from before that rule, such as
+//     a decline redelivered after migration 00279 put the invoice back in
+//     the queue. Failed, it would stay queued where no credit pays it.
 //   - The invoice already holds this PaymentIntent: yes, whoever created it.
 //   - Otherwise, an External attempt: never, because Hardcount does not wait
 //     on it.
@@ -164,9 +169,11 @@ const (
 //     Hardcount has made a newer one (a late decline for an older attempt).
 //     With no Hardcount row to judge by, only if the invoice holds no
 //     PaymentIntent yet (the first attempt).
-func (r PaymentFailureReport) MovesInvoice(status InvoiceStatus, paymentStatus InvoicePaymentStatus, holdsPI string, seq int64, standing AttemptStanding) bool {
+func (r PaymentFailureReport) MovesInvoice(status InvoiceStatus, paymentStatus InvoicePaymentStatus, paidFromCredit bool, holdsPI string, seq int64, standing AttemptStanding) bool {
 	switch {
 	case status == InvoicePaid || paymentStatus == PaymentSucceeded:
+		return false
+	case paidFromCredit && paymentStatus == PaymentPending:
 		return false
 	case holdsPI != "" && holdsPI == r.PaymentIntentID:
 		return true

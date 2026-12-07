@@ -104,9 +104,14 @@ type outboxMessage struct {
 	// contact the seller rather than promising "we'll collect it
 	// automatically", and the invoice email offers "View invoice", not
 	// "View & pay".
-	InvoiceWrittenOff bool   `json:"invoice_written_off,omitempty"`
-	PublicToken       string `json:"public_token,omitempty"`
-	PDF               []byte `json:"pdf,omitempty"`
+	InvoiceWrittenOff bool `json:"invoice_written_off,omitempty"`
+	// InvoicePaidFromCredit marks a usage invoice, paid from the customer's
+	// prepaid credit only (domain.Invoice.PaidFromCreditOnly). Its hosted
+	// page has no Pay button, so the invoice email offers "View invoice" and
+	// says the next credit purchase pays it.
+	InvoicePaidFromCredit bool   `json:"invoice_paid_from_credit,omitempty"`
+	PublicToken           string `json:"public_token,omitempty"`
+	PDF                   []byte `json:"pdf,omitempty"`
 }
 
 // topupCredit is the credit a receipt names: nil unless the row is a
@@ -219,7 +224,7 @@ func (s *OutboxSender) enqueueTx(ctx context.Context, tx *sql.Tx, tenantID, emai
 }
 
 // SendInvoice enqueues an invoice email. Satisfies invoice.EmailSender.
-func (s *OutboxSender) SendInvoice(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber string, totalCents int64, currency string, pdfBytes []byte, publicToken string, writtenOff bool) error {
+func (s *OutboxSender) SendInvoice(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber string, totalCents int64, currency string, pdfBytes []byte, publicToken string, writtenOff, paidFromCredit bool) error {
 	return s.enqueue(ctx, tenantID, TypeInvoice, outboxMessage{
 		To:            to,
 		Cc:            cc,
@@ -230,7 +235,8 @@ func (s *OutboxSender) SendInvoice(ctx context.Context, tenantID, to string, cc 
 		PublicToken:   publicToken,
 		PDF:           pdfBytes,
 		// Rows an older binary queued decode to false: the ordinary copy.
-		InvoiceWrittenOff: writtenOff,
+		InvoiceWrittenOff:     writtenOff,
+		InvoicePaidFromCredit: paidFromCredit,
 	})
 }
 

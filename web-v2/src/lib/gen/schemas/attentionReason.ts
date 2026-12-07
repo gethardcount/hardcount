@@ -114,6 +114,11 @@
  *   otherwise asks Stripe again. Stripe's answer can change (for a
  *   converted charge the minimum is the settlement currency's), and a
  *   different answer ends this reason.
+ * - `paid_from_credit`: a usage invoice (one a subscription's billing
+ *   made) that the customer's credit does not cover yet. No card is
+ *   charged for it: each billing run applies the customer's credit, and
+ *   what is left is taken from their next credit purchase. Record a
+ *   payment made another way, or void it.
  */
 export type AttentionReason = typeof AttentionReason[keyof typeof AttentionReason];
 
@@ -134,4 +139,5 @@ export const AttentionReason = {
   dispute_won_after_loss: 'dispute_won_after_loss',
   refunded_in_stripe: 'refunded_in_stripe',
   amount_below_minimum: 'amount_below_minimum',
+  paid_from_credit: 'paid_from_credit',
 } as const;

@@ -61,13 +61,17 @@ export function stripePaymentUrl(paymentIntentId: string, livemode: boolean): st
 // follows the server: invoice.Service.Finalize issues the invoice (a manual
 // one gets its tax worked out first), and the finalize route then collects it
 // at once through billing.CollectInvoice: the customer's credit balance first,
-// then the card on file, or with no card the invoice by email.
+// then the card on file, or with no card the invoice by email. A usage invoice
+// stops after the credit (domain.Invoice.PaidFromCreditOnly).
 //   - hasCard: whether the customer has a default card; undefined while the
 //     page has not loaded it.
 //   - hasEmail: whether the customer has an email address.
 //   - canSendEmail: whoami.smtp_configured. Without SMTP the no-card
 //     invoice email is not sent, so only true promises one.
 //   - taxAtFinalize: a manual invoice, whose tax is worked out at finalize.
+//   - paidFromCredit: a usage invoice, which no card is charged for: what
+//     credit does not cover is taken from the customer's next credit
+//     purchase, and they are emailed the invoice once.
 //   - stripeConnected: whether Stripe is connected in this mode (GET
 //     /settings/stripe has a row for it, the same test as the server's
 //     StripeClients.HasFor); undefined while not known. Without it no card
@@ -79,11 +83,17 @@ export function finalizeConfirmLines(o: {
   hasEmail: boolean
   canSendEmail: boolean | undefined
   taxAtFinalize: boolean
+  paidFromCredit?: boolean
 }): string[] {
   const lines = ["The invoice is issued. You can't edit it afterwards, and the only way to cancel it is to void it."]
   if (o.taxAtFinalize) lines.push('Tax is worked out now, so the total may change.')
-  const collect = "Hardcount then collects payment right away. It uses the customer's credit balance first."
   const canEmail = o.canSendEmail === true
+  if (o.paidFromCredit) {
+    const email = o.hasEmail && canEmail ? ', and Hardcount emails them the invoice' : ''
+    lines.push(`Hardcount then applies the customer's credit balance right away. No card is charged for a usage invoice: if anything is left to pay, it is taken from their next credit purchase${email}.`)
+    return lines
+  }
+  const collect = "Hardcount then collects payment right away. It uses the customer's credit balance first."
   if (o.stripeConnected === false) {
     lines.push(`${collect} Stripe isn't connected in this mode, so no card can be charged or added online. Connect Stripe under Settings to collect by card.`)
   } else if (o.stripeConnected === undefined) {

@@ -134,7 +134,8 @@ func openInvoice() domain.Invoice {
 }
 
 // Each state Collect refuses answers 409 with its own code, and charges
-// nothing.
+// nothing. A usage invoice is refused after its credit is applied (no credit
+// step here), with a card on file.
 func TestCollect_EachRefusalHasItsOwnCode(t *testing.T) {
 	with := func(change func(*domain.Invoice)) domain.Invoice {
 		inv := openInvoice()
@@ -157,6 +158,7 @@ func TestCollect_EachRefusalHasItsOwnCode(t *testing.T) {
 		{name: "written off", inv: with(func(i *domain.Invoice) { i.Status = domain.InvoiceUncollectible }), wantCode: "not_payable"},
 		{name: "paid", inv: paid, wantCode: "invoice_already_paid"},
 		{name: "no card", inv: openInvoice(), noCard: true, wantCode: "no_payment_method"},
+		{name: "a usage invoice, card on file", inv: with(func(i *domain.Invoice) { i.BillingReason = domain.BillingReasonSubscriptionCycle }), wantCode: domain.PaidFromCreditCode},
 		{name: "claim refused, invoice unchanged", inv: openInvoice(), refuse: true, wantCode: "payment_in_progress"},
 		{name: "claim refused, now paid", inv: openInvoice(), refuse: true, changedTo: &paid, wantCode: "invoice_already_paid"},
 		{name: "claim refused, now voided", inv: openInvoice(), refuse: true, changedTo: &voided, wantCode: "not_payable"},

@@ -18,9 +18,9 @@ import (
 // payment and offers "View invoice", in both parts.
 func TestInvoiceEmail_WrittenOffOffersViewNotPay(t *testing.T) {
 	const hosted = "https://pay.example.com/i/tok"
-	subject, rawHTML, ctaURL, ctaLabel := renderInvoiceHTML("Ada", "INV-0042", "$60.00", hosted, false, true, false)
+	subject, rawHTML, ctaURL, ctaLabel := renderInvoiceHTML("Ada", "INV-0042", "$60.00", hosted, false, true, false, false)
 	html := stdhtml.UnescapeString(rawHTML)
-	text := invoiceTextBody("Ada", "INV-0042", "$60.00", "usd", hosted, false, true, false)
+	text := invoiceTextBody("Ada", "INV-0042", "$60.00", "usd", hosted, false, true, false, false)
 
 	if ctaURL != hosted || ctaLabel != "View invoice" {
 		t.Errorf("CTA %q %q, want View invoice on the hosted page", ctaLabel, ctaURL)
@@ -40,8 +40,40 @@ func TestInvoiceEmail_WrittenOffOffersViewNotPay(t *testing.T) {
 		}
 	}
 	// Control: an open invoice is still payable from the email.
-	if _, _, _, label := renderInvoiceHTML("Ada", "INV-0042", "$60.00", hosted, false, false, true); label != "View & pay invoice" {
+	if _, _, _, label := renderInvoiceHTML("Ada", "INV-0042", "$60.00", hosted, false, false, false, true); label != "View & pay invoice" {
 		t.Errorf("CONTROL: open invoice CTA %q, want View & pay invoice", label)
+	}
+}
+
+// A usage invoice is paid from credit only, and its hosted page has no Pay
+// button: the email says the next credit purchase pays it and offers "View
+// invoice", in both parts, even with Stripe connected. Written off, it says
+// that instead: nothing pays it any more.
+func TestInvoiceEmail_UsageInvoiceSaysCreditPaysIt(t *testing.T) {
+	const hosted = "https://pay.example.com/i/tok"
+	for _, tc := range []struct {
+		writtenOff  bool
+		want, never string
+	}{
+		{false, paidFromCreditCopy, closedForOnlinePayment},
+		{true, closedForOnlinePayment, paidFromCreditCopy},
+	} {
+		_, rawHTML, ctaURL, ctaLabel := renderInvoiceHTML("Ada", "INV-0042", "$60.00", hosted, false, tc.writtenOff, true, true)
+		text := invoiceTextBody("Ada", "INV-0042", "$60.00", "usd", hosted, false, tc.writtenOff, true, true)
+		if ctaURL != hosted || ctaLabel != "View invoice" {
+			t.Errorf("written off %v: CTA %q %q, want View invoice on the hosted page", tc.writtenOff, ctaLabel, ctaURL)
+		}
+		for part, body := range map[string]string{"html": stdhtml.UnescapeString(rawHTML), "text": text} {
+			if !strings.Contains(body, tc.want) || strings.Contains(body, tc.never) {
+				t.Errorf("written off %v: %s part does not say %q alone:\n%s", tc.writtenOff, part, tc.want, body)
+			}
+			lower := strings.ToLower(body)
+			for _, never := range []string{"pay your invoice", "view or pay", "view & pay", "as arranged"} {
+				if strings.Contains(lower, never) {
+					t.Errorf("written off %v: %s part says %q:\n%s", tc.writtenOff, part, never, body)
+				}
+			}
+		}
 	}
 }
 
@@ -133,7 +165,7 @@ func TestSendInvoice_WrittenOffHTMLPartOffersViewNotPay(t *testing.T) {
 		{true, "View invoice", "View &amp; pay invoice"},
 		{false, "View &amp; pay invoice", closedForOnlinePayment},
 	} {
-		if err := s.SendInvoice(ctx, "t1", "ap@acme.test", nil, "Ada", "INV-0042", 6000, "usd", []byte("%PDF"), "tok_abc", tc.writtenOff); err != nil {
+		if err := s.SendInvoice(ctx, "t1", "ap@acme.test", nil, "Ada", "INV-0042", 6000, "usd", []byte("%PDF"), "tok_abc", tc.writtenOff, false); err != nil {
 			t.Fatalf("send: %v", err)
 		}
 		msg, err := mail.ReadMessage(strings.NewReader(srv.lastData()))
@@ -149,30 +181,33 @@ func TestSendInvoice_WrittenOffHTMLPartOffersViewNotPay(t *testing.T) {
 	}
 }
 
-// writtenOffDeliverer records the flag each invoice send carried.
-type writtenOffDeliverer struct {
+// flagsDeliverer records the flags each invoice send carried: written off,
+// then paid from credit.
+type flagsDeliverer struct {
 	recordingDeliverer
-	writtenOff []bool
+	flags [][2]bool
 }
 
-func (w *writtenOffDeliverer) SendInvoice(_ context.Context, _, _ string, _ []string, _, _ string, _ int64, _ string, _ []byte, _ string, writtenOff bool) error {
-	w.writtenOff = append(w.writtenOff, writtenOff)
+func (w *flagsDeliverer) SendInvoice(_ context.Context, _, _ string, _ []string, _, _ string, _ int64, _ string, _ []byte, _ string, writtenOff, paidFromCredit bool) error {
+	w.flags = append(w.flags, [2]bool{writtenOff, paidFromCredit})
 	return nil
 }
 
-// The queued invoice email carries the written-off flag to the sender, and a
-// row an older binary queued (no flag) sends the ordinary copy.
-func TestDispatcher_InvoiceEmailCarriesWrittenOff(t *testing.T) {
+// The queued invoice email carries the written-off and paid-from-credit
+// flags to the sender, and a row an older binary queued (no flag) sends the
+// ordinary copy.
+func TestDispatcher_InvoiceEmailCarriesItsFlags(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		payload map[string]any
-		want    bool
+		want    [2]bool
 	}{
-		{"written off", map[string]any{"invoice_written_off": true}, true},
-		{"open, or queued by the older binary", map[string]any{}, false},
+		{"written off", map[string]any{"invoice_written_off": true}, [2]bool{true, false}},
+		{"paid from credit", map[string]any{"invoice_paid_from_credit": true}, [2]bool{false, true}},
+		{"open, or queued by the older binary", map[string]any{}, [2]bool{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			sender := &writtenOffDeliverer{}
+			sender := &flagsDeliverer{}
 			d := NewDispatcher(nil, sender, DispatcherConfig{}, leader.AlwaysLead{})
 			row := rowOf(TypeInvoice)
 			for k, v := range tc.payload {
@@ -181,8 +216,8 @@ func TestDispatcher_InvoiceEmailCarriesWrittenOff(t *testing.T) {
 			if err := d.handle(context.Background(), row); err != nil {
 				t.Fatalf("handle: %v", err)
 			}
-			if len(sender.writtenOff) != 1 || sender.writtenOff[0] != tc.want {
-				t.Errorf("sent with writtenOff %v, want [%v]", sender.writtenOff, tc.want)
+			if len(sender.flags) != 1 || sender.flags[0] != tc.want {
+				t.Errorf("sent with flags %v, want [%v]", sender.flags, tc.want)
 			}
 		})
 	}

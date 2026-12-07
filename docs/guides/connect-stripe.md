@@ -1,9 +1,9 @@
 # Connect Stripe and take card payments
 
 This guide connects your Stripe account to Hardcount, saves a test
-customer's card, and follows the first charge. Hardcount works out each
-bill and makes the invoice; Stripe charges the card, and the money goes
-straight to your Stripe account.
+customer's card, and follows the first charge: a purchase of prepaid
+credit, which pays the customer's usage invoices. Stripe charges the card,
+and the money goes straight to your Stripe account.
 
 Do it in test mode first. Each mode, test and live, has its own Stripe
 connection. You connect live mode the same way when you are ready, in the
@@ -167,43 +167,46 @@ hosted invoice page.
 
 ## 4. The first charge
 
-**An invoice the customer already has.** An invoice issued before the card
-was saved stays open, such as the one the
-[first invoice page](../first-invoice.md#steps) made (its step 7 saves the
-ID in `INVOICE_ID`). Charge it now:
+A card pays for credit, and for an invoice you make by hand. An invoice a
+subscription's billing makes is paid from the customer's credit, and no card
+is charged for it ([Payments](../concepts/payments.md#usage-invoices)).
 
-- **From the dashboard:** open the invoice and click **Collect payment**,
-  then confirm.
+**Charge the card for credit.** Create a top-up, an invoice for credit, and
+charge the saved card for it
+([Sell prepaid credit](sell-prepaid-credit.md#1-create-the-top-up)):
+
+- **From the dashboard:** on the customer's page, click **Sell credit**,
+  choose **Charge the card ending 4242**, then confirm.
 - **From the API:**
 
   ```bash
-  curl -s -X POST "$HARDCOUNT/v1/invoices/$INVOICE_ID/collect" \
-    -H "Authorization: Bearer $HARDCOUNT_KEY" | jq '{status, payment_status}'
+  TOPUP_ID=$(jq -n --arg cus "$CUSTOMER_ID" \
+      '{customer_id: $cus, line_items: [{description: "Prepaid credit",
+        line_type: "add_on", quantity: 1, unit_amount_cents: 5000,
+        commit_granted_cents: 5000}]}' \
+    | curl -s -X POST "$HARDCOUNT/v1/invoices" \
+      -H "Authorization: Bearer $HARDCOUNT_KEY" \
+      -H "Content-Type: application/json" \
+      -d @- | jq -r .id)
+  curl -s -X POST "$HARDCOUNT/v1/invoices/$TOPUP_ID/collect" \
+    -H "Authorization: Bearer $HARDCOUNT_KEY" \
+    -H "Idempotency-Key: $(uuidgen)" | jq '{status, payment_status}'
   ```
 
   **You see:** `"status": "paid"` and `"payment_status": "succeeded"`.
 
-Left alone, the invoice is charged on the next billing run
-([Payments](../concepts/payments.md#the-flow)).
-
-**A new invoice.** Put the customer on a plan and let an invoice be issued.
-For a test customer, you need not wait for the period end: canceling the
-subscription issues its final invoice at once
-([first invoice](../first-invoice.md#steps), step 6). Right after the
-invoice is issued, Hardcount uses any
-credit the customer holds, then charges the card for the rest.
-
 **You see**, either way:
 
-- the invoice reads **Paid** in the dashboard, and the payment shows in
-  your Stripe dashboard, under **Payments**;
+- the top-up reads **Paid** in the dashboard, the customer's credit is $50.00
+  higher, and the payment shows in your Stripe dashboard, under
+  **Payments**;
 - your app gets `invoice.paid` and `payment.succeeded`
   ([Receive webhooks](receive-webhooks.md)).
 
 To see a failure, save `4000 0000 0000 0341` on another customer. Stripe
-saves it, then declines every charge. The invoice's payment goes to
-`failed` and `payment.failed` is sent. Nothing charges it again on its
-own: **Collect payment** on the invoice's page tries again.
+saves it, then declines every charge. Collect answers `502`
+`provider_error` with the reason, and the top-up stays unpaid, so you can
+charge it again.
 
 ## 5. Disputes
 

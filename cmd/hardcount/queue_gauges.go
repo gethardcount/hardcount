@@ -119,7 +119,7 @@ func registerQueueDepthGauges(reg prometheus.Registerer, invoiceGrace time.Durat
 			  AND i.livemode = %t`, m.live)
 		auto.NewGaugeFunc(prometheus.GaugeOpts{
 			Name:        "hardcount_auto_charge_queued_invoices",
-			Help:        "Invoices the auto-charge sweep visits each tick, including card-less ones waiting for a payment method. Sustained > 5000 is the ADR-116 amendment trigger. For charges that keep failing, watch hardcount_auto_charge_retries_total{result=\"failed\"}. -1 = metric query failed.",
+			Help:        "Invoices the auto-charge sweep visits each tick, including usage invoices waiting for credit and card-less ones waiting for a payment method. Sustained > 5000 is the ADR-116 amendment trigger. For charges that keep failing, watch hardcount_auto_charge_retries_total{result=\"failed\"}. -1 = metric query failed.",
 			ConstLabels: prometheus.Labels{"mode": m.label},
 		}, func() float64 {
 			n, err := count(q)

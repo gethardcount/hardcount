@@ -20,8 +20,9 @@ One of these:
   and creates no payment, so nothing is charged. The minimum depends on the
   currency, and for a charge that Stripe converts, on your Stripe account's
   settlement currency ([Stripe's list](https://docs.stripe.com/currencies#minimum-and-maximum-charge-amounts)).
-  A light usage month or a proration (a charge for only part of a period)
-  can come out below it.
+  An invoice you make by hand for a small amount can come out below it. A
+  usage invoice cannot: it is paid from credit, and no card is charged for
+  it. It shows the notice "Paid from credit" instead.
 - **Hardcount does not treat it as a failed payment.** The invoice stays
   finalized with `payment_status` `pending`. Hardcount does not charge it again
   automatically, and does not email the customer about it.

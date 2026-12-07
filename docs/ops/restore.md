@@ -277,7 +277,7 @@ The safe default: leave the rows `pending`, and accept a few duplicates. Webhook
 The restore removed every change made after the backup time. Make them again while billing is paused, in this order:
 
 1. **First, what stops a payment:** an invoice voided, written off or marked paid outside Stripe after the backup. Until you redo it, its payment link takes payment again. If you kept the old database, the audit log query in step 5 finds them.
-2. **What the catch-up listed:** handle each line you copied, as [Handle what the catch-up listed](#handle-what-the-catch-up-listed) says. Creating a subscription or an invoice again bills it and charges the card, so a listed payment's credit must exist before your app or your team repeats anything for its customer.
+2. **What the catch-up listed:** handle each line you copied, as [Handle what the catch-up listed](#handle-what-the-catch-up-listed) says. Creating a subscription or an invoice again bills it, so a listed payment's credit must exist before your app or your team repeats anything for its customer.
 3. **End the holds** of [Start Hardcount](#start-hardcount). Unblock the payment pages (with the one-VM Caddy, remove the `respond` line and reload Caddy), let your app make its calls again, and let your team back into the dashboard. Customers can then use the card links you sent.
 4. **Your app's calls.** Have your app send again every usage event it sent after the backup time, with the same `idempotency_key`: Hardcount counts each key once, and an event that is not sent again is not billed. Then have it repeat its other calls. The IDs it saved for objects created after the backup no longer exist.
 5. **Dashboard changes.** If you kept the old database (item 5 of [Before you restore](#before-you-restore)), its audit log lists them. Run this in it, with your backup time:
@@ -294,13 +294,13 @@ Do this for each line you copied, at step 2 of [Redo the changes made after the 
 
 ### Payments whose invoice the restore lost
 
-Each line names a payment Stripe took after the backup whose invoice the restore lost (`not in the database`) or left as a draft (`still a draft`). When billing resumes, it builds a lost subscription invoice again, or finalizes a draft one, and charges the card a second time, unless the money is already on the customer's balance.
+Each line names a payment Stripe took after the backup whose invoice the restore lost (`not in the database`) or left as a draft (`still a draft`). When billing resumes, it builds a lost subscription invoice again, or finalizes a draft one, and the customer owes it a second time. An invoice you made is not built again, but making or finalizing it again charges the card a second time. Both are paid from the customer's balance first, so that is where the money goes.
 
 A top-up (an invoice that sells prepaid credit) is different. One the restore kept is not listed: the catch-up applies its payment, which issues it and grants its credit. Its payment is listed only when the restore lost the top-up itself, made after the backup. Billing never builds a top-up again, so nothing charges that customer a second time.
 
 1. **Find what is left of the payment.** Open it in the Stripe Dashboard (search for its `pi_…`). What is left is its amount less its refunds. Nothing is left while a dispute on it is open, or after you lost one.
 2. **Make sure the customer exists.** The line names the Hardcount customer, `hc_cus_…`. If the restore lost the customer too, create it again first, as your app or team did after the backup. Its saved card stays on the old Stripe customer: send it a new card link with **Send setup link**.
-3. **Keep the money as credit,** if you did not refund it before you acknowledged it. Grant the customer credit for what is left, in the payment's currency, with the payment's `pi_…` in the description: **Grant credit** on the customer's page, or `POST /v1/credits/grant` ([Adding credit](../concepts/credits.md#adding-credit)). Hardcount uses credit before it charges a card, so the invoice billing builds again is paid from it. If you refunded it, billing charges that invoice as usual.
+3. **Keep the money as credit,** if you did not refund it before you acknowledged it. Grant the customer credit for what is left, in the payment's currency, with the payment's `pi_…` in the description: **Grant credit** on the customer's page, or `POST /v1/credits/grant` ([Adding credit](../concepts/credits.md#adding-credit)). Hardcount applies credit first, so the invoice billing builds again, or one you make again, is paid from it. If you refunded it, that invoice is collected as usual.
 
    For a lost top-up (its payment's description in Stripe reads `Prepaid credit`), grant the credit the top-up sold, as your app or team made it, which can be more than the amount paid, and with the expiry it sold. If part of the payment was refunded, grant the same share less.
 

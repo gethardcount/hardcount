@@ -120,6 +120,14 @@ func TestDropScheduledPlanChanges_StopsWhileAChangeIsScheduled(t *testing.T) {
 //     a database where the upgrade stopped.
 func noteBlocks(t *testing.T, migration string) (query, statement string) {
 	t.Helper()
+	return noteBlock(t, migration, "**Before you upgrade, run this query,**"),
+		noteBlock(t, migration, "**If the upgrade already stopped here,**")
+}
+
+// noteBlock returns the first SQL block after the text `after` in a
+// migration's section of docs/upgrades.md, as noteBlocks does.
+func noteBlock(t *testing.T, migration, after string) string {
+	t.Helper()
 	page, err := os.ReadFile("../../../docs/upgrades.md")
 	if err != nil {
 		t.Fatal(err)
@@ -129,18 +137,14 @@ func noteBlocks(t *testing.T, migration string) (query, statement string) {
 	if !found {
 		t.Fatalf("docs/upgrades.md has no section Migration %s", migration)
 	}
-	block := func(after string) string {
-		t.Helper()
-		_, rest, _ := strings.Cut(section, after)
-		_, rest, _ = strings.Cut(rest, "```sql\n")
-		sql, ok := strings.CutPrefix(rest, "SET app.bypass_rls = 'on';\n")
-		sql, _, ends := strings.Cut(sql, ";\n```")
-		if !ok || !ends {
-			t.Fatalf("docs/upgrades.md, Migration %s: the block after %q does not start with the bypass and end with a semicolon", migration, after)
-		}
-		return sql
+	_, rest, _ := strings.Cut(section, after)
+	_, rest, _ = strings.Cut(rest, "```sql\n")
+	sql, ok := strings.CutPrefix(rest, "SET app.bypass_rls = 'on';\n")
+	sql, _, ends := strings.Cut(sql, ";\n```")
+	if !ok || !ends {
+		t.Fatalf("docs/upgrades.md, Migration %s: the block after %q does not start with the bypass and end with a semicolon", migration, after)
 	}
-	return block("**Before you upgrade, run this query,**"), block("**If the upgrade already stopped here,**")
+	return sql
 }
 
 // execBypass runs q with row-level security bypassed.

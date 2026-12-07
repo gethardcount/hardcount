@@ -374,25 +374,25 @@ func (s *Sender) hostedInvoiceURL(publicToken string) string {
 // the request handler sets it via auth middleware, the outbox dispatcher
 // derives it from the email_outbox row.
 //
-// An owed invoice that is not written off and has a hosted page offers
-// "View & pay" only when that page will offer Pay (canPayOnline). The check
-// is read only then, so a failed read never holds up a settled or
-// written-off invoice's email.
-func (s *Sender) SendInvoice(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber string, totalCents int64, currency string, pdfBytes []byte, publicToken string, writtenOff bool) error {
+// An owed invoice that is not written off or paid from credit
+// (paidFromCredit, a usage invoice) and has a hosted page offers "View &
+// pay" only when that page will offer Pay (canPayOnline). The check is read
+// only then, so a failed read never holds up the other invoices' email.
+func (s *Sender) SendInvoice(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber string, totalCents int64, currency string, pdfBytes []byte, publicToken string, writtenOff, paidFromCredit bool) error {
 	brand := s.brandingFor(ctx, tenantID)
 	hostedURL := s.hostedInvoiceURL(publicToken)
 	amount := formatAmount(totalCents, currency)
 	zeroDue := totalCents == 0
 
 	payOnline := false
-	if hostedURL != "" && !zeroDue && !writtenOff {
+	if hostedURL != "" && !zeroDue && !writtenOff && !paidFromCredit {
 		var err error
 		if payOnline, err = s.canPayOnline(ctx, tenantID); err != nil {
 			return fmt.Errorf("invoice email: read the Stripe connection: %w", err)
 		}
 	}
 
-	subject, contentHTML, ctaURL, ctaLabel := renderInvoiceHTML(customerName, invoiceNumber, amount, hostedURL, zeroDue, writtenOff, payOnline)
+	subject, contentHTML, ctaURL, ctaLabel := renderInvoiceHTML(customerName, invoiceNumber, amount, hostedURL, zeroDue, writtenOff, paidFromCredit, payOnline)
 	htmlBody, err := renderLayout(layoutInputs{
 		Subject: subject, CompanyName: brand.CompanyName, LogoURL: brand.LogoURL,
 		BrandColor: brand.BrandColor, SupportURL: brand.SupportURL,
@@ -402,7 +402,7 @@ func (s *Sender) SendInvoice(ctx context.Context, tenantID, to string, cc []stri
 	if err != nil {
 		return fmt.Errorf("render invoice html: %w", err)
 	}
-	textBody := invoiceTextBody(customerName, invoiceNumber, amount, currency, hostedURL, zeroDue, writtenOff, payOnline)
+	textBody := invoiceTextBody(customerName, invoiceNumber, amount, currency, hostedURL, zeroDue, writtenOff, paidFromCredit, payOnline)
 
 	return s.sendRich(ctx, richMessage{
 		TenantID:       tenantID,
@@ -614,7 +614,7 @@ If you weren't expecting this invitation, you can safely ignore this email.
 
 // ---- Plaintext fallback bodies (multipart/alternative text part) ----
 
-func invoiceTextBody(customerName, invoiceNumber, amount, currency, hostedURL string, zeroDue, writtenOff, payOnline bool) string {
+func invoiceTextBody(customerName, invoiceNumber, amount, currency, hostedURL string, zeroDue, writtenOff, paidFromCredit, payOnline bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Hi %s,\n\n", customerName)
 	if zeroDue {
@@ -627,6 +627,13 @@ func invoiceTextBody(customerName, invoiceNumber, amount, currency, hostedURL st
 	} else if writtenOff {
 		// Same fact the HTML twin adapts on: no Pay button on the hosted page.
 		fmt.Fprintf(&b, "Invoice %s is now available.\n\nAmount due: %s\nCurrency: %s\n\n%s\n\n", invoiceNumber, amount, strings.ToUpper(currency), closedForOnlinePayment)
+		if hostedURL != "" {
+			fmt.Fprintf(&b, "View online: %s\n\n", hostedURL)
+		}
+	} else if paidFromCredit {
+		// Same fact the HTML twin adapts on: no Pay button on a usage
+		// invoice's hosted page.
+		fmt.Fprintf(&b, "Invoice %s is ready.\n\nAmount due: %s\nCurrency: %s\n\n%s\n\n", invoiceNumber, amount, strings.ToUpper(currency), paidFromCreditCopy)
 		if hostedURL != "" {
 			fmt.Fprintf(&b, "View online: %s\n\n", hostedURL)
 		}

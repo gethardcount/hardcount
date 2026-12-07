@@ -120,6 +120,27 @@ func (i Invoice) OperatorComposed() bool {
 	return i.BillingReason == "" || i.BillingReason == BillingReasonManual
 }
 
+// PaidFromCreditOnly reports whether no card is charged for the invoice:
+// it bills a subscription's usage. The customer's prepaid credit pays it, and
+// what credit does not cover is taken from their next credit purchase, so it
+// stays queued until credit settles it, a payment is recorded or it is
+// voided. An operator's invoice and a top-up can still be charged to a card.
+// Every place that would charge a card or offer to asks this.
+func (i Invoice) PaidFromCreditOnly() bool {
+	return !i.OperatorComposed() && i.BillingReason != BillingReasonTopup
+}
+
+// PaidFromCreditOnlySQL is PaidFromCreditOnly as a SQL condition on the
+// invoice row aliased i, for queries that count what credit still has to pay.
+func PaidFromCreditOnlySQL(i string) string {
+	return `COALESCE(` + i + `.billing_reason, '') NOT IN ('', '` + string(BillingReasonManual) + `', '` + string(BillingReasonTopup) + `')`
+}
+
+// PaidFromCreditCode names a usage invoice that credit does not cover yet. It
+// is Collect payment's 409 code, the hosted page's pay_unavailable_reason and
+// the invoice's attention reason.
+const PaidFromCreditCode = "paid_from_credit"
+
 // UnpaidTopup reports whether the invoice is a top-up not yet paid: a draft
 // with no number that a payment issues and pays in one transaction. It is the
 // one draft a customer can pay, so every payment gate admits it beside a

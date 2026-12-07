@@ -285,7 +285,9 @@ Decision:
 Migration 00278 removes dunning, so no retry charges any card. The
 2026-10-29 amendment stands: **Collect payment** refuses a card refused for
 good on that invoice with `409` `card_refused`, and charges a card that
-became the default since.
+became the default since. Since the same day, no card is charged for a usage
+invoice ([ADR-088](088-credit-balance-applies-to-all-invoices.md#amendment-2026-12-07-a-usage-invoice-is-paid-from-credit-only)),
+so this applies to an invoice the operator makes and to a top-up.
 
 ## References
 

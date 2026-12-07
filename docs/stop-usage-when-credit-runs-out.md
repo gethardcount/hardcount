@@ -106,8 +106,9 @@ events, whose read takes 1.7 seconds, it is about 29 seconds and $0.58.
 While a customer's read fails, such as when a price is missing, Hardcount gives
 their last answer until it is 5 minutes old, also when it says serve.
 
-Usage past the balance is invoiced when the period closes, and a card on file is
-charged for it.
+Usage past the balance is invoiced when the period closes. No card is charged for
+it: the invoice stays due, the gate counts its amount due against the credit, and
+the customer's next credit purchase pays it.
 
 ### When there is no answer
 
@@ -400,11 +401,11 @@ has left, because these are not subtracted:
   tax too, so with 10% tax, $30.00 of credit pays for about $27.27 of
   usage.
 - **Unpaid invoices.** An invoice that is issued but not yet settled can
-  still draw on the credit. The gate subtracts the invoices of closed periods
-  that are still to draw. So a customer with one of those unpaid, such as after a
-  declined card, is refused after a top-up smaller than what it owes: that
-  invoice draws the credit first. A one-off invoice is not subtracted, by the
-  gate or here.
+  still draw on the credit. The gate subtracts every usage invoice still to
+  draw: a closed period's, or a cancel's. So a customer with one of those
+  unpaid, such as one their credit did not cover, is refused after a top-up
+  smaller than what it owes: that invoice draws the credit first. An invoice
+  you make is not subtracted, by the gate or here.
 - **Usage sent after a period has ended and before Hardcount has closed it.**
   Hardcount closes a period on the first billing run after
   `INVOICE_GRACE_PERIOD` has passed, so this gap lasts 1 to 2 hours by

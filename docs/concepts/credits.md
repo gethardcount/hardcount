@@ -72,9 +72,12 @@ Credit pays an invoice right after it is issued, before any card charge:
 - It pays the whole amount due, tax included.
 - If credit covers it all, the invoice is marked `paid` and no card is
   charged.
-- Each later charge, automatic or **Collect payment**, first uses any
-  credit the customer got since. So credit you add later can pay an older
-  unpaid invoice: a declined one once you collect it.
+- A usage invoice is paid from credit only, and no card is charged for it.
+  What credit does not cover stays due, and each billing run applies the
+  customer's credit again, so their next credit purchase pays it.
+- On an invoice you made by hand, each later charge, automatic or **Collect
+  payment**, first uses any credit the customer got since. So credit you add
+  later can pay an older unpaid invoice: a declined one once you collect it.
 - An invoice that sells a prepaid commit is never paid with credit.
 
 ## Expiry
