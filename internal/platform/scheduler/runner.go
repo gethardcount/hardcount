@@ -1,8 +1,8 @@
 // Package scheduler hosts the standard tick-loop runner that every
 // ticker-driven singleton worker in Hardcount uses. The authoritative list
-// is `grep -rn "scheduler.Run("`. There are five: billing (1h in production,
-// 5m in local), dunning (the same interval), webhook_outbox (2s),
-// email_outbox (5s) and webhook_delivery (30s).
+// is `grep -rn "scheduler.Run("`. There are four: billing (1h in production,
+// 5m in local), webhook_outbox (2s), email_outbox (5s) and webhook_delivery
+// (30s).
 //
 // Every loop is leader-gated (ADR-114). A tick runs only when this replica
 // leads the role for that tick, on a ctx carrying the lease token that the
@@ -96,8 +96,8 @@ func Run(ctx context.Context, role leader.Role, interval time.Duration, gate lea
 //
 // It logs the recovered value and a stack at error level. Inside a deferred
 // call, the panicking frames are still on the stack. The caller's next poll
-// fires normally. A WorkFunc that runs its steps under Panics (billing,
-// dunning) raises the first panic again itself, so this stack ends at
+// fires normally. A WorkFunc that runs its steps under Panics (billing)
+// raises the first panic again itself, so this stack ends at
 // Repanic. The panic's own stack is on the first "step panicked; running the
 // rest" line, because each guard the panic passes on the way up logs one.
 func leadOneTick(ctx context.Context, role leader.Role, interval time.Duration, gate leader.Gate, workFn WorkFunc) (led bool, err error) {

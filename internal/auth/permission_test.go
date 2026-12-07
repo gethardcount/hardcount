@@ -12,7 +12,6 @@ var allPermissions = []Permission{
 	PermSubscriptionRead, PermSubscriptionWrite,
 	PermUsageRead, PermUsageWrite, PermUsageIngest,
 	PermInvoiceRead, PermInvoiceWrite,
-	PermDunningRead, PermDunningWrite,
 	PermAPIKeyRead, PermAPIKeyWrite,
 }
 

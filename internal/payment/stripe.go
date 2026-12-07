@@ -22,33 +22,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/run"
 )
 
-// DunningStarter starts dunning for failed payments.
-type DunningStarter interface {
-	StartDunning(ctx context.Context, tenantID string, invoiceID, customerID string, cause domain.DunningStartCause) (domain.InvoiceDunningRun, error)
-}
-
-// DunningResolver closes an active dunning run when a card payment settles —
-// symmetric with the engine's DunningResolver for background settles (credits /
-// auto-charge, #317). Optional; nil = skip (the dunning sweep's
-// paid-pre-check floor still resolves the run when it next comes due). Wire via
-// SetDunningResolver. ResolveByInvoice no-ops when there is no active run, so it
-// is safe to call on every card success.
-type DunningResolver interface {
-	ResolveByInvoice(ctx context.Context, tenantID, invoiceID string, resolution domain.DunningResolution) error
-}
-
-// DunningRetryFailure is dunning's hook for the failure of a dunning retry's
-// payment (#1289): a retry whose payment came back processing keeps its run
-// active and waiting on that PaymentIntent, and its later failure is
-// recorded, and the customer warned, from here. SettleFailed calls
-// RetryPaymentFailed before its transaction opens (plain reads only) and runs
-// the hook it returns inside that transaction, after the failed stamp, in
-// place of the generic failure email a dunning retry never gets. nil means no
-// run waits on this payment. Satisfied by *dunning.Service.
-type DunningRetryFailure interface {
-	RetryPaymentFailed(ctx context.Context, tenantID string, inv domain.Invoice, paymentIntentID, declineCode, cardMessage string) func(tx *sql.Tx, fresh domain.Invoice) error
-}
-
 // CardDetails holds card info fetched from Stripe for display.
 type CardDetails struct {
 	PaymentMethodID string
@@ -111,9 +84,6 @@ type Stripe struct {
 	client             StripeClient
 	invoices           InvoiceUpdater
 	webhooks           WebhookStore
-	dunning            DunningStarter
-	dunningResolver    DunningResolver
-	dunningRetryFail   DunningRetryFailure
 	paymentSetups      PaymentSetupStore
 	cardFetcher        CardFetcher
 	emailReceipt       EmailReceipt
@@ -248,10 +218,11 @@ type PaymentIntentResult struct {
 	// CreatedAt is the PI's Stripe-side creation instant (unix seconds).
 	// Populated by the read. Zero when unset.
 	CreatedAt int64
-	// Purpose is the hardcount_purpose PI metadata (e.g. "dunning_retry",
+	// Purpose is the hardcount_purpose PI metadata (e.g. "topup",
 	// "hosted_invoice_pay"). Populated by GetPaymentIntent so the reconciler
-	// can replicate the webhook's customer-email suppression when it recovers a
-	// failure (ADR-049 Phase 2). Empty for the create response / when unset.
+	// routes a recovered failure as the webhook does: a hosted Checkout
+	// attempt never moves the invoice (ADR-049 Phase 2). Empty for the create
+	// response / when unset.
 	Purpose string
 	// AmountReceivedCents is the amount Stripe actually captured. Populated
 	// by GetPaymentIntent so the reconciler's SettleSucceeded carries the
@@ -264,7 +235,7 @@ type PaymentIntentResult struct {
 	// last_payment_error decline code (declineCodeOf) and payment_method.id,
 	// populated by GetPaymentIntent. The reconciler passes them on when it records a
 	// failure, as the webhook does, so a hard decline it is the first to
-	// learn of still stops dunning from charging that card (#966).
+	// learn of still stops Collect from charging that card (#966).
 	DeclineCode     string
 	PaymentMethodID string
 	// CardMessage is last_payment_error's message when it is a card error
@@ -378,31 +349,13 @@ type WebhookStore interface {
 	ListByInvoice(ctx context.Context, tenantID, invoiceID string) ([]domain.StripeWebhookEvent, error)
 }
 
-func NewStripe(client StripeClient, invoices InvoiceUpdater, webhooks WebhookStore, paymentSetups PaymentSetupStore, dunning ...DunningStarter) *Stripe {
-	s := &Stripe{client: client, invoices: invoices, webhooks: webhooks, paymentSetups: paymentSetups, clock: clock.Real()}
-	if len(dunning) > 0 {
-		s.dunning = dunning[0]
-	}
-	return s
+func NewStripe(client StripeClient, invoices InvoiceUpdater, webhooks WebhookStore, paymentSetups PaymentSetupStore) *Stripe {
+	return &Stripe{client: client, invoices: invoices, webhooks: webhooks, paymentSetups: paymentSetups, clock: clock.Real()}
 }
 
 // SetCardFetcher configures card detail fetching from Stripe.
 func (s *Stripe) SetCardFetcher(cf CardFetcher) {
 	s.cardFetcher = cf
-}
-
-// SetDunningResolver wires the resolver that closes an active dunning run when a
-// card payment settles (SettleSucceeded). See the DunningResolver doc-comment.
-func (s *Stripe) SetDunningResolver(d DunningResolver) {
-	s.dunningResolver = d
-}
-
-// SetDunningRetryFailure wires dunning's hook for a processing retry's later
-// failure (see DunningRetryFailure). The producer always wires it; unwired
-// (narrow tests), such a failure is recorded on the invoice only, and the run
-// goes on at the retry date the in-flight write scheduled.
-func (s *Stripe) SetDunningRetryFailure(d DunningRetryFailure) {
-	s.dunningRetryFail = d
 }
 
 // SetEmailReceipt configures payment receipt email sending.
@@ -411,9 +364,9 @@ func (s *Stripe) SetEmailReceipt(receipt EmailReceipt, customerEmail CustomerEma
 	s.customerEmail = customerEmail
 }
 
-// SetEmailPaymentFailed configures the post-decline email sender.
-// Mirrors the dunning email path — points the customer at the hosted
-// invoice URL where they can update PM and retry. The customer-email
+// SetEmailPaymentFailed configures the post-decline email sender. It
+// points the customer at the hosted invoice URL where they can update PM
+// and retry. The customer-email
 // resolver is shared with the receipt path.
 func (s *Stripe) SetEmailPaymentFailed(sender EmailPaymentFailed, customerEmail CustomerEmailResolver) {
 	s.emailPaymentFailed = sender
@@ -425,8 +378,7 @@ func (s *Stripe) SetEmailPaymentFailed(sender EmailPaymentFailed, customerEmail 
 // SetBreaker wires a global circuit breaker around Stripe calls. When
 // set, ChargeInvoice short-circuits with breaker.ErrOpen if the breaker
 // is rejecting — the Stripe call is not made, the charge hold is released,
-// and the invoice state is left untouched so dunning treats it as "try
-// later" without ticking attempt_count.
+// and the invoice state is left untouched, so the caller tries again later.
 func (s *Stripe) SetBreaker(b *breaker.Breaker) {
 	s.breaker = b
 }
@@ -585,23 +537,6 @@ func (s *Stripe) ChargeInvoiceNow(ctx context.Context, tenantID string, inv doma
 	return s.chargeInvoice(ctx, tenantID, inv, hold, stripeCustomerID, stripePaymentMethodID, "", domain.ChargeTriggerChargeNow)
 }
 
-// ChargeInvoiceForDunningRetry charges an invoice as part of a dunning
-// retry attempt. Identical to ChargeInvoice except the resulting
-// PaymentIntent carries hardcount_purpose=dunning_retry metadata, so every
-// source that reports its failure — this call's own decline, the
-// payment_intent.payment_failed webhook, the reconciler — skips the
-// generic payment-failed email (failureEmailSuppressed): dunning sends its
-// own per-attempt warning / escalation inline from processRun / exhaustRun.
-//
-// Exposed as a separate method rather than a variadic option so the
-// engine's InvoiceCharger interface stays narrow (default-mode only)
-// and the cross-domain import that a shared options type would force
-// (billing → payment) is avoided per the package-boundary rule in
-// docs/architecture.md ("Design rules").
-func (s *Stripe) ChargeInvoiceForDunningRetry(ctx context.Context, tenantID string, inv domain.Invoice, hold domain.ChargeHold, stripeCustomerID, stripePaymentMethodID string) (domain.Invoice, error) {
-	return s.chargeInvoice(ctx, tenantID, inv, hold, stripeCustomerID, stripePaymentMethodID, piPurposeDunningRetry, domain.ChargeTriggerDunningRetry)
-}
-
 // ChargeIdempotencyKey is the SINGLE SOURCE for an invoice charge's Stripe
 // idempotency key. Exported so tests derive the key from this function instead
 // of re-typing the format — a test that hardcodes the shape keeps passing when
@@ -636,9 +571,9 @@ func (s *Stripe) ChargeInvoiceForDunningRetry(ctx context.Context, tenantID stri
 // re-seeded the key and minted a second PaymentIntent for an invoice already
 // being charged (observed in #677; fixed in #678).
 //
-// The purpose suffix keeps the finalize-time charge and a dunning retry
-// distinct even at the same seq: they attach different PI metadata, and Stripe
-// answers "same key, different parameters" with a 409.
+// The purpose suffix keeps charges with different PI metadata distinct even
+// at the same seq: Stripe answers "same key, different parameters" with a
+// 409.
 func ChargeIdempotencyKey(invoiceID string, chargeAttemptSeq int64, purpose string) string {
 	key := fmt.Sprintf("hardcount_inv_%s_%d", invoiceID, chargeAttemptSeq)
 	if purpose != "" {
@@ -801,13 +736,8 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 	// read the same seq and dedupe correctly: Stripe returns the same PI to
 	// both, no double-charge.
 	//
-	// The `purpose` suffix prevents key collisions between the initial
-	// finalize-time auto-charge (purpose="") and the first dunning
-	// retry (purpose="dunning_retry") when no outcome was recorded between
-	// them, so both read the same seq — the metadata differs (the retry adds
-	// hardcount_purpose=dunning_retry) and Stripe answers "same key, different
-	// parameters" with a 409. The seq seed does not retire this: it narrows
-	// when two calls share a key, it does not eliminate it.
+	// The `purpose` suffix keeps two charges with different metadata apart
+	// when they read the same seq (see ChargeIdempotencyKey).
 	idempotencyKey := ChargeIdempotencyKey(inv.ID, inv.ChargeAttemptSeq, purpose)
 	params := PaymentIntentParams{
 		AmountCents:     inv.AmountDueCents,
@@ -844,9 +774,8 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 	// required. So no request for this attempt can start after its hold ends,
 	// and the unknown sweep, which waits for the hold to end, never reads a
 	// PaymentIntent whose confirm has yet to be sent. The
-	// callers' own deadlines are shorter and still win: dunning 15 s,
-	// auto-charge 30 s, and Collect payment 30 s (the /v1 routes' request
-	// timeout, router.go).
+	// callers' own deadlines are shorter and still win: auto-charge 30 s, and
+	// Collect payment 30 s (the /v1 routes' request timeout, router.go).
 	sendCtx, cancelSend := context.WithTimeout(ctx, domain.ChargeSendBudget)
 	defer cancelSend()
 
@@ -934,14 +863,11 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 			// (by its webhook, which frees the hold), and a later attempt has
 			// since put its own PaymentIntent on the invoice: in flight, or
 			// already failed. Either way the row describes that attempt, not
-			// this charge, so it is not returned as this charge's outcome (a
-			// dunning retry would wait on, or count, a payment it did not
-			// make). A paid row is returned: the invoice is settled.
+			// this charge, so it is not returned as this charge's outcome. A
+			// paid row is returned: the invoice is settled.
 			//
-			// The error is not a decline, so a dunning retry that gets it is
-			// skipped uncounted and tries again on its schedule. This
-			// payment's failure was recorded by the settle that won; its
-			// dunning warning is not sent.
+			// The error is not a decline. This payment's failure was recorded,
+			// and its customer told, by the settle that won.
 			return domain.Invoice{}, fmt.Errorf("charge of invoice %s: payment %s was settled by another writer during the call, and the invoice now names %s (%s)",
 				inv.ID, result.ID, current.StripePaymentIntentID, current.PaymentStatus)
 		}
@@ -1010,7 +936,7 @@ func (s *Stripe) beforeConfirmError(ctx context.Context, tenantID string, inv do
 	}
 	// Stripe refused the create itself (an invalid request): a definite
 	// failure with no PaymentIntent. Nothing for a webhook to match and
-	// nothing to tell the customer, so it is stamped, and dunning starts.
+	// nothing to tell the customer, so it is stamped.
 	var pe *PaymentError
 	if !errors.As(err, &pe) {
 		pe = &PaymentError{Message: errs.Scrub(err.Error())}
@@ -1117,19 +1043,15 @@ func (s *Stripe) releaseAfterAnswer(ctx context.Context, tenantID, invoiceID str
 }
 
 // recordBelowMinimum handles Stripe's "below the minimum charge" refusal
-// (domain.ErrBelowMinimumCharge), whichever charge got it: auto-charge,
-// Collect payment or a dunning retry. Stripe made no PaymentIntent, so
-// nothing was charged and no webhook or reconciler will report anything.
-// Unlike a decline it marks nothing failed, starts no dunning and sends no
-// email:
+// (domain.ErrBelowMinimumCharge), whichever charge got it: auto-charge or
+// Collect payment. Stripe made no PaymentIntent, so nothing was charged and
+// no webhook or reconciler will report anything. Unlike a decline it marks
+// nothing failed and sends no email:
 //   - the attempt row records the try and Stripe's sentence (ADR-102), with
 //     outcome below_minimum, which the timeline shows as a refusal, not a
 //     failed payment;
-//   - markBelowMinimum stamps the invoice and ends a payment recovery
-//     running on it, and then the charge hold is released: the answer is
-//     final. A dunning retry's own run is ended by dunning
-//     (processRun), which owns that run's instant; any other charge ends it
-//     there, through the resolver.
+//   - markBelowMinimum stamps the invoice, and then the charge hold is
+//     released: the answer is final.
 //
 // It returns the refusal for the caller (Collect answers 409
 // amount_below_minimum).
@@ -1138,7 +1060,7 @@ func (s *Stripe) recordBelowMinimum(ctx context.Context, tenantID string, inv do
 		chargedCard{paymentMethodID: stripePaymentMethodID})
 	// Stamped before the hold is released, so the sweep cannot claim the
 	// still-queued invoice in between and ask Stripe again.
-	s.markBelowMinimum(ctx, tenantID, inv, bm, trigger != domain.ChargeTriggerDunningRetry)
+	s.markBelowMinimum(ctx, tenantID, inv, bm)
 	if rerr := s.invoices.ReleaseChargeHold(ctx, tenantID, inv.ID, hold); rerr != nil {
 		slog.WarnContext(ctx, "release charge hold after a below-minimum refusal failed — the stale-hold sweep clears it",
 			"invoice_id", inv.ID, "error", rerr)
@@ -1150,29 +1072,24 @@ func (s *Stripe) recordBelowMinimum(ctx context.Context, tenantID string, inv do
 // Checkout Session because the amount is below its minimum charge. For a
 // customer with no card it is the first time Hardcount learns this, so it is
 // recorded as a charge's refusal is: the invoice is stamped (no Pay button,
-// the operator's notice, out of the auto-charge queue) and the payment
-// recovery the card-less finalize started ends, so no reminder or final
-// action follows. No charge attempt row: no charge was made. inv is the
+// the operator's notice, out of the auto-charge queue). No charge attempt row: no charge was made. inv is the
 // invoice as read for the Pay click; its charge_attempt_seq is the CAS.
 func (s *Stripe) RecordCheckoutBelowMinimum(ctx context.Context, tenantID string, inv domain.Invoice, bm *BelowMinimumError) {
-	s.markBelowMinimum(ctx, tenantID, inv, bm, true)
+	s.markBelowMinimum(ctx, tenantID, inv, bm)
 }
 
-// markBelowMinimum is StampBelowMinimum plus, when endRecovery is set,
-// ending the invoice's payment recovery with resolution
-// amount_below_minimum.
-func (s *Stripe) markBelowMinimum(ctx context.Context, tenantID string, inv domain.Invoice, bm *BelowMinimumError, endRecovery bool) {
+// markBelowMinimum is StampBelowMinimum at the time Stripe's refusal arrived.
+func (s *Stripe) markBelowMinimum(ctx context.Context, tenantID string, inv domain.Invoice, bm *BelowMinimumError) {
 	ctx = clock.AtArrival(ctx, s.clock) // Stripe's refusal is a result: see SettleFailed
 	current, applied, serr := stampBelowMinimumWithRetry(ctx, s.invoices, tenantID, inv, bm.Message)
 	switch {
 	case serr != nil:
 		// Nothing was charged, but the invoice does not say so. A queued
 		// invoice stays queued, and the auto-charge sweep's next charge gets
-		// the same answer and records it. An invoice out of the queue (a
-		// dunning retry, Collect on a failed invoice, a card-less invoice's
-		// Pay click) keeps its earlier state, and its payment recovery keeps
-		// running, until it is charged or paid for again; this line is the
-		// record.
+		// the same answer and records it. An invoice out of the queue
+		// (Collect on a failed invoice, a card-less invoice's Pay click)
+		// keeps its earlier state until it is charged or paid for again;
+		// this line is the record.
 		slog.ErrorContext(ctx, "could not record that Stripe refused a charge as below its minimum; the invoice keeps its earlier payment state until it is charged again",
 			"invoice_id", inv.ID, "tenant_id", tenantID, "error", serr)
 		return
@@ -1181,19 +1098,10 @@ func (s *Stripe) markBelowMinimum(ctx context.Context, tenantID string, inv doma
 			"invoice_id", inv.ID, "payment_status", current.PaymentStatus, "status", current.Status)
 		return
 	}
-	slog.WarnContext(ctx, "Stripe refused to charge this invoice because the amount is below its minimum charge; it stays open and unpaid, with no payment recovery or customer email, until the operator voids it or records a payment",
+	slog.WarnContext(ctx, "Stripe refused to charge this invoice because the amount is below its minimum charge; it stays open and unpaid, with no customer email, until the operator voids it or records a payment",
 		"invoice_id", inv.ID, "tenant_id", tenantID, "invoice_number", inv.InvoiceNumber,
 		"amount_due_cents", inv.AmountDueCents, "currency", inv.Currency, "stripe_message", bm.Message)
 
-	if endRecovery && s.dunningResolver != nil {
-		if derr := s.dunningResolver.ResolveByInvoice(ctx, tenantID, inv.ID, domain.ResolutionAmountBelowMinimum); derr != nil {
-			// The stamp above is committed, and dunning reads it at the
-			// run's next tick (domain.Invoice.BelowStripeMinimum) and ends
-			// the run there, before any retry or final action.
-			slog.ErrorContext(ctx, "could not end the invoice's payment recovery after a below-minimum refusal; its next dunning tick ends it",
-				"invoice_id", inv.ID, "error", derr)
-		}
-	}
 }
 
 // stampBelowMinimumWithRetry is StampBelowMinimum with the bounded retry of
@@ -1309,14 +1217,6 @@ func logRefusedChargeOutcome(ctx context.Context, current domain.Invoice, attemp
 	)
 }
 
-// piPurposeDunningRetry tags a PaymentIntent created by the dunning
-// retrier so a report of its failure skips the generic payment-failed
-// email (failureEmailSuppressed) — dunning's warning/escalation is
-// the canonical notification for retry attempts. Stripe-parity (Smart
-// Retries sends one email per attempt, not one webhook-email plus one
-// engine-email).
-const piPurposeDunningRetry = "dunning_retry"
-
 // piPurposeTopup tags a saved-card charge of an unpaid top-up. Its decline
 // sends the customer no payment-failed email, because the email is sent only
 // for a finalized invoice: no bill is owed, and the operator sees the decline
@@ -1329,94 +1229,23 @@ const piPurposeTopup = "topup"
 // recorded on its attempt row and never moves the invoice (SettleFailed).
 const PurposeHostedInvoicePay = "hosted_invoice_pay"
 
-// startDunningWithRetry calls StartDunning with bounded inline retry to
-// absorb transient blips (DB connection hiccup, brief contention) without
-// silently losing the dunning start. StartDunning is idempotent by
-// invoice (migration 0085 UNIQUE on dunning_runs), so the retry is safe
-// — a successful first attempt followed by a slow concurrent caller
-// resolves to the existing row, not a duplicate.
-//
-// Three attempts with 100ms / 500ms backoff covers the typical transient
-// case. Persistent failure (Stripe outage, DB unavailable for seconds)
-// surfaces as the returned error; caller upgrades the slog level to
-// ERROR so operators have an alertable signal. There is no manual
-// "start dunning" action. The run is re-driven automatically: every later
-// report of the same decline (its webhook, the reconciler) calls
-// StartDunning again through SettleFailed, and the dunning_backfill
-// reconciler retries it every tick for a failed invoice with no run, after a
-// 10-minute cool-off.
-//
-// 2026-05-30 design-debt audit (Tier 1 #5) replaced two log-and-swallow
-// sites here and at the inline charge-failure path with this retry.
-func startDunningWithRetry(ctx context.Context, dunning DunningStarter, tenantID, invoiceID, customerID string, cause domain.DunningStartCause) (started bool, err error) {
-	delays := []time.Duration{0, 100 * time.Millisecond, 500 * time.Millisecond}
-	var lastErr error
-	for i, d := range delays {
-		if d > 0 {
-			select {
-			case <-time.After(d):
-			case <-ctx.Done():
-				return false, fmt.Errorf("ctx canceled during StartDunning retry (attempt %d): %w", i+1, ctx.Err())
-			}
-		}
-		if _, err := dunning.StartDunning(ctx, tenantID, invoiceID, customerID, cause); err != nil {
-			if errors.Is(err, errs.ErrInvalidState) {
-				// Dunning disabled or not-configured (no policy) is a DELIBERATE
-				// skip, not a transient failure — return success immediately rather
-				// than burning all 3 retries and emitting the misleading "operator
-				// must start manually" ERROR for a tenant that never wanted
-				// automated retries. A real transient error still retries below.
-				// started=false lets the caller log the truth — the I5
-				// dunning-disabled walk caught "dunning started" logged
-				// on this path.
-				return false, nil
-			}
-			lastErr = err
-			continue
-		}
-		return true, nil
-	}
-	return false, fmt.Errorf("StartDunning failed after %d attempts: %w", len(delays), lastErr)
-}
-
 // stampFailedWithoutPayment records a definite failure that no PaymentIntent
 // reports: Stripe refused the create, or refused the confirm request itself.
 // There is nothing for a webhook to match and nothing to tell the customer,
 // so the invoice is stamped failed with no PaymentIntent through the counter
-// compare-and-set (P13), and dunning starts.
+// compare-and-set (P13).
 func (s *Stripe) stampFailedWithoutPayment(ctx context.Context, tenantID string, inv domain.Invoice, message, sentKey string) {
 	ctx = clock.AtArrival(ctx, s.clock) // Stripe's refusal is a result: see SettleFailed
-	// current is the invoice as it stands after the write, which is refused
-	// if another outcome was recorded during the call (P13). The dunning gate
-	// below keys off it, not off the snapshot.
-	current := inv
+	// The write is refused if another outcome was recorded during the call
+	// (P13); fresh is the invoice as it then stands.
 	if fresh, applied, perr := persistChargeOutcomeWithRetry(ctx, s.invoices, tenantID, inv, domain.PaymentFailed, "", message); perr == nil {
-		current = fresh
 		if !applied {
-			logRefusedChargeOutcome(ctx, current, domain.PaymentFailed, "", sentKey)
+			logRefusedChargeOutcome(ctx, fresh, domain.PaymentFailed, "", sentKey)
 		}
 	} else {
 		// Nothing was charged, but the failure is not on the invoice.
 		slog.Error("CRITICAL: could not persist a failed charge on the invoice",
 			"invoice_id", inv.ID, "idempotency_key", sentKey, "error", perr)
-	}
-	if s.dunning == nil {
-		return
-	}
-	// Dunning starts inline: no webhook follows a failure with no
-	// PaymentIntent, so nothing else would start it. Never on an invoice
-	// that is no longer finalized (paid, voided or written off before or
-	// during the charge), and the check reads current, not the
-	// snapshot: StartDunning has no status opinion, and a written-off invoice
-	// already ran dunning to its final action.
-	if current.Status != domain.InvoiceFinalized {
-		slog.InfoContext(ctx, "dunning not started for a failed charge — the invoice is no longer finalized (paid, voided or written off before or during the charge), so there is nothing to collect",
-			"invoice_id", inv.ID, "status", current.Status)
-		return
-	}
-	if _, derr := startDunningWithRetry(ctx, s.dunning, tenantID, inv.ID, inv.CustomerID, domain.DunningCausePaymentFailed); derr != nil {
-		slog.Error("inline StartDunning after a failed charge failed — the dunning backfill sweep starts the run on a later scheduler tick",
-			"invoice_id", inv.ID, "customer_id", inv.CustomerID, "error", derr)
 	}
 }
 
@@ -1450,7 +1279,7 @@ func (s *Stripe) settleDeclineWithRetry(ctx context.Context, tenantID string, in
 
 // persistChargeOutcomeWithRetry records a definite failure with no
 // PaymentIntent (stampFailedWithoutPayment) with a bounded retry, mirroring
-// startDunningWithRetry. The caller fails loud if every attempt fails.
+// settleDeclineWithRetry. The caller fails loud if every attempt fails.
 //
 // The stamp is guarded by the attempt's charge_attempt_seq (P13): applied is
 // false, with a nil error, when another outcome was recorded during the call,
@@ -1497,8 +1326,7 @@ type chargedCard struct {
 // recordChargeAttempt best-effort writes the ADR-102 attempt fact, dated by
 // the store at ctx's instant: the charge's action. An attempt row is dated
 // when the attempt began; its result's time is on the invoice. Best-effort: the
-// timeline's precedence chain (dunning row → attempt row → webhook row)
-// falls back to the webhook row when this write is lost, so failure
+// timeline falls back to the webhook row when this write is lost, so failure
 // degrades display, never money.
 func recordChargeAttempt(ctx context.Context, invoices InvoiceUpdater, tenantID string, inv domain.Invoice, piID string, trigger domain.ChargeAttemptTrigger, outcome domain.ChargeAttemptOutcome, reason string, card chargedCard) {
 	a := domain.InvoiceChargeAttempt{
@@ -1530,7 +1358,8 @@ func recordChargeAttempt(ctx context.Context, invoices InvoiceUpdater, tenantID 
 //
 // Now:
 //  1. WasProcessed is a read-only idempotency pre-check.
-//  2. processEvent runs the side-effect (MarkPaid / dunning / etc.).
+//  2. processEvent runs the side-effect (MarkPaid, the failed-payment
+//     email, and the rest).
 //  3. On a TRANSIENT failure we persist NO row and return the error —
 //     the HTTP handler turns that into a 5xx so Stripe redelivers and
 //     the handler re-runs. "dedup row exists" now strictly implies
@@ -1542,7 +1371,8 @@ func recordChargeAttempt(ctx context.Context, invoices InvoiceUpdater, tenantID 
 //     forever achieves nothing.
 //
 // Business side-effects on these paths are idempotent (MarkPaid is a
-// no-op on an already-paid invoice; StartDunning is UNIQUE per invoice),
+// no-op on an already-paid invoice; the failure notice is sent once per
+// PaymentIntent),
 // so a redelivery that races a slow first delivery and double-processes
 // converges to the same state — the ON CONFLICT DO NOTHING in
 // IngestEvent collapses the duplicate audit row.
@@ -2134,14 +1964,11 @@ func (s *Stripe) handlePaymentFailed(ctx context.Context, tenantID string, event
 
 	// Discover-then-settle (ADR-049): hand the report to the shared primitive,
 	// which decides whether it moves the invoice (only for the attempt the
-	// invoice is waiting on) and fires payment.failed, the customer email and
-	// dunning once per PaymentIntent. The purpose decides the email (a dunning
-	// retry sent its own) and marks a hosted Checkout attempt, which never
-	// moves the invoice.
-	// The purpose routes the decline (a hosted attempt never moves the
-	// invoice; a dunning retry already sent its own email). An undecodable
-	// body is not "no purpose": guessing would fail a hosted attempt into
-	// dunning. Fail so Stripe redelivers.
+	// invoice is waiting on) and fires payment.failed and the customer email
+	// once per PaymentIntent. The purpose marks a hosted Checkout attempt,
+	// which never moves the invoice. An undecodable body is not "no purpose":
+	// guessing could fail the invoice on a hosted attempt. Fail so Stripe
+	// redelivers.
 	md, err := piMetadata(event.Payload)
 	if err != nil {
 		return fmt.Errorf("decode payment_intent.payment_failed metadata: %w", err)
@@ -2168,11 +1995,11 @@ type eventDecline struct {
 // message — Stripe's PaymentIntent object; the code and type too, for a
 // hard decline Stripe sends as the error code, see declineCodeOf, and for
 // the message, which only a card error's is, see cardErrorMessage). The
-// code and card matter only to a later dunning retry (#966), the message
-// only to the customer's email, so anything unreadable yields empty values
-// rather than an error: a decline the webhook could not label is retried on
-// schedule, as every decline was before, and the settlement itself must not
-// wait on it. payment_method is an object in the PaymentIntent API; a bare
+// code and card matter only to a later Collect and the attention notice
+// (#966), the message only to the customer's email, so anything unreadable
+// yields empty values rather than an error: a decline the webhook could not
+// label reads as an ordinary one, and the settlement itself must not wait on
+// it. payment_method is an object in the PaymentIntent API; a bare
 // id string is accepted too.
 func declineFromEventPayload(payload map[string]any) eventDecline {
 	rawStr, ok := payload["raw"].(string)
@@ -2297,8 +2124,8 @@ func (s *Stripe) handleCheckoutCompleted(ctx context.Context, tenantID string, e
 // payment method. Two callers: the checkout.session.completed webhook, and
 // the reconciler's hosted sweep for a paid session whose webhooks were lost —
 // without the sweep's call, Hardcount recorded the payment but showed "no payment
-// method" and sent the next invoice to card-less dunning, asking for a card
-// the customer had just given. A default card already on file with the same
+// method" and asked the customer, on the next invoice, for a card they had
+// just given. A default card already on file with the same
 // Stripe payment method is left alone, so a webhook and the sweep both
 // reporting one session write one audit row. payment_method.updated is
 // queued in the attach's transaction, and only when the attach changed the

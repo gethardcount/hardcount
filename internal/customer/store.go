@@ -32,9 +32,9 @@ type Store interface {
 	// create or item change, which take the same lock. fn runs
 	// its checks on locked and then writes on tx.
 	WithCustomerRulesLock(ctx context.Context, tenantID, id string, fn func(tx *sql.Tx, locked domain.Customer) error) error
-	// UpdateTx writes c's display name, email, CC list, status and dunning
-	// policy on tx and returns the saved row. ErrNotFound when the row is
-	// gone. Call it inside WithCustomerRulesLock.
+	// UpdateTx writes c's display name, email, CC list and status on tx and
+	// returns the saved row. ErrNotFound when the row is gone. Call it
+	// inside WithCustomerRulesLock.
 	UpdateTx(ctx context.Context, tx *sql.Tx, c domain.Customer) (domain.Customer, error)
 
 	// UpsertBillingProfileTx writes the customer's billing profile on tx.

@@ -251,9 +251,7 @@ func (h *Handler) cancel(w http.ResponseWriter, r *http.Request) {
 		//
 		// ErrPeriodMoved means nothing was written: the subscription changed
 		// on both attempts while the final bill was priced, or its period now
-		// starts after the request's instant (ADR-139). Only this handler
-		// turns it into a 409: dunning, which cancels through the service,
-		// still gets ErrPeriodMoved.
+		// starts after the request's instant (ADR-139).
 		//
 		// Sending again is safe because the only thing either case commits
 		// first is an ended period's invoice. The period close bills a period
@@ -266,8 +264,7 @@ func (h *Handler) cancel(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Service.Cancel wrote the audit row and queued subscription.canceled in
-	// the cancel's transaction (ADR-090), so a cancel by dunning is recorded
-	// the same way; the handler writes neither.
+	// the cancel's transaction (ADR-090); the handler writes neither.
 
 	h.respondSub(w, r, http.StatusOK, sub)
 }

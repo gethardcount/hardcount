@@ -20,8 +20,7 @@ const (
 	// InvoiceUncollectible marks an invoice that no further collection is
 	// attempted on, while it stays in financial reporting. These are
 	// Stripe's standard semantics. It differs from Voided, which annuls the
-	// invoice. Dunning's mark_uncollectible terminal invoice action sets it,
-	// and so does an operator (ADR-036 amendment).
+	// invoice. An operator sets it (POST /v1/invoices/{id}/mark-uncollectible).
 	InvoiceUncollectible InvoiceStatus = "uncollectible"
 )
 
@@ -101,8 +100,8 @@ func (s InvoicePaymentStatus) IsInFlight() bool {
 // PaymentInFlight reports whether a payment may be open on this invoice: one
 // that may still take money, so its outcome is not known yet. Every action
 // that must refuse or wait while that is true asks here. These are void,
-// write-off, offline payment, credit notes, Collect, invoice emails, the
-// hosted Pay button and dunning's final action.
+// write-off, offline payment, credit notes, Collect, invoice emails and the
+// hosted Pay button.
 //
 // The answer is the payment status alone (IsInFlight). It does not read the
 // charge hold, which a charge writes on the invoice before its PaymentIntent

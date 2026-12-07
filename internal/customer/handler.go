@@ -255,11 +255,10 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Customer updates (display_name, email, dunning policy, status)
-	// are operator-visible state changes. An email change can break
-	// invoice delivery; a dunning-policy reassignment changes when
-	// auto-collection fires. Without the audit row the AuditLog page
-	// shows nothing when ops asks "who changed this customer's email?".
+	// Customer updates (display_name, email, CC list, status) are
+	// operator-visible state changes: an email change can break invoice
+	// delivery. Without the audit row the AuditLog page shows nothing when
+	// ops asks "who changed this customer's email?".
 	if h.auditLogger != nil {
 		meta := map[string]any{}
 		if input.DisplayName != "" {

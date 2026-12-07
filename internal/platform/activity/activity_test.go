@@ -148,9 +148,4 @@ func TestEmailOutcomeWords(t *testing.T) {
 			t.Errorf("%s/%s: %q %s %q, want %q %s %q", tc.status, tc.skip, out.Word, out.Tone, out.Reason, tc.word, tc.tone, tc.reason)
 		}
 	}
-	// "Failed payment notice failed" read as two events; the name is a noun
-	// and the outcome never repeats "failed".
-	if got := EmailClause(Email{Type: "payment_failed", Status: "failed"}); got != "Failed payment notice couldn't be sent" {
-		t.Errorf("clause %q", got)
-	}
 }

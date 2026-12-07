@@ -305,11 +305,7 @@ func splitTopLevelCommas(s string) []string {
 // InvoiceTerminalState reports the terminal state an action-required
 // email's invoice has reached — "" when it is still live, otherwise
 // "paid", "voided", "uncollectible", or "gone" (row deleted). The
-// dispatcher needs the SPECIFIC state, not just "settled": a
-// mark_uncollectible dunning outcome makes the invoice uncollectible in
-// the same breath as it enqueues the escalation email that ANNOUNCES
-// that outcome, so a blanket settled-check muted the one email whose
-// purpose is that state (found on the FLOW I6 walk, VLX-000016).
+// dispatcher skips the email once the invoice has reached one.
 func (s *PostgresStore) InvoiceTerminalState(ctx context.Context, tenantID, invoiceNumber string) (string, error) {
 	return s.invoiceTerminalState(ctx, tenantID, `invoice_number = $1`, invoiceNumber)
 }
@@ -812,8 +808,8 @@ func (s *PostgresStore) StampChargeOutcome(ctx context.Context, tenantID, id str
 // the same write:
 //   - auto_charge_pending is cleared, so the auto-charge sweep does not ask
 //     Stripe again every tick;
-//   - below_minimum_at is stamped, which the attention notice, the hosted
-//     page and dunning read (domain.Invoice.BelowStripeMinimum); the next
+//   - below_minimum_at is stamped, which the attention notice and the hosted
+//     page read (domain.Invoice.BelowStripeMinimum); the next
 //     charge outcome Stripe gives clears it (StampChargeOutcome, and
 //     MarkPaymentFailedReportingTransition when it moves the invoice);
 //   - last_payment_error keeps Stripe's sentence, which names the minimum;
@@ -880,7 +876,7 @@ func (s *PostgresStore) StampBelowMinimum(ctx context.Context, tenantID, id stri
 // so a failure that does not move the invoice still shows on the timeline.
 //
 // Notification is keyed on the PaymentIntent, not the status: failure is
-// not terminal (each dunning retry is a new PaymentIntent and a real event),
+// not terminal (each Collect is a new PaymentIntent and a real event),
 // and redeliveries plus the charge response report the same PaymentIntent
 // more than once. failure_notified_pi holds the last one notified;
 // FirstNotice is true for the first report that records a PaymentIntent the
@@ -1116,7 +1112,7 @@ func (s *PostgresStore) MarkPaidOffline(ctx context.Context, tenantID, id string
 // payment.succeeded in the SAME tx, so that event — the only one carrying the
 // Stripe payment_intent_id — is crash-safe with the paid-flip instead of the
 // old fire-and-forget post-commit dispatch. Non-card settlement paths
-// (credits-cover, offline record-payment, dunning-recovery bare-MarkPaid) keep
+// (credits-cover, offline record-payment) keep
 // calling MarkPaidReportingTransition and emit only invoice.paid (they never
 // fired payment.succeeded). ADR-040 transactional outbox; see the durability-
 // tiering note in payment/settlement.go.
@@ -1386,8 +1382,8 @@ func (s *PostgresStore) issueAndPayTopupLockedTx(ctx context.Context, tx *sql.Tx
 	// none holds one on an unpaid top-up and then writes it: every writer of
 	// a table that references invoices (charge attempts, checkout sessions,
 	// credit notes, line items, Stripe refunds, disputes) locks or updates the
-	// invoice row first, which waits for the caller's lock, and dunning
-	// and tax calculations never reach a draft. Email
+	// invoice row first, which waits for the caller's lock, and tax
+	// calculations never reach a draft. Email
 	// and audit rows reference no invoice.
 	var customerID string
 	if err := tx.QueryRowContext(ctx, `SELECT customer_id FROM invoices WHERE id = $1 FOR UPDATE`, id).Scan(&customerID); err != nil {
@@ -1523,7 +1519,7 @@ func (s *PostgresStore) markPaidLockedTx(ctx context.Context, tx *sql.Tx, tenant
 	// yet (markPaidReportingTransition's already-paid branch returns first;
 	// SettleZeroDueTx admits only an open invoice), so this fires EXACTLY ONCE,
 	// and it covers every settlement path (card via SettleSucceeded,
-	// credits-cover, offline record-payment, dunning recovery, the reconciler's
+	// credits-cover, offline record-payment, the reconciler's
 	// bare-MarkPaid fallback, and a credit note that leaves nothing due)
 	// without each needing its own dispatch. ADR-040 transactional outbox: if the tx rolls
 	// back, no event; if it commits, the dispatcher delivers.
@@ -1556,8 +1552,8 @@ func (s *PostgresStore) markPaidLockedTx(ctx context.Context, tx *sql.Tx, tenant
 // SetPaymentCard stamps the card brand + last4 used to settle an
 // invoice. Called from the payment_intent.succeeded webhook handler
 // AFTER MarkPaid lands; kept as a separate update so MarkPaid stays
-// backward-compatible (many call sites — dunning retrier, public
-// payment-page handler, payment reconciler — none of which know
+// backward-compatible (many call sites — the public payment-page
+// handler, the payment reconciler — none of which know
 // about the card). Best-effort: card resolution failure leaves the
 // columns empty, which renders no sub-line in the timeline.
 // Migration 0077 / ADR-020.
@@ -1699,11 +1695,9 @@ func (s *PostgresStore) ApplyCreditNoteTx(ctx context.Context, tx *sql.Tx, tenan
 // caller holds the invoice row lock on tx.
 //
 // It settles only a finalized invoice whose payment is pending or failed, with
-// nothing due, tax ok, and no charge hold. Any hold refuses: dunning's final
-// action holds the invoice while it cancels the subscription and writes the
-// invoice off, and an invoice paid in the middle of that would turn
-// the write-off into a failed final action. A stale hold refuses too
-// (ADR-127): its charge may have taken the money.
+// nothing due, tax ok, and no charge hold. Any hold refuses: a live one is a
+// charge at work, whose outcome settles the invoice, and a stale one
+// (ADR-127) may have taken the money.
 //
 // Not settling is an answer, not an error: it returns the row and false, so
 // the caller's transaction (a credit note's issue) still commits. paid
@@ -1739,7 +1733,8 @@ func (s *PostgresStore) SettleZeroDueTx(ctx context.Context, tx *sql.Tx, tenantI
 }
 
 // SettleZeroDue is SettleZeroDueTx in a transaction of its own, which locks
-// the invoice row first. A dunning retry that finds nothing due calls it.
+// the invoice row first. The manual finalize's collect step calls it, through
+// Service.SettleZeroDue.
 func (s *PostgresStore) SettleZeroDue(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -2384,7 +2379,7 @@ func (s *PostgresStore) createWithLineItemsInTx(ctx context.Context, tx *sql.Tx,
 	id := postgres.NewID("hc_inv")
 	// Canonical UPPERCASE ISO-4217 — normalize the header and every line so
 	// origin (manual vs cycle) can't change the casing and the stored value
-	// matches the tenant default ("USD") the analytics/dunning revenue
+	// matches the tenant default ("USD") the analytics revenue
 	// queries filter on case-sensitively.
 	inv.Currency = strings.ToUpper(inv.Currency)
 	for i := range items {
@@ -2532,7 +2527,7 @@ func (s *PostgresStore) createWithLineItemsInTx(ctx context.Context, tx *sql.Tx,
 // can't be finalized and unpaid without the auto-charge sweep seeing it. Before
 // this, every finalize path committed with the flag off and set it only when
 // its inline charge failed, so a crash between the commit and the charge left
-// an owed invoice that no sweep, email, or dunning run ever saw.
+// an owed invoice that no sweep or email ever saw.
 //
 // The amount is deliberately not part of the rule. A $0 invoice is queued too,
 // and the collector settles it as paid with no charge.
@@ -2656,9 +2651,7 @@ func chargeClaimWhere(eligibility string) string {
 //     its expiry are measured on one clock.
 //
 // Deliberately per-invoice, not stamped at list time — a batch-wide hold
-// cannot cover a serial 50-invoice loop, and a claiming LIST would hide rows
-// from dunning enrollment, which shares the list methods (adversarial review,
-// 2026-07-06). The list stays claim-blind: a held row is listed and skipped
+// cannot cover a serial 50-invoice loop. The list stays claim-blind: a held row is listed and skipped
 // here when its claim fails.
 func (s *PostgresStore) ClaimAutoCharge(ctx context.Context, tenantID, id string) (domain.ChargeHold, error) {
 	return s.claimChargeHold(ctx, tenantID, id, autoChargeClaim.where())
@@ -2740,8 +2733,7 @@ func (s *PostgresStore) ChargeClaimStateOf(ctx context.Context, tenantID, id str
 // Owners call it on paths that provably never reached Stripe (credit-apply
 // failure, no payment method, a settle that needed no charge, the charge's
 // re-check refusing, the breaker open, unreadable credentials), after a
-// DEFINITE outcome (a decline, a settled success), and dunning's final action
-// after its subscription action. An unclear outcome of the confirm (timeout,
+// DEFINITE outcome (a decline, a settled success). An unclear outcome of the confirm (timeout,
 // unknown, 429) never releases: the confirm may be running at Stripe, and the
 // unknown sweep leaves the invoice alone until the hold has ended. No
 // updated_at write (see ClaimAutoCharge).
@@ -2890,64 +2882,20 @@ func (s *PostgresStore) ConfirmChargeHold(ctx context.Context, tenantID, id stri
 	return ok, nil
 }
 
-// ClaimChargeForDunningRetry is the dunning-side twin of ClaimAutoCharge
-// (HA hazard #11): both charge paths share ONE hold, so the auto-charge sweep
-// and a due dunning retry can never hold the same invoice concurrently —
-// their Stripe idempotency keys differ BY CONSTRUCTION (the purpose suffix),
-// so Stripe cannot dedupe them and mutual exclusion here is the only guard.
+// ClaimChargeForManualCollect takes the charge hold for Collect payment
+// (POST /invoices/{id}/collect). It shares the auto-charge sweep's hold, so
+// the two never charge one invoice at once: their Stripe idempotency keys
+// differ, so Stripe cannot dedupe them. 'unknown' is excluded: a payment that
+// may have succeeded is the reconciler's, never charged again blind.
 //
-// Predicate differences from the sweep claim, both deliberate:
-//   - no auto_charge_pending requirement (dunning retries fire off the
-//     run schedule, not the flag);
-//   - payment_status IN ('pending','failed') — 'pending' covers the
-//     card-less-enrolled invoice whose card just attached, 'failed' is
-//     the normal retry state. 'unknown' is EXCLUDED on purpose: an
-//     ambiguous outcome may be a real payment and must wait for the
-//     reconciler, never be blind re-charged.
-//
-// Same hold/no-updated_at rules as ClaimAutoCharge (see there).
-func (s *PostgresStore) ClaimChargeForDunningRetry(ctx context.Context, tenantID, id string) (domain.ChargeHold, error) {
-	return s.claimChargeHold(ctx, tenantID, id, chargeClaimWhere(`payment_status IN ('pending', 'failed')
-		  AND status = 'finalized'
-		  AND amount_due_cents > 0`))
-}
-
-// ClaimChargeForManualCollect is the operator-collect twin on the SAME hold
-// (2026-07-21 snapshot-race audit): before this claim existed,
-// POST /invoices/{id}/collect charged its handler snapshot with no mutual
-// exclusion against the auto-charge sweep or a due dunning retry. Identical
-// predicate to the dunning claim: 'unknown' stays excluded (a
-// possibly-succeeded payment is the reconciler's, never blind re-charged).
-//
-// finalized ONLY. This claim briefly (2026-08-05, ADR-110 amendment) also
-// admitted `uncollectible`; ADR-113 removed it on industry evidence:
-// charge-the-written-off-object is a Stripe-only pattern. A written-off
-// invoice is settleable by RECORDING writers only (offline payment, the
-// stale-hold sweep's settle) — nothing initiates money against
-// it. Kept a separate function from the dunning claim so a future divergence
-// is a deliberate edit, not a shared-hold accident. It admits an unpaid
-// top-up too, the one draft a charge may be sent for: its payment issues it.
+// It admits an open invoice: a finalized one, or an unpaid top-up, the one
+// draft a charge may be sent for (its payment issues it). An uncollectible
+// invoice is excluded (ADR-113): a written-off invoice is settled only by a
+// recorded payment, never by a charge Hardcount starts.
 func (s *PostgresStore) ClaimChargeForManualCollect(ctx context.Context, tenantID, id string) (domain.ChargeHold, error) {
 	return s.claimChargeHold(ctx, tenantID, id, chargeClaimWhere(`payment_status IN ('pending', 'failed')
 		  AND `+openForPaymentSQL+`
 		  AND amount_due_cents > 0`))
-}
-
-// ClaimChargeHoldForFinalAction takes the hold for dunning's final action
-// (ADR-112 amendment, ADR-127): while the subscription is canceled nothing
-// can start a charge on the invoice, and the final action does not
-// run at all while a hold is set (a charge running, or one whose result was
-// lost). It closes two races: canceling a customer whose lost charge
-// succeeded, and the auto-charge sweep charging a no-card invoice whose card
-// was just attached while dunning cancels its subscription. No amount
-// condition: an open $0 invoice must still be held off any charge. A credit
-// note that leaves nothing due marks the invoice paid unless a hold is set
-// (SettleZeroDueTx), so this claim meets an open $0 invoice only when a note
-// was issued under a hold, or when credits covered a retry whose mark-paid
-// failed.
-func (s *PostgresStore) ClaimChargeHoldForFinalAction(ctx context.Context, tenantID, id string) (domain.ChargeHold, error) {
-	return s.claimChargeHold(ctx, tenantID, id, chargeClaimWhere(`payment_status IN ('pending', 'failed')
-		  AND status = 'finalized'`))
 }
 
 // staleHoldRecheckAfter is how long a hold the sweep could not clear waits
@@ -2967,7 +2915,7 @@ const staleHoldRecheckAfter = 30 * time.Minute
 // lists.
 //
 // Open invoices (finalized, pending or failed) first: only their holds refuse
-// anyone (charges, the hosted page, void, offline payment, dunning), so when
+// anyone (charges, the hosted page, void, offline payment), so when
 // the sweep's time budget cuts a run, a settled invoice's leftover hold never
 // takes an open one's place. Then oldest check first (never-checked first),
 // then oldest hold. skip is the ids the sweep has already checked in this
@@ -3094,10 +3042,9 @@ func (s *PostgresStore) MarkStaleHoldChecked(ctx context.Context, tenantID, id s
 // the payment are released by this write).
 //
 // The invoice goes back where a charge picks it up: 'failed' when the
-// attempt was a dunning retry (the run retries it; an unclear result was
-// never counted), 'pending' otherwise. Collect on a 'failed' invoice comes
-// back 'pending': the status shown differs, who may charge does not.
-// No payment-failed email and no dunning start: those are for a bank's answer.
+// attempt was an automatic retry made before migration 00278 (the invoice
+// had failed before it), 'pending' otherwise. The status shown differs, who
+// may charge does not. No payment-failed email: that is for a bank's answer.
 // The hold and last_payment_error are cleared. The counter is left: it moved
 // when this PaymentIntent was stamped on the invoice (ADR-105), so the next
 // charge already sends a new key.
@@ -3225,66 +3172,6 @@ func (s *PostgresStore) ListAutoChargePending(ctx context.Context, after walk.Ke
 		ORDER BY i.created_at ASC, i.id ASC
 		LIMIT $2
 	`, live, limit, after.At, after.ID)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-
-	var invoices []domain.Invoice
-	for rows.Next() {
-		var inv domain.Invoice
-		if err := rows.Scan(s.scanInvDest(&inv)...); err != nil {
-			return nil, err
-		}
-		invoices = append(invoices, inv)
-	}
-	return invoices, rows.Err()
-}
-
-// ListFailedWithoutDunningRun powers the dunning_backfill reconciler: finalized,
-// still-owed invoices in payment_status='failed' that have NO dunning run at all.
-// SettleFailed starts dunning POST-COMMIT (best-effort), so a crash — or an
-// exhausted StartDunning retry — in that window leaves the invoice
-// failed-but-undunned. A later report of the same decline re-drives the start,
-// but nothing guarantees one arrives (the charge call's response is the only
-// report when the webhook is lost). This sweep hands those invoices back to the
-// idempotent StartDunning so they still reach a terminal.
-//
-// The NOT EXISTS on invoice_dunning_runs is STATE-AGNOSTIC (no state filter):
-// StartDunning is exactly-once per invoice (GetRunByInvoice returns the existing
-// run regardless of state; 0085 UNIQUE is the DB backstop), so an invoice with ANY
-// run — active, escalated, or resolved — must be excluded, else the sweep would
-// re-dun a resolved invoice forever. Cross-tenant sweep (TxBypass); livemode honoured
-// from ctx. olderThan is the cool-off so the inline SettleFailed path wins the
-// common case and this stays a pure backstop.
-func (s *PostgresStore) ListFailedWithoutDunningRun(ctx context.Context, olderThan time.Time, limit int) ([]domain.Invoice, error) {
-	live, err := postgres.Livemode(ctx)
-	if err != nil {
-		return nil, err
-	}
-	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
-	if err != nil {
-		return nil, err
-	}
-	defer postgres.Rollback(tx)
-
-	if limit <= 0 {
-		limit = 50
-	}
-
-	rows, err := tx.QueryContext(ctx, `
-		SELECT `+invCols+` FROM invoices i
-		WHERE i.payment_status = 'failed'
-		  AND i.status = 'finalized'
-		  AND i.amount_due_cents > 0
-		  AND i.livemode = $1
-		  AND i.updated_at < $2
-		  AND NOT EXISTS (
-		    SELECT 1 FROM invoice_dunning_runs r WHERE r.invoice_id = i.id
-		  )
-		ORDER BY i.updated_at ASC
-		LIMIT $3
-	`, live, olderThan, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -4286,7 +4173,7 @@ func upsertChargeAttemptTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID,
 // from ctx as the audit log resolves it. That is the operator or API key
 // behind Charge now, and also behind POST /v1/invoices/{id}/finalize, whose
 // charge is an auto_charge made on their request. Only charges no request
-// started (cycle close, the auto-charge sweep, dunning) record the system,
+// started (cycle close, the auto-charge sweep) record the system,
 // so (auto_charge, user) and (auto_charge, api_key) are valid pairs. The
 // actor follows trigger_source: kept once written, and filled in on a row a
 // report inserted first, which has none.
@@ -4419,7 +4306,7 @@ func recordChargeAttemptTx(ctx context.Context, tx *sql.Tx, tenantID string, a d
 				-- The writer that made the attempt owns its date, by the same
 				-- trigger_source rule as below: an early report's settle stamps
 				-- the settle's time, this writer stamps the charge's own
-				-- instant (a dunning retry's slot).
+				-- instant.
 				effective_at = CASE WHEN invoice_charge_attempts.trigger_source = 'external'
 					THEN EXCLUDED.effective_at ELSE invoice_charge_attempts.effective_at END,
 				-- A report that beat this writer (its webhook arrived first)
@@ -4477,9 +4364,9 @@ func (s *PostgresStore) PaymentPagesLive(ctx context.Context, tenantID string, i
 	return out, rows.Err()
 }
 
-// RetryBlockingDecline returns the Stripe decline code that stops a dunning
-// retry from charging this card for this invoice, or "" when the card may be
-// charged. Two codes do (domain.RetryBlock):
+// RetryBlockingDecline returns the Stripe decline code that stops Collect
+// payment from charging this card for this invoice, or "" when the card may
+// be charged. Two codes do (domain.BlocksCharge):
 //   - a hard decline (domain.IsHardDecline, #966) on any attempt with the
 //     card: the bank refused it for good, so it decides whatever came after;
 //   - otherwise authentication_required (domain.IsAuthenticationRequired) on
@@ -4488,9 +4375,9 @@ func (s *PostgresStore) PaymentPagesLive(ctx context.Context, tenantID string, i
 //     cannot do. A later ordinary decline (a Collect payment the bank
 //     answered differently) is the newer answer and ends it.
 //
-// A dunning retry asks it about the card it is about to charge. The question
-// is per invoice and per card, as Stripe Billing's is: another invoice, or
-// another card, is charged as usual.
+// Collect asks it about the card it is about to charge. The question is per
+// invoice and per card, as Stripe Billing's is: another invoice, or another
+// card, is charged as usual.
 //
 // Hard declines sort first, then the newest row; LIMIT 1 takes the deciding
 // row, not because the set is singular.
@@ -4519,7 +4406,7 @@ func (s *PostgresStore) RetryBlockingDecline(ctx context.Context, tenantID, invo
 	if err := tx.Commit(); err != nil {
 		return "", err
 	}
-	if domain.RetryBlock(code) == nil {
+	if !domain.NeedsCustomerAction(code) {
 		return "", nil
 	}
 	return code, nil
@@ -4527,10 +4414,11 @@ func (s *PostgresStore) RetryBlockingDecline(ctx context.Context, tenantID, invo
 
 // RetryBlockingDeclinesOnDefaultCards is RetryBlockingDecline for a page of
 // invoices, each asked about its customer's current default card: invoice id
-// → Stripe's decline code, for the invoices whose next dunning retry would
-// skip that card. The attention notice reads it, so it says "needs a
-// different card" or "the customer must confirm" exactly while the retry
-// would skip the card. Other invoices are absent. One read for the page.
+// → Stripe's decline code, for the invoices where that card's latest answer
+// needs the customer to act (domain.NeedsCustomerAction). The attention
+// notice reads it, so it says "needs a different card" or "the customer must
+// confirm" exactly while that holds. Other invoices are absent. One read for
+// the page.
 func (s *PostgresStore) RetryBlockingDeclinesOnDefaultCards(ctx context.Context, tenantID string, invoiceIDs []string) (map[string]string, error) {
 	out := make(map[string]string, len(invoiceIDs))
 	if len(invoiceIDs) == 0 {
@@ -4563,7 +4451,7 @@ func (s *PostgresStore) RetryBlockingDeclinesOnDefaultCards(ctx context.Context,
 		if err := rows.Scan(&id, &code); err != nil {
 			return nil, err
 		}
-		if domain.RetryBlock(code) != nil {
+		if domain.NeedsCustomerAction(code) {
 			out[id] = code
 		}
 	}

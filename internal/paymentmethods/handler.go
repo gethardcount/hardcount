@@ -253,8 +253,8 @@ type SendSetupEmailResponse struct {
 // row reaches the customer's inbox seconds later. SMTP outages
 // don't fail the operator's action; they show up as stuck-pending
 // rows on the email_outbox dashboard. Bringing this path into the
-// outbox parity matches every other email producer (invoice /
-// dunning / receipt / etc.).
+// outbox parity matches every other email producer (invoice,
+// receipt and the rest).
 //
 // Failure modes:
 //   - Customer has no email → 422 with code 'missing_email'

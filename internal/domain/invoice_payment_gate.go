@@ -76,8 +76,8 @@ func PaymentBlocksAction(inv Invoice, action InvoiceAction) PaymentBlock {
 // PaymentBlocksActionHeld is PaymentBlocksAction plus the charge hold, for
 // the three actions that settle what is owed: void, write-off and offline
 // payment (#975, ADR-127). The charge hold
-// (invoices.auto_charge_claimed_until) is the claim that a charge, or
-// dunning's final action, writes on the invoice while it works. hold is the
+// (invoices.auto_charge_claimed_until) is the claim that a charge writes on
+// the invoice while it works. hold is the
 // invoice's hold, read in the same transaction as inv with the invoice row
 // locked (ChargeHeldTx). On any other copy it answers a question about the
 // past. The card settlement path must never call this, because the charge
@@ -95,7 +95,7 @@ func PaymentBlocksAction(inv Invoice, action InvoiceAction) PaymentBlock {
 //     and so does a stale one (ADR-127), except write-off. A stale hold
 //     there confirmed nothing, so there is no payment to find: a charge
 //     confirms only after StampPendingConfirm has made the invoice 'unknown'
-//     on its PaymentIntent, and dunning's final action charges nothing. The
+//     on its PaymentIntent. The
 //     stale-hold sweep clears the hold without asking Stripe, and moves the
 //     counter so the next charge sends a new key, on its first run at least
 //     10 minutes after the hold ends (hourly in production; later while the

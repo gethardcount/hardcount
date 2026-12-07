@@ -8,7 +8,7 @@ import (
 )
 
 // Reconciler is one recovery sweep. Every tick it finds the rows whose work
-// after a commit (a tax commit, a reversal, a charge result, a dunning run)
+// after a commit (a tax commit, a reversal, a charge result)
 // is missing or failed, and does that work again; doing it twice is safe.
 // Reconcile returns (advanced, errs): advanced counts rows whose work was
 // done. A per-row error is collected and never stops the batch, and the same
@@ -20,9 +20,7 @@ import (
 //  1. Structural: the missing work is itself the condition; nothing marks
 //     the row. tax_commit (has tax_calculation_id, no tax_transaction_id),
 //     tax_reversal (voided, tax_transaction_id set, tax_reversed_at IS
-//     NULL), dunning_backfill (finalized and failed, with
-//     NOT EXISTS a dunning run). Strongest: nothing had to be written for
-//     the row to be found.
+//     NULL). Strongest: nothing had to be written for the row to be found.
 //
 //  2. Marker in the same transaction: a flag written in the same transaction
 //     as the work it records, so it cannot be missing while the work is
@@ -106,17 +104,6 @@ func (s *Scheduler) reconcilers() []Reconciler {
 	}
 	if s.cnTaxReversals != nil {
 		rs = append(rs, reconcilerFunc{"cn_tax_reversal", s.cnTaxReversals.RetryPendingCreditNoteTaxReversal})
-	}
-	if s.engine != nil {
-		// dunning_backfill starts dunning (the idempotent StartDunning) for
-		// invoices SettleFailed left failed with no dunning run: a crash after
-		// its commit, or StartDunning's retries used up. It runs last, though
-		// its place does not matter: the invoice has already failed, so no
-		// earlier sweep touches it. StartDunning stays out of SettleFailed's
-		// transaction on purpose: there it would hold the invoice row FOR
-		// UPDATE through StartDunning's ~600ms retry sleep and a read of the
-		// dunning policy from another domain.
-		rs = append(rs, reconcilerFunc{"dunning_backfill", s.engine.EnrollFailedWithoutDunning})
 	}
 	return rs
 }

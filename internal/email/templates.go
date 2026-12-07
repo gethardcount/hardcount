@@ -260,149 +260,9 @@ func renderReceiptHTML(customerName, invoiceNumber, amount, hostedURL string, cr
 	return subject, b.String(), ctaURL, ctaLabel
 }
 
-func renderDunningWarningHTML(customerName, invoiceNumber string, attemptNumber, maxAttempts int, nextRetryDate, failureReason, hostedURL string) (subject, contentHTML, ctaURL, ctaLabel string) {
-	// No final-attempt variant: the dunning service deliberately skips
-	// the warning on the attempt that exhausts the retry budget (N-1
-	// warnings during retries 1..N-1, then ONE escalation email — see
-	// willExhaustThisAttempt in internal/dunning/service.go), so every
-	// warning rendered here has a real next retry ahead of it.
-	subject = "Action required — payment retry for invoice " + invoiceNumber
-	var b strings.Builder
-	b.WriteString(`<h1 style="margin:0 0 12px;font-size:20px;color:#111827;">We weren't able to process your payment</h1>`)
-	b.WriteString(`<p style="margin:0 0 8px;color:#4b5563;">Hi ` + escape(customerName) + `,</p>`)
-	b.WriteString(`<p style="margin:0 0 12px;color:#4b5563;">` + escape(retryFailedSentence(invoiceNumber, attemptNumber, maxAttempts)) + `</p>`)
-	// Surface the decline reason inline so customers can act
-	// (insufficient_funds → top up; lost_card → swap card). Empty
-	// reason = no callout, no false noise.
-	if strings.TrimSpace(failureReason) != "" {
-		b.WriteString(`<div style="background:#fef2f2;border-left:3px solid #fca5a5;padding:10px 14px;margin:0 0 16px;color:#7f1d1d;font-size:13px;">`)
-		b.WriteString(`Reason: ` + escape(failureReason))
-		b.WriteString(`</div>`)
-	}
-	b.WriteString(`<p style="margin:0 0 16px;color:#4b5563;">` + escape(retryNextSentence(nextRetryDate)) + `</p>`)
-	if hostedURL != "" {
-		ctaURL = hostedURL
-		ctaLabel = "Pay invoice"
-	}
-	return subject, b.String(), ctaURL, ctaLabel
-}
-
-// retryFailedSentence and retryNextSentence are the ordinary warning's copy,
-// shared by its HTML and plain-text parts so the two cannot drift. The count
-// is of retries: the charge that started dunning came first and is not one of
-// them, so "Attempt 1 of 3" understated what the customer had been through.
-func retryFailedSentence(invoiceNumber string, retry, retries int) string {
-	return "Retry " + itoa(retry) + " of " + itoa(retries) + " to charge invoice " + invoiceNumber + " didn't go through."
-}
-
-func retryNextSentence(nextRetryDate string) string {
-	return "We'll try again on " + nextRetryDate + ". To avoid further retries, please pay the invoice or update your payment method."
-}
-
-// renderNoCardWarningHTML is the dunning warning for a retry that found no
-// card on file (domain.DeclineAskAddCard). It charged nothing, so it says
-// nothing about a charge that didn't go through, shows no retry count, and
-// promises no retry date: no retry can succeed until a card is added, and the
-// hosted invoice page it links to takes a payment but cannot save a card.
-func renderNoCardWarningHTML(customerName, invoiceNumber, hostedURL string) (subject, contentHTML, ctaURL, ctaLabel string) {
-	subject = "Action required — payment for invoice " + invoiceNumber
-	var b strings.Builder
-	b.WriteString(`<h1 style="margin:0 0 12px;font-size:20px;color:#111827;">Your invoice is unpaid</h1>`)
-	b.WriteString(`<p style="margin:0 0 8px;color:#4b5563;">Hi ` + escape(customerName) + `,</p>`)
-	b.WriteString(`<p style="margin:0 0 12px;color:#4b5563;">` + escape(noCardSentence(invoiceNumber)) + `</p>`)
-	b.WriteString(`<p style="margin:0 0 16px;color:#4b5563;">` + escape(payOrContactAsk(hostedURL != "")) + `</p>`)
-	if hostedURL != "" {
-		ctaURL = hostedURL
-		ctaLabel = "Pay invoice"
-	}
-	return subject, b.String(), ctaURL, ctaLabel
-}
-
-// noCardSentence is the no-card warning's copy, shared by its HTML and
-// plain-text parts.
-func noCardSentence(invoiceNumber string) string {
-	return "We couldn't charge invoice " + invoiceNumber + " because there is no payment method on file."
-}
-
-// payOrContactAsk asks the customer to pay on the hosted invoice page, or,
-// when this server has no hosted page to link, to contact the seller.
-func payOrContactAsk(hasLink bool) string {
-	if hasLink {
-		return "Please pay the invoice using the link below."
-	}
-	return "Please contact us to pay the invoice."
-}
-
-// renderPayInvoiceReminderHTML is the dunning reminder when Stripe is not
-// connected for the invoice's mode (domain.DeclineAskPayInvoice, ADR-060
-// amendment 2026-10-30). Nothing was charged and no card can be added online,
-// so it asks the customer to pay the invoice and mentions no card, no retry
-// count and no retry date. The hosted page it links shows the invoice and
-// says to contact the seller to pay, so the button reads "View invoice".
-func renderPayInvoiceReminderHTML(customerName, invoiceNumber, hostedURL string) (subject, contentHTML, ctaURL, ctaLabel string) {
-	subject = "Reminder — invoice " + invoiceNumber + " is unpaid"
-	var b strings.Builder
-	b.WriteString(`<h1 style="margin:0 0 12px;font-size:20px;color:#111827;">Your invoice is unpaid</h1>`)
-	b.WriteString(`<p style="margin:0 0 8px;color:#4b5563;">Hi ` + escape(customerName) + `,</p>`)
-	b.WriteString(`<p style="margin:0 0 12px;color:#4b5563;">` + escape(unpaidSentence(invoiceNumber)) + `</p>`)
-	b.WriteString(`<p style="margin:0 0 16px;color:#4b5563;">` + escape(payInvoiceAsk(hostedURL != "")) + `</p>`)
-	if hostedURL != "" {
-		ctaURL = hostedURL
-		ctaLabel = "View invoice"
-	}
-	return subject, b.String(), ctaURL, ctaLabel
-}
-
-// unpaidSentence and payInvoiceAsk are the pay-the-invoice reminder's copy,
-// shared by its HTML and plain-text parts so the two cannot drift.
-func unpaidSentence(invoiceNumber string) string {
-	return "Invoice " + invoiceNumber + " is still unpaid."
-}
-
-func payInvoiceAsk(hasLink bool) string {
-	if hasLink {
-		return "Please pay the invoice. You can view it using the link below."
-	}
-	return "Please contact us to pay the invoice."
-}
-
-// renderCardRefusedWarningHTML is the dunning warning for a card the bank
-// refused for good (#966): lost, stolen, revoked and the rest of
-// domain.IsHardDecline. Dunning retries skip that card, so unlike
-// renderDunningWarningHTML it promises no retry date and shows no attempt
-// count. It does not say the card won't be charged again: Collect payment
-// and the customer's next invoice still charge it. It does not say why the bank refused: Stripe asks
-// that lost, stolen and fraud declines reach the customer as a plain decline
-// (https://docs.stripe.com/declines/codes).
-func renderCardRefusedWarningHTML(customerName, invoiceNumber, hostedURL string) (subject, contentHTML, ctaURL, ctaLabel string) {
-	subject = "Action required — use a different card for invoice " + invoiceNumber
-	var b strings.Builder
-	b.WriteString(`<h1 style="margin:0 0 12px;font-size:20px;color:#111827;">Please use a different card</h1>`)
-	b.WriteString(`<p style="margin:0 0 8px;color:#4b5563;">Hi ` + escape(customerName) + `,</p>`)
-	b.WriteString(`<p style="margin:0 0 12px;color:#4b5563;">` + escape(cardRefusedSentence(invoiceNumber)) + `</p>`)
-	b.WriteString(`<p style="margin:0 0 16px;color:#4b5563;">` + escape(cardRefusedAsk) + `</p>`)
-	if hostedURL != "" {
-		ctaURL = hostedURL
-		ctaLabel = "Pay invoice"
-	}
-	return subject, b.String(), ctaURL, ctaLabel
-}
-
-// cardRefusedSentence and cardRefusedAsk are the card-refused warning's copy,
-// shared by its HTML and plain-text parts so the two cannot drift.
-func cardRefusedSentence(invoiceNumber string) string {
-	return "Your bank declined the card on file for invoice " + invoiceNumber + "."
-}
-
-const cardRefusedAsk = "Please pay the invoice with a different card."
-
 // renderConfirmPaymentHTML is the email for a payment the customer's bank
 // wants them to confirm (domain.DeclineAskConfirm: Stripe's
-// authentication_required, usually 3-D Secure). It is both the first notice
-// and each dunning reminder, as Stripe Billing sends a confirmation link and
-// reminders until the customer confirms
-// (https://docs.stripe.com/billing/revenue-recovery/customer-emails#payment-confirmation-notifications).
-// Nothing was declined, so it says nothing about a decline, and no retry
+// authentication_required, usually 3-D Secure). Nothing was declined, so it says nothing about a decline, and no retry
 // date: a charge made without the customer cannot pass the bank's check.
 // The hosted invoice page runs the confirmation when the customer pays.
 func renderConfirmPaymentHTML(customerName, invoiceNumber, hostedURL string) (subject, contentHTML, ctaURL, ctaLabel string) {
@@ -432,106 +292,16 @@ func confirmPaymentAsk(hasLink bool) string {
 	return "Please contact us to pay the invoice."
 }
 
-// renderDunningEscalationHTML is the final notice of a dunning run. payOnline
-// is whether the hosted page will offer Pay (see dunningEscalationCopy).
-func renderDunningEscalationHTML(customerName, invoiceNumber string, outcome domain.DunningEscalationOutcome, hostedURL string, payOnline bool) (subject, contentHTML, ctaURL, ctaLabel string) {
-	subject = "Action required for invoice " + invoiceNumber
-	var b strings.Builder
-	b.WriteString(`<h1 style="margin:0 0 12px;font-size:20px;color:#111827;">We couldn't collect payment</h1>`)
-	b.WriteString(`<p style="margin:0 0 8px;color:#4b5563;">Hi ` + escape(customerName) + `,</p>`)
-	b.WriteString(`<p style="margin:0 0 16px;color:#4b5563;">` + escape(escalationLead(invoiceNumber)) + `</p>`)
-
-	// Never render the internal enum — that leak (P13) showed the debtor
-	// "Action taken: mark_uncollectible". dunningEscalationCopy composes
-	// the customer sentence from the OUTCOME and is shared with the
-	// plaintext part.
-	sentence, offerPay := dunningEscalationCopy(outcome, payOnline)
-	b.WriteString(`<p style="margin:0 0 16px;color:#4b5563;">` + escape(sentence) + `</p>`)
-	if hostedURL != "" {
-		ctaURL = hostedURL
-		ctaLabel = "Pay invoice"
-		if !offerPay {
-			ctaLabel = "View invoice"
-		}
-	}
-	return subject, b.String(), ctaURL, ctaLabel
-}
-
-// escalationLead opens the escalation email in both parts. It says only that
-// the invoice is unpaid: "All payment attempts were unsuccessful" was false
-// for a customer with no card on file, whose retries charged nothing.
-func escalationLead(invoiceNumber string) string {
-	return "Invoice " + invoiceNumber + " is still unpaid."
-}
-
 // closedForOnlinePayment is what a customer is told about a written-off
 // invoice: the hosted page offers no Pay button (ADR-110) and nothing charges
-// it, but the money is still owed. Shared by the escalation and invoice
-// emails.
+// it, but the money is still owed.
 const closedForOnlinePayment = "This invoice is closed for online payment. Please contact us to arrange payment."
 
 // payAsArranged asks the customer to pay an owed invoice that can't be paid
 // online: the seller has no Stripe connected for the invoice's mode, so the
 // hosted page shows the invoice with no Pay button and says to contact the
-// seller to arrange payment. Shared by the invoice and escalation emails, in
-// both parts.
+// seller to arrange payment. Used in both parts of the invoice email.
 const payAsArranged = "Please pay as arranged with us, or contact us to arrange payment."
-
-// dunningEscalationCopy composes the customer-facing sentence used by BOTH
-// multipart/alternative parts of the escalation email. Single source on
-// purpose — the P13 raw-enum leak was fixed in the HTML part only, and the
-// plaintext twin kept showing text-only clients "Action taken:
-// mark_uncollectible" for another two months.
-//
-// It reads the OUTCOME, never the policy (ADR-112): exhaustion now settles
-// two independent things, and only the outcome knows which of them applied
-// to this invoice. A one-off invoice under a cancel policy cancels nothing,
-// so it must get the neutral sentence.
-//
-// offerPay=false once the invoice is written off — a written-off
-// invoice has no Pay button on the hosted page (ADR-110), so callers offer
-// the link as "View invoice" and point at support rather than a dead end.
-// It is the invoice half that decides this; the subscription half never
-// changes whether THIS invoice can be paid online.
-//
-// offerPay=false also when payOnline is false: the invoice is still owed,
-// but the seller has no Stripe connected for its mode, so the hosted page
-// has no Pay button either. The sentence asks the customer to pay as
-// arranged, never to settle it through the link. payOnline is ignored for a
-// written-off invoice.
-func dunningEscalationCopy(o domain.DunningEscalationOutcome, payOnline bool) (sentence string, offerPay bool) {
-	// Subscription clause.
-	var subClause string
-	if o.SubscriptionCanceled {
-		subClause = "Your subscription has been canceled."
-	}
-
-	if o.InvoiceWrittenOff {
-		// Closed for online payment, and the balance is NOT described as
-		// still collectible through the link — it isn't.
-		s := closedForOnlinePayment
-		if subClause != "" {
-			s = subClause + " " + s
-		}
-		return s, false
-	}
-
-	if !payOnline {
-		if subClause != "" {
-			return subClause + " The outstanding balance remains due. " + payAsArranged, false
-		}
-		return "The invoice remains due. " + payAsArranged, false
-	}
-
-	if subClause != "" {
-		return subClause + " The outstanding balance remains due — you can settle it using the link below.", true
-	}
-
-	// Nothing applied: a (none, none) policy, a one-off invoice whose
-	// policy only acts on subscriptions, or an unwired mover. Neutral — no
-	// state change is asserted.
-	return "The invoice remains due. Please settle it using the link below or contact us.", true
-}
 
 func renderPaymentFailedHTML(customerName, invoiceNumber, reason, hostedURL string) (subject, contentHTML, ctaURL, ctaLabel string) {
 	subject = "Payment failed for invoice " + invoiceNumber
@@ -574,29 +344,6 @@ func renderPaymentSetupLinkHTML(ctx paymentSetupLinkContext) (subject, contentHT
 	}
 	b.WriteString(`<p style="margin:0 0 16px;color:#6b7280;font-size:13px;">The link expires in 24 hours and can only be used once.</p>`)
 	return subject, b.String(), ctx.SetupURL, "Add payment method"
-}
-
-// itoa is a local shim to avoid pulling strconv just for escape() input.
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	neg := n < 0
-	if neg {
-		n = -n
-	}
-	var buf [20]byte
-	pos := len(buf)
-	for n > 0 {
-		pos--
-		buf[pos] = byte('0' + n%10)
-		n /= 10
-	}
-	if neg {
-		pos--
-		buf[pos] = '-'
-	}
-	return string(buf[pos:])
 }
 
 // renderCreditNoteHTML is the credit-note document email (ADR-082

@@ -10,7 +10,7 @@ import (
 
 // attentionContext carries the facts the classifier needs that are not on
 // the invoice row: about the customer, the tenant's and this server's setup,
-// the subscription, the dunning run and the invoice's payments. The invoice
+// the subscription and the invoice's payments. The invoice
 // service fills it when it reads an invoice.
 type attentionContext struct {
 	// HasPaymentMethod is true when the customer has a PaymentSetup
@@ -53,15 +53,6 @@ type attentionContext struct {
 	// read error leaves it false (logged), display only.
 	StripeConnected bool
 
-	// DunningEscalated is true when the invoice's dunning run has reached
-	// state='escalated' — automatic recovery exhausted its retries and the
-	// policy's final action fired. Consumed only by the no_payment_method
-	// classifier branch (the invoice service fetches the run lazily under
-	// the same finalized-unpaid-no-PM guard as CustomerHasEmail, so list
-	// reads don't pay a dunning lookup per row). Zero-value (false) keeps
-	// the pre-escalation banner — safe for callers without the signal.
-	DunningEscalated bool
-
 	// HostedPayOff is true when this server has no HOSTED_INVOICE_BASE_URL: the
 	// hosted invoice page offers no Pay button (Stripe would have no page to
 	// send the customer back to), and invoice emails carry no payment link. The
@@ -99,7 +90,7 @@ type attentionContext struct {
 	// unpaid invoices open for payment: finalized ones and unpaid top-ups.
 	PaymentPageOpen bool
 
-	// RetryBlockingDeclineCode is set when dunning retries skip the
+	// RetryBlockingDeclineCode is set when Collect payment skips the
 	// customer's current default card on this invoice: Stripe's decline code,
 	// recorded on the invoice's charge attempts with that card. Either the
 	// bank refused the card for good (IsHardDecline), so the notice says the
@@ -110,18 +101,6 @@ type attentionContext struct {
 	// (ADR-126) — and the ordinary decline notice comes back. The invoice
 	// service reads it for failed invoices only.
 	RetryBlockingDeclineCode string
-
-	// DunningRetrying is true when a charge retry on the invoice's dunning
-	// run is still to come (InvoiceDunningRun.RetryScheduled: active, not
-	// paused, attempts left under its policy). Once every attempt is used
-	// (the final action waiting for the invoice grace, re-attempted after it
-	// failed, or the run escalated), while it is paused, or with no run at
-	// all (dunning off), no retry runs whatever card becomes the default. Read by the refused-card and
-	// must-confirm notices ("dunning keeps its schedule" is true only then);
-	// the invoice service reads it for those invoices. Zero value (false)
-	// gives the no-retry copy, which still sends the operator to get a new
-	// card rather than to wait on a retry.
-	DunningRetrying bool
 
 	// LostDispute is a dispute on one of this invoice's payments that closed
 	// as lost (#979), the newest one when there are several; nil when none
@@ -213,7 +192,7 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 	// Terminal-ish statuses produce no attention surface. Uncollectible
 	// is technically forward-transitionable (operator can still record
 	// an offline payment or void it) but Stripe-parity treats it as a
-	// settled state for dunning/diagnostic purposes — the operator has
+	// settled state — the operator has
 	// already acknowledged "we're not collecting this." Surfacing a
 	// payment_failed attention banner on top of that contradicts the
 	// operator's decision.
@@ -266,8 +245,8 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 	// moving, and charges it again.
 	//
 	// Deliberately NARROW: `processing` only. A written-off invoice sitting at
-	// `failed` must stay silent — that is every dunning-exhausted write-off in
-	// the system, and the silence there is a decision, not an oversight.
+	// `failed` must stay silent: the operator wrote it off, and the silence
+	// there is a decision, not an oversight.
 	if inv.Status == domain.InvoiceUncollectible && inv.PaymentStatus == domain.PaymentProcessing {
 		return classifyRecoveryInFlight(inv)
 	}
@@ -277,8 +256,7 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 	switch {
 	// Before the failure and pending states: while the customer's payment page
 	// is open no Hardcount charge can start, so their banners' Retry / Charge now
-	// would be refused, and a dunning retry date reads as overdue when it is
-	// held.
+	// would be refused.
 	case inv.OpenForPayment() && atc.PaymentPageOpen:
 		return classifyPaymentPageOpen()
 	case inv.PaymentStatus == domain.PaymentFailed:
@@ -525,9 +503,9 @@ func classifyPaymentFailure(inv domain.Invoice, atc attentionContext) *domain.At
 	since := inv.UpdatedAt
 	switch code := atc.RetryBlockingDeclineCode; {
 	case domain.IsHardDecline(code):
-		return classifyRefusedCard(inv, code, atc.DunningRetrying, atc.HostedPayOff, since)
+		return classifyRefusedCard(inv, code, atc.HostedPayOff, since)
 	case domain.IsAuthenticationRequired(code):
-		return classifyNeedsConfirmation(inv, atc.DunningRetrying, atc.HostedPayOff, since)
+		return classifyNeedsConfirmation(inv, atc.HostedPayOff, since)
 	}
 	// Update Payment Method is the primary action: the card on file
 	// is broken, retrying with the same card will decline again.
@@ -557,18 +535,17 @@ func classifyPaymentFailure(inv domain.Invoice, atc attentionContext) *domain.At
 
 // classifyRefusedCard is the payment-failure notice when the bank refused the
 // customer's default card for good (#966): lost, stolen, revoked and the rest
-// of IsHardDecline. Dunning retries skip that card until another card is the
+// of IsHardDecline. Collect payment skips that card until another card is the
 // default, so the notice asks for a different card and drops Retry payment —
 // a manual retry would charge the card the bank just refused, and the card
 // networks charge merchants for retrying these declines.
 //
-// What the notice says about retries follows the dunning run: only an active,
-// unpaused run has a retry to come. A card the customer saves now replaces
+// A card the customer saves now replaces
 // the refused default by itself (ADR-126; a setup or update link's card
 // always does, ADR-021); a card already on file stays beside it, so the
 // operator is told to make that one the default. With hostedPayOff the hosted
 // invoice page takes no payment, so the notice does not offer it.
-func classifyRefusedCard(inv domain.Invoice, declineCode string, retrying, hostedPayOff bool, since time.Time) *domain.Attention {
+func classifyRefusedCard(inv domain.Invoice, declineCode string, hostedPayOff bool, since time.Time) *domain.Attention {
 	const final = "Stripe's decline code is %s, which Stripe and the card networks treat as final. "
 	newCard := "A card the customer saves now, through a setup or update link or by paying on the hosted invoice page, becomes the default by itself; a card already on file needs Set as default on the customer page. "
 	hostedPay := "The customer can also pay on the hosted invoice page."
@@ -576,15 +553,9 @@ func classifyRefusedCard(inv domain.Invoice, declineCode string, retrying, hoste
 		newCard = "A card the customer saves now, through a setup or update link, becomes the default by itself; a card already on file needs Set as default on the customer page. "
 		hostedPay = ""
 	}
-	message := "The customer's bank refused this card for good, so automatic retries won't charge it; the customer needs a different card."
-	detail := fmt.Sprintf(final, declineCode) +
-		"Dunning keeps its schedule and counts each retry; the next retry charges a different card once it is the customer's default. " +
-		newCard + hostedPay
-	if !retrying {
-		message = "The customer's bank refused this card for good, and no automatic retry is scheduled; the customer needs a different card."
-		detail = fmt.Sprintf(final, declineCode) + newCard +
-			"Once another card is the default, Retry payment charges it. " + hostedPay
-	}
+	message := "The customer's bank refused this card for good, and no automatic retry is scheduled; the customer needs a different card."
+	detail := fmt.Sprintf(final, declineCode) + newCard +
+		"Once another card is the default, Retry payment charges it. " + hostedPay
 	return &domain.Attention{
 		Severity: domain.AttentionSeverityCritical,
 		Reason:   domain.AttentionReasonPaymentFailed,
@@ -606,9 +577,7 @@ func classifyRefusedCard(inv domain.Invoice, declineCode string, retrying, hoste
 // refused: the customer confirms the payment on the hosted invoice page,
 // where Stripe runs 3-D Secure. So the one action is emailing them the
 // payment link. Retry payment is not offered: it charges without the
-// customer, and the bank asks again. Dunning retries skip the card, as
-// Stripe Billing does for this code, and each reminder email carries the
-// payment link.
+// customer, and the bank asks again.
 //
 // Warning, not Critical: nothing is broken, the customer has to act, as on
 // the no-payment-method notice.
@@ -616,7 +585,7 @@ func classifyRefusedCard(inv domain.Invoice, declineCode string, retrying, hoste
 // With hostedPayOff the hosted invoice page takes no payment and the payment
 // email carries no link, so the notice says to set the address first and
 // offers no email action.
-func classifyNeedsConfirmation(inv domain.Invoice, retrying, hostedPayOff bool, since time.Time) *domain.Attention {
+func classifyNeedsConfirmation(inv domain.Invoice, hostedPayOff bool, since time.Time) *domain.Attention {
 	const (
 		why     = "Stripe's code is authentication_required: the bank wants the customer to confirm this payment, usually with 3-D Secure, and a charge made without the customer can't do that. "
 		newCard = "A different card the customer saves through a setup or update link becomes the default; "
@@ -631,13 +600,8 @@ func classifyNeedsConfirmation(inv domain.Invoice, retrying, hostedPayOff bool, 
 		message = "The customer's bank needs them to confirm this payment on the hosted invoice page, which this server can't offer until HOSTED_INVOICE_BASE_URL is set."
 		actions = nil
 	}
-	detail := why + howPay +
-		"Dunning keeps its schedule and counts each retry, but doesn't charge this card; each reminder email carries the payment link. " +
-		newCard + "the next retry charges it."
-	if !retrying {
-		detail = why + howPay + "No automatic retry is scheduled. " +
-			newCard + "Collect payment charges it."
-	}
+	detail := why + howPay + "No automatic retry is scheduled. " +
+		newCard + "Collect payment charges it."
 	return &domain.Attention{
 		Severity:         domain.AttentionSeverityWarning,
 		Reason:           domain.AttentionReasonPaymentFailed,
@@ -654,7 +618,7 @@ func classifyNeedsConfirmation(inv domain.Invoice, retrying, hostedPayOff bool, 
 func classifyPaymentUnconfirmed(inv domain.Invoice) *domain.Attention {
 	since := inv.UpdatedAt
 	// No operator action: the reconciler re-queries the provider on the next
-	// tick and now settles the outcome COMPLETELY — mark + dunning + email +
+	// tick and now settles the outcome COMPLETELY — mark + email +
 	// event, identical to the webhook (ADR-049 Phase 2). The prior disabled
 	// "Check provider" button was non-functional (no endpoint); an on-demand
 	// re-check is deferred until real stuck-payment pressure (ADR-049), so the
@@ -724,8 +688,8 @@ func classifyPaymentProcessing(inv domain.Invoice, atc attentionContext) *domain
 
 // classifyPaymentPageOpen: the customer is paying on the hosted payment page,
 // or has just paid there and Hardcount is recording it. Nothing is wrong and the
-// operator has nothing to do: Hardcount holds its own charges and dunning retries
-// until the page closes (ADR-068), so no actions are offered — Collect and
+// operator has nothing to do: Hardcount holds its own charges until the page
+// closes (ADR-068), so no actions are offered — Collect and
 // Retry would be refused. Reuses payment_processing (the closed reason enum is
 // a public contract): a payment may be in progress, and the Code carries the
 // granularity.
@@ -846,8 +810,8 @@ func classifyTopupAwaitingPayment(inv domain.Invoice, atc attentionContext) *dom
 
 // classifyNoPaymentMethod surfaces the finalized-unpaid invoice whose
 // customer has no PaymentSetup ready. The invoice IS queued
-// (auto_charge_pending) and dunning ages it out — but automation cannot
-// conjure the card, so the operator/customer is the mover. The collector
+// (auto_charge_pending), but automation cannot conjure the card, so the
+// operator/customer is the mover. The collector
 // emails the customer the invoice once.
 //
 // Message line 1 says what happens to THIS invoice: with Stripe, the
@@ -878,12 +842,11 @@ func classifyNoPaymentMethod(inv domain.Invoice, atc attentionContext) *domain.A
 	}
 	actions := []domain.AttentionActionItem{{Code: domain.AttentionActionAddPaymentMethod, Label: "Open customer page"}}
 
-	var lead, retriesStopped, detail string
+	var lead, detail string
 	if atc.StripeConnected {
 		// The charge-on-attach promise is the server's own: the sweep
 		// charges the invoice once a PaymentSetup is ready.
 		lead = "This invoice is charged automatically once the customer adds a card."
-		retriesStopped = "Retries stopped; this invoice is charged automatically once the customer adds a card."
 		// Card details are always a customer action, on Stripe's page; the
 		// customer page emails or copies the link to it.
 		detail = "The invoice's activity shows whether the email was sent. The customer page sends the customer a link to add a card."
@@ -892,26 +855,10 @@ func classifyNoPaymentMethod(inv domain.Invoice, atc attentionContext) *domain.A
 		}
 	} else {
 		lead = "Stripe isn't connected in this mode, so no card can be added online."
-		retriesStopped = "Retries stopped; " + lead
-		detail = "Payment recovery reminds the customer to pay the invoice. To collect by card, connect Stripe under Settings. " +
+		detail = "To collect by card, connect Stripe under Settings. " +
 			"When the customer pays another way, record the payment on this invoice. The invoice's activity shows whether the email was sent."
 	}
 
-	if atc.DunningEscalated {
-		const ended = "Automatic payment recovery ended without collecting, and the recovery policy's final step ran. " +
-			"Check the subscription to see what that step did."
-		return &domain.Attention{
-			Severity: domain.AttentionSeverityWarning,
-			Reason:   domain.AttentionReasonDunningExhausted,
-			Code:     "payment.dunning_exhausted",
-			Message:  retriesStopped + "\n" + emailLine,
-			Detail:   joinDetail(ended, detail),
-			DocURL:   docURL("dunning-exhausted"),
-			Actions:  actions,
-			Since:    &since,
-			DueBy:    inv.DueAt,
-		}
-	}
 	return &domain.Attention{
 		Severity: domain.AttentionSeverityWarning,
 		Reason:   domain.AttentionReasonNoPaymentMethod,

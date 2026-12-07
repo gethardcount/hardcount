@@ -21,7 +21,7 @@ import (
 
 // OutboxRow is a single queued outbound-email intent, produced one of two
 // ways. The money emails that follow a state change (payment receipt and
-// payment failed on settlement, dunning warning and escalation) are written
+// payment failed on settlement) are written
 // IN the business transaction via Enqueue(ctx, tx), through OutboxSender's
 // *Tx methods (ADR-040 amendment 2026-08-30), so the email row commits only
 // with the state change (the caller wraps the insert in a savepoint, so an
@@ -233,9 +233,9 @@ func NewOutboxStore(db *postgres.DB) *OutboxStore {
 // a business-op store method so the email is persisted atomically with the
 // state change — if the tx rolls back, no email is sent; if it commits, the
 // dispatcher will eventually deliver.
-// Production callers: OutboxSender.enqueueTx, which the settlement
-// (receipt, payment failed) and dunning (warning, escalation) paths call on
-// their own transaction per ADR-040's 2026-08-30 amendment, and
+// Production callers: OutboxSender.enqueueTx, which the settlement paths
+// (receipt, payment failed) call on their own transaction per ADR-040's
+// 2026-08-30 amendment, and
 // EnqueueStandalone for every other email. The rollback/commit semantics are
 // pinned by outbox_integration_test.go.
 func (s *OutboxStore) Enqueue(ctx context.Context, tx *sql.Tx, tenantID, emailType string, payload map[string]any) (string, error) {
@@ -260,7 +260,7 @@ func (s *OutboxStore) Enqueue(ctx context.Context, tx *sql.Tx, tenantID, emailTy
 	// or API key behind a resend, the customer on a public page, and also
 	// the operator or API key whose finalize led to a charge that sends a
 	// receipt or a failure email. Only work no request started (the cycle
-	// scheduler, dunning, a webhook, the reconciler) records the system.
+	// scheduler, a webhook, the reconciler) records the system.
 	// Stamped here: this is the one insert, and the only moment the request
 	// identity is in hand.
 	actorType, actorID := audit.ResolveActor(ctx)
@@ -614,9 +614,10 @@ func (s *OutboxStore) PendingCount(ctx context.Context) (int64, error) {
 // before the top-up has a number. invoiceNumber is empty for an unpaid
 // top-up. Used by the invoice timeline to surface
 // customer-notification events ("Customer notified — payment method
-// required", dunning reminders, receipts) alongside Stripe webhook
-// events. Filters to invoice-relevant email types; password resets are
-// excluded by their email_type since they aren't invoice-scoped.
+// required", receipts) alongside Stripe webhook events. Filters to
+// invoice-relevant email types; password resets are excluded by their
+// email_type since they aren't invoice-scoped. The dunning_* types are
+// reminders sent before migration 00278, still listed as history.
 func (s *OutboxStore) ListByInvoice(ctx context.Context, tenantID, invoiceID, invoiceNumber string) ([]OutboxRow, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {

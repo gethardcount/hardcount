@@ -39,10 +39,6 @@ type BootstrapDeps struct {
 	// bootstrap tx (auth.Service.CreateKeyTx), so the setup keys have the
 	// same shape, hash and audit row as every other key. Required.
 	CreateKeyTx func(ctx context.Context, tx *sql.Tx, tenantID string, input auth.CreateKeyInput) (auth.CreateKeyResult, error)
-	// SeedDunningTx writes the account's dunning policy in each mode
-	// inside the bootstrap tx (ADR-123). Required: an account created
-	// without it would never retry a failed payment.
-	SeedDunningTx DunningSeedFunc
 	// Audit records the provisioning inside the bootstrap tx (ADR-090).
 	// Optional: nil writes no rows. The server always sets it, so the
 	// account's audit log says when its first live key and its owner were
@@ -75,13 +71,12 @@ type BootstrapResult struct {
 }
 
 // RunBootstrap provisions an account: the tenant, its settings, a test and a
-// live secret key, the owner user, the audit rows and a dunning policy
-// per mode. It is the one path that provisions an account (ADR-073); the HTTP
+// live secret key, the owner user and the audit rows. It is the one path that provisions an account (ADR-073); the HTTP
 // handler and cmd/hardcount-bootstrap call it. It checks every input before
 // the first write and runs in one transaction under the bootstrap advisory
 // lock, so a failure leaves no rows and a retry can succeed.
 func RunBootstrap(ctx context.Context, db *postgres.DB, deps BootstrapDeps, opts BootstrapOpts) (BootstrapResult, error) {
-	if deps.HashPassword == nil || deps.CreateUserTx == nil || deps.CreateKeyTx == nil || deps.SeedDunningTx == nil {
+	if deps.HashPassword == nil || deps.CreateUserTx == nil || deps.CreateKeyTx == nil {
 		return BootstrapResult{}, fmt.Errorf("bootstrap deps not wired")
 	}
 
@@ -250,13 +245,6 @@ func RunBootstrap(ctx context.Context, db *postgres.DB, deps BootstrapDeps, opts
 		}); err != nil {
 			return BootstrapResult{}, fmt.Errorf("audit bootstrap owner: %w", err)
 		}
-	}
-
-	// The account's dunning policy, one per mode (ADR-123): without it a
-	// failed payment is never retried until someone thinks to save a policy.
-	// Seeded last so app.tenant_id is already stamped for its audit rows.
-	if err := seedDunningPolicies(ctx, tx, deps.SeedDunningTx, deps.Audit, tenantID, "bootstrap_provisioned"); err != nil {
-		return BootstrapResult{}, err
 	}
 
 	if err := tx.Commit(); err != nil {

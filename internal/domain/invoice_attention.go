@@ -106,28 +106,14 @@ const (
 	AttentionReasonTopupAwaitingPayment AttentionReason = "topup_awaiting_payment"
 
 	// AttentionReasonNoPaymentMethod: invoice is finalized and unpaid,
-	// and the customer has no PaymentSetup ready. The invoice IS queued
-	// (auto_charge_pending) — the sweep re-resolves the payment setup
-	// every tick and collects the moment a card attaches (charge-on-
-	// attach), and dunning enrollment ages it out. What automation
-	// CANNOT do is conjure the card: a card-less retry counts an
-	// attempt and reminds, it never collects — so the operator (or the
-	// customer, through a setup link from the customer page) is still the mover that
-	// unblocks it. Surfaces distinct from awaiting_payment because the
-	// action is concrete: "Add payment method", not "Wait and see".
+	// and the customer has no PaymentSetup ready. The invoice stays queued
+	// (auto_charge_pending): the sweep re-resolves the payment setup every
+	// tick and collects the moment a card attaches. Automation cannot add
+	// the card, so the operator (or the customer, through a setup link from
+	// the customer page) is the one who unblocks it. It is distinct from
+	// awaiting_payment because the action is concrete: "Add payment method".
 	// Mirrors Stripe's `customer.invoice.requires_payment_method` flow.
-	// (Pre-2026-07-22 this comment claimed "NO retry, NO sweep" — born
-	// false: the sweep + dunning enrollment already existed.)
 	AttentionReasonNoPaymentMethod AttentionReason = "no_payment_method"
-
-	// AttentionReasonDunningExhausted: invoice is finalized and unpaid,
-	// the customer STILL has no payment method, and its dunning run has
-	// escalated — automatic recovery ended without collecting, and the
-	// policy's final action fired. Distinct from no_payment_method because
-	// the reassuring "recovery is running" framing is no longer true: the
-	// operator must know the engine has escalated. Chargebee/Stripe
-	// parity: the end-of-dunning terminal is an explicit, visible state.
-	AttentionReasonDunningExhausted AttentionReason = "dunning_exhausted"
 
 	// AttentionReasonDisputeLost: the customer disputed a payment on this
 	// invoice with their bank and the dispute closed as lost, so the bank
@@ -175,7 +161,7 @@ const (
 // enum because every code maps to a concrete server endpoint or a
 // concrete frontend route, and audit logs key off the code. Mirrors
 // the Stripe / Recurly / Chargebee verb cluster (Retry / Edit / Mark
-// Paid / Void / Stop Dunning).
+// Paid / Void).
 type AttentionAction string
 
 const (
@@ -337,8 +323,7 @@ type Attention struct {
 	// is the tax reconciler's tax_next_retry_at while automatic tax
 	// retries remain. payment_scheduled deliberately does NOT populate
 	// it (the sweep is tick-based; "on its next tick" is honest, a
-	// fabricated precise instant is not), and dunning surfaces its own
-	// next_action_at on the dunning run. Crucially, this is NOT due_at:
+	// fabricated precise instant is not). Crucially, this is NOT due_at:
 	// due_at is a deadline, not when the engine is scheduled to act.
 	// Empty when the system has no automatic next action.
 	NextAttemptAt *time.Time `json:"next_attempt_at,omitempty"`

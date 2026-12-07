@@ -16,7 +16,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/creditnote"
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/dashmembers"
-	"github.com/gethardcount/hardcount/internal/dunning"
 	"github.com/gethardcount/hardcount/internal/email"
 	"github.com/gethardcount/hardcount/internal/gate"
 	"github.com/gethardcount/hardcount/internal/hostedinvoice"
@@ -225,12 +224,8 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	settingsH := tenant.NewSettingsHandler(settingsStore)
 	settingsH.SetAuditLogger(auditLogger)
 
-	// Dunning and recipes.
+	// Recipes.
 	stripeClient := payment.NewLiveStripeClient(stripeClients)
-	dunningStore := dunning.NewPostgresStore(db)
-	dunningStore.SetOutboxEnqueuer(outboxStore)
-	dunningSvc := dunning.NewService(dunningStore, nil, clk) // retrier set below after stripeAdapter created
-	dunningH := dunning.NewHandler(dunningSvc)
 	// The recipes are embedded and TestLoad checks them, so a load error is a
 	// broken build.
 	recipeRegistry, err := recipe.Load()
@@ -254,7 +249,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	})
 
 	// The Stripe adapter: charges, and the webhooks Stripe sends.
-	stripeAdapter := payment.NewStripe(stripeClient, invoiceStore, webhookStore, paymentSetupStore, dunningSvc)
+	stripeAdapter := payment.NewStripe(stripeClient, invoiceStore, webhookStore, paymentSetupStore)
 	stripeAdapter.SetCardFetcher(stripeClient)
 	stripeAdapter.SetClock(clk)
 	stripeAdapter.SetAnomalyRecorder(invoiceStore)
@@ -267,38 +262,20 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	creditNoteSvc.SetStripeRefundRecording(creditNoteStore, invoiceStore, outboxStore)
 	creditNoteSvc.SetRefundReader(stripeRefunder)
 	stripeAdapter.SetExternalRefundRecorder(creditNoteSvc)
-	stripeAdapter.SetDunningResolver(dunningSvc)
-	stripeAdapter.SetDunningRetryFailure(dunningSvc)
 	stripeAdapter.SetKeyHealth(tenantStripeSvc)
-	creditNoteSvc.SetDunningResolver(dunningSvc)
-	dunningSvc.SetRetrier(&paymentRetrierAdapter{
-		charger:       stripeAdapter,
-		invoiceStore:  invoiceStore,
-		paymentSetups: paymentSetupStore,
-		credits:       creditSvc,
-		stripeReady:   stripeClients,
-	})
-	dunningSvc.SetInvoiceGetter(invoiceStore)
-	dunningSvc.SetSubscriptionCanceler(&subscriptionCancelerAdapter{svc: subSvc})
-	dunningSvc.SetSubscriptionStateReader(&subscriptionStateAdapter{svc: subSvc})
 	webhookH := payment.NewHandler(stripeAdapter, tenantStripeSvc)
 
 	// Invoices.
 	invoiceSvc := invoice.NewService(invoiceStore, clk, settingsStore)
 	invoiceSvc.SetCollectionStopper(stripeAdapter)
-	invoiceSvc.SetDunningResolver(dunningSvc)
 	creditNoteSvc.SetCheckoutExpirer(stripeAdapter)
 	invoiceSvc.SetStripeRefunds(creditNoteSvc)
-	dunningSvc.SetInvoiceUncollectibleMarker(&invoiceUncollectibleAdapter{svc: invoiceSvc})
-	dunningSvc.SetChargeHoldClaimer(invoiceStore)
 	tenantStripeSvc.SetStuckRetrier(invoiceSvc)
 	invoiceH := invoice.NewHandler(invoiceSvc, customerStore, settingsStore, invoice.HandlerDeps{
 		CreditNotes:       &creditNoteListerAdapter{svc: creditNoteSvc},
 		IssuedCreditNotes: &creditNoteListerAdapter{svc: creditNoteSvc},
 		Charger:           stripeAdapter,
 		PaymentSetups:     paymentSetupStore,
-		Dunning:           dunningSvc,
-		DunningTimeline:   &dunningTimelineAdapter{store: dunningStore},
 		RefundIssuer:      &refundIssuerAdapter{svc: creditNoteSvc},
 	})
 
@@ -332,12 +309,12 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	emailSender.SetSettingsGetter(settingsStore)
 	emailSender.SetStripeReadiness(stripeClients)
 	if !emailSender.IsConfigured() {
-		slog.Warn("SMTP NOT CONFIGURED — every customer-facing email (invoices, receipts, dunning, payment-setup links, password resets, team invites) will fail with ErrSMTPNotConfigured. Set SMTP_HOST + credentials. See docs/ops/email-setup.md.")
+		slog.Warn("SMTP NOT CONFIGURED — every customer-facing email (invoices, receipts, payment-failed notices, payment-setup links, password resets, team invites) will fail with ErrSMTPNotConfigured. Set SMTP_HOST + credentials. See docs/ops/email-setup.md.")
 	} else {
 		slog.Info("SMTP configured", "host", emailSender.SMTPHost())
 	}
 	if hostedInvoiceBaseURL == "" {
-		slog.Warn("HOSTED_INVOICE_BASE_URL NOT SET — invoice, receipt, dunning and payment-failed emails carry no payment link, and the hosted invoice page offers no Pay button. Set this to your hosted invoice page's address (e.g. https://billing.example.com).")
+		slog.Warn("HOSTED_INVOICE_BASE_URL NOT SET — invoice, receipt and payment-failed emails carry no payment link, and the hosted invoice page offers no Pay button. Set this to your hosted invoice page's address (e.g. https://billing.example.com).")
 	}
 	emailOutboxStore := email.NewOutboxStore(db)
 	invoiceH.SetEmailEvents(&invoiceEmailEventsAdapter{store: emailOutboxStore})
@@ -347,8 +324,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	invoiceH.SetEmailSender(outboxSender)
 	invoiceH.SetEmailConfigured(emailSender.IsConfigured())
 	customerEmailAdapter := &customerEmailFetcherAdapter{store: customerStore}
-	dunningSvc.SetEmailNotifier(outboxSender)
-	dunningSvc.SetCustomerEmailFetcher(customerEmailAdapter)
 	stripeAdapter.SetEmailReceipt(outboxSender, customerEmailAdapter)
 	invoiceSvc.SetHostedPayConfigured(hostedInvoiceBaseURL != "")
 	invoiceSvc.SetSetupLinkCopyConfigured(customerPortalURL != "")
@@ -364,13 +339,11 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	invoiceH.SetAuditLogger(auditLogger)
 	invoiceH.SetAuditStamps(&invoiceAuditStampsAdapter{logger: auditLogger})
 	invoiceH.SetSubscriptionLabeler(&invoiceSubscriptionLabelAdapter{store: subStore})
-	dunningH.SetEventLiner(invoiceH)
 	subH.SetAuditLogger(auditLogger)
 	creditNoteH.SetAuditLogger(auditLogger)
 	creditNoteH.SetEmailSender(outboxSender)
 	creditNoteH.SetEmailConfigured(emailSender.IsConfigured())
 	paymentMethodsSvc.SetAuditLogger(auditLogger)
-	dunningH.SetAuditLogger(auditLogger)
 	pricingH.SetAuditLogger(auditLogger)
 	tenantStripeH.SetAuditLogger(auditLogger)
 	customerSvc.SetAuditLogger(auditLogger)
@@ -403,11 +376,9 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	subH.SetTenantLocator(engine)
 	subSvc.SetBiller(engine)
 	subSvc.SetDueBiller(engine)
-	subSvc.SetInvoiceGrace(o.invoiceGrace)
 	// Commit relief counts usage not invoiced yet as credit already used.
 	creditNoteSvc.SetUnbilledUsageReader(unbilledUsageAdapter{engine: engine})
 	invoiceSvc.SetCustomerReader(customerStore)
-	invoiceSvc.SetDunningRunReader(dunningStore)
 	invoiceSvc.SetSubscriptionReader(subStore)
 	invoiceSvc.SetCustomerSearcher(customerStore)
 	invoiceSvc.SetTopupCreditReader(creditNoteSvc)
@@ -417,10 +388,8 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	invoiceSvc.SetCreditApplier(creditSvc)
 	invoiceSvc.SetCustomerCurrencyFacts(customerCurrencyFactsAdapter{profiles: customerStore, subs: subStore})
 	invoiceH.SetCollector(engine)
-	engine.SetDunningStarter(&dunningStarterAdapter{dunning: dunningSvc})
 	engine.SetStripeReadiness(stripeClients)
 	engine.SetInvoiceEmailer(invoiceH.Emailer())
-	engine.SetDunningResolver(dunningSvc)
 	engine.SetTaxProviderResolver(tax.NewResolver(stripeClients))
 	engine.SetTaxCalculationStore(tax.NewPostgresStore(db))
 
@@ -433,7 +402,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	audit.MustWired(creditSvc, subSvc, invoiceSvc, creditNoteSvc,
 		stripeAdapter, paymentMethodsSvc, engine, hostedInvoiceStripe,
 		customerSvc, pricingSvc, recipeSvc, providerCostH, usageSvc)
-	webhook.MustWiredOutbox(invoiceStore, creditStore, subStore, dunningStore, paymentMethodsStore, creditNoteSvc)
+	webhook.MustWiredOutbox(invoiceStore, creditStore, subStore, paymentMethodsStore, creditNoteSvc)
 	stripeAdapter.MustHaveAnomalyRecorder()
 	// Money returned outside Hardcount on a top-up is a credit note that
 	// takes its credit back; the dispute notices on a top-up read its figures.
@@ -522,14 +491,13 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	// take their emitter as an interface, so a missing one compiles and boots.
 	audit.MustWired(
 		customerH, settingsH, invoiceH, subH, creditNoteH,
-		dunningH, pricingH, tenantStripeH, webhookOutH,
+		pricingH, tenantStripeH, webhookOutH,
 		paymentMethodsH, dashboardAuthH, membersSvc,
 		emailSettingsH,
 	)
 
 	s := &Server{
 		BillingEngine:       engine,
-		DunningSvc:          dunningSvc,
 		SettingsStore:       settingsStore,
 		WebhookOutSvc:       webhookOutSvc,
 		OutboxStore:         outboxStore,
@@ -600,7 +568,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	s.authSvc = authSvc
 	s.authH = authH
 	s.settingsH = settingsH
-	s.dunningH = dunningH
 	s.recipeH = recipeH
 	s.webhookH = webhookH
 	s.invoiceH = invoiceH

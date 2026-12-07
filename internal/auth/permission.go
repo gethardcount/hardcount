@@ -22,9 +22,6 @@ const (
 	PermInvoiceRead  Permission = "invoice:read"
 	PermInvoiceWrite Permission = "invoice:write"
 
-	PermDunningRead  Permission = "dunning:read"
-	PermDunningWrite Permission = "dunning:write"
-
 	// apikey:read and apikey:write gate more than API keys: the access values
 	// in internal/api/route_table.go say what each guards.
 	PermAPIKeyRead  Permission = "apikey:read"

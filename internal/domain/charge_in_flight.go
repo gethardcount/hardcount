@@ -3,9 +3,9 @@ package domain
 // A charge of an open invoice is in flight while its payment's result is not
 // known yet (unknown or processing), while a charge attempt holds it (a
 // charge hold, live or stale), or while the customer may be paying it on the
-// hosted page. Every charge claim refuses such an invoice, and the dunning
-// due list leaves its run out. One definition, so they cannot drift apart:
-// each condition below holds when its reason does NOT apply. alias names the
+// hosted page. Every charge claim refuses such an invoice. One definition, so
+// the claims cannot drift apart: each condition below holds when its reason
+// does NOT apply. alias names the
 // invoices row in the query, "invoices" when the table has no alias; it is
 // never empty, since the hosted-page condition's subquery has an id of its
 // own that a bare id would mean.

@@ -48,8 +48,7 @@ func fromGB(s gb.State) State {
 
 // ErrOpen is returned when the breaker is open, or half-open and at its
 // probe limit. Callers should treat it as a transient, retryable failure.
-// The Stripe call never happened, so do not mark the invoice failed, and do
-// not count it as a dunning attempt (a payment retry).
+// The Stripe call never happened, so do not mark the invoice failed.
 //
 // One sentinel stands for both of gobreaker's ErrOpenState and
 // ErrTooManyRequests, because in practice the two mean the same thing: "the

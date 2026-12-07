@@ -71,8 +71,8 @@ func NewPostgresStore(db *postgres.DB) *PostgresStore { return &PostgresStore{db
 // OutboxEnqueuer inserts a webhook-event row on the caller's tx, so the event
 // commits or rolls back with the change that caused it (ADR-040
 // transactional outbox). Satisfied by *webhook.OutboxStore; declared here so
-// this store needs no webhook import. Same seam as the invoice, subscription
-// and dunning stores.
+// this store needs no webhook import. Same seam as the invoice and
+// subscription stores.
 type OutboxEnqueuer interface {
 	Enqueue(ctx context.Context, tx *sql.Tx, tenantID, eventType string, payload map[string]any) (string, error)
 }
@@ -201,8 +201,8 @@ func (s *PostgresStore) Get(ctx context.Context, tenantID, pmID string) (Payment
 // charged again, and Stripe Billing's rule is the same: after a hard decline
 // a retry runs only once it detects a new payment method. Otherwise a card
 // the customer saved through the update link, asked for a different card,
-// sat beside the refused one while every retry skipped it until dunning ran
-// out. A working default is not replaced: a card saved by paying on the
+// would sit beside the refused one while every charge skipped it. A working
+// default is not replaced: a card saved by paying on the
 // hosted page, or by a SetupIntent Hardcount did not create, is added beside it.
 //
 // A card already removed stays removed. A late webhook (Stripe redelivers

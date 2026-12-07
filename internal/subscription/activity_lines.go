@@ -260,10 +260,10 @@ func changedFallback(what, token string) activity.Line {
 	return activity.Line{Kind: kindChanged, Title: "Subscription changed", Tone: activity.ToneNeutral}
 }
 
-// cancelWhy says why a subscription was canceled when no person did it:
-// payment recovery, or, on a row an earlier release wrote, a cancel scheduled
-// for the period's end. A person's or API key's cancel needs no why; the
-// actor says who.
+// cancelWhy says why a subscription was canceled when no person did it. Only
+// earlier releases wrote such a row: a cancel scheduled for the period's end,
+// or payment retries that ran out (removed in migration 00278). A person's or
+// API key's cancel needs no why; the actor says who.
 func cancelWhy(meta map[string]any) string {
 	switch metaString(meta, "canceled_by") {
 	case "schedule":

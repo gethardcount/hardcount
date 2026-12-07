@@ -99,6 +99,62 @@ Until step 2 is done, usage that LiteLLM sends is refused, and a gateway
 gets no answer from the gate: it serves or refuses as you set it to when
 Hardcount cannot answer.
 
+### Migration 00278: automatic payment retries are removed
+
+Hardcount no longer retries a declined payment on a schedule, sends payment
+reminders, or cancels the subscription or marks the invoice uncollectible
+when retries run out. **A declined invoice stays unpaid until you act:**
+**Collect payment** on the invoice's page charges the card again, **Record
+payment** records money received another way, and **Void invoice** cancels
+it. Home shows a line for the open invoices with a failed payment, which
+opens the list. The customer still gets one payment-failed email for each declined
+charge, with a **Pay invoice** button when `HOSTED_INVOICE_BASE_URL` is set.
+
+**Before you upgrade, list the invoices still being retried,** on v0.12.0
+and as the database owner. After the upgrade nothing charges them again on
+its own:
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT r.tenant_id, r.livemode, i.invoice_number, r.invoice_id,
+       r.attempt_count, r.next_action_at
+FROM invoice_dunning_runs r
+JOIN invoices i ON i.id = r.invoice_id
+WHERE r.state = 'active'
+ORDER BY r.tenant_id, r.livemode, r.next_action_at;
+```
+
+If your retry policy canceled the subscription or marked the invoice
+uncollectible at the end, do it by hand once you stop collecting one of
+these: **Cancel** on the subscription's page, **Mark uncollectible** on the
+invoice's page.
+
+**The upgrade also:**
+
+- marks a payment reminder or final notice still queued as failed. Sent ones
+  keep their activity lines, and the charges the retries made stay in each
+  invoice's history;
+- removes `dunning.started`, `dunning.escalated`, `dunning.resolved` and
+  `dunning.*` from each webhook endpoint's events, and switches off an
+  endpoint left with none. To list the endpoints it changes, run on v0.12.0:
+
+  ```sql
+  SET app.bypass_rls = 'on';
+  SELECT tenant_id, livemode, id, url, events
+  FROM webhook_endpoints
+  WHERE events ?| ARRAY['dunning.started', 'dunning.escalated', 'dunning.resolved', 'dunning.*']
+  ORDER BY tenant_id, livemode, id;
+  ```
+
+- drops the retry policies, the runs and their events
+  (`dunning_policies`, `invoice_dunning_runs`, `invoice_dunning_events`) and
+  the `dunning` job's row in `leader_leases`. The `/v1/dunning` routes are
+  gone and answer `404`; the API changes are listed in the
+  [changelog](../CHANGELOG.md).
+
+**After the upgrade,** remove any alert or dashboard panel on
+`hardcount_dunning_active_runs`: the metric is gone.
+
 ### Migration 00277: graduated and package prices are removed
 
 Every price bills its usage at one rate per unit, `unit_amount_cents`. For

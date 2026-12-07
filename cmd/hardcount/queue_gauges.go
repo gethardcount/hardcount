@@ -171,9 +171,6 @@ func registerQueueDepthGauges(reg prometheus.Registerer, invoiceGrace time.Durat
 			})
 		}
 	}
-	gauge("hardcount_dunning_active_runs",
-		"Dunning runs currently active. -1 = metric query failed.",
-		`SELECT COUNT(*) FROM invoice_dunning_runs WHERE state = 'active'`)
 	gauge("hardcount_creditnote_pending_tax_reversals",
 		"Issued credit notes whose upstream tax reversal is owed and can be made now (tax_reversal_pending, and the invoice's tax transaction is recorded). Presence is normal for a tick or two; a row here for >24h means the provider keeps rejecting it — runbook tier-2. A marked note whose invoice has no tax transaction yet waits on the invoice's tax commit and is not counted. -1 = metric query failed.",
 		`SELECT COUNT(*) FROM credit_notes cn WHERE cn.tax_reversal_pending AND cn.status = 'issued' AND EXISTS (SELECT 1 FROM invoices i WHERE i.id = cn.invoice_id AND i.tenant_id = cn.tenant_id AND COALESCE(i.tax_transaction_id, '') <> '')`)

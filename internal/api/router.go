@@ -23,7 +23,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/creditnote"
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/dashmembers"
-	"github.com/gethardcount/hardcount/internal/dunning"
 	"github.com/gethardcount/hardcount/internal/email"
 	"github.com/gethardcount/hardcount/internal/gate"
 	"github.com/gethardcount/hardcount/internal/hostedinvoice"
@@ -74,7 +73,6 @@ type Server struct {
 	authSvc           *auth.Service
 	authH             *auth.Handler
 	settingsH         *tenant.SettingsHandler
-	dunningH          *dunning.Handler
 	recipeH           *recipe.Handler
 	webhookH          *payment.Handler
 	invoiceH          *invoice.Handler
@@ -100,7 +98,6 @@ type Server struct {
 	settings          config.Server
 
 	BillingEngine    *billing.Engine
-	DunningSvc       *dunning.Service
 	SettingsStore    *tenant.SettingsStore
 	WebhookOutSvc    *webhook.Service
 	OutboxStore      *webhook.OutboxStore
@@ -172,11 +169,10 @@ func (s *Server) routes() chi.Router {
 	// audit row when deps.Audit is nil, and it mints a live secret key, so
 	// MustWired stops the boot instead.
 	bootstrapDeps := tenant.BootstrapDeps{
-		HashPassword:  user.HashPassword,
-		CreateUserTx:  user.NewPostgresStore(s.db).CreateInTx,
-		CreateKeyTx:   s.authSvc.CreateKeyTx,
-		SeedDunningTx: s.DunningSvc.SeedPoliciesTx,
-		Audit:         s.auditLogger,
+		HashPassword: user.HashPassword,
+		CreateUserTx: user.NewPostgresStore(s.db).CreateInTx,
+		CreateKeyTx:  s.authSvc.CreateKeyTx,
+		Audit:        s.auditLogger,
 	}
 	audit.MustWired(&bootstrapDeps)
 	bootstrapH := tenant.NewBootstrapHandler(s.db, bootstrapDeps)
@@ -303,7 +299,6 @@ func (s *Server) routes() chi.Router {
 			r.Mount("/invoices", s.invoiceH.Routes())
 			r.Mount("/credit-notes", s.creditNoteH.Routes())
 			r.Mount("/credits", s.creditH.Routes())
-			r.Mount("/dunning", s.dunningH.Routes())
 			r.Mount("/billing", s.billingH.Routes())
 			r.Mount("/webhook-endpoints", s.webhookOutH.Routes())
 			r.Mount("/webhook_events", s.webhookOutH.EventRoutes())

@@ -28,8 +28,7 @@ type RecipeInstance struct {
 // It is stored as JSONB on recipe_instances.created_object_ids, and returned
 // in the apply response so the dashboard can link to the new plan and meter.
 // It is the ledger of what a recipe made: catalog objects only (ADR-130 §15).
-// A recipe never creates customers, subscriptions, dunning policies or
-// webhook endpoints.
+// A recipe never creates customers, subscriptions or webhook endpoints.
 type CreatedObjects struct {
 	MeterIDs []string `json:"meter_ids,omitempty"`
 	PlanIDs  []string `json:"plan_ids,omitempty"`

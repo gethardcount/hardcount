@@ -53,7 +53,6 @@ type OverviewResponse struct {
 	// Counts
 	PaidInvoices     int   `json:"paid_invoices"`
 	OpenInvoices     int   `json:"open_invoices"`
-	DunningActive    int   `json:"dunning_active"`
 	RefundsAttention int   `json:"refunds_needing_attention"`
 	UsageEvents      int64 `json:"usage_events"`
 }
@@ -112,13 +111,6 @@ func (h *Handler) overview(w http.ResponseWriter, r *http.Request) {
 			[]any{defaultCurrency, period.Start, period.End}},
 		{"open_invoices", &resp.OpenInvoices,
 			`SELECT COUNT(*) FROM invoices WHERE status = 'finalized' AND payment_status != 'succeeded'`, nil},
-		{"dunning_active", &resp.DunningActive,
-			// Terminal states are 'resolved' and 'escalated' — see
-			// domain.DunningRunState. Pre-fix this read 'exhausted',
-			// which is not a real state, so 'escalated' runs slipped
-			// through and the dashboard reported every terminal-escalated
-			// invoice as still actively retrying.
-			`SELECT COUNT(*) FROM invoice_dunning_runs WHERE state NOT IN ('resolved', 'escalated')`, nil},
 		// tenant_id is explicit even though the tx is RLS-scoped: the RLS
 		// policy is an OR (bypass_rls OR tenant match), which Postgres can
 		// only apply as a post-scan Filter. usage_events is the one table

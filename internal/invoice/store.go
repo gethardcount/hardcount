@@ -184,8 +184,8 @@ type Store interface {
 	// ListChargeAttemptsByInvoice reads the ADR-102 charge-attempt facts:
 	// one row per attempt, upserted by PaymentIntent id as settle paths
 	// resolve the outcome (PostgresStore.RecordChargeAttempt). The timeline
-	// renders each attempt exactly once via the precedence chain dunning row
-	// → attempt row → stripe webhook row.
+	// renders each attempt exactly once: the attempt row wins over the Stripe
+	// webhook row.
 	ListChargeAttemptsByInvoice(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceChargeAttempt, error)
 }
 

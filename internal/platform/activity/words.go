@@ -92,8 +92,7 @@ func DeclineReason(declineCode, providerText string) string {
 }
 
 // wrappers are the prefixes that the charge path puts in front of the
-// provider's message (payment.Stripe's "%s: %w" with its verb). The dunning
-// retry event stores the wrapped message as its reason.
+// provider's message (payment.Stripe's "%s: %w" with its verb).
 var wrappers = []string{"payment failed: ", "payment state unknown: "}
 
 // StripWrapper removes Hardcount's own wrapper from a provider's message

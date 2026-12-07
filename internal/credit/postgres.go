@@ -782,8 +782,8 @@ func (s *PostgresStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, cust
 
 	// ADR-078 global lock order: invoice-row → customer advisory → ledger
 	// rows. The invoice row is locked FIRST and its state re-read IN-TX —
-	// the caller's invoiceAmountCents is a stale pre-read (dunning retry /
-	// auto-charge sweep read it on an earlier connection), and before
+	// the caller's invoiceAmountCents is a stale pre-read (the auto-charge
+	// sweep or Collect read it on an earlier connection), and before
 	// ADR-078 a settle racing this apply silently burned credits into an
 	// already-paid invoice (usage entry + credits_applied bump committed
 	// while GREATEST capped the due at 0). The re-read also enforces that
@@ -831,14 +831,14 @@ func (s *PostgresStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, cust
 	switch domain.InvoiceStatus(invStatus) {
 	case domain.InvoiceDraft, domain.InvoiceFinalized:
 		// Payable. A draft is admitted, but no caller applies credits to
-		// one: processAutoCharge, the dunning retry and ApplyCreditBalance
-		// each act on a finalized invoice.
+		// one: processAutoCharge and ApplyCreditBalance each act on a
+		// finalized invoice.
 	default:
 		// Paid / voided / uncollectible: nothing to cover — uncollectible
 		// lands here since ADR-113 (no charge path admits it, so credit
 		// must not drain against it either). Also the caller's
 		// pre-read went stale (e.g. the customer settled via checkout while
-		// a dunning tick was in flight).
+		// the auto-charge sweep was in flight).
 		slog.DebugContext(ctx, "credit apply skipped: invoice no longer payable",
 			"invoice_id", invoiceID, "status", invStatus)
 		return 0, nil
