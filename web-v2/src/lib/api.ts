@@ -220,7 +220,7 @@ export const api = {
   listCustomersByIds: (ids: string[]) => listByIds<Customer>('/customers', ids),
   getCustomer: (id: string) =>
     apiRequest<Customer>('GET', `/customers/${id}`),
-  createCustomer: (data: { external_id: string; display_name: string; email?: string; additional_emails?: string[] }) =>
+  createCustomer: (data: { external_id: string; display_name: string; email?: string; additional_emails?: string[]; plan_id?: string }) =>
     apiRequest<Customer>('POST', '/customers', data),
   rotateCostDashboardToken: (customerId: string) =>
     apiRequest<{ token: string; public_url: string }>('POST', `/customers/${customerId}/rotate-cost-dashboard-token`),
@@ -254,7 +254,7 @@ export const api = {
     apiRequest<PlanDetail>('GET', `/plans/${id}`),
   createPlan: (data: { code: string; name: string; currency: string; prices?: PriceInput[] }) =>
     apiRequest<PlanDetail>('POST', '/plans', data),
-  updatePlan: (id: string, data: Partial<{ name: string; status: string }>) =>
+  updatePlan: (id: string, data: Partial<{ name: string; status: string; default_for_new_customers: boolean }>) =>
     apiRequest<PlanDetail>('PATCH', `/plans/${id}`, data),
 
   // A plan's usage prices (ADR-130). On a plan no subscription has used, a
@@ -463,7 +463,11 @@ export const api = {
   instantiateRecipe: (data: {
     key: string
     overrides?: Record<string, string | number>
-  }) => apiRequest<RecipeInstance>('POST', `/recipes/${data.key}/instantiate`, { overrides: data.overrides }),
+    default_for_new_customers?: boolean
+  }) => apiRequest<RecipeInstance>('POST', `/recipes/${data.key}/instantiate`, {
+    overrides: data.overrides,
+    default_for_new_customers: data.default_for_new_customers,
+  }),
 
   // Audit Log. total stops counting at 10,001: above 10,000 it means "more
   // than 10,000".
@@ -588,6 +592,8 @@ export interface Customer {
   status: string
   // Whether GET /v1/gate refuses the customer once their credit is used up.
   stop_when_credit_runs_out: boolean
+  // The plan of the customer's active subscription; null when none.
+  plan_id: string | null
   created_at: string
 }
 
@@ -943,6 +949,9 @@ export interface Plan {
   name: string
   currency: string
   status: string
+  // Whether a customer created with no plan_id starts on this plan. At most
+  // one plan per mode has it.
+  default_for_new_customers: boolean
   // The plan's usage prices from now on. A plan's meters are the meters it
   // has a price for.
   prices: PlanPrice[]

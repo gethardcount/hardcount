@@ -16,6 +16,7 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
   DialogContent,
@@ -161,6 +162,11 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
     return out
   })
   const [preview, setPreview] = useState<RecipePreviewResult | null>(null)
+  // "New customers get this plan" is ticked when the mode has no plan for
+  // new customers yet; the operator's own tick wins.
+  const { data: plans } = useQuery({ queryKey: ['plans'], queryFn: api.listPlans, enabled: !installed })
+  const [newCustomersTick, setNewCustomersTick] = useState<boolean | null>(null)
+  const giveNewCustomers = newCustomersTick ?? (plans ? !plans.data.some(p => p.default_for_new_customers) : false)
 
   const detailQuery = useQuery({
     queryKey: ['recipe', recipe.key],
@@ -185,6 +191,7 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
       api.instantiateRecipe({
         key: recipe.key,
         overrides,
+        default_for_new_customers: giveNewCustomers,
       }),
     onSuccess: (res) => {
       toast.success(`Installed ${recipe.name}`)
@@ -258,6 +265,13 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
             </p>
           )}
         </div>
+
+        {!installed && (
+          <label className="flex items-center gap-2 cursor-pointer">
+            <Checkbox checked={giveNewCustomers} onCheckedChange={(v) => setNewCustomersTick(v === true)} />
+            <span className="text-sm">New customers get this plan</span>
+          </label>
+        )}
 
         {/* Preview */}
         {preview && (

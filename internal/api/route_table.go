@@ -367,7 +367,7 @@ var routeTable = map[routeKey]routeDecl{
 	{"POST", "/v1/billing/run"}: needs(invoiceWrite).withAudit(explicit("billing.Handler.triggerCycle (Log)")),
 
 	// --- customers --------------------------------------------------------
-	{"GET", "/v1/customers"}:                      needs(customerRead).withPaging().withQuery("dir", "external_id", "ids", "search", "sort", "status"),
+	{"GET", "/v1/customers"}:                      needs(customerRead).withPaging().withQuery("dir", "external_id", "ids", "plan", "search", "sort", "status"),
 	{"POST", "/v1/customers"}:                     needs(customerWrite).withAudit(explicit("customer.Service.Create (LogInTx)")),
 	{"GET", "/v1/customers/{id}"}:                 needs(customerRead),
 	{"PATCH", "/v1/customers/{id}"}:               needs(customerWrite).withAudit(explicit("customer.Handler.update (Log)")),

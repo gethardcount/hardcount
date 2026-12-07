@@ -319,11 +319,19 @@ test('install a recipe: the preview lists what it will create at the markup type
     // A recipe creates only the catalog: no webhook endpoint (ADR-130 §15).
     expect(Object.keys(objects).sort()).toEqual(['meters', 'plans'])
 
+    // No spec makes a plan the default for new customers, so the install
+    // offers it ticked. Unticked here: a default would put every customer
+    // the other specs create on this plan.
+    const newCustomers = dialog.getByRole('checkbox', { name: 'New customers get this plan' })
+    await expect(newCustomers).toBeChecked()
+    await newCustomers.uncheck()
+
     // Install: the page lands on the new plan.
     const installing = apiCall(page, 'POST', new RegExp(`/recipes/${KEY}/instantiate$`))
     await dialog.getByRole('button', { name: 'Install recipe' }).click()
     const installRes = await installing
     expect(installRes.status()).toBe(201)
+    expect(installRes.request().postDataJSON()).toMatchObject({ default_for_new_customers: false })
     instance = (await installRes.json()) as RecipeInstance
     await expect(toasts(page).getByText(`Installed ${recipe.name}`, { exact: true })).toBeVisible()
     const planId = instance.created_objects.plan_ids?.[0]

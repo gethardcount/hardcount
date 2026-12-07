@@ -149,13 +149,14 @@ func (s *PostgresStore) Create(ctx context.Context, tenantID string, c domain.Cu
 	return s.CreateAudited(ctx, tenantID, c, nil)
 }
 
-// CreateAudited inserts the customer and runs the caller-supplied audit
-// emission on the SAME transaction (ADR-090 shared fate): a committed
-// customer with no audit row — and an audit row for a customer whose INSERT
-// lost a unique-violation race — are both unrepresentable. The emission runs
-// only after the INSERT's RETURNING has yielded a row, so it can never
-// fabricate evidence of a create that didn't happen; an emit error aborts the
-// whole tx (the customer is NOT created).
+// CreateAudited inserts the customer and runs emit on the SAME transaction
+// (ADR-090 shared fate): emit writes the audit row and the customer's plan.
+// A committed customer with no audit row, and an audit row for a customer
+// whose INSERT lost a unique-violation race, are both unrepresentable. emit
+// runs only after the INSERT's RETURNING has yielded a row, so it can never
+// fabricate evidence of a create that didn't happen. An emit error aborts
+// the whole tx (the customer is NOT created) and is returned as it is, so a
+// refused plan answers its own 4xx.
 func (s *PostgresStore) CreateAudited(ctx context.Context, tenantID string, c domain.Customer, emit func(tx *sql.Tx, out domain.Customer) error) (domain.Customer, error) {
 	enc, err := s.encryptCustomer(c)
 	if err != nil {
@@ -200,7 +201,7 @@ func (s *PostgresStore) CreateAudited(ctx context.Context, tenantID string, c do
 	// never the pre-write input.
 	if emit != nil {
 		if err := emit(tx, c); err != nil {
-			return domain.Customer{}, fmt.Errorf("audit emission: %w", err)
+			return domain.Customer{}, err
 		}
 	}
 
@@ -210,6 +211,11 @@ func (s *PostgresStore) CreateAudited(ctx context.Context, tenantID string, c do
 	return c, nil
 }
 
+// activePlanIDCol is the plan of the customer's active subscription, NULL
+// when they have none. A customer has at most one (migration 00283).
+const activePlanIDCol = `(SELECT s.plan_id FROM subscriptions s
+			WHERE s.customer_id = customers.id AND s.status = 'active')`
+
 // customerFullCols is the column list Get, GetMany and GetByExternalID read:
 // the whole customer record, scanned by scanCustomerFull. One list, so every
 // one of them returns the same customer, field for field.
@@ -217,25 +223,50 @@ const customerFullCols = `id, tenant_id, external_id, display_name, COALESCE(ema
 			COALESCE(stripe_customer_id, ''),
 			additional_emails,
 			stop_when_credit_runs_out,
-			created_at, updated_at`
+			created_at, updated_at, ` + activePlanIDCol
 
 // scanCustomerFull scans one customerFullCols row and finishes it the way
 // every full read does: additional emails loaded, encrypted columns decrypted.
 func (s *PostgresStore) scanCustomerFull(row interface{ Scan(...any) error }) (domain.Customer, error) {
 	var c domain.Customer
 	var storedCC string
+	var planID sql.NullString
 	if err := row.Scan(&c.ID, &c.TenantID, &c.ExternalID, &c.DisplayName, &c.Email, &c.Status,
 		&c.StripeCustomerID,
 		&storedCC,
 		&c.StopWhenCreditRunsOut,
-		&c.CreatedAt, &c.UpdatedAt); err != nil {
+		&c.CreatedAt, &c.UpdatedAt, &planID); err != nil {
 		return domain.Customer{}, err
 	}
+	c.PlanID = nullablePlanID(planID)
 	var err error
 	if c.AdditionalEmails, err = s.additionalEmailsLoaded(storedCC); err != nil {
 		return domain.Customer{}, err
 	}
 	return s.decryptCustomer(c)
+}
+
+// customerListCols is the column list the customer list reads, scanned by
+// scanCustomerListRow.
+const customerListCols = `id, tenant_id, external_id, display_name, COALESCE(email, ''), status,
+			stop_when_credit_runs_out, created_at, updated_at, ` + activePlanIDCol
+
+func (s *PostgresStore) scanCustomerListRow(row interface{ Scan(...any) error }) (domain.Customer, error) {
+	var c domain.Customer
+	var planID sql.NullString
+	if err := row.Scan(&c.ID, &c.TenantID, &c.ExternalID, &c.DisplayName, &c.Email, &c.Status,
+		&c.StopWhenCreditRunsOut, &c.CreatedAt, &c.UpdatedAt, &planID); err != nil {
+		return domain.Customer{}, err
+	}
+	c.PlanID = nullablePlanID(planID)
+	return s.decryptCustomer(c)
+}
+
+func nullablePlanID(v sql.NullString) *string {
+	if !v.Valid {
+		return nil
+	}
+	return &v.String
 }
 
 func (s *PostgresStore) Get(ctx context.Context, tenantID, id string) (domain.Customer, error) {
@@ -534,7 +565,7 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.C
 	if err != nil {
 		return nil, 0, err
 	}
-	query := `SELECT id, tenant_id, external_id, display_name, COALESCE(email, ''), status, stop_when_credit_runs_out, created_at, updated_at
+	query := `SELECT ` + customerListCols + `
 		FROM customers` + where +
 		` ORDER BY ` + orderBy +
 		` LIMIT $` + fmt.Sprintf("%d", len(args)+1) + ` OFFSET $` + fmt.Sprintf("%d", len(args)+2)
@@ -548,11 +579,7 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.C
 
 	var customers []domain.Customer
 	for rows.Next() {
-		var c domain.Customer
-		if err := rows.Scan(&c.ID, &c.TenantID, &c.ExternalID, &c.DisplayName, &c.Email, &c.Status, &c.StopWhenCreditRunsOut, &c.CreatedAt, &c.UpdatedAt); err != nil {
-			return nil, 0, err
-		}
-		c, err = s.decryptCustomer(c)
+		c, err := s.scanCustomerListRow(rows)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -635,7 +662,7 @@ func (s *PostgresStore) listSearch(ctx context.Context, filter ListFilter) ([]do
 	if err != nil {
 		return nil, 0, err
 	}
-	query := `SELECT id, tenant_id, external_id, display_name, COALESCE(email, ''), status, stop_when_credit_runs_out, created_at, updated_at
+	query := `SELECT ` + customerListCols + `
 		FROM customers` + where +
 		` ORDER BY ` + orderBy +
 		` LIMIT $` + fmt.Sprintf("%d", len(args)+1)
@@ -650,11 +677,7 @@ func (s *PostgresStore) listSearch(ctx context.Context, filter ListFilter) ([]do
 	q := strings.ToLower(strings.TrimSpace(filter.Search))
 	var matched []domain.Customer
 	for rows.Next() {
-		var c domain.Customer
-		if err := rows.Scan(&c.ID, &c.TenantID, &c.ExternalID, &c.DisplayName, &c.Email, &c.Status, &c.StopWhenCreditRunsOut, &c.CreatedAt, &c.UpdatedAt); err != nil {
-			return nil, 0, err
-		}
-		c, err = s.decryptCustomer(c)
+		c, err := s.scanCustomerListRow(rows)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -744,7 +767,7 @@ func (s *PostgresStore) listSortedByEncryptedColumn(ctx context.Context, filter 
 
 	where, args := buildCustomerWhere(filter)
 	// Deterministic scan window: the searchScanCap most recent rows.
-	query := `SELECT id, tenant_id, external_id, display_name, COALESCE(email, ''), status, stop_when_credit_runs_out, created_at, updated_at
+	query := `SELECT ` + customerListCols + `
 		FROM customers` + where +
 		` ORDER BY created_at DESC, id DESC LIMIT $` + fmt.Sprintf("%d", len(args)+1)
 	args = append(args, searchScanCap)
@@ -757,11 +780,7 @@ func (s *PostgresStore) listSortedByEncryptedColumn(ctx context.Context, filter 
 
 	var customers []domain.Customer
 	for rows.Next() {
-		var c domain.Customer
-		if err := rows.Scan(&c.ID, &c.TenantID, &c.ExternalID, &c.DisplayName, &c.Email, &c.Status, &c.StopWhenCreditRunsOut, &c.CreatedAt, &c.UpdatedAt); err != nil {
-			return nil, 0, err
-		}
-		c, err = s.decryptCustomer(c)
+		c, err := s.scanCustomerListRow(rows)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -1006,6 +1025,9 @@ func buildCustomerWhere(f ListFilter) (string, []any) {
 		// parameter, so the list's length meets no parameter limit.
 		clauses = append(clauses, fmt.Sprintf("id = ANY($%d::text[])", idx))
 		args = append(args, f.IDs)
+	}
+	if f.NoPlan {
+		clauses = append(clauses, activePlanIDCol+" IS NULL")
 	}
 
 	if len(clauses) == 0 {

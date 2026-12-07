@@ -111,12 +111,45 @@ func (s *PostgresStore) CreateWithCheck(ctx context.Context, tenantID string, su
 	return created, nil
 }
 
+// CreateForNewCustomerTx: see the Store interface. It reads the plan after
+// the customer-rules lock, as createInTx orders its locks, and FOR KEY SHARE,
+// so an archive of the plan (which locks it FOR UPDATE) waits for this
+// transaction.
+func (s *PostgresStore) CreateForNewCustomerTx(ctx context.Context, tx *sql.Tx, tenantID string, sub domain.Subscription) (domain.Subscription, bool, error) {
+	if err := postgres.LockCustomerRulesTx(ctx, tx, tenantID, sub.CustomerID); err != nil {
+		return domain.Subscription{}, false, err
+	}
+	query, args := `SELECT id, name, status FROM plans WHERE default_for_new_customers FOR KEY SHARE`, []any{}
+	if sub.PlanID != "" {
+		query, args = `SELECT id, name, status FROM plans WHERE id = $1 FOR KEY SHARE`, []any{sub.PlanID}
+	}
+	named := sub.PlanID
+	var status domain.PlanStatus
+	err := tx.QueryRowContext(ctx, query, args...).Scan(&sub.PlanID, &sub.DisplayName, &status)
+	switch {
+	case errors.Is(err, sql.ErrNoRows) && named == "":
+		return domain.Subscription{}, false, nil
+	case errors.Is(err, sql.ErrNoRows):
+		return domain.Subscription{}, false, errs.Invalid("plan_id", fmt.Sprintf("plan %q not found", named))
+	case err != nil:
+		return domain.Subscription{}, false, fmt.Errorf("read the new customer's plan: %w", err)
+	case status == domain.PlanArchived:
+		return domain.Subscription{}, false, errs.InvalidState(fmt.Sprintf("plan %q is archived — unarchive it or pick an active plan", named))
+	}
+	created, err := s.createInTx(ctx, tx, tenantID, sub)
+	return created, err == nil, err
+}
+
 // createInTx inserts the subscription row and its billing interval, and
 // queues subscription.created, on tx without committing, so the check of
-// CreateWithCheck runs on the same transaction.
+// CreateWithCheck runs on the same transaction. A record with no code takes
+// its id as its code: a plan set by a customer create names none.
 func (s *PostgresStore) createInTx(ctx context.Context, tx *sql.Tx, tenantID string, sub domain.Subscription) (domain.Subscription, error) {
 	id := postgres.NewID("hc_sub")
 	now := clock.Now(ctx)
+	if sub.Code == "" {
+		sub.Code = id
+	}
 
 	// The customer-rules lock comes before the insert, so the customer's
 	// status and the currency check CreateWithCheck runs read what earlier

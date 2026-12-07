@@ -76,3 +76,13 @@ test('the lines are ordered critical, then warning, then information', () => {
     ['info', '8 open invoices'],
   ])
 })
+
+// A customer with no plan has usage that is recorded but not billed.
+test('customers with no plan open the customer list filtered to them, singular and plural', () => {
+  const [line] = homeAttentionLines({ noPlan: 2 })
+  assert.deepEqual([line.text, line.severity, line.to], [
+    '2 customers have no plan, so their usage is not billed', 'warning', '/customers?plan=none&status=active',
+  ])
+  assert.equal(homeAttentionLines({ noPlan: 1 })[0].text, '1 customer has no plan, so their usage is not billed')
+  assert.equal(ATTENTION_LISTS.noPlan.query, 'plan=none&status=active')
+})

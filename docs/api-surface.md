@@ -167,8 +167,10 @@ A subscription puts a customer on a plan.
 
 | Method | Path | What it does |
 |---|---|---|
-| `POST` | `/v1/customers` | Create a customer |
-| `GET` | `/v1/customers/{id}` | Read a customer |
+| `POST` | `/v1/customers` | Create a customer, on the plan `plan_id` names or on the default plan |
+| `GET` | `/v1/customers/{id}` | Read a customer, with their `plan_id` |
+| `GET` | `/v1/customers?plan=none` | List the customers with no plan |
+| `PATCH` | `/v1/plans/{id}` | With `default_for_new_customers`, make the plan new customers start on |
 | `GET` | `/v1/customers?external_id=…` | Find a customer by your own ID |
 | `POST` | `/v1/subscriptions` | Create a subscription. It starts now. |
 | `GET` | `/v1/subscriptions/{id}` | Read a subscription, with its plan |

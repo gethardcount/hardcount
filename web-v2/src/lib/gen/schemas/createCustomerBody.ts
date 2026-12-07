@@ -45,4 +45,15 @@ export type CreateCustomerBody = {
      * billed by invoice.
      */
   stop_when_credit_runs_out?: boolean;
+  /**
+     * The plan the customer starts on. Left out or `null`, it
+     * is the default plan of the mode (the plan with
+     * `default_for_new_customers`), and no plan when the mode
+     * has none. A plan of another mode or account is not
+     * found. The plan's first period runs from 00:00 today, in
+     * the account's time zone, to the 1st of next month, as
+     * for `POST /v1/subscriptions`.
+     * @nullable
+     */
+  plan_id?: string | null;
 };

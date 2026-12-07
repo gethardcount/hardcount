@@ -94,6 +94,16 @@ type SubscriptionChecker interface {
 	PlanCurrencies(ctx context.Context, tx *sql.Tx, customerID string) ([]SubscriptionCurrency, error)
 }
 
+// PlanStarter puts a customer being created on a plan, on the create's
+// transaction. Implemented by *subscription.Service, wired in api/wire.go.
+type PlanStarter interface {
+	// NewCustomerPlan reads what the start needs before the create's
+	// transaction opens. start runs on that transaction: it puts the
+	// customer on planID, or on the mode's default plan when planID is
+	// empty, and returns the plan's id; "" when the mode has no default.
+	NewCustomerPlan(ctx context.Context, tenantID string) (start func(tx *sql.Tx, customerID, planID string) (string, error), err error)
+}
+
 // AuditEmitter is the narrow in-tx audit seam (ADR-090). The service builds
 // the emission content at the mutation site; the store threads the closure
 // onto its transaction so the business write and the audit row share fate.
@@ -106,6 +116,7 @@ type Service struct {
 	stripeSyncer StripeSyncer
 	taxFlusher   TaxFlusher
 	subChecker   SubscriptionChecker
+	planStarter  PlanStarter
 	auditLogger  AuditEmitter
 }
 
@@ -133,6 +144,13 @@ func (s *Service) SetSubscriptionChecker(c SubscriptionChecker) {
 	s.subChecker = c
 }
 
+// SetPlanStarter wires the plan a create puts the customer on. Production
+// always wires it (api/wire.go). Unwired (narrow tests), a create makes no
+// plan, and one that names a plan is refused.
+func (s *Service) SetPlanStarter(p PlanStarter) {
+	s.planStarter = p
+}
+
 // SetTaxFlusher wires the per-customer tax-retry flush fired after a
 // successful billing-profile upsert. Optional — if unwired, the
 // flush is a no-op and operators fall back to per-invoice Retry.
@@ -151,6 +169,9 @@ type CreateInput struct {
 	// StopWhenCreditRunsOut is true when left out: credit is sold first, so an
 	// operator turns it off for a customer billed by invoice.
 	StopWhenCreditRunsOut *bool `json:"stop_when_credit_runs_out,omitempty"`
+	// PlanID is the plan the customer starts on. Left out or null, it is
+	// the mode's default plan, and no plan when the mode has none.
+	PlanID string `json:"plan_id,omitempty"`
 }
 
 func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput) (domain.Customer, error) {
@@ -182,14 +203,48 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 		return domain.Customer{}, err
 	}
 
-	return s.store.CreateAudited(ctx, tenantID, domain.Customer{
+	input.PlanID = strings.TrimSpace(input.PlanID)
+	var startPlan func(tx *sql.Tx, customerID, planID string) (string, error)
+	switch {
+	case s.planStarter != nil:
+		if startPlan, err = s.planStarter.NewCustomerPlan(ctx, tenantID); err != nil {
+			return domain.Customer{}, err
+		}
+	case input.PlanID != "":
+		return domain.Customer{}, errors.New("customer create: no plan starter wired")
+	}
+
+	// The customer, its audit row and its plan commit together: a create
+	// whose plan is refused creates nothing.
+	emitAudit := s.createEmission(ctx)
+	var planID string
+	created, err := s.store.CreateAudited(ctx, tenantID, domain.Customer{
 		ExternalID:       input.ExternalID,
 		DisplayName:      input.DisplayName,
 		Email:            input.Email,
 		AdditionalEmails: cc,
 
 		StopWhenCreditRunsOut: input.StopWhenCreditRunsOut == nil || *input.StopWhenCreditRunsOut,
-	}, s.createEmission(ctx))
+	}, func(tx *sql.Tx, out domain.Customer) error {
+		if emitAudit != nil {
+			if err := emitAudit(tx, out); err != nil {
+				return fmt.Errorf("audit emission: %w", err)
+			}
+		}
+		if startPlan == nil {
+			return nil
+		}
+		started, err := startPlan(tx, out.ID, input.PlanID)
+		planID = started
+		return err
+	})
+	if err != nil {
+		return domain.Customer{}, err
+	}
+	if planID != "" {
+		created.PlanID = &planID
+	}
+	return created, nil
 }
 
 // createEmission builds the in-tx audit emission for a customer create.

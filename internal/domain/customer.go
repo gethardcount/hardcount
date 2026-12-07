@@ -50,6 +50,10 @@ type Customer struct {
 	// customer once their credit is used up. An operator turns it off for a
 	// customer billed by invoice, who holds no credit and would be refused.
 	StopWhenCreditRunsOut bool `json:"stop_when_credit_runs_out"`
+	// PlanID is the plan of the customer's active subscription, nil when
+	// they have none. It is read, never written: the customer create sets
+	// the plan by making that subscription.
+	PlanID *string `json:"plan_id"`
 	// A field here for the cost-dashboard token, with a json tag, would
 	// disclose that credential on every authenticated customer GET and List.
 

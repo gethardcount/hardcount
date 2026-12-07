@@ -14,7 +14,9 @@
 
 /**
  * `archived` stops new subscriptions and plan changes onto
- * the plan. `active` brings it back.
+ * the plan. `active` brings it back. The default plan for
+ * new customers cannot be archived: give that role to
+ * another plan first.
  */
 export type UpdatePlanBodyStatus = typeof UpdatePlanBodyStatus[keyof typeof UpdatePlanBodyStatus];
 

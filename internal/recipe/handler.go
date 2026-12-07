@@ -147,8 +147,10 @@ func (h *Handler) preview(w http.ResponseWriter, r *http.Request) {
 // InstantiateRequest is the POST /instantiate body. Apply is idempotent
 // (ADR-085). Posting an installed recipe again returns the existing
 // instance, so there is no force or overwrite option.
+// DefaultForNewCustomers gives the recipe's plan the default role.
 type InstantiateRequest struct {
-	Overrides map[string]jsontext.Value `json:"overrides"`
+	Overrides              map[string]jsontext.Value `json:"overrides"`
+	DefaultForNewCustomers bool                      `json:"default_for_new_customers,omitempty"`
 }
 
 func (h *Handler) instantiate(w http.ResponseWriter, r *http.Request) {
@@ -165,7 +167,8 @@ func (h *Handler) instantiate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	inst, err := h.svc.Instantiate(r.Context(), c.TenantID, key, overrides, InstantiateOptions{
-		CreatedBy: installer,
+		CreatedBy:              installer,
+		DefaultForNewCustomers: req.DefaultForNewCustomers,
 	})
 	if err != nil {
 		respond.FromError(w, r, err, "recipe")

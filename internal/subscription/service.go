@@ -363,6 +363,50 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 	return sub, nil
 }
 
+// NewCustomerPlan prepares the plan of a customer being created
+// (POST /v1/customers). It reads the time and the account's zone first,
+// before the create's transaction opens. The create then runs start on its
+// transaction, which puts the customer on planID, or on the mode's default
+// plan when planID is empty, and returns that plan's id; "" when the mode
+// has no default plan. The first period starts as Create's does: from 00:00
+// that day.
+func (s *Service) NewCustomerPlan(ctx context.Context, tenantID string) (start func(tx *sql.Tx, customerID, planID string) (string, error), err error) {
+	now := s.clock.Now(ctx)
+	loc, err := s.tenantLocation(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	periodStart, periodEnd := firstPeriodFromStart(now, loc)
+	return func(tx *sql.Tx, customerID, planID string) (string, error) {
+		sub, found, err := s.store.CreateForNewCustomerTx(ctx, tx, tenantID, domain.Subscription{
+			CustomerID:                customerID,
+			PlanID:                    planID,
+			Status:                    domain.SubscriptionActive,
+			StartedAt:                 &now,
+			CurrentBillingPeriodStart: &periodStart,
+			CurrentBillingPeriodEnd:   &periodEnd,
+			NextBillingAt:             &periodEnd,
+		})
+		if err != nil || !found {
+			return "", err
+		}
+		// The same audit line POST /v1/subscriptions writes, on the
+		// create's transaction.
+		if s.audit != nil {
+			if err := s.audit.LogInTx(ctx, tx, audit.Entry{
+				Action:        domain.AuditActionCreate,
+				ResourceType:  "subscription",
+				ResourceID:    sub.ID,
+				ResourceLabel: sub.Code,
+				Metadata:      map[string]any{"customer_id": sub.CustomerID, "plan_id": sub.PlanID},
+			}); err != nil {
+				return "", fmt.Errorf("audit emission: %w", err)
+			}
+		}
+		return sub.PlanID, nil
+	}, nil
+}
+
 func (s *Service) Get(ctx context.Context, tenantID, id string) (domain.Subscription, error) {
 	return s.store.Get(ctx, tenantID, id)
 }

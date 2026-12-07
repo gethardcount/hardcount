@@ -180,17 +180,44 @@ func (m *memStore) ListPlansPage(_ context.Context, tenantID string, limit, offs
 	return window(all, limit, offset), len(all), nil
 }
 
-func (m *memStore) UpdatePlan(_ context.Context, tenantID, id string, guard func(locked domain.Plan) (domain.Plan, error)) (domain.Plan, error) {
+func (m *memStore) UpdatePlan(_ context.Context, tenantID, id string, guard func(locked domain.Plan) (domain.Plan, error)) (domain.Plan, *domain.Plan, error) {
 	p, ok := m.plans[id]
 	if !ok || p.TenantID != tenantID {
-		return domain.Plan{}, errs.ErrNotFound
+		return domain.Plan{}, nil, errs.ErrNotFound
 	}
 	next, err := guard(p)
 	if err != nil {
-		return domain.Plan{}, err
+		return domain.Plan{}, nil, err
+	}
+	var lost *domain.Plan
+	if next.DefaultForNewCustomers && !p.DefaultForNewCustomers {
+		lost = m.clearDefault(tenantID)
 	}
 	m.plans[id] = next
-	return next, nil
+	return next, lost, nil
+}
+
+func (m *memStore) MakeDefaultTx(_ context.Context, _ *sql.Tx, planID string) (*domain.Plan, error) {
+	p, ok := m.plans[planID]
+	if !ok {
+		return nil, errs.ErrNotFound
+	}
+	lost := m.clearDefault(p.TenantID)
+	p.DefaultForNewCustomers = true
+	m.plans[planID] = p
+	return lost, nil
+}
+
+// clearDefault takes the default role from the tenant's plan that has it.
+func (m *memStore) clearDefault(tenantID string) *domain.Plan {
+	for id, p := range m.plans {
+		if p.TenantID == tenantID && p.DefaultForNewCustomers {
+			p.DefaultForNewCustomers = false
+			m.plans[id] = p
+			return &p
+		}
+	}
+	return nil
 }
 
 func (m *memStore) PlanUsed(_ context.Context, _, planID string) (bool, error) {

@@ -27,7 +27,15 @@ export type UpdatePlanBody = {
   description?: string;
   /**
      * `archived` stops new subscriptions and plan changes onto
-     * the plan. `active` brings it back.
+     * the plan. `active` brings it back. The default plan for
+     * new customers cannot be archived: give that role to
+     * another plan first.
      */
   status?: UpdatePlanBodyStatus;
+  /**
+     * `true` makes this the plan new customers start on, and
+     * takes the role from the plan that had it. An archived
+     * plan cannot take it.
+     */
+  default_for_new_customers?: boolean;
 };

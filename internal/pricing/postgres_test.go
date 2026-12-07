@@ -81,7 +81,7 @@ func TestPostgresStore_Plans(t *testing.T) {
 		t.Errorf("got %+v", got)
 	}
 
-	updated, err := store.UpdatePlan(ctx, tenantID, plan.ID, func(locked domain.Plan) (domain.Plan, error) {
+	updated, _, err := store.UpdatePlan(ctx, tenantID, plan.ID, func(locked domain.Plan) (domain.Plan, error) {
 		locked.Name = "Pro Plus"
 		return locked, nil
 	})
@@ -91,7 +91,7 @@ func TestPostgresStore_Plans(t *testing.T) {
 	if updated.Name != "Pro Plus" {
 		t.Errorf("updated: got %+v", updated)
 	}
-	if _, err := store.UpdatePlan(ctx, tenantID, "hc_pln_missing", func(p domain.Plan) (domain.Plan, error) { return p, nil }); err != errs.ErrNotFound {
+	if _, _, err := store.UpdatePlan(ctx, tenantID, "hc_pln_missing", func(p domain.Plan) (domain.Plan, error) { return p, nil }); err != errs.ErrNotFound {
 		t.Errorf("unknown plan: got %v, want ErrNotFound", err)
 	}
 }

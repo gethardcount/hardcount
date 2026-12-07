@@ -143,6 +143,9 @@ func (f *failingPricingWriter) CreatePlanWithPricesTx(ctx context.Context, tx *s
 func (f *failingPricingWriter) PlanCodesTx(ctx context.Context, tx *sql.Tx) ([]string, error) {
 	return f.inner.PlanCodesTx(ctx, tx)
 }
+func (f *failingPricingWriter) MakeDefaultTx(ctx context.Context, tx *sql.Tx, planID string) (*domain.Plan, error) {
+	return f.inner.MakeDefaultTx(ctx, tx, planID)
+}
 
 // TestService_Instantiate_AtomicityRollback fails partway through the
 // graph build and verifies zero rows survive — the contract is "fully

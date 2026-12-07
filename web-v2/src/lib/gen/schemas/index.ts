@@ -252,6 +252,7 @@ export * from './listCustomersDir';
 export * from './listCustomerSentEmails200';
 export * from './listCustomerSentEmailsParams';
 export * from './listCustomersParams';
+export * from './listCustomersPlan';
 export * from './listCustomersSort';
 export * from './listCustomersStatus';
 export * from './listHeldUsage200';
