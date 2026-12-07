@@ -301,9 +301,16 @@ Neither settles a payment Stripe reports later:
   PaymentIntent canceled with no answer leaves the payment `pending`, or
   `failed` after an earlier decline.
 - After a recorded payment, the invoice is paid and no longer names the
-  PaymentIntent, so the sweep stops. Only the webhook reports a late
-  success, flagged as `payment.duplicate_charge`; a late decline changes
-  nothing.
+  PaymentIntent, but the charge's attempt row does, and stays open. The
+  unknown sweep reads the PaymentIntent through it until Stripe gives a
+  final answer: a success is flagged as `payment.duplicate_charge`, by the
+  sweep or the webhook, whichever reads it first. A decline or a cancel
+  changes nothing on the invoice; a PaymentIntent that never finished is
+  canceled first. Each final answer closes the attempt, and the sweep stops.
+- The sweep skips an invoice that changed during its Stripe read only when
+  this same PaymentIntent settled it. One paid another way meanwhile (a
+  recorded payment) goes on to the settlement primitive, which flags the
+  payment as a second one.
 
 So "an offline payment, a void or a credit note cannot land while a confirm
 is at Stripe" (Consequences) now holds for a void and an offline payment

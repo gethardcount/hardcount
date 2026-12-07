@@ -176,18 +176,31 @@ it again. Hardcount refuses to charge an invoice whose payment is `unknown`
      invoice is being confirmed with Stripe"; try again a few minutes later.
    - Neither moves money. If Stripe took the payment after all, it does not
      pay the invoice: it is flagged for you to refund in Stripe,
-     `payment.received_on_voided_invoice` after a void (the reconciler or
-     the webhook finds it), `payment.duplicate_charge` after a recorded
-     payment (only the webhook can, since the invoice no longer names the
-     PI).
-   - After a void, while Stripe can never show the PI, the reconciler still
+     `payment.received_on_voided_invoice` after a void,
+     `payment.duplicate_charge` after a recorded payment. The reconciler or
+     the webhook finds either.
+   - After either, while Stripe can never show the PI, the reconciler still
      tries to read it on each run, and logs a `reconciler error` line for it
      each time.
 **Verify:** the query above no longer returns the invoice, and the invoice
 no longer shows `payment_unconfirmed`. The one exception is an invoice
-voided because Stripe can never show its PI: it stays in the query, and its
-`reconciler error` line and the `payment_unknown` error count go on each
-run.
+Stripe can never show the PI of: voided, it stays in the query; paid with
+**Record payment**, it leaves the query and stays in the next one. Either
+way its `reconciler error` line and the `payment_unknown` error count go on
+each run.
+
+After **Record payment**, the reconciler reads the PI through the charge's
+attempt row until Stripe answers. To list the paid invoices it still reads:
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT i.tenant_id, i.livemode, i.id, i.paid_at, a.stripe_payment_intent_id, a.outcome
+FROM invoices i
+JOIN invoice_charge_attempts a ON a.tenant_id = i.tenant_id AND a.invoice_id = i.id
+WHERE i.status = 'paid' AND i.paid_out_of_band
+  AND a.outcome IN ('pending', 'unknown') AND a.stripe_payment_intent_id <> ''
+ORDER BY i.tenant_id, i.livemode, i.id;
+```
 
 ## Processing for days
 

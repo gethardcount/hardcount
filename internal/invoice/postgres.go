@@ -3240,6 +3240,12 @@ func (s *PostgresStore) ListProcessingPayments(ctx context.Context, olderThan ti
 // sweep; the livemode filter prevents test-mode rows from being reconciled
 // under a live ctx (see #13). Status is a trusted internal enum (not user
 // input), interpolated into the predicate.
+//
+// The unknown sweep also lists an invoice paid out of band whose charge
+// attempt is still open: an operator recorded a payment on it while its
+// charge was unclear, and the paid write cleared its PaymentIntent. The row
+// comes back with the attempt's PaymentIntent, so the sweep reads that charge
+// until Stripe answers (Reconciler.reconcileAfterOfflinePayment).
 func (s *PostgresStore) listInflightPayments(ctx context.Context, status domain.InvoicePaymentStatus, olderThan time.Time, limit int) ([]domain.Invoice, error) {
 	live, err := postgres.Livemode(ctx)
 	if err != nil {
@@ -3255,6 +3261,18 @@ func (s *PostgresStore) listInflightPayments(ctx context.Context, status domain.
 		limit = 50
 	}
 
+	afterOffline := ""
+	if status == domain.PaymentUnknown {
+		afterOffline = `
+		UNION ALL
+		SELECT ` + openAttemptInvCols + `
+		FROM invoices i
+		JOIN invoice_charge_attempts a ON a.tenant_id = i.tenant_id AND a.invoice_id = i.id
+		WHERE i.status = 'paid' AND i.paid_out_of_band
+		  AND a.outcome IN ('pending', 'unknown') AND a.stripe_payment_intent_id <> ''
+		  AND i.updated_at < $2
+		  AND i.livemode = $3`
+	}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT `+invCols+` FROM invoices
 		WHERE payment_status = $1
@@ -3274,6 +3292,7 @@ func (s *PostgresStore) listInflightPayments(ctx context.Context, status domain.
 		  -- and it stays unknown because a voided invoice is never paid.
 		  AND NOT (status = 'voided'
 		       AND payment_anomaly_payment_intent_id IS NOT DISTINCT FROM stripe_payment_intent_id)
+		`+afterOffline+`
 		-- Least-recently-observed first, never-observed ahead of everything
 		-- (migration 0167). This replaced ORDER BY updated_at ASC, which was a
 		-- liveness sink: the reconciler writes NOTHING when it finds a
@@ -3305,6 +3324,48 @@ func (s *PostgresStore) listInflightPayments(ctx context.Context, status domain.
 		invoices = append(invoices, inv)
 	}
 	return invoices, rows.Err()
+}
+
+// openAttemptInvCols is invCols read from invoices i, with the PaymentIntent of
+// its charge attempt a in place of the invoice's own.
+var openAttemptInvCols = func() string {
+	cols := qualifiedInvCols("i")
+	own := "COALESCE(i.stripe_payment_intent_id,'')"
+	if strings.Count(cols, own) != 1 {
+		panic("openAttemptInvCols: invCols no longer reads stripe_payment_intent_id as " + own)
+	}
+	return strings.Replace(cols, own, "a.stripe_payment_intent_id", 1)
+}()
+
+// EndAttemptAfterOfflinePayment closes the open attempt on paymentIntentID of
+// an invoice paid out of band, with Stripe's final answer: outcome succeeded
+// (a second payment, flagged by the settle that read it) or failed, with
+// reason and the bank's decline code, if any. The invoice is left as it is.
+// It reports whether an open attempt was closed.
+func (s *PostgresStore) EndAttemptAfterOfflinePayment(ctx context.Context, tenantID, invoiceID, paymentIntentID string, outcome domain.ChargeAttemptOutcome, reason, declineCode string) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
+	if err != nil {
+		return false, err
+	}
+	defer postgres.Rollback(tx)
+	res, err := tx.ExecContext(ctx, `
+		UPDATE invoice_charge_attempts a SET outcome = $3, provider_reason = $4,
+			decline_code = CASE WHEN $5 <> '' THEN $5 ELSE a.decline_code END, updated_at = now()
+		FROM invoices i
+		WHERE a.invoice_id = $1 AND a.stripe_payment_intent_id = $2 AND a.outcome IN ('pending', 'unknown')
+		  AND i.id = a.invoice_id AND i.status = 'paid' AND i.paid_out_of_band`,
+		invoiceID, paymentIntentID, string(outcome), reason, declineCode)
+	if err != nil {
+		return false, fmt.Errorf("end attempt %s after an offline payment: %w", paymentIntentID, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }
 
 // ListPendingTaxRetry powers the background tax-retry reconciler

@@ -47,7 +47,8 @@ import { StatusBadge } from '@/components/StatusBadge'
 import { cn } from '@/lib/utils'
 import { creditNoteReasonLabel } from '@/lib/status'
 import { cardLabel } from '@/lib/paymentMethodCopy'
-import { invoiceAwaitingPayment, invoiceCanCollect, invoiceDueCents, invoicePaymentInFlight, invoiceShowsCollect, openForPayment, paidFromCredit } from '@/lib/invoiceTerminal'
+import { hasUnclearCharge, invoiceAwaitingPayment, invoiceCanCollect, invoiceDueCents, invoicePaymentInFlight, invoiceShowsCollect, openForPayment, paidFromCredit } from '@/lib/invoiceTerminal'
+import { UnclearChargeWarning } from '@/components/UnclearChargeWarning'
 
 import { Button } from '@/components/ui/button'
 import { LoadError } from '@/components/LoadError'
@@ -124,19 +125,6 @@ const LINE_TYPE_LABELS: Record<string, string> = {
   base_fee: 'Base fee',
   usage: 'Usage',
   add_on: 'Add-on',
-}
-
-// UnclearChargeWarning is said in the Void and Record payment confirms of an
-// invoice whose card charge Stripe has not answered: if that charge succeeds
-// later, Hardcount flags it to refund, and it does not pay the invoice.
-function UnclearChargeWarning() {
-  return (
-    <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 dark:border-amber-500/20 dark:bg-amber-500/10">
-      <p className="text-xs text-amber-800 dark:text-amber-400">
-        <strong>A card charge for this invoice has no answer from Stripe yet.</strong> If it goes through later, Hardcount flags it on this invoice for you to refund in Stripe.
-      </p>
-    </div>
-  )
 }
 
 function formatLineType(raw: string): string {
@@ -601,12 +589,10 @@ export default function InvoiceDetailPage() {
   const noSeller = sellerMissing(invoice, settings, settingsLoaded)
   const dates = issueDates(invoice, (iso) => formatInvoiceDate(iso, invoice.billing_timezone))
   const notice = pickInvoiceNotice(invoice)
-  // A card charge Stripe has not answered (payment_status unknown). Void and
-  // Record payment are its exits, once the charge's hold ends (the server
-  // refuses them for its first 5 minutes); their confirms say that a payment
-  // Stripe takes after all is flagged to refund. Not on an unpaid top-up,
-  // whose every action waits for Stripe.
-  const unclearCharge = invoicePaymentInFlight(invoice) === 'unknown' && !isUnpaidTopup(invoice)
+  // Void and Record payment are the exits of a card charge Stripe has not
+  // answered; their confirms say that a payment Stripe takes after all is
+  // flagged to refund (UnclearChargeWarning).
+  const unclearCharge = hasUnclearCharge(invoice)
   // Record payment also serves an invoice written off on v0.12.0 or earlier
   // (ADR-110: money that already arrived is recorded).
   const showRecordOffline = invoiceCanCollect(invoice) || invoice.status === 'uncollectible' ||
@@ -1678,7 +1664,7 @@ export default function InvoiceDetailPage() {
         onConfirm={() => voidMutation.mutate()}
         loading={voidMutation.isPending}
       >
-        {unclearCharge && <UnclearChargeWarning />}
+        <UnclearChargeWarning invoice={invoice} />
       </TypedConfirmDialog>
 
       {/* Rotate public-token Confirm — defensive affordance for when the
@@ -1722,7 +1708,7 @@ export default function InvoiceDetailPage() {
                     (cheque, wire, cash). The full {formatCents(invoiceDueCents(invoice), invoice.currency)} is
                     recorded as paid.</>}
               </p>
-              {unclearCharge && <UnclearChargeWarning />}
+              <UnclearChargeWarning invoice={invoice} />
               {/* The unreconciled consequence, stated BEFORE the operator
                   commits. Deliberately not a block — the money already
                   arrived, and refusing to record it would only make the books

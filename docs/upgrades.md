@@ -119,6 +119,24 @@ payment after all, it is flagged for you to refund:
 `payment.received_on_voided_invoice` after a void,
 `payment.duplicate_charge` after a recorded payment.
 
+After a recorded payment, the reconciler keeps reading that charge until
+Stripe answers. It does so for an invoice paid outside Stripe before the
+upgrade too, if its charge attempt is still open (`pending` or `unknown`):
+on its first run, a charge that succeeded is flagged as
+`payment.duplicate_charge`, a charge that never finished is canceled, and a
+PaymentIntent Stripe cannot show logs a `reconciler error` line on each
+run. To list those invoices, run on v0.12.0, as the database owner:
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT i.tenant_id, i.livemode, i.id, i.paid_at, a.stripe_payment_intent_id, a.outcome
+FROM invoices i
+JOIN invoice_charge_attempts a ON a.tenant_id = i.tenant_id AND a.invoice_id = i.id
+WHERE i.status = 'paid' AND i.paid_out_of_band
+  AND a.outcome IN ('pending', 'unknown') AND a.stripe_payment_intent_id <> ''
+ORDER BY i.tenant_id, i.livemode, i.id;
+```
+
 **The upgrade also** removes `invoice.marked_uncollectible` from each
 webhook endpoint's events, and switches off an endpoint left with none.
 `invoice.*` and `*` stay. To list the endpoints it changes, run on v0.12.0,
