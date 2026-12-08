@@ -53,23 +53,21 @@ func (p changingProvider) Calculate(ctx context.Context, req tax.Request) (*tax.
 }
 
 // TestCancel_PeriodClosedWhilePriced_Answers409: an immediate cancel through
-// the API whose period the billing run closes while the cancel waits on its
-// tax call (ADR-139). The cancel's compare-and-set finds the period moved and
-// writes nothing; its second attempt finds a period that starts after the
-// cancel instant and plans nothing. The cancel answers 409 concurrent_change:
-// the subscription is not canceled, and the cancel wrote no invoice, credit
-// note, subscription.canceled or cancel audit row. The idempotency layer does
-// not store the 409, and the same request with the same Idempotency-Key,
-// sent later, cancels.
+// the API (DELETE /v1/customers/{id}/plan) whose period the billing run
+// closes while the cancel waits on its tax call (ADR-139). The cancel's
+// compare-and-set finds the period moved and writes nothing; its second
+// attempt finds a period that starts after the cancel instant and plans
+// nothing. The cancel answers 409 concurrent_change: the subscription is not
+// canceled, and the cancel wrote no invoice, credit note,
+// subscription.canceled or cancel audit row. The same request, sent later,
+// cancels.
 //
-// Mutation: drop the ErrPeriodMoved mapping in the cancel handler → a 500,
-// which the idempotency layer stores and replays.
+// Mutation: drop the ErrPeriodMoved mapping in the plan handler → a 500.
 func TestCancel_PeriodClosedWhilePriced_Answers409(t *testing.T) {
 	r := newLagRig(t)
 	cancelAt := lagP0.Add(15 * 24 * time.Hour)
 	runAt := lagB.Add(time.Hour)
-	const key = "idem-e2e-cancel-period-closed"
-	path := "/v1/subscriptions/" + r.subID + "/cancel"
+	path := "/v1/customers/" + r.custID + "/plan"
 	r.ingest(lagP0.AddDate(0, 0, 3), 150)
 
 	resolver := &changingTaxResolver{inner: tax.NewResolver(nil)}
@@ -90,7 +88,7 @@ func TestCancel_PeriodClosedWhilePriced_Answers409(t *testing.T) {
 		}
 	})
 
-	first := r.doKey(http.MethodPost, path, key, cancelAt, nil)
+	code, raw := r.do(http.MethodDelete, path, cancelAt, nil)
 	for _, err := range moveErrs {
 		t.Error(err)
 	}
@@ -99,9 +97,9 @@ func TestCancel_PeriodClosedWhilePriced_Answers409(t *testing.T) {
 			Code string `json:"code"`
 		} `json:"error"`
 	}
-	_ = json.Unmarshal(first.Body.Bytes(), &env)
-	if first.Code != http.StatusConflict || env.Error.Code != "concurrent_change" || first.Header().Get("Idempotent-Replayed") != "" {
-		t.Fatalf("cancel whose period was closed while it was priced: %d %s, want 409 concurrent_change from the handler", first.Code, first.Body.String())
+	_ = json.Unmarshal(raw, &env)
+	if code != http.StatusConflict || env.Error.Code != "concurrent_change" {
+		t.Fatalf("cancel whose period was closed while it was priced: %d %s, want 409 concurrent_change from the handler", code, raw)
 	}
 	if priced != 1 {
 		t.Errorf("cancel tax calculations = %d, want 1: the second attempt plans nothing", priced)
@@ -129,10 +127,8 @@ func TestCancel_PeriodClosedWhilePriced_Answers409(t *testing.T) {
 
 	resolver.set(nil)
 	r.ingest(lagB.AddDate(0, 0, 3), 150) // the second period's usage, for the final invoice
-	again := r.doKey(http.MethodPost, path, key, lagB.Add(15*24*time.Hour), nil)
-	if again.Code != http.StatusOK || again.Header().Get("Idempotent-Replayed") != "" {
-		t.Fatalf("resend with the same key: %d (replayed=%q) %s, want 200 from the handler",
-			again.Code, again.Header().Get("Idempotent-Replayed"), again.Body.String())
+	if code, raw := r.do(http.MethodDelete, path, lagB.Add(15*24*time.Hour), nil); code != http.StatusOK {
+		t.Fatalf("resend: %d %s, want 200", code, raw)
 	}
 	if s := r.sub(); s.Status != domain.SubscriptionCanceled {
 		t.Fatalf("after the resend: subscription %s, want canceled", s.Status)

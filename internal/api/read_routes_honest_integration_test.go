@@ -41,10 +41,7 @@ func TestReadRoutesHonest(t *testing.T) {
 		"external_id": "honest-cust", "display_name": "Honest Customer",
 		"email": "billing@honest.test",
 	}).want(t, 201, "create customer").body, "id")
-	call("POST", "/v1/subscriptions", map[string]any{
-		"code": "honest-sub", "display_name": "Honest Subscription", "customer_id": customerID,
-		"plan_id": planID,
-	}).want(t, 201, "create subscription")
+	call("POST", "/v1/customers/"+customerID+"/plan", map[string]any{"plan_id": planID}).want(t, 200, "set plan")
 	call("POST", "/v1/usage-events", map[string]any{
 		"external_customer_id": "honest-cust", "event_name": "honest_calls",
 		"quantity": 3, "idempotency_key": "honest-1",

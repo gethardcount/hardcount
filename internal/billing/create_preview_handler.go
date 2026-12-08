@@ -68,7 +68,7 @@ type createPreviewWirePeriod struct {
 //   - customer_id blank → 422 with field=customer_id (errs.Required).
 //   - period bounds missing-pair / from >= to / unparseable → 422.
 //   - Customer not found / subscription not found → 404.
-//   - customer_has_no_subscription → 422 with code (no active sub).
+//   - customer_has_no_plan → 422 with code (no active sub).
 func (h *CreatePreviewHandler) create(w http.ResponseWriter, r *http.Request) {
 	// Declare that this request changed nothing (audit.MarkSkip): the POST
 	// computes an estimate and writes nothing. The AuditCoverage detector

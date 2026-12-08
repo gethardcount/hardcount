@@ -10,21 +10,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 )
 
-// seedActiveSub creates an active subscription through Create, for the cancel
-// tests.
-func seedActiveSub(t *testing.T, svc *Service) string {
-	t.Helper()
-	created, err := svc.Create(context.Background(), "t1", CreateInput{
-		Code: "sub-cancel-wire", DisplayName: "Wire", CustomerID: "cus_1",
-		PlanID: "pln_1",
-	})
-	if err != nil {
-		t.Fatalf("seed create: %v", err)
-	}
-	return created.ID
-}
-
-// The cancel's attempts (ADR-139), with the memory store and a fake biller
+// The plan end's attempts (ADR-139), with the memory store and a fake biller
 // whose writer can answer ErrPeriodMoved as a change that committed while
 // the cancel was priced would. The real-Postgres races are in
 // internal/billing/cancel_plans_before_tx_integration_test.go.
@@ -32,19 +18,18 @@ func seedActiveSub(t *testing.T, svc *Service) string {
 // One moved snapshot: the cancel plans again and commits once.
 //
 // Mutation M6 (one attempt) → the cancel fails.
-func TestCancel_SnapshotMovedOnce_PlansAgainAndCommits(t *testing.T) {
-	svc := NewService(newMemStore(), nil)
+func TestEndPlan_SnapshotMovedOnce_PlansAgainAndCommits(t *testing.T) {
+	svc := newPlanSvc(newMemStore(), nil)
 	fb := &fakeBiller{}
 	svc.SetBiller(fb)
 	id := seedActiveSub(t, svc)
 	fb.writeMoved = 1
 
-	canceled, err := svc.Cancel(context.Background(), "t1", id)
-	if err != nil {
-		t.Fatalf("Cancel: %v", err)
+	if _, err := svc.EndPlan(context.Background(), "t1", "cus_1"); err != nil {
+		t.Fatalf("EndPlan: %v", err)
 	}
-	if canceled.Status != domain.SubscriptionCanceled {
-		t.Fatalf("status = %s, want canceled", canceled.Status)
+	if sub, _ := svc.store.Get(context.Background(), "t1", id); sub.Status != domain.SubscriptionCanceled {
+		t.Fatalf("status = %s, want canceled", sub.Status)
 	}
 	if fb.finalCalls != 2 || fb.writeCalls != 1 || fb.afterCommitCalls != 1 {
 		t.Errorf("plans=%d writes=%d after-commit=%d, want 2 plans, 1 write, 1 after-commit", fb.finalCalls, fb.writeCalls, fb.afterCommitCalls)
@@ -53,16 +38,16 @@ func TestCancel_SnapshotMovedOnce_PlansAgainAndCommits(t *testing.T) {
 
 // Two moved snapshots in a row: the cancel returns ErrPeriodMoved and the
 // subscription stays as it was. The handler answers it 409.
-func TestCancel_SnapshotMovedTwice_ReturnsErrPeriodMoved(t *testing.T) {
+func TestEndPlan_SnapshotMovedTwice_ReturnsErrPeriodMoved(t *testing.T) {
 	store := newMemStore()
-	svc := NewService(store, nil)
+	svc := newPlanSvc(store, nil)
 	fb := &fakeBiller{}
 	svc.SetBiller(fb)
 	id := seedActiveSub(t, svc)
 	fb.writeMoved = 2
 
-	if _, err := svc.Cancel(context.Background(), "t1", id); !errors.Is(err, ErrPeriodMoved) {
-		t.Fatalf("Cancel: %v, want ErrPeriodMoved", err)
+	if _, err := svc.EndPlan(context.Background(), "t1", "cus_1"); !errors.Is(err, ErrPeriodMoved) {
+		t.Fatalf("EndPlan: %v, want ErrPeriodMoved", err)
 	}
 	if fb.finalCalls != 2 || fb.writeCalls != 0 || fb.finalizeCalls != 0 || fb.afterCommitCalls != 0 {
 		t.Errorf("plans=%d writes=%d collected=%d after-commit=%d, want 2 plans and nothing written", fb.finalCalls, fb.writeCalls, fb.finalizeCalls, fb.afterCommitCalls)
@@ -77,21 +62,21 @@ func TestCancel_SnapshotMovedTwice_ReturnsErrPeriodMoved(t *testing.T) {
 //
 // Mutation: plan each attempt on a fresh read of the server's clock, ignoring
 // the caller's instant → neither plan is at the caller's instant.
-func TestCancel_ASecondAttemptPlansAtTheCallersInstant(t *testing.T) {
+func TestEndPlan_ASecondAttemptPlansAtTheCallersInstant(t *testing.T) {
 	// Both instants fall on one day: the subscription's period starts at that
 	// day's midnight, before the cancel, whatever the hour the test runs.
 	noon := time.Now().UTC().Truncate(24 * time.Hour).Add(12 * time.Hour)
 	server := &subSteppingClock{at: noon.Add(time.Hour)}
-	svc := NewService(newMemStore(), server)
+	svc := newPlanSvc(newMemStore(), server)
 	fb := &fakeBiller{}
 	svc.SetBiller(fb)
-	id := seedActiveSub(t, svc)
+	seedActiveSub(t, svc)
 	fb.writeMoved = 1
 	server.reads = 0
 
 	at := noon.Add(time.Minute)
-	if _, err := svc.Cancel(clock.WithEffectiveNow(context.Background(), at), "t1", id); err != nil {
-		t.Fatalf("Cancel: %v", err)
+	if _, err := svc.EndPlan(clock.WithEffectiveNow(context.Background(), at), "t1", "cus_1"); err != nil {
+		t.Fatalf("EndPlan: %v", err)
 	}
 	if len(fb.planAts) != 2 || !fb.planAts[0].Equal(at) || !fb.planAts[1].Equal(at) || server.reads != 0 {
 		t.Errorf("plan instants = %v, server clock reads %d; want two, both %v, none", fb.planAts, server.reads, at)
@@ -106,9 +91,9 @@ func TestCancel_ASecondAttemptPlansAtTheCallersInstant(t *testing.T) {
 //
 // Mutation M8 (drop the period-start rule) → the cancel commits at an instant
 // before its period.
-func TestCancel_PeriodStartsAfterTheInstant_NotPlanned(t *testing.T) {
+func TestEndPlan_PeriodStartsAfterTheInstant_NotPlanned(t *testing.T) {
 	store := newMemStore()
-	svc := NewService(store, nil)
+	svc := newPlanSvc(store, nil)
 	fb := &fakeBiller{}
 	svc.SetBiller(fb)
 	id := seedActiveSub(t, svc)
@@ -118,8 +103,8 @@ func TestCancel_PeriodStartsAfterTheInstant_NotPlanned(t *testing.T) {
 	}
 	ctx := clock.WithEffectiveNow(context.Background(), sub.CurrentBillingPeriodStart.Add(-time.Minute))
 
-	if _, err := svc.Cancel(ctx, "t1", id); !errors.Is(err, ErrPeriodMoved) {
-		t.Fatalf("Cancel: %v, want ErrPeriodMoved", err)
+	if _, err := svc.EndPlan(ctx, "t1", "cus_1"); !errors.Is(err, ErrPeriodMoved) {
+		t.Fatalf("EndPlan: %v, want ErrPeriodMoved", err)
 	}
 	if fb.finalCalls != 0 {
 		t.Errorf("plans = %d, want 0: a row whose period starts after the instant is not priced", fb.finalCalls)
@@ -129,22 +114,22 @@ func TestCancel_PeriodStartsAfterTheInstant_NotPlanned(t *testing.T) {
 	}
 }
 
-// A row the cancel reads as canceled is answered as already terminated before
-// anything is priced.
-func TestCancel_AlreadyCanceled_NotPriced(t *testing.T) {
-	svc := NewService(newMemStore(), nil)
+// A customer with no plan has nothing to end: EndPlan writes nothing, prices
+// nothing and answers no error.
+func TestEndPlan_NoPlan_NothingWritten(t *testing.T) {
+	svc := newPlanSvc(newMemStore(), nil)
 	fb := &fakeBiller{}
 	svc.SetBiller(fb)
 	id := seedActiveSub(t, svc)
-	if _, err := svc.Cancel(context.Background(), "t1", id); err != nil {
-		t.Fatalf("first Cancel: %v", err)
+	if _, err := svc.EndPlan(context.Background(), "t1", "cus_1"); err != nil {
+		t.Fatalf("first EndPlan: %v", err)
 	}
-	plans := fb.finalCalls
-	if _, err := svc.Cancel(context.Background(), "t1", id); err == nil || errors.Is(err, ErrPeriodMoved) {
-		t.Fatalf("second Cancel: %v, want already terminated", err)
+	plans, canceled := fb.finalCalls, svc.store.(*memStore).subs[id]
+	if _, err := svc.EndPlan(context.Background(), "t1", "cus_1"); err != nil {
+		t.Fatalf("second EndPlan: %v, want none", err)
 	}
-	if fb.finalCalls != plans {
-		t.Errorf("the second cancel priced %d time(s), want 0", fb.finalCalls-plans)
+	if fb.finalCalls != plans || !svc.store.(*memStore).subs[id].UpdatedAt.Equal(canceled.UpdatedAt) {
+		t.Errorf("the second EndPlan priced %d time(s) and changed the record, want neither", fb.finalCalls-plans)
 	}
 }
 

@@ -200,6 +200,10 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	billing, ok := respond.ParseFilter(w, r, "billing", "failing")
+	if !ok {
+		return
+	}
 
 	filter := ListFilter{
 		TenantID:   tenantID,
@@ -208,6 +212,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		Search:     strings.TrimSpace(r.URL.Query().Get("search")),
 		IDs:        ids,
 		NoPlan:     plan == "none",
+		Failing:    billing == "failing",
 		Limit:      page.Limit,
 		Offset:     page.Offset,
 		Sort:       r.URL.Query().Get("sort"),

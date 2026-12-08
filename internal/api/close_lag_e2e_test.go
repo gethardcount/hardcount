@@ -68,15 +68,12 @@ func newLagRigWith(t *testing.T, opts ...ServerOption) *lagRig {
 }
 
 // newLagRigGranted is newLagRigWith with grantCents of customer credit
-// granted before the subscription is created, so its invoices draw them
+// granted before the plan is set, so its invoices draw them
 // (ADR-088). 0 grants nothing.
 func newLagRigGranted(t *testing.T, grantCents int64, opts ...ServerOption) *lagRig {
 	t.Helper()
 	r := newLagRigBare(t, grantCents, opts...)
-	sub := r.must(http.MethodPost, "/v1/subscriptions", lagP0, map[string]any{
-		"code": "lag-sub", "display_name": "Lag Sub", "customer_id": r.custID, "plan_id": r.planA,
-	}, http.StatusCreated)
-	r.subID = sub["id"].(string)
+	r.setPlan(lagP0, r.planA)
 	s := r.sub()
 	if !s.CurrentBillingPeriodStart.Equal(lagP0) || !s.CurrentBillingPeriodEnd.Equal(lagB) {
 		t.Fatalf("fixture period = [%v, %v), want [%v, %v)", s.CurrentBillingPeriodStart, s.CurrentBillingPeriodEnd, lagP0, lagB)
@@ -176,10 +173,18 @@ func (r *lagRig) sub() domain.Subscription {
 	return s
 }
 
-// cancelNow cancels the subscription immediately at the instant at.
+// setPlan puts the rig's customer on planID at the instant at, and makes
+// their new record r.subID.
+func (r *lagRig) setPlan(at time.Time, planID string) {
+	r.t.Helper()
+	r.must(http.MethodPost, "/v1/customers/"+r.custID+"/plan", at, map[string]any{"plan_id": planID}, http.StatusOK)
+	r.subID = r.activeSubID()
+}
+
+// cancelNow ends the customer's plan immediately at the instant at.
 func (r *lagRig) cancelNow(at time.Time) {
 	r.t.Helper()
-	r.must(http.MethodPost, "/v1/subscriptions/"+r.subID+"/cancel", at, nil, http.StatusOK)
+	r.must(http.MethodDelete, "/v1/customers/"+r.custID+"/plan", at, nil, http.StatusOK)
 	if s := r.sub(); s.Status != domain.SubscriptionCanceled {
 		r.t.Fatalf("status = %s after the cancel, want canceled", s.Status)
 	}

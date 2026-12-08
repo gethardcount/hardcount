@@ -2340,7 +2340,8 @@ func (e *Engine) priceFinalOnCancel(ctx context.Context, sub domain.Subscription
 	// period_end: that period ended and was never billed. This function bills
 	// only [period_start, canceled_at) inside the period, and no billing run
 	// bills a canceled subscription, so the cancel rolls back.
-	// subscription.Service.Cancel bills ended periods before it gets here.
+	// A plan's end or move (subscription.Service.EndPlan, MovePlan) bills
+	// ended periods before it gets here.
 	// This refusal catches a cancel whose billing could not run: billing
 	// failing, a deadline while billing several ended periods, or a period
 	// end passing in between. sub is the row the cancel read; the cancel's
@@ -2348,7 +2349,7 @@ func (e *Engine) priceFinalOnCancel(ctx context.Context, sub domain.Subscription
 	// when it writes.
 	if !canceledAt.Before(periodEnd) {
 		return finalOnCancel{}, errs.InvalidState(
-			"this subscription has a billing period that ended and is not invoiced yet; retry billing for this subscription, then cancel again").
+			"this subscription has a billing period that ended and is not invoiced yet; retry billing for this subscription, then try again").
 			WithCode("unbilled_period")
 	}
 
@@ -2461,7 +2462,7 @@ func (e *Engine) writeFinalOnCancel(ctx context.Context, tx *sql.Tx, sub domain.
 		BillingReason:      domain.BillingReasonSubscriptionCancel,
 	}
 	// Insert the invoice on tx, the cancel's transaction
-	// (CancelAtomicWithBill), so it commits with the cancel. A finalized
+	// (PostgresStore.CancelTx), so it commits with the cancel. A finalized
 	// invoice gets its finalize audit row and invoice.finalized (the invoice
 	// store) on tx too; a draft (tax pending) gets both when it is finalized.
 	// Every error is returned, a unique violation included: the failed

@@ -191,23 +191,20 @@ func TestE2E_PlanPrices_PriceWriteAgainstFirstSubscription(t *testing.T) {
 		h := hold(t, admin, `SELECT 1 FROM plan_prices WHERE id = $1 FOR UPDATE`, ids[0])
 		edit := r.async(http.MethodPatch, "/v1/plans/"+plan+"/prices/"+ids[0], map[string]any{"unit_amount_cents": "5"})
 		testutil.WaitForLockWaiter(t, context.Background(), admin, "INSERT INTO plan_price_versions")
-		sub := r.async(http.MethodPost, "/v1/subscriptions", map[string]any{
-			"code": "pp-c3w", "display_name": "C3", "customer_id": cust,
-			"plan_id": plan,
-		})
-		// The create waits at its insert: the plan_id foreign key's check
-		// takes the plan FOR KEY SHARE, which the write holds FOR UPDATE.
-		testutil.WaitForLockWaiter(t, context.Background(), admin, "INSERT INTO subscriptions")
+		sub := r.async(http.MethodPost, "/v1/customers/"+cust+"/plan", map[string]any{"plan_id": plan})
+		// The plan set waits at its read of the plan, which takes it FOR KEY
+		// SHARE, which the write holds FOR UPDATE.
+		testutil.WaitForLockWaiter(t, context.Background(), admin, "FROM plans WHERE id = $1 FOR KEY SHARE")
 		h.release()
 		e := wait(t, "edit", edit)
 		if e.code != http.StatusOK || flowStr(e.body, "effective") != "now" {
 			t.Fatalf("edit: %d %s, want 200 effective now", e.code, e.raw)
 		}
 		s := wait(t, "subscribe", sub)
-		if s.code != http.StatusCreated {
+		if s.code != http.StatusOK {
 			t.Fatalf("subscribe: %d %s", s.code, s.raw)
 		}
-		subID, p0, p1 := flowStr(s.body, "id"), ppTime(t, flowStr(s.body, "current_billing_period_start")), ppTime(t, flowStr(s.body, "current_billing_period_end"))
+		subID, p0, p1 := r.activeSub(cust)
 		r.ingest(time.Time{}, "pp-c3w", "calls", 10, recent(p0), nil)
 		r.run(p1.Add(time.Hour))
 		wantUsage(t, "first period", r.cycle(subID, p0), map[string]int64{ids[0]: 50})
@@ -216,7 +213,7 @@ func TestE2E_PlanPrices_PriceWriteAgainstFirstSubscription(t *testing.T) {
 		r := newPPRig(t, "c3 sub first")
 		admin := testutil.AdminPool(t)
 		calls := r.meter("calls")
-		// The billing intervals held in SHARE mode: the create waits at its
+		// The billing intervals held in SHARE mode: the plan set waits at its
 		// interval insert, after its subscription insert took the plan FOR
 		// KEY SHARE, so it waits holding the plan.
 		out := r.must(time.Time{}, http.MethodPost, "/v1/plans", map[string]any{
@@ -226,23 +223,20 @@ func TestE2E_PlanPrices_PriceWriteAgainstFirstSubscription(t *testing.T) {
 		plan, priceID := flowStr(out, "id"), flowStr(flowList(out, "prices")[0], "id")
 		cust := r.customer("pp-c3s")
 		h := hold(t, admin, `LOCK TABLE billing_intervals IN SHARE MODE`)
-		sub := r.async(http.MethodPost, "/v1/subscriptions", map[string]any{
-			"code": "pp-c3s", "display_name": "C3", "customer_id": cust,
-			"plan_id": plan,
-		})
+		sub := r.async(http.MethodPost, "/v1/customers/"+cust+"/plan", map[string]any{"plan_id": plan})
 		testutil.WaitForLockWaiter(t, context.Background(), admin, intervalOpenSQL)
 		edit := r.async(http.MethodPatch, "/v1/plans/"+plan+"/prices/"+priceID, map[string]any{"unit_amount_cents": "5"})
 		testutil.WaitForLockWaiter(t, context.Background(), admin, planLockSQL)
 		h.release()
 		s := wait(t, "subscribe", sub)
-		if s.code != http.StatusCreated {
+		if s.code != http.StatusOK {
 			t.Fatalf("subscribe: %d %s", s.code, s.raw)
 		}
 		e := wait(t, "edit", edit)
 		if e.code != http.StatusOK || flowStr(e.body, "effective") != "next_period" {
 			t.Fatalf("edit: %d %s, want 200 effective next_period", e.code, e.raw)
 		}
-		subID, p0, p1 := flowStr(s.body, "id"), ppTime(t, flowStr(s.body, "current_billing_period_start")), ppTime(t, flowStr(s.body, "current_billing_period_end"))
+		subID, p0, p1 := r.activeSub(cust)
 		r.ingest(time.Time{}, "pp-c3s", "calls", 10, recent(p0), nil)
 		r.run(p1.Add(time.Hour))
 		var usage int64

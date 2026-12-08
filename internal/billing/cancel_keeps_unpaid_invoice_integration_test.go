@@ -10,9 +10,10 @@ import (
 // invoice stays finalized and owed in full, and nothing is voided or credited.
 func TestCancel_UnpaidInvoice_StaysOwed(t *testing.T) {
 	r := newUnpaidRig(t, "cancel keeps the unpaid invoice")
-	canceled, err := r.subSvc.Cancel(r.ctx, r.tenantID, r.sub.ID)
-	if err != nil || canceled.Status != domain.SubscriptionCanceled {
-		t.Fatalf("cancel: %v status=%s, want canceled", err, canceled.Status)
+	_, err := r.subSvc.EndPlan(r.ctx, r.tenantID, r.sub.CustomerID)
+	canceled, getErr := r.subStore.Get(r.ctx, r.tenantID, r.sub.ID)
+	if err != nil || getErr != nil || canceled.Status != domain.SubscriptionCanceled {
+		t.Fatalf("cancel: %v (read %v) status=%s, want canceled", err, getErr, canceled.Status)
 	}
 
 	inv := r.invoice(r.unpaid.ID)

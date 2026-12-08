@@ -64,14 +64,14 @@ func seedCancelAuditSub(t *testing.T, ctx context.Context, db *postgres.DB, tena
 }
 
 // Real-Postgres shared-fate coverage for the ADR-090 cancel emission
-// (Service.Cancel → emitCancelAudit inside the CancelAtomicWithBill closure).
+// (Service.EndPlan → cancelWrites.write inside the CancelTx closure).
 // The cancel flip and its audit row ride ONE transaction, so:
 //   - a committed cancel ALWAYS carries exactly one 'cancel' row, and
 //   - a failed emission rolls the cancel back (no canceled-but-unrecorded sub).
 //
 // Both services here are built WITHOUT a biller: the emission must not be
 // conditioned on that unrelated dependency (the review finding this pins) —
-// a biller-less Cancel still flips the sub, so it must still audit.
+// a biller-less EndPlan still flips the sub, so it must still audit.
 func TestCancelAudit_SharedFate(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	tenantID := testutil.CreateTestTenant(t, db, "Cancel InTx Audit")
@@ -89,13 +89,10 @@ func TestCancelAudit_SharedFate(t *testing.T) {
 
 		svc := NewService(store, nil)
 		svc.SetAuditLogger(logger)
+		svc.SetCustomerReader(customer.NewPostgresStore(db))
 
-		canceled, err := svc.Cancel(ctx, tenantID, sub.ID)
-		if err != nil {
-			t.Fatalf("cancel: %v", err)
-		}
-		if canceled.Status != domain.SubscriptionCanceled {
-			t.Fatalf("status: got %q, want canceled", canceled.Status)
+		if _, err := svc.EndPlan(ctx, tenantID, sub.CustomerID); err != nil {
+			t.Fatalf("end plan: %v", err)
 		}
 
 		after, err := store.Get(ctx, tenantID, sub.ID)
@@ -132,8 +129,9 @@ func TestCancelAudit_SharedFate(t *testing.T) {
 
 		svc := NewService(store, nil)
 		svc.SetAuditLogger(failingCancelEmitter{})
+		svc.SetCustomerReader(customer.NewPostgresStore(db))
 
-		if _, err := svc.Cancel(ctx, tenantID, sub.ID); err == nil {
+		if _, err := svc.EndPlan(ctx, tenantID, sub.CustomerID); err == nil {
 			t.Fatal("cancel must fail when its audit emission fails (shared fate)")
 		}
 
@@ -193,8 +191,9 @@ func TestCancelAudit_SharedFate(t *testing.T) {
 
 				svc := NewService(outboxStore, nil)
 				svc.SetAuditLogger(logger)
+				svc.SetCustomerReader(customer.NewPostgresStore(db))
 
-				if _, err := svc.Cancel(ctx, tenantID, sub.ID); err != nil {
+				if _, err := svc.EndPlan(ctx, tenantID, sub.CustomerID); err != nil {
 					t.Fatalf("cancel: %v", err)
 				}
 

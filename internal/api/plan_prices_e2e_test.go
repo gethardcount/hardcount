@@ -147,16 +147,19 @@ func (r *ppRig) editTo(planID, priceID, cents, effective string) {
 	}
 }
 
-// subscribe starts a subscription now (at, or real now) on planID. It
-// returns the subscription id and its first period, which ends on the first
-// of the next month.
+// subscribe puts the customer on planID now (at, or real now). It returns
+// the new subscription's id and its first period, which ends on the first of
+// the next month.
 func (r *ppRig) subscribe(at time.Time, customerID, planID string) (string, time.Time, time.Time) {
 	r.t.Helper()
-	r.seq++
-	out := r.must(at, http.MethodPost, "/v1/subscriptions", map[string]any{
-		"code": fmt.Sprintf("pp-sub-%d", r.seq), "display_name": "PP", "customer_id": customerID,
-		"plan_id": planID,
-	}, http.StatusCreated)
+	r.must(at, http.MethodPost, "/v1/customers/"+customerID+"/plan", map[string]any{"plan_id": planID}, http.StatusOK)
+	return r.activeSub(customerID)
+}
+
+// activeSub is the customer's active subscription: its id and its period.
+func (r *ppRig) activeSub(customerID string) (string, time.Time, time.Time) {
+	r.t.Helper()
+	out := flowList(r.must(time.Time{}, http.MethodGet, "/v1/subscriptions?customer_id="+customerID+"&status=active", nil, http.StatusOK), "data")[0]
 	start := ppTime(r.t, flowStr(out, "current_billing_period_start"))
 	end := ppTime(r.t, flowStr(out, "current_billing_period_end"))
 	return flowStr(out, "id"), start, end

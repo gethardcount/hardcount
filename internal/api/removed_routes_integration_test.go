@@ -49,11 +49,8 @@ func TestRemovedRoutes_AnswerNotFound(t *testing.T) {
 		"external_id": "removed-cust", "display_name": "Removed Routes Customer",
 		"email": "billing@removed.test",
 	}).want(t, 201, "create customer").body, "id")
-	sub := call("POST", "/v1/subscriptions", map[string]any{
-		"code": "removed-sub", "display_name": "Removed Routes Subscription", "customer_id": customerID,
-		"plan_id": planID,
-	}).want(t, 201, "create subscription").body
-	subID := flowStr(sub, "id")
+	call("POST", "/v1/customers/"+customerID+"/plan", map[string]any{"plan_id": planID}).want(t, 200, "set the plan")
+	subID := flowStr(flowList(call("GET", "/v1/subscriptions?customer_id="+customerID+"&status=active", nil).want(t, 200, "list subscriptions").body, "data")[0], "id")
 	// A second plan to name in a plan change, and an item id: a
 	// subscription has no items, so no id names one.
 	otherPlanID := flowStr(call("POST", "/v1/plans", map[string]any{
@@ -91,6 +88,9 @@ func TestRemovedRoutes_AnswerNotFound(t *testing.T) {
 		// keptNeedsStripe: the kept operation calls Stripe, which this test
 		// does not connect, so it answers an error instead of 2xx.
 		keptNeedsStripe bool
+		// methodGone: the path still serves other methods, so the removed
+		// one answers the router's 405 instead of its 404.
+		methodGone bool
 	}{
 		{
 			name:   "legacy checkout setup",
@@ -325,12 +325,31 @@ func TestRemovedRoutes_AnswerNotFound(t *testing.T) {
 			method: "DELETE", path: "/v1/price-overrides/" + overrideID,
 			keptMethod: "GET", kept: "/v1/plans/" + planID + "/prices",
 		},
+		// A customer has one plan, set and ended on the customer. The kept
+		// calls give the customer the plan they have, which changes nothing,
+		// and end it, which is last: the cases above read the subscription.
+		{
+			name:   "subscription create",
+			method: "POST", path: "/v1/subscriptions",
+			body:       map[string]any{"code": "removed-sub-2", "display_name": "Removed 2", "customer_id": customerID, "plan_id": planID},
+			keptMethod: "POST", kept: "/v1/customers/" + customerID + "/plan",
+			keptBody: map[string]any{"plan_id": planID}, methodGone: true,
+		},
+		{
+			name:   "subscription cancel",
+			method: "POST", path: "/v1/subscriptions/" + subID + "/cancel",
+			keptMethod: "DELETE", kept: "/v1/customers/" + customerID + "/plan",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := call(tc.method, tc.path, tc.body)
-			if got.status != 404 || got.errCode() != "route_not_found" {
-				t.Errorf("%s %s = %d %q, want the router's 404: the operation was removed", tc.method, tc.path, got.status, got.raw)
+			wantStatus, wantCode := 404, "route_not_found"
+			if tc.methodGone {
+				wantStatus, wantCode = 405, "method_not_allowed"
+			}
+			if got.status != wantStatus || got.errCode() != wantCode {
+				t.Errorf("%s %s = %d %q, want the router's %d %s: the operation was removed", tc.method, tc.path, got.status, got.raw, wantStatus, wantCode)
 			}
 			kept := call(tc.keptMethod, tc.kept, tc.keptBody)
 			switch {

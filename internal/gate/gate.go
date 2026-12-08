@@ -54,7 +54,7 @@ const (
 	CreditLeft       Reason = "credit_left"
 	NotGated         Reason = "not_gated"
 	CreditUsedUp     Reason = "credit_used_up"
-	NoSubscription   Reason = "no_subscription"
+	NoPlan           Reason = "no_plan"
 	UnknownCustomer  Reason = "unknown_customer"
 	ArchivedCustomer Reason = "archived_customer"
 	NoCustomer       Reason = "no_customer"
@@ -183,7 +183,7 @@ func (s *Service) Ask(ctx context.Context, tenantID, externalID string) (Decisio
 	case !m.Gated:
 		return plain(externalID, true, NotGated), nil
 	case m.Subscriptions == "":
-		return plain(externalID, false, NoSubscription), nil
+		return plain(externalID, false, NoPlan), nil
 	}
 	k := key{tenantID, m.CustomerID}
 	for {

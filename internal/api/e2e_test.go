@@ -16,7 +16,7 @@ import (
 
 // TestE2E_FullBillingCycle tests the complete billing flow via HTTP:
 //
-//	create pricing → create customer → create subscription →
+//	create pricing → create customer → set its plan →
 //	ingest usage → trigger billing → verify invoice → download PDF → grant credits
 //
 // Key design decisions:
@@ -101,21 +101,18 @@ func TestE2E_FullBillingCycle(t *testing.T) {
 		customerID = body["id"].(string)
 	})
 
-	// 6. Create subscription — clock says March 1, so billing period is March 1 - April 1
-	t.Run("create subscription", func(t *testing.T) {
-		resp := doPost(t, ts, "/v1/subscriptions", auth, map[string]any{
-			"code":         "e2e-sub",
-			"display_name": "E2E Subscription",
-			"customer_id":  customerID,
-			"plan_id":      planID,
-		})
-		assertStatus(t, resp, 201)
+	// 6. Set the customer's plan — clock says March 1, so billing period is March 1 - April 1
+	t.Run("set plan", func(t *testing.T) {
+		resp := doPost(t, ts, "/v1/customers/"+customerID+"/plan", auth, map[string]any{"plan_id": planID})
+		assertStatus(t, resp, 200)
 		body := readJSON(t, resp)
-		if body["id"] == nil || body["id"].(string) == "" {
-			t.Fatal("subscription id should be set")
+		if body["plan_id"] != planID {
+			t.Errorf("plan_id: got %v, want %v", body["plan_id"], planID)
 		}
-		if body["status"] != "active" {
-			t.Errorf("status: got %v, want active", body["status"])
+		resp = doGet(t, ts, "/v1/subscriptions?customer_id="+customerID+"&status=active", auth)
+		assertStatus(t, resp, 200)
+		if data, _ := readJSON(t, resp)["data"].([]any); len(data) != 1 {
+			t.Errorf("active subscriptions: got %d, want 1", len(data))
 		}
 	})
 

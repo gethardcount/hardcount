@@ -33,7 +33,7 @@ tags:
   - name: Pricing
     description: Meters, plans and prices.
   - name: Subscriptions
-    description: Subscriptions, their plan changes and cancellations.
+    description: The records of customers' plans, one per plan a customer was on. A customer's own routes set, move and end their plan.
   - name: Usage
     description: Sending usage events and reading usage totals.
   - name: Invoices
@@ -1228,8 +1228,8 @@ components:
         promise that the event will be billed. Hardcount checks only the
         customer's current billing periods: time after a period end whose
         invoice is not built yet is not checked. A later change can change
-        the outcome either way: a subscription created or canceled, or a
-        price added. The invoice is the final
+        the outcome either way: a plan set, moved or ended, or a price
+        added. The invoice is the final
         answer.
 
         Two cases can make a present status wrong: a price change whose
@@ -1817,8 +1817,9 @@ components:
         - `subscription_create`: an invoice an earlier release made when a
           subscription started, for a base fee billed in advance. No new
           invoice has it.
-        - `subscription_cancel`: the final invoice when a subscription is
-          canceled at once in the middle of a period.
+        - `subscription_cancel`: the final invoice when a customer's plan
+          ends or moves in the middle of a period, or the customer is
+          archived.
         - `subscription_update`: an invoice an earlier release made when a
           subscription's items changed in the middle of a period. No new
           invoice has it.
@@ -1845,8 +1846,8 @@ components:
       type: object
       description: |
         A bill for one customer, in one currency. The billing engine creates
-        one at the end of each subscription period, and one at a cancel; you
-        can also
+        one at the end of each subscription period, and one when a plan ends
+        or moves; you can also
         create one-off invoices with
         `POST /v1/invoices`. The engine creates its invoices already
         `finalized`, or as a `draft` while their tax is pending. An invoice
@@ -2999,11 +3000,11 @@ components:
           description: Whether to serve the customer.
         reason:
           type: string
-          enum: [credit_left, not_gated, credit_used_up, no_subscription, unknown_customer, archived_customer, no_customer]
+          enum: [credit_left, not_gated, credit_used_up, no_plan, unknown_customer, archived_customer, no_customer]
           description: |
             Served: `credit_left`, and `not_gated` when the customer's
             `stop_when_credit_runs_out` is off. Refused: `credit_used_up`;
-            `no_subscription`, no active subscription bills the usage;
+            `no_plan`, the customer has no plan, so their usage is not billed;
             `unknown_customer`, no customer has this ID in this account and
             mode; `archived_customer`; `no_customer`, the parameter is missing
             or empty.
@@ -4278,7 +4279,7 @@ components:
       type: object
       description: |
         A one-call summary of a customer for a customer page: its active
-        subscriptions, its 5 newest invoices and what it still owes.
+        subscription, its 5 newest invoices and what it still owes.
         `GET /v1/customers/{customer_id}/overview` returns it.
       required: [customer_id, active_subscriptions, recent_invoices, outstanding_balance]
       properties:
@@ -4288,7 +4289,8 @@ components:
         active_subscriptions:
           type: array
           description: |
-            The customer's subscriptions with status `active`, up to 50.
+            The customer's subscription with status `active`, in a list:
+            empty, or one, since a customer has one plan at a time.
           items:
             $ref: "#/components/schemas/Subscription"
         recent_invoices:
@@ -8501,8 +8503,7 @@ paths:
                     `default_for_new_customers`), and no plan when the mode
                     has none. A plan of another mode or account is not
                     found. The plan's first period runs from 00:00 today, in
-                    the account's time zone, to the 1st of next month, as
-                    for `POST /v1/subscriptions`.
+                    the account's time zone, to the 1st of next month.
             example:
               external_id: acme-42
               display_name: Acme Inc
@@ -8604,6 +8605,15 @@ paths:
           schema:
             type: string
             enum: [none]
+        - name: billing
+          in: query
+          description: |
+            `failing`: only customers whose plan's billing is failing, as
+            `GET /v1/subscriptions?billing=failing` lists them. Any other
+            value is a 422 with `param: billing`.
+          schema:
+            type: string
+            enum: [failing]
         - name: external_id
           in: query
           description: Only the customer with this `external_id` (exact match).
@@ -8847,8 +8857,9 @@ paths:
         - `status: archived` ends the customer's plan in the same
           transaction, as `DELETE /v1/customers/{id}/plan` does: the usage
           so far is billed on a final invoice, paid from credit, and
-          `subscription.canceled` is sent. Unpaid invoices stay owed.
-          `status: active` gives no plan back.
+          `subscription.canceled` is sent. Unpaid invoices stay owed. Usage
+          stamped before the archive that arrives after it is not billed,
+          as for the end. `status: active` gives no plan back.
         - `additional_emails` replaces the whole CC list; `[]` clears it.
           Entries are lowercased and deduplicated, and may not equal the
           primary email. More than 10 after deduplication is refused with
@@ -9021,7 +9032,11 @@ paths:
         has it ended first, in the same transaction: the usage so far is
         billed on a final invoice at the old plan's prices, paid from
         credit, and the new plan bills from the move. A meter only the new
-        plan prices is billed from 00:00 today.
+        plan prices is billed from 00:00 today. Usage stamped before the
+        move that arrives after it is not billed: it is answered
+        `outside_subscription`, or `not_on_plan` when the new plan does not
+        price its meter. Bill it with a one-off invoice if it should be
+        charged.
 
         Sends `subscription.canceled` for the old plan, then
         `subscription.created` for the new one.
@@ -9142,8 +9157,10 @@ paths:
 
         Sends `subscription.canceled`. The customer's usage after this is
         recorded and not billed, unless they get a plan again the same day:
-        that plan bills it from this end. With `stop_when_credit_runs_out`
-        on, the gate refuses them.
+        that plan bills it from this end. So is usage stamped before the end
+        that arrives after it, answered `outside_subscription`: bill it with
+        a one-off invoice if it should be charged. With
+        `stop_when_credit_runs_out` on, the gate refuses them.
       parameters:
         - name: id
           in: path
@@ -9349,7 +9366,7 @@ paths:
                 error:
                   type: invalid_request_error
                   code: invalid_state
-                  message: billing profile currency EUR conflicts with subscription acme-pro's plan currency USD — invoices would relabel plan prices in EUR without conversion; cancel the subscription or keep the currency
+                  message: billing profile currency EUR conflicts with subscription acme-pro's plan currency USD — invoices would relabel plan prices in EUR without conversion; end the customer's plan first, or keep the currency
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
@@ -9611,9 +9628,9 @@ paths:
             `to` when a value is not RFC 3339 or `YYYY-MM-DD`, or `to` is
             before `from`; with `param` `period` when only one of `from` and
             `to` is sent, when `from` is not before `to`, or when the window
-            is longer than one year. `customer_has_no_subscription` (`param`
-            `period`) when no period is sent and the customer has no active
-            subscription with a current billing period.
+            is longer than one year. `customer_has_no_plan` (`param`
+            `period`) when no period is sent and the customer has no plan
+            with a current billing period.
           content:
             application/json:
               schema:
@@ -9621,8 +9638,8 @@ paths:
               example:
                 error:
                   type: invalid_request_error
-                  code: customer_has_no_subscription
-                  message: customer has no active subscription with a current billing cycle; pass ?from= and ?to= to query usage outside a billing cycle
+                  code: customer_has_no_plan
+                  message: the customer has no plan, so no current billing period; pass ?from= and ?to= to query usage outside one
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: period
         "429":
@@ -9633,9 +9650,10 @@ paths:
       tags: [Customers]
       summary: Get a customer overview
       description: |
-        The customer's active subscriptions (up to 50), the 5 newest invoices,
-        and the amount still owed on unpaid invoices. A failed read inside the
-        overview returns an empty part or a zero balance rather than an error.
+        The customer's active subscription (a list of one at most), the 5
+        newest invoices, and the amount still owed on unpaid invoices. A
+        failed read inside the overview returns an empty part or a zero
+        balance rather than an error.
       operationId: getCustomerOverview
       parameters:
         - name: customer_id
@@ -13744,143 +13762,6 @@ paths:
           $ref: "#/components/responses/RateLimited"
 
   /v1/subscriptions:
-    post:
-      tags: [Subscriptions]
-      summary: Create a subscription
-      operationId: createSubscription
-      description: |
-        Creates a subscription that bills a customer for one plan. It starts
-        now, `active` from today: its first period starts today in the
-        account's billing time zone.
-
-        A customer has one plan at a time: while they have an `active`
-        subscription, a create answers `409` `customer_has_plan`. Canceled
-        ones do not count. The plan's currency must match the customer's
-        billing profile. The customer and the plan must not be archived.
-
-        A subscription bills nothing when it is created: its first invoice
-        comes when its first period ends.
-
-        Sends the `subscription.created` webhook event.
-      parameters:
-        - $ref: "#/components/parameters/IdempotencyKey"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [code, display_name, customer_id, plan_id]
-              properties:
-                code:
-                  type: string
-                  description: |
-                    Your code for the subscription: letters, digits, hyphens
-                    and underscores. Unique in your account and mode.
-                display_name:
-                  type: string
-                  description: The subscription's name. Must not be blank.
-                customer_id:
-                  type: string
-                  description: |
-                    The customer to bill (`hc_cus_…`), in this account and
-                    mode.
-                plan_id:
-                  type: string
-                  description: The plan to bill, a plan of this account and mode (`hc_pln_…`).
-            example:
-              code: acme-pro
-              display_name: Acme Pro
-              customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-              plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-      responses:
-        "201":
-          description: Subscription created
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Subscription"
-              example:
-                id: hc_sub_dauq502q3gpgqfoq5c2g
-                tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                code: acme-pro
-                display_name: Acme Pro
-                customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-                plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                status: active
-                started_at: "2026-10-01T09:12:44Z"
-                current_billing_period_start: "2026-10-01T00:00:00Z"
-                current_billing_period_end: "2026-11-01T00:00:00Z"
-                current_billing_period_display: "Oct 1, 2026 – Oct 31, 2026"
-                next_billing_at: "2026-11-01T00:00:00Z"
-                created_at: "2026-10-01T09:12:44Z"
-                updated_at: "2026-10-01T09:12:44Z"
-        "400":
-          $ref: "#/components/responses/InvalidBody"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          description: No customer with this `customer_id` in this account and mode (code `not_found`).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: not_found
-                  message: customer not found
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "409":
-          description: |
-            Code `already_exists` (`param: code`): another subscription in
-            this account and mode has this `code`. Code `customer_has_plan`
-            (`param: customer_id`): the customer already has an `active`
-            subscription; a customer has one plan at a time, so cancel it
-            first. Code `invalid_state`: the customer or the plan is
-            archived, or the plan's currency differs from the customer's
-            billing profile. Code `concurrent_change`: Postgres stopped the
-            create because of another
-            change to the same records (it broke a deadlock, or ended a wait for
-            a lock), so nothing was created; send the same request again, with
-            the same `Idempotency-Key`.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: already_exists
-                  message: subscription code "acme-pro" already exists
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: code
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "422":
-          description: |
-            A field failed validation (`param` names it): `code`,
-            `display_name`, `customer_id` or `plan_id` missing; a `code` with
-            other characters; an unknown plan (`param: plan_id`).
-            Or the body has an unknown field (`param` names it; the body must
-            use only the fields listed here). `items`, `status` and
-            `start_now` are such fields: a subscription bills one plan, and
-            always starts when it is created.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: validation_error
-                  message: must contain only alphanumeric characters, hyphens, and underscores
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: code
-        "429":
-          $ref: "#/components/responses/RateLimited"
     get:
       tags: [Subscriptions]
       summary: List subscriptions
@@ -14196,119 +14077,6 @@ paths:
                   code: not_found
                   message: subscription not found
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
-  /v1/subscriptions/{id}/cancel:
-    post:
-      tags: [Subscriptions]
-      summary: Cancel a subscription now
-      operationId: cancelSubscription
-      description: |
-        Cancels the subscription immediately. Works on an `active`
-        subscription. Takes no body.
-
-        In the transaction that cancels it, Hardcount writes the final
-        invoice for the usage in the part of the current period that has
-        been used. After the transaction commits, the final invoice is
-        collected. No invoice that already exists changes: an unpaid one
-        stays owed. To give money back, grant credit
-        (`POST /v1/credits/grant`): a subscription's invoices are paid from
-        credit.
-
-        If a billing period has already ended, it is billed first, as the
-        billing run would bill it. The canceled subscription keeps its last `current_billing_period_*` and
-        `next_billing_at`; nothing is billed at that time.
-
-        Sends the `subscription.canceled` webhook event.
-      parameters:
-        - $ref: "#/components/parameters/IdempotencyKey"
-        - name: id
-          in: path
-          required: true
-          description: The subscription's ID (`hc_sub_…`).
-          schema:
-            type: string
-      responses:
-        "200":
-          description: The canceled subscription.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Subscription"
-              example:
-                id: hc_sub_dauq502q3gpgqfoq5c2g
-                tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                code: acme-pro
-                display_name: Acme Pro
-                customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-                plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                status: canceled
-                started_at: "2026-10-01T09:12:44Z"
-                canceled_at: "2026-10-20T16:45:00Z"
-                current_billing_period_start: "2026-10-01T00:00:00Z"
-                current_billing_period_end: "2026-11-01T00:00:00Z"
-                current_billing_period_display: "Oct 1, 2026 – Oct 31, 2026"
-                next_billing_at: "2026-11-01T00:00:00Z"
-                created_at: "2026-10-01T09:12:44Z"
-                updated_at: "2026-10-20T16:45:00Z"
-        "400":
-          $ref: "#/components/responses/InvalidBody"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          description: No subscription with this ID in this account and mode.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: not_found
-                  message: subscription not found
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "409":
-          description: |
-            Code `invalid_state`: the subscription is already `canceled`.
-            Code `unbilled_period`: a billing period ended and
-            could not be invoiced; retry billing first.
-            Code `concurrent_change`: another change to the same records
-            stopped the cancel, so the subscription is not canceled: Postgres
-            broke a deadlock or ended a wait for a lock, or the subscription
-            changed twice while the cancel priced its final invoice (the cancel
-            prices once more on its own after the first change). Send the same
-            request again, with the same `Idempotency-Key`. A period that had
-            ended and was billed first stays billed.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: invalid_state
-                  message: cannot cancel canceled subscription (already terminated)
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "422":
-          description: |
-            The request has a body with a field (`param` names it). This
-            route takes no body: send none, `{}` or `null`.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: validation_error
-                  message: unknown field "at_period_end"
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: at_period_end
         "429":
           $ref: "#/components/responses/RateLimited"
 
@@ -15914,8 +15682,8 @@ paths:
             another customer (`param` `subscription_id`); a `period` with one
             bound, `from` not before `to`, or a bound that is not RFC 3339
             (`param` `period`, `period.from` or `period.to`); or an unknown
-            field. Code `customer_has_no_subscription`: no `subscription_id`
-            was given and the customer has no active subscription. Code
+            field. Code `customer_has_no_plan`: no `subscription_id`
+            was given and the customer has no plan. Code
             `subscription_has_no_cycle`: the subscription
             has no current period, so pass `period`.
           content:
@@ -15925,8 +15693,8 @@ paths:
               example:
                 error:
                   type: invalid_request_error
-                  code: customer_has_no_subscription
-                  message: customer has no active subscription; pass subscription_id explicitly to preview a non-active sub
+                  code: customer_has_no_plan
+                  message: the customer has no plan; pass subscription_id to preview a record that ended
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: customer_id
         "429":

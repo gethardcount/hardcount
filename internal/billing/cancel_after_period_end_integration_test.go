@@ -9,10 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/shopspring/decimal"
 
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/credit"
+	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
@@ -28,7 +30,7 @@ import (
 // never invoiced.
 //
 // The fix has two parts, and the tests below name which one they pin:
-//   - the pre-step: Service.Cancel closes every ended period through the
+//   - the pre-step: Service.EndPlan closes every ended period through the
 //     billing run's own attempt (BillDueNow) before it cancels;
 //   - the refusal: the cancel's final-invoice step answers unbilled_period
 //     and rolls the cancel back when a period is still ended and unbilled.
@@ -37,7 +39,7 @@ import (
 // 1c/call usage; period [P0, P0+1 month);
 // 100 usage events at P0+i minutes × qty 10 = 1000c. Time is bound per call with clock.WithEffectiveNow, as in
 // period_closer_integration_test.go. The cancel goes through the real
-// subscription.Service.Cancel with the real engine wired as its biller and
+// subscription.Service.EndPlan with the real engine wired as its biller and
 // its due biller, as internal/api/router.go wires them.
 
 type cancelRig struct {
@@ -64,7 +66,18 @@ func newCancelRig(t *testing.T, name string) *cancelRig {
 	f.subSvc.SetBiller(f.engine)
 	f.subSvc.SetDueBiller(f.engine)
 	f.subSvc.SetPlanReader(pricing.NewPostgresStore(f.db))
+	f.subSvc.SetCustomerReader(customer.NewPostgresStore(f.db))
 	return r
+}
+
+// endPlan ends the fixture customer's plan on ctx's instant and answers the
+// record as it is after.
+func (r *cancelRig) endPlan(t *testing.T, ctx context.Context) (domain.Subscription, error) {
+	t.Helper()
+	if _, err := r.f.subSvc.EndPlan(ctx, r.f.tenantID, r.f.customerID); err != nil {
+		return domain.Subscription{}, err
+	}
+	return r.sub(t), nil
 }
 
 // exec runs one statement that must touch exactly one row.
@@ -191,14 +204,14 @@ func requireUsageOnly(t *testing.T, name string, inv domain.Invoice, lines []dom
 // must be invoiced exactly once, with its 1000c of usage. The hour past the
 // boundary has no usage, so the cancel itself writes no second invoice.
 //
-// Mutation seam: remove the BillDueNow pre-step from Service.Cancel → the
+// Mutation seam: remove the BillDueNow pre-step from Service.EndPlan → the
 // cancel answers unbilled_period. Also turn the refusal back into a silent
 // return → the cancel succeeds and no invoice exists.
 func TestImmediateCancel_AfterPeriodEnd_EndedPeriodIsInvoiced(t *testing.T) {
 	r := newCancelRig(t, "991 cancel after period end")
 	cancelAt := r.f.cycleEnd.Add(time.Hour)
 
-	canceled, err := r.f.subSvc.Cancel(r.at(cancelAt), r.f.tenantID, r.f.subID)
+	canceled, err := r.endPlan(t, r.at(cancelAt))
 	if err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
@@ -247,7 +260,7 @@ func TestImmediateCancel_MidPeriod_FinalInvoice_Control(t *testing.T) {
 	r := newCancelRig(t, "991 cancel mid period control")
 	cancelAt := r.f.cycleStart.Add(15 * 24 * time.Hour)
 
-	if _, err := r.f.subSvc.Cancel(r.at(cancelAt), r.f.tenantID, r.f.subID); err != nil {
+	if _, err := r.endPlan(t, r.at(cancelAt)); err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
 	if gen, failures := r.f.engine.RunCycleForTenant(r.at(r.f.cycleEnd.Add(time.Hour)), r.f.tenantID, 50); gen != 0 || len(failures) != 0 {
@@ -281,7 +294,7 @@ func TestImmediateCancel_TwoPeriodsBehind_EachPeriodInvoicedOnce(t *testing.T) {
 	cancelAt := p1.AddDate(0, 1, 10)
 	r.ingestAt(t, p1.Add(time.Hour), 50, 4)           // 200c in [P1, P2)
 	r.ingestAt(t, cancelAt.Add(-48*time.Hour), 30, 1) // 30c in [P2, tc)
-	canceled, err := r.f.subSvc.Cancel(r.at(cancelAt), r.f.tenantID, r.f.subID)
+	canceled, err := r.endPlan(t, r.at(cancelAt))
 	if err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
@@ -321,13 +334,16 @@ func TestImmediateCancel_TwoPeriodsBehind_EachPeriodInvoicedOnce(t *testing.T) {
 	assertUsageBilledOnce(t, r.base)
 }
 
-// cancelHTTP calls POST /{id}/cancel on the real handler at the given instant.
-func (r *cancelRig) cancelHTTP(t *testing.T, at time.Time) (int, string) {
+// endPlanHTTP calls DELETE /customers/{id}/plan on the real handler at the
+// given instant.
+func (r *cancelRig) endPlanHTTP(t *testing.T, at time.Time) (int, string) {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/"+r.f.subID+"/cancel", nil)
+	req := httptest.NewRequest(http.MethodDelete, "/customers/"+r.f.customerID+"/plan", nil)
 	req = req.WithContext(auth.WithCaller(r.at(at), auth.Caller{TenantID: r.f.tenantID, KeyID: "hc_key_cancel_991"}))
 	rec := httptest.NewRecorder()
-	subscription.NewHandler(r.f.subSvc).Routes().ServeHTTP(rec, req)
+	routes := chi.NewRouter()
+	routes.Mount("/customers/{id}/plan", subscription.NewHandler(r.f.subSvc).CustomerPlanRoutes())
+	routes.ServeHTTP(rec, req)
 	return rec.Code, rec.Body.String()
 }
 
@@ -370,12 +386,12 @@ func TestImmediateCancel_BillingWaitingOrParked_Refused(t *testing.T) {
 
 			// Inside the wait (or parked): refused, over HTTP and from the service.
 			now = now.Add(time.Minute)
-			code, body := r.cancelHTTP(t, now)
+			code, body := r.endPlanHTTP(t, now)
 			if code != http.StatusConflict || !strings.Contains(body, `"unbilled_period"`) ||
-				!strings.Contains(body, "retry billing for this subscription, then cancel again") {
-				t.Fatalf("POST cancel: %d %s, want 409 unbilled_period telling the operator to retry billing", code, body)
+				!strings.Contains(body, "retry billing for this subscription, then try again") {
+				t.Fatalf("DELETE plan: %d %s, want 409 unbilled_period telling the operator to retry billing", code, body)
 			}
-			_, err := r.f.subSvc.Cancel(r.at(now), r.f.tenantID, r.f.subID)
+			_, err := r.endPlan(t, r.at(now))
 			wantUnbilledPeriod(t, err)
 			after := r.sub(t)
 			if after.Status != domain.SubscriptionActive || after.CanceledAt != nil ||
@@ -394,7 +410,7 @@ func TestImmediateCancel_BillingWaitingOrParked_Refused(t *testing.T) {
 				// The wait is over and billing still fails: the pre-step is a real,
 				// counted attempt, and the cancel is still refused.
 				now = now.Add(billLadder[0])
-				_, err := r.f.subSvc.Cancel(r.at(now), r.f.tenantID, r.f.subID)
+				_, err := r.endPlan(t, r.at(now))
 				wantUnbilledPeriod(t, err)
 				if bf := r.sub(t).BillingFailure; bf == nil || bf.Attempts != 2 || r.sub(t).Status != domain.SubscriptionActive {
 					t.Fatalf("after a cancel whose own bill failed: billing failure = %+v status=%s, want attempts 2 and active", bf, r.sub(t).Status)
@@ -408,7 +424,7 @@ func TestImmediateCancel_BillingWaitingOrParked_Refused(t *testing.T) {
 			if err != nil || res.InvoicesGenerated != 1 {
 				t.Fatalf("retry billing: %v, generated=%d, want 1", err, res.InvoicesGenerated)
 			}
-			canceled, err := r.f.subSvc.Cancel(r.at(now), r.f.tenantID, r.f.subID)
+			canceled, err := r.endPlan(t, r.at(now))
 			if err != nil || canceled.Status != domain.SubscriptionCanceled || !canceled.CanceledAt.Equal(now) {
 				t.Fatalf("cancel after the retry: %v status=%s canceled_at=%v, want canceled at %v", err, canceled.Status, canceled.CanceledAt, now)
 			}
@@ -435,7 +451,7 @@ func TestImmediateCancel_ExactlyAtPeriodEnd(t *testing.T) {
 	r := newCancelRig(t, "991 cancel exactly at period end")
 	p0, p1 := r.f.cycleStart, r.f.cycleEnd
 
-	canceled, err := r.f.subSvc.Cancel(r.at(p1), r.f.tenantID, r.f.subID)
+	canceled, err := r.endPlan(t, r.at(p1))
 	if err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
@@ -453,23 +469,21 @@ func TestImmediateCancel_ExactlyAtPeriodEnd(t *testing.T) {
 	assertUsageBilledOnce(t, r.base)
 }
 
-// TestImmediateCancel_AlreadyCanceled_StillRefused: a second cancel, after
-// the period end, of a subscription canceled mid-period. It answers the same
-// "already terminated" error as before. The pre-step's return of an
-// already-canceled row is only for a cancel that found the subscription
-// active.
-func TestImmediateCancel_AlreadyCanceled_StillRefused(t *testing.T) {
+// TestImmediateCancel_AlreadyCanceled_ChangesNothing: a second end of the
+// plan, after the period end, of a customer whose record was canceled
+// mid-period. The customer has no plan, so it answers no error and writes
+// nothing: the first cancel's final invoice and canceled_at stand, and the
+// ended period it never billed is not billed by the second.
+func TestImmediateCancel_AlreadyCanceled_ChangesNothing(t *testing.T) {
 	r := newCancelRig(t, "991 cancel twice")
 	first := r.f.cycleStart.Add(15 * 24 * time.Hour)
-	if _, err := r.f.subSvc.Cancel(r.at(first), r.f.tenantID, r.f.subID); err != nil {
+	if _, err := r.endPlan(t, r.at(first)); err != nil {
 		t.Fatalf("first cancel: %v", err)
 	}
 	before, _ := r.liveInvoices(t)
 
-	_, err := r.f.subSvc.Cancel(r.at(r.f.cycleEnd.Add(time.Hour)), r.f.tenantID, r.f.subID)
-	if err == nil || !errors.Is(err, errs.ErrInvalidState) || errs.Code(err) == "unbilled_period" ||
-		!strings.Contains(err.Error(), "already terminated") {
-		t.Fatalf("second cancel: %v (code %q), want the existing already-terminated error", err, errs.Code(err))
+	if _, err := r.endPlan(t, r.at(r.f.cycleEnd.Add(time.Hour))); err != nil {
+		t.Fatalf("second cancel: %v, want none: the customer has no plan", err)
 	}
 	if sub := r.sub(t); sub.CanceledAt == nil || !sub.CanceledAt.Equal(first) {
 		t.Errorf("canceled_at = %v, want the first cancel's %v", sub.CanceledAt, first)

@@ -14,13 +14,13 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// TestCancelAtomicWithBill_BillFailure_RealTxRollsBackCancel is the real-Postgres
-// proof of the ADR-056 cancel atomicity: CancelAtomicWithBill flips the sub to
+// TestCancelTx_BillFailure_RealTxRollsBackCancel is the real-Postgres
+// proof of the ADR-056 cancel atomicity: CancelTx flips the sub to
 // canceled AND runs billFn (the final-on-cancel partial-period invoice insert)
 // in ONE tx, so a billFn failure must roll the CANCEL back — no canceled sub
 // with an uninvoiced partial period (a revenue leak; there is no final-on-cancel
 // reconciler). Only a real tx proves the status flip is undone.
-func TestCancelAtomicWithBill_BillFailure_RealTxRollsBackCancel(t *testing.T) {
+func TestCancelTx_BillFailure_RealTxRollsBackCancel(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "Cancel Atomic Rollback")
@@ -52,7 +52,7 @@ func TestCancelAtomicWithBill_BillFailure_RealTxRollsBackCancel(t *testing.T) {
 
 	billErr := errors.New("simulated in-tx final-on-cancel bill failure")
 	billFnCalled := false
-	_, err = store.CancelAtomicWithBill(ctx, tenantID, created.ID, SnapshotOf(created), time.Now().UTC(), func(tx *sql.Tx, canceled domain.Subscription) error {
+	_, err = cancelWithBill(ctx, store, tenantID, created.ID, SnapshotOf(created), time.Now().UTC(), func(tx *sql.Tx, canceled domain.Subscription) error {
 		billFnCalled = true
 		if canceled.Status != domain.SubscriptionCanceled {
 			t.Errorf("billFn should see the in-tx-canceled sub; status=%q", canceled.Status)
@@ -60,7 +60,7 @@ func TestCancelAtomicWithBill_BillFailure_RealTxRollsBackCancel(t *testing.T) {
 		return billErr
 	})
 	if !errors.Is(err, billErr) {
-		t.Fatalf("CancelAtomicWithBill must surface the billFn error, got %v", err)
+		t.Fatalf("CancelTx must surface the billFn error, got %v", err)
 	}
 	if !billFnCalled {
 		t.Fatal("billFn was never invoked — the test is vacuous")

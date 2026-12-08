@@ -207,6 +207,7 @@ func newUsageCancelRig(t *testing.T, db *postgres.DB, name string, o cancelRigOp
 
 	subSvc := subscription.NewService(subStore, clock.NewFake(rigCancelAt))
 	subSvc.SetBiller(e)
+	subSvc.SetCustomerReader(customer.NewPostgresStore(db))
 	invSvc := invoice.NewService(invStore, clock.Real(), settings)
 	invSvc.SetTaxRetrier(e)
 	return &usageCancelRig{
@@ -219,7 +220,10 @@ func newUsageCancelRig(t *testing.T, db *postgres.DB, name string, o cancelRigOp
 // cancel is the operator's or API's immediate cancel at cancelAt, unchecked,
 // bound to that instant as the API binds a request's.
 func (r *usageCancelRig) cancel() (domain.Subscription, error) {
-	return r.subSvc.Cancel(clock.WithEffectiveNow(r.ctx, r.cancelAt), r.tenantID, r.subID)
+	if _, err := r.subSvc.EndPlan(clock.WithEffectiveNow(r.ctx, r.cancelAt), r.tenantID, r.customerID); err != nil {
+		return domain.Subscription{}, err
+	}
+	return subscription.NewPostgresStore(r.db).Get(r.ctx, r.tenantID, r.subID)
 }
 
 // cancelImmediately is cancel, checked.
@@ -368,6 +372,7 @@ func newUnpaidRig(t *testing.T, name string) *unpaidRig {
 	r.subSvc = subscription.NewService(r.subStore, clock.Real())
 	r.subSvc.SetBiller(e)
 	r.subSvc.SetPlanReader(pricingStore)
+	r.subSvc.SetCustomerReader(customer.NewPostgresStore(db))
 	return r
 }
 

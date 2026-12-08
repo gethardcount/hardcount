@@ -56,7 +56,8 @@ func (h *customerDetailHandler) requireCustomer(w http.ResponseWriter, r *http.R
 	return tenantID, customerID, true
 }
 
-// overview returns one view of a customer: active subscriptions, the 5 most
+// overview returns one view of a customer: their active subscription (a list
+// of one at most, the wire shape from when there could be more), the 5 most
 // recent invoices and the outstanding balance. It does not return a usage
 // summary. requireCustomer answers 404 for an unknown id, instead of a 200
 // with an empty shell.

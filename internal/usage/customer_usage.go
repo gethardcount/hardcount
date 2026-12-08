@@ -348,8 +348,8 @@ func resolvePeriod(period CustomerUsagePeriod, sub *domain.Subscription) (time.T
 	if sub == nil || sub.CurrentBillingPeriodStart == nil || sub.CurrentBillingPeriodEnd == nil {
 		return time.Time{}, time.Time{}, "", errs.Invalid(
 			"period",
-			"customer has no active subscription with a current billing cycle; pass ?from= and ?to= to query usage outside a billing cycle",
-		).WithCode("customer_has_no_subscription")
+			"the customer has no plan, so no current billing period; pass ?from= and ?to= to query usage outside one",
+		).WithCode("customer_has_no_plan")
 	}
 	return *sub.CurrentBillingPeriodStart, *sub.CurrentBillingPeriodEnd, "current_billing_cycle", nil
 }

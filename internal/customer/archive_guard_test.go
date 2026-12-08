@@ -13,12 +13,12 @@ import (
 
 // fakeSubChecker satisfies SubscriptionChecker with canned answers.
 type fakeSubChecker struct {
-	currencies []SubscriptionCurrency
-	err        error
+	currency SubscriptionCurrency
+	err      error
 }
 
-func (f *fakeSubChecker) PlanCurrencies(_ context.Context, _ *sql.Tx, _ string) ([]SubscriptionCurrency, error) {
-	return f.currencies, f.err
+func (f *fakeSubChecker) PlanCurrency(_ context.Context, _ *sql.Tx, _ string) (SubscriptionCurrency, error) {
+	return f.currency, f.err
 }
 
 // fakePlanEnder counts an archive's calls to PlanEnder. end answers
@@ -138,9 +138,7 @@ func TestBillingProfileCurrency_FailsClosedWithoutChecker(t *testing.T) {
 // plan currency → 409.
 func TestBillingProfileCurrency_Guard(t *testing.T) {
 	// Mismatch: a subscription priced in USD, profile wants EUR.
-	svc, cust := newArchiveTestSvc(t, &fakeSubChecker{currencies: []SubscriptionCurrency{
-		{Code: "sub-1", Currency: "USD"},
-	}}, nil)
+	svc, cust := newArchiveTestSvc(t, &fakeSubChecker{currency: SubscriptionCurrency{Code: "sub-1", Currency: "USD"}}, nil)
 	_, err := svc.UpsertBillingProfile(context.Background(), "t1", domain.CustomerBillingProfile{
 		CustomerID: cust.ID, Currency: "EUR",
 	})

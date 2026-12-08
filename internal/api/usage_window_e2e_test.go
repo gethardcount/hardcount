@@ -30,16 +30,11 @@ func dayAt(h, m int) time.Time {
 	return uwDay.Add(time.Duration(h)*time.Hour + time.Duration(m)*time.Minute)
 }
 
-// newSub creates a subscription for the rig's customer at `at` on planID,
-// and points the rig at it.
-func (r *lagRig) newSub(code, planID string, at time.Time) string {
+// newSub puts the rig's customer on planID at `at` and points the rig at the
+// new record. A customer on a plan has it ended first, as a move does.
+func (r *lagRig) newSub(planID string, at time.Time) string {
 	r.t.Helper()
-	body := map[string]any{
-		"code": code, "display_name": code, "customer_id": r.custID,
-		"plan_id": planID,
-	}
-	out := r.must(http.MethodPost, "/v1/subscriptions", at, body, http.StatusCreated)
-	r.subID = out["id"].(string)
+	r.setPlan(at, planID)
 	return r.subID
 }
 
@@ -156,14 +151,14 @@ func wantUsageBilledOnce(t *testing.T) {
 // where A's ended.
 func TestUsageWindow_CancelRecreateSameDay_BillsUsageOnce(t *testing.T) {
 	r := newLagRigBare(t, 0)
-	subA := r.newSub("sub-a", r.planA, dayAt(8, 0))
+	subA := r.newSub(r.planA, dayAt(8, 0))
 	r.ingest(dayAt(9, 0), 100)
 	r.cancelNow(dayAt(10, 0))
 	if got := usageOf(r.invoicesOf(subA)); got != 100 {
 		t.Errorf("A's usage = %dc, want 100c (to its cancel)", got)
 	}
 	r.ingest(dayAt(10, 30), 50)
-	subB := r.newSub("sub-b", r.planB, dayAt(11, 0))
+	subB := r.newSub(r.planB, dayAt(11, 0))
 	r.ingest(dayAt(12, 0), 20)
 
 	cyc := r.closePeriod(uwDay)
@@ -189,10 +184,10 @@ func TestUsageWindow_CancelRecreateSameDay_BillsUsageOnce(t *testing.T) {
 // bills 47c; pin the plan at the edit, and the close bills 20c.
 func TestUsageWindow_PreviewAndCloseAfterSameDayCancel_BillUsageFromCoverageEndOnce(t *testing.T) {
 	r := newLagRigBare(t, 0)
-	subA := r.newSub("sub-a", r.planA, dayAt(8, 0))
+	subA := r.newSub(r.planA, dayAt(8, 0))
 	r.ingest(dayAt(9, 0), 40)
 	r.cancelNow(dayAt(10, 0))
-	r.newSub("sub-b", r.planB, dayAt(11, 0))
+	r.newSub(r.planB, dayAt(11, 0))
 	plan := r.must(http.MethodGet, "/v1/plans/"+r.planB, dayAt(18, 30), nil, http.StatusOK)
 	priceID := flowStr(flowList(plan, "prices")[0], "id")
 	edit := r.must(http.MethodPatch, "/v1/plans/"+r.planB+"/prices/"+priceID, dayAt(18, 30), map[string]any{
@@ -228,7 +223,7 @@ func TestUsageWindow_PreviewAndCloseAfterSameDayCancel_BillUsageFromCoverageEndO
 func TestUsageWindow_NoPredecessor_StartDayUsageBilled(t *testing.T) {
 	r := newLagRigBare(t, 0)
 	r.ingest(dayAt(9, 0), 30)
-	r.newSub("sub-b", r.planB, dayAt(11, 0))
+	r.newSub(r.planB, dayAt(11, 0))
 	r.ingest(dayAt(12, 0), 20)
 
 	cyc := r.closePeriod(uwDay)
@@ -243,11 +238,11 @@ func TestUsageWindow_NoPredecessor_StartDayUsageBilled(t *testing.T) {
 func TestUsageWindow_PredecessorCanceledDayBefore_StartDayUsageBilled(t *testing.T) {
 	r := newLagRigBare(t, 0)
 	dayBefore := uwDay.AddDate(0, 0, -1)
-	subA := r.newSub("sub-a", r.planA, dayBefore.Add(8*time.Hour))
+	subA := r.newSub(r.planA, dayBefore.Add(8*time.Hour))
 	r.ingest(dayBefore.Add(9*time.Hour), 100)
 	r.cancelNow(dayBefore.Add(10 * time.Hour))
 	r.ingest(dayAt(9, 0), 30)
-	subB := r.newSub("sub-b", r.planB, dayAt(11, 0))
+	subB := r.newSub(r.planB, dayAt(11, 0))
 	r.ingest(dayAt(12, 0), 20)
 
 	cyc := r.closePeriod(uwDay)
@@ -275,7 +270,7 @@ func TestUsageWindow_PlanSwappedOffThenMeterOnNewSub_EachBillsItsOwnPart(t *test
 	testutil.EarlierReleasePlanChange(t, uwCtx(dayAt(10, 0)), r.db, r.tenantID, subA, dayAt(10, 0), r.planC)
 	r.ingest(dayAt(10, 30), 40)
 	r.cancelNow(dayAt(10, 45))
-	subB := r.newSub("sub-b", r.planB, dayAt(11, 0))
+	subB := r.newSub(r.planB, dayAt(11, 0))
 	r.ingest(dayAt(11, 30), 5)
 	r.cancelNow(dayAt(12, 0))
 	r.ingest(dayAt(13, 0), 7) // nobody's

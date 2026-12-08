@@ -288,7 +288,7 @@ func TestCustomerUsage_CrossTenantIsolation(t *testing.T) {
 	}
 }
 
-func TestCustomerUsage_NoSubscriptionRequiresExplicitWindow(t *testing.T) {
+func TestCustomerUsage_NoPlanRequiresExplicitWindow(t *testing.T) {
 	f := newCustomerUsageFixture(t, "Customer Usage No Sub")
 	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 15*time.Second)
 	defer cancel()
@@ -304,8 +304,8 @@ func TestCustomerUsage_NoSubscriptionRequiresExplicitWindow(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error when customer has no subscription and no period given")
 	}
-	if errs.Code(err) != "customer_has_no_subscription" {
-		t.Errorf("error code: got %q, want customer_has_no_subscription", errs.Code(err))
+	if errs.Code(err) != "customer_has_no_plan" {
+		t.Errorf("error code: got %q, want customer_has_no_plan", errs.Code(err))
 	}
 
 	// With explicit window the response is valid (empty meters).

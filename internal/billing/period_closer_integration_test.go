@@ -15,6 +15,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
+	"github.com/gethardcount/hardcount/internal/subscription/subscriptiontest"
 	"github.com/gethardcount/hardcount/internal/tax"
 	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/usage"
@@ -172,7 +173,7 @@ func TestImmediateCancel_vs_BoundaryClose_NoDoubleBill(t *testing.T) {
 	r.closer.subs.beforeTx = func() {
 		r.closer.subs.beforeTx = nil
 		ctxCancel := r.at(r.tc)
-		if _, err := r.f.subStore.CancelAtomicWithBill(ctxCancel, r.f.tenantID, r.f.subID, subscription.SnapshotOf(r.sub(t)), r.tc, func(tx *sql.Tx, canceled domain.Subscription) error {
+		if _, err := subscriptiontest.CancelWithBill(ctxCancel, r.f.subStore, r.f.tenantID, r.f.subID, subscription.SnapshotOf(r.sub(t)), r.tc, func(tx *sql.Tx, canceled domain.Subscription) error {
 			_, _, err := r.canceler.engine.BillCancelOnTx(ctxCancel, tx, canceled)
 			return err
 		}); err != nil {

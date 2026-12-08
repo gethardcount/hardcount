@@ -116,7 +116,7 @@ func TestResolvePeriod(t *testing.T) {
 		{
 			name:        "default with no active sub returns coded error",
 			sub:         nil,
-			wantErrCode: "customer_has_no_subscription",
+			wantErrCode: "customer_has_no_plan",
 		},
 		{
 			name:       "explicit window",

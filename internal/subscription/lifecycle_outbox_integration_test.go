@@ -126,11 +126,11 @@ func TestLifecycleEvents_EnqueuedInTransitionTx(t *testing.T) {
 		t.Fatalf("canceled(operator): got n=%d payload=%v", n, p)
 	}
 
-	// (3) Atomicity: a failing billFn inside CancelAtomicWithBill rolls the
+	// (3) Atomicity: a failing billFn inside CancelWithBill rolls the
 	// cancel AND its event back together.
 	subF := newSub("lc-rollback")
 	sentinel := errors.New("bill failed")
-	if _, err := store.CancelAtomicWithBill(ctx, tenantID, subF.ID, subscription.SnapshotOf(subF), time.Now().UTC(), func(*sql.Tx, domain.Subscription) error {
+	if _, err := subscriptiontest.CancelWithBill(ctx, store, tenantID, subF.ID, subscription.SnapshotOf(subF), time.Now().UTC(), func(*sql.Tx, domain.Subscription) error {
 		return sentinel
 	}); !errors.Is(err, sentinel) {
 		t.Fatalf("cancel-with-bill: got %v, want sentinel", err)

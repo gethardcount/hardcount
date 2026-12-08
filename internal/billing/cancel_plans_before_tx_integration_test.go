@@ -128,6 +128,7 @@ func evidenced(r *usageCancelRig) {
 	svc := subscription.NewService(store, clock.NewFake(r.cancelAt))
 	svc.SetBiller(r.engine)
 	svc.SetAuditLogger(audit.NewLogger(r.db))
+	svc.SetCustomerReader(customer.NewPostgresStore(r.db))
 	r.subSvc = svc
 }
 
@@ -280,7 +281,7 @@ func TestCancel_TransactionReadsOnlyItsOwnConnection(t *testing.T) {
 		}},
 		{"nothing paid", func(t *testing.T, db *postgres.DB) {
 			r := newManySubsCancelRig(t, db, "P1-23 traced nothing paid", 1, 0)
-			if _, err := r.cancel(0); err != nil {
+			if err := r.cancel(0); err != nil {
 				t.Fatalf("cancel: %v", err)
 			}
 		}},
@@ -307,6 +308,7 @@ type manySubsCancelRig struct {
 	db       *postgres.DB
 	tenantID string
 	subIDs   []string
+	custIDs  []string
 	invStore *invoice.PostgresStore
 	engine   *billing.Engine
 	subSvc   *subscription.Service
@@ -386,15 +388,18 @@ func newManySubsCancelRig(t *testing.T, db *postgres.DB, name string, n int, tax
 			t.Fatalf("ingest usage %d: %v", i, err)
 		}
 		r.subIDs = append(r.subIDs, sub.ID)
+		r.custIDs = append(r.custIDs, cust.ID)
 	}
 	r.subSvc = subscription.NewService(subStore, clock.NewFake(rigCancelAt))
 	r.subSvc.SetBiller(e)
+	r.subSvc.SetCustomerReader(custStore)
 	return r
 }
 
 // cancel is the immediate cancel of subscription i at rigCancelAt.
-func (r *manySubsCancelRig) cancel(i int) (domain.Subscription, error) {
-	return r.subSvc.Cancel(clock.WithEffectiveNow(r.ctx, rigCancelAt), r.tenantID, r.subIDs[i])
+func (r *manySubsCancelRig) cancel(i int) error {
+	_, err := r.subSvc.EndPlan(clock.WithEffectiveNow(r.ctx, rigCancelAt), r.tenantID, r.custIDs[i])
+	return err
 }
 
 // finalInvoices returns the tenant's final invoices, keyed by subscription.
@@ -456,7 +461,7 @@ func TestCancel_25ConcurrentAgainstPoolOf20_AllFinish(t *testing.T) {
 			defer wg.Done()
 			ctx, cancel := context.WithTimeout(clock.WithEffectiveNow(r.ctx, rigCancelAt), 30*time.Second)
 			defer cancel()
-			_, errs[i] = r.subSvc.Cancel(ctx, r.tenantID, r.subIDs[i])
+			_, errs[i] = r.subSvc.EndPlan(ctx, r.tenantID, r.custIDs[i])
 		}()
 	}
 	wg.Wait()
@@ -595,7 +600,7 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 			return nil
 		})
 		beforeBoundary := clock.WithEffectiveNow(r.ctx, rigPeriodEnd.Add(-time.Hour))
-		if _, err := r.subSvc.Cancel(beforeBoundary, r.tenantID, r.subID); !errors.Is(err, subscription.ErrPeriodMoved) {
+		if _, err := r.subSvc.EndPlan(beforeBoundary, r.tenantID, r.customerID); !errors.Is(err, subscription.ErrPeriodMoved) {
 			t.Errorf("cancel: %v, want ErrPeriodMoved: its instant is before the period the close opened", err)
 		}
 		pe.check(t)
@@ -676,7 +681,7 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 func TestCancel_WithTax_FinalInvoiceTotalIncludesTax(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	r := newManySubsCancelRig(t, db, "P1-23 cancel total includes tax", 1, 10)
-	if _, err := r.cancel(0); err != nil {
+	if err := r.cancel(0); err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
 	final, ok := r.finalInvoices(t)[r.subIDs[0]]

@@ -34,13 +34,9 @@ type TenantLocator interface {
 	TenantLocation(ctx context.Context, tenantID string) (*time.Location, error)
 }
 
-// auditRecorder is the narrow audit interface the subscription handler uses:
-// Log to write operator-action rows and Query to read them back for the
-// activity timeline. *audit.Logger satisfies it. Declared as an interface (vs
-// the concrete logger) so the handler's audit metadata is unit-testable with
-// a capturing fake.
+// auditRecorder reads a subscription's audit rows for its timeline.
+// *audit.Logger satisfies it.
 type auditRecorder interface {
-	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
 	Query(ctx context.Context, tenantID string, filter audit.QueryFilter) ([]domain.AuditEntry, int, error)
 }
 
@@ -54,7 +50,7 @@ func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
 }
 
-// SetAuditLogger configures audit logging for financial operations.
+// SetAuditLogger wires the audit reader the timeline reads.
 func (h *Handler) SetAuditLogger(l auditRecorder) { h.auditLogger = l }
 
 // SetTenantLocator wires the tenant-billing-timezone resolver (the billing
@@ -101,10 +97,8 @@ func (h *Handler) respondSub(w http.ResponseWriter, r *http.Request, status int,
 
 func (h *Handler) Routes() chi.Router {
 	r := chi.NewRouter()
-	r.Post("/", h.create)
 	r.Get("/", h.list)
 	r.Get("/{id}", h.get)
-	r.Post("/{id}/cancel", h.cancel)
 	r.Post("/{id}/retry-billing", h.retryBilling)
 
 	r.Get("/{id}/timeline", h.activityTimeline)
@@ -149,8 +143,8 @@ func (h *Handler) endPlan(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) respondPlanChange(w http.ResponseWriter, r *http.Request, change PlanChange, err error) {
 	if err != nil {
-		// 409 concurrent_change, as a cancel answers it: the plan changed on
-		// both attempts while its final bill was priced, or the request lost
+		// 409 concurrent_change: the plan changed on both attempts while
+		// its final bill was priced, or the request lost
 		// a deadlock or a lock wait. What commits first is at most an ended
 		// period's invoice, which a period close bills once, so the client
 		// may send it again (ADR-136). The first says so in its own words.
@@ -161,43 +155,6 @@ func (h *Handler) respondPlanChange(w http.ResponseWriter, r *http.Request, chan
 		return
 	}
 	respond.JSON(w, r, http.StatusOK, change)
-}
-
-func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
-	tenantID := auth.TenantID(r.Context())
-
-	var input CreateInput
-	if !respond.DecodeStrict(w, r, &input) {
-		return
-	}
-
-	// Create reads the time from ctx. The router binds one time to each
-	// request (bindRequestTime), so all of the create's writes share it.
-	ctx := r.Context()
-	sub, err := h.svc.Create(ctx, tenantID, input)
-	if err != nil {
-		// Answer 409 concurrent_change when the create lost a deadlock or a
-		// lock wait, such as on the customer-rules lock
-		// (postgres.LockCustomerRulesTx). The client may send it again (ADR-136):
-		//   - nothing commits before the create's one transaction;
-		//   - once that transaction commits, Create returns no error.
-		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "subscription")
-		return
-	}
-
-	// The create's audit row: its created_at is real time (when the operator
-	// acted).
-	if h.auditLogger != nil {
-		_ = h.auditLogger.Log(ctx, tenantID, domain.AuditActionCreate, "subscription", sub.ID, sub.Code, map[string]any{
-			"customer_id": sub.CustomerID,
-			"plan_id":     sub.PlanID,
-		})
-	}
-
-	// The store queued subscription.created in the create's transaction
-	// (PostgresStore.CreateWithCheck); the handler sends no event.
-
-	h.respondSub(w, r, http.StatusCreated, sub)
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
@@ -275,38 +232,6 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		slog.ErrorContext(r.Context(), "get subscription", "error", err)
 		return
 	}
-
-	h.respondSub(w, r, http.StatusOK, sub)
-}
-
-func (h *Handler) cancel(w http.ResponseWriter, r *http.Request) {
-	if !respond.NoBody(w, r) {
-		return
-	}
-	tenantID := auth.TenantID(r.Context())
-	id := chi.URLParam(r, "id")
-
-	sub, err := h.svc.Cancel(r.Context(), tenantID, id)
-	if err != nil {
-		// Answer 409 concurrent_change when the cancel returned ErrPeriodMoved
-		// or lost a deadlock or a lock wait. The client may send it again.
-		//
-		// ErrPeriodMoved means nothing was written: the subscription changed
-		// on both attempts while the final bill was priced, or its period now
-		// starts after the request's instant (ADR-139).
-		//
-		// Sending again is safe because the only thing either case commits
-		// first is an ended period's invoice. The period close bills a period
-		// at most once, by a compare-and-set on the period (ADR-136).
-		if errors.Is(err, ErrPeriodMoved) {
-			err = respond.ConcurrentChange()
-		}
-		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "subscription")
-		return
-	}
-
-	// Service.Cancel wrote the audit row and queued subscription.canceled in
-	// the cancel's transaction (ADR-090); the handler writes neither.
 
 	h.respondSub(w, r, http.StatusOK, sub)
 }

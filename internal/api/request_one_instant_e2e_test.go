@@ -85,23 +85,22 @@ func newInstantRig(t *testing.T, live bool) *instantRig {
 	return r
 }
 
-// subscribe creates a customer and its subscription, starting on lagP0,
-// with 10 calls in its first period, so the period's close makes an invoice.
-func (r *instantRig) subscribe(name string) string {
+// subscribe creates a customer on the plan, starting on lagP0, with 10 calls
+// in its first period, so the period's close makes an invoice. It returns the
+// subscription's id and the customer's.
+func (r *instantRig) subscribe(name string) (subID, custID string) {
 	r.t.Helper()
 	cust := r.must(http.MethodPost, "/v1/customers", lagP0, map[string]any{
 		"external_id": "cus_" + name, "display_name": name, "email": name + "@example.test",
 	}, http.StatusCreated)
-	sub := r.must(http.MethodPost, "/v1/subscriptions", lagP0, map[string]any{
-		"code": "sub-" + name, "display_name": name, "customer_id": cust["id"],
-		"plan_id": r.planID,
-	}, http.StatusCreated)
+	r.must(http.MethodPost, "/v1/customers/"+cust["id"].(string)+"/plan", lagP0, map[string]any{"plan_id": r.planID}, http.StatusOK)
+	sub := flowList(r.must(http.MethodGet, "/v1/subscriptions?customer_id="+cust["id"].(string)+"&status=active", lagP0, nil, http.StatusOK), "data")[0]
 	used := lagP0.AddDate(0, 0, 1)
 	r.must(http.MethodPost, "/v1/usage-events", used, map[string]any{
 		"external_customer_id": "cus_" + name, "event_name": "instant_calls", "quantity": 10,
 		"timestamp": used.Format(time.RFC3339), "idempotency_key": "use-" + name,
 	}, http.StatusCreated)
-	return sub["id"].(string)
+	return sub["id"].(string), cust["id"].(string)
 }
 
 // do serves one request. A non-zero at binds that instant on the request, as
@@ -183,8 +182,8 @@ func TestBillingRun_EachSubscriptionIsBilledOnItsOwnTime(t *testing.T) {
 	for _, live := range []bool{false, true} {
 		t.Run(map[bool]string{false: "test mode", true: "live"}[live], func(t *testing.T) {
 			r := newInstantRig(t, live)
-			a := r.subscribe("run_a")
-			b := r.subscribe("run_b")
+			a, _ := r.subscribe("run_a")
+			b, _ := r.subscribe("run_b")
 			start := lagB.Add(time.Hour)
 			r.clk.stepFrom(start)
 			r.must(http.MethodPost, "/v1/billing/run", time.Time{}, nil, http.StatusOK)
@@ -216,9 +215,9 @@ func TestCancel_TheCloseAndTheCancelShareOneInstant(t *testing.T) {
 	for _, live := range []bool{false, true} {
 		t.Run(map[bool]string{false: "test mode", true: "live"}[live], func(t *testing.T) {
 			r := newInstantRig(t, live)
-			subID := r.subscribe("cxl")
+			_, cust := r.subscribe("cxl")
 			r.clk.stepFrom(lagB.Add(time.Hour))
-			r.must(http.MethodPost, "/v1/subscriptions/"+subID+"/cancel", time.Time{}, nil, http.StatusOK)
+			r.must(http.MethodDelete, "/v1/customers/"+cust+"/plan", time.Time{}, nil, http.StatusOK)
 			_, reads := r.clk.count()
 			invs := r.cycleInvoices()
 			if reads != 1 || len(invs) != 1 || !invs[0][0].Equal(lagB) {

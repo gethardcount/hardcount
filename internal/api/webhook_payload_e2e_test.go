@@ -470,11 +470,8 @@ func TestE2E_WebhookPayloads_Subscription(t *testing.T) {
 		return events.next(what, eventType)[eventType]
 	}
 
-	sub := call("POST", "/v1/subscriptions", flowReq{body: map[string]any{
-		"code": "wp-sub", "display_name": "WP Sub", "customer_id": customerID,
-		"plan_id": starter,
-	}}).want(t, 201, "create subscription").body
-	subID := flowStr(sub, "id")
+	call("POST", "/v1/customers/"+customerID+"/plan", flowReq{body: map[string]any{"plan_id": starter}}).want(t, 200, "set plan")
+	subID := flowStr(flowList(call("GET", "/v1/subscriptions?customer_id="+customerID+"&status=active", flowReq{}).want(t, 200, "list subscriptions").body, "data")[0], "id")
 	base := "/v1/subscriptions/" + subID
 	created, createdSub := events.next("create", domain.EventSubscriptionCreated)[domain.EventSubscriptionCreated], getSub(subID)
 	checkEventResource(t, "subscription.created", created, createdSub)
@@ -492,7 +489,7 @@ func TestE2E_WebhookPayloads_Subscription(t *testing.T) {
 		t.Errorf("the spend threshold routes queued %v, want none", extra)
 	}
 
-	ev := step("cancel", domain.EventSubscriptionCanceled, "POST", base+"/cancel", map[string]any{}, 200)
+	ev := step("cancel", domain.EventSubscriptionCanceled, "DELETE", "/v1/customers/"+customerID+"/plan", nil, 200)
 	checkEventResource(t, "subscription.canceled", ev, getSub(subID))
 	if ev.Data["canceled_by"] != "operator" {
 		t.Errorf("subscription.canceled canceled_by = %v, want operator", ev.Data["canceled_by"])
@@ -592,9 +589,7 @@ func TestE2E_WebhookPayloads_Engine(t *testing.T) {
 	customerID := flowStr(call("POST", "/v1/customers", map[string]any{
 		"external_id": "wpe-sub", "display_name": "wpe-sub", "email": "wpe-sub@payload.test",
 	}).want(t, 201, "create customer").body, "id")
-	call("POST", "/v1/subscriptions", map[string]any{
-		"code": "wpe-sub", "display_name": "wpe-sub", "customer_id": customerID, "plan_id": planID,
-	}).want(t, 201, "create subscription")
+	call("POST", "/v1/customers/"+customerID+"/plan", map[string]any{"plan_id": planID}).want(t, 200, "set plan")
 	call("POST", "/v1/usage-events", map[string]any{
 		"external_customer_id": "wpe-sub", "event_name": "wpe_calls", "quantity": 4900, "idempotency_key": "wpe-use-1",
 	}).want(t, 201, "report usage")

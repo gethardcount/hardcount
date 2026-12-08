@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"sort"
 	"strings"
 	"time"
 
@@ -257,12 +256,12 @@ func (s *Service) SetAuditLogger(l AuditLogger) { s.audit = l }
 
 // CustomerCurrencyFacts reads the stored facts a manual invoice's currency
 // must agree with (ADR-100, ADR-129): the customer's billing-profile currency
-// ("" when there is no profile or it sets none) and the plan currencies of the
-// customer's non-terminal subscriptions. Plain strings, so this package
+// ("" when there is no profile or it sets none) and the currency of the
+// customer's plan ("" when they have none). Plain strings, so this package
 // imports neither the customer nor the subscription domain; the adapter lives
 // in internal/api. A read error is returned, never read as "no fact".
 type CustomerCurrencyFacts interface {
-	CustomerCurrencyFacts(ctx context.Context, tenantID, customerID string) (profileCurrency string, planCurrencies []string, err error)
+	CustomerCurrencyFacts(ctx context.Context, tenantID, customerID string) (profileCurrency, planCurrency string, err error)
 }
 
 // SetCustomerCurrencyFacts wires the currency facts Create checks a manual
@@ -276,42 +275,31 @@ var ErrCurrencyUnavailable = errors.New("could not read the customer's billing c
 
 // resolveCurrency is a manual invoice's currency (ADR-100, ADR-129). An
 // explicit one must agree with the customer's stored facts: the billing
-// profile's currency when set, and every non-terminal subscription's plan
-// currency. An empty one takes the profile's, then the subscriptions' plan
-// currency, then the workspace default, in the order the engine stamps a
-// cycle invoice (Engine.invoiceCurrency); the result is then held to the same
+// profile's currency when set, and their plan's currency. An empty one takes
+// the profile's, then the plan's, then the workspace default, in the order
+// the engine stamps a cycle invoice (Engine.invoiceCurrency); the result is
+// then held to the same
 // facts. A customer with neither fact may be invoiced in any allowed
 // currency. A credit pays only invoices in its own currency, so an invoice in
 // a currency the customer is not billed in would sell credit (a commit line)
 // or take a payment that none of the customer's other money can meet.
 func (s *Service) resolveCurrency(ctx context.Context, tenantID, customerID, requested, workspaceDefault string) (string, error) {
-	var (
-		profile string
-		plans   []string
-	)
+	var profile, plan string
 	if s.currencyFacts != nil {
-		p, ps, err := s.currencyFacts.CustomerCurrencyFacts(ctx, tenantID, customerID)
+		p, pl, err := s.currencyFacts.CustomerCurrencyFacts(ctx, tenantID, customerID)
 		if err != nil {
 			return "", fmt.Errorf("%w: %v", ErrCurrencyUnavailable, err)
 		}
 		profile = strings.ToUpper(strings.TrimSpace(p))
-		seen := map[string]bool{}
-		for _, c := range ps {
-			c = strings.ToUpper(strings.TrimSpace(c))
-			if c != "" && !seen[c] {
-				seen[c] = true
-				plans = append(plans, c)
-			}
-		}
-		sort.Strings(plans)
+		plan = strings.ToUpper(strings.TrimSpace(pl))
 	}
 	currency := requested
 	switch {
 	case currency != "":
 	case profile != "":
 		currency = profile
-	case len(plans) > 0:
-		currency = plans[0]
+	case plan != "":
+		currency = plan
 	default:
 		currency = strings.ToUpper(strings.TrimSpace(workspaceDefault))
 	}
@@ -326,10 +314,8 @@ func (s *Service) resolveCurrency(ctx context.Context, tenantID, customerID, req
 	if profile != "" && profile != currency {
 		return "", conflict(profile, "billing profile")
 	}
-	for _, p := range plans {
-		if p != currency {
-			return "", conflict(p, "subscription plan")
-		}
+	if plan != "" && plan != currency {
+		return "", conflict(plan, "subscription plan")
 	}
 	return currency, nil
 }

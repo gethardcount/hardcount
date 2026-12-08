@@ -4,11 +4,9 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
-	"github.com/gethardcount/hardcount/internal/platform/clock"
 )
 
 var errPlanReadDown = errors.New("connection reset by peer")
@@ -20,13 +18,13 @@ func (f failingPlanReader) GetPlan(context.Context, string, string) (domain.Plan
 	return domain.Plan{}, f.err
 }
 
-// A plan that cannot be read stops the create, refused on plan_id, with
+// A plan that cannot be read stops the move, refused on plan_id, with
 // nothing written (#1449).
-func TestCreate_PlanReadErrorStops(t *testing.T) {
+func TestMovePlan_PlanReadErrorStops(t *testing.T) {
 	mem := newMemStore()
-	svc := NewService(mem, clock.NewFake(time.Date(2025, 11, 29, 10, 0, 0, 0, time.UTC)))
+	svc := NewService(mem, nil)
 	svc.SetPlanReader(failingPlanReader{err: errPlanReadDown})
-	_, err := svc.Create(context.Background(), "t1", CreateInput{Code: "now", DisplayName: "n", CustomerID: "c", PlanID: "p"})
+	_, err := svc.MovePlan(context.Background(), "t1", "c", "p")
 	if err == nil || errs.Field(err) != "plan_id" {
 		t.Fatalf("err = %v (field %q), want an error on plan_id", err, errs.Field(err))
 	}

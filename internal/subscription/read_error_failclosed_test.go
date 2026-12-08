@@ -25,53 +25,20 @@ func (e errProfileReader) GetBillingProfileTx(context.Context, *sql.Tx, string) 
 	return domain.CustomerBillingProfile{}, e.err
 }
 
-type errCustomerReader struct{ err error }
-
-func (e errCustomerReader) Get(context.Context, string, string) (domain.Customer, error) {
-	return domain.Customer{}, e.err
-}
-
-// A billing-profile read error fails a create with nothing written; a
-// missing profile does not.
-func TestCreate_ProfileReadErrorFails(t *testing.T) {
+// A billing-profile read error fails a move with nothing written; a missing
+// profile does not.
+func TestMovePlan_ProfileReadErrorFails(t *testing.T) {
 	store := newMemStore()
-	svc := NewService(store, nil)
-	svc.SetPlanReader(&fakePlanReader{plans: map[string]domain.Plan{
-		"pln_usd": {ID: "pln_usd", Code: "usd", Currency: "USD"},
-	}})
-	create := func(code string) error {
-		_, err := svc.Create(context.Background(), "t1", CreateInput{
-			Code: code, DisplayName: "S", CustomerID: "cus_1", PlanID: "pln_usd",
-		})
-		return err
-	}
+	svc := newPlanSvc(store, nil)
 	svc.SetProfileReader(errProfileReader{err: errReadBlip})
-	if err := create("s-profile-blip"); !errors.Is(err, errReadBlip) {
+	if _, err := svc.MovePlan(context.Background(), "t1", "cus_1", "pln_1"); !errors.Is(err, errReadBlip) {
 		t.Fatalf("profile read error: err = %v, want the read error", err)
 	}
 	if n := len(store.subs); n != 0 {
 		t.Fatalf("subscriptions written: %d, want 0", n)
 	}
 	svc.SetProfileReader(errProfileReader{err: errs.ErrNotFound})
-	if err := create("s-no-profile"); err != nil {
+	if _, err := svc.MovePlan(context.Background(), "t1", "cus_1", "pln_1"); err != nil {
 		t.Fatalf("no profile: err = %v, want nil", err)
-	}
-}
-
-// A customer read error fails Create with nothing written, never skipping
-// the archived guard.
-func TestCreate_CustomerReadErrorFails(t *testing.T) {
-	store := newMemStore()
-	svc := NewService(store, nil)
-	svc.SetCustomerReader(errCustomerReader{err: errReadBlip})
-	_, err := svc.Create(context.Background(), "t1", CreateInput{
-		Code: "s-cust-blip", DisplayName: "S", CustomerID: "cus_1",
-		PlanID: "pln_1",
-	})
-	if !errors.Is(err, errReadBlip) {
-		t.Fatalf("err = %v, want the customer read error", err)
-	}
-	if n := len(store.subs); n != 0 {
-		t.Fatalf("subscriptions written: %d, want 0", n)
 	}
 }

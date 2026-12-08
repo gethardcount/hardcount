@@ -20,9 +20,9 @@ import (
 )
 
 // TestE2E_CustomerIDIsTenantAndModeScoped pins that the three operator
-// endpoints taking a customer id in the request body — credit grant, credit
-// adjust, subscription create — resolve that customer inside the caller's
-// tenant and mode before writing anything.
+// endpoints taking a customer id — credit grant and credit adjust in the
+// request body, the customer's plan route in the path — resolve that customer
+// inside the caller's tenant and mode before writing anything.
 //
 // The foreign key from the credit ledger and from subscriptions to customers
 // is on the id alone, and foreign-key checks do not apply row-level security,
@@ -79,21 +79,20 @@ func TestE2E_CustomerIDIsTenantAndModeScoped(t *testing.T) {
 	}
 
 	endpoints := []struct {
-		name, path, table string
-		body              func(customerID, suffix string) map[string]any
+		name, table string
+		path        func(customerID string) string
+		body        func(customerID, suffix string) map[string]any
+		ok          int // status for the caller's own customer
 	}{
-		{"credit grant", "/v1/credits/grant", "customer_credit_ledger", func(id, _ string) map[string]any {
+		{"credit grant", "customer_credit_ledger", func(string) string { return "/v1/credits/grant" }, func(id, _ string) map[string]any {
 			return map[string]any{"customer_id": id, "currency": "USD", "amount_cents": 500, "description": "scope check"}
-		}},
-		{"credit adjust", "/v1/credits/adjust", "customer_credit_ledger", func(id, _ string) map[string]any {
+		}, 201},
+		{"credit adjust", "customer_credit_ledger", func(string) string { return "/v1/credits/adjust" }, func(id, _ string) map[string]any {
 			return map[string]any{"customer_id": id, "currency": "USD", "amount_cents": 500, "description": "scope check"}
-		}},
-		{"subscription create", "/v1/subscriptions", "subscriptions", func(id, suffix string) map[string]any {
-			return map[string]any{
-				"code": "scope-sub-" + suffix, "display_name": "Scope Sub", "customer_id": id,
-				"plan_id": planID,
-			}
-		}},
+		}, 201},
+		{"customer plan set", "subscriptions", func(id string) string { return "/v1/customers/" + id + "/plan" }, func(string, string) map[string]any {
+			return map[string]any{"plan_id": planID}
+		}, 200},
 	}
 	refused := []struct{ name, suffix, customerID string }{
 		{"another tenant's customer", "tenant", otherTenant},
@@ -105,7 +104,7 @@ func TestE2E_CustomerIDIsTenantAndModeScoped(t *testing.T) {
 		for _, c := range refused {
 			t.Run(ep.name+"/"+c.name, func(t *testing.T) {
 				before := rowsFor(ep.table, c.customerID)
-				resp := doPost(t, ts, ep.path, aLive, ep.body(c.customerID, c.suffix))
+				resp := doPost(t, ts, ep.path(c.customerID), aLive, ep.body(c.customerID, c.suffix))
 				body := readJSON(t, resp)
 				if resp.StatusCode != 404 {
 					t.Errorf("status = %d, want 404; body: %v", resp.StatusCode, body)
@@ -122,8 +121,8 @@ func TestE2E_CustomerIDIsTenantAndModeScoped(t *testing.T) {
 		}
 		t.Run(ep.name+"/own customer", func(t *testing.T) {
 			before := rowsFor(ep.table, own)
-			resp := doPost(t, ts, ep.path, aLive, ep.body(own, "own"))
-			assertStatus(t, resp, 201)
+			resp := doPost(t, ts, ep.path(own), aLive, ep.body(own, "own"))
+			assertStatus(t, resp, ep.ok)
 			if wrote := rowsFor(ep.table, own) - before; wrote != 1 {
 				t.Errorf("wrote %d %s row(s) for the caller's own customer, want 1", wrote, ep.table)
 			}
@@ -243,15 +242,14 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		r.plan2 = id(plan(tag+"-plan2", 2000, nil))
 		r.plan3 = id(plan(tag+"-plan3", 3000, nil))
 		r.cus = id(create("POST", "/v1/customers", map[string]any{"external_id": r.ext, "display_name": tag}))
-		sub := create("POST", "/v1/subscriptions", map[string]any{
-			"code": tag + "-sub", "display_name": "sub", "customer_id": r.cus, "plan_id": r.plan,
-		})
-		r.sub = id(sub)
-		cus2 := id(create("POST", "/v1/customers", map[string]any{"external_id": tag + "_cus2", "display_name": tag}))
-		sub = create("POST", "/v1/subscriptions", map[string]any{
-			"code": tag + "-active", "display_name": "sub", "customer_id": cus2, "plan_id": r.plan,
-		})
-		r.activeSub = id(sub)
+		// activeSub is the customer's active record, read after the plan is set.
+		activeSub := func(customerID string) string {
+			return id(create("GET", "/v1/subscriptions?customer_id="+customerID+"&status=active", nil)["data"].([]any)[0].(map[string]any))
+		}
+		create("POST", "/v1/customers/"+r.cus+"/plan", map[string]any{"plan_id": r.plan})
+		r.sub = activeSub(r.cus)
+		cus2 := id(create("POST", "/v1/customers", map[string]any{"external_id": tag + "_cus2", "display_name": tag, "plan_id": r.plan}))
+		r.activeSub = activeSub(cus2)
 		r.cusNoPlan = id(create("POST", "/v1/customers", map[string]any{"external_id": tag + "_cus3", "display_name": tag}))
 		r.draftInv = id(create("POST", "/v1/invoices", map[string]any{"customer_id": r.cus, "line_items": line}))
 		r.finalInv = id(create("POST", "/v1/invoices", map[string]any{"customer_id": cus2, "line_items": line}))
@@ -417,16 +415,16 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		{"provider cost delete [path rate]", "DELETE", at("/v1/provider-costs/%s", func(f scopeRefs) string { return f.rate }), none, 404, "", 204},
 
 		// --- plan id ---
-		{"subscription create [plan_id]", "POST", fixed("/v1/subscriptions"), func(o, f scopeRefs) any {
-			return map[string]any{"code": "s-" + suffix(f.plan2), "display_name": "s", "customer_id": o.cusNoPlan, "plan_id": f.plan2}
-		}, 422, "", 201},
+		{"customer plan set [plan_id]", "POST", func(o, _ scopeRefs) string { return "/v1/customers/" + o.cusNoPlan + "/plan" }, func(_, f scopeRefs) any {
+			return map[string]any{"plan_id": f.plan2}
+		}, 422, "", 200},
 
 		// --- subscription ids ---
 		{"fixed: invoice create [subscription_id]", "POST", fixed("/v1/invoices"), func(o, f scopeRefs) any {
 			return map[string]any{"customer_id": o.cus, "subscription_id": f.sub, "line_items": line}
 		}, 404, "subscription not found", 201},
 		{"subscription retry billing [path subscription]", "POST", at("/v1/subscriptions/%s/retry-billing", sub), none, 404, "", 0},
-		{"subscription cancel [path subscription]", "POST", at("/v1/subscriptions/%s/cancel", sub), none, 404, "", 200},
+		{"customer plan end [path customer]", "DELETE", at("/v1/customers/%s/plan", cus), none, 404, "", 200},
 
 		// --- invoice and credit note ids ---
 		// A commit relief reads the invoice first; the caller's own invoice

@@ -41,15 +41,12 @@ func TestActivityParity_SubscriptionOperatorScenarios(t *testing.T) {
 
 	customerID := flowStr(call("POST", "/v1/customers", flowReq{body: map[string]any{
 		"external_id": "sub-parity-real", "display_name": "Sub Parity real", "email": "billing@parity.test",
-	}}).want(t, 201, "create customer").body, "id")
-	sub := call("POST", "/v1/subscriptions", flowReq{body: map[string]any{
-		"code": "sub-parity-real", "display_name": "Sub Parity real", "customer_id": customerID,
 		"plan_id": starter,
-	}}).want(t, 201, "create subscription").body
-	subID := flowStr(sub, "id")
+	}}).want(t, 201, "create customer").body, "id")
+	subID := flowStr(flowList(call("GET", "/v1/subscriptions?customer_id="+customerID+"&status=active", flowReq{}).want(t, 200, "list subscriptions").body, "data")[0], "id")
 	base := "/v1/subscriptions/" + subID
 
-	call("POST", base+"/cancel", flowReq{}).want(t, 200, "cancel")
+	call("DELETE", "/v1/customers/"+customerID+"/plan", flowReq{}).want(t, 200, "cancel")
 
 	lines := linesOf(t, flowList(call("GET", base+"/timeline", flowReq{}).want(t, 200, "timeline").body, "events"))
 	want := []string{

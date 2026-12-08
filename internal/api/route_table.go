@@ -367,7 +367,7 @@ var routeTable = map[routeKey]routeDecl{
 	{"POST", "/v1/billing/run"}: needs(invoiceWrite).withAudit(explicit("billing.Handler.triggerCycle (Log)")),
 
 	// --- customers --------------------------------------------------------
-	{"GET", "/v1/customers"}:                      needs(customerRead).withPaging().withQuery("dir", "external_id", "ids", "plan", "search", "sort", "status"),
+	{"GET", "/v1/customers"}:                      needs(customerRead).withPaging().withQuery("billing", "dir", "external_id", "ids", "plan", "search", "sort", "status"),
 	{"POST", "/v1/customers"}:                     needs(customerWrite).withAudit(explicit("customer.Service.Create (LogInTx)")),
 	{"GET", "/v1/customers/{id}"}:                 needs(customerRead),
 	{"POST", "/v1/customers/{id}/plan"}:           needs(subscriptionWrite).withAudit(explicit("subscription.Service.MovePlan (LogInTx)")),
@@ -390,9 +390,7 @@ var routeTable = map[routeKey]routeDecl{
 
 	// --- subscriptions ----------------------------------------------------
 	{"GET", "/v1/subscriptions"}:                     needs(subscriptionRead).withPaging().withQuery("billing", "customer_id", "dir", "plan_id", "search", "sort", "status"),
-	{"POST", "/v1/subscriptions"}:                    needs(subscriptionWrite).withAudit(explicit("subscription.Handler.create (Log)")),
 	{"GET", "/v1/subscriptions/{id}"}:                needs(subscriptionRead),
-	{"POST", "/v1/subscriptions/{id}/cancel"}:        needs(subscriptionWrite).withAudit(explicit("subscription.Service.Cancel (LogInTx)")),
 	{"POST", "/v1/subscriptions/{id}/retry-billing"}: needs(subscriptionWrite).withAudit(explicit("subscription.Service.RetryBilling (LogInTx)")),
 	{"GET", "/v1/subscriptions/{id}/timeline"}:       needs(subscriptionRead),
 

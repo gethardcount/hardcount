@@ -121,7 +121,7 @@ func TestAsk_Reasons(t *testing.T) {
 		{"credit left", "acme", 1, nil, true, CreditLeft},
 		{"used up", "acme", 0, nil, false, CreditUsedUp},
 		{"spaces around the ID", " acme ", 1, nil, true, CreditLeft},
-		{"no subscription", "acme", 100, func(m *Marks) { m.Subscriptions = "" }, false, NoSubscription},
+		{"no subscription", "acme", 100, func(m *Marks) { m.Subscriptions = "" }, false, NoPlan},
 		{"not gated, at zero", "acme", 0, func(m *Marks) { m.Gated = false }, true, NotGated},
 		{"archived", "acme", 100, func(m *Marks) { m.Archived, m.Gated = true, false }, false, ArchivedCustomer},
 		{"unknown", "nobody", 100, nil, false, UnknownCustomer},
@@ -284,7 +284,7 @@ func TestAsk_ChangedDuringARead(t *testing.T) {
 			w.customers["acme"] = m
 		}
 		wantUnavailable(t, s, "the subscription ended under the read", 0)
-		if d := ask(t, s, "acme"); d.Reason != NoSubscription || w.figures != 1 {
+		if d := ask(t, s, "acme"); d.Reason != NoPlan || w.figures != 1 {
 			t.Errorf("then: %s after %d reads", d.Reason, w.figures)
 		}
 	})

@@ -14,16 +14,16 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// currencyFactsFake is CustomerCurrencyFacts: a profile currency and the plan
-// currencies of live subscriptions, or a read error.
+// currencyFactsFake is CustomerCurrencyFacts: a profile currency and the
+// plan's currency, or a read error.
 type currencyFactsFake struct {
 	profile string
-	plans   []string
+	plan    string
 	err     error
 }
 
-func (f currencyFactsFake) CustomerCurrencyFacts(context.Context, string, string) (string, []string, error) {
-	return f.profile, f.plans, f.err
+func (f currencyFactsFake) CustomerCurrencyFacts(context.Context, string, string) (string, string, error) {
+	return f.profile, f.plan, f.err
 }
 
 type currencySettingsFake struct {
@@ -73,13 +73,13 @@ func TestCreate_CurrencyIsTheCustomers(t *testing.T) {
 		conflict string // want a 409 naming this fact
 	}{
 		{"no currency: the billing profile's", currencyFactsFake{profile: "GBP"}, `{"customer_id":"cus_1"}`, "GBP", ""},
-		{"no currency: the subscription plan's", currencyFactsFake{plans: []string{"cad"}}, `{"customer_id":"cus_1"}`, "CAD", ""},
+		{"no currency: the subscription plan's", currencyFactsFake{plan: "cad"}, `{"customer_id":"cus_1"}`, "CAD", ""},
 		{"no currency, no facts: the workspace default", currencyFactsFake{}, `{"customer_id":"cus_1"}`, "EUR", ""},
-		{"explicit, agreeing with both facts", currencyFactsFake{profile: "CAD", plans: []string{"CAD"}}, `{"customer_id":"cus_1","currency":"cad"}`, "CAD", ""},
+		{"explicit, agreeing with both facts", currencyFactsFake{profile: "CAD", plan: "CAD"}, `{"customer_id":"cus_1","currency":"cad"}`, "CAD", ""},
 		{"explicit, no facts: any allowed currency", currencyFactsFake{}, `{"customer_id":"cus_1","currency":"chf"}`, "CHF", ""},
 		{"explicit against the billing profile", currencyFactsFake{profile: "USD"}, `{"customer_id":"cus_1","currency":"EUR"}`, "", "USD (billing profile)"},
-		{"explicit against the subscription plan", currencyFactsFake{plans: []string{"USD"}}, `{"customer_id":"cus_1","currency":"EUR"}`, "", "USD (subscription plan)"},
-		{"no currency, profile against the plan", currencyFactsFake{profile: "EUR", plans: []string{"USD"}}, `{"customer_id":"cus_1"}`, "", "USD (subscription plan)"},
+		{"explicit against the subscription plan", currencyFactsFake{plan: "USD"}, `{"customer_id":"cus_1","currency":"EUR"}`, "", "USD (subscription plan)"},
+		{"no currency, profile against the plan", currencyFactsFake{profile: "EUR", plan: "USD"}, `{"customer_id":"cus_1"}`, "", "USD (subscription plan)"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			store := newMemStore()

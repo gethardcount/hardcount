@@ -24,7 +24,7 @@ import (
 // billed instant → the late event is outside_subscription.
 func TestBillingStatus_FirstDayBeforeTheStartInTheInvoicedFirstPeriod(t *testing.T) {
 	r := newLagRigBare(t, 0)
-	r.newSub("mid-day", r.planA, dayAt(11, 0))
+	r.newSub(r.planA, dayAt(11, 0))
 	out := r.postLabelled("calls", "early-0900", dayAt(9, 0), dayAt(12, 0), 5, nil)
 	wantStatus(t, "event before the start instant, in the open first period", out, "")
 	if got := r.closePeriod(uwDay).sum("usage"); got != 5 {
@@ -56,7 +56,7 @@ func TestBillingStatus_LaterPeriodWhileTheCloseIsBehind(t *testing.T) {
 	plan := r.planPricing("plan_behind",
 		map[string]any{"meter_id": tokens, "dimension_match": map[string]any{"model": "a"}},
 		map[string]any{"meter_id": tokens, "dimension_match": map[string]any{"model": "c"}})
-	r.newSub("behind", plan, lagP0)
+	r.newSub(plan, lagP0)
 
 	// A used plan's price write is in force from the instant it is saved,
 	// on the database clock (ADR-130 §4). The rig serves May 20 on a fake
