@@ -103,7 +103,9 @@ export function ProviderCostsTab() {
     <>
       <p className="text-sm text-muted-foreground mt-4 max-w-2xl">
         Enter what each AI provider charges you per 1M tokens, and Hardcount shows your
-        margin on each customer. Add rates before you send usage: Hardcount works
+        margin on each customer. Calls from LiteLLM use the cost LiteLLM reports, so set
+        their costs in LiteLLM; the rates here cover usage that arrives without a
+        cost. Add rates before you send usage: Hardcount works
         out each event's cost when it arrives and never goes back to older events.
       </p>
 

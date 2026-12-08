@@ -1,6 +1,7 @@
 package litellm
 
 import (
+	"encoding/json"
 	"math"
 	"testing"
 )
@@ -402,5 +403,104 @@ func TestObservedCost_CacheWriteNotNestedFallsToTable(t *testing.T) {
 	}
 	if c := got[TokenTypeOutput]; c == nil || *c != 7500 {
 		t.Errorf("output cost = %v, want 7500", c)
+	}
+}
+
+// TestObservedCost_DiscountCountsMarginDoesNot maps two records captured from
+// LiteLLM 1.83.9's proxy (testdata/capture_mock_proxy.py, variants discount
+// and discount-margin): one /v1/messages call with 1,000 fresh input, 5,000
+// cache reads, 40,000 5-minute writes and 500 output tokens, with a 20%
+// Anthropic discount, and in the second also a margin of 10% plus $0.0005.
+// LiteLLM's parts are the undiscounted prices (their sum, 0.162, is
+// original_cost), so each event takes its part times 0.8. Both records stamp
+// the same: the events add up to the discounted 0.1296, not to the margin's
+// total_cost of 0.14306.
+// Mutation-verify: return 1 for parts that add up to original_cost in
+// discountScale → input 3000, sum 162000.
+func TestObservedCost_DiscountCountsMarginDoesNot(t *testing.T) {
+	want := map[string]int64{
+		TokenTypeInput: 2400, TokenTypeCacheRead: 1200, TokenTypeCacheWrite5m: 120000, TokenTypeOutput: 6000,
+	}
+	for _, fixture := range []string{"messages-discount", "messages-discount-margin"} {
+		t.Run(fixture, func(t *testing.T) {
+			p := proxyRecord(t, fixture)
+			if b := p.CostBreakdown; b == nil || b.DiscountPercent == nil || *b.DiscountPercent != 0.2 {
+				t.Fatalf("fixture lost its 20%% discount: %+v", b)
+			}
+			m, err := MapPayload(p)
+			if err != nil {
+				t.Fatalf("map: %v", err)
+			}
+			got := costsByRole(t, m.Events)
+			var sum int64
+			for tt, w := range want {
+				if got[tt] == nil || *got[tt] != w {
+					t.Errorf("%s cost = %v, want %d micros", tt, got[tt], w)
+					continue
+				}
+				sum += *got[tt]
+			}
+			if len(got) != len(want) {
+				t.Errorf("events %v, want exactly %v", got, want)
+			}
+			if sum != 129600 {
+				t.Errorf("summed cost = %d micros, want 129600 (LiteLLM's total less its margin)", sum)
+			}
+		})
+	}
+
+	// When the parts are not a provider cost, every event of the call falls
+	// to the rate table, the output too.
+	p := proxyRecord(t, "messages-discount")
+	bad := 1.5
+	p.CostBreakdown.DiscountPercent = &bad
+	m, err := MapPayload(p)
+	if err != nil {
+		t.Fatalf("map: %v", err)
+	}
+	for tt, c := range costsByRole(t, m.Events) {
+		if c != nil {
+			t.Errorf("discount 1.5: %s cost = %d, want nil: the rate table prices it", tt, *c)
+		}
+	}
+}
+
+// TestDiscountScale covers each case of discountScale. The "already
+// discounted" and "holds the margin" records are constructed: LiteLLM's
+// _adjusted_provider_billed_cost (1.109 and later) logs parts that add up to
+// total_cost, and no mocked upstream reached it, so no captured record has
+// that shape.
+// Mutation-verify: drop `b.MarginTotalAmount == 0 &&` → "parts hold the
+// margin" gets 1; drop the range check → "above 1" gets -0.5.
+func TestDiscountScale(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	// Parts 0.1 + 0.05 = 0.15; 20% off is 0.12; a margin of 0.012 makes 0.132.
+	cases := []struct {
+		name   string
+		b      CostBreakdown
+		want   float64
+		wantOK bool
+	}{
+		{"no discount, parts not adding up", CostBreakdown{InputCost: 0.1, OutputCost: 0.05, OriginalCost: f(0.2), TotalCost: 0.2}, 1, true},
+		{"zero discount", CostBreakdown{InputCost: 0.1, OutputCost: 0.05, DiscountPercent: f(0), TotalCost: 0.15}, 1, true},
+		{"parts before the discount", CostBreakdown{InputCost: 0.1, OutputCost: 0.05, OriginalCost: f(0.15), DiscountPercent: f(0.2), TotalCost: 0.12}, 0.8, true},
+		{"just inside the tolerance", CostBreakdown{InputCost: 0.1, OutputCost: 0.05, OriginalCost: f(0.15 + 0.9e-9), DiscountPercent: f(0.2), TotalCost: 0.12}, 0.8, true},
+		{"just outside the tolerance", CostBreakdown{InputCost: 0.1, OutputCost: 0.05, OriginalCost: f(0.15 + 1.1e-9), DiscountPercent: f(0.2), TotalCost: 0.12}, 0, false},
+		{"tool and additional costs counted", CostBreakdown{InputCost: 0.1, OutputCost: 0.05, ToolUsageCost: 0.01, AdditionalCosts: json.RawMessage(`{"azure_model_router_flat_cost": 0.04}`), OriginalCost: f(0.2), DiscountPercent: f(0.2), TotalCost: 0.16}, 0.8, true},
+		{"additional costs not numbers", CostBreakdown{InputCost: 0.1, OutputCost: 0.05, AdditionalCosts: json.RawMessage(`{"fee": "0.04"}`), OriginalCost: f(0.15), DiscountPercent: f(0.2), TotalCost: 0.12}, 0, false},
+		{"a 100% discount", CostBreakdown{InputCost: 0.1, OutputCost: 0.05, OriginalCost: f(0.15), DiscountPercent: f(1), TotalCost: 0}, 0, true},
+		{"above 1", CostBreakdown{InputCost: 0.1, OutputCost: 0.05, OriginalCost: f(0.15), DiscountPercent: f(1.5), TotalCost: -0.075}, 0, false},
+		{"below 0", CostBreakdown{InputCost: 0.1, OutputCost: 0.05, OriginalCost: f(0.15), DiscountPercent: f(-0.2), TotalCost: 0.18}, 0, false},
+		{"parts already discounted", CostBreakdown{InputCost: 0.08, OutputCost: 0.04, OriginalCost: f(0.15), DiscountPercent: f(0.2), TotalCost: 0.12}, 1, true},
+		{"parts hold the margin", CostBreakdown{InputCost: 0.088, OutputCost: 0.044, OriginalCost: f(0.15), DiscountPercent: f(0.2), MarginTotalAmount: 0.012, TotalCost: 0.132}, 0, false},
+		{"parts add up to neither", CostBreakdown{InputCost: 0.1, OutputCost: 0.01, OriginalCost: f(0.15), DiscountPercent: f(0.2), TotalCost: 0.12}, 0, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, ok := discountScale(&c.b)
+			if ok != c.wantOK || (ok && math.Abs(got-c.want) > 1e-12) {
+				t.Errorf("discountScale = %v, %v; want %v, %v", got, ok, c.want, c.wantOK)
+			}
+		})
 	}
 }

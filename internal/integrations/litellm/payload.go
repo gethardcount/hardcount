@@ -322,7 +322,20 @@ type CostBreakdown struct {
 	// has no 1-hour writes. Nil means "unknown", as for CacheReadCost.
 	CacheCreationCost *float64 `json:"cache_creation_cost,omitempty"`
 	ToolUsageCost     float64  `json:"tool_usage_cost,omitempty"`
-	TotalCost         float64  `json:"total_cost"`
+	// AdditionalCosts holds LiteLLM's free-form extra charges, by name. It is
+	// kept raw so an odd value never fails the record, and read only with a
+	// discount (discountScale).
+	AdditionalCosts json.RawMessage `json:"additional_costs,omitempty"`
+	// OriginalCost is the call's cost before LiteLLM's discount and margin.
+	OriginalCost *float64 `json:"original_cost,omitempty"`
+	// DiscountPercent is the provider discount LiteLLM took off the call's
+	// total (cost_discount_config): 0.2 for 20%. Nil or 0 means none.
+	DiscountPercent *float64 `json:"discount_percent,omitempty"`
+	// MarginTotalAmount is what LiteLLM added on top of the discounted cost
+	// (cost_margin_config): a reseller's fee, never a provider cost.
+	MarginTotalAmount float64 `json:"margin_total_amount,omitempty"`
+	// TotalCost is OriginalCost less the discount plus the margin.
+	TotalCost float64 `json:"total_cost"`
 }
 
 // SpendRequest is the wire shape POSTed to /v1/integrations/litellm/spend.

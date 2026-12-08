@@ -2522,8 +2522,8 @@ components:
         What you pay an upstream AI provider per token, for one provider,
         model and token type. When a usage event with matching `provider`,
         `model` and `token_type` labels arrives, Hardcount stamps this cost
-        on it, unless the event already brings a cost the provider
-        reported. The margin report adds the stamps up. Editing or deleting
+        on it, unless the event already brings its own cost, as a call from
+        LiteLLM does. The margin report adds the stamps up. Editing or deleting
         a rate changes only events that arrive later. The
         `/v1/provider-costs` routes manage rates.
       required: [id, provider, model, token_type, unit_cost_cents, currency, created_at, updated_at]
@@ -20500,9 +20500,10 @@ paths:
       description: |
         Sets the rate for one provider, model and token type: it creates the
         rate, or changes it when one exists for that key. `provider` and
-        `token_type` are stored in lower case. The rate costs usage events
-        that arrive from now on; events already stamped keep their cost. The
-        write is recorded in the audit log.
+        `token_type` are stored in lower case. The rate costs matching
+        usage events that arrive from now on with no cost of their own (a
+        call from LiteLLM brings LiteLLM's); events already stamped keep
+        their cost. The write is recorded in the audit log.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -20606,8 +20607,9 @@ paths:
         Deletes the rate. Usage events it already costed keep their stamped
         cost. Events that arrive later with its labels get no cost from it.
         When no other rate matches them (a rate on the event's other model
-        label can), they get no cost at all, and the margin report counts
-        them in `unresolved_events`, until you set a rate again.
+        label can) and they bring no cost of their own, they get no cost at
+        all, and the margin report counts them in `unresolved_events`, until
+        you set a rate again.
         The delete is recorded in the audit log. Send no body.
       parameters:
         - name: id

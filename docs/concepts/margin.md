@@ -17,19 +17,18 @@ provider, model and kind of token. Save one with `PUT /v1/provider-costs`:
 `unit_cost_cents` is in US cents per token: `0.00012` cents is $1.20 per
 million tokens. Provider costs are always in USD.
 
-Hardcount records the cost on each usage event when it arrives: its
-quantity times the matching cost. A cost you save or change later applies
-only to events that arrive after it. So save your costs before the usage
-arrives.
+Hardcount records the cost on each usage event when it arrives. A call
+from LiteLLM brings LiteLLM's cost, and Hardcount uses it
+([details](../integrations/litellm.md#things-to-know)). Other usage costs
+its quantity times the matching cost. A cost you save or change later
+applies only to events that arrive after it. So save your costs before the
+usage arrives.
 
 - An event gets a cost only when it carries `provider`, `token_type`, and
   either `model` or `model_raw` (the model name exactly as LiteLLM sent
   it). Other events, such as usage of a meter that is not for tokens, get
   no cost, and `unresolved_events` does not count them. Their price still
   counts in `revenue_cents` ([What margin leaves out](#what-margin-leaves-out)).
-- When a LiteLLM record has a cost breakdown, Hardcount can take LiteLLM's
-  own cost for each kind of token instead of yours
-  ([when](../integrations/litellm.md#things-to-know)).
 
 ## The margin report
 
@@ -100,8 +99,8 @@ recorded cost.
 - **Claude Haiku 5.5's two prices.** Haiku 5.5 has a higher price when the
   prompt is over 100,000 tokens, and its events carry a `context_tier`
   label that picks the price. A provider cost has no `context_tier` label,
-  so one cost covers both of the model's prices. Your margin is wrong for
-  one of them
+  so one cost covers both of the model's prices. Where Hardcount uses that
+  cost, your margin is wrong for one of them
   ([see your margin](../ai-pricing.md#see-your-margin)).
 
 More: every call, step by step:

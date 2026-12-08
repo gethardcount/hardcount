@@ -3,6 +3,7 @@ package litellm
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"math"
@@ -775,6 +776,10 @@ type callCosts struct {
 //   - Zero is a real answer (a free/credited call), not "absent" — it is
 //     stamped as 0 with source 'observed' rather than dropped, so the margin
 //     card can tell "cost was zero" from "we don't know the cost".
+//   - A provider discount set in LiteLLM counts, and LiteLLM's margin never
+//     does (discountScale). Each part is multiplied by the factor before it
+//     is rounded. The table's fallbacks above take no discount: the table
+//     holds the operator's own costs.
 //
 // Dollars-float to micro-dollars uses ROUND HALF UP, matching the rate-table
 // path's ROUND() in internal/usage/postgres.go so the two sources agree at
@@ -785,14 +790,20 @@ func roleCosts(p StandardLoggingPayload, cacheRead, w5m, w1h int64) callCosts {
 	if b == nil {
 		return callCosts{}
 	}
+	scale, ok := discountScale(b)
+	if !ok {
+		return callCosts{}
+	}
+	micros := func(dollars float64) *int64 { return dollarsToMicros(dollars * scale) }
+
 	var c callCosts
-	c.output = dollarsToMicros(b.OutputCost)
+	c.output = micros(b.OutputCost)
 	if b.CacheReadCost != nil {
-		c.cacheRead = dollarsToMicros(*b.CacheReadCost)
+		c.cacheRead = micros(*b.CacheReadCost)
 	}
 
 	// The input cost with the writes inside: input_cost minus the reads.
-	c.legacyInput = dollarsToMicros(b.InputCost)
+	c.legacyInput = micros(b.InputCost)
 	if c.legacyInput != nil && cacheRead > 0 {
 		c.legacyInput = minus(c.legacyInput, c.cacheRead)
 	}
@@ -800,12 +811,67 @@ func roleCosts(p StandardLoggingPayload, cacheRead, w5m, w1h int64) callCosts {
 	if w5m+w1h == 0 || w1h > 0 || b.CacheCreationCost == nil {
 		return c
 	}
-	c.write5m = dollarsToMicros(*b.CacheCreationCost)
+	c.write5m = micros(*b.CacheCreationCost)
 	c.input = minus(c.legacyInput, c.write5m)
 	if c.input == nil {
 		c.write5m = nil
 	}
 	return c
+}
+
+// partsTolerance is how far apart, in dollars, two sums of LiteLLM's figures
+// may be and still count as equal: a thousandth of the micro-dollar a stamp
+// keeps. Float error on a sum of a few costs under $10,000 is below 1e-11.
+const partsTolerance = 1e-9
+
+// discountScale returns the factor that turns LiteLLM's parts of a call into
+// what the call cost after the provider discount set in LiteLLM
+// (cost_discount_config). ok is false when the parts are not a provider
+// cost, and the call's events then fall to the rate table.
+//
+// LiteLLM takes the discount off the call's total only, then adds its margin
+// (cost_margin_config). The margin is a reseller's fee, so total_cost /
+// original_cost is never the factor. With a discount, the parts are told
+// apart by what they add up to: input_cost + output_cost + tool_usage_cost +
+// additional_costs, as LiteLLM sums original_cost (1.83.9 and 1.112.3).
+//
+//   - No discount (absent or 0): 1, with no check, so a call whose parts
+//     do not add up, such as one with additional costs Hardcount does not
+//     read, keeps LiteLLM's figures.
+//   - A discount below 0 or above 1: not usable.
+//   - The parts add up to original_cost: they are before the discount, as
+//     LiteLLM 1.83.9 and 1.112.3 log a priced call. 1 − discount.
+//   - The parts add up to total_cost, and LiteLLM added no margin: LiteLLM
+//     split its discounted total into them, as its
+//     _adjusted_provider_billed_cost does from 1.109 for an upstream that
+//     reports usage.cost. 1, as they are.
+//   - Anything else, such as parts that hold LiteLLM's margin: not usable.
+func discountScale(b *CostBreakdown) (float64, bool) {
+	if b.DiscountPercent == nil || *b.DiscountPercent == 0 {
+		return 1, true
+	}
+	d := *b.DiscountPercent
+	if !(d > 0 && d <= 1) {
+		return 0, false
+	}
+	parts := b.InputCost + b.OutputCost + b.ToolUsageCost
+	if len(b.AdditionalCosts) > 0 {
+		var extra map[string]float64
+		if err := json.Unmarshal(b.AdditionalCosts, &extra); err != nil {
+			return 0, false
+		}
+		for _, v := range extra {
+			parts += v
+		}
+	}
+	near := func(x, y float64) bool { return math.Abs(x-y) <= partsTolerance }
+	switch {
+	case b.OriginalCost != nil && near(parts, *b.OriginalCost):
+		return 1 - d, true
+	case b.MarginTotalAmount == 0 && near(parts, b.TotalCost):
+		return 1, true
+	}
+	return 0, false
 }
 
 // minus is a − b, or nil when either is unknown or b exceeds a (the figures

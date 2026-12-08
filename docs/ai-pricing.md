@@ -65,8 +65,8 @@ dimension. A LiteLLM proxy does this for you: Hardcount turns a name such as
   a price for each. If you price Haiku 5.5 yourself, put `context_tier` in
   every price: a price without it prices both at one rate. A provider cost
   has no `context_tier`, so the recipe saves the price for prompts up to
-  100,000 tokens as the cost, and your margin on longer prompts reads too
-  high ([see your margin](#see-your-margin)).
+  100,000 tokens as the cost. Where Hardcount uses that cost, your margin on
+  longer prompts reads too high ([see your margin](#see-your-margin)).
 - **The prices are Anthropic's list prices, plus your markup.** On Bedrock and Google Cloud,
   a regional endpoint costs you 10% more than global for Claude 4.5 and
   later models; the recipe charges the same for both. Fast mode, US-only
@@ -171,9 +171,10 @@ token pricing”, version 1.0.0, at a 30% markup, for Anthropic."
 - **To make a price you edited follow the list again,** type the list's
   rate (shown under **Edited by you**), then update.
 - **The costs it saves are the list's,** under `anthropic` and `openai`.
-  Type the costs of calls through Bedrock, Google Cloud or Azure yourself
-  ([see your margin](#see-your-margin)). Your margin is not your markup: a
-  30% markup gives 23.08%.
+  They are used for usage that arrives with no cost: a call from LiteLLM
+  brings LiteLLM's ([see your margin](#see-your-margin)). If that usage goes
+  through Bedrock, Google Cloud or Azure, type its costs yourself. Your
+  margin is not your markup: a 30% markup gives 23.08%.
 
 Through the API, preview the update at a 30% markup, then make it with the
 preview's `fingerprint`:
@@ -469,6 +470,12 @@ subscriptions only, invoiced or not. After a price change, or
 for a canceled subscription, it differs from what you billed. Only you see
 it, never the customer.
 
+A call from LiteLLM brings LiteLLM's cost for it, and Hardcount uses that
+cost. To change it, set the model's price or a provider discount in
+LiteLLM. The costs you save in Hardcount are used for usage that arrives
+with no cost: events you send to the API yourself, and some LiteLLM calls
+([which, and the LiteLLM settings](integrations/litellm.md#things-to-know)).
+
 1. **Save what your provider charges you per token.** Do this before the
    usage arrives. Hardcount records the cost on each event when it arrives, so
    a cost you change later applies only to later events. Save one cost for
@@ -476,22 +483,21 @@ it, never the customer.
    4.5: $1.20 per million input tokens and $4.50 per million output tokens.
 
    If you installed `ai_models`, it saved the list price of each model it
-   prices as your cost. Save a cost only where you pay something else. A
-   call through Bedrock, Google Cloud or Azure names another provider, so
-   the saved costs do not cover it
+   prices as your cost. Save a cost only where you pay something else.
+   Usage through Bedrock, Google Cloud or Azure names another provider, so
+   when it arrives with no cost, the list's costs do not cover it
    ([why](integrations/litellm.md#things-to-know)).
 
    `model` must be the name the usage carries exactly, either `model` or
    `model_raw`. A cost on `claude-opus-5` does not cover
    `claude-opus-5.5`.
 
-   A cost has no `context_tier`. So one Claude Haiku 5.5 cost covers both
-   of its prices, and the margin is wrong for one of them. At Anthropic's
-   list prices, a prompt over 100,000 tokens costs 5 times as much: if you
-   save the cost of shorter prompts, the margin on longer ones reads too
-   high. When a LiteLLM record has `cost_breakdown`, Hardcount can use
-   LiteLLM's cost instead of yours
-   ([when](integrations/litellm.md#things-to-know)).
+   A saved cost has no `context_tier`. So one Claude Haiku 5.5 cost covers
+   both of its prices, and the margin is wrong for one of them. At
+   Anthropic's list prices, a prompt over 100,000 tokens costs 5 times as
+   much: if you save the cost of shorter prompts, the margin on longer ones
+   reads too high. A call from LiteLLM brings LiteLLM's cost for that one
+   call instead.
 
    A cost is `unit_cost_cents`, US cents per token, like every `*_cents`
    field: `0.00012` cents per token is $1.20 per million tokens.
@@ -548,9 +554,9 @@ The margin covers usage only: credits and taxes are left out.
 
 - **Revenue with no model.** Revenue Hardcount cannot match to a model is
   shown apart, in `unattributed_revenue_cents`.
-- **Events with no cost.** A token event that names its `provider`,
-  `token_type` and `model` but matches no cost rate is counted in
-  `unresolved_events`. So is an event whose cost, quantity ×
+- **Events with no cost.** A token event with no cost from LiteLLM that
+  names its `provider`, `token_type` and `model` but matches no cost rate
+  is counted in `unresolved_events`. So is an event whose cost, quantity ×
   `unit_cost_cents`, is too large to record (about $9.2 trillion or more);
   it is still billed.
 - **Events with no cost labels.** An event sent through the usage API
