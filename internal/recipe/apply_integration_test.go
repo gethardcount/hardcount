@@ -146,6 +146,7 @@ func TestApplyUpdate_FromAnOlderList(t *testing.T) {
 	}
 	planID := inst.CreatedObjects.PlanIDs[0]
 	_, ids := planRates(t, f, ctx, tenantID, planID)
+	checkPriceList(t, f, ctx, tenantID, planID, "0.9.0")
 
 	// The person's changes: an edited price, a price typed to today's
 	// listed amount, a changed cost and a cost typed at today's amount.
@@ -243,6 +244,8 @@ func TestApplyUpdate_FromAnOlderList(t *testing.T) {
 		t.Errorf("haiku-4.5 output cost = %q, want the list's %s, recorded as the list's", costsAfter[haikuOut], r)
 	}
 
+	checkPriceList(t, f, ctx, tenantID, planID, cur.Version)
+
 	// Now the plan is up to date, and what the person set is still left
 	// alone.
 	again, err := svc.PreviewUpdate(ctx, tenantID, planID, UpdateOptions{})
@@ -253,6 +256,19 @@ func TestApplyUpdate_FromAnOlderList(t *testing.T) {
 		!slices.Equal(priceKinds(again.Prices.LeftAlone), []string{"edited claude-opus-4.5 output", "gone_from_list claude-retired-1 input"}) ||
 		!slices.Equal(costKindsOf(again.Costs.LeftAlone), []string{"edited claude-haiku-4.5 input"}) {
 		t.Errorf("preview after the update = %+v, want up to date with the edited price, the retired model and the changed cost left alone", again)
+	}
+}
+
+// checkPriceList checks the price list the plan's detail names: ai_models
+// at the given version, with no markup, for Anthropic.
+func checkPriceList(t *testing.T, f *recipeIntegrationFixture, ctx context.Context, tenantID, planID, version string) {
+	t.Helper()
+	l, err := f.pricingSvc.PlanPriceList(ctx, tenantID, planID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l == nil || l.Key != "ai_models" || l.Version != version || !l.MarkupPercent.IsZero() || !slices.Equal(l.Providers, []string{"anthropic"}) {
+		t.Errorf("price list = %+v, want ai_models %s, markup 0, anthropic", l, version)
 	}
 }
 

@@ -51,6 +51,9 @@ type Store interface {
 	PlanUsed(ctx context.Context, tenantID, planID string) (bool, error)
 	// PlanUsedTx is PlanUsed on the caller's transaction.
 	PlanUsedTx(ctx context.Context, tx *sql.Tx, planID string) (bool, error)
+	// PlanPriceList returns the price list the plan follows, or nil when no
+	// list made it.
+	PlanPriceList(ctx context.Context, tenantID, planID string) (*domain.PlanPriceList, error)
 	// LockPlanTx locks the plan FOR UPDATE on the caller's transaction, as a
 	// writer of its content does (ADR-130 §8), or returns errs.ErrNotFound.
 	LockPlanTx(ctx context.Context, tx *sql.Tx, planID string) (domain.Plan, error)

@@ -320,6 +320,7 @@ export * from './plan';
 export * from './planDetail';
 export * from './planPrice';
 export * from './planPriceDimensionMatch';
+export * from './planPriceList';
 export * from './planStatus';
 export * from './previewPlanPriceUpdateBody';
 export * from './previewRecipeBody';

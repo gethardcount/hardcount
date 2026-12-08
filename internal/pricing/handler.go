@@ -144,10 +144,12 @@ type PlanResponse struct {
 
 // PlanDetailResponse is one plan as POST, GET and PATCH /v1/plans/{id}
 // answer it. It adds whether the plan is used (ADR-130 §5): a price edit
-// then waits a period.
+// then waits a period. It also adds the price list that made the plan,
+// absent when none did.
 type PlanDetailResponse struct {
 	PlanResponse
-	Used bool `json:"used"`
+	Used      bool                  `json:"used"`
+	PriceList *domain.PlanPriceList `json:"price_list,omitempty"`
 }
 
 func pricesOrEmpty(p []domain.PlanPrice) []domain.PlanPrice {
@@ -225,7 +227,8 @@ func (h *Handler) getPlan(w http.ResponseWriter, r *http.Request) {
 	h.respondPlan(w, r, http.StatusOK, tenantID, plan)
 }
 
-// respondPlan writes plan with its prices and whether it is used.
+// respondPlan writes plan with its prices, whether it is used, and the
+// price list that made it.
 func (h *Handler) respondPlan(w http.ResponseWriter, r *http.Request, status int, tenantID string, plan domain.Plan) {
 	prices, err := h.svc.ListPrices(r.Context(), tenantID, []string{plan.ID})
 	if err != nil {
@@ -239,7 +242,13 @@ func (h *Handler) respondPlan(w http.ResponseWriter, r *http.Request, status int
 		slog.ErrorContext(r.Context(), "get plan: used", "error", err)
 		return
 	}
-	respond.JSON(w, r, status, PlanDetailResponse{PlanResponse: PlanResponse{Plan: plan, Prices: pricesOrEmpty(prices[plan.ID])}, Used: used})
+	list, err := h.svc.PlanPriceList(r.Context(), tenantID, plan.ID)
+	if err != nil {
+		respond.InternalError(w, r)
+		slog.ErrorContext(r.Context(), "get plan: price list", "error", err)
+		return
+	}
+	respond.JSON(w, r, status, PlanDetailResponse{PlanResponse: PlanResponse{Plan: plan, Prices: pricesOrEmpty(prices[plan.ID])}, Used: used, PriceList: list})
 }
 
 func (h *Handler) updatePlan(w http.ResponseWriter, r *http.Request) {

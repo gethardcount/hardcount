@@ -8,6 +8,7 @@ import type { RecipeDetail } from '@/lib/gen/schemas/recipeDetail'
 import type { RecipeOverride } from '@/lib/gen/schemas/recipeOverride'
 import type { RecipePreviewResult } from '@/lib/gen/schemas/recipePreviewResult'
 import { priceRate } from '@/lib/priceDisplay'
+import { providerName } from '@/lib/priceListUpdate'
 import { showApiError } from '@/lib/formErrors'
 import { LoadError } from '@/components/LoadError'
 
@@ -355,14 +356,6 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
       </DialogContent>
     </Dialog>
   )
-}
-
-// The providers' names as their companies write them. Any other provider
-// shows its key with a capital letter.
-const PROVIDER_NAMES: Record<string, string> = { anthropic: 'Anthropic', openai: 'OpenAI' }
-
-function providerName(key: string): string {
-  return PROVIDER_NAMES[key] ?? key.charAt(0).toUpperCase() + key.slice(1)
 }
 
 /** A tick for each provider of the list, with how many prices it adds. */

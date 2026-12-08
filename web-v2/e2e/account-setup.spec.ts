@@ -4,10 +4,15 @@ import { openedDialog } from './fixtures/dialog'
 import { createCustomer, createPlan, putOnPlan, tokensMeter, type Plan } from './fixtures/seed'
 
 // Setting up what you sell and how you collect, through the screen: a meter,
-// a plan and the plan's price; and a ready-made recipe.
+// a plan and the plan's price; and a ready-made recipe, and updating its plan
+// from the list.
 // Each journey makes its own data, does the job on screen, then reads the API
 // and checks that the page shows what the API holds. One test per kind of
 // setup. The arithmetic behind the amounts is tested in Go.
+
+// This file's tests run in order, in one worker: a recipe installs once per
+// account, and the update test works on the plan the install test made.
+test.describe.configure({ mode: 'default' })
 
 // The API fields these journeys read, beyond the shared fixture's.
 interface PlanPrice {
@@ -29,6 +34,16 @@ interface PlanDetail extends Plan {
   currency: string
   prices: PlanPrice[]
   used: boolean
+  price_list?: { key: string; version: string; markup_percent: string; providers: string[] }
+}
+interface UpdateLine { kind: string; price_id?: string; dimension_match: Record<string, string>; list_unit_amount_cents?: string }
+interface UpdateCostLine { kind: string; model: string; token_type: string; list_unit_cost_cents: string }
+interface UpdatePreview {
+  to: { version: string }
+  effective: 'now' | 'next_period'
+  prices: { changes: UpdateLine[]; left_alone: UpdateLine[]; follows_list: UpdateLine[] }
+  costs: { left_alone: UpdateCostLine[]; follows_list: UpdateCostLine[] }
+  fingerprint: string
 }
 interface Preview {
   lines: { line_type: string; description: string; unit_amount_cents: number; amount_cents: number }[]
@@ -414,6 +429,93 @@ test('install a recipe: the preview lists what it will create for the providers 
   expect(own.map(p => p.name)).toEqual([planName])
   const meters = (await api<{ data: Meter[] }>('GET', '/meters')).data
   expect(meters.filter(m => m.event_name === 'tokens').map(m => m.id)).toEqual(instance.created_objects.meter_ids)
+})
+
+// The plan the install above made is updated from the list on its page. Each
+// run moves the markup (30, then 35, then 30), so the update has rates to
+// change. A person's edited price and changed cost are left alone, with the
+// reason; a price typed to the list's rate follows the list again.
+test('update the installed plan from its price list: the dialog lists what changes and what stays and why, previews again when the plan moved, and the update writes what it showed', async ({ page }) => {
+  const recipe = (await api<{ data: RecipeListItem[] }>('GET', '/recipes')).data.find(r => r.key === 'ai_models')!
+  const planId = recipe.instantiated?.created_objects.plan_ids?.[0]
+  expect(planId, 'the install test above installed ai_models').toBeDefined()
+  const before = await api<PlanDetail>('GET', `/plans/${planId}`)
+  const list = before.price_list!
+  const markup = list.markup_percent === '30' ? '35' : '30'
+  const edited = before.prices.find(p =>
+    Object.keys(p.dimension_match).length === 2 && p.dimension_match.model === 'claude-opus-4.5' && p.dimension_match.token_type === 'output')!
+  const haikuIn = { provider: 'anthropic', model: 'claude-haiku-4.5', token_type: 'input' }
+  await api('PATCH', `/plans/${planId}/prices/${edited.id}`, { unit_amount_cents: '0.0042' })
+  await api('PUT', '/provider-costs', { ...haikuIn, unit_cost_cents: '0.00009' })
+  const previewAt = (m: string) => page.waitForResponse(r => r.request().method() === 'POST' &&
+    /\/update-prices\/preview$/.test(new URL(r.url()).pathname) && r.request().postDataJSON()?.markup_percent === m)
+  const updates: Response[] = []
+  page.on('response', r => { if (r.request().method() === 'POST' && /\/update-prices$/.test(new URL(r.url()).pathname)) updates.push(r) })
+  const followsSentence = (p: UpdatePreview) => {
+    const [n, m] = [p.prices.follows_list.length, p.costs.follows_list.length]
+    const what = [n && `${n} price${n === 1 ? '' : 's'}`, m && `${m} cost${m === 1 ? '' : 's'}`].filter(Boolean).join(' and ')
+    return `${what} already ${n + m === 1 ? 'matches' : 'match'} the list and will follow it again.`
+  }
+
+  // The plan's page names the list, version, markup and providers.
+  await page.goto(`/plans/${planId}`)
+  const listCard = page.getByRole('main').locator('[data-slot="card"]').filter({ hasText: 'Made from the price list' })
+  await expect(listCard).toContainText(`Made from the price list “${recipe.name}”, version ${list.version}, at a ${list.markup_percent}% markup, for Anthropic.`)
+  await listCard.getByRole('button', { name: 'Update prices' }).click()
+  const dialog = await openedDialog(page, 'Update prices from the price list')
+
+  // At another markup every price the list wrote changes. The person's
+  // price and cost are left alone, under the reason in plain words.
+  const shown = previewAt(markup)
+  await dialog.getByLabel('Markup (%)', { exact: true }).fill(markup)
+  const first = (await (await shown).json()) as UpdatePreview
+  await expect(dialog.getByText(`Prices to change (${first.prices.changes.length})`, { exact: true })).toBeVisible()
+  await expect(dialog.getByText(/^Edited by you \(\d+\)$/)).toBeVisible()
+  await expect(dialog.getByRole('listitem').filter({ hasText: 'claude-opus-4.5 · output' })).toContainText("yours $42.00 / 1M tokens, the list's $")
+  await expect(dialog.getByRole('listitem').filter({ hasText: 'Cost: Anthropic · claude-haiku-4.5 · input' })).toContainText('yours $0.90 / 1M tokens')
+  await expect(dialog.getByText(first.effective === 'now'
+    ? 'The new prices count at once: no customer has used this plan.'
+    : "The new prices count from each customer's next billing period.", { exact: true })).toBeVisible()
+
+  // A price typed to the list's rate meanwhile moves the preview. The
+  // update writes nothing and the dialog previews again, saying so; it does
+  // not send the update again by itself.
+  const typed = first.prices.changes.find(l => l.kind === 'rate')!
+  await api('PATCH', `/plans/${planId}/prices/${typed.price_id}`, { unit_amount_cents: typed.list_unit_amount_cents })
+  const again = previewAt(markup)
+  await dialog.getByRole('button', { name: 'Update prices' }).click()
+  const second = (await (await again).json()) as UpdatePreview
+  expect(updates.map(r => r.status())).toEqual([409])
+  await expect(dialog.getByText('The preview changed', { exact: true })).toBeVisible()
+  await expect(dialog.getByText(followsSentence(second), { exact: true })).toBeVisible()
+  await expect(dialog.getByText(`Prices to change (${second.prices.changes.length})`, { exact: true })).toBeVisible()
+
+  // The update sends the preview on screen and writes it.
+  await dialog.getByRole('button', { name: 'Update prices' }).click()
+  await expect(toasts(page).getByText(`${before.name} now follows version ${second.to.version} of the list.`, { exact: true })).toBeVisible()
+  expect(updates.map(r => r.status())).toEqual([409, 200])
+  expect(updates[1].request().postDataJSON()).toEqual({ markup_percent: markup, providers: ['anthropic'], fingerprint: second.fingerprint })
+  await expect(listCard).toContainText(`at a ${markup}% markup`)
+  const after = await api<PlanDetail>('GET', `/plans/${planId}`)
+  const rate = (m: Record<string, string>) => after.prices.find(p => JSON.stringify(p.dimension_match) === JSON.stringify(m))?.unit_amount_cents
+  expect([after.price_list?.markup_percent, rate(edited.dimension_match)]).toEqual([markup, '0.0042'])
+  for (const l of second.prices.changes) expect(rate(l.dimension_match), JSON.stringify(l.dimension_match)).toBe(l.list_unit_amount_cents)
+
+  // With the edited price typed to the list's rate and the cost put back,
+  // the price that follows the list again is the plan's only difference:
+  // the dialog says that one sentence and still offers the update.
+  const editedLine = second.prices.left_alone.find(l => l.price_id === edited.id)!
+  const costLine = second.costs.left_alone.find(l => l.model === haikuIn.model && l.token_type === haikuIn.token_type)!
+  await api('PATCH', `/plans/${planId}/prices/${edited.id}`, { unit_amount_cents: editedLine.list_unit_amount_cents })
+  await api('PUT', '/provider-costs', { ...haikuIn, unit_cost_cents: costLine.list_unit_cost_cents })
+  const last = previewAt(markup)
+  await listCard.getByRole('button', { name: 'Update prices' }).click()
+  await last
+  await expect(dialog.getByText('1 price already matches the list and will follow it again.', { exact: true })).toBeVisible()
+  await expect(dialog.getByRole('listitem')).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Update prices' }).click()
+  await expect(dialog).toBeHidden()
+  expect(updates.map(r => r.status())).toEqual([409, 200, 200])
 })
 
 // An account that installed anthropic_style or openai_style, the two lists

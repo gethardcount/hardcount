@@ -12,10 +12,11 @@
  * OpenAPI spec version: 2026-04-07
  */
 import type { Plan } from './plan';
+import type { PlanPriceList } from './planPriceList';
 
 /**
  * A plan as get, create and update plan answer it: the plan with its
- * prices, and whether it is used.
+ * prices, whether it is used, and the price list that made it.
  */
 export type PlanDetail = Plan & {
   /**
@@ -29,4 +30,6 @@ export type PlanDetail = Plan & {
      * moment they join.
      */
   used: boolean;
+  /** The price list that made the plan. Absent when no list made it. */
+  price_list?: PlanPriceList;
 };

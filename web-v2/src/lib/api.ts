@@ -20,6 +20,8 @@ import type { PaymentMethod } from './gen/schemas/paymentMethod'
 import type { ListCreditBalancesBalance } from './gen/schemas/listCreditBalancesBalance'
 import type { RecipePreviewResult } from './gen/schemas/recipePreviewResult'
 import type { RecipeInstance } from './gen/schemas/recipeInstance'
+import type { PlanPriceList } from './gen/schemas/planPriceList'
+import type { UpdatePricesPreview } from './gen/schemas/updatePricesPreview'
 import type { ActivityLine } from './gen/schemas/activityLine'
 import type { CreditNoteStats } from './gen/schemas/creditNoteStats'
 import type { ProviderCostRate } from './gen/schemas/providerCostRate'
@@ -465,6 +467,13 @@ export const api = {
     providers: data.providers,
     default_for_new_customers: data.default_for_new_customers,
   }),
+
+  // Update prices: the preview writes nothing; the update applies the
+  // preview whose fingerprint it sends.
+  previewPlanPriceUpdate: (id: string, body: { markup_percent: string; providers: string[] }) =>
+    apiRequest<UpdatePricesPreview>('POST', `/plans/${id}/update-prices/preview`, body),
+  updatePlanPrices: (id: string, body: { markup_percent: string; providers: string[]; fingerprint: string }) =>
+    apiRequest<UpdatePricesPreview>('POST', `/plans/${id}/update-prices`, body),
 
   // Audit Log. total stops counting at 10,001: above 10,000 it means "more
   // than 10,000".
@@ -962,6 +971,8 @@ export interface PlanDetail extends Plan {
   // Whether the plan is used: a price change then applies from each
   // subscriber's next period instead of at once.
   used: boolean
+  // The price list that made the plan; absent when none did.
+  price_list?: PlanPriceList
 }
 
 // How a price bills a quantity: quantity × unit_amount_cents, a decimal
