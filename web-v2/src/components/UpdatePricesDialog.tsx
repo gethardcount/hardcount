@@ -11,12 +11,15 @@ import type { UpdatePricesPriceLine } from '@/lib/gen/schemas/updatePricesPriceL
 import type { UpdatePricesCostLine } from '@/lib/gen/schemas/updatePricesCostLine'
 import { getListProviderCostsQueryKey } from '@/lib/gen/queries.gen'
 import { showApiError } from '@/lib/formErrors'
+import { effectiveHint, waitingRemovalClash, type PriceEffective } from '@/lib/pricingCopy'
 import { money, unitScale } from '@/lib/priceDisplay'
 import {
-  LEFT_ALONE_REASONS, count, effectiveSentence, followsListSentence, listFor, madeFromSentence, providerName, recordSentence,
+  AT_ONCE_SENTENCE, LEFT_ALONE_REASONS, count, followsListSentence, listFor, madeFromSentence, providerName, recordSentence,
 } from '@/lib/priceListUpdate'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { Callout } from '@/components/Callout'
+import { ClashCallout } from '@/components/ClashCallout'
+import { EffectiveChoice } from '@/components/EffectiveChoice'
 import { LoadError } from '@/components/LoadError'
 import { ScrollPane } from '@/components/ui/scroll-pane'
 import { Button } from '@/components/ui/button'
@@ -57,7 +60,9 @@ function isMarkup(s: string): boolean {
 // release, at the markup and providers chosen, and applies exactly the
 // preview on screen. A changed markup or tick previews again. When the
 // update answers 409 price_list_changed, the dialog previews again and says
-// so; it never sends the update again by itself.
+// so; it never sends the update again by itself. On a used plan it asks
+// when the update counts, as the price dialogs do; a 409 price_conflict from
+// now names the price waiting to be removed it clashes with.
 function UpdatePricesDialog({ plan, list, recipe, meters, onClose }: {
   plan: PlanDetail
   list: PlanPriceList
@@ -71,6 +76,9 @@ function UpdatePricesDialog({ plan, list, recipe, meters, onClose }: {
   const [providers, setProviders] = useState(list.providers)
   // Set when the update answered 409 price_list_changed; a new input clears it.
   const [moved, setMoved] = useState(false)
+  const [effective, setEffective] = useState<PriceEffective>('next_period')
+  // The price a from-now update clashed with; a new input clears it.
+  const [clash, setClash] = useState<string | null>(null)
   const typed = markup.trim()
   const sentMarkup = useDebouncedValue(typed, 400)
 
@@ -93,9 +101,12 @@ function UpdatePricesDialog({ plan, list, recipe, meters, onClose }: {
   const update = useMutation({
     // The preview's own markup and providers go back with its fingerprint.
     mutationFn: (shown: UpdatePricesPreview) =>
-      api.updatePlanPrices(plan.id, { markup_percent: shown.markup_percent, providers: shown.providers, fingerprint: shown.fingerprint }),
+      api.updatePlanPrices(plan.id, {
+        markup_percent: shown.markup_percent, providers: shown.providers, fingerprint: shown.fingerprint,
+        ...(shown.effective === 'next_period' && effective === 'from_now' ? { effective: 'from_now' as const } : {}),
+      }),
     onSuccess: (made) => {
-      toast.success(`${plan.name} now follows version ${made.to.version} of the list.`)
+      toast.success(`${plan.name} now follows version ${made.to.version} of the list.${made.effective === 'from_now' ? ' The new prices count from now.' : ''}`)
       queryClient.invalidateQueries({ queryKey: ['plan', plan.id] })
       queryClient.invalidateQueries({ queryKey: ['plans'] })
       queryClient.invalidateQueries({ queryKey: getListProviderCostsQueryKey() })
@@ -107,12 +118,17 @@ function UpdatePricesDialog({ plan, list, recipe, meters, onClose }: {
         void preview.refetch()
         return
       }
+      const clashed = e instanceof ApiError && effective === 'from_now' ? waitingRemovalClash(e, plan.prices.map(x => x.id)) : null
+      if (clashed) {
+        setClash(clashed.priceId)
+        return
+      }
       showApiError(e, 'Update failed')
     },
   })
   const writing = update.isPending
 
-  const setInput = (fn: () => void) => { setMoved(false); fn() }
+  const setInput = (fn: () => void) => { setMoved(false); setClash(null); fn() }
   const toggle = (name: string, on: boolean) =>
     setInput(() => setProviders(prev => allProviders.filter(x => x === name ? on : prev.includes(x))))
   const unitOf = (meterId: string) => meters.find(m => m.id === meterId)?.unit ?? ''
@@ -183,6 +199,12 @@ function UpdatePricesDialog({ plan, list, recipe, meters, onClose }: {
           </div>
         )}
 
+        {p && !err && p.effective === 'next_period' && p.prices.changes.length > 0 && (
+          <EffectiveChoice name="update-prices-effective" value={effective} disabled={writing}
+            onChange={(v) => setInput(() => setEffective(v))} hint={(v) => effectiveHint('update', v)} />
+        )}
+        {clash && <ClashCallout what="update" planId={plan.id} priceId={clash} />}
+
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={writing}>Cancel</Button>
           <Button onClick={() => p && update.mutate(p)} disabled={!current || p.up_to_date || writing}>
@@ -246,7 +268,7 @@ function PreviewBody({ p, unitOf, currency }: {
       )}
       {follows && <p className="text-sm text-foreground">{follows}</p>}
       {record && <p className="text-sm text-foreground">{record}</p>}
-      {p.prices.changes.length > 0 && <p className="text-sm text-muted-foreground">{effectiveSentence(p.effective)}</p>}
+      {p.prices.changes.length > 0 && p.effective === 'now' && <p className="text-sm text-muted-foreground">{AT_ONCE_SENTENCE}</p>}
 
       <LeftAlone p={p} planRate={planRate} costRate={costRate} />
     </div>

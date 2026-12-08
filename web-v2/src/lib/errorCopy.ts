@@ -92,6 +92,9 @@ export function errorSentence(err: unknown): string {
     case 'request':
       // The server's sentence names the Idempotency-Key, a word for API callers.
       if (api!.code === 'conflict_idempotency') return UNANSWERED_MESSAGE
+      // Every 409 concurrent_change ends "send the request again", words for
+      // API callers; a person tries again.
+      if (api!.code === 'concurrent_change') return CONCURRENT_CHANGE_MESSAGE
       return sentence(api!.message)
     default:
       // Not an API error: a message the page threw on purpose, or a bug.
@@ -162,6 +165,10 @@ export const NO_ANSWER_MESSAGE =
 export function firstTryUnanswered(err: unknown): boolean {
   return asApiError(err)?.code === 'conflict_idempotency'
 }
+
+// It says the request stopped, not that nothing was saved: a settle that
+// answers concurrent_change can leave credit applied (InvoiceDetail).
+export const CONCURRENT_CHANGE_MESSAGE = 'Another change ran at the same moment, so this one stopped. Try again.'
 
 export const UNANSWERED_TITLE = 'No answer yet'
 export const UNANSWERED_MESSAGE =

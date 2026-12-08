@@ -34,10 +34,13 @@ the screen, and that the main things an operator does work end to end.
   the price and plan forms refuse "9,50", two labels with one name and a
   blank plan name, each under its box, and send nothing. It previews and
   installs a recipe, which creates only a meter, a plan and its prices and
-  saves the provider's costs at list rates, then installs it again. It
-  checks that a plan with a subscriber says price changes wait for the next
-  period, and that the upcoming invoice shows what
-  the API previews.
+  saves the provider's costs at list rates, then installs it again. On a
+  plan with a subscriber, the price dialogs ask when a change counts, from
+  the next period first. A change and a removal from now send
+  `effective=from_now`. A new price from now that ties with a price
+  removed from the next period is refused, and the dialog names that price
+  and the API call that removes it from now. The upcoming invoice shows
+  what the API previews.
 - `invoices.spec.ts` takes invoices through their life on screen: a one-off
   invoice from draft to finalized, through the Finalize confirmation (and
   Save & send), the Finalize confirmation's email line with Stripe connected

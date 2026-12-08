@@ -260,13 +260,14 @@ export const api = {
 
   // A plan's usage prices (ADR-130). On a plan no subscription has used, a
   // write applies at once (effective "now"); on a used plan, from each
-  // subscriber's next billing period ("next_period").
-  addPlanPrice: (planId: string, data: PriceInput) =>
+  // subscriber's next billing period ("next_period"), or from now when
+  // effective is "from_now". A removal sends it in the query.
+  addPlanPrice: (planId: string, data: PriceInput & { effective?: 'from_now' }) =>
     apiRequest<PriceWrite>('POST', `/plans/${planId}/prices`, data),
-  updatePlanPrice: (planId: string, priceId: string, data: PriceShape) =>
+  updatePlanPrice: (planId: string, priceId: string, data: PriceShape & { effective?: 'from_now' }) =>
     apiRequest<PriceWrite>('PATCH', `/plans/${planId}/prices/${priceId}`, data),
-  removePlanPrice: (planId: string, priceId: string) =>
-    apiRequest<PriceWrite>('DELETE', `/plans/${planId}/prices/${priceId}`),
+  removePlanPrice: (planId: string, priceId: string, effective?: 'from_now') =>
+    apiRequest<PriceWrite>('DELETE', `/plans/${planId}/prices/${priceId}${effective ? `?effective=${effective}` : ''}`),
 
   // Invoices
   listInvoices: (params?: string) =>
@@ -477,7 +478,7 @@ export const api = {
   // preview whose fingerprint it sends.
   previewPlanPriceUpdate: (id: string, body: { markup_percent: string; providers: string[] }) =>
     apiRequest<UpdatePricesPreview>('POST', `/plans/${id}/update-prices/preview`, body),
-  updatePlanPrices: (id: string, body: { markup_percent: string; providers: string[]; fingerprint: string }) =>
+  updatePlanPrices: (id: string, body: { markup_percent: string; providers: string[]; fingerprint: string; effective?: 'from_now' }) =>
     apiRequest<UpdatePricesPreview>('POST', `/plans/${id}/update-prices`, body),
 
   // Audit Log. total stops counting at 10,001: above 10,000 it means "more
@@ -1004,7 +1005,7 @@ export interface PlanPrice {
 }
 
 export interface PriceWrite extends PlanPrice {
-  effective: 'now' | 'next_period'
+  effective: 'now' | 'next_period' | 'from_now'
   removed?: boolean
 }
 

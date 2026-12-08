@@ -74,7 +74,7 @@ A top-up is the invoice that sells credit ([Sell prepaid credit](../guides/sell-
 - [ ] Create a customer with an email. With `stripe listen` running, open its setup link (Add payment method) and save card `0341` in Checkout → the card is listed on the customer.
 - [ ] Create a one-off invoice for the customer and finalize it → the charge is declined, and Home counts the invoice under open invoices with a failed payment.
 - [ ] Open the invoice link in the payment-failed email and pay with `4242` (Checkout offers the saved `0341` first: click **Change**) → the invoice is paid.
-- [ ] Price change: give a plan that has a subscriber a usage price, then change it on the plan's page → before you save, the page says the change applies from each subscriber's next billing period.
+- [ ] Price change: on a plan that has a subscriber, change a usage price on the plan's page → the dialog asks when it counts. Pick **From now** and save → the toast says "Price saved. It counts from now."
 
 ## Email, PDF, LiteLLM
 

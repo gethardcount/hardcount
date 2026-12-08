@@ -3,13 +3,14 @@
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import {
-  planPricesNotice, priceRemoveSentence, priceWriteToast,
+  planPricesNotice, priceRemoveSentence, priceWriteToast, waitingRemovalClash, waitingRemovalClashCopy,
 } from '../src/lib/pricingCopy.ts'
 import { formatQuantity, quantityWithUnit, unitFor } from '../src/lib/usageQuantity.ts'
 import { setupChecklistState, usageNoneYet } from '../src/lib/homeNotices.ts'
 
 test('price changes say when they apply, before saving', () => {
-  assert.match(planPricesNotice(true), /^Price changes apply from each subscriber's next billing period\./)
+  // A used plan asks when a change counts (ADR-130 §4, amended 2026-12-08).
+  assert.match(planPricesNotice(true), /^When you change a price, you choose when it counts: from each customer's next billing period, or from now\./)
   // A plan is priced where the subscription first joined it in the period
   // (ADR-130 §4 step 3, amended 2026-10-26).
   assert.match(planPricesNotice(true), /joins this plan after a change, by subscribing or moving to it, pays the new prices from then, unless the same subscription was on this plan earlier in that billing period\.$/)
@@ -24,6 +25,8 @@ test('the toast follows the server answer', () => {
   assert.equal(priceWriteToast({ effective: 'now' }), 'Price saved.')
   assert.equal(priceWriteToast({ effective: 'next_period' }), "Price saved, from each subscriber's next billing period.")
   assert.equal(priceWriteToast({ effective: 'next_period', removed: true }), "Price removed, from each subscriber's next billing period.")
+  assert.equal(priceWriteToast({ effective: 'from_now' }), 'Price saved. It counts from now.')
+  assert.equal(priceWriteToast({ effective: 'from_now', removed: true }), 'Price removed. It stops counting from now.')
 })
 
 test('removing a price says when it stops billing', () => {
@@ -34,6 +37,24 @@ test('removing a price says when it stops billing', () => {
   assert.match(priceRemoveSentence(true), /^From each subscriber's next billing period/)
   assert.match(priceRemoveSentence(true), /joins this plan after the removal, by subscribing or moving to it, doesn't pay this price, unless the same subscription was on this plan earlier in that billing period\./)
   assert.doesNotMatch(priceRemoveSentence(true), /midnight|later today|still pays|unless they were/)
+  // From now it promises only what happens: another matching price, or no bill.
+  assert.equal(priceRemoveSentence(true, 'from_now'),
+    "From now, its events go to another price of the plan that matches them, or aren't billed if none does. Events before now keep this price.")
+})
+
+// A from-now write that ties with a price waiting to be removed at the next
+// period: the page does not list that price, so the dialog names it and the
+// API call that removes it from now.
+test('a clash is a waiting removal only when the price it names is not on the page', () => {
+  const msg = 'Price hc_prc_dcc7s3jmajd could take the same events with the same number of labels, so neither would win.'
+  assert.deepEqual(waitingRemovalClash({ code: 'price_conflict', message: msg }, ['hc_prc_other']), { priceId: 'hc_prc_dcc7s3jmajd' })
+  // Listed: an ordinary clash, which the server's message explains.
+  assert.equal(waitingRemovalClash({ code: 'price_conflict', message: msg }, ['hc_prc_dcc7s3jmajd']), null)
+  assert.equal(waitingRemovalClash({ code: 'price_exists', message: msg }, []), null)
+  const c = waitingRemovalClashCopy('update', 'hc_pln_1', 'hc_prc_2')
+  assert.match(c.sentence, /^Nothing was updated: from now, a price this update adds and price hc_prc_2 /)
+  assert.match(c.sentence, /Choose “From each customer's next billing period”, or remove that price from now first\.$/)
+  assert.equal(c.call, 'DELETE /v1/plans/hc_pln_1/prices/hc_prc_2?effective=from_now')
 })
 
 test('quantities get thousands separators and stay exact', () => {

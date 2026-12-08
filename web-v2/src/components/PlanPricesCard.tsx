@@ -3,15 +3,20 @@ import { Link } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { Loader2, Pencil, Plus, Trash2 } from 'lucide-react'
-import { api, type Meter, type PlanDetail, type PlanPrice, type PriceWrite } from '@/lib/api'
+import { api, ApiError, type Meter, type PlanDetail, type PlanPrice, type PriceWrite } from '@/lib/api'
 import { showApiError } from '@/lib/formErrors'
 import { money, priceRate, unitScale } from '@/lib/priceDisplay'
 import { buildRateCard, rowMatches } from '@/lib/rateCard'
-import { planPricesNotice, priceRemoveSentence, priceWriteToast } from '@/lib/pricingCopy'
+import {
+  effectiveHint, newMeterFromNowSentence, planPricesNotice, priceDialogDescription, priceRemoveSentence, priceWriteToast,
+  waitingRemovalClash, type PriceEffective,
+} from '@/lib/pricingCopy'
 import { labelRowsToMatch, type LabelRow, type LabelRowError } from '@/lib/dimensionLabels'
 import { buildPriceShape } from '@/lib/priceShapeForm'
 import { PriceShapeFields, usePriceShape } from '@/components/PriceShapeFields'
 import { Combobox } from '@/components/Combobox'
+import { ClashCallout } from '@/components/ClashCallout'
+import { EffectiveChoice } from '@/components/EffectiveChoice'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -22,9 +27,10 @@ import {
 } from '@/components/ui/dialog'
 
 // PlanPricesCard lists a plan's usage prices (ADR-130) and adds, edits and
-// removes them. When a change applies is said before the operator saves:
-// at once on a plan no one has used, from each subscriber's next period
-// otherwise.
+// removes them. On a plan no one has used a change applies at once, and the
+// dialogs say so. On a used plan they ask when it counts: from each
+// customer's next billing period, the default, or from now (ADR-130 §4,
+// amendment 2026-12-08).
 //
 // A meter whose prices fit a grid reads as a rate card (lib/rateCard): an AI
 // plan's 125 prices are one row per model with a column per token type,
@@ -43,6 +49,21 @@ export function Labels({ match }: { match: Record<string, string> }) {
       ))}
     </div>
   )
+}
+
+// fromNow is what a write sends to count from now: nothing on a
+// plan no one has used, where it counts at once.
+function fromNow(plan: PlanDetail, e: PriceEffective): 'from_now' | undefined {
+  return plan.used && e === 'from_now' ? 'from_now' : undefined
+}
+
+// refusedFromNow handles a refused write: a change from now that clashes
+// with a price waiting to be removed sets clash, which the dialog shows with
+// what to do; any other refusal is a toast.
+function refusedFromNow(err: unknown, plan: PlanDetail, e: PriceEffective, setClash: (id: string | null) => void, title: string) {
+  const clash = fromNow(plan, e) && err instanceof ApiError ? waitingRemovalClash(err, plan.prices.map(p => p.id)) : null
+  if (clash) setClash(clash.priceId)
+  else showApiError(err, title)
 }
 
 export function PlanPricesCard({ plan, meters }: { plan: PlanDetail; meters: Meter[] }) {
@@ -240,9 +261,14 @@ function AddPriceDialog({ plan, meters, onClose, onSaved }: { plan: PlanDetail; 
   const setLabels: typeof setLabelsRaw = (v) => { setLabelErrors({}); setLabelsRaw(v) }
   const shape = usePriceShape()
   const [saving, setSaving] = useState(false)
+  const [effective, setEffective] = useState<PriceEffective>('next_period')
+  const [clash, setClash] = useState<string | null>(null)
+  const meter = meters.find(m => m.id === meterId)
+  const firstOnMeter = !!meterId && !plan.prices.some(p => p.meter_id === meterId)
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
+    setClash(null)
     // Both checks run, so every refusal shows at once.
     const read = labelRowsToMatch(labels)
     const built = buildPriceShape(shape)
@@ -251,9 +277,9 @@ function AddPriceDialog({ plan, meters, onClose, onSaved }: { plan: PlanDetail; 
     if ('errors' in read || 'error' in built) return
     setSaving(true)
     try {
-      onSaved(await api.addPlanPrice(plan.id, { meter_id: meterId, dimension_match: read.match, ...built.shape }))
+      onSaved(await api.addPlanPrice(plan.id, { meter_id: meterId, dimension_match: read.match, ...built.shape, effective: fromNow(plan, effective) }))
     } catch (err) {
-      showApiError(err, 'Failed to add price')
+      refusedFromNow(err, plan, effective, setClash, 'Failed to add price')
     } finally {
       setSaving(false)
     }
@@ -264,7 +290,7 @@ function AddPriceDialog({ plan, meters, onClose, onSaved }: { plan: PlanDetail; 
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Add price</DialogTitle>
-          <DialogDescription>{planPricesNotice(plan.used)}</DialogDescription>
+          <DialogDescription>{priceDialogDescription(plan.used)}</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} noValidate className="space-y-4">
           <div>
@@ -314,6 +340,16 @@ function AddPriceDialog({ plan, meters, onClose, onSaved }: { plan: PlanDetail; 
 
           <PriceShapeFields f={shape} currency={plan.currency} idPrefix="add-price" />
 
+          {plan.used && (
+            <div className="space-y-2">
+              <EffectiveChoice name="add-price-effective" value={effective} onChange={(v) => { setClash(null); setEffective(v) }} hint={(v) => effectiveHint('price', v)} />
+              {effective === 'from_now' && firstOnMeter && (
+                <p className="text-xs text-muted-foreground pl-6">{newMeterFromNowSentence(meter?.name ?? meterId)}</p>
+              )}
+            </div>
+          )}
+          {clash && <ClashCallout what="price" planId={plan.id} priceId={clash} />}
+
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
             <Button type="submit" disabled={saving || !meterId}>
@@ -329,17 +365,20 @@ function AddPriceDialog({ plan, meters, onClose, onSaved }: { plan: PlanDetail; 
 function EditPriceDialog({ plan, price, meter, onClose, onSaved, onRemove }: { plan: PlanDetail; price: PlanPrice; meter?: Meter; onClose: () => void; onSaved: (w: PriceWrite) => void; onRemove: () => void }) {
   const shape = usePriceShape(price)
   const [saving, setSaving] = useState(false)
+  const [effective, setEffective] = useState<PriceEffective>('next_period')
+  const [clash, setClash] = useState<string | null>(null)
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
+    setClash(null)
     const built = buildPriceShape(shape)
     shape.setError('error' in built ? built.error : null)
     if ('error' in built) return
     setSaving(true)
     try {
-      onSaved(await api.updatePlanPrice(plan.id, price.id, built.shape))
+      onSaved(await api.updatePlanPrice(plan.id, price.id, { ...built.shape, effective: fromNow(plan, effective) }))
     } catch (err) {
-      showApiError(err, 'Failed to change price')
+      refusedFromNow(err, plan, effective, setClash, 'Failed to change price')
     } finally {
       setSaving(false)
     }
@@ -350,7 +389,7 @@ function EditPriceDialog({ plan, price, meter, onClose, onSaved, onRemove }: { p
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Change price</DialogTitle>
-          <DialogDescription>{planPricesNotice(plan.used)}</DialogDescription>
+          <DialogDescription>{priceDialogDescription(plan.used)}</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} noValidate className="space-y-4">
           <div className="bg-muted rounded-lg px-4 py-3 space-y-1">
@@ -359,6 +398,10 @@ function EditPriceDialog({ plan, price, meter, onClose, onSaved, onRemove }: { p
             <p className="text-xs text-muted-foreground">The meter and labels can't change. For other events, add another price.</p>
           </div>
           <PriceShapeFields f={shape} currency={plan.currency} idPrefix="edit-price" />
+          {plan.used && (
+            <EffectiveChoice name="edit-price-effective" value={effective} onChange={(v) => { setClash(null); setEffective(v) }} hint={(v) => effectiveHint('price', v)} />
+          )}
+          {clash && <ClashCallout what="price" planId={plan.id} priceId={clash} />}
           <DialogFooter>
             {/* The rate card's cells have no remove icon; removing starts here. */}
             <Button type="button" variant="ghost" className="sm:mr-auto text-destructive hover:text-destructive" onClick={onRemove}>Remove price</Button>
@@ -375,11 +418,12 @@ function EditPriceDialog({ plan, price, meter, onClose, onSaved, onRemove }: { p
 
 function RemovePriceDialog({ plan, price, meter, onClose, onRemoved }: { plan: PlanDetail; price: PlanPrice; meter?: Meter; onClose: () => void; onRemoved: (w: PriceWrite) => void }) {
   const [removing, setRemoving] = useState(false)
+  const [effective, setEffective] = useState<PriceEffective>('next_period')
 
   const confirm = async () => {
     setRemoving(true)
     try {
-      onRemoved(await api.removePlanPrice(plan.id, price.id))
+      onRemoved(await api.removePlanPrice(plan.id, price.id, fromNow(plan, effective)))
     } catch (err) {
       showApiError(err, 'Failed to remove price')
       setRemoving(false)
@@ -396,7 +440,8 @@ function RemovePriceDialog({ plan, price, meter, onClose, onRemoved }: { plan: P
           </DialogDescription>
         </DialogHeader>
         <Labels match={price.dimension_match} />
-        <p className="text-sm text-muted-foreground">{priceRemoveSentence(plan.used)}</p>
+        {plan.used && <EffectiveChoice name="remove-price-effective" value={effective} onChange={setEffective} disabled={removing} />}
+        <p className="text-sm text-muted-foreground">{priceRemoveSentence(plan.used, effective)}</p>
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
           <Button type="button" variant="destructive" onClick={confirm} disabled={removing}>
