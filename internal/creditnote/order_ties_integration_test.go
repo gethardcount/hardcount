@@ -70,17 +70,12 @@ func TestCreditNoteLineItems_ATieOnCreatedAtSortsByID(t *testing.T) {
 		{Description: "first", Quantity: 1, UnitAmountCents: 1000, AmountCents: 1000},
 		{Description: "second", Quantity: 1, UnitAmountCents: 1000, AmountCents: 1000},
 	}
-	cn, err := r.store.CreateUnderInvoiceLock(r.ctx, r.tenantID, r.invoices[0], lines, func(*sql.Tx, []domain.CreditNote) (domain.CreditNote, error) {
-		return domain.CreditNote{
-			InvoiceID: r.invoices[0], CustomerID: r.custID, CreditNoteNumber: "CN-LINE-TIES",
-			Status: domain.CreditNoteDraft, Reason: "order_change",
-			SubtotalCents: 2000, TotalCents: 2000, CreditAmountCents: 2000, Currency: "USD",
-			RefundStatus: domain.RefundNone,
-		}, nil
-	})
-	if err != nil {
-		t.Fatalf("create credit note: %v", err)
-	}
+	cn := creditnote.CreateForTest(r.ctx, t, r.store, r.tenantID, domain.CreditNote{
+		InvoiceID: r.invoices[0], CustomerID: r.custID, CreditNoteNumber: "CN-LINE-TIES",
+		Status: domain.CreditNoteDraft, Reason: "order_change",
+		SubtotalCents: 2000, TotalCents: 2000, CreditAmountCents: 2000, Currency: "USD",
+		RefundStatus: domain.RefundNone,
+	}, lines...)
 	items, err := r.store.ListLineItems(r.ctx, r.tenantID, cn.ID)
 	if err != nil || len(items) != 2 {
 		t.Fatalf("ListLineItems: %d lines, %v; want 2", len(items), err)
@@ -114,15 +109,12 @@ func TestRefundLookups_ATieOnCreatedAtSortsByID(t *testing.T) {
 	noteOn := map[string]string{} // credit note id → its invoice
 	var ids []string
 	for i, inv := range r.invoices {
-		cn, err := r.store.Create(r.ctx, r.tenantID, domain.CreditNote{
+		cn := creditnote.CreateForTest(r.ctx, t, r.store, r.tenantID, domain.CreditNote{
 			InvoiceID: inv, CustomerID: r.custID, CreditNoteNumber: []string{"CN-REFUND-TIES-1", "CN-REFUND-TIES-2"}[i],
 			Status: domain.CreditNoteIssued, Reason: "fraudulent",
 			SubtotalCents: 5000, TotalCents: 5000, RefundAmountCents: 5000, Currency: "USD",
 			RefundStatus: domain.RefundNone,
 		})
-		if err != nil {
-			t.Fatalf("create credit note: %v", err)
-		}
 		if err := r.store.UpdateRefundStatus(r.ctx, r.tenantID, cn.ID, domain.RefundPending, refundID); err != nil {
 			t.Fatalf("stamp the refund id: %v", err)
 		}

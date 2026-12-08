@@ -95,16 +95,13 @@ func (f *reversalFixture) invoiceWith(num, provider string, taxCents int64, calc
 // the store's issue statement, returning the row as stored.
 func (f *reversalFixture) issue(num string, inv domain.Invoice, totalCents int64) domain.CreditNote {
 	f.t.Helper()
-	cn, err := f.notes.Create(f.ctx, f.tenantID, domain.CreditNote{
+	cn := creditnote.CreateForTest(f.ctx, f.t, f.notes, f.tenantID, domain.CreditNote{
 		InvoiceID: inv.ID, CustomerID: f.custID, CreditNoteNumber: num,
 		Status: domain.CreditNoteDraft, Reason: "fraudulent",
 		SubtotalCents: totalCents, TotalCents: totalCents,
 		Currency: "USD", RefundStatus: domain.RefundNone,
 	})
-	if err != nil {
-		f.t.Fatalf("create credit note %s: %v", num, err)
-	}
-	won, err := f.notes.TransitionStatus(f.ctx, f.tenantID, cn.ID, domain.CreditNoteDraft, domain.CreditNoteIssued)
+	won, err := creditnote.TransitionForTest(f.ctx, f.notes, f.tenantID, cn.ID, domain.CreditNoteDraft, domain.CreditNoteIssued)
 	if err != nil || !won {
 		f.t.Fatalf("issue %s: won=%v err=%v", num, won, err)
 	}
@@ -232,15 +229,12 @@ func TestIssue_MarksTheTaxReversalOwed_InTheIssueStatement(t *testing.T) {
 
 	t.Run("a draft that is voided, not issued: not marked", func(t *testing.T) {
 		inv := f.invoice("INV-MARK-6", "stripe_tax", 1000, "tx_upstream_6")
-		cn, err := f.notes.Create(f.ctx, f.tenantID, domain.CreditNote{
+		cn := creditnote.CreateForTest(f.ctx, t, f.notes, f.tenantID, domain.CreditNote{
 			InvoiceID: inv.ID, CustomerID: f.custID, CreditNoteNumber: "CN-MARK-6",
 			Status: domain.CreditNoteDraft, Reason: "fraudulent",
 			SubtotalCents: 5500, TotalCents: 5500, Currency: "USD", RefundStatus: domain.RefundNone,
 		})
-		if err != nil {
-			t.Fatalf("create draft: %v", err)
-		}
-		if won, err := f.notes.TransitionStatus(f.ctx, f.tenantID, cn.ID, domain.CreditNoteDraft, domain.CreditNoteVoided); err != nil || !won {
+		if won, err := creditnote.TransitionForTest(f.ctx, f.notes, f.tenantID, cn.ID, domain.CreditNoteDraft, domain.CreditNoteVoided); err != nil || !won {
 			t.Fatalf("void the draft: won=%v err=%v", won, err)
 		}
 		if f.note(cn.ID).TaxReversalPending {

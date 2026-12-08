@@ -29,7 +29,7 @@ Everything below is in your Postgres database. Besides it, Hardcount keeps only 
 | Card details | `payment_methods`: brand, last 4 digits, expiry month and year, Stripe fingerprint and ID; `invoices.payment_card_brand`, `.payment_card_last4` | Plain | Dashboard, API |
 | Invoice contents | `invoices`, `invoice_line_items`, `credit_notes` | Plain | Invoice CSV export, PDFs, emails, outbound webhooks |
 | Usage events | `usage_events`, with your `properties` JSON | Plain | Usage CSV export |
-| IP addresses | `audit_log.ip_address`, `dashboard_sessions.ip` (with the browser's user agent) | Plain | The access log (one line per request), sign-in log lines, traces (with the user agent), the Compose stack's nginx log (with the user agent) |
+| IP addresses | `audit_log.ip_address`, `dashboard_sessions.ip` | Plain | The access log (one line per request), sign-in log lines, traces (with the user agent), the Compose stack's nginx log (with the user agent) |
 | Dashboard users' emails | `users.email`, `member_invitations.email` | Plain | Audit log display (joined when read, not stored there), email queue (plain), server log |
 | Passwords | `users.password_hash` | bcrypt, cost 12 | Nowhere |
 | Sign-in cookie | `dashboard_sessions.id_hash` | SHA-256 | The browser holds the raw value in an `HttpOnly`, `SameSite=Lax` cookie, `Secure` in staging and production |

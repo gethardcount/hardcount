@@ -44,15 +44,12 @@ func TestCreditNote_RecordedAt_DualStamp(t *testing.T) {
 
 	at := time.Date(2027, 6, 1, 12, 0, 0, 0, time.UTC)
 
-	cn, err := cnStore.Create(clock.WithEffectiveNow(base, at), tenantID, domain.CreditNote{
+	cn := creditnote.CreateForTest(clock.WithEffectiveNow(base, at), t, cnStore, tenantID, domain.CreditNote{
 		InvoiceID: inv.ID, CustomerID: cust.ID, CreditNoteNumber: "CN-REC-1",
 		Status: domain.CreditNoteDraft, Reason: "billing error",
 		SubtotalCents: 100, TotalCents: 100, CreditAmountCents: 100,
 		Currency: "USD", RefundStatus: domain.RefundNone,
 	})
-	if err != nil {
-		t.Fatalf("create cn: %v", err)
-	}
 
 	if !cn.CreatedAt.Equal(at) {
 		t.Errorf("created_at = %s, want the bound instant %s", cn.CreatedAt, at)

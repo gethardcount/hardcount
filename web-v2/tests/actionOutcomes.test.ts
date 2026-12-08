@@ -119,7 +119,7 @@ test('new invoice: Save & send on a server without email says the invoice was fi
 
 test('email not configured: recognised by its code', () => {
   assert.equal(isEmailNotConfigured({ code: 'email_not_configured', status: 409 }), true)
-  assert.equal(isEmailNotConfigured({ code: 'no_email_on_file' }), false)
+  assert.equal(isEmailNotConfigured({ code: 'invoice_not_sendable', status: 409 }), false)
   assert.equal(isEmailNotConfigured(new Error('x')), false)
   assert.equal(isEmailNotConfigured(null), false)
 })

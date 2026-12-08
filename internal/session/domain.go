@@ -36,7 +36,6 @@ type Session struct {
 	CreatedAt time.Time
 	ExpiresAt time.Time
 	RevokedAt *time.Time
-	UserAgent string
 	IP        string
 }
 

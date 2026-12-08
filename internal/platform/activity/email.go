@@ -29,16 +29,6 @@ func EmailName(emailType string) (string, bool) {
 	return n, ok
 }
 
-// EmailTypes lists the email types that have a name, for tests that range
-// over every one.
-func EmailTypes() []string {
-	out := make([]string, 0, len(emailNames))
-	for t := range emailNames {
-		out = append(out, t)
-	}
-	return out
-}
-
 // The SendFailure constants are the email send failures that an outcome can
 // name in plain words. The email adapter classifies an outbox row's error
 // into one of them.

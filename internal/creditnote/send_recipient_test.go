@@ -16,7 +16,7 @@ import (
 func TestCreditNoteSend_RefusesNonBareRecipient(t *testing.T) {
 	ctx := context.Background()
 	store := newMemStore()
-	cn, err := store.Create(ctx, "t1", domain.CreditNote{
+	cn, err := store.insert(ctx, "t1", domain.CreditNote{
 		InvoiceID: "inv_1", CustomerID: "cus_1", CreditNoteNumber: "CN-TO-1",
 		Status: domain.CreditNoteIssued, Reason: "duplicate", SubtotalCents: 5400,
 		TotalCents: 5400, Currency: "USD", RefundStatus: domain.RefundNone,

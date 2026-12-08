@@ -341,7 +341,8 @@ func genExclusiveShares(r *rand.Rand) (total int64, nums []int64, den int64) {
 		nums[i] = amt * ppm
 		base += amt
 	}
-	return money.RoundHalfToEven(base*ppm, den), nums, den
+	total, _ = money.MulDivRoundHalfToEven(base, ppm, den) // at most 8×10^5 × 3×10^5: it fits
+	return total, nums, den
 }
 
 // TestProperty_Apportion_ConservesTheTotal restates the conservation guarantee

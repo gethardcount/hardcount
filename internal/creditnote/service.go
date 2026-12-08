@@ -763,7 +763,7 @@ type CommitReliefInput struct {
 }
 
 // topupNoteCash is the telescoping anchor (ADR-080, panel-settled):
-// f(k) = RoundHalfToEven(grossPaid × k, granted). A relief retiring r
+// f(k) = grossPaid × k / granted, rounded half to even. A relief retiring r
 // credits refunds f(K+r) − f(K), so ANY partial sequence sums to exactly
 // f(K_final) ≤ f(granted) = grossPaid — per-slice independent rounding
 // would over-refund (grossPaid=2, granted=3, three 1-credit slices: naive

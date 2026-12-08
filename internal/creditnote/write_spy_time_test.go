@@ -93,7 +93,7 @@ func spiedWrites() []spiedWrite {
 		}},
 		{"a credit note's email", 1, func(t *testing.T, ctx context.Context) []time.Time {
 			store := newMemStore()
-			cn, err := store.Create(clock.WithEffectiveNow(context.Background(), cnDecidedAt.Add(-48*time.Hour)), "t1", domain.CreditNote{
+			cn, err := store.insert(clock.WithEffectiveNow(context.Background(), cnDecidedAt.Add(-48*time.Hour)), "t1", domain.CreditNote{
 				InvoiceID: "inv_1", CustomerID: "cus_1", CreditNoteNumber: "CN-1", Status: domain.CreditNoteIssued,
 				Reason: "duplicate", SubtotalCents: 5400, TotalCents: 5400, Currency: "USD", RefundStatus: domain.RefundNone,
 			})

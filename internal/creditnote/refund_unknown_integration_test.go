@@ -111,15 +111,12 @@ func TestRefundUnknown_RealStore(t *testing.T) {
 	seedCardRefund := func(t *testing.T, suffix string, status domain.RefundStatus, refundID string) domain.CreditNote {
 		t.Helper()
 		cust, inv := seedInvoiceForCN(t, db, tenantID, suffix, domain.InvoicePaid, domain.PaymentSucceeded, "pi_"+suffix)
-		cn, err := store.Create(ctx, tenantID, domain.CreditNote{
+		cn := creditnote.CreateForTest(ctx, t, store, tenantID, domain.CreditNote{
 			InvoiceID: inv.ID, CustomerID: cust.ID, CreditNoteNumber: "CN-" + suffix,
 			Status: domain.CreditNoteIssued, Reason: "fraudulent",
 			SubtotalCents: 5000, TotalCents: 5000, RefundAmountCents: 5000,
 			Currency: "USD", RefundStatus: domain.RefundNone,
 		})
-		if err != nil {
-			t.Fatalf("seed credit note: %v", err)
-		}
 		if status != domain.RefundNone {
 			if err := store.UpdateRefundStatus(ctx, tenantID, cn.ID, status, refundID); err != nil {
 				t.Fatalf("stamp refund leg: %v", err)

@@ -2,7 +2,6 @@ package creditnote_test
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 	"time"
 
@@ -48,24 +47,18 @@ func TestList_CustomerIDFilter(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create invoice %s: %v", invNum, err)
 		}
-		_, err = cnStore.CreateUnderInvoiceLock(ctx, tenantID, inv.ID, nil,
-			func(*sql.Tx, []domain.CreditNote) (domain.CreditNote, error) {
-				return domain.CreditNote{
-					InvoiceID:         inv.ID,
-					CustomerID:        cust.ID,
-					CreditNoteNumber:  cnNum,
-					Status:            domain.CreditNoteIssued,
-					Reason:            "filter fixture",
-					SubtotalCents:     1000,
-					TotalCents:        1000,
-					CreditAmountCents: 1000,
-					Currency:          "USD",
-					RefundStatus:      domain.RefundNone,
-				}, nil
-			})
-		if err != nil {
-			t.Fatalf("create CN %s: %v", cnNum, err)
-		}
+		creditnote.CreateForTest(ctx, t, cnStore, tenantID, domain.CreditNote{
+			InvoiceID:         inv.ID,
+			CustomerID:        cust.ID,
+			CreditNoteNumber:  cnNum,
+			Status:            domain.CreditNoteIssued,
+			Reason:            "filter fixture",
+			SubtotalCents:     1000,
+			TotalCents:        1000,
+			CreditAmountCents: 1000,
+			Currency:          "USD",
+			RefundStatus:      domain.RefundNone,
+		})
 		return cust.ID
 	}
 

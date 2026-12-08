@@ -2,7 +2,6 @@ package creditnote_test
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"testing"
 	"time"
@@ -71,26 +70,20 @@ func TestStats_CountsEveryNoteAndKeepsCurrenciesApart(t *testing.T) {
 	mkNote := func(inv domain.Invoice, status domain.CreditNoteStatus, refundStatus domain.RefundStatus, refund, credit, oob int64) {
 		t.Helper()
 		seq++
-		_, err := cnStore.CreateUnderInvoiceLock(ctx, tenantID, inv.ID, nil,
-			func(*sql.Tx, []domain.CreditNote) (domain.CreditNote, error) {
-				return domain.CreditNote{
-					InvoiceID:            inv.ID,
-					CustomerID:           cust.ID,
-					CreditNoteNumber:     fmt.Sprintf("CN-STATS-%04d", seq),
-					Status:               status,
-					Reason:               "stats fixture",
-					SubtotalCents:        refund + credit + oob,
-					TotalCents:           refund + credit + oob,
-					RefundAmountCents:    refund,
-					CreditAmountCents:    credit,
-					OutOfBandAmountCents: oob,
-					Currency:             inv.Currency,
-					RefundStatus:         refundStatus,
-				}, nil
-			})
-		if err != nil {
-			t.Fatalf("create note %d: %v", seq, err)
-		}
+		creditnote.CreateForTest(ctx, t, cnStore, tenantID, domain.CreditNote{
+			InvoiceID:            inv.ID,
+			CustomerID:           cust.ID,
+			CreditNoteNumber:     fmt.Sprintf("CN-STATS-%04d", seq),
+			Status:               status,
+			Reason:               "stats fixture",
+			SubtotalCents:        refund + credit + oob,
+			TotalCents:           refund + credit + oob,
+			RefundAmountCents:    refund,
+			CreditAmountCents:    credit,
+			OutOfBandAmountCents: oob,
+			Currency:             inv.Currency,
+			RefundStatus:         refundStatus,
+		})
 	}
 
 	// USD, issued: one of each refund outcome, a balance credit, an

@@ -111,7 +111,7 @@ negative/NaN, document dollars-float→micros rounding.
 
 **D5. No rate-table import in phase 1** (trigger: first operator with >10 models).
 When it lands: file upload only (never live-URL fetch), unit
-normalization explicit, keys translated through canonicalModel with
+normalization explicit, keys translated through lookupFamily with
 unmapped ids surfaced, preview-diff, operator rows always win.
 
 **D6. One margin surface.** `GET /v1/customers/{id}/margin?from&to`

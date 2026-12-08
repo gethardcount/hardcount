@@ -89,10 +89,10 @@ func TestMapPayload_HappyPath(t *testing.T) {
 	}
 }
 
-// TestCanonicalModel pins the model-normalization table (ADR-044): real
+// TestLookupFamily pins the model-normalization table (ADR-044): real
 // LiteLLM model strings (dated snapshots, provider-prefixed, aliases) resolve
 // to the recipe family token; unknown models resolve to "" (caller keeps raw).
-func TestCanonicalModel(t *testing.T) {
+func TestLookupFamily(t *testing.T) {
 	cases := map[string]string{
 		"claude-3-5-sonnet-20241022":         "claude-3.5-sonnet",
 		"claude-3-5-sonnet-20240620":         "claude-3.5-sonnet",
@@ -124,8 +124,8 @@ func TestCanonicalModel(t *testing.T) {
 		"azure_ai/gpt-4o":                      "gpt-4o", // Foundry prefix stripped (2026-10-22)
 	}
 	for raw, want := range cases {
-		if got := canonicalModel(raw); got != want {
-			t.Errorf("canonicalModel(%q) = %q, want %q", raw, got, want)
+		if got, _ := lookupFamily(raw); got.recipeToken != want {
+			t.Errorf("lookupFamily(%q) = %q, want %q", raw, got.recipeToken, want)
 		}
 	}
 }

@@ -26,15 +26,6 @@ func CreditNoteReason(reason string) string {
 	return reason
 }
 
-// CreditNoteReasonCodes lists the coded reasons, for tests.
-func CreditNoteReasonCodes() []string {
-	out := make([]string, 0, len(creditNoteReasons))
-	for c := range creditNoteReasons {
-		out = append(out, c)
-	}
-	return out
-}
-
 // RefundParts says where a credit note's total went. It returns each part
 // that is not zero as a meta segment.
 func RefundParts(refundCents, creditCents, outOfBandCents int64, currency string) []Segment {

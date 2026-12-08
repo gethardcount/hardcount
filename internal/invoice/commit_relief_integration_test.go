@@ -348,7 +348,7 @@ func TestCommitRelief_ConcurrentDrawdown(t *testing.T) {
 	}
 	// Whichever order won, the relief cash must equal the f-slice of the
 	// credits it retired: relief-first → f(10000)=9000; drain-first →
-	// f(6000)... but K=0 either way, so total = RoundHalfToEven(9000*r,10000).
+	// f(6000)... but K=0 either way, so total = 9000×r/10000, rounded half to even.
 	wantCash := reliefCN.CommitRetiredCents * 9000 / 10000 // exact for these round numbers
 	if reliefCN.TotalCents != wantCash {
 		t.Fatalf("relief cash %d does not match retired slice %d (want %d)", reliefCN.TotalCents, reliefCN.CommitRetiredCents, wantCash)

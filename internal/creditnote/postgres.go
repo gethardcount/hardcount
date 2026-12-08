@@ -75,58 +75,16 @@ func (s *PostgresStore) cnScanDest(cn *domain.CreditNote, metaJSON *[]byte) []an
 	}
 }
 
-func (s *PostgresStore) Create(ctx context.Context, tenantID string, cn domain.CreditNote) (domain.CreditNote, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return domain.CreditNote{}, err
-	}
-	defer postgres.Rollback(tx)
-
-	created, err := s.insertCreditNoteTx(ctx, tx, tenantID, cn)
-	if err != nil {
-		return domain.CreditNote{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return domain.CreditNote{}, err
-	}
-	return created, nil
-}
-
-// CreateUnderInvoiceLock serializes credit-note creation per invoice. It takes
-// a transaction-scoped advisory lock keyed on (tenant, invoice), lists the
-// invoice's existing credit notes inside the same transaction, hands them to
-// `build` (which runs the over-credit / over-refund cap checks and returns the
-// credit note to insert), and inserts the note PLUS its line items — all in
-// the one transaction. A concurrent create for the same invoice blocks on the
-// lock until this transaction commits, then sees this credit note in its own
-// list, so the caps can't be bypassed by a time-of-check/time-of-use race.
-// The lock releases automatically on commit. Lines commit with the header or
-// not at all.
-func (s *PostgresStore) CreateUnderInvoiceLock(ctx context.Context, tenantID, invoiceID string, lines []domain.CreditNoteLineItem, build func(tx *sql.Tx, existing []domain.CreditNote) (domain.CreditNote, error)) (domain.CreditNote, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return domain.CreditNote{}, err
-	}
-	defer postgres.Rollback(tx)
-
-	created, err := s.createUnderInvoiceLockInTx(ctx, tx, tenantID, invoiceID, lines, build)
-	if err != nil {
-		return domain.CreditNote{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return domain.CreditNote{}, err
-	}
-	return created, nil
-}
-
-// CreateUnderInvoiceLockTxAudited is CreateUnderInvoiceLock on the CALLER's
-// transaction (coordinator-owned *sql.Tx, ADR-056), so the credit note and its
-// lines commit with the caller's other writes; the caller owns
-// Begin/Commit/Rollback, and the per-invoice advisory lock releases when it
-// commits. emit is the ADR-090 in-tx emission: the create row rides the
-// caller's tx, exactly as the credit note itself does — so the own-tx and
-// caller-tx create paths carry the same evidence (the own-tx/caller-tx
-// divergence ADR-090 §3 closed for grants), and an emission failure rolls the
+// CreateUnderInvoiceLockTxAudited creates a credit note and its lines on the
+// CALLER's transaction (coordinator-owned *sql.Tx, ADR-056), serialized per
+// invoice. It takes the per-invoice advisory lock, lists the invoice's
+// existing credit notes on tx, hands them to build (which runs the
+// over-credit and over-refund cap checks and returns the note to insert),
+// and inserts the note and its lines. A concurrent create for the same
+// invoice waits on the lock until this transaction commits, then sees this
+// note in its own list, so the caps cannot be raced. The caller owns
+// Begin/Commit/Rollback, and the lock releases when it commits. emit writes
+// the create's audit row on tx (ADR-090), so an emission failure rolls the
 // caller's whole change back.
 func (s *PostgresStore) CreateUnderInvoiceLockTxAudited(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, lines []domain.CreditNoteLineItem, build func(tx *sql.Tx, existing []domain.CreditNote) (domain.CreditNote, error), emit func(tx *sql.Tx, created domain.CreditNote) error) (domain.CreditNote, error) {
 	created, err := s.createUnderInvoiceLockInTx(ctx, tx, tenantID, invoiceID, lines, build)
@@ -204,7 +162,7 @@ func (s *PostgresStore) createUnderInvoiceLockInTx(ctx context.Context, tx *sql.
 	return created, nil
 }
 
-// CreateUnderInvoiceLockDynamicTx is CreateUnderInvoiceLockTx for a note
+// CreateUnderInvoiceLockDynamicTx is CreateUnderInvoiceLockTxAudited for a note
 // whose amounts depend on state read under locks build takes: a note on a
 // top-up takes the customer's credit lock and the grant's row to work out
 // the credit it takes back. It takes the per-invoice credit-note lock and the
@@ -288,7 +246,7 @@ func (s *PostgresStore) insertCreditNoteTx(ctx context.Context, tx *sql.Tx, tena
 }
 
 // listByInvoiceTx lists every credit note for an invoice inside the caller's
-// transaction (used under the advisory lock in CreateUnderInvoiceLock). Mirrors
+// transaction (used under the per-invoice advisory lock). Mirrors
 // List's column projection.
 func (s *PostgresStore) listByInvoiceTx(ctx context.Context, tx *sql.Tx, invoiceID string) ([]domain.CreditNote, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT `+cnReadCols+`
@@ -554,29 +512,10 @@ func (s *PostgresStore) BeginTx(ctx context.Context, tenantID string) (*sql.Tx, 
 	return s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 }
 
-// TransitionStatus atomically flips a credit note from `from` to `to` only if
-// it is currently in `from`, on its own transaction, returning whether this
-// call won the transition.
-func (s *PostgresStore) TransitionStatus(ctx context.Context, tenantID, id string, from, to domain.CreditNoteStatus) (bool, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return false, err
-	}
-	defer postgres.Rollback(tx)
-
-	won, err := s.TransitionStatusTx(ctx, tx, tenantID, id, from, to)
-	if err != nil {
-		return false, err
-	}
-	if err := tx.Commit(); err != nil {
-		return false, err
-	}
-	return won, nil
-}
-
-// TransitionStatusTx is TransitionStatus on the caller's coordinator tx: the
-// compare-and-swap runs but is NOT committed here, so the caller folds the
-// status flip and its other writes into one atomic commit. Exactly one
+// TransitionStatusTx flips a credit note from `from` to `to` only if it is
+// currently in `from`, on the caller's coordinator tx, and reports whether
+// this call won. The compare-and-swap is NOT committed here, so the caller
+// folds the status flip and its other writes into one commit. Exactly one
 // caller gets won=true.
 func (s *PostgresStore) TransitionStatusTx(ctx context.Context, tx *sql.Tx, tenantID, id string, from, to domain.CreditNoteStatus) (bool, error) {
 	now := clock.Now(ctx)
@@ -638,8 +577,8 @@ func (s *PostgresStore) TransitionStatusTx(ctx context.Context, tx *sql.Tx, tena
 
 // stampIssuedPartiesTx copies what the credit note prints about its buyer
 // and its seller onto the row, on the transaction that issues it (ADR-109).
-// TransitionStatusTx is the only writer of status='issued' (TransitionStatus
-// wraps it), so every issue path stamps. The copy is taken from the live
+// TransitionStatusTx is the only writer of status='issued', so every issue
+// path stamps. The copy is taken from the live
 // customer and company rows at issue, not from the invoice's copy. A customer
 // the transaction cannot see fails the issue instead of writing an empty copy.
 func (s *PostgresStore) stampIssuedPartiesTx(ctx context.Context, tx *sql.Tx, id, customerID string) error {
@@ -676,14 +615,6 @@ func (s *PostgresStore) stampIssuedPartiesTx(ctx context.Context, tx *sql.Tx, id
 	}
 	return nil
 }
-
-// UpdateStatus (an UNGUARDED status write: `UPDATE … WHERE id=$1`, no
-// from-status predicate) was DELETED with the ADR-090 void emission. It was
-// the second status writer alongside TransitionStatus's CAS, and its only
-// caller (Service.Void) now goes through TransitionStatusAudited: an audit row
-// may only evidence a flip that provably happened, which a blind write cannot
-// prove. Re-adding an unguarded writer here re-opens both the fabricated-row
-// class and the read-then-blind-write race Void carried (see Service.Void).
 
 // SetTaxTransaction persists the upstream reversal transaction id (Stripe:
 // tx_xxx) returned by the tax provider, and clears tax_reversal_pending in the
@@ -1042,9 +973,9 @@ func (s *PostgresStore) ListPendingCreditNoteTaxReversal(ctx context.Context, ba
 	return notes, rows.Err()
 }
 
-// insertLineItemTx writes one line item inside the caller's transaction —
-// only ever called from CreateUnderInvoiceLock so a line can't exist without
-// its committed header (and vice versa).
+// insertLineItemTx writes one line item inside the caller's transaction, with
+// its header, so a line can't exist without its committed header (and vice
+// versa).
 func (s *PostgresStore) insertLineItemTx(ctx context.Context, tx *sql.Tx, tenantID string, item domain.CreditNoteLineItem) (domain.CreditNoteLineItem, error) {
 	id := postgres.NewID("hc_cnli")
 	now := clock.Now(ctx)

@@ -377,14 +377,6 @@ func lookupFamily(raw string) (modelFamily, bool) {
 	return best, found
 }
 
-// canonicalModel resolves a raw LiteLLM model string to its canonical recipe
-// family token, or "" if no known family matches (caller keeps the raw string
-// and logs loudly — we never invent a family, which would mis-price).
-func canonicalModel(raw string) string {
-	f, _ := lookupFamily(raw)
-	return f.recipeToken
-}
-
 // MapPayload converts a single LiteLLM StandardLoggingPayload into the
 // call's usage events.
 //

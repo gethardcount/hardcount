@@ -187,7 +187,7 @@ func TestRetryRefund_UnknownAfterADeadRefund(t *testing.T) {
 		}
 		return n
 	}
-	cn, err := store.Create(context.Background(), "t1", domain.CreditNote{
+	cn, err := store.insert(context.Background(), "t1", domain.CreditNote{
 		TenantID: "t1", InvoiceID: "inv_paid", CustomerID: "cus_1",
 		CreditNoteNumber: "CN-DEAD-THEN-UNKNOWN", Status: domain.CreditNoteIssued,
 		Reason: "retry", SubtotalCents: 5000, TotalCents: 5000,
@@ -337,7 +337,7 @@ func TestRefund_RequestEndsDuringTheStripeCall(t *testing.T) {
 	t.Run("Retry refund on a failed note records unknown and keeps the key", func(t *testing.T) {
 		t.Parallel()
 		svc, store, _, refunder := setupRefundSvc(t)
-		cn, err := store.Create(context.Background(), "t1", domain.CreditNote{
+		cn, err := store.insert(context.Background(), "t1", domain.CreditNote{
 			TenantID: "t1", InvoiceID: "inv_paid", CustomerID: "cus_1",
 			CreditNoteNumber: "CN-RETRY-DEADLINE", Status: domain.CreditNoteIssued,
 			Reason: "retry", SubtotalCents: 5000, TotalCents: 5000,
@@ -368,7 +368,7 @@ func TestRefund_RequestEndsDuringTheStripeCall(t *testing.T) {
 	t.Run("Retry refund records a refund Stripe made just before the request ended", func(t *testing.T) {
 		t.Parallel()
 		svc, store, _, refunder := setupRefundSvc(t)
-		cn, err := store.Create(context.Background(), "t1", domain.CreditNote{
+		cn, err := store.insert(context.Background(), "t1", domain.CreditNote{
 			TenantID: "t1", InvoiceID: "inv_paid", CustomerID: "cus_1",
 			CreditNoteNumber: "CN-RETRY-LATE-ANSWER", Status: domain.CreditNoteIssued,
 			Reason: "retry", SubtotalCents: 5000, TotalCents: 5000,
@@ -407,7 +407,7 @@ func (ctxAudit) LogInTx(ctx context.Context, _ *sql.Tx, _ audit.Entry) error { r
 // crashed or lost its write before recording the answer.
 func seedIssuedNoneRefund(t *testing.T, store *memStore) domain.CreditNote {
 	t.Helper()
-	cn, err := store.Create(context.Background(), "t1", domain.CreditNote{
+	cn, err := store.insert(context.Background(), "t1", domain.CreditNote{
 		TenantID: "t1", InvoiceID: "inv_paid", CustomerID: "cus_1",
 		CreditNoteNumber: "CN-NONE", Status: domain.CreditNoteIssued,
 		Reason: "fraudulent", SubtotalCents: 5000, TotalCents: 5000,

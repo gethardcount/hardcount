@@ -214,7 +214,7 @@ var maxInt64Decimal = decimal.NewFromInt(math.MaxInt64)
 // the line is rounded once.
 //
 // Rounding is half-to-even (banker's rounding) at the cent. The engine uses
-// the same convention elsewhere (money.RoundHalfToEven), and it is the IEEE
+// the same convention elsewhere (money.MulDivRoundHalfToEven), and it is the IEEE
 // 754 default. It keeps systematic bias low on bulk invoices.
 func ComputeAmountCents(rule PriceShape, quantity decimal.Decimal) (int64, error) {
 	if quantity.IsNegative() || rule.UnitAmountCents.IsNegative() {

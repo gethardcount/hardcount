@@ -48,10 +48,6 @@ func (c *capturingWebhookStore) IngestEvent(_ context.Context, _ string, e domai
 	return e, true, nil
 }
 
-func (c *capturingWebhookStore) ListByInvoice(context.Context, string, string) ([]domain.StripeWebhookEvent, error) {
-	return nil, nil
-}
-
 // disputeObject is a Stripe Dispute as data.object carries it
 // (https://docs.stripe.com/api/disputes/object): its own metadata is empty,
 // and it names the disputed payment in payment_intent.

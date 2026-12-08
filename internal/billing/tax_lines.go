@@ -273,9 +273,10 @@ func keepEnteredAmounts(inv domain.Invoice, computed, stored []domain.InvoiceLin
 // group's tax (and, with tax included, its net) is split across the members
 // in proportion to their amounts, and the absorber (the group's first line)
 // takes the remainder. This is the split releases before v0.11.0 stored on a
-// proration invoice when they created it (creditTax = RoundHalfToEven(T ×
-// credit / net), chargeTax = T − creditTax, where T is the tax on the net),
-// so a tax retry of such a stored draft keeps its per-line split to the cent.
+// proration invoice when they created it (creditTax = T × credit / net
+// rounded half to even, chargeTax = T − creditTax, where T is the tax on the
+// net), so a tax retry of such a stored draft keeps its per-line split to the
+// cent.
 //
 // Each member's share is worked in 128 bits, and a member's or the
 // absorber's share that does not fit int64 returns ErrAmountOverflow. A
