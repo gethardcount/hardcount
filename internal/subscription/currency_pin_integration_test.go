@@ -14,7 +14,7 @@ import (
 
 // TestCurrencyPin is the real-Postgres proof of the ADR-100 customer
 // currency pin. The engine relabels rule-computed cents under one invoice
-// currency without conversion, so a create must keep the customer's billing
+// currency without conversion, so a move must keep the customer's billing
 // in ONE currency: a plan in another currency than the billing profile's is
 // refused, and one in the same currency passes.
 func TestCurrencyPin(t *testing.T) {
@@ -43,12 +43,11 @@ func TestCurrencyPin(t *testing.T) {
 	svc := NewService(NewPostgresStore(db), nil)
 	svc.SetPlanReader(pricingStore)
 	svc.SetProfileReader(custStore)
+	svc.SetCustomerReader(custStore)
 
-	create := func(code, planID string) (domain.Subscription, error) {
-		return svc.Create(ctx, tenantID, CreateInput{
-			Code: code, DisplayName: code, CustomerID: cust.ID,
-			PlanID: planID,
-		})
+	move := func(planID string) error {
+		_, err := svc.MovePlan(ctx, tenantID, cust.ID, planID)
+		return err
 	}
 	wantRefusal := func(err error, needle, scenario string) {
 		t.Helper()
@@ -61,17 +60,16 @@ func TestCurrencyPin(t *testing.T) {
 	}
 
 	// Ordering bypass closed: profile EUR set FIRST (store-level, simulating
-	// any pre-guard write), then a USD-plan sub refuses.
+	// any pre-guard write), then a USD plan refuses.
 	if _, err := custStore.UpsertBillingProfile(ctx, tenantID, domain.CustomerBillingProfile{
 		CustomerID: cust.ID, Currency: "EUR", ProfileStatus: domain.BillingProfileIncomplete,
 	}); err != nil {
 		t.Fatalf("seed profile: %v", err)
 	}
-	_, err = create("pin-usd-vs-profile", usdA.ID)
-	wantRefusal(err, "billing profile", "profile-first ordering")
+	wantRefusal(move(usdA.ID), "billing profile", "profile-first ordering")
 
 	// Coherent twin: EUR plan under the EUR profile passes.
-	if _, err := create("pin-eur-ok", eurC.ID); err != nil {
+	if err := move(eurC.ID); err != nil {
 		t.Fatalf("EUR sub under EUR profile must pass: %v", err)
 	}
 }

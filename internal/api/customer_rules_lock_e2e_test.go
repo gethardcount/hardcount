@@ -12,17 +12,17 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// The customer-rules lock over HTTP (ADR-130 §8 step 1a). Subscription
-// creates, item changes, customer updates and billing-profile writes each
-// take one per-customer lock before they check a customer-scoped rule, and
-// hold it until they commit. So of two such writes at once, the second
-// checks against what the first committed.
+// The customer-rules lock over HTTP (ADR-130 §8 step 1a). Plan changes,
+// customer updates and billing-profile writes each take one per-customer lock
+// before they check a customer-scoped rule, and hold it until they commit.
+// So of two such writes at once, the second checks against what the first
+// committed.
 //
 // Two seams make the races deterministic:
 //   - The plan-row hold: a test transaction locks the plan row FOR UPDATE. A
-//     create on that plan then waits at its insert, whose foreign-key check
-//     takes the plan FOR KEY SHARE: inside its transaction, past the
-//     customer-rules lock and the customer's status check.
+//     plan change to that plan then waits at CreateOnPlanTx's read of the
+//     plan, FOR KEY SHARE: inside its transaction, past the customer-rules
+//     lock and MovePlan's check of the customer's status.
 //   - The row hold: a test transaction updates the customer row. A customer
 //     update then waits at its final UPDATE, holding the customer-rules lock.
 //
@@ -71,7 +71,7 @@ func apiErr(raw []byte) (code, message string) {
 }
 
 // holdPlanRow locks the plan row FOR UPDATE on the admin pool and returns the
-// open transaction; the test rolls it back to release the creates queued
+// open transaction; the test rolls it back to release the changes queued
 // behind it, in the order they arrived.
 func holdPlanRow(t *testing.T, ctx context.Context, admin *sql.DB, planID string) *sql.Tx {
 	t.Helper()
@@ -110,13 +110,8 @@ func release(t *testing.T, hold *sql.Tx) {
 	}
 }
 
-// createBody is a create on planID for the rig's customer.
-func (r *lagRig) createBody(code, planID string) map[string]any {
-	return map[string]any{
-		"code": code, "display_name": code, "customer_id": r.custID,
-		"plan_id": planID,
-	}
-}
+// planPath is the rig customer's plan route.
+func (r *lagRig) planPath() string { return "/v1/customers/" + r.custID + "/plan" }
 
 // liveSubs counts the customer's active subscriptions.
 func (r *lagRig) liveSubs(customerID string) int {
@@ -131,65 +126,32 @@ func (r *lagRig) customerField(customerID, field string) any {
 	return r.must(http.MethodGet, "/v1/customers/"+customerID, lagP0, nil, http.StatusOK)[field]
 }
 
-// TestE2E_CustomerLock_TwoCreatesAtOnce: two creates for one customer, on
-// two plans, at the same moment. A customer has one plan at a time, and only
-// the unique index on active subscriptions decides it, inside the create's
-// transaction: the second create answers 409 customer_has_plan, never a 500,
-// and one subscription is active.
-//
-// Mutation-verify: drop the index's case from createInTx's error mapping →
-// the second answers already_exists on code.
-func TestE2E_CustomerLock_TwoCreatesAtOnce(t *testing.T) {
-	r := newLagRigBare(t, 0)
-	ctx := t.Context()
-	admin := testutil.AdminPool(t)
-
-	gate := holdPlanRow(t, ctx, admin, r.planA)
-	first := r.start(http.MethodPost, "/v1/subscriptions", lagP0, r.createBody("first", r.planA))
-	testutil.WaitForLockWaitersOrDone(t, ctx, admin, "", 1, first.done)
-	second := r.start(http.MethodPost, "/v1/subscriptions", lagP0, r.createBody("second", r.planB))
-	testutil.WaitForLockWaitersOrDone(t, ctx, admin, "", 2, second.done)
-	release(t, gate)
-
-	code1, raw1 := first.wait(t, "the first create")
-	code2, raw2 := second.wait(t, "the second create")
-	if code1 != http.StatusCreated {
-		t.Fatalf("the first create = %d %s, want 201", code1, raw1)
-	}
-	if errCode, _ := apiErr(raw2); code2 != http.StatusConflict || errCode != "customer_has_plan" {
-		t.Fatalf("the second create = %d %s, want 409 customer_has_plan", code2, raw2)
-	}
-	if n := r.liveSubs(r.custID); n != 1 {
-		t.Fatalf("%d live subscriptions, want 1", n)
-	}
-}
-
-// TestE2E_CustomerLock_ProfileCurrencyRacesCreate: a billing-profile save
-// with currency EUR while a USD create is in flight. The profile currency
+// TestE2E_CustomerLock_ProfileCurrencyRacesPlanSet: a billing-profile save
+// with currency EUR while a USD plan is being set. The profile currency
 // replaces the plan currency on every invoice, so a saved EUR profile would
 // relabel the USD subscription's cents as euros. The profile write checks
-// and saves under the customer-rules lock, so it waits for the create and
+// and saves under the customer-rules lock, so it waits for the plan set and
 // then refuses.
 //
 // Mutation-verify: run UpsertBillingProfile's currency check before
 // WithCustomerRulesLock, or drop the lock from WithCustomerRulesLock → the
 // profile save answers 200.
-func TestE2E_CustomerLock_ProfileCurrencyRacesCreate(t *testing.T) {
+func TestE2E_CustomerLock_ProfileCurrencyRacesPlanSet(t *testing.T) {
 	r := newLagRigBare(t, 0)
 	ctx := t.Context()
 	admin := testutil.AdminPool(t)
 
 	gate := holdPlanRow(t, ctx, admin, r.planA)
-	create := r.start(http.MethodPost, "/v1/subscriptions", lagP0, r.createBody("in-usd", r.planA))
+	create := r.start(http.MethodPost, r.planPath(), lagP0, map[string]any{"plan_id": r.planA})
 	testutil.WaitForLockWaitersOrDone(t, ctx, admin, "", 1, create.done)
 	profile := r.start(http.MethodPut, "/v1/customers/"+r.custID+"/billing-profile", lagP0, map[string]any{"currency": "EUR"})
 	testutil.WaitForLockWaitersOrDone(t, ctx, admin, "", 2, profile.done)
 	release(t, gate)
 
-	codeC, rawC := create.wait(t, "the create")
+	codeC, rawC := create.wait(t, "the plan set")
 	codeP, rawP := profile.wait(t, "the profile save")
-	if codeC != http.StatusCreated {
-		t.Fatalf("the create = %d %s, want 201", codeC, rawC)
+	if codeC != http.StatusOK {
+		t.Fatalf("the plan set = %d %s, want 200", codeC, rawC)
 	}
 	if errCode, _ := apiErr(rawP); codeP != http.StatusConflict || errCode != "invalid_state" {
 		t.Fatalf("the EUR profile save = %d %s, want 409 invalid_state: the customer has a USD subscription", codeP, rawP)
@@ -200,48 +162,45 @@ func TestE2E_CustomerLock_ProfileCurrencyRacesCreate(t *testing.T) {
 	}
 }
 
-// TestE2E_CustomerLock_ArchiveRacesCreate: an archive and a create for one
+// TestE2E_CustomerLock_ArchiveRacesPlanSet: an archive and a plan set for one
 // customer at the same moment. Archiving ends the customer's plan (ADR-067,
-// amended 2026-12-08), and a create is refused for an archived customer.
+// amended 2026-12-08), and a plan is refused for an archived customer.
 // Whichever takes the customer-rules lock first, the other sees it: the
 // customer never ends archived with a billing subscription.
-func TestE2E_CustomerLock_ArchiveRacesCreate(t *testing.T) {
-	// The create holds the lock at its insert; the archive priced no plan,
-	// waits, then finds the new subscription under the lock, prices its end
-	// again and ends it.
+func TestE2E_CustomerLock_ArchiveRacesPlanSet(t *testing.T) {
+	// The plan set holds the lock at its read of the plan; the archive
+	// priced no plan, waits, then finds the new subscription under the lock,
+	// prices its end again and ends it.
 	//
-	// Mutation-verify: drop the lock from createInTx, or from
-	// WithCustomerRulesLock, or drop the archive's check under the lock
-	// (planEnd.checkTx) → the customer ends archived with the subscription
-	// billing.
-	t.Run("create_first", func(t *testing.T) {
+	// Mutation-verify: make planEnd.checkTx answer nil → the customer ends
+	// archived with the subscription billing.
+	t.Run("plan_first", func(t *testing.T) {
 		r := newLagRigBare(t, 0)
 		ctx := t.Context()
 		admin := testutil.AdminPool(t)
 
 		gate := holdPlanRow(t, ctx, admin, r.planA)
-		create := r.start(http.MethodPost, "/v1/subscriptions", lagP0, r.createBody("pro-team", r.planA))
+		create := r.start(http.MethodPost, r.planPath(), lagP0, map[string]any{"plan_id": r.planA})
 		testutil.WaitForLockWaitersOrDone(t, ctx, admin, "", 1, create.done)
 		archive := r.start(http.MethodPatch, "/v1/customers/"+r.custID, lagP0, map[string]any{"status": "archived"})
 		testutil.WaitForLockWaitersOrDone(t, ctx, admin, "", 2, archive.done)
 		release(t, gate)
 
-		codeC, rawC := create.wait(t, "the create")
+		codeC, rawC := create.wait(t, "the plan set")
 		codeA, rawA := archive.wait(t, "the archive")
-		if codeC != http.StatusCreated || codeA != http.StatusOK {
-			t.Fatalf("the create = %d %s, the archive = %d %s; want 201 and 200", codeC, rawC, codeA, rawA)
+		if codeC != http.StatusOK || codeA != http.StatusOK {
+			t.Fatalf("the plan set = %d %s, the archive = %d %s; want 200 and 200", codeC, rawC, codeA, rawA)
 		}
 		if got, n := r.customerField(r.custID, "status"), r.liveSubs(r.custID); got != "archived" || n != 0 {
-			t.Fatalf("customer %v with %d live subscriptions, want archived with 0: the archive ends the plan the create made", got, n)
+			t.Fatalf("customer %v with %d live subscriptions, want archived with 0: the archive ends the plan the set made", got, n)
 		}
 	})
 
-	// The archive holds the lock while it waits at its UPDATE. The create
-	// read the customer as active before it waits; it reads the status again
-	// under the lock and refuses.
+	// The archive holds the lock while it waits at its UPDATE. The plan set
+	// reads the status under the lock and refuses.
 	//
-	// Mutation-verify: keep the lock in createInTx but drop its archived
-	// refusal → the create answers 201.
+	// Mutation-verify: drop the archived refusals from MovePlan and from
+	// createInTx → the plan set answers 200.
 	t.Run("archive_first", func(t *testing.T) {
 		r := newLagRigBare(t, 0)
 		ctx := t.Context()
@@ -250,17 +209,17 @@ func TestE2E_CustomerLock_ArchiveRacesCreate(t *testing.T) {
 		hold := holdCustomerRow(t, ctx, admin, r.custID)
 		archive := r.start(http.MethodPatch, "/v1/customers/"+r.custID, lagP0, map[string]any{"status": "archived"})
 		testutil.WaitForLockWaitersOrDone(t, ctx, admin, "UPDATE customers", 1, archive.done)
-		create := r.start(http.MethodPost, "/v1/subscriptions", lagP0, r.createBody("late", r.planA))
+		create := r.start(http.MethodPost, r.planPath(), lagP0, map[string]any{"plan_id": r.planA})
 		testutil.WaitForLockWaitersOrDone(t, ctx, admin, "", 2, create.done)
 		release(t, hold)
 
 		codeA, rawA := archive.wait(t, "the archive")
-		codeC, rawC := create.wait(t, "the create")
+		codeC, rawC := create.wait(t, "the plan set")
 		if codeA != http.StatusOK {
 			t.Fatalf("the archive = %d %s, want 200", codeA, rawA)
 		}
 		if errCode, msg := apiErr(rawC); codeC != http.StatusConflict || errCode != "invalid_state" || !strings.Contains(msg, "customer is archived") {
-			t.Fatalf("the create = %d %s, want 409 invalid_state: customer is archived", codeC, rawC)
+			t.Fatalf("the plan set = %d %s, want 409 invalid_state: customer is archived", codeC, rawC)
 		}
 		if n := r.liveSubs(r.custID); n != 0 {
 			t.Fatalf("%d live subscriptions on the archived customer, want 0", n)

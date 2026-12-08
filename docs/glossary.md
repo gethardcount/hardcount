@@ -131,9 +131,9 @@ follows.
 
 ## Subscriptions and invoices
 
-- **subscription**: A customer's agreement to pay for one plan, period
-  after period. A customer has one active subscription at a time. Its
-  status is active or canceled.
+- **subscription**: The record of a customer's plan, which bills it period
+  after period. A customer has one active subscription at a time, made and
+  ended by the customer's plan routes. Its status is active or canceled.
   [More](concepts/subscriptions.md)
 - **billing period**: The dates one subscription invoice covers. The start
   day is included and the end is not. Periods start and end at midnight in
@@ -166,7 +166,7 @@ follows.
   debt on v0.12.0 or earlier, but kept for the records.
   [More](concepts/invoices.md#statuses)
 - **usage invoice**: An invoice a subscription's billing makes, for a
-  period's usage or at a cancel. It is paid from the customer's prepaid
+  period's usage, or when the plan ends or moves. It is paid from the customer's prepaid
   credit only: no card is charged for it, and what credit does not cover is
   taken from their next credit purchase. An invoice you make by hand, and a
   top-up, can be charged to a card.

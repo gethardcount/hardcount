@@ -46,7 +46,7 @@ MAX_ID_BYTES = 255
 # send again.
 REFUSED = {
     "credit_used_up": (402, "Your prepaid credit is used up. Top up to continue."),
-    "no_subscription": (403, "This customer has no active subscription."),
+    "no_plan": (403, "This customer has no plan."),
     "archived_customer": (403, "This customer is archived."),
     "unknown_customer": (403, "This customer is not known."),
     "no_customer": (403, "This call names no customer."),

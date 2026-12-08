@@ -154,7 +154,7 @@ var ingestKeyRoutes = map[string]bool{
 	"GET /v1/exports/usage-events.csv":   false,
 	"POST /v1/billing/run":               false,
 	"PUT /v1/settings":                   false,
-	"POST /v1/subscriptions":             false,
+	"POST /v1/customers/{id}/plan":       false,
 	"POST /v1/credits/grant":             false,
 	"GET /v1/audit-log":                  false,
 	"POST /v1/meters":                    false,

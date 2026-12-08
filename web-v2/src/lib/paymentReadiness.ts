@@ -9,11 +9,11 @@ import type { Subscription, CustomerPaymentMethod } from '@/lib/api'
 // For usage-based billing the amount is unknown until period close, so a
 // silent no-card subscription is a guaranteed future failed charge. This
 // derives the shift-left warning purely on the frontend from data the
-// customer/subscription pages already load — no backend signal needed
+// customer page already loads — no backend signal needed
 // (2026-07-22 payment-surfacing audit, P1-5).
 //
 // It is disjoint from the REACTIVE no-payment-method invoice banner: this
-// fires on the customer/subscription surfaces BEFORE any invoice exists;
+// fires on the customer page BEFORE any invoice exists;
 // the banner fires on a finalized invoice. The two never co-render.
 
 export type AutoChargeFields = Pick<Subscription, 'status'>

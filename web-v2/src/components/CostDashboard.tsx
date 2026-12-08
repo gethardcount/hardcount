@@ -66,35 +66,19 @@ export function CostDashboard({ customer, currency }: { customer: Customer; curr
 }
 
 // ============================================================================
-// Upcoming invoices — per-sub cycle + projection + last-invoice ref
+// Upcoming invoice: the plan's period so far, its projection and last invoice
 // ============================================================================
 
 function UpcomingInvoicesSection({ customerId }: { customerId: string }) {
   const { data: subsRes, isLoading, isError, error, refetch } = useCustomerSubscriptions(customerId, 'active')
 
-  // Each subscription's now, for its cycle bar and last-invoice "X ago": the
-  // period bounds and the invoice's created_at are on the subscription's
-  // clock. Undefined while that clock is not known.
+  // The plan's now, for its cycle bar and last-invoice "X ago": the period
+  // bounds and the invoice's created_at are on the record's clock. Undefined
+  // while that clock is not known.
   const resolveNow = useNowResolver()
 
-  const activeSubs = useMemo(
-    () =>
-      [...(subsRes?.data ?? [])]
-        // Latest period start first — matches the server-side primary-
-        // sub heuristic (used to be the only sub displayed; now we
-        // show all but the latest is conventionally the "primary").
-        .sort((a: Subscription, b: Subscription) => {
-          const aStart = a.current_billing_period_start ?? ''
-          const bStart = b.current_billing_period_start ?? ''
-          return bStart.localeCompare(aStart)
-        }),
-    [subsRes],
-  )
-
-  const [expanded, setExpanded] = useState(false)
-  const visibleSubs = expanded ? activeSubs : activeSubs.slice(0, 1)
-  const total = subsRes?.total ?? activeSubs.length
-  const hidden = total - visibleSubs.length
+  // A customer has one active record at most.
+  const sub: Subscription | undefined = subsRes?.data[0]
 
   return (
     <section>
@@ -109,61 +93,29 @@ function UpcomingInvoicesSection({ customerId }: { customerId: string }) {
       ) : isError && !subsRes ? (
         <Card>
           <CardContent className="p-0">
-            <LoadError what="this customer's subscriptions" error={error} onRetry={() => { void refetch() }} />
+            <LoadError what="this customer's plan" error={error} onRetry={() => { void refetch() }} />
           </CardContent>
         </Card>
-      ) : activeSubs.length === 0 ? (
+      ) : !sub ? (
         <Card>
           <CardContent className="p-8 text-center">
             <Receipt size={20} className="mx-auto text-muted-foreground mb-3" />
             <p className="text-sm text-muted-foreground">
-              No active subscriptions. Create one for this customer to see upcoming invoices.
+              Not on a plan. Put the customer on one to see their upcoming invoice.
             </p>
           </CardContent>
         </Card>
       ) : (
-        <div className="space-y-3">
-          {visibleSubs.map((sub: Subscription) => (
-            <UpcomingInvoiceCard
-              key={sub.id}
-              sub={sub}
-              customerId={customerId}
-              effectiveNow={resolveNow(sub)}
-            />
-          ))}
-          {!expanded && hidden > 0 && (
-            <button
-              type="button"
-              onClick={() => setExpanded(true)}
-              className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1"
-            >
-              + {hidden} more subscription{hidden === 1 ? '' : 's'}
-            </button>
-          )}
-          {expanded && hidden > 0 && (
-            <p className="text-xs text-muted-foreground">Showing the first {activeSubs.length} of {total}.</p>
-          )}
-          {expanded && activeSubs.length > 1 && (
-            <button
-              type="button"
-              onClick={() => setExpanded(false)}
-              className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1"
-            >
-              Hide other subscriptions
-            </button>
-          )}
-        </div>
+        <UpcomingInvoiceCard sub={sub} customerId={customerId} effectiveNow={resolveNow(sub)} />
       )}
     </section>
   )
 }
 
 function UpcomingInvoiceCard({ sub, customerId, effectiveNow }: { sub: Subscription; customerId: string; effectiveNow: EffectiveNow | undefined }) {
-  // Projected next invoice — Stripe Tier 1 create_preview parity.
-  // Per-sub call so multi-sub customers see their projections
-  // independently rather than rolled-up. A failure is shown with Retry,
-  // and an empty preview as $0.00 with the server's notes — both used
-  // to read "Projection unavailable".
+  // The plan's next invoice as create_preview prices it. A failure is
+  // shown with Retry, and an empty preview as $0.00 with the server's
+  // notes — both used to read "Projection unavailable".
   const { data: preview, error: previewError, refetch: refetchPreview, isFetching: previewFetching } = useQuery({
     queryKey: ['upcoming-preview', customerId, sub.id],
     queryFn: () => api.createInvoicePreview({
@@ -397,7 +349,7 @@ function ActivitySection({ customer, currency }: { customer: Customer; currency?
   const now = useNowFor(customer)
 
   // The cycle query is shared with the Margin card's "Current period".
-  // fetchCustomerUsageOrNull turns 422 customer_has_no_subscription (the
+  // fetchCustomerUsageOrNull turns 422 customer_has_no_plan (the
   // documented "no current cycle" state) and 404 into null, so the section
   // renders its empty state instead of a red error. The rolling read's key
   // says 'rolling', so while the Cycle tab is open its idle read holds no

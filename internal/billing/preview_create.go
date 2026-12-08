@@ -122,7 +122,7 @@ func (s *PreviewService) CreatePreview(ctx context.Context, tenantID string, req
 //     of another customer is a 422 validation_error, in case the caller
 //     mistyped both ids into a pair that exists but does not match.
 //   - subscriptionID empty: the customer's active subscription. With none,
-//     a 422 with code customer_has_no_subscription, the code the customer
+//     a 422 with code customer_has_no_plan, the code the customer
 //     usage endpoint answers too, so the dashboard handles both with one
 //     branch.
 func (s *PreviewService) resolveSubscription(ctx context.Context, tenantID, customerID, subscriptionID string) (domain.Subscription, error) {
@@ -151,8 +151,8 @@ func (s *PreviewService) resolveSubscription(ctx context.Context, tenantID, cust
 	if !found || sub.CurrentBillingPeriodStart == nil || sub.CurrentBillingPeriodEnd == nil {
 		return domain.Subscription{}, errs.Invalid(
 			"customer_id",
-			"customer has no active subscription; pass subscription_id explicitly to preview a non-active sub",
-		).WithCode("customer_has_no_subscription")
+			"the customer has no plan; pass subscription_id to preview a record that ended",
+		).WithCode("customer_has_no_plan")
 	}
 	return sub, nil
 }

@@ -24,12 +24,10 @@ import (
 // 2026-11-10).
 //
 // These routes are the request-path takers of the customer-rules lock:
-// subscription create, customer update, billing profile and the customer
-// plan move (its end shares the move's handler). A
-// second session holds that lock. The cancel, a route that already converted
-// a deadlock, waits for the subscription row instead. Manual invoice create
-// (a bare header, and with lines) waits for the account's invoice-number row,
-// which it takes in its one transaction.
+// customer update, billing profile and the customer plan move and end. A
+// second session holds that lock. Manual invoice create (a bare header, and
+// with lines) waits for the account's invoice-number row, which it takes in
+// its one transaction.
 //
 // The server runs on a pool whose role has lock_timeout = 300ms, as an
 // operator's ALTER ROLE hardcount_app SET lock_timeout does today. So the
@@ -45,11 +43,6 @@ func TestE2E_LockWaitEnded_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 		if _, err := tx.ExecContext(t.Context(), `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
 			"customer_rules:"+r.tenantID+":"+r.custID); err != nil {
 			t.Fatalf("hold the customer-rules lock: %v", err)
-		}
-	}
-	holdSubscription := func(t *testing.T, tx *sql.Tx, r *lagRig) {
-		if _, err := tx.ExecContext(t.Context(), `SELECT 1 FROM subscriptions WHERE id = $1 FOR UPDATE`, r.subID); err != nil {
-			t.Fatalf("hold the subscription row: %v", err)
 		}
 	}
 	// holdNumberRow holds the account's invoice-number row, which a manual
@@ -83,21 +76,6 @@ func TestE2E_LockWaitEnded_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 		unchanged, once func(t *testing.T, r *lagRig)
 	}{
 		{
-			name: "cancel", rig: newLagRig, hold: holdSubscription,
-			method: http.MethodPost, path: func(r *lagRig) string { return "/v1/subscriptions/" + r.subID + "/cancel" },
-			at: midAt, want: http.StatusOK,
-			unchanged: func(t *testing.T, r *lagRig) {
-				if s := r.sub(); s.Status != domain.SubscriptionActive {
-					t.Fatalf("subscription %s, want active", s.Status)
-				}
-			},
-			once: func(t *testing.T, r *lagRig) {
-				if s := r.sub(); s.Status != domain.SubscriptionCanceled {
-					t.Fatalf("subscription %s, want canceled", s.Status)
-				}
-			},
-		},
-		{
 			name: "customer_plan_move", rig: newLagRig, hold: holdCustomerRules,
 			method: http.MethodPost, path: func(r *lagRig) string { return "/v1/customers/" + r.custID + "/plan" },
 			body: func(r *lagRig) any { return map[string]any{"plan_id": r.planB} },
@@ -114,24 +92,17 @@ func TestE2E_LockWaitEnded_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 			},
 		},
 		{
-			name: "subscription_create", rig: func(t *testing.T) *lagRig { return newLagRigBare(t, 0) },
-			hold:   holdCustomerRules,
-			method: http.MethodPost, path: func(*lagRig) string { return "/v1/subscriptions" },
-			body: func(r *lagRig) any {
-				return map[string]any{
-					"code": "lock-sub", "display_name": "Lock Sub", "customer_id": r.custID,
-					"plan_id": r.planA,
-				}
-			},
-			at: lagP0, want: http.StatusCreated,
+			name: "customer_plan_end", rig: newLagRig, hold: holdCustomerRules,
+			method: http.MethodDelete, path: func(r *lagRig) string { return "/v1/customers/" + r.custID + "/plan" },
+			at: midAt, want: http.StatusOK,
 			unchanged: func(t *testing.T, r *lagRig) {
-				if subs, invs := r.customerCounts(); subs != 0 || invs != 0 {
-					t.Fatalf("%d subscriptions and %d invoices, want none", subs, invs)
+				if s := r.sub(); s.Status != domain.SubscriptionActive {
+					t.Fatalf("subscription %s, want active", s.Status)
 				}
 			},
 			once: func(t *testing.T, r *lagRig) {
-				if subs, invs := r.customerCounts(); subs != 1 || invs != 0 {
-					t.Fatalf("%d subscriptions and %d invoices, want one subscription and no invoice", subs, invs)
+				if s, n := r.sub(), r.liveSubs(r.custID); s.Status != domain.SubscriptionCanceled || n != 0 {
+					t.Fatalf("subscription %s with %d live, want canceled and none", s.Status, n)
 				}
 			},
 		},

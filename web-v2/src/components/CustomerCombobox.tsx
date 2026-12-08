@@ -27,8 +27,7 @@ function customerOption(c: Customer) {
 // the picker searches the whole list up to the backend's 5000-row
 // decrypt-and-match scan cap — the previous shape fetched one 50-row
 // page and filtered client-side, which made every customer past the 50th
-// unselectable: on the Subscriptions page that meant their FIRST
-// subscription was uncreatable from the dashboard.
+// unselectable.
 export function CustomerCombobox({
   value,
   onChange,

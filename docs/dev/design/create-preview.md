@@ -153,7 +153,7 @@ Response `200`:
 
 - `422 validation_error` (field=`customer_id`) — `customer_id` blank or missing.
 - `404 customer_not_found` — no customer with this ID for the tenant.
-- `422 customer_has_no_subscription` (coded) — caller passed no `subscription_id` and the customer has zero active or trialing subscriptions. Same error code as customer-usage so the dashboard's empty-state branch covers both surfaces.
+- `422 customer_has_no_plan` (coded) — caller passed no `subscription_id` and the customer has zero active or trialing subscriptions. Same error code as customer-usage so the dashboard's empty-state branch covers both surfaces.
 - `404 subscription_not_found` — `subscription_id` was passed but no sub exists for the tenant with that ID.
 - `422 validation_error` (field=`period`) — `from` after `to`, partial bounds, or unparseable RFC 3339.
 
@@ -204,7 +204,7 @@ func (s *PreviewService) CreatePreview(
 ### Subscription resolution
 
 - **Explicit `subscription_id`:** look it up via `subs.Get(ctx, tenantID, id)`; 404 propagates as `subscription_not_found`. Verify the sub belongs to the requested customer (defensive against the rare case where the operator typoed both IDs to plausible-looking-but-mismatched values); mismatch is `422 validation_error` (field=`subscription_id`).
-- **Implicit (no `subscription_id`):** `subs.ActiveByCustomer(ctx, tenantID, customerID)`, the customer's active subscription (one at most, migration 00283). With none, return `customer_has_no_subscription` so the cost dashboard's empty-state branch covers it.
+- **Implicit (no `subscription_id`):** `subs.ActiveByCustomer(ctx, tenantID, customerID)`, the customer's active subscription (one at most, migration 00283). With none, return `customer_has_no_plan` so the cost dashboard's empty-state branch covers it.
 
 ### Period resolution
 
@@ -235,7 +235,7 @@ A standout property of this endpoint vs. the existing `/v1/invoices/{id}/finaliz
 - `TestCreatePreview_MultiDimDimensionMatchEcho` — same fixture as the multi-dim customer-usage test (1000 input @3¢ + 100 output @5¢ = 3500c). Confirms both rule lines surface with `dimension_match` echoed.
 - `TestCreatePreview_NoWrites` — count rows in `invoices` + `invoice_line_items` before and after the preview call; assert unchanged.
 - `TestCreatePreview_CrossTenantIsolation` — tenant B's request for tenant A's customer ID surfaces as 404.
-- `TestCreatePreview_CustomerHasNoSubscription` — confirm the documented error code (`customer_has_no_subscription`) for symmetry with customer-usage.
+- `TestCreatePreview_CustomerHasNoPlan` — confirm the documented error code (`customer_has_no_plan`) for symmetry with customer-usage.
 
 ## Migrations
 

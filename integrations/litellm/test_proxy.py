@@ -452,8 +452,7 @@ def test_a_real_hardcount(tmp_path):
     plan = api("POST", "/v1/plans", {"code": "gate-" + run, "name": "Gate", "currency": "USD",
                                      "prices": [{"meter_id": meter, "unit_amount_cents": "1"}]})["id"]
     customer = "gate-" + run
-    ident = api("POST", "/v1/customers", {"external_id": customer, "display_name": customer})["id"]
-    api("POST", "/v1/subscriptions", {"code": customer, "display_name": customer, "customer_id": ident, "plan_id": plan})
+    ident = api("POST", "/v1/customers", {"external_id": customer, "display_name": customer, "plan_id": plan})["id"]
 
     with Proxy(tmp_path, {}, hardcount=url, key=key) as running:
         assert running.up(), (tmp_path / "proxy.log").read_text()[-2000:]

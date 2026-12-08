@@ -18,8 +18,8 @@ import (
 // A customer's plan changes on the customer. POST /v1/customers/{id}/plan
 // moves them to a plan, or gives one to a customer with none; DELETE ends
 // it; archiving the customer ends it too (ADR-067, amended 2026-12-08). Each
-// ends the active record as a cancel does, then a move creates the new one,
-// in one transaction that holds the customer-rules lock.
+// ends the active record (CancelTx, with its final invoice), then a move
+// creates the new one, in one transaction that holds the customer-rules lock.
 
 // PlanChange is a plan change's answer: the customer as they are after it,
 // and the final invoice it billed, left out when it billed none.
@@ -42,7 +42,7 @@ type planEnd struct {
 // prepareEnd reads the customer's active record and prices its final bill at
 // the request's instant, with no transaction open. A record on plan keep is
 // not priced: a move to the plan the customer has changes nothing. An ended
-// period is closed first, as a cancel closes it (closeEndedPeriods).
+// period is billed first (closeEndedPeriods).
 //
 // A record that started after the instant is refused with ErrPeriodMoved: a
 // move that committed first made it, with its period from 00:00, so priced
@@ -62,7 +62,8 @@ func (s *Service) prepareEnd(ctx context.Context, tenantID, customerID, keep str
 		return nil, err
 	}
 	// Canceled meanwhile, started after the request's instant, or in a period
-	// that starts after it, as cancelOnce refuses: read again.
+	// that starts after it: priced from such a row, the final invoice would
+	// bill nothing for a period the record is already in. Read again.
 	if sub.Status != domain.SubscriptionActive ||
 		(sub.StartedAt != nil && sub.StartedAt.After(e.at)) ||
 		(sub.CurrentBillingPeriodStart != nil && sub.CurrentBillingPeriodStart.After(e.at)) {
@@ -77,8 +78,8 @@ func (s *Service) prepareEnd(ctx context.Context, tenantID, customerID, keep str
 
 // checkTx proves on tx, which holds the customer-rules lock, that the
 // customer's active record is the one prepareEnd read, or still none. Every
-// create takes that lock, so none comes between; a plain cancel can, and
-// then checkTx answers ErrPeriodMoved.
+// plan change takes that lock, so a change that committed after prepareEnd
+// read is seen here, and checkTx answers ErrPeriodMoved.
 func (e *planEnd) checkTx(ctx context.Context, s *Service, tx *sql.Tx) error {
 	active, _, err := s.store.ActiveByCustomerTx(ctx, tx, e.customerID)
 	if err != nil {
@@ -127,7 +128,7 @@ func (e *planEnd) afterCommit(ctx context.Context, s *Service) {
 // transaction that holds the customer-rules lock, then the after-commit
 // steps, and answers the customer as they are after it. When the record
 // moved under it, fn wrote nothing, and it prices again once
-// (cancelAttempts), as a cancel does; a second move answers ErrPeriodMoved.
+// (cancelAttempts); a second move answers ErrPeriodMoved.
 // An ended period that prepareEnd billed first stays billed.
 func (s *Service) changePlan(ctx context.Context, tenantID, customerID, keep string, fn func(tx *sql.Tx, status domain.CustomerStatus, e *planEnd) error) (PlanChange, error) {
 	if s.customers == nil {
@@ -161,8 +162,8 @@ func (s *Service) changePlan(ctx context.Context, tenantID, customerID, keep str
 }
 
 // EndPlan ends the customer's plan now (DELETE /v1/customers/{id}/plan). The
-// usage so far is billed on a final invoice, as a cancel bills it, and
-// collected from credit. A customer with no plan is left as they are.
+// usage so far is billed on a final invoice and collected from credit. A
+// customer with no plan is left as they are.
 func (s *Service) EndPlan(ctx context.Context, tenantID, customerID string) (PlanChange, error) {
 	return s.changePlan(ctx, tenantID, customerID, "", func(tx *sql.Tx, _ domain.CustomerStatus, e *planEnd) error {
 		if err := e.checkTx(ctx, s, tx); err != nil {
@@ -265,7 +266,7 @@ func (s *Service) PrepareEndPlan(ctx context.Context, tenantID, customerID strin
 }
 
 // auditCreatedTx writes the audit row of a record a customer create or a
-// move made, the row POST /v1/subscriptions writes, on their transaction.
+// move made, on their transaction.
 func (s *Service) auditCreatedTx(ctx context.Context, tx *sql.Tx, sub domain.Subscription) error {
 	if s.audit == nil {
 		return nil

@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"sync"
 	"testing"
 	"time"
 
@@ -21,31 +20,19 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// A subscription starts when it is created: it is active from that instant,
-// and no field of the create chooses another start.
+// A subscription starts when a customer is given a plan: it is active from
+// that instant, and no field of the request chooses another start.
 //
-// A create that names no start must produce the bytes of the golden files
-// under testdata/starts_now exactly: the subscription, and no invoice.
+// The record of a customer's first plan must produce the bytes of the golden
+// files under testdata/starts_now exactly: the subscription, and no invoice.
 //
 // The rig is the close-lag rig: the real server over HTTP, every collaborator
-// wired as in production, each request served at a chosen instant. The create
-// is on plan_a (a 1c/call meter). The tenant zone is UTC.
+// wired as in production, each request served at a chosen instant. The plan
+// is plan_a (a 1c/call meter). The tenant zone is UTC.
 
 var startsNowAt = time.Date(2026, 4, 10, 14, 30, 0, 0, time.UTC)
 
-var updateStartsNowGolden = flag.Bool("update-starts-now-golden", false, "rewrite testdata/starts_now from the create under test")
-
-// startsNowBody is a create body for the rig's customer on plan_a.
-// extra adds or overrides fields.
-func (r *lagRig) startsNowBody(code string, extra map[string]any) map[string]any {
-	body := map[string]any{
-		"code": code, "display_name": code, "customer_id": r.custID, "plan_id": r.planA,
-	}
-	for k, v := range extra {
-		body[k] = v
-	}
-	return body
-}
+var updateStartsNowGolden = flag.Bool("update-starts-now-golden", false, "rewrite testdata/starts_now from the plan set under test")
 
 // doKey is r.do with an Idempotency-Key header.
 func (r *lagRig) doKey(method, path, key string, at time.Time, body any) *httptest.ResponseRecorder {
@@ -207,24 +194,25 @@ func checkStartsNowGolden(t *testing.T, name string, got []byte) {
 		t.Fatalf("read golden: %v", err)
 	}
 	if !bytes.Equal(got, want) {
-		t.Fatalf("%s: the create does not match what start_now=true produced.\n--- got\n%s\n--- want (%s)\n%s", name, got, path, want)
+		t.Fatalf("%s: the plan set does not match the golden file.\n--- got\n%s\n--- want (%s)\n%s", name, got, path, want)
 	}
 }
 
-// TestCreateSubscription_StartsNowByDefault: a create is active at once. Its
-// request opens one billing interval on the subscription's plan from the
-// first period's start and bills nothing; the subscription is byte-equal to
-// the golden file. Created on Apr 10, its first period is a short one to
-// May 1.
-func TestCreateSubscription_StartsNowByDefault(t *testing.T) {
+// TestSetPlan_StartsNowByDefault: a plan given to a customer with none is
+// active at once. Its request opens one billing interval on the
+// subscription's plan from the first period's start and bills nothing; the
+// subscription is byte-equal to the golden file. Set on Apr 10, its first
+// period is a short one to May 1.
+func TestSetPlan_StartsNowByDefault(t *testing.T) {
 	r := newLagRigBare(t, 0)
-	out := r.must(http.MethodPost, "/v1/subscriptions", startsNowAt, r.startsNowBody("starts-now", nil), http.StatusCreated)
+	r.must(http.MethodPost, "/v1/customers/"+r.custID+"/plan", startsNowAt, map[string]any{"plan_id": r.planA}, http.StatusOK)
+	subID := r.activeSubID()
+	out := r.must(http.MethodGet, "/v1/subscriptions/"+subID, startsNowAt, nil, http.StatusOK)
 	if got := flowStr(out, "status"); got != string(domain.SubscriptionActive) {
 		t.Fatalf("status = %q, want active", got)
 	}
-	subID := flowStr(out, "id")
 	if subs, invs := r.customerCounts(); subs != 1 || invs != 0 {
-		t.Fatalf("after one create: %d subscriptions and %d invoices, want 1 and 0", subs, invs)
+		t.Fatalf("after one plan set: %d subscriptions and %d invoices, want 1 and 0", subs, invs)
 	}
 	periodStart := flowStr(out, "current_billing_period_start")
 	all := flowCount(t, r.db, `SELECT count(*) FROM billing_intervals WHERE subscription_id = $1`, subID)
@@ -236,106 +224,4 @@ func TestCreateSubscription_StartsNowByDefault(t *testing.T) {
 		t.Fatalf("billing intervals: %d, of which %d open from %s on the subscription's plan; want 1, open from the period start", all, open, periodStart)
 	}
 	checkStartsNowGolden(t, "calendar", r.startsNowSnapshot(subID))
-}
-
-// TestCreateSubscription_RefusesAmbiguousStart: a create has no field that
-// chooses another start, so a body that sends one (start_now, status,
-// trial_days) is a 422 naming it, and nothing is written. Ignoring "status":
-// "draft" would start and bill a subscription the caller asked to hold back;
-// ignoring trial_days would bill at once one the caller asked to start later.
-func TestCreateSubscription_RefusesAmbiguousStart(t *testing.T) {
-	r := newLagRigBare(t, 0)
-	cases := []struct {
-		name, param string
-		extra       map[string]any
-	}{
-		{"start_now true", "start_now", map[string]any{"start_now": true}},
-		{"start_now false", "start_now", map[string]any{"start_now": false}},
-		{"status draft", "status", map[string]any{"status": "draft"}},
-		{"trial_days", "trial_days", map[string]any{"trial_days": 14}},
-	}
-	for i, tc := range cases {
-		code, raw := r.do(http.MethodPost, "/v1/subscriptions", startsNowAt, r.startsNowBody(fmt.Sprintf("refused-%d", i), tc.extra))
-		var body struct {
-			Error struct {
-				Param string `json:"param"`
-			} `json:"error"`
-		}
-		_ = json.Unmarshal(raw, &body)
-		if code != http.StatusUnprocessableEntity || body.Error.Param != tc.param {
-			t.Errorf("%s: %d %s, want 422 naming %s", tc.name, code, raw, tc.param)
-		}
-	}
-	if subs, invs := r.customerCounts(); subs != 0 || invs != 0 {
-		t.Fatalf("refused creates wrote %d subscriptions and %d invoices, want none", subs, invs)
-	}
-}
-
-// TestCreateSubscription_RetryCreatesOne: a retried create must not make a
-// second subscription. With the same Idempotency-Key the retry (serial or
-// concurrent) gets the first answer; without a key the same code is refused
-// with 409. Either way the customer has one subscription.
-func TestCreateSubscription_RetryCreatesOne(t *testing.T) {
-
-	t.Run("serial, same key", func(t *testing.T) {
-		r := newLagRigBare(t, 0)
-		body := r.startsNowBody("retry-serial", nil)
-		first := r.doKey(http.MethodPost, "/v1/subscriptions", "idem-starts-now-1", startsNowAt, body)
-		if first.Code != http.StatusCreated {
-			t.Fatalf("first: %d %s", first.Code, first.Body.String())
-		}
-		again := r.doKey(http.MethodPost, "/v1/subscriptions", "idem-starts-now-1", startsNowAt.Add(time.Second), body)
-		if again.Code != http.StatusCreated || again.Header().Get("Idempotent-Replayed") != "true" {
-			t.Fatalf("retry: %d replayed=%q %s, want the replayed 201", again.Code, again.Header().Get("Idempotent-Replayed"), again.Body.String())
-		}
-		if !bytes.Equal(first.Body.Bytes(), again.Body.Bytes()) {
-			t.Fatalf("replay differs from the first answer:\n%s\n%s", first.Body.String(), again.Body.String())
-		}
-		if subs, _ := r.customerCounts(); subs != 1 {
-			t.Fatalf("after a keyed retry: %d subscriptions, want 1", subs)
-		}
-		// No key, same code: refused, nothing more written.
-		nokey := r.doKey(http.MethodPost, "/v1/subscriptions", "", startsNowAt.Add(2*time.Second), body)
-		if nokey.Code != http.StatusConflict {
-			t.Fatalf("key-less retry: %d %s, want 409", nokey.Code, nokey.Body.String())
-		}
-		if subs, _ := r.customerCounts(); subs != 1 {
-			t.Fatalf("after a key-less retry: %d subscriptions, want 1", subs)
-		}
-	})
-
-	t.Run("concurrent, same key", func(t *testing.T) {
-		r := newLagRigBare(t, 0)
-		body := r.startsNowBody("retry-concurrent", nil)
-		const n = 4
-		codes := make([]int, n)
-		var wg sync.WaitGroup
-		start := make(chan struct{})
-		for i := 0; i < n; i++ {
-			wg.Add(1)
-			go func(i int) {
-				defer wg.Done()
-				<-start
-				codes[i] = r.doKey(http.MethodPost, "/v1/subscriptions", "idem-starts-now-2", startsNowAt, body).Code
-			}(i)
-		}
-		close(start)
-		wg.Wait()
-		created := 0
-		for _, c := range codes {
-			switch c {
-			case http.StatusCreated:
-				created++
-			case http.StatusConflict:
-			default:
-				t.Fatalf("concurrent create answers %v: want only 201 (first or replay) and 409 (key in use)", codes)
-			}
-		}
-		if created == 0 {
-			t.Fatalf("concurrent create answers %v: no 201", codes)
-		}
-		if subs, _ := r.customerCounts(); subs != 1 {
-			t.Fatalf("after %d concurrent creates with one key: %d subscriptions, want 1", n, subs)
-		}
-	})
 }

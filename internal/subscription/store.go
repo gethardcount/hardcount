@@ -9,9 +9,9 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// SubPlanCurrency is one subscription code and its plan's currency, a row of
-// CustomerSubPlanCurrencies. The customer currency pin (ADR-100) uses these
-// rows to keep a customer's live billing in one currency.
+// SubPlanCurrency is the code of a customer's active subscription and its
+// plan's currency (CustomerPlanCurrency). The customer currency pin (ADR-100)
+// uses it to keep a customer's billing in one currency.
 type SubPlanCurrency struct {
 	SubCode  string
 	Currency string
@@ -73,18 +73,6 @@ type Store interface {
 	// no live record; inTx is then not called.
 	ClearBillingFailure(ctx context.Context, tenantID, id string, inTx func(tx *sql.Tx, cleared domain.BillingFailure) error) (domain.BillingFailure, error)
 
-	// CreateWithCheck inserts the subscription and runs check in the same
-	// transaction; check may be nil. An error from check rolls the create
-	// back.
-	//
-	// The transaction takes the customer-rules lock
-	// (postgres.LockCustomerRulesTx) before the insert, and refuses an
-	// archived customer (InvalidState), one RLS does not show (NotFound), or
-	// one with an active subscription already (AlreadyExists, code
-	// customer_has_plan). check runs under that lock, so Service.Create runs
-	// its currency check there.
-	CreateWithCheck(ctx context.Context, tenantID string, s domain.Subscription, check func(tx *sql.Tx, created domain.Subscription) error) (domain.Subscription, error)
-
 	// CreateOnPlanTx puts sub.CustomerID on sub.PlanID on tx, or on the
 	// default plan of tx's mode when sub.PlanID is empty: for a customer
 	// create, and for a move. It reads the plan under the customer-rules
@@ -119,11 +107,13 @@ type Store interface {
 	// No row matched: ErrPeriodMoved, or ErrNotFound if the row is gone.
 	ClosePeriodTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected PeriodSnapshot, periodStart, periodEnd, nextBillingAt time.Time) error
 
-	// CancelAtomicWithBill cancels the subscription at `at` and runs billFn
-	// in the same transaction. billFn inserts the final invoice, planned
-	// before this call; it may be nil. A billing failure rolls the cancel
-	// back. Otherwise a canceled subscription would keep a partial period
-	// that is never invoiced: nothing else bills it later.
+	// CancelTx cancels the subscription at `at` on tx, which it does not
+	// commit, and runs billFn on it. A plan's end and a move run it under the
+	// customer-rules lock, before their other writes. billFn inserts the
+	// final invoice, planned before this call; it may be nil. A billing
+	// failure rolls the cancel back. Otherwise a canceled subscription would
+	// keep a partial period that is never invoiced: nothing else bills it
+	// later.
 	//
 	// Its first statement is an UPDATE that matches only an active row that
 	// still holds `expected` (status, period start, next_billing_at), the
@@ -137,9 +127,6 @@ type Store interface {
 	// It then ends the subscription's open billing_intervals row (the one
 	// with no ends_at, ADR-101) at `at`, no later than the period end, before
 	// billFn runs.
-	CancelAtomicWithBill(ctx context.Context, tenantID, id string, expected PeriodSnapshot, at time.Time, billFn func(tx *sql.Tx, canceled domain.Subscription) error) (domain.Subscription, error)
-	// CancelTx is CancelAtomicWithBill on the caller's transaction, which it
-	// does not commit.
 	CancelTx(ctx context.Context, tx *sql.Tx, id string, expected PeriodSnapshot, at time.Time, billFn func(tx *sql.Tx, canceled domain.Subscription) error) (domain.Subscription, error)
 
 	// ListPlanIntervals reads the subscription's full billing-interval

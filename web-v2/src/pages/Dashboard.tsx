@@ -91,6 +91,7 @@ export default function DashboardPage() {
   const { data: failedOpen } = useListTotal('failed', () => api.listInvoices(`${ATTENTION_LISTS.failed.query}&limit=1`))
   const { data: openTotal } = useListTotal('open', () => api.listInvoices(`${ATTENTION_LISTS.open.query}&limit=1`))
   const { data: noPlan } = useListTotal('noPlan', () => api.listCustomers(`${ATTENTION_LISTS.noPlan.query}&limit=1`))
+  const { data: billingFailing } = useListTotal('billingFailing', () => api.listCustomers(`${ATTENTION_LISTS.billingFailing.query}&limit=1`))
   const alerts = useMemo(() => homeAttentionLines({
     outOfCredit,
     lowOnCredit,
@@ -99,9 +100,10 @@ export default function DashboardPage() {
     failed: failedOpen,
     open: openTotal,
     noPlan,
+    billingFailing,
     refunds: overview?.refunds_needing_attention,
     outstanding: overview?.outstanding_by_currency,
-  }), [outOfCredit, lowOnCredit, disputedTopups, unrecordedReturns, failedOpen, openTotal, noPlan, overview])
+  }), [outOfCredit, lowOnCredit, disputedTopups, unrecordedReturns, failedOpen, openTotal, noPlan, billingFailing, overview])
 
   return (
     <>
@@ -301,7 +303,7 @@ export default function DashboardPage() {
                 </div>
               ) : (
                 <div className="px-5 py-8 text-center text-sm text-muted-foreground">
-                  No invoices yet. They appear here when a subscription bills or you create one.
+                  No invoices yet. They appear here when a customer's plan bills or you create one.
                 </div>
               )}
             </CardContent>

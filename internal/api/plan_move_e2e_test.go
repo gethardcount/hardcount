@@ -380,27 +380,27 @@ func TestE2E_PlanChange_RecordNewerThanTheRequest(t *testing.T) {
 	wantUsageBilledOnce(t)
 }
 
-// A create that commits between a move's pricing and its lock: the move
+// A plan set that commits between a move's pricing and its lock: the move
 // finds a record it did not price, prices again with it, then moves the
 // customer.
 //
 // Mutation-verify: drop checkTx from MovePlan, or try once in changePlan →
 // the move answers 409.
-func TestE2E_PlanMove_PricesAgainWhenACreateCommitsFirst(t *testing.T) {
+func TestE2E_PlanMove_PricesAgainWhenAPlanSetCommitsFirst(t *testing.T) {
 	r := newLagRigBare(t, 0)
 	ctx, admin := t.Context(), testutil.AdminPool(t)
 
 	hold := holdCustomerRulesLock(t, ctx, admin, r)
-	create := r.start(http.MethodPost, "/v1/subscriptions", dayAt(10, 0), r.createBody("first", r.planA))
-	testutil.WaitForLockWaitersOrDone(t, ctx, admin, "", 1, create.done)
-	move := r.start(http.MethodPost, "/v1/customers/"+r.custID+"/plan", dayAt(10, 1), map[string]any{"plan_id": r.planB})
+	set := r.start(http.MethodPost, r.planPath(), dayAt(10, 0), map[string]any{"plan_id": r.planA})
+	testutil.WaitForLockWaitersOrDone(t, ctx, admin, "", 1, set.done)
+	move := r.start(http.MethodPost, r.planPath(), dayAt(10, 1), map[string]any{"plan_id": r.planB})
 	testutil.WaitForLockWaitersOrDone(t, ctx, admin, "", 2, move.done)
 	release(t, hold)
 
-	codeC, rawC := create.wait(t, "the create")
+	codeS, rawS := set.wait(t, "the plan set")
 	codeM, rawM := move.wait(t, "the move")
-	if codeC != http.StatusCreated || codeM != http.StatusOK {
-		t.Fatalf("the create = %d %s, the move = %d %s; want 201 and 200", codeC, rawC, codeM, rawM)
+	if codeS != http.StatusOK || codeM != http.StatusOK {
+		t.Fatalf("the plan set = %d %s, the move = %d %s; want 200 and 200", codeS, rawS, codeM, rawM)
 	}
 	if got := r.customerField(r.custID, "plan_id"); got != r.planB || r.liveSubs(r.custID) != 1 {
 		t.Fatalf("customer on %v with %d live records, want plan B and 1", got, r.liveSubs(r.custID))

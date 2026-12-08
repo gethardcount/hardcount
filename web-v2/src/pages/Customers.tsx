@@ -105,11 +105,13 @@ export default function CustomersPage() {
     status: '',
     // 'none': the customers with no plan, the list Home's count opens.
     plan: '',
+    // 'failing': the customers whose billing is failing, from Home too.
+    billing: '',
     page: '1',
     sort: 'created_at',
     dir: 'desc',
   })
-  const { search, status: filterStatus, plan: filterPlan, sort: sortKey } = urlState
+  const { search, status: filterStatus, plan: filterPlan, billing: filterBilling, sort: sortKey } = urlState
   const sortDir = urlState.dir as SortDir
   const page = Math.max(1, parseInt(urlState.page) || 1)
   const navigate = useNavigate()
@@ -139,11 +141,12 @@ export default function CustomersPage() {
     params.set('offset', String((page - 1) * PAGE_SIZE))
     if (filterStatus) params.set('status', filterStatus)
     if (filterPlan) params.set('plan', filterPlan)
+    if (filterBilling) params.set('billing', filterBilling)
     if (debouncedSearch) params.set('search', debouncedSearch)
     if (sortKey) params.set('sort', sortKey)
     if (sortDir) params.set('dir', sortDir)
     return params.toString()
-  }, [page, filterStatus, filterPlan, debouncedSearch, sortKey, sortDir])
+  }, [page, filterStatus, filterPlan, filterBilling, debouncedSearch, sortKey, sortDir])
 
   const { data: customersData, isLoading: loading, error: loadErrorObj, refetch } = useQuery({
     queryKey: ['customers', queryParams],
@@ -229,7 +232,7 @@ export default function CustomersPage() {
       {/* Filters — search is server-side across the full dataset. The
           row stays visible while a search is active so a zero-result
           query never hides its own input. */}
-      {(total > 0 || filterStatus || filterPlan || search) && (
+      {(total > 0 || filterStatus || filterPlan || filterBilling || search) && (
         <div className="flex items-center gap-3 mt-6">
           <div className="flex gap-1 bg-muted rounded-lg p-1">
             {[
@@ -264,6 +267,19 @@ export default function CustomersPage() {
               </button>
             </Badge>
           )}
+          {filterBilling === 'failing' && (
+            <Badge variant="secondary" className="gap-1">
+              Billing failing
+              <button
+                type="button"
+                onClick={() => setUrlState({ billing: '', page: '1' })}
+                className="ml-0.5 hover:text-foreground"
+                aria-label="Clear billing filter"
+              >
+                ×
+              </button>
+            </Badge>
+          )}
           <div className="relative flex-1">
             <Search size={16} className="absolute left-3 top-2.5 text-muted-foreground" />
             <Input
@@ -284,20 +300,22 @@ export default function CustomersPage() {
           ) : loading ? (
             <TableSkeleton columns={6} />
           ) : total === 0 ? (
-            filterStatus || filterPlan || debouncedSearch ? (
+            filterStatus || filterPlan || filterBilling || debouncedSearch ? (
               <EmptyState
                 title={
                   debouncedSearch
                     ? `No customers match “${debouncedSearch}”`
                     : filterPlan
                       ? `Every ${filterStatus ? `${filterStatus} ` : ''}customer has a plan`
-                      : `No ${filterStatus} customers`
+                      : filterBilling
+                        ? "No customer's billing is failing"
+                        : `No ${filterStatus} customers`
                 }
                 description="Try a different filter to see more results."
                 action={{
                   label: 'Clear filters',
                   variant: 'outline',
-                  onClick: () => setUrlState({ status: '', plan: '', search: '', page: '1' }),
+                  onClick: () => setUrlState({ status: '', plan: '', billing: '', search: '', page: '1' }),
                 }}
               />
             ) : (

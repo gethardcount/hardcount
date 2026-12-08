@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -42,45 +43,67 @@ func (m *memStore) create(ctx context.Context, tenantID string, s domain.Subscri
 	return s, nil
 }
 
-// CreateOnPlanTx is the path of a customer create and a move, which these
-// unit tests do not take; the integration tests run it on Postgres.
-func (m *memStore) CreateOnPlanTx(context.Context, *sql.Tx, string, domain.Subscription) (domain.Subscription, bool, error) {
-	return domain.Subscription{}, false, fmt.Errorf("memStore: CreateOnPlanTx is not modelled")
-}
-
-// The plan change's other store methods (a move, a plan's end, the archive)
-// are not modelled either: the integration tests run them on Postgres.
-
-func (m *memStore) CancelTx(context.Context, *sql.Tx, string, PeriodSnapshot, time.Time, func(*sql.Tx, domain.Subscription) error) (domain.Subscription, error) {
-	return domain.Subscription{}, fmt.Errorf("memStore: CancelTx is not modelled")
-}
-
-func (m *memStore) WithCustomerRulesLock(context.Context, string, string, func(*sql.Tx, domain.CustomerStatus) error) error {
-	return fmt.Errorf("memStore: WithCustomerRulesLock is not modelled")
-}
-
-func (m *memStore) ActiveByCustomer(context.Context, string, string) (domain.Subscription, bool, error) {
-	return domain.Subscription{}, false, fmt.Errorf("memStore: ActiveByCustomer is not modelled")
-}
-
-func (m *memStore) ActiveByCustomerTx(context.Context, *sql.Tx, string) (domain.Subscription, bool, error) {
-	return domain.Subscription{}, false, fmt.Errorf("memStore: ActiveByCustomerTx is not modelled")
-}
-
-func (m *memStore) CreateWithCheck(ctx context.Context, tenantID string, s domain.Subscription, check func(tx *sql.Tx, created domain.Subscription) error) (domain.Subscription, error) {
+// CreateOnPlanTx is a move's create: it stores the record with its own id as
+// its code, as the real store does for a record made through the plan routes.
+func (m *memStore) CreateOnPlanTx(ctx context.Context, _ *sql.Tx, tenantID string, s domain.Subscription) (domain.Subscription, bool, error) {
+	s.Code = fmt.Sprintf("hc_sub_%d", len(m.subs)+1)
 	created, err := m.create(ctx, tenantID, s)
-	if err != nil {
-		return domain.Subscription{}, err
+	return created, err == nil, err
+}
+
+// WithCustomerRulesLock runs fn for an active customer, and puts the records
+// back as they were when fn fails: the rollback of the real transaction.
+func (m *memStore) WithCustomerRulesLock(_ context.Context, _, _ string, fn func(*sql.Tx, domain.CustomerStatus) error) error {
+	before := maps.Clone(m.subs)
+	if err := fn(nil, domain.CustomerStatusActive); err != nil {
+		m.subs = before
+		return err
 	}
-	if check != nil {
-		if err := check(nil, created); err != nil {
-			// Simulate the tx rollback: the real store does not persist the
-			// subscription when check fails.
-			delete(m.subs, created.ID)
+	return nil
+}
+
+func (m *memStore) ActiveByCustomer(_ context.Context, tenantID, customerID string) (domain.Subscription, bool, error) {
+	return m.active(tenantID, customerID)
+}
+
+func (m *memStore) ActiveByCustomerTx(_ context.Context, _ *sql.Tx, customerID string) (domain.Subscription, bool, error) {
+	return m.active("", customerID)
+}
+
+// active is the customer's active record; any tenant when tenantID is "".
+func (m *memStore) active(tenantID, customerID string) (domain.Subscription, bool, error) {
+	for _, s := range m.subs {
+		if s.CustomerID == customerID && s.Status == domain.SubscriptionActive && (tenantID == "" || s.TenantID == tenantID) {
+			return s, true, nil
+		}
+	}
+	return domain.Subscription{}, false, nil
+}
+
+// CancelTx mirrors the store's compare-and-set: a canceled row is already
+// terminated, and any other row must still hold expected. billFn runs after
+// the flip; the lock's rollback undoes both when it fails.
+func (m *memStore) CancelTx(_ context.Context, tx *sql.Tx, id string, expected PeriodSnapshot, at time.Time, billFn func(*sql.Tx, domain.Subscription) error) (domain.Subscription, error) {
+	s, ok := m.subs[id]
+	if !ok {
+		return domain.Subscription{}, errs.ErrNotFound
+	}
+	if s.Status == domain.SubscriptionCanceled {
+		return domain.Subscription{}, errAlreadyTerminated(s.Status)
+	}
+	if !snapshotMatches(s, expected) {
+		return domain.Subscription{}, ErrPeriodMoved
+	}
+	s.Status = domain.SubscriptionCanceled
+	s.CanceledAt = &at
+	s.UpdatedAt = at
+	m.subs[id] = s
+	if billFn != nil {
+		if err := billFn(tx, s); err != nil {
 			return domain.Subscription{}, err
 		}
 	}
-	return created, nil
+	return s, nil
 }
 
 func (m *memStore) Get(ctx context.Context, tenantID, id string) (domain.Subscription, error) {
@@ -163,26 +186,6 @@ func snapshotMatches(s domain.Subscription, expected PeriodSnapshot) bool {
 	return s.Status == expected.Status && sameTime(s.CurrentBillingPeriodStart, expected.Start) && sameTime(s.NextBillingAt, expected.Next)
 }
 
-// cancelAtomic mirrors the store's compare-and-set: a canceled row is
-// already terminated, and any other row must still hold expected.
-func (m *memStore) cancelAtomic(tenantID, id string, expected PeriodSnapshot, at time.Time) (domain.Subscription, error) {
-	s, ok := m.subs[id]
-	if !ok || s.TenantID != tenantID {
-		return domain.Subscription{}, errs.ErrNotFound
-	}
-	if s.Status == domain.SubscriptionCanceled {
-		return domain.Subscription{}, errs.InvalidState(fmt.Sprintf("cannot cancel %s subscription (already terminated)", s.Status))
-	}
-	if !snapshotMatches(s, expected) {
-		return domain.Subscription{}, ErrPeriodMoved
-	}
-	s.Status = domain.SubscriptionCanceled
-	s.CanceledAt = &at
-	s.UpdatedAt = at
-	m.subs[id] = s
-	return s, nil
-}
-
 // The memory store keeps no billing intervals: both reads find none, so a
 // cancel's interval check always passes here.
 func (m *memStore) ListPlanIntervals(context.Context, string, string) ([]domain.PlanInterval, error) {
@@ -193,86 +196,63 @@ func (m *memStore) ListPlanIntervalsTx(context.Context, *sql.Tx, string) ([]doma
 	return nil, nil
 }
 
-func (m *memStore) CancelAtomicWithBill(_ context.Context, tenantID, id string, expected PeriodSnapshot, at time.Time, billFn func(tx *sql.Tx, canceled domain.Subscription) error) (domain.Subscription, error) {
-	prev, existed := m.subs[id]
-	canceled, err := m.cancelAtomic(tenantID, id, expected, at)
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-	if billFn != nil {
-		if err := billFn(nil, canceled); err != nil {
-			// Simulate the tx rollback: restore the pre-cancel row.
-			if existed {
-				m.subs[id] = prev
-			}
-			return domain.Subscription{}, err
-		}
-	}
-	return canceled, nil
-}
-
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
-func TestCreate(t *testing.T) {
-	svc := NewService(newMemStore(), nil)
+// newPlanSvc is a service over store whose readers know the customer cus_1
+// and the plan pln_1, for the unit tests of a plan's end and move.
+func newPlanSvc(store *memStore, clk clock.Clock) *Service {
+	svc := NewService(store, clk)
+	svc.SetCustomerReader(&fakeCustomerReader{cust: domain.Customer{ID: "cus_1", Status: domain.CustomerStatusActive}})
+	svc.SetPlanReader(&fakePlanReader{plans: map[string]domain.Plan{
+		"pln_1": {ID: "pln_1", Currency: "USD", Status: domain.PlanActive},
+	}})
+	return svc
+}
+
+// seedActiveSub puts an active record of cus_1 on pln_1 in svc's store, in
+// the first period a move now would give it, and returns its id.
+func seedActiveSub(t *testing.T, svc *Service) string {
+	t.Helper()
+	now := svc.clock.Now(context.Background())
+	ps, pe := firstPeriodFromStart(now, time.UTC)
+	sub, err := svc.store.(*memStore).create(context.Background(), "t1", domain.Subscription{
+		Code: "sub-end", DisplayName: "End", CustomerID: "cus_1", Status: domain.SubscriptionActive,
+		StartedAt: &ps, CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: &pe, NextBillingAt: &pe,
+		PlanID: "pln_1",
+	})
+	if err != nil {
+		t.Fatalf("seed subscription: %v", err)
+	}
+	return sub.ID
+}
+
+// activeOf is cus_1's active record in svc's store.
+func activeOf(t *testing.T, svc *Service) domain.Subscription {
+	t.Helper()
+	sub, found, err := svc.store.ActiveByCustomer(context.Background(), "t1", "cus_1")
+	if err != nil || !found {
+		t.Fatalf("active record of cus_1: found %v, err %v", found, err)
+	}
+	return sub
+}
+
+func TestEndPlan(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("starts now by default", func(t *testing.T) {
-		sub, err := svc.Create(ctx, "t1", CreateInput{
-			Code: "sub-002", DisplayName: "Active",
-			CustomerID: "cus_1",
-			PlanID:     "pln_1",
-		})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if sub.Status != domain.SubscriptionActive {
-			t.Errorf("got status %q, want active", sub.Status)
-		}
-		if sub.StartedAt == nil {
-			t.Error("started_at should be set")
-		}
-		if sub.PlanID != "pln_1" {
-			t.Errorf("plan_id: got %q, want pln_1", sub.PlanID)
-		}
-	})
-
-	t.Run("validation errors", func(t *testing.T) {
-		cases := []CreateInput{
-			{DisplayName: "x", CustomerID: "c", PlanID: "p"}, // missing code
-			{Code: "x", CustomerID: "c", PlanID: "p"},        // missing display_name
-			{Code: "x", DisplayName: "x", PlanID: "p"},       // missing customer_id
-			{Code: "x", DisplayName: "x", CustomerID: "c"},   // missing plan_id
-		}
-		for _, input := range cases {
-			_, err := svc.Create(ctx, "t1", input)
-			if err == nil {
-				t.Errorf("expected error for input %+v", input)
-			}
-		}
-	})
-
-	t.Run("PR-10: the final invoice is billed on Cancel (covers partial-period usage gap)", func(t *testing.T) {
+	t.Run("PR-10: the final invoice is billed on EndPlan (covers partial-period usage gap)", func(t *testing.T) {
 		// Pre-fix: mid-period immediate cancel generated NO final
 		// invoice. Customer's partial-period usage went uncaptured
-		// (revenue leak). Fix: Service.Cancel now also calls
+		// (revenue leak). Fix: EndPlan also calls
 		// PlanCancelBill, which prices the usage of
 		// [period_start, canceled_at].
-		svcWithBiller := NewService(newMemStore(), nil)
+		svcWithBiller := newPlanSvc(newMemStore(), nil)
 		fb := &fakeBiller{}
 		svcWithBiller.SetBiller(fb)
-		sub, err := svcWithBiller.Create(ctx, "t1", CreateInput{
-			Code: "sub-cancel-mid", DisplayName: "Mid-period cancel",
-			CustomerID: "cus_1",
-			PlanID:     "pln_1",
-		})
-		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		if _, err := svcWithBiller.Cancel(ctx, "t1", sub.ID); err != nil {
-			t.Fatalf("cancel: %v", err)
+		seedActiveSub(t, svcWithBiller)
+		if _, err := svcWithBiller.EndPlan(ctx, "t1", "cus_1"); err != nil {
+			t.Fatalf("end plan: %v", err)
 		}
 		if fb.finalCalls != 1 {
 			t.Errorf("final invoice billed %d times, want 1", fb.finalCalls)
@@ -287,23 +267,16 @@ func TestCreate(t *testing.T) {
 		// cancel tx, so a failure rolls the cancel back rather than orphaning an
 		// uninvoiced canceled sub.
 		store := newMemStore()
-		svcWithBiller := NewService(store, nil)
+		svcWithBiller := newPlanSvc(store, nil)
 		fb := &fakeBiller{finalCancelErr: fmt.Errorf("invoice insert failed")}
 		svcWithBiller.SetBiller(fb)
-		sub, err := svcWithBiller.Create(ctx, "t1", CreateInput{
-			Code: "sub-cancel-final-err", DisplayName: "Final errpath",
-			CustomerID: "cus_1",
-			PlanID:     "pln_1",
-		})
-		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
+		id := seedActiveSub(t, svcWithBiller)
 		finalizedBefore := fb.finalizeCalls
-		if _, err := svcWithBiller.Cancel(ctx, "t1", sub.ID); err == nil {
-			t.Fatal("a final-on-cancel billing failure must fail Cancel (atomic), not leave an uninvoiced canceled sub")
+		if _, err := svcWithBiller.EndPlan(ctx, "t1", "cus_1"); err == nil {
+			t.Fatal("a final-on-cancel billing failure must fail EndPlan (atomic), not leave an uninvoiced canceled sub")
 		}
 		// The cancel must have rolled back — the sub is still active, not canceled.
-		after, gerr := store.Get(ctx, "t1", sub.ID)
+		after, gerr := store.Get(ctx, "t1", id)
 		if gerr != nil {
 			t.Fatalf("get after rollback: %v", gerr)
 		}
@@ -321,23 +294,16 @@ func TestCreate(t *testing.T) {
 		// the cancel's failure: nothing commits and nothing runs after commit;
 		// the caller retries.
 		store := newMemStore()
-		svcWithBiller := NewService(store, nil)
+		svcWithBiller := newPlanSvc(store, nil)
 		fb := &fakeBiller{}
 		svcWithBiller.SetBiller(fb)
-		sub, err := svcWithBiller.Create(ctx, "t1", CreateInput{
-			Code: "sub-cancel-errpath", DisplayName: "Error on cancel",
-			CustomerID: "cus_1",
-			PlanID:     "pln_1",
-		})
-		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
+		id := seedActiveSub(t, svcWithBiller)
 		fb.writeErr = fmt.Errorf("invoice insert failed")
 		finalizedBefore := fb.finalizeCalls
-		if _, err := svcWithBiller.Cancel(ctx, "t1", sub.ID); err == nil {
+		if _, err := svcWithBiller.EndPlan(ctx, "t1", "cus_1"); err == nil {
 			t.Fatal("a write error in the cancel tx must fail the cancel")
 		}
-		after, gerr := store.Get(ctx, "t1", sub.ID)
+		after, gerr := store.Get(ctx, "t1", id)
 		if gerr != nil {
 			t.Fatalf("get after rollback: %v", gerr)
 		}
@@ -357,18 +323,18 @@ func TestCreate(t *testing.T) {
 // disconnect.
 //
 // Mutation: collect on the caller's ctx → the leg sees context.Canceled.
-func TestCancel_CollectsTheFinalInvoiceAfterCommit_EvenIfTheCallerStops(t *testing.T) {
+func TestEndPlan_CollectsTheFinalInvoiceAfterCommit_EvenIfTheCallerStops(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	svc := NewService(newMemStore(), nil)
+	svc := newPlanSvc(newMemStore(), nil)
 	fb := &fakeBiller{}
 	svc.SetBiller(fb)
-	id := seedActiveSub(t, svc)
+	seedActiveSub(t, svc)
 	fb.finalCancelInv = domain.Invoice{ID: "inv_final", Currency: "USD"}
 	fb.onAfterCommit = cancel // the request ends as the cancel commits
 
-	if _, err := svc.Cancel(ctx, "t1", id); err != nil {
-		t.Fatalf("Cancel: %v", err)
+	if _, err := svc.EndPlan(ctx, "t1", "cus_1"); err != nil {
+		t.Fatalf("EndPlan: %v", err)
 	}
 	if !slices.Equal(fb.postCommit, []string{"finalize:inv_final"}) || !slices.Equal(fb.postCommitCtxErr, []error{nil}) {
 		t.Errorf("post-commit legs %v saw ctx.Err() = %v, want [finalize:inv_final] with no error: the final invoice must be collected whatever the caller does", fb.postCommit, fb.postCommitCtxErr)
@@ -377,8 +343,8 @@ func TestCancel_CollectsTheFinalInvoiceAfterCommit_EvenIfTheCallerStops(t *testi
 
 // The collect of a cancel's final invoice ends with its run when it is stuck.
 // The cancel stands.
-func TestCancel_StuckCollect_EndsAtItsDeadline(t *testing.T) {
-	svc := NewService(newMemStore(), nil)
+func TestEndPlan_StuckCollect_EndsAtItsDeadline(t *testing.T) {
+	svc := newPlanSvc(newMemStore(), nil)
 	fb := &fakeBiller{finalCancelInv: domain.Invoice{ID: "inv_final", Currency: "USD"}}
 	svc.SetBiller(fb)
 	id := seedActiveSub(t, svc)
@@ -386,9 +352,9 @@ func TestCancel_StuckCollect_EndsAtItsDeadline(t *testing.T) {
 	ctx, cancel := run.Detach(context.Background(), 200*time.Millisecond)
 	defer cancel()
 
-	got, err := svc.Cancel(ctx, "t1", id)
-	if err != nil || got.Status != domain.SubscriptionCanceled {
-		t.Fatalf("Cancel: %s, %v; want canceled", got.Status, err)
+	got, err := svc.EndPlan(ctx, "t1", "cus_1")
+	if sub, _ := svc.store.Get(ctx, "t1", id); err != nil || sub.Status != domain.SubscriptionCanceled || got.FinalInvoiceID != "inv_final" {
+		t.Fatalf("EndPlan: %s, final %q, %v; want canceled with its final invoice", sub.Status, got.FinalInvoiceID, err)
 	}
 	if !slices.Equal(fb.postCommitCtxErr, []error{context.DeadlineExceeded}) {
 		t.Errorf("the collect ended with %v, want its deadline", fb.postCommitCtxErr)
@@ -481,6 +447,13 @@ func (f *fakeBiller) FinalizeCancelInvoice(ctx context.Context, _ domain.Subscri
 	f.postCommitCtxErr = append(f.postCommitCtxErr, ctx.Err())
 }
 
+// fakeCustomerReader answers every customer read with cust.
+type fakeCustomerReader struct{ cust domain.Customer }
+
+func (f *fakeCustomerReader) Get(_ context.Context, _, _ string) (domain.Customer, error) {
+	return f.cust, nil
+}
+
 // fakePlanReader returns plans by id, without standing up the pricing
 // package.
 type fakePlanReader struct {
@@ -525,17 +498,14 @@ func TestPeriod_DayGradeSnap(t *testing.T) {
 	expectedStart := time.Date(2026, 5, 1, 0, 0, 0, 0, ist).UTC()
 	expectedEnd := time.Date(2026, 6, 1, 0, 0, 0, 0, ist).UTC()
 
-	svc := NewService(newMemStore(), clock.NewFake(creation))
+	ctx = clock.WithEffectiveNow(ctx, creation)
+	svc := newPlanSvc(newMemStore(), nil)
 	svc.SetSettingsReader(fakeSettings{tz: "Asia/Kolkata"})
 
-	sub, err := svc.Create(ctx, "t1", CreateInput{
-		Code: "sub-snap-calendar", DisplayName: "Snap Calendar",
-		CustomerID: "cus_1",
-		PlanID:     "pln_1",
-	})
-	if err != nil {
+	if _, err := svc.MovePlan(ctx, "t1", "cus_1", "pln_1"); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
+	sub := activeOf(t, svc)
 	if sub.CurrentBillingPeriodStart == nil || !sub.CurrentBillingPeriodStart.Equal(expectedStart) {
 		t.Errorf("calendar periodStart: got %v, want %v", sub.CurrentBillingPeriodStart, expectedStart)
 	}
@@ -546,15 +516,11 @@ func TestPeriod_DayGradeSnap(t *testing.T) {
 	// SettingsReader nil → UTC fallback, behaviour stays correct.
 	// Operators who haven't configured a TZ get the same shape, just
 	// against the UTC clock instead.
-	svcUTC := NewService(newMemStore(), clock.NewFake(creation))
-	subUTC, err := svcUTC.Create(ctx, "t1", CreateInput{
-		Code: "sub-snap-utc", DisplayName: "Snap UTC",
-		CustomerID: "cus_1",
-		PlanID:     "pln_1",
-	})
-	if err != nil {
+	svcUTC := newPlanSvc(newMemStore(), nil)
+	if _, err := svcUTC.MovePlan(ctx, "t1", "cus_1", "pln_1"); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
+	subUTC := activeOf(t, svcUTC)
 	// 14:00 IST = 08:30 UTC, so the UTC start-of-day is May 1 00:00
 	// UTC = April 30 18:30 IST. The snap targets UTC midnight here.
 	expectedUTCStart := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
@@ -563,34 +529,7 @@ func TestPeriod_DayGradeSnap(t *testing.T) {
 	}
 }
 
-func TestCancel_ActiveThenCanceled(t *testing.T) {
-	svc := NewService(newMemStore(), nil)
-	ctx := context.Background()
-
-	sub, _ := svc.Create(ctx, "t1", CreateInput{
-		Code: "sub-act", DisplayName: "Test", CustomerID: "c",
-		PlanID: "p",
-	})
-
-	t.Run("cancel active", func(t *testing.T) {
-		canceled, err := svc.Cancel(ctx, "t1", sub.ID)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if canceled.Status != domain.SubscriptionCanceled {
-			t.Errorf("got status %q, want canceled", canceled.Status)
-		}
-	})
-
-	t.Run("cannot cancel canceled", func(t *testing.T) {
-		_, err := svc.Cancel(ctx, "t1", sub.ID)
-		if err == nil {
-			t.Fatal("expected error canceling already canceled")
-		}
-	})
-}
-
-// TestPeriodAnchoring: a created subscription's first billing period starts
+// TestPeriodAnchoring: a move's first billing period starts
 // on the create day and ends on the first of the next month.
 func TestPeriodAnchoring(t *testing.T) {
 	// A mid-month "now", so the first period is a short one. UTC for all
@@ -598,18 +537,15 @@ func TestPeriodAnchoring(t *testing.T) {
 	now := time.Date(2025, 11, 29, 12, 0, 0, 0, time.UTC)
 	ctx := context.Background()
 
-	t.Run("Create + calendar on a month boundary → full cycle, no stub", func(t *testing.T) {
-		// Created on Dec 1: the period starts on a calendar boundary, so
+	t.Run("move on a month boundary → full cycle, no stub", func(t *testing.T) {
+		// Moved on Dec 1: the period starts on a calendar boundary, so
 		// it is a full cycle Dec 1 → Jan 1, not an empty stub.
 		onBoundary := time.Date(2025, 12, 1, 9, 0, 0, 0, time.UTC)
-		svc := NewService(newMemStore(), clock.NewFake(onBoundary))
-		sub, err := svc.Create(ctx, "t1", CreateInput{
-			Code: "s", DisplayName: "n", CustomerID: "c",
-			PlanID: "p",
-		})
-		if err != nil {
-			t.Fatalf("Create: %v", err)
+		svc := newPlanSvc(newMemStore(), nil)
+		if _, err := svc.MovePlan(clock.WithEffectiveNow(ctx, onBoundary), "t1", "cus_1", "pln_1"); err != nil {
+			t.Fatalf("MovePlan: %v", err)
 		}
+		sub := activeOf(t, svc)
 		wantPeriodStart := time.Date(2025, 12, 1, 0, 0, 0, 0, time.UTC)
 		wantPeriodEnd := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 		if !sub.CurrentBillingPeriodStart.Equal(wantPeriodStart) {
@@ -620,16 +556,13 @@ func TestPeriodAnchoring(t *testing.T) {
 		}
 	})
 
-	t.Run("Create + calendar → period starts on the create day, NOT month start", func(t *testing.T) {
-		svc := NewService(newMemStore(), clock.NewFake(now))
-		sub, err := svc.Create(ctx, "t1", CreateInput{
-			Code: "s", DisplayName: "n", CustomerID: "c",
-			PlanID: "p",
-		})
-		if err != nil {
-			t.Fatalf("Create: %v", err)
+	t.Run("move → period starts on the move day, NOT month start", func(t *testing.T) {
+		svc := newPlanSvc(newMemStore(), nil)
+		if _, err := svc.MovePlan(clock.WithEffectiveNow(ctx, now), "t1", "cus_1", "pln_1"); err != nil {
+			t.Fatalf("MovePlan: %v", err)
 		}
-		// period_start = the create instant snapped to its day (Nov 29
+		sub := activeOf(t, svc)
+		// period_start = the move instant snapped to its day (Nov 29
 		// 00:00), NOT the start of the month (Nov 1): the customer is not
 		// billed for days before the subscription existed.
 		wantPeriodStart := time.Date(2025, 11, 29, 0, 0, 0, 0, time.UTC)
@@ -643,23 +576,18 @@ func TestPeriodAnchoring(t *testing.T) {
 	})
 }
 
-// TestCreate_WithNoInstantStampsWallClock: with no instant bound, Create
+// TestMovePlan_WithNoInstantStampsWallClock: with no instant bound, MovePlan
 // stamps wall-clock time.
-func TestCreate_WithNoInstantStampsWallClock(t *testing.T) {
-	store := newMemStore()
-	svc := NewService(store, nil)
+func TestMovePlan_WithNoInstantStampsWallClock(t *testing.T) {
+	svc := newPlanSvc(newMemStore(), nil)
 
 	before := time.Now().UTC()
-	sub, err := svc.Create(context.Background(), "t1", CreateInput{
-		Code:        "sub-fallback",
-		DisplayName: "Fallback",
-		CustomerID:  "cus_fallback",
-		PlanID:      "pln_1",
-	})
+	_, err := svc.MovePlan(context.Background(), "t1", "cus_1", "pln_1")
 	after := time.Now().UTC()
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
+	sub := activeOf(t, svc)
 	if sub.StartedAt == nil {
 		t.Fatal("started_at should be set")
 	}
@@ -682,17 +610,16 @@ func TestSubMutators_StampTheDecidedTime(t *testing.T) {
 	newPinned := func(t *testing.T, status domain.SubscriptionStatus) (*Service, domain.Subscription) {
 		t.Helper()
 		store := newMemStore()
-		svc := NewService(store, nil)
-		// Seed a sub directly via the store so we sidestep Create's
-		// own (correctly-bound) path — the goal is to exercise the
-		// post-create mutators in isolation.
-		sub, err := store.CreateWithCheck(context.Background(), "t1", domain.Subscription{
+		svc := newPlanSvc(store, nil)
+		// Seed a sub directly via the store, so the mutator runs on a row
+		// it did not make.
+		sub, err := store.create(context.Background(), "t1", domain.Subscription{
 			Code:        "sub-pinned",
 			DisplayName: "Pinned",
-			CustomerID:  "cus_pinned",
+			CustomerID:  "cus_1",
 			Status:      status,
 			PlanID:      "pln_1",
-		}, nil)
+		})
 		if err != nil {
 			t.Fatalf("seed sub: %v", err)
 		}
@@ -702,11 +629,14 @@ func TestSubMutators_StampTheDecidedTime(t *testing.T) {
 	// Every contract case names the mutator, the precondition status,
 	// and runs the action. The assertion is uniform: UpdatedAt (or
 	// CanceledAt) on the returned domain object must equal frozen.
-	t.Run("Cancel", func(t *testing.T) {
+	t.Run("EndPlan", func(t *testing.T) {
 		svc, sub := newPinned(t, domain.SubscriptionActive)
-		out, err := svc.Cancel(decided, "t1", sub.ID)
+		if _, err := svc.EndPlan(decided, "t1", "cus_1"); err != nil {
+			t.Fatalf("EndPlan: %v", err)
+		}
+		out, err := svc.store.Get(decided, "t1", sub.ID)
 		if err != nil {
-			t.Fatalf("Cancel: %v", err)
+			t.Fatalf("read the ended record: %v", err)
 		}
 		if out.CanceledAt == nil || !out.CanceledAt.Equal(frozen) {
 			t.Errorf("canceled_at: got %v, want %v (frozen)", out.CanceledAt, frozen)

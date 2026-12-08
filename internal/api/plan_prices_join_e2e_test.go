@@ -139,7 +139,7 @@ func TestE2E_PlanPrices_SubscribeAgainIsANewJoin(t *testing.T) {
 	cust := j.customer("pp-again-edit")
 	first, p0, _ := j.subscribe(time.Time{}, cust, plan)
 	j.ingest(time.Time{}, "pp-again-edit", "calls", 10, j.before(p0), nil)
-	j.must(time.Time{}, http.MethodPost, "/v1/subscriptions/"+first+"/cancel", nil, http.StatusOK)
+	j.must(time.Time{}, http.MethodDelete, "/v1/customers/"+cust+"/plan", nil, http.StatusOK)
 	if got := j.usageOn(first, "subscription_cancel"); got != 100 {
 		t.Errorf("canceled subscription: cancel usage %dc, want 100c (the old price) [%+v]", got, j.invoices(first))
 	}
@@ -310,8 +310,8 @@ func (j *joinRig) usageOn(subID, reason string) int64 {
 func TestE2E_PlanPrices_LateJoinerLeavesMidPeriod(t *testing.T) {
 	l := newLateJoiner(t, "late joiner leaves")
 	j := l.j
-	for _, subID := range []string{l.earlySub, l.lateSub} {
-		j.must(time.Time{}, http.MethodPost, "/v1/subscriptions/"+subID+"/cancel", nil, http.StatusOK)
+	for _, cust := range []string{l.early, l.late} {
+		j.must(time.Time{}, http.MethodDelete, "/v1/customers/"+cust+"/plan", nil, http.StatusOK)
 	}
 	if got := j.usageOn(l.earlySub, "subscription_cancel"); got != 10 {
 		t.Errorf("on the plan before the edit: final invoice usage %dc, want 10c (the old price) [%+v]", got, j.invoices(l.earlySub))

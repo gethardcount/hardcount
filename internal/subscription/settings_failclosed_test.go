@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/platform/clock"
 )
 
 // downSettings fails every read, as a settings DB blip would.
@@ -21,16 +19,13 @@ func (downSettings) Get(_ context.Context, _ string) (domain.TenantSettings, err
 // bills from, in the tenant zone. A failed settings read must refuse the
 // write, not store UTC-anchored boundaries (P24).
 
-func TestCreate_TimezoneUnreadableFailsWithNothingWritten(t *testing.T) {
+func TestMovePlan_TimezoneUnreadableFailsWithNothingWritten(t *testing.T) {
 	store := newMemStore()
-	svc := NewService(store, clock.NewFake(time.Date(2026, 5, 1, 14, 0, 0, 0, time.UTC)))
+	svc := newPlanSvc(store, nil)
 	svc.SetSettingsReader(downSettings{})
 
-	if _, err := svc.Create(context.Background(), "t1", CreateInput{
-		Code: "s-tz-down", DisplayName: "n", CustomerID: "c",
-		PlanID: "p",
-	}); err == nil {
-		t.Fatal("Create succeeded with unreadable settings; want an error")
+	if _, err := svc.MovePlan(context.Background(), "t1", "cus_1", "pln_1"); err == nil {
+		t.Fatal("MovePlan succeeded with unreadable settings; want an error")
 	}
 	if n := len(store.subs); n != 0 {
 		t.Errorf("subscriptions written: got %d, want 0", n)

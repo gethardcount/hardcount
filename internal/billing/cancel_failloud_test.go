@@ -108,8 +108,8 @@ func TestBillFinalOnImmediateCancel_EndedPeriodIsRefused(t *testing.T) {
 		canceledAt time.Time
 		wantMsg    string // empty: no invoice and no error
 	}{
-		{name: "exactly at period end", canceledAt: periodEnd, wantMsg: "retry billing for this subscription, then cancel again"},
-		{name: "after period end", canceledAt: periodEnd.Add(time.Hour), wantMsg: "retry billing for this subscription, then cancel again"},
+		{name: "exactly at period end", canceledAt: periodEnd, wantMsg: "retry billing for this subscription, then try again"},
+		{name: "after period end", canceledAt: periodEnd.Add(time.Hour), wantMsg: "retry billing for this subscription, then try again"},
 		{name: "exactly at period start", canceledAt: periodStart},
 	} {
 		t.Run(c.name, func(t *testing.T) {

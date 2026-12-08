@@ -24,10 +24,10 @@ import (
 // by the stretches, not the windows → the 09:30 event carries no status.
 func TestBillingStatus_BeforeAnotherSubscriptionsCoverageEnd(t *testing.T) {
 	r := newLagRigBare(t, 0)
-	subA := r.newSub("sub-a", r.planA, dayAt(8, 0))
+	subA := r.newSub(r.planA, dayAt(8, 0))
 	r.ingest(dayAt(9, 0), 100)
 	r.cancelNow(dayAt(10, 0))
-	r.newSub("sub-b", r.planB, dayAt(11, 0))
+	r.newSub(r.planB, dayAt(11, 0))
 	r.ingest(dayAt(12, 0), 20)
 
 	out := r.postLabelled("calls", "late-0930", dayAt(9, 30), dayAt(12, 30), 13, nil)
@@ -53,7 +53,7 @@ func TestBillingStatus_HeldReleaseCountsTheUnbilledMetric(t *testing.T) {
 	r := newLagRigBare(t, 0, WithInvoiceGrace(e2eGrace))
 	tokens := r.newMeter("tokens")
 	plan := r.planPricing("plan_held_metric", map[string]any{"meter_id": tokens, "dimension_match": map[string]any{"model": "gpt-4o", "token_type": "input"}})
-	r.newSub("held", plan, lagP0)
+	r.newSub(plan, lagP0)
 	n0 := unbilledCount(t, "no_price", string(domain.UsageOriginBackfill))
 	out := r.heldRelease(lagP0.AddDate(0, 0, 3), lagP0.AddDate(0, 0, 4))
 	if count(out, "no_price") != 1 {
@@ -73,7 +73,7 @@ func TestBillingStatus_OutsideSubscription_CreatedLaterThatDay(t *testing.T) {
 	out := r.postLabelled("calls", "d-0900", dayAt(9, 0), dayAt(9, 5), 9, nil)
 	wantStatus(t, "event before the subscription is created", out, "outside_subscription")
 
-	r.newSub("later", r.planA, dayAt(15, 0))
+	r.newSub(r.planA, dayAt(15, 0))
 	if s := r.sub(); s.CurrentBillingPeriodStart == nil || !s.CurrentBillingPeriodStart.Equal(uwDay) {
 		t.Fatalf("period start after the create = %v, want midnight of the day %v", s.CurrentBillingPeriodStart, uwDay)
 	}

@@ -136,7 +136,7 @@ Same response shape; `period.source` is `"explicit"`. `subscriptions` reflects w
 
 - `404 customer_not_found` — no customer with this ID for the tenant. Same shape as other `/v1/customers/{id}` 404s.
 - `400 invalid_period` — `from` after `to`, partial bounds (`from` without `to`), unparseable RFC 3339, or window > 1 year (sanity bound — overrideable via internal `?max_window=true` once we hit a real audit need).
-- `400 customer_has_no_subscription` — caller passed no period and the customer has zero active subscriptions, so there's no canonical "current cycle". Hint message: "Pass `?from=` and `?to=` to query usage outside a billing cycle."
+- `400 customer_has_no_plan` — caller passed no period and the customer has zero active subscriptions, so there's no canonical "current cycle". Hint message: "Pass `?from=` and `?to=` to query usage outside a billing cycle."
 
 ## Internals
 
@@ -246,7 +246,7 @@ Track B can scaffold the cost-dashboard against this design today. The contract 
 
 - `GET /v1/customers/{id}/usage` (no params) → response shape above with `period.source: "current_billing_cycle"`.
 - `GET /v1/customers/{id}/usage?from=…&to=…` → same shape with `period.source: "explicit"`.
-- 400 on `customer_has_no_subscription` when neither cycle nor explicit window is resolvable.
+- 400 on `customer_has_no_plan` when neither cycle nor explicit window is resolvable.
 - 404 on cross-tenant / unknown customer.
 
 The dashboard shape Track B should aim at:

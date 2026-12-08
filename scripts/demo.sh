@@ -95,34 +95,25 @@ fi
 [ -n "$PLAN_ID" ] && [ "$PLAN_ID" != "null" ] || { echo "✗ no plan found for the recipe"; exit 1; }
 green "✓ Prices loaded: a tokens meter, a price for each model and token type, and plan $PLAN_ID"
 
-step "3. Create a demo customer"
+step "3. Create a demo customer on the plan"
 NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-# RUN makes this run's ids unique: customer external_id, subscription code
-# and LiteLLM call ids are unique per tenant, and a rerun must not collide.
+# RUN makes this run's ids unique: customer external_id and LiteLLM call
+# ids are unique per tenant, and a rerun must not collide.
 # Full UTC date and time plus a random suffix: a time of day alone repeats
 # the next day, and the PID alone repeats in a fresh container.
 RUN="$(date -u +%Y%m%d%H%M%S)-$RANDOM"
 CUST=$(req POST "/v1/customers" "{
   \"external_id\": \"acme_$RUN\",
   \"display_name\": \"ACME Corp\",
-  \"email\": \"billing@acme.com\"
+  \"email\": \"billing@acme.com\",
+  \"plan_id\": \"$PLAN_ID\"
 }")
 CUST_ID=$(echo "$CUST" | jq -r '.id')
 [ "$CUST_ID" != "null" ] || { echo "✗ customer create failed"; echo "$CUST" | jq .; exit 1; }
-green "✓ Customer ACME Corp ($CUST_ID)"
+[ "$(echo "$CUST" | jq -r '.plan_id')" = "$PLAN_ID" ] || { echo "✗ the customer is not on the plan"; echo "$CUST" | jq .; exit 1; }
+green "✓ Customer ACME Corp ($CUST_ID), on plan $PLAN_ID from today"
 
-step "4. Put ACME Corp on the plan"
-SUB=$(req POST "/v1/subscriptions" "{
-  \"code\": \"acme-tokens-$RUN\",
-  \"display_name\": \"ACME — usage\",
-  \"customer_id\": \"$CUST_ID\",
-  \"plan_id\": \"$PLAN_ID\"
-}")
-SUB_ID=$(echo "$SUB" | jq -r '.id')
-[ "$SUB_ID" != "null" ] || { echo "✗ subscription create failed"; echo "$SUB" | jq .; exit 1; }
-green "✓ Subscription $SUB_ID, status $(echo "$SUB" | jq -r '.status')"
-
-step "5. Save what the AI provider charges you per token"
+step "4. Save what the AI provider charges you per token"
 # Made-up costs, below the list prices the recipe bills at. Haiku's sit
 # closer to its price than Sonnet's, so the two models earn different margins.
 for rate in \
@@ -135,7 +126,7 @@ for rate in \
 done
 green "✓ Saved 5 costs for two models. Hardcount now records your cost on each new usage event."
 
-step "6. Sell ACME Corp \$50.00 of prepaid credit"
+step "5. Sell ACME Corp \$50.00 of prepaid credit"
 # A top-up is an invoice with one line that carries the credit it grants.
 # The demo has no card, so it records the payment as received, the way a bank
 # transfer is recorded. The payment issues the invoice and adds the credit.
@@ -152,7 +143,7 @@ BALANCE_BEFORE=$(echo "$BALANCE" | jq '[.data[] | select(.currency == "USD") | .
 [ "$BALANCE_BEFORE" -eq 5000 ] || { echo "✗ ACME Corp's credit is $BALANCE_BEFORE cents, expected 5000"; exit 1; }
 green "✓ The top-up is now paid invoice $(echo "$PAID" | jq -r '.invoice_number'), and ACME Corp has \$50.00 of credit"
 
-step "7. Send token usage, the way a LiteLLM proxy sends it"
+step "6. Send token usage, the way a LiteLLM proxy sends it"
 # One LiteLLM StandardLoggingPayload = one API call by ACME's end user.
 # Hardcount splits it into input / cache_read / output token events with
 # {model, token_type} dimensions and dedupes replays by call id.
@@ -189,7 +180,7 @@ EVENTS=$(req GET "/v1/usage-events?customer_id=$CUST_ID&limit=100" | jq '.data |
 [ "$EVENTS" -ge 25 ] || { echo "✗ expected ≥25 token events (5 Sonnet calls × 3 + 5 Haiku calls × 2), got $EVENTS"; exit 1; }
 green "✓ 10 AI calls became $EVENTS usage events, one for each token type in each call"
 
-step "8. What ACME Corp has left: the number your gateway reads"
+step "7. What ACME Corp has left: the number your gateway reads"
 # A gateway reads this on an interval with a usage-only key, which can send
 # usage and read this, and nothing else. The demo makes one, keeps it only in
 # a variable (it is never printed), reads with it, then revokes it.
@@ -202,7 +193,7 @@ echo "$LIVE" | jq -e --argjson b "$BALANCE_BEFORE" '[.balances[] | select(.curre
   || { echo "✗ the credit left does not add up: $(echo "$LIVE" | jq -c '.balances')"; exit 1; }
 green "✓ Checked: left = balance − usage not invoiced. The credit runs down as usage arrives."
 
-step "9. ACME Corp's invoice so far"
+step "8. ACME Corp's invoice so far"
 # The preview prices the month's usage so far, as the invoice will be at the
 # month's end. It creates nothing.
 PREVIEW=$(req POST "/v1/invoices/create_preview" "{\"customer_id\": \"$CUST_ID\"}")
@@ -215,7 +206,7 @@ echo "$PREVIEW" | jq -e --argjson s "$PREVIEW_CENTS" '.totals[0].amount_cents ==
 [ "$PREVIEW_CENTS" -eq "$UNBILLED" ] || { echo "✗ the invoice so far is $PREVIEW_CENTS cents, but the usage not invoiced is $UNBILLED"; exit 1; }
 green "✓ So far this month: $(echo "$PREVIEW_CENTS" | jq -r "$USD"'usd'), one line per model and token type"
 
-step "10. Your margin: what the usage earns you against what the provider charged you (only you see this)"
+step "9. Your margin: what the usage earns you against what the provider charged you (only you see this)"
 MARGIN=$(req GET "/v1/customers/$CUST_ID/margin?from=$NOW")
 echo "$MARGIN" | jq -r "$USD"'"  usage   \(.revenue_cents | usd)\n  cost    \(.cost_cents | usd_cents)\n  margin  \((.margin_bps // 0) | pct1)"'
 # Per model: usage, cost, and the margin on that model. The server works
@@ -233,15 +224,14 @@ echo "$MARGIN" | jq -e --argjson s "$PREVIEW_CENTS" '.revenue_cents == $s' >/dev
   || { echo "✗ margin says the usage is $(echo "$MARGIN" | jq '.revenue_cents') cents but the invoice so far is $PREVIEW_CENTS"; exit 1; }
 green "✓ Checked: the cost matches your rates and usage, and the usage matches the invoice so far"
 
-step "11. Issue the invoice now, paid from ACME Corp's credit"
-# A subscription's invoice is issued when its month ends. ACME Corp is a
-# test customer, so the demo cancels its subscription instead: that ends it
-# now and issues its final invoice, for the usage so far. Credit pays an
-# invoice before any card is charged.
-req POST "/v1/subscriptions/$SUB_ID/cancel" >/dev/null
-INVOICES=$(req GET "/v1/invoices?customer_id=$CUST_ID")
-INV_ID=$(echo "$INVOICES" | jq -r --arg sub "$SUB_ID" '[.data[] | select(.subscription_id == $sub)][0].id // empty')
-[ -n "$INV_ID" ] || { echo "✗ no invoice issued"; echo "$INVOICES" | jq .; exit 1; }
+step "10. Issue the invoice now, paid from ACME Corp's credit"
+# A plan's invoice is issued when its month ends. ACME Corp is a test
+# customer, so the demo ends its plan instead: that issues the final
+# invoice now, for the usage so far. Credit pays an invoice before any card
+# is charged.
+ENDED=$(req DELETE "/v1/customers/$CUST_ID/plan")
+INV_ID=$(echo "$ENDED" | jq -r '.final_invoice_id // empty')
+[ -n "$INV_ID" ] || { echo "✗ no invoice issued"; echo "$ENDED" | jq .; exit 1; }
 INV=$(req GET "/v1/invoices/$INV_ID")
 echo "$INV" | jq -r "$USD"'.invoice | "  \(.invoice_number)  total \(.total_amount_cents | usd) \(.currency)  status \(.status)"'
 echo "$INV" | jq -r "$USD"'.line_items[] | "    \(.description)  → \(.amount_cents | usd)"' | head -8

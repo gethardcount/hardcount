@@ -1,5 +1,5 @@
 import {
-  LayoutDashboard, Users, FileText, CreditCard, Tag, Wallet, Settings,
+  LayoutDashboard, Users, FileText, Tag, Wallet, Settings,
   Receipt, ScrollText, Key, BarChart3, Webhook,
   type LucideIcon,
 } from 'lucide-react'
@@ -42,7 +42,6 @@ export const NAV_SECTIONS: NavSection[] = [
       { to: '/usage', label: 'Usage', icon: BarChart3, hint: 'Each usage event your gateway sends' },
       { to: '/invoices', label: 'Invoices', icon: FileText, hint: 'What you billed, and what is paid' },
       { to: '/credit-notes', label: 'Credit notes', icon: Receipt, hint: 'Money given back on paid invoices' },
-      { to: '/subscriptions', label: 'Subscriptions', icon: CreditCard, hint: 'Which plan each customer is on' },
     ],
   },
   {

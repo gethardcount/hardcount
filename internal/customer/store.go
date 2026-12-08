@@ -83,7 +83,11 @@ type ListFilter struct {
 	IDs []string
 	// NoPlan keeps the customers with no active subscription (?plan=none):
 	// Home's count of customers with no plan opens this list.
-	NoPlan  bool
+	NoPlan bool
+	// Failing keeps the customers whose plan's billing is failing
+	// (?billing=failing), by the predicate GET /v1/subscriptions?billing=failing
+	// uses: Home's count of them opens this list.
+	Failing bool
 	Limit   int
 	Offset  int
 	Sort    string // closed allow-list (validated in store); empty defaults to created_at

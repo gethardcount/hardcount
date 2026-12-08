@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/gethardcount/hardcount/internal/api/middleware"
@@ -21,11 +22,12 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/request/requesttest"
+	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
-// A cancel that loses a database deadlock answers 409 concurrent_change,
+// A plan move that loses a database deadlock answers 409 concurrent_change,
 // and the idempotency layer does not store it. The same
 // request with the same Idempotency-Key then runs again and makes the change
 // once (ADR-136).
@@ -35,7 +37,7 @@ import (
 // transaction of the change fail with SQLSTATE 40P01, as Postgres fails the
 // side it stops to break a deadlock.
 //
-// Mutation-verify: drop respond.ConcurrentChangeAsConflict from the cancel
+// Mutation-verify: drop respond.ConcurrentChangeAsConflict from the plan
 // handler: the first answer is a 500, and the same key replays it.
 
 // errDeadlockLost is the error Postgres gives the transaction it stops to
@@ -44,21 +46,20 @@ func errDeadlockLost() error {
 	return fmt.Errorf("mint invoice number on cancel: %w", &pgconn.PgError{Severity: "ERROR", Code: "40P01", Message: "deadlock detected"})
 }
 
-// deadlockOnceStore is the real store, except that the first cancel, when
-// armed, loses a deadlock.
+// deadlockOnceStore is the real store, except that the first cancel of a
+// record, when armed, loses a deadlock.
 type deadlockOnceStore struct {
 	*PostgresStore
 	cancel atomic.Bool
 }
 
-// CancelAtomicWithBill runs the real cancel transaction. When armed, its
-// bill step fails as a write that lost a deadlock does, so the flip it made
-// is rolled back.
-func (s *deadlockOnceStore) CancelAtomicWithBill(ctx context.Context, tenantID, id string, expected PeriodSnapshot, at time.Time, billFn func(tx *sql.Tx, canceled domain.Subscription) error) (domain.Subscription, error) {
+// CancelTx runs the real cancel. When armed, its bill step fails as a write
+// that lost a deadlock does, so the flip it made is rolled back.
+func (s *deadlockOnceStore) CancelTx(ctx context.Context, tx *sql.Tx, id string, expected PeriodSnapshot, at time.Time, billFn func(tx *sql.Tx, canceled domain.Subscription) error) (domain.Subscription, error) {
 	if s.cancel.CompareAndSwap(true, false) {
 		billFn = func(*sql.Tx, domain.Subscription) error { return errDeadlockLost() }
 	}
-	return s.PostgresStore.CancelAtomicWithBill(ctx, tenantID, id, expected, at, billFn)
+	return s.PostgresStore.CancelTx(ctx, tx, id, expected, at, billFn)
 }
 
 // subRig is one customer's active subscription on a monthly plan, for June
@@ -71,6 +72,8 @@ type subRig struct {
 	store    *PostgresStore
 	h        *Handler
 	subID    string
+	custID   string
+	otherID  string // a second plan, to move the customer to
 }
 
 func newSubRig(t *testing.T, db *postgres.DB, name string) *subRig {
@@ -87,6 +90,10 @@ func newSubRig(t *testing.T, db *postgres.DB, name string) *subRig {
 		Code: "basic", Name: "Basic", Currency: "USD",
 		Status: domain.PlanActive,
 	})
+	other := createPlanPricing(t, db, ctx, tenantID, domain.Plan{
+		Code: "other", Name: "Other", Currency: "USD",
+		Status: domain.PlanActive,
+	})
 	store := NewPostgresStore(db)
 	sub, err := store.Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-rig", DisplayName: "sub-rig", CustomerID: cust.ID,
@@ -100,7 +107,10 @@ func newSubRig(t *testing.T, db *postgres.DB, name string) *subRig {
 	if err != nil {
 		t.Fatalf("create subscription: %v", err)
 	}
-	return &subRig{ctx: ctx, db: db, tenantID: tenantID, store: store, h: NewHandler(NewService(store, nil)), subID: sub.ID}
+	svc := NewService(store, nil)
+	svc.SetCustomerReader(customer.NewPostgresStore(db))
+	svc.SetPlanReader(pricing.NewPostgresStore(db))
+	return &subRig{ctx: ctx, db: db, tenantID: tenantID, store: store, h: NewHandler(svc), subID: sub.ID, custID: cust.ID, otherID: other.ID}
 }
 
 // deadlockRig is a subRig whose store loses one deadlock, behind the
@@ -117,7 +127,9 @@ func newDeadlockRig(t *testing.T, db *postgres.DB, name string) *deadlockRig {
 	r.store.SetOutboxEnqueuer(webhook.NewOutboxStore(db))
 	ds := &deadlockOnceStore{PostgresStore: r.store}
 	r.h.svc.store = ds
-	return &deadlockRig{subRig: r, store: ds, srv: requesttest.Root(middleware.Idempotency(db, nil)(r.h.Routes()))}
+	plan := chi.NewRouter()
+	plan.Mount("/customers/{id}/plan", r.h.CustomerPlanRoutes())
+	return &deadlockRig{subRig: r, store: ds, srv: requesttest.Root(middleware.Idempotency(db, nil)(plan))}
 }
 
 // send serves one request at proNow with the Idempotency-Key key.
@@ -185,19 +197,20 @@ func wantRanAgain(t *testing.T, rr *httptest.ResponseRecorder, want int) {
 
 func TestDeadlockLoss_AnswersConflict_NotStored(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	r := newDeadlockRig(t, db, "Deadlock Cancel")
+	r := newDeadlockRig(t, db, "Deadlock Move")
 	r.store.cancel.Store(true)
-	path := "/" + r.subID + "/cancel"
+	path := "/customers/" + r.custID + "/plan"
+	move := map[string]any{"plan_id": r.otherID}
 
-	wantConcurrentChange(t, r.send(t, http.MethodPost, path, "idem-deadlock-cancel", nil))
+	wantConcurrentChange(t, r.send(t, http.MethodPost, path, "idem-deadlock-move", move))
 	if sub, err := r.store.Get(r.ctx, r.tenantID, r.subID); err != nil || sub.Status != domain.SubscriptionActive {
-		t.Fatalf("after the lost cancel: status %q (err %v), want active", sub.Status, err)
+		t.Fatalf("after the lost move: status %q (err %v), want active", sub.Status, err)
 	}
 	if n := r.events(t, domain.EventSubscriptionCanceled); n != 0 {
-		t.Fatalf("%d subscription.canceled rows after the lost cancel, want 0", n)
+		t.Fatalf("%d subscription.canceled rows after the lost move, want 0", n)
 	}
 
-	wantRanAgain(t, r.send(t, http.MethodPost, path, "idem-deadlock-cancel", nil), http.StatusOK)
+	wantRanAgain(t, r.send(t, http.MethodPost, path, "idem-deadlock-move", move), http.StatusOK)
 	if sub, err := r.store.Get(r.ctx, r.tenantID, r.subID); err != nil || sub.Status != domain.SubscriptionCanceled {
 		t.Fatalf("after the resend: status %q (err %v), want canceled", sub.Status, err)
 	}
@@ -205,8 +218,8 @@ func TestDeadlockLoss_AnswersConflict_NotStored(t *testing.T) {
 		t.Fatalf("%d subscription.canceled rows, want 1", n)
 	}
 
-	// The 200 is stored: a third send replays it and cancels nothing again.
-	if rr := r.send(t, http.MethodPost, path, "idem-deadlock-cancel", nil); rr.Code != http.StatusOK || rr.Header().Get("Idempotent-Replayed") != "true" {
+	// The 200 is stored: a third send replays it and moves nothing again.
+	if rr := r.send(t, http.MethodPost, path, "idem-deadlock-move", move); rr.Code != http.StatusOK || rr.Header().Get("Idempotent-Replayed") != "true" {
 		t.Fatalf("third send: %d (replayed=%q), want the stored 200", rr.Code, rr.Header().Get("Idempotent-Replayed"))
 	}
 	if n := r.events(t, domain.EventSubscriptionCanceled); n != 1 {

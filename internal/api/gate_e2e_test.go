@@ -61,12 +61,10 @@ func TestE2E_Gate(t *testing.T) {
 
 	expect("before the customer exists", "unknown_customer", -1)
 	cust := flowStr(do(201, "POST", "/v1/customers", map[string]any{"external_id": ext, "display_name": "Acme"}), "id")
-	expect("a new customer", "no_subscription", -1)
-	subscribe := func(code string) string {
-		t.Helper()
-		return flowStr(do(201, "POST", "/v1/subscriptions", map[string]any{"code": code, "display_name": code, "customer_id": cust, "plan_id": plan}), "id")
-	}
-	sub := subscribe("first")
+	expect("a new customer", "no_plan", -1)
+	setPlan := func() { t.Helper(); do(200, "POST", "/v1/customers/"+cust+"/plan", map[string]any{"plan_id": plan}) }
+	endPlan := func() { t.Helper(); do(200, "DELETE", "/v1/customers/"+cust+"/plan", nil) }
+	setPlan()
 	expect("a subscription's start", "credit_used_up", 0)
 	patch := func(body map[string]any) { t.Helper(); do(200, "PATCH", "/v1/customers/"+cust, body) }
 	patch(map[string]any{"stop_when_credit_runs_out": false})
@@ -163,11 +161,11 @@ func TestE2E_Gate(t *testing.T) {
 		time.Sleep(200 * time.Millisecond)
 	}
 
-	do(200, "POST", "/v1/subscriptions/"+sub+"/cancel", nil)
-	expect("a subscription's cancel", "no_subscription", -1)
-	second := subscribe("second")
+	endPlan()
+	expect("a subscription's cancel", "no_plan", -1)
+	setPlan()
 	expect("another subscription", "credit_used_up", 0)
-	do(200, "POST", "/v1/subscriptions/"+second+"/cancel", nil)
+	endPlan()
 	patch(map[string]any{"status": "archived"})
 	expect("an archive", "archived_customer", -1)
 

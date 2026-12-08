@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { test, expect, type Locator, type Page } from '@playwright/test'
-import { api, apiListAll, uniq } from './fixtures/api'
-import { billedCustomer, createCustomer, createPlan, type Customer, type Subscription } from './fixtures/seed'
+import { apiListAll } from './fixtures/api'
+import { billedCustomer, type Customer } from './fixtures/seed'
 
 // Screenshots of the activity cards, for a person to compare before and after
 // a change to activity lines (ADR-128). They are not a pass/fail check: the
@@ -26,16 +26,6 @@ async function asPerson<T>(page: Page, method: string, apiPath: string, body?: u
   const text = await res.text()
   if (!res.ok()) throw new Error(`${method} /v1${apiPath} as the signed-in person returned ${res.status()}: ${text}`)
   return (text ? JSON.parse(text) : undefined) as T
-}
-
-function subscribe(customerId: string, planId: string): Promise<Subscription> {
-  const id = uniq()
-  return api<Subscription>('POST', '/subscriptions', {
-    code: `e2e-act-${id}`,
-    display_name: `E2E Activity ${id}`,
-    customer_id: customerId,
-    plan_id: planId,
-  })
 }
 
 // Emails are sent by a background worker. Waits until none is still queued,
@@ -93,13 +83,3 @@ test('activity shots: an unpaid final invoice through emails and an offline paym
   await shootCard(page, sent, 'sent-emails')
 })
 
-test('activity shots: a cancellation (subscription)', async ({ page }) => {
-  const plan = await createPlan()
-  const customer = (await createCustomer()) as Person
-  const sub = await subscribe(customer.id, plan.id)
-
-  await asPerson(page, 'POST', `/subscriptions/${sub.id}/cancel`)
-
-  await page.goto(`/subscriptions/${sub.id}`)
-  await shootCard(page, card(page, 'Activity'), 'subscription')
-})

@@ -44,11 +44,11 @@ func TestE2E_MidMonthEnd_RealignsToTheFirst(t *testing.T) {
 	})
 	assertStatus(t, resp, 201)
 	planID := readJSON(t, resp)["id"].(string)
-	resp = doPost(t, ts, "/v1/subscriptions", auth, map[string]any{
-		"code": "mid-month-sub", "display_name": "Mid Month Sub", "customer_id": custID, "plan_id": planID,
-	})
-	assertStatus(t, resp, 201)
-	subID := readJSON(t, resp)["id"].(string)
+	resp = doPost(t, ts, "/v1/customers/"+custID+"/plan", auth, map[string]any{"plan_id": planID})
+	assertStatus(t, resp, 200)
+	resp = doGet(t, ts, "/v1/subscriptions?customer_id="+custID+"&status=active", auth)
+	assertStatus(t, resp, 200)
+	subID := readJSON(t, resp)["data"].([]any)[0].(map[string]any)["id"].(string)
 
 	day := func(y int, m time.Month, d int) time.Time { return time.Date(y, m, d, 0, 0, 0, 0, time.UTC) }
 	// This release opened Jan 15 to Feb 1; the earlier release's end replaces it.

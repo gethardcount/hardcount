@@ -92,10 +92,8 @@ func TestInvoiceCreate_RefusesAnotherCustomersSubscription(t *testing.T) {
 	planID := flowStr(e.call(t, "POST", "/v1/plans", map[string]any{
 		"code": "guards-plan", "name": "Guards Plan", "currency": "USD",
 	}).want(t, 201, "create plan").body, "id")
-	subA := flowStr(e.call(t, "POST", "/v1/subscriptions", map[string]any{
-		"code": "guards-sub-a", "display_name": "Guards A", "customer_id": custA,
-		"plan_id": planID,
-	}).want(t, 201, "create subscription on A").body, "id")
+	e.call(t, "POST", "/v1/customers/"+custA+"/plan", map[string]any{"plan_id": planID}).want(t, 200, "set A's plan")
+	subA := flowStr(flowList(e.call(t, "GET", "/v1/subscriptions?customer_id="+custA+"&status=active", nil).want(t, 200, "list A's subscriptions").body, "data")[0], "id")
 	addOn := []map[string]any{{"description": "Add-on", "line_type": "add_on", "quantity": 1, "unit_amount_cents": 4900}}
 
 	first := e.addOnInvoice(t, custB)

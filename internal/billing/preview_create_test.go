@@ -232,8 +232,8 @@ func TestPreviewService_ResolveSubscription(t *testing.T) {
 		} {
 			svc := &PreviewService{subscriptions: &stubSubscriptions{byCustomerID: active}}
 			_, err := svc.resolveSubscription(context.Background(), "t1", "hc_cus_abc", "")
-			if errs.Code(err) != "customer_has_no_subscription" {
-				t.Errorf("%s: code %q (err %v), want customer_has_no_subscription", name, errs.Code(err), err)
+			if errs.Code(err) != "customer_has_no_plan" {
+				t.Errorf("%s: code %q (err %v), want customer_has_no_plan", name, errs.Code(err), err)
 			}
 		}
 	})

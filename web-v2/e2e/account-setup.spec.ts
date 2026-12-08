@@ -1,7 +1,7 @@
 import { test, expect, type Locator, type Page, type Response } from '@playwright/test'
 import { api, usd, uniq } from './fixtures/api'
 import { openedDialog } from './fixtures/dialog'
-import { createCustomer, createPlan, createSubscription, tokensMeter, type Plan } from './fixtures/seed'
+import { createCustomer, createPlan, putOnPlan, tokensMeter, type Plan } from './fixtures/seed'
 
 // Setting up what you sell and how you collect, through the screen: a meter,
 // a plan and the plan's price; and a ready-made recipe.
@@ -175,19 +175,16 @@ test('create a meter and a plan, then price the meter on the plan; the change ap
   await expect(pricedBy).toContainText('$0.002 / call')
 })
 
-// The upcoming-invoice card on the subscription page lists the lines the API
-// previews, in order, with their amounts and the total.
-async function expectUpcomingInvoiceMatchesAPI(page: Page, subscriptionId: string): Promise<Preview> {
-  const { customer_id } = await api<{ customer_id: string }>('GET', `/subscriptions/${subscriptionId}`)
-  const preview = await api<Preview>('POST', '/invoices/create_preview', { customer_id, subscription_id: subscriptionId })
+// The customer page's upcoming invoice shows the total the API previews, and
+// the sum of its usage lines.
+async function expectUpcomingInvoiceMatchesAPI(page: Page, customerId: string): Promise<Preview> {
+  const preview = await api<Preview>('POST', '/invoices/create_preview', { customer_id: customerId })
   expect(preview.totals).toHaveLength(1)
-  await page.goto(`/subscriptions/${subscriptionId}`)
-  const upcoming = card(page, 'Upcoming invoice')
-  await expect(upcoming.getByRole('row')).toHaveText([
-    /^Description\s*Quantity\s*Amount$/,
-    ...preview.lines.map(l => new RegExp(`^${escapeRegExp(l.description)}.*${escapeRegExp(usd(l.amount_cents))}$`)),
-  ])
-  await expect(upcoming).toContainText(usd(preview.totals[0].amount_cents))
+  await page.goto(`/customers/${customerId}`)
+  const upcoming = page.getByRole('main').locator('section').filter({ has: page.getByRole('heading', { name: 'Upcoming invoices' }) })
+  const usage = preview.lines.filter(l => l.line_type === 'usage')
+  await expect(upcoming.getByText('Projected total', { exact: true }).locator('..')).toContainText(usd(preview.totals[0].amount_cents))
+  await expect(upcoming.getByText(`└ Usage (${usage.length} meter${usage.length === 1 ? '' : 's'})`).locator('..')).toContainText(usd(usage.reduce((sum, l) => sum + l.amount_cents, 0)))
   return preview
 }
 
@@ -257,7 +254,7 @@ test('a plan with a subscriber says price changes wait for the next period, and 
     prices: [{ meter_id: meter.id, unit_amount_cents: '2' }],
   })
   const customer = await createCustomer()
-  const subscription = await createSubscription(customer.id, plan.id)
+  await putOnPlan(customer.id, plan.id)
   await api('POST', '/usage-events', { external_customer_id: customer.external_id, event_name: meter.event_name, quantity: '500', idempotency_key: `e2e_${uniq()}` })
 
   await page.goto(`/plans/${plan.id}`)
@@ -265,7 +262,7 @@ test('a plan with a subscriber says price changes wait for the next period, and 
     "Price changes apply from each subscriber's next billing period. A subscriber who joins this plan after a change, by subscribing or moving to it, pays the new prices from then, unless the same subscription was on this plan earlier in that billing period.")
 
   // The plan's rate, 2 cents a call.
-  expect(usageRate(await expectUpcomingInvoiceMatchesAPI(page, subscription.id))).toEqual([2])
+  expect(usageRate(await expectUpcomingInvoiceMatchesAPI(page, customer.id))).toEqual([2])
 })
 
 test('install a recipe: the preview lists what it will create at the markup typed, the install creates it once, and installing again changes nothing', async ({ page }) => {

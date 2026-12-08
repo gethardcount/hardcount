@@ -80,7 +80,7 @@ def statuses(gate, *customers, **kw):
     ({"serve": True, "reason": "not_gated", "ask_again_seconds": 5}, "refuse", 200),
     (ZERO, "refuse", 402),
     (ZERO, "serve", 402),
-    (refused("no_subscription"), "serve", 403),
+    (refused("no_plan"), "serve", 403),
     (refused("archived_customer"), "serve", 403),
     (refused("unknown_customer"), "refuse", 403),
     (refused("unknown_customer"), "serve", 200),

@@ -53,7 +53,7 @@ variable into the JSON for you.
 | Meter | Adds up the quantities of the usage events that carry one event name, here `tokens`. A plan's prices read from it. |
 | Plan | What you sell: a currency and a price for each kind of usage, billed each month. |
 | Customer | A person or company you bill. Its external ID is your own ID for it, such as the user ID in your database. |
-| Subscription | Puts a customer on a plan. Its billing months end on the 1st. |
+| Subscription | The record of a customer's plan. Its billing months end on the 1st. |
 | Usage event | One "this customer used this much" record that your app sends. |
 | Idempotency key | A unique ID for one usage event. If you send the same event again with the same key, Hardcount counts it once. |
 
@@ -109,21 +109,18 @@ variable into the JSON for you.
 
    ACME Corp is now on the **Customers** page.
 
-3. **Put the customer on the plan.** This makes a subscription. It starts
-   when you create it: its first month runs from 00:00 today, in your
-   account's billing time zone, to the 1st of next month.
+3. **Put the customer on the plan.** The plan starts now: its first month
+   runs from 00:00 today, in your account's billing time zone, to the 1st
+   of next month. A customer you create with `plan_id` starts on that plan
+   at once.
 
    <!-- docs-run: command -->
    ```bash
-   SUBSCRIPTION=$(jq -n --arg ref "$CUSTOMER_REF" --arg cus "$CUSTOMER_ID" --arg plan "$PLAN_ID" \
-       '{code: ($ref + "-ai-api"), display_name: "ACME Corp AI API",
-         customer_id: $cus, plan_id: $plan}' \
-     | curl -s -X POST "$HARDCOUNT/v1/subscriptions" \
+   jq -n --arg plan "$PLAN_ID" '{plan_id: $plan}' \
+     | curl -s -X POST "$HARDCOUNT/v1/customers/$CUSTOMER_ID/plan" \
        -H "Authorization: Bearer $HARDCOUNT_KEY" \
        -H "Content-Type: application/json" \
-       -d @-)
-   SUBSCRIPTION_ID=$(echo "$SUBSCRIPTION" | jq -r .id)
-   echo "$SUBSCRIPTION" | jq '{id, status}'
+       -d @- | jq '{id, plan_id}'
    ```
 
    **You see:**
@@ -131,8 +128,8 @@ variable into the JSON for you.
    <!-- docs-run: output -->
    ```json
    {
-     "id": "hc_sub_…",
-     "status": "active"
+     "id": "hc_cus_…",
+     "plan_id": "hc_pln_…"
    }
    ```
 
@@ -253,31 +250,30 @@ variable into the JSON for you.
    In the dashboard, the customer's page shows it under **Upcoming
    invoices**.
 
-6. **Issue the invoice now.** A subscription's invoice is issued when its
-   month ends. ACME Corp is a test customer, so you need not wait a month:
-   canceling its subscription issues its final invoice now, for the usage
-   so far.
+6. **Issue the invoice now.** A plan's invoice is issued when its month
+   ends. ACME Corp is a test customer, so you need not wait a month: ending
+   its plan issues its final invoice now, for the usage so far.
 
-   This ends ACME Corp's subscription, and usage sent for it afterwards is
-   not billed. To keep trying things, create a new customer: run the page
+   This ends ACME Corp's plan, and usage sent for it afterwards is not
+   billed. To keep trying things, create a new customer: run the page
    again from step 2, with `acme-2` in place of `acme-1`.
 
    <!-- docs-run: command -->
    ```bash
-   curl -s -X POST "$HARDCOUNT/v1/subscriptions/$SUBSCRIPTION_ID/cancel" \
-     -H "Authorization: Bearer $HARDCOUNT_KEY" | jq -r .status
+   curl -s -X DELETE "$HARDCOUNT/v1/customers/$CUSTOMER_ID/plan" \
+     -H "Authorization: Bearer $HARDCOUNT_KEY" | jq -r .final_invoice_id
    ```
 
-   **You see:**
+   **You see:** the final invoice's ID.
 
    <!-- docs-run: output -->
    ```text
-   canceled
+   hc_inv_…
    ```
 
    A real customer's invoice is issued by itself when its month ends.
-   Canceling a real customer's subscription does what it did here: it ends
-   the subscription and issues their final invoice at once.
+   Ending a real customer's plan does what it did here: it issues their
+   final invoice at once.
 
 7. **Read the invoice.**
 
@@ -315,7 +311,7 @@ variable into the JSON for you.
 
    The lines are 1,000,000 input tokens at $3.00 per million, and 200,000
    output tokens at $15.00 per million, the same as the preview. Each line
-   says "canceled mid-period" because the cancel ended the month early; an
+   says "canceled mid-period" because ending the plan ended the month early; an
    invoice issued at the end of a month has no such words. "Finalized"
    means issued and no longer a draft. Nothing is charged: an invoice for
    usage is paid from the customer's prepaid credit, and ACME Corp has none.
@@ -353,7 +349,7 @@ variable into the JSON for you.
 | `external_customer_id is required` in step 4a, or `payload.user is required` in step 4b | `CUSTOMER_REF` is not set. A variable lasts only as long as its terminal. Run the page again from the top in one terminal, with `acme-2` in place of `acme-1` in step 2. |
 | `customer "acme-1" not found`, or `"held":2` in step 4b | Step 2 did not run. Step 4a refuses usage for a customer Hardcount does not know. Step 4b holds it instead: run steps 2 and 3, then release it from the notice on the **Usage** page. |
 | `customer with external_id "acme-1" already exists` | You ran this page before. In step 2, change `acme-1` to `acme-2`, then run steps 2 to 8 again. |
-| `INVOICE_ID` is `null`, or the invoice has no token lines | The usage went to another customer, or was sent after the cancel in step 6. Run steps 2 to 8 again with a new name in step 2. |
+| `INVOICE_ID` is `null`, or the invoice has no token lines | The usage went to another customer, or was sent after the plan ended in step 6. Run steps 2 to 8 again with a new name in step 2. |
 | `after_close`, `no_price`, `not_on_plan` or `outside_subscription` is not 0 in step 4b | Hardcount stored the events but will not bill them. `no_price` means no price of the plan takes their `model` and `token_type`. In step 4a, the same reason is in the event's `billing_status`: run the command without the last `jq` part to see it. |
 
 **Next:**

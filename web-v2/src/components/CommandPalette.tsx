@@ -4,13 +4,13 @@ import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import {
-  FileText, User, Hash, Zap, type LucideIcon,
+  FileText, User, Zap, type LucideIcon,
 } from 'lucide-react'
 import { allNavItems } from '@/lib/navigation'
 import { invoiceStatus } from '@/lib/statusLabels'
 import { invoiceRowAmount } from '@/lib/invoiceTerminal'
 import { wallClockNow } from '@/lib/effectiveNow'
-import { api, type Customer, type Invoice, type Plan, type Subscription } from '@/lib/api'
+import { api, type Customer, type Invoice, type Plan } from '@/lib/api'
 import {
   Command,
   CommandDialog,
@@ -56,8 +56,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   // param so matches come from the backend, not whichever 50 rows
   // happened to be cached. Customer search matches name / email /
   // external ID (the backend decrypt-matches the encrypted PII columns,
-  // bounded by its 5000-row scan cap); invoices match by number;
-  // subscriptions by name / code.
+  // bounded by its 5000-row scan cap); invoices match by number.
   const [query, setQuery] = useState('')
   const term = useDebouncedValue(query.trim(), 250)
   // Reset the query in the close handlers (not an effect) so the next
@@ -89,16 +88,9 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
     queryFn: () => api.listPlans(),
     enabled: open,
   })
-  const subscriptionsQuery = useQuery({
-    queryKey: ['command-palette', 'subscriptions', term],
-    queryFn: () => api.listSubscriptions(term ? `search=${encodeURIComponent(term)}&limit=10` : 'limit=50'),
-    enabled: open,
-    placeholderData: (prev) => prev,
-  })
   const customers: Customer[] = customersQuery.data?.data ?? []
   const invoices: Invoice[] = invoicesQuery.data?.data ?? []
   const plans: Plan[] = plansQuery.data?.data ?? []
-  const subscriptions: Subscription[] = subscriptionsQuery.data?.data ?? []
 
   const go = useCallback((href: string) => {
     navigate(href)
@@ -109,7 +101,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
     <CommandDialog open={open} onOpenChange={(isOpen) => { if (!isOpen) handleClose() }} className="sm:max-w-[560px] top-[15%] translate-y-0">
       <Command className="rounded-lg border-none shadow-none">
       <CommandInput
-        placeholder="Search customers, invoices, subscriptions..."
+        placeholder="Search customers, invoices, plans..."
         className="h-12 text-base"
         value={query}
         onValueChange={setQuery}
@@ -209,27 +201,6 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           </>
         )}
 
-        {subscriptions.length > 0 && (
-          <>
-            <CommandSeparator />
-            <CommandGroup heading="Subscriptions">
-              {subscriptions.slice(0, 10).map(s => (
-                <CommandItem
-                  key={`sub-${s.id}`}
-                  value={`subscription ${s.display_name} ${s.code} ${s.status}`}
-                  onSelect={() => go(`/subscriptions/${s.id}`)}
-                  className="py-2.5 px-3 data-selected:bg-accent data-selected:text-accent-foreground"
-                >
-                  <Hash className="mr-2 h-4 w-4" />
-                  <div className="flex flex-col">
-                    <span>{s.display_name}</span>
-                    <span className="text-xs opacity-60">{s.code} · {s.status}</span>
-                  </div>
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          </>
-        )}
       </CommandList>
       </Command>
     </CommandDialog>

@@ -97,7 +97,7 @@ You do not need Go, Node, jq or a database. Docker downloads everything else.
    curl or jq. The first run downloads that container, which adds a few
    seconds.
 
-   **You see:** eleven numbered steps, each ending in a green ✓ line.
+   **You see:** ten numbered steps, each ending in a green ✓ line.
 
 The demo checks every step. If one fails, it stops there with a ✗ line that
 says what went wrong. So a finished run means each step below worked. The IDs (the `hc_…` values), dates and PDF size differ on every run.
@@ -117,18 +117,13 @@ says what went wrong. So a finished run means each step below worked. The IDs (t
 
    **You see:** `✓ Prices loaded: a tokens meter, a price for each model and token type, and plan hc_pln_…`
 
-3. **Create a demo customer.** The customer is "ACME Corp", and each run
-   makes a new one.
+3. **Create a demo customer on the plan.** The customer is "ACME Corp",
+   and each run makes a new one. The customer create names the plan, so
+   ACME Corp pays for it from today: its first month starts today.
 
-   **You see:** `✓ Customer ACME Corp (hc_cus_…)`
+   **You see:** `✓ Customer ACME Corp (hc_cus_…), on plan hc_pln_… from today`
 
-4. **Put ACME Corp on the plan.** This is a subscription: it says which plan
-   a customer pays for, and when each month starts. Here the month starts
-   today.
-
-   **You see:** `✓ Subscription hc_sub_…, status active`
-
-5. **Save what the AI provider charges you per token.** These are made-up
+4. **Save what the AI provider charges you per token.** These are made-up
    costs for two models. Claude Sonnet 4.5 costs $1.20 per million input
    tokens, $4.50 per million output tokens and $0.05 per million cache-read
    tokens. Claude Haiku 4.5 costs $0.80 per million input tokens and $4.00
@@ -138,7 +133,7 @@ says what went wrong. So a finished run means each step below worked. The IDs (t
 
    **You see:** `✓ Saved 5 costs for two models. Hardcount now records your cost on each new usage event.`
 
-6. **Sell ACME Corp prepaid credit.** ACME Corp pays $50.00 up front for
+5. **Sell ACME Corp prepaid credit.** ACME Corp pays $50.00 up front for
    $50.00 of credit. The demo creates the top-up, then records its payment as
    received, the way you record a bank transfer: the quick start takes no
    card payments. The payment issues the top-up as an invoice and adds the
@@ -146,7 +141,7 @@ says what went wrong. So a finished run means each step below worked. The IDs (t
 
    **You see:** `✓ The top-up is now paid invoice HC-000001, and ACME Corp has $50.00 of credit`
 
-7. **Send token usage, the way a LiteLLM proxy sends it.** LiteLLM is a
+6. **Send token usage, the way a LiteLLM proxy sends it.** LiteLLM is a
    proxy that sits between your app and AI providers. The demo sends ten AI
    calls to the same Hardcount address that LiteLLM reports to. Five go to
    Claude Sonnet 4.5. Each used 120,000 prompt tokens (40,000 of them read
@@ -157,7 +152,7 @@ says what went wrong. So a finished run means each step below worked. The IDs (t
 
    **You see:** `✓ 10 AI calls became 25 usage events, one for each token type in each call`
 
-8. **See what ACME Corp has left.** This is the number your gateway reads to
+7. **See what ACME Corp has left.** This is the number your gateway reads to
    decide whether to keep serving ACME Corp: the balance, less the usage not
    invoiced yet. The demo reads it the way a gateway does, with a usage-only
    key. It makes the key, reads with it, and revokes it, and never prints
@@ -173,10 +168,10 @@ says what went wrong. So a finished run means each step below worked. The IDs (t
    ```
 
    The balance itself moves only when an invoice draws on the credit, at
-   step 11. [Stop usage when credit runs out](stop-usage-when-credit-runs-out.md)
+   step 10. [Stop usage when credit runs out](stop-usage-when-credit-runs-out.md)
    shows how a gateway uses this number.
 
-9. **Show ACME Corp's invoice so far.** This is the preview: the invoice as
+8. **Show ACME Corp's invoice so far.** This is the preview: the invoice as
    it will be at the end of ACME Corp's month, priced from the usage so far.
    It creates nothing.
 
@@ -197,7 +192,7 @@ says what went wrong. So a finished run means each step below worked. The IDs (t
    million and 250,000 output tokens at $5.00 per million. Half a cent
    rounds to the nearest even cent, so $2.625 is $2.62.
 
-10. **Show your margin on ACME Corp.** Only you see this, never the customer.
+9. **Show your margin on ACME Corp.** Only you see this, never the customer.
     It is what the usage bills ($5.73) against what it cost you ($2.76), in
     total and for each model.
 
@@ -212,11 +207,11 @@ says what went wrong. So a finished run means each step below worked. The IDs (t
     ✓ Checked: the cost matches your rates and usage, and the usage matches the invoice so far
     ```
 
-11. **Issue the invoice now, paid from the credit.** A subscription's
-    invoice is issued when its month ends. ACME Corp is a test customer, so
-    the demo does not wait: it cancels the subscription, which issues its
-    final invoice now, for the usage so far. This ends ACME Corp's
-    subscription, and usage sent for it afterwards is not billed. Each run of
+10. **Issue the invoice now, paid from the credit.** A plan's invoice is
+    issued when its month ends. ACME Corp is a test customer, so the demo
+    does not wait: it ends ACME Corp's plan, which issues its final invoice
+    now, for the usage so far. Usage sent for ACME Corp afterwards is not
+    billed. Each run of
     the demo makes a new customer. Credit pays an invoice before any card is
     charged, so the credit pays this one in full and nothing is owed. The
     demo checks that the invoice bills what the preview showed, that its PDF
@@ -236,13 +231,13 @@ says what went wrong. So a finished run means each step below worked. The IDs (t
     ✓ Credit paid the invoice: ACME Corp's credit went from $50.00 to $44.27
     ```
 
-    Each line says "canceled mid-period" because the cancel ended the month
-    early. Each run makes two invoices, the top-up and this one, so the
+    Each line says "canceled mid-period" because the plan's end ended the
+    month early. Each run makes two invoices, the top-up and this one, so the
     invoice numbers go up by two on each run.
 
     A real customer's invoice is issued by itself when its month ends, and
-    its lines have no "canceled mid-period". Canceling a real customer's
-    subscription ends it and issues their final invoice at once.
+    its lines have no "canceled mid-period". Ending a real customer's plan
+    issues their final invoice at once.
 
 At the end, the demo prints two links:
 
@@ -263,7 +258,7 @@ At the end, the demo prints two links:
 
 2. Open the **Customer** link.
 
-   **You see:** ACME Corp, with its canceled subscription, its two invoices
+   **You see:** ACME Corp, with its ended plan under **Plan**, its two invoices
    (the top-up and the usage invoice) and $44.27 of credit.
 
 3. Look around in the left menu.
@@ -271,7 +266,7 @@ At the end, the demo prints two links:
    **You see:**
    - **Usage**: the 25 usage events.
    - **Pricing**: the Tokens meter and the AI API plan.
-   - **Pricing → Provider costs**: the five costs from step 5.
+   - **Pricing → Provider costs**: the five costs from step 4.
 
 Home shows the credit: **Credit sold** $50.00, **Credit held** $44.27 and
 **Paid** $50.00, the top-up's payment. The usage invoice adds nothing to
@@ -282,7 +277,7 @@ paid.
 
 | To | Run | You see |
 |---|---|---|
-| Run the demo again | `./quickstart.sh demo` | The same eleven steps, for a new customer and new invoice numbers. |
+| Run the demo again | `./quickstart.sh demo` | The same ten steps, for a new customer and new invoice numbers. |
 | Stop Hardcount and keep its data | `./quickstart.sh stop` | "Stopped. Your data is kept. Run ./quickstart.sh to start again." |
 | Start it again | `./quickstart.sh` | The same "Hardcount is running." box. |
 | Stop Hardcount and delete its data (cannot be undone) | `./quickstart.sh destroy`, then type `hardcount-quickstart` when it asks. `./quickstart.sh destroy --yes` skips the question. | "Stopped, and the data of this quickstart install is deleted." |

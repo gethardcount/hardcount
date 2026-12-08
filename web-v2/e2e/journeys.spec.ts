@@ -6,11 +6,11 @@ import { env, seedFile } from './fixtures/env'
 import { openedDialog } from './fixtures/dialog'
 import { api, apiListAll, usd, usdBalance, uniq } from './fixtures/api'
 import {
-  billedCustomer, createCustomer, createPlan, createSubscription, subscribedCustomer, invoicesFor, tokensMeter,
+  billedCustomer, createCustomer, createPlan, putOnPlan, subscribedCustomer, invoicesFor, tokensMeter,
   type Customer, type Invoice, type Plan, type Seed, type Subscription,
 } from './fixtures/seed'
 
-const USAGE_ESTIMATE = "Estimate at each subscription's current prices. Canceled subscriptions are not counted. Past invoices may differ."
+const USAGE_ESTIMATE = "Estimate at the plan's current prices. Usage on an ended plan is not counted. Past invoices may differ."
 
 // The few things an operator does most. Each test seeds what it needs through
 // the API, does one job through the screen, and checks that the screen shows
@@ -205,9 +205,9 @@ test('a stale customer page does not end a plan it did not show', async ({ page 
   expect(subs.data.map(s => s.display_name)).toEqual([elsewhere.name])
 })
 
-// A subscription bills nothing when it starts: its first invoice is its first
+// A plan bills nothing when it starts: its first invoice is its first
 // period's close.
-test('a new subscription starts now and bills nothing yet', async ({ page }) => {
+test('a customer put on a plan starts now and is billed nothing yet', async ({ page }) => {
   const plan = await createPlan()
   const customer = await createCustomer()
   await page.goto(`/customers/${customer.id}`)
@@ -367,19 +367,17 @@ test('Usage: a half-typed dimension shows a hint, and Export CSV holds only the 
   expect(rows.map(r => Number(r.split(',')[3])).sort()).toEqual([5, 7])
 })
 
-test('a canceled subscription reads "Ended", never "Renews"', async ({ page }) => {
-  const { subscription } = await subscribedCustomer()
-  const canceled = await api<Subscription>('POST', `/subscriptions/${subscription.id}/cancel`)
-  expect(canceled.status).toBe('canceled')
+test('an ended plan reads "Ended", never "Renews"', async ({ page }) => {
+  const { customer, plan } = await subscribedCustomer()
+  const ended = await api<Customer & { plan_id: string | null }>('DELETE', `/customers/${customer.id}/plan`)
+  expect(ended.plan_id).toBeNull()
 
-  await page.goto(`/subscriptions?search=${encodeURIComponent(subscription.code)}`)
-  const row = page.getByRole('row').filter({ hasText: subscription.display_name })
+  await page.goto(`/customers/${customer.id}`)
+  const main = page.getByRole('main')
+  await main.getByRole('button', { name: '1 past plan' }).click()
+  const row = main.getByRole('link', { name: plan.name })
   await expect(row).toContainText(/Ended [A-Z][a-z]{2} \d{1,2}, \d{4}/)
   await expect(row).not.toContainText('Renews')
-
-  await page.goto(`/subscriptions/${subscription.id}`)
-  await expect(page.getByRole('heading', { name: subscription.display_name })).toBeVisible()
-  await expect(page.getByText(/Renews/)).toHaveCount(0)
 })
 
 test('a next-invoice preview with no lines says no invoice is expected, with no empty table', async ({ page }) => {
@@ -390,14 +388,14 @@ test('a next-invoice preview with no lines says no invoice is expected, with no 
     code: `e2e-free-${id}`, name: `E2E Free ${id}`, currency: 'USD',
   })
   const customer = await createCustomer()
-  const sub = await createSubscription(customer.id, plan.id)
-  const preview = await api<{ lines: unknown[]; warnings: string[] }>('POST', '/invoices/create_preview', { customer_id: customer.id, subscription_id: sub.id })
+  await putOnPlan(customer.id, plan.id)
+  const preview = await api<{ lines: unknown[]; warnings: string[] }>('POST', '/invoices/create_preview', { customer_id: customer.id })
   expect(preview.lines).toHaveLength(0)
   expect(preview.warnings).toEqual([])
 
-  await page.goto(`/subscriptions/${sub.id}`)
+  await page.goto(`/customers/${customer.id}`)
   await expect(page.getByText('No invoice is expected for this period.')).toBeVisible()
-  await expect(page.getByRole('columnheader', { name: 'Description' })).toHaveCount(0)
+  await expect(page.getByText(/^└ Usage/)).toHaveCount(0)
 })
 
 test('a dialog taller than the window keeps its actions in view', async ({ page }) => {
@@ -454,7 +452,7 @@ test('Ctrl+K opens a page from the menu', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1, name: 'Customers', exact: true })).toBeVisible()
   await page.keyboard.press('Control+k')
   const palette = page.getByRole('dialog')
-  await palette.getByPlaceholder('Search customers, invoices, subscriptions...').fill('pricing')
+  await palette.getByPlaceholder('Search customers, invoices, plans...').fill('pricing')
   await palette.getByRole('option', { name: /^Pricing/ }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'Pricing', exact: true })).toBeVisible()
 })
@@ -466,7 +464,7 @@ test('Ctrl+K names an invoice the way the invoice page does', async ({ page }) =
   await expect(page.getByRole('heading', { level: 1, name: 'Customers', exact: true })).toBeVisible()
   await page.keyboard.press('Control+k')
   const palette = page.getByRole('dialog')
-  await palette.getByPlaceholder('Search customers, invoices, subscriptions...').fill(invoice.invoice_number)
+  await palette.getByPlaceholder('Search customers, invoices, plans...').fill(invoice.invoice_number)
   const option = palette.getByRole('option', { name: new RegExp(invoice.invoice_number) })
   await expect(option).toContainText(`Open · ${usd(invoice.amount_due_cents)} due`)
   await expect(option).not.toContainText('finalized')
@@ -666,7 +664,7 @@ test("a EUR-plan customer's credit balance reads in euros", async ({ page }) => 
   // The page used to fall back to the workspace's USD and read $0.00.
   const plan = await createPlan('EUR')
   const customer = await createCustomer()
-  await createSubscription(customer.id, plan.id)
+  await putOnPlan(customer.id, plan.id)
 
   // Hold the plan list back: until the page knows the currency it must not
   // show one, and New invoice must wait, or the dialog opens in USD.
@@ -688,7 +686,7 @@ test("a EUR-plan customer's credit balance reads in euros", async ({ page }) => 
   // The plan fixes the currency: the server refuses any other (409), so the
   // picker is fixed and says why.
   await expect(page.getByRole('dialog').getByLabel('Currency')).toBeDisabled()
-  await expect(page.getByRole('dialog').getByText('This customer is billed in EUR (subscription plan), so the invoice is too.')).toBeVisible()
+  await expect(page.getByRole('dialog').getByText('This customer is billed in EUR (their plan), so the invoice is too.')).toBeVisible()
   await page.keyboard.press('Escape')
 
   // A customer with no credit and no usage reads zero in the account's
@@ -721,7 +719,7 @@ test("Margin shows no margin without a provider cost, and each model's margin wi
   // is deleted at the end, so the check above still holds on the next run.
   const recipe = await api<{ created_objects: { plan_ids: string[] } }>('POST', '/recipes/anthropic_style/instantiate', {})
   const priced = await createCustomer()
-  await createSubscription(priced.id, recipe.created_objects.plan_ids[0])
+  await putOnPlan(priced.id, recipe.created_objects.plan_ids[0])
   const saved: { id: string }[] = []
   try {
     // The input rate goes in on Pricing's Provider costs tab, in dollars per
@@ -768,7 +766,7 @@ test("Margin shows no margin without a provider cost, and each model's margin wi
 })
 
 // The Activity card's Cycle view is the billing period, priced as its
-// invoice will be. A 7, 30 or 90-day view is priced at each subscription's
+// invoice will be. A 7, 30 or 90-day view is priced at the plan's
 // current prices, so it says it is an estimate. That is not a problem: it
 // used to show "Usage may be incomplete" for every such view.
 test("the customer's Activity card says a chosen window is an estimate, not a problem", async ({ page }) => {
@@ -803,7 +801,7 @@ test('the Daily usage chart shows each axis label whole: 0.00008 GB-hours reads 
     prices: [{ meter_id: meter.id, unit_amount_cents: '1' }],
   })
   const customer = await createCustomer()
-  await createSubscription(customer.id, plan.id)
+  await putOnPlan(customer.id, plan.id)
   await api('POST', '/usage-events', { external_customer_id: customer.external_id, event_name: meter.event_name, quantity: '0.00008', idempotency_key: `e2e_${uniq()}` })
 
   await page.goto(`/customers/${customer.id}`)
@@ -1508,10 +1506,7 @@ test('held usage released into a plan with no matching price says so', async ({ 
     display_name: `E2E No price ${id}`,
     email: `noprice-${id}@example.com`,
   })
-  await api('POST', '/subscriptions', {
-    code: `noprice-${id}`, display_name: `No price ${id}`, customer_id: customer.id,
-    plan_id: plan.id,
-  })
+  await api('POST', `/customers/${customer.id}/plan`, { plan_id: plan.id })
 
   await page.goto('/usage')
   const notice = page.getByRole('status').filter({ hasText: 'Usage held, not billed' })
@@ -1548,9 +1543,9 @@ test('resuming a paused endpoint on its page shows it active', async ({ page }) 
 
 // The customer page puts what matters first (L-02). On a wide screen the
 // account sits in a right-hand column, the payment method at its top, beside
-// the subscriptions and invoices; on a phone the payment method comes first.
+// the plan and invoices; on a phone the payment method comes first.
 // The page was 14 cards in one column, the payment method ninth.
-test('the customer page shows the payment method first, beside subscriptions and invoices', async ({ page }) => {
+test('the customer page shows the payment method first, beside the plan and invoices', async ({ page }) => {
   const { customer } = await subscribedCustomer()
   const titles = page.getByRole('main').locator('[data-slot="card-title"]')
   const cardTitled = (name: string) => titles.filter({ hasText: new RegExp(`^${name}`) }).first()
@@ -1560,10 +1555,10 @@ test('the customer page shows the payment method first, beside subscriptions and
   await expect(page.getByRole('heading', { level: 1, name: customer.display_name, exact: true })).toBeVisible()
   await expect(cardTitled('Payment methods')).toBeVisible()
   const pay = (await cardTitled('Payment methods').boundingBox())!
-  const subs = (await cardTitled('Subscriptions').boundingBox())!
+  const subs = (await cardTitled('Plan').boundingBox())!
   const details = (await cardTitled('Details').boundingBox())!
   expect(pay.x, 'payment methods sit in the right-hand column').toBeGreaterThan(subs.x + 300)
-  expect(Math.abs(pay.y - subs.y), 'level with the subscriptions').toBeLessThan(40)
+  expect(Math.abs(pay.y - subs.y), 'level with the plan').toBeLessThan(40)
   expect(details.y, 'the account details below the payment method').toBeGreaterThan(pay.y)
 
   await page.setViewportSize({ width: 390, height: 844 })

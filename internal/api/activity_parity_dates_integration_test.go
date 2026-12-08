@@ -90,20 +90,17 @@ func at(t *testing.T, m map[string]any, key string) time.Time {
 	return v.UTC()
 }
 
-// subOnPlan creates a customer and an active subscription on planID,
-// returning the subscription.
-func (r *datesRig) subOnPlan(key, planID string) string {
+// subOnPlan creates a customer on planID, returning the customer and their
+// active subscription.
+func (r *datesRig) subOnPlan(key, planID string) (customerID, subID string) {
 	r.t.Helper()
-	cust := map[string]any{"external_id": "dates-" + key, "display_name": "Dates " + key, "email": "billing@dates.test"}
-	customerID := flowStr(r.call("POST", "/v1/customers", flowReq{body: cust}).want(r.t, 201, key+": create customer").body, "id")
-	sub := r.call("POST", "/v1/subscriptions", flowReq{body: map[string]any{
-		"code": "dates-" + key, "display_name": "Dates " + key, "customer_id": customerID,
-		"plan_id": planID,
-	}}).want(r.t, 201, key+": create subscription").body
-	if got := flowStr(sub, "plan_id"); got != planID {
-		r.t.Fatalf("%s: plan_id %q, want %q", key, got, planID)
+	cust := map[string]any{"external_id": "dates-" + key, "display_name": "Dates " + key, "email": "billing@dates.test", "plan_id": planID}
+	customerID = flowStr(r.call("POST", "/v1/customers", flowReq{body: cust}).want(r.t, 201, key+": create customer").body, "id")
+	subs := flowList(r.call("GET", "/v1/subscriptions?customer_id="+customerID+"&status=active", flowReq{}).want(r.t, 200, key+": list subscriptions").body, "data")
+	if len(subs) != 1 || flowStr(subs[0], "plan_id") != planID {
+		r.t.Fatalf("%s: active subscriptions %v, want one on plan %q", key, subs, planID)
 	}
-	return flowStr(sub, "id")
+	return customerID, flowStr(subs[0], "id")
 }
 
 // finalizeRowMeta returns the metadata of the invoice's one finalize audit row.
@@ -134,12 +131,12 @@ func TestActivityDates_BornFinalized(t *testing.T) {
 
 	// The cycle close, and the final invoice of an immediate cancel ten days
 	// into the period.
-	cycleSub := r.subOnPlan("cycle", r.planID)
-	cancelSub := r.subOnPlan("cancel", r.planID)
+	_, cycleSub := r.subOnPlan("cycle", r.planID)
+	cancelCust, cancelSub := r.subOnPlan("cancel", r.planID)
 	r.use("cycle", 100)
 	r.use("cancel", 100)
 	wall.Set(frozen.AddDate(0, 0, 10))
-	r.call("POST", "/v1/subscriptions/"+cancelSub+"/cancel", flowReq{}).want(t, 200, "cancel now")
+	r.call("DELETE", "/v1/customers/"+cancelCust+"/plan", flowReq{}).want(t, 200, "cancel now")
 	tickAt(t, r.srv, wall, frozen.AddDate(0, 1, 2))
 
 	seen := map[string]int{}

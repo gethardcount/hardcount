@@ -25,8 +25,6 @@ const routes: Route[] = [
   { name: 'pricing recipes', path: () => '/pricing?tab=recipes', heading: () => 'Pricing' },
   { name: 'plan detail', path: s => `/plans/${s.plan.id}`, heading: s => s.plan.name },
   { name: 'meter detail', path: s => `/meters/${s.meter.id}`, heading: s => s.meter.name },
-  { name: 'subscriptions', path: () => '/subscriptions', heading: () => 'Subscriptions' },
-  { name: 'subscription detail', path: s => `/subscriptions/${s.subscription.id}`, heading: s => s.subscription.display_name },
   { name: 'invoices', path: () => '/invoices', heading: () => 'Invoices' },
   { name: 'invoice detail', path: s => `/invoices/${s.invoice.id}`, heading: s => s.invoice.invoice_number },
   { name: 'credit notes', path: () => '/credit-notes', heading: () => 'Credit notes' },

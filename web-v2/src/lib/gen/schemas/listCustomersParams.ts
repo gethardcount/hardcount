@@ -12,6 +12,7 @@
  * OpenAPI spec version: 2026-04-07
  */
 import type { LimitParameter } from './limitParameter';
+import type { ListCustomersBilling } from './listCustomersBilling';
 import type { ListCustomersDir } from './listCustomersDir';
 import type { ListCustomersPlan } from './listCustomersPlan';
 import type { ListCustomersSort } from './listCustomersSort';
@@ -29,6 +30,12 @@ status?: ListCustomersStatus;
  * other value is a 422 with `param: plan`.
  */
 plan?: ListCustomersPlan;
+/**
+ * `failing`: only customers whose plan's billing is failing, as
+ * `GET /v1/subscriptions?billing=failing` lists them. Any other
+ * value is a 422 with `param: billing`.
+ */
+billing?: ListCustomersBilling;
 /**
  * Only the customer with this `external_id` (exact match).
  */

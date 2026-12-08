@@ -99,13 +99,13 @@ func TestInvoiceGrace_ZeroKeepsTheOldTiming(t *testing.T) {
 // cancel inside the grace does not wait and is not refused. It closes April
 // first, as the operator acted on the subscription now.
 //
-// Mutation check: make Cancel's pre-close honour the grace → the cancel is
+// Mutation check: make EndPlan's pre-close honour the grace → the cancel is
 // refused with 409 unbilled_period.
 func TestInvoiceGrace_ImmediateCancelClosesTheEndedPeriodNow(t *testing.T) {
 	r := newLagRigWith(t, WithInvoiceGrace(e2eGrace))
 	r.ingest(lagP0.AddDate(0, 0, 19), 100)
 
-	r.must(http.MethodPost, "/v1/subscriptions/"+r.subID+"/cancel", lagB.Add(30*time.Minute), nil, http.StatusOK)
+	r.must(http.MethodDelete, "/v1/customers/"+r.custID+"/plan", lagB.Add(30*time.Minute), nil, http.StatusOK)
 	if s := r.sub(); s.Status != domain.SubscriptionCanceled {
 		t.Fatalf("status = %s, want canceled", s.Status)
 	}
@@ -127,7 +127,7 @@ func TestInvoiceGrace_RetryBillingDoesNotWait(t *testing.T) {
 	r.exec(`INSERT INTO tenant_settings (tenant_id, net_payment_terms) SELECT tenant_id, -1 FROM subscriptions WHERE id = $1
 		ON CONFLICT (tenant_id) DO UPDATE SET net_payment_terms = -1`, r.subID)
 
-	code, raw := r.do(http.MethodPost, "/v1/subscriptions/"+r.subID+"/cancel", lagB.Add(10*time.Minute), nil)
+	code, raw := r.do(http.MethodDelete, "/v1/customers/"+r.custID+"/plan", lagB.Add(10*time.Minute), nil)
 	wantAPIError(t, code, raw, http.StatusConflict, "unbilled_period", "not invoiced yet")
 	if s := r.sub(); s.BillingFailure == nil {
 		t.Fatalf("no billing failure saved: the cancel did not attempt April inside the grace")

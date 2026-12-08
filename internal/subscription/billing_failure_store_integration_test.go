@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/subscription"
@@ -176,7 +177,7 @@ func TestDueInstantWriters_VoidOrKeepTheRecord(t *testing.T) {
 			return closeTo(id, due, due.Add(30*day))
 		}, false},
 		// --- void: the row leaves active; the columns stay as evidence ---
-		{"CancelAtomicWithBill", parked(bfRow{nextBilling: due}, due), func(id string) error {
+		{"CancelTx", parked(bfRow{nextBilling: due}, due), func(id string) error {
 			_, err := subscriptiontest.Cancel(s.ctx, s.store, s.tenantID, id)
 			return err
 		}, false},
@@ -289,7 +290,8 @@ func TestClearBillingFailure(t *testing.T) {
 // exactly the subscriptions with a live record, retrying and parked, and its
 // total counts the same set. Rows that only look like failures are left out: a
 // record for a due instant the row no longer has, and the columns a canceled
-// subscription keeps as evidence.
+// subscription keeps as evidence. GET /v1/customers?billing=failing, the list
+// Home's count opens, returns those subscriptions' customers.
 func TestList_BillingFailingFilter(t *testing.T) {
 	s := newBFSeed(t, "list")
 	due := s.now.Add(-48 * time.Hour)
@@ -321,5 +323,15 @@ func TestList_BillingFailingFilter(t *testing.T) {
 	// Control: no filter returns all five.
 	if _, total, err := s.store.List(s.ctx, subscription.ListFilter{TenantID: s.tenantID}); err != nil || total != 5 {
 		t.Fatalf("unfiltered: total=%d err=%v, want 5", total, err)
+	}
+
+	custs, total, err := customer.NewPostgresStore(s.db).List(s.ctx, customer.ListFilter{
+		TenantID: s.tenantID, Failing: true, Sort: "display_name", SortDir: "asc",
+	})
+	if err != nil {
+		t.Fatalf("customer list: %v", err)
+	}
+	if total != 2 || len(custs) != 2 || custs[0].ID != "cus_sub_ls_parked" || custs[1].ID != "cus_sub_ls_retrying" {
+		t.Fatalf("customers billing=failing returned %v (total %d), want cus_sub_ls_parked and cus_sub_ls_retrying", custs, total)
 	}
 }

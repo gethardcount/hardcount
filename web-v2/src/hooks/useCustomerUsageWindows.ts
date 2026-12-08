@@ -5,7 +5,7 @@ import { lastInvoicedPeriod } from '@/lib/usageWindow'
 // Shared queries for the customer page's Activity and Margin cards (ADR-121).
 
 // fetchCustomerUsageOrNull reads GET /v1/customers/{id}/usage. 422
-// customer_has_no_subscription is the documented "no current cycle" state and
+// customer_has_no_plan is the documented "no current cycle" state and
 // 404 a missing customer; both come back as null so a card renders its empty
 // state instead of an error. Network and auth errors still throw.
 export async function fetchCustomerUsageOrNull(
@@ -19,7 +19,7 @@ export async function fetchCustomerUsageOrNull(
       const s = (err as { status: number }).status
       const c = (err as { code?: string }).code
       if (s === 404) return null
-      if (s === 422 && c === 'customer_has_no_subscription') return null
+      if (s === 422 && c === 'customer_has_no_plan') return null
     }
     throw err
   }

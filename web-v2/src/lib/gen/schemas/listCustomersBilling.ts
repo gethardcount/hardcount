@@ -12,19 +12,9 @@
  * OpenAPI spec version: 2026-04-07
  */
 
-export type CreateSubscriptionBody = {
-  /**
-     * Your code for the subscription: letters, digits, hyphens
-     * and underscores. Unique in your account and mode.
-     */
-  code: string;
-  /** The subscription's name. Must not be blank. */
-  display_name: string;
-  /**
-     * The customer to bill (`hc_cus_…`), in this account and
-     * mode.
-     */
-  customer_id: string;
-  /** The plan to bill, a plan of this account and mode (`hc_pln_…`). */
-  plan_id: string;
-};
+export type ListCustomersBilling = typeof ListCustomersBilling[keyof typeof ListCustomersBilling];
+
+
+export const ListCustomersBilling = {
+  failing: 'failing',
+} as const;

@@ -45,28 +45,27 @@ type subEntry struct {
 
 func subEntries() []subEntry {
 	return []subEntry{
-		// Create makes a new subscription (the seeded one is unused): its
-		// stored created_at and started_at are one instant, and its period
-		// starts on that instant's day (the tenant's zone, UTC here).
-		{"Create", func(t *testing.T, ctx context.Context, svc *Service, _ domain.Subscription, _ time.Time) time.Time {
-			created, err := svc.Create(ctx, "t1", CreateInput{
-				Code: "sub-created", DisplayName: "Created", CustomerID: "cus_time",
-				PlanID: "pln_1",
-			})
-			if err != nil {
-				t.Fatalf("Create: %v", err)
+		// MovePlan gives a customer with none a new record (the seeded one is
+		// unused): it starts on the decided instant, and its period starts on
+		// that instant's day (the tenant's zone, UTC here).
+		{"MovePlan", func(t *testing.T, ctx context.Context, svc *Service, _ domain.Subscription, base time.Time) time.Time {
+			if _, err := svc.MovePlan(ctx, "t1", "cus_move", "pln_1"); err != nil {
+				t.Fatalf("MovePlan: %v", err)
 			}
-			day := created.CreatedAt.UTC().Truncate(24 * time.Hour)
-			if created.StartedAt == nil || !created.StartedAt.Equal(created.CreatedAt) ||
-				created.CurrentBillingPeriodStart == nil || !created.CurrentBillingPeriodStart.Equal(day) {
-				t.Fatalf("created_at %v, started_at %v, period start %v; want one instant, and the period from its day", created.CreatedAt, created.StartedAt, created.CurrentBillingPeriodStart)
+			created, _, _ := svc.store.ActiveByCustomer(ctx, "t1", "cus_move")
+			day := base.UTC().Truncate(24 * time.Hour)
+			if created.StartedAt == nil || created.CurrentBillingPeriodStart == nil || !created.CurrentBillingPeriodStart.Equal(day) {
+				t.Fatalf("started_at %v, period start %v; want the period from the day of %v", created.StartedAt, created.CurrentBillingPeriodStart, base)
 			}
-			return created.CreatedAt
+			return *created.StartedAt
 		}},
-		{"Cancel", func(t *testing.T, ctx context.Context, svc *Service, sub domain.Subscription, _ time.Time) time.Time {
-			out, err := svc.Cancel(ctx, "t1", sub.ID)
+		{"EndPlan", func(t *testing.T, ctx context.Context, svc *Service, sub domain.Subscription, _ time.Time) time.Time {
+			if _, err := svc.EndPlan(ctx, "t1", "cus_time"); err != nil {
+				t.Fatalf("EndPlan: %v", err)
+			}
+			out, err := svc.store.Get(ctx, "t1", sub.ID)
 			if err != nil {
-				t.Fatalf("Cancel: %v", err)
+				t.Fatalf("read the ended record: %v", err)
 			}
 			return *out.CanceledAt
 		}},
@@ -76,14 +75,14 @@ func subEntries() []subEntry {
 func newSubTimeSvc(t *testing.T, base time.Time, server clock.Clock) (*Service, *memStore, domain.Subscription) {
 	t.Helper()
 	store := newMemStore()
-	svc := NewService(store, server)
+	svc := newPlanSvc(store, server)
 	ps, pe := base.Add(-3*24*time.Hour), base.Add(28*24*time.Hour)
 	seed := domain.Subscription{
 		Code: "sub-time", DisplayName: "Time", CustomerID: "cus_time", Status: domain.SubscriptionActive,
 		CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: &pe,
 		PlanID: "pln_1",
 	}
-	sub, err := store.CreateWithCheck(clock.WithEffectiveNow(context.Background(), base.Add(-2*time.Hour)), "t1", seed, nil)
+	sub, err := store.create(clock.WithEffectiveNow(context.Background(), base.Add(-2*time.Hour)), "t1", seed)
 	if err != nil {
 		t.Fatalf("seed sub: %v", err)
 	}
@@ -114,19 +113,19 @@ type collectEntry struct {
 
 func collectEntries() []collectEntry {
 	return []collectEntry{
-		{"Cancel", func(t *testing.T, ctx context.Context, svc *Service, sub domain.Subscription) {
-			if _, err := svc.Cancel(ctx, "t1", sub.ID); err != nil {
-				t.Fatalf("Cancel: %v", err)
+		{"EndPlan", func(t *testing.T, ctx context.Context, svc *Service, _ domain.Subscription) {
+			if _, err := svc.EndPlan(ctx, "t1", "cus_time"); err != nil {
+				t.Fatalf("EndPlan: %v", err)
 			}
 		}},
 	}
 }
 
-// A cancel's final invoice is collected on the time its caller bound, the
-// cancel route's request. The
+// A plan end's final invoice is collected on the time its caller bound, the
+// request. The
 // collection applies credits and stamps the ledger entry and the invoice with
 // that time (CollectInvoice). The server's clock is not read.
-func TestSubscriptionCancel_FinalInvoiceIsCollectedOnTheDecidedTime(t *testing.T) {
+func TestSubscriptionEndPlan_FinalInvoiceIsCollectedOnTheDecidedTime(t *testing.T) {
 	for _, e := range collectEntries() {
 		t.Run(e.name, func(t *testing.T) {
 			server := &subSteppingClock{at: subDecidedAt.Add(30 * 24 * time.Hour)}

@@ -41,12 +41,7 @@ func (r *lagRig) setTaxInclusive(inclusive bool) {
 // createSub creates the rig's subscription on plan A at `at`.
 func (r *lagRig) createSub(at time.Time) {
 	r.t.Helper()
-	body := map[string]any{
-		"code": "tax-flag-sub", "display_name": "Tax Flag Sub", "customer_id": r.custID,
-		"plan_id": r.planA,
-	}
-	sub := r.must(http.MethodPost, "/v1/subscriptions", at, body, http.StatusCreated)
-	r.subID = sub["id"].(string)
+	r.setPlan(at, r.planA)
 }
 
 // onlyInvoice is the subscription's one invoice with the billing reason.

@@ -66,7 +66,7 @@ in the currency they are invoiced in.
 | `credit_left` | true | Credit is left |
 | `not_gated` | true | The customer's switch is off |
 | `credit_used_up` | false | No credit is left |
-| `no_subscription` | false | No active subscription, so their usage is not billed |
+| `no_plan` | false | The customer has no plan, so their usage is not billed |
 | `unknown_customer` | false | No customer has this ID in this account and mode |
 | `archived_customer` | false | The customer is archived |
 | `no_customer` | false | The parameter is missing or empty |

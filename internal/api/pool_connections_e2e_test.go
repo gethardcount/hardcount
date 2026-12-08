@@ -26,11 +26,9 @@ func TestE2E_PoolConnections_AsManyRequestsAtOnceAsConnections(t *testing.T) {
 		// answer's status, and the customer whose rules lock it waits for.
 		prepare func(r *poolRig, i int) (method, path string, body any, want int, customerID string)
 	}{
-		{"create a subscription", func(r *poolRig, i int) (string, string, any, int, string) {
+		{"set a customer's plan", func(r *poolRig, i int) (string, string, any, int, string) {
 			cust := r.customer(i)
-			return http.MethodPost, "/v1/subscriptions", map[string]any{
-				"code": fmt.Sprintf("pool-%d", i), "display_name": "Pool", "customer_id": cust, "plan_id": r.planA,
-			}, 201, cust
+			return http.MethodPost, "/v1/customers/" + cust + "/plan", map[string]any{"plan_id": r.planA}, 200, cust
 		}},
 		{"archive a customer", func(r *poolRig, i int) (string, string, any, int, string) {
 			cust := r.customer(i)

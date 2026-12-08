@@ -188,7 +188,9 @@ export function resourceLink(entry: AuditEntry): string | null {
   switch (entry.resource_type) {
     case 'invoice': return `/invoices/${entry.resource_id}`
     case 'customer': return `/customers/${entry.resource_id}`
-    case 'subscription': return `/subscriptions/${entry.resource_id}`
+    // A subscription has no page of its own: its customer's page shows the
+    // plan. Its audit rows name the customer in metadata.
+    case 'subscription': return typeof entry.metadata?.customer_id === 'string' && entry.metadata.customer_id ? `/customers/${entry.metadata.customer_id}` : null
     case 'plan': return `/plans/${entry.resource_id}`
     case 'meter': return `/meters/${entry.resource_id}`
     default: return null

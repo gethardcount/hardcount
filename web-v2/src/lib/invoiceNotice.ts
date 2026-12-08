@@ -25,23 +25,24 @@ export function pickInvoiceNotice(invoice: { status: string; attention?: unknown
   return null
 }
 
-// The written-off notice's subscription line. Writing an invoice off does not
-// stop its subscription (ADR-112), so the page says whether it still bills.
-export interface WrittenOffSubscriptionLine {
+// The written-off notice's plan line. Writing an invoice off does not end
+// the plan it billed (ADR-112), so the page says whether it still bills.
+export interface WrittenOffPlanLine {
   text: string
-  // Whether the line offers [Open subscription]: only while it still bills,
-  // because that is the case where the operator may want to stop it.
-  openSubscription: boolean
+  // Whether the line offers [Open customer]: only while the plan still
+  // bills, because that is the case where the operator may want to change
+  // it, on the customer's page.
+  openCustomer: boolean
 }
 
-export function writtenOffSubscriptionLine(
+export function writtenOffPlanLine(
   subscription: { status: SubscriptionStatus } | null | undefined,
-): WrittenOffSubscriptionLine | null {
-  // A one-off invoice has no subscription, so there is nothing to say.
+): WrittenOffPlanLine | null {
+  // A one-off invoice billed no plan, so there is nothing to say.
   if (!subscription) return null
   switch (subscription.status) {
-    case 'canceled': return { text: 'The subscription is canceled.', openSubscription: false }
-    case 'active': return { text: 'The subscription is still billing.', openSubscription: true }
+    case 'canceled': return { text: 'The plan it billed has ended.', openCustomer: false }
+    case 'active': return { text: "The customer's plan is still billing.", openCustomer: true }
   }
 }
 

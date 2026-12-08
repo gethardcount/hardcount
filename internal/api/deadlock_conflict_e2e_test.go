@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -13,10 +12,12 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// TestE2E_CancelDeadlock_AnswersConflict_SameKeyRunsAgain: a cancel that
-// Postgres stops to break a real deadlock answers 409 concurrent_change, the
-// idempotency layer does not store it, and the same request with the same
-// Idempotency-Key then cancels once (ADR-136).
+// TestE2E_EndPlanDeadlock_AnswersConflict_ResendCancels: ending a plan
+// (DELETE /v1/customers/{id}/plan) that Postgres stops to break a real
+// deadlock answers 409 concurrent_change, and the same request sent again then
+// cancels once (ADR-136). A DELETE carries no Idempotency-Key, so that a
+// refused write is not stored under a key is proven by the move in
+// internal/subscription's TestDeadlockLoss_AnswersConflict_NotStored.
 //
 // The cancel holds the subscription row from its first statement and takes
 // the account's invoice-number row when it numbers its final invoice. The
@@ -32,14 +33,13 @@ import (
 // intact: a layer that swallowed it and ran another statement would turn it
 // into 25P02 (transaction aborted), which answers 500.
 //
-// Mutation-verify: drop respond.ConcurrentChangeAsConflict from the cancel handler →
-// the first answer is a 500, and the same key replays it.
-func TestE2E_CancelDeadlock_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
+// Mutation-verify: drop respond.ConcurrentChangeAsConflict from the plan handler →
+// the first answer is a 500.
+func TestE2E_EndPlanDeadlock_AnswersConflict_ResendCancels(t *testing.T) {
 	r := newLagRig(t)
 	r.ingest(lagP0.AddDate(0, 0, 5), 1000)
 	cancelAt := lagP0.AddDate(0, 0, 10)
-	const key = "idem-e2e-cancel-deadlock"
-	path := "/v1/subscriptions/" + r.subID + "/cancel"
+	path := "/v1/customers/" + r.custID + "/plan"
 	canceledEvents := func() int {
 		return flowCount(t, r.db, `SELECT count(*) FROM webhook_outbox
 			WHERE event_type = $1 AND payload->'subscription'->>'id' = $2`, domain.EventSubscriptionCanceled, r.subID)
@@ -75,8 +75,15 @@ func TestE2E_CancelDeadlock_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 		t.Fatalf("lock the invoice-number row: %v", err)
 	}
 
-	done := make(chan *httptest.ResponseRecorder, 1)
-	go func() { done <- r.doKey(http.MethodPost, path, key, cancelAt, nil) }()
+	type answer struct {
+		code int
+		raw  []byte
+	}
+	done := make(chan answer, 1)
+	go func() {
+		code, raw := r.do(http.MethodDelete, path, cancelAt, nil)
+		done <- answer{code, raw}
+	}()
 	waitBlockedBy(t, ctx, admin, pid)
 	// Closes the cycle. Postgres aborts the cancel, which frees the row.
 	if _, err := numbers.ExecContext(ctx, `UPDATE subscriptions SET updated_at = updated_at WHERE id = $1`, r.subID); err != nil {
@@ -86,7 +93,7 @@ func TestE2E_CancelDeadlock_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 		t.Fatalf("rollback: %v", err)
 	}
 
-	var first *httptest.ResponseRecorder
+	var first answer
 	select {
 	case first = <-done:
 	case <-time.After(30 * time.Second):
@@ -97,9 +104,9 @@ func TestE2E_CancelDeadlock_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 			Code string `json:"code"`
 		} `json:"error"`
 	}
-	_ = json.Unmarshal(first.Body.Bytes(), &env)
-	if first.Code != http.StatusConflict || env.Error.Code != "concurrent_change" || first.Header().Get("Idempotent-Replayed") != "" {
-		t.Fatalf("cancel that lost the deadlock: %d %s, want 409 concurrent_change from the handler", first.Code, first.Body.String())
+	_ = json.Unmarshal(first.raw, &env)
+	if first.code != http.StatusConflict || env.Error.Code != "concurrent_change" {
+		t.Fatalf("end that lost the deadlock: %d %s, want 409 concurrent_change from the handler", first.code, first.raw)
 	}
 	if s := r.sub(); s.Status != domain.SubscriptionActive {
 		t.Fatalf("after the lost cancel: subscription %s, want active", s.Status)
@@ -112,10 +119,8 @@ func TestE2E_CancelDeadlock_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 		t.Fatalf("%d subscription.canceled rows after the lost cancel, want 0", n)
 	}
 
-	again := r.doKey(http.MethodPost, path, key, cancelAt, nil)
-	if again.Code != http.StatusOK || again.Header().Get("Idempotent-Replayed") != "" {
-		t.Fatalf("resend with the same key: %d (replayed=%q) %s, want 200 from the handler",
-			again.Code, again.Header().Get("Idempotent-Replayed"), again.Body.String())
+	if code, raw := r.do(http.MethodDelete, path, cancelAt, nil); code != http.StatusOK {
+		t.Fatalf("resend: %d %s, want 200", code, raw)
 	}
 	if s := r.sub(); s.Status != domain.SubscriptionCanceled {
 		t.Fatalf("after the resend: subscription %s, want canceled", s.Status)

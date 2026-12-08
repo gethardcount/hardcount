@@ -67,8 +67,8 @@ dimension. A LiteLLM proxy does this for you: Hardcount turns a name such as
 
 The two AI recipes share the `tokens` meter, so you can apply both. Each
 adds its own plan with its own prices, in the plan's currency. A customer
-has one plan at a time, so one customer cannot be on both plans: Hardcount
-refuses a second subscription with `409` `customer_has_plan`. To sell both
+has one plan at a time, so one customer cannot be on both plans: putting
+them on the second moves them off the first. To sell both
 providers' models to one customer, apply one recipe, then add the other
 provider's model prices to its plan.
 
@@ -389,8 +389,8 @@ it, never the customer.
 2. **Read the margin so far.** This reads the margin on the customer in
    `CUSTOMER_ID` over the last 30 days. For the customer of the
    [first invoice page](first-invoice.md#steps), read it before that page's
-   step 6: the cancel there ends the subscription, and the margin rates
-   usage on active subscriptions only.
+   step 6: that step ends the customer's plan, and the margin rates usage
+   on active plans only.
 
    ```bash
    curl -s "$HARDCOUNT/v1/customers/$CUSTOMER_ID/margin" \

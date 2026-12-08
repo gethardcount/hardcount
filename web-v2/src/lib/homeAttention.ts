@@ -29,6 +29,9 @@ export const ATTENTION_LISTS = {
   open: { query: 'status=finalized', to: '/invoices?status=finalized' },
   // Active customers with no plan: their usage is recorded but not billed.
   noPlan: { query: 'plan=none&status=active', to: '/customers?plan=none&status=active' },
+  // Customers whose plan's billing is failing: an ended period is not
+  // invoiced until it is retried or what failed is fixed.
+  billingFailing: { query: 'billing=failing', to: '/customers?billing=failing' },
 } as const
 
 export interface AttentionCounts {
@@ -41,6 +44,7 @@ export interface AttentionCounts {
   failed?: number
   open?: number
   noPlan?: number
+  billingFailing?: number
   // Refunds share their predicate with the credit-notes filter on the server
   // (domain.CreditNoteRefundNeedsAttentionSQL), so the overview's count is
   // the list's.
@@ -89,6 +93,13 @@ export function homeAttentionLines(c: AttentionCounts): AttentionLine[] {
       severity: 'danger',
       text: `${plural(c.failed, 'open invoice', 'open invoices')} with a failed payment`,
       to: ATTENTION_LISTS.failed.to,
+    })
+  }
+  if (c.billingFailing) {
+    lines.push({
+      severity: 'danger',
+      text: `Billing is failing for ${plural(c.billingFailing, 'customer', 'customers')}`,
+      to: ATTENTION_LISTS.billingFailing.to,
     })
   }
   if (c.noPlan) {

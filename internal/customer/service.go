@@ -58,8 +58,9 @@ type TaxFlusher interface {
 	RetryCustomerDataErrors(ctx context.Context, tenantID, customerID string) (int, []error)
 }
 
-// SubscriptionCurrency is the currency of one plan a live subscription bills
-// on: what the billing-profile currency guard compares against.
+// SubscriptionCurrency is the currency of the plan the customer's active
+// subscription bills on: what the billing-profile currency guard compares
+// against.
 type SubscriptionCurrency struct {
 	// Code is the subscription's code, which the refusal names.
 	Code     string
@@ -73,12 +74,12 @@ type SubscriptionCurrency struct {
 // store in api/adapters.go.
 //
 // The service calls it under the customer-rules lock, on the transaction that
-// holds it (Store.WithCustomerRulesLock). Subscription creates hold the same
-// lock, so the answer counts every one that committed first.
+// holds it (Store.WithCustomerRulesLock). A plan set or move holds the same
+// lock, so the answer sees any that committed first.
 type SubscriptionChecker interface {
-	// PlanCurrencies returns the plan currency of the customer's active
-	// subscription; empty when there is none (ADR-100).
-	PlanCurrencies(ctx context.Context, tx *sql.Tx, customerID string) ([]SubscriptionCurrency, error)
+	// PlanCurrency returns the plan currency of the customer's active
+	// subscription; the zero value when there is none (ADR-100).
+	PlanCurrency(ctx context.Context, tx *sql.Tx, customerID string) (SubscriptionCurrency, error)
 }
 
 // ErrPlanChanged says the customer's plan changed after PlanEnder priced its
@@ -337,13 +338,13 @@ type UpdateInput struct {
 // checks its rules and writes it under the customer-rules lock
 // (Store.WithCustomerRulesLock). Two updates at once run one after the
 // other, and the second applies its fields to the row the first saved, so
-// neither writes back a field it did not send. An archive and a subscription
-// create are ordered the same way. The Stripe sync runs after the commit.
+// neither writes back a field it did not send. An archive and a plan change
+// are ordered the same way. The Stripe sync runs after the commit.
 //
 // Archiving ends the customer's plan in the same transaction (ADR-067,
 // amended 2026-12-08). When the plan changed while its end was priced,
-// nothing was written, and the update runs again once, as a cancel does; a
-// second change answers 409 concurrent_change.
+// nothing was written, and the update runs again once, as a plan's end
+// does; a second change answers 409 concurrent_change.
 func (s *Service) Update(ctx context.Context, tenantID, id string, input UpdateInput) (domain.Customer, error) {
 	// Checks that read only the input run before the lock.
 	name := strings.TrimSpace(input.DisplayName)
@@ -658,16 +659,14 @@ func (s *Service) checkProfileCurrency(ctx context.Context, tx *sql.Tx, bp domai
 		// unchecked can relabel a subscription's prices.
 		return fmt.Errorf("subscription checker not wired: cannot verify profile currency")
 	}
-	subs, err := s.subChecker.PlanCurrencies(ctx, tx, bp.CustomerID)
+	sub, err := s.subChecker.PlanCurrency(ctx, tx, bp.CustomerID)
 	if err != nil {
 		return fmt.Errorf("check subscriptions for currency guard: %w", err)
 	}
-	for _, sub := range subs {
-		if sub.Currency != "" && !strings.EqualFold(sub.Currency, bp.Currency) {
-			return errs.InvalidState(fmt.Sprintf(
-				"billing profile currency %s conflicts with subscription %s's plan currency %s — invoices would relabel plan prices in %s without conversion; cancel the subscription or keep the currency",
-				bp.Currency, sub.Code, strings.ToUpper(sub.Currency), bp.Currency))
-		}
+	if sub.Currency != "" && !strings.EqualFold(sub.Currency, bp.Currency) {
+		return errs.InvalidState(fmt.Sprintf(
+			"billing profile currency %s conflicts with subscription %s's plan currency %s — invoices would relabel plan prices in %s without conversion; end the customer's plan first, or keep the currency",
+			bp.Currency, sub.Code, strings.ToUpper(sub.Currency), bp.Currency))
 	}
 	return nil
 }

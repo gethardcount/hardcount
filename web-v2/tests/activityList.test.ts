@@ -69,8 +69,8 @@ test('a row reads title · amount, time, then meta parts and actor, in that orde
   assert.match(t, /Feb 1, 2027/)
   assert.match(t, /Invoice finalized · \$24\.7310:00 AM/)
   assert.match(t, /Renewal for Feb 1 – Mar 1 · Starter · Automatic/)
-  // The subscription is a link to its page.
-  assert.match(html, /<a [^>]*href="\/subscriptions\/hc_sub_1"[^>]*>Starter<\/a>/)
+  // A subscription has no page of its own: its name is plain text.
+  assert.doesNotMatch(html, /<a [^>]*>Starter<\/a>/)
 })
 
 test('every date and time is a <time> element carrying its instant', async () => {

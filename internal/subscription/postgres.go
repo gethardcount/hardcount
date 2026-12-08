@@ -74,16 +74,11 @@ const subCols = `id, tenant_id, code, display_name, customer_id,
 // Subscription CRUD
 // ---------------------------------------------------------------------------
 
-// Create writes a subscription in one transaction: CreateWithCheck with no
-// check. sub.PlanID is required.
+// Create writes sub, with the code and name it carries, in a transaction of
+// its own under the customer-rules lock (createInTx). It is the tests'
+// writer of a record: production creates one through CreateOnPlanTx, for a
+// customer create or a move. sub.PlanID is required.
 func (s *PostgresStore) Create(ctx context.Context, tenantID string, sub domain.Subscription) (domain.Subscription, error) {
-	return s.CreateWithCheck(ctx, tenantID, sub, nil)
-}
-
-// CreateWithCheck inserts the subscription and runs check on the same
-// transaction, under the customer-rules lock; nil means a plain create. An
-// error from check rolls the whole create back.
-func (s *PostgresStore) CreateWithCheck(ctx context.Context, tenantID string, sub domain.Subscription, check func(tx *sql.Tx, created domain.Subscription) error) (domain.Subscription, error) {
 	if sub.PlanID == "" {
 		return domain.Subscription{}, errs.Required("plan_id")
 	}
@@ -98,13 +93,6 @@ func (s *PostgresStore) CreateWithCheck(ctx context.Context, tenantID string, su
 	if err != nil {
 		return domain.Subscription{}, err
 	}
-
-	if check != nil {
-		if err := check(tx, created); err != nil {
-			return domain.Subscription{}, err
-		}
-	}
-
 	if err := tx.Commit(); err != nil {
 		return domain.Subscription{}, err
 	}
@@ -141,9 +129,9 @@ func (s *PostgresStore) CreateOnPlanTx(ctx context.Context, tx *sql.Tx, tenantID
 }
 
 // createInTx inserts the subscription row and its billing interval, and
-// queues subscription.created, on tx without committing, so the check of
-// CreateWithCheck runs on the same transaction. A record with no code takes
-// its id as its code: a plan set by a customer create or a move names none.
+// queues subscription.created, on tx without committing, so the caller's
+// other writes share the transaction. A record with no code takes its id as
+// its code: a plan set by a customer create or a move names none.
 func (s *PostgresStore) createInTx(ctx context.Context, tx *sql.Tx, tenantID string, sub domain.Subscription) (domain.Subscription, error) {
 	id := postgres.NewID("hc_sub")
 	now := clock.Now(ctx)
@@ -152,8 +140,8 @@ func (s *PostgresStore) createInTx(ctx context.Context, tx *sql.Tx, tenantID str
 	}
 
 	// The customer-rules lock comes before the insert, so the customer's
-	// status and the currency check CreateWithCheck runs read what earlier
-	// creates and customer updates committed.
+	// status, and the currency check a move runs, read what earlier creates
+	// and customer updates committed.
 	status, err := lockCustomerRulesTx(ctx, tx, tenantID, sub.CustomerID)
 	if errors.Is(err, errs.ErrNotFound) {
 		return domain.Subscription{}, errs.NotFound("customer")
@@ -162,7 +150,7 @@ func (s *PostgresStore) createInTx(ctx context.Context, tx *sql.Tx, tenantID str
 		return domain.Subscription{}, err
 	}
 	if status == domain.CustomerStatusArchived {
-		return domain.Subscription{}, errs.InvalidState("customer is archived — unarchive the customer before creating a subscription")
+		return domain.Subscription{}, errs.InvalidState("customer is archived — unarchive them before you give them a plan")
 	}
 
 	// The plan's foreign-key check takes the plan FOR KEY SHARE, so a price
@@ -189,7 +177,7 @@ func (s *PostgresStore) createInTx(ctx context.Context, tx *sql.Tx, tenantID str
 	case "":
 	case "idx_subscriptions_one_active_per_customer":
 		return domain.Subscription{}, errs.AlreadyExists("customer_id",
-			"this customer already has an active subscription, and a customer has one plan at a time; cancel it first").WithCode("customer_has_plan")
+			"this customer already has an active plan, and a customer has one plan at a time; move them with POST /v1/customers/{id}/plan").WithCode("customer_has_plan")
 	default:
 		return domain.Subscription{}, errs.AlreadyExists("code",
 			fmt.Sprintf("subscription code %q already exists", sub.Code))
@@ -306,44 +294,11 @@ func (s *PostgresStore) ActiveByCustomerTx(ctx context.Context, tx *sql.Tx, cust
 	return sub, true, nil
 }
 
-// CancelAtomicWithBill cancels the subscription at `at` and runs billFn in
-// the same transaction. billFn inserts the final invoice the caller planned;
-// it may be nil. A billing failure rolls the cancel back. Otherwise a
-// canceled subscription would keep a partial period that is never invoiced:
-// nothing else bills it later. The external finalize (tax commit,
-// auto-charge) runs after the commit, in the caller's
-// FinalizeCancelInvoice (ADR-056).
-//
-// billFn gets the row as the cancel UPDATE left it, which is also the row
-// returned and the one subscription.canceled carries.
-//
-// The first statement is an UPDATE that matches only an active row that
-// still holds `expected`: the status, period start and next_billing_at the
-// caller priced the bill from (ADR-115, ADR-139). When it matches no row:
-//   - the row is gone: ErrNotFound;
-//   - the row is canceled: InvalidState "already terminated", the answer to
-//     a second cancel;
-//   - anything else moved: ErrPeriodMoved. Nothing was written, and the
-//     caller plans again from the new row.
-func (s *PostgresStore) CancelAtomicWithBill(ctx context.Context, tenantID, id string, expected PeriodSnapshot, at time.Time, billFn func(tx *sql.Tx, canceled domain.Subscription) error) (domain.Subscription, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-	defer postgres.Rollback(tx)
-	canceled, err := s.CancelTx(ctx, tx, id, expected, at, billFn)
-	if err != nil {
-		return domain.Subscription{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return domain.Subscription{}, err
-	}
-	return canceled, nil
-}
-
-// CancelTx is CancelAtomicWithBill on the caller's transaction, which it
-// does not commit: a plan's end and a move run it under the customer-rules
-// lock, before their other writes.
+// CancelTx: see the Store interface. billFn gets the row as the cancel
+// UPDATE left it, which is also the row returned and the one
+// subscription.canceled carries. The external finalize (tax commit,
+// auto-charge) runs after the commit, in the caller's FinalizeCancelInvoice
+// (ADR-056).
 func (s *PostgresStore) CancelTx(ctx context.Context, tx *sql.Tx, id string, expected PeriodSnapshot, at time.Time, billFn func(tx *sql.Tx, canceled domain.Subscription) error) (domain.Subscription, error) {
 	var canceled domain.Subscription
 	err := scanSubRow(tx.QueryRowContext(ctx, `
@@ -412,8 +367,7 @@ func (s *PostgresStore) WithCustomerRulesLock(ctx context.Context, tenantID, cus
 // returns nil, rollback otherwise. The period close (billing.Engine) opens
 // its transaction here. It runs ClosePeriodTx as the first statement, then
 // passes the same *sql.Tx to the invoice and settings stores. This store
-// opens it because it owns the subscription's period columns, as
-// CancelAtomicWithBill opens its own.
+// opens it because it owns the subscription's period columns.
 func (s *PostgresStore) WithTenantTx(ctx context.Context, tenantID string, fn func(tx *sql.Tx) error) error {
 	return s.db.WithTenantTx(ctx, tenantID, fn)
 }
@@ -977,40 +931,33 @@ func (s *PostgresStore) StreamForExport(ctx context.Context, tenantID string, fr
 	return rows.Err()
 }
 
-// CustomerSubPlanCurrencies returns the (sub code, plan currency) pair of the
-// customer's active subscription, none when they have none. Backs the
-// ADR-100 currency checks of a billing profile and a manual invoice.
-func (s *PostgresStore) CustomerSubPlanCurrencies(ctx context.Context, tenantID, customerID string) ([]SubPlanCurrency, error) {
+// CustomerPlanCurrency returns the code of the customer's active
+// subscription and its plan's currency, the zero value when they have no
+// plan. Backs the ADR-100 currency checks of a billing profile and a manual
+// invoice.
+func (s *PostgresStore) CustomerPlanCurrency(ctx context.Context, tenantID, customerID string) (SubPlanCurrency, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
-		return nil, err
+		return SubPlanCurrency{}, err
 	}
 	defer postgres.Rollback(tx)
-	return s.CustomerSubPlanCurrenciesTx(ctx, tx, customerID)
+	return s.CustomerPlanCurrencyTx(ctx, tx, customerID)
 }
 
-// CustomerSubPlanCurrenciesTx is CustomerSubPlanCurrencies on the caller's
-// transaction.
-func (s *PostgresStore) CustomerSubPlanCurrenciesTx(ctx context.Context, tx *sql.Tx, customerID string) ([]SubPlanCurrency, error) {
-	rows, err := tx.QueryContext(ctx, `
+// CustomerPlanCurrencyTx is CustomerPlanCurrency on the caller's
+// transaction. Migration 00283's unique index allows one active row at most.
+func (s *PostgresStore) CustomerPlanCurrencyTx(ctx context.Context, tx *sql.Tx, customerID string) (SubPlanCurrency, error) {
+	var sc SubPlanCurrency
+	err := tx.QueryRowContext(ctx, `
 		SELECT sub.code, p.currency
 		FROM subscriptions sub
 		JOIN plans p
 		  ON p.id = sub.plan_id
 		WHERE sub.customer_id = $1
 		  AND sub.status = 'active'`,
-		customerID)
-	if err != nil {
-		return nil, err
+		customerID).Scan(&sc.SubCode, &sc.Currency)
+	if errors.Is(err, sql.ErrNoRows) {
+		return SubPlanCurrency{}, nil
 	}
-	defer func() { _ = rows.Close() }()
-	var out []SubPlanCurrency
-	for rows.Next() {
-		var sc SubPlanCurrency
-		if err := rows.Scan(&sc.SubCode, &sc.Currency); err != nil {
-			return nil, err
-		}
-		out = append(out, sc)
-	}
-	return out, rows.Err()
+	return sc, err
 }

@@ -6,7 +6,6 @@ import { listPathFor } from '../src/lib/modeSwitch.ts'
 
 test('a record page switches to its list', () => {
   assert.equal(listPathFor('/customers/hc_cus_1'), '/customers')
-  assert.equal(listPathFor('/subscriptions/hc_sub_1'), '/subscriptions')
   assert.equal(listPathFor('/invoices/hc_inv_1'), '/invoices')
   assert.equal(listPathFor('/plans/hc_pln_1'), '/pricing')
   assert.equal(listPathFor('/meters/hc_mtr_1'), '/pricing?tab=meters')

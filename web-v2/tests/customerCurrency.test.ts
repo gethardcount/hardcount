@@ -131,7 +131,7 @@ test('a manual invoice is fixed to the profile or live plan currency, not to an 
   assert.equal(invoiceCurrencyPin({ currency: 'EUR', source: 'billing_profile' }),
     'This customer is billed in EUR (billing profile), so the invoice is too.')
   assert.equal(invoiceCurrencyPin({ currency: 'EUR', source: 'subscription' }),
-    'This customer is billed in EUR (subscription plan), so the invoice is too.')
+    'This customer is billed in EUR (their plan), so the invoice is too.')
   assert.equal(invoiceCurrencyPin({ currency: 'EUR', source: 'invoice' }), null)
   assert.equal(invoiceCurrencyPin({ currency: 'USD', source: 'workspace' }), null)
   // A top-up is pinned the same way, and says so in its own words.

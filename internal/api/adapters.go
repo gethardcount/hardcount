@@ -919,8 +919,7 @@ func (a *hostedInvoiceStripeAdapter) expireStripeSession(ctx context.Context, sc
 }
 
 // subscriptionCheckerAdapter implements customer.SubscriptionChecker over the
-// subscription store, for the archive and currency guards (ADR-067,
-// ADR-100).
+// subscription store, for the billing-profile currency guard (ADR-100).
 type subscriptionCheckerAdapter struct {
 	subs subscriptionReader
 }
@@ -928,7 +927,7 @@ type subscriptionCheckerAdapter struct {
 // subscriptionReader is the subscription read the currency guard needs, on
 // the guard's transaction. Satisfied by *subscription.PostgresStore.
 type subscriptionReader interface {
-	CustomerSubPlanCurrenciesTx(ctx context.Context, tx *sql.Tx, customerID string) ([]subscription.SubPlanCurrency, error)
+	CustomerPlanCurrencyTx(ctx context.Context, tx *sql.Tx, customerID string) (subscription.SubPlanCurrency, error)
 }
 
 // planEnderAdapter ends a customer's plan for the customer archive, over
@@ -951,19 +950,12 @@ func planChangedAsCustomer(err error) error {
 	return err
 }
 
-// PlanCurrencies is the currency pin's own query (ADR-100 G3): the plan
+// PlanCurrency is the currency pin's own query (ADR-100 G3): the plan
 // currency of the customer's active subscription, read on the guard's
 // transaction.
-func (a *subscriptionCheckerAdapter) PlanCurrencies(ctx context.Context, tx *sql.Tx, customerID string) ([]customer.SubscriptionCurrency, error) {
-	pairs, err := a.subs.CustomerSubPlanCurrenciesTx(ctx, tx, customerID)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]customer.SubscriptionCurrency, len(pairs))
-	for i, p := range pairs {
-		out[i] = customer.SubscriptionCurrency{Code: p.SubCode, Currency: p.Currency}
-	}
-	return out, nil
+func (a *subscriptionCheckerAdapter) PlanCurrency(ctx context.Context, tx *sql.Tx, customerID string) (customer.SubscriptionCurrency, error) {
+	p, err := a.subs.CustomerPlanCurrencyTx(ctx, tx, customerID)
+	return customer.SubscriptionCurrency{Code: p.SubCode, Currency: p.Currency}, err
 }
 
 // memberUserDirectoryAdapter implements dashmembers.UserDirectory over the
@@ -1121,29 +1113,25 @@ type customerCurrencyFactsAdapter struct {
 		GetBillingProfile(ctx context.Context, tenantID, customerID string) (domain.CustomerBillingProfile, error)
 	}
 	subs interface {
-		CustomerSubPlanCurrencies(ctx context.Context, tenantID, customerID string) ([]subscription.SubPlanCurrency, error)
+		CustomerPlanCurrency(ctx context.Context, tenantID, customerID string) (subscription.SubPlanCurrency, error)
 	}
 }
 
 // CustomerCurrencyFacts returns the billing profile's currency ("" when there
-// is no profile) and the plan currency of the customer's active
-// subscription, if any. A read error is returned.
-func (a customerCurrencyFactsAdapter) CustomerCurrencyFacts(ctx context.Context, tenantID, customerID string) (string, []string, error) {
+// is no profile) and the currency of the customer's plan ("" when they have
+// none). A read error is returned.
+func (a customerCurrencyFactsAdapter) CustomerCurrencyFacts(ctx context.Context, tenantID, customerID string) (string, string, error) {
 	profile := ""
 	bp, err := a.profiles.GetBillingProfile(ctx, tenantID, customerID)
 	switch {
 	case err == nil:
 		profile = bp.Currency
 	case !errors.Is(err, errs.ErrNotFound):
-		return "", nil, fmt.Errorf("read billing profile: %w", err)
+		return "", "", fmt.Errorf("read billing profile: %w", err)
 	}
-	subs, err := a.subs.CustomerSubPlanCurrencies(ctx, tenantID, customerID)
+	plan, err := a.subs.CustomerPlanCurrency(ctx, tenantID, customerID)
 	if err != nil {
-		return "", nil, fmt.Errorf("read subscription plan currencies: %w", err)
+		return "", "", fmt.Errorf("read the plan's currency: %w", err)
 	}
-	plans := make([]string, 0, len(subs))
-	for _, s := range subs {
-		plans = append(plans, s.Currency)
-	}
-	return profile, plans, nil
+	return profile, plan.Currency, nil
 }

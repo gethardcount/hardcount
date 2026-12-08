@@ -4,14 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/pricing"
@@ -20,53 +20,49 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// TestCancelAtomic_OneWinnerUnderContention is the regression test for COR-4c:
-// Cancel previously read the subscription in one tx and wrote the updated
+// TestEndPlan_OneWinnerUnderContention is the regression test for COR-4c:
+// a cancel previously read the subscription in one tx and wrote the updated
 // status back in a separate tx, so N goroutines could each observe status
 // "active", each pass the transition check, and each issue an UPDATE — the
 // final write wins but every caller returns success. Callers that then acted
 // on that "success" (e.g. credit-refund, email dispatch) would fire N times.
-// The atomic implementation scopes the transition check to the UPDATE WHERE
-// clause, so exactly one caller sees a row returned and the rest correctly
-// fail with a stale-status error.
-func TestCancelAtomic_OneWinnerUnderContention(t *testing.T) {
+// The end checks under the customer-rules lock that the record it priced is
+// still the customer's active one (planEnd.checkTx), so exactly one caller
+// ends the record and writes its audit row. The rest find the plan already
+// ended, change nothing and answer no error.
+func TestEndPlan_OneWinnerUnderContention(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 
 	store := subscription.NewPostgresStore(db)
+	logger := audit.NewLogger(db)
 	svc := subscription.NewService(store, nil)
+	svc.SetCustomerReader(customer.NewPostgresStore(db))
+	svc.SetAuditLogger(logger)
 	tenantID := testutil.CreateTestTenant(t, db, "Sub Cancel Race")
 	subID := seedActiveSubscription(t, db, tenantID, "cus_cancel_race", "plan_cancel_race", "sub-cancel-race")
+	seeded, err := svc.Get(ctx, tenantID, subID)
+	if err != nil {
+		t.Fatalf("get seeded sub: %v", err)
+	}
 
 	const goroutines = 20
-	var (
-		wg        sync.WaitGroup
-		successes atomic.Int64
-	)
-
+	var wg sync.WaitGroup
 	for g := 0; g < goroutines; g++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			_, err := svc.Cancel(ctx, tenantID, subID)
-			if err == nil {
-				successes.Add(1)
-				return
-			}
-			// Every non-winner must see the already-terminated error — any
-			// other error (deadlock, tenant-scope, FK) is a bug. The atomic
-			// cancel path reports "cannot cancel canceled subscription
-			// (already terminated)".
-			msg := err.Error()
-			if !strings.Contains(msg, "cannot cancel canceled subscription") {
+		wg.Go(func() {
+			if _, err := svc.EndPlan(ctx, tenantID, seeded.CustomerID); err != nil {
 				t.Errorf("unexpected error: %v", err)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 
-	if got := successes.Load(); got != 1 {
-		t.Fatalf("expected exactly 1 successful cancel, got %d", got)
+	rows, _, err := logger.Query(ctx, tenantID, audit.QueryFilter{ResourceType: "subscription", ResourceID: subID})
+	if err != nil {
+		t.Fatalf("query audit: %v", err)
+	}
+	if len(rows) != 1 || rows[0].Action != domain.AuditActionCancel {
+		t.Fatalf("expected exactly 1 cancel audit row, got %+v", rows)
 	}
 
 	final, err := svc.Get(ctx, tenantID, subID)
@@ -81,26 +77,90 @@ func TestCancelAtomic_OneWinnerUnderContention(t *testing.T) {
 	}
 }
 
-// TestTransitionAtomic_NotFoundVsWrongState verifies the two-bucket error
-// contract: unknown IDs return ErrNotFound (HTTP 404 upstream), while
-// known IDs in a disallowed state return a conflict message with the
-// current status so operators can debug without re-fetching.
-func TestTransitionAtomic_NotFoundVsWrongState(t *testing.T) {
+// TestEndPlan_UnknownCustomerIsNotFound: a customer id that is not the
+// caller's is ErrNotFound (HTTP 404 upstream), not an empty success.
+func TestEndPlan_UnknownCustomerIsNotFound(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 
-	store := subscription.NewPostgresStore(db)
-	svc := subscription.NewService(store, nil)
+	svc := subscription.NewService(subscription.NewPostgresStore(db), nil)
+	svc.SetCustomerReader(customer.NewPostgresStore(db))
 	tenantID := testutil.CreateTestTenant(t, db, "Sub Transitions")
 
-	// Cancel a nonexistent subscription — must be ErrNotFound, not a
-	// status-mismatch message that would leak the schema to callers.
-	_, err := svc.Cancel(ctx, tenantID, "hc_sub_does_not_exist")
-	if err == nil {
-		t.Fatal("expected ErrNotFound for unknown id")
+	if _, err := svc.EndPlan(ctx, tenantID, "hc_cus_does_not_exist"); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("EndPlan for an unknown customer: %v, want ErrNotFound", err)
 	}
-	if strings.Contains(err.Error(), "can only cancel") {
-		t.Errorf("expected not-found, got wrong-status error: %v", err)
+}
+
+// TestCancelTx_RefusesAnEndedRecord: CancelTx ends only an active record.
+// Sent again with the snapshot that ended it, it is refused as already
+// ended and does not bill; an unknown id is ErrNotFound. Every caller checks
+// the record under the customer-rules lock first, so only CancelTx's own
+// WHERE stands between a caller that skipped that check and a second final
+// invoice.
+//
+// Mutation-verify: drop the status conditions from CancelTx's UPDATE → the
+// second end bills again.
+func TestCancelTx_RefusesAnEndedRecord(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	ctx := postgres.WithLivemode(context.Background(), false)
+	store := subscription.NewPostgresStore(db)
+	tenantID := testutil.CreateTestTenant(t, db, "CancelTx ended")
+	subID := seedActiveSubscription(t, db, tenantID, "cus_canceltx", "plan_canceltx", "sub-canceltx")
+	sub, err := store.Get(ctx, tenantID, subID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	snap := subscription.SnapshotOf(sub)
+	bills := 0
+	bill := func(*sql.Tx, domain.Subscription) error { bills++; return nil }
+
+	if _, err := subscriptiontest.CancelWithBill(ctx, store, tenantID, subID, snap, time.Now().UTC(), bill); err != nil {
+		t.Fatalf("first end: %v", err)
+	}
+	_, err = subscriptiontest.CancelWithBill(ctx, store, tenantID, subID, snap, time.Now().UTC(), bill)
+	if !errors.Is(err, errs.ErrInvalidState) {
+		t.Fatalf("second end with the same snapshot: %v, want InvalidState (already ended)", err)
+	}
+	if bills != 1 {
+		t.Fatalf("billFn ran %d times, want 1", bills)
+	}
+
+	err = store.WithCustomerRulesLock(ctx, tenantID, sub.CustomerID, func(tx *sql.Tx, _ domain.CustomerStatus) error {
+		_, err := store.CancelTx(ctx, tx, "hc_sub_does_not_exist", snap, time.Now().UTC(), bill)
+		return err
+	})
+	if !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("unknown id: %v, want ErrNotFound", err)
+	}
+}
+
+// TestCreate_SecondActiveRecordIsCustomerHasPlan: a second active record for
+// a customer is refused by migration 00283's unique index, answered as
+// customer_has_plan. The plan routes end the old record first, so only a
+// defect reaches it; the answer must still be that code, never a 500 or
+// already_exists on code.
+//
+// Mutation-verify: drop the index's case from createInTx's error mapping →
+// the answer is already_exists on code.
+func TestCreate_SecondActiveRecordIsCustomerHasPlan(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	ctx := postgres.WithLivemode(context.Background(), false)
+	store := subscription.NewPostgresStore(db)
+	tenantID := testutil.CreateTestTenant(t, db, "Second active record")
+	subID := seedActiveSubscription(t, db, tenantID, "cus_second", "plan_second", "sub-second-1")
+	first, err := store.Get(ctx, tenantID, subID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	now := time.Now().UTC()
+	_, err = store.Create(ctx, tenantID, domain.Subscription{
+		Code: "sub-second-2", DisplayName: "Second", CustomerID: first.CustomerID, PlanID: first.PlanID,
+		Status: domain.SubscriptionActive, StartedAt: &now,
+		CurrentBillingPeriodStart: &now, CurrentBillingPeriodEnd: bivPE(now),
+	})
+	if code := errs.Code(err); code != "customer_has_plan" {
+		t.Fatalf("second active record: %v (code %q), want customer_has_plan", err, code)
 	}
 }
 
@@ -268,7 +328,7 @@ func TestClosePeriodTx_CASOneWinner(t *testing.T) {
 			t.Fatalf("get: %v", err)
 		}
 		snap := subscription.SnapshotOf(read)
-		if _, err := store.CancelAtomicWithBill(ctx, tenantID, cancelSubID, snap, clock.Now(ctx), nil); err != nil {
+		if _, err := subscriptiontest.CancelWithBill(ctx, store, tenantID, cancelSubID, snap, clock.Now(ctx), nil); err != nil {
 			t.Fatalf("cancel: %v", err)
 		}
 		for i := range 3 {

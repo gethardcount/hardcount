@@ -52,17 +52,13 @@ func (e ccyEnv) profileCurrency(t *testing.T, customerID, currency string) {
 	}).want(t, 200, "set billing profile currency "+currency)
 }
 
-// subscribe starts a live subscription of the customer on a new plan in the
-// currency.
-func (e ccyEnv) subscribe(t *testing.T, customerID, code, currency string) string {
+// subscribe puts the customer on a new plan in the currency.
+func (e ccyEnv) subscribe(t *testing.T, customerID, code, currency string) {
 	t.Helper()
 	planID := flowStr(e.call(t, "POST", "/v1/plans", map[string]any{
 		"code": code, "name": code, "currency": currency,
 	}).want(t, 201, "create plan "+code).body, "id")
-	return flowStr(e.call(t, "POST", "/v1/subscriptions", map[string]any{
-		"code": "sub-" + code, "display_name": code, "customer_id": customerID,
-		"plan_id": planID,
-	}).want(t, 201, "create subscription "+code).body, "id")
+	e.call(t, "POST", "/v1/customers/"+customerID+"/plan", map[string]any{"plan_id": planID}).want(t, 200, "set plan "+code)
 }
 
 func (e ccyEnv) grant(t *testing.T, customerID, currency string, cents int64) map[string]any {

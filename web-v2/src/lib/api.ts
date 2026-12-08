@@ -230,8 +230,6 @@ export const api = {
   // Subscriptions
   listSubscriptions: (params?: string) =>
     apiRequest<{ data: Subscription[]; total: number }>('GET', `/subscriptions${params ? '?' + params : ''}`),
-  createSubscription: (data: { code: string; display_name: string; customer_id: string; items: { plan_id: string }[] }) =>
-    apiRequest<Subscription>('POST', '/subscriptions', data),
 
   // Pricing
   listMeters: () => listAll<Meter>('/meters'),
@@ -324,8 +322,6 @@ export const api = {
       additionalEmails === undefined ? { email } : { email, additional_emails: additionalEmails }),
   getPaymentTimeline: (invoiceId: string) =>
     apiRequest<{ events: TimelineEvent[]; degraded: string[]; truncated: boolean }>('GET', `/invoices/${invoiceId}/payment-timeline`),
-  getSubscriptionTimeline: (subscriptionId: string) =>
-    apiRequest<{ events: TimelineEvent[]; truncated?: boolean }>('GET', `/subscriptions/${subscriptionId}/timeline`),
 
   // Operator-side payment-method management (PCI SAQ-A; card capture
   // stays in Stripe-hosted iframe via setup-session, never on operator's
@@ -405,8 +401,6 @@ export const api = {
   // Subscription detail
   getSubscription: (id: string) =>
     apiRequest<Subscription>('GET', `/subscriptions/${id}`),
-  cancelSubscription: (id: string) =>
-    apiRequest<Subscription>('POST', `/subscriptions/${id}/cancel`),
   retrySubscriptionBilling: (id: string) =>
     apiRequest<{ subscription: Subscription; invoices_generated: number; still_due?: boolean }>('POST', `/subscriptions/${id}/retry-billing`),
   // Stripe Tier 1 parity for Invoice.upcoming. Composes against
@@ -628,6 +622,8 @@ export interface Subscription {
   // labels can pass undefined to formatCivil* and fall back to the tenant TZ.
   current_billing_period_display?: string
   next_billing_at?: string
+  // started_at is when the customer went onto the plan.
+  started_at?: string
   canceled_at?: string
   created_at: string
 }

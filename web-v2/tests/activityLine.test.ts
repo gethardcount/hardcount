@@ -36,7 +36,8 @@ test('a time part carries its date and time, with no zone (the header names it)'
 
 test('a link goes to the page of the object it names', () => {
   assert.equal(linkRoute({ kind: 'invoice', id: 'hc_inv_1', label: 'HC-000123' }), '/invoices/hc_inv_1')
-  assert.equal(linkRoute({ kind: 'subscription', id: 'hc_sub_1', label: 'Starter' }), '/subscriptions/hc_sub_1')
+  // A subscription has no page of its own: plain text.
+  assert.equal(linkRoute({ kind: 'subscription', id: 'hc_sub_1', label: 'Starter' }), null)
   // A credit note has no page of its own: the list, filtered to its number.
   assert.equal(linkRoute({ kind: 'credit_note', id: 'hc_cn_1', label: 'CN-000012' }), '/credit-notes?search=CN-000012')
   // An unknown kind from a newer server draws no link.

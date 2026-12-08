@@ -5,7 +5,6 @@
 // for any page that is not one record's page: those stay where they are.
 const DETAIL_TO_LIST: [RegExp, string][] = [
   [/^\/customers\/[^/]+\/?$/, '/customers'],
-  [/^\/subscriptions\/[^/]+\/?$/, '/subscriptions'],
   [/^\/invoices\/[^/]+\/?$/, '/invoices'],
   [/^\/plans\/[^/]+\/?$/, '/pricing'],
   [/^\/meters\/[^/]+\/?$/, '/pricing?tab=meters'],

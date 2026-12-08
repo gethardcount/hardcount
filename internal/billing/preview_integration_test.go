@@ -391,11 +391,11 @@ func TestCreatePreview_CrossTenantIsolation(t *testing.T) {
 	}
 }
 
-// TestCreatePreview_CustomerHasNoSubscription asserts the documented
+// TestCreatePreview_CustomerHasNoPlan asserts the documented
 // coded error for the empty-customer case — symmetric with the
 // customer-usage surface so the dashboard's empty-state branch covers
 // both reads.
-func TestCreatePreview_CustomerHasNoSubscription(t *testing.T) {
+func TestCreatePreview_CustomerHasNoPlan(t *testing.T) {
 	f := newPreviewFixture(t, "Create Preview No Sub")
 	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 15*time.Second)
 	defer cancel()
@@ -411,8 +411,8 @@ func TestCreatePreview_CustomerHasNoSubscription(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error when customer has no subscription")
 	}
-	if errs.Code(err) != "customer_has_no_subscription" {
-		t.Errorf("error code: got %q want customer_has_no_subscription", errs.Code(err))
+	if errs.Code(err) != "customer_has_no_plan" {
+		t.Errorf("error code: got %q want customer_has_no_plan", errs.Code(err))
 	}
 }
 

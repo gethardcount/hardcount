@@ -1029,6 +1029,10 @@ func buildCustomerWhere(f ListFilter) (string, []any) {
 	if f.NoPlan {
 		clauses = append(clauses, activePlanIDCol+" IS NULL")
 	}
+	if f.Failing {
+		clauses = append(clauses, `EXISTS (SELECT 1 FROM subscriptions s
+			WHERE s.customer_id = customers.id AND `+domain.SubscriptionBillingFailingSQL("s")+`)`)
+	}
 
 	if len(clauses) == 0 {
 		return "", args

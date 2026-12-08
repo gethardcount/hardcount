@@ -164,15 +164,13 @@ func TestListRoutes_OnePagingStyle(t *testing.T) {
 		body := map[string]any{"external_id": ext, "display_name": ext, "email": ext + "@paging.test"}
 		return id(call("POST", "/v1/customers", body).want(t, 201, "customer "+ext))
 	}
-	subscribe := func(code, customerID string) string {
-		return id(call("POST", "/v1/subscriptions", map[string]any{
-			"code": code, "display_name": code, "customer_id": customerID,
-			"plan_id": flowStr(planA, "id"),
-		}).want(t, 201, "subscription "+code))
+	subscribe := func(customerID string) string {
+		call("POST", "/v1/customers/"+customerID+"/plan", map[string]any{"plan_id": flowStr(planA, "id")}).want(t, 200, "plan of "+customerID)
+		return flowStr(flowList(call("GET", "/v1/subscriptions?customer_id="+customerID+"&status=active", nil).want(t, 200, "subscriptions of "+customerID).body, "data")[0], "id")
 	}
 	cusA, cusB := customer("paging-a"), customer("paging-b")
-	subA := subscribe("paging-sub-a", cusA)
-	subscribe("paging-sub-b", cusB)
+	subA := subscribe(cusA)
+	subscribe(cusB)
 	for i := range 2 {
 		call("POST", "/v1/usage-events", map[string]any{
 			"external_customer_id": "paging-a", "event_name": "paging_a", "quantity": 1,
