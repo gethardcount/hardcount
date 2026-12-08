@@ -1,7 +1,7 @@
 # ADR-012: Day-Grade Calendar Billing & Period Boundary Snapping
 
 **Date:** 2026-05-01
-**Status:** Accepted (amended 2026-07-26, 2026-10-22, 2026-11-29, 2026-11-30, and again 2026-11-30: a subscription holds one plan; amended 2026-12-06: no base fee to prorate; amended 2026-12-06: no anniversary billing; amended 2026-12-07: a customer has one plan; amended 2026-12-08: a floor counts the meters the other subscription billed)
+**Status:** Accepted (amended 2026-07-26, 2026-10-22, 2026-11-29, 2026-11-30, and again 2026-11-30: a subscription holds one plan; amended 2026-12-06: no base fee to prorate; amended 2026-12-06: no anniversary billing; amended 2026-12-07: a customer has one plan; amended 2026-12-08: a floor counts the meters the other subscription billed; amended 2026-12-09: until it stopped billing them)
 
 ## Status
 Accepted
@@ -399,3 +399,17 @@ start floors nothing, so the new subscription bills again the hours before
 that start, which the other subscription billed. One floor per meter cannot
 say "billed before this instant, not after". It needs a timezone change, a
 move the same day, and a price removed at the period boundary.
+
+## Amendment 2026-12-09: a floor ends where the other subscription stopped billing
+
+A price version can count from now inside a running period (ADR-130,
+amendment 2026-12-08), so a plan can start or stop pricing a meter inside
+the other subscription's last period. The floor of a meter is now the
+instant the other subscription stopped billing it
+(`billing.CoverageEnd.MeterEnds`): its end, when its plan priced the meter
+then, or a `from_now` removal of the meter's last price. A meter first
+priced from now is billed by the other subscription from that change to
+its end, so the new one's window opens at the end. When the removal is
+before the new subscription's window, the new one bills the meter from
+midnight. With no `from_now` version, the floor is as in the amendment of
+2026-12-08.

@@ -191,6 +191,18 @@ func (s *Service) PlanPricesFrom(ctx context.Context, tenantID, planID string, p
 	return s.store.PlanPricesFrom(ctx, tenantID, planID, pin, until)
 }
 
+// LatestFromNow returns the valid_from of the plan's latest from_now
+// version, or the zero time.
+func (s *Service) LatestFromNow(ctx context.Context, tenantID, planID string, until time.Time) (time.Time, error) {
+	return s.store.LatestFromNow(ctx, tenantID, planID, until)
+}
+
+// LatestFromNowTx is LatestFromNow on tx, after taking the plan's row FOR
+// KEY SHARE.
+func (s *Service) LatestFromNowTx(ctx context.Context, tx *sql.Tx, planID string, until time.Time) (time.Time, error) {
+	return s.store.LatestFromNowTx(ctx, tx, planID, until)
+}
+
 // priceEmission builds the in-tx audit row of a price write (ADR-090): the
 // content before and after, and when it applies. A never-used plan's write
 // replaces the earlier content, so the audit row is the only record of it.

@@ -157,6 +157,52 @@ func TestClassify_AfterThePeriodEndIsNotChecked(t *testing.T) {
 	}
 }
 
+// TestClassify_ByThePricesAtTheEventsTime: inside the period, a row is
+// placed by its plan's prices in force at the row's time: those at the pin,
+// changed by each from_now version from its instant on (ADR-130 §4,
+// amendment 2026-12-08). A row exactly at a change takes the change. A
+// meter priced only by a change has the plan's windows like any other.
+//
+// Mutation: classify by the pin's prices only, and "a" after its removal is
+// InOpen. Take a change only after its instant, and every row at day 10
+// keeps the pin's class.
+func TestClassify_ByThePricesAtTheEventsTime(t *testing.T) {
+	d10, d20 := opMay.AddDate(0, 0, 9), opMay.AddDate(0, 0, 19)
+	ps := PriceSet{
+		ByMeter: map[string][]map[string]string{"a": {{}}, "b": {{"model": "x"}}},
+		Changes: []PricesFrom{
+			// "a" removed, "b" moved from model x to model y, "c" added.
+			{From: d10, ByMeter: map[string][]map[string]string{"b": {{"model": "y"}}, "c": {{}}}},
+			// "a" added again.
+			{From: d20, ByMeter: map[string][]map[string]string{"a": {{}}, "b": {{"model": "y"}}, "c": {{}}}},
+		},
+	}
+	all := Window{PlanID: "pln", From: opMay, To: opJun}
+	p := OpenPeriod{Start: opMay, End: opJun, Floor: opAt(opApr), Plans: map[string]PriceSet{"pln": ps},
+		Stretches: []Stretch{{PlanID: "pln", From: opMay, To: opJun}},
+		Windows:   map[string][]Window{"a": {all}, "b": {all}, "c": {all}}}
+	x, y := map[string]any{"model": "x"}, map[string]any{"model": "y"}
+	for _, c := range []struct {
+		meter  string
+		labels map[string]any
+		at     time.Time
+		want   Class
+	}{
+		{"a", nil, d10.Add(-time.Microsecond), InOpen},
+		{"a", nil, d10, NotOnPlan},
+		{"a", nil, d20, InOpen},
+		{"b", x, d10.Add(-time.Microsecond), InOpen},
+		{"b", x, d10, NoPrice},
+		{"b", y, d10, InOpen},
+		{"c", nil, d10.Add(-time.Microsecond), NotOnPlan},
+		{"c", nil, d10, InOpen},
+	} {
+		if got := classify(c.at, c.meter, c.labels, &p); got != c.want {
+			t.Errorf("%s %v at %s: %v, want %v", c.meter, c.labels, c.at.Format(time.RFC3339Nano), got, c.want)
+		}
+	}
+}
+
 // TestClass_BillingStatus: each class answers with its status, and InOpen
 // and Later (Hardcount found no reason) carry none.
 func TestClass_BillingStatus(t *testing.T) {

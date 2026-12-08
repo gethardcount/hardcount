@@ -85,8 +85,8 @@ type Marks struct {
 	// Ledger is the newest entries of the customer's credit ledger, which only
 	// grows.
 	Ledger string
-	// Subscriptions are the active ones, with their plans and periods. Empty:
-	// none.
+	// Subscriptions are the active ones, with their plans, periods and each
+	// plan's latest from_now price change. Empty: none.
 	Subscriptions string
 	// Draws are the invoices still to draw on the customer's credit, with
 	// their amounts due.

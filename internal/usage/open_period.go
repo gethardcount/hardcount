@@ -54,7 +54,7 @@ import (
 // logs its unpriced-usage WARN.
 //
 // The rule is one function, classify, shared by ingest and the held-usage
-// release. Ingest reads the open period, with each plan's prices at its pin,
+// release. Ingest reads the open period, with each plan's prices from its pin,
 // BEFORE it writes the event, and that order is what keeps after_close true.
 // Every writer of a period start (the cycle close, BillDueNow) commits in the
 // transaction that froze that window, after reading its usage. So when the
@@ -66,15 +66,23 @@ import (
 // LiteLLM door reads once per /spend request, so for it the gap is the
 // whole request.
 //
-// no_price holds for the same reason the close's price does: a period's
-// price set is fixed at its pin, and a price written later is in force from
-// its write (ADR-130 §4), after the pin. That needs the pin to have passed
-// when the prices are read. A pin still ahead can still get a price saved
-// now, so no flag is drawn from its prices (PriceSet.Ahead). The
-// one exception left is a price write whose transaction spans the pin and
-// commits after this read: then one no_price or not_on_plan flag can be
-// wrong. Closing it would take a lock on the plan on every ingest; it is
-// stated instead (ADR-120 amendment).
+// An event is checked against the prices in force at its own time
+// (PriceSet.at): those at its plan's pin, changed by each from_now version
+// read with them (ADR-130, amendment 2026-12-08). no_price holds for the
+// same reason the close's price does: a price set is fixed at its pin, and
+// a next_period price written later is in force from the next period. That
+// needs the pin to have passed when the prices are read. A pin still ahead
+// can still get a price saved now, so no flag is drawn from its prices
+// (PriceSet.Ahead).
+//
+// Two price writes can still make a no_price or not_on_plan flag wrong,
+// and both are stated instead of closed (ADR-120 amendments). Closing them
+// would take a lock on the plan on every ingest, or drop the flag for every
+// event a sender stamps ahead of the database's clock.
+//   - A write whose transaction started before this read and commits after
+//     it. It can span the pin, or save a from_now version before the event.
+//   - A from_now version saved after this read, before the event's time. An
+//     event can be stamped at most 5 minutes ahead.
 //
 // A subscription's first period starts at the start of its first day
 // (ADR-012). So a subscription created later on the event's day can bill an
@@ -106,7 +114,7 @@ const (
 	// not bill the row.
 	AfterClose
 	// NoPrice: the time falls in an open period whose plan prices the meter
-	// at its pin, but no price of the plan takes the row's labels.
+	// then, but no price of the plan in force then takes the row's labels.
 	NoPrice
 	// Later: not checked. The row's time is at or after the current
 	// period's end, and the subscription goes on: a period not invoiced yet
@@ -134,21 +142,54 @@ func (c Class) BillingStatus() string {
 	}
 }
 
-// PriceSet is a plan's prices at one pin as ingest matches them.
+// PriceSet is a plan's prices in one period as ingest matches them: at its
+// pin, and from each change inside the period.
 type PriceSet struct {
 	// Ahead: the pin had not passed when the prices were read, so a price
 	// saved later can still be in force at it. No flag is drawn from such a
 	// set.
 	Ahead bool
 	// ByMeter holds, by meter id, the dimension_match of each price of the
-	// meter. A meter missing from it is not priced by the plan.
+	// meter at the pin. A meter missing from it is not priced then.
+	ByMeter map[string][]map[string]string
+	// Changes holds the plan's prices from each instant inside the period at
+	// which a from_now version takes effect (ADR-130 §4, amendment
+	// 2026-12-08), in time order. From a change's From, its ByMeter is the
+	// plan's prices.
+	Changes []PricesFrom
+}
+
+// PricesFrom is a plan's prices from From: ByMeter as in PriceSet.
+type PricesFrom struct {
+	From    time.Time
 	ByMeter map[string][]map[string]string
 }
 
-// prices reports whether the set prices meterID.
+// at returns the plan's prices in force at t: those of the latest change at
+// or before t, else the pin's.
+func (ps PriceSet) at(t time.Time) map[string][]map[string]string {
+	by := ps.ByMeter
+	for _, c := range ps.Changes {
+		if c.From.After(t) {
+			break
+		}
+		by = c.ByMeter
+	}
+	return by
+}
+
+// prices reports whether the plan prices meterID at some time in the
+// period: then the close bills the meter over the plan's stretches.
 func (ps PriceSet) prices(meterID string) bool {
-	_, ok := ps.ByMeter[meterID]
-	return ok
+	if _, ok := ps.ByMeter[meterID]; ok {
+		return true
+	}
+	for _, c := range ps.Changes {
+		if _, ok := c.ByMeter[meterID]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 // takes reports whether a price whose dimension_match is match takes an
@@ -167,15 +208,15 @@ func takes(match map[string]string, labels map[string]any) bool {
 	return true
 }
 
-// classOf is InOpen when the set has a price of meterID that takes labels,
-// NoPrice when it prices the meter but none takes them, else NotOnPlan. A
-// set whose pin is ahead is InOpen: a price saved now can still take the
-// row.
-func (ps PriceSet) classOf(meterID string, labels map[string]any) Class {
+// classOf places a row of meterID at time at by the prices in force then:
+// InOpen when a price of the meter takes labels, NoPrice when the plan
+// prices the meter but none takes them, else NotOnPlan. A set whose pin is
+// ahead is InOpen: a price saved now can still take the row.
+func (ps PriceSet) classOf(meterID string, labels map[string]any, at time.Time) Class {
 	if ps.Ahead {
 		return InOpen
 	}
-	matches, ok := ps.ByMeter[meterID]
+	matches, ok := ps.at(at)[meterID]
 	if !ok {
 		return NotOnPlan
 	}
@@ -214,7 +255,7 @@ type OpenPeriod struct {
 	// the instant it started. Nil when unknown: nothing before Start is then
 	// after_close.
 	Floor *time.Time
-	// Plans holds, by plan id, each plan's prices at its pin of the period.
+	// Plans holds, by plan id, each plan's prices in the period.
 	Plans map[string]PriceSet
 	// Stretches are the period's plan stretches, the ones the close bills
 	// by: a plan changed away from in the period keeps its stretch.
@@ -227,13 +268,14 @@ type OpenPeriod struct {
 }
 
 // OpenPeriodOf builds sub's OpenPeriod. stretches and windows are its
-// current period's plan stretches and usage windows (the close's). atPin
-// holds, by plan id, the prices of each plan of the period at its pin of the
-// period (the period start, or where the subscription first joined the plan
-// in it). A plan missing from it prices nothing. billedFrom is where the
-// close began to bill sub (billing.PeriodPlan.BilledFrom). ok is false when
-// sub is not active or has no current period.
-func OpenPeriodOf(sub domain.Subscription, stretches []Stretch, windows map[string][]Window, atPin map[string]PriceSet, billedFrom *time.Time) (OpenPeriod, bool) {
+// current period's plan stretches and usage windows (the close's). plans
+// holds, by plan id, the prices of each plan of the period: at its pin of
+// the period (the period start, or where the subscription
+// first joined the plan in it), and from each change after it. A plan
+// missing from it prices nothing. billedFrom is where the close began to
+// bill sub (billing.PeriodPlan.BilledFrom). ok is false when sub is not
+// active or has no current period.
+func OpenPeriodOf(sub domain.Subscription, stretches []Stretch, windows map[string][]Window, plans map[string]PriceSet, billedFrom *time.Time) (OpenPeriod, bool) {
 	if sub.Status != domain.SubscriptionActive {
 		return OpenPeriod{}, false
 	}
@@ -244,7 +286,7 @@ func OpenPeriodOf(sub domain.Subscription, stretches []Stretch, windows map[stri
 		Start:     *sub.CurrentBillingPeriodStart,
 		End:       *sub.CurrentBillingPeriodEnd,
 		Floor:     billedFrom,
-		Plans:     atPin,
+		Plans:     plans,
 		Stretches: stretches,
 		Windows:   windows,
 	}, true
@@ -277,8 +319,9 @@ func classify(at time.Time, meterID string, labels map[string]any, p *OpenPeriod
 
 // inPeriod places a row Start <= at < End as the close bills the period:
 //   - a stretch holding at whose plan's pin is ahead: InOpen.
-//   - in a window of the meter: by that window's plan, InOpen if a price
-//     takes the labels, else NoPrice. One window holds an instant.
+//   - in a window of the meter: by that window's plan's prices at at,
+//     InOpen if a price takes the labels, NoPrice if none does, NotOnPlan if
+//     the plan did not price the meter then. One window holds an instant.
 //   - else Outside when a stretch holding at prices the meter: the window
 //     starts later, at another subscription's coverage end, so that time
 //     is not this subscription's. Else NotOnPlan.
@@ -296,7 +339,7 @@ func (p OpenPeriod) inPeriod(at time.Time, meterID string, labels map[string]any
 	}
 	for _, w := range p.Windows[meterID] {
 		if w.holds(at) {
-			return p.Plans[w.PlanID].classOf(meterID, labels)
+			return p.Plans[w.PlanID].classOf(meterID, labels, at)
 		}
 	}
 	if held {
@@ -310,7 +353,7 @@ func (p OpenPeriod) inPeriod(at time.Time, meterID string, labels map[string]any
 // pricing store.
 type OpenPeriodReader interface {
 	// OpenPeriod returns the OpenPeriod of the customer's active
-	// subscription, with each plan's prices at its pins; nil when they have
+	// subscription, with each plan's prices from its pin; nil when they have
 	// none.
 	OpenPeriod(ctx context.Context, tenantID, customerID string) (*OpenPeriod, error)
 }

@@ -470,6 +470,10 @@ type mockPricing struct {
 	fromNow map[string][]domain.PriceVersion
 	// pricesErr, when set, is returned by PlanPricesFrom.
 	pricesErr error
+	// racing, when set, is a from_now version a price write commits just
+	// after the first PlanPricesFrom read: it joins fromNow then, so that
+	// read misses it and every later read sees it.
+	racing *domain.PriceVersion
 }
 
 func clonePlans(p map[string]domain.Plan) map[string]domain.Plan {
@@ -517,7 +521,31 @@ func (m *mockPricing) PlanPricesFrom(_ context.Context, _, planID string, pin, u
 			pp.FromNow = append(pp.FromNow, v)
 		}
 	}
+	if v := m.racing; v != nil {
+		if m.fromNow == nil {
+			m.fromNow = map[string][]domain.PriceVersion{}
+		}
+		m.fromNow[planID] = append(m.fromNow[planID], *v)
+		m.racing = nil
+	}
 	return pp, nil
+}
+
+// LatestFromNow is the latest ValidFrom before until of the plan's from_now
+// versions.
+func (m *mockPricing) LatestFromNow(_ context.Context, _, planID string, until time.Time) (time.Time, error) {
+	var at time.Time
+	for _, v := range m.fromNow[planID] {
+		if v.ValidFrom.After(at) && v.ValidFrom.Before(until) {
+			at = v.ValidFrom
+		}
+	}
+	return at, nil
+}
+
+// LatestFromNowTx is LatestFromNow.
+func (m *mockPricing) LatestFromNowTx(ctx context.Context, _ *sql.Tx, planID string, until time.Time) (time.Time, error) {
+	return m.LatestFromNow(ctx, "", planID, until)
 }
 
 // perUnit is a per_unit catch-all price of meterID at cents.

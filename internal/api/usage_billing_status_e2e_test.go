@@ -273,6 +273,31 @@ func TestBillingStatus_NoPriceStaysTrueAfterAnEdit(t *testing.T) {
 	}
 }
 
+// TestBillingStatus_FromNowRemovalOfTheLastPrice: after plan A's only calls
+// price is removed from now on the 10th, an event from the 10th on is
+// answered not_on_plan, as for a meter the plan never priced, and the
+// invoice leaves it out. An event before the 10th keeps the price. No write
+// sets from_now yet, so the removal is written with SQL.
+//
+// Mutation check: classify by the prices at the pin → the late event is
+// answered with no status.
+func TestBillingStatus_FromNowRemovalOfTheLastPrice(t *testing.T) {
+	r := newLagRigWith(t, WithInvoiceGrace(e2eGrace))
+	r.exec(`INSERT INTO plan_price_versions (tenant_id, price_id, valid_from, removed, from_now)
+		SELECT tenant_id, id, $2, true, true FROM plan_prices WHERE plan_id = $1`, r.planA, lagP0.AddDate(0, 0, 9))
+	arrive := lagP0.AddDate(0, 0, 19)
+	out := r.postLabelled("calls", "before-removal", lagP0.AddDate(0, 0, 4), arrive, 8, nil)
+	wantStatus(t, "event before the removal", out, "")
+	out = r.postLabelled("calls", "after-removal", lagP0.AddDate(0, 0, 14), arrive, 300, nil)
+	wantStatus(t, "event after the removal", out, "not_on_plan")
+
+	r.run(lagB.Add(2 * time.Hour))
+	if got := usageBilled(r.invoices()); got != 8 {
+		r.logInvoices(r.invoices())
+		t.Errorf("usage billed = %dc, want 8c: the event before the removal only", got)
+	}
+}
+
 // TestBillingStatus_SwappedAwayPlanStillBillsItsWindow: an earlier release
 // swapped the subscription from plan A (which prices calls) to plan C (which
 // does not) on April 15. A late event stamped April 10 is in plan A's window, which April's

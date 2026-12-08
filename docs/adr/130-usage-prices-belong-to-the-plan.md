@@ -1162,7 +1162,8 @@ before.
   subscription left the plan. A part in which the plan has no price on the
   meter is not read. So a meter first priced from now bills from the
   change. One whose prices are all removed from now bills nothing after
-  it. Neither is `no_price` usage (section 12).
+  it. Neither is `no_price` usage (section 12): ingest answers such an
+  event `not_on_plan`.
 - **One line per version.** Each version bills one invoice line over the
   parts it is in force, its quantity added before rounding. A price no
   `from_now` version changed keeps one line. With rates A, then B, then A,
@@ -1183,8 +1184,33 @@ before.
 - **A plan no one has used** puts every version from the beginning of time
   (section 5) and clears `from_now` there: such a version counts
   everywhere.
+- **The usage floor** (ADR-012, amendment 2026-12-09). A later
+  subscription of the customer bills a meter from where an ended one
+  stopped billing it: the end of the ended one's last part with a price on
+  the meter. That is its end, or a `from_now` removal of the meter's last
+  price. A meter first priced from now counts from the change, like any
+  other.
+- **Ingest** (ADR-120, amendment 2026-12-09) answers an event by the prices
+  in force at the event's own time. Two `from_now` writes around the read
+  can make a flag wrong; ADR-120 states them.
+- **The gate.** Each active subscription's mark carries its plan's latest
+  `from_now` version, so a change shows on the next ask.
+- **Bills prove their prices.** Before they price, the period close and a
+  final bill read their plan's latest `from_now` version that starts before
+  the bill's end (the period end, or the cancel's instant). On their
+  transaction, after the subscription's row, they take the plan's row
+  `FOR KEY SHARE` and read it again (section 8). The lock waits for a price
+  write in progress. If the two reads differ, the bill is priced again:
+  usage after a change is never billed at the old price. A version from
+  the bill's end on prices none of it. The price writer holds the plan `FOR UPDATE` and locks no
+  subscription row, so the two never wait in a cycle. A move takes the old
+  plan here and the new one in a later statement, not in one as section 8
+  asks. No writer of plan content holds two plans, so that makes no cycle
+  either.
+  One gap is stated, not closed. The cancel's instant is the server's
+  clock, and a version's `valid_from` is the database's. Say the server's
+  clock is ahead of the database's by more than the time a cancel takes to
+  price. Then a write that waits for the cancel can still start inside the
+  billed span, which keeps the old price.
 - **Not yet:** the write itself, with its tie check against a price waiting
-  to be removed, and the usage floor with parts. Ingest's
-  `billing_status` and the gate's marks do not follow a version's time yet.
-  The close does not yet prove its prices against a `from_now` write that
-  commits while it prices.
+  to be removed.

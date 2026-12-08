@@ -38,34 +38,40 @@ func (s openPeriodsSubs) ListCustomerEndedCoverage(context.Context, string, stri
 }
 
 // countingPricing counts the reads of plan prices. pln_a prices mtr_a from
-// the period start on and mtr_a2 from its end; pln_c prices mtr_c.
+// the period start on and mtr_a2 from its end; pln_c prices mtr_c. The read
+// answers its clock at readAt, else at the period end.
 type countingPricing struct {
-	end   time.Time
-	reads *int
-	pins  *[]string
+	end    time.Time
+	readAt time.Time
+	reads  *int
+	pins   *[]string
 }
 
 func (p countingPricing) GetMeterTx(context.Context, *sql.Tx, string) (domain.Meter, error) {
 	panic("not read by OpenPeriod")
 }
 
-func (p countingPricing) priceAt(planID string, at time.Time) pricing.PriceMatch {
+func (p countingPricing) priceAt(planID string, at time.Time) domain.PlanPrice {
 	switch {
 	case planID == "pln_a" && at.Before(p.end):
-		return pricing.PriceMatch{MeterID: "mtr_a", Match: map[string]string{}}
+		return domain.PlanPrice{ID: "prc_a", MeterID: "mtr_a"}
 	case planID == "pln_a":
-		return pricing.PriceMatch{MeterID: "mtr_a2", Match: map[string]string{}}
+		return domain.PlanPrice{ID: "prc_a2", MeterID: "mtr_a2"}
 	default:
-		return pricing.PriceMatch{MeterID: "mtr_c", Match: map[string]string{}}
+		return domain.PlanPrice{ID: "prc_c", MeterID: "mtr_c"}
 	}
 }
 
-func (p countingPricing) PriceMatchesAt(_ context.Context, _ string, pins []pricing.PlanPin) ([]pricing.PinPrices, error) {
+func (p countingPricing) PricesFromPins(_ context.Context, _ string, pins []pricing.PlanPin) (pricing.PinsRead, error) {
 	*p.reads++
-	out := make([]pricing.PinPrices, len(pins))
+	readAt := p.end
+	if !p.readAt.IsZero() {
+		readAt = p.readAt
+	}
+	out := pricing.PinsRead{ReadAt: readAt, Prices: make([]domain.PricesFromPin, len(pins))}
 	for i, pin := range pins {
 		*p.pins = append(*p.pins, pin.PlanID+"@"+pin.At.Format("02 15:04"))
-		out[i] = pricing.PinPrices{Passed: true, Matches: []pricing.PriceMatch{p.priceAt(pin.PlanID, pin.At)}}
+		out.Prices[i] = domain.PricesFromPin{AtPin: []domain.PlanPrice{p.priceAt(pin.PlanID, pin.At)}}
 	}
 	return out, nil
 }
@@ -108,6 +114,30 @@ func TestUsageOpenPeriods_ReadsPlanPricesOnce(t *testing.T) {
 	}
 	if p.Floor == nil || !p.Floor.Equal(start) {
 		t.Errorf("floor = %v, want the first billing interval's start %v, not the start instant", p.Floor, start)
+	}
+}
+
+// A plan's prices draw a flag only when its pin had passed at the read: a
+// pin before the read's clock. At a pin still ahead, or at the clock
+// itself, a price saved now can still be in force, so the set is Ahead.
+//
+// Mutation: compare with After, and pln_c, pinned at the read's clock, is
+// not Ahead. Never set Ahead, and pln_c is not Ahead either.
+func TestUsageOpenPeriods_APinNotPassedAtTheReadIsAhead(t *testing.T) {
+	start := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	end := start.AddDate(0, 1, 0)
+	reads := 0
+	var pins []string
+	a := usageOpenPeriods{
+		subs:    openPeriodsSubs{start: start, end: end},
+		pricing: countingPricing{end: end, readAt: start.AddDate(0, 0, 9), reads: &reads, pins: &pins},
+	}
+	p, err := a.OpenPeriod(context.Background(), "ten_open", "cus_open")
+	if err != nil || p == nil {
+		t.Fatalf("OpenPeriod = %v, %v", p, err)
+	}
+	if p.Plans["pln_a"].Ahead || !p.Plans["pln_c"].Ahead {
+		t.Errorf("ahead: pln_a %v, pln_c %v; want pln_a passed (pinned on the 1st) and pln_c ahead (pinned at the read)", p.Plans["pln_a"].Ahead, p.Plans["pln_c"].Ahead)
 	}
 }
 
@@ -162,13 +192,13 @@ func (p pinRecorder) GetMeterTx(context.Context, *sql.Tx, string) (domain.Meter,
 	panic("not read by OpenPeriod")
 }
 
-func (p pinRecorder) PriceMatchesAt(_ context.Context, _ string, pins []pricing.PlanPin) ([]pricing.PinPrices, error) {
-	out := make([]pricing.PinPrices, len(pins))
+func (p pinRecorder) PricesFromPins(_ context.Context, _ string, pins []pricing.PlanPin) (pricing.PinsRead, error) {
+	out := pricing.PinsRead{ReadAt: p.end, Prices: make([]domain.PricesFromPin, len(pins))}
 	for i, pin := range pins {
 		if pin.At.Before(p.end) {
 			p.pins[pin.PlanID] = pin.At
 		}
-		out[i] = pricing.PinPrices{Passed: true, Matches: []pricing.PriceMatch{{MeterID: "mtr_" + pin.PlanID, Match: map[string]string{}}}}
+		out.Prices[i] = domain.PricesFromPin{AtPin: []domain.PlanPrice{{ID: "prc_" + pin.PlanID, MeterID: "mtr_" + pin.PlanID}}}
 	}
 	return out, nil
 }
