@@ -17,12 +17,15 @@ import (
 // changed to in the middle of the period is pinned where its stretch starts;
 // a split of a plan's own stretch does not move its pin; a plan left and
 // joined again in the period keeps the first pin. A plan with no stretch in
-// the read has no pin of its own and reads at the period start.
+// the read has no pin of its own and reads at the period start. A plan's
+// prices are read up to the end of its last stretch in the period (until):
+// a from_now version from then on is in none of its stretches.
 //
 // Mutation: take the latest join instead of the first, and pln_a's pin in
 // "left and joined again" moves to the second stretch. Drop the
 // subscription's start, and a subscription started mid-day reads its plan
-// at midnight.
+// at midnight. Read up to the end of the first stretch, and pln_a in "left
+// and joined again" misses a version written after it came back.
 func TestPinsOf_EachPlanAtItsFirstStretchInThePeriod(t *testing.T) {
 	ps := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	pe := ps.AddDate(0, 1, 0)
@@ -30,6 +33,12 @@ func TestPinsOf_EachPlanAtItsFirstStretchInThePeriod(t *testing.T) {
 		t.Helper()
 		if got := pins.of(plan); !got.at.Equal(want) {
 			t.Errorf("plan %s pinned %v, want %v", plan, got.at, want)
+		}
+	}
+	until := func(t *testing.T, pins periodPins, plan string, want time.Time) {
+		t.Helper()
+		if got := pins.of(plan); !got.until.Equal(want) {
+			t.Errorf("plan %s read until %v, want %v", plan, got.until, want)
 		}
 	}
 	pinned := func(sub domain.Subscription, rows []domain.PlanInterval, start, end time.Time) periodPins {
@@ -90,6 +99,8 @@ func TestPinsOf_EachPlanAtItsFirstStretchInThePeriod(t *testing.T) {
 		pins := pinned(sub, rows, ps, pe)
 		at(t, pins, "pln_a", ps)
 		at(t, pins, "pln_b", change)
+		until(t, pins, "pln_a", change)
+		until(t, pins, "pln_b", pe)
 		// A read that ends before the change has no stretch on pln_b, which
 		// then reads at the period start; no window of that read is on it.
 		at(t, pinned(sub, rows, ps, split), "pln_b", ps)
@@ -110,6 +121,8 @@ func TestPinsOf_EachPlanAtItsFirstStretchInThePeriod(t *testing.T) {
 		pins := pinned(sub, rows, ps, pe)
 		at(t, pins, "pln_a", ps)
 		at(t, pins, "pln_d", toD)
+		until(t, pins, "pln_a", pe)
+		until(t, pins, "pln_d", backToA)
 	})
 
 	// A subscription split off from an item an earlier release added in the
