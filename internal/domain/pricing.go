@@ -45,6 +45,9 @@ type PlanPrice struct {
 	CreatedAt time.Time `json:"created_at"`
 	// UpdatedAt is when the content in force was written.
 	UpdatedAt time.Time `json:"updated_at"`
+	// VersionID is the version whose content this is. An invoice bills one
+	// line per version (ADR-130 §4, amendment 2026-12-08).
+	VersionID string `json:"-"`
 }
 
 // PlanPriceLatest is a price with its latest version: its content from now
@@ -52,6 +55,93 @@ type PlanPrice struct {
 type PlanPriceLatest struct {
 	PlanPrice
 	Removed bool
+}
+
+// PricesFromPin is a plan's prices over a span that starts at its pin
+// (ADR-130 §4, amendment 2026-12-08): the prices in force at the pin, and
+// each from_now version written after the pin and inside the span. A
+// from_now version counts from its ValidFrom, so on its meter it starts a
+// part, a span priced by one set of versions (PricesAt).
+type PricesFromPin struct {
+	// AtPin is the prices in force at the pin, in claim order.
+	AtPin []PlanPrice
+	// FromNow is the from_now versions after the pin, in ValidFrom order.
+	FromNow []PriceVersion
+}
+
+// PriceVersion is one version of a price: the price with that version's
+// content, or Removed.
+type PriceVersion struct {
+	PlanPrice
+	ValidFrom time.Time
+	Removed   bool
+}
+
+// PricesAt returns the prices of meterID in force in a part that starts at
+// at, in claim order. Each price takes its latest version of the one in
+// force at the pin and the from_now versions from at or before at; one
+// whose version then is a removal takes no part. This is the part rule:
+// a version is in force when valid_from <= pin, or when it is from_now and
+// valid_from <= the part's start.
+func (pp PricesFromPin) PricesAt(meterID string, at time.Time) []PlanPrice {
+	byID := map[string]PriceVersion{}
+	for _, p := range pp.AtPin {
+		if p.MeterID == meterID {
+			byID[p.ID] = PriceVersion{PlanPrice: p}
+		}
+	}
+	for _, v := range pp.FromNow {
+		if v.MeterID == meterID && !v.ValidFrom.After(at) {
+			byID[v.ID] = v
+		}
+	}
+	var out []PlanPrice
+	for _, v := range byID {
+		if !v.Removed {
+			out = append(out, v.PlanPrice)
+		}
+	}
+	ClaimOrder(out)
+	return out
+}
+
+// PartStarts returns the instants strictly inside (from, to) at which a
+// from_now version of one of meterID's prices takes effect, in order, each
+// once. Only these split the meter's windows, so another meter keeps its
+// reads and lines.
+func (pp PricesFromPin) PartStarts(meterID string, from, to time.Time) []time.Time {
+	var out []time.Time
+	for _, v := range pp.FromNow {
+		if v.MeterID != meterID || !v.ValidFrom.After(from) || !v.ValidFrom.Before(to) {
+			continue
+		}
+		if n := len(out); n > 0 && out[n-1].Equal(v.ValidFrom) {
+			continue
+		}
+		out = append(out, v.ValidFrom)
+	}
+	return out
+}
+
+// Meters returns the meters the plan prices over the span, in id order: a
+// meter with a price in force at the pin, or one a from_now version adds or
+// edits a price of.
+func (pp PricesFromPin) Meters() []string {
+	seen := map[string]bool{}
+	for _, p := range pp.AtPin {
+		seen[p.MeterID] = true
+	}
+	for _, v := range pp.FromNow {
+		if !v.Removed {
+			seen[v.MeterID] = true
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for m := range seen {
+		out = append(out, m)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // specificity is the number of labels the price names. Of the prices whose

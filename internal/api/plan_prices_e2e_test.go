@@ -511,7 +511,8 @@ func TestE2E_PlanPrices_NeverUsedPlanAppliesAtOnce(t *testing.T) {
 // change was canceled before the upgrade.
 //
 // Mutations in settleNeverUsedTx: do nothing, and the prices keep the
-// versions written while the plan was used; keep each price's oldest version
+// versions written while the plan was used; keep from_now, and the edited
+// price's version stays flagged; keep each price's oldest version
 // instead of its latest, and the removed price ties with the added price and
 // wins by age, and the edited price bills its old rate. Doing nothing fails
 // only the version count here: a subscriber's prices are pinned at its
@@ -544,6 +545,8 @@ func TestE2E_PlanPrices_NeverUsedAgainForgetsVersionsWrittenWhileUsed(t *testing
 		VALUES ($1, $2, $3, now(), now(), 'test')`, r.tenantID, sub, plan)
 	r.editTo(plan, edited, "3", "next_period")
 	r.must(time.Time{}, http.MethodDelete, "/v1/plans/"+plan+"/prices/"+removed, nil, http.StatusOK)
+	// The edit as a from_now write would have made it (no write does yet).
+	reference(`UPDATE plan_price_versions SET from_now = true WHERE price_id = $1 AND valid_from <> '-infinity'`, edited)
 	reference(`DELETE FROM billing_intervals WHERE plan_id = $1`, plan)
 
 	add := r.must(time.Time{}, http.MethodPost, "/v1/plans/"+plan+"/prices", perUnit(tokens, "9", map[string]string{"token_type": "input"}), http.StatusCreated)
@@ -554,6 +557,10 @@ func TestE2E_PlanPrices_NeverUsedAgainForgetsVersionsWrittenWhileUsed(t *testing
 	if n := r.count(`SELECT count(*) FROM plan_price_versions v JOIN plan_prices p ON p.id = v.price_id
 		WHERE p.plan_id = $1 AND v.valid_from <> '-infinity'`, plan); n != 0 {
 		t.Errorf("versions not from the beginning of time after the never-used write = %d, want 0", n)
+	}
+	if n := r.count(`SELECT count(*) FROM plan_price_versions v JOIN plan_prices p ON p.id = v.price_id
+		WHERE p.plan_id = $1 AND v.from_now`, plan); n != 0 {
+		t.Errorf("from_now versions after the never-used write = %d, want 0: from the beginning of time, a version counts everywhere", n)
 	}
 
 	newSub, p0, p1 := r.subscribe(time.Time{}, r.customer("pp-new-on-pending"), plan)

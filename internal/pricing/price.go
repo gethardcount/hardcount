@@ -183,11 +183,12 @@ func (s *Service) ListPrices(ctx context.Context, tenantID string, planIDs []str
 	return s.store.ListPrices(ctx, tenantID, planIDs)
 }
 
-// PlanPricesAt returns the plan's prices taking part at `at`, in claim order
-// per meter: the one price resolution every reader of a billing period
-// shares (ADR-130 §4).
-func (s *Service) PlanPricesAt(ctx context.Context, tenantID, planID string, at time.Time) ([]domain.PlanPrice, error) {
-	return s.store.PlanPricesAt(ctx, tenantID, planID, at)
+// PlanPricesFrom returns the plan's prices over a span from its pin to
+// until: the prices in force at the pin and the from_now versions after it.
+// It is the one price read every reader of a billing period shares
+// (ADR-130 §4).
+func (s *Service) PlanPricesFrom(ctx context.Context, tenantID, planID string, pin, until time.Time) (domain.PricesFromPin, error) {
+	return s.store.PlanPricesFrom(ctx, tenantID, planID, pin, until)
 }
 
 // priceEmission builds the in-tx audit row of a price write (ADR-090): the

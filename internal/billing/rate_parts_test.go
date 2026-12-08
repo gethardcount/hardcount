@@ -1,0 +1,368 @@
+package billing
+
+import (
+	"context"
+	"fmt"
+	"math/rand"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/shopspring/decimal"
+
+	"github.com/gethardcount/hardcount/internal/domain"
+)
+
+// partsDay is day d of the window the parts tests price, at the hour h.
+func partsDay(d, h int) time.Time {
+	return time.Date(2026, 3, d, h, 0, 0, 0, time.UTC)
+}
+
+// partsEvent is one usage event of meter "m" (or "m2").
+type partsEvent struct {
+	meter  string
+	at     time.Time
+	qty    int64
+	labels map[string]string
+}
+
+// eventReads answers each read from the events, as AggregateClaims does:
+// each event goes to the first price of the claim order whose match its
+// labels contain, the rest to PriceID "". It records each read.
+type eventReads struct {
+	events []partsEvent
+	reads  []string
+}
+
+func (e *eventReads) windowBuckets(_ context.Context, w rateWindow, prices []domain.PlanPrice) ([]domain.ClaimedUsage, error) {
+	e.reads = append(e.reads, fmt.Sprintf("window %s [%d, %d)", w.meterID, w.iv.start.Day(), w.iv.end.Day()))
+	return e.claim(w.meterID, prices, w.iv), nil
+}
+
+func (e *eventReads) partBuckets(_ context.Context, meterID string, prices []domain.PlanPrice, iv usageInterval) ([]domain.ClaimedUsage, error) {
+	e.reads = append(e.reads, fmt.Sprintf("part %s [%s, %s)", meterID, iv.start.Format("2T15"), iv.end.Format("2T15")))
+	return e.claim(meterID, prices, iv), nil
+}
+
+func (e *eventReads) claim(meterID string, prices []domain.PlanPrice, iv usageInterval) []domain.ClaimedUsage {
+	sums := map[string]decimal.Decimal{}
+	for _, ev := range e.events {
+		if ev.meter != meterID || ev.at.Before(iv.start) || !ev.at.Before(iv.end) {
+			continue
+		}
+		sums[claimOf(prices, ev.labels)] = sums[claimOf(prices, ev.labels)].Add(decimal.NewFromInt(ev.qty))
+	}
+	var out []domain.ClaimedUsage
+	for _, p := range prices {
+		if q, ok := sums[p.ID]; ok {
+			out = append(out, domain.ClaimedUsage{PriceID: p.ID, Quantity: q})
+		}
+	}
+	if q, ok := sums[""]; ok {
+		out = append(out, domain.ClaimedUsage{Quantity: q})
+	}
+	return out
+}
+
+// claimOf is the price of prices (in claim order) that takes an event with
+// labels, or "".
+func claimOf(prices []domain.PlanPrice, labels map[string]string) string {
+	for _, p := range prices {
+		takes := true
+		for k, v := range p.DimensionMatch {
+			if labels[k] != v {
+				takes = false
+			}
+		}
+		if takes {
+			return p.ID
+		}
+	}
+	return ""
+}
+
+// fixedPrices is a PriceSource that answers one PricesFromPin for every plan.
+type fixedPrices struct{ pp domain.PricesFromPin }
+
+func (f fixedPrices) Meter(_ context.Context, _, meterID string) (domain.Meter, error) {
+	return domain.Meter{ID: meterID, EventName: meterID, Unit: "unit"}, nil
+}
+
+func (f fixedPrices) PlanPrices(context.Context, string, string, ratePin) (domain.PricesFromPin, error) {
+	return f.pp, nil
+}
+
+// partsPrice is a price of meter with match and a rate in cents, at version
+// vid. created orders prices of equal specificity.
+func partsPrice(id, vid, meter string, match map[string]string, rate string, created int) domain.PlanPrice {
+	if match == nil {
+		match = map[string]string{}
+	}
+	return domain.PlanPrice{ID: id, VersionID: vid, MeterID: meter, DimensionMatch: match,
+		PriceShape: domain.PriceShape{UnitAmountCents: decimal.RequireFromString(rate)},
+		CreatedAt:  partsDay(1, 0).Add(time.Duration(created) * time.Second)}
+}
+
+// fromNow is a from_now version of p at at; rate "" removes the price.
+func fromNow(p domain.PlanPrice, vid string, at time.Time, rate string) domain.PriceVersion {
+	v := domain.PriceVersion{PlanPrice: p, ValidFrom: at, Removed: rate == ""}
+	v.VersionID = vid
+	if rate != "" {
+		v.UnitAmountCents = decimal.RequireFromString(rate)
+	}
+	return v
+}
+
+// rateOneMonth rates meters "m" and "m2" over March, one window each.
+func rateOneMonth(t *testing.T, pp domain.PricesFromPin, events []partsEvent) ([]ratedBucket, *eventReads) {
+	t.Helper()
+	reads := &eventReads{events: events}
+	r := rater{prices: fixedPrices{pp: pp}, reads: reads, pins: periodPins{start: ratePin{at: partsDay(1, 0)}}, tenantID: "t"}
+	month := usageInterval{start: partsDay(1, 0), end: time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)}
+	buckets, err := r.rateUsageWindows(context.Background(), []rateWindow{
+		{planID: "p", meterID: "m", iv: month}, {planID: "p", meterID: "m2", iv: month},
+	})
+	if err != nil {
+		t.Fatalf("rate: %v", err)
+	}
+	return buckets, reads
+}
+
+// bucketText is a bucket as the tests compare it: the price, the version's
+// rate, the quantity, the amount and the days, or the reason it is left out.
+func bucketText(b ratedBucket) string {
+	span := fmt.Sprintf("[%s, %s)", b.w.iv.start.Format("2T15"), b.w.iv.end.Format("2T15"))
+	if !b.priced {
+		return fmt.Sprintf("%s left out %s %s %s", b.w.meterID, b.agg.PriceID, b.agg.Quantity, span)
+	}
+	return fmt.Sprintf("%s %s@%s x%s = %d %s", b.w.meterID, b.price.ID, b.price.UnitAmountCents, b.agg.Quantity, b.amount, span)
+}
+
+// TestRateParts_BillsEachVersionItsOwnUsage: a from_now version splits its
+// meter's window at its valid_from, and each version bills one line over
+// the parts it was in force (rule 1). A correction below zero takes from
+// the same price's nearest earlier part, then the nearest later (rule 2).
+// Meter m2, which no version changed, keeps one read and one line.
+func TestRateParts_BillsEachVersionItsOwnUsage(t *testing.T) {
+	calls := partsPrice("calls", "v1", "m", nil, "1", 0)
+	other := partsPrice("other", "o1", "m2", nil, "5", 0)
+	images := partsPrice("images", "i1", "m", map[string]string{"kind": "image"}, "4", 1)
+	m2 := []partsEvent{{meter: "m2", at: partsDay(3, 0), qty: 7}}
+	cases := []struct {
+		name      string
+		atPin     []domain.PlanPrice
+		fromNow   []domain.PriceVersion
+		events    []partsEvent
+		want      []string
+		wantReads []string
+	}{
+		{
+			name:    "a rate changed from now on the 10th: two lines, one per version",
+			atPin:   []domain.PlanPrice{calls, other},
+			fromNow: []domain.PriceVersion{fromNow(calls, "v2", partsDay(10, 0), "3")},
+			events:  []partsEvent{{meter: "m", at: partsDay(5, 0), qty: 20}, {meter: "m", at: partsDay(20, 0), qty: 20}, {meter: "m", at: partsDay(25, 0), qty: 10}},
+			want:    []string{"m calls@1 x20 = 20 [1T00, 10T00)", "m calls@3 x30 = 90 [10T00, 1T00)", "m2 other@5 x7 = 35 [1T00, 1T00)"},
+			wantReads: []string{
+				"part m [1T00, 10T00)", "part m [10T00, 1T00)", "window m2 [1, 1)",
+			},
+		},
+		{
+			name:    "rule 2: a part below zero takes from the nearest later part when no earlier one has usage",
+			atPin:   []domain.PlanPrice{calls, other},
+			fromNow: []domain.PriceVersion{fromNow(calls, "v2", partsDay(10, 0), "2")},
+			events:  []partsEvent{{meter: "m", at: partsDay(2, 0), qty: 100}, {meter: "m", at: partsDay(5, 0), qty: -120}, {meter: "m", at: partsDay(20, 0), qty: 50}},
+			want:    []string{"m calls@2 x30 = 60 [10T00, 1T00)", "m2 other@5 x7 = 35 [1T00, 1T00)"},
+		},
+		{
+			name:    "rule 2: a later part below zero takes from the earlier one first",
+			atPin:   []domain.PlanPrice{calls, other},
+			fromNow: []domain.PriceVersion{fromNow(calls, "v2", partsDay(10, 0), "2")},
+			events:  []partsEvent{{meter: "m", at: partsDay(2, 0), qty: 100}, {meter: "m", at: partsDay(12, 0), qty: -60}, {meter: "m", at: partsDay(20, 0), qty: 10}},
+			want:    []string{"m calls@1 x50 = 50 [1T00, 10T00)", "m2 other@5 x7 = 35 [1T00, 1T00)"},
+		},
+		{
+			name:    "below zero over the whole window: left out once, as without parts",
+			atPin:   []domain.PlanPrice{calls, other},
+			fromNow: []domain.PriceVersion{fromNow(calls, "v2", partsDay(10, 0), "2")},
+			events:  []partsEvent{{meter: "m", at: partsDay(2, 0), qty: 10}, {meter: "m", at: partsDay(20, 0), qty: -25}},
+			want:    []string{"m left out calls -15 [1T00, 1T00)", "m2 other@5 x7 = 35 [1T00, 1T00)"},
+		},
+		{
+			name:    "a price added from now takes its events from then; the catch-all keeps one line",
+			atPin:   []domain.PlanPrice{calls, other},
+			fromNow: []domain.PriceVersion{fromNow(images, "i1", partsDay(10, 0), "4")},
+			events: []partsEvent{
+				{meter: "m", at: partsDay(5, 0), qty: 6, labels: map[string]string{"kind": "image"}},
+				{meter: "m", at: partsDay(20, 0), qty: 5, labels: map[string]string{"kind": "image"}},
+				{meter: "m", at: partsDay(21, 0), qty: 3},
+			},
+			want: []string{"m calls@1 x9 = 9 [1T00, 1T00)", "m images@4 x5 = 20 [10T00, 1T00)", "m2 other@5 x7 = 35 [1T00, 1T00)"},
+		},
+		{
+			name:    "a meter first priced from now bills from then and reads nothing before",
+			atPin:   []domain.PlanPrice{other},
+			fromNow: []domain.PriceVersion{fromNow(calls, "v1", partsDay(10, 0), "2")},
+			events:  []partsEvent{{meter: "m", at: partsDay(5, 0), qty: 30}, {meter: "m", at: partsDay(20, 0), qty: 5}},
+			want:    []string{"m calls@2 x5 = 10 [10T00, 1T00)", "m2 other@5 x7 = 35 [1T00, 1T00)"},
+			wantReads: []string{
+				"part m [10T00, 1T00)", "window m2 [1, 1)",
+			},
+		},
+		{
+			name:    "the last price removed from now: its usage after is not read",
+			atPin:   []domain.PlanPrice{calls, other},
+			fromNow: []domain.PriceVersion{fromNow(calls, "v2", partsDay(10, 0), "")},
+			events:  []partsEvent{{meter: "m", at: partsDay(5, 0), qty: 30}, {meter: "m", at: partsDay(20, 0), qty: 5}},
+			want:    []string{"m calls@1 x30 = 30 [1T00, 10T00)", "m2 other@5 x7 = 35 [1T00, 1T00)"},
+			wantReads: []string{
+				"part m [1T00, 10T00)", "window m2 [1, 1)",
+			},
+		},
+		{
+			name:    "a removed labelled price: its events go to the catch-all from then",
+			atPin:   []domain.PlanPrice{images, calls, other},
+			fromNow: []domain.PriceVersion{fromNow(images, "i2", partsDay(10, 0), "")},
+			events: []partsEvent{
+				{meter: "m", at: partsDay(5, 0), qty: 6, labels: map[string]string{"kind": "image"}},
+				{meter: "m", at: partsDay(20, 0), qty: 5, labels: map[string]string{"kind": "image"}},
+			},
+			want: []string{"m images@4 x6 = 24 [1T00, 10T00)", "m calls@1 x5 = 5 [1T00, 1T00)", "m2 other@5 x7 = 35 [1T00, 1T00)"},
+		},
+		{
+			name:    "rates A, B, A: a line per version, so no two lines overlap",
+			atPin:   []domain.PlanPrice{calls, other},
+			fromNow: []domain.PriceVersion{fromNow(calls, "v2", partsDay(10, 0), "2"), fromNow(calls, "v3", partsDay(20, 0), "1")},
+			events:  []partsEvent{{meter: "m", at: partsDay(5, 0), qty: 3}, {meter: "m", at: partsDay(15, 0), qty: 4}, {meter: "m", at: partsDay(25, 0), qty: 5}},
+			want:    []string{"m calls@1 x3 = 3 [1T00, 10T00)", "m calls@2 x4 = 8 [10T00, 20T00)", "m calls@1 x5 = 5 [20T00, 1T00)", "m2 other@5 x7 = 35 [1T00, 1T00)"},
+		},
+		{
+			name:      "no from_now version: one window read and one line per price",
+			atPin:     []domain.PlanPrice{calls, other},
+			events:    []partsEvent{{meter: "m", at: partsDay(5, 0), qty: 20}, {meter: "m", at: partsDay(20, 0), qty: 30}},
+			want:      []string{"m calls@1 x50 = 50 [1T00, 1T00)", "m2 other@5 x7 = 35 [1T00, 1T00)"},
+			wantReads: []string{"window m [1, 1)", "window m2 [1, 1)"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pp := domain.PricesFromPin{AtPin: tc.atPin, FromNow: tc.fromNow}
+			domain.ClaimOrder(pp.AtPin)
+			buckets, reads := rateOneMonth(t, pp, append(tc.events, m2...))
+			var got []string
+			for _, b := range buckets {
+				got = append(got, bucketText(b))
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("buckets:\n got  %q\n want %q", got, tc.want)
+			}
+			if tc.wantReads != nil && !slices.Equal(reads.reads, tc.wantReads) {
+				t.Errorf("reads:\n got  %q\n want %q", reads.reads, tc.wantReads)
+			}
+		})
+	}
+}
+
+// TestRateParts_EachPriceBillsItsNet is rule 2's invariant over 500
+// generated months of from_now changes (rate edits, adds, removals and
+// adds back) and corrections: for each price, the quantity billed over its
+// own parts is max(0, its net), the net of the events it takes at their own
+// time; each version bills one line at its own rate, rounded once; and the
+// usage no price takes is the events no price in force at their time takes.
+func TestRateParts_EachPriceBillsItsNet(t *testing.T) {
+	for seed := int64(0); seed < 500; seed++ {
+		rng := rand.New(rand.NewSource(seed))
+		rate := func() string { return decimal.New(int64(rng.Intn(400)+1), -int32(rng.Intn(3))).String() }
+		pin := []domain.PlanPrice{
+			partsPrice("all", "all.0", "m", nil, rate(), 0),
+			partsPrice("a", "a.0", "m", map[string]string{"model": "a"}, rate(), 1),
+		}
+		newB := partsPrice("b", "", "m", map[string]string{"model": "b"}, "1", 2)
+		var versions []domain.PriceVersion
+		at := partsDay(1, 0)
+		for i, n := 0, rng.Intn(5); i < n; i++ {
+			at = at.Add(time.Duration(rng.Intn(150)+1) * time.Hour)
+			if !at.Before(partsDay(31, 0)) {
+				break
+			}
+			target := []domain.PlanPrice{pin[0], pin[1], newB}[rng.Intn(3)]
+			r := rate()
+			if rng.Intn(4) == 0 {
+				r = "" // a removal
+			}
+			versions = append(versions, fromNow(target, fmt.Sprintf("%s.%d", target.ID, i+1), at, r))
+		}
+		var events []partsEvent
+		labels := []map[string]string{nil, {"model": "a"}, {"model": "b"}, {"model": "c"}}
+		for i, n := 0, rng.Intn(14)+1; i < n; i++ {
+			events = append(events, partsEvent{meter: "m", at: partsDay(1, 0).Add(time.Duration(rng.Intn(30*24)) * time.Hour),
+				qty: int64(rng.Intn(150) - 50), labels: labels[rng.Intn(len(labels))]})
+		}
+		pp := domain.PricesFromPin{AtPin: pin, FromNow: versions}
+		buckets, _ := rateOneMonth(t, pp, events)
+
+		// The oracle: each event at the version of each price in force at its
+		// own time (the pin's, or the latest from_now one at or before it).
+		inForce := func(t time.Time) []domain.PlanPrice {
+			byID := map[string]domain.PriceVersion{}
+			for _, p := range pin {
+				byID[p.ID] = domain.PriceVersion{PlanPrice: p}
+			}
+			for _, v := range versions {
+				if !v.ValidFrom.After(t) {
+					byID[v.ID] = v
+				}
+			}
+			var out []domain.PlanPrice
+			for _, v := range byID {
+				if !v.Removed {
+					out = append(out, v.PlanPrice)
+				}
+			}
+			domain.ClaimOrder(out)
+			return out
+		}
+		net := map[string]decimal.Decimal{}
+		for _, ev := range events {
+			prices := inForce(ev.at)
+			if len(prices) > 0 {
+				net[claimOf(prices, ev.labels)] = net[claimOf(prices, ev.labels)].Add(decimal.NewFromInt(ev.qty))
+			}
+		}
+
+		billed := map[string]decimal.Decimal{}
+		leftOut := map[string]decimal.Decimal{}
+		lines := map[string]bool{}
+		for _, b := range buckets {
+			if b.w.meterID != "m" {
+				continue
+			}
+			if !b.priced {
+				leftOut[b.agg.PriceID] = leftOut[b.agg.PriceID].Add(b.agg.Quantity)
+				continue
+			}
+			if lines[b.price.VersionID] {
+				t.Fatalf("seed %d: version %s billed in two lines", seed, b.price.VersionID)
+			}
+			lines[b.price.VersionID] = true
+			want, err := domain.ComputeAmountCents(b.price.PriceShape, b.agg.Quantity)
+			if err != nil || b.amount != want || b.agg.Quantity.IsNegative() {
+				t.Fatalf("seed %d: line %s: amount %d at quantity %s, want %d rounded once (%v)", seed, bucketText(b), b.amount, b.agg.Quantity, want, err)
+			}
+			billed[b.price.ID] = billed[b.price.ID].Add(b.agg.Quantity)
+		}
+		for id, n := range net {
+			if id == "" {
+				if !leftOut[""].Equal(n) {
+					t.Fatalf("seed %d: usage no price takes: left out %s, want %s", seed, leftOut[""], n)
+				}
+				continue
+			}
+			if want := decimal.Max(n, decimal.Zero); !billed[id].Equal(want) {
+				t.Fatalf("seed %d: price %s billed %s, want max(0, %s)\nversions %+v\nevents %+v", seed, id, billed[id], n, versions, events)
+			}
+			if n.IsNegative() && !leftOut[id].Equal(n) {
+				t.Fatalf("seed %d: price %s nets %s and is left out as %s", seed, id, n, leftOut[id])
+			}
+		}
+	}
+}

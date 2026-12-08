@@ -302,14 +302,16 @@ type PricingReader interface {
 	// GetPlanTx is GetPlan on the caller's transaction (TxTenant).
 	GetPlanTx(ctx context.Context, tx *sql.Tx, id string) (domain.Plan, error)
 	GetMeter(ctx context.Context, tenantID, id string) (domain.Meter, error)
-	// PlanPricesAt returns the plan's prices that take part at `at`, each with
-	// its version in force then, in claim order (the order an event finds its
-	// price: most labels first, domain.ClaimOrder). `at` is the plan's pin:
+	// PlanPricesFrom returns the plan's prices over a span from its pin to
+	// until, from one snapshot (domain.PricesFromPin): those that take part
+	// at the pin, each with its version in force then, in claim order (the
+	// order an event finds its price: most labels first, domain.ClaimOrder),
+	// and each from_now version with pin < valid_from < until. The pin is
 	// the instant a plan's prices are read at for a period. Every rating path
 	// reads prices here (ADR-130 §4). So the period close, the cancel, the
 	// previews and the live balance agree, and a price edit saved during a
 	// period close cannot mix versions inside one invoice.
-	PlanPricesAt(ctx context.Context, tenantID, planID string, at time.Time) ([]domain.PlanPrice, error)
+	PlanPricesFrom(ctx context.Context, tenantID, planID string, pin, until time.Time) (domain.PricesFromPin, error)
 }
 
 // InvoiceWriter creates invoices and line items.
@@ -761,7 +763,7 @@ func (e *Engine) loadUsageFloors(ctx context.Context, sub domain.Subscription, f
 		if err != nil {
 			return usageFloors{}, fmt.Errorf("usage window: another subscription's plan: %w", err)
 		}
-		for _, p := range prices {
+		for _, p := range prices.AtPin {
 			ends = append(ends, domain.MeterCoverageEnd{MeterID: p.MeterID, EndsAt: c.EndsAt})
 		}
 	}

@@ -141,10 +141,12 @@ func TestPostgresStore_PlanPrices(t *testing.T) {
 		t.Errorf("third price = %+v", got[2])
 	}
 
-	at, err := store.PlanPricesAt(ctx, tenantID, plan.ID, time.Now().UTC())
+	now := time.Now().UTC()
+	pp, err := store.PlanPricesFrom(ctx, tenantID, plan.ID, now, now)
 	if err != nil {
 		t.Fatalf("prices at: %v", err)
 	}
+	at := pp.AtPin
 	if len(at) != 3 || at[0].ID != prices[2].ID || at[1].ID != prices[1].ID || at[2].ID != prices[0].ID {
 		t.Errorf("claim order = %v, want the 2-label price, the 1-label price, then {}", at)
 	}

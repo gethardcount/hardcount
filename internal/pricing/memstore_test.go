@@ -330,13 +330,13 @@ func (m *memStore) ListPrices(_ context.Context, tenantID string, planIDs []stri
 	return out, nil
 }
 
-func (m *memStore) PlanPricesAt(ctx context.Context, tenantID, planID string, _ time.Time) ([]domain.PlanPrice, error) {
+func (m *memStore) PlanPricesFrom(ctx context.Context, tenantID, planID string, _, _ time.Time) (domain.PricesFromPin, error) {
 	byPlan, err := m.ListPrices(ctx, tenantID, []string{planID})
 	if err != nil {
-		return nil, err
+		return domain.PricesFromPin{}, err
 	}
 	domain.ClaimOrder(byPlan[planID])
-	return byPlan[planID], nil
+	return domain.PricesFromPin{AtPin: byPlan[planID]}, nil
 }
 
 // seedPlanWithPrice is a plan and one per_unit price on a fresh meter of the
