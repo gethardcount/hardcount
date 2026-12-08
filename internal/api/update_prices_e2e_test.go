@@ -13,7 +13,8 @@ import (
 	"github.com/gethardcount/hardcount/internal/recipe"
 )
 
-// An install saves the list's provider costs and leaves a typed one alone.
+// An install saves the list's provider costs, records one typed at the
+// list's rate as the list's, and leaves another typed one alone.
 // POST /v1/plans/{id}/update-prices/preview then lists what updating the
 // plan from its list would change, and what it leaves alone, and writes
 // nothing.
@@ -34,10 +35,13 @@ func TestUpdatePricesPreview(t *testing.T) {
 		}
 	}
 
-	// A cost typed before the install is left alone by it.
-	r.must(http.MethodPut, "/v1/provider-costs", at, map[string]any{
-		"provider": "anthropic", "model": "claude-opus-4.5", "token_type": "output", "unit_cost_cents": "0.002",
-	}, http.StatusOK)
+	// Two costs typed before the install: one at the list's rate, which the
+	// install records as the list's, and one it leaves alone.
+	for tokenType, rate := range map[string]string{"input": "0.0005", "output": "0.002"} {
+		r.must(http.MethodPut, "/v1/provider-costs", at, map[string]any{
+			"provider": "anthropic", "model": "claude-opus-4.5", "token_type": tokenType, "unit_cost_cents": rate,
+		}, http.StatusOK)
+	}
 	inst := r.must(http.MethodPost, "/v1/recipes/ai_models/instantiate", at, map[string]any{"providers": []string{"anthropic"}}, http.StatusCreated)
 	planID := flowObj(inst, "created_objects")["plan_ids"].([]any)[0].(string)
 
@@ -58,8 +62,11 @@ func TestUpdatePricesPreview(t *testing.T) {
 			t.Errorf("cost %s %s: want %s, written by the list %q", c.model, c.tokenType, c.rate, c.written)
 		}
 	}
-	if n := flowCount(t, r.db, `SELECT jsonb_array_length(metadata->'provider_cost_ids') FROM audit_log WHERE tenant_id = $1 AND resource_type = 'recipe'`, r.tenantID); n != saved {
-		t.Errorf("the install's audit row lists %d costs, want %d", n, saved)
+	if n := flowCount(t, r.db, `SELECT jsonb_array_length(metadata->'provider_cost_ids') FROM audit_log WHERE tenant_id = $1 AND resource_type = 'recipe'`, r.tenantID); n != saved-1 {
+		t.Errorf("the install's audit row lists %d costs saved, want %d", n, saved-1)
+	}
+	if n := flowCount(t, r.db, `SELECT jsonb_array_length(metadata->'marked_provider_cost_ids') FROM audit_log WHERE tenant_id = $1 AND resource_type = 'recipe'`, r.tenantID); n != 1 {
+		t.Errorf("the install's audit row lists %d costs recorded as the list's, want the typed opus-4.5 input", n)
 	}
 
 	path := "/v1/plans/" + planID + "/update-prices/preview"
@@ -91,9 +98,9 @@ func TestUpdatePricesPreview(t *testing.T) {
 	// Right after the install only the typed cost differs from the list.
 	before := writes()
 	fresh := preview(nil)
-	if fresh.From != fresh.To || fresh.To != (recipe.ListVersion{Key: "ai_models", Version: list.Version}) || fresh.Effective != "now" ||
+	if !fresh.UpToDate || fresh.From != fresh.To || fresh.To != (recipe.ListVersion{Key: "ai_models", Version: list.Version}) || fresh.Effective != "now" ||
 		len(fresh.Prices.Changes)+len(fresh.Prices.LeftAlone)+len(fresh.Costs.Changes) != 0 {
-		t.Errorf("preview after the install: %+v, want ai_models %s on both sides, now, and no price or cost change", fresh, list.Version)
+		t.Errorf("preview after the install: %+v, want up to date: ai_models %s on both sides, now, and no price or cost change", fresh, list.Version)
 	}
 	if c := fresh.Costs.LeftAlone; len(c) != 1 || c[0].Kind != "set_by_hand" || c[0].Model != "claude-opus-4.5" || !c[0].ListUnitCostCents.Equal(decimal.RequireFromString("0.0025")) {
 		t.Errorf("costs left alone = %+v, want the typed opus-4.5 output cost beside the list's 0.0025", c)
@@ -206,4 +213,121 @@ func costKinds(lines []recipe.CostLine) []string {
 		out = append(out, l.Kind+" "+l.Model+" "+l.TokenType)
 	}
 	return out
+}
+
+// POST /v1/plans/{id}/update-prices makes the update a preview listed,
+// with the preview's fingerprint: each listed price takes the list's rate
+// and gets its audit row, a cost the list wrote at an older rate takes the
+// new one with a row of its own, a price typed at the list's rate is
+// recorded as the list's, and the plan gets one row naming them. A stale or
+// missing fingerprint writes nothing, and so does an update of an
+// up-to-date plan.
+func TestUpdatePrices(t *testing.T) {
+	r := newLagRigBare(t, 0)
+	at := lagP0.Add(time.Hour)
+	inst := r.must(http.MethodPost, "/v1/recipes/ai_models/instantiate", at, map[string]any{"providers": []string{"anthropic"}}, http.StatusCreated)
+	planID := flowObj(inst, "created_objects")["plan_ids"].([]any)[0].(string)
+	rates := func() map[string]string {
+		out := map[string]string{}
+		for _, p := range flowList(r.must(http.MethodGet, "/v1/plans/"+planID, at, nil, http.StatusOK), "prices") {
+			out[p["id"].(string)] = p["unit_amount_cents"].(string)
+		}
+		return out
+	}
+	opus := map[string]string{}
+	for _, p := range flowList(r.must(http.MethodGet, "/v1/plans/"+planID, at, nil, http.StatusOK), "prices") {
+		if m := flowObj(p, "dimension_match"); m["model"] == "claude-opus-4.5" {
+			opus[m["token_type"].(string)] = p["id"].(string)
+		}
+	}
+
+	// A person edits one price and types another at the list's rate at a
+	// markup of 30 (0.0025 × 1.3). The list wrote one cost at an older rate.
+	r.must(http.MethodPatch, "/v1/plans/"+planID+"/prices/"+opus["input"], at, map[string]any{"unit_amount_cents": "0.0006"}, http.StatusOK)
+	r.must(http.MethodPatch, "/v1/plans/"+planID+"/prices/"+opus["output"], at, map[string]any{"unit_amount_cents": "0.00325"}, http.StatusOK)
+	// Raw SQL: an install of an older list leaves this cost; no route can.
+	r.exec(`UPDATE provider_cost_rates SET unit_cost_cents = 0.0001, list_unit_cost_cents = 0.0001
+		WHERE tenant_id = $1 AND model = 'claude-opus-4.5' AND token_type = 'cache_read'`, r.tenantID)
+
+	code, raw := r.do(http.MethodPost, "/v1/plans/"+planID+"/update-prices/preview", at, map[string]any{"markup_percent": 30})
+	if code != http.StatusOK {
+		t.Fatalf("preview: %d %s", code, raw)
+	}
+	var p recipe.UpdatePreview
+	if err := json.Unmarshal(raw, &p); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Prices.FollowsList) != 1 || p.Prices.FollowsList[0].PriceID != opus["output"] ||
+		!slices.Equal(costKinds(p.Costs.Changes), []string{"rate claude-opus-4.5 cache_read"}) {
+		t.Fatalf("preview follows %+v and cost changes %v, want the typed opus-4.5 output price and the opus-4.5 cache_read cost", p.Prices.FollowsList, costKinds(p.Costs.Changes))
+	}
+
+	path := "/v1/plans/" + planID + "/update-prices"
+	writes := func() int {
+		return flowCount(t, r.db, `SELECT (SELECT count(*) FROM audit_log WHERE tenant_id = $1)
+			+ (SELECT count(*) FROM plan_price_versions v JOIN plan_prices p ON p.id = v.price_id WHERE p.tenant_id = $1)
+			+ (SELECT count(*) FROM provider_cost_rates WHERE tenant_id = $1 AND unit_cost_cents = 0.0001)`, r.tenantID)
+	}
+	before, ratesBefore := writes(), rates()
+	for _, c := range []struct {
+		name        string
+		body        any
+		status      int
+		code, param string
+	}{
+		{"no fingerprint", map[string]any{"markup_percent": 30}, http.StatusUnprocessableEntity, "validation_error", "fingerprint"},
+		{"no body", nil, http.StatusBadRequest, "invalid_request", ""},
+		{"the preview's fingerprint at another markup", map[string]any{"fingerprint": p.Fingerprint}, http.StatusConflict, recipe.CodePriceListChanged, ""},
+	} {
+		code, raw := r.do(http.MethodPost, path, at, c.body)
+		var env struct {
+			Error struct{ Code, Param string } `json:"error"`
+		}
+		_ = json.Unmarshal(raw, &env)
+		if code != c.status || env.Error.Code != c.code || env.Error.Param != c.param {
+			t.Errorf("%s: %d %s, want %d %s", c.name, code, raw, c.status, c.code)
+		}
+	}
+	if n := writes(); n != before {
+		t.Fatalf("rows after the refusals: %d, want %d", n, before)
+	}
+
+	r.must(http.MethodPost, path, at, map[string]any{"markup_percent": 30, "fingerprint": p.Fingerprint}, http.StatusOK)
+	after := rates()
+	listed := map[string]string{}
+	for _, l := range p.Prices.Changes {
+		listed[l.PriceID] = l.ListUnitAmountCents.String()
+	}
+	for id, rate := range after {
+		if want, ok := listed[id]; ok && rate != want {
+			t.Errorf("price %s = %s, want the list's %s", id, rate, want)
+		} else if !ok && rate != ratesBefore[id] {
+			t.Errorf("price %s = %s, not listed, want it as it was, %s", id, rate, ratesBefore[id])
+		}
+	}
+	if n := flowCount(t, r.db, `SELECT count(*) FROM audit_log WHERE tenant_id = $1 AND resource_type = 'plan_price' AND metadata->>'effective' = 'now'`, r.tenantID); n != len(p.Prices.Changes)+2 {
+		t.Errorf("price audit rows %d, want the two hand edits and %d from the update", n, len(p.Prices.Changes))
+	}
+	if n := flowCount(t, r.db, `SELECT count(*) FROM audit_log WHERE tenant_id = $1 AND resource_type = 'provider_cost'
+		AND metadata->>'model' = 'claude-opus-4.5' AND metadata->>'token_type' = 'cache_read' AND metadata->>'before_unit_cost_cents' = '0.0001'`, r.tenantID); n != 1 {
+		t.Errorf("rewritten cost's audit rows %d, want 1 with the rate before", n)
+	}
+	if n := flowCount(t, r.db, `SELECT count(*) FROM audit_log WHERE tenant_id = $1 AND resource_type = 'plan' AND resource_id = $2
+		AND jsonb_array_length(metadata->'price_ids') = $3 AND metadata->'marked_price_ids' = jsonb_build_array($4::text)
+		AND metadata->>'markup_percent' = '30'`, r.tenantID, planID, len(p.Prices.Changes), opus["output"]); n != 1 {
+		t.Errorf("the plan's update rows %d, want 1 naming %d prices written and the opus-4.5 output price recorded", n, len(p.Prices.Changes))
+	}
+
+	// The plan now takes a markup of 30 and is up to date; an update writes
+	// nothing.
+	code, raw = r.do(http.MethodPost, "/v1/plans/"+planID+"/update-prices/preview", at, nil)
+	var now recipe.UpdatePreview
+	if err := json.Unmarshal(raw, &now); code != http.StatusOK || err != nil || !now.UpToDate || now.MarkupPercent.String() != "30" {
+		t.Fatalf("preview after the update: %d %s, want up to date at 30", code, raw)
+	}
+	before = writes()
+	r.must(http.MethodPost, path, at, map[string]any{"fingerprint": now.Fingerprint}, http.StatusOK)
+	if n := writes(); n != before {
+		t.Errorf("rows after updating an up-to-date plan: %d, want %d", n, before)
+	}
 }

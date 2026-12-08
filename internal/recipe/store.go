@@ -40,6 +40,9 @@ type Store interface {
 	// CreatePlanRecordTx inserts the record of a plan the install made, on
 	// the install's transaction.
 	CreatePlanRecordTx(ctx context.Context, tx *sql.Tx, rec domain.RecipePlanRecord) error
+	// UpdatePlanRecordTx replaces the plan's record, on the transaction of
+	// an update from the list.
+	UpdatePlanRecordTx(ctx context.Context, tx *sql.Tx, rec domain.RecipePlanRecord) error
 	// GetPlanRecordTx returns the plan's record, or errs.ErrNotFound when
 	// no list made the plan.
 	GetPlanRecordTx(ctx context.Context, tx *sql.Tx, planID string) (domain.RecipePlanRecord, error)

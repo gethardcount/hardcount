@@ -128,9 +128,12 @@ had a **Billing failing** tab. A plan's page lists the customers on it.
 
 Applying `ai_models` now also saves your provider costs: the list price of
 each model, without the markup. Nothing to do. The upgrade changes no
-cost. Each cost you saved before counts as yours: applying the recipe
-leaves it alone, and `POST /v1/plans/{id}/update-prices/preview` lists it
-as yours.
+cost. A cost you saved before counts as yours, unless it is exactly the
+list price: applying the recipe or updating a plan from the list records
+that one as the list's (`follows_list` in
+`POST /v1/plans/{id}/update-prices/preview`), so a later list changes it.
+Any other cost you saved is left alone, and the preview lists it as
+yours. A plan's price at exactly the list's rate counts the same way.
 
 ### Migration 00288: one recipe for Anthropic and OpenAI
 

@@ -401,6 +401,11 @@ func (s *PostgresStore) PlanUsedTx(ctx context.Context, tx *sql.Tx, planID strin
 	return planUsedTx(ctx, tx, planID)
 }
 
+// LockPlanTx is lockPlanTx for a writer outside this package.
+func (s *PostgresStore) LockPlanTx(ctx context.Context, tx *sql.Tx, planID string) (domain.Plan, error) {
+	return lockPlanTx(ctx, tx, planID)
+}
+
 // lockPlanTx takes the plan row FOR UPDATE: a writer of plan content
 // (ADR-130 §8 step 2).
 func lockPlanTx(ctx context.Context, tx *sql.Tx, planID string) (domain.Plan, error) {

@@ -102,6 +102,7 @@ var requestBodies = map[string]requestBody{
 	"POST /v1/members/invite":                                           {body: dashmembers.InviteReq{}},
 	"POST /v1/recipes/{key}/preview":                                    {body: recipe.PreviewRequest{}},
 	"POST /v1/recipes/{key}/instantiate":                                {body: recipe.InstantiateRequest{}},
+	"POST /v1/plans/{id}/update-prices":                                 {body: recipe.ApplyUpdatePricesRequest{}},
 	"POST /v1/plans/{id}/update-prices/preview":                         {body: recipe.UpdatePricesRequest{}},
 	"POST /v1/api-keys":                                                 {body: auth.CreateKeyInput{}},
 	"POST /v1/api-keys/{id}/rotate":                                     {body: auth.RotateKeyInput{}},

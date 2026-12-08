@@ -289,6 +289,16 @@ func (m *memStore) WritePrice(_ context.Context, tenantID, planID string, ch Pri
 	return out, nil
 }
 
+// LockPlanTx and WritePricesLockedTx are never reached: their caller, the
+// price list update, needs a real *sql.Tx.
+func (m *memStore) LockPlanTx(context.Context, *sql.Tx, string) (domain.Plan, error) {
+	return domain.Plan{}, errs.ErrNotFound
+}
+
+func (m *memStore) WritePricesLockedTx(context.Context, *sql.Tx, string, string, []PriceChange, func(*sql.Tx, PriceWrite) error) ([]PriceWrite, error) {
+	return nil, errs.ErrNotFound
+}
+
 func (m *memStore) WritePricesTx(_ context.Context, _ *sql.Tx, planID string, adds []PriceChange) ([]domain.PlanPrice, error) {
 	p, ok := m.plans[planID]
 	if !ok {

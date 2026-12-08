@@ -58,9 +58,11 @@ func (h *Handler) Routes() chi.Router {
 
 // PlanRoutes returns the sub-router mounted at /v1/plans/{id}/update-prices:
 //
-//	POST /preview — what updating the plan from its price list would change
+//	POST /         — update the plan from its price list, as a preview listed
+//	POST /preview  — what updating the plan from its price list would change
 func (h *Handler) PlanRoutes() chi.Router {
 	r := chi.NewRouter()
+	r.Post("/", h.applyUpdate)
 	r.Post("/preview", h.previewUpdate)
 	return r
 }
@@ -234,6 +236,43 @@ func (h *Handler) previewUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond.JSON(w, r, http.StatusOK, preview)
+}
+
+// ApplyUpdatePricesRequest is the body of POST /v1/plans/{id}/update-prices:
+// the choices the preview was made with, and its fingerprint. A choice
+// left out takes the plan's own, as in the preview.
+type ApplyUpdatePricesRequest struct {
+	MarkupPercent jsontext.Value `json:"markup_percent,omitzero"`
+	Providers     []string       `json:"providers"`
+	Fingerprint   string         `json:"fingerprint"`
+}
+
+func (h *Handler) applyUpdate(w http.ResponseWriter, r *http.Request) {
+	var req ApplyUpdatePricesRequest
+	if !respond.DecodeStrict(w, r, &req) {
+		return
+	}
+	if req.Fingerprint == "" {
+		respond.FromError(w, r, errs.Invalid("fingerprint", "send the fingerprint of the preview you are applying"), "plan")
+		return
+	}
+	markup, err := readMarkup(req.MarkupPercent)
+	if err != nil {
+		respond.FromError(w, r, err, "plan")
+		return
+	}
+	// An update writes its audit rows inside the service's transaction
+	// (ADR-090), and they account for the request. An update with nothing
+	// to change writes nothing; Service.ApplyUpdate declares that itself.
+	applied, err := h.svc.ApplyUpdate(r.Context(), auth.TenantID(r.Context()), chi.URLParam(r, "id"), UpdateOptions{
+		MarkupPercent: markup,
+		Providers:     req.Providers,
+	}, req.Fingerprint)
+	if err != nil {
+		respond.FromError(w, r, err, "plan")
+		return
+	}
+	respond.JSON(w, r, http.StatusOK, applied)
 }
 
 // readMarkup reads markup_percent exactly, from a JSON number or a string,

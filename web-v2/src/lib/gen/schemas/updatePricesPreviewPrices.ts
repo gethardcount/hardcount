@@ -44,4 +44,12 @@ export type UpdatePricesPreviewPrices = {
      *   `price_conflict`).
      */
   left_alone: UpdatePricesPriceLine[];
+  /**
+     * The prices already at the list's rate whose record does not
+     * say the list wrote that rate, such as a price you edited and
+     * then typed back to the listed amount (`follows_list`). The
+     * update records the rate as the list's, so the next list
+     * change updates the price. No rate changes.
+     */
+  follows_list: UpdatePricesPriceLine[];
 };

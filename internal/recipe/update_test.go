@@ -20,7 +20,7 @@ func TestPriceUpdates_SortsEachPrice(t *testing.T) {
 			PriceShape:     domain.PriceShape{UnitAmountCents: d(rate)}}
 	}
 	var all, taken []domain.RecipePrice
-	for _, m := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
+	for _, m := range []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"} {
 		all = append(all, listed("anthropic", m, "0.001"))
 		taken = append(taken, listed("anthropic", m, "0.002"))
 	}
@@ -39,14 +39,15 @@ func TestPriceUpdates_SortsEachPrice(t *testing.T) {
 		onPlan("pb", input("b"), "0.0015", false),                                     // edited
 		onPlan("pc", input("c"), "0.0015", false),                                     // never written
 		onPlan("pd", input("d"), "", true),                                            // written, then removed
-		onPlan("pe", input("e"), "0.002", false),                                      // edited to the list's rate: nothing differs
+		onPlan("pe", input("e"), "0.002", false),                                      // edited to the list's rate: follows the list
 		onPlan("pg", map[string]string{"model": "g", "region": "eu"}, "0.003", false), // ties with g
 		onPlan("ph", input("h"), "", true),                                            // added by hand, then removed: left alone
 		onPlan("po", input("o"), "0.001", false),                                      // OpenAI, not taken
 		onPlan("px", input("x"), "0.001", false),                                      // written; the list no longer has it
 		onPlan("py", input("y"), "0.001", false),                                      // a person's, not in the list: not listed
+		onPlan("pi", input("i"), "0.002", false),                                      // the list's rate, as written: not listed
 	}
-	written := map[string]decimal.Decimal{"pa": d("0.001"), "pb": d("0.001"), "pd": d("0.001"), "pe": d("0.001"), "px": d("0.001")}
+	written := map[string]decimal.Decimal{"pa": d("0.001"), "pb": d("0.001"), "pd": d("0.001"), "pe": d("0.001"), "px": d("0.001"), "pi": d("0.002")}
 
 	got := priceUpdates(all, taken, map[string]string{"tokens": "mtr"}, plan, written)
 	lines := func(ls []PriceLine) []string {
@@ -61,6 +62,9 @@ func TestPriceUpdates_SortsEachPrice(t *testing.T) {
 	}
 	if want := []string{"edited b pb ", "set_by_hand c pc ", "removed d pd ", "ties g  pg", "removed h ph ", "provider_not_taken o po ", "gone_from_list x px "}; !slices.Equal(lines(got.LeftAlone), want) {
 		t.Errorf("left alone = %q, want %q", lines(got.LeftAlone), want)
+	}
+	if want := []string{"follows_list e pe "}; !slices.Equal(lines(got.FollowsList), want) {
+		t.Errorf("follows list = %q, want %q", lines(got.FollowsList), want)
 	}
 	if l := got.Changes[0]; !l.UnitAmountCents.Equal(d("0.001")) || !l.ListUnitAmountCents.Equal(d("0.002")) {
 		t.Errorf("rate line: %v to %v, want 0.001 to the list's 0.002", l.UnitAmountCents, l.ListUnitAmountCents)
@@ -77,6 +81,7 @@ func TestCostUpdates_SortsEachCost(t *testing.T) {
 		{"anthropic", "c", "input", d("0.001")},
 		{"anthropic", "d", "input", d("0.001")},
 		{"anthropic", "e", "input", d("0.001")},
+		{"anthropic", "f", "input", d("0.001")},
 	}
 	have := func(model, rate, written string) domain.ProviderCostRate {
 		c := domain.ProviderCostRate{Provider: "anthropic", Model: model, TokenType: "input", UnitCostCents: d(rate)}
@@ -89,7 +94,8 @@ func TestCostUpdates_SortsEachCost(t *testing.T) {
 		have("b", "0.0008", "0.0008"), // as written
 		have("c", "0.0009", "0.0008"), // edited
 		have("d", "0.0009", ""),       // typed before the list wrote it
-		have("e", "0.001", ""),        // typed at the list's rate: nothing differs
+		have("e", "0.001", ""),        // typed at the list's rate: follows the list
+		have("f", "0.001", "0.001"),   // the list's rate, as written: not listed
 	})
 	lines := func(ls []CostLine) []string {
 		var out []string
@@ -103,6 +109,9 @@ func TestCostUpdates_SortsEachCost(t *testing.T) {
 	}
 	if want := []string{"edited c", "set_by_hand d"}; !slices.Equal(lines(got.LeftAlone), want) {
 		t.Errorf("left alone = %q, want %q", lines(got.LeftAlone), want)
+	}
+	if want := []string{"follows_list e"}; !slices.Equal(lines(got.FollowsList), want) {
+		t.Errorf("follows list = %q, want %q", lines(got.FollowsList), want)
 	}
 }
 

@@ -128,6 +128,42 @@ func (s *Service) RemovePrice(ctx context.Context, tenantID, planID, priceID str
 	return s.store.WritePrice(ctx, tenantID, planID, PriceChange{Op: PriceRemove, PriceID: priceID}, s.priceEmission(ctx, planID))
 }
 
+// LockPlanTx locks the plan on the caller's transaction (TxTenant), as a
+// writer of its prices does, or returns errs.ErrNotFound.
+func (s *Service) LockPlanTx(ctx context.Context, tx *sql.Tx, planID string) (domain.Plan, error) {
+	return s.store.LockPlanTx(ctx, tx, planID)
+}
+
+// WritePricesLockedTx writes prices to the plan on the caller's
+// transaction, which holds the plan's lock (LockPlanTx). A price with an id
+// takes its new rate; one without is added on its meter and
+// dimension_match. Each write is checked and audited as a hand write is,
+// and on a used plan all take effect at one instant. It returns the prices
+// as written, an added one with its id.
+func (s *Service) WritePricesLockedTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, prices []domain.PlanPrice) ([]domain.PlanPrice, error) {
+	changes := make([]PriceChange, 0, len(prices))
+	for i, p := range prices {
+		shape, err := checkShape(fmt.Sprintf("prices[%d].", i), p.PriceShape)
+		if err != nil {
+			return nil, err
+		}
+		ch := PriceChange{Op: PriceEdit, PriceID: p.ID, Shape: shape}
+		if p.ID == "" {
+			ch = PriceChange{Op: PriceAdd, MeterID: p.MeterID, Match: p.DimensionMatch, Shape: shape}
+		}
+		changes = append(changes, ch)
+	}
+	writes, err := s.store.WritePricesLockedTx(ctx, tx, tenantID, planID, changes, s.priceEmission(ctx, planID))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.PlanPrice, len(writes))
+	for i, w := range writes {
+		out[i] = w.Price
+	}
+	return out, nil
+}
+
 // ListPlanPrices returns the plan's prices from now on. 404 for an unknown
 // plan, so a typo'd id does not read as a plan with no prices.
 func (s *Service) ListPlanPrices(ctx context.Context, tenantID, planID string) ([]domain.PlanPrice, error) {

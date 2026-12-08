@@ -29,4 +29,11 @@ export type UpdatePricesPreviewCosts = {
      * last wrote; `set_by_hand`, the list never wrote this cost.
      */
   left_alone: UpdatePricesCostLine[];
+  /**
+     * The costs already at the list's rate that the list did not
+     * write, such as one you typed at the listed amount
+     * (`follows_list`). The update records the rate as the list's,
+     * so the next list change updates the cost. No rate changes.
+     */
+  follows_list: UpdatePricesCostLine[];
 };

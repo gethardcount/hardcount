@@ -35,11 +35,18 @@ type PricingWriter interface {
 	// the plan that lost it, nil when none had it.
 	MakeDefaultTx(ctx context.Context, tx *sql.Tx, planID string) (*domain.Plan, error)
 	// GetPlanTx, LatestPricesTx and PlanUsedTx read the plan an update
-	// shows: whether it exists, its prices with their latest versions, and
-	// whether it is used (ADR-130 §5).
+	// previews: whether it exists, its prices with their latest versions,
+	// and whether it is used (ADR-130 §5).
 	GetPlanTx(ctx context.Context, tx *sql.Tx, id string) (domain.Plan, error)
 	LatestPricesTx(ctx context.Context, tx *sql.Tx, planID string) ([]domain.PlanPriceLatest, error)
 	PlanUsedTx(ctx context.Context, tx *sql.Tx, planID string) (bool, error)
+	// LockPlanTx locks the plan an update writes, as a hand price write
+	// does, or returns errs.ErrNotFound.
+	LockPlanTx(ctx context.Context, tx *sql.Tx, planID string) (domain.Plan, error)
+	// WritePricesLockedTx writes the update's prices under that lock: a
+	// price with an id takes its new rate, one without is added. All take
+	// effect at one instant, and each gets the audit row a hand write gets.
+	WritePricesLockedTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, prices []domain.PlanPrice) ([]domain.PlanPrice, error)
 }
 
 // AuditEmitter is the narrow in-transaction audit seam (ADR-090).
@@ -368,23 +375,12 @@ func (s *Service) Instantiate(
 	// No amount depends on its name or unit.
 	meterIDByKey := make(map[string]string, len(rendered.Meters))
 	for _, m := range rendered.Meters {
-		if existing, err := s.pricing.GetMeterByEventNameTx(ctx, tx, m.EventName); err == nil {
-			meterIDByKey[m.EventName] = existing.ID
-			objs.MeterIDs = append(objs.MeterIDs, existing.ID)
-			continue
-		} else if !errors.Is(err, errs.ErrNotFound) {
-			return domain.RecipeInstance{}, fmt.Errorf("meter %q: adoption check: %w", m.EventName, err)
-		}
-		created, err := s.pricing.CreateMeterTx(ctx, tx, tenantID, domain.Meter{
-			EventName: m.EventName,
-			Name:      m.Name,
-			Unit:      m.Unit,
-		})
+		id, err := s.meterTx(ctx, tx, tenantID, m)
 		if err != nil {
-			return domain.RecipeInstance{}, fmt.Errorf("meter %q: %w", m.EventName, err)
+			return domain.RecipeInstance{}, err
 		}
-		meterIDByKey[m.EventName] = created.ID
-		objs.MeterIDs = append(objs.MeterIDs, created.ID)
+		meterIDByKey[m.EventName] = id
+		objs.MeterIDs = append(objs.MeterIDs, id)
 	}
 
 	// Plan: create a fresh plan, and never adopt an existing plan by code
@@ -455,7 +451,7 @@ func (s *Service) Instantiate(
 	// Costs: the list's rates without the markup, for the providers taken,
 	// so the margin report has a cost for each direct Anthropic or OpenAI
 	// call. A list holds one plan (parseRecipe).
-	costIDs, err := s.saveListCostsTx(ctx, tx, tenantID, r.Plans[0].Prices)
+	costIDs, markedCostIDs, err := s.saveListCostsTx(ctx, tx, tenantID, r.Plans[0].Prices)
 	if err != nil {
 		return domain.RecipeInstance{}, fmt.Errorf("provider costs: %w", err)
 	}
@@ -476,7 +472,7 @@ func (s *Service) Instantiate(
 	// installed objects and the record of what was installed commit or roll
 	// back together. Only the path that installed something writes it. The
 	// idempotent no-op above returns before here.
-	if err := s.emitInstantiated(ctx, tx, rendered, inst, costIDs, opts.DefaultForNewCustomers); err != nil {
+	if err := s.emitInstantiated(ctx, tx, rendered, inst, costIDs, markedCostIDs, opts.DefaultForNewCustomers); err != nil {
 		return domain.RecipeInstance{}, err
 	}
 
@@ -501,8 +497,9 @@ func (s *Service) Instantiate(
 // (ADR-085), because apply reconnects to an existing meter instead of
 // making a copy. So metadata holds the objects this apply wired, which
 // answers the question an auditor asks. It also lists the provider costs
-// the install saved: like its prices, they get no audit row of their own.
-func (s *Service) emitInstantiated(ctx context.Context, tx *sql.Tx, rendered domain.Recipe, inst domain.RecipeInstance, costIDs []string, defaultForNewCustomers bool) error {
+// the install saved, and apart from them those it only recorded as the
+// list's: like its prices, they get no audit row of their own.
+func (s *Service) emitInstantiated(ctx context.Context, tx *sql.Tx, rendered domain.Recipe, inst domain.RecipeInstance, costIDs, markedCostIDs []string, defaultForNewCustomers bool) error {
 	if s.auditLogger == nil {
 		return nil
 	}
@@ -521,6 +518,9 @@ func (s *Service) emitInstantiated(ctx context.Context, tx *sql.Tx, rendered dom
 	if len(objs.PriceIDs) > 0 {
 		meta["price_ids"] = objs.PriceIDs
 	}
+	if len(markedCostIDs) > 0 {
+		meta["marked_provider_cost_ids"] = markedCostIDs
+	}
 	if len(costIDs) > 0 {
 		meta["provider_cost_ids"] = costIDs
 	}
@@ -537,6 +537,23 @@ func (s *Service) emitInstantiated(ctx context.Context, tx *sql.Tx, rendered dom
 		return fmt.Errorf("audit emission: %w", err)
 	}
 	return nil
+}
+
+// meterTx returns the id of the account's meter with the list meter's event
+// name, and creates the meter when there is none.
+func (s *Service) meterTx(ctx context.Context, tx *sql.Tx, tenantID string, m domain.RecipeMeter) (string, error) {
+	existing, err := s.pricing.GetMeterByEventNameTx(ctx, tx, m.EventName)
+	if err == nil {
+		return existing.ID, nil
+	}
+	if !errors.Is(err, errs.ErrNotFound) {
+		return "", fmt.Errorf("meter %q: adoption check: %w", m.EventName, err)
+	}
+	created, err := s.pricing.CreateMeterTx(ctx, tx, tenantID, domain.Meter{EventName: m.EventName, Name: m.Name, Unit: m.Unit})
+	if err != nil {
+		return "", fmt.Errorf("meter %q: %w", m.EventName, err)
+	}
+	return created.ID, nil
 }
 
 // emitLostDefault writes the audit line of the plan that lost the default

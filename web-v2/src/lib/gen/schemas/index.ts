@@ -403,6 +403,7 @@ export * from './updateCustomerBodyStatus';
 export * from './updateMeterBody';
 export * from './updatePlanBody';
 export * from './updatePlanBodyStatus';
+export * from './updatePlanPricesBody';
 export * from './updatePricesCostLine';
 export * from './updatePricesCostLineKind';
 export * from './updatePricesPreview';
