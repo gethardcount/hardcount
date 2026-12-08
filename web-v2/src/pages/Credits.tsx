@@ -467,7 +467,7 @@ export default function CreditsPage() {
                 {/* Pagination */}
                 {ledgerTotalPages > 1 && (
                   <div className="border-t border-border px-4 py-3 flex items-center justify-between">
-                    <p className="text-xs text-muted-foreground">
+                    <p className="text-xs text-muted-foreground shrink-0 whitespace-nowrap">
                       Showing {(ledgerCurrentPage - 1) * ledgerPageSize + 1}
                       {'\u2013'}
                       {(ledgerCurrentPage - 1) * ledgerPageSize + ledgerPaginated.length} of {ledgerTotal}
