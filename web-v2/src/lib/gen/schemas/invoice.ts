@@ -15,7 +15,6 @@ import type { Attention } from './attention';
 import type { DocumentBillTo } from './documentBillTo';
 import type { DocumentSupplier } from './documentSupplier';
 import type { InvoiceBillingReason } from './invoiceBillingReason';
-import type { InvoiceMetadata } from './invoiceMetadata';
 import type { InvoicePaymentStatus } from './invoicePaymentStatus';
 import type { InvoiceStatus } from './invoiceStatus';
 import type { InvoiceTaxErrorCode } from './invoiceTaxErrorCode';
@@ -212,8 +211,9 @@ export interface Invoice {
      * What the customer still owes, in the currency's minor unit (cents
      * for USD): the total, less customer credit applied
      * (`credits_applied_cents`), credit notes issued before payment,
-     * and payments. It becomes 0 when the invoice is paid. A voided or
-     * written-off invoice keeps the amount that was due.
+     * and payments. It becomes 0 when the invoice is paid. A voided
+     * invoice keeps the amount that was due, as does one written off
+     * on v0.12.0 or earlier (`uncollectible`).
      */
   amount_due_cents: number;
   /**
@@ -361,8 +361,6 @@ export interface Invoice {
      * a draft and when no footer was set.
      */
   footer?: string;
-  /** Extra key-value data stored with the invoice. No API request sets it; it is absent when empty. */
-  metadata?: InvoiceMetadata;
   /** When the invoice was created. */
   created_at: string;
   /** When the invoice last changed. */

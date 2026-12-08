@@ -16,8 +16,8 @@ import type { UpdatePlanBodyStatus } from './updatePlanBodyStatus';
 export type UpdatePlanBody = {
   /**
      * Whitespace is trimmed. Empty or omitted keeps the current
-     * name. Unlike create, the update does not check its
-     * length.
+     * name.
+     * @maxLength 255
      */
   name?: string;
   /**

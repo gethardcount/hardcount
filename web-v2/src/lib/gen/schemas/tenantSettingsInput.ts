@@ -17,7 +17,7 @@ import type { TenantSettingsInputTaxProvider } from './tenantSettingsInputTaxPro
  * The account's billing settings, as `PUT /v1/settings` takes them.
  * Every field is optional. Fields you leave out keep their stored
  * value. Settings are shared by test and live mode. The length limits
- * count bytes, not characters: an accented letter counts as two.
+ * count characters.
  */
 export interface TenantSettingsInput {
   /** ISO 4217 code, stored in upper case. Zero-decimal currencies (such as JPY) are not supported yet. */

@@ -530,12 +530,12 @@ components:
           description: |
             Your own ID for the customer, such as the account ID in your
             app. Unique in the account and mode, and fixed after create.
-            Create refuses one longer than 255 bytes (UTF-8).
+            Create refuses one longer than 255 characters.
         display_name:
           type: string
           description: |
             The name shown on invoices, emails and the dashboard. Create
-            refuses one longer than 255 bytes (UTF-8); an update does not
+            refuses one longer than 255 characters; an update does not
             check the length.
         email:
           type: string
@@ -638,7 +638,7 @@ components:
             account and mode, and fixed after create.
         name:
           type: string
-          description: The meter's display name, at most 255 bytes (UTF-8).
+          description: The meter's display name, at most 255 characters.
         unit:
           type: string
           description: |
@@ -686,8 +686,7 @@ components:
         name:
           type: string
           description: |
-            The plan's display name. Create refuses one longer than 255
-            bytes (UTF-8); an update does not check the length.
+            The plan's display name, at most 255 characters.
         currency:
           type: string
           description: |
@@ -2099,8 +2098,9 @@ components:
             What the customer still owes, in the currency's minor unit (cents
             for USD): the total, less customer credit applied
             (`credits_applied_cents`), credit notes issued before payment,
-            and payments. It becomes 0 when the invoice is paid. A voided or
-            written-off invoice keeps the amount that was due.
+            and payments. It becomes 0 when the invoice is paid. A voided
+            invoice keeps the amount that was due, as does one written off
+            on v0.12.0 or earlier (`uncollectible`).
         amount_paid_cents:
           type: integer
           format: int64
@@ -2278,10 +2278,6 @@ components:
             The account's invoice footer as it was when this invoice was
             issued. Printed on the PDF and the hosted invoice page. Absent on
             a draft and when no footer was set.
-        metadata:
-          type: object
-          additionalProperties: true
-          description: Extra key-value data stored with the invoice. No API request sets it; it is absent when empty.
         created_at:
           type: string
           format: date-time
@@ -7038,7 +7034,7 @@ components:
         The account's billing settings, as `PUT /v1/settings` takes them.
         Every field is optional. Fields you leave out keep their stored
         value. Settings are shared by test and live mode. The length limits
-        count bytes, not characters: an accented letter counts as two.
+        count characters.
       properties:
         default_currency:
           type: string
@@ -8781,13 +8777,13 @@ paths:
                   description: |
                     Your own ID for the customer, such as the account ID in
                     your app. Spaces at the ends are trimmed; then at most
-                    255 bytes (UTF-8). Unique in the account and mode.
+                    255 characters. Unique in the account and mode.
                 display_name:
                   type: string
                   description: |
                     The name shown on invoices, emails and the dashboard.
-                    Spaces at the ends are trimmed; then at most 255 bytes
-                    (UTF-8).
+                    Spaces at the ends are trimmed; then at most 255
+                    characters.
                 email:
                   type: string
                   description: |
@@ -10149,10 +10145,12 @@ paths:
         Stripe reports the setup succeeded.
 
         At most one call per customer per minute when the server has Redis
-        configured. The minute starts at any call whose body is accepted,
-        including one that then fails, so a second call within it returns 429
-        `cooldown_active` with a `Retry-After` header. Without Redis there is
-        no cooldown.
+        configured. The minute starts at a call that passes every check below
+        and goes on to create the link, even if creating it then fails, so a
+        second call within it returns 429 `cooldown_active` with a
+        `Retry-After` header. A call refused with `note_too_long`, `404`,
+        `missing_email` or `email_not_configured` does not start it. Without
+        Redis there is no cooldown.
 
         On a server with no SMTP set up, the call answers 409
         `email_not_configured` and creates no link. The send is written to the
@@ -10176,7 +10174,7 @@ paths:
                   type: string
                   description: |
                     Optional text shown at the top of the email. At most
-                    2000 bytes (UTF-8) after trimming whitespace.
+                    2000 characters after trimming whitespace.
             example:
               note: Your card on file expired. Please add a new one so we can bill October usage.
       responses:
@@ -10231,8 +10229,9 @@ paths:
             set up, and no setup link was created. `stripe_not_connected`:
             Stripe is not connected for this mode. `return_address_not_set`:
             the server has no `CUSTOMER_PORTAL_URL`, so Stripe would have no
-            page to send the customer back to. Like any other call that gets
-            this far, it starts the one-minute cooldown.
+            page to send the customer back to. `stripe_not_connected` and
+            `return_address_not_set` start the one-minute cooldown;
+            `email_not_configured` does not.
           content:
             application/json:
               schema:
@@ -10247,7 +10246,7 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           description: |
-            `note_too_long` (more than 2000 bytes), `missing_email` (the
+            `note_too_long` (more than 2000 characters), `missing_email` (the
             customer has no email), or an unknown field (`validation_error`,
             `param` names it).
           content:
@@ -11231,7 +11230,7 @@ paths:
                   type: string
                   description: |
                     The display name. Spaces at the ends are trimmed; then at
-                    most 255 bytes (UTF-8).
+                    most 255 characters.
                 unit:
                   type: string
                   default: unit
@@ -11368,7 +11367,7 @@ paths:
                 name:
                   type: string
                   description: |
-                    The new display name, at most 255 bytes (UTF-8) after
+                    The new display name, at most 255 characters after
                     spaces at the ends are trimmed. It cannot be empty.
                 unit:
                   type: string
@@ -13318,7 +13317,7 @@ paths:
                   type: string
                   description: |
                     The display name. Spaces at the ends are trimmed; then at
-                    most 255 bytes (UTF-8).
+                    most 255 characters.
                 description:
                   type: string
                   description: Your description of the plan.
@@ -13571,10 +13570,10 @@ paths:
               properties:
                 name:
                   type: string
+                  maxLength: 255
                   description: |
                     Whitespace is trimmed. Empty or omitted keeps the current
-                    name. Unlike create, the update does not check its
-                    length.
+                    name.
                 description:
                   type: string
                   description: |
@@ -15937,7 +15936,7 @@ paths:
             `amount_due_cents` sorts a paid invoice by what paid it
             (`amount_paid_cents` plus `credits_applied_cents`, since paying zeroes
             `amount_due_cents`) and every other invoice by `amount_due_cents`,
-            which a voided or written-off invoice keeps. Any other value is a
+            which a voided or `uncollectible` invoice keeps. Any other value is a
             422 with `param: sort`. Ties are broken by `id` in the same
             direction.
           schema:
@@ -18527,7 +18526,9 @@ paths:
             (flagged for review, or still in flight). Record it, attach it to
             this note with `POST /v1/credit-notes/{id}/attach-stripe-refund`
             if it replaces this refund, or dismiss it, then retry: a retry
-            now could refund the customer twice.
+            now could refund the customer twice. Code `stripe_not_connected`:
+            Stripe is not connected for this mode; connect it under Settings,
+            then retry.
           content:
             application/json:
               schema:
@@ -18560,8 +18561,7 @@ paths:
             Stripe refused the refund (code `provider_error`): the note's
             `refund_status` is `failed`. Or Stripe gave no clear answer (code
             `payment_outcome_unknown`): it is `unknown`, and the customer may
-            already be refunded. Retry later in both cases. Stripe not
-            connected for this mode also answers `provider_error`.
+            already be refunded. Retry later in both cases.
           content:
             application/json:
               schema:
@@ -20806,9 +20806,8 @@ paths:
                   description: |
                     What the credit is for, shown on the ledger entry.
                     Required: a grant without one, or with a blank one, is
-                    refused with 422. At most 500 bytes after surrounding
-                    spaces are trimmed (fewer characters when it has
-                    non-ASCII letters).
+                    refused with 422. At most 500 characters after
+                    surrounding spaces are trimmed.
                 expires_at:
                   type: string
                   format: date-time
@@ -20878,7 +20877,7 @@ paths:
             A field failed validation (`param` names it): `customer_id` or
             `description` missing; a missing or unsupported `currency`;
             `amount_cents` not above 0 or above 100000000; a `description`
-            over 500 bytes; an `expires_at` not in the future; a
+            over 500 characters; an `expires_at` not in the future; a
             `grant_kind` other than `promotional`. Or the body has an unknown
             field (`param` names it; the body must use only the fields
             listed here).
@@ -21776,7 +21775,7 @@ paths:
             (`validation_error`, `param` is `overrides`, `providers` or the
             field).
             The plan the overrides make must also pass the checks of
-            `POST /v1/plans`: a `plan_code` longer than 100 bytes, for
+            `POST /v1/plans`: a `plan_code` longer than 100 characters, for
             example, is refused with `param: code`.
           content:
             application/json:
@@ -21941,7 +21940,7 @@ paths:
             `overrides`, `providers` or the field). Nothing is made.
             The plan the overrides make must also pass the checks of
             `POST /v1/plans`: an empty `plan_name` is refused with
-            `param: name`, and a `plan_code` longer than 100 bytes with
+            `param: name`, and a `plan_code` longer than 100 characters with
             `param: code`.
           content:
             application/json:

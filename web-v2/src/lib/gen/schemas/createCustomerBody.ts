@@ -16,13 +16,13 @@ export type CreateCustomerBody = {
   /**
      * Your own ID for the customer, such as the account ID in
      * your app. Spaces at the ends are trimmed; then at most
-     * 255 bytes (UTF-8). Unique in the account and mode.
+     * 255 characters. Unique in the account and mode.
      */
   external_id: string;
   /**
      * The name shown on invoices, emails and the dashboard.
-     * Spaces at the ends are trimmed; then at most 255 bytes
-     * (UTF-8).
+     * Spaces at the ends are trimmed; then at most 255
+     * characters.
      */
   display_name: string;
   /**

@@ -96,6 +96,14 @@ original text.
 
 ### Fixed
 
+- **Moving a customer to a plan answers `500` when the plan cannot be read.** It answered `422` "plan not found" for a plan that exists, and logged nothing.
+- **`PATCH /v1/plans/{id}` refuses a `name` over 255 characters,** as create does.
+- **Rotating the signing secret of a deleted webhook endpoint answers `404`.** It answered `200` with a new secret for an endpoint that sends nothing.
+- **A refused setup-link email no longer starts the one-minute wait.** Adding a missing customer email and sending again answered `429` `cooldown_active`.
+- **Retry refund with Stripe not connected for the mode answers `409` `stripe_not_connected`.** It answered `502` "retry or contact support".
+- **The customer overview answers `500` when the customer's plan or invoices cannot be read.** It showed no plan and no invoices.
+- **Length limits count characters, not bytes.** A name in another script, or with accented letters, was refused well before its limit: customer, meter and plan fields, account settings, credit descriptions and the setup-link note.
+- **The API reference no longer lists `metadata` on an invoice.** No response carried it.
 - **Many requests at once no longer wait for each other until they time out.** Plan changes, customer archives, billing-profile saves, recipe installs, credit-note issues and the payment-update page each took a second database connection while they held one. Now each takes one.
 - **A request that sends `Connection: Upgrade` and meets a server fault answers `500` `internal_error`.** It answered `200` with an empty body.
 - **Issuing a credit note that another request voids at the same moment answers `409`.** It answered `200` with the voided note, and a refund or an `auto_issue` create answered `201`.

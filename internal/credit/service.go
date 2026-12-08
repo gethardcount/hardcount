@@ -141,8 +141,8 @@ func (s *Service) Grant(ctx context.Context, tenantID string, input GrantInput) 
 	if desc == "" {
 		return domain.CreditLedgerEntry{}, errs.Required("description")
 	}
-	if len(desc) > 500 {
-		return domain.CreditLedgerEntry{}, errs.Invalid("description", "must be at most 500 characters")
+	if err := domain.MaxLen("description", desc, 500); err != nil {
+		return domain.CreditLedgerEntry{}, err
 	}
 	// A grant that has already expired is refused: it would raise the
 	// balance until the next expiry sweep took it back, and the caller most

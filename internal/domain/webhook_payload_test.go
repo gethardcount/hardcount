@@ -55,7 +55,6 @@ func goldenInvoice() Invoice {
 		PaymentCardBrand:      "visa",
 		PaymentCardLast4:      "4242",
 		NetPaymentTermDays:    0,
-		Metadata:              map[string]any{"order": "A-1"},
 		BillingReason:         BillingReasonSubscriptionCycle,
 		Attention:             &Attention{Severity: "warning", Reason: "overdue", Message: "read-time only"},
 		RecoveryWarning:       &PaymentBlock{Code: "read_time_only"},

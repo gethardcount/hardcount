@@ -198,8 +198,11 @@ func (s *Service) MovePlan(ctx context.Context, tenantID, customerID, planID str
 		return PlanChange{}, errors.New("plan move: no plan reader wired")
 	}
 	plan, err := s.plans.GetPlan(ctx, tenantID, planID)
-	if err != nil {
+	if errors.Is(err, errs.ErrNotFound) {
 		return PlanChange{}, errs.Invalid("plan_id", fmt.Sprintf("plan %q not found", planID))
+	}
+	if err != nil {
+		return PlanChange{}, fmt.Errorf("read plan %s: %w", planID, err)
 	}
 	if plan.Status == domain.PlanArchived {
 		// Refused before anything is priced, unless the customer is on it.

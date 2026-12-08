@@ -207,7 +207,7 @@ func (r *StripeRefunder) GetRefund(ctx context.Context, refundID string) (domain
 		return "", "", fmt.Errorf("stripe get refund: read Stripe credentials: %w", err)
 	}
 	if sc == nil {
-		return "", "", ErrStripeNotConfigured
+		return "", "", errs.StripeNotConnected()
 	}
 	ref, err := sc.V1Refunds.Retrieve(ctx, refundID, nil)
 	if err != nil {
@@ -274,7 +274,7 @@ func (r *StripeRefunder) FindRefundForCreditNote(ctx context.Context, paymentInt
 		return "", "", fmt.Errorf("stripe list refunds: read Stripe credentials: %w", err)
 	}
 	if sc == nil {
-		return "", "", ErrStripeNotConfigured
+		return "", "", errs.StripeNotConnected()
 	}
 	params := &stripe.RefundListParams{PaymentIntent: stripe.String(paymentIntentID)}
 	for ref, err := range sc.V1Refunds.List(ctx, params) {

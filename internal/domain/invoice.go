@@ -468,10 +468,9 @@ type Invoice struct {
 	// Footer is the tenant's invoice footer as it was when this invoice was
 	// issued, copied by the issue stamp (ADR-109). Empty on a draft, and on
 	// an invoice issued with no footer set or before footers were copied.
-	Footer    string         `json:"footer,omitempty"`
-	Metadata  map[string]any `json:"metadata,omitempty"`
-	CreatedAt time.Time      `json:"created_at"`
-	UpdatedAt time.Time      `json:"updated_at"`
+	Footer    string    `json:"footer,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 
 	// BillingReason classifies the trigger that produced this invoice. It is
 	// stamped at creation and never changed.

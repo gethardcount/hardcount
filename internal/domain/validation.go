@@ -4,14 +4,16 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// MaxLen checks that a field is not longer than max. It returns an
-// errs.Invalid, so callers can show the message on the named field.
+// MaxLen checks that a field has at most max characters. It counts
+// characters, not bytes, as the spec's maxLength does: "é" is one. It
+// returns an errs.Invalid, so callers can show the message on the field.
 func MaxLen(field, value string, max int) error {
-	if len(value) > max {
+	if utf8.RuneCountInString(value) > max {
 		return errs.Invalid(field, "must be at most "+strconv.Itoa(max)+" characters")
 	}
 	return nil

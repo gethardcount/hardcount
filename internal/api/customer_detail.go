@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -60,24 +61,33 @@ func (h *customerDetailHandler) requireCustomer(w http.ResponseWriter, r *http.R
 // of one at most, the wire shape from when there could be more), the 5 most
 // recent invoices and the outstanding balance. It does not return a usage
 // summary. requireCustomer answers 404 for an unknown id, instead of a 200
-// with an empty shell.
+// with an empty shell. A failed subscription or invoice read answers 500:
+// shown empty, it would read as "no plan" or "no invoices".
 func (h *customerDetailHandler) overview(w http.ResponseWriter, r *http.Request) {
 	tenantID, customerID, ok := h.requireCustomer(w, r)
 	if !ok {
 		return
 	}
 
-	subs, _, _ := h.subs.List(r.Context(), subscription.ListFilter{
+	subs, _, err := h.subs.List(r.Context(), subscription.ListFilter{
 		TenantID:   tenantID,
 		CustomerID: customerID,
 		Status:     "active",
 	})
+	if err != nil {
+		respond.FromError(w, r, fmt.Errorf("list active subscriptions: %w", err), "customer")
+		return
+	}
 
-	invoices, _, _ := h.invoices.List(r.Context(), invoice.ListFilter{
+	invoices, _, err := h.invoices.List(r.Context(), invoice.ListFilter{
 		TenantID:   tenantID,
 		CustomerID: customerID,
 		Limit:      5,
 	})
+	if err != nil {
+		respond.FromError(w, r, fmt.Errorf("list recent invoices: %w", err), "customer")
+		return
+	}
 
 	if subs == nil {
 		subs = []domain.Subscription{}

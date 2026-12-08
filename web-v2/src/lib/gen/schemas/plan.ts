@@ -32,10 +32,7 @@ export interface Plan {
      * after create.
      */
   code: string;
-  /**
-     * The plan's display name. Create refuses one longer than 255
-     * bytes (UTF-8); an update does not check the length.
-     */
+  /** The plan's display name, at most 255 characters. */
   name: string;
   /**
      * ISO 4217 code in upper case, such as `USD`. Fixed after create.

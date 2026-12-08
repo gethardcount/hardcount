@@ -204,7 +204,6 @@ export * from './invoiceLineItemInput';
 export * from './invoiceLineItemInputLineType';
 export * from './invoiceLineItemMetadata';
 export * from './invoiceLineType';
-export * from './invoiceMetadata';
 export * from './invoicePaymentStatus';
 export * from './invoicePaymentTimeline';
 export * from './invoicePaymentTimelineDegradedItem';

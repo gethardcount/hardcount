@@ -273,11 +273,12 @@ func (s *PostgresStore) RotateEndpointSecret(ctx context.Context, tenantID, id, 
 	// FOR UPDATE so two concurrent rotates can't both read the same
 	// current secret and both try to stash it as secondary — one would
 	// see the other's new primary. Single-row lock, no contention at
-	// real-world rotation frequency.
+	// real-world rotation frequency. A deleted endpoint is not found, as
+	// in GetEndpoint; the lock makes a delete wait until this commits.
 	var currentEncrypted, currentLast4 string
 	err = tx.QueryRowContext(ctx, `
 		SELECT secret_encrypted, secret_last4
-		FROM webhook_endpoints WHERE id = $1 FOR UPDATE
+		FROM webhook_endpoints WHERE id = $1 AND deleted_at IS NULL FOR UPDATE
 	`, id).Scan(&currentEncrypted, &currentLast4)
 	if err == sql.ErrNoRows {
 		return domain.WebhookEndpoint{}, errs.ErrNotFound

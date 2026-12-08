@@ -15,7 +15,7 @@
 export type SendCustomerPaymentSetupEmailBody = {
   /**
      * Optional text shown at the top of the email. At most
-     * 2000 bytes (UTF-8) after trimming whitespace.
+     * 2000 characters after trimming whitespace.
      */
   note?: string;
 };

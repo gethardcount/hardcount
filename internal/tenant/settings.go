@@ -636,8 +636,8 @@ func validateSettings(ts *domain.TenantSettings) error {
 	if ts.NetPaymentTerms > 365 {
 		return errs.Invalid("net_payment_terms", "cannot exceed 365 days")
 	}
-	if len(ts.CompanyName) > 255 {
-		return errs.Invalid("company_name", "must be at most 255 characters")
+	if err := domain.MaxLen("company_name", ts.CompanyName, 255); err != nil {
+		return err
 	}
 	// company_name flows into the From: display name of every outbound email.
 	// Control characters (CR/LF in particular) have no legitimate place in a
@@ -647,31 +647,31 @@ func validateSettings(ts *domain.TenantSettings) error {
 	if strings.ContainsFunc(ts.CompanyName, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 		return errs.Invalid("company_name", "must not contain control characters or line breaks")
 	}
-	if len(ts.CompanyAddressLine1) > 200 {
-		return errs.Invalid("company_address_line1", "must be at most 200 characters")
+	if err := domain.MaxLen("company_address_line1", ts.CompanyAddressLine1, 200); err != nil {
+		return err
 	}
-	if len(ts.CompanyAddressLine2) > 200 {
-		return errs.Invalid("company_address_line2", "must be at most 200 characters")
+	if err := domain.MaxLen("company_address_line2", ts.CompanyAddressLine2, 200); err != nil {
+		return err
 	}
-	if len(ts.CompanyCity) > 100 {
-		return errs.Invalid("company_city", "must be at most 100 characters")
+	if err := domain.MaxLen("company_city", ts.CompanyCity, 100); err != nil {
+		return err
 	}
-	if len(ts.CompanyState) > 100 {
-		return errs.Invalid("company_state", "must be at most 100 characters")
+	if err := domain.MaxLen("company_state", ts.CompanyState, 100); err != nil {
+		return err
 	}
-	if len(ts.CompanyPostalCode) > 20 {
-		return errs.Invalid("company_postal_code", "must be at most 20 characters")
+	if err := domain.MaxLen("company_postal_code", ts.CompanyPostalCode, 20); err != nil {
+		return err
 	}
 	ts.CompanyCountry = strings.ToUpper(strings.TrimSpace(ts.CompanyCountry))
 	if ts.CompanyCountry != "" && !iso3166Alpha2.MatchString(ts.CompanyCountry) {
 		return errs.Invalid("company_country", "must be an ISO-3166 alpha-2 country code (e.g. 'IN', 'US')")
 	}
-	if len(ts.TaxID) > 50 {
-		return errs.Invalid("tax_id", "must be at most 50 characters")
+	if err := domain.MaxLen("tax_id", ts.TaxID, 50); err != nil {
+		return err
 	}
 	if url := strings.TrimSpace(ts.SupportURL); url != "" {
-		if len(url) > 500 {
-			return errs.Invalid("support_url", "must be at most 500 characters")
+		if err := domain.MaxLen("support_url", url, 500); err != nil {
+			return err
 		}
 		if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
 			return errs.Invalid("support_url", "must start with http:// or https://")
@@ -681,8 +681,8 @@ func validateSettings(ts *domain.TenantSettings) error {
 	if ts.BrandColor != "" && !brandColorPattern.MatchString(ts.BrandColor) {
 		return errs.Invalid("brand_color", "must be a 7-character hex like #1f6feb")
 	}
-	if len(ts.InvoiceFooter) > 1000 {
-		return errs.Invalid("invoice_footer", "must be at most 1000 characters")
+	if err := domain.MaxLen("invoice_footer", ts.InvoiceFooter, 1000); err != nil {
+		return err
 	}
 	if ts.TaxProvider == "" {
 		ts.TaxProvider = "manual"

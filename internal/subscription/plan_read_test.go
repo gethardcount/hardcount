@@ -18,17 +18,23 @@ func (f failingPlanReader) GetPlan(context.Context, string, string) (domain.Plan
 	return domain.Plan{}, f.err
 }
 
-// A plan that cannot be read stops the move, refused on plan_id, with
-// nothing written (#1449).
+// A plan read that fails stops the move with nothing written. Only a plan
+// that does not exist is refused on plan_id, a 422; any other error is
+// returned as it is, which answers 500 and is logged (#1449, #1560).
 func TestMovePlan_PlanReadErrorStops(t *testing.T) {
-	mem := newMemStore()
-	svc := NewService(mem, nil)
-	svc.SetPlanReader(failingPlanReader{err: errPlanReadDown})
-	_, err := svc.MovePlan(context.Background(), "t1", "c", "p")
-	if err == nil || errs.Field(err) != "plan_id" {
-		t.Fatalf("err = %v (field %q), want an error on plan_id", err, errs.Field(err))
-	}
-	if len(mem.subs) != 0 {
-		t.Fatalf("%d subscriptions written, want none", len(mem.subs))
+	for _, readErr := range []error{errs.ErrNotFound, errPlanReadDown} {
+		mem := newMemStore()
+		svc := NewService(mem, nil)
+		svc.SetPlanReader(failingPlanReader{err: readErr})
+		_, err := svc.MovePlan(context.Background(), "t1", "c", "p")
+		if readErr == errs.ErrNotFound && errs.Field(err) != "plan_id" {
+			t.Errorf("plan not found: err = %v (field %q), want a 422 on plan_id", err, errs.Field(err))
+		}
+		if readErr == errPlanReadDown && (!errors.Is(err, errPlanReadDown) || errors.Is(err, errs.ErrValidation)) {
+			t.Errorf("read failed: err = %v, want the read's own error, not a 422", err)
+		}
+		if len(mem.subs) != 0 {
+			t.Fatalf("%d subscriptions written, want none", len(mem.subs))
+		}
 	}
 }

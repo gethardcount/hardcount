@@ -2310,8 +2310,7 @@ func (s *PostgresStore) createWithLineItemsInTx(ctx context.Context, tx *sql.Tx,
 	// Store the token as an encrypted blob (reversible, for re-send URLs) + a
 	// SHA-256 blind index (for lookup). Never store the raw token.
 	encToken, tokenHash := s.encodeToken(publicToken)
-	// metadata is written as '{}': nothing sets Invoice.Metadata, and no
-	// read returns the column.
+	// metadata is written as '{}': the column is kept, and no read returns it.
 	err := tx.QueryRowContext(ctx, `
 		INSERT INTO invoices (id, tenant_id, customer_id, subscription_id, invoice_number,
 			status, payment_status, currency, subtotal_cents, discount_cents, tax_amount_cents,

@@ -191,6 +191,10 @@ func TestUpdatePlan(t *testing.T) {
 	if updated.Name != "Basic Plus" {
 		t.Errorf("got %+v", updated)
 	}
+	// A name over 255 characters is refused, as create refuses it (#1055).
+	if _, _, err := svc.UpdatePlan(ctx, "tenant1", created.ID, UpdatePlanInput{Name: strings.Repeat("a", 256)}); errs.Field(err) != "name" {
+		t.Errorf("256-character name: err = %v, want a 422 on name", err)
+	}
 }
 
 // TestUpdatePlan_UsedPlan: name, description and status change at once,

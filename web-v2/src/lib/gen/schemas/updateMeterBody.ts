@@ -14,7 +14,7 @@
 
 export type UpdateMeterBody = {
   /**
-     * The new display name, at most 255 bytes (UTF-8) after
+     * The new display name, at most 255 characters after
      * spaces at the ends are trimmed. It cannot be empty.
      */
   name?: string;

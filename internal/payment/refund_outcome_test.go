@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/api/respond"
 	"github.com/gethardcount/hardcount/internal/auth"
+	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
@@ -209,6 +211,27 @@ func TestCreateRefund_SaysWhetherTheRefundMayExist(t *testing.T) {
 				t.Fatalf("API answer = %d %q, want 502 %q (body %s)", rr.Code, body.Error.Code, tc.code, rr.Body.String())
 			}
 		})
+	}
+}
+
+// Retry refund's reads in a mode with no Stripe keys answer 409
+// stripe_not_connected, which tells the operator to connect Stripe. They
+// answered 502 "retry or contact support", though nothing was sent (#1559).
+func TestRefundReads_StripeNotConnected(t *testing.T) {
+	r := NewStripeRefunder(NewStripeClients(&stubCredentials{}))
+	ctx := auth.WithTenantID(postgres.WithLivemode(context.Background(), false), "t1")
+	_, _, getErr := r.GetRefund(ctx, "re_x")
+	_, _, findErr := r.FindRefundForCreditNote(ctx, "pi_x", "cn_x")
+	for name, err := range map[string]error{"GetRefund": getErr, "FindRefundForCreditNote": findErr} {
+		rr := httptest.NewRecorder()
+		respond.FromError(rr, httptest.NewRequest(http.MethodPost, "/v1/credit-notes/cn_x/retry-refund", nil), fmt.Errorf("search provider refunds: %w", err), "credit_note")
+		var body respond.ErrorBody
+		if jerr := json.Unmarshal(rr.Body.Bytes(), &body); jerr != nil {
+			t.Fatalf("%s: decode %q: %v", name, rr.Body.String(), jerr)
+		}
+		if rr.Code != http.StatusConflict || body.Error.Code != errs.CodeStripeNotConnected {
+			t.Errorf("%s: API answer = %d %q, want 409 stripe_not_connected", name, rr.Code, body.Error.Code)
+		}
 	}
 }
 

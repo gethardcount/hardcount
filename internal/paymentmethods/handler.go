@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 
@@ -266,7 +267,8 @@ func (h *Handler) operatorSendSetupEmail(w http.ResponseWriter, r *http.Request)
 		respond.BadRequest(w, r, "missing tenant or customer id")
 		return
 	}
-	// The body first: a refused body must not start the cooldown.
+	// Every check that refuses runs before the cooldown below, so a refused
+	// request does not start it.
 	var req SendSetupEmailRequest
 	if !respond.DecodeStrict(w, r, &req, respond.EmptyBodyOK) {
 		return
@@ -277,29 +279,8 @@ func (h *Handler) operatorSendSetupEmail(w http.ResponseWriter, r *http.Request)
 			"email setup-link sending is not configured on this Hardcount instance")
 		return
 	}
-	// Cooldown — 1 send per (tenant, customer) per 60s. Defends
-	// against operator double-click and abusive automation. Returns
-	// 429 with retry-after when fired; the operator's "Sending…" UI
-	// state already prevents the common single-page double-click,
-	// but a refresh-then-click or two operators on the same customer
-	// could still race without this server-side gate.
-	if h.cooldown != nil {
-		key := "setup-link:" + tenantID + ":" + customerID
-		_, resetAt, allowed := h.cooldown.AllowKey(r.Context(), key)
-		if !allowed {
-			retryIn := int(time.Until(resetAt).Seconds())
-			if retryIn < 1 {
-				retryIn = 1
-			}
-			w.Header().Set("Retry-After", strconv.Itoa(retryIn))
-			respond.Error(w, r, http.StatusTooManyRequests,
-				"cooldown_active",
-				"a setup link was sent to this customer recently — wait before sending again")
-			return
-		}
-	}
 	note := strings.TrimSpace(req.Note)
-	if len(note) > 2000 {
+	if utf8.RuneCountInString(note) > 2000 {
 		respond.Error(w, r, http.StatusUnprocessableEntity,
 			"note_too_long", "note must be 2000 characters or fewer")
 		return
@@ -328,6 +309,27 @@ func (h *Handler) operatorSendSetupEmail(w http.ResponseWriter, r *http.Request)
 	if !h.emailConfigured {
 		respond.FromError(w, r, errs.EmailNotConfigured(), "payment_method")
 		return
+	}
+	// Cooldown — 1 send per (tenant, customer) per 60s. Defends
+	// against operator double-click and abusive automation. Returns
+	// 429 with retry-after when fired; the operator's "Sending…" UI
+	// state already prevents the common single-page double-click,
+	// but a refresh-then-click or two operators on the same customer
+	// could still race without this server-side gate.
+	if h.cooldown != nil {
+		key := "setup-link:" + tenantID + ":" + customerID
+		_, resetAt, allowed := h.cooldown.AllowKey(r.Context(), key)
+		if !allowed {
+			retryIn := int(time.Until(resetAt).Seconds())
+			if retryIn < 1 {
+				retryIn = 1
+			}
+			w.Header().Set("Retry-After", strconv.Itoa(retryIn))
+			respond.Error(w, r, http.StatusTooManyRequests,
+				"cooldown_active",
+				"a setup link was sent to this customer recently — wait before sending again")
+			return
+		}
 	}
 
 	url, sessionID, err := h.svc.CreateSetupSession(r.Context(), tenantID, customerID, "")

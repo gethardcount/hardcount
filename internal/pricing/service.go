@@ -331,8 +331,12 @@ func (s *Service) UpdatePlan(ctx context.Context, tenantID, id string, input Upd
 			return domain.Plan{}, nil, errs.Invalid("status", "must be active or archived")
 		}
 	}
+	name := strings.TrimSpace(input.Name)
+	if err := domain.MaxLen("name", name, 255); err != nil {
+		return domain.Plan{}, nil, err
+	}
 	return s.store.UpdatePlan(ctx, tenantID, id, func(p domain.Plan) (domain.Plan, error) {
-		if name := strings.TrimSpace(input.Name); name != "" {
+		if name != "" {
 			p.Name = name
 		}
 		if input.Description != nil {
