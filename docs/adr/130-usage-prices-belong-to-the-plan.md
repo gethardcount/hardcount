@@ -287,14 +287,14 @@ and no shared key with different values could both take one event: 409
 back (section 6). So the winner for any event is unique: two matching
 candidates agree on every shared key, and equal key counts were refused.
 One rule says which prices count: every write that leaves a price in force
-(an add, an edit, an add back) is checked against every price in force
-when it is made. A removal needs no check. Versions on a plan take effect
-in the order their writes commit. So a `next_period` write, in force from
-each subscriber's next period, meets only the prices that take part from
-now on. A `from_now` write (amendment 2026-12-08) is in force in the
-running periods too. It also meets each price that an active subscription
-still has in force at its pin, such as a price waiting to be removed at
-the next period. On a plan that is never-used again (its only references were
+(an add, an edit, an add back) is checked against every other price in
+force at any time the written price is. A removal needs no check. Versions
+on a plan take effect in the order their writes commit. So a `next_period`
+write, in force from each subscriber's next period, meets only the prices
+that take part from now on. A `from_now` write (amendment 2026-12-08) is
+in force in the running periods too. It also meets each price an active
+subscription may still bill, such as a price waiting to be removed at the
+next period. On a plan that is never-used again (its only references were
 scheduled plan changes onto it, cleared or replaced before they applied), a
 write first puts every price of the plan at its latest version from the
 beginning of time (section 5), so a price removed while the plan was used
@@ -1222,8 +1222,13 @@ period bills such a version, and how a write marks one.
   writes, all at the call's one instant, and the answer says `from_now`.
   A plan no one has used takes every write at once and answers `now`;
   `now` is not a value a caller sends.
-- **Its tie check** is section 4's one rule. The pin of an active
-  subscription there is the later of its period start and its start.
+- **Its tie check** is section 4's one rule. A price counts when it is in
+  force at some instant from an active subscription's pin to now. The pin
+  is the later of the period start and the subscription's start. The later
+  instants count because a close that runs late leaves the period start
+  behind. So a price added and removed since the pin counts too: remove it
+  from now first. An update from a price list with `from_now` is refused
+  whole with 409 `price_conflict` when one of its adds ties so.
 - **A price waiting to be removed** at the next period can be removed from
   now while an active subscription still has it in force; after that it is
   not found. An edit of one is not found: add it back. A price whose

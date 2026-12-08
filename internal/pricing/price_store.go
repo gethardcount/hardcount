@@ -419,8 +419,9 @@ func (s *PostgresStore) WritePricesLockedTx(ctx context.Context, tx *sql.Tx, ten
 }
 
 // writeOneTx checks one change and writes its version, from `at` (nil: from
-// the beginning of time). fromNow marks the version from_now, and checks it
-// against the prices still in force in the running periods (checkAdd).
+// the beginning of time). fromNow marks the version from_now. An add or an
+// edit from now is also checked against the prices the running periods may
+// still bill (checkAdd).
 func (s *PostgresStore) writeOneTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, at *time.Time, fromNow bool, ch PriceChange) (PriceWrite, error) {
 	var (
 		target priceRow
@@ -461,11 +462,12 @@ func (s *PostgresStore) writeOneTx(ctx context.Context, tx *sql.Tx, tenantID, pl
 
 // changedPriceTx reads the price an edit or a removal changes, with its
 // latest version. A price whose latest version is a removal is not found,
-// with one exception: a from_now removal of a price an active subscription
-// still has in force (waiting to be removed at its next period) ends it now.
-// Its shape is then the rate it had. A from_now edit is checked as an add
-// of the price is (checkAdd): from now it is in force in the running
-// periods, perhaps for the first time (a next-period add still waiting).
+// with one exception: a removal from now of a price that an active
+// subscription may still bill (inForceTx) ends it now. The answer's rate is
+// then the price's content before it was removed (lastRateTx). An edit from
+// now puts the price in force in the running periods, perhaps for the first
+// time (its next-period add still waiting), so it is checked as an add is
+// (checkAdd).
 func (s *PostgresStore) changedPriceTx(ctx context.Context, tx *sql.Tx, planID string, ch PriceChange, fromNow bool) (priceRow, error) {
 	target, err := latestPriceTx(ctx, tx, planID, ch.PriceID)
 	if errors.Is(err, errs.ErrNotFound) {
@@ -549,13 +551,14 @@ func (s *PostgresStore) addIdentityTx(ctx context.Context, tx *sql.Tx, tenantID,
 }
 
 // checkAdd checks a match that a write leaves in force against the plan's
-// other prices on its meter (rows, each with its latest version). A price
-// counts when its latest version takes part, so it is in force from each
-// subscriber's next period. For a from_now write a price also counts when
-// inForce holds it: an active subscription still has it in force in the
-// running period, such as a price waiting to be removed at the next period
-// (ADR-130 §4, amendment 2026-12-08). A removed price with the same match is
-// the one an add brings back, so it ties with nothing.
+// other prices on its meter (rows, each with its latest version): an
+// identical match is 409 price_exists, a tie 409 price_conflict (ADR-130
+// §4). A price whose latest version takes part counts. A removed one does
+// not count for a next_period write: versions take effect in the order
+// their writes commit, so the two are never in force at one pin. For a
+// from_now write it counts when inForce holds it: an active subscription
+// may still bill it in the running period. A removed price with the same
+// match is the one an add brings back, so it ties with nothing.
 func checkAdd(rows []priceRow, match map[string]string, inForce map[string]bool) error {
 	for _, r := range rows {
 		same := domain.SameMatch(r.price.DimensionMatch, match)
@@ -590,22 +593,31 @@ func inForceOfTx(ctx context.Context, tx *sql.Tx, planID string, rows []priceRow
 	return inForceTx(ctx, tx, planID, ids)
 }
 
-// inForceTx returns which of the plan's prices ids an active subscription
-// of the plan still has in force: at its pin, the price's latest version
-// at or before the pin, or saved from now, is not a removal. The pin is the
-// later of the subscription's period start and its start (ADR-130 §4). A
-// close running late leaves an older period start, so a price waiting to be
-// removed counts a little longer: that errs toward refusing a tie. The
-// caller holds the plan's lock, so no subscription joins the plan meanwhile.
+// inForceTx returns which of the removed prices ids an active subscription
+// of the plan may still bill. A price counts for a subscription when it is
+// in force at some instant from the subscription's pin to now: its latest
+// version at or before that instant, or written from now, is not a
+// removal. The pin is the later of the period start and the subscription's
+// start (ADR-130 §4). The instants after the pin count because a close that
+// runs late leaves the period start behind. So a price added and removed
+// after the pin counts too, which errs toward refusing a tie. Only a
+// subscription pinned before the price's removal can bill it, so the others
+// are not read.
 func inForceTx(ctx context.Context, tx *sql.Tx, planID string, ids []string) (map[string]bool, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT p.id FROM plan_prices p
+		CROSS JOIN LATERAL (SELECT max(valid_from) AS removed_at FROM plan_price_versions WHERE price_id = p.id) r
 		WHERE p.plan_id = $1 AND p.id = ANY($2::text[]) AND EXISTS (
 			SELECT 1 FROM subscriptions s
-			WHERE s.plan_id = p.plan_id AND s.status = 'active' AND NOT (
+			CROSS JOIN LATERAL (SELECT GREATEST(s.current_billing_period_start, s.started_at) AS pin) k
+			CROSS JOIN LATERAL (
+				SELECT k.pin AS at
+				UNION ALL
+				SELECT w.valid_from FROM plan_price_versions w
+				WHERE w.price_id = p.id AND w.valid_from > k.pin AND NOT w.removed) i
+			WHERE s.plan_id = p.plan_id AND s.status = 'active' AND k.pin < r.removed_at AND NOT (
 				SELECT v.removed FROM plan_price_versions v
-				WHERE v.price_id = p.id
-				  AND (v.from_now OR v.valid_from <= GREATEST(s.current_billing_period_start, s.started_at))
+				WHERE v.price_id = p.id AND (v.from_now OR v.valid_from <= i.at)
 				ORDER BY v.valid_from DESC
 				LIMIT 1))`, planID, ids)
 	if err != nil {
@@ -624,7 +636,8 @@ func inForceTx(ctx context.Context, tx *sql.Tx, planID string, ids []string) (ma
 }
 
 // lastRateTx is the rate of the price's latest version that is not a
-// removal: what a price waiting to be removed still bills.
+// removal: the price's content before it was removed. A removal's answer
+// and audit row give it as the content before.
 func lastRateTx(ctx context.Context, tx *sql.Tx, priceID string) (decimal.Decimal, error) {
 	var rate decimal.Decimal
 	if err := tx.QueryRowContext(ctx, `

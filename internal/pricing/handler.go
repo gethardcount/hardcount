@@ -321,7 +321,7 @@ func (h *Handler) addPrice(w http.ResponseWriter, r *http.Request) {
 	}
 	fromNow, err := domain.RequestedFromNow(req.Effective)
 	if err != nil {
-		respond.BadRequest(w, r, err.Error())
+		respond.RefuseBody(w, r, "effective", err.Error())
 		return
 	}
 	in, err := req.input("")
@@ -345,7 +345,7 @@ func (h *Handler) editPrice(w http.ResponseWriter, r *http.Request) {
 	}
 	fromNow, err := domain.RequestedFromNow(req.Effective)
 	if err != nil {
-		respond.BadRequest(w, r, err.Error())
+		respond.RefuseBody(w, r, "effective", err.Error())
 		return
 	}
 	shape, err := req.shape()

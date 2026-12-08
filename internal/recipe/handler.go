@@ -302,7 +302,7 @@ func (h *Handler) applyUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	fromNow, err := domain.RequestedFromNow(req.Effective)
 	if err != nil {
-		respond.BadRequest(w, r, err.Error())
+		respond.RefuseBody(w, r, "effective", err.Error())
 		return
 	}
 	// An update writes its audit rows inside the service's transaction

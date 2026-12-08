@@ -15,7 +15,8 @@
 /**
  * When a price write on a used plan counts. On a plan no subscription
  * has used, every write applies at once, and the answer says `now`.
- * `next_period` (the default): from each subscriber's next billing period.
+ * `next_period` (the default, also when left out or empty): from each
+ * subscriber's next billing period.
  * `from_now`: from the instant of the write, inside each subscriber's
  * current billing period too.
  * Any other value, `now` included, is refused with 400.

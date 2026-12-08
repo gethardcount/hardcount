@@ -294,7 +294,8 @@ A present status can be wrong in four cases:
   5 minutes ahead.
 
 A LiteLLM delivery reads the subscriptions once, so the second case covers
-the whole delivery.
+the whole delivery. A batch or a LiteLLM delivery reads the prices once,
+so the last two cases can cover every event of the request they fit.
 
 Where it is sent:
 

@@ -20,13 +20,15 @@ import (
 // again) is checked against every price an active subscription has in force
 // in its running period, a price waiting to be removed included. A from_now
 // removal ends a price waiting to be removed, until no subscription has it
-// in force; a from_now edit of one is not found. A plan no one has used
-// takes a from_now write at once, as any write.
+// in force; a from_now edit of one is not found. A price counts when it is
+// in force at any instant from a subscription's pin to now. A plan no one
+// has used takes a from_now write at once, as any write.
 //
 // Mutations: drop "v.from_now OR" from inForceTx, and the second from_now
 // removal of a is allowed; skip the inForce read in addIdentityTx, and the
 // from_now add of eu is allowed; drop the from_now edit's checkAdd, and the
-// first from_now edit of eu is allowed.
+// first from_now edit of eu is allowed; read the subscriptions at their pin
+// only, and the from_now add tying with lx is allowed.
 func TestPostgresStore_FromNowWrite(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	store := pricing.NewPostgresStore(db)
@@ -135,6 +137,25 @@ func TestPostgresStore_FromNowWrite(t *testing.T) {
 	if !pw.ReAdded || pw.Price.ID != c {
 		t.Errorf("the add of c again: added back %v as %s, want c's own row, %s", pw.ReAdded, pw.Price.ID, c)
 	}
+
+	// A price added and removed after the pin counts too: a close that runs
+	// late leaves the period start behind, and the next period's pin may
+	// fall where the price is in force. Removed from now, it counts no more.
+	lx := map[string]string{"model": "l", "region": "x"}
+	lt := map[string]string{"model": "l", "tier": "t"} // ties with lx: two labels each
+	late, err := write(pricing.PriceChange{Op: pricing.PriceAdd, MeterID: m.ID, Match: lx, Shape: cents(6)}, false)
+	if err != nil {
+		t.Fatalf("add lx from the next period: %v", err)
+	}
+	if _, err := write(pricing.PriceChange{Op: pricing.PriceRemove, PriceID: late.Price.ID}, false); err != nil {
+		t.Fatalf("remove lx from the next period: %v", err)
+	}
+	_, err = write(pricing.PriceChange{Op: pricing.PriceAdd, MeterID: m.ID, Match: lt, Shape: cents(7)}, true)
+	wantCode("a from_now add tying with lx, added and removed after the pin", err, errs.CodePriceConflict)
+	pw, err = write(pricing.PriceChange{Op: pricing.PriceRemove, PriceID: late.Price.ID}, true)
+	wantFromNow("a from_now removal of lx", pw, err)
+	pw, err = write(pricing.PriceChange{Op: pricing.PriceAdd, MeterID: m.ID, Match: lt, Shape: cents(7)}, true)
+	wantFromNow("the from_now add tying with lx once lx is removed from now", pw, err)
 
 	fresh, _, err := store.CreatePlanWithPrices(ctx, tenantID, domain.Plan{Code: "fnw2", Name: "fnw2", Currency: "USD", Status: domain.PlanActive}, nil)
 	if err != nil {

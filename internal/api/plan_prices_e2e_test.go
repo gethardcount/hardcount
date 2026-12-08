@@ -629,13 +629,14 @@ func TestE2E_PlanPrices_UsedPlanAppliesNextPeriod(t *testing.T) {
 
 // TestE2E_PlanPrices_FromNowCountsInTheOpenPeriod: on a used plan, a write
 // sent with effective from_now counts from its instant inside the open
-// period. Acme takes tokens from 1¢ to 3¢ and removes its model b price,
-// both from now. Bob's 2000 tokens before the write bill $20.00 at 1¢; his
-// 2000 after it bill $60.00 at 3¢, model b's 10 included, in two lines, on
+// period. Acme takes tokens from 1¢ to 3¢, removes its model b price and
+// adds a model c price at 5¢, all from now. Bob's 2000 tokens before the
+// writes bill $20.00 at 1¢; his 2000 after them bill $60.00 at 3¢, model
+// b's 10 included, and model c's 10 bill 50¢, each rate in its own line, on
 // the preview and on the invoice. A DELETE sends effective in its query.
 //
-// Mutation: make removePrice ignore its query, and the removal answers
-// next_period; model b's 10 tokens would bill 20¢ in a third line.
+// Mutation: make any of the three handlers drop effective, and its answer
+// says next_period.
 func TestE2E_PlanPrices_FromNowCountsInTheOpenPeriod(t *testing.T) {
 	r := newPPRig(t, "from-now")
 	tokens := r.meter("tokens")
@@ -647,13 +648,17 @@ func TestE2E_PlanPrices_FromNowCountsInTheOpenPeriod(t *testing.T) {
 
 	edit := r.must(time.Time{}, http.MethodPatch, "/v1/plans/"+plan+"/prices/"+catchAll, map[string]any{"unit_amount_cents": "3", "effective": "from_now"}, http.StatusOK)
 	removed := r.must(time.Time{}, http.MethodDelete, "/v1/plans/"+plan+"/prices/"+modelB+"?effective=from_now", nil, http.StatusOK)
-	if flowStr(edit, "effective") != "from_now" || flowStr(removed, "effective") != "from_now" || removed["removed"] != true {
-		t.Fatalf("edit %v, removal %v; want effective from_now on both", edit, removed)
+	addC := perUnit(tokens, "5", map[string]string{"model": "c"})
+	addC["effective"] = "from_now"
+	added := r.must(time.Time{}, http.MethodPost, "/v1/plans/"+plan+"/prices", addC, http.StatusCreated)
+	if flowStr(edit, "effective") != "from_now" || flowStr(removed, "effective") != "from_now" || removed["removed"] != true || flowStr(added, "effective") != "from_now" {
+		t.Fatalf("edit %v, removal %v, add %v; want effective from_now on each", edit, removed, added)
 	}
 	// A second after the write, so the database's clock has passed it too.
 	after := time.Now().UTC().Add(time.Second)
 	r.ingest(time.Time{}, "pp-from-now", "tokens", 1990, after, map[string]string{"model": "a"})
 	r.ingest(time.Time{}, "pp-from-now", "tokens", 10, after, map[string]string{"model": "b"})
+	r.ingest(time.Time{}, "pp-from-now", "tokens", 10, after, map[string]string{"model": "c"})
 
 	amounts := func(lines []ppLine) []int64 {
 		var out []int64
@@ -663,7 +668,7 @@ func TestE2E_PlanPrices_FromNowCountsInTheOpenPeriod(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
-	want := []int64{2000, 6000}
+	want := []int64{50, 2000, 6000}
 	preview := r.must(after.Add(time.Minute), http.MethodPost, "/v1/invoices/create_preview", map[string]any{"customer_id": cust, "subscription_id": sub}, http.StatusOK)
 	var previewLines []ppLine
 	for _, l := range flowList(preview, "lines") {

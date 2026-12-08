@@ -174,7 +174,8 @@ func TestUpdatePricesPreview(t *testing.T) {
 
 	// With a customer on the plan, a change counts from their next period.
 	r.must(http.MethodPost, "/v1/customers/"+r.custID+"/plan", at, map[string]any{"plan_id": planID}, http.StatusOK)
-	if used := preview(nil); used.Effective != "next_period" {
+	used := preview(nil)
+	if used.Effective != "next_period" {
 		t.Errorf("effective on a used plan = %q, want next_period", used.Effective)
 	}
 	before = writes()
@@ -204,6 +205,12 @@ func TestUpdatePricesPreview(t *testing.T) {
 	}
 	if n := writes(); n != before {
 		t.Errorf("rows after the refusals: %d, want %d", n, before)
+	}
+
+	// Applied from now, the update on the used plan answers from_now.
+	applied := r.must(http.MethodPost, "/v1/plans/"+planID+"/update-prices", at, map[string]any{"fingerprint": used.Fingerprint, "effective": "from_now"}, http.StatusOK)
+	if flowStr(applied, "effective") != "from_now" {
+		t.Errorf("an update applied from now on a used plan: effective %q, want from_now", flowStr(applied, "effective"))
 	}
 }
 

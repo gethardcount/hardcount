@@ -17,11 +17,11 @@ import (
 // TestFromNowWrite_BesideACloseAndACancel runs a real from_now price write
 // beside a real period close, then beside a real cancel (playbook test 5).
 // The write holds the plan's lock with its version saved: the price goes
-// from 1c to 5c from that instant. A call is used after it, then the bill
-// runs. It reads the prices without the write, waits for the plan's lock
-// at its proof (proveFromNowTx), and once the write commits it prices
-// again: the calls before the write at 1c, the call after it at 5c, in two
-// lines.
+// from 1c to 5c from that instant. 100 calls are used just after the
+// version's valid_from (the database's clock dates it), then the bill runs.
+// It reads the prices without the write, waits for the plan's lock at its
+// proof (proveFromNowTx), and once the write commits it prices again: the
+// 1000 calls before the write at 1c, the 100 after it at 5c, in two lines.
 //
 // Mutation: make proveFromNowTx return nil, or drop the lock from
 // LatestFromNowTx, and neither bill waits for the write: each bills 1100c
@@ -41,12 +41,20 @@ func TestFromNowWrite_BesideACloseAndACancel(t *testing.T) {
 			if _, err := f.pricingSvc.LockPlanTx(ctx, writer, f.planID); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := f.pricingSvc.WritePricesLockedTx(ctx, writer, f.tenantID, f.planID, []domain.PlanPrice{
+			saved, err := f.pricingSvc.WritePricesLockedTx(ctx, writer, f.tenantID, f.planID, []domain.PlanPrice{
 				{ID: f.priceID, PriceShape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(5)}},
-			}, true); err != nil {
+			}, true)
+			if err != nil {
 				t.Fatalf("from_now edit: %v", err)
 			}
-			after := time.Now().UTC()
+			var validFrom time.Time
+			if err := writer.QueryRowContext(ctx, `SELECT valid_from FROM plan_price_versions WHERE id = $1`, saved[0].VersionID).Scan(&validFrom); err != nil {
+				t.Fatal(err)
+			}
+			// The bill's end is the server's clock, which may trail the
+			// database's: wait until it has passed the event.
+			after := validFrom.UTC().Add(time.Millisecond)
+			time.Sleep(time.Until(after.Add(50 * time.Millisecond)))
 			if _, err := f.usageSvc.Ingest(ctx, f.tenantID, usage.IngestInput{
 				CustomerID: f.customerID, MeterID: f.meterID, Quantity: decimal.NewFromInt(100), Timestamp: &after,
 			}); err != nil {

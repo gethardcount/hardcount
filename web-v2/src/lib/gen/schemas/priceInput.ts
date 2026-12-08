@@ -15,8 +15,8 @@ import type { PriceInputDimensionMatch } from './priceInputDimensionMatch';
 import type { PriceShape } from './priceShape';
 
 /**
- * One price to add to a plan: the body of
- * `POST /v1/plans/{id}/prices`, and one entry of `prices` on
+ * One price to add to a plan: with `effective`, the body of
+ * `POST /v1/plans/{id}/prices`; and one entry of `prices` on
  * `POST /v1/plans`. The meter and labels, then the rate. On
  * `POST /v1/plans`, a refused field of a price is named with
  * `prices[i].` first, such as `prices[0].meter_id`.

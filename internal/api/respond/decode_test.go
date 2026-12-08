@@ -419,3 +419,16 @@ func TestDecodeStrict_BodyOverTheCapIs413(t *testing.T) {
 		})
 	}
 }
+
+// TestRefuseBody_FreesTheKey: a body value the handler refuses is a 400
+// naming the field, marked as a refused body, so the idempotency
+// middleware does not keep the answer under the request's key.
+func TestRefuseBody_FreesTheKey(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	ctx, refused := TrackBodyRefusal(req.Context())
+	rec := httptest.NewRecorder()
+	RefuseBody(rec, req.WithContext(ctx), "effective", "effective must be next_period or from_now")
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"param":"effective"`) || !refused() {
+		t.Errorf("RefuseBody: %d %s, refused %v; want 400 naming effective, refused", rec.Code, rec.Body, refused())
+	}
+}

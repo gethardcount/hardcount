@@ -329,9 +329,10 @@ bill it with a one-off invoice
 A price's rate changes with `PATCH /v1/plans/{id}/prices/{price_id}`, and
 `DELETE` removes it. Its meter and labels never change: for other events,
 add another price. Each billing period of a subscription pays the plan's
-prices as they were at the period's start. If the subscription joined the
-plan during the period, it pays them as they were when it first joined the
-plan in that period. So:
+prices as they were at the period's start, and each change made from now
+from its instant. If the subscription joined the plan during the period,
+it pays them as they were when it first joined the plan in that period.
+So:
 
 - On a plan no subscription has used, a change applies at once
   (`effective: now`).
