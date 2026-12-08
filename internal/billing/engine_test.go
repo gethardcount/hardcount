@@ -465,7 +465,10 @@ type mockPricing struct {
 	// prices are each plan's prices, by plan id. The unit fixtures have no
 	// versions: a price is in force at every pin.
 	prices map[string][]domain.PlanPrice
-	// pricesErr, when set, is returned by PlanPricesAt.
+	// fromNow are each plan's from_now versions, by plan id, in ValidFrom
+	// order. PlanPricesFrom answers those with pin < ValidFrom < until.
+	fromNow map[string][]domain.PriceVersion
+	// pricesErr, when set, is returned by PlanPricesFrom.
 	pricesErr error
 }
 
@@ -497,17 +500,24 @@ func (m *mockPricing) GetMeter(_ context.Context, _, id string) (domain.Meter, e
 	return meter, nil
 }
 
-// PlanPricesAt is the plan's prices in claim order, as the store answers.
-func (m *mockPricing) PlanPricesAt(_ context.Context, _, planID string, _ time.Time) ([]domain.PlanPrice, error) {
+// PlanPricesFrom is the plan's prices in claim order and its from_now
+// versions inside (pin, until), as the store answers.
+func (m *mockPricing) PlanPricesFrom(_ context.Context, _, planID string, pin, until time.Time) (domain.PricesFromPin, error) {
 	if m.pricesErr != nil {
-		return nil, m.pricesErr
+		return domain.PricesFromPin{}, m.pricesErr
 	}
 	out := append([]domain.PlanPrice(nil), m.prices[planID]...)
 	for i := range out {
 		out[i].PlanID = planID
 	}
 	domain.ClaimOrder(out)
-	return out, nil
+	pp := domain.PricesFromPin{AtPin: out}
+	for _, v := range m.fromNow[planID] {
+		if v.ValidFrom.After(pin) && v.ValidFrom.Before(until) {
+			pp.FromNow = append(pp.FromNow, v)
+		}
+	}
+	return pp, nil
 }
 
 // perUnit is a per_unit catch-all price of meterID at cents.

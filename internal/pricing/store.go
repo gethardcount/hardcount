@@ -79,10 +79,11 @@ type PriceStore interface {
 	// ListPrices returns the prices of the plans that take part from now on,
 	// each with its latest content, by plan id.
 	ListPrices(ctx context.Context, tenantID string, planIDs []string) (map[string][]domain.PlanPrice, error)
-	// PlanPricesAt returns the plan's prices that take part at `at`, each
-	// with its version in force then, in claim order (domain.ClaimOrder) per
-	// meter.
-	PlanPricesAt(ctx context.Context, tenantID, planID string, at time.Time) ([]domain.PlanPrice, error)
+	// PlanPricesFrom returns the plan's prices over a span from its pin to
+	// until (domain.PricesFromPin): the prices in force at the pin, each
+	// with its version then, in claim order, and each from_now version with
+	// pin < valid_from < until.
+	PlanPricesFrom(ctx context.Context, tenantID, planID string, pin, until time.Time) (domain.PricesFromPin, error)
 	// LatestPricesTx returns every price of the plan, removed ones
 	// included, each with its latest version, on the caller's transaction.
 	LatestPricesTx(ctx context.Context, tx *sql.Tx, planID string) ([]domain.PlanPriceLatest, error)

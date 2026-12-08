@@ -70,8 +70,8 @@ func (a *pricingStoreAdapter) GetMeter(ctx context.Context, tenantID, id string)
 	return a.store.GetMeter(ctx, tenantID, id)
 }
 
-func (a *pricingStoreAdapter) PlanPricesAt(ctx context.Context, tenantID, planID string, at time.Time) ([]domain.PlanPrice, error) {
-	return a.store.PlanPricesAt(ctx, tenantID, planID, at)
+func (a *pricingStoreAdapter) PlanPricesFrom(ctx context.Context, tenantID, planID string, pin, until time.Time) (domain.PricesFromPin, error) {
+	return a.store.PlanPricesFrom(ctx, tenantID, planID, pin, until)
 }
 
 // usageStoreAdapter wraps usage.PostgresStore to implement billing.UsageAggregator

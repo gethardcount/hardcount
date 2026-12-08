@@ -79,7 +79,9 @@ func newRecipeTenant(t *testing.T, db *postgres.DB, name string) *recipeTenant {
 			plan = p
 		}
 	}
-	prices, err := pricingStore.PlanPricesAt(ctx, tenantID, plan.ID, time.Now())
+	now := time.Now()
+	pp, err := pricingStore.PlanPricesFrom(ctx, tenantID, plan.ID, now, now)
+	prices := pp.AtPin
 	if plan.ID == "" || err != nil || len(prices) == 0 || slices.ContainsFunc(prices, func(p domain.PlanPrice) bool { return p.MeterID != prices[0].MeterID }) {
 		t.Fatalf("recipe plan not found or not on one meter: %+v (prices %v, %v)", plan, prices, err)
 	}

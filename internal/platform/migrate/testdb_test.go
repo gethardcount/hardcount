@@ -218,9 +218,15 @@ func fingerprint(t *testing.T, db *sql.DB) string {
 // refuse its seed, calls it before it runs the engine on that database.
 func addColumnsTheCodeReads(t *testing.T, db *sql.DB) {
 	t.Helper()
-	// 00285: every plan read selects it.
-	if _, err := db.Exec(`ALTER TABLE plans ADD COLUMN IF NOT EXISTS default_for_new_customers boolean NOT NULL DEFAULT false`); err != nil {
-		t.Fatalf("add the columns the code reads: %v", err)
+	for _, stmt := range []string{
+		// 00285: every plan read selects it.
+		`ALTER TABLE plans ADD COLUMN IF NOT EXISTS default_for_new_customers boolean NOT NULL DEFAULT false`,
+		// 00290: every read of a plan's prices for billing selects it.
+		`ALTER TABLE plan_price_versions ADD COLUMN IF NOT EXISTS from_now boolean NOT NULL DEFAULT false`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatalf("add the columns the code reads: %v", err)
+		}
 	}
 }
 

@@ -37,10 +37,11 @@ import (
 type PriceSource interface {
 	// Meter is the meter whose usage is priced.
 	Meter(ctx context.Context, tenantID, meterID string) (domain.Meter, error)
-	// PlanPrices returns the plan's prices in force at pin (the instant the
-	// plan's prices are read at for the period), each at its version in
-	// force then, in claim order (domain.ClaimOrder) per meter (ADR-130 §4).
-	PlanPrices(ctx context.Context, tenantID, planID string, pin ratePin) ([]domain.PlanPrice, error)
+	// PlanPrices returns the plan's prices over the period from its pin
+	// (domain.PricesFromPin): those in force at pin.at (the instant the
+	// plan's prices are read at for the period), in claim order, and each
+	// from_now version after it and before pin.until (ADR-130 §4).
+	PlanPrices(ctx context.Context, tenantID, planID string, pin ratePin) (domain.PricesFromPin, error)
 }
 
 // ratePin is a plan's pin: the instant a plan's prices are read at for one
@@ -48,8 +49,14 @@ type PriceSource interface {
 // window of the plan in the period, and every caller that prices the period,
 // reads the plan's prices at this one instant, so they all agree (ADR-130 §4
 // step 3, as amended 2026-10-26 and 2026-11-30).
+//
+// until is the end of the subscription's last stretch on the plan in the
+// period. A from_now version written between at and until splits the
+// windows of its meter (ADR-130 §4, amendment 2026-12-08); one written
+// later is in no window of the period. At or before at, only the pin's
+// prices are read.
 type ratePin struct {
-	at time.Time
+	at, until time.Time
 }
 
 // periodPins holds the pin of each plan of one billing period of a
@@ -150,9 +157,14 @@ func pinsOf(sub domain.Subscription, stretches []planStretch, periodStart time.T
 		if at.Before(periodStart) {
 			at = periodStart
 		}
-		if cur, ok := out.byPlan[st.planID]; !ok || at.Before(cur.at) {
-			out.byPlan[st.planID] = ratePin{at: at.UTC()}
+		cur, ok := out.byPlan[st.planID]
+		if !ok || at.Before(cur.at) {
+			cur.at = at.UTC()
 		}
+		if st.end.After(cur.until) {
+			cur.until = st.end.UTC()
+		}
+		out.byPlan[st.planID] = cur
 	}
 	return out
 }
@@ -247,13 +259,13 @@ func (p PeriodPlan) UsageWindows(planMeters map[string][]string, coverageEnds []
 }
 
 // planPrices is the PriceSource over the pricing store. It reads each plan's
-// prices at a pin (the instant a plan's prices are read at for the period)
+// prices from a pin (the instant a plan's prices are read at for the period)
 // once, and caches them for one rating: one pricing of a subscription's
-// usage. So every window of the plan, and planMetersAt, which builds the
-// windows' meters, see one price set.
+// usage. So every window and part of the plan, and planMetersAt, which
+// builds the windows' meters, see one snapshot.
 type planPrices struct {
 	pricing PricingReader
-	cache   map[planPin][]domain.PlanPrice
+	cache   map[planPin]domain.PricesFromPin
 }
 
 type planPin struct {
@@ -264,57 +276,43 @@ type planPin struct {
 // prices returns a planPrices with an empty cache. Each pricing of a
 // subscription's usage takes a new one, so it reads its own prices.
 func (e *Engine) prices() *planPrices {
-	return &planPrices{pricing: e.pricing, cache: map[planPin][]domain.PlanPrice{}}
+	return &planPrices{pricing: e.pricing, cache: map[planPin]domain.PricesFromPin{}}
 }
 
 func (p *planPrices) Meter(ctx context.Context, tenantID, meterID string) (domain.Meter, error) {
 	return p.pricing.GetMeter(ctx, tenantID, meterID)
 }
 
-func (p *planPrices) PlanPrices(ctx context.Context, tenantID, planID string, pin ratePin) ([]domain.PlanPrice, error) {
+func (p *planPrices) PlanPrices(ctx context.Context, tenantID, planID string, pin ratePin) (domain.PricesFromPin, error) {
 	k := planPin{planID: planID, pin: pin}
 	if got, ok := p.cache[k]; ok {
 		return got, nil
 	}
-	got, err := p.pricing.PlanPricesAt(ctx, tenantID, planID, pin.at)
+	got, err := p.pricing.PlanPricesFrom(ctx, tenantID, planID, pin.at, pin.until)
 	if err != nil {
-		return nil, fmt.Errorf("prices of plan %s at %s: %w", planID, pin.at.Format(time.RFC3339), err)
+		return domain.PricesFromPin{}, fmt.Errorf("prices of plan %s at %s: %w", planID, pin.at.Format(time.RFC3339), err)
 	}
 	p.cache[k] = got
 	return got, nil
 }
 
-// pricesOn is the prices of meterID among prices, in their order.
-func pricesOn(prices []domain.PlanPrice, meterID string) []domain.PlanPrice {
-	var out []domain.PlanPrice
-	for _, p := range prices {
-		if p.MeterID == meterID {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
-// planMetersAt returns, for each plan, the meters it prices at its pin in
-// pins (the instant the plan's prices are read at for the period): the
-// meters with a price in force then (ADR-130 §4 step 4). A meter whose
-// prices were all removed before the pin is not on the plan for that period,
-// and neither is a meter whose first price comes later.
+// planMetersAt returns, for each plan, the meters it prices in the period
+// (ADR-130 §4 step 4): those with a price in force at its pin in pins (the
+// instant the plan's prices are read at for the period), and those a
+// from_now version adds a price to before the subscription left the plan.
+// A meter whose prices were all removed before the pin is not on the plan
+// for that period, and neither is a meter whose first price comes later
+// for the next period.
 func planMetersAt(ctx context.Context, src PriceSource, tenantID string, plans map[string]domain.Plan, pins periodPins) (map[string][]string, error) {
 	out := make(map[string][]string, len(plans))
 	for _, planID := range slices.Sorted(maps.Keys(plans)) {
-		prices, err := src.PlanPrices(ctx, tenantID, planID, pins.of(planID))
+		pp, err := src.PlanPrices(ctx, tenantID, planID, pins.of(planID))
 		if err != nil {
 			return nil, err
 		}
-		seen := map[string]bool{}
-		for _, p := range prices {
-			if !seen[p.MeterID] {
-				seen[p.MeterID] = true
-				out[planID] = append(out[planID], p.MeterID)
-			}
+		if meters := pp.Meters(); len(meters) > 0 {
+			out[planID] = meters
 		}
-		sort.Strings(out[planID])
 	}
 	return out, nil
 }
@@ -358,10 +356,15 @@ type rateWindow struct {
 	iv      usageInterval
 }
 
-// usageReads reads one meter's usage over one window as buckets: the usage
-// each price of the meter takes, and the usage no price takes (PriceID "").
+// usageReads reads one meter's usage as buckets: the usage each price of the
+// meter takes, and the usage no price takes (PriceID "").
 type usageReads interface {
+	// windowBuckets reads a whole window.
 	windowBuckets(ctx context.Context, w rateWindow, prices []domain.PlanPrice) ([]domain.ClaimedUsage, error)
+	// partBuckets reads one part of a window (rater.readParts) per price,
+	// never in the read that covers every meter: that read would read every
+	// meter's events again for each part.
+	partBuckets(ctx context.Context, meterID string, prices []domain.PlanPrice, iv usageInterval) ([]domain.ClaimedUsage, error)
 }
 
 // catchAllOnly reports whether prices is one price that takes every event
@@ -387,6 +390,10 @@ func (w *windowUsage) windowBuckets(ctx context.Context, rw rateWindow, prices [
 	return w.claimBuckets(ctx, rw.meterID, prices, rw.iv)
 }
 
+func (w *windowUsage) partBuckets(ctx context.Context, meterID string, prices []domain.PlanPrice, iv usageInterval) ([]domain.ClaimedUsage, error) {
+	return w.claimBuckets(ctx, meterID, prices, iv)
+}
+
 // claimReads is how the previews, the live balance and customer usage read
 // a window: every meter through AggregateClaims.
 type claimReads struct {
@@ -395,7 +402,11 @@ type claimReads struct {
 }
 
 func (r claimReads) windowBuckets(ctx context.Context, w rateWindow, prices []domain.PlanPrice) ([]domain.ClaimedUsage, error) {
-	aggs, err := r.usage.AggregateClaims(ctx, r.tenantID, r.customerID, w.meterID, domain.ClaimsOf(prices), w.iv.start, w.iv.end)
+	return r.partBuckets(ctx, w.meterID, prices, w.iv)
+}
+
+func (r claimReads) partBuckets(ctx context.Context, meterID string, prices []domain.PlanPrice, iv usageInterval) ([]domain.ClaimedUsage, error) {
+	aggs, err := r.usage.AggregateClaims(ctx, r.tenantID, r.customerID, meterID, domain.ClaimsOf(prices), iv.start, iv.end)
 	if err != nil {
 		return nil, fmt.Errorf("aggregate by price: %w", err)
 	}
@@ -438,8 +449,10 @@ type rater struct {
 	tenantID string
 }
 
-// ratedBucket is one usage bucket of one window: the usage one price of the
-// meter took, or the usage no price took. It is priced, or left out because:
+// ratedBucket is one usage bucket of one window: the usage one version of a
+// price of the meter took, or the usage no price took. Its w is the window
+// with iv narrowed to the parts the version was in force. It is priced, or
+// left out because:
 //   - no price of the window's plan takes it (unpriced); or
 //   - it is below zero after corrections (negative usage events, which
 //     ingest accepts to correct earlier usage).
@@ -448,12 +461,12 @@ type ratedBucket struct {
 	meter  domain.Meter
 	agg    domain.ClaimedUsage
 	priced bool
-	price  domain.PlanPrice // in force at the plan's pin
+	price  domain.PlanPrice // the version that prices it
 	amount int64
 }
 
-// rateUsageWindows prices each window's usage buckets in order, each at its
-// plan's pin (the instant the plan's prices are read at for the period).
+// rateUsageWindows prices each window's usage buckets in order, each part
+// of a window at the versions in force at its start (readParts, rateParts).
 //
 // It returns the buckets in order. On a failure it also returns the buckets
 // before the failure, so the period close and the cancel log what they left
@@ -473,39 +486,195 @@ func (r rater) rateUsageWindows(ctx context.Context, windows []rateWindow) ([]ra
 			}
 			meters[w.meterID] = meter
 		}
-		pin := r.pins.of(w.planID)
-		all, err := r.prices.PlanPrices(ctx, r.tenantID, w.planID, pin)
+		pp, err := r.prices.PlanPrices(ctx, r.tenantID, w.planID, r.pins.of(w.planID))
 		if err != nil {
 			return out, r.site.fail(w, err)
 		}
-		prices := pricesOn(all, w.meterID)
-		aggs, err := r.reads.windowBuckets(ctx, w, prices)
+		parts, err := r.readParts(ctx, w, pp)
 		if err != nil {
 			if r.site.cancel {
 				err = fmt.Errorf("cancel: %w", err)
 			}
 			return out, r.site.fail(w, err)
 		}
-		byID := make(map[string]domain.PlanPrice, len(prices))
-		for _, p := range prices {
-			byID[p.ID] = p
-		}
-		for _, agg := range aggs {
-			b, ok, err := r.rateBucket(w, meter, byID, agg)
-			if err != nil {
-				return out, r.site.fail(w, err)
-			}
-			if ok {
-				out = append(out, b)
-			}
+		buckets, err := r.rateParts(w, meter, parts)
+		out = append(out, buckets...)
+		if err != nil {
+			return out, r.site.fail(w, err)
 		}
 	}
 	return out, nil
 }
 
-// rateBucket prices one bucket of window w with prices, the prices of w's
-// plan at its pin. ok is false for an empty bucket.
-func (r rater) rateBucket(w rateWindow, meter domain.Meter, prices map[string]domain.PlanPrice, agg domain.ClaimedUsage) (ratedBucket, bool, error) {
+// part is a span of a window priced by one set of versions: the prices of
+// the window's meter in force at its start (PricesFromPin.PricesAt), and the
+// usage each took.
+type part struct {
+	iv     usageInterval
+	prices []domain.PlanPrice
+	aggs   []domain.ClaimedUsage
+}
+
+// readParts splits window w at the from_now versions of its meter's prices
+// (PricesFromPin.PartStarts) and reads each part's buckets. A part in which
+// the plan has no price on the meter is not read: the plan does not bill
+// the meter then. A window with no from_now version inside it is one part,
+// read whole (windowBuckets), so its reads do not change.
+func (r rater) readParts(ctx context.Context, w rateWindow, pp domain.PricesFromPin) ([]part, error) {
+	starts := append([]time.Time{w.iv.start}, pp.PartStarts(w.meterID, w.iv.start, w.iv.end)...)
+	var out []part
+	for i, at := range starts {
+		iv := usageInterval{start: at, end: w.iv.end}
+		if i+1 < len(starts) {
+			iv.end = starts[i+1]
+		}
+		prices := pp.PricesAt(w.meterID, at)
+		if len(prices) == 0 {
+			continue
+		}
+		var aggs []domain.ClaimedUsage
+		var err error
+		if iv == w.iv {
+			aggs, err = r.reads.windowBuckets(ctx, w, prices)
+		} else {
+			aggs, err = r.reads.partBuckets(ctx, w.meterID, prices, iv)
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, part{iv: iv, prices: prices, aggs: aggs})
+	}
+	return out, nil
+}
+
+// rateParts prices the buckets of window w's parts (ADR-130 amendment
+// 2026-12-08):
+//   - Each price's quantity per part goes through takeNegatives, so the
+//     quantity it bills over its parts is max(0, its net), as with one part.
+//   - Each version bills one line over the parts it was in force, priced
+//     and rounded once. So a price no from_now version changed keeps one
+//     line, and a window of one part bills each bucket as it was read.
+//   - The usage no price took is added over the parts into one bucket.
+//
+// Buckets come in the order their prices were first read, versions in
+// time order, the usage no price took last.
+func (r rater) rateParts(w rateWindow, meter domain.Meter, parts []part) ([]ratedBucket, error) {
+	if len(parts) == 0 {
+		return nil, nil
+	}
+	var order []string
+	qty := map[string][]decimal.Decimal{} // price → quantity per part
+	for k, pt := range parts {
+		for _, agg := range pt.aggs {
+			if agg.PriceID != "" && !slices.ContainsFunc(pt.prices, func(p domain.PlanPrice) bool { return p.ID == agg.PriceID }) {
+				return nil, fmt.Errorf("usage of meter %s is claimed by price %s, which plan %s does not have in force then", w.meterID, agg.PriceID, w.planID)
+			}
+			q, ok := qty[agg.PriceID]
+			if !ok {
+				q = make([]decimal.Decimal, len(parts))
+				qty[agg.PriceID] = q
+				if agg.PriceID != "" {
+					order = append(order, agg.PriceID)
+				}
+			}
+			q[k] = q[k].Add(agg.Quantity)
+		}
+	}
+	var out []ratedBucket
+	add := func(iv usageInterval, price domain.PlanPrice, agg domain.ClaimedUsage) error {
+		b, ok, err := r.rateBucket(rateWindow{planID: w.planID, meterID: w.meterID, iv: iv}, meter, price, agg)
+		if ok {
+			out = append(out, b)
+		}
+		return err
+	}
+	for _, id := range order {
+		var runs []versionRun
+		var q []decimal.Decimal
+		for k, pt := range parts {
+			i := slices.IndexFunc(pt.prices, func(p domain.PlanPrice) bool { return p.ID == id })
+			if i < 0 {
+				continue
+			}
+			q = append(q, qty[id][k])
+			if n := len(runs); n > 0 && runs[n-1].price.VersionID == pt.prices[i].VersionID && runs[n-1].iv.end.Equal(pt.iv.start) {
+				runs[n-1].iv.end = pt.iv.end
+				runs[n-1].parts++
+				continue
+			}
+			runs = append(runs, versionRun{price: pt.prices[i], iv: pt.iv, parts: 1})
+		}
+		total := takeNegatives(q)
+		if total.IsNegative() {
+			if err := add(usageInterval{runs[0].iv.start, runs[len(runs)-1].iv.end}, domain.PlanPrice{}, domain.ClaimedUsage{PriceID: id, Quantity: total}); err != nil {
+				return out, err
+			}
+			continue
+		}
+		// q holds the price's parts in run order: each run takes its own.
+		for _, run := range runs {
+			sum := decimal.Zero
+			for _, v := range q[:run.parts] {
+				sum = sum.Add(v)
+			}
+			q = q[run.parts:]
+			if err := add(run.iv, run.price, domain.ClaimedUsage{PriceID: id, Quantity: sum}); err != nil {
+				return out, err
+			}
+		}
+	}
+	if q, ok := qty[""]; ok {
+		total := decimal.Zero
+		for _, v := range q {
+			total = total.Add(v)
+		}
+		if err := add(usageInterval{parts[0].iv.start, parts[len(parts)-1].iv.end}, domain.PlanPrice{}, domain.ClaimedUsage{Quantity: total}); err != nil {
+			return out, err
+		}
+	}
+	return out, nil
+}
+
+// versionRun is the parts of a window, in a row, in which one version of a
+// price was in force: the span iv and how many parts it covers.
+type versionRun struct {
+	price domain.PlanPrice
+	iv    usageInterval
+	parts int
+}
+
+// takeNegatives moves corrections between one price's quantities in its
+// parts, in time order, and returns their total. A part below zero
+// (corrections larger than its usage) takes from the same price's nearest
+// earlier part, then its nearest later one, until it is at zero. The total is unchanged, so when it
+// is not below zero no part is left below zero, and the price bills its net
+// over the window, as with no part; only the rates of the parts differ.
+func takeNegatives(q []decimal.Decimal) decimal.Decimal {
+	take := func(i, j int) {
+		if !q[j].IsPositive() {
+			return
+		}
+		m := decimal.Min(q[j], q[i].Neg())
+		q[j], q[i] = q[j].Sub(m), q[i].Add(m)
+	}
+	total := decimal.Zero
+	for _, v := range q {
+		total = total.Add(v)
+	}
+	for i := range q {
+		for j := i - 1; j >= 0 && q[i].IsNegative(); j-- {
+			take(i, j)
+		}
+		for j := i + 1; j < len(q) && q[i].IsNegative(); j++ {
+			take(i, j)
+		}
+	}
+	return total
+}
+
+// rateBucket prices one bucket of window w at price, the version that took
+// it (unused for the usage no price took). ok is false for an empty bucket.
+func (r rater) rateBucket(w rateWindow, meter domain.Meter, price domain.PlanPrice, agg domain.ClaimedUsage) (ratedBucket, bool, error) {
 	qty := agg.Quantity
 	if qty.IsZero() {
 		return ratedBucket{}, false, nil
@@ -521,10 +690,6 @@ func (r rater) rateBucket(w rateWindow, meter domain.Meter, prices map[string]do
 	// (ADR-130 §4 step 7).
 	if agg.PriceID == "" {
 		return b, true, nil
-	}
-	price, ok := prices[agg.PriceID]
-	if !ok {
-		return ratedBucket{}, false, fmt.Errorf("usage of meter %s is claimed by price %s, which plan %s does not have at its pin", w.meterID, agg.PriceID, w.planID)
 	}
 	amount, err := domain.ComputeAmountCents(price.PriceShape, qty)
 	if err != nil {

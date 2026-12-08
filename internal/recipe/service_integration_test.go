@@ -341,8 +341,9 @@ func TestService_Instantiate_GeneratesFreshPlanOnCollision(t *testing.T) {
 	if recipePlan.Code != "ai_api_pro_2" {
 		t.Errorf("generated plan code: got %q, want ai_api_pro_2 (uniquified, incumbent never renamed)", recipePlan.Code)
 	}
-	if prices, err := f.pricingSvc.PlanPricesAt(ctx, tenantID, recipePlan.ID, time.Now()); err != nil || len(prices) == 0 {
-		t.Errorf("generated plan must price the tokens meter — else usage silently bills $0 (prices %v, %v)", prices, err)
+	now := time.Now()
+	if pp, err := f.pricingSvc.PlanPricesFrom(ctx, tenantID, recipePlan.ID, now, now); err != nil || len(pp.AtPin) == 0 {
+		t.Errorf("generated plan must price the tokens meter — else usage silently bills $0 (prices %v, %v)", pp.AtPin, err)
 	}
 
 	// The operator's plan is untouched.
@@ -353,8 +354,8 @@ func TestService_Instantiate_GeneratesFreshPlanOnCollision(t *testing.T) {
 	if got.Code != "ai_api_pro" || got.Name != "Operator Pro" {
 		t.Errorf("operator's plan was mutated: code=%s name=%s, want ai_api_pro/Operator Pro (never touched)", got.Code, got.Name)
 	}
-	if prices, err := f.pricingSvc.PlanPricesAt(ctx, tenantID, pre.ID, time.Now()); err != nil || len(prices) != 0 {
-		t.Errorf("operator's plan gained prices: %v, %v", prices, err)
+	if pp, err := f.pricingSvc.PlanPricesFrom(ctx, tenantID, pre.ID, now, now); err != nil || len(pp.AtPin) != 0 {
+		t.Errorf("operator's plan gained prices: %v, %v", pp.AtPin, err)
 	}
 }
 

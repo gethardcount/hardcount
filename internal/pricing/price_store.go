@@ -36,13 +36,16 @@ import (
 // 3). A version is in force at the pin when valid_from <= pin, and the
 // latest such version wins. A price whose winning version is a removal takes
 // no part.
+//
+// A from_now version (ADR-130 §4, amendment 2026-12-08) also counts inside
+// the period, from its valid_from. It splits its meter's windows into parts,
+// and a part is priced by the versions in force at its start: valid_from <=
+// pin, or from_now and valid_from <= the part's start (the part rule,
+// domain.PricesFromPin.PricesAt). PlanPricesFrom reads what the rule needs
+// in one snapshot.
 
-// versionInForce is the price version in force at $2, from the version list
-// of p.
-var versionInForce = versionInForceAt("$2")
-
-// versionInForceAt is versionInForce with the instant given as an SQL
-// expression.
+// versionInForceAt is the price version in force at an instant given as an
+// SQL expression, from the version list of p.
 func versionInForceAt(at string) string {
 	return `
 	SELECT v.id, v.removed, v.unit_amount_cents, v.created_at
@@ -72,7 +75,9 @@ type priceRow struct {
 	removed   bool
 }
 
-func scanPriceRow(row rowScanner) (priceRow, error) {
+// scanPriceRow scans a price and one of its versions (priceIdentityColumns,
+// then versionColumns), then any extra columns into extra.
+func scanPriceRow(row rowScanner, extra ...any) (priceRow, error) {
 	var (
 		r         priceRow
 		match     []byte
@@ -81,8 +86,8 @@ func scanPriceRow(row rowScanner) (priceRow, error) {
 		unit      decimal.NullDecimal
 		updated   sql.NullTime
 	)
-	err := row.Scan(&r.price.ID, &r.price.TenantID, &r.price.PlanID, &r.price.MeterID, &match, &r.price.CreatedAt,
-		&versionID, &removed, &unit, &updated)
+	err := row.Scan(append([]any{&r.price.ID, &r.price.TenantID, &r.price.PlanID, &r.price.MeterID, &match, &r.price.CreatedAt,
+		&versionID, &removed, &unit, &updated}, extra...)...)
 	if err == sql.ErrNoRows {
 		return priceRow{}, errs.ErrNotFound
 	}
@@ -98,6 +103,7 @@ func scanPriceRow(row rowScanner) (priceRow, error) {
 	// A price is written with its first version on one transaction, so a
 	// price with none is not one any reader may bill.
 	r.versionID = versionID.String
+	r.price.VersionID = versionID.String
 	r.removed = !versionID.Valid || removed.Bool
 	r.price.UpdatedAt = updated.Time
 	if r.removed {
@@ -120,31 +126,60 @@ func scanPriceRows(rows *sql.Rows) ([]priceRow, error) {
 	return out, rows.Err()
 }
 
-// PlanPricesAt returns the plan's prices taking part at `at`, in claim order
-// per meter.
-func (s *PostgresStore) PlanPricesAt(ctx context.Context, tenantID, planID string, at time.Time) ([]domain.PlanPrice, error) {
+// PlanPricesFrom returns the plan's prices over a span from its pin to
+// until, from one snapshot (domain.PricesFromPin): the prices in force at
+// the pin, in claim order, and each from_now version with pin < valid_from
+// < until, in valid_from order. With until at or before the pin, it is the
+// prices at the pin alone.
+func (s *PostgresStore) PlanPricesFrom(ctx context.Context, tenantID, planID string, pin, until time.Time) (domain.PricesFromPin, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
-		return nil, err
+		return domain.PricesFromPin{}, err
 	}
 	defer postgres.Rollback(tx)
+	// The first branch is the version in force at the pin (versionInForceAt),
+	// with no from_now_at: a version on a plan no one has used is at
+	// '-infinity', which time.Time cannot hold. The second is each from_now
+	// version after the pin. A price whose version at the pin is a removal
+	// takes no part there; a from_now removal is kept, since it ends a price
+	// inside the span.
 	rows, err := tx.QueryContext(ctx, `
-		SELECT `+priceIdentityColumns+`, `+versionColumns+`
+		SELECT `+priceIdentityColumns+`, `+versionColumns+`, v.from_now_at
 		FROM plan_prices p
-		CROSS JOIN LATERAL (`+versionInForce+`) v
-		WHERE p.plan_id = $1 AND NOT v.removed`, planID, at)
+		CROSS JOIN LATERAL (
+			(SELECT v.id, v.removed, v.unit_amount_cents, v.created_at, NULL::timestamptz AS from_now_at
+			 FROM plan_price_versions v
+			 WHERE v.price_id = p.id AND v.valid_from <= $2
+			 ORDER BY v.valid_from DESC
+			 LIMIT 1)
+			UNION ALL
+			SELECT v.id, v.removed, v.unit_amount_cents, v.created_at, v.valid_from
+			FROM plan_price_versions v
+			WHERE v.price_id = p.id AND v.from_now AND v.valid_from > $2 AND v.valid_from < $3
+		) v
+		WHERE p.plan_id = $1 AND NOT (v.from_now_at IS NULL AND v.removed)
+		ORDER BY v.from_now_at NULLS FIRST, p.id`, planID, pin, until)
 	if err != nil {
-		return nil, fmt.Errorf("read prices of plan %s: %w", planID, err)
+		return domain.PricesFromPin{}, fmt.Errorf("read prices of plan %s: %w", planID, err)
 	}
-	found, err := scanPriceRows(rows)
-	if err != nil {
-		return nil, fmt.Errorf("read prices of plan %s: %w", planID, err)
+	defer func() { _ = rows.Close() }()
+	var out domain.PricesFromPin
+	for rows.Next() {
+		var fromNowAt sql.NullTime
+		r, err := scanPriceRow(rows, &fromNowAt)
+		if err != nil {
+			return domain.PricesFromPin{}, fmt.Errorf("read prices of plan %s: %w", planID, err)
+		}
+		if !fromNowAt.Valid {
+			out.AtPin = append(out.AtPin, r.price)
+			continue
+		}
+		out.FromNow = append(out.FromNow, domain.PriceVersion{PlanPrice: r.price, ValidFrom: fromNowAt.Time, Removed: r.removed})
 	}
-	out := make([]domain.PlanPrice, 0, len(found))
-	for _, r := range found {
-		out = append(out, r.price)
+	if err := rows.Err(); err != nil {
+		return domain.PricesFromPin{}, fmt.Errorf("read prices of plan %s: %w", planID, err)
 	}
-	domain.ClaimOrder(out)
+	domain.ClaimOrder(out.AtPin)
 	return out, nil
 }
 
@@ -164,7 +199,7 @@ type PriceMatch struct {
 // PinPrices is one pin's answer to PriceMatchesAt.
 type PinPrices struct {
 	// Matches is the meter and dimension_match of every price the plan has
-	// taking part at the pin (the prices of PlanPricesAt).
+	// taking part at the pin (the prices of PlanPricesFrom at the pin).
 	Matches []PriceMatch
 	// Passed: the pin had passed when the prices were read, so a price saved
 	// after the read is not in force at it (a used plan's version takes
@@ -174,8 +209,8 @@ type PinPrices struct {
 }
 
 // PriceMatchesAt returns, for each pin, the meter and dimension_match of
-// every price its plan has taking part then (the prices of PlanPricesAt),
-// and whether the pin had passed, in one transaction. Ingest reads every
+// every price its plan has taking part then (the prices of PlanPricesFrom
+// at the pin), and whether the pin had passed, in one transaction. Ingest reads every
 // open period's pins once per customer per request, before it writes, and
 // matches each event's labels against them in Go (usage.takes). A pin has
 // passed when it is before the transaction's start.
@@ -432,6 +467,7 @@ func (s *PostgresStore) writeOneTx(ctx context.Context, tx *sql.Tx, tenantID, pl
 	out.Price = target.price
 	out.Price.PriceShape = shape
 	out.Price.UpdatedAt = v.createdAt
+	out.Price.VersionID = v.id
 	return out, nil
 }
 
@@ -526,7 +562,8 @@ func insertPriceTx(ctx context.Context, tx *sql.Tx, tenantID, planID, meterID st
 // at once, so no older version may stay in force at an earlier pin: a price
 // removed while the plan was used would otherwise still take events at those
 // pins, beside a price added now that ties with it. No period of the plan
-// has been priced, so nothing billed read the versions it drops.
+// has been priced, so nothing billed read the versions it drops. A version
+// it keeps loses from_now: from the beginning of time, it counts everywhere.
 func settleNeverUsedTx(ctx context.Context, tx *sql.Tx, planID string) error {
 	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM plan_price_versions v
@@ -537,7 +574,7 @@ func settleNeverUsedTx(ctx context.Context, tx *sql.Tx, planID string) error {
 		return fmt.Errorf("drop the older price versions of plan %s: %w", planID, err)
 	}
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE plan_price_versions v SET valid_from = '-infinity'
+		UPDATE plan_price_versions v SET valid_from = '-infinity', from_now = false
 		FROM plan_prices p
 		WHERE p.id = v.price_id AND p.plan_id = $1 AND v.valid_from <> '-infinity'`,
 		planID); err != nil {
@@ -635,6 +672,7 @@ func (s *PostgresStore) WritePricesTx(ctx context.Context, tx *sql.Tx, planID st
 		}
 		p.PriceShape = ch.Shape
 		p.UpdatedAt = v.createdAt
+		p.VersionID = v.id
 		byMeter[ch.MeterID] = append(byMeter[ch.MeterID], priceRow{price: p})
 		out = append(out, p)
 	}

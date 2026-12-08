@@ -17,12 +17,12 @@ import (
 )
 
 // PriceMatchesAt, ingest's one read of every open period's pins, answers
-// each pin with the meter and dimension_match of every price of PlanPricesAt
+// each pin with the meter and dimension_match of every price of PlanPricesFrom
 // at that pin. Each pin also says whether it had passed: whether it is
 // before now.
 //
 // Mutation: answer every pin passed → the future pin passes.
-func TestPostgresStore_PriceMatchesAtMatchesPlanPricesAt(t *testing.T) {
+func TestPostgresStore_PriceMatchesAtMatchesPlanPricesFrom(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	store := pricing.NewPostgresStore(db)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -93,10 +93,11 @@ func TestPostgresStore_PriceMatchesAtMatchesPlanPricesAt(t *testing.T) {
 		return meterID + string(b)
 	}
 	for i, pin := range pins {
-		one, err := store.PlanPricesAt(ctx, tenantID, pin.PlanID, pin.At)
+		pp, err := store.PlanPricesFrom(ctx, tenantID, pin.PlanID, pin.At, pin.At)
 		if err != nil {
-			t.Fatalf("PlanPricesAt: %v", err)
+			t.Fatalf("PlanPricesFrom: %v", err)
 		}
+		one := pp.AtPin
 		var single, g []string
 		for _, p := range one {
 			single = append(single, key(p.MeterID, p.DimensionMatch))
@@ -112,7 +113,7 @@ func TestPostgresStore_PriceMatchesAtMatchesPlanPricesAt(t *testing.T) {
 		w := slices.Clone(want[i])
 		slices.Sort(w)
 		if fmt.Sprint(g) != fmt.Sprint(single) || fmt.Sprint(g) != fmt.Sprint(w) {
-			t.Errorf("pin %d %+v: PriceMatchesAt %v, PlanPricesAt %v, want %v", i, pin, g, single, w)
+			t.Errorf("pin %d %+v: PriceMatchesAt %v, PlanPricesFrom %v, want %v", i, pin, g, single, w)
 		}
 	}
 }
