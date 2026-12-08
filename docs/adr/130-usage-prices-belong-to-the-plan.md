@@ -1,7 +1,7 @@
 # ADR-130: Usage prices belong to the plan, and a price edit applies from each subscriber's next period
 
 **Date:** 2026-10-23
-**Status:** Accepted (product owner, 2026-10-23). PR-0b (#1367) shipped the plan step of the lock order (section 8). PR-1 (#1373) shipped the one rater. PR-2 (#1376) shipped section 2, one aggregation per meter; #1379 amended it on 2026-10-24 (held rows do not fix the aggregation). PR-3 (#1381) shipped section 3, price shapes and units. PR-4 (#1386) shipped sections 1, 4 to 11 and 14 to 16: prices on the plan, the edit rule for usage prices, overrides, test clocks, the rest of the lock order, windows, customer usage, currency, `base_bill_timing` and the API; recipes installed through a parser that turned the old YAML into plan prices. PR-4b (#1388) amended section 4 step 3 on 2026-10-26: each plan of a period is priced where the subscription first joined it in the period. PR-5 (#1389) shipped the recipe part of section 15: a recipe file holds only meters and plans with their prices, and an install creates no dunning policy or webhook endpoint. PR-6 (#1390) shipped section 12, with D07 folded in: the answer that writes an event carries a `billing_status` when Hardcount finds a reason the event is not billed, what Hardcount found then and not a promise (ADR-120 amendment 2026-10-27), and one unbilled counter. PR-7, the base fee next-period rule, was cut from v0.9.0 on 2026-10-27 (section 5): the base fee stays locked while the plan is used (amended 2026-11-30). Not built yet: the polish of PR-8, before the v0.9.0 tag. Each rule below names the PR that brings it. Amended 2026-11-29: the item changes in the middle of a period are removed ([amendment](#amendment-2026-11-29-item-changes-in-the-middle-of-a-period-are-removed)). Amended 2026-11-30: billing thresholds are removed ([amendment](#amendment-2026-11-30-no-threshold-invoice-to-continue-or-to-read)). Amended 2026-11-30 (later): a subscription holds one plan, so a plan is pinned at the period start, the subscription's start or its first stretch ([amendment](#amendment-2026-11-30-a-subscription-holds-one-plan)). Amended 2026-12-01: a meter sums its events, and section 2's other aggregations are gone ([amendment](#amendment-2026-12-01-a-meter-sums-its-events)). Amended 2026-12-06: a plan has no base fee, so section 5's base fee rows and section 14 are gone ([amendment](#amendment-2026-12-06-a-plan-has-no-base-fee)). Amended 2026-12-07: customer price overrides are removed, so section 6 is gone ([amendment](#amendment-2026-12-07-customer-price-overrides-are-removed)). Amended 2026-12-07 (later): graduated and package prices are removed: a price has only its rate, `unit_amount_cents`, and no `mode` ([amendment](#amendment-2026-12-07-graduated-and-package-prices-are-removed)). Amended 2026-12-07 (third): a customer has one plan, so the meter-overlap and one-subscription-per-plan checks are gone ([amendment](#amendment-2026-12-07-a-customer-has-one-plan)). Amended 2026-12-08: an update from a price list writes its versions from one instant ([amendment](#amendment-2026-12-08-an-update-from-a-price-list-writes-its-versions-from-one-instant)). Amended 2026-12-08 ([ADR-012](012-day-grade-calendar-billing.md#amendment-2026-12-08-a-floor-counts-the-meters-the-other-subscription-billed)): a usage floor counts the meters the plan priced at the other subscription's pin, not every meter it has ever priced.
+**Status:** Accepted (product owner, 2026-10-23). PR-0b (#1367) shipped the plan step of the lock order (section 8). PR-1 (#1373) shipped the one rater. PR-2 (#1376) shipped section 2, one aggregation per meter; #1379 amended it on 2026-10-24 (held rows do not fix the aggregation). PR-3 (#1381) shipped section 3, price shapes and units. PR-4 (#1386) shipped sections 1, 4 to 11 and 14 to 16: prices on the plan, the edit rule for usage prices, overrides, test clocks, the rest of the lock order, windows, customer usage, currency, `base_bill_timing` and the API; recipes installed through a parser that turned the old YAML into plan prices. PR-4b (#1388) amended section 4 step 3 on 2026-10-26: each plan of a period is priced where the subscription first joined it in the period. PR-5 (#1389) shipped the recipe part of section 15: a recipe file holds only meters and plans with their prices, and an install creates no dunning policy or webhook endpoint. PR-6 (#1390) shipped section 12, with D07 folded in: the answer that writes an event carries a `billing_status` when Hardcount finds a reason the event is not billed, what Hardcount found then and not a promise (ADR-120 amendment 2026-10-27), and one unbilled counter. PR-7, the base fee next-period rule, was cut from v0.9.0 on 2026-10-27 (section 5): the base fee stays locked while the plan is used (amended 2026-11-30). Not built yet: the polish of PR-8, before the v0.9.0 tag. Each rule below names the PR that brings it. Amended 2026-11-29: the item changes in the middle of a period are removed ([amendment](#amendment-2026-11-29-item-changes-in-the-middle-of-a-period-are-removed)). Amended 2026-11-30: billing thresholds are removed ([amendment](#amendment-2026-11-30-no-threshold-invoice-to-continue-or-to-read)). Amended 2026-11-30 (later): a subscription holds one plan, so a plan is pinned at the period start, the subscription's start or its first stretch ([amendment](#amendment-2026-11-30-a-subscription-holds-one-plan)). Amended 2026-12-01: a meter sums its events, and section 2's other aggregations are gone ([amendment](#amendment-2026-12-01-a-meter-sums-its-events)). Amended 2026-12-06: a plan has no base fee, so section 5's base fee rows and section 14 are gone ([amendment](#amendment-2026-12-06-a-plan-has-no-base-fee)). Amended 2026-12-07: customer price overrides are removed, so section 6 is gone ([amendment](#amendment-2026-12-07-customer-price-overrides-are-removed)). Amended 2026-12-07 (later): graduated and package prices are removed: a price has only its rate, `unit_amount_cents`, and no `mode` ([amendment](#amendment-2026-12-07-graduated-and-package-prices-are-removed)). Amended 2026-12-07 (third): a customer has one plan, so the meter-overlap and one-subscription-per-plan checks are gone ([amendment](#amendment-2026-12-07-a-customer-has-one-plan)). Amended 2026-12-08: an update from a price list writes its versions from one instant ([amendment](#amendment-2026-12-08-an-update-from-a-price-list-writes-its-versions-from-one-instant)). Amended 2026-12-08 ([ADR-012](012-day-grade-calendar-billing.md#amendment-2026-12-08-a-floor-counts-the-meters-the-other-subscription-billed)): a usage floor counts the meters the plan priced at the other subscription's pin, not every meter it has ever priced. Amended 2026-12-08 (later): a price version can count from now, inside the running period; the readers of a period are built, the write is not yet ([amendment](#amendment-2026-12-08-a-price-version-can-count-from-now)).
 
 ## Summary
 
@@ -573,7 +573,10 @@ lock with the rule tables.
   subscription's windows are clipped to it and priced at its current
   period's pin. Past periods are not priced at their own pins. Nothing
   bills from this read. (Amended 2026-10-26: each plan is priced at its pin
-  of the current period, section 4.)
+  of the current period, section 4. Amended 2026-12-08: a `from_now`
+  version inside the current period splits the window there, so usage
+  before the period start takes the pin's version and usage inside it the
+  version of its part; [amendment](#amendment-2026-12-08-a-price-version-can-count-from-now).)
 - Margin reads the explicit-window estimate and attributes revenue by the
   winning price's `dimension_match.model`.
 - The public cost dashboard reads the current period: exact.
@@ -1133,3 +1136,51 @@ part of the update. The commit straddle of section 7 then lasts the whole
 update, not milliseconds: a period that starts while it runs gets the new
 prices, and its events ingested meanwhile can carry a wrong `no_price` or
 `not_on_plan` flag (section 12). A hand write is unchanged: one version, one wall time.
+
+## Amendment 2026-12-08: a price version can count from now
+
+A price version marked `from_now` (migration 00290) counts from its
+`valid_from` inside the periods already running, not only from each
+subscription's next period. This amendment records how every reader of a
+period bills such a version. The write that marks one comes later, with
+its wire name; until then nothing sets the flag, and every bill is as
+before.
+
+- **Parts.** A `from_now` version splits the windows of its own meter at
+  its `valid_from`. Each span between two splits is a part. Other meters
+  keep their windows, their reads and their lines.
+- **The part rule.** A part is priced by each price's latest version that
+  is in force at the pin (`valid_from` <= pin, section 4 step 4), or is
+  `from_now` with `valid_from` <= the part's start. Claim order (steps 5
+  and 6) runs per part, so a price added from now takes its events from
+  then. A `next_period` version written in the period is in no part of it,
+  also beside a `from_now` one.
+- **The meters of a plan** in a period are those with a price in force at
+  the pin, and those a `from_now` version adds a price to before the
+  subscription left the plan. A part in which the plan has no price on the
+  meter is not read. So a meter first priced from now bills from the
+  change. One whose prices are all removed from now bills nothing after
+  it. Neither is `no_price` usage (section 12).
+- **One line per version.** Each version bills one invoice line over the
+  parts it is in force, its quantity added before rounding. A price no
+  `from_now` version changed keeps one line. With rates A, then B, then A,
+  the two A spans are two lines, so no two lines of a price overlap.
+- **Corrections.** A part below zero after corrections takes from the same
+  price's nearest earlier part, then its nearest later one. So the quantity
+  a price bills over its parts is its net, or 0 when the net is below zero,
+  as without parts; only the rates of the parts differ.
+- **Every reader** goes through the one rater, so the period close, the
+  cancel and final bills, the previews, the live balance and customer
+  usage split alike. An estimate over a chosen window (section 10) applies
+  the rule at the current period's pin.
+- **One snapshot.** A rating reads each plan once: the prices in force at
+  its pin and every `from_now` version after it, up to the end of the
+  subscription's last stretch on the plan in the period. A version written
+  after that end is in no window of the period.
+- **A plan no one has used** puts every version from the beginning of time
+  (section 5) and clears `from_now` there: such a version counts
+  everywhere.
+- **Not yet:** the write itself, and the usage floor with parts. Ingest's
+  `billing_status` and the gate's marks do not follow a version's time yet.
+  The close does not yet prove its prices against a `from_now` write that
+  commits while it prices.

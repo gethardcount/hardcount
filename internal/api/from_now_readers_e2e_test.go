@@ -17,9 +17,9 @@ import (
 // images from the 10th only, 4 × 5¢. No write sets from_now yet, so the
 // versions are written with SQL.
 //
-// Mutations: price every part at the pin, and calls bill 50¢ in one line
-// and images nothing; open a meter first priced from now at the window
-// start, and the 7 images before the 10th are billed.
+// Mutations: split no window, and calls bill 50¢ in one line and images
+// nothing; count a from_now version from the window start, and calls bill
+// 150¢ in one line and the 7 images before the 10th are billed.
 func TestFromNow_EveryReaderBillsEachPartAtItsVersion(t *testing.T) {
 	r := newLagRig(t)
 	change := lagP0.AddDate(0, 0, 9) // Apr 10

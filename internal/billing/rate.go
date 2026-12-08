@@ -517,9 +517,9 @@ type part struct {
 
 // readParts splits window w at the from_now versions of its meter's prices
 // (PricesFromPin.PartStarts) and reads each part's buckets. A part in which
-// the plan prices the meter with no version is not read: the plan does not
-// bill the meter then. A window with no from_now version inside it is one
-// part, read with today's read (windowBuckets).
+// the plan has no price on the meter is not read: the plan does not bill
+// the meter then. A window with no from_now version inside it is one part,
+// read whole (windowBuckets), so its reads do not change.
 func (r rater) readParts(ctx context.Context, w rateWindow, pp domain.PricesFromPin) ([]part, error) {
 	starts := append([]time.Time{w.iv.start}, pp.PartStarts(w.meterID, w.iv.start, w.iv.end)...)
 	var out []part
@@ -547,13 +547,13 @@ func (r rater) readParts(ctx context.Context, w rateWindow, pp domain.PricesFrom
 	return out, nil
 }
 
-// rateParts prices the buckets of window w's parts:
-//   - Each price's quantity per part goes through takeNegatives (rule 2),
-//     so the quantity it bills over its parts is max(0, its net), as with
-//     no part.
-//   - Each version bills one line (rule 1) over the parts it was in force,
-//     priced and rounded once. So a price no from_now version changed keeps
-//     one line, and a window of one part bills what it billed before parts.
+// rateParts prices the buckets of window w's parts (ADR-130 amendment
+// 2026-12-08):
+//   - Each price's quantity per part goes through takeNegatives, so the
+//     quantity it bills over its parts is max(0, its net), as with one part.
+//   - Each version bills one line over the parts it was in force, priced
+//     and rounded once. So a price no from_now version changed keeps one
+//     line, and a window of one part bills each bucket as it was read.
 //   - The usage no price took is added over the parts into one bucket.
 //
 // Buckets come in the order their prices were first read, versions in
@@ -567,7 +567,7 @@ func (r rater) rateParts(w rateWindow, meter domain.Meter, parts []part) ([]rate
 	for k, pt := range parts {
 		for _, agg := range pt.aggs {
 			if agg.PriceID != "" && !slices.ContainsFunc(pt.prices, func(p domain.PlanPrice) bool { return p.ID == agg.PriceID }) {
-				return nil, fmt.Errorf("usage of meter %s is claimed by price %s, which plan %s does not have at its pin", w.meterID, agg.PriceID, w.planID)
+				return nil, fmt.Errorf("usage of meter %s is claimed by price %s, which plan %s does not have in force then", w.meterID, agg.PriceID, w.planID)
 			}
 			q, ok := qty[agg.PriceID]
 			if !ok {
@@ -581,8 +581,8 @@ func (r rater) rateParts(w rateWindow, meter domain.Meter, parts []part) ([]rate
 		}
 	}
 	var out []ratedBucket
-	add := func(iv usageInterval, prices map[string]domain.PlanPrice, agg domain.ClaimedUsage) error {
-		b, ok, err := r.rateBucket(rateWindow{planID: w.planID, meterID: w.meterID, iv: iv}, meter, prices, agg)
+	add := func(iv usageInterval, price domain.PlanPrice, agg domain.ClaimedUsage) error {
+		b, ok, err := r.rateBucket(rateWindow{planID: w.planID, meterID: w.meterID, iv: iv}, meter, price, agg)
 		if ok {
 			out = append(out, b)
 		}
@@ -606,18 +606,19 @@ func (r rater) rateParts(w rateWindow, meter domain.Meter, parts []part) ([]rate
 		}
 		total := takeNegatives(q)
 		if total.IsNegative() {
-			if err := add(usageInterval{runs[0].iv.start, runs[len(runs)-1].iv.end}, nil, domain.ClaimedUsage{PriceID: id, Quantity: total}); err != nil {
+			if err := add(usageInterval{runs[0].iv.start, runs[len(runs)-1].iv.end}, domain.PlanPrice{}, domain.ClaimedUsage{PriceID: id, Quantity: total}); err != nil {
 				return out, err
 			}
 			continue
 		}
+		// q holds the price's parts in run order: each run takes its own.
 		for _, run := range runs {
 			sum := decimal.Zero
 			for _, v := range q[:run.parts] {
 				sum = sum.Add(v)
 			}
 			q = q[run.parts:]
-			if err := add(run.iv, map[string]domain.PlanPrice{id: run.price}, domain.ClaimedUsage{PriceID: id, Quantity: sum}); err != nil {
+			if err := add(run.iv, run.price, domain.ClaimedUsage{PriceID: id, Quantity: sum}); err != nil {
 				return out, err
 			}
 		}
@@ -627,7 +628,7 @@ func (r rater) rateParts(w rateWindow, meter domain.Meter, parts []part) ([]rate
 		for _, v := range q {
 			total = total.Add(v)
 		}
-		if err := add(usageInterval{parts[0].iv.start, parts[len(parts)-1].iv.end}, nil, domain.ClaimedUsage{Quantity: total}); err != nil {
+		if err := add(usageInterval{parts[0].iv.start, parts[len(parts)-1].iv.end}, domain.PlanPrice{}, domain.ClaimedUsage{Quantity: total}); err != nil {
 			return out, err
 		}
 	}
@@ -642,10 +643,10 @@ type versionRun struct {
 	parts int
 }
 
-// takeNegatives applies rule 2 to one price's quantities in its parts, in
-// time order, and returns their total. A part below zero (corrections larger
-// than its usage) takes from the same price's nearest earlier part, then its
-// nearest later one, until it is at zero. The total is unchanged, so when it
+// takeNegatives moves corrections between one price's quantities in its
+// parts, in time order, and returns their total. A part below zero
+// (corrections larger than its usage) takes from the same price's nearest
+// earlier part, then its nearest later one, until it is at zero. The total is unchanged, so when it
 // is not below zero no part is left below zero, and the price bills its net
 // over the window, as with no part; only the rates of the parts differ.
 func takeNegatives(q []decimal.Decimal) decimal.Decimal {
@@ -671,9 +672,9 @@ func takeNegatives(q []decimal.Decimal) decimal.Decimal {
 	return total
 }
 
-// rateBucket prices one bucket of window w with prices, the versions of w's
-// plan that priced it. ok is false for an empty bucket.
-func (r rater) rateBucket(w rateWindow, meter domain.Meter, prices map[string]domain.PlanPrice, agg domain.ClaimedUsage) (ratedBucket, bool, error) {
+// rateBucket prices one bucket of window w at price, the version that took
+// it (unused for the usage no price took). ok is false for an empty bucket.
+func (r rater) rateBucket(w rateWindow, meter domain.Meter, price domain.PlanPrice, agg domain.ClaimedUsage) (ratedBucket, bool, error) {
 	qty := agg.Quantity
 	if qty.IsZero() {
 		return ratedBucket{}, false, nil
@@ -689,10 +690,6 @@ func (r rater) rateBucket(w rateWindow, meter domain.Meter, prices map[string]do
 	// (ADR-130 §4 step 7).
 	if agg.PriceID == "" {
 		return b, true, nil
-	}
-	price, ok := prices[agg.PriceID]
-	if !ok {
-		return ratedBucket{}, false, fmt.Errorf("usage of meter %s is claimed by price %s, which plan %s does not have at its pin", w.meterID, agg.PriceID, w.planID)
 	}
 	amount, err := domain.ComputeAmountCents(price.PriceShape, qty)
 	if err != nil {

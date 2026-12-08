@@ -140,8 +140,8 @@ func bucketText(b ratedBucket) string {
 
 // TestRateParts_BillsEachVersionItsOwnUsage: a from_now version splits its
 // meter's window at its valid_from, and each version bills one line over
-// the parts it was in force (rule 1). A correction below zero takes from
-// the same price's nearest earlier part, then the nearest later (rule 2).
+// the parts it was in force. A correction below zero takes from the same
+// price's nearest earlier part, then the nearest later.
 // Meter m2, which no version changed, keeps one read and one line.
 func TestRateParts_BillsEachVersionItsOwnUsage(t *testing.T) {
 	calls := partsPrice("calls", "v1", "m", nil, "1", 0)
@@ -167,14 +167,14 @@ func TestRateParts_BillsEachVersionItsOwnUsage(t *testing.T) {
 			},
 		},
 		{
-			name:    "rule 2: a part below zero takes from the nearest later part when no earlier one has usage",
+			name:    "a correction below zero takes from the nearest later part when no earlier one has usage",
 			atPin:   []domain.PlanPrice{calls, other},
 			fromNow: []domain.PriceVersion{fromNow(calls, "v2", partsDay(10, 0), "2")},
 			events:  []partsEvent{{meter: "m", at: partsDay(2, 0), qty: 100}, {meter: "m", at: partsDay(5, 0), qty: -120}, {meter: "m", at: partsDay(20, 0), qty: 50}},
 			want:    []string{"m calls@2 x30 = 60 [10T00, 1T00)", "m2 other@5 x7 = 35 [1T00, 1T00)"},
 		},
 		{
-			name:    "rule 2: a later part below zero takes from the earlier one first",
+			name:    "a later part below zero takes from the earlier one first",
 			atPin:   []domain.PlanPrice{calls, other},
 			fromNow: []domain.PriceVersion{fromNow(calls, "v2", partsDay(10, 0), "2")},
 			events:  []partsEvent{{meter: "m", at: partsDay(2, 0), qty: 100}, {meter: "m", at: partsDay(12, 0), qty: -60}, {meter: "m", at: partsDay(20, 0), qty: 10}},
@@ -262,7 +262,7 @@ func TestRateParts_BillsEachVersionItsOwnUsage(t *testing.T) {
 	}
 }
 
-// TestRateParts_EachPriceBillsItsNet is rule 2's invariant over 500
+// TestRateParts_EachPriceBillsItsNet checks, over 500
 // generated months of from_now changes (rate edits, adds, removals and
 // adds back) and corrections: for each price, the quantity billed over its
 // own parts is max(0, its net), the net of the events it takes at their own
