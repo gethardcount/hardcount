@@ -45,7 +45,7 @@ type RecipePlanRecord struct {
 
 // PlanPriceList names the price list a plan follows, from its record
 // (RecipePlanRecord): the list and version it last took, the markup and
-// the providers. The plan's page shows it beside Update prices.
+// the providers.
 type PlanPriceList struct {
 	Key           string          `json:"key"`
 	Version       string          `json:"version"`

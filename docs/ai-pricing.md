@@ -64,8 +64,9 @@ dimension. A LiteLLM proxy does this for you: Hardcount turns a name such as
   `context_tier`: `prompt_up_to_100k` or `prompt_over_100k`. The recipe has
   a price for each. If you price Haiku 5.5 yourself, put `context_tier` in
   every price: a price without it prices both at one rate. A provider cost
-  has no `context_tier`, so your margin on Haiku 5.5 is wrong for one of
-  the two prices ([see your margin](#see-your-margin)).
+  has no `context_tier`, so the recipe saves the price for prompts up to
+  100,000 tokens as the cost, and your margin on longer prompts reads too
+  high ([see your margin](#see-your-margin)).
 - **The prices are Anthropic's list prices, plus your markup.** On Bedrock and Google Cloud,
   a regional endpoint costs you 10% more than global for Claude 4.5 and
   later models; the recipe charges the same for both. Fast mode, US-only
@@ -104,13 +105,15 @@ its new plan:
 ```
 
 The overrides are `currency` (`USD`, `EUR` or `GBP`), `plan_name`,
-`plan_code` and `markup_percent`.
+`plan_code` and `markup_percent`. A plan in EUR or GBP takes the list's USD
+figures as amounts in its own currency: a $3.00 list price is €3.00 on a EUR
+plan.
 
 - **`markup_percent` raises every price by that percentage:** 30 makes a
   $1.00 list price $1.30. It is from 0 to 1000, and 0 when left out. Send
   a number or a string holding one, such as `30` or `"12.5"`. When the
   list price is your cost, your margin is markup ÷ (100 + markup): 30
-  gives 23.08%, not 30%.
+  gives 23.08% (`margin_bps` 2308, shown as 23.1%), not 30%.
 - **Hardcount does not round a marked-up price.** A markup that would give
   a price more than 12 decimal places is refused with 422, naming the
   price. A markup with at most two decimal places, such as `12.5` or
@@ -146,7 +149,9 @@ token pricing”, version 1.0.0, at a 30% markup, for Anthropic."
      record for it.
    - **Removed by you.**
    - **No longer in the list.**
-   - **Provider not taken:** tick the provider to add its prices.
+   - **Provider not taken:** the plan has these prices, but you did not tick
+     their provider. They stop following the list; tick the provider to keep
+     them following it.
    - **Would clash with another price:** the plan has another price for the
      same events.
 
@@ -156,23 +161,18 @@ token pricing”, version 1.0.0, at a 30% markup, for Anthropic."
    written: the dialog shows the new changes under "The preview changed".
    Check them, then click again.
 
-- **A price or cost at exactly the list's rate counts as the list's,**
-  whether the list wrote it or you typed it, and the next list change
-  updates it. The dialog counts these in one sentence, such as "3 prices and
-  2 costs already match the list and will follow it again."
+- **A price at exactly the list's rate at your markup counts as the
+  list's,** whether the list wrote it or you typed it, and the next list
+  change updates it. So does a cost at exactly the list's cost. The dialog
+  counts the ones it has not yet recorded as the list's in one sentence,
+  such as "3 prices and 2 costs already match the list and will follow it
+  again."
 - **To make a price you edited follow the list again,** type the list's
   rate (shown under **Edited by you**), then update.
-- **Your margin is not your markup.** With the list's costs and none of your
-  own, the margin report shows markup ÷ (100 + markup): a 30% markup shows
-  as 23.08%.
-- **Type the costs of calls through Bedrock, Vertex AI or Azure yourself.**
-  Those calls name another provider, so the list's costs do not cover them,
-  and the margin report hides its headline margin until you do.
-- **A plan in EUR or GBP takes the list's USD figures** as amounts in its own
-  currency: a $3.00 list price is €3.00 on a EUR plan. The headline margin
-  shows on USD plans only.
-- **Claude Haiku 5.5's cost** is its price for prompts up to 100,000 tokens,
-  since a cost has no `context_tier`.
+- **The costs it saves are the list's,** under `anthropic` and `openai`.
+  Type the costs of calls through Bedrock, Google Cloud or Azure yourself
+  ([see your margin](#see-your-margin)). Your margin is not your markup: a
+  30% markup gives 23.08%.
 
 Through the API, preview the update at a 30% markup, then make it with the
 preview's `fingerprint`:

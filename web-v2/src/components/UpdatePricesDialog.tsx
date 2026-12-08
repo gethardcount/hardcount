@@ -5,6 +5,7 @@ import { Loader2, RefreshCw } from 'lucide-react'
 
 import { api, ApiError, type Meter, type PlanDetail } from '@/lib/api'
 import type { PlanPriceList } from '@/lib/gen/schemas/planPriceList'
+import type { Recipe } from '@/lib/gen/schemas/recipe'
 import type { UpdatePricesPreview } from '@/lib/gen/schemas/updatePricesPreview'
 import type { UpdatePricesPriceLine } from '@/lib/gen/schemas/updatePricesPriceLine'
 import type { UpdatePricesCostLine } from '@/lib/gen/schemas/updatePricesCostLine'
@@ -12,10 +13,11 @@ import { getListProviderCostsQueryKey } from '@/lib/gen/queries.gen'
 import { showApiError } from '@/lib/formErrors'
 import { money, unitScale } from '@/lib/priceDisplay'
 import {
-  LEFT_ALONE_REASONS, effectiveSentence, followsListSentence, listName, providerName, providerNames, recordOnlySentence,
+  LEFT_ALONE_REASONS, count, effectiveSentence, followsListSentence, listFor, madeFromSentence, providerName, recordSentence,
 } from '@/lib/priceListUpdate'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { Callout } from '@/components/Callout'
+import { LoadError } from '@/components/LoadError'
 import { ScrollPane } from '@/components/ui/scroll-pane'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -28,48 +30,48 @@ import {
 
 // PriceListCard is the plan page's line for a plan a price list made: the
 // list, version, markup and providers it last took, and Update prices.
-export function PriceListCard({ plan, meters }: { plan: PlanDetail & { price_list: PlanPriceList }; meters: Meter[] }) {
+export function PriceListCard({ plan, list, meters }: { plan: PlanDetail; list: PlanPriceList; meters: Meter[] }) {
   const [open, setOpen] = useState(false)
   const { data: recipes } = useQuery({ queryKey: ['recipes'], queryFn: api.listRecipes, select: (r) => r.data })
-  const list = plan.price_list
+  const recipe = listFor(list.key, recipes)
   return (
     <Card className="mt-6">
       <CardContent className="flex flex-wrap items-center justify-between gap-3 py-4">
-        <p className="text-sm text-foreground">
-          Made from the price list “{listName(list.key, recipes)}”, version {list.version}, at a {list.markup_percent}% markup, for {providerNames(list.providers)}.
-        </p>
+        <p className="text-sm text-foreground">{madeFromSentence(list, recipe)}</p>
         <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
           <RefreshCw size={14} className="mr-1.5" />
           Update prices
         </Button>
       </CardContent>
-      {open && <UpdatePricesDialog plan={plan} meters={meters} onClose={() => setOpen(false)} />}
+      {open && <UpdatePricesDialog plan={plan} list={list} recipe={recipe} meters={meters} onClose={() => setOpen(false)} />}
     </Card>
   )
 }
 
-// UpdatePricesDialog previews bringing the plan up to the list in this
-// release, at the markup and providers typed, and makes exactly the preview
-// shown. A changed markup or tick previews again. When the update answers
-// price_list_changed, it previews again and says so; it never retries the
-// write by itself.
-function UpdatePricesDialog({ plan, meters, onClose }: {
-  plan: PlanDetail & { price_list: PlanPriceList }
+// A markup the server can take: a decimal from 0 to 1000.
+function isMarkup(s: string): boolean {
+  return /^\d+(\.\d+)?$/.test(s) && Number(s) <= 1000
+}
+
+// UpdatePricesDialog previews updating the plan to the list in this
+// release, at the markup and providers chosen, and applies exactly the
+// preview on screen. A changed markup or tick previews again. When the
+// update answers 409 price_list_changed, the dialog previews again and says
+// so; it never sends the update again by itself.
+function UpdatePricesDialog({ plan, list, recipe, meters, onClose }: {
+  plan: PlanDetail
+  list: PlanPriceList
+  recipe: Recipe | undefined
   meters: Meter[]
   onClose: () => void
 }) {
   const queryClient = useQueryClient()
-  const list = plan.price_list
-  const { data: recipes } = useQuery({ queryKey: ['recipes'], queryFn: api.listRecipes, select: (r) => r.data })
-  const recipe = recipes?.find(r => r.key === list.key || r.replaces?.includes(list.key))
   const allProviders = recipe?.providers ?? list.providers
-
   const [markup, setMarkup] = useState(list.markup_percent)
   const [providers, setProviders] = useState(list.providers)
-  // Set when an update found the preview had moved; cleared by a new input.
+  // Set when the update answered 409 price_list_changed; a new input clears it.
   const [moved, setMoved] = useState(false)
   const typed = markup.trim()
-  const markupOk = /^\d+(\.\d+)?$/.test(typed)
   const sentMarkup = useDebouncedValue(typed, 400)
 
   // The preview writes nothing, so it runs as a query on the inputs. The
@@ -77,13 +79,14 @@ function UpdatePricesDialog({ plan, meters, onClose }: {
   const preview = useQuery({
     queryKey: ['update-prices-preview', plan.id, sentMarkup, providers],
     queryFn: () => api.previewPlanPriceUpdate(plan.id, { markup_percent: sentMarkup, providers }),
-    enabled: /^\d+(\.\d+)?$/.test(sentMarkup) && providers.length > 0,
+    enabled: isMarkup(sentMarkup) && providers.length > 0,
     placeholderData: keepPreviousData,
     retry: false,
     gcTime: 0,
   })
   const p = preview.data
-  const err = preview.error instanceof ApiError ? preview.error : undefined
+  const err = preview.error && sentMarkup === typed ? preview.error : undefined
+  const fieldErr = err instanceof ApiError && (err.field === 'markup_percent' || err.field === 'providers') ? err : undefined
   // The preview on screen is the one for what is typed and ticked now.
   const current = !!p && !preview.isFetching && !preview.isPlaceholderData && sentMarkup === typed && !preview.error
 
@@ -107,25 +110,25 @@ function UpdatePricesDialog({ plan, meters, onClose }: {
       showApiError(e, 'Update failed')
     },
   })
+  const writing = update.isPending
 
   const setInput = (fn: () => void) => { setMoved(false); fn() }
   const toggle = (name: string, on: boolean) =>
     setInput(() => setProviders(prev => allProviders.filter(x => x === name ? on : prev.includes(x))))
-
   const unitOf = (meterId: string) => meters.find(m => m.id === meterId)?.unit ?? ''
 
   return (
-    <Dialog open onOpenChange={(o) => { if (!o) onClose() }}>
-      {/* eslint-disable-next-line no-restricted-syntax -- DialogContent scrolls as ONE box including its own close button, so a content mask would fade that button (as RecipesTab's dialog). */}
+    <Dialog open onOpenChange={(o) => { if (!o && !writing) onClose() }}>
+      {/* eslint-disable-next-line no-restricted-syntax -- DialogContent scrolls as one box with its own close button, so a content mask would fade that button. */}
       <DialogContent className="sm:max-w-2xl max-h-[85vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Update prices from the price list</DialogTitle>
           <DialogDescription>
-            What the price list “{listName(list.key, recipes)}” in this release changes on {plan.name}, at the markup and providers below. Nothing changes until you update.
+            What the price list “{recipe?.name ?? list.key}” in this release changes on {plan.name}, at the markup and providers below. Nothing changes until you update.
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex flex-wrap gap-6">
+        <fieldset disabled={writing} className="flex flex-wrap gap-6">
           <div className="w-40">
             <Label htmlFor="update-markup" className="text-sm">Markup (%)</Label>
             <Input
@@ -134,58 +137,56 @@ function UpdatePricesDialog({ plan, meters, onClose }: {
               inputMode="decimal"
               value={markup}
               onChange={(e) => setInput(() => setMarkup(e.target.value))}
-              aria-invalid={!markupOk || err?.field === 'markup_percent' ? true : undefined}
+              aria-invalid={!isMarkup(typed) || fieldErr?.field === 'markup_percent' ? true : undefined}
               className="mt-1.5"
             />
           </div>
           {allProviders.length > 1 && (
-            <fieldset>
-              <legend className="text-sm font-medium">Providers</legend>
+            <div role="group" aria-labelledby="update-providers">
+              <p id="update-providers" className="text-sm font-medium">Providers</p>
               <div className="flex flex-wrap gap-4 mt-2.5">
                 {allProviders.map(name => (
                   <label key={name} className="flex items-center gap-2 cursor-pointer">
-                    <Checkbox checked={providers.includes(name)} onCheckedChange={(v) => toggle(name, v === true)} />
+                    <Checkbox checked={providers.includes(name)} disabled={writing} onCheckedChange={(v) => toggle(name, v === true)} />
                     <span className="text-sm">{providerName(name)}</span>
                   </label>
                 ))}
               </div>
-            </fieldset>
+            </div>
           )}
-        </div>
-        {!markupOk && <p className="text-xs text-destructive -mt-2">Enter a number, such as 30 or 12.5.</p>}
+        </fieldset>
+        {!isMarkup(typed) && <p className="text-xs text-destructive -mt-2">Enter a number from 0 to 1000, such as 30 or 12.5.</p>}
         {providers.length === 0 && <p className="text-xs text-destructive -mt-2">Tick at least one provider.</p>}
+        {fieldErr && <p className="text-xs text-destructive -mt-2" role="alert">{fieldErr.message}</p>}
 
         {moved && current && (
           <Callout tone="amber" title="The preview changed">
-            The plan, its costs or the price list changed since the last preview. This is the new one: check it, then update.
+            The plan, its costs or the price list changed since the last preview. This is the new one{p.up_to_date ? '.' : ': check it, then update.'}
           </Callout>
         )}
 
-        {err && sentMarkup === typed ? (
+        {err instanceof ApiError && err.code === 'plan_not_from_price_list' ? (
           <p className="text-sm text-destructive" role="alert">
-            {err.code === 'plan_not_from_price_list'
-              ? 'The price list that made this plan is not in this release, so the plan cannot be updated from it.'
-              : err.message}
+            The price list that made this plan is not in this release, so the plan cannot be updated from it.
           </p>
+        ) : err && !fieldErr ? (
+          <LoadError what="what changes" error={err} onRetry={() => preview.refetch()} />
         ) : !p ? (
-          markupOk && providers.length > 0 && (
+          isMarkup(typed) && providers.length > 0 && !err && (
             <p className="text-sm text-muted-foreground flex items-center gap-2">
               <Loader2 size={14} className="animate-spin" /> Working out what changes…
             </p>
           )
-        ) : (
+        ) : !err && (
           <div className={current ? '' : 'opacity-60'} aria-busy={!current}>
             <PreviewBody p={p} unitOf={unitOf} currency={plan.currency} />
           </div>
         )}
 
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button
-            onClick={() => p && update.mutate(p)}
-            disabled={!current || p.up_to_date || update.isPending || !markupOk || providers.length === 0}
-          >
-            {update.isPending && <Loader2 size={14} className="mr-1.5 animate-spin" />}
+          <Button variant="outline" onClick={onClose} disabled={writing}>Cancel</Button>
+          <Button onClick={() => p && update.mutate(p)} disabled={!current || p.up_to_date || writing}>
+            {writing && <Loader2 size={14} className="mr-1.5 animate-spin" />}
             {current && p.up_to_date ? 'Up to date' : 'Update prices'}
           </Button>
         </DialogFooter>
@@ -194,9 +195,10 @@ function UpdatePricesDialog({ plan, meters, onClose }: {
   )
 }
 
-// PreviewBody lists what the update changes, then what it leaves alone
-// with the reason. Lines already at the list's rate are one sentence, not
-// changes. When those are the only difference, that sentence is all.
+// PreviewBody lists what the update changes, then what it leaves alone and
+// why. Lines already at the list's rate are one sentence, not changes; when
+// they are the plan's only difference from the list, that sentence is all
+// it shows.
 function PreviewBody({ p, unitOf, currency }: {
   p: UpdatePricesPreview
   unitOf: (meterId: string) => string
@@ -204,12 +206,13 @@ function PreviewBody({ p, unitOf, currency }: {
 }) {
   const follows = followsListSentence(p.prices.follows_list.length, p.costs.follows_list.length)
   const changes = p.prices.changes.length + p.costs.changes.length
-  if (changes === 0 && follows) return <p className="text-sm text-foreground">{follows}</p>
+  const leftAlone = p.prices.left_alone.length + p.costs.left_alone.length
+  const record = recordSentence(p)
+  if (changes === 0 && leftAlone === 0 && follows && !record) return <p className="text-sm text-foreground">{follows}</p>
 
   const planRate = (l: UpdatePricesPriceLine, ...cents: (string | undefined)[]) => rates(cents, unitOf(l.meter_id), currency)
   // A provider cost is US cents per token.
   const costRate = (...cents: (string | undefined)[]) => rates(cents, 'tokens', 'USD')
-  const record = recordOnlySentence(p)
 
   return (
     <div className="space-y-4">
@@ -218,7 +221,6 @@ function PreviewBody({ p, unitOf, currency }: {
           Nothing to update: the plan already follows version {p.to.version} of the list at a {p.markup_percent}% markup.
         </p>
       )}
-      {record && <p className="text-sm text-foreground">{record}</p>}
 
       {p.prices.changes.length > 0 && (
         <Section title={`Prices to change (${p.prices.changes.length})`}>
@@ -242,7 +244,8 @@ function PreviewBody({ p, unitOf, currency }: {
           ))}
         </Section>
       )}
-      {changes > 0 && follows && <p className="text-sm text-foreground">{follows}</p>}
+      {follows && <p className="text-sm text-foreground">{follows}</p>}
+      {record && <p className="text-sm text-foreground">{record}</p>}
       {p.prices.changes.length > 0 && <p className="text-sm text-muted-foreground">{effectiveSentence(p.effective)}</p>}
 
       <LeftAlone p={p} planRate={planRate} costRate={costRate} />
@@ -250,9 +253,9 @@ function PreviewBody({ p, unitOf, currency }: {
   )
 }
 
-// LeftAlone groups what the update leaves as it is by reason, in plain
-// words. A provider not taken is one line per provider: its prices are
-// the whole block, which a tick above adds.
+// LeftAlone groups what the update leaves as it is under its reason, in
+// plain words. Prices of a provider not ticked are one line per provider:
+// they stay on the plan and stop following the list.
 function LeftAlone({ p, planRate, costRate }: {
   p: UpdatePricesPreview
   planRate: (l: UpdatePricesPriceLine, ...cents: (string | undefined)[]) => string
@@ -274,18 +277,18 @@ function LeftAlone({ p, planRate, costRate }: {
           {g.kind === 'provider_not_taken'
             ? [...new Set(g.prices.map(l => l.provider ?? ''))].map(name => (
                 <li key={name} className="text-sm text-muted-foreground">
-                  {providerName(name)}: {g.prices.filter(l => l.provider === name).length} prices. Tick {providerName(name)} above to add them.
+                  {providerName(name)}: {count(g.prices.filter(l => l.provider === name).length, 'price')} stay as they are and stop following the list. Tick {providerName(name)} above to keep them following it.
                 </li>
               ))
             : <>
                 {g.prices.map((l, i) => (
                   <Line key={`p${i}`} label={lineLabel(l.dimension_match)}>
-                    {leftAloneRates(planRate(l, l.unit_amount_cents), l.list_unit_amount_cents === undefined ? undefined : planRate(l, l.list_unit_amount_cents))}
+                    {leftAloneRates(l.unit_amount_cents && planRate(l, l.unit_amount_cents), l.list_unit_amount_cents && planRate(l, l.list_unit_amount_cents))}
                   </Line>
                 ))}
                 {g.costs.map((l, i) => (
                   <Line key={`c${i}`} label={`Cost: ${costLabel(l)}`}>
-                    {leftAloneRates(costRate(l.unit_cost_cents), costRate(l.list_unit_cost_cents))}
+                    {leftAloneRates(l.unit_cost_cents && costRate(l.unit_cost_cents), costRate(l.list_unit_cost_cents))}
                   </Line>
                 ))}
               </>}
@@ -295,8 +298,10 @@ function LeftAlone({ p, planRate, costRate }: {
   )
 }
 
-function leftAloneRates(yours: string, list: string | undefined): string {
-  return list === undefined ? `yours ${yours}` : `yours ${yours}, the list's ${list}`
+// "yours $X, the list's $Y", leaving out a side the line lacks: a removed
+// price has no rate of yours, a price gone from the list has no list rate.
+function leftAloneRates(yours: string | undefined, list: string | undefined): string {
+  return [yours && `yours ${yours}`, list && `the list's ${list}`].filter(Boolean).join(', ')
 }
 
 // A long section scrolls on its own, so what follows it stays in reach.

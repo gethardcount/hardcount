@@ -468,7 +468,7 @@ export const api = {
     default_for_new_customers: data.default_for_new_customers,
   }),
 
-  // Update prices: the preview writes nothing; the update makes the
+  // Update prices: the preview writes nothing; the update applies the
   // preview whose fingerprint it sends.
   previewPlanPriceUpdate: (id: string, body: { markup_percent: string; providers: string[] }) =>
     apiRequest<UpdatePricesPreview>('POST', `/plans/${id}/update-prices/preview`, body),

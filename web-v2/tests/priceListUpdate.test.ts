@@ -2,7 +2,7 @@
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import {
-  LEFT_ALONE_REASONS, followsListSentence, listName, recordOnlySentence,
+  LEFT_ALONE_REASONS, followsListSentence, madeFromSentence, recordSentence,
 } from '../src/lib/priceListUpdate.ts'
 import { UpdatePricesPriceLineKind } from '../src/lib/gen/schemas/updatePricesPriceLineKind.ts'
 import { UpdatePricesCostLineKind } from '../src/lib/gen/schemas/updatePricesCostLineKind.ts'
@@ -23,17 +23,19 @@ test('lines already at the list are one sentence with the counts', () => {
   assert.equal(followsListSentence(0, 0), '')
 })
 
-test('an update that changes no line says what it records', () => {
+test('an update that writes no line says what the plan will follow', () => {
   const p = {
-    to: { key: 'ai_models', version: '1.1.0' }, markup_percent: '30', providers: ['anthropic', 'openai'], up_to_date: false,
+    from: { key: 'ai_models', version: '1.0.0' }, to: { key: 'ai_models', version: '1.1.0' },
+    markup_percent_from: '30', markup_percent: '30', providers_from: ['anthropic', 'openai'], providers: ['anthropic', 'openai'], up_to_date: false,
     prices: { changes: [], left_alone: [], follows_list: [] }, costs: { changes: [], left_alone: [], follows_list: [] },
   } as unknown as UpdatePricesPreview
-  assert.equal(recordOnlySentence(p), 'No price or cost changes. The plan will record version 1.1.0 of the list, at a 30% markup, for Anthropic and OpenAI.')
-  assert.equal(recordOnlySentence({ ...p, up_to_date: true }), '')
+  assert.equal(recordSentence(p), 'No price or cost changes. The plan will then follow version 1.1.0 of the list, at a 30% markup, for Anthropic and OpenAI.')
+  assert.equal(recordSentence({ ...p, to: p.from }), '')
 })
 
-test('a list is named by its key or by a key it replaced', () => {
-  const recipes = [{ key: 'ai_models', name: 'AI models token pricing', replaces: ['anthropic_style'] }] as Parameters<typeof listName>[1]
-  assert.equal(listName('anthropic_style', recipes), 'AI models token pricing')
-  assert.equal(listName('gone_list', recipes), 'gone_list')
+test('a plan made from a replaced list names that list, then the one that replaced it', () => {
+  const recipe = { key: 'ai_models', name: 'AI models token pricing', replaces: ['anthropic_style'] } as Parameters<typeof madeFromSentence>[1]
+  const list = { key: 'anthropic_style', version: '14.1.0', markup_percent: '30', providers: ['anthropic'] }
+  assert.equal(madeFromSentence(list, recipe), 'Made from the price list “anthropic_style”, version 14.1.0, at a 30% markup, for Anthropic. “AI models token pricing” replaced that list.')
+  assert.equal(madeFromSentence({ ...list, key: 'ai_models', version: '1.0.0' }, recipe), 'Made from the price list “AI models token pricing”, version 1.0.0, at a 30% markup, for Anthropic.')
 })

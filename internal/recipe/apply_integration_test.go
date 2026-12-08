@@ -259,8 +259,8 @@ func TestApplyUpdate_FromAnOlderList(t *testing.T) {
 	}
 }
 
-// checkPriceList checks the price list the plan's page shows: ai_models
-// at version, with no markup, for Anthropic.
+// checkPriceList checks the price list the plan's detail names: ai_models
+// at the given version, with no markup, for Anthropic.
 func checkPriceList(t *testing.T, f *recipeIntegrationFixture, ctx context.Context, tenantID, planID, version string) {
 	t.Helper()
 	l, err := f.pricingSvc.PlanPriceList(ctx, tenantID, planID)

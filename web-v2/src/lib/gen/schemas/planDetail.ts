@@ -30,9 +30,6 @@ export type PlanDetail = Plan & {
      * moment they join.
      */
   used: boolean;
-  /**
-     * The price list that made the plan, as the plan last took it.
-     * Absent when no list made the plan.
-     */
+  /** The price list that made the plan. Absent when no list made it. */
   price_list?: PlanPriceList;
 };

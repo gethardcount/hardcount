@@ -767,9 +767,7 @@ components:
                 moment they join.
             price_list:
               $ref: "#/components/schemas/PlanPriceList"
-              description: |
-                The price list that made the plan, as the plan last took it.
-                Absent when no list made the plan.
+              description: The price list that made the plan. Absent when no list made it.
       example:
         id: hc_pln_dajr5o2q3gpgqfoq5c1g
         tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
@@ -4046,7 +4044,8 @@ components:
       description: |
         The price list a plan follows: the list and version it last took,
         at what markup, for which providers. Installing a recipe sets it,
-        and `POST /v1/plans/{id}/update-prices` moves it.
+        and `POST /v1/plans/{id}/update-prices` updates it. A plan no list
+        made has no `price_list`.
       required: [key, version, markup_percent, providers]
       properties:
         key:

@@ -15,7 +15,8 @@
 /**
  * The price list a plan follows: the list and version it last took,
  * at what markup, for which providers. Installing a recipe sets it,
- * and `POST /v1/plans/{id}/update-prices` moves it.
+ * and `POST /v1/plans/{id}/update-prices` updates it. A plan no list
+ * made has no `price_list`.
  */
 export interface PlanPriceList {
   /**
