@@ -1197,8 +1197,11 @@ period bills such a version, and how a write marks one.
 - **Ingest** (ADR-120, amendment 2026-12-09) answers an event by the prices
   in force at the event's own time. Two `from_now` writes around the read
   can make a flag wrong; ADR-120 states them.
-- **The gate.** Each active subscription's mark carries its plan's latest
-  `from_now` version, so a change shows on the next ask.
+- **The gate.** Each active subscription's mark carries the instant of its
+  plan's latest `from_now` version, so a change shows on the next ask. The
+  plan's row keeps that instant (`latest_from_now_at`, set by the price
+  writer under its lock), so the mark reads one row, not the plan's
+  versions.
 - **Bills prove their prices.** Before they price, the period close and a
   final bill read their plan's latest `from_now` version that starts before
   the bill's end (the period end, or the cancel's instant). On their
@@ -1234,3 +1237,18 @@ period bills such a version, and how a write marks one.
   not found. An edit of one is not found: add it back. A price whose
   next-period add is still waiting can be edited from now, and then counts
   from now.
+- **A customer joining the plan** after a `from_now` change must not start
+  before it. A move or a customer create reads its time when the request
+  arrives, before it takes the plan's lock. So a change can commit in
+  between, and its tie check, which reads only active subscriptions, misses
+  the new record. At the record's start, a price the change ties with may
+  still be in force. The move or create reads the plan's
+  `latest_from_now_at` with the plan locked. If it is after the record's
+  start, nothing is written and the answer is 409 `concurrent_change`. The
+  start is the request's time, read once, so the client sends the request
+  again. The record's start is the server's clock, and the plan's instant
+  is the database's. A server clock behind the database's refuses joins
+  for as long as it is behind after a `from_now` change; a retry then
+  succeeds. A
+  plan made never-used again (section 5) loses the instant with its
+  `from_now` marks.

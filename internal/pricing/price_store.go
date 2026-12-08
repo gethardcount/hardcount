@@ -415,6 +415,15 @@ func (s *PostgresStore) WritePricesLockedTx(ctx context.Context, tx *sql.Tx, ten
 		}
 		out = append(out, w)
 	}
+	if effective == EffectiveFromNow {
+		// Record at as the plan's latest from_now instant: it is after every
+		// version on the plan (nextVersionInstantTx). A customer create or a
+		// move reads it with the plan locked (CreateOnPlanTx), and the
+		// gate's marks read it.
+		if _, err := tx.ExecContext(ctx, `UPDATE plans SET latest_from_now_at = $2 WHERE id = $1`, planID, *at); err != nil {
+			return nil, fmt.Errorf("record the from_now instant of plan %s: %w", planID, err)
+		}
+	}
 	return out, nil
 }
 
@@ -686,6 +695,7 @@ func insertPriceTx(ctx context.Context, tx *sql.Tx, tenantID, planID, meterID st
 // pins, beside a price added now that ties with it. No period of the plan
 // has been priced, so nothing billed read the versions it drops. A version
 // it keeps loses from_now: from the beginning of time, it counts everywhere.
+// So the plan has no from_now instant (latest_from_now_at) either.
 func settleNeverUsedTx(ctx context.Context, tx *sql.Tx, planID string) error {
 	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM plan_price_versions v
@@ -701,6 +711,9 @@ func settleNeverUsedTx(ctx context.Context, tx *sql.Tx, planID string) error {
 		WHERE p.id = v.price_id AND p.plan_id = $1 AND v.valid_from <> '-infinity'`,
 		planID); err != nil {
 		return fmt.Errorf("put the prices of plan %s from the beginning of time: %w", planID, err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE plans SET latest_from_now_at = NULL WHERE id = $1 AND latest_from_now_at IS NOT NULL`, planID); err != nil {
+		return fmt.Errorf("clear the from_now instant of plan %s: %w", planID, err)
 	}
 	return nil
 }

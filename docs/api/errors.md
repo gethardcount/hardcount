@@ -109,7 +109,7 @@ decide.
 |---|---|---|
 | `already_exists` | A value that must be unique is taken, such as a customer's `external_id`. `param` names it. | Use another value, or read the one that exists |
 | `invalid_state` | The resource is in the wrong state for this action | Read it, wait or change it, then try again |
-| `concurrent_change` | Another change to the same records stopped the request: Postgres broke a deadlock or ended the request's wait for a lock; for a move or end of a customer's plan, or an archive, the plan changed twice while its final invoice was priced; for a plan update or a recipe install, another plan became the default for new customers at the same time. Only the routes listed below answer it. | Send the same request again. With an `Idempotency-Key`, the same key works. Some steps stay done (below). |
+| `concurrent_change` | Another change to the same records stopped the request: Postgres broke a deadlock or ended the request's wait for a lock; for a move or end of a customer's plan, or an archive, the plan changed twice while its final invoice was priced; for a plan update or a recipe install, another plan became the default for new customers at the same time. For a customer create with a plan or a move: a price change on that plan, effective from now, committed while the request ran. Only the routes listed below answer it. | Send the same request again. With an `Idempotency-Key`, the same key works. Some steps stay done (below). |
 | `already_bootstrapped` | `POST /v1/bootstrap` after the first account exists | Do not retry |
 | `member_elsewhere` | `GET /v1/auth/invite/{token}` or `POST /v1/auth/accept-invite`, which the invited person's browser calls: the invited email already belongs to another account on this server, and an email can belong to only one. | Do not retry. The person who sent the invitation invites a different address. |
 
@@ -132,6 +132,13 @@ invoice before they write anything. When the plan changes in
 that time, for example because its billing period closes, the request
 writes nothing and prices once more on its own. If the plan changes again,
 the request answers `concurrent_change` and nothing changes.
+
+A customer create with a plan, or a move, starts the customer on the plan
+at the request's time. A price change on that plan, effective from now
+(`effective: from_now`), can commit after the request arrived and before
+it starts the customer. Then the request writes nothing, a move's final
+invoice included, and answers `concurrent_change`. Sent again, it starts
+after the change.
 
 After `concurrent_change`, a step that the request saved on its own before
 Postgres stopped it stays done. The routes not listed here save nothing

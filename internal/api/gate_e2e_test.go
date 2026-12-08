@@ -244,9 +244,10 @@ func TestGate_OnlyTheDrawsChange(t *testing.T) {
 // A price change from now (ADR-130 §4, amendment 2026-12-08) shows on the
 // next ask: it changes the subscription's mark, so the held figure is read
 // again. A write dates its version by the database's clock, so the version
-// is written with SQL at the test's instant.
+// and the plan's from_now instant are written with SQL at the test's instant,
+// as the price writer writes them.
 //
-// Mutation: leave the plan's from_now versions out of the mark, and the
+// Mutation: leave the plan's from_now instant out of the mark, and the
 // second ask answers the held 18000.
 func TestGate_FromNowPriceChange(t *testing.T) {
 	r := newLagRigGranted(t, 20000)
@@ -258,6 +259,7 @@ func TestGate_FromNowPriceChange(t *testing.T) {
 	before := gateMarks(r)
 	r.exec(`INSERT INTO plan_price_versions (tenant_id, price_id, valid_from, unit_amount_cents, from_now)
 		SELECT tenant_id, id, $2, 3, true FROM plan_prices WHERE plan_id = $1`, r.planA, lagP0.Add(12*time.Hour))
+	r.exec(`UPDATE plans SET latest_from_now_at = $2 WHERE id = $1`, r.planA, lagP0.Add(12*time.Hour))
 	after := gateMarks(r)
 	subs := after.Subscriptions
 	if after.Subscriptions = before.Subscriptions; after != before || subs == before.Subscriptions {

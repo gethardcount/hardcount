@@ -99,21 +99,23 @@ func (s *PostgresStore) Create(ctx context.Context, tenantID string, sub domain.
 	return created, nil
 }
 
-// CreateOnPlanTx: see the Store interface. It reads the plan after
-// the customer-rules lock, as createInTx orders its locks, and FOR KEY SHARE,
-// so an archive of the plan (which locks it FOR UPDATE) waits for this
-// transaction.
+// CreateOnPlanTx: see the Store interface. It takes the customer-rules lock,
+// then reads the plan FOR KEY SHARE, in createInTx's order. An archive of
+// the plan or a price write on it holds the plan FOR UPDATE: this read waits
+// for it and sees its status and latest_from_now_at, and it waits for this
+// transaction in turn.
 func (s *PostgresStore) CreateOnPlanTx(ctx context.Context, tx *sql.Tx, tenantID string, sub domain.Subscription) (domain.Subscription, bool, error) {
 	if err := postgres.LockCustomerRulesTx(ctx, tx, tenantID, sub.CustomerID); err != nil {
 		return domain.Subscription{}, false, err
 	}
-	query, args := `SELECT id, name, status FROM plans WHERE default_for_new_customers FOR KEY SHARE`, []any{}
+	query, args := `SELECT id, name, status, latest_from_now_at FROM plans WHERE default_for_new_customers FOR KEY SHARE`, []any{}
 	if sub.PlanID != "" {
-		query, args = `SELECT id, name, status FROM plans WHERE id = $1 FOR KEY SHARE`, []any{sub.PlanID}
+		query, args = `SELECT id, name, status, latest_from_now_at FROM plans WHERE id = $1 FOR KEY SHARE`, []any{sub.PlanID}
 	}
 	named := sub.PlanID
 	var status domain.PlanStatus
-	err := tx.QueryRowContext(ctx, query, args...).Scan(&sub.PlanID, &sub.DisplayName, &status)
+	var fromNowAt sql.NullTime
+	err := tx.QueryRowContext(ctx, query, args...).Scan(&sub.PlanID, &sub.DisplayName, &status, &fromNowAt)
 	switch {
 	case errors.Is(err, sql.ErrNoRows) && named == "":
 		return domain.Subscription{}, false, nil
@@ -123,6 +125,15 @@ func (s *PostgresStore) CreateOnPlanTx(ctx context.Context, tx *sql.Tx, tenantID
 		return domain.Subscription{}, false, fmt.Errorf("read the record's plan: %w", err)
 	case status == domain.PlanArchived:
 		return domain.Subscription{}, false, errs.InvalidState(fmt.Sprintf("plan %q is archived — unarchive it or pick an active plan", named))
+	case fromNowAt.Valid && sub.StartedAt != nil && fromNowAt.Time.After(*sub.StartedAt):
+		// Refuse a record that starts before the plan's latest from_now
+		// change. That change's tie check (pricing's inForceTx) reads only
+		// active subscriptions, so it missed this one, and at this record's
+		// start a price the change ties with may still be in force (ADR-130
+		// §4). The start is the request's time, read once when it arrived,
+		// so the client sends the request again.
+		return domain.Subscription{}, false, errs.InvalidState(
+			"the plan's prices changed from now while this request ran; send the request again").WithCode("concurrent_change")
 	}
 	created, err := s.createInTx(ctx, tx, tenantID, sub)
 	return created, err == nil, err
