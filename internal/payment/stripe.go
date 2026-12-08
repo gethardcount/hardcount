@@ -1322,9 +1322,9 @@ type chargedCard struct {
 
 // recordChargeAttempt best-effort writes the ADR-102 attempt fact, dated by
 // the store at ctx's instant: the charge's action. An attempt row is dated
-// when the attempt began; its result's time is on the invoice. Best-effort: the
-// timeline falls back to the webhook row when this write is lost, so failure
-// degrades display, never money.
+// when the attempt began; its result's time is on the invoice. Best-effort:
+// the timeline shows payments only from attempt rows (ADR-103), so a lost
+// write leaves this outcome off it. It changes no money.
 func recordChargeAttempt(ctx context.Context, invoices InvoiceUpdater, tenantID string, inv domain.Invoice, piID string, trigger domain.ChargeAttemptTrigger, outcome domain.ChargeAttemptOutcome, reason string, card chargedCard) {
 	a := domain.InvoiceChargeAttempt{
 		InvoiceID:             inv.ID,
@@ -1338,7 +1338,7 @@ func recordChargeAttempt(ctx context.Context, invoices InvoiceUpdater, tenantID 
 		OccurredAt:            time.Now().UTC(),
 	}
 	if err := invoices.RecordChargeAttempt(ctx, tenantID, a); err != nil {
-		slog.Warn("record charge attempt failed — timeline falls back to the webhook row",
+		slog.Warn("record charge attempt failed — the invoice timeline will not show this outcome",
 			"invoice_id", inv.ID, "payment_intent_id", piID, "error", err)
 	}
 }

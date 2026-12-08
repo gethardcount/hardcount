@@ -29,12 +29,12 @@ export interface Customer {
   /**
      * Your own ID for the customer, such as the account ID in your
      * app. Unique in the account and mode, and fixed after create.
-     * Create refuses one longer than 255 bytes (UTF-8).
+     * Create refuses one longer than 255 characters.
      */
   external_id: string;
   /**
      * The name shown on invoices, emails and the dashboard. Create
-     * refuses one longer than 255 bytes (UTF-8); an update does not
+     * refuses one longer than 255 characters; an update does not
      * check the length.
      */
   display_name: string;

@@ -112,6 +112,9 @@ type Refunder interface {
 	// matches are never returned — adoption exists to prevent duplicates,
 	// and a dead attempt returned here would shadow the create leg forever.
 	FindRefundForCreditNote(ctx context.Context, paymentIntentID, creditNoteID string) (string, domain.RefundStatus, error)
+	// StripeConnected returns errs.StripeNotConnected() when the account has
+	// no Stripe keys for ctx's mode.
+	StripeConnected(ctx context.Context) error
 }
 
 // refundOutcomeUnknown reports whether a CreateRefund error leaves open that
@@ -1626,8 +1629,9 @@ func (s *Service) RetryRefund(ctx context.Context, tenantID, id string) (domain.
 	if cn.RefundAmountCents <= 0 {
 		return domain.CreditNote{}, errs.InvalidState("credit-only credit note has no refund leg to retry")
 	}
-	if s.refunder == nil {
-		return domain.CreditNote{}, errs.InvalidState("refunder not configured — connect Stripe before retrying refund")
+	// Refused before the claim below, so the credit note is unchanged.
+	if err := s.refunder.StripeConnected(ctx); err != nil {
+		return domain.CreditNote{}, err
 	}
 	inv, err := s.invoices.Get(ctx, tenantID, cn.InvoiceID)
 	if err != nil {

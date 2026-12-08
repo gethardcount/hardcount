@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/errs"
 )
 
 // fakeRefunder records refund calls so tests can assert the Stripe leg ran
@@ -32,6 +33,8 @@ type fakeRefunder struct {
 	foundID     string
 	foundStatus domain.RefundStatus
 	findErr     error
+	// connectedErr is StripeConnected's answer.
+	connectedErr error
 
 	// duringCreate runs inside CreateRefund, while the request is "at
 	// Stripe". A test passes a context's cancel func to end the caller's
@@ -108,6 +111,8 @@ func (f *fakeRefunder) FindRefundForCreditNote(_ context.Context, paymentIntentI
 	}
 	return f.foundID, f.foundStatus, nil
 }
+
+func (f *fakeRefunder) StripeConnected(context.Context) error { return f.connectedErr }
 
 // setupRefundSvc builds a Service with a paid invoice ready for refund. The
 // invoice starts at $100 paid, no existing refunds.
@@ -296,6 +301,32 @@ func TestRetryRefund(t *testing.T) {
 		}
 		if refunder.calls[0].creditNoteID != cn.ID {
 			t.Errorf("create must stamp hardcount_cn_id metadata: got %q want %q", refunder.calls[0].creditNoteID, cn.ID)
+		}
+	})
+
+	t.Run("Stripe not connected → 409 before any Stripe call, the note unchanged (#1559)", func(t *testing.T) {
+		svc, store, _, refunder := setupRefundSvc(t)
+		refunder.connectedErr = errs.StripeNotConnected()
+		cn, _ := store.insert(context.Background(), "t1", domain.CreditNote{
+			TenantID: "t1", InvoiceID: "inv_paid", CustomerID: "cus_1",
+			CreditNoteNumber: "CN-NO-STRIPE", Status: domain.CreditNoteDraft,
+			Reason: "retry", SubtotalCents: 5000, TotalCents: 5000,
+			RefundAmountCents: 5000, Currency: "USD",
+			RefundStatus: domain.RefundFailed,
+		})
+		stale := store.notes[cn.ID]
+		stale.Status = domain.CreditNoteIssued
+		store.notes[cn.ID] = stale
+
+		_, err := svc.RetryRefund(context.Background(), "t1", cn.ID)
+		if errs.Code(err) != errs.CodeStripeNotConnected {
+			t.Fatalf("err = %v, want stripe_not_connected", err)
+		}
+		if got := store.notes[cn.ID].RefundStatus; got != domain.RefundFailed {
+			t.Errorf("refund_status = %q, want failed: the retry claimed the refund", got)
+		}
+		if n := len(refunder.getCalls) + len(refunder.findCalls) + len(refunder.calls); n != 0 {
+			t.Errorf("%d Stripe calls, want none", n)
 		}
 	})
 

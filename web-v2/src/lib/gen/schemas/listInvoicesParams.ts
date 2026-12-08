@@ -89,7 +89,7 @@ ids?: string;
  * `amount_due_cents` sorts a paid invoice by what paid it
  * (`amount_paid_cents` plus `credits_applied_cents`, since paying zeroes
  * `amount_due_cents`) and every other invoice by `amount_due_cents`,
- * which a voided or written-off invoice keeps. Any other value is a
+ * which a voided or `uncollectible` invoice keeps. Any other value is a
  * 422 with `param: sort`. Ties are broken by `id` in the same
  * direction.
  */

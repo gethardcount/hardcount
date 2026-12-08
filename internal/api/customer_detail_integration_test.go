@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -72,5 +73,40 @@ func TestCustomerDetail_UnknownCustomer404s(t *testing.T) {
 	}
 	if got := do(cA.ID); got != http.StatusOK {
 		t.Errorf("overview: real customer = %d, want 200 — the existence check must not 404 the world", got)
+	}
+}
+
+// A failed subscription or invoice read answers 500, not an overview that
+// says the customer has no plan or no invoices (#1554).
+func TestCustomerDetail_ReadErrorIs500(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 15*time.Second)
+	defer cancel()
+
+	tenantID := testutil.CreateTestTenant(t, db, "Detail read error")
+	customers := customer.NewPostgresStore(db)
+	c, err := customers.Create(ctx, tenantID, domain.Customer{DisplayName: "Read Error Cust"})
+	if err != nil {
+		t.Fatalf("create customer: %v", err)
+	}
+	// Every read on a closed pool fails.
+	pool, err := sql.Open("pgx", "postgres://closed.invalid/none")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = pool.Close()
+	closed := postgres.NewDB(pool, time.Second)
+
+	for name, h := range map[string]*customerDetailHandler{
+		"subscription read": newCustomerDetailHandler(customers, subscription.NewPostgresStore(closed), invoice.NewPostgresStore(db)),
+		"invoice read":      newCustomerDetailHandler(customers, subscription.NewPostgresStore(db), invoice.NewPostgresStore(closed)),
+	} {
+		r := chi.NewRouter()
+		r.Get("/customers/{customer_id}/overview", h.overview)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest("GET", "/customers/"+c.ID+"/overview", nil).WithContext(auth.WithTenantID(ctx, tenantID)))
+		if rec.Code != http.StatusInternalServerError {
+			t.Errorf("%s fails: overview = %d, want 500", name, rec.Code)
+		}
 	}
 }

@@ -71,6 +71,8 @@ func (r *stubRefunder) FindRefundForCreditNote(_ context.Context, _, _ string) (
 	return "", "", nil
 }
 
+func (r *stubRefunder) StripeConnected(context.Context) error { return nil }
+
 // seedInvoiceForCN creates a customer + invoice in the given state. When
 // paymentIntentID is non-empty it is stamped on the invoice (the store's Create
 // does not persist it) so the refund legs have a PI to retry against.

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -24,14 +25,26 @@ func (unusedEmailer) SendPaymentSetupLink(context.Context, string, string, strin
 	return nil
 }
 
-// TestSendSetupEmail_MissingEmailEnvelope: a customer with no email answers
+// countingGate counts the cooldown slots taken.
+type countingGate struct{ taken int }
+
+func (g *countingGate) AllowKey(context.Context, string) (int, time.Time, bool) {
+	g.taken++
+	return 0, time.Time{}, true
+}
+
+// TestSendSetupEmail_MissingEmail: a customer with no email answers
 // 422 type invalid_request_error, code missing_email. The type used to be
 // "invalid_state", which no other endpoint uses and no client can expect.
-func TestSendSetupEmail_MissingEmailEnvelope(t *testing.T) {
+// The refusal takes no cooldown slot, so a send after the email is added
+// is not answered 429 (#1558).
+func TestSendSetupEmail_MissingEmail(t *testing.T) {
 	h := NewHandler(nil)
 	h.SetCustomerLookup(noEmailLookup{})
 	h.SetEmailer(unusedEmailer{})
 	h.SetEmailConfigured(true)
+	gate := &countingGate{}
+	h.SetCooldown(gate)
 
 	r := chi.NewRouter()
 	r.Mount("/customers/{customer_id}/payment-methods", h.OperatorRoutes())
@@ -55,6 +68,9 @@ func TestSendSetupEmail_MissingEmailEnvelope(t *testing.T) {
 	}
 	if env.Error.Type != "invalid_request_error" || env.Error.Code != "missing_email" {
 		t.Errorf("error = %+v, want invalid_request_error/missing_email", env.Error)
+	}
+	if gate.taken != 0 {
+		t.Errorf("cooldown slots taken = %d, want 0 for a refused request", gate.taken)
 	}
 }
 

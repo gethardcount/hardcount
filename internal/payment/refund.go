@@ -144,6 +144,23 @@ func NewStripeRefunder(clients *StripeClients) *StripeRefunder {
 	return &StripeRefunder{clients: clients}
 }
 
+// StripeConnected returns errs.StripeNotConnected() when the account has no
+// Stripe keys for ctx's mode, so a caller can refuse before it changes
+// anything. An error reading the keys is returned as itself.
+func (r *StripeRefunder) StripeConnected(ctx context.Context) error {
+	if r == nil {
+		return errs.StripeNotConnected()
+	}
+	sc, err := r.clients.ResolveCtx(ctx)
+	if err != nil {
+		return fmt.Errorf("read Stripe credentials: %w", err)
+	}
+	if sc == nil {
+		return errs.StripeNotConnected()
+	}
+	return nil
+}
+
 // CreateRefund creates a Stripe refund for the given PaymentIntent.
 //
 // `idempotencyKey` is mandatory in production — same key + same params

@@ -10,6 +10,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/api/respond"
 	"github.com/gethardcount/hardcount/internal/auth"
+	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
@@ -209,6 +210,25 @@ func TestCreateRefund_SaysWhetherTheRefundMayExist(t *testing.T) {
 				t.Fatalf("API answer = %d %q, want 502 %q (body %s)", rr.Code, body.Error.Code, tc.code, rr.Body.String())
 			}
 		})
+	}
+}
+
+// StripeConnected answers 409 stripe_not_connected in a mode with no Stripe
+// keys, and nil in one with keys.
+func TestStripeConnected(t *testing.T) {
+	ctx := auth.WithTenantID(postgres.WithLivemode(context.Background(), false), "t1")
+	err := NewStripeRefunder(NewStripeClients(&stubCredentials{})).StripeConnected(ctx)
+	rr := httptest.NewRecorder()
+	respond.FromError(rr, httptest.NewRequest(http.MethodPost, "/v1/credit-notes/cn_x/retry-refund", nil), err, "credit_note")
+	var body respond.ErrorBody
+	if jerr := json.Unmarshal(rr.Body.Bytes(), &body); jerr != nil {
+		t.Fatalf("decode %q: %v", rr.Body.String(), jerr)
+	}
+	if rr.Code != http.StatusConflict || body.Error.Code != errs.CodeStripeNotConnected {
+		t.Errorf("no keys: API answer = %d %q, want 409 stripe_not_connected", rr.Code, body.Error.Code)
+	}
+	if err := NewStripeRefunder(NewStripeClients(fixedCreds{})).StripeConnected(ctx); err != nil {
+		t.Errorf("with keys: err = %v, want nil", err)
 	}
 }
 

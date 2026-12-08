@@ -15,9 +15,6 @@
     "id": "hc_inv_golden",
     "invoice_number": "HC-000042",
     "issued_at": "2026-10-01T12:00:00Z",
-    "metadata": {
-      "order": "A-1"
-    },
     "net_payment_term_days": 0,
     "paid_at": "2026-10-01T12:01:00Z",
     "paid_out_of_band": false,

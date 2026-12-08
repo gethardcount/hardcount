@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -69,11 +70,11 @@ func checkMatch(field string, m map[string]string) (map[string]string, error) {
 		switch {
 		case strings.TrimSpace(k) == "":
 			return nil, errs.Invalid(field, "a label name is empty")
-		case len(k) > domain.MaxDimensionKeyLength:
+		case utf8.RuneCountInString(k) > domain.MaxDimensionKeyLength:
 			return nil, errs.Invalid(field, fmt.Sprintf("label %q is longer than %d characters", errs.Clip(k, 20)+"…", domain.MaxDimensionKeyLength))
 		case v == "":
 			return nil, errs.Invalid(field, fmt.Sprintf("label %q has an empty value", k))
-		case len(v) > domain.MaxDimensionKeyLength:
+		case utf8.RuneCountInString(v) > domain.MaxDimensionKeyLength:
 			return nil, errs.Invalid(field, fmt.Sprintf("the value of label %q is longer than %d characters", k, domain.MaxDimensionKeyLength))
 		}
 		out[k] = v

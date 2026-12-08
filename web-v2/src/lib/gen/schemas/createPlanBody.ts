@@ -23,7 +23,7 @@ export type CreatePlanBody = {
   code: string;
   /**
      * The display name. Spaces at the ends are trimmed; then at
-     * most 255 bytes (UTF-8).
+     * most 255 characters.
      */
   name: string;
   /** Your description of the plan. */

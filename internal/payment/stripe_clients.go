@@ -35,7 +35,8 @@ type StripeCredentials interface {
 //
 // Resolve and ResolveCtx return (nil, nil) only when the tenant has not
 // connected Stripe for the mode; callers surface that as
-// ErrStripeNotConfigured. Any other miss is an error.
+// ErrStripeNotConfigured or errs.StripeNotConnected(). Any other miss is an
+// error.
 type StripeClients struct {
 	fetcher StripeCredentials
 	http    *http.Client // nil: stripeHTTPClient

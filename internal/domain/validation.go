@@ -4,14 +4,16 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// MaxLen checks that a field is not longer than max. It returns an
-// errs.Invalid, so callers can show the message on the named field.
+// MaxLen refuses a value of more than max characters (runes, not bytes), as
+// OpenAPI's maxLength counts. It returns an errs.Invalid, so callers can
+// show the message on the named field.
 func MaxLen(field, value string, max int) error {
-	if len(value) > max {
+	if utf8.RuneCountInString(value) > max {
 		return errs.Invalid(field, "must be at most "+strconv.Itoa(max)+" characters")
 	}
 	return nil

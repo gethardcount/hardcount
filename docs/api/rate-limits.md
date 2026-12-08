@@ -70,9 +70,10 @@ request can pass, at least 1.
 
 The setup-link email answers `cooldown_active` instead, with the message `a
 setup link was sent to this customer recently — wait before sending again`.
-It counts every request for that customer that got past the rate limit in
-the last minute, even one that then failed, for example because the
-customer has no email.
+It counts every request for that customer in the last minute that passed
+the checks on the body, the customer, its email and SMTP, even one that then
+failed. A request refused by those checks, for example because the customer
+has no email, does not count.
 
 Sign-in has a second, separate guard: after failed sign-ins it answers `429`
 with code `login_throttled`. See [Errors](errors.md#429-too-many-requests).

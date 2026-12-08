@@ -33,8 +33,8 @@ export interface Plan {
      */
   code: string;
   /**
-     * The plan's display name. Create refuses one longer than 255
-     * bytes (UTF-8); an update does not check the length.
+     * The plan's display name. Create and update refuse a new one
+     * longer than 255 characters.
      */
   name: string;
   /**

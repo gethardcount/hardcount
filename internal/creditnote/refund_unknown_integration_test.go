@@ -75,6 +75,8 @@ func (r *keyRecordingRefunder) FindRefundForCreditNote(context.Context, string, 
 	return "", "", nil
 }
 
+func (r *keyRecordingRefunder) StripeConnected(context.Context) error { return nil }
+
 // TestRefundUnknown_RealStore runs #965 against Postgres: the CHECK constraint
 // must accept the new status, the row must keep the unclear request's key, the
 // webhook writer must leave the status alone, and the needs-attention list
