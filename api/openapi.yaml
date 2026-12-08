@@ -1509,8 +1509,10 @@ components:
           paid and voided invoices.
         - `payment_processing`: a payment may be in progress. Stripe is
           still processing a charge (it settles on its own), the customer
-          has the hosted payment page open (`code` `payment.page_open`), or
-          a charge is in progress on a written-off invoice (`code`
+          has the hosted payment page open (`code` `payment.page_open`), a
+          charge on a pending or failed invoice is being confirmed with
+          Stripe (`code` `payment.charge_held`, with no action until it
+          ends), or a charge is in progress on a written-off invoice (`code`
           `payment.recovery_processing`).
         - `payment_scheduled`: the invoice is queued, and the automatic
           charge collects it on its next run.
@@ -2221,7 +2223,9 @@ components:
             that did not succeed. Usually Stripe's message, which is written
             for the cardholder, with card numbers and email addresses masked.
             It can also be Hardcount's own text, such as `customer has no
-            payment method on file`. Absent when there is none.
+            payment method on file`. Absent when there is none, and once the
+            invoice is paid (an invoice paid on v0.12.0 or earlier may keep
+            it).
         auto_charge_pending:
           type: boolean
           description: |

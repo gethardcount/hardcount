@@ -74,7 +74,7 @@ func TestStampChargeOutcome_OutcomeRecordedDuringTheCallWins(t *testing.T) {
 		}
 	}
 	markPaidOffline := func(t *testing.T, id string) {
-		if _, err := store.MarkPaidOffline(ctx, tenantID, id, paidAt, nil); err != nil {
+		if _, err := store.MarkPaidOffline(ctx, tenantID, id, paidAt, nil, nil); err != nil {
 			t.Fatalf("MarkPaidOffline: %v", err)
 		}
 	}

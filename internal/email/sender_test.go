@@ -22,7 +22,7 @@ func TestSender_NotConfigured(t *testing.T) {
 	// SMTP_HOST is unset. Silent stdout fallback was removed so
 	// misconfiguration is an operator-visible failure, not invisible
 	// drops.
-	err := s.SendInvoice(context.Background(), "t1", "test@example.com", nil, "Test Customer", "HC-000001", 19900, "USD", []byte("%PDF"), "", false, false)
+	err := s.SendInvoice(context.Background(), "t1", "test@example.com", nil, "Test Customer", "HC-000001", 19900, "USD", []byte("%PDF"), "", false, false, false)
 	if !errors.Is(err, ErrSMTPNotConfigured) {
 		t.Errorf("unconfigured sender should return ErrSMTPNotConfigured, got: %v", err)
 	}

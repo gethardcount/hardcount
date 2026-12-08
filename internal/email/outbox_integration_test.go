@@ -268,7 +268,7 @@ func TestEmailOutbox_OutboxSender_RoundTrip(t *testing.T) {
 	sender := email.NewOutboxSender(store)
 
 	pdf := []byte("%PDF-fake")
-	if err := sender.SendInvoice(ctx, tenantID, "ada@example.com", []string{"finance@example.com"}, "Ada", "HC-7", 25_000, "USD", pdf, "hc_pinv_roundtrip", true, false); err != nil {
+	if err := sender.SendInvoice(ctx, tenantID, "ada@example.com", []string{"finance@example.com"}, "Ada", "HC-7", 25_000, "USD", pdf, "hc_pinv_roundtrip", true, false, false); err != nil {
 		t.Fatalf("enqueue SendInvoice: %v", err)
 	}
 
@@ -431,7 +431,7 @@ type fakeDeliverer struct {
 	lastWrittenOff  bool
 }
 
-func (f *fakeDeliverer) SendInvoice(_ context.Context, tenantID, to string, cc []string, name, inv string, total int64, cur string, pdf []byte, publicToken string, writtenOff, paidFromCredit bool) error {
+func (f *fakeDeliverer) SendInvoice(_ context.Context, tenantID, to string, cc []string, name, inv string, total int64, cur string, pdf []byte, publicToken string, writtenOff, paidFromCredit, _ bool) error {
 	f.calls++
 	f.lastWrittenOff = writtenOff
 	f.lastType, f.lastTenant, f.lastTo, f.lastName, f.lastInvoice = email.TypeInvoice, tenantID, to, name, inv
@@ -516,6 +516,7 @@ func callDeliverer(ctx context.Context, d email.EmailDeliverer, row email.Outbox
 		DeclineAsk            domain.DeclineAsk `json:"decline_ask"`
 		InvoiceWrittenOff     bool              `json:"invoice_written_off"`
 		InvoicePaidFromCredit bool              `json:"invoice_paid_from_credit"`
+		InvoiceBelowMinimum   bool              `json:"invoice_below_minimum"`
 		PublicToken           string            `json:"public_token"`
 		PDF                   []byte            `json:"pdf"`
 	}
@@ -524,7 +525,7 @@ func callDeliverer(ctx context.Context, d email.EmailDeliverer, row email.Outbox
 	}
 	switch row.EmailType {
 	case email.TypeInvoice:
-		return d.SendInvoice(ctx, row.TenantID, m.To, m.Cc, m.CustomerName, m.InvoiceNumber, m.AmountCents, m.Currency, m.PDF, m.PublicToken, m.InvoiceWrittenOff, m.InvoicePaidFromCredit)
+		return d.SendInvoice(ctx, row.TenantID, m.To, m.Cc, m.CustomerName, m.InvoiceNumber, m.AmountCents, m.Currency, m.PDF, m.PublicToken, m.InvoiceWrittenOff, m.InvoicePaidFromCredit, m.InvoiceBelowMinimum)
 	case email.TypePaymentReceipt:
 		return d.SendPaymentReceipt(ctx, row.TenantID, m.To, m.Cc, m.CustomerName, m.InvoiceNumber, m.AmountCents, m.Currency, m.PublicToken, nil)
 	case email.TypePaymentFailed:

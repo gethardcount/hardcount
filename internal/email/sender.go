@@ -374,18 +374,20 @@ func (s *Sender) hostedInvoiceURL(publicToken string) string {
 // the request handler sets it via auth middleware, the outbox dispatcher
 // derives it from the email_outbox row.
 //
-// An owed invoice that is not written off or paid from credit
-// (paidFromCredit, a usage invoice) and has a hosted page offers "View &
-// pay" only when that page will offer Pay (canPayOnline). The check is read
-// only then, so a failed read never holds up the other invoices' email.
-func (s *Sender) SendInvoice(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber string, totalCents int64, currency string, pdfBytes []byte, publicToken string, writtenOff, paidFromCredit bool) error {
+// An owed invoice that is not written off, paid from credit (paidFromCredit,
+// a usage invoice) or below Stripe's minimum (belowMinimum) and has a hosted
+// page offers "View & pay" only when that page will offer Pay
+// (canPayOnline). The check is read only then, so a failed read never holds
+// up the other invoices' email. A below-minimum invoice's page has no Pay, so
+// its email offers "View invoice" and asks to pay as arranged.
+func (s *Sender) SendInvoice(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber string, totalCents int64, currency string, pdfBytes []byte, publicToken string, writtenOff, paidFromCredit, belowMinimum bool) error {
 	brand := s.brandingFor(ctx, tenantID)
 	hostedURL := s.hostedInvoiceURL(publicToken)
 	amount := formatAmount(totalCents, currency)
 	zeroDue := totalCents == 0
 
 	payOnline := false
-	if hostedURL != "" && !zeroDue && !writtenOff && !paidFromCredit {
+	if hostedURL != "" && !zeroDue && !writtenOff && !paidFromCredit && !belowMinimum {
 		var err error
 		if payOnline, err = s.canPayOnline(ctx, tenantID); err != nil {
 			return fmt.Errorf("invoice email: read the Stripe connection: %w", err)

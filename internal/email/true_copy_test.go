@@ -165,7 +165,7 @@ func TestSendInvoice_WrittenOffHTMLPartOffersViewNotPay(t *testing.T) {
 		{true, "View invoice", "View &amp; pay invoice"},
 		{false, "View &amp; pay invoice", closedForOnlinePayment},
 	} {
-		if err := s.SendInvoice(ctx, "t1", "ap@acme.test", nil, "Ada", "INV-0042", 6000, "usd", []byte("%PDF"), "tok_abc", tc.writtenOff, false); err != nil {
+		if err := s.SendInvoice(ctx, "t1", "ap@acme.test", nil, "Ada", "INV-0042", 6000, "usd", []byte("%PDF"), "tok_abc", tc.writtenOff, false, false); err != nil {
 			t.Fatalf("send: %v", err)
 		}
 		msg, err := mail.ReadMessage(strings.NewReader(srv.lastData()))
@@ -182,29 +182,30 @@ func TestSendInvoice_WrittenOffHTMLPartOffersViewNotPay(t *testing.T) {
 }
 
 // flagsDeliverer records the flags each invoice send carried: written off,
-// then paid from credit.
+// paid from credit, then below Stripe's minimum.
 type flagsDeliverer struct {
 	recordingDeliverer
-	flags [][2]bool
+	flags [][3]bool
 }
 
-func (w *flagsDeliverer) SendInvoice(_ context.Context, _, _ string, _ []string, _, _ string, _ int64, _ string, _ []byte, _ string, writtenOff, paidFromCredit bool) error {
-	w.flags = append(w.flags, [2]bool{writtenOff, paidFromCredit})
+func (w *flagsDeliverer) SendInvoice(_ context.Context, _, _ string, _ []string, _, _ string, _ int64, _ string, _ []byte, _ string, writtenOff, paidFromCredit, belowMinimum bool) error {
+	w.flags = append(w.flags, [3]bool{writtenOff, paidFromCredit, belowMinimum})
 	return nil
 }
 
-// The queued invoice email carries the written-off and paid-from-credit
-// flags to the sender, and a row an older binary queued (no flag) sends the
-// ordinary copy.
+// The queued invoice email carries the written-off, paid-from-credit and
+// below-minimum flags to the sender, and a row an older binary queued (no
+// flag) sends the ordinary copy.
 func TestDispatcher_InvoiceEmailCarriesItsFlags(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		payload map[string]any
-		want    [2]bool
+		want    [3]bool
 	}{
-		{"written off", map[string]any{"invoice_written_off": true}, [2]bool{true, false}},
-		{"paid from credit", map[string]any{"invoice_paid_from_credit": true}, [2]bool{false, true}},
-		{"open, or queued by the older binary", map[string]any{}, [2]bool{}},
+		{"written off", map[string]any{"invoice_written_off": true}, [3]bool{true, false, false}},
+		{"paid from credit", map[string]any{"invoice_paid_from_credit": true}, [3]bool{false, true, false}},
+		{"below Stripe's minimum", map[string]any{"invoice_below_minimum": true}, [3]bool{false, false, true}},
+		{"open, or queued by the older binary", map[string]any{}, [3]bool{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sender := &flagsDeliverer{}

@@ -90,6 +90,12 @@ type attentionContext struct {
 	// unpaid invoices open for payment: finalized ones and unpaid top-ups.
 	PaymentPageOpen bool
 
+	// ChargeHeld: a charge holds the invoice, live or stale (ADR-127), so
+	// the server refuses every action on it while it is pending or failed
+	// (PaymentBlocksActionHeld). The invoice service reads it for the same
+	// invoices as PaymentPageOpen.
+	ChargeHeld bool
+
 	// RetryBlockingDeclineCode is Stripe's decline code when the invoice's
 	// charge attempts with the customer's current default card make Retry the
 	// wrong offer. Either the bank refused the card for good (IsHardDecline):
@@ -259,6 +265,11 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 	// would be refused.
 	case inv.OpenForPayment() && atc.PaymentPageOpen:
 		return classifyPaymentPageOpen()
+	// Before the failure and pending states: their Retry and Collect would be
+	// refused while a charge holds the invoice.
+	case inv.OpenForPayment() && atc.ChargeHeld &&
+		(inv.PaymentStatus == domain.PaymentPending || inv.PaymentStatus == domain.PaymentFailed):
+		return classifyChargeHeld()
 	case inv.PaymentStatus == domain.PaymentFailed:
 		return classifyPaymentFailure(inv, atc)
 	case inv.TaxStatus == domain.InvoiceTaxPending:
@@ -704,6 +715,21 @@ func classifyPaymentPageOpen() *domain.Attention {
 		Reason:   domain.AttentionReasonPaymentProcessing,
 		Code:     "payment.page_open",
 		Message:  "The customer has the payment page open or just paid on it, so Hardcount holds charges until that finishes, usually within an hour.",
+		DocURL:   docURL("payment-processing"),
+	}
+}
+
+// classifyChargeHeld: a charge on the invoice is being confirmed with Stripe,
+// or was interrupted and waits for the stale-hold sweep (ADR-127). No actions:
+// the server refuses each of them until the hold ends. Reuses
+// payment_processing, as classifyPaymentPageOpen does.
+func classifyChargeHeld() *domain.Attention {
+	return &domain.Attention{
+		Severity: domain.AttentionSeverityInfo,
+		Reason:   domain.AttentionReasonPaymentProcessing,
+		Code:     "payment.charge_held",
+		Message:  "A charge on this invoice is being confirmed with Stripe, so it can't be retried, voided or paid another way until that finishes.",
+		Detail:   "Most charges finish within seconds. A charge that was interrupted is cleared within about an hour.",
 		DocURL:   docURL("payment-processing"),
 	}
 }

@@ -1065,6 +1065,7 @@ type attentionFacts struct {
 	paymentReady    map[string]bool                       // customer id → ready payment method
 	hasEmail        map[string]bool                       // customer id → email on file
 	pageLive        map[string]bool                       // invoice id → hosted payment page live
+	chargeHeld      map[string]bool                       // invoice id → a charge hold, live or stale
 	refusedCard     map[string]string                     // invoice id → decline code that makes Retry the wrong offer for the default card
 	dispute         map[string]domain.InvoiceDispute      // invoice id → newest lost dispute, else newest open chargeback
 	refundReview    map[string]domain.InvoiceStripeRefund // invoice id → the refund made in Stripe its notice shows (StripeRefundsNeedingReview)
@@ -1202,6 +1203,25 @@ func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page 
 		}
 	}
 
+	// A charge hold refuses every action on a pending or failed invoice
+	// (ADR-127). Same rows as the payment page. A read error leaves it false
+	// (logged): the notice then offers Retry, which the server refuses with
+	// the hold's message.
+	if ids := distinct(page, func(inv domain.Invoice) string {
+		if inv.OpenForPayment() &&
+			(inv.PaymentStatus == domain.PaymentPending || inv.PaymentStatus == domain.PaymentFailed) {
+			return inv.ID
+		}
+		return ""
+	}); len(ids) > 0 {
+		held, err := s.store.ChargesHeld(ctx, tenantID, ids)
+		if err != nil {
+			slog.WarnContext(ctx, "invoice: attention could not read charge holds", "error", err,
+				"tenant_id", tenantID, "invoices", len(ids))
+		}
+		f.chargeHeld = held
+	}
+
 	// A lost dispute (#979), or a chargeback open on a top-up, can sit on any
 	// invoice that took a payment, and a paid invoice is where it usually
 	// does, so every non-draft row joins the read: one indexed query for the
@@ -1317,6 +1337,7 @@ func (s *Service) decorateInvoice(ctx context.Context, inv domain.Invoice, f att
 		atc.CustomerHasEmail = f.hasEmail[inv.CustomerID]
 	}
 	atc.PaymentPageOpen = f.pageLive[inv.ID]
+	atc.ChargeHeld = f.chargeHeld[inv.ID]
 	atc.RetryBlockingDeclineCode = f.refusedCard[inv.ID]
 	if d, ok := f.dispute[inv.ID]; ok {
 		switch d.Status {
@@ -1972,38 +1993,12 @@ func (s *Service) RecordOfflinePayment(ctx context.Context, tenantID, id, note s
 				return errs.InvalidState("invoice is already paid")
 			}
 			return s.refuseWhileChargeHeld(ctx, tx, locked, domain.ActionRecordOfflinePayment)
+		},
+		func(tx *sql.Tx, paid domain.Invoice) error {
+			return s.logPaymentRecorded(ctx, tx, paid, inv.Status, note)
 		})
 	if err != nil {
 		return domain.Invoice{}, err
-	}
-	// amount_cents is what the settle BOOKED — AmountPaidCents on the
-	// post-transition row. MarkPaid flips amount_paid=amount_due and
-	// amount_due=0 in the same statement, so AmountDueCents here is 0.
-	if s.audit != nil {
-		meta := map[string]any{
-			"action":                "payment_recorded",
-			"customer_id":           updated.CustomerID,
-			"amount_cents":          updated.AmountPaidCents,
-			"currency":              updated.Currency,
-			"recovered_from_status": string(inv.Status),
-		}
-		// The operator's note is FREE TEXT from the request body, and audit_log is
-		// append-only — 0150 revoked DELETE from the runtime role, so whatever lands
-		// here is permanent and cannot be redacted. An unbounded field is therefore
-		// an unbounded permanent liability: paste a customer's email, a card number
-		// or a home address into "note" and it is in the compliance log forever.
-		//
-		// Bound it. 500 chars is generous for "cheque #1234, received 12 May" and
-		// far too small to be a dumping ground, and the row records that the note
-		// was truncated rather than silently keeping half a sentence.
-		if note != "" {
-			const maxNote = 500
-			meta["note"] = errs.Clip(note, maxNote)
-			if len(note) > maxNote {
-				meta["note_truncated"] = true
-			}
-		}
-		_ = s.audit.Log(ctx, tenantID, domain.AuditActionUpdate, "invoice", updated.ID, updated.InvoiceNumber, meta)
 	}
 	// The steps after the commit run on a context the caller cannot cancel:
 	// the payment is recorded whatever happens to the request.
@@ -2017,6 +2012,44 @@ func (s *Service) RecordOfflinePayment(ctx context.Context, tenantID, id, note s
 		s.collectionStopper.ExpireCheckoutSessions(stepsCtx, tenantID, updated)
 	}
 	return updated, nil
+}
+
+// logPaymentRecorded writes the audit row of a recorded payment on the
+// payment's transaction (ADR-090): the payment and its row commit or roll
+// back together. amount_cents is what the paid flip booked, AmountPaidCents;
+// AmountDueCents is 0 by then.
+func (s *Service) logPaymentRecorded(ctx context.Context, tx *sql.Tx, paid domain.Invoice, from domain.InvoiceStatus, note string) error {
+	if s.audit == nil {
+		return nil
+	}
+	meta := map[string]any{
+		"action":                "payment_recorded",
+		"customer_id":           paid.CustomerID,
+		"amount_cents":          paid.AmountPaidCents,
+		"currency":              paid.Currency,
+		"recovered_from_status": string(from),
+	}
+	// The operator's note is free text, and audit_log is append-only (0150
+	// revoked DELETE from the runtime role): a note cannot be redacted later.
+	// It is cut to 500 bytes, enough for "cheque #1234, received 12 May", and
+	// the row says when it was cut.
+	if note != "" {
+		const maxNote = 500
+		meta["note"] = errs.Clip(note, maxNote)
+		if len(note) > maxNote {
+			meta["note_truncated"] = true
+		}
+	}
+	if err := s.audit.LogInTx(ctx, tx, audit.Entry{
+		Action:        domain.AuditActionUpdate,
+		ResourceType:  "invoice",
+		ResourceID:    paid.ID,
+		ResourceLabel: paid.InvoiceNumber,
+		Metadata:      meta,
+	}); err != nil {
+		return fmt.Errorf("write the payment_recorded audit row: %w", err)
+	}
+	return nil
 }
 
 // RecordPayment and RecordPaymentFailure were DELETED here (ADR-107). They wrote

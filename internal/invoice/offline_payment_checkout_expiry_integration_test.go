@@ -2,7 +2,9 @@ package invoice_test
 
 import (
 	"context"
+	"database/sql"
 	"testing"
+	"time"
 
 	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -42,17 +44,17 @@ func (s *endingStopper) ExpireCheckoutSessions(ctx context.Context, _ string, _ 
 	}
 }
 
-// endingAudit is the real audit logger, but the caller's context ends while
-// it writes.
-type endingAudit struct {
-	invoice.AuditLogger
+// endingStore is the real store, but the caller's context ends as the
+// offline payment commits.
+type endingStore struct {
+	*invoice.PostgresStore
 	endCaller context.CancelFunc
 }
 
-func (a endingAudit) Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error {
-	err := a.AuditLogger.Log(ctx, tenantID, action, resourceType, resourceID, resourceLabel, metadata)
-	a.endCaller()
-	return err
+func (s endingStore) MarkPaidOffline(ctx context.Context, tenantID, id string, paidAt time.Time, check func(*sql.Tx, domain.Invoice) error, record func(*sql.Tx, domain.Invoice) error) (domain.Invoice, error) {
+	inv, err := s.PostgresStore.MarkPaidOffline(ctx, tenantID, id, paidAt, check, record)
+	s.endCaller()
+	return inv, err
 }
 
 // An offline payment expires the invoice's open Stripe Checkout sessions:
@@ -101,12 +103,10 @@ func TestRecordOfflinePayment_CallerContextEnds_ExpiryStillRuns(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(base)
 	defer cancel()
-	stopper := &endingStopper{endCaller: cancel}
-	svc := invoice.NewService(invoice.NewPostgresStore(db), nil, tenant.NewSettingsStore(db))
+	stopper := &endingStopper{}
+	svc := invoice.NewService(endingStore{PostgresStore: invoice.NewPostgresStore(db), endCaller: cancel}, nil, tenant.NewSettingsStore(db))
 	svc.SetCollectionStopper(stopper)
-	// The caller's context ends while the audit row is written, just before
-	// the expiry.
-	svc.SetAuditLogger(endingAudit{AuditLogger: audit.NewLogger(db), endCaller: cancel})
+	svc.SetAuditLogger(audit.NewLogger(db))
 
 	got, err := svc.RecordOfflinePayment(ctx, tenantID, inv.ID, "")
 	if err != nil {

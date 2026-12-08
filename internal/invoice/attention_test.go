@@ -706,6 +706,23 @@ func TestClassifyInvoiceAttention_PaymentPageOpen(t *testing.T) {
 	}
 }
 
+// While a charge holds a pending or failed invoice, every action on it is
+// refused (#1575), so the notice says a charge is being confirmed and offers
+// none. TestGet_ChargeHeld_NoticeOffersNoRetry reads the hold from Postgres.
+func TestClassifyInvoiceAttention_ChargeHeld(t *testing.T) {
+	for _, ps := range []domain.InvoicePaymentStatus{domain.PaymentFailed, domain.PaymentPending} {
+		inv := draft()
+		inv.Status = domain.InvoiceFinalized
+		inv.PaymentStatus = ps
+		inv.AutoChargePending = true
+		att := classifyInvoiceAttention(inv, attentionContext{HasPaymentMethod: true, ChargeHeld: true})
+		if att == nil || att.Code != "payment.charge_held" || att.Reason != domain.AttentionReasonPaymentProcessing || len(att.Actions) != 0 {
+			t.Fatalf("payment_status=%s: got %+v, want payment.charge_held with no action", ps, att)
+		}
+		checkShape(t, att.Message)
+	}
+}
+
 // The attention notice's shape (operator-messages work, 2026-10-15): Message
 // is one plain sentence of 25 words or fewer; a notice that must show a
 // second fact up front adds it as a second line after "\n"; the mechanism and

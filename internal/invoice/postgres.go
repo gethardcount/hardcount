@@ -1083,7 +1083,7 @@ func (s *PostgresStore) MarkPaid(ctx context.Context, tenantID, id string, strip
 // catch — fires them once, not twice. invoice.paid itself is already
 // once-only (enqueued inside this tx, after the no-op branch returns).
 func (s *PostgresStore) MarkPaidReportingTransition(ctx context.Context, tenantID, id string, stripePaymentIntentID string, paidAt time.Time) (domain.Invoice, bool, error) {
-	return s.markPaidReportingTransition(ctx, tenantID, id, stripePaymentIntentID, paidAt, settleOther, 0, nil, nil)
+	return s.markPaidReportingTransition(ctx, tenantID, id, stripePaymentIntentID, paidAt, settleOther, 0, nil, nil, nil)
 }
 
 // MarkPaidOffline is MarkPaid for an operator-recorded payment (cheque,
@@ -1096,9 +1096,11 @@ func (s *PostgresStore) MarkPaidReportingTransition(ctx context.Context, tenantI
 // a card charge is in progress (#975) — the service's own read comes before
 // the lock and can miss a charge that started after it. Only the offline
 // path gets a check: the card settlement and the credit-covered settles run
-// inside the charge's own hold and must always be able to record it.
-func (s *PostgresStore) MarkPaidOffline(ctx context.Context, tenantID, id string, paidAt time.Time, check func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error) {
-	inv, _, err := s.markPaidReportingTransition(ctx, tenantID, id, "", paidAt, settleOffline, 0, check, nil)
+// inside the charge's own hold and must always be able to record it. record
+// runs on the paid row in the same transaction, and its error rolls the
+// payment back.
+func (s *PostgresStore) MarkPaidOffline(ctx context.Context, tenantID, id string, paidAt time.Time, check func(tx *sql.Tx, locked domain.Invoice) error, record func(tx *sql.Tx, paid domain.Invoice) error) (domain.Invoice, error) {
+	inv, _, err := s.markPaidReportingTransition(ctx, tenantID, id, "", paidAt, settleOffline, 0, check, record, nil)
 	return inv, err
 }
 
@@ -1129,7 +1131,7 @@ func (s *PostgresStore) MarkPaidOffline(ctx context.Context, tenantID, id string
 // payment.succeeded carry the row as it commits. A failed insert of that
 // event fails the transition, as one of invoice.paid does.
 func (s *PostgresStore) MarkPaidCardSettlementTransition(ctx context.Context, tenantID, id string, stripePaymentIntentID string, paidAt time.Time, capturedCents int64, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, bool, error) {
-	return s.markPaidReportingTransition(ctx, tenantID, id, stripePaymentIntentID, paidAt, settleCard, capturedCents, nil, then)
+	return s.markPaidReportingTransition(ctx, tenantID, id, stripePaymentIntentID, paidAt, settleCard, capturedCents, nil, nil, then)
 }
 
 // settleKind says which paid flip markPaidLockedTx writes: the effects that
@@ -1156,9 +1158,11 @@ const (
 // they are atomic with finalized/uncollectible→paid: tx rolls back → no events;
 // commits → the dispatcher delivers.
 // check (nil = none) is MarkPaidOffline's refusal, run under the row lock.
+// record (nil = none) writes MarkPaidOffline's audit row after the paid flip;
+// its error rolls the payment back (ADR-090).
 // capturedCents is the card settlement's captured amount (0 for the others
 // and when unknown); see MarkPaidCardSettlementTransition.
-func (s *PostgresStore) markPaidReportingTransition(ctx context.Context, tenantID, id string, stripePaymentIntentID string, paidAt time.Time, kind settleKind, capturedCents int64, check func(tx *sql.Tx, locked domain.Invoice) error, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, bool, error) {
+func (s *PostgresStore) markPaidReportingTransition(ctx context.Context, tenantID, id string, stripePaymentIntentID string, paidAt time.Time, kind settleKind, capturedCents int64, check func(tx *sql.Tx, locked domain.Invoice) error, record func(tx *sql.Tx, paid domain.Invoice) error, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return domain.Invoice{}, false, err
@@ -1303,6 +1307,11 @@ func (s *PostgresStore) markPaidReportingTransition(ctx context.Context, tenantI
 	if kind == settleOffline {
 		if err := s.enqueueInvoiceEventTx(ctx, tx, tenantID, domain.EventInvoicePaymentRecorded, inv,
 			map[string]any{"recovered_from": status}); err != nil {
+			return domain.Invoice{}, false, err
+		}
+	}
+	if record != nil {
+		if err := record(tx, inv); err != nil {
 			return domain.Invoice{}, false, err
 		}
 	}
@@ -1467,6 +1476,8 @@ func (s *PostgresStore) markPaidLockedTx(ctx context.Context, tx *sql.Tx, tenant
 			amount_paid_cents = amount_due_cents,
 			amount_due_cents = 0,
 			auto_charge_pending = FALSE,
+			-- Paid: an earlier charge's failure no longer describes it.
+			last_payment_error = NULL,
 			-- A paid invoice admits no charge, so no hold has a use on it:
 			-- the write that pays it frees the hold (a charger between its
 			-- claim and its stamp is refused by the stamp's compare-and-set).
@@ -2733,6 +2744,36 @@ func (s *PostgresStore) ChargeHoldStateOf(ctx context.Context, tenantID, id stri
 	defer postgres.Rollback(tx)
 	state, err := s.ChargeHeldTx(ctx, tx, id)
 	return state, err
+}
+
+// ChargesHeld reports which of the invoices have a charge hold, live or
+// stale: while one is set, every action on a pending or failed invoice is
+// refused (PaymentBlocksActionHeld). One read for a list page; invoices with
+// no hold are absent. Display only, never a gate.
+func (s *PostgresStore) ChargesHeld(ctx context.Context, tenantID string, invoiceIDs []string) (map[string]bool, error) {
+	out := make(map[string]bool, len(invoiceIDs))
+	if len(invoiceIDs) == 0 {
+		return out, nil
+	}
+	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer postgres.Rollback(tx)
+	rows, err := tx.QueryContext(ctx,
+		`SELECT id FROM invoices WHERE id = ANY($1::text[]) AND auto_charge_claimed_until IS NOT NULL`, invoiceIDs)
+	if err != nil {
+		return nil, fmt.Errorf("charges held: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
 }
 
 // ConfirmChargeHold is the charge's re-check right before it sends

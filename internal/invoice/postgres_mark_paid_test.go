@@ -528,3 +528,25 @@ func TestListPendingTaxCommit_FiltersToOrphans(t *testing.T) {
 		t.Errorf("manual invoice returned: %d rows", len(got))
 	}
 }
+
+// TestMarkPaidOffline_ClearsLastPaymentError: a paid invoice carries no
+// earlier charge's failure text (#1459). A card declines, the payment is then
+// recorded offline, and last_payment_error is gone.
+func TestMarkPaidOffline_ClearsLastPaymentError(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	ctx := postgres.WithLivemode(context.Background(), false)
+	tenantID := testutil.CreateTestTenant(t, db, "Paid Clears Error")
+	store := invoice.NewPostgresStore(db)
+	inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-PAID-CLEARS")
+
+	if _, _, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, inv.ID, failureReport("pi_declined", "Your card was declined."), nil); err != nil {
+		t.Fatalf("report decline: %v", err)
+	}
+	paid, err := store.MarkPaidOffline(ctx, tenantID, inv.ID, time.Now().UTC(), nil, nil)
+	if err != nil {
+		t.Fatalf("MarkPaidOffline: %v", err)
+	}
+	if paid.Status != domain.InvoicePaid || paid.LastPaymentError != "" {
+		t.Errorf("status %s, last_payment_error %q; want paid with no error text", paid.Status, paid.LastPaymentError)
+	}
+}

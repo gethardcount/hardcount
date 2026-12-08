@@ -112,6 +112,11 @@ original text.
 - **More requests that run past their 30 seconds answer `504` `timeout`.** They answered `500` `internal_error` when the time ran out during a database read or write.
 - **A bounce or spam complaint is recorded also when more than 10 customers, over all accounts, share the address.**
 - **Several large usage reads at once could fail on a Compose install,** with `could not resize shared memory segment`. Postgres now has 512 MB of shared memory; Docker gave it 64. The next `docker compose up -d` recreates its container, a short restart. In your own copy of the file, set `shm_size: 512mb`.
+- **A recorded payment and its audit entry are saved together.** If the entry can't be written, the payment is refused and the invoice is unchanged. Before, the payment was saved and its entry could be lost.
+- **A paid invoice no longer shows an earlier charge's failure in `last_payment_error`.** An invoice paid on v0.12.0 or earlier keeps it.
+- **`hardcount-bootstrap` prints its curl example with your API's address:** `HARDCOUNT_API_BASE_URL`, or localhost at `PORT`. It always named `http://localhost:8080`.
+- **While a charge on an invoice is being confirmed with Stripe, the invoice's notice says so and offers no action** (`code` `payment.charge_held`). It said the payment failed and offered Retry payment, which answered `409` `payment_in_flight`.
+- **The email for a hand-made invoice below Stripe's minimum charge offers "View invoice", not "View & pay invoice".** Its hosted page has no Pay button.
 
 ## [0.12.0] - 2026-11-30
 

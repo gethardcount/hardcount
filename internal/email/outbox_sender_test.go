@@ -36,7 +36,7 @@ func TestOutboxSender_RequiresTenantID(t *testing.T) {
 	// access, so we never reach the store call.
 	s := NewOutboxSender(nil)
 
-	err := s.SendInvoice(context.Background(), "", "to@x.com", nil, "n", "inv", 1, "USD", nil, "", false, false)
+	err := s.SendInvoice(context.Background(), "", "to@x.com", nil, "n", "inv", 1, "USD", nil, "", false, false, false)
 	if err == nil {
 		t.Error("SendInvoice with empty tenantID should error")
 	}
@@ -54,7 +54,8 @@ func TestOutboxMessage_EveryPayloadKeyIsClassified(t *testing.T) {
 		"credit_note_number": true, "amount_cents": true, "currency": true,
 		"reason": true, "operator_note": true, "inviter_email": true,
 		"tenant_name": true, "invoice_written_off": true, "invoice_paid_from_credit": true,
-		"invitee_has_account": true,
+		"invoice_below_minimum": true,
+		"invitee_has_account":   true,
 		// A top-up's credit amount and validity, the credit a note on a
 		// top-up took back, and whether the bank returned the note's money:
 		// facts, no link or token.
