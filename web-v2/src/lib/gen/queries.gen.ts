@@ -1674,8 +1674,7 @@ export const getGetCustomerOverviewUrl = (customerId: string,) => {
 /**
  * The customer's active subscription (a list of one at most), the 5
  * newest invoices, and the amount still owed on unpaid invoices. A
- * failed read inside the overview returns an empty part or a zero
- * balance rather than an error.
+ * failed read answers `500`, not an empty list or a zero balance.
  * @summary Get a customer overview
  */
 export const getCustomerOverview = async (customerId: string, options?: RequestInit): Promise<CustomerOverview> => {
@@ -1903,12 +1902,12 @@ export const getSendCustomerPaymentSetupEmailUrl = (customerId: string,) => {
  * Stripe reports the setup succeeded.
  *
  * At most one call per customer per minute when the server has Redis
- * configured. The minute starts at a call that passes every check below
- * and goes on to create the link, even if creating it then fails, so a
- * second call within it returns 429 `cooldown_active` with a
- * `Retry-After` header. A call refused with `note_too_long`, `404`,
- * `missing_email` or `email_not_configured` does not start it. Without
- * Redis there is no cooldown.
+ * configured. A call refused for its body (`validation_error`,
+ * `note_too_long`), an unknown customer, `missing_email` or
+ * `email_not_configured` does not start the minute; any other call
+ * does, even one that then fails. A second call within
+ * the minute returns 429 `cooldown_active` with a `Retry-After` header.
+ * Without Redis there is no cooldown.
  *
  * On a server with no SMTP set up, the call answers 409
  * `email_not_configured` and creates no link. The send is written to the

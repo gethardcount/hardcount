@@ -240,7 +240,7 @@ Each sends a `Retry-After` header with the seconds to wait.
 |---|---|---|
 | `rate_limited` | Over a [rate limit](rate-limits.md) | Wait `Retry-After` seconds, then retry |
 | `login_throttled` | Too many failed sign-ins for an email | Wait, then sign in again |
-| `cooldown_active` | Someone asked to email this customer a payment-method link less than a minute ago, even if that request then failed. Counted only on a server with Redis. | Wait a minute, then send it with a new `Idempotency-Key`: this answer is stored like any other |
+| `cooldown_active` | Someone asked to email this customer a payment-method link less than a minute ago, and that request passed the checks on the body, the customer, its email and SMTP, even if it then failed. Counted only on a server with Redis. | Wait a minute, then send it with a new `Idempotency-Key`: this answer is stored like any other |
 
 ### 500 Internal Server Error
 

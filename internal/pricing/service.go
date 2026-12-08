@@ -331,12 +331,14 @@ func (s *Service) UpdatePlan(ctx context.Context, tenantID, id string, input Upd
 			return domain.Plan{}, nil, errs.Invalid("status", "must be active or archived")
 		}
 	}
-	name := strings.TrimSpace(input.Name)
-	if err := domain.MaxLen("name", name, 255); err != nil {
-		return domain.Plan{}, nil, err
-	}
 	return s.store.UpdatePlan(ctx, tenantID, id, func(p domain.Plan) (domain.Plan, error) {
-		if name != "" {
+		// A new name is checked as create checks it. An unchanged one is not:
+		// a plan renamed on v0.12.0 or earlier may be longer, and the
+		// dashboard sends the name with every save.
+		if name := strings.TrimSpace(input.Name); name != "" && name != p.Name {
+			if err := domain.MaxLen("name", name, 255); err != nil {
+				return domain.Plan{}, err
+			}
 			p.Name = name
 		}
 		if input.Description != nil {

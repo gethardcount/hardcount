@@ -337,8 +337,8 @@ def test_it_holds_the_newest_customers_only(clock, answer, kind):
 def test_a_name_no_customer_can_have_is_not_asked_about():
     hardcount = Hardcount(SERVE)
     gate = make(hardcount)
-    assert statuses(gate, "a" * 256, "é" * 128, "\ud800", "a" * 255) == [403, 403, 403, 200]
-    assert hardcount.asked == ["a" * 255]
+    assert statuses(gate, "a" * 256, "é" * 256, "\ud800", "é" * 255) == [403, 403, 403, 200]
+    assert hardcount.asked == ["é" * 255]
     assert statuses(make(hardcount, unknown="serve"), "a" * 256) == [403]
 
 

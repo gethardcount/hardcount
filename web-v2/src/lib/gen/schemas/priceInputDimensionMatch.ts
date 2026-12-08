@@ -15,7 +15,7 @@
 /**
  * The labels an event must carry for the price to take it.
  * At most 16 labels. Each key and each value is a string of 1
- * to 100 bytes (UTF-8), and a key may not be only spaces.
+ * to 100 characters, and a key may not be only spaces.
  * Omitted or `{}` takes every event of the meter. Two prices of
  * one plan and meter that could both take one event with the
  * same number of labels are refused (409 `price_conflict`).

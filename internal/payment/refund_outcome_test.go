@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -214,24 +213,22 @@ func TestCreateRefund_SaysWhetherTheRefundMayExist(t *testing.T) {
 	}
 }
 
-// Retry refund's reads in a mode with no Stripe keys answer 409
-// stripe_not_connected, which tells the operator to connect Stripe. They
-// answered 502 "retry or contact support", though nothing was sent (#1559).
-func TestRefundReads_StripeNotConnected(t *testing.T) {
-	r := NewStripeRefunder(NewStripeClients(&stubCredentials{}))
+// StripeConnected answers 409 stripe_not_connected in a mode with no Stripe
+// keys, and nil in one with keys.
+func TestStripeConnected(t *testing.T) {
 	ctx := auth.WithTenantID(postgres.WithLivemode(context.Background(), false), "t1")
-	_, _, getErr := r.GetRefund(ctx, "re_x")
-	_, _, findErr := r.FindRefundForCreditNote(ctx, "pi_x", "cn_x")
-	for name, err := range map[string]error{"GetRefund": getErr, "FindRefundForCreditNote": findErr} {
-		rr := httptest.NewRecorder()
-		respond.FromError(rr, httptest.NewRequest(http.MethodPost, "/v1/credit-notes/cn_x/retry-refund", nil), fmt.Errorf("search provider refunds: %w", err), "credit_note")
-		var body respond.ErrorBody
-		if jerr := json.Unmarshal(rr.Body.Bytes(), &body); jerr != nil {
-			t.Fatalf("%s: decode %q: %v", name, rr.Body.String(), jerr)
-		}
-		if rr.Code != http.StatusConflict || body.Error.Code != errs.CodeStripeNotConnected {
-			t.Errorf("%s: API answer = %d %q, want 409 stripe_not_connected", name, rr.Code, body.Error.Code)
-		}
+	err := NewStripeRefunder(NewStripeClients(&stubCredentials{})).StripeConnected(ctx)
+	rr := httptest.NewRecorder()
+	respond.FromError(rr, httptest.NewRequest(http.MethodPost, "/v1/credit-notes/cn_x/retry-refund", nil), err, "credit_note")
+	var body respond.ErrorBody
+	if jerr := json.Unmarshal(rr.Body.Bytes(), &body); jerr != nil {
+		t.Fatalf("decode %q: %v", rr.Body.String(), jerr)
+	}
+	if rr.Code != http.StatusConflict || body.Error.Code != errs.CodeStripeNotConnected {
+		t.Errorf("no keys: API answer = %d %q, want 409 stripe_not_connected", rr.Code, body.Error.Code)
+	}
+	if err := NewStripeRefunder(NewStripeClients(fixedCreds{})).StripeConnected(ctx); err != nil {
+		t.Errorf("with keys: err = %v, want nil", err)
 	}
 }
 

@@ -39,8 +39,8 @@ TIMEOUT = 4.0
 # How many customers' answers one proxy worker holds. The oldest goes first.
 HELD = 50000
 
-# The longest external ID a customer of Hardcount can have.
-MAX_ID_BYTES = 255
+# The longest external ID a customer of Hardcount can have, in characters.
+MAX_ID_LENGTH = 255
 
 # A refusal is a 402 or a 403. LiteLLM answers those at once; a 429 or a 5xx it would
 # send again.
@@ -126,9 +126,10 @@ def kept(seconds):
 def possible(customer):
     """Whether a customer of Hardcount can have this ID. A call for one that can't is refused."""
     try:
-        return len(customer.encode()) <= MAX_ID_BYTES
+        customer.encode()
     except UnicodeError:
         return False
+    return len(customer) <= MAX_ID_LENGTH
 
 
 class Gate(CustomLogger):

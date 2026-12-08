@@ -113,6 +113,8 @@ func (r *stripeRefunds) FindRefundForCreditNote(context.Context, string, string)
 	return "", "", nil
 }
 
+func (r *stripeRefunds) StripeConnected(context.Context) error { return nil }
+
 func (r *stripeRefunds) refuseNext(code string) { r.refuse.Store(&code) }
 
 // payByCard pays the top-up by card, as the card settle does.

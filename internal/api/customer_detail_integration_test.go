@@ -76,8 +76,8 @@ func TestCustomerDetail_UnknownCustomer404s(t *testing.T) {
 	}
 }
 
-// A failed subscription or invoice read answers 500. The overview used to
-// drop the error and answer 200 as if the customer had no plan (#1554).
+// A failed subscription or invoice read answers 500, not an overview that
+// says the customer has no plan or no invoices (#1554).
 func TestCustomerDetail_ReadErrorIs500(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 15*time.Second)

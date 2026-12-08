@@ -267,8 +267,6 @@ func (h *Handler) operatorSendSetupEmail(w http.ResponseWriter, r *http.Request)
 		respond.BadRequest(w, r, "missing tenant or customer id")
 		return
 	}
-	// Every check that refuses runs before the cooldown below, so a refused
-	// request does not start it.
 	var req SendSetupEmailRequest
 	if !respond.DecodeStrict(w, r, &req, respond.EmptyBodyOK) {
 		return
@@ -310,12 +308,9 @@ func (h *Handler) operatorSendSetupEmail(w http.ResponseWriter, r *http.Request)
 		respond.FromError(w, r, errs.EmailNotConfigured(), "payment_method")
 		return
 	}
-	// Cooldown — 1 send per (tenant, customer) per 60s. Defends
-	// against operator double-click and abusive automation. Returns
-	// 429 with retry-after when fired; the operator's "Sending…" UI
-	// state already prevents the common single-page double-click,
-	// but a refresh-then-click or two operators on the same customer
-	// could still race without this server-side gate.
+	// One send per customer per 60 seconds, against a double click or two
+	// operators at once. Taken after the checks above, so their refusals
+	// do not start it, and before the Stripe setup session is made.
 	if h.cooldown != nil {
 		key := "setup-link:" + tenantID + ":" + customerID
 		_, resetAt, allowed := h.cooldown.AllowKey(r.Context(), key)

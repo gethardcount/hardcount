@@ -70,9 +70,6 @@ Under Stripe Tax, `tax_transaction_id` can be recorded after this event;
       "id": "hc_inv_golden",
       "invoice_number": "HC-000042",
       "issued_at": "2026-10-01T12:00:00Z",
-      "metadata": {
-        "order": "A-1"
-      },
       "net_payment_term_days": 0,
       "paid_at": "2026-10-01T12:01:00Z",
       "paid_out_of_band": false,
@@ -133,9 +130,6 @@ the rest.
       "id": "hc_inv_golden",
       "invoice_number": "HC-000042",
       "issued_at": "2026-10-01T12:00:00Z",
-      "metadata": {
-        "order": "A-1"
-      },
       "net_payment_term_days": 0,
       "paid_at": "2026-10-01T12:01:00Z",
       "paid_out_of_band": false,
@@ -197,9 +191,6 @@ earlier; or `draft` for a top-up, which the payment numbered and issued.
       "id": "hc_inv_golden",
       "invoice_number": "HC-000042",
       "issued_at": "2026-10-01T12:00:00Z",
-      "metadata": {
-        "order": "A-1"
-      },
       "net_payment_term_days": 0,
       "paid_at": "2026-10-01T12:01:00Z",
       "paid_out_of_band": false,
@@ -261,9 +252,6 @@ tax just after the void is saved, so the invoice in this event has no
       "id": "hc_inv_golden",
       "invoice_number": "HC-000042",
       "issued_at": "2026-10-01T12:00:00Z",
-      "metadata": {
-        "order": "A-1"
-      },
       "net_payment_term_days": 0,
       "paid_at": "2026-10-01T12:01:00Z",
       "paid_out_of_band": false,
@@ -343,9 +331,6 @@ A charge was collected. The invoice names its PaymentIntent.
       "id": "hc_inv_golden",
       "invoice_number": "HC-000042",
       "issued_at": "2026-10-01T12:00:00Z",
-      "metadata": {
-        "order": "A-1"
-      },
       "net_payment_term_days": 0,
       "paid_at": "2026-10-01T12:01:00Z",
       "paid_out_of_band": false,
@@ -406,9 +391,6 @@ it, because the customer saw it there and can try again.
       "id": "hc_inv_golden",
       "invoice_number": "HC-000042",
       "issued_at": "2026-10-01T12:00:00Z",
-      "metadata": {
-        "order": "A-1"
-      },
       "net_payment_term_days": 0,
       "paid_at": "2026-10-01T12:01:00Z",
       "paid_out_of_band": false,
@@ -476,9 +458,6 @@ Hardcount (`paid_out_of_band` is true).
       "id": "hc_inv_golden",
       "invoice_number": "HC-000042",
       "issued_at": "2026-10-01T12:00:00Z",
-      "metadata": {
-        "order": "A-1"
-      },
       "net_payment_term_days": 0,
       "paid_at": "2026-10-01T12:01:00Z",
       "paid_out_of_band": false,
@@ -544,9 +523,6 @@ saved with the payment, so this invoice, and the invoice in that payment's
       "id": "hc_inv_golden",
       "invoice_number": "HC-000042",
       "issued_at": "2026-10-01T12:00:00Z",
-      "metadata": {
-        "order": "A-1"
-      },
       "net_payment_term_days": 0,
       "paid_at": "2026-10-01T12:01:00Z",
       "paid_out_of_band": false,
@@ -614,9 +590,6 @@ or none.
       "id": "hc_inv_golden",
       "invoice_number": "HC-000042",
       "issued_at": "2026-10-01T12:00:00Z",
-      "metadata": {
-        "order": "A-1"
-      },
       "net_payment_term_days": 0,
       "paid_at": "2026-10-01T12:01:00Z",
       "paid_out_of_band": false,
@@ -680,9 +653,6 @@ charge, an earlier one, or none.
       "id": "hc_inv_golden",
       "invoice_number": "HC-000042",
       "issued_at": "2026-10-01T12:00:00Z",
-      "metadata": {
-        "order": "A-1"
-      },
       "net_payment_term_days": 0,
       "paid_at": "2026-10-01T12:01:00Z",
       "paid_out_of_band": false,
@@ -765,9 +735,6 @@ and how to turn on Stripe's dispute events:
       "id": "hc_inv_golden",
       "invoice_number": "HC-000042",
       "issued_at": "2026-10-01T12:00:00Z",
-      "metadata": {
-        "order": "A-1"
-      },
       "net_payment_term_days": 0,
       "paid_at": "2026-10-01T12:01:00Z",
       "paid_out_of_band": false,
@@ -854,9 +821,6 @@ and no second event is sent.
       "id": "hc_inv_golden",
       "invoice_number": "HC-000042",
       "issued_at": "2026-10-01T12:00:00Z",
-      "metadata": {
-        "order": "A-1"
-      },
       "net_payment_term_days": 0,
       "paid_at": "2026-10-01T12:01:00Z",
       "paid_out_of_band": false,
@@ -942,9 +906,6 @@ send no event. Hardcount hears of a refund made in Stripe only with
       "id": "hc_inv_golden",
       "invoice_number": "HC-000042",
       "issued_at": "2026-10-01T12:00:00Z",
-      "metadata": {
-        "order": "A-1"
-      },
       "net_payment_term_days": 0,
       "paid_at": "2026-10-01T12:01:00Z",
       "paid_out_of_band": false,

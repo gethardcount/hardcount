@@ -33,12 +33,12 @@ func (g *countingGate) AllowKey(context.Context, string) (int, time.Time, bool) 
 	return 0, time.Time{}, true
 }
 
-// TestSendSetupEmail_MissingEmailEnvelope: a customer with no email answers
+// TestSendSetupEmail_MissingEmail: a customer with no email answers
 // 422 type invalid_request_error, code missing_email. The type used to be
 // "invalid_state", which no other endpoint uses and no client can expect.
 // The refusal takes no cooldown slot, so a send after the email is added
 // is not answered 429 (#1558).
-func TestSendSetupEmail_MissingEmailEnvelope(t *testing.T) {
+func TestSendSetupEmail_MissingEmail(t *testing.T) {
 	h := NewHandler(nil)
 	h.SetCustomerLookup(noEmailLookup{})
 	h.SetEmailer(unusedEmailer{})

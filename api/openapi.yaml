@@ -686,7 +686,8 @@ components:
         name:
           type: string
           description: |
-            The plan's display name, at most 255 characters.
+            The plan's display name. Create and update refuse a new one
+            longer than 255 characters.
         currency:
           type: string
           description: |
@@ -924,7 +925,7 @@ components:
               description: |
                 The labels an event must carry for the price to take it.
                 At most 16 labels. Each key and each value is a string of 1
-                to 100 bytes (UTF-8), and a key may not be only spaces.
+                to 100 characters, and a key may not be only spaces.
                 Omitted or `{}` takes every event of the meter. Two prices of
                 one plan and meter that could both take one event with the
                 same number of labels are refused (409 `price_conflict`).
@@ -4287,7 +4288,7 @@ components:
             it. `failed`: it could not be sent, and Hardcount stopped
             trying.
             `skipped`: Hardcount did not send it because its invoice was
-            paid, voided or marked uncollectible while it waited. Only the
+            paid, voided or `uncollectible` by then. Only the
             payment requests are skipped (failed payment notice, payment
             setup request); a payment setup request still goes out for an
             uncollectible invoice.
@@ -9965,8 +9966,7 @@ paths:
       description: |
         The customer's active subscription (a list of one at most), the 5
         newest invoices, and the amount still owed on unpaid invoices. A
-        failed read inside the overview returns an empty part or a zero
-        balance rather than an error.
+        failed read answers `500`, not an empty list or a zero balance.
       operationId: getCustomerOverview
       parameters:
         - name: customer_id
@@ -10145,12 +10145,12 @@ paths:
         Stripe reports the setup succeeded.
 
         At most one call per customer per minute when the server has Redis
-        configured. The minute starts at a call that passes every check below
-        and goes on to create the link, even if creating it then fails, so a
-        second call within it returns 429 `cooldown_active` with a
-        `Retry-After` header. A call refused with `note_too_long`, `404`,
-        `missing_email` or `email_not_configured` does not start it. Without
-        Redis there is no cooldown.
+        configured. A call refused for its body (`validation_error`,
+        `note_too_long`), an unknown customer, `missing_email` or
+        `email_not_configured` does not start the minute; any other call
+        does, even one that then fails. A second call within
+        the minute returns 429 `cooldown_active` with a `Retry-After` header.
+        Without Redis there is no cooldown.
 
         On a server with no SMTP set up, the call answers 409
         `email_not_configured` and creates no link. The send is written to the
@@ -13570,10 +13570,9 @@ paths:
               properties:
                 name:
                   type: string
-                  maxLength: 255
                   description: |
                     Whitespace is trimmed. Empty or omitted keeps the current
-                    name.
+                    name. A new name is at most 255 characters.
                 description:
                   type: string
                   description: |

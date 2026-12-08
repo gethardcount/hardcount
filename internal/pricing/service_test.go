@@ -191,9 +191,17 @@ func TestUpdatePlan(t *testing.T) {
 	if updated.Name != "Basic Plus" {
 		t.Errorf("got %+v", updated)
 	}
-	// A name over 255 characters is refused, as create refuses it (#1055).
-	if _, _, err := svc.UpdatePlan(ctx, "tenant1", created.ID, UpdatePlanInput{Name: strings.Repeat("a", 256)}); errs.Field(err) != "name" {
-		t.Errorf("256-character name: err = %v, want a 422 on name", err)
+	// A new name over 255 characters is refused, as create refuses it
+	// (#1055). A plan that already has one can still be saved with it.
+	long := strings.Repeat("a", 256)
+	if _, _, err := svc.UpdatePlan(ctx, "tenant1", created.ID, UpdatePlanInput{Name: long}); errs.Field(err) != "name" {
+		t.Errorf("new 256-character name: err = %v, want a 422 on name", err)
+	}
+	p := svc.store.(*memStore).plans[created.ID]
+	p.Name = long
+	svc.store.(*memStore).plans[created.ID] = p
+	if _, _, err := svc.UpdatePlan(ctx, "tenant1", created.ID, UpdatePlanInput{Name: long, Status: "archived"}); err != nil {
+		t.Errorf("unchanged 256-character name: err = %v, want the save to pass", err)
 	}
 }
 

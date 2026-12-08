@@ -58,7 +58,7 @@ at the first billing run after its time is up.
 | A customer's `external_id` and `display_name` | At most 255 characters each |
 | A meter's `event_name` | At most 100 characters: letters, digits, `_` and `-` |
 | A usage event's `dimensions` | At most 16 labels, each value a string, number, boolean or `null` |
-| A price's `dimension_match` | At most 16 labels; each key and value 1 to 100 bytes |
+| A price's `dimension_match` | At most 16 labels; each key and value 1 to 100 characters |
 | A usage event's `quantity` | At most 12 decimal places, below 10^26, at most 100 characters as written |
 | A usage event's `timestamp` | At most 5 minutes after the current time. |
 | One credit grant | At most 100,000,000 in the currency's smallest unit ($1,000,000) |

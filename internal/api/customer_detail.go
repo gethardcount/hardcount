@@ -61,8 +61,9 @@ func (h *customerDetailHandler) requireCustomer(w http.ResponseWriter, r *http.R
 // of one at most, the wire shape from when there could be more), the 5 most
 // recent invoices and the outstanding balance. It does not return a usage
 // summary. requireCustomer answers 404 for an unknown id, instead of a 200
-// with an empty shell. A failed subscription or invoice read answers 500:
-// shown empty, it would read as "no plan" or "no invoices".
+// with an empty shell. A failed read answers 500: an empty list or a zero
+// balance would tell the operator the customer has no plan, no invoices or
+// owes nothing.
 func (h *customerDetailHandler) overview(w http.ResponseWriter, r *http.Request) {
 	tenantID, customerID, ok := h.requireCustomer(w, r)
 	if !ok {
@@ -100,9 +101,12 @@ func (h *customerDetailHandler) overview(w http.ResponseWriter, r *http.Request)
 	// receivable, AR). Sum all their unpaid invoices, not only the 5 most
 	// recent in the recent_invoices slice. Stripe, Lago, Chargebee and
 	// Recurly all show it on the customer page, so operators see the total
-	// AR at a glance instead of adding it up by hand. A read failure shows
-	// as zero (best-effort), and the rest of the overview still renders.
-	outstanding, _ := h.invoices.GetOutstandingBalance(r.Context(), tenantID, customerID)
+	// AR at a glance instead of adding it up by hand.
+	outstanding, err := h.invoices.GetOutstandingBalance(r.Context(), tenantID, customerID)
+	if err != nil {
+		respond.FromError(w, r, fmt.Errorf("read outstanding balance: %w", err), "customer")
+		return
+	}
 	if outstanding.ByCurrency == nil {
 		outstanding.ByCurrency = []invoice.CurrencyAmount{}
 	}

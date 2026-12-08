@@ -43,8 +43,9 @@ const (
 	// maxReads is how often one read starts over because the customer changed
 	// under it.
 	maxReads = 3
-	// maxIDBytes is the longest external ID a customer can have.
-	maxIDBytes = 255
+	// maxIDLength is the longest external ID a customer can have, in
+	// characters.
+	maxIDLength = 255
 )
 
 // Reason is why a customer is served or refused.
@@ -166,7 +167,7 @@ func (s *Service) Ask(ctx context.Context, tenantID, externalID string) (Decisio
 	if externalID == "" {
 		return plain(externalID, false, NoCustomer), nil
 	}
-	if len(externalID) > maxIDBytes || !utf8.ValidString(externalID) || strings.ContainsRune(externalID, 0) {
+	if !utf8.ValidString(externalID) || utf8.RuneCountInString(externalID) > maxIDLength || strings.ContainsRune(externalID, 0) {
 		return plain(externalID, false, UnknownCustomer), nil // no customer can have it
 	}
 	started := time.Now()

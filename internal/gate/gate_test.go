@@ -127,8 +127,8 @@ func TestAsk_Reasons(t *testing.T) {
 		{"unknown", "nobody", 100, nil, false, UnknownCustomer},
 		{"a NUL", "acme\x00", 100, nil, false, UnknownCustomer},
 		{"not UTF-8", "acme\xff", 100, nil, false, UnknownCustomer},
-		{"256 bytes", strings.Repeat("a", 256), 100, nil, false, UnknownCustomer},
-		{"255 bytes", strings.Repeat("a", 255), 100, nil, true, CreditLeft},
+		{"256 characters", strings.Repeat("é", 256), 100, nil, false, UnknownCustomer},
+		{"255 characters", strings.Repeat("é", 255), 100, nil, true, CreditLeft},
 		{"no customer", "  ", 100, nil, false, NoCustomer},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -137,7 +137,7 @@ func TestAsk_Reasons(t *testing.T) {
 				if tc.change != nil {
 					tc.change(&m)
 				}
-				w.customers["acme"], w.customers[strings.Repeat("a", 255)], w.remaining = m, m, tc.remaining
+				w.customers["acme"], w.customers[strings.Repeat("é", 255)], w.remaining = m, m, tc.remaining
 				d := ask(t, s, tc.externalID)
 				hasFigure := tc.reason == CreditLeft || tc.reason == CreditUsedUp
 				if d.Serve != tc.serve || d.Reason != tc.reason || (w.figures == 1) != hasFigure || d.AskAgainSeconds != 5 {
