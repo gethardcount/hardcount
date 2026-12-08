@@ -193,14 +193,48 @@ func (s *PostgresStore) SaveListCostTx(ctx context.Context, tx *sql.Tx, tenantID
 	return c, true, nil
 }
 
+// SaveListCostExactTx saves the rate a price list gives a cost, as
+// SaveListCostTx does, but only while the cost is exactly as the caller
+// read it: missing when before is nil, otherwise at before, with before
+// also the rate the list last wrote. Any other state, such as a cost
+// deleted, saved by hand or saved by another update after the read, is
+// left alone, and it returns false.
+func (s *PostgresStore) SaveListCostExactTx(ctx context.Context, tx *sql.Tx, tenantID string, c domain.ProviderCostRate, before *decimal.Decimal) (domain.ProviderCostRate, bool, error) {
+	var row *sql.Row
+	if before == nil {
+		row = tx.QueryRowContext(ctx, `
+			INSERT INTO provider_cost_rates (tenant_id, provider, model, token_type, unit_cost_cents, currency, list_unit_cost_cents)
+			VALUES ($1, $2, $3, $4, $5, 'USD', $5)
+			ON CONFLICT (tenant_id, livemode, provider, model, token_type) DO NOTHING
+			RETURNING id, tenant_id, provider, model, token_type, unit_cost_cents, currency, created_at, updated_at, list_unit_cost_cents
+		`, tenantID, c.Provider, c.Model, c.TokenType, c.UnitCostCents)
+	} else {
+		row = tx.QueryRowContext(ctx, `
+			UPDATE provider_cost_rates SET unit_cost_cents = $4, list_unit_cost_cents = $4, updated_at = now()
+			WHERE provider = $1 AND model = $2 AND token_type = $3 AND unit_cost_cents = $5 AND list_unit_cost_cents = $5
+			RETURNING id, tenant_id, provider, model, token_type, unit_cost_cents, currency, created_at, updated_at, list_unit_cost_cents
+		`, c.Provider, c.Model, c.TokenType, c.UnitCostCents, *before)
+	}
+	err := row.Scan(&c.ID, &c.TenantID, &c.Provider, &c.Model, &c.TokenType,
+		&c.UnitCostCents, &c.Currency, &c.CreatedAt, &c.UpdatedAt, &c.ListUnitCostCents)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.ProviderCostRate{}, false, nil
+	}
+	if err != nil {
+		return domain.ProviderCostRate{}, false, fmt.Errorf("save provider cost %s / %s (%s): %w", c.Provider, c.Model, c.TokenType, err)
+	}
+	return c, true, nil
+}
+
 // MarkListCostTx records a cost's rate as the rate the list last wrote, on
-// the caller's transaction, while the rate is still the one in c, and
-// returns the cost. A cost whose rate moved since the caller read it is
-// left alone, and it returns false. The rate itself is not changed.
+// the caller's transaction, while the rate is still the one in c and not
+// yet recorded, and returns the cost. Otherwise it leaves the cost alone
+// and returns false. The rate itself is not changed.
 func (s *PostgresStore) MarkListCostTx(ctx context.Context, tx *sql.Tx, c domain.ProviderCostRate) (domain.ProviderCostRate, bool, error) {
 	err := tx.QueryRowContext(ctx, `
 		UPDATE provider_cost_rates SET list_unit_cost_cents = unit_cost_cents
 		WHERE provider = $1 AND model = $2 AND token_type = $3 AND unit_cost_cents = $4
+		  AND list_unit_cost_cents IS DISTINCT FROM unit_cost_cents
 		RETURNING id, tenant_id, provider, model, token_type, unit_cost_cents, currency, created_at, updated_at, list_unit_cost_cents
 	`, c.Provider, c.Model, c.TokenType, c.UnitCostCents,
 	).Scan(&c.ID, &c.TenantID, &c.Provider, &c.Model, &c.TokenType,

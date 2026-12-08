@@ -4027,8 +4027,8 @@ components:
           type: boolean
           description: |
             `true` when updating would write nothing: no line in `changes`
-            or `follows_list`, and `from`, `markup_percent` and `providers`
-            are the plan's.
+            or `follows_list`, `to` is `from`, and `markup_percent` and
+            `providers` equal `markup_percent_from` and `providers_from`.
         fingerprint:
           type: string
           description: |
@@ -14064,8 +14064,9 @@ paths:
         The update works the preview out again while it holds the plan.
         When anything moved since your preview, such as a price, a provider
         cost, the plan's record or the list, it writes nothing and answers
-        `409` `price_list_changed`: preview again. With nothing to change
-        (`up_to_date`), it writes nothing.
+        `409` `price_list_changed`: preview again. It answers the same when
+        the `markup_percent` or `providers` you send are not the preview's.
+        With nothing to change (`up_to_date`), it writes nothing.
 
         The price changes count as prices edited by hand do (`effective`),
         all from one instant. Each price written gets the audit row a hand
@@ -14165,8 +14166,10 @@ paths:
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "409":
           description: |
-            `price_list_changed`: the preview no longer holds, and nothing
-            was written; preview again. `plan_not_from_price_list`: no price
+            `price_list_changed`: the preview no longer holds, or the
+            markup or providers sent are not the preview's, and nothing was
+            written; preview again and send the same markup and providers.
+            `plan_not_from_price_list`: no price
             list made the plan, or the list that made it is not in this
             release.
           content:
@@ -14177,7 +14180,7 @@ paths:
                 error:
                   type: invalid_request_error
                   code: price_list_changed
-                  message: The plan's prices, the account's provider costs or the price list changed after this preview. Preview again, then update.
+                  message: "This update does not match the preview: the plan's prices, the account's provider costs or the price list changed after it, or the markup or providers sent are not the preview's. Preview again, then update with the same markup and providers."
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "413":
           $ref: "#/components/responses/PayloadTooLarge"

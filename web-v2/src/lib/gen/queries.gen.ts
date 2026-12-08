@@ -5621,8 +5621,9 @@ export const getUpdatePlanPricesUrl = (id: string,) => {
  * The update works the preview out again while it holds the plan.
  * When anything moved since your preview, such as a price, a provider
  * cost, the plan's record or the list, it writes nothing and answers
- * `409` `price_list_changed`: preview again. With nothing to change
- * (`up_to_date`), it writes nothing.
+ * `409` `price_list_changed`: preview again. It answers the same when
+ * the `markup_percent` or `providers` you send are not the preview's.
+ * With nothing to change (`up_to_date`), it writes nothing.
  *
  * The price changes count as prices edited by hand do (`effective`),
  * all from one instant. Each price written gets the audit row a hand

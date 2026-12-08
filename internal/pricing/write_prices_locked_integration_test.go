@@ -65,7 +65,7 @@ func TestWritePricesLockedTx_OneInstantPerCall(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer rows.Close()
+		defer func() { _ = rows.Close() }()
 		out := map[string]bool{}
 		n := 0
 		for rows.Next() {
@@ -86,7 +86,8 @@ func TestWritePricesLockedTx_OneInstantPerCall(t *testing.T) {
 		t.Errorf("never-used plan: newest valid_from %v, want only -infinity", got)
 	}
 
-	// A canceled subscription on the plan makes it used (ADR-130 §5).
+	// A canceled subscription on the plan makes it used (ADR-130 §5). Raw
+	// SQL: this package has no subscription writer.
 	tx, err := f.db.BeginTx(f.ctx, postgres.TxTenant, f.tenantID)
 	if err != nil {
 		t.Fatal(err)

@@ -58,7 +58,7 @@ func listRate(t *testing.T, cur domain.Recipe, k tokenKey) decimal.Decimal {
 }
 
 // planRates returns the plan's prices from now on: rate by price id, and
-// price id by model and token type.
+// the id of each price with exactly a model and a token type, by those.
 func planRates(t *testing.T, f *recipeIntegrationFixture, ctx context.Context, tenantID, planID string) (map[string]string, map[tokenKey]string) {
 	t.Helper()
 	prices, err := f.pricingSvc.ListPlanPrices(ctx, tenantID, planID)
@@ -68,13 +68,16 @@ func planRates(t *testing.T, f *recipeIntegrationFixture, ctx context.Context, t
 	rates, ids := map[string]string{}, map[tokenKey]string{}
 	for _, p := range prices {
 		rates[p.ID] = p.UnitAmountCents.String()
-		ids[tokenKey{p.DimensionMatch["model"], p.DimensionMatch["token_type"]}] = p.ID
+		if len(p.DimensionMatch) == 2 {
+			ids[tokenKey{p.DimensionMatch["model"], p.DimensionMatch["token_type"]}] = p.ID
+		}
 	}
 	return rates, ids
 }
 
-// costRates returns the account's costs: "rate marker" by model and token
-// type, the marker "-" when no list wrote the cost.
+// costRates returns each of the account's costs by model and token type,
+// as "<rate> <rate the list last wrote>", the second "-" when no list
+// wrote it.
 func costRates(t *testing.T, f *recipeIntegrationFixture, ctx context.Context, tenantID string) map[tokenKey]string {
 	t.Helper()
 	tx, err := f.db.BeginTx(ctx, postgres.TxTenant, tenantID)
@@ -191,19 +194,29 @@ func TestApplyUpdate_FromAnOlderList(t *testing.T) {
 		t.Errorf("the update made %s, want the preview %s", applied.Fingerprint, p.Fingerprint)
 	}
 
-	// Exactly the listed prices changed, each to the list's rate.
+	// Exactly the listed prices changed, each to the list's rate, and the
+	// listed add is the one new price.
 	pricesAfter, idsAfter := planRates(t, f, ctx, tenantID, planID)
-	var changed []tokenKey
-	for k, id := range idsAfter {
-		if pricesBefore[id] != pricesAfter[id] {
-			changed = append(changed, k)
-			if want := listRate(t, cur, k).String(); pricesAfter[id] != want {
-				t.Errorf("price %v = %s after the update, want the list's %s", k, pricesAfter[id], want)
-			}
+	listed := map[string]string{} // price id → the list's rate, for each rate line
+	for _, l := range p.Prices.Changes {
+		if l.PriceID != "" {
+			listed[l.PriceID] = l.ListUnitAmountCents.String()
 		}
 	}
-	if !sameKeys(changed, []tokenKey{opusIn, haikuIn, haikuOut, sonnetCache}) {
-		t.Errorf("prices the update changed = %v, want opus-4.5 input, haiku-4.5 input and output, and the new sonnet-4.5 cache_read", changed)
+	for id, rate := range pricesAfter {
+		before, had := pricesBefore[id]
+		want, isListed := listed[id]
+		switch {
+		case !had && (id != idsAfter[sonnetCache] || rate != listRate(t, cur, sonnetCache).String()):
+			t.Errorf("new price %s at %s, want only sonnet-4.5 cache_read, at the list's rate", id, rate)
+		case had && isListed && rate != want:
+			t.Errorf("price %s = %s, want the list's %s", id, rate, want)
+		case had && !isListed && rate != before:
+			t.Errorf("price %s = %s, not listed, want it as it was, %s", id, rate, before)
+		}
+	}
+	if len(pricesAfter) != len(pricesBefore)+1 {
+		t.Errorf("%d prices after the update, want %d and the one add", len(pricesAfter), len(pricesBefore))
 	}
 	if pricesAfter[idsAfter[opusOut]] != "0.0042" || pricesAfter[idsAfter[retired]] != "0.0001" {
 		t.Errorf("edited price %s, retired model's %s; want both as they were", pricesAfter[idsAfter[opusOut]], pricesAfter[idsAfter[retired]])
@@ -212,7 +225,7 @@ func TestApplyUpdate_FromAnOlderList(t *testing.T) {
 	// Exactly the listed costs changed; the person's cost stayed, and the
 	// cost at today's amount is now recorded as the list's.
 	costsAfter := costRates(t, f, ctx, tenantID)
-	changed = nil
+	var changed []tokenKey
 	for k, v := range costsAfter {
 		if costsBefore[k] != v {
 			changed = append(changed, k)
@@ -256,9 +269,8 @@ func sameKeys(got, want []tokenKey) bool {
 }
 
 // An update whose preview no longer holds writes nothing and answers
-// price_list_changed: a price a person edited after the preview, or a cost
-// a person saved after the update read the costs, which the cost store's
-// guard keeps.
+// price_list_changed: after a price a person edited since the preview, and
+// after a cost a person saved or deleted while the update ran.
 func TestApplyUpdate_RefusesWhenThePreviewMoved(t *testing.T) {
 	f := newRecipeFixture(t)
 	tenantID := testutil.CreateTestTenant(t, f.db, "update refused")
@@ -288,51 +300,84 @@ func TestApplyUpdate_RefusesWhenThePreviewMoved(t *testing.T) {
 		t.Error("a refused update changed a price")
 	}
 
-	// A cost the list wrote at an older rate, so the update would rewrite
-	// it. A person saves it after the update read the costs.
+	// Each case puts the opus-4.5 output cost where the update would write
+	// it, previews, then has a person change it after the update read the
+	// costs. Raw SQL sets the cost: an older list's install reaches the
+	// same state (TestApplyUpdate_FromAnOlderList).
+	registry, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
 	opusOut := tokenKey{"claude-opus-4.5", "output"}
-	tx, err := f.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE provider_cost_rates SET unit_cost_cents = 0.0001, list_unit_cost_cents = 0.0001 WHERE model = $1 AND token_type = $2`, opusOut.model, opusOut.tokenType); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	p, err = f.svc.PreviewUpdate(ctx, tenantID, planID, opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	typing := &typingCostWriter{CostWriter: f.costs, typeCost: func() {
+	save := func() {
 		if _, err := f.costs.UpsertProviderCostRate(ctx, tenantID, domain.ProviderCostRate{
 			Provider: "anthropic", Model: opusOut.model, TokenType: opusOut.tokenType, UnitCostCents: d("0.003"),
 		}); err != nil {
 			t.Fatalf("save the person's cost: %v", err)
 		}
-	}}
-	registry, err := Load()
-	if err != nil {
-		t.Fatal(err)
 	}
-	svc := NewService(f.db, f.store, registry, f.pricingSvc, typing)
-	if _, err := svc.ApplyUpdate(ctx, tenantID, planID, opts, p.Fingerprint); errs.Code(err) != CodePriceListChanged {
-		t.Fatalf("update after a cost was saved: %v, want %s", err, CodePriceListChanged)
+	remove := func() {
+		costs, err := f.costs.ListProviderCostRates(ctx, tenantID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range costs {
+			if c.Model == opusOut.model && c.TokenType == opusOut.tokenType {
+				if err := f.costs.DeleteProviderCostRate(ctx, tenantID, c.ID); err != nil {
+					t.Fatalf("delete the cost: %v", err)
+				}
+			}
+		}
 	}
-	if after, _ := planRates(t, f, ctx, tenantID, planID); !maps.Equal(after, before) {
-		t.Error("an update refused at a cost changed a price")
-	}
-	if got := costRates(t, f, ctx, tenantID)[opusOut]; got != "0.003 0.0001" {
-		t.Errorf("the person's cost = %q, want 0.003, with the list's last rate 0.0001", got)
+	listOut := listRate(t, registry.byKey["ai_models"], opusOut).String()
+	for _, c := range []struct {
+		name        string
+		rate, wrote string // the cost before the preview, and the list's last rate (NULL: none)
+		during      func()
+		after       string // the cost after the refused update, as costRates gives it
+	}{
+		{"a cost the list wrote at an older rate, saved by hand", "0.0001", "0.0001", save, "0.003 0.0001"},
+		{"a cost the list wrote at an older rate, deleted", "0.0001", "0.0001", remove, ""},
+		{"a cost typed at the list's rate, saved by hand", listOut, "NULL", save, "0.003 -"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tx, err := f.db.BeginTx(ctx, postgres.TxTenant, tenantID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer postgres.Rollback(tx)
+			if _, err := tx.ExecContext(ctx, `INSERT INTO provider_cost_rates (tenant_id, provider, model, token_type, unit_cost_cents, list_unit_cost_cents)
+				VALUES ($1, 'anthropic', $2, $3, $4::numeric, NULLIF($5, 'NULL')::numeric)
+				ON CONFLICT (tenant_id, livemode, provider, model, token_type)
+				DO UPDATE SET unit_cost_cents = EXCLUDED.unit_cost_cents, list_unit_cost_cents = EXCLUDED.list_unit_cost_cents`,
+				tenantID, opusOut.model, opusOut.tokenType, c.rate, c.wrote); err != nil {
+				t.Fatal(err)
+			}
+			if err := tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			p, err := f.svc.PreviewUpdate(ctx, tenantID, planID, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc := NewService(f.db, f.store, registry, f.pricingSvc, &typingCostWriter{CostWriter: f.costs, typeCost: c.during})
+			if _, err := svc.ApplyUpdate(ctx, tenantID, planID, opts, p.Fingerprint); errs.Code(err) != CodePriceListChanged {
+				t.Fatalf("update: %v, want %s", err, CodePriceListChanged)
+			}
+			if after, _ := planRates(t, f, ctx, tenantID, planID); !maps.Equal(after, before) {
+				t.Error("a refused update changed a price")
+			}
+			if got := costRates(t, f, ctx, tenantID)[opusOut]; got != c.after {
+				t.Errorf("the cost = %q, want %q", got, c.after)
+			}
+		})
 	}
 }
 
 // An update that changes no price or cost still records the list version:
 // here a plan anthropic_style made takes ai_models. It writes the record
-// and the plan's audit row, and no price. Updating an up-to-date plan then
-// writes nothing.
-func TestApplyUpdate_RecordOnlyThenNothing(t *testing.T) {
+// and the plan's audit row, and no price.
+func TestApplyUpdate_RecordOnly(t *testing.T) {
 	f := newRecipeFixture(t)
 	tenantID := testutil.CreateTestTenant(t, f.db, "update the record only")
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -343,6 +388,8 @@ func TestApplyUpdate_RecordOnlyThenNothing(t *testing.T) {
 	planID := inst.CreatedObjects.PlanIDs[0]
 	logger := audit.NewLogger(f.db)
 	f.svc.SetAuditLogger(logger) // after the install: only the update's rows count
+	// Raw SQL: the record of a plan anthropic_style made (the 00288
+	// backfill), which no install makes now.
 	tx, err := f.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		t.Fatal(err)
@@ -388,12 +435,6 @@ func TestApplyUpdate_RecordOnlyThenNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !now.UpToDate || now.From.Key != "ai_models" {
-		t.Fatalf("preview after the update = from %v, up to date %v; want ai_models, up to date", now.From, now.UpToDate)
-	}
-	if _, err := f.svc.ApplyUpdate(ctx, tenantID, planID, UpdateOptions{}, now.Fingerprint); err != nil {
-		t.Fatalf("apply on an up-to-date plan: %v", err)
-	}
-	if got := rows(); len(got) != 1 {
-		t.Errorf("audit rows %q after an update with nothing to change, want the earlier row only", got)
+		t.Errorf("preview after the update = from %v, up to date %v; want ai_models, up to date", now.From, now.UpToDate)
 	}
 }

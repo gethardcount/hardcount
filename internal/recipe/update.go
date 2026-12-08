@@ -30,6 +30,10 @@ type CostWriter interface {
 	// SaveListCostTx writes a missing cost, or one that is still the
 	// list's, and reports whether it wrote. It leaves a person's cost alone.
 	SaveListCostTx(ctx context.Context, tx *sql.Tx, tenantID string, c domain.ProviderCostRate) (domain.ProviderCostRate, bool, error)
+	// SaveListCostExactTx is SaveListCostTx for an update: it writes only a
+	// cost still missing (before nil) or still at before, as the preview
+	// read it.
+	SaveListCostExactTx(ctx context.Context, tx *sql.Tx, tenantID string, c domain.ProviderCostRate, before *decimal.Decimal) (domain.ProviderCostRate, bool, error)
 	// MarkListCostTx records the cost's rate as the one the list last
 	// wrote while the rate is still c's, and reports whether it did.
 	MarkListCostTx(ctx context.Context, tx *sql.Tx, c domain.ProviderCostRate) (domain.ProviderCostRate, bool, error)
@@ -438,21 +442,22 @@ func costUpdates(list []listCost, have []domain.ProviderCostRate) CostUpdates {
 // transaction, by the rule the preview lists them with: a missing cost is
 // added, a cost that is still the list's takes the list's rate, a cost
 // already at the list's rate is recorded as the list's, and a person's is
-// left alone. It returns the ids of the costs it wrote.
-func (s *Service) saveListCostsTx(ctx context.Context, tx *sql.Tx, tenantID string, prices []domain.RecipePrice) ([]string, error) {
+// left alone. It returns the ids of the costs it saved, and of those it
+// only recorded as the list's.
+func (s *Service) saveListCostsTx(ctx context.Context, tx *sql.Tx, tenantID string, prices []domain.RecipePrice) (saved, marked []string, err error) {
 	have, err := s.costs.ProviderCostRatesTx(ctx, tx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	w, err := s.writeCostsTx(ctx, tx, tenantID, costUpdates(listCosts(prices), have), false)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	ids := slices.Clone(w.added)
+	saved = slices.Clone(w.added)
 	for _, r := range w.rewritten {
-		ids = append(ids, r.saved.ID)
+		saved = append(saved, r.saved.ID)
 	}
-	return append(ids, w.marked...), nil
+	return saved, w.marked, nil
 }
 
 // costWrites are the costs writeCostsTx wrote, by how.
@@ -470,15 +475,24 @@ type costRewrite struct {
 
 // writeCostsTx writes the cost lines on the caller's transaction: each
 // change takes the list's rate, and each follows_list cost has its rate
-// recorded as the list's. A person may save a cost after the caller read
-// the costs; the cost store's guard then leaves it alone, and writeCostsTx
-// skips it, or refuses with price_list_changed when strict.
+// recorded as the list's. A cost may change after the caller read the
+// costs. The install (strict false) then skips it if a person saved it.
+// An update (strict) writes a cost only while it is exactly as read, and
+// otherwise refuses with price_list_changed.
 func (s *Service) writeCostsTx(ctx context.Context, tx *sql.Tx, tenantID string, costs CostUpdates, strict bool) (costWrites, error) {
 	var out costWrites
 	for _, line := range costs.Changes {
-		saved, wrote, err := s.costs.SaveListCostTx(ctx, tx, tenantID, domain.ProviderCostRate{
-			Provider: line.Provider, Model: line.Model, TokenType: line.TokenType, UnitCostCents: line.ListUnitCostCents,
-		})
+		c := domain.ProviderCostRate{Provider: line.Provider, Model: line.Model, TokenType: line.TokenType, UnitCostCents: line.ListUnitCostCents}
+		var (
+			saved domain.ProviderCostRate
+			wrote bool
+			err   error
+		)
+		if strict {
+			saved, wrote, err = s.costs.SaveListCostExactTx(ctx, tx, tenantID, c, line.UnitCostCents)
+		} else {
+			saved, wrote, err = s.costs.SaveListCostTx(ctx, tx, tenantID, c)
+		}
 		switch {
 		case err != nil:
 			return costWrites{}, err

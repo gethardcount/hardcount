@@ -25,7 +25,9 @@ name, the recipe uses it. If not, the recipe creates it. Each price is the
 provider's public list price plus the markup you set, if any. You can
 change any price later. The recipe also saves your
 [provider costs](#see-your-margin) for the providers you take: each is the
-list price, without the markup. A cost you saved before is left alone. It
+list price, without the markup. A cost you saved before is left alone,
+unless it is exactly the list price: that one counts as the list's, and
+updating the plan from a later list changes it. It
 creates nothing else: set webhook endpoints under **Webhooks**.
 
 | Provider (`providers`) | Models it prices | Kinds of token (`token_type`) |

@@ -13,7 +13,8 @@ import (
 	"github.com/gethardcount/hardcount/internal/recipe"
 )
 
-// An install saves the list's provider costs and leaves a typed one alone.
+// An install saves the list's provider costs, records one typed at the
+// list's rate as the list's, and leaves another typed one alone.
 // POST /v1/plans/{id}/update-prices/preview then lists what updating the
 // plan from its list would change, and what it leaves alone, and writes
 // nothing.
@@ -34,10 +35,13 @@ func TestUpdatePricesPreview(t *testing.T) {
 		}
 	}
 
-	// A cost typed before the install is left alone by it.
-	r.must(http.MethodPut, "/v1/provider-costs", at, map[string]any{
-		"provider": "anthropic", "model": "claude-opus-4.5", "token_type": "output", "unit_cost_cents": "0.002",
-	}, http.StatusOK)
+	// Two costs typed before the install: one at the list's rate, which the
+	// install records as the list's, and one it leaves alone.
+	for tokenType, rate := range map[string]string{"input": "0.0005", "output": "0.002"} {
+		r.must(http.MethodPut, "/v1/provider-costs", at, map[string]any{
+			"provider": "anthropic", "model": "claude-opus-4.5", "token_type": tokenType, "unit_cost_cents": rate,
+		}, http.StatusOK)
+	}
 	inst := r.must(http.MethodPost, "/v1/recipes/ai_models/instantiate", at, map[string]any{"providers": []string{"anthropic"}}, http.StatusCreated)
 	planID := flowObj(inst, "created_objects")["plan_ids"].([]any)[0].(string)
 
@@ -58,8 +62,11 @@ func TestUpdatePricesPreview(t *testing.T) {
 			t.Errorf("cost %s %s: want %s, written by the list %q", c.model, c.tokenType, c.rate, c.written)
 		}
 	}
-	if n := flowCount(t, r.db, `SELECT jsonb_array_length(metadata->'provider_cost_ids') FROM audit_log WHERE tenant_id = $1 AND resource_type = 'recipe'`, r.tenantID); n != saved {
-		t.Errorf("the install's audit row lists %d costs, want %d", n, saved)
+	if n := flowCount(t, r.db, `SELECT jsonb_array_length(metadata->'provider_cost_ids') FROM audit_log WHERE tenant_id = $1 AND resource_type = 'recipe'`, r.tenantID); n != saved-1 {
+		t.Errorf("the install's audit row lists %d costs saved, want %d", n, saved-1)
+	}
+	if n := flowCount(t, r.db, `SELECT jsonb_array_length(metadata->'marked_provider_cost_ids') FROM audit_log WHERE tenant_id = $1 AND resource_type = 'recipe'`, r.tenantID); n != 1 {
+		t.Errorf("the install's audit row lists %d costs recorded as the list's, want the typed opus-4.5 input", n)
 	}
 
 	path := "/v1/plans/" + planID + "/update-prices/preview"
@@ -238,6 +245,7 @@ func TestUpdatePrices(t *testing.T) {
 	// markup of 30 (0.0025 × 1.3). The list wrote one cost at an older rate.
 	r.must(http.MethodPatch, "/v1/plans/"+planID+"/prices/"+opus["input"], at, map[string]any{"unit_amount_cents": "0.0006"}, http.StatusOK)
 	r.must(http.MethodPatch, "/v1/plans/"+planID+"/prices/"+opus["output"], at, map[string]any{"unit_amount_cents": "0.00325"}, http.StatusOK)
+	// Raw SQL: an install of an older list leaves this cost; no route can.
 	r.exec(`UPDATE provider_cost_rates SET unit_cost_cents = 0.0001, list_unit_cost_cents = 0.0001
 		WHERE tenant_id = $1 AND model = 'claude-opus-4.5' AND token_type = 'cache_read'`, r.tenantID)
 
@@ -262,21 +270,21 @@ func TestUpdatePrices(t *testing.T) {
 	}
 	before, ratesBefore := writes(), rates()
 	for _, c := range []struct {
-		name   string
-		body   any
-		status int
-		code   string
+		name        string
+		body        any
+		status      int
+		code, param string
 	}{
-		{"no fingerprint", map[string]any{"markup_percent": 30}, http.StatusUnprocessableEntity, "validation_error"},
-		{"no body", nil, http.StatusBadRequest, "invalid_request"},
-		{"another preview's fingerprint", map[string]any{"fingerprint": p.Fingerprint}, http.StatusConflict, recipe.CodePriceListChanged},
+		{"no fingerprint", map[string]any{"markup_percent": 30}, http.StatusUnprocessableEntity, "validation_error", "fingerprint"},
+		{"no body", nil, http.StatusBadRequest, "invalid_request", ""},
+		{"the preview's fingerprint at another markup", map[string]any{"fingerprint": p.Fingerprint}, http.StatusConflict, recipe.CodePriceListChanged, ""},
 	} {
 		code, raw := r.do(http.MethodPost, path, at, c.body)
 		var env struct {
-			Error struct{ Code string } `json:"error"`
+			Error struct{ Code, Param string } `json:"error"`
 		}
 		_ = json.Unmarshal(raw, &env)
-		if code != c.status || env.Error.Code != c.code {
+		if code != c.status || env.Error.Code != c.code || env.Error.Param != c.param {
 			t.Errorf("%s: %d %s, want %d %s", c.name, code, raw, c.status, c.code)
 		}
 	}

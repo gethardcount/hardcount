@@ -55,8 +55,8 @@ export interface UpdatePricesPreview {
   costs: UpdatePricesPreviewCosts;
   /**
      * `true` when updating would write nothing: no line in `changes`
-     * or `follows_list`, and `from`, `markup_percent` and `providers`
-     * are the plan's.
+     * or `follows_list`, `to` is `from`, and `markup_percent` and
+     * `providers` equal `markup_percent_from` and `providers_from`.
      */
   up_to_date: boolean;
   /**

@@ -451,7 +451,7 @@ func (s *Service) Instantiate(
 	// Costs: the list's rates without the markup, for the providers taken,
 	// so the margin report has a cost for each direct Anthropic or OpenAI
 	// call. A list holds one plan (parseRecipe).
-	costIDs, err := s.saveListCostsTx(ctx, tx, tenantID, r.Plans[0].Prices)
+	costIDs, markedCostIDs, err := s.saveListCostsTx(ctx, tx, tenantID, r.Plans[0].Prices)
 	if err != nil {
 		return domain.RecipeInstance{}, fmt.Errorf("provider costs: %w", err)
 	}
@@ -472,7 +472,7 @@ func (s *Service) Instantiate(
 	// installed objects and the record of what was installed commit or roll
 	// back together. Only the path that installed something writes it. The
 	// idempotent no-op above returns before here.
-	if err := s.emitInstantiated(ctx, tx, rendered, inst, costIDs, opts.DefaultForNewCustomers); err != nil {
+	if err := s.emitInstantiated(ctx, tx, rendered, inst, costIDs, markedCostIDs, opts.DefaultForNewCustomers); err != nil {
 		return domain.RecipeInstance{}, err
 	}
 
@@ -497,8 +497,9 @@ func (s *Service) Instantiate(
 // (ADR-085), because apply reconnects to an existing meter instead of
 // making a copy. So metadata holds the objects this apply wired, which
 // answers the question an auditor asks. It also lists the provider costs
-// the install saved: like its prices, they get no audit row of their own.
-func (s *Service) emitInstantiated(ctx context.Context, tx *sql.Tx, rendered domain.Recipe, inst domain.RecipeInstance, costIDs []string, defaultForNewCustomers bool) error {
+// the install saved, and apart from them those it only recorded as the
+// list's: like its prices, they get no audit row of their own.
+func (s *Service) emitInstantiated(ctx context.Context, tx *sql.Tx, rendered domain.Recipe, inst domain.RecipeInstance, costIDs, markedCostIDs []string, defaultForNewCustomers bool) error {
 	if s.auditLogger == nil {
 		return nil
 	}
@@ -516,6 +517,9 @@ func (s *Service) emitInstantiated(ctx context.Context, tx *sql.Tx, rendered dom
 	}
 	if len(objs.PriceIDs) > 0 {
 		meta["price_ids"] = objs.PriceIDs
+	}
+	if len(markedCostIDs) > 0 {
+		meta["marked_provider_cost_ids"] = markedCostIDs
 	}
 	if len(costIDs) > 0 {
 		meta["provider_cost_ids"] = costIDs

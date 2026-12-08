@@ -15,21 +15,24 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// CodePriceListChanged is the 409 code of an update whose preview no longer
-// holds: the plan's prices, its record, the account's provider costs or the
-// list changed after the preview.
+// CodePriceListChanged is the 409 code of an update that does not match the
+// preview whose fingerprint it sent: the plan's prices, its record, the
+// account's provider costs or the list changed after the preview, or the
+// markup or providers sent are not the preview's.
 const CodePriceListChanged = "price_list_changed"
 
 func errPriceListChanged() error {
-	return errs.InvalidState("The plan's prices, the account's provider costs or the price list changed after this preview. Preview again, then update.").WithCode(CodePriceListChanged)
+	return errs.InvalidState("This update does not match the preview: the plan's prices, the account's provider costs or the price list changed after it, or the markup or providers sent are not the preview's. Preview again, then update with the same markup and providers.").WithCode(CodePriceListChanged)
 }
 
 // ApplyUpdate updates the plan from its price list as the preview with this
 // fingerprint lists: each change is written, each follows_list line is
 // recorded as the list's, and the plan's record takes the list version,
 // markup and providers. It works the preview out again under the plan's
-// lock, and refuses with 409 price_list_changed when the fingerprint
-// differs. An up-to-date plan writes nothing.
+// lock and returns it. It refuses with 409 price_list_changed when the
+// fingerprint differs or a cost moved before it was written, 404 for an
+// unknown plan, and 409 plan_not_from_price_list as the preview does. An
+// up-to-date plan writes nothing.
 func (s *Service) ApplyUpdate(ctx context.Context, tenantID, planID string, opts UpdateOptions, fingerprint string) (UpdatePreview, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -84,7 +87,8 @@ func (s *Service) applyTx(ctx context.Context, tx *sql.Tx, tenantID string, plan
 	for _, l := range p.Prices.Changes {
 		meterID := l.MeterID
 		if meterID == "" {
-			// An add on a list meter the account lacks.
+			// Creates the list's meter for an add on it, when the account
+			// lacks it.
 			for _, m := range list.Meters {
 				if m.EventName == l.eventName {
 					if meterID, err = s.meterTx(ctx, tx, tenantID, m); err != nil {
@@ -172,7 +176,7 @@ func (s *Service) emitUpdated(ctx context.Context, tx *sql.Tx, plan domain.Plan,
 			"effective":                p.Effective,
 			"price_ids":                priceIDs,
 			"marked_price_ids":         markedPriceIDs,
-			"provider_cost_ids":        append([]string{}, costs.added...), // [] when none, as the price ids
+			"provider_cost_ids":        append([]string{}, costs.added...), // never null, like price_ids
 			"marked_provider_cost_ids": append([]string{}, costs.marked...),
 		},
 	}); err != nil {
