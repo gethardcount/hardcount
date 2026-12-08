@@ -4,8 +4,8 @@ import { openedDialog } from './fixtures/dialog'
 import { createCustomer, createPlan, putOnPlan, tokensMeter, type Plan } from './fixtures/seed'
 
 // Setting up what you sell and how you collect, through the screen: a meter,
-// a plan and the plan's price; and a ready-made recipe, and updating its plan
-// from the list.
+// a plan and the plan's price; and a ready-made recipe, updating its plan
+// from the list, and another plan from the list.
 // Each journey makes its own data, does the job on screen, then reads the API
 // and checks that the page shows what the API holds. One test per kind of
 // setup. The arithmetic behind the amounts is tested in Go.
@@ -43,6 +43,7 @@ interface UpdatePreview {
   effective: 'now' | 'next_period'
   prices: { changes: UpdateLine[]; left_alone: UpdateLine[]; follows_list: UpdateLine[] }
   costs: { left_alone: UpdateCostLine[]; follows_list: UpdateCostLine[] }
+  up_to_date: boolean
   fingerprint: string
 }
 interface Preview {
@@ -516,6 +517,47 @@ test('update the installed plan from its price list: the dialog lists what chang
   await dialog.getByRole('button', { name: 'Update prices' }).click()
   await expect(dialog).toBeHidden()
   expect(updates.map(r => r.status())).toEqual([409, 200, 200])
+})
+
+// Another plan from the installed list, for one customer at another markup.
+// The form is the install's, with no name or ID and "New customers get this
+// plan" unticked, and the new plan's page names the list at its markup. Its
+// prices at that markup are checked in Go.
+test('make another plan from the installed list at another markup: the new plan names the list and is up to date with it', async ({ page }) => {
+  const recipe = (await api<{ data: RecipeListItem[] }>('GET', '/recipes')).data.find(r => r.key === 'ai_models')!
+  expect(recipe.instantiated, 'the install test above installed ai_models').toBeTruthy()
+  const [name, code] = [`E2E Bob ${uniq()}`, `e2e_bob_${uniq()}`]
+  await page.goto('/pricing?tab=recipes')
+  await card(page, recipe.name).getByRole('button', { name: 'New plan' }).click()
+  const dialog = await openedDialog(page, `New plan from ${recipe.name}`)
+  const create = dialog.getByRole('button', { name: 'Create plan' })
+  await expect(dialog.getByLabel('Plan name', { exact: true })).toHaveValue('')
+  await expect(dialog.getByLabel('Plan ID', { exact: true })).toHaveValue('')
+  await expect(dialog.getByRole('checkbox', { name: 'New customers get this plan' })).not.toBeChecked()
+  await expect(create).toBeDisabled()
+  await dialog.getByLabel('Plan name', { exact: true }).fill(name)
+  // An ID in the wrong form is named under its box, before anything is sent.
+  await dialog.getByLabel('Plan ID', { exact: true }).fill('bob-20')
+  await expect(dialog.getByText('Use lowercase letters, numbers and underscores, starting with a letter.', { exact: true })).toBeVisible()
+  await expect(create).toBeDisabled()
+  await dialog.getByLabel('Plan ID', { exact: true }).fill(code)
+  await dialog.getByLabel('Markup (%)', { exact: true }).fill('20')
+  await dialog.getByRole('group', { name: 'Providers' }).getByRole('checkbox', { name: 'OpenAI' }).uncheck()
+
+  const creating = apiCall(page, 'POST', /\/recipes\/ai_models\/plans$/)
+  await create.click()
+  const res = await creating
+  expect(res.status()).toBe(201)
+  expect(res.request().postDataJSON()).toEqual({
+    overrides: { plan_name: name, plan_code: code, markup_percent: '20' },
+    providers: ['anthropic'],
+    default_for_new_customers: false,
+  })
+  const plan = (await res.json()) as PlanDetail
+  await expect(page).toHaveURL(new RegExp(`/plans/${plan.id}$`))
+  await expect(page.getByRole('main').locator('[data-slot="card"]').filter({ hasText: 'Made from the price list' }))
+    .toContainText(`Made from the price list “${recipe.name}”, version ${plan.price_list!.version}, at a 20% markup, for Anthropic.`)
+  expect((await api<UpdatePreview>('POST', `/plans/${plan.id}/update-prices/preview`, {})).up_to_date).toBe(true)
 })
 
 // An account that installed anthropic_style or openai_style, the two lists

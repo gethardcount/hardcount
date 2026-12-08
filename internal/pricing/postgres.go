@@ -399,8 +399,8 @@ func (s *PostgresStore) PlanUsed(ctx context.Context, tenantID, planID string) (
 
 // PlanPriceList returns the price list the plan follows, from its row in
 // recipe_plans, or nil and no error when no list made the plan. The recipe
-// package writes that table; the read is here because recipe imports
-// pricing.
+// package writes that table. The read is here because the plan's answer is
+// built here, and pricing may not import recipe (internal/arch).
 func (s *PostgresStore) PlanPriceList(ctx context.Context, tenantID, planID string) (*domain.PlanPriceList, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {

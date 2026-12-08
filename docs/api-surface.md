@@ -133,6 +133,7 @@ refused with `422`.
 | Method | Path | What it does |
 |---|---|---|
 | `POST` | `/v1/recipes/{key}/instantiate` | Create a ready-made pricing setup (meter, prices and plan) in one call |
+| `POST` | `/v1/recipes/{key}/plans` | Make another plan from a price list, at its own markup and providers |
 | `POST` | `/v1/meters` | Create a meter (it adds up one kind of usage) |
 | `POST` | `/v1/plans` | Create a plan, with its usage prices |
 | `POST` | `/v1/plans/{id}/prices` | Add a price to a plan: a meter, the labels its events must carry, and a rate |

@@ -118,8 +118,9 @@ plan.
   a price more than 12 decimal places is refused with 422, naming the
   price. A markup with at most two decimal places, such as `12.5` or
   `7.25`, fits every price of the recipe.
-- **The markup counts only when the list writes the prices:** at install
-  and when you [update the plan](#update-a-plan-from-the-list). Between
+- **The markup counts only when the list writes the prices:** at install,
+  when you [update the plan](#update-a-plan-from-the-list) and when you
+  [make another plan](#another-plan-from-the-same-list). Between
   those they are ordinary prices: you change one as any other. The install
   record keeps the markup it was given, as `"30"`.
 - **Applying a recipe a second time returns the setup it made the first
@@ -198,6 +199,43 @@ you edited:
 
 If anything changed after the preview, the update answers `409`
 `price_list_changed` and writes nothing: preview again.
+
+### Another plan from the same list
+
+A second tier, or one customer on a negotiated rate, is another plan from
+the list at another markup. Say your customers are on the 30% plan, and Bob
+agreed to 20%:
+
+1. On **Pricing → Recipes**, click **New plan** on the list. The form is
+   the install's: type the plan's name and ID and a markup of 20, and
+   untick **OpenAI**. New customers get the plan only if you tick **New
+   customers get this plan**.
+2. Click **Create plan**. The new plan's page says "Made from the price list
+   “AI models token pricing”, version 1.0.0, at a 20% markup, for
+   Anthropic." It updates from the list as the first plan does.
+3. On Bob's page, click **Move** and pick the new plan. His usage so far is
+   billed at the old plan's prices, and the new plan bills from now.
+
+- **An ID another plan has is refused,** and nothing is made: type another.
+- **The plan saves the list's provider costs** as the install does, so a
+  plan with a provider the first plan did not take gets that provider's
+  costs too. A cost you changed stays as it is.
+
+Through the API, the list need not be installed:
+
+```bash
+curl -s -X POST "$HARDCOUNT/v1/recipes/ai_models/plans" \
+  -H "Authorization: Bearer $HARDCOUNT_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"overrides": {"plan_name": "AI API at 20%", "plan_code": "ai_api_20", "markup_percent": 20}, "providers": ["anthropic"]}' \
+  | jq -c '{code, used, price_list}'
+```
+
+**You see:**
+
+```text
+{"code":"ai_api_20","used":false,"price_list":{"key":"ai_models","version":"1.0.0","markup_percent":"20","providers":["anthropic"]}}
+```
 
 ## Price a model a recipe does not cover
 

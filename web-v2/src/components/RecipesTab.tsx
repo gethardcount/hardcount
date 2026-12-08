@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { useNavigate } from 'react-router-dom'
-import { api, formatDateTime } from '@/lib/api'
+import { api, ApiError, formatDateTime } from '@/lib/api'
+import { getListProviderCostsQueryKey } from '@/lib/gen/queries.gen'
 import type { RecipeListItem } from '@/lib/gen/schemas/recipeListItem'
 import type { RecipeDetail } from '@/lib/gen/schemas/recipeDetail'
 import type { RecipeOverride } from '@/lib/gen/schemas/recipeOverride'
@@ -34,7 +35,7 @@ import { ScrollPane } from '@/components/ui/scroll-pane'
 
 /** The Pricing page's Recipes tab: ready-made pricing, installed in one click. */
 export function RecipesTab() {
-  const [selected, setSelected] = useState<RecipeListItem | null>(null)
+  const [selected, setSelected] = useState<{ recipe: RecipeListItem; mode: DialogMode } | null>(null)
 
   // Recipes are built into the server, so an empty list only ever meant the
   // request failed. A failure now shows as one, with Retry.
@@ -76,14 +77,20 @@ export function RecipesTab() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
           {recipes.map(r => (
-            <RecipeCard key={r.key} recipe={r} onConfigure={() => setSelected(r)} />
+            <RecipeCard
+              key={r.key}
+              recipe={r}
+              onConfigure={() => setSelected({ recipe: r, mode: 'install' })}
+              onNewPlan={() => setSelected({ recipe: r, mode: 'plan' })}
+            />
           ))}
         </div>
       )}
 
       {selected && (
         <RecipeDialog
-          recipe={selected}
+          recipe={selected.recipe}
+          mode={selected.mode}
           onClose={() => setSelected(null)}
         />
       )}
@@ -91,7 +98,7 @@ export function RecipesTab() {
   )
 }
 
-function RecipeCard({ recipe, onConfigure }: { recipe: RecipeListItem; onConfigure: () => void }) {
+function RecipeCard({ recipe, onConfigure, onNewPlan }: { recipe: RecipeListItem; onConfigure: () => void; onNewPlan: () => void }) {
   const c = recipe.creates
   const installed = !!recipe.instantiated
 
@@ -126,9 +133,13 @@ function RecipeCard({ recipe, onConfigure }: { recipe: RecipeListItem; onConfigu
           <span className="text-xs text-muted-foreground">
             {recipe.overridable.length} setting{recipe.overridable.length !== 1 ? 's' : ''} {installed ? 'set at install' : 'you can adjust'}
           </span>
-          <Button size="sm" variant={installed ? 'outline' : 'default'} onClick={onConfigure}>
-            {installed ? 'View' : 'Configure'}
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant={installed ? 'outline' : 'default'} onClick={onConfigure}>
+              {installed ? 'View' : 'Configure'}
+            </Button>
+            {/* New plan shows only on an installed list: before that, Install makes the list's first plan. */}
+            {installed && <Button size="sm" onClick={onNewPlan}>New plan</Button>}
+          </div>
         </div>
       </CardContent>
     </Card>
@@ -143,21 +154,27 @@ function Chip({ n, label }: { n: number; label: string }) {
   )
 }
 
-function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: () => void }) {
+// install: install the list, or view the install. plan: make one more plan
+// from the list, with the install's form.
+type DialogMode = 'install' | 'plan'
+
+function RecipeDialog({ recipe, mode, onClose }: { recipe: RecipeListItem; mode: DialogMode; onClose: () => void }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const installed = !!recipe.instantiated
+  const newPlan = mode === 'plan'
+  const editable = newPlan || !installed
   // An install made under the key of a recipe this one replaced: a setting
   // it was not given took that recipe's default, which this page does not
   // know, so it shows empty.
-  const installedAsReplaced = installed && recipe.instantiated?.recipe_key !== recipe.key
-  // Installed recipes get a READ-ONLY dialog seeded with the settings the
+  const installedAsReplaced = !newPlan && installed && recipe.instantiated?.recipe_key !== recipe.key
+  // View on an installed recipe opens a READ-ONLY dialog seeded with the settings the
   // install was given (recorded on the badge): re-apply is a no-op that
   // never reads overrides, so live inputs here would accept edits that can
   // do nothing. It has no Preview: the badge does not record the providers,
   // so a preview could list prices the plan does not have.
   const [overrides, setOverrides] = useState<Record<string, string | number>>(() => {
-    if (!installed) return {}
+    if (newPlan || !installed) return {}
     const recorded = recipe.instantiated?.overrides ?? {}
     const out: Record<string, string | number> = {}
     for (const schema of recipe.overridable) {
@@ -168,16 +185,18 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
   })
   const [preview, setPreview] = useState<RecipePreviewResult | null>(null)
   // Every provider is ticked at first. The ticks are offered only before an
-  // install, and only when the list has more than one provider.
+  // install or for a new plan, and only when the list has more than one
+  // provider.
   const [providers, setProviders] = useState<string[]>(recipe.providers)
-  const chooseProviders = !installed && recipe.providers.length > 1
+  const chooseProviders = editable && recipe.providers.length > 1
   const sentProviders = chooseProviders ? providers : undefined
-  // "New customers get this plan" is ticked when the mode has no plan for
-  // new customers yet; the operator's own tick wins.
-  const { data: plans } = useQuery({ queryKey: ['plans'], queryFn: api.listPlans, enabled: !installed })
+  // "New customers get this plan" is ticked at install when the mode has no
+  // plan for new customers yet, and never at first for a new plan; the
+  // operator's own tick wins.
+  const { data: plans } = useQuery({ queryKey: ['plans'], queryFn: api.listPlans, enabled: editable })
   const [newCustomersTick, setNewCustomersTick] = useState<boolean | null>(null)
   const currentDefault = plans?.data.find(p => p.default_for_new_customers)
-  const giveNewCustomers = newCustomersTick ?? (plans ? !currentDefault : false)
+  const giveNewCustomers = newCustomersTick ?? (!newPlan && plans ? !currentDefault : false)
 
   const detailQuery = useQuery({
     queryKey: ['recipe', recipe.key],
@@ -212,6 +231,7 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
       for (const key of ['recipes', 'plans', 'plan', 'meters']) {
         queryClient.invalidateQueries({ queryKey: [key] })
       }
+      queryClient.invalidateQueries({ queryKey: getListProviderCostsQueryKey() })
       onClose()
       // Send the operator straight to the catalog — the new plan is the
       // most likely next thing they want to look at. plan_ids is omitted
@@ -226,6 +246,31 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
     onError: (err) => showApiError(err, 'Install failed'),
   })
 
+  const planMutation = useMutation({
+    mutationFn: () =>
+      api.createRecipePlan(recipe.key, {
+        overrides,
+        providers: sentProviders,
+        default_for_new_customers: giveNewCustomers,
+      }),
+    onSuccess: (plan) => {
+      toast.success('Plan created')
+      for (const key of ['plans', 'plan', 'meters']) {
+        queryClient.invalidateQueries({ queryKey: [key] })
+      }
+      queryClient.invalidateQueries({ queryKey: getListProviderCostsQueryKey() })
+      onClose()
+      navigate(`/plans/${plan.id}`)
+    },
+    onError: (err) => {
+      if (err instanceof ApiError && err.code === 'already_exists' && err.field === 'code') {
+        toast.error("Couldn't create the plan", { description: 'Another plan has this ID. Type another.' })
+        return
+      }
+      showApiError(err, "Couldn't create the plan")
+    },
+  })
+
   // A changed setting makes the preview shown out of date, so it goes.
   const setOverride = (k: string, v: string | number) => {
     setOverrides(prev => ({ ...prev, [k]: v }))
@@ -235,10 +280,14 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
     setProviders(prev => recipe.providers.filter(p => p === name ? on : prev.includes(p)))
     setPreview(null)
   }
-  const valueOf = (schema: RecipeOverride) => overrides[schema.key] ?? (installedAsReplaced ? '' : String(schema.default ?? ''))
-  // No provider ticked is refused here: the server reads an empty list as
+  // A new plan starts with no name or ID: the list's default ID is usually
+  // the installed plan's, and the server refuses a taken one.
+  const startsEmpty = (key: string) => installedAsReplaced || (newPlan && (key === 'plan_name' || key === 'plan_code'))
+  const valueOf = (schema: RecipeOverride) => overrides[schema.key] ?? (startsEmpty(schema.key) ? '' : String(schema.default ?? ''))
+  const problemOf = (schema: RecipeOverride) => editable ? overrideProblem(schema, valueOf(schema)) : null
+  // No provider ticked is refused here: the install reads an empty list as
   // every provider.
-  const invalid = !installed && (recipe.overridable.some(schema => !overrideValueOk(schema, valueOf(schema))) ||
+  const invalid = editable && (recipe.overridable.some(schema => problemOf(schema) !== null) ||
     (chooseProviders && providers.length === 0))
 
   return (
@@ -248,12 +297,16 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Sparkles size={16} className="text-primary" />
-            {recipe.name}
+            {newPlan ? `New plan from ${recipe.name}` : recipe.name}
           </DialogTitle>
-          <DialogDescription>{recipe.summary}</DialogDescription>
+          <DialogDescription>
+            {newPlan
+              ? 'Make another plan from this price list, with its own name, ID, markup and providers, for a second tier or one customer at a negotiated rate. To put a customer on it, click Move or Put on a plan on their page.'
+              : recipe.summary}
+          </DialogDescription>
         </DialogHeader>
 
-        {detail?.description && (
+        {!newPlan && detail?.description && (
           <div className="text-sm text-muted-foreground leading-relaxed whitespace-pre-line border-l-2 border-muted pl-3">
             {detail.description}
           </div>
@@ -262,7 +315,7 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
         {/* Overrides */}
         <div>
           <Label className="text-xs uppercase tracking-wide text-muted-foreground">
-            {installed ? 'Installed with these settings' : 'Customize before installing'}
+            {newPlan ? 'Settings for the new plan' : installed ? 'Installed with these settings' : 'Customize before installing'}
           </Label>
           {recipe.overridable.length > 0 ? (
             <div className="space-y-3 mt-2">
@@ -272,7 +325,9 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
                   schema={schema}
                   value={valueOf(schema)}
                   onChange={(v) => setOverride(schema.key, v)}
-                  disabled={installed}
+                  disabled={!editable}
+                  // A field not yet typed in says nothing about being empty.
+                  problem={String(valueOf(schema)).trim() === '' && !(schema.key in overrides) ? null : problemOf(schema)}
                 />
               ))}
             </div>
@@ -284,7 +339,7 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
               Installed from an earlier release's recipe, which this one replaced. A setting not given at install took that recipe's default, so it shows empty here.
             </p>
           )}
-          {installed && (
+          {!editable && (
             <p className="text-xs text-muted-foreground mt-2">
               Set at install and fixed here. On the plan's page you can rename the plan and edit its prices. Its currency and plan ID cannot change.
             </p>
@@ -295,7 +350,7 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
           <ProviderTicks recipe={recipe} chosen={providers} onToggle={toggleProvider} />
         )}
 
-        {!installed && (
+        {editable && (
           <div>
             <label className="flex items-center gap-2 cursor-pointer">
               <Checkbox checked={giveNewCustomers} disabled={!plans} onCheckedChange={(v) => setNewCustomersTick(v === true)} />
@@ -334,7 +389,7 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
           <span />
           <div className="flex items-center gap-2">
             <Button variant="outline" onClick={onClose}>Cancel</Button>
-            {!installed && (
+            {editable && (
               <Button
                 variant="outline"
                 onClick={() => previewMutation.mutate()}
@@ -344,13 +399,20 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
                 Preview
               </Button>
             )}
-            <Button
-              onClick={() => installMutation.mutate()}
-              disabled={installMutation.isPending || !!recipe.instantiated || invalid}
-            >
-              {installMutation.isPending ? <Loader2 size={14} className="mr-1.5 animate-spin" /> : <Sparkles size={14} className="mr-1.5" />}
-              {recipe.instantiated ? 'Already installed' : 'Install recipe'}
-            </Button>
+            {newPlan ? (
+              <Button onClick={() => planMutation.mutate()} disabled={planMutation.isPending || invalid}>
+                {planMutation.isPending ? <Loader2 size={14} className="mr-1.5 animate-spin" /> : <Sparkles size={14} className="mr-1.5" />}
+                Create plan
+              </Button>
+            ) : (
+              <Button
+                onClick={() => installMutation.mutate()}
+                disabled={installMutation.isPending || !!recipe.instantiated || invalid}
+              >
+                {installMutation.isPending ? <Loader2 size={14} className="mr-1.5 animate-spin" /> : <Sparkles size={14} className="mr-1.5" />}
+                {recipe.instantiated ? 'Already installed' : 'Install recipe'}
+              </Button>
+            )}
           </div>
         </DialogFooter>
       </DialogContent>
@@ -384,18 +446,43 @@ function ProviderTicks({ recipe, chosen, onToggle }: {
 }
 
 // Friendly labels + hints for the known recipe settings (stable across all
-// recipes). Falls back to a humanized key for anything unmapped.
-const OVERRIDE_LABELS: Record<string, { label: string; hint?: string }> = {
+// recipes). Falls back to a humanized key for anything unmapped. empty and
+// form say what is wrong with an empty value and one in the wrong form.
+const OVERRIDE_LABELS: Record<string, { label: string; hint?: string; empty?: string; form?: string }> = {
   currency: { label: 'Currency' },
-  plan_name: { label: 'Plan name', hint: 'Shown to your customers' },
-  plan_code: { label: 'Plan ID', hint: 'Used in links & the API — lowercase letters, numbers, underscores' },
+  plan_name: { label: 'Plan name', hint: 'Shown to your customers', empty: 'Enter a plan name.' },
+  plan_code: {
+    label: 'Plan ID',
+    hint: 'Used in links & the API — lowercase letters, numbers, underscores',
+    empty: 'Enter a plan ID.',
+    form: 'Use lowercase letters, numbers and underscores, starting with a letter.',
+  },
   markup_percent: { label: 'Markup (%)', hint: 'Added to every list price: 30 puts each price 30% above list' },
 }
 
-// A decimal goes as the text typed, so the server reads it exactly; it
-// checks the range and says what is wrong. Here only its shape is checked.
-function overrideValueOk(schema: RecipeOverride, value: string | number): boolean {
-  return schema.type !== 'decimal' || /^\d+(\.\d+)?$/.test(String(value).trim())
+// overrideProblem says what is wrong with a setting, in words, or returns
+// null. It checks what the recipe declares, so the server's refusal in its
+// own terms is not the first word. A decimal goes as the text typed, so the
+// server reads it exactly and checks its range; here only its shape is
+// checked.
+function overrideProblem(schema: RecipeOverride, value: string | number): string | null {
+  const v = String(value)
+  const words = OVERRIDE_LABELS[schema.key]
+  if (v.trim() === '') return words?.empty ?? 'Enter a value.'
+  if (schema.type === 'decimal') return /^\d+(\.\d+)?$/.test(v.trim()) ? null : 'Enter a number, such as 30 or 12.5.'
+  if (schema.enum?.length && !schema.enum.includes(v)) return `Enter one of ${schema.enum.join(', ')}.`
+  if (schema.pattern && !matches(schema.pattern, v)) return words?.form ?? 'Not in the form this setting takes.'
+  return null
+}
+
+// matches tests v against a pattern the server declared; one this browser
+// cannot read passes, and the server decides.
+function matches(pattern: string, v: string): boolean {
+  try {
+    return new RegExp(pattern).test(v)
+  } catch {
+    return true
+  }
 }
 
 function overrideLabel(key: string): string {
@@ -407,17 +494,17 @@ function OverrideField({
   value,
   onChange,
   disabled,
+  problem,
 }: {
   schema: RecipeOverride
   value: string | number
   onChange: (v: string) => void
   disabled?: boolean
+  problem: string | null
 }) {
   const id = `override-${schema.key}`
   const label = overrideLabel(schema.key)
   const hint = OVERRIDE_LABELS[schema.key]?.hint
-  // The installed view shows the recorded value, which the server took.
-  const decimalInvalid = !disabled && !overrideValueOk(schema, value)
   return (
     <div>
       <div className="flex items-center justify-between gap-3">
@@ -430,13 +517,13 @@ function OverrideField({
         inputMode={schema.type === 'decimal' ? 'decimal' : undefined}
         value={String(value)}
         onChange={(e) => onChange(e.target.value)}
-        aria-invalid={decimalInvalid ? true : undefined}
+        aria-invalid={problem ? true : undefined}
         className="mt-1.5"
         maxLength={schema.max_length}
         pattern={schema.pattern}
         disabled={disabled}
       />
-      {decimalInvalid && <p className="text-xs text-destructive mt-1">Enter a number, such as 30 or 12.5.</p>}
+      {problem && <p className="text-xs text-destructive mt-1">{problem}</p>}
     </div>
   )
 }

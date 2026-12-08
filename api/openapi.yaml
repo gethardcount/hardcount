@@ -21792,6 +21792,171 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /v1/recipes/{key}/plans:
+    post:
+      tags: [Recipes]
+      summary: Make another plan from a price list
+      description: |
+        Makes one more plan from the list, with its own name, code,
+        currency, markup and providers: for a second tier, or for one
+        customer on a negotiated rate. It takes the same choices as an
+        install, in one transaction: it reuses the list's meters or creates
+        them, creates the plan with the list's prices at the markup, and
+        saves your provider costs as an install does. It writes no install
+        record, so it works whether or not the list is installed.
+
+        The plan follows the list as an installed plan does:
+        `POST /v1/plans/{id}/update-prices/preview` previews it, and right
+        after it is made that preview is up to date.
+
+        Unlike an install, a `plan_code` another plan holds is refused, not
+        changed, and nothing is made. Leave `plan_code` out only when no
+        plan holds the list's default code.
+      operationId: createRecipePlan
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - in: path
+          name: key
+          required: true
+          description: The list's key, such as `ai_models`.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                overrides:
+                  type: object
+                  additionalProperties: true
+                  description: |
+                    Values for the list's `overridable` keys, as at install:
+                    `plan_name`, `plan_code`, `currency` and
+                    `markup_percent` (0 to 1000, 0 when left out).
+                providers:
+                  type: array
+                  items:
+                    type: string
+                  description: |
+                    The providers whose prices the plan gets, from the
+                    list's `providers`. Left out, every provider's. An
+                    empty list, or a name the list does not have, is refused
+                    with 422 (`param: providers`).
+                default_for_new_customers:
+                  type: boolean
+                  default: false
+                  description: |
+                    `true` makes the plan the one new customers start on,
+                    taking the role from the plan that had it.
+            example:
+              overrides:
+                plan_name: AI API (Bob)
+                plan_code: ai_api_bob
+                markup_percent: 20
+              providers:
+                - anthropic
+      responses:
+        "201":
+          description: The plan, with its prices and the price list that made it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlanDetail"
+              example:
+                id: hc_pln_dajr5o2q3gpgqfoq5c2g
+                tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
+                code: ai_api_bob
+                name: AI API (Bob)
+                currency: USD
+                status: active
+                default_for_new_customers: false
+                prices:
+                  - id: hc_prc_dajr672q3gpgqfoq5c40
+                    tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
+                    plan_id: hc_pln_dajr5o2q3gpgqfoq5c2g
+                    meter_id: hc_mtr_dajr122q3gpgqfoq5c18
+                    dimension_match:
+                      model: claude-opus-4.5
+                      token_type: input
+                    unit_amount_cents: "0.0006"
+                    created_at: "2026-12-08T10:00:00Z"
+                    updated_at: "2026-12-08T10:00:00Z"
+                created_at: "2026-12-08T10:00:00Z"
+                updated_at: "2026-12-08T10:00:00Z"
+                used: false
+                price_list:
+                  key: ai_models
+                  version: 1.0.0
+                  markup_percent: "20"
+                  providers:
+                    - anthropic
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: No list with this key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: invalid_request_error
+                  code: not_found
+                  message: recipe not found
+                  request_id: req_dbjg652q3gpgqfoq5cd0
+        "409":
+          description: |
+            Nothing is made (`already_exists`): another plan holds the code
+            (`param: code`), so choose another; or another request that ran
+            at the same time created the list's meter (`param: event_name`)
+            first, so retry.
+
+            With `default_for_new_customers`, also `concurrent_change`:
+            another write made a plan the default at the same time, or a
+            write to the plan that had the role held it too long. Nothing is
+            made; send the request again.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: invalid_request_error
+                  code: already_exists
+                  message: plan code "ai_api_pro" already exists
+                  request_id: req_dbjg652q3gpgqfoq5cd0
+                  param: code
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "422":
+          description: |
+            An override failed the list's rules, such as a markup over 1000,
+            a provider is not one of the list's, `providers` is empty, or
+            the body has an unknown field (`validation_error`, `param` is
+            `overrides`, `providers` or the field). Nothing is made.
+            The plan the overrides make must also pass the checks of
+            `POST /v1/plans`: an empty `plan_name` is refused with
+            `param: name`, and a `plan_code` longer than 100 bytes with
+            `param: code`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: invalid_request_error
+                  code: validation_error
+                  message: override "markup_percent" must be from 0 to 1000, got 3000
+                  request_id: req_dbjg652q3gpgqfoq5cd0
+                  param: overrides
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /v1/exports/customers.csv:
     get:
       tags: [Dashboard]

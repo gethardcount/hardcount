@@ -36,7 +36,8 @@ type PricingWriter interface {
 	MakeDefaultTx(ctx context.Context, tx *sql.Tx, planID string) (*domain.Plan, error)
 	// GetPlanTx, LatestPricesTx and PlanUsedTx read the plan an update
 	// previews: whether it exists, its prices with their latest versions,
-	// and whether it is used (ADR-130 §5).
+	// and whether it is used (ADR-130 §5). CreatePlan reads its new plan
+	// back with GetPlanTx.
 	GetPlanTx(ctx context.Context, tx *sql.Tx, id string) (domain.Plan, error)
 	LatestPricesTx(ctx context.Context, tx *sql.Tx, planID string) ([]domain.PlanPriceLatest, error)
 	PlanUsedTx(ctx context.Context, tx *sql.Tx, planID string) (bool, error)
@@ -368,19 +369,12 @@ func (s *Service) Instantiate(
 	}
 
 	objs := domain.CreatedObjects{}
-
-	// Meters: adopt one that already has the event name. Adoption never
-	// changes the meter, and the prices go on the new plan (ADR-130 §15), so
-	// adopting a meter that other plans price changes none of their prices.
-	// No amount depends on its name or unit.
-	meterIDByKey := make(map[string]string, len(rendered.Meters))
+	meterIDByKey, err := s.metersTx(ctx, tx, tenantID, rendered.Meters)
+	if err != nil {
+		return domain.RecipeInstance{}, err
+	}
 	for _, m := range rendered.Meters {
-		id, err := s.meterTx(ctx, tx, tenantID, m)
-		if err != nil {
-			return domain.RecipeInstance{}, err
-		}
-		meterIDByKey[m.EventName] = id
-		objs.MeterIDs = append(objs.MeterIDs, id)
+		objs.MeterIDs = append(objs.MeterIDs, meterIDByKey[m.EventName])
 	}
 
 	// Plan: create a fresh plan, and never adopt an existing plan by code
@@ -401,50 +395,15 @@ func (s *Service) Instantiate(
 		takenCodes[code] = true
 	}
 	for _, p := range rendered.Plans {
-		planPrices := make([]domain.PlanPrice, 0, len(p.Prices))
-		for _, rp := range p.Prices {
-			planPrices = append(planPrices, domain.PlanPrice{
-				MeterID:        meterIDByKey[rp.Meter],
-				DimensionMatch: rp.DimensionMatch,
-				PriceShape:     rp.PriceShape,
-			})
-		}
-		code := freePlanCode(p.Code, takenCodes)
-		takenCodes[code] = true
-		created, createdPrices, err := s.pricing.CreatePlanWithPricesTx(ctx, tx, tenantID, domain.Plan{
-			Code:     code,
-			Name:     p.Name,
-			Currency: p.Currency,
-			Status:   domain.PlanActive,
-		}, planPrices)
+		p.Code = freePlanCode(p.Code, takenCodes)
+		takenCodes[p.Code] = true
+		created, prices, err := s.createPlanTx(ctx, tx, tenantID, recipeKey, rendered.Version, p, markup, meterIDByKey, opts.DefaultForNewCustomers)
 		if err != nil {
-			return domain.RecipeInstance{}, fmt.Errorf("plan %q: %w", code, err)
+			return domain.RecipeInstance{}, err
 		}
 		objs.PlanIDs = append(objs.PlanIDs, created.ID)
-		written := make(map[string]decimal.Decimal, len(createdPrices))
-		for _, cp := range createdPrices {
+		for _, cp := range prices {
 			objs.PriceIDs = append(objs.PriceIDs, cp.ID)
-			written[cp.ID] = cp.UnitAmountCents
-		}
-		if err := s.store.CreatePlanRecordTx(ctx, tx, domain.RecipePlanRecord{
-			PlanID:        created.ID,
-			TenantID:      tenantID,
-			RecipeKey:     recipeKey,
-			RecipeVersion: rendered.Version,
-			MarkupPercent: markup,
-			Providers:     planProviders(p),
-			WrittenRates:  written,
-		}); err != nil {
-			return domain.RecipeInstance{}, fmt.Errorf("plan %q: record: %w", code, err)
-		}
-		if opts.DefaultForNewCustomers {
-			lost, err := s.pricing.MakeDefaultTx(ctx, tx, created.ID)
-			if err != nil {
-				return domain.RecipeInstance{}, fmt.Errorf("plan %q: default for new customers: %w", code, err)
-			}
-			if err := s.emitLostDefault(ctx, tx, lost, created.ID); err != nil {
-				return domain.RecipeInstance{}, err
-			}
 		}
 	}
 
@@ -480,6 +439,184 @@ func (s *Service) Instantiate(
 		return domain.RecipeInstance{}, err
 	}
 	return inst, nil
+}
+
+// PlanOptions holds the one-off options for CreatePlan:
+//   - Providers names the provider blocks whose prices the plan takes; nil
+//     takes them all, and an empty list is refused;
+//   - DefaultForNewCustomers gives the plan the default role, taken from the
+//     plan that has it.
+type PlanOptions struct {
+	Providers              []string
+	DefaultForNewCustomers bool
+}
+
+// CreatedPlan is the POST /v1/recipes/{key}/plans answer, in the shape POST
+// /v1/plans answers (PlanDetail): the plan, its prices, whether it is used,
+// which a new plan is not, and the price list that made it.
+type CreatedPlan struct {
+	domain.Plan
+	Prices    []domain.PlanPrice    `json:"prices"`
+	Used      bool                  `json:"used"`
+	PriceList *domain.PlanPriceList `json:"price_list"`
+}
+
+// CreatePlan makes one more plan from the list recipeKey, at the name, code,
+// currency and markup the overrides choose, in one transaction: the meters,
+// the plan with its prices and its record, the default role when asked,
+// the list's provider costs as Instantiate saves them, and the audit rows:
+// the plan's, and the row of a plan that lost the default role. It reads
+// and writes no install record, so it works whether or not the list was
+// installed. Instantiate picks a free code such as ai_api_pro_2; this
+// refuses a taken code, because the person chose it.
+func (s *Service) CreatePlan(ctx context.Context, tenantID, recipeKey string, overrides map[string]any, opts PlanOptions) (CreatedPlan, error) {
+	if opts.Providers != nil && len(opts.Providers) == 0 {
+		return CreatedPlan{}, errs.Invalid("providers", "name at least one provider, or leave providers out to take them all")
+	}
+	rendered, r, err := s.render(recipeKey, opts.Providers, overrides)
+	if err != nil {
+		return CreatedPlan{}, err
+	}
+	markup, err := markupChosen(r, overrides)
+	if err != nil {
+		return CreatedPlan{}, errs.Invalid("overrides", err.Error())
+	}
+
+	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
+	if err != nil {
+		return CreatedPlan{}, err
+	}
+	defer postgres.Rollback(tx)
+
+	meterIDs, err := s.metersTx(ctx, tx, tenantID, rendered.Meters)
+	if err != nil {
+		return CreatedPlan{}, err
+	}
+	// A list holds one plan (parseRecipe).
+	p := rendered.Plans[0]
+	created, prices, err := s.createPlanTx(ctx, tx, tenantID, recipeKey, rendered.Version, p, markup, meterIDs, opts.DefaultForNewCustomers)
+	if err != nil {
+		return CreatedPlan{}, err
+	}
+	costIDs, markedCostIDs, err := s.saveListCostsTx(ctx, tx, tenantID, r.Plans[0].Prices)
+	if err != nil {
+		return CreatedPlan{}, fmt.Errorf("provider costs: %w", err)
+	}
+	list := &domain.PlanPriceList{Key: recipeKey, Version: rendered.Version, MarkupPercent: markup, Providers: planProviders(p)}
+	if s.auditLogger != nil {
+		priceIDs := make([]string, 0, len(prices))
+		for _, cp := range prices {
+			priceIDs = append(priceIDs, cp.ID)
+		}
+		meta := map[string]any{
+			"recipe_key":     recipeKey,
+			"recipe_version": rendered.Version,
+			"markup_percent": markup.String(),
+			"providers":      list.Providers,
+			"price_ids":      priceIDs,
+		}
+		// A meter it made has no audit row of its own, as at install.
+		meterIDList := make([]string, 0, len(rendered.Meters))
+		for _, m := range rendered.Meters {
+			meterIDList = append(meterIDList, meterIDs[m.EventName])
+		}
+		meta["meter_ids"] = meterIDList
+		if len(costIDs) > 0 {
+			meta["provider_cost_ids"] = costIDs
+		}
+		if len(markedCostIDs) > 0 {
+			meta["marked_provider_cost_ids"] = markedCostIDs
+		}
+		if opts.DefaultForNewCustomers {
+			meta["default_for_new_customers"] = true
+		}
+		if err := s.auditLogger.LogInTx(ctx, tx, audit.Entry{
+			Action:        domain.AuditActionCreate,
+			ResourceType:  "plan",
+			ResourceID:    created.ID,
+			ResourceLabel: created.Name,
+			Metadata:      meta,
+		}); err != nil {
+			return CreatedPlan{}, fmt.Errorf("audit emission: %w", err)
+		}
+	}
+	// Read back, so the answer carries the default role when it was given.
+	plan, err := s.pricing.GetPlanTx(ctx, tx, created.ID)
+	if err != nil {
+		return CreatedPlan{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return CreatedPlan{}, err
+	}
+	return CreatedPlan{Plan: plan, Prices: prices, PriceList: list}, nil
+}
+
+// metersTx returns the id of each of the list's meters, by event name. It
+// adopts a meter that already has the event name. Adoption never changes
+// the meter, and the prices go on the new plan (ADR-130 §15), so adopting a
+// meter that other plans price changes none of their prices. No amount
+// depends on its name or unit.
+func (s *Service) metersTx(ctx context.Context, tx *sql.Tx, tenantID string, meters []domain.RecipeMeter) (map[string]string, error) {
+	ids := make(map[string]string, len(meters))
+	for _, m := range meters {
+		id, err := s.meterTx(ctx, tx, tenantID, m)
+		if err != nil {
+			return nil, err
+		}
+		ids[m.EventName] = id
+	}
+	return ids, nil
+}
+
+// createPlanTx creates the rendered plan p under its code, with its prices
+// and its record of the list, version, markup and providers, and gives it
+// the default role when makeDefault is set. It returns the plan and its
+// prices.
+func (s *Service) createPlanTx(ctx context.Context, tx *sql.Tx, tenantID, recipeKey, version string, p domain.RecipePlan, markup decimal.Decimal, meterIDs map[string]string, makeDefault bool) (domain.Plan, []domain.PlanPrice, error) {
+	planPrices := make([]domain.PlanPrice, 0, len(p.Prices))
+	for _, rp := range p.Prices {
+		planPrices = append(planPrices, domain.PlanPrice{
+			MeterID:        meterIDs[rp.Meter],
+			DimensionMatch: rp.DimensionMatch,
+			PriceShape:     rp.PriceShape,
+		})
+	}
+	created, createdPrices, err := s.pricing.CreatePlanWithPricesTx(ctx, tx, tenantID, domain.Plan{
+		Code:     p.Code,
+		Name:     p.Name,
+		Currency: p.Currency,
+		Status:   domain.PlanActive,
+	}, planPrices)
+	if err != nil {
+		// The error is returned unwrapped: it names the code itself, and a
+		// 409 answers with the error's whole text.
+		return domain.Plan{}, nil, err
+	}
+	written := make(map[string]decimal.Decimal, len(createdPrices))
+	for _, cp := range createdPrices {
+		written[cp.ID] = cp.UnitAmountCents
+	}
+	if err := s.store.CreatePlanRecordTx(ctx, tx, domain.RecipePlanRecord{
+		PlanID:        created.ID,
+		TenantID:      tenantID,
+		RecipeKey:     recipeKey,
+		RecipeVersion: version,
+		MarkupPercent: markup,
+		Providers:     planProviders(p),
+		WrittenRates:  written,
+	}); err != nil {
+		return domain.Plan{}, nil, fmt.Errorf("plan %q: record: %w", p.Code, err)
+	}
+	if makeDefault {
+		lost, err := s.pricing.MakeDefaultTx(ctx, tx, created.ID)
+		if err != nil {
+			return domain.Plan{}, nil, fmt.Errorf("plan %q: default for new customers: %w", p.Code, err)
+		}
+		if err := s.emitLostDefault(ctx, tx, lost, created.ID); err != nil {
+			return domain.Plan{}, nil, err
+		}
+	}
+	return created, createdPrices, nil
 }
 
 // emitInstantiated writes the recipe-apply audit row on the coordinator

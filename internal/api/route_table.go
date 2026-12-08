@@ -341,6 +341,7 @@ var routeTable = map[routeKey]routeDecl{
 	{"GET", "/v1/recipes/instances"}:          needs(pricingWrite).withPaging(),
 	{"GET", "/v1/recipes/{key}"}:              needs(pricingWrite),
 	{"POST", "/v1/recipes/{key}/instantiate"}: needs(pricingWrite).withAudit(explicit("recipe.Service.Instantiate (LogInTx)")),
+	{"POST", "/v1/recipes/{key}/plans"}:       needs(pricingWrite).withAudit(explicit("recipe.Service.CreatePlan (LogInTx)")),
 	{"POST", "/v1/recipes/{key}/preview"}:     needs(pricingWrite).withAudit(exempt(reasonNonMutatingPreview, "Renders what instantiate would create and writes nothing (recipe.Handler calls audit.MarkSkip).")),
 	// Settings.
 	{"GET", "/v1/settings"}:                         needs(apikeyWrite),
