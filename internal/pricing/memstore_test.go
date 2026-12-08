@@ -224,6 +224,11 @@ func (m *memStore) PlanUsed(_ context.Context, _, planID string) (bool, error) {
 	return m.used[planID], nil
 }
 
+// PlanPriceList: no recipe makes a plan in the memory store.
+func (m *memStore) PlanPriceList(context.Context, string, string) (*domain.PlanPriceList, error) {
+	return nil, nil
+}
+
 func (m *memStore) PlanUsedTx(_ context.Context, _ *sql.Tx, planID string) (bool, error) {
 	return m.used[planID], nil
 }

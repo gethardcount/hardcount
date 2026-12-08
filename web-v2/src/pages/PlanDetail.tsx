@@ -33,6 +33,7 @@ import {
 
 import { Loader2, Pencil } from 'lucide-react'
 import { PlanPricesCard } from '@/components/PlanPricesCard'
+import { PriceListCard } from '@/components/UpdatePricesDialog'
 import { CopyButton } from '@/components/CopyButton'
 import { DetailBreadcrumb } from '@/components/DetailBreadcrumb'
 import { DetailSkeleton } from '@/components/ui/DetailSkeleton'
@@ -175,6 +176,7 @@ export default function PlanDetailPage() {
       </Card>
 
       <NewCustomersCard plan={plan} />
+      {plan.price_list && <PriceListCard plan={{ ...plan, price_list: plan.price_list }} meters={allMeters} />}
 
       <PlanPricesCard plan={plan} meters={allMeters} />
       {plan.prices.length > 0 && stepLeft('subscription') && (

@@ -74,9 +74,8 @@ dimension. A LiteLLM proxy does this for you: Hardcount turns a name such as
 The plan gets every provider's prices unless you name the ones you want
 in `providers`: `["anthropic"]`, `["openai"]`, or both. With both, one
 customer on the plan can use both providers' models. A recipe applies once
-in each mode, so choose before you apply; to price the other provider's
-models later, add their prices to the plan
-([how](#price-a-model-a-recipe-does-not-cover)).
+in each mode. To add the other provider's models later, tick it when you
+[update the plan](#update-a-plan-from-the-list).
 
 Earlier releases had a recipe for each provider, `anthropic_style` and
 `openai_style`. If you applied one, `ai_models` counts as applied: applying
@@ -111,18 +110,94 @@ The overrides are `currency` (`USD`, `EUR` or `GBP`), `plan_name`,
   $1.00 list price $1.30. It is from 0 to 1000, and 0 when left out. Send
   a number or a string holding one, such as `30` or `"12.5"`. When the
   list price is your cost, your margin is markup ÷ (100 + markup): 30
-  gives 23.1%, not 30%.
+  gives 23.08%, not 30%.
 - **Hardcount does not round a marked-up price.** A markup that would give
   a price more than 12 decimal places is refused with 422, naming the
   price. A markup with at most two decimal places, such as `12.5` or
   `7.25`, fits every price of the recipe.
-- **The markup counts only when the recipe writes the prices.** After
-  that they are ordinary prices: you change one as any other, and the
-  install record keeps the markup, as `"30"`.
+- **The markup counts only when the list writes the prices:** at install
+  and when you [update the plan](#update-a-plan-from-the-list). Between
+  those they are ordinary prices: you change one as any other. The install
+  record keeps the markup it was given, as `"30"`.
 - **Applying a recipe a second time returns the setup it made the first
   time,** so the overrides count only on the first apply, the markup
   included. A second apply with a markup or other value the first would
   refuse is refused too.
+
+### Update a plan from the list
+
+A release can bring a new version of `ai_models`, with new models or new
+prices. A plan the recipe made keeps its prices until you update it. Its
+page says which list made it, such as "Made from the price list “AI models
+token pricing”, version 1.0.0, at a 30% markup, for Anthropic."
+
+1. On the plan's page, click **Update prices**. The dialog shows what the
+   list in this release changes on the plan, at its markup and providers.
+   Change the markup or tick a provider, and it shows the changes again.
+2. Read what changes: each price with its rate now and the list's, the new
+   prices, and the [provider costs](#see-your-margin) to save. A changed
+   price counts as a price you edit by hand does: at once on a plan no
+   customer has used, and from each customer's next billing period on a
+   used one.
+3. Read what stays as it is, with the reason:
+   - **Edited by you:** you changed the rate the list wrote. The line shows
+     the list's rate beside yours.
+   - **Set by you:** you added the price, or no rate the list wrote is on
+     record for it.
+   - **Removed by you.**
+   - **No longer in the list.**
+   - **Provider not taken:** tick the provider to add its prices.
+   - **Would clash with another price:** the plan has another price for the
+     same events.
+
+   A provider cost you changed stays as it is too.
+4. Click **Update prices**. It writes exactly what the dialog shows. If a
+   price, a cost or the list changed after the dialog showed it, nothing is
+   written: the dialog shows the new changes under "The preview changed".
+   Check them, then click again.
+
+- **A price or cost at exactly the list's rate counts as the list's,**
+  whether the list wrote it or you typed it, and the next list change
+  updates it. The dialog counts these in one sentence, such as "3 prices and
+  2 costs already match the list and will follow it again."
+- **To make a price you edited follow the list again,** type the list's
+  rate (shown under **Edited by you**), then update.
+- **Your margin is not your markup.** With the list's costs and none of your
+  own, the margin report shows markup ÷ (100 + markup): a 30% markup shows
+  as 23.08%.
+- **Type the costs of calls through Bedrock, Vertex AI or Azure yourself.**
+  Those calls name another provider, so the list's costs do not cover them,
+  and the margin report hides its headline margin until you do.
+- **A plan in EUR or GBP takes the list's USD figures** as amounts in its own
+  currency: a $3.00 list price is €3.00 on a EUR plan. The headline margin
+  shows on USD plans only.
+- **Claude Haiku 5.5's cost** is its price for prompts up to 100,000 tokens,
+  since a cost has no `context_tier`.
+
+Through the API, preview the update at a 30% markup, then make it with the
+preview's `fingerprint`:
+
+```bash
+curl -s -X POST "$HARDCOUNT/v1/plans/$PLAN_ID/update-prices/preview" \
+  -H "Authorization: Bearer $HARDCOUNT_KEY" \
+  -H "Content-Type: application/json" -d '{"markup_percent": 30}' \
+  | tee preview.json | jq -c '{to, markup_percent, up_to_date, changes: (.prices.changes | length), left_alone: [.prices.left_alone[].kind]}'
+jq '{markup_percent, providers, fingerprint}' preview.json \
+  | curl -s -X POST "$HARDCOUNT/v1/plans/$PLAN_ID/update-prices" \
+    -H "Authorization: Bearer $HARDCOUNT_KEY" \
+    -H "Content-Type: application/json" -d @- | jq -c '{to, markup_percent}'
+```
+
+**You see,** for an Anthropic plan made at another markup, with one price
+you edited:
+
+```text
+{"to":{"key":"ai_models","version":"1.0.0"},"markup_percent":"30","up_to_date":false,"changes":134,"left_alone":["edited"]}
+{"to":{"key":"ai_models","version":"1.0.0"},"markup_percent":"30"}
+```
+
+If anything changed after the preview, the update answers `409`
+`price_list_changed` and writes nothing: preview again.
 
 ## Price a model a recipe does not cover
 

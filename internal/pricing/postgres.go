@@ -3,6 +3,7 @@ package pricing
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -394,6 +395,34 @@ func (s *PostgresStore) PlanUsed(ctx context.Context, tenantID, planID string) (
 	}
 	defer postgres.Rollback(tx)
 	return planUsedTx(ctx, tx, planID)
+}
+
+// PlanPriceList reads the plan's record in recipe_plans, which the recipe
+// package writes. A plan no list made has no record.
+func (s *PostgresStore) PlanPriceList(ctx context.Context, tenantID, planID string) (*domain.PlanPriceList, error) {
+	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer postgres.Rollback(tx)
+	var (
+		l         domain.PlanPriceList
+		providers []byte
+	)
+	err = tx.QueryRowContext(ctx, `
+		SELECT recipe_key, recipe_version, markup_percent, to_json(providers)
+		FROM recipe_plans WHERE plan_id = $1
+	`, planID).Scan(&l.Key, &l.Version, &l.MarkupPercent, &providers)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the price list of plan %s: %w", planID, err)
+	}
+	if err := json.Unmarshal(providers, &l.Providers); err != nil {
+		return nil, fmt.Errorf("price list of plan %s: providers: %w", planID, err)
+	}
+	return &l, nil
 }
 
 // PlanUsedTx is PlanUsed on the caller's transaction.

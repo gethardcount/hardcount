@@ -274,6 +274,12 @@ func (s *Service) PlanUsed(ctx context.Context, tenantID, planID string) (bool, 
 	return s.store.PlanUsed(ctx, tenantID, planID)
 }
 
+// PlanPriceList returns the price list the plan follows, or nil when no
+// list made it.
+func (s *Service) PlanPriceList(ctx context.Context, tenantID, planID string) (*domain.PlanPriceList, error) {
+	return s.store.PlanPriceList(ctx, tenantID, planID)
+}
+
 // GetPlanTx is GetPlan on the caller's transaction (TxTenant).
 func (s *Service) GetPlanTx(ctx context.Context, tx *sql.Tx, id string) (domain.Plan, error) {
 	return s.store.GetPlanTx(ctx, tx, id)

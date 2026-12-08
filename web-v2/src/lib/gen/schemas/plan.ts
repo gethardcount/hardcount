@@ -18,7 +18,8 @@ import type { PlanStatus } from './planStatus';
  * A plan is what a subscription buys: the usage prices of its meters,
  * in one currency.
  * `GET /v1/plans` lists plans in this shape. Get, create and update
- * answer a `PlanDetail`, which adds two fields.
+ * answer a `PlanDetail`, which adds whether the plan is used and the
+ * price list that made it.
  */
 export interface Plan {
   /** The plan's ID, `hc_pln_` and 20 characters. */

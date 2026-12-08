@@ -43,6 +43,16 @@ type RecipePlanRecord struct {
 	WrittenRates map[string]decimal.Decimal
 }
 
+// PlanPriceList names the price list a plan follows, from its record
+// (RecipePlanRecord): the list and version it last took, the markup and
+// the providers. The plan's page shows it beside Update prices.
+type PlanPriceList struct {
+	Key           string          `json:"key"`
+	Version       string          `json:"version"`
+	MarkupPercent decimal.Decimal `json:"markup_percent"`
+	Providers     []string        `json:"providers"`
+}
+
 // CreatedObjects is the per-role map of entity IDs a recipe apply produced.
 // It is stored as JSONB on recipe_instances.created_object_ids, and returned
 // in the apply response so the dashboard can link to the new plan and meter.

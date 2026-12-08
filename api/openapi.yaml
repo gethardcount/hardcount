@@ -667,7 +667,8 @@ components:
         A plan is what a subscription buys: the usage prices of its meters,
         in one currency.
         `GET /v1/plans` lists plans in this shape. Get, create and update
-        answer a `PlanDetail`, which adds two fields.
+        answer a `PlanDetail`, which adds whether the plan is used and the
+        price list that made it.
       required: [id, code, name, currency, status, default_for_new_customers, prices, created_at, updated_at]
       properties:
         id:
@@ -747,7 +748,7 @@ components:
     PlanDetail:
       description: |
         A plan as get, create and update plan answer it: the plan with its
-        prices, and whether it is used.
+        prices, whether it is used, and the price list that made it.
       allOf:
         - $ref: "#/components/schemas/Plan"
         - type: object
@@ -764,6 +765,11 @@ components:
                 subscriber's next billing period. A subscriber who first
                 joins the plan in a period after the change gets it from the
                 moment they join.
+            price_list:
+              $ref: "#/components/schemas/PlanPriceList"
+              description: |
+                The price list that made the plan, as the plan last took it.
+                Absent when no list made the plan.
       example:
         id: hc_pln_dajr5o2q3gpgqfoq5c1g
         tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
@@ -4035,6 +4041,30 @@ components:
             A SHA-256 hash, in hex, of everything else in this answer. It
             changes when anything listed changes. Send it to
             `POST /v1/plans/{id}/update-prices` to make this update.
+    PlanPriceList:
+      type: object
+      description: |
+        The price list a plan follows: the list and version it last took,
+        at what markup, for which providers. Installing a recipe sets it,
+        and `POST /v1/plans/{id}/update-prices` moves it.
+      required: [key, version, markup_percent, providers]
+      properties:
+        key:
+          type: string
+          description: |
+            The list's key, such as `ai_models`. A plan made before
+            `ai_models` and not updated since names the list it was made
+            from, such as `anthropic_style`.
+        version:
+          type: string
+          description: The list's version the plan last took.
+        markup_percent:
+          type: string
+          description: The markup the plan last took, as a decimal string.
+        providers:
+          type: array
+          items: { type: string }
+          description: The providers the plan takes, such as `["anthropic", "openai"]`.
     PriceListVersion:
       type: object
       description: A price list at one version.
