@@ -190,7 +190,6 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	res, err := h.users.Login(r.Context(), LoginInput{
 		Email:         req.Email,
 		Password:      req.Password,
-		UserAgent:     r.UserAgent(),
 		IP:            ip,
 		SessionCookie: oldSession,
 	})

@@ -20,11 +20,10 @@ func NewService(store Store) *Service {
 // IssueInput is what IssueTx needs to mint a session for a user whose
 // password the caller has verified.
 type IssueInput struct {
-	UserID    string
-	TenantID  string
-	Livemode  bool
-	UserAgent string
-	IP        string
+	UserID   string
+	TenantID string
+	Livemode bool
+	IP       string
 }
 
 // IssueTx creates a session row on the caller's transaction, so it commits or
@@ -41,7 +40,6 @@ func (s *Service) IssueTx(ctx context.Context, tx *sql.Tx, in IssueInput) (rawID
 		Livemode:  in.Livemode,
 		CreatedAt: now,
 		ExpiresAt: now.Add(DefaultTTL),
-		UserAgent: in.UserAgent,
 		IP:        in.IP,
 	}
 	if err := s.store.InsertTx(ctx, tx, sess); err != nil {

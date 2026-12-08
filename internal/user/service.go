@@ -168,12 +168,11 @@ func (s *Service) GetByID(ctx context.Context, id string) (domain.User, error) {
 }
 
 // LoginInput is what a sign-in needs: the typed email and password, and
-// the request's user agent, client address and session cookie.
+// the request's client address and session cookie.
 type LoginInput struct {
-	Email     string
-	Password  string
-	UserAgent string
-	IP        string
+	Email    string
+	Password string
+	IP       string
 	// SessionCookie is the raw value of the session cookie the request
 	// carried, or "" when it carried none. That session ends when the
 	// sign-in commits, because the new cookie replaces it in the browser.
@@ -241,11 +240,10 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (LoginResult, error)
 			return fmt.Errorf("end the previous session: %w", err)
 		}
 		rawID, sess, err = s.sessions.IssueTx(ctx, tx, session.IssueInput{
-			UserID:    u.ID,
-			TenantID:  tenantID,
-			Livemode:  false, // dashboard sessions start in test mode
-			UserAgent: in.UserAgent,
-			IP:        in.IP,
+			UserID:   u.ID,
+			TenantID: tenantID,
+			Livemode: false, // dashboard sessions start in test mode
+			IP:       in.IP,
 		})
 		if err != nil {
 			return fmt.Errorf("create the session: %w", err)

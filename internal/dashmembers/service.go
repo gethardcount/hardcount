@@ -359,13 +359,12 @@ func (s *Service) PreviewInvite(ctx context.Context, token string) (InvitePrevie
 }
 
 // AcceptInput is an accept request: the invite token, the new account's
-// password, and the browser's user agent and client address for the session
-// and the audit row.
+// password, and the client address for the session. The audit row takes its
+// address from the request.
 type AcceptInput struct {
-	Token     string
-	Password  string
-	UserAgent string
-	IP        string
+	Token    string
+	Password string
+	IP       string
 }
 
 // AcceptResult is a committed accept: who joined which workspace.
@@ -420,11 +419,10 @@ func (s *Service) AcceptInvite(ctx context.Context, in AcceptInput) (AcceptResul
 			}
 			res.UserID = u.ID
 			res.RawSessionID, res.Session, err = s.sessions.IssueTx(ctx, tx, session.IssueInput{
-				UserID:    u.ID,
-				TenantID:  inv.TenantID,
-				Livemode:  false,
-				UserAgent: in.UserAgent,
-				IP:        in.IP,
+				UserID:   u.ID,
+				TenantID: inv.TenantID,
+				Livemode: false,
+				IP:       in.IP,
 			})
 			if err != nil {
 				return fmt.Errorf("create the session: %w", err)

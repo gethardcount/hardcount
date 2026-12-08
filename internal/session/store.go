@@ -37,34 +37,33 @@ func (s *postgresStore) InsertTx(ctx context.Context, tx *sql.Tx, sess Session) 
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO dashboard_sessions
 			(id_hash, user_id, tenant_id, livemode, created_at,
-			 expires_at, user_agent, ip)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			 expires_at, ip)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
 	`, sess.IDHash, sess.UserID, sess.TenantID, sess.Livemode,
-		sess.CreatedAt, sess.ExpiresAt, nullStr(sess.UserAgent), nullStr(sess.IP),
+		sess.CreatedAt, sess.ExpiresAt, nullStr(sess.IP),
 	)
 	return err
 }
 
 // sessionCols are the columns scanSession reads, in its order.
 const sessionCols = `id_hash, user_id, tenant_id, livemode, created_at,
-	expires_at, revoked_at, user_agent, ip`
+	expires_at, revoked_at, ip`
 
 // scanSession reads one row of sessionCols.
 func scanSession(row *sql.Row) (Session, error) {
 	var sess Session
-	var ua, ip sql.NullString
+	var ip sql.NullString
 	var revokedAt sql.NullTime
 	if err := row.Scan(
 		&sess.IDHash, &sess.UserID, &sess.TenantID, &sess.Livemode,
 		&sess.CreatedAt, &sess.ExpiresAt, &revokedAt,
-		&ua, &ip,
+		&ip,
 	); err != nil {
 		return Session{}, err
 	}
 	if revokedAt.Valid {
 		sess.RevokedAt = &revokedAt.Time
 	}
-	sess.UserAgent = ua.String
 	sess.IP = ip.String
 	return sess, nil
 }

@@ -86,6 +86,7 @@ original text.
 - **Breaking for API callers: writing off an invoice.** To stop collecting one, void it. `POST /v1/invoices/{id}/mark-uncollectible` answers `404`, the dashboard has no **Mark uncollectible**, and `invoice.marked_uncollectible` is no longer sent. An invoice written off before keeps its status, `uncollectible`, and can still be voided or paid ([Migration 00280](docs/upgrades.md#migration-00280-invoices-are-no-longer-written-off)).
 - **Breaking for API callers: hand-made credit notes.** For usage billed too high, grant credit (`POST /v1/credits/grant`); for a wrong unpaid invoice, void it and make a new one; for a paid one, refund in Stripe, which Hardcount records as a credit note; for money paid back on an invoice paid outside Stripe, your own books. `POST /v1/credit-notes` takes only `commit_relief` or `stripe_refund_id`; issue, void and `POST /v1/invoices/{id}/refund` answer `404`, and the dashboard has no **Issue credit note** ([Migration 00281](docs/upgrades.md#migration-00281-credit-notes-only-record-refunds)).
 - **Three database tables that nothing wrote:** `customer_portal_sessions`, `customer_portal_magic_links` and `billing_provider_connections` (migration `00265_drop_portal_and_provider_tables`).
+- **Four database columns that nothing read:** `dashboard_sessions.user_agent` (a sign-in no longer stores the browser's user agent), `dashboard_sessions.last_seen_at`, `invoice_line_items.proration_factor` and `invoices.pdf_object_key`. Their values are not kept (migration `00287_drop_unused_columns`).
 
 ### Fixed
 

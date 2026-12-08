@@ -204,9 +204,8 @@ func (h *Handler) acceptInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := h.svc.AcceptInvite(ctx, AcceptInput{
-		Token:     req.Token,
-		Password:  req.Password,
-		UserAgent: r.UserAgent(),
+		Token:    req.Token,
+		Password: req.Password,
 		// The address TrustedClientIP resolved, never a forwarding header
 		// the client wrote.
 		IP: request.Of(r.Context()).ClientIP(),
