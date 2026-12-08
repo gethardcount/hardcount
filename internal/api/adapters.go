@@ -1035,7 +1035,7 @@ type usageLiveSubscriptions interface {
 }
 
 type usagePriceReader interface {
-	PriceMatchesAt(ctx context.Context, tenantID string, pins []pricing.PlanPin) ([]pricing.PinPrices, error)
+	PricesFromPins(ctx context.Context, tenantID string, pins []pricing.PlanPin) (pricing.PinsRead, error)
 }
 
 // OpenPeriod reads the customer's active subscription and, for its current
@@ -1046,12 +1046,13 @@ type usagePriceReader interface {
 //   - where the customer's earlier subscriptions left a plan in the period,
 //     and the pin each read that plan's prices at (billing.CoverageEnds).
 //
-// Then, in one read, it reads each plan's prices at the plan's pin of the
-// period (ADR-130 §4), and each ended plan's prices at its pin. Each set of
-// the period's prices records whether its pin had passed. From the meters
-// the plans price at their pins, and the meters the ended plans priced, it
-// builds the period's usage windows, the same ones the close uses
-// (billing.PeriodPlan.UsageWindows).
+// Then, in one read, it reads each plan's prices from its pin of the period
+// (ADR-130 §4, with the from_now versions inside its stretches), and each
+// ended plan's prices up to where it ended. Each set of the period's prices
+// records whether its pin had passed when read. From the meters the plans
+// price in the period, and where the ended plans stopped billing each meter
+// (billing.CoverageEnd.MeterEnds), it builds the period's usage windows, the
+// same ones the close uses (billing.PeriodPlan.UsageWindows).
 // nil: no active subscription with a current period.
 func (a usageOpenPeriods) OpenPeriod(ctx context.Context, tenantID, customerID string) (*usage.OpenPeriod, error) {
 	sub, found, err := a.subs.ActiveByCustomer(ctx, tenantID, customerID)
@@ -1075,32 +1076,35 @@ func (a usageOpenPeriods) OpenPeriod(ctx context.Context, tenantID, customerID s
 	planIDs := slices.Sorted(maps.Keys(period.Pins))
 	pins := make([]pricing.PlanPin, len(planIDs), len(planIDs)+len(ended))
 	for i, planID := range planIDs {
-		pins[i] = pricing.PlanPin{PlanID: planID, At: period.Pins[planID]}
+		pins[i] = pricing.PlanPin{PlanID: planID, At: period.Pins[planID].At, Until: period.Pins[planID].Until}
 	}
 	for _, c := range ended {
-		pins = append(pins, pricing.PlanPin{PlanID: c.PlanID, At: c.Pin})
+		pins = append(pins, pricing.PlanPin{PlanID: c.PlanID, At: c.Pin, Until: c.EndsAt})
 	}
-	prices, err := a.pricing.PriceMatchesAt(ctx, tenantID, pins)
+	read, err := a.pricing.PricesFromPins(ctx, tenantID, pins)
 	if err != nil {
 		return nil, fmt.Errorf("prices of the plans: %w", err)
 	}
-	// PriceMatchesAt answers in pin order: the period's plans, then the ended
+	// PricesFromPins answers in pin order: the period's plans, then the ended
 	// plans.
 	var coverage []domain.MeterCoverageEnd
 	for i, c := range ended {
-		for _, pm := range prices[len(planIDs)+i].Matches {
-			coverage = append(coverage, domain.MeterCoverageEnd{MeterID: pm.MeterID, EndsAt: c.EndsAt})
-		}
+		coverage = append(coverage, c.MeterEnds(read.Prices[len(planIDs)+i])...)
 	}
-	atPin := map[string]usage.PriceSet{}
+	plans := map[string]usage.PriceSet{}
 	planMeters := map[string][]string{}
 	for i, planID := range planIDs {
-		ps := usage.PriceSet{Ahead: !prices[i].Passed, ByMeter: map[string][]map[string]string{}}
-		for _, pm := range prices[i].Matches {
-			ps.ByMeter[pm.MeterID] = append(ps.ByMeter[pm.MeterID], pm.Match)
+		pp := read.Prices[i]
+		// A pin passed when it is before the read's clock, to the
+		// microsecond a timestamptz holds.
+		ps := usage.PriceSet{Ahead: !pins[i].At.Truncate(time.Microsecond).Before(read.ReadAt), ByMeter: matchesAt(pp, pins[i].At)}
+		for _, v := range pp.FromNow {
+			if n := len(ps.Changes); n == 0 || !ps.Changes[n-1].From.Equal(v.ValidFrom) {
+				ps.Changes = append(ps.Changes, usage.PricesFrom{From: v.ValidFrom, ByMeter: matchesAt(pp, v.ValidFrom)})
+			}
 		}
-		atPin[planID] = ps
-		planMeters[planID] = slices.Sorted(maps.Keys(ps.ByMeter))
+		plans[planID] = ps
+		planMeters[planID] = pp.Meters()
 	}
 	var stretches []usage.Stretch
 	for _, st := range period.Stretches() {
@@ -1112,11 +1116,24 @@ func (a usageOpenPeriods) OpenPeriod(ctx context.Context, tenantID, customerID s
 			windows[meterID] = append(windows[meterID], usage.Window{PlanID: w.PlanID, From: w.From, To: w.To})
 		}
 	}
-	p, ok := usage.OpenPeriodOf(sub, stretches, windows, atPin, period.BilledFrom)
+	p, ok := usage.OpenPeriodOf(sub, stretches, windows, plans, read.ReadAt, period.BilledFrom)
 	if !ok {
 		return nil, nil
 	}
 	return &p, nil
+}
+
+// matchesAt returns, by meter, the dimension_match of each price of pp in
+// force at at (domain.PricesFromPin.PricesAt). A meter with none is left
+// out.
+func matchesAt(pp domain.PricesFromPin, at time.Time) map[string][]map[string]string {
+	out := map[string][]map[string]string{}
+	for _, m := range pp.Meters() {
+		for _, p := range pp.PricesAt(m, at) {
+			out[m] = append(out[m], p.DimensionMatch)
+		}
+	}
+	return out
 }
 
 // customerCurrencyFactsAdapter is invoice.CustomerCurrencyFacts: the stored

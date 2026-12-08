@@ -42,7 +42,7 @@ func whole(start, end time.Time, floor *time.Time, meters ...string) OpenPeriod 
 // are each stretch's for each meter its plan prices (the stretches must not
 // overlap on a meter).
 func onPlans(start, end time.Time, floor *time.Time, plans map[string]PriceSet, stretches []Stretch) OpenPeriod {
-	p := OpenPeriod{Start: start, End: end, Floor: floor, Plans: plans, Stretches: stretches, Windows: map[string][]Window{}}
+	p := OpenPeriod{Start: start, End: end, Floor: floor, Plans: plans, ReadAt: end, Stretches: stretches, Windows: map[string][]Window{}}
 	for _, st := range stretches {
 		for m := range plans[st.PlanID].ByMeter {
 			p.Windows[m] = append(p.Windows[m], Window(st))
@@ -207,7 +207,7 @@ func TestOpenPeriodOf(t *testing.T) {
 	}
 	stretches := []Stretch{{PlanID: "pOld", From: opMay, To: opMay.AddDate(0, 0, 9)}, {PlanID: "pA", From: opMay.AddDate(0, 0, 9), To: opJun}}
 	windows := map[string][]Window{"o": {{PlanID: "pOld", From: opMay, To: opMay.AddDate(0, 0, 9)}}, "m": {{PlanID: "pA", From: opMay.AddDate(0, 0, 9), To: opJun}}}
-	p, ok := OpenPeriodOf(base, stretches, windows, plans, opAt(opApr))
+	p, ok := OpenPeriodOf(base, stretches, windows, plans, opJun, opAt(opApr))
 	if !ok || p.Floor == nil || !p.Floor.Equal(opApr) {
 		t.Fatalf("plain: %+v %v", p, ok)
 	}
@@ -220,16 +220,16 @@ func TestOpenPeriodOf(t *testing.T) {
 	// the start instant.
 	midDay := base
 	midDay.StartedAt = opAt(opApr.Add(11 * time.Hour))
-	if p, _ := OpenPeriodOf(midDay, stretches, windows, plans, opAt(opApr)); p.Floor == nil || !p.Floor.Equal(opApr) {
+	if p, _ := OpenPeriodOf(midDay, stretches, windows, plans, opJun, opAt(opApr)); p.Floor == nil || !p.Floor.Equal(opApr) {
 		t.Errorf("started mid-day: floor %v, want the first billed instant %v", p.Floor, opApr)
 	}
-	if p, _ := OpenPeriodOf(midDay, stretches, windows, plans, nil); p.Floor != nil {
+	if p, _ := OpenPeriodOf(midDay, stretches, windows, plans, opJun, nil); p.Floor != nil {
 		t.Errorf("no billing interval: floor %v, want nil", p.Floor)
 	}
 
 	canceled := base
 	canceled.Status = domain.SubscriptionCanceled
-	if _, ok := OpenPeriodOf(canceled, stretches, windows, plans, opAt(opApr)); ok {
+	if _, ok := OpenPeriodOf(canceled, stretches, windows, plans, opJun, opAt(opApr)); ok {
 		t.Errorf("a canceled subscription has no open period")
 	}
 }

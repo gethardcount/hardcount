@@ -16,17 +16,18 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// PriceMatchesAt, ingest's one read of every open period's pins, answers
-// each pin with the meter and dimension_match of every price of PlanPricesFrom
-// at that pin. Each pin also says whether it had passed: whether it is
-// before now.
+// PricesFromPins, ingest's one read of every open period's pins, answers
+// each pin with its own plan's prices from that pin to its Until, in pin
+// order, and says when it read them: the clock pins and events are
+// compared with.
 //
-// Mutation: answer every pin passed → the future pin passes.
-func TestPostgresStore_PriceMatchesAtMatchesPlanPricesFrom(t *testing.T) {
+// Mutation: compare every pin's from_now versions with the first pin's
+// bounds, and the third pin loses m3's from_now version.
+func TestPostgresStore_PricesFromPinsAnswersEachPin(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	store := pricing.NewPostgresStore(db)
 	ctx := postgres.WithLivemode(context.Background(), false)
-	tenantID := testutil.CreateTestTenant(t, db, "Meters priced at")
+	tenantID := testutil.CreateTestTenant(t, db, "Prices from pins")
 
 	var meters []string
 	for _, ev := range []string{"m1", "m2", "m3"} {
@@ -49,7 +50,8 @@ func TestPostgresStore_PriceMatchesAtMatchesPlanPricesFrom(t *testing.T) {
 		t.Fatalf("plan: %v", err)
 	}
 
-	// From t1, m2's price is removed and m3 is priced.
+	// From t1, m2's price is removed for the next period, and m3 is priced
+	// from now.
 	t1 := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 	tx, err := db.BeginTx(ctx, postgres.TxTenant, tenantID) // test mode: the rows' livemode
 	if err != nil {
@@ -64,7 +66,7 @@ func TestPostgresStore_PriceMatchesAtMatchesPlanPricesFrom(t *testing.T) {
 	}
 	exec(`INSERT INTO plan_prices (id, tenant_id, plan_id, meter_id, dimension_match) VALUES ('hc_prc_mpa3', $1, $2, $3, '{}')`, tenantID, plan.ID, m3)
 	exec(`INSERT INTO plan_price_versions (id, tenant_id, price_id, valid_from, removed) VALUES ('hc_ppv_mpa2', $1, $2, $3, true)`, tenantID, prices[2].ID, t1)
-	exec(`INSERT INTO plan_price_versions (id, tenant_id, price_id, valid_from, unit_amount_cents) VALUES ('hc_ppv_mpa3', $1, 'hc_prc_mpa3', $2, 1)`, tenantID, t1)
+	exec(`INSERT INTO plan_price_versions (id, tenant_id, price_id, valid_from, unit_amount_cents, from_now) VALUES ('hc_ppv_mpa3', $1, 'hc_prc_mpa3', $2, 1, true)`, tenantID, t1)
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
@@ -72,48 +74,48 @@ func TestPostgresStore_PriceMatchesAtMatchesPlanPricesFrom(t *testing.T) {
 	pins := []pricing.PlanPin{
 		{PlanID: plan.ID, At: t1.Add(-time.Hour)},
 		{PlanID: plan.ID, At: t1},
+		{PlanID: plan.ID, At: t1.Add(-time.Hour), Until: t1.Add(time.Hour)},
 		{PlanID: "hc_pln_none", At: t1},
-		{PlanID: plan.ID, At: time.Now().UTC().Add(time.Hour)},
 	}
 	m1x := m1 + `{"model":"x","tier":"1"}`
-	want := [][]string{{m1 + "{}", m1x, m2 + "{}"}, {m1 + "{}", m1x, m3 + "{}"}, nil, {m1 + "{}", m1x, m3 + "{}"}}
-	wantPassed := []bool{true, true, true, false}
-	got, err := store.PriceMatchesAt(ctx, tenantID, pins)
+	// Each pin's prices at the pin, then its from_now versions.
+	want := [][2][]string{
+		{{m1 + "{}", m1x, m2 + "{}"}, nil},
+		{{m1 + "{}", m1x, m3 + "{}"}, nil},
+		{{m1 + "{}", m1x, m2 + "{}"}, {m3 + "{}"}},
+		{nil, nil},
+	}
+	before := time.Now()
+	got, err := store.PricesFromPins(ctx, tenantID, pins)
 	if err != nil {
-		t.Fatalf("PriceMatchesAt: %v", err)
+		t.Fatalf("PricesFromPins: %v", err)
 	}
-	if len(got) != len(pins) {
-		t.Fatalf("answers = %d, want %d", len(got), len(pins))
+	// The database's clock, within a minute of this one.
+	if d := got.ReadAt.Sub(before); d < -time.Minute || d > time.Minute {
+		t.Errorf("read at %v, want about %v", got.ReadAt, before)
 	}
-	key := func(meterID string, match map[string]string) string {
-		b, err := json.Marshal(match)
+	if len(got.Prices) != len(pins) {
+		t.Fatalf("answers = %d, want %d", len(got.Prices), len(pins))
+	}
+	key := func(p domain.PlanPrice) string {
+		b, err := json.Marshal(p.DimensionMatch)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return meterID + string(b)
+		return p.MeterID + string(b)
 	}
 	for i, pin := range pins {
-		pp, err := store.PlanPricesFrom(ctx, tenantID, pin.PlanID, pin.At, pin.At)
-		if err != nil {
-			t.Fatalf("PlanPricesFrom: %v", err)
+		var atPin, fromNow []string
+		for _, p := range got.Prices[i].AtPin {
+			atPin = append(atPin, key(p))
 		}
-		one := pp.AtPin
-		var single, g []string
-		for _, p := range one {
-			single = append(single, key(p.MeterID, p.DimensionMatch))
+		for _, v := range got.Prices[i].FromNow {
+			fromNow = append(fromNow, key(v.PlanPrice))
 		}
-		if got[i].Passed != wantPassed[i] {
-			t.Errorf("pin %d %+v: passed = %v, want %v", i, pin, got[i].Passed, wantPassed[i])
-		}
-		for _, pm := range got[i].Matches {
-			g = append(g, key(pm.MeterID, pm.Match))
-		}
-		slices.Sort(single)
-		slices.Sort(g)
-		w := slices.Clone(want[i])
-		slices.Sort(w)
-		if fmt.Sprint(g) != fmt.Sprint(single) || fmt.Sprint(g) != fmt.Sprint(w) {
-			t.Errorf("pin %d %+v: PriceMatchesAt %v, PlanPricesFrom %v, want %v", i, pin, g, single, w)
+		slices.Sort(atPin)
+		slices.Sort(want[i][0])
+		if g, w := fmt.Sprint(atPin, fromNow), fmt.Sprint(want[i][0], want[i][1]); g != w {
+			t.Errorf("pin %d %+v: %s, want %s", i, pin, g, w)
 		}
 	}
 }

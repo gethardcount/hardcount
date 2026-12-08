@@ -196,9 +196,8 @@ type UsageWindow struct {
 //     (UsageWindows).
 type PeriodPlan struct {
 	stretches []planStretch
-	// Pins holds, by plan id, the plan's pin for the period: the instant its
-	// prices are read at.
-	Pins map[string]time.Time
+	// Pins holds, by plan id, the plan's pin for the period.
+	Pins map[string]Pin
 	// BilledFrom is the start of the subscription's earliest billing
 	// interval: where the close began to bill it, the start of its first
 	// period (ADR-101).
@@ -218,11 +217,18 @@ func PeriodPlans(sub domain.Subscription, start, end time.Time, rows []domain.Pl
 	}
 	stretches := planStretches(rows, start, end)
 	pins := pinsOf(sub, stretches, start)
-	byPlan := make(map[string]time.Time, len(pins.byPlan))
+	byPlan := make(map[string]Pin, len(pins.byPlan))
 	for planID, pin := range pins.byPlan {
-		byPlan[planID] = pin.at
+		byPlan[planID] = Pin{At: pin.at, Until: pin.until}
 	}
 	return PeriodPlan{stretches: stretches, Pins: byPlan, BilledFrom: billedFrom}
+}
+
+// Pin is a plan's pin for a period: At, the instant its prices are read at,
+// and Until, the end of its last stretch in the period. A from_now version
+// from Until on is in no stretch of the plan (ratePin).
+type Pin struct {
+	At, Until time.Time
 }
 
 // Stretches is the period's plan stretches.

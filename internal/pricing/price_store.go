@@ -41,20 +41,8 @@ import (
 // the period, from its valid_from. It splits its meter's windows into parts,
 // and a part is priced by the versions in force at its start: valid_from <=
 // pin, or from_now and valid_from <= the part's start (the part rule,
-// domain.PricesFromPin.PricesAt). PlanPricesFrom reads what the rule needs
-// in one snapshot.
-
-// versionInForceAt is the price version in force at an instant given as an
-// SQL expression, from the version list of p.
-func versionInForceAt(at string) string {
-	return `
-	SELECT v.id, v.removed, v.unit_amount_cents, v.created_at
-	FROM plan_price_versions v
-	WHERE v.price_id = p.id
-	  AND v.valid_from <= ` + at + `
-	ORDER BY v.valid_from DESC
-	LIMIT 1`
-}
+// domain.PricesFromPin.PricesAt). PlanPricesFrom and PricesFromPins read
+// what the rule needs in one snapshot.
 
 // latestVersion is a price's latest version: its content from now on.
 const latestVersion = `
@@ -132,154 +120,101 @@ func scanPriceRows(rows *sql.Rows) ([]priceRow, error) {
 // < until, in valid_from order. With until at or before the pin, it is the
 // prices at the pin alone.
 func (s *PostgresStore) PlanPricesFrom(ctx context.Context, tenantID, planID string, pin, until time.Time) (domain.PricesFromPin, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
+	r, err := s.PricesFromPins(ctx, tenantID, []PlanPin{{PlanID: planID, At: pin, Until: until}})
 	if err != nil {
 		return domain.PricesFromPin{}, err
 	}
+	return r.Prices[0], nil
+}
+
+// PlanPin is one read of a plan's prices: from its pin At to Until
+// (PlanPricesFrom).
+type PlanPin struct {
+	PlanID    string
+	At, Until time.Time
+}
+
+// PinsRead is PricesFromPins's answer.
+type PinsRead struct {
+	// ReadAt is the read's clock: its transaction's start, now(). A pin
+	// before it had passed, so a price saved after the read is not in force
+	// at it. A version written after the read takes effect after ReadAt
+	// (nextVersionInstantTx).
+	ReadAt time.Time
+	// Prices holds each pin's prices (PlanPricesFrom), in pin order.
+	Prices []domain.PricesFromPin
+}
+
+// PricesFromPins is PlanPricesFrom for several pins in one snapshot. Usage
+// ingest reads every pin of a customer's open period with it, once per
+// request, before it writes.
+func (s *PostgresStore) PricesFromPins(ctx context.Context, tenantID string, pins []PlanPin) (PinsRead, error) {
+	out := PinsRead{Prices: make([]domain.PricesFromPin, len(pins))}
+	planIDs := make([]string, len(pins))
+	ats := make([]string, len(pins))
+	untils := make([]string, len(pins))
+	for i, p := range pins {
+		planIDs[i] = p.PlanID
+		// Microseconds, truncated: what a timestamptz parameter carries.
+		ats[i] = p.At.UTC().Format("2006-01-02T15:04:05.999999Z07:00")
+		untils[i] = p.Until.UTC().Format("2006-01-02T15:04:05.999999Z07:00")
+	}
+	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
+	if err != nil {
+		return PinsRead{}, err
+	}
 	defer postgres.Rollback(tx)
-	// The first branch is the version in force at the pin (versionInForceAt),
-	// with no from_now_at: a version on a plan no one has used is at
-	// '-infinity', which time.Time cannot hold. The second is each from_now
-	// version after the pin. A price whose version at the pin is a removal
-	// takes no part there; a from_now removal is kept, since it ends a price
-	// inside the span.
+	if err := tx.QueryRowContext(ctx, `SELECT now()`).Scan(&out.ReadAt); err != nil {
+		return PinsRead{}, fmt.Errorf("read the clock: %w", err)
+	}
+	// The first branch is the version in force at the pin, with no
+	// from_now_at: a version on a plan no one has used is at '-infinity',
+	// which time.Time cannot hold. The second is each from_now version after
+	// the pin. A price whose version at the pin is a removal takes no part
+	// there; a from_now removal is kept, since it ends a price inside the
+	// span.
 	rows, err := tx.QueryContext(ctx, `
-		SELECT `+priceIdentityColumns+`, `+versionColumns+`, v.from_now_at
-		FROM plan_prices p
+		SELECT `+priceIdentityColumns+`, `+versionColumns+`, v.from_now_at, r.ord
+		FROM unnest($1::text[], $2::text[]::timestamptz[], $3::text[]::timestamptz[]) WITH ORDINALITY AS r(plan_id, at, until, ord)
+		JOIN plan_prices p ON p.plan_id = r.plan_id
 		CROSS JOIN LATERAL (
 			(SELECT v.id, v.removed, v.unit_amount_cents, v.created_at, NULL::timestamptz AS from_now_at
 			 FROM plan_price_versions v
-			 WHERE v.price_id = p.id AND v.valid_from <= $2
+			 WHERE v.price_id = p.id AND v.valid_from <= r.at
 			 ORDER BY v.valid_from DESC
 			 LIMIT 1)
 			UNION ALL
 			SELECT v.id, v.removed, v.unit_amount_cents, v.created_at, v.valid_from
 			FROM plan_price_versions v
-			WHERE v.price_id = p.id AND v.from_now AND v.valid_from > $2 AND v.valid_from < $3
+			WHERE v.price_id = p.id AND v.from_now AND v.valid_from > r.at AND v.valid_from < r.until
 		) v
-		WHERE p.plan_id = $1 AND NOT (v.from_now_at IS NULL AND v.removed)
-		ORDER BY v.from_now_at NULLS FIRST, p.id`, planID, pin, until)
+		WHERE NOT (v.from_now_at IS NULL AND v.removed)
+		ORDER BY r.ord, v.from_now_at NULLS FIRST, p.id`, planIDs, ats, untils)
 	if err != nil {
-		return domain.PricesFromPin{}, fmt.Errorf("read prices of plan %s: %w", planID, err)
+		return PinsRead{}, fmt.Errorf("read prices of plans: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	var out domain.PricesFromPin
 	for rows.Next() {
 		var fromNowAt sql.NullTime
-		r, err := scanPriceRow(rows, &fromNowAt)
+		var ord int
+		r, err := scanPriceRow(rows, &fromNowAt, &ord)
 		if err != nil {
-			return domain.PricesFromPin{}, fmt.Errorf("read prices of plan %s: %w", planID, err)
+			return PinsRead{}, fmt.Errorf("read prices of plans: %w", err)
 		}
+		pp := &out.Prices[ord-1]
 		if !fromNowAt.Valid {
-			out.AtPin = append(out.AtPin, r.price)
+			pp.AtPin = append(pp.AtPin, r.price)
 			continue
 		}
-		out.FromNow = append(out.FromNow, domain.PriceVersion{PlanPrice: r.price, ValidFrom: fromNowAt.Time, Removed: r.removed})
+		pp.FromNow = append(pp.FromNow, domain.PriceVersion{PlanPrice: r.price, ValidFrom: fromNowAt.Time, Removed: r.removed})
 	}
 	if err := rows.Err(); err != nil {
-		return domain.PricesFromPin{}, fmt.Errorf("read prices of plan %s: %w", planID, err)
+		return PinsRead{}, fmt.Errorf("read prices of plans: %w", err)
 	}
-	domain.ClaimOrder(out.AtPin)
+	for i := range out.Prices {
+		domain.ClaimOrder(out.Prices[i].AtPin)
+	}
 	return out, nil
-}
-
-// PlanPin is one read of a plan's prices, at At.
-type PlanPin struct {
-	PlanID string
-	At     time.Time
-}
-
-// PriceMatch is one price as usage ingest reads it: its meter and the labels
-// it takes (dimension_match; {} takes every event of the meter).
-type PriceMatch struct {
-	MeterID string
-	Match   map[string]string
-}
-
-// PinPrices is one pin's answer to PriceMatchesAt.
-type PinPrices struct {
-	// Matches is the meter and dimension_match of every price the plan has
-	// taking part at the pin (the prices of PlanPricesFrom at the pin).
-	Matches []PriceMatch
-	// Passed: the pin had passed when the prices were read, so a price saved
-	// after the read is not in force at it (a used plan's version takes
-	// effect from its write, ADR-130 §7). At a pin still ahead (the next
-	// period's start) a price saved now is.
-	Passed bool
-}
-
-// PriceMatchesAt returns, for each pin, the meter and dimension_match of
-// every price its plan has taking part then (the prices of PlanPricesFrom
-// at the pin), and whether the pin had passed, in one transaction. Ingest reads every
-// open period's pins once per customer per request, before it writes, and
-// matches each event's labels against them in Go (usage.takes). A pin has
-// passed when it is before the transaction's start.
-func (s *PostgresStore) PriceMatchesAt(ctx context.Context, tenantID string, pins []PlanPin) ([]PinPrices, error) {
-	out := make([]PinPrices, len(pins))
-	if len(pins) == 0 {
-		return out, nil
-	}
-	planIDs := make([]string, len(pins))
-	ats := make([]string, len(pins))
-	for i, p := range pins {
-		planIDs[i] = p.PlanID
-		// Microseconds, truncated: what a timestamptz parameter carries.
-		ats[i] = p.At.UTC().Format("2006-01-02T15:04:05.999999Z07:00")
-	}
-	args := []any{planIDs, ats}
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	defer postgres.Rollback(tx)
-	passed, err := tx.QueryContext(ctx, `
-		SELECT r.ord, r.at < now()
-		FROM unnest($1::text[], $2::text[]::timestamptz[]) WITH ORDINALITY AS r(plan_id, at, ord)`, args...)
-	if err != nil {
-		return nil, fmt.Errorf("read whether the pins have passed: %w", err)
-	}
-	for passed.Next() {
-		var ord int
-		var ok bool
-		if err := passed.Scan(&ord, &ok); err != nil {
-			_ = passed.Close()
-			return nil, err
-		}
-		out[ord-1].Passed = ok
-	}
-	if err := passed.Close(); err != nil {
-		return nil, err
-	}
-	if err := passed.Err(); err != nil {
-		return nil, err
-	}
-	rows, err := tx.QueryContext(ctx, `
-		SELECT r.ord, p.meter_id, p.dimension_match
-		FROM unnest($1::text[], $2::text[]::timestamptz[]) WITH ORDINALITY AS r(plan_id, at, ord)
-		JOIN plan_prices p ON p.plan_id = r.plan_id
-		CROSS JOIN LATERAL (`+versionInForceAt("r.at")+`) v
-		WHERE NOT v.removed
-		ORDER BY r.ord, p.meter_id, p.id`, args...)
-	if err != nil {
-		return nil, fmt.Errorf("read the prices of plans: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var ord int
-		var pm PriceMatch
-		var match []byte
-		if err := rows.Scan(&ord, &pm.MeterID, &match); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(match, &pm.Match); err != nil {
-			return nil, fmt.Errorf("decode dimension_match: %w", err)
-		}
-		if pm.Match == nil {
-			pm.Match = map[string]string{}
-		}
-		out[ord-1].Matches = append(out[ord-1].Matches, pm)
-	}
-	return out, rows.Err()
 }
 
 // ListPrices returns the prices of the plans taking part from now on.

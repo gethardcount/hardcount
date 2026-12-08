@@ -748,7 +748,8 @@ func (f usageFloors) start(mid string, s, e time.Time) time.Time {
 
 // loadUsageFloors reads sub's usage floors for windows inside [from, to]:
 // for each interval of another subscription of the customer that ended inside
-// the window (CoverageEnds), the meters its plan priced at its pin. A read
+// the window (CoverageEnds), where its plan stopped billing each meter
+// (CoverageEnd.MeterEnds). A read
 // failure is returned: a window built without its floor bills usage another
 // subscription already billed.
 func (e *Engine) loadUsageFloors(ctx context.Context, sub domain.Subscription, from, to time.Time) (usageFloors, error) {
@@ -759,13 +760,11 @@ func (e *Engine) loadUsageFloors(ctx context.Context, sub domain.Subscription, f
 	src := e.prices()
 	var ends []domain.MeterCoverageEnd
 	for _, c := range CoverageEnds(others, from, to) {
-		prices, err := src.PlanPrices(ctx, sub.TenantID, c.PlanID, ratePin{at: c.Pin})
+		prices, err := src.PlanPrices(ctx, sub.TenantID, c.PlanID, ratePin{at: c.Pin, until: c.EndsAt})
 		if err != nil {
 			return usageFloors{}, fmt.Errorf("usage window: another subscription's plan: %w", err)
 		}
-		for _, p := range prices.AtPin {
-			ends = append(ends, domain.MeterCoverageEnd{MeterID: p.MeterID, EndsAt: c.EndsAt})
-		}
+		ends = append(ends, c.MeterEnds(prices)...)
 	}
 	return floorsOf(ends), nil
 }
@@ -784,13 +783,43 @@ func floorsOf(ends []domain.MeterCoverageEnd) usageFloors {
 }
 
 // CoverageEnd is an interval of another subscription that ended inside a
-// window: its plan, when it ended, and its pin, the instant that
+// window: its plan, when it started and ended, and its pin, the instant that
 // subscription's last period read the plan's prices at (pinsOf). The meters
-// the plan priced at the pin are the ones that subscription billed, so they
-// are the meters the floor counts.
+// the plan priced then are the ones that subscription billed, so they are
+// the meters the floor counts (MeterEnds).
 type CoverageEnd struct {
-	PlanID      string
-	EndsAt, Pin time.Time
+	PlanID                string
+	StartsAt, EndsAt, Pin time.Time
+}
+
+// MeterEnds returns, for each meter the interval's plan billed in its last
+// part, the instant the plan stopped billing it: prices is the plan's prices
+// from the pin to EndsAt (PlanPricesFrom). A meter priced at the end stops
+// at EndsAt. One whose last price was removed from now stops at that removal
+// (ADR-130 §4, amendment 2026-12-08), so a later subscription bills its
+// usage after it. One first priced from now inside the interval counts from
+// that change, like any other.
+func (c CoverageEnd) MeterEnds(prices domain.PricesFromPin) []domain.MeterCoverageEnd {
+	from := c.StartsAt
+	if c.Pin.After(from) {
+		from = c.Pin
+	}
+	var out []domain.MeterCoverageEnd
+	for _, m := range prices.Meters() {
+		starts := append([]time.Time{from}, prices.PartStarts(m, from, c.EndsAt)...)
+		for i := len(starts) - 1; i >= 0; i-- {
+			if len(prices.PricesAt(m, starts[i])) == 0 {
+				continue
+			}
+			end := c.EndsAt
+			if i+1 < len(starts) {
+				end = starts[i+1]
+			}
+			out = append(out, domain.MeterCoverageEnd{MeterID: m, EndsAt: end})
+			break
+		}
+	}
+	return out
 }
 
 // CoverageEnds returns each interval of others, of non-zero width, that
@@ -814,7 +843,7 @@ func CoverageEnds(others []domain.SubscriptionIntervals, from, to time.Time) []C
 			if iv.EndsAt == nil || !iv.EndsAt.After(iv.StartsAt) || !iv.EndsAt.After(from) || !iv.EndsAt.Before(to) {
 				continue
 			}
-			out = append(out, CoverageEnd{PlanID: iv.PlanID, EndsAt: *iv.EndsAt, Pin: pins.of(iv.PlanID).at})
+			out = append(out, CoverageEnd{PlanID: iv.PlanID, StartsAt: iv.StartsAt, EndsAt: *iv.EndsAt, Pin: pins.of(iv.PlanID).at})
 		}
 	}
 	return out

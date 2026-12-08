@@ -49,23 +49,23 @@ func (p countingPricing) GetMeterTx(context.Context, *sql.Tx, string) (domain.Me
 	panic("not read by OpenPeriod")
 }
 
-func (p countingPricing) priceAt(planID string, at time.Time) pricing.PriceMatch {
+func (p countingPricing) priceAt(planID string, at time.Time) domain.PlanPrice {
 	switch {
 	case planID == "pln_a" && at.Before(p.end):
-		return pricing.PriceMatch{MeterID: "mtr_a", Match: map[string]string{}}
+		return domain.PlanPrice{ID: "prc_a", MeterID: "mtr_a"}
 	case planID == "pln_a":
-		return pricing.PriceMatch{MeterID: "mtr_a2", Match: map[string]string{}}
+		return domain.PlanPrice{ID: "prc_a2", MeterID: "mtr_a2"}
 	default:
-		return pricing.PriceMatch{MeterID: "mtr_c", Match: map[string]string{}}
+		return domain.PlanPrice{ID: "prc_c", MeterID: "mtr_c"}
 	}
 }
 
-func (p countingPricing) PriceMatchesAt(_ context.Context, _ string, pins []pricing.PlanPin) ([]pricing.PinPrices, error) {
+func (p countingPricing) PricesFromPins(_ context.Context, _ string, pins []pricing.PlanPin) (pricing.PinsRead, error) {
 	*p.reads++
-	out := make([]pricing.PinPrices, len(pins))
+	out := pricing.PinsRead{ReadAt: p.end, Prices: make([]domain.PricesFromPin, len(pins))}
 	for i, pin := range pins {
 		*p.pins = append(*p.pins, pin.PlanID+"@"+pin.At.Format("02 15:04"))
-		out[i] = pricing.PinPrices{Passed: true, Matches: []pricing.PriceMatch{p.priceAt(pin.PlanID, pin.At)}}
+		out.Prices[i] = domain.PricesFromPin{AtPin: []domain.PlanPrice{p.priceAt(pin.PlanID, pin.At)}}
 	}
 	return out, nil
 }
@@ -162,13 +162,13 @@ func (p pinRecorder) GetMeterTx(context.Context, *sql.Tx, string) (domain.Meter,
 	panic("not read by OpenPeriod")
 }
 
-func (p pinRecorder) PriceMatchesAt(_ context.Context, _ string, pins []pricing.PlanPin) ([]pricing.PinPrices, error) {
-	out := make([]pricing.PinPrices, len(pins))
+func (p pinRecorder) PricesFromPins(_ context.Context, _ string, pins []pricing.PlanPin) (pricing.PinsRead, error) {
+	out := pricing.PinsRead{ReadAt: p.end, Prices: make([]domain.PricesFromPin, len(pins))}
 	for i, pin := range pins {
 		if pin.At.Before(p.end) {
 			p.pins[pin.PlanID] = pin.At
 		}
-		out[i] = pricing.PinPrices{Passed: true, Matches: []pricing.PriceMatch{{MeterID: "mtr_" + pin.PlanID, Match: map[string]string{}}}}
+		out.Prices[i] = domain.PricesFromPin{AtPin: []domain.PlanPrice{{ID: "prc_" + pin.PlanID, MeterID: "mtr_" + pin.PlanID}}}
 	}
 	return out, nil
 }
