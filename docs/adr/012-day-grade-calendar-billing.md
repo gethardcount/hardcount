@@ -1,7 +1,7 @@
 # ADR-012: Day-Grade Calendar Billing & Period Boundary Snapping
 
 **Date:** 2026-05-01
-**Status:** Accepted (amended 2026-07-26, 2026-10-22, 2026-11-29, 2026-11-30, and again 2026-11-30: a subscription holds one plan; amended 2026-12-06: no base fee to prorate; amended 2026-12-06: no anniversary billing; amended 2026-12-07: a customer has one plan)
+**Status:** Accepted (amended 2026-07-26, 2026-10-22, 2026-11-29, 2026-11-30, and again 2026-11-30: a subscription holds one plan; amended 2026-12-06: no base fee to prorate; amended 2026-12-06: no anniversary billing; amended 2026-12-07: a customer has one plan; amended 2026-12-08: a floor counts the meters the other subscription billed)
 
 ## Status
 Accepted
@@ -362,3 +362,25 @@ amendment of 2026-10-22 stay: a customer canceled and put on a new plan the
 same day has a new subscription whose period starts at 00:00 that day, and
 floor 3 keeps the old subscription's usage before the cancel off the new
 one's invoice.
+
+## Amendment 2026-12-08: a floor counts the meters the other subscription billed
+
+Floor 3 of the amendment of 2026-10-22 counted a meter when the other
+subscription's plan had ever had a price for it. That missed two cases:
+
+- a price added to that plan after the other subscription ended;
+- a price the plan removed before that subscription started.
+
+In both, the floor moved the new subscription's window over usage the old
+one never billed, and no invoice billed it. The first is the residual edge
+"Current plan meters" above.
+
+Now the floor counts the meters the plan priced at the other subscription's
+pin of its last period (ADR-130 §4). Those are the meters its final bill
+priced (`billing.CoverageEnds`, then the plan's prices at that pin). The pin
+is taken in that subscription's current period. It ended before the new one
+started, and the new one's first period starts at midnight that day, so an
+end inside the new window falls in the old one's last period. A subscription
+that never had a period billed nothing, and moves no floor.
+
+The residual edge "Current plan meters" no longer arises.

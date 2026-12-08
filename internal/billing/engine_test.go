@@ -239,10 +239,10 @@ type mockSubs struct {
 	// row on the subscription's plan (ListPlanIntervals).
 	intervals    []domain.PlanInterval
 	intervalsErr error
-	// coverageEnds / coverageEndsErr feed ListCustomerMeterCoverageEnds:
-	// other subscriptions' meter coverage ends (the usage floors).
-	coverageEnds    []domain.MeterCoverageEnd
-	coverageEndsErr error
+	// ended / endedErr feed ListCustomerEndedCoverage: the customer's other
+	// subscriptions whose coverage ended (the usage floors).
+	ended    []domain.SubscriptionIntervals
+	endedErr error
 	// closePeriodErr, when set, makes every ClosePeriodTx (the closer's CAS)
 	// fail. closePeriodCalls counts the calls.
 	closePeriodErr   error
@@ -371,10 +371,10 @@ func (m *mockSubs) RecordBillingFailure(context.Context, string, string, subscri
 	return true, nil
 }
 
-// ListCustomerMeterCoverageEnds: the unit fixtures bill one subscription, so no
+// ListCustomerEndedCoverage: the unit fixtures bill one subscription, so no
 // other subscription's coverage ends inside a window unless a test seeds it.
-func (m *mockSubs) ListCustomerMeterCoverageEnds(_ context.Context, _, _, _ string, _, _ time.Time) ([]domain.MeterCoverageEnd, error) {
-	return m.coverageEnds, m.coverageEndsErr
+func (m *mockSubs) ListCustomerEndedCoverage(_ context.Context, _, _, _ string, _, _ time.Time) ([]domain.SubscriptionIntervals, error) {
+	return m.ended, m.endedErr
 }
 
 func (m *mockSubs) ListPlanIntervals(_ context.Context, _, subscriptionID string) ([]domain.PlanInterval, error) {

@@ -56,25 +56,83 @@ func TestMeterUsageIntervals_WindowOpensAtTheFloor(t *testing.T) {
 	}
 }
 
-// loadUsageFloors fails loud: a window built without its floor bills usage
-// another subscription billed, so a read error stops the closer.
-func TestLoadUsageFloors_ReadErrorFailsLoud(t *testing.T) {
-	boom := errors.New("db down")
-	subs := &mockSubs{coverageEndsErr: boom}
-	e := &Engine{}
-	e.SetIntervalReader(subs)
+// loadUsageFloors counts, at each end of another subscription's coverage,
+// the meters that plan priced at its pin, and fails loud: a window built
+// without its floor bills usage another subscription billed, so a read error
+// stops the closer.
+//
+// Mutation: floor m at every end, whatever the ended plan priced → m's
+// window starts at pln_none's end at 14:00.
+func TestLoadUsageFloors_MetersTheEndedPlanPriced(t *testing.T) {
 	d := time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC)
-	if _, err := e.loadUsageFloors(context.Background(), domain.Subscription{ID: "s", CustomerID: "c"}, d, d.AddDate(0, 1, 0)); !errors.Is(err, boom) {
+	boom := errors.New("db down")
+	subs := &mockSubs{endedErr: boom}
+	e := &Engine{pricing: &mockPricing{prices: map[string][]domain.PlanPrice{"pln_old": {perUnit("prc_m", "m", 1)}}}}
+	e.SetIntervalReader(subs)
+	sub := domain.Subscription{ID: "s", CustomerID: "c"}
+	if _, err := e.loadUsageFloors(context.Background(), sub, d, d.AddDate(0, 1, 0)); !errors.Is(err, boom) {
 		t.Fatalf("loadUsageFloors error = %v, want the read error", err)
 	}
 
-	subs.coverageEndsErr = nil
-	subs.coverageEnds = []domain.MeterCoverageEnd{{MeterID: "m", EndsAt: d.Add(10 * time.Hour)}, {MeterID: "m", EndsAt: d.Add(12 * time.Hour)}}
-	f, err := e.loadUsageFloors(context.Background(), domain.Subscription{ID: "s", CustomerID: "c"}, d, d.AddDate(0, 1, 0))
+	start, end := d.AddDate(0, 0, -9), d.AddDate(0, 0, 21)
+	ended := func(planID string, endsAt time.Time) domain.SubscriptionIntervals {
+		started := start.Add(-24 * time.Hour)
+		return domain.SubscriptionIntervals{
+			Subscription: domain.Subscription{ID: "old_" + planID, StartedAt: &started, CurrentBillingPeriodStart: &start, CurrentBillingPeriodEnd: &end},
+			Intervals:    []domain.PlanInterval{{PlanID: planID, StartsAt: started, EndsAt: &endsAt}},
+		}
+	}
+	subs.endedErr = nil
+	subs.ended = []domain.SubscriptionIntervals{ended("pln_old", d.Add(12*time.Hour)), ended("pln_none", d.Add(14*time.Hour))}
+	f, err := e.loadUsageFloors(context.Background(), sub, d, d.AddDate(0, 1, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := f.start("m", d, d.AddDate(0, 1, 0)); !got.Equal(d.Add(12 * time.Hour)) {
-		t.Errorf("start = %v, want the latest coverage end", got)
+		t.Errorf("m's window starts %v, want pln_old's end at 12:00: pln_none prices nothing", got)
+	}
+}
+
+// CoverageEnds pins each ended plan where its subscription's last period read
+// its prices (pinsOf), and keeps only the ends inside the window.
+//
+// Mutation: pin every end at its subscription's period start → the joined
+// subscription's plan is read at Apr 10 00:00, before it started at 08:00.
+func TestCoverageEnds_PinOfTheLastPeriod(t *testing.T) {
+	d := time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC)
+	at := func(h int) time.Time { return d.Add(time.Duration(h) * time.Hour) }
+	ptr := func(t time.Time) *time.Time { return &t }
+	apr1, may1, mar5 := d.AddDate(0, 0, -9), d.AddDate(0, 0, 21), d.AddDate(0, -1, -5)
+	others := []domain.SubscriptionIntervals{
+		// On its plan since March, then an earlier release moved it at 07:00,
+		// and it was canceled at 10:00.
+		{Subscription: domain.Subscription{ID: "legacy", StartedAt: &mar5, CurrentBillingPeriodStart: &apr1, CurrentBillingPeriodEnd: &may1},
+			Intervals: []domain.PlanInterval{{PlanID: "pln_x", StartsAt: mar5, EndsAt: ptr(at(7))}, {PlanID: "pln_y", StartsAt: at(7), EndsAt: ptr(at(10))}}},
+		// Started at 08:00 on the day, its period from midnight; canceled at 09:00.
+		{Subscription: domain.Subscription{ID: "joined", StartedAt: ptr(at(8)), CurrentBillingPeriodStart: &d, CurrentBillingPeriodEnd: &may1},
+			Intervals: []domain.PlanInterval{{PlanID: "pln_j", StartsAt: d, EndsAt: ptr(at(9))}}},
+		// Canceled before it started: no period, so it billed nothing.
+		{Subscription: domain.Subscription{ID: "draft"},
+			Intervals: []domain.PlanInterval{{PlanID: "pln_d", StartsAt: d, EndsAt: ptr(at(5))}}},
+		// A zero-width row, and ends on the window's bounds.
+		{Subscription: domain.Subscription{ID: "edges", StartedAt: &mar5, CurrentBillingPeriodStart: &apr1, CurrentBillingPeriodEnd: &may1},
+			Intervals: []domain.PlanInterval{{PlanID: "pln_zw", StartsAt: at(3), EndsAt: ptr(at(3))}, {PlanID: "pln_from", StartsAt: mar5, EndsAt: &d}, {PlanID: "pln_to", StartsAt: at(3), EndsAt: &may1}}},
+	}
+	got := map[string]string{}
+	for _, c := range CoverageEnds(others, d, may1) {
+		got[c.PlanID] = c.EndsAt.Format("02 15:04") + " pin " + c.Pin.Format("02 15:04")
+	}
+	want := map[string]string{
+		"pln_x": "10 07:00 pin 01 00:00",
+		"pln_y": "10 10:00 pin 10 07:00",
+		"pln_j": "10 09:00 pin 10 08:00",
+	}
+	if len(got) != len(want) {
+		t.Errorf("ends = %v, want %v", got, want)
+	}
+	for plan, w := range want {
+		if got[plan] != w {
+			t.Errorf("%s: %q, want %q", plan, got[plan], w)
+		}
 	}
 }

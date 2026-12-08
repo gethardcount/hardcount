@@ -55,20 +55,21 @@ func (s *PostgresStore) ListPlanIntervalsTx(ctx context.Context, tx *sql.Tx, sub
 	return intervals, rows.Err()
 }
 
-// ListCustomerMeterCoverageEnds returns each meter and instant, in the open
-// window (from, to), at which one of the customer's subscriptions other than
-// excludeSubID stopped covering that meter. For each meter, the billing
-// engine starts a subscription's usage window at the latest of these
-// instants or later (ADR-012 amendment). Usage is aggregated per customer and
-// meter, so without this, a subscription whose period was backdated to
+// ListCustomerEndedCoverage returns the customer's subscriptions other than
+// excludeSubID that have a billing interval of non-zero width ending in the
+// open window (from, to), each with all its intervals. The billing engine
+// starts a subscription's usage window no earlier than such an end, for the
+// meters that interval's plan priced for its subscription
+// (billing.CoverageEnds, ADR-012 amendment). Usage is aggregated per customer
+// and meter, so without this, a subscription whose period was backdated to
 // midnight would bill the usage another subscription already billed that day.
+// The ends come from a cancel, and from a move to another plan that an
+// earlier release made. A zero-width row covered nothing.
 //
-// The source is billing_intervals of the other subscriptions that ended in
-// the window, with a plan's meters every meter it has ever priced. Zero-width
-// rows are left out (they covered nothing).
-// This covers a cancel, and a move to another plan that an earlier release
-// made.
-func (s *PostgresStore) ListCustomerMeterCoverageEnds(ctx context.Context, tenantID, customerID, excludeSubID string, from, to time.Time) ([]domain.MeterCoverageEnd, error) {
+// All the intervals come back, not only those that ended in the window: the
+// billing engine reads the plans' prices at the instants that subscription
+// read them at (billing.pinsOf), which needs every row.
+func (s *PostgresStore) ListCustomerEndedCoverage(ctx context.Context, tenantID, customerID, excludeSubID string, from, to time.Time) ([]domain.SubscriptionIntervals, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return nil, err
@@ -76,27 +77,39 @@ func (s *PostgresStore) ListCustomerMeterCoverageEnds(ctx context.Context, tenan
 	defer postgres.Rollback(tx)
 
 	rows, err := tx.QueryContext(ctx, `
-		SELECT m.meter_id, bi.ends_at
-		FROM billing_intervals bi
-		JOIN subscriptions sub ON sub.id = bi.subscription_id
-		JOIN (SELECT DISTINCT plan_id, meter_id FROM plan_prices) m ON m.plan_id = bi.plan_id
-		WHERE sub.customer_id = $1
-		  AND sub.id <> $2
-		  AND bi.ends_at > bi.starts_at
-		  AND bi.ends_at > $3 AND bi.ends_at < $4`,
+		SELECT `+qualifiedSubCols("s")+`
+		FROM subscriptions s
+		WHERE s.customer_id = $1
+		  AND s.id <> $2
+		  AND EXISTS (
+			SELECT 1 FROM billing_intervals bi
+			WHERE bi.subscription_id = s.id
+			  AND bi.ends_at > bi.starts_at
+			  AND bi.ends_at > $3 AND bi.ends_at < $4)
+		ORDER BY s.id`,
 		customerID, excludeSubID, from, to)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
-
-	var out []domain.MeterCoverageEnd
+	var out []domain.SubscriptionIntervals
 	for rows.Next() {
-		var e domain.MeterCoverageEnd
-		if err := rows.Scan(&e.MeterID, &e.EndsAt); err != nil {
+		var sub domain.Subscription
+		if err := scanSubRow(rows, &sub); err != nil {
+			_ = rows.Close()
 			return nil, err
 		}
-		out = append(out, e)
+		out = append(out, domain.SubscriptionIntervals{Subscription: sub})
 	}
-	return out, rows.Err()
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if out[i].Intervals, err = s.ListPlanIntervalsTx(ctx, tx, out[i].Subscription.ID); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }

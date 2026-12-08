@@ -25,12 +25,11 @@ type IntervalSnapshotter interface {
 	//   - no row overlaps the window: a legitimate zero;
 	//   - no row at all: a bug in the code that writes the rows.
 	ListPlanIntervals(ctx context.Context, tenantID, subscriptionID string) ([]domain.PlanInterval, error)
-	// ListCustomerMeterCoverageEnds returns, per meter, the instants in the
-	// open window (from, to) at which the customer's OTHER subscriptions
-	// (every one but excludeSubID) stopped covering it: a billing interval
-	// of non-zero width on a plan carrying the meter ended. The usage
-	// window's floor (usageFloors) is built from them.
-	ListCustomerMeterCoverageEnds(ctx context.Context, tenantID, customerID, excludeSubID string, from, to time.Time) ([]domain.MeterCoverageEnd, error)
+	// ListCustomerEndedCoverage returns the customer's OTHER subscriptions
+	// (every one but excludeSubID) with a billing interval of non-zero width
+	// ending in the open window (from, to), each with all its intervals. The
+	// usage window's floor (usageFloors) is built from them (CoverageEnds).
+	ListCustomerEndedCoverage(ctx context.Context, tenantID, customerID, excludeSubID string, from, to time.Time) ([]domain.SubscriptionIntervals, error)
 }
 
 // SetIntervalReader sets the engine's billing_intervals reader. It panics on
