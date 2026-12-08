@@ -132,8 +132,8 @@ usage "tokens (gpt-4o · cache_read)" qty=200000 amount=25 price=cache_read
 usage "tokens (gpt-4o · output)" qty=100000 amount=100 price=output`)
 }
 
-// TestPricingShapes_2_AnthropicStyleMostSpecificWins: the anthropic_style
-// recipe's shape. Claude Haiku 5.5 is priced by three labels {model,
+// TestPricingShapes_2_AnthropicStyleMostSpecificWins: the shape of the
+// ai_models list's anthropic prices. Claude Haiku 5.5 is priced by three labels {model,
 // context_tier, token_type}, beside two-label {model, token_type} prices for
 // an older model, and a {} price takes every event no other price takes. An
 // event goes to the matching price with the most labels:

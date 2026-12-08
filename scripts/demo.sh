@@ -83,8 +83,8 @@ step "2. Load ready-made prices for Claude tokens (one call)"
 # (input / output / cache_read, sub-cent decimal rates) + a monthly plan.
 # Rerun-friendly: apply is idempotent (ADR-085) — a re-run returns the
 # already-installed instance with 2xx, never a 409.
-INST_RAW=$(curl -sS -X POST "$BASE/v1/recipes/anthropic_style/instantiate" \
-  -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" -d '{}' -w '\n%{http_code}')
+INST_RAW=$(curl -sS -X POST "$BASE/v1/recipes/ai_models/instantiate" \
+  -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" -d '{"providers":["anthropic"]}' -w '\n%{http_code}')
 INST_STATUS=$(echo "$INST_RAW" | tail -1)
 INST=$(echo "$INST_RAW" | sed '$d')
 if [ "${INST_STATUS:0:1}" = "2" ]; then

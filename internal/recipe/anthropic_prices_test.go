@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/shopspring/decimal"
-	"gopkg.in/yaml.v3"
 )
 
 // anthropicPricesChecked is the date anthropicListPrices was last compared
@@ -61,27 +60,15 @@ var anthropicListPrices = []anthropicListPrice{
 	{"claude-3-haiku", "", "0.25", "1.25", "0.025", "0.3125", "0.50", false, "2026-07-26"},
 }
 
-// TestAnthropicStyle_PricesMatchThePricingPage checks the anthropic_style
-// recipe against anthropicListPrices both ways: every price's rate is the
-// table's dollars per million tokens × 0.0001 (cents per token), exactly,
-// and every table entry has its price. A price change on the page becomes a
-// list of the exact recipe prices to fix.
-func TestAnthropicStyle_PricesMatchThePricingPage(t *testing.T) {
-	raw, err := recipeFS.ReadFile("recipes/anthropic_style.yaml")
-	if err != nil {
-		t.Fatalf("read recipe: %v", err)
-	}
-	var doc struct {
-		Plans []struct {
-			Code   string `yaml:"code"`
-			Prices []struct {
-				DimensionMatch  map[string]string `yaml:"dimension_match"`
-				UnitAmountCents string            `yaml:"unit_amount_cents"`
-			} `yaml:"prices"`
-		} `yaml:"plans"`
-	}
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		t.Fatalf("parse recipe: %v", err)
+// TestAIModels_AnthropicPricesMatchThePricingPage checks the ai_models
+// list's anthropic prices against anthropicListPrices both ways: every
+// price's rate is the table's dollars per million tokens × 0.0001 (cents
+// per token), exactly, and every table entry has its price. A price change
+// on the page becomes a list of the exact prices to fix.
+func TestAIModels_AnthropicPricesMatchThePricingPage(t *testing.T) {
+	list, ok := loadRegistry(t).Get("ai_models")
+	if !ok {
+		t.Fatal("ai_models is not loaded")
 	}
 
 	perMTokToCents := decimal.RequireFromString("0.0001")
@@ -104,8 +91,11 @@ func TestAnthropicStyle_PricesMatchThePricingPage(t *testing.T) {
 	}
 
 	seen := map[string]bool{}
-	for _, plan := range doc.Plans {
+	for _, plan := range list.Plans {
 		for i, pr := range plan.Prices {
+			if pr.Provider != "anthropic" {
+				continue
+			}
 			key := fmt.Sprintf("%s|%s|%s", pr.DimensionMatch["model"], pr.DimensionMatch["context_tier"], pr.DimensionMatch["token_type"])
 			where := fmt.Sprintf("plan %s prices[%d]", plan.Code, i)
 			seen[key] = true
@@ -114,12 +104,7 @@ func TestAnthropicStyle_PricesMatchThePricingPage(t *testing.T) {
 				t.Errorf("%s (%s) has no row in anthropicListPrices: check the price on %s and add it", where, key, anthropicPricingPage)
 				continue
 			}
-			got, err := decimal.NewFromString(pr.UnitAmountCents)
-			if err != nil {
-				t.Errorf("%s: rate %q: %v", where, pr.UnitAmountCents, err)
-				continue
-			}
-			if !got.Equal(w.cents) {
+			if got := pr.UnitAmountCents; !got.Equal(w.cents) {
 				t.Errorf("%s (%s) is %s cents per token; %s is %s", where, key, got, w.source, w.cents)
 			}
 		}

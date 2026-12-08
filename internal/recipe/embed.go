@@ -61,6 +61,20 @@ func load(fsys fs.FS, dir string) (*Registry, error) {
 		}
 		reg.byKey[recipe.Key] = recipe
 	}
+	// A key one list replaces names no other list, so an old install or
+	// plan leads to one list.
+	replacedBy := map[string]string{}
+	for key, rec := range reg.byKey {
+		for _, old := range rec.Replaces {
+			if _, live := reg.byKey[old]; live {
+				return nil, fmt.Errorf("recipe: %q replaces %q, which is still a list", key, old)
+			}
+			if other, dup := replacedBy[old]; dup {
+				return nil, fmt.Errorf("recipe: %q and %q both replace %q", other, key, old)
+			}
+			replacedBy[old] = key
+		}
+	}
 	return reg, nil
 }
 

@@ -20,6 +20,8 @@ import type { RecipePriceDimensionMatch } from './recipePriceDimensionMatch';
 export type RecipePrice = PriceShape & {
   /** The `event_name` of the recipe meter the price is on. */
   meter: string;
+  /** The provider whose list rate the price is, one of the recipe's `providers`. */
+  provider: string;
   /**
      * The labels an event must carry for the price to take it. `{}`
      * takes every event of the meter.

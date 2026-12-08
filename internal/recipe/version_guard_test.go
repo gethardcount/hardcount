@@ -58,9 +58,11 @@ import (
 // anthropic_style 15.0.0 and openai_style 13.0.0 on 2026-12-07: every price
 // bills per unit, so a recipe's price has no `mode`, and parseRecipe refuses
 // one. Prices are unchanged.
+// ai_models 1.0.0 on 2026-12-08 replaces anthropic_style 15.0.0 and
+// openai_style 13.0.0: one plan with a block of each provider's prices,
+// their rates unchanged.
 var pinnedCatalog = map[string]string{
-	"anthropic_style@15.0.0": "64430de0d909e31478ce5cccd9477fae29557a04203fe018d227d1c5a85328ab",
-	"openai_style@13.0.0":    "9eb35c5cc9ecb55b2878e48d8d327e3d405ad72a03f881e0d83f86395b5be926",
+	"ai_models@1.0.0": "347af0314e413ef0cc7847947589c9408dbe2f285a6bb95b18ee5022cca8c219",
 }
 
 // TestRecipeCatalog_VersionMovesWithContent asserts every embedded recipe's

@@ -64,16 +64,16 @@ func countRows(t *testing.T, db *postgres.DB, tenantID, table string) int {
 }
 
 // TestService_Instantiate_BuildsFullGraph mirrors the design-doc acceptance
-// test: anthropic_style produces 1 meter and 1 plan with its prices, and
-// nothing else (ADR-130 §15). Counts come from direct
+// test: ai_models produces 1 meter and 1 plan with its prices and record,
+// and nothing else (ADR-130 §15). Counts come from direct
 // SQL so there's no test-side double-counting via the same Store path the
 // production code wrote through.
 func TestService_Instantiate_BuildsFullGraph(t *testing.T) {
 	f := newRecipeFixture(t)
-	tenantID := testutil.CreateTestTenant(t, f.db, "anthropic install")
+	tenantID := testutil.CreateTestTenant(t, f.db, "ai models install")
 	ctx := postgres.WithLivemode(context.Background(), false)
 
-	inst, err := f.svc.Instantiate(ctx, tenantID, "anthropic_style", nil, InstantiateOptions{
+	inst, err := f.svc.Instantiate(ctx, tenantID, "ai_models", nil, InstantiateOptions{
 		CreatedBy: "operator@example.com",
 	})
 	if err != nil {
@@ -82,17 +82,18 @@ func TestService_Instantiate_BuildsFullGraph(t *testing.T) {
 	if inst.ID == "" {
 		t.Fatal("expected RecipeInstance ID")
 	}
-	if inst.RecipeKey != "anthropic_style" {
+	if inst.RecipeKey != "ai_models" {
 		t.Errorf("RecipeKey: got %q", inst.RecipeKey)
 	}
 	if got, want := len(inst.CreatedObjects.MeterIDs), 1; got != want {
 		t.Errorf("CreatedObjects.MeterIDs: got %d, want %d", got, want)
 	}
-	// anthropic_style (ADR-044 matrix): 27 price sets × 5 token roles —
-	// 7 from the v2/v3 catalog, 12 added by the 2026-07-26 refresh, 6 added
-	// on 2026-10-22 (Fable 5.1, Mythos 5.1, Opus 5.5, Sonnet 5.5, and Haiku
-	// 5.5's two prompt tiers), and 2 on 2026-11-23 (Fable 5.2, Mythos 5.2).
-	if got, want := len(inst.CreatedObjects.PriceIDs), 135; got != want {
+	// Anthropic's 27 price sets × 5 token roles (ADR-044 matrix: 7 from the
+	// v2/v3 catalog, 12 added by the 2026-07-26 refresh, 6 added on
+	// 2026-10-22 (Fable 5.1, Mythos 5.1, Opus 5.5, Sonnet 5.5, and Haiku
+	// 5.5's two prompt tiers), and 2 on 2026-11-23 (Fable 5.2, Mythos 5.2)),
+	// then OpenAI's 81 prices.
+	if got, want := len(inst.CreatedObjects.PriceIDs), 216; got != want {
 		t.Errorf("CreatedObjects.PriceIDs: got %d, want %d", got, want)
 	}
 	if got, want := len(inst.CreatedObjects.PlanIDs), 1; got != want {
@@ -103,11 +104,11 @@ func TestService_Instantiate_BuildsFullGraph(t *testing.T) {
 	if n := countRows(t, f.db, tenantID, "meters"); n != 1 {
 		t.Errorf("meters row count: got %d, want 1", n)
 	}
-	if n := countRows(t, f.db, tenantID, "plan_prices"); n != 135 {
-		t.Errorf("plan_prices row count: got %d, want 135", n)
+	if n := countRows(t, f.db, tenantID, "plan_prices"); n != 216 {
+		t.Errorf("plan_prices row count: got %d, want 216", n)
 	}
-	if n := countRows(t, f.db, tenantID, "plan_price_versions"); n != 135 {
-		t.Errorf("plan_price_versions row count: got %d, want 135 (one each: the plan is new)", n)
+	if n := countRows(t, f.db, tenantID, "plan_price_versions"); n != 216 {
+		t.Errorf("plan_price_versions row count: got %d, want 216 (one each: the plan is new)", n)
 	}
 	if n := countRows(t, f.db, tenantID, "plans"); n != 1 {
 		t.Errorf("plans row count: got %d, want 1", n)
@@ -117,6 +118,9 @@ func TestService_Instantiate_BuildsFullGraph(t *testing.T) {
 	}
 	if n := countRows(t, f.db, tenantID, "recipe_instances"); n != 1 {
 		t.Errorf("recipe_instances row count: got %d, want 1", n)
+	}
+	if n := countRows(t, f.db, tenantID, "recipe_plans"); n != 1 {
+		t.Errorf("recipe_plans row count: got %d, want 1", n)
 	}
 }
 
@@ -163,13 +167,13 @@ func TestService_Instantiate_AtomicityRollback(t *testing.T) {
 	}
 	svc := NewService(f.db, NewPostgresStore(f.db), registry, failing)
 
-	_, err = svc.Instantiate(ctx, tenantID, "anthropic_style", nil, InstantiateOptions{})
+	_, err = svc.Instantiate(ctx, tenantID, "ai_models", nil, InstantiateOptions{})
 	if err == nil {
 		t.Fatal("expected synthetic failure to surface")
 	}
 
 	for _, tbl := range []string{
-		"meters", "plans", "plan_prices", "plan_price_versions", "recipe_instances",
+		"meters", "plans", "plan_prices", "plan_price_versions", "recipe_instances", "recipe_plans",
 	} {
 		if n := countRows(t, f.db, tenantID, tbl); n != 0 {
 			t.Errorf("%s after rollback: got %d, want 0", tbl, n)
@@ -177,7 +181,7 @@ func TestService_Instantiate_AtomicityRollback(t *testing.T) {
 	}
 }
 
-// TestService_Instantiate_RLSIsolation installs anthropic_style for tenant
+// TestService_Instantiate_RLSIsolation installs ai_models for tenant
 // A and verifies tenant B sees no instance — both via the recipe store
 // (GetByKey returns ErrNotFound) and via ListRecipes (Instantiated is nil
 // for the same recipe key).
@@ -187,11 +191,11 @@ func TestService_Instantiate_RLSIsolation(t *testing.T) {
 	tenantB := testutil.CreateTestTenant(t, f.db, "tenant B")
 	ctx := postgres.WithLivemode(context.Background(), false)
 
-	if _, err := f.svc.Instantiate(ctx, tenantA, "anthropic_style", nil, InstantiateOptions{}); err != nil {
+	if _, err := f.svc.Instantiate(ctx, tenantA, "ai_models", nil, InstantiateOptions{}); err != nil {
 		t.Fatalf("Instantiate for A: %v", err)
 	}
 
-	if _, err := f.store.GetByKey(ctx, tenantB, "anthropic_style"); !errors.Is(err, errs.ErrNotFound) {
+	if _, err := f.store.GetByKey(ctx, tenantB, "ai_models"); !errors.Is(err, errs.ErrNotFound) {
 		t.Fatalf("tenant B should not see A's instance: got %v", err)
 	}
 
@@ -200,8 +204,8 @@ func TestService_Instantiate_RLSIsolation(t *testing.T) {
 		t.Fatalf("ListRecipes(B): %v", err)
 	}
 	for _, item := range items {
-		if item.Key == "anthropic_style" && item.Instantiated != nil {
-			t.Errorf("tenant B sees A's anthropic_style installed: %+v", item.Instantiated)
+		if item.Key == "ai_models" && item.Instantiated != nil {
+			t.Errorf("tenant B sees A's ai_models installed: %+v", item.Instantiated)
 		}
 	}
 }
@@ -217,7 +221,7 @@ func TestService_Instantiate_Idempotent(t *testing.T) {
 	tenantID := testutil.CreateTestTenant(t, f.db, "idempotent apply")
 	ctx := postgres.WithLivemode(context.Background(), false)
 
-	first, err := f.svc.Instantiate(ctx, tenantID, "anthropic_style", map[string]any{markupKey: " 12.50"}, InstantiateOptions{})
+	first, err := f.svc.Instantiate(ctx, tenantID, "ai_models", map[string]any{markupKey: " 12.50"}, InstantiateOptions{})
 	if err != nil {
 		t.Fatalf("first apply: %v", err)
 	}
@@ -225,7 +229,7 @@ func TestService_Instantiate_Idempotent(t *testing.T) {
 	metersAfterFirst := countRows(t, f.db, tenantID, "meters")
 	pricesAfterFirst := countRows(t, f.db, tenantID, "plan_prices")
 
-	second, err := f.svc.Instantiate(ctx, tenantID, "anthropic_style", map[string]any{markupKey: "50"}, InstantiateOptions{})
+	second, err := f.svc.Instantiate(ctx, tenantID, "ai_models", map[string]any{markupKey: "50"}, InstantiateOptions{})
 	if err != nil {
 		t.Fatalf("re-apply must be a no-op, not an error: %v", err)
 	}
@@ -268,7 +272,7 @@ func TestService_Instantiate_GeneratesFreshPlanOnCollision(t *testing.T) {
 		t.Fatalf("pre-create plan: %v", err)
 	}
 
-	if _, err := f.svc.Instantiate(ctx, tenantID, "anthropic_style", nil, InstantiateOptions{}); err != nil {
+	if _, err := f.svc.Instantiate(ctx, tenantID, "ai_models", nil, InstantiateOptions{}); err != nil {
 		t.Fatalf("apply must succeed by generating a fresh plan, not refuse: %v", err)
 	}
 
@@ -335,14 +339,14 @@ func TestService_Instantiate_LivemodePartitioned(t *testing.T) {
 	testCtx := postgres.WithLivemode(context.Background(), false)
 	liveCtx := postgres.WithLivemode(context.Background(), true)
 
-	testInst, err := f.svc.Instantiate(testCtx, tenantID, "anthropic_style", nil, InstantiateOptions{})
+	testInst, err := f.svc.Instantiate(testCtx, tenantID, "ai_models", nil, InstantiateOptions{})
 	if err != nil {
 		t.Fatalf("test-mode apply: %v", err)
 	}
 
 	// The live-mode apply must be a REAL install, not a no-op against the
 	// test badge: fresh instance, fresh live objects.
-	liveInst, err := f.svc.Instantiate(liveCtx, tenantID, "anthropic_style", nil, InstantiateOptions{})
+	liveInst, err := f.svc.Instantiate(liveCtx, tenantID, "ai_models", nil, InstantiateOptions{})
 	if err != nil {
 		t.Fatalf("live-mode apply after test-mode apply: %v", err)
 	}
@@ -356,17 +360,17 @@ func TestService_Instantiate_LivemodePartitioned(t *testing.T) {
 	}
 
 	// Badges are mode-scoped in both directions.
-	got, err := f.store.GetByKey(testCtx, tenantID, "anthropic_style")
+	got, err := f.store.GetByKey(testCtx, tenantID, "ai_models")
 	if err != nil || got.ID != testInst.ID {
 		t.Errorf("test-mode badge: got (%v, %v), want instance %s", got.ID, err, testInst.ID)
 	}
-	got, err = f.store.GetByKey(liveCtx, tenantID, "anthropic_style")
+	got, err = f.store.GetByKey(liveCtx, tenantID, "ai_models")
 	if err != nil || got.ID != liveInst.ID {
 		t.Errorf("live-mode badge: got (%v, %v), want instance %s", got.ID, err, liveInst.ID)
 	}
 
 	// Idempotency still holds WITHIN each mode: re-apply is a no-op.
-	again, err := f.svc.Instantiate(liveCtx, tenantID, "anthropic_style", nil, InstantiateOptions{})
+	again, err := f.svc.Instantiate(liveCtx, tenantID, "ai_models", nil, InstantiateOptions{})
 	if err != nil {
 		t.Fatalf("live re-apply: %v", err)
 	}
@@ -416,7 +420,7 @@ func TestService_Instantiate_AdoptsAMeterOtherPlansPrice(t *testing.T) {
 		t.Fatalf("list prices: %v", err)
 	}
 
-	inst, err := f.svc.Instantiate(ctx, tenantID, "openai_style", map[string]any{"currency": "EUR"}, InstantiateOptions{})
+	inst, err := f.svc.Instantiate(ctx, tenantID, "ai_models", map[string]any{"currency": "EUR"}, InstantiateOptions{})
 	if err != nil {
 		t.Fatalf("an EUR install over a meter a USD plan prices: %v", err)
 	}

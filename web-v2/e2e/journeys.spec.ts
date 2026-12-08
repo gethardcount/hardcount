@@ -717,9 +717,19 @@ test("Margin shows no margin without a provider cost, and each model's margin wi
   // With a provider cost for the model, its row shows its own margin: the
   // number the server worked out, in the same form as the headline. The rate
   // is deleted at the end, so the check above still holds on the next run.
-  const recipe = await api<{ created_objects: { plan_ids: string[] } }>('POST', '/recipes/anthropic_style/instantiate', {})
+  // A plan with the price list's Claude Haiku 4.5 rates. It is made here,
+  // not installed from the list: the recipe spec installs the list, and an
+  // account has one install of it.
+  const tokens = await tokensMeter()
+  const id = uniq()
+  const haikuPrice = (token_type: string, unit_amount_cents: string) =>
+    ({ meter_id: tokens.id, dimension_match: { model: 'claude-haiku-4.5', token_type }, unit_amount_cents })
+  const plan = await api<{ id: string }>('POST', '/plans', {
+    code: `margin-${id}`, name: `Margin ${id}`, currency: 'USD',
+    prices: [haikuPrice('input', '0.0001'), haikuPrice('output', '0.0005')],
+  })
   const priced = await createCustomer()
-  await putOnPlan(priced.id, recipe.created_objects.plan_ids[0])
+  await putOnPlan(priced.id, plan.id)
   const saved: { id: string }[] = []
   try {
     // The input rate goes in on Pricing's Provider costs tab, in dollars per

@@ -8,7 +8,7 @@
 > The current design is recorded in [ADR-085](../../adr/085-recipe-idempotent-apply.md) (applying a recipe is idempotent and additive; supersedes [ADR-083](../../adr/083-recipe-adoption-conformance-gate.md)), with the token pricing shape in [ADR-044](../../adr/044-canonical-ai-token-metering-model.md) and [ADR-045](../../adr/045-decimal-per-unit-pricing-rates.md), rule adoption without republishing in [ADR-070](../../adr/070-price-change-semantics.md), and the cross-currency meter refusal in [ADR-100](../../adr/100-currency-coherence-guard-ring.md).
 > Where the body below is now out of date:
 >
-> 1. Only two built-ins ship (`anthropic_style`, `openai_style`); `b2b_saas_pro` and `marketplace_gmv` were dropped on 2026-05-14, and the GPU one on 2026-12-01.
+> 1. One built-in ships, `ai_models`, with a block of prices for each provider (`anthropic`, `openai`); an install takes the providers it names. It replaced `anthropic_style` and `openai_style` on 2026-12-08 and lists them in `replaces`, so an install of either counts as its install. `b2b_saas_pro` and `marketplace_gmv` were dropped on 2026-05-14, and the GPU one on 2026-12-01.
 > 2. The token dimension is one `token_type` enum (`input`, `output`, `cache_read`, `cache_write_5m`, `cache_write_1h`), not `operation` + boolean `cached`, so rule counts differ from the "9 rules" shown; per-unit rates are decimals (ADR-044/045).
 > 3. The apply route is `POST /v1/recipes/{key}/instantiate`. Uninstall (`DELETE /v1/recipes/instances/{id}`) was removed with no replacement. Retire a generated plan by archiving it; the `recipe_instances` record is permanent.
 > 4. `force=true` was removed. A plan-code collision creates a new plan (`<code>_2`, `<code>_3`, …) instead.

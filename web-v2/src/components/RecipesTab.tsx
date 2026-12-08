@@ -146,11 +146,15 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const installed = !!recipe.instantiated
+  // An install made under the key of a recipe this one replaced: a setting
+  // it was not given took that recipe's default, which this page does not
+  // know, so it shows empty.
+  const installedAsReplaced = installed && recipe.instantiated?.recipe_key !== recipe.key
   // Installed recipes get a READ-ONLY dialog seeded with the settings the
-  // install actually used (recorded on the badge): re-apply is a no-op that
+  // install was given (recorded on the badge): re-apply is a no-op that
   // never reads overrides, so live inputs here would accept edits that can
-  // do nothing. Preview stays enabled — with the recorded values it shows
-  // what this install rendered.
+  // do nothing. It has no Preview: the badge does not record the providers,
+  // so a preview could list prices the plan does not have.
   const [overrides, setOverrides] = useState<Record<string, string | number>>(() => {
     if (!installed) return {}
     const recorded = recipe.instantiated?.overrides ?? {}
@@ -162,6 +166,11 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
     return out
   })
   const [preview, setPreview] = useState<RecipePreviewResult | null>(null)
+  // Every provider is ticked at first. The ticks are offered only before an
+  // install, and only when the list has more than one provider.
+  const [providers, setProviders] = useState<string[]>(recipe.providers)
+  const chooseProviders = !installed && recipe.providers.length > 1
+  const sentProviders = chooseProviders ? providers : undefined
   // "New customers get this plan" is ticked when the mode has no plan for
   // new customers yet; the operator's own tick wins.
   const { data: plans } = useQuery({ queryKey: ['plans'], queryFn: api.listPlans, enabled: !installed })
@@ -182,7 +191,7 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
   const detail = detailQuery.data
 
   const previewMutation = useMutation({
-    mutationFn: () => api.previewRecipe(recipe.key, overrides),
+    mutationFn: () => api.previewRecipe(recipe.key, overrides, sentProviders),
     onSuccess: (res) => setPreview(res),
     onError: (err) => showApiError(err, 'Preview failed'),
   })
@@ -192,6 +201,7 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
       api.instantiateRecipe({
         key: recipe.key,
         overrides,
+        providers: sentProviders,
         default_for_new_customers: giveNewCustomers,
       }),
     onSuccess: (res) => {
@@ -220,8 +230,15 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
     setOverrides(prev => ({ ...prev, [k]: v }))
     setPreview(null)
   }
-  const valueOf = (schema: RecipeOverride) => overrides[schema.key] ?? String(schema.default ?? '')
-  const invalid = !installed && recipe.overridable.some(schema => !overrideValueOk(schema, valueOf(schema)))
+  const toggleProvider = (name: string, on: boolean) => {
+    setProviders(prev => recipe.providers.filter(p => p === name ? on : prev.includes(p)))
+    setPreview(null)
+  }
+  const valueOf = (schema: RecipeOverride) => overrides[schema.key] ?? (installedAsReplaced ? '' : String(schema.default ?? ''))
+  // No provider ticked is refused here: the server reads an empty list as
+  // every provider.
+  const invalid = !installed && (recipe.overridable.some(schema => !overrideValueOk(schema, valueOf(schema))) ||
+    (chooseProviders && providers.length === 0))
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
@@ -261,12 +278,21 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
           ) : (
             <p className="text-sm text-muted-foreground mt-2">Nothing to customize — this recipe installs as-is.</p>
           )}
+          {installedAsReplaced && (
+            <p className="text-xs text-muted-foreground mt-2">
+              Installed from an earlier release's recipe, which this one replaced. A setting not given at install took that recipe's default, so it shows empty here.
+            </p>
+          )}
           {installed && (
             <p className="text-xs text-muted-foreground mt-2">
               Set at install and fixed here. On the plan's page you can rename the plan and edit its prices. Its currency and plan ID cannot change.
             </p>
           )}
         </div>
+
+        {chooseProviders && (
+          <ProviderTicks recipe={recipe} chosen={providers} onToggle={toggleProvider} />
+        )}
 
         {!installed && (
           <div>
@@ -307,14 +333,16 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
           <span />
           <div className="flex items-center gap-2">
             <Button variant="outline" onClick={onClose}>Cancel</Button>
-            <Button
-              variant="outline"
-              onClick={() => previewMutation.mutate()}
-              disabled={previewMutation.isPending || invalid}
-            >
-              {previewMutation.isPending ? <Loader2 size={14} className="mr-1.5 animate-spin" /> : <Eye size={14} className="mr-1.5" />}
-              Preview
-            </Button>
+            {!installed && (
+              <Button
+                variant="outline"
+                onClick={() => previewMutation.mutate()}
+                disabled={previewMutation.isPending || invalid}
+              >
+                {previewMutation.isPending ? <Loader2 size={14} className="mr-1.5 animate-spin" /> : <Eye size={14} className="mr-1.5" />}
+                Preview
+              </Button>
+            )}
             <Button
               onClick={() => installMutation.mutate()}
               disabled={installMutation.isPending || !!recipe.instantiated || invalid}
@@ -326,6 +354,39 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+// The providers' names as their companies write them. Any other provider
+// shows its key with a capital letter.
+const PROVIDER_NAMES: Record<string, string> = { anthropic: 'Anthropic', openai: 'OpenAI' }
+
+function providerName(key: string): string {
+  return PROVIDER_NAMES[key] ?? key.charAt(0).toUpperCase() + key.slice(1)
+}
+
+/** A tick for each provider of the list, with how many prices it adds. */
+function ProviderTicks({ recipe, chosen, onToggle }: {
+  recipe: RecipeListItem
+  chosen: string[]
+  onToggle: (name: string, on: boolean) => void
+}) {
+  const count = (name: string) =>
+    recipe.plans.reduce((n, plan) => n + plan.prices.filter(p => p.provider === name).length, 0)
+  return (
+    <fieldset>
+      <legend className="text-xs uppercase tracking-wide text-muted-foreground">Providers</legend>
+      <div className="space-y-1.5 mt-2">
+        {recipe.providers.map(name => (
+          <label key={name} className="flex items-center gap-2 cursor-pointer">
+            <Checkbox checked={chosen.includes(name)} onCheckedChange={(v) => onToggle(name, v === true)} />
+            <span className="text-sm">{providerName(name)}</span>
+            <span className="text-xs text-muted-foreground">{count(name)} prices</span>
+          </label>
+        ))}
+      </div>
+      {chosen.length === 0 && <p className="text-xs text-destructive mt-1">Tick at least one provider.</p>}
+    </fieldset>
   )
 }
 

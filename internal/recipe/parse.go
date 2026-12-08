@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/shopspring/decimal"
@@ -22,11 +23,13 @@ import (
 // prices. The removed sections are decoded only so parseRecipe can refuse
 // each by name and say what replaced it.
 type rawRecipe struct {
-	Key         string        `yaml:"key"`
-	Version     string        `yaml:"version"`
-	Name        string        `yaml:"name"`
-	Summary     string        `yaml:"summary"`
-	Description string        `yaml:"description"`
+	Key         string `yaml:"key"`
+	Version     string `yaml:"version"`
+	Name        string `yaml:"name"`
+	Summary     string `yaml:"summary"`
+	Description string `yaml:"description"`
+	// Replaces names the lists this one took over (domain.Recipe.Replaces).
+	Replaces    []string      `yaml:"replaces"`
 	Overridable []rawOverride `yaml:"overridable"`
 	Meters      []rawMeter    `yaml:"meters"`
 	Plans       []rawPlan     `yaml:"plans"`
@@ -53,14 +56,23 @@ type rawMeter struct {
 }
 
 type rawPlan struct {
-	Code     string     `yaml:"code"`
-	Name     string     `yaml:"name"`
-	Currency string     `yaml:"currency"`
-	Prices   []rawPrice `yaml:"prices"`
+	Code      string        `yaml:"code"`
+	Name      string        `yaml:"name"`
+	Currency  string        `yaml:"currency"`
+	Providers []rawProvider `yaml:"providers"`
 
-	// Meters is decoded only to refuse it: a plan's meters are the meters
-	// it has a price for.
+	// Prices and Meters are decoded only to refuse them: a plan's prices
+	// sit under their provider, and its meters are the meters it has a
+	// price for.
+	Prices any `yaml:"prices"`
 	Meters any `yaml:"meters"`
+}
+
+// rawProvider is one provider's block of a plan's prices. Its name is what
+// an install chooses, and the provider of the cost each price stands for.
+type rawProvider struct {
+	Name   string     `yaml:"name"`
+	Prices []rawPrice `yaml:"prices"`
 }
 
 // rawPrice is one usage price of a plan. It has no priority (the
@@ -150,6 +162,12 @@ func parseRecipe(data []byte) (domain.Recipe, error) {
 		Summary:     raw.Summary,
 		Description: raw.Description,
 	}
+	for _, k := range raw.Replaces {
+		if !recipeKeyPattern.MatchString(k) || k == raw.Key || slices.Contains(out.Replaces, k) {
+			return domain.Recipe{}, fmt.Errorf("recipe %q: replaces %q: want another list's key, once", raw.Key, k)
+		}
+		out.Replaces = append(out.Replaces, k)
+	}
 
 	overrideKeys := make(map[string]struct{}, len(raw.Overridable))
 	for i, ov := range raw.Overridable {
@@ -215,29 +233,47 @@ func parseRecipe(data []byte) (domain.Recipe, error) {
 		if p.Meters != nil {
 			return domain.Recipe{}, fmt.Errorf("recipe %q: plan %q: meters is no longer accepted: a plan's meters are the meters its prices are on", raw.Key, p.Code)
 		}
+		if p.Prices != nil {
+			return domain.Recipe{}, fmt.Errorf("recipe %q: plan %q: prices is no longer accepted: put each price under its provider in providers", raw.Key, p.Code)
+		}
+		if len(p.Providers) == 0 {
+			return domain.Recipe{}, fmt.Errorf("recipe %q: plan %q: has no providers", raw.Key, p.Code)
+		}
 		plan := domain.RecipePlan{
 			Code: p.Code, Name: p.Name, Currency: p.Currency,
 		}
-		for i, rp := range p.Prices {
-			price, err := parsePrice(fmt.Sprintf("recipe %q: plan %q: prices[%d]", raw.Key, p.Code, i), rp, meterKeys)
-			if err != nil {
-				return domain.Recipe{}, err
+		for _, prov := range p.Providers {
+			if !recipeKeyPattern.MatchString(prov.Name) || slices.Contains(out.Providers, prov.Name) {
+				return domain.Recipe{}, fmt.Errorf("recipe %q: plan %q: provider %q: want a lowercase name, once", raw.Key, p.Code, prov.Name)
 			}
-			// Run the price writer's tie check (ADR-130 §4) here, so a
-			// recipe whose prices have no winner fails the load, not every
-			// install.
-			for j, prev := range plan.Prices {
-				if prev.Meter != price.Meter {
-					continue
-				}
-				if domain.SameMatch(prev.DimensionMatch, price.DimensionMatch) {
-					return domain.Recipe{}, fmt.Errorf("recipe %q: plan %q: prices[%d] and prices[%d] have the same labels %v", raw.Key, p.Code, j, i, price.DimensionMatch)
-				}
-				if domain.PricesTie(prev.DimensionMatch, price.DimensionMatch) {
-					return domain.Recipe{}, fmt.Errorf("recipe %q: plan %q: prices[%d] %v and prices[%d] %v could take the same events with the same number of labels, so neither would win", raw.Key, p.Code, j, prev.DimensionMatch, i, price.DimensionMatch)
-				}
+			if len(prov.Prices) == 0 {
+				return domain.Recipe{}, fmt.Errorf("recipe %q: plan %q: provider %q has no prices", raw.Key, p.Code, prov.Name)
 			}
-			plan.Prices = append(plan.Prices, price)
+			out.Providers = append(out.Providers, prov.Name)
+			for i, rp := range prov.Prices {
+				where := fmt.Sprintf("recipe %q: plan %q: provider %q: prices[%d]", raw.Key, p.Code, prov.Name, i)
+				price, err := parsePrice(where, rp, meterKeys)
+				if err != nil {
+					return domain.Recipe{}, err
+				}
+				price.Provider = prov.Name
+				// Run the price writer's tie check (ADR-130 §4) over every
+				// provider's prices, since one plan holds them all, so a
+				// recipe whose prices have no winner fails the load, not
+				// every install.
+				for _, prev := range plan.Prices {
+					if prev.Meter != price.Meter {
+						continue
+					}
+					if domain.SameMatch(prev.DimensionMatch, price.DimensionMatch) {
+						return domain.Recipe{}, fmt.Errorf("%s has the same labels %v as a %s price", where, price.DimensionMatch, prev.Provider)
+					}
+					if domain.PricesTie(prev.DimensionMatch, price.DimensionMatch) {
+						return domain.Recipe{}, fmt.Errorf("%s %v and a %s price %v could take the same events with the same number of labels, so neither would win", where, price.DimensionMatch, prev.Provider, prev.DimensionMatch)
+					}
+				}
+				plan.Prices = append(plan.Prices, price)
+			}
 		}
 		out.Plans = append(out.Plans, plan)
 	}

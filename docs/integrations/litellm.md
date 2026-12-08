@@ -51,11 +51,12 @@ predates the subscription
 
 ## 1. Load prices for your models
 
-Apply a recipe: `anthropic_style` for Claude, `openai_style` for OpenAI
-([what each creates and prices](../ai-pricing.md#ready-made-recipes)).
+Apply the `ai_models` recipe. Its plan prices Claude and OpenAI models;
+for one provider's, send `providers`, such as `{"providers": ["anthropic"]}`
+([what it creates and prices](../ai-pricing.md#ready-made-recipes)).
 
 ```bash
-PLAN_ID=$(curl -s -X POST "$HARDCOUNT/v1/recipes/anthropic_style/instantiate" \
+PLAN_ID=$(curl -s -X POST "$HARDCOUNT/v1/recipes/ai_models/instantiate" \
   -H "Authorization: Bearer $HARDCOUNT_KEY" \
   -H "Content-Type: application/json" \
   -d '{}' | jq -r '.created_objects.plan_ids[0]')
@@ -536,7 +537,7 @@ times for the 5-minute lifetime and 2 times for the 1-hour one. LiteLLM
 1.83.9 reports how many write tokens used each lifetime, under
 `metadata.usage_object.prompt_tokens_details.cache_creation_token_details`,
 and Hardcount bills each lifetime as its own `token_type`. The
-`anthropic_style` recipe prices both. If you set your own prices, add a
+`ai_models` recipe prices both. If you set your own prices, add a
 `cache_write_5m` and a `cache_write_1h` price for each model, or those
 tokens are billed at $0 and show as usage with no price.
 

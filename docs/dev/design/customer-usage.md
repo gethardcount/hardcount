@@ -193,7 +193,7 @@ Standard `BeginTx(ctx, postgres.TxTenant, tenantID)`. The customer lookup natura
 ### Integration tests (real Postgres)
 
 - **Single-meter, single-rule.** Seed 1000 events on a seat-based / flat-rate meter. Verify `total_quantity` and `total_amount_cents` match the cycle-scan output for the same period.
-- **Multi-dim meter.** Seed events split across 3 dimension combinations on `anthropic_style`. Verify the per-rule breakdown sums to `total_amount_cents` and matches `usage.AggregateByPricingRules` exactly. This is the parity test that catches drift between dashboard math and invoice math.
+- **Multi-dim meter.** Seed events split across 3 dimension combinations on `ai_models`. Verify the per-rule breakdown sums to `total_amount_cents` and matches `usage.AggregateByPricingRules` exactly. This is the parity test that catches drift between dashboard math and invoice math.
 - **Cycle alignment.** Seed events both inside and outside the cycle window. Default call only counts in-cycle. Explicit-window call counts the requested range.
 - **Cross-tenant isolation.** Customer ID exists for tenant A; tenant B's GET → 404. RLS-by-construction.
 - **No subscription, no period.** Customer with zero active subs + no query params → 400. With explicit `?from=&to=` → 200 with `subscriptions: []` and per-meter aggregates by raw event scan.

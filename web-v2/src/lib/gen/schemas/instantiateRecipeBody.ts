@@ -30,6 +30,16 @@ export type InstantiateRecipeBody = {
      */
   overrides?: InstantiateRecipeBodyOverrides;
   /**
+     * The providers whose prices the plan gets, from the
+     * recipe's `providers`, such as `["anthropic"]`. Left out
+     * or empty, every provider's. A name the recipe does not
+     * list is refused with 422 (`param: providers`), even
+     * when the recipe is installed. Installing an installed
+     * recipe again with names it lists returns the first
+     * install, whichever of them it names.
+     */
+  providers?: string[];
+  /**
      * `true` makes the recipe's plan the one new customers
      * start on, taking the role from the plan that had it.
      * Installing an installed recipe again changes no plan.

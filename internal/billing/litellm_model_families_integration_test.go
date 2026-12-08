@@ -31,7 +31,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
-// recipeTenant is one tenant with the anthropic_style recipe installed and
+// recipeTenant is one tenant with the ai_models list's anthropic prices and
 // one customer subscribed to its plan over April 2026, an elapsed period.
 type recipeTenant struct {
 	t            *testing.T
@@ -66,8 +66,8 @@ func newRecipeTenant(t *testing.T, db *postgres.DB, name string) *recipeTenant {
 		t.Fatalf("load recipes: %v", err)
 	}
 	recipeSvc := recipe.NewService(db, recipe.NewPostgresStore(db), registry, pricingSvc)
-	if _, err := recipeSvc.Instantiate(ctx, tenantID, "anthropic_style", nil, recipe.InstantiateOptions{}); err != nil {
-		t.Fatalf("instantiate anthropic_style: %v", err)
+	if _, err := recipeSvc.Instantiate(ctx, tenantID, "ai_models", nil, recipe.InstantiateOptions{Providers: []string{"anthropic"}}); err != nil {
+		t.Fatalf("instantiate ai_models: %v", err)
 	}
 	plans, _, err := pricingStore.ListPlansPage(ctx, tenantID, 100, 0)
 	if err != nil {
@@ -199,7 +199,7 @@ func dumpLines(lines map[string]int64) string {
 
 // TestLiteLLM_ModelFamiliesE2E: spend logs for the new Claude models and the
 // cloud-platform name forms go through the real handler, the cycle closes,
-// and every line bills at the anthropic_style 6.0.0 list price (Anthropic's
+// and every line bills at Anthropic's list price in the ai_models list (Anthropic's
 // pricing page, checked 2026-10-22). Quantities are chosen so each line is
 // whole cents.
 func TestLiteLLM_ModelFamiliesE2E(t *testing.T) {
@@ -423,7 +423,7 @@ func TestLiteLLM_ProviderCostIsPerModelName(t *testing.T) {
 	}
 }
 
-// TestLiteLLM_RawNamesOnAFreshInstall: the anthropic_style recipe prices
+// TestLiteLLM_RawNamesOnAFreshInstall: the ai_models list prices
 // Claude by the family the LiteLLM mapper puts in `model`, so a fresh install
 // bills platform names (a Foundry azure_ai/ name, a Google Cloud @date name, a
 // Bedrock cross-region name) at their model's list price, and a name the

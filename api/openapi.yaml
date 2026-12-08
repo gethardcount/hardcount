@@ -3183,26 +3183,31 @@ components:
         currency: USD
         prices:
           - meter: tokens
+            provider: anthropic
             dimension_match:
               model: claude-opus-4.5
               token_type: input
             unit_amount_cents: "0.0005"
           - meter: tokens
+            provider: anthropic
             dimension_match:
               model: claude-opus-4.5
               token_type: output
             unit_amount_cents: "0.0025"
           - meter: tokens
+            provider: anthropic
             dimension_match:
               model: claude-opus-4.5
               token_type: cache_read
             unit_amount_cents: "0.00005"
           - meter: tokens
+            provider: anthropic
             dimension_match:
               model: claude-opus-4.5
               token_type: cache_write_5m
             unit_amount_cents: "0.000625"
           - meter: tokens
+            provider: anthropic
             dimension_match:
               model: claude-opus-4.5
               token_type: cache_write_1h
@@ -3310,8 +3315,8 @@ components:
       example:
         id: hc_rec_6b1d3f5a7c9e0b2d4f6a8c1e
         tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-        recipe_key: anthropic_style
-        recipe_version: 14.1.0
+        recipe_key: ai_models
+        recipe_version: 1.0.0
         overrides:
           plan_name: Claude API
         created_objects:
@@ -3335,11 +3340,11 @@ components:
         its plans with their prices, with every overridable value at its
         default. Installing it creates those objects. A recipe creates
         nothing else.
-      required: [key, version, name, summary, overridable, meters, plans]
+      required: [key, version, name, summary, overridable, providers, meters, plans]
       properties:
         key:
           type: string
-          description: The recipe's key, used in the recipe routes, such as `anthropic_style`.
+          description: The recipe's key, used in the recipe routes, such as `ai_models`.
         version:
           type: string
           description: The recipe's version.
@@ -3357,6 +3362,22 @@ components:
           description: The values you can set before installing.
           items:
             $ref: "#/components/schemas/RecipeOverride"
+        providers:
+          type: array
+          description: |
+            The providers the recipe has prices for, such as `anthropic`.
+            Each price names one in `provider`. An install takes every
+            provider's prices unless it names the ones it wants.
+          items:
+            type: string
+        replaces:
+          type: array
+          description: |
+            The keys of earlier recipes this one replaces. An install of
+            one of them counts as an install of this recipe. Absent when
+            it replaces none.
+          items:
+            type: string
         meters:
           type: array
           description: The meters the recipe creates or reuses.
@@ -3368,35 +3389,42 @@ components:
           items:
             $ref: "#/components/schemas/RecipePlan"
       example:
-        key: anthropic_style
-        version: 14.1.0
-        name: Anthropic (Claude) token pricing
+        key: ai_models
+        version: 1.0.0
+        name: AI models token pricing
         summary: |
-          Ready-made pricing for reselling Claude (Anthropic) API access. Bills each
-          customer per token — with separate rates for every model and for input,
-          output, and cached tokens — on a monthly plan.
+          Ready-made pricing for reselling Claude (Anthropic) and GPT (OpenAI) API
+          access. Bills each customer per token, with separate rates for every
+          model and for input, output and cached tokens, on a monthly plan.
         description: |
-          Sets up everything you need to bill customers for Claude (Anthropic) usage:
+          Sets up everything you need to bill customers for AI model usage:
 
             • A usage meter that counts tokens
             • Per-token prices for every Claude model on Anthropic's pricing page
               on 2026-11-23: the current lineup (Fable 5.2, Mythos 5.2, Opus 5.5,
               Sonnet 5.5, Haiku 5.5), Fable 5.1 and Mythos 5.1, the earlier 5 and 4.x
-              models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their last published prices
-            • Separate rates for input, output, cache reads and cache writes. Cache
-              writes cost 1.25x input (5-minute) or 2x input (1-hour). Cache reads
-              cost 0.1x input on most models, 0.05x on Opus 5.5 and Sonnet 5.5, and
-              0.025x on Fable 5.2, Mythos 5.2, Fable 5.1 and Mythos 5.1
+              models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their
+              last published prices
+            • Per-token prices for OpenAI's current GPT-5.x models, the o-series
+              reasoning models, the older GPT-4 / 3.5 models, and its embedding
+              models
+            • Separate rates for input, output, cache reads and, for Claude, cache
+              writes. Claude cache writes cost 1.25x input (5-minute) or 2x input
+              (1-hour). Claude cache reads cost 0.1x input on most models, 0.05x on
+              Opus 5.5 and Sonnet 5.5, and 0.025x on Fable 5.2, Mythos 5.2, Fable
+              5.1 and Mythos 5.1. OpenAI's cached input is discounted as OpenAI
+              prices it, and OpenAI has no cache-write fee
             • Two sets of Haiku 5.5 prices: one for prompts up to 100,000 tokens,
               and a higher one above that (a prompt counts input, cache reads and
               cache writes)
             • A monthly plan your customers subscribe to
 
-          Each price is Anthropic's public list rate plus your markup. A markup of
-          30 makes each price 30% above list; 0, the default, keeps list prices.
-          Before installing, you can also set the currency, the plan's name and
-          its ID. A recipe installs once; after that, change prices on the plan's
-          page.
+          Choose the providers whose models the plan prices: Anthropic, OpenAI or
+          both. Each price is the provider's public list rate plus your markup. A
+          markup of 30 makes each price 30% above list; 0, the default, keeps list
+          prices. Before installing, you can also set the currency, the plan's
+          name and its ID. A recipe installs once; after that, change prices
+          on the plan's page.
         overridable:
           - key: currency
             type: string
@@ -3416,6 +3444,12 @@ components:
           - key: markup_percent
             type: decimal
             default: "0"
+        providers:
+          - anthropic
+          - openai
+        replaces:
+          - anthropic_style
+          - openai_style
         meters:
           - event_name: tokens
             name: Tokens
@@ -3426,26 +3460,31 @@ components:
             currency: USD
             prices:
               - meter: tokens
+                provider: anthropic
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: input
                 unit_amount_cents: "0.0005"
               - meter: tokens
+                provider: anthropic
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: output
                 unit_amount_cents: "0.0025"
               - meter: tokens
+                provider: anthropic
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: cache_read
                 unit_amount_cents: "0.00005"
               - meter: tokens
+                provider: anthropic
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: cache_write_5m
                 unit_amount_cents: "0.000625"
               - meter: tokens
+                provider: anthropic
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: cache_write_1h
@@ -3468,35 +3507,42 @@ components:
             instantiated:
               $ref: "#/components/schemas/RecipeInstance"
       example:
-        key: anthropic_style
-        version: 14.1.0
-        name: Anthropic (Claude) token pricing
+        key: ai_models
+        version: 1.0.0
+        name: AI models token pricing
         summary: |
-          Ready-made pricing for reselling Claude (Anthropic) API access. Bills each
-          customer per token — with separate rates for every model and for input,
-          output, and cached tokens — on a monthly plan.
+          Ready-made pricing for reselling Claude (Anthropic) and GPT (OpenAI) API
+          access. Bills each customer per token, with separate rates for every
+          model and for input, output and cached tokens, on a monthly plan.
         description: |
-          Sets up everything you need to bill customers for Claude (Anthropic) usage:
+          Sets up everything you need to bill customers for AI model usage:
 
             • A usage meter that counts tokens
             • Per-token prices for every Claude model on Anthropic's pricing page
               on 2026-11-23: the current lineup (Fable 5.2, Mythos 5.2, Opus 5.5,
               Sonnet 5.5, Haiku 5.5), Fable 5.1 and Mythos 5.1, the earlier 5 and 4.x
-              models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their last published prices
-            • Separate rates for input, output, cache reads and cache writes. Cache
-              writes cost 1.25x input (5-minute) or 2x input (1-hour). Cache reads
-              cost 0.1x input on most models, 0.05x on Opus 5.5 and Sonnet 5.5, and
-              0.025x on Fable 5.2, Mythos 5.2, Fable 5.1 and Mythos 5.1
+              models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their
+              last published prices
+            • Per-token prices for OpenAI's current GPT-5.x models, the o-series
+              reasoning models, the older GPT-4 / 3.5 models, and its embedding
+              models
+            • Separate rates for input, output, cache reads and, for Claude, cache
+              writes. Claude cache writes cost 1.25x input (5-minute) or 2x input
+              (1-hour). Claude cache reads cost 0.1x input on most models, 0.05x on
+              Opus 5.5 and Sonnet 5.5, and 0.025x on Fable 5.2, Mythos 5.2, Fable
+              5.1 and Mythos 5.1. OpenAI's cached input is discounted as OpenAI
+              prices it, and OpenAI has no cache-write fee
             • Two sets of Haiku 5.5 prices: one for prompts up to 100,000 tokens,
               and a higher one above that (a prompt counts input, cache reads and
               cache writes)
             • A monthly plan your customers subscribe to
 
-          Each price is Anthropic's public list rate plus your markup. A markup of
-          30 makes each price 30% above list; 0, the default, keeps list prices.
-          Before installing, you can also set the currency, the plan's name and
-          its ID. A recipe installs once; after that, change prices on the plan's
-          page.
+          Choose the providers whose models the plan prices: Anthropic, OpenAI or
+          both. Each price is the provider's public list rate plus your markup. A
+          markup of 30 makes each price 30% above list; 0, the default, keeps list
+          prices. Before installing, you can also set the currency, the plan's
+          name and its ID. A recipe installs once; after that, change prices
+          on the plan's page.
         overridable:
           - key: currency
             type: string
@@ -3516,6 +3562,12 @@ components:
           - key: markup_percent
             type: decimal
             default: "0"
+        providers:
+          - anthropic
+          - openai
+        replaces:
+          - anthropic_style
+          - openai_style
         meters:
           - event_name: tokens
             name: Tokens
@@ -3526,26 +3578,31 @@ components:
             currency: USD
             prices:
               - meter: tokens
+                provider: anthropic
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: input
                 unit_amount_cents: "0.0005"
               - meter: tokens
+                provider: anthropic
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: output
                 unit_amount_cents: "0.0025"
               - meter: tokens
+                provider: anthropic
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: cache_read
                 unit_amount_cents: "0.00005"
               - meter: tokens
+                provider: anthropic
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: cache_write_5m
                 unit_amount_cents: "0.000625"
               - meter: tokens
+                provider: anthropic
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: cache_write_1h
@@ -3553,12 +3610,12 @@ components:
         creates:
           meters: 1
           plans: 1
-          prices: 135
+          prices: 216
         instantiated:
           id: hc_rec_6b1d3f5a7c9e0b2d4f6a8c1e
           tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-          recipe_key: anthropic_style
-          recipe_version: 14.1.0
+          recipe_key: ai_models
+          recipe_version: 1.0.0
           overrides:
             plan_name: Claude API
           created_objects:
@@ -3585,35 +3642,42 @@ components:
             creates:
               $ref: "#/components/schemas/RecipeCreates"
       example:
-        key: anthropic_style
-        version: 14.1.0
-        name: Anthropic (Claude) token pricing
+        key: ai_models
+        version: 1.0.0
+        name: AI models token pricing
         summary: |
-          Ready-made pricing for reselling Claude (Anthropic) API access. Bills each
-          customer per token — with separate rates for every model and for input,
-          output, and cached tokens — on a monthly plan.
+          Ready-made pricing for reselling Claude (Anthropic) and GPT (OpenAI) API
+          access. Bills each customer per token, with separate rates for every
+          model and for input, output and cached tokens, on a monthly plan.
         description: |
-          Sets up everything you need to bill customers for Claude (Anthropic) usage:
+          Sets up everything you need to bill customers for AI model usage:
 
             • A usage meter that counts tokens
             • Per-token prices for every Claude model on Anthropic's pricing page
               on 2026-11-23: the current lineup (Fable 5.2, Mythos 5.2, Opus 5.5,
               Sonnet 5.5, Haiku 5.5), Fable 5.1 and Mythos 5.1, the earlier 5 and 4.x
-              models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their last published prices
-            • Separate rates for input, output, cache reads and cache writes. Cache
-              writes cost 1.25x input (5-minute) or 2x input (1-hour). Cache reads
-              cost 0.1x input on most models, 0.05x on Opus 5.5 and Sonnet 5.5, and
-              0.025x on Fable 5.2, Mythos 5.2, Fable 5.1 and Mythos 5.1
+              models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their
+              last published prices
+            • Per-token prices for OpenAI's current GPT-5.x models, the o-series
+              reasoning models, the older GPT-4 / 3.5 models, and its embedding
+              models
+            • Separate rates for input, output, cache reads and, for Claude, cache
+              writes. Claude cache writes cost 1.25x input (5-minute) or 2x input
+              (1-hour). Claude cache reads cost 0.1x input on most models, 0.05x on
+              Opus 5.5 and Sonnet 5.5, and 0.025x on Fable 5.2, Mythos 5.2, Fable
+              5.1 and Mythos 5.1. OpenAI's cached input is discounted as OpenAI
+              prices it, and OpenAI has no cache-write fee
             • Two sets of Haiku 5.5 prices: one for prompts up to 100,000 tokens,
               and a higher one above that (a prompt counts input, cache reads and
               cache writes)
             • A monthly plan your customers subscribe to
 
-          Each price is Anthropic's public list rate plus your markup. A markup of
-          30 makes each price 30% above list; 0, the default, keeps list prices.
-          Before installing, you can also set the currency, the plan's name and
-          its ID. A recipe installs once; after that, change prices on the plan's
-          page.
+          Choose the providers whose models the plan prices: Anthropic, OpenAI or
+          both. Each price is the provider's public list rate plus your markup. A
+          markup of 30 makes each price 30% above list; 0, the default, keeps list
+          prices. Before installing, you can also set the currency, the plan's
+          name and its ID. A recipe installs once; after that, change prices
+          on the plan's page.
         overridable:
           - key: currency
             type: string
@@ -3633,6 +3697,12 @@ components:
           - key: markup_percent
             type: decimal
             default: "0"
+        providers:
+          - anthropic
+          - openai
+        replaces:
+          - anthropic_style
+          - openai_style
         meters:
           - event_name: tokens
             name: Tokens
@@ -3643,26 +3713,31 @@ components:
             currency: USD
             prices:
               - meter: tokens
+                provider: anthropic
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: input
                 unit_amount_cents: "0.0005"
               - meter: tokens
+                provider: anthropic
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: output
                 unit_amount_cents: "0.0025"
               - meter: tokens
+                provider: anthropic
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: cache_read
                 unit_amount_cents: "0.00005"
               - meter: tokens
+                provider: anthropic
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: cache_write_5m
                 unit_amount_cents: "0.000625"
               - meter: tokens
+                provider: anthropic
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: cache_write_1h
@@ -3670,7 +3745,7 @@ components:
         creates:
           meters: 1
           plans: 1
-          prices: 135
+          prices: 216
 
     RecipePreviewObjects:
       type: object
@@ -3704,26 +3779,31 @@ components:
             currency: USD
             prices:
               - meter: tokens
+                provider: anthropic
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: input
                 unit_amount_cents: "0.0005"
               - meter: tokens
+                provider: anthropic
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: output
                 unit_amount_cents: "0.0025"
               - meter: tokens
+                provider: anthropic
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: cache_read
                 unit_amount_cents: "0.00005"
               - meter: tokens
+                provider: anthropic
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: cache_write_5m
                 unit_amount_cents: "0.000625"
               - meter: tokens
+                provider: anthropic
                 dimension_match:
                   model: claude-opus-4.5
                   token_type: cache_write_1h
@@ -3732,14 +3812,17 @@ components:
     RecipePrice:
       description: |
         One usage price of a recipe plan. It takes the plan's currency.
-      required: [meter, dimension_match, unit_amount_cents]
+      required: [meter, provider, dimension_match, unit_amount_cents]
       allOf:
         - type: object
-          required: [meter, dimension_match]
+          required: [meter, provider, dimension_match]
           properties:
             meter:
               type: string
               description: The `event_name` of the recipe meter the price is on.
+            provider:
+              type: string
+              description: The provider whose list rate the price is, one of the recipe's `providers`.
             dimension_match:
               type: object
               description: |
@@ -3750,6 +3833,7 @@ components:
         - $ref: "#/components/schemas/PriceShape"
       example:
         meter: tokens
+        provider: anthropic
         dimension_match:
           model: claude-opus-4.5
           token_type: input
@@ -3776,8 +3860,8 @@ components:
           items:
             type: string
       example:
-        key: anthropic_style
-        version: 14.1.0
+        key: ai_models
+        version: 1.0.0
         objects:
           meters:
             - event_name: tokens
@@ -3789,26 +3873,31 @@ components:
               currency: USD
               prices:
                 - meter: tokens
+                  provider: anthropic
                   dimension_match:
                     model: claude-opus-4.5
                     token_type: input
                   unit_amount_cents: "0.0005"
                 - meter: tokens
+                  provider: anthropic
                   dimension_match:
                     model: claude-opus-4.5
                     token_type: output
                   unit_amount_cents: "0.0025"
                 - meter: tokens
+                  provider: anthropic
                   dimension_match:
                     model: claude-opus-4.5
                     token_type: cache_read
                   unit_amount_cents: "0.00005"
                 - meter: tokens
+                  provider: anthropic
                   dimension_match:
                     model: claude-opus-4.5
                     token_type: cache_write_5m
                   unit_amount_cents: "0.000625"
                 - meter: tokens
+                  provider: anthropic
                   dimension_match:
                     model: claude-opus-4.5
                     token_type: cache_write_1h
@@ -20454,8 +20543,8 @@ paths:
       description: |
         Every recipe built into Hardcount, with its values at their defaults.
         A recipe installed in this account and mode carries its install record
-        in `instantiated`. Installing again changes nothing, and there is no
-        uninstall.
+        in `instantiated`: its own, or the record of a recipe it replaces.
+        Installing again changes nothing, and there is no uninstall.
       operationId: listRecipes
       parameters:
         - $ref: "#/components/parameters/Limit"
@@ -20477,35 +20566,42 @@ paths:
                     $ref: "#/components/schemas/ListTotal"
               example:
                 data:
-                  - key: anthropic_style
-                    version: 14.1.0
-                    name: Anthropic (Claude) token pricing
+                  - key: ai_models
+                    version: 1.0.0
+                    name: AI models token pricing
                     summary: |
-                      Ready-made pricing for reselling Claude (Anthropic) API access. Bills each
-                      customer per token — with separate rates for every model and for input,
-                      output, and cached tokens — on a monthly plan.
+                      Ready-made pricing for reselling Claude (Anthropic) and GPT (OpenAI) API
+                      access. Bills each customer per token, with separate rates for every
+                      model and for input, output and cached tokens, on a monthly plan.
                     description: |
-                      Sets up everything you need to bill customers for Claude (Anthropic) usage:
+                      Sets up everything you need to bill customers for AI model usage:
 
                         • A usage meter that counts tokens
                         • Per-token prices for every Claude model on Anthropic's pricing page
                           on 2026-11-23: the current lineup (Fable 5.2, Mythos 5.2, Opus 5.5,
                           Sonnet 5.5, Haiku 5.5), Fable 5.1 and Mythos 5.1, the earlier 5 and 4.x
-                          models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their last published prices
-                        • Separate rates for input, output, cache reads and cache writes. Cache
-                          writes cost 1.25x input (5-minute) or 2x input (1-hour). Cache reads
-                          cost 0.1x input on most models, 0.05x on Opus 5.5 and Sonnet 5.5, and
-                          0.025x on Fable 5.2, Mythos 5.2, Fable 5.1 and Mythos 5.1
+                          models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their
+                          last published prices
+                        • Per-token prices for OpenAI's current GPT-5.x models, the o-series
+                          reasoning models, the older GPT-4 / 3.5 models, and its embedding
+                          models
+                        • Separate rates for input, output, cache reads and, for Claude, cache
+                          writes. Claude cache writes cost 1.25x input (5-minute) or 2x input
+                          (1-hour). Claude cache reads cost 0.1x input on most models, 0.05x on
+                          Opus 5.5 and Sonnet 5.5, and 0.025x on Fable 5.2, Mythos 5.2, Fable
+                          5.1 and Mythos 5.1. OpenAI's cached input is discounted as OpenAI
+                          prices it, and OpenAI has no cache-write fee
                         • Two sets of Haiku 5.5 prices: one for prompts up to 100,000 tokens,
                           and a higher one above that (a prompt counts input, cache reads and
                           cache writes)
                         • A monthly plan your customers subscribe to
 
-                      Each price is Anthropic's public list rate plus your markup. A markup of
-                      30 makes each price 30% above list; 0, the default, keeps list prices.
-                      Before installing, you can also set the currency, the plan's name and
-                      its ID. A recipe installs once; after that, change prices on the plan's
-                      page.
+                      Choose the providers whose models the plan prices: Anthropic, OpenAI or
+                      both. Each price is the provider's public list rate plus your markup. A
+                      markup of 30 makes each price 30% above list; 0, the default, keeps list
+                      prices. Before installing, you can also set the currency, the plan's
+                      name and its ID. A recipe installs once; after that, change prices
+                      on the plan's page.
                     overridable:
                       - key: currency
                         type: string
@@ -20525,6 +20621,12 @@ paths:
                       - key: markup_percent
                         type: decimal
                         default: "0"
+                    providers:
+                      - anthropic
+                      - openai
+                    replaces:
+                      - anthropic_style
+                      - openai_style
                     meters:
                       - event_name: tokens
                         name: Tokens
@@ -20535,26 +20637,31 @@ paths:
                         currency: USD
                         prices:
                           - meter: tokens
+                            provider: anthropic
                             dimension_match:
                               model: claude-opus-4.5
                               token_type: input
                             unit_amount_cents: "0.0005"
                           - meter: tokens
+                            provider: anthropic
                             dimension_match:
                               model: claude-opus-4.5
                               token_type: output
                             unit_amount_cents: "0.0025"
                           - meter: tokens
+                            provider: anthropic
                             dimension_match:
                               model: claude-opus-4.5
                               token_type: cache_read
                             unit_amount_cents: "0.00005"
                           - meter: tokens
+                            provider: anthropic
                             dimension_match:
                               model: claude-opus-4.5
                               token_type: cache_write_5m
                             unit_amount_cents: "0.000625"
                           - meter: tokens
+                            provider: anthropic
                             dimension_match:
                               model: claude-opus-4.5
                               token_type: cache_write_1h
@@ -20562,12 +20669,12 @@ paths:
                     creates:
                       meters: 1
                       plans: 1
-                      prices: 135
+                      prices: 216
                     instantiated:
                       id: hc_rec_6b1d3f5a7c9e0b2d4f6a8c1e
                       tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                      recipe_key: anthropic_style
-                      recipe_version: 14.1.0
+                      recipe_key: ai_models
+                      recipe_version: 1.0.0
                       overrides:
                         plan_name: Claude API
                       created_objects:
@@ -20599,7 +20706,8 @@ paths:
       summary: List installed recipes
       description: |
         The install records of the recipes installed in this account and mode,
-        one per recipe.
+        one per recipe. A record keeps the key it was installed under, also
+        when that recipe was replaced or no longer ships.
       operationId: listRecipeInstances
       parameters:
         - $ref: "#/components/parameters/Limit"
@@ -20623,8 +20731,8 @@ paths:
                 data:
                   - id: hc_rec_6b1d3f5a7c9e0b2d4f6a8c1e
                     tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                    recipe_key: anthropic_style
-                    recipe_version: 14.1.0
+                    recipe_key: ai_models
+                    recipe_version: 1.0.0
                     overrides:
                       plan_name: Claude API
                     created_objects:
@@ -20662,7 +20770,7 @@ paths:
         - in: path
           name: key
           required: true
-          description: The recipe's key, such as `anthropic_style`.
+          description: The recipe's key, such as `ai_models`.
           schema: { type: string }
       responses:
         "200":
@@ -20672,35 +20780,42 @@ paths:
               schema:
                 $ref: "#/components/schemas/RecipeDetail"
               example:
-                key: anthropic_style
-                version: 14.1.0
-                name: Anthropic (Claude) token pricing
+                key: ai_models
+                version: 1.0.0
+                name: AI models token pricing
                 summary: |
-                  Ready-made pricing for reselling Claude (Anthropic) API access. Bills each
-                  customer per token — with separate rates for every model and for input,
-                  output, and cached tokens — on a monthly plan.
+                  Ready-made pricing for reselling Claude (Anthropic) and GPT (OpenAI) API
+                  access. Bills each customer per token, with separate rates for every
+                  model and for input, output and cached tokens, on a monthly plan.
                 description: |
-                  Sets up everything you need to bill customers for Claude (Anthropic) usage:
+                  Sets up everything you need to bill customers for AI model usage:
 
                     • A usage meter that counts tokens
                     • Per-token prices for every Claude model on Anthropic's pricing page
                       on 2026-11-23: the current lineup (Fable 5.2, Mythos 5.2, Opus 5.5,
                       Sonnet 5.5, Haiku 5.5), Fable 5.1 and Mythos 5.1, the earlier 5 and 4.x
-                      models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their last published prices
-                    • Separate rates for input, output, cache reads and cache writes. Cache
-                      writes cost 1.25x input (5-minute) or 2x input (1-hour). Cache reads
-                      cost 0.1x input on most models, 0.05x on Opus 5.5 and Sonnet 5.5, and
-                      0.025x on Fable 5.2, Mythos 5.2, Fable 5.1 and Mythos 5.1
+                      models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their
+                      last published prices
+                    • Per-token prices for OpenAI's current GPT-5.x models, the o-series
+                      reasoning models, the older GPT-4 / 3.5 models, and its embedding
+                      models
+                    • Separate rates for input, output, cache reads and, for Claude, cache
+                      writes. Claude cache writes cost 1.25x input (5-minute) or 2x input
+                      (1-hour). Claude cache reads cost 0.1x input on most models, 0.05x on
+                      Opus 5.5 and Sonnet 5.5, and 0.025x on Fable 5.2, Mythos 5.2, Fable
+                      5.1 and Mythos 5.1. OpenAI's cached input is discounted as OpenAI
+                      prices it, and OpenAI has no cache-write fee
                     • Two sets of Haiku 5.5 prices: one for prompts up to 100,000 tokens,
                       and a higher one above that (a prompt counts input, cache reads and
                       cache writes)
                     • A monthly plan your customers subscribe to
 
-                  Each price is Anthropic's public list rate plus your markup. A markup of
-                  30 makes each price 30% above list; 0, the default, keeps list prices.
-                  Before installing, you can also set the currency, the plan's name and
-                  its ID. A recipe installs once; after that, change prices on the plan's
-                  page.
+                  Choose the providers whose models the plan prices: Anthropic, OpenAI or
+                  both. Each price is the provider's public list rate plus your markup. A
+                  markup of 30 makes each price 30% above list; 0, the default, keeps list
+                  prices. Before installing, you can also set the currency, the plan's
+                  name and its ID. A recipe installs once; after that, change prices
+                  on the plan's page.
                 overridable:
                   - key: currency
                     type: string
@@ -20720,6 +20835,12 @@ paths:
                   - key: markup_percent
                     type: decimal
                     default: "0"
+                providers:
+                  - anthropic
+                  - openai
+                replaces:
+                  - anthropic_style
+                  - openai_style
                 meters:
                   - event_name: tokens
                     name: Tokens
@@ -20730,26 +20851,31 @@ paths:
                     currency: USD
                     prices:
                       - meter: tokens
+                        provider: anthropic
                         dimension_match:
                           model: claude-opus-4.5
                           token_type: input
                         unit_amount_cents: "0.0005"
                       - meter: tokens
+                        provider: anthropic
                         dimension_match:
                           model: claude-opus-4.5
                           token_type: output
                         unit_amount_cents: "0.0025"
                       - meter: tokens
+                        provider: anthropic
                         dimension_match:
                           model: claude-opus-4.5
                           token_type: cache_read
                         unit_amount_cents: "0.00005"
                       - meter: tokens
+                        provider: anthropic
                         dimension_match:
                           model: claude-opus-4.5
                           token_type: cache_write_5m
                         unit_amount_cents: "0.000625"
                       - meter: tokens
+                        provider: anthropic
                         dimension_match:
                           model: claude-opus-4.5
                           token_type: cache_write_1h
@@ -20757,7 +20883,7 @@ paths:
                 creates:
                   meters: 1
                   plans: 1
-                  prices: 135
+                  prices: 216
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -20791,7 +20917,7 @@ paths:
         - in: path
           name: key
           required: true
-          description: The recipe's key, such as `anthropic_style`.
+          description: The recipe's key, such as `ai_models`.
           schema: { type: string }
       requestBody:
         content:
@@ -20813,9 +20939,20 @@ paths:
                     markup_percent ÷ 100), exact: 30 makes $1.00 into $1.30. A
                     markup that gives a price more than 12 decimal places is
                     refused with 422, naming the price.
+                providers:
+                  type: array
+                  items:
+                    type: string
+                  description: |
+                    The providers whose prices the plan gets, from the
+                    recipe's `providers`, such as `["anthropic"]`. Left out
+                    or empty, every provider's. A name the recipe does not
+                    list is refused with 422 (`param: providers`).
             example:
               overrides:
                 plan_name: Claude API
+              providers:
+                - anthropic
       responses:
         "200":
           description: What an install would create. The example shows the first five of its prices.
@@ -20824,8 +20961,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/RecipePreviewResult"
               example:
-                key: anthropic_style
-                version: 14.1.0
+                key: ai_models
+                version: 1.0.0
                 objects:
                   meters:
                     - event_name: tokens
@@ -20837,26 +20974,31 @@ paths:
                       currency: USD
                       prices:
                         - meter: tokens
+                          provider: anthropic
                           dimension_match:
                             model: claude-opus-4.5
                             token_type: input
                           unit_amount_cents: "0.0005"
                         - meter: tokens
+                          provider: anthropic
                           dimension_match:
                             model: claude-opus-4.5
                             token_type: output
                           unit_amount_cents: "0.0025"
                         - meter: tokens
+                          provider: anthropic
                           dimension_match:
                             model: claude-opus-4.5
                             token_type: cache_read
                           unit_amount_cents: "0.00005"
                         - meter: tokens
+                          provider: anthropic
                           dimension_match:
                             model: claude-opus-4.5
                             token_type: cache_write_5m
                           unit_amount_cents: "0.000625"
                         - meter: tokens
+                          provider: anthropic
                           dimension_match:
                             model: claude-opus-4.5
                             token_type: cache_write_1h
@@ -20884,8 +21026,10 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           description: |
-            An override failed the recipe's rules, or the body has an unknown
-            field (`validation_error`, `param` is `overrides` or the field).
+            An override failed the recipe's rules, a provider is not one of
+            the recipe's, or the body has an unknown field
+            (`validation_error`, `param` is `overrides`, `providers` or the
+            field).
           content:
             application/json:
               schema:
@@ -20894,7 +21038,7 @@ paths:
                 error:
                   type: invalid_request_error
                   code: validation_error
-                  message: unknown override key "plan_price" for recipe "anthropic_style"
+                  message: unknown override key "plan_price" for recipe "ai_models"
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: overrides
         "429":
@@ -20907,14 +21051,16 @@ paths:
       description: |
         Installs the recipe in one transaction: it creates the recipe's
         meters, reusing a meter that has the same `event_name`, then a new plan with the recipe's prices, then the
-        install record. If a step fails, nothing is installed. It creates
+        install record. With `providers`, the plan gets only those
+        providers' prices. If a step fails, nothing is installed. It creates
         nothing else: no webhook endpoint. Reusing a
         meter that other plans price changes none of their prices. When the
         plan's code is taken, the new plan gets the first free code with `_2`,
         `_3` and so on added.
 
-        Installing a recipe that is already installed in this account and mode
-        returns the existing record with 201 and creates nothing. Two installs
+        Installing a recipe that is already installed in this account and mode,
+        or one that replaces a recipe installed there, returns the existing
+        record with 201 and creates nothing. Two installs
         that run at the same time can conflict: the second gets a 409 and
         installs nothing. A retry returns the first install, or, for another
         recipe, reuses the meter it made. An install is written to the audit
@@ -20925,7 +21071,7 @@ paths:
         - in: path
           name: key
           required: true
-          description: The recipe's key, such as `anthropic_style`.
+          description: The recipe's key, such as `ai_models`.
           schema: { type: string }
       requestBody:
         content:
@@ -20949,6 +21095,18 @@ paths:
                     refused with 422, naming the price.
                     Installing an installed recipe again returns the first
                     install, also when it carries another markup.
+                providers:
+                  type: array
+                  items:
+                    type: string
+                  description: |
+                    The providers whose prices the plan gets, from the
+                    recipe's `providers`, such as `["anthropic"]`. Left out
+                    or empty, every provider's. A name the recipe does not
+                    list is refused with 422 (`param: providers`), even
+                    when the recipe is installed. Installing an installed
+                    recipe again with names it lists returns the first
+                    install, whichever of them it names.
                 default_for_new_customers:
                   type: boolean
                   default: false
@@ -20959,6 +21117,8 @@ paths:
             example:
               overrides:
                 plan_name: Claude API
+              providers:
+                - anthropic
       responses:
         "201":
           description: |
@@ -20971,8 +21131,8 @@ paths:
               example:
                 id: hc_rec_6b1d3f5a7c9e0b2d4f6a8c1e
                 tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                recipe_key: anthropic_style
-                recipe_version: 14.1.0
+                recipe_key: ai_models
+                recipe_version: 1.0.0
                 overrides:
                   plan_name: Claude API
                 created_objects:
@@ -21025,15 +21185,17 @@ paths:
                 error:
                   type: invalid_request_error
                   code: already_exists
-                  message: recipe "anthropic_style" is already installed
+                  message: recipe "ai_models" is already installed
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: recipe_key
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           description: |
-            An override failed the recipe's rules, or the body has an unknown
-            field (`validation_error`, `param` is `overrides` or the field).
+            An override failed the recipe's rules, a provider is not one of
+            the recipe's, or the body has an unknown field
+            (`validation_error`, `param` is `overrides`, `providers` or the
+            field).
             The plan the overrides make must also pass the checks of
             `POST /v1/plans`: a `plan_code` longer than 100 bytes, for
             example, is refused with `param: code`.

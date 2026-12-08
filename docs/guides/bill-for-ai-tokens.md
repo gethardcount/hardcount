@@ -27,14 +27,15 @@ This guide uses the `CUSTOMER_REF` (the customer's external ID) and
 
 ## 1. Load ready-made prices
 
-Apply the recipe for your provider. `anthropic_style` prices every Claude
-model; `openai_style` prices the GPT, o-series and embedding models.
+Apply the `ai_models` recipe with your provider's prices. `anthropic`
+prices every Claude model; `openai` prices the GPT, o-series and embedding
+models. Name yours in `providers`, or leave it out for both.
 
 ```bash
-PLAN_ID=$(curl -s -X POST "$HARDCOUNT/v1/recipes/anthropic_style/instantiate" \
+PLAN_ID=$(curl -s -X POST "$HARDCOUNT/v1/recipes/ai_models/instantiate" \
   -H "Authorization: Bearer $HARDCOUNT_KEY" \
   -H "Content-Type: application/json" \
-  -d '{}' | jq -r '.created_objects.plan_ids[0]')
+  -d '{"providers": ["anthropic"]}' | jq -r '.created_objects.plan_ids[0]')
 echo "$PLAN_ID"
 ```
 

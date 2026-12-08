@@ -80,6 +80,29 @@ func renderRecipe(r domain.Recipe, overrides map[string]any) (domain.Recipe, err
 	return out, nil
 }
 
+// chooseProviders returns r with only the prices of the providers named,
+// and Providers set to them in the recipe's order. Naming none takes them
+// all. A name the recipe has no block for is refused, naming the ones it
+// has.
+func chooseProviders(r domain.Recipe, names []string) (domain.Recipe, error) {
+	if len(names) == 0 {
+		return r, nil
+	}
+	for _, n := range names {
+		if !slices.Contains(r.Providers, n) {
+			return domain.Recipe{}, fmt.Errorf("%q is not a provider of this list; it has %s", n, strings.Join(r.Providers, ", "))
+		}
+	}
+	out := r
+	out.Providers = slices.DeleteFunc(slices.Clone(r.Providers), func(p string) bool { return !slices.Contains(names, p) })
+	out.Plans = make([]domain.RecipePlan, len(r.Plans))
+	for i, p := range r.Plans {
+		p.Prices = slices.DeleteFunc(slices.Clone(p.Prices), func(rp domain.RecipePrice) bool { return !slices.Contains(names, rp.Provider) })
+		out.Plans[i] = p
+	}
+	return out, nil
+}
+
 // markupKey is the choice every recipe takes (parseRecipe adds it): a
 // markup in percent on each price the recipe writes.
 const markupKey = "markup_percent"
@@ -98,6 +121,16 @@ func markupOf(merged map[string]any) (decimal.Decimal, error) {
 		return decimal.Decimal{}, fmt.Errorf("override %q must be from 0 to %s, got %s", markupKey, maxMarkupPercent, m)
 	}
 	return m, nil
+}
+
+// markupChosen returns the markup the overrides choose for r, or its
+// default.
+func markupChosen(r domain.Recipe, overrides map[string]any) (decimal.Decimal, error) {
+	merged, err := mergeOverrides(r, overrides)
+	if err != nil {
+		return decimal.Decimal{}, err
+	}
+	return markupOf(merged)
 }
 
 // markUp returns prices with each amount raised by markup percent: the list

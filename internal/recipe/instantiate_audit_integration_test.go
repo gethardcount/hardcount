@@ -59,7 +59,7 @@ func TestRecipeInstantiate_AuditSharedFate(t *testing.T) {
 		svc := NewService(f.db, NewPostgresStore(f.db), registry, f.pricingSvc)
 		svc.SetAuditLogger(failingRecipeEmitter{})
 
-		if _, err := svc.Instantiate(ctx, tenantID, "anthropic_style", nil, InstantiateOptions{}); err == nil {
+		if _, err := svc.Instantiate(ctx, tenantID, "ai_models", nil, InstantiateOptions{}); err == nil {
 			t.Fatal("instantiate must fail when its audit emission fails (shared fate)")
 		}
 		for _, table := range []string{"recipe_instances", "plans", "meters", "plan_prices"} {
@@ -76,7 +76,7 @@ func TestRecipeInstantiate_AuditSharedFate(t *testing.T) {
 		tenantID := testutil.CreateTestTenant(t, f.db, "Recipe Audit Apply")
 		f.svc.SetAuditLogger(logger)
 
-		inst, err := f.svc.Instantiate(ctx, tenantID, "anthropic_style", nil, InstantiateOptions{
+		inst, err := f.svc.Instantiate(ctx, tenantID, "ai_models", nil, InstantiateOptions{
 			CreatedBy: "operator@example.com",
 		})
 		if err != nil {
@@ -92,8 +92,8 @@ func TestRecipeInstantiate_AuditSharedFate(t *testing.T) {
 			t.Errorf("action: got %q, want %q", got.Action, domain.AuditActionCreate)
 		}
 		// resource_id is the recipe KEY — the id the operator surface resolves.
-		if got.ResourceID != "anthropic_style" {
-			t.Errorf("resource_id: got %q, want %q", got.ResourceID, "anthropic_style")
+		if got.ResourceID != "ai_models" {
+			t.Errorf("resource_id: got %q, want %q", got.ResourceID, "ai_models")
 		}
 		if got.ResourceLabel == "" {
 			t.Error("resource_label must carry the recipe's name")
@@ -116,7 +116,7 @@ func TestRecipeInstantiate_AuditSharedFate(t *testing.T) {
 		}
 
 		t.Run("idempotent re-apply installs nothing and emits nothing", func(t *testing.T) {
-			second, err := f.svc.Instantiate(ctx, tenantID, "anthropic_style", nil, InstantiateOptions{})
+			second, err := f.svc.Instantiate(ctx, tenantID, "ai_models", nil, InstantiateOptions{})
 			if err != nil {
 				t.Fatalf("re-apply: %v", err)
 			}
@@ -136,7 +136,7 @@ func TestRecipeInstantiate_AuditSharedFate(t *testing.T) {
 		t.Run("a no-op re-apply is declared, not reported", func(t *testing.T) {
 			h := NewHandler(f.svc)
 			reqCtx := requesttest.Context(auth.WithTenantID(ctx, tenantID))
-			req := httptest.NewRequest(http.MethodPost, "/anthropic_style/instantiate", strings.NewReader(`{}`)).
+			req := httptest.NewRequest(http.MethodPost, "/ai_models/instantiate", strings.NewReader(`{}`)).
 				WithContext(reqCtx)
 			rec := httptest.NewRecorder()
 			h.Routes().ServeHTTP(rec, req)
@@ -160,7 +160,7 @@ func TestRecipeInstantiate_AuditSharedFate(t *testing.T) {
 		tenantID := testutil.CreateTestTenant(t, f.db, "Recipe Installed By A User")
 		f.svc.SetAuditLogger(logger)
 		reqCtx := requesttest.Context(auth.WithCaller(ctx, auth.Caller{TenantID: tenantID, UserID: "hc_usr_installer"}))
-		req := httptest.NewRequest(http.MethodPost, "/anthropic_style/instantiate", strings.NewReader(`{}`)).WithContext(reqCtx)
+		req := httptest.NewRequest(http.MethodPost, "/ai_models/instantiate", strings.NewReader(`{}`)).WithContext(reqCtx)
 		rec := httptest.NewRecorder()
 		NewHandler(f.svc).Routes().ServeHTTP(rec, req)
 		if rec.Code != http.StatusCreated {

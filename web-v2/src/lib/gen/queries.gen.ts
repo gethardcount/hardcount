@@ -11473,8 +11473,8 @@ export const getListRecipesUrl = (params?: ListRecipesParams,) => {
 /**
  * Every recipe built into Hardcount, with its values at their defaults.
  * A recipe installed in this account and mode carries its install record
- * in `instantiated`. Installing again changes nothing, and there is no
- * uninstall.
+ * in `instantiated`: its own, or the record of a recipe it replaces.
+ * Installing again changes nothing, and there is no uninstall.
  * @summary List recipes
  */
 export const listRecipes = async (params?: ListRecipesParams, options?: RequestInit): Promise<ListRecipes200> => {
@@ -11584,7 +11584,8 @@ export const getListRecipeInstancesUrl = (params?: ListRecipeInstancesParams,) =
 
 /**
  * The install records of the recipes installed in this account and mode,
- * one per recipe.
+ * one per recipe. A record keeps the key it was installed under, also
+ * when that recipe was replaced or no longer ships.
  * @summary List installed recipes
  */
 export const listRecipeInstances = async (params?: ListRecipeInstancesParams, options?: RequestInit): Promise<ListRecipeInstances200> => {
@@ -11866,14 +11867,16 @@ export const getInstantiateRecipeUrl = (key: string,) => {
 /**
  * Installs the recipe in one transaction: it creates the recipe's
  * meters, reusing a meter that has the same `event_name`, then a new plan with the recipe's prices, then the
- * install record. If a step fails, nothing is installed. It creates
+ * install record. With `providers`, the plan gets only those
+ * providers' prices. If a step fails, nothing is installed. It creates
  * nothing else: no webhook endpoint. Reusing a
  * meter that other plans price changes none of their prices. When the
  * plan's code is taken, the new plan gets the first free code with `_2`,
  * `_3` and so on added.
  *
- * Installing a recipe that is already installed in this account and mode
- * returns the existing record with 201 and creates nothing. Two installs
+ * Installing a recipe that is already installed in this account and mode,
+ * or one that replaces a recipe installed there, returns the existing
+ * record with 201 and creates nothing. Two installs
  * that run at the same time can conflict: the second gets a 409 and
  * installs nothing. A retry returns the first install, or, for another
  * recipe, reuses the meter it made. An install is written to the audit

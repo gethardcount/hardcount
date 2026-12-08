@@ -103,7 +103,7 @@ func TestE2E_PoolConnections_AsManyInstallsAtOnceAsConnections(t *testing.T) {
 	codes := make(chan int, installs)
 	for _, auth := range auths {
 		r.running.Go(func() {
-			code, _ := serveJSON(r.srv, auth, http.MethodPost, "/v1/recipes/openai_style/instantiate", context.Background(), map[string]any{})
+			code, _ := serveJSON(r.srv, auth, http.MethodPost, "/v1/recipes/ai_models/instantiate", context.Background(), map[string]any{})
 			codes <- code
 		})
 	}

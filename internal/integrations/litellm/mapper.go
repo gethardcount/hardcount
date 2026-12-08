@@ -19,9 +19,9 @@ import (
 
 // EventNameTokens is the single canonical meter every provider mapper writes
 // to (ADR-044). Token ROLE rides on the `token_type` dimension, NOT on the
-// event name — so the anthropic_style / openai_style recipes (and the cost
-// dashboard) see one `tokens` meter grouped by {model, token_type}, and a new
-// provider never re-opens a meter-shape mismatch.
+// event name — so the ai_models price list (and the cost dashboard) sees one
+// `tokens` meter grouped by {model, token_type}, and a new provider never
+// re-opens a meter-shape mismatch.
 const EventNameTokens = "tokens"
 
 // Canonical token-role values for the `token_type` dimension (ADR-044). The
@@ -192,9 +192,9 @@ type Mapping struct {
 // (and the raw string on `model_raw` for audit).
 //
 // Entries are id → recipe-token. The id is in real (dashed) API form; the
-// recipe token is whatever the recipe rule uses (note anthropic_style keys
-// "claude-3.5-sonnet" with a DOT). Keep in sync with the anthropic_style /
-// openai_style recipe `dimension_match.model` values.
+// recipe token is whatever the list's price uses (note the anthropic block
+// keys "claude-3.5-sonnet" with a DOT). Keep in sync with the ai_models
+// list's `dimension_match.model` values.
 //
 // A Claude id matches only exactly, or with a date or version ending
 // (claudeSnapshot). An unknown version, such as claude-opus-4-9, keeps its

@@ -30,7 +30,7 @@ import (
 // TestLiteLLM_WedgeE2E is the AI-native wedge as a CI test: a REALISTIC LiteLLM
 // spend payload (dated API model string + a prompt-cache hit) → the real
 // /spend handler → usage events → cycle billing → invoice priced by the
-// anthropic_style recipe. It exercises the two fixes that make the wedge
+// ai_models list's anthropic prices. It exercises the two fixes that make the wedge
 // actually rate end-to-end (ADR-044):
 //
 //   - MODEL NORMALIZATION: the payload carries "claude-3-5-sonnet-20241022"
@@ -65,15 +65,15 @@ func TestLiteLLM_WedgeE2E(t *testing.T) {
 	ctx := baseCtx
 	authCtx := auth.WithTenantID(baseCtx, tenantID)
 
-	// 1. Instantiate the anthropic_style recipe → one `tokens` meter, the
-	//    per-{model, token_type} rules, and the ai_api_pro plan.
+	// 1. Install the ai_models list's anthropic prices → one `tokens` meter,
+	//    the per-{model, token_type} prices, and the ai_api_pro plan.
 	registry, err := recipe.Load()
 	if err != nil {
 		t.Fatalf("load recipe registry: %v", err)
 	}
 	recipeSvc := recipe.NewService(db, recipe.NewPostgresStore(db), registry, pricingSvc)
-	if _, err := recipeSvc.Instantiate(ctx, tenantID, "anthropic_style", nil, recipe.InstantiateOptions{}); err != nil {
-		t.Fatalf("instantiate anthropic_style: %v", err)
+	if _, err := recipeSvc.Instantiate(ctx, tenantID, "ai_models", nil, recipe.InstantiateOptions{Providers: []string{"anthropic"}}); err != nil {
+		t.Fatalf("instantiate ai_models: %v", err)
 	}
 
 	// Find the recipe's plan (default code ai_api_pro).

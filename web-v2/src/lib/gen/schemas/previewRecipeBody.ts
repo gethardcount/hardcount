@@ -27,4 +27,11 @@ export type PreviewRecipeBody = {
      * refused with 422, naming the price.
      */
   overrides?: PreviewRecipeBodyOverrides;
+  /**
+     * The providers whose prices the plan gets, from the
+     * recipe's `providers`, such as `["anthropic"]`. Left out
+     * or empty, every provider's. A name the recipe does not
+     * list is refused with 422 (`param: providers`).
+     */
+  providers?: string[];
 };

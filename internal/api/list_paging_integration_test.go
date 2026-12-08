@@ -89,6 +89,7 @@ var listRoutesNotSeeded = map[string]string{
 	"/v1/invoices/{id}/disputes":                  "a dispute comes from Stripe",
 	"/v1/invoices/{id}/stripe-refunds":            "a refund made in Stripe comes from Stripe",
 	"/v1/customers/{id}/sent-emails":              "an email row is written by the email worker's flow, not by these requests",
+	"/v1/recipes":                                 "the catalog has one built-in list",
 }
 
 // unpagedSets are the notListRoutes that answer a set of rows in one
@@ -213,9 +214,10 @@ func TestListRoutes_OnePagingStyle(t *testing.T) {
 			"provider": "openai", "model": model, "token_type": "input", "unit_cost_cents": "0.0001",
 		}).want(t, 200, "provider cost")
 	}
-	for _, recipe := range []string{"anthropic_style", "openai_style"} {
-		call("POST", "/v1/recipes/"+recipe+"/instantiate", map[string]any{}).want(t, 201, "recipe "+recipe)
-	}
+	call("POST", "/v1/recipes/ai_models/instantiate", map[string]any{}).want(t, 201, "recipe ai_models")
+	// An earlier release's install of a list no longer shipped gives the
+	// instances list its second row.
+	seedBypass(t, db, `INSERT INTO recipe_instances (tenant_id, recipe_key, recipe_version) VALUES ($1, 'replicate_style', '7.0.0')`, tenantID)
 
 	// listRoutes maps every list route's pattern to a path the fixture fills.
 	listRoutes := map[string]string{
