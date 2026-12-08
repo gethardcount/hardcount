@@ -78,11 +78,9 @@ type PriceVersion struct {
 }
 
 // PricesAt returns the prices of meterID in force in a part that starts at
-// at, in claim order. Each price takes its latest version of the one in
-// force at the pin and the from_now versions from at or before at; one
-// whose version then is a removal takes no part. This is the part rule:
-// a version is in force when valid_from <= pin, or when it is from_now and
-// valid_from <= the part's start.
+// at, in claim order. Each price takes its latest from_now version with
+// ValidFrom at or before at, or else its version at the pin: the part rule.
+// A price whose version then is a removal is left out.
 func (pp PricesFromPin) PricesAt(meterID string, at time.Time) []PlanPrice {
 	byID := map[string]PriceVersion{}
 	for _, p := range pp.AtPin {

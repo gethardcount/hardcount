@@ -13,7 +13,8 @@ import (
 // The writes of one WritePricesLockedTx call apply from one instant: on a
 // used plan every new version takes the same valid_from, so no invoice
 // period sees part of the change; on a never-used plan each write replaces
-// its versions with one from '-infinity'.
+// its versions with one from '-infinity'. Each price comes back as the
+// version just written.
 func TestWritePricesLockedTx_OneInstantPerCall(t *testing.T) {
 	f := newPricingFixture(t, "One instant per call")
 	m := f.seedMeter(t, "tokens")
@@ -43,6 +44,15 @@ func TestWritePricesLockedTx_OneInstantPerCall(t *testing.T) {
 		})
 		if err != nil {
 			t.Fatal(err)
+		}
+		for _, p := range saved {
+			var newest string
+			if err := tx.QueryRowContext(f.ctx, `SELECT id FROM plan_price_versions WHERE price_id = $1 ORDER BY valid_from DESC LIMIT 1`, p.ID).Scan(&newest); err != nil {
+				t.Fatal(err)
+			}
+			if p.VersionID != newest {
+				t.Errorf("price %s came back as version %q, want the one written, %s", p.ID, p.VersionID, newest)
+			}
 		}
 		if err := tx.Commit(); err != nil {
 			t.Fatal(err)

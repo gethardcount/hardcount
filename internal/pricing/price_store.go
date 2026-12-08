@@ -467,6 +467,7 @@ func (s *PostgresStore) writeOneTx(ctx context.Context, tx *sql.Tx, tenantID, pl
 	out.Price = target.price
 	out.Price.PriceShape = shape
 	out.Price.UpdatedAt = v.createdAt
+	out.Price.VersionID = v.id
 	return out, nil
 }
 
@@ -575,7 +576,7 @@ func settleNeverUsedTx(ctx context.Context, tx *sql.Tx, planID string) error {
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE plan_price_versions v SET valid_from = '-infinity', from_now = false
 		FROM plan_prices p
-		WHERE p.id = v.price_id AND p.plan_id = $1 AND (v.valid_from <> '-infinity' OR v.from_now)`,
+		WHERE p.id = v.price_id AND p.plan_id = $1 AND v.valid_from <> '-infinity'`,
 		planID); err != nil {
 		return fmt.Errorf("put the prices of plan %s from the beginning of time: %w", planID, err)
 	}
@@ -671,6 +672,7 @@ func (s *PostgresStore) WritePricesTx(ctx context.Context, tx *sql.Tx, planID st
 		}
 		p.PriceShape = ch.Shape
 		p.UpdatedAt = v.createdAt
+		p.VersionID = v.id
 		byMeter[ch.MeterID] = append(byMeter[ch.MeterID], priceRow{price: p})
 		out = append(out, p)
 	}

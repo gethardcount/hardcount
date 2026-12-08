@@ -12,16 +12,16 @@ import (
 // counts inside the running period from its valid_from (ADR-130 §4,
 // amendment 2026-12-08). Plan A's calls go from 1¢ to 3¢ on the 10th, and
 // a meter the plan did not price, images, is priced at 5¢ from then. The
-// preview, the estimate over a window, customer usage, the live balance
-// and the invoice all bill calls in two lines, 20 × 1¢ and 30 × 3¢, and
-// images from the 10th only, 4 × 5¢. No write sets from_now yet, so the
+// preview, the estimate over a window, customer usage, the live balance,
+// the gate and the invoice all bill calls in two lines, 20 × 1¢ and 30 × 3¢,
+// and images from the 10th only, 4 × 5¢. No write sets from_now yet, so the
 // versions are written with SQL.
 //
 // Mutations: split no window, and calls bill 50¢ in one line and images
 // nothing; count a from_now version from the window start, and calls bill
 // 150¢ in one line and the 7 images before the 10th are billed.
 func TestFromNow_EveryReaderBillsEachPartAtItsVersion(t *testing.T) {
-	r := newLagRig(t)
+	r := newLagRigGranted(t, 10000)
 	change := lagP0.AddDate(0, 0, 9) // Apr 10
 	images := flowStr(r.must(http.MethodPost, "/v1/meters", lagP0, map[string]any{
 		"event_name": "images", "name": "Images", "unit": "images",
@@ -78,6 +78,7 @@ func TestFromNow_EveryReaderBillsEachPartAtItsVersion(t *testing.T) {
 	if live := r.liveUnbilled(at); usageCents != 130 || live != 130 {
 		t.Errorf("customer usage %d¢, live balance unbilled %d¢, want 130¢ each", usageCents, live)
 	}
+	gateOnTwoServers(r)("in the period", at, 10000-130)
 
 	var got []string
 	for _, l := range r.closePeriod(lagP0).lines {

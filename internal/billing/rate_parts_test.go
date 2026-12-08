@@ -50,7 +50,8 @@ func (e *eventReads) claim(meterID string, prices []domain.PlanPrice, iv usageIn
 		if ev.meter != meterID || ev.at.Before(iv.start) || !ev.at.Before(iv.end) {
 			continue
 		}
-		sums[claimOf(prices, ev.labels)] = sums[claimOf(prices, ev.labels)].Add(decimal.NewFromInt(ev.qty))
+		id := claimOf(prices, ev.labels).ID
+		sums[id] = sums[id].Add(decimal.NewFromInt(ev.qty))
 	}
 	var out []domain.ClaimedUsage
 	for _, p := range prices {
@@ -65,8 +66,8 @@ func (e *eventReads) claim(meterID string, prices []domain.PlanPrice, iv usageIn
 }
 
 // claimOf is the price of prices (in claim order) that takes an event with
-// labels, or "".
-func claimOf(prices []domain.PlanPrice, labels map[string]string) string {
+// labels, or the zero price.
+func claimOf(prices []domain.PlanPrice, labels map[string]string) domain.PlanPrice {
 	for _, p := range prices {
 		takes := true
 		for k, v := range p.DimensionMatch {
@@ -75,10 +76,10 @@ func claimOf(prices []domain.PlanPrice, labels map[string]string) string {
 			}
 		}
 		if takes {
-			return p.ID
+			return p
 		}
 	}
-	return ""
+	return domain.PlanPrice{}
 }
 
 // fixedPrices is a PriceSource that answers one PricesFromPin for every plan.
@@ -181,6 +182,31 @@ func TestRateParts_BillsEachVersionItsOwnUsage(t *testing.T) {
 			want:    []string{"m calls@1 x50 = 50 [1T00, 10T00)", "m2 other@5 x7 = 35 [1T00, 1T00)"},
 		},
 		{
+			name:    "a correction takes from the nearest earlier part first",
+			atPin:   []domain.PlanPrice{calls, other},
+			fromNow: []domain.PriceVersion{fromNow(calls, "v2", partsDay(10, 0), "2"), fromNow(calls, "v3", partsDay(20, 0), "3")},
+			events:  []partsEvent{{meter: "m", at: partsDay(5, 0), qty: 10}, {meter: "m", at: partsDay(15, 0), qty: 10}, {meter: "m", at: partsDay(25, 0), qty: -15}},
+			want:    []string{"m calls@1 x5 = 5 [1T00, 10T00)", "m2 other@5 x7 = 35 [1T00, 1T00)"},
+		},
+		{
+			name:    "a correction takes from an earlier part before a later one",
+			atPin:   []domain.PlanPrice{calls, other},
+			fromNow: []domain.PriceVersion{fromNow(calls, "v2", partsDay(10, 0), "2"), fromNow(calls, "v3", partsDay(20, 0), "3")},
+			events:  []partsEvent{{meter: "m", at: partsDay(5, 0), qty: 10}, {meter: "m", at: partsDay(15, 0), qty: -5}, {meter: "m", at: partsDay(25, 0), qty: 10}},
+			want:    []string{"m calls@1 x5 = 5 [1T00, 10T00)", "m calls@3 x10 = 30 [20T00, 1T00)", "m2 other@5 x7 = 35 [1T00, 1T00)"},
+		},
+		{
+			name:    "two prices changed at one instant split the window once",
+			atPin:   []domain.PlanPrice{images, calls, other},
+			fromNow: []domain.PriceVersion{fromNow(images, "i2", partsDay(10, 0), "6"), fromNow(calls, "v2", partsDay(10, 0), "2")},
+			events: []partsEvent{
+				{meter: "m", at: partsDay(5, 0), qty: 6, labels: map[string]string{"kind": "image"}}, {meter: "m", at: partsDay(5, 0), qty: 3},
+				{meter: "m", at: partsDay(20, 0), qty: 5, labels: map[string]string{"kind": "image"}}, {meter: "m", at: partsDay(20, 0), qty: 2},
+			},
+			want:      []string{"m images@4 x6 = 24 [1T00, 10T00)", "m images@6 x5 = 30 [10T00, 1T00)", "m calls@1 x3 = 3 [1T00, 10T00)", "m calls@2 x2 = 4 [10T00, 1T00)", "m2 other@5 x7 = 35 [1T00, 1T00)"},
+			wantReads: []string{"part m [1T00, 10T00)", "part m [10T00, 1T00)", "window m2 [1, 1)"},
+		},
+		{
 			name:    "below zero over the whole window: left out once, as without parts",
 			atPin:   []domain.PlanPrice{calls, other},
 			fromNow: []domain.PriceVersion{fromNow(calls, "v2", partsDay(10, 0), "2")},
@@ -266,8 +292,10 @@ func TestRateParts_BillsEachVersionItsOwnUsage(t *testing.T) {
 // generated months of from_now changes (rate edits, adds, removals and
 // adds back) and corrections: for each price, the quantity billed over its
 // own parts is max(0, its net), the net of the events it takes at their own
-// time; each version bills one line at its own rate, rounded once; and the
-// usage no price takes is the events no price in force at their time takes.
+// time; each version bills one line at its own rate, rounded once, dated
+// from the version's start to its price's next version, and with no part
+// below zero it bills its own events; and the usage no price takes is the
+// events no price in force at their time takes. No other bucket is billed.
 func TestRateParts_EachPriceBillsItsNet(t *testing.T) {
 	for seed := int64(0); seed < 500; seed++ {
 		rng := rand.New(rand.NewSource(seed))
@@ -321,12 +349,51 @@ func TestRateParts_EachPriceBillsItsNet(t *testing.T) {
 			domain.ClaimOrder(out)
 			return out
 		}
+		// Every version is on meter m, so each splits the window: the part of
+		// an instant is how many versions start at or before it.
+		partOf := func(t time.Time) int {
+			n := 0
+			for _, v := range versions {
+				if !v.ValidFrom.After(t) {
+					n++
+				}
+			}
+			return n
+		}
 		net := map[string]decimal.Decimal{}
+		byVersion := map[string]decimal.Decimal{}
+		belowZeroPart := map[string]bool{}
+		byPart := map[string]map[int]decimal.Decimal{}
 		for _, ev := range events {
 			prices := inForce(ev.at)
-			if len(prices) > 0 {
-				net[claimOf(prices, ev.labels)] = net[claimOf(prices, ev.labels)].Add(decimal.NewFromInt(ev.qty))
+			if len(prices) == 0 {
+				continue
 			}
+			p, q := claimOf(prices, ev.labels), decimal.NewFromInt(ev.qty)
+			net[p.ID] = net[p.ID].Add(q)
+			byVersion[p.VersionID] = byVersion[p.VersionID].Add(q)
+			if byPart[p.ID] == nil {
+				byPart[p.ID] = map[int]decimal.Decimal{}
+			}
+			byPart[p.ID][partOf(ev.at)] = byPart[p.ID][partOf(ev.at)].Add(q)
+		}
+		for id, parts := range byPart {
+			for _, q := range parts {
+				belowZeroPart[id] = belowZeroPart[id] || q.IsNegative()
+			}
+		}
+		// Each version's span: from its start (the pin's from the window
+		// start) to its price's next version, or the window's end.
+		span := map[string]usageInterval{}
+		for _, p := range append(slices.Clone(pin), newB) {
+			start, vid := partsDay(1, 0), p.VersionID
+			for _, v := range versions {
+				if v.ID == p.ID {
+					span[vid] = usageInterval{start, v.ValidFrom}
+					start, vid = v.ValidFrom, v.VersionID
+				}
+			}
+			span[vid] = usageInterval{start, time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)}
 		}
 
 		billed := map[string]decimal.Decimal{}
@@ -348,7 +415,23 @@ func TestRateParts_EachPriceBillsItsNet(t *testing.T) {
 			if err != nil || b.amount != want || b.agg.Quantity.IsNegative() {
 				t.Fatalf("seed %d: line %s: amount %d at quantity %s, want %d rounded once (%v)", seed, bucketText(b), b.amount, b.agg.Quantity, want, err)
 			}
+			if b.w.iv != span[b.price.VersionID] {
+				t.Fatalf("seed %d: line %s, want it dated %v", seed, bucketText(b), span[b.price.VersionID])
+			}
+			if !belowZeroPart[b.price.ID] && !b.agg.Quantity.Equal(byVersion[b.price.VersionID]) {
+				t.Fatalf("seed %d: line %s, want the %s its version took", seed, bucketText(b), byVersion[b.price.VersionID])
+			}
 			billed[b.price.ID] = billed[b.price.ID].Add(b.agg.Quantity)
+		}
+		for id := range billed {
+			if _, ok := net[id]; !ok {
+				t.Fatalf("seed %d: price %s billed, but took no event", seed, id)
+			}
+		}
+		for id, q := range leftOut {
+			if n, ok := net[id]; !ok || (id != "" && !n.IsNegative()) {
+				t.Fatalf("seed %d: %q left out as %s, but nets %s", seed, id, q, n)
+			}
 		}
 		for id, n := range net {
 			if id == "" {
@@ -364,5 +447,45 @@ func TestRateParts_EachPriceBillsItsNet(t *testing.T) {
 				t.Fatalf("seed %d: price %s nets %s and is left out as %s", seed, id, n, leftOut[id])
 			}
 		}
+	}
+}
+
+// TestRateParts_FinalBillReadsVersionsUntilTheCancel: a cancel's final bill
+// splits at a from_now version written before the cancel and reads none
+// written after it. The plan's pin reads up to the end of the subscription's
+// time on the plan (ratePin.until), so a meter first priced after the cancel
+// is not on the bill.
+//
+// Mutation: read every version to the period's end, and the meter priced on
+// the 20th is read: the cancel fails, since the mock has no such meter.
+func TestRateParts_FinalBillReadsVersionsUntilTheCancel(t *testing.T) {
+	ps, pe := partsDay(1, 0), time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
+	cancelAt := partsDay(15, 0)
+	pricing := callsPricing()
+	calls := pricing.prices["pln_1"][0]
+	calls.VersionID = "v1"
+	pricing.prices["pln_1"][0] = calls
+	pricing.fromNow = map[string][]domain.PriceVersion{"pln_1": {
+		fromNow(calls, "v2", partsDay(10, 0), "3"),
+		fromNow(partsPrice("prc_new", "n1", "mtr_new", nil, "5", 1), "n1", partsDay(20, 0), "5"),
+	}}
+	usage := &mockUsage{perInterval: map[string]int64{
+		mockIntervalKey("mtr_calls", ps, partsDay(10, 0)):       20,
+		mockIntervalKey("mtr_calls", partsDay(10, 0), cancelAt): 30,
+	}}
+	sub := domain.Subscription{ID: "sub_1", TenantID: "t1", CustomerID: "cus_1", Status: domain.SubscriptionActive,
+		PlanID: "pln_1", CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: &pe}
+	e := wireBaseTax(NewEngine(&mockSubs{subs: map[string]domain.Subscription{sub.ID: sub}}, usage, pricing, &mockInvoices{}, nil, &mockSettings{}, nil, nil, billingTestClock()))
+
+	lines, subtotal, err := e.buildCancelLineItems(context.Background(), sub, map[string]domain.Plan{"pln_1": pricing.plans["pln_1"]}, "USD", ps, cancelAt, unpricedUsage{}, netNegativeUsage{})
+	if err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	var got []string
+	for _, l := range lines {
+		got = append(got, fmt.Sprintf("%s x%d = %d [%s, %s)", l.NominalUnitAmountDecimal, l.Quantity, l.AmountCents, l.BillingPeriodStart.Format("2T15"), l.BillingPeriodEnd.Format("2T15")))
+	}
+	if want := []string{"1 x20 = 20 [1T00, 10T00)", "3 x30 = 90 [10T00, 15T00)"}; !slices.Equal(got, want) || subtotal != 110 {
+		t.Errorf("final bill = %q, subtotal %d; want %q, 110", got, subtotal, want)
 	}
 }

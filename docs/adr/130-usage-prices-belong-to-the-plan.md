@@ -574,9 +574,10 @@ lock with the rule tables.
   period's pin. Past periods are not priced at their own pins. Nothing
   bills from this read. (Amended 2026-10-26: each plan is priced at its pin
   of the current period, section 4. Amended 2026-12-08: a `from_now`
-  version inside the current period splits the window there, so usage
-  before the period start takes the pin's version and usage inside it the
-  version of its part; [amendment](#amendment-2026-12-08-a-price-version-can-count-from-now).)
+  version written after the current period's pin splits the window there.
+  Usage before the period start takes the pin's version, and usage inside
+  it the version of its part;
+  [amendment](#amendment-2026-12-08-a-price-version-can-count-from-now).)
 - Margin reads the explicit-window estimate and attributes revenue by the
   winning price's `dimension_match.model`.
 - The public cost dashboard reads the current period: exact.
@@ -1146,15 +1147,16 @@ period bills such a version. The write that marks one comes later, with
 its wire name; until then nothing sets the flag, and every bill is as
 before.
 
-- **Parts.** A `from_now` version splits the windows of its own meter at
-  its `valid_from`. Each span between two splits is a part. Other meters
-  keep their windows, their reads and their lines.
+- **Parts.** A `from_now` version written after the pin splits the windows
+  of its own meter at its `valid_from`. Each span between two splits is a
+  part. Other meters keep their windows, their reads and their lines. One
+  written at or before the pin is in force at the pin, as any version then.
 - **The part rule.** A part is priced by each price's latest version that
   is in force at the pin (`valid_from` <= pin, section 4 step 4), or is
   `from_now` with `valid_from` <= the part's start. Claim order (steps 5
   and 6) runs per part, so a price added from now takes its events from
-  then. A `next_period` version written in the period is in no part of it,
-  also beside a `from_now` one.
+  then. A `next_period` version written after the pin is in no part of the
+  period, also beside a `from_now` one.
 - **The meters of a plan** in a period are those with a price in force at
   the pin, and those a `from_now` version adds a price to before the
   subscription left the plan. A part in which the plan has no price on the
@@ -1172,7 +1174,8 @@ before.
 - **Every reader** goes through the one rater, so the period close, the
   cancel and final bills, the previews, the live balance and customer
   usage split alike. An estimate over a chosen window (section 10) applies
-  the rule at the current period's pin.
+  the rule at the current period's pin, with that period's `from_now`
+  versions.
 - **One snapshot.** A rating reads each plan once: the prices in force at
   its pin and every `from_now` version after it, up to the end of the
   subscription's last stretch on the plan in the period. A version written
@@ -1180,7 +1183,8 @@ before.
 - **A plan no one has used** puts every version from the beginning of time
   (section 5) and clears `from_now` there: such a version counts
   everywhere.
-- **Not yet:** the write itself, and the usage floor with parts. Ingest's
+- **Not yet:** the write itself, with its tie check against a price waiting
+  to be removed, and the usage floor with parts. Ingest's
   `billing_status` and the gate's marks do not follow a version's time yet.
   The close does not yet prove its prices against a `from_now` write that
   commits while it prices.

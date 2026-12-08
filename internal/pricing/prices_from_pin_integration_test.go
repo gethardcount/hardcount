@@ -106,12 +106,15 @@ func TestPostgresStore_PlanPricesFrom(t *testing.T) {
 		fromNow = append(fromNow, fmt.Sprintf("%s@%s removed=%v %s", v.ID, v.UnitAmountCents, v.Removed, v.ValidFrom.UTC().Format("Jan 2")))
 	}
 	if want := []string{all + "@3 removed=false Jun 3", x + "@0 removed=true Jun 4", "hc_prc_pfp3@2 removed=false Jun 5"}; !slices.Equal(fromNow, want) {
-		t.Errorf("from_now versions = %v, want %v", fromNow, want)
+		t.Fatalf("from_now versions = %v, want %v", fromNow, want)
 	}
-	for _, p := range append(slices.Clone(pp.AtPin), pp.FromNow[0].PlanPrice) {
-		if p.VersionID == "" {
-			t.Errorf("price %s has no version id", p.ID)
+	// Each version names its own row: an invoice bills one line per version.
+	seen := map[string]bool{}
+	for _, p := range append(slices.Clone(pp.AtPin), pp.FromNow[0].PlanPrice, pp.FromNow[2].PlanPrice) {
+		if p.VersionID == "" || seen[p.VersionID] {
+			t.Errorf("price %s has version id %q, want its own", p.ID, p.VersionID)
 		}
+		seen[p.VersionID] = true
 	}
 	for _, tc := range []struct {
 		at   time.Time
