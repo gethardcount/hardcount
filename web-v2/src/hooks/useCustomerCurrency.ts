@@ -59,12 +59,12 @@ export function useCustomerCurrency(customerId: string | undefined): CustomerCur
     plans: plans.data?.data,
     billingProfileCurrency: profile.data?.currency,
     invoices: overview.data?.recent_invoices,
-    workspaceDefault: settings.isSuccess ? settings.data.default_currency : undefined,
+    workspaceDefault: settings.data?.default_currency,
   }))
   if (currency) return { currency }
   // A read still loading may yet answer. Once none is, a failed one is why
   // there is no answer.
-  const failed = [...reads, settings].filter(q => q.isError)
+  const failed = [...reads, settings].filter(q => q.isError && q.data === undefined)
   if (failed.length === 0 || reads.some(q => q.isLoading)) return {}
   return {
     failure: {

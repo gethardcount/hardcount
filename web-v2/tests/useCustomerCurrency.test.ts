@@ -19,21 +19,24 @@ import type { CustomerCurrency } from '../src/lib/customerCurrency.ts'
 const CUSTOMER = 'hc_cus_1'
 
 // A currency code is the loaded settings; 'loading' leaves them out of the
-// cache, and 'failed' puts a failed read there.
-type SettingsRead = string | 'loading' | 'failed'
+// cache, 'failed' puts a failed read there, and 'refresh-failed' a read of
+// EUR whose refresh then failed.
+type SettingsRead = string | 'loading' | 'failed' | 'refresh-failed'
 
 interface Customer {
   profileCurrency?: string
   // The plan currency of the customer's one active subscription.
   planCurrency?: string
-  // Reads of the customer that failed.
-  failed?: 'profile'
+  // Reads of the customer that failed: the first load, or a refresh after
+  // profileCurrency loaded.
+  failed?: 'profile' | 'profile-refresh'
 }
 
 // What the hook answers: the currency, and whether it says a read failed.
 interface Answer { currency: CustomerCurrency | null; failed: boolean }
 
-// A read that failed, as the cache holds it once its retries ran out.
+// A read that failed, as the cache holds it once its retries ran out. Data
+// already in the cache stays, as after a failed refresh.
 // retryOnMount: false (in answer) keeps the hook from counting it as loading
 // again because it would refetch on mount.
 function fail(client: QueryClient, queryKey: QueryKey) {
@@ -52,9 +55,13 @@ async function answer(settings: SettingsRead, customer: Customer = {}): Promise<
   client.setQueryData(['plans'], { data: customer.planCurrency ? [{ id: 'pln_1', currency: customer.planCurrency }] : [] })
   if (customer.failed === 'profile') fail(client, ['customer-billing-profile', CUSTOMER])
   else client.setQueryData(['customer-billing-profile', CUSTOMER], customer.profileCurrency ? { currency: customer.profileCurrency } : null)
+  if (customer.failed === 'profile-refresh') fail(client, ['customer-billing-profile', CUSTOMER])
   client.setQueryData(['customer-overview', CUSTOMER], { recent_invoices: [] })
   if (settings === 'failed') fail(client, getGetTenantSettingsQueryKey())
-  else if (settings !== 'loading') client.setQueryData(getGetTenantSettingsQueryKey(), { default_currency: settings, timezone: 'UTC' })
+  else if (settings === 'refresh-failed') {
+    client.setQueryData(getGetTenantSettingsQueryKey(), { default_currency: 'EUR', timezone: 'UTC' })
+    fail(client, getGetTenantSettingsQueryKey())
+  } else if (settings !== 'loading') client.setQueryData(getGetTenantSettingsQueryKey(), { default_currency: settings, timezone: 'UTC' })
   // The probe prints the answer as JSON, and the test reads it back.
   function Probe() {
     const read = useCustomerCurrency(CUSTOMER)
@@ -96,6 +103,14 @@ test('a failed read that the answer needs is reported, not shown as an empty ans
   // The billing profile read failed: its currency would win, so nothing
   // after it can answer.
   assert.deepEqual(await answer('EUR', { failed: 'profile' }), { currency: null, failed: true })
+})
+
+// #1241: a failed refresh turned the figures on the customer page into "—"
+// and disabled New invoice, though the read still held what it loaded before.
+test('a failed refresh keeps the currency the read loaded before', async () => {
+  assert.deepEqual(await answer('USD', { profileCurrency: 'gbp', failed: 'profile-refresh' }),
+    { currency: { currency: 'GBP', source: 'billing_profile' }, failed: false })
+  assert.deepEqual(await answer('refresh-failed'), { currency: { currency: 'EUR', source: 'workspace' }, failed: false })
 })
 
 // A customer with 101 newer canceled subscriptions and one active read as
