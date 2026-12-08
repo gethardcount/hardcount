@@ -274,6 +274,8 @@ that the event will be billed.
 
 - Hardcount checks only the customer's current billing periods. Time after a
   period end whose invoice is not built yet is not checked.
+- An event timed at or after the moment Hardcount read the prices is not
+  checked either. An event can be at most 5 minutes ahead.
 - A later change can change the outcome either way: a plan set, moved or
   ended, or a price added.
 - The invoice is the final answer.

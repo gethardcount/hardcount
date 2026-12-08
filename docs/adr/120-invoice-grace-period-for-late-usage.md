@@ -1,7 +1,7 @@
 # ADR-120: A period's invoice is built after a grace period, and late usage after it is not billed automatically
 
 **Date:** 2026-10-14
-**Status:** Accepted (amended 2026-10-19: credit expiry no longer uses the grace; amended 2026-10-22: dunning's final pause and cancel wait for the grace; amended 2026-10-22: late usage after the invoice is flagged; amended 2026-11-10: a spend-threshold invoice bills usage up to one grace before it is built; amended 2026-11-29: pausing collection is removed; amended 2026-11-30: billing thresholds are removed, see the [amendment](#amendment-2026-11-30-no-spend-threshold-invoice)); amended by [ADR-130](130-usage-prices-belong-to-the-plan.md) (after_close reads the meter's aggregation, built in PR-2; an event's answer says what Hardcount found when it arrived, and one unbilled counter, built in PR-6 #1390; amended 2026-12-06: no scheduled cancel waits for the grace, see the [amendment](#amendment-2026-12-06-no-scheduled-cancel))
+**Status:** Accepted (amended 2026-10-19: credit expiry no longer uses the grace; amended 2026-10-22: dunning's final pause and cancel wait for the grace; amended 2026-10-22: late usage after the invoice is flagged; amended 2026-11-10: a spend-threshold invoice bills usage up to one grace before it is built; amended 2026-11-29: pausing collection is removed; amended 2026-11-30: billing thresholds are removed, see the [amendment](#amendment-2026-11-30-no-spend-threshold-invoice)); amended by [ADR-130](130-usage-prices-belong-to-the-plan.md) (after_close reads the meter's aggregation, built in PR-2; an event's answer says what Hardcount found when it arrived, and one unbilled counter, built in PR-6 #1390; amended 2026-12-06: no scheduled cancel waits for the grace, see the [amendment](#amendment-2026-12-06-no-scheduled-cancel); amended 2026-12-09: an event is checked against the prices at its own time, see the [amendment](#amendment-2026-12-09-an-event-is-checked-against-the-prices-at-its-own-time))
 
 **Amended by [ADR-130](130-usage-prices-belong-to-the-plan.md)**, decided 2026-10-23. Until each part is built, this ADR describes the code. In the after_close rule, "every bucket of the meter is sum or count" becomes "the meter's aggregation is sum or count", and the `last_ever` case goes (PR-2, built in #1376: no meter has a `last_ever` rule any more, so the bullet on it below no longer applies). "Prices its meter" is read from each current plan at its pin of the period: the period's start, or where the subscription first joined the plan in it (PR-4, amended in #1388). Since PR-6 review round 2 the before-the-period-start case no longer asks whether a plan prices the meter (see the amendment of 2026-10-27). Built in PR-6 (#1390), with D07 folded in: the answer that writes an event carries a `billing_status` (`after_close`, `no_price`, `not_on_plan`, `outside_subscription`) when Hardcount finds a reason it is not billed, as a snapshot of what Hardcount found then, not a promise; and `hardcount_usage_after_close_total{origin}` became `hardcount_usage_unbilled_total{reason, origin}` (see the amendment of 2026-10-27 below). Two stated exceptions to "a flag is never false" stay (see "Where a present status can be wrong" in that amendment): a price write whose transaction spans a period start and commits after the ingest read, and a subscription change that commits between the read and the write. The grace and the after_close flag stay.
 
@@ -447,7 +447,7 @@ not only when an item joined its plan in the period. Checked only against
 the current items, an event before a swap or a removal would be called
 `not_on_plan` although the close bills it. The prices of every plan of
 the period are read at their pins in the one statement that read their
-meters before (`pricing.PriceMatchesAt`), before the write. The read is
+meters before (`pricing.PricesFromPins`, which was `PriceMatchesAt`), before the write. The read is
 once per customer per request.
 
 **Which window an event is checked against** (review round 1). Inside a
@@ -464,7 +464,7 @@ because the cancel's final invoice ends there.
 
 **A pin still ahead draws no flag.** A price saved now is in force at a
 pin that has not passed: a trial end, for an event in the future skew
-read before it. So `PriceMatchesAt` also says whether each pin had passed
+read before it. So the ingest price read also says whether each pin had passed
 (a wall pin before the read's transaction start; a test-clock pin at or
 before the clock's time), and no flag is drawn from a price set whose pin
 is ahead.
@@ -630,3 +630,26 @@ A cancel scheduled for the period's end is removed (migration 00271), so no
 cancel waits for the grace: a cancel bills an ended period at once, as the
 immediate cancel always did. An event after a canceled subscription's end is
 still `outside_subscription`.
+
+## Amendment 2026-12-09: an event is checked against the prices at its own time
+
+A price version can count from now inside a running period (ADR-130,
+amendment 2026-12-08). So ingest checks an event against its plan's prices
+in force at the event's own time: the prices at the pin, changed by each
+`from_now` version up to the event. After a `from_now` removal of a
+meter's last price, an event of the meter is `not_on_plan`, as for a meter
+the plan never priced.
+
+**An event after the read is not checked.** An event at or after the moment
+ingest read the prices (the read's transaction start) gets no
+`billing_status`: a price saved from now can still bill it. A sender may
+stamp an event at most 5 minutes ahead, so this is that much at most.
+
+**Where a present status can be wrong** gains one case of the first kind:
+a `from_now` price write whose transaction started before the ingest read
+and commits after it, with an event between the two. It can make one
+`no_price` or `not_on_plan` flag wrong, as a write that spans a pin can.
+
+Each subscription's floor in the period follows the same parts (ADR-012,
+amendment 2026-12-09), and the windows ingest checks against are still the
+close's.

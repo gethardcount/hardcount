@@ -48,7 +48,10 @@ import (
 // Time at or after the current period's end is not checked (Later, no
 // billing_status): its own period's plans and pins are not known while the
 // current period's close has not run, and the close can be behind by more
-// than one period.
+// than one period. Time in the period at or after the price read
+// (OpenPeriod.ReadAt) is not checked either: a price saved from now is in
+// force from its save, so it can still take the event. A sender may stamp
+// an event at most 5 minutes ahead, so that is the most such time can be.
 //
 // If such an event's plan prices the meter but no price takes it, the close
 // logs its unpriced-usage WARN.
@@ -66,15 +69,19 @@ import (
 // LiteLLM door reads once per /spend request, so for it the gap is the
 // whole request.
 //
-// no_price holds for the same reason the close's price does: a period's
-// price set is fixed at its pin, and a price written later is in force from
-// its write (ADR-130 §4), after the pin. That needs the pin to have passed
-// when the prices are read. A pin still ahead can still get a price saved
-// now, so no flag is drawn from its prices (PriceSet.Ahead). The
-// one exception left is a price write whose transaction spans the pin and
-// commits after this read: then one no_price or not_on_plan flag can be
+// An event is checked against the prices in force at its own time
+// (PriceSet.at): those at its plan's pin, changed by each from_now version
+// saved up to the event (ADR-130, amendment 2026-12-08). no_price holds for
+// the same reason the close's price does. A price written after the read
+// takes effect from the next period, or from its save when it is from_now:
+// either way after every event the read checked. For the next period that
+// needs the pin to have passed when the prices are read. A pin still ahead can still get a price saved now,
+// so no flag is drawn from its prices (PriceSet.Ahead). The one exception
+// left is a price write whose transaction started before this read and
+// commits after it: it can span the pin, or save a from_now version before
+// an event the read checked. Then one no_price or not_on_plan flag can be
 // wrong. Closing it would take a lock on the plan on every ingest; it is
-// stated instead (ADR-120 amendment).
+// stated instead (ADR-120 amendments).
 //
 // A subscription's first period starts at the start of its first day
 // (ADR-012). So a subscription created later on the event's day can bill an
@@ -106,11 +113,13 @@ const (
 	// not bill the row.
 	AfterClose
 	// NoPrice: the time falls in an open period whose plan prices the meter
-	// at its pin, but no price of the plan takes the row's labels.
+	// then, but no price of the plan in force then takes the row's labels.
 	NoPrice
 	// Later: not checked. The row's time is at or after the current
 	// period's end, and the subscription goes on: a period not invoiced yet
-	// holds it, but its plans and prices are not known yet.
+	// holds it, but its plans and prices are not known yet. Or the time is
+	// in the period at or after the price read, where a price saved from now
+	// can still take the row.
 	Later
 	// InOpen: an open period's invoice counts it.
 	InOpen
