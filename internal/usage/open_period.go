@@ -49,7 +49,7 @@ import (
 // billing_status): its own period's plans and pins are not known while the
 // current period's close has not run, and the close can be behind by more
 // than one period. Time in the period at or after the price read
-// (OpenPeriod.ReadAt) is not checked either: a price saved from now is in
+// (OpenPeriod.ReadAt) is not checked either: a from_now price saved now is in
 // force from its save, so it can still take the event. A sender may stamp
 // an event at most 5 minutes ahead, so that is the most such time can be.
 //
@@ -75,8 +75,9 @@ import (
 // the same reason the close's price does. A price written after the read
 // takes effect from the next period, or from its save when it is from_now:
 // either way after every event the read checked. For the next period that
-// needs the pin to have passed when the prices are read. A pin still ahead can still get a price saved now,
-// so no flag is drawn from its prices (PriceSet.Ahead). The one exception
+// needs the pin to have passed when the prices are read. A pin still ahead
+// can still get a price saved now, so no flag is drawn from its prices
+// (PriceSet.Ahead). The one exception
 // left is a price write whose transaction started before this read and
 // commits after it: it can span the pin, or save a from_now version before
 // an event the read checked. Then one no_price or not_on_plan flag can be
@@ -118,7 +119,7 @@ const (
 	// Later: not checked. The row's time is at or after the current
 	// period's end, and the subscription goes on: a period not invoiced yet
 	// holds it, but its plans and prices are not known yet. Or the time is
-	// in the period at or after the price read, where a price saved from now
+	// in the period at or after the price read, where a from_now price saved now
 	// can still take the row.
 	Later
 	// InOpen: an open period's invoice counts it.
@@ -259,7 +260,7 @@ type OpenPeriod struct {
 	// Plans holds, by plan id, each plan's prices in the period.
 	Plans map[string]PriceSet
 	// ReadAt is when the prices were read. A row of the period at or after
-	// it is Later: a price saved from now can still take it.
+	// it is Later: a from_now price saved now can still take it.
 	ReadAt time.Time
 	// Stretches are the period's plan stretches, the ones the close bills
 	// by: a plan changed away from in the period keeps its stretch.
@@ -302,8 +303,8 @@ func OpenPeriodOf(sub domain.Subscription, stretches []Stretch, windows map[stri
 //   - no open period (p nil): Outside.
 //   - at >= End (the grace before End's invoice, or a close running late):
 //     Later, not checked. Never AfterClose: a later close bills it.
-//   - Start <= at < End, at or after ReadAt: Later, not checked. A price
-//     saved from now can still take the row.
+//   - Start <= at < End, at or after ReadAt: Later, not checked. A from_now
+//     price saved now can still take the row.
 //   - Start <= at < End: inPeriod.
 //   - at < Start, at or past the floor: AfterClose. That period was
 //     invoiced; what the current plans price does not change that.

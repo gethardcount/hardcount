@@ -277,8 +277,8 @@ func TestBillingStatus_NoPriceStaysTrueAfterAnEdit(t *testing.T) {
 
 // TestBillingStatus_NotCheckedAfterTheReadsClock: an event timed after the
 // moment Hardcount read the prices (a sender may stamp one up to 5 minutes
-// ahead) gets no billing_status: a price saved from now could still bill it
-// (ADR-130 §4, amendment 2026-12-08). One timed before is checked. The
+// ahead) gets no billing_status: a from_now price saved now could still bill
+// it (ADR-130 §4, amendment 2026-12-08). One timed before is checked. The
 // read's clock is the database's, so this test runs around the real now.
 //
 // Mutation check: check every event of the period → the event ahead is

@@ -987,9 +987,9 @@ func (e *Engine) commitPeriodClose(ctx context.Context, sub domain.Subscription,
 // It takes the plan's row FOR KEY SHARE after the subscription's row, which
 // the bill's compare-and-set locked. The price writer takes the plan's row
 // FOR UPDATE and locks no subscription row, so the two never wait on each
-// other in a cycle. Only sub's plan is read: a write's version takes effect
-// when it is saved, so only the plan of the stretch that reaches the bill's
-// end can get one that the bill should have priced.
+// other in a cycle. Only sub's plan is read: a subscription holds one plan.
+// A stretch on another plan, left by an earlier release's plan change, ended
+// before this release could save a from_now version on it.
 func (e *Engine) proveFromNowTx(ctx context.Context, tx *sql.Tx, sub domain.Subscription, read time.Time) error {
 	now, err := e.pricing.LatestFromNowTx(ctx, tx, sub.PlanID)
 	if err != nil {

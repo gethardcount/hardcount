@@ -642,7 +642,7 @@ the plan never priced.
 
 **An event after the read is not checked.** An event at or after the moment
 ingest read the prices (the read's transaction start) gets no
-`billing_status`: a price saved from now can still bill it. A sender may
+`billing_status`: a `from_now` price saved now can still bill it. A sender may
 stamp an event at most 5 minutes ahead, so this is that much at most.
 
 **Where a present status can be wrong** gains one case of the first kind:

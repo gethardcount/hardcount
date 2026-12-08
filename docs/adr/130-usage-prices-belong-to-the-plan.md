@@ -1192,8 +1192,8 @@ before.
   other.
 - **Ingest** (ADR-120, amendment 2026-12-09) answers an event by the prices
   in force at the event's own time. An event at or after the moment the
-  prices were read gets no `billing_status`: a price saved from now could
-  still bill it.
+  prices were read gets no `billing_status`: a `from_now` price saved now
+  could still bill it.
 - **The gate.** Each active subscription's mark carries its plan's latest
   `from_now` version, so a change shows on the next ask.
 - **Bills prove their prices.** The period close and a final bill read
