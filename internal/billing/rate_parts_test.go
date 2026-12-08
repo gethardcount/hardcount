@@ -495,57 +495,82 @@ func TestRateParts_FinalBillReadsVersionsUntilTheCancel(t *testing.T) {
 }
 
 // TestPeriodClose_PricesAgainAfterAFromNowWriteCommits: a from_now price
-// write that commits after the close read its prices, and before the close
-// commits, makes the commit answer ErrPeriodMoved (proveFromNowTx). The
-// next pass prices again and bills each part at its version. A cancel's
-// final bill proves the same when it writes.
+// write that commits just after a bill read its prices, before the bill
+// commits, makes the commit answer ErrPeriodMoved (proveFromNowTx). The next
+// pass of the close prices again and bills each part at its version. A
+// cancel's final bill is refused the same way. Both hold for a write that
+// prices a meter the plan did not, where the stale read bills nothing.
 //
-// Mutation: drop the proof from commitPeriodClose, and the invoice bills
-// all 50 calls at the old 1c, in one line. Drop it from writeFinalOnCancel,
-// and the final bill writes with no error.
+// Mutation:
+//   - drop the proof from commitPeriodClose, or read the plan's from_now
+//     versions after pricing: the edit bills all 50 calls at 1c;
+//   - prove only when the close has lines: the add bills nothing;
+//   - drop the proof from writeFinalOnCancel, prove only when it writes an
+//     invoice, or read the from_now versions after pricing: a final bill
+//     writes with no error.
 func TestPeriodClose_PricesAgainAfterAFromNowWriteCommits(t *testing.T) {
 	ps, pe := partsDay(1, 0), time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
-	pricing := callsPricing()
-	calls := pricing.prices["pln_1"][0]
+	calls := perUnit("prc_calls", "mtr_calls", 1)
 	calls.VersionID = "v1"
-	pricing.prices["pln_1"][0] = calls
-	v2 := fromNow(calls, "v2", partsDay(10, 0), "3")
-	pricing.racing = &v2
-	usage := &mockUsage{totals: map[string]int64{"mtr_calls": 50}, perInterval: map[string]int64{
-		mockIntervalKey("mtr_calls", ps, partsDay(10, 0)): 20,
-		mockIntervalKey("mtr_calls", partsDay(10, 0), pe): 30,
-	}}
-	subs := &mockSubs{subs: map[string]domain.Subscription{"sub_1": {
-		ID: "sub_1", TenantID: "t1", CustomerID: "cus_1", PlanID: "pln_1", Status: domain.SubscriptionActive,
-		CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: &pe, NextBillingAt: &pe,
-	}}, cycleUpdated: map[string]bool{}}
-	invoices := &mockInvoices{}
-	clk := clock.NewFake(pe.Add(time.Second))
-	e := wireBaseTax(NewEngine(subs, usage, pricing, invoices, nil, &mockSettings{}, nil, nil, clk))
+	seats := perUnit("prc_seats", "mtr_seats", 2)
+	cases := []struct {
+		name   string
+		atPin  []domain.PlanPrice
+		racing domain.PriceVersion
+		want   []string
+	}{
+		{"an edit", []domain.PlanPrice{calls}, fromNow(calls, "v2", partsDay(10, 0), "3"),
+			[]string{"1 x20 = 20 [1T00, 10T00)", "3 x30 = 90 [10T00, 1T00)"}},
+		{"an add on a meter the plan did not price", nil, fromNow(seats, "v3", partsDay(10, 0), "2"),
+			[]string{"2 x30 = 60 [10T00, 1T00)"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pricing := callsPricing()
+			pricing.meters["mtr_seats"] = domain.Meter{ID: "mtr_seats", Name: "Seats", Unit: "seats"}
+			pricing.prices["pln_1"] = tc.atPin
+			racing := tc.racing
+			pricing.racing = &racing
+			usage := &mockUsage{perInterval: map[string]int64{
+				mockIntervalKey("mtr_calls", ps, partsDay(10, 0)): 20,
+				mockIntervalKey("mtr_calls", partsDay(10, 0), pe): 30,
+				mockIntervalKey("mtr_calls", ps, pe):              50,
+				mockIntervalKey("mtr_seats", partsDay(10, 0), pe): 30,
+			}}
+			subs := &mockSubs{subs: map[string]domain.Subscription{"sub_1": {
+				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1", PlanID: "pln_1", Status: domain.SubscriptionActive,
+				CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: &pe, NextBillingAt: &pe,
+			}}, cycleUpdated: map[string]bool{}}
+			invoices := &mockInvoices{}
+			e := wireBaseTax(NewEngine(subs, usage, pricing, invoices, nil, &mockSettings{}, nil, nil, clock.NewFake(pe.Add(time.Second))))
+			ctx := postgres.WithLivemode(context.Background(), true)
 
-	if _, errs := e.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil); len(errs) > 0 {
-		t.Fatalf("run: %v", errs)
-	}
-	var got []string
-	for _, l := range invoices.lineItems {
-		got = append(got, fmt.Sprintf("%s x%d = %d [%s, %s)", l.NominalUnitAmountDecimal, l.Quantity, l.AmountCents, l.BillingPeriodStart.Format("2T15"), l.BillingPeriodEnd.Format("2T15")))
-	}
-	if want := []string{"1 x20 = 20 [1T00, 10T00)", "3 x30 = 90 [10T00, 1T00)"}; len(invoices.invoices) != 1 || !slices.Equal(got, want) {
-		t.Errorf("%d invoices with lines %q, want 1 with %q", len(invoices.invoices), got, want)
-	}
+			if _, errs := e.RunCycle(ctx, 50, nil); len(errs) > 0 {
+				t.Fatalf("run: %v", errs)
+			}
+			var got []string
+			for _, l := range invoices.lineItems {
+				got = append(got, fmt.Sprintf("%s x%d = %d [%s, %s)", l.NominalUnitAmountDecimal, l.Quantity, l.AmountCents, l.BillingPeriodStart.Format("2T15"), l.BillingPeriodEnd.Format("2T15")))
+			}
+			if len(invoices.invoices) != 1 || !slices.Equal(got, tc.want) {
+				t.Errorf("close: %d invoices with lines %q, want 1 with %q", len(invoices.invoices), got, tc.want)
+			}
 
-	// A final bill planned before the write is refused when it writes.
-	pricing.fromNow = nil
-	pricing.racing = &v2
-	ctx := postgres.WithLivemode(context.Background(), true)
-	cancel := domain.Subscription{ID: "sub_2", TenantID: "t1", CustomerID: "cus_1", PlanID: "pln_1", Status: domain.SubscriptionActive,
-		CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: &pe}
-	subs.subs[cancel.ID] = cancel
-	write, err := e.PlanCancelBill(ctx, cancel, partsDay(15, 0))
-	if err != nil {
-		t.Fatalf("plan the final bill: %v", err)
-	}
-	if _, _, err := write(ctx, nil, cancel); !errors.Is(err, subscription.ErrPeriodMoved) {
-		t.Errorf("final bill planned before the write: %v, want ErrPeriodMoved", err)
+			// A final bill planned before the write is refused when it writes.
+			pricing.fromNow = nil
+			pricing.racing = &racing
+			canceled := partsDay(15, 0)
+			cancel := domain.Subscription{ID: "sub_2", TenantID: "t1", CustomerID: "cus_1", PlanID: "pln_1", Status: domain.SubscriptionActive,
+				CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: &pe}
+			subs.subs[cancel.ID] = cancel
+			usage.perInterval[mockIntervalKey("mtr_calls", ps, canceled)] = 30
+			write, err := e.PlanCancelBill(ctx, cancel, canceled)
+			if err != nil {
+				t.Fatalf("plan the final bill: %v", err)
+			}
+			if _, _, err := write(ctx, nil, cancel); !errors.Is(err, subscription.ErrPeriodMoved) {
+				t.Errorf("final bill planned before the write: %v, want ErrPeriodMoved", err)
+			}
+		})
 	}
 }

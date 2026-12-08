@@ -41,7 +41,9 @@ func SnapshotOf(sub domain.Subscription) PeriodSnapshot {
 //     first;
 //   - a cancel finds the plan or billing intervals changed since it priced
 //     its final invoice;
-//   - a cancel finds the period now starts after the cancel's instant.
+//   - a cancel finds the period now starts after the cancel's instant;
+//   - a period close or a cancel's final invoice finds a from_now price
+//     version on its plan that it did not price (billing proveFromNowTx).
 //
 // The guard is the PeriodSnapshot match, not a check that the period only
 // moves forward (ADR-115).

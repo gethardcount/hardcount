@@ -1116,7 +1116,7 @@ func (a usageOpenPeriods) OpenPeriod(ctx context.Context, tenantID, customerID s
 			windows[meterID] = append(windows[meterID], usage.Window{PlanID: w.PlanID, From: w.From, To: w.To})
 		}
 	}
-	p, ok := usage.OpenPeriodOf(sub, stretches, windows, plans, read.ReadAt, period.BilledFrom)
+	p, ok := usage.OpenPeriodOf(sub, stretches, windows, plans, period.BilledFrom)
 	if !ok {
 		return nil, nil
 	}

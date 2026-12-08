@@ -85,10 +85,10 @@ type PriceStore interface {
 	// pin < valid_from < until.
 	PlanPricesFrom(ctx context.Context, tenantID, planID string, pin, until time.Time) (domain.PricesFromPin, error)
 	// LatestFromNow returns the valid_from of the plan's latest from_now
-	// version; LatestFromNowTx reads it on the caller's transaction, after
-	// it takes the plan's row FOR KEY SHARE.
-	LatestFromNow(ctx context.Context, tenantID, planID string) (time.Time, error)
-	LatestFromNowTx(ctx context.Context, tx *sql.Tx, planID string) (time.Time, error)
+	// version before until; LatestFromNowTx reads it on the caller's
+	// transaction, after it takes the plan's row FOR KEY SHARE.
+	LatestFromNow(ctx context.Context, tenantID, planID string, until time.Time) (time.Time, error)
+	LatestFromNowTx(ctx context.Context, tx *sql.Tx, planID string, until time.Time) (time.Time, error)
 	// LatestPricesTx returns every price of the plan, removed ones
 	// included, each with its latest version, on the caller's transaction.
 	LatestPricesTx(ctx context.Context, tx *sql.Tx, planID string) ([]domain.PlanPriceLatest, error)

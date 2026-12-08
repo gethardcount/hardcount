@@ -120,25 +120,30 @@ func scanPriceRows(rows *sql.Rows) ([]priceRow, error) {
 // < until, in valid_from order. With until at or before the pin, it is the
 // prices at the pin alone.
 func (s *PostgresStore) PlanPricesFrom(ctx context.Context, tenantID, planID string, pin, until time.Time) (domain.PricesFromPin, error) {
-	r, err := s.PricesFromPins(ctx, tenantID, []PlanPin{{PlanID: planID, At: pin, Until: until}})
+	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return domain.PricesFromPin{}, err
 	}
-	return r.Prices[0], nil
+	defer postgres.Rollback(tx)
+	r, err := pricesFromPinsTx(ctx, tx, []PlanPin{{PlanID: planID, At: pin, Until: until}})
+	if err != nil {
+		return domain.PricesFromPin{}, err
+	}
+	return r[0], nil
 }
 
 // LatestFromNow returns the valid_from of the plan's latest from_now
-// version, or the zero time when it has none. The period close and a final
-// bill read it before they price the plan, and again on their transaction
-// (LatestFromNowTx): a difference means a from_now write committed after
-// their price read.
-func (s *PostgresStore) LatestFromNow(ctx context.Context, tenantID, planID string) (time.Time, error) {
+// version before until, or the zero time when it has none. The period close
+// and a final bill read it before they price the plan, with until at their
+// end, and again on their transaction (LatestFromNowTx): a difference means
+// a from_now write they did not price committed after the first read.
+func (s *PostgresStore) LatestFromNow(ctx context.Context, tenantID, planID string, until time.Time) (time.Time, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return time.Time{}, err
 	}
 	defer postgres.Rollback(tx)
-	return latestFromNowTx(ctx, tx, planID)
+	return latestFromNowTx(ctx, tx, planID, until)
 }
 
 // LatestFromNowTx is LatestFromNow on the caller's transaction, after it
@@ -146,18 +151,18 @@ func (s *PostgresStore) LatestFromNow(ctx context.Context, tenantID, planID stri
 // progress, which holds the row FOR UPDATE (LockPlanTx), so the read sees
 // its version. And it holds off the next write until the caller commits, so
 // that write's version takes effect after the commit (nextVersionInstantTx).
-func (s *PostgresStore) LatestFromNowTx(ctx context.Context, tx *sql.Tx, planID string) (time.Time, error) {
+func (s *PostgresStore) LatestFromNowTx(ctx context.Context, tx *sql.Tx, planID string, until time.Time) (time.Time, error) {
 	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM plans WHERE id = $1 FOR KEY SHARE`, planID); err != nil {
 		return time.Time{}, fmt.Errorf("lock plan %s: %w", planID, err)
 	}
-	return latestFromNowTx(ctx, tx, planID)
+	return latestFromNowTx(ctx, tx, planID, until)
 }
 
-func latestFromNowTx(ctx context.Context, tx *sql.Tx, planID string) (time.Time, error) {
+func latestFromNowTx(ctx context.Context, tx *sql.Tx, planID string, until time.Time) (time.Time, error) {
 	var at sql.NullTime
 	if err := tx.QueryRowContext(ctx, `
 		SELECT max(v.valid_from) FROM plan_prices p JOIN plan_price_versions v ON v.price_id = p.id
-		WHERE p.plan_id = $1 AND v.from_now`, planID).Scan(&at); err != nil {
+		WHERE p.plan_id = $1 AND v.from_now AND v.valid_from < $2`, planID, until).Scan(&at); err != nil {
 		return time.Time{}, fmt.Errorf("read plan %s's latest from_now version: %w", planID, err)
 	}
 	return at.Time, nil
@@ -173,19 +178,34 @@ type PlanPin struct {
 // PinsRead is PricesFromPins's answer.
 type PinsRead struct {
 	// ReadAt is the read's clock: its transaction's start, now(). A pin
-	// before it had passed, so a price saved after the read is not in force
-	// at it. A version written after the read takes effect after ReadAt
-	// (nextVersionInstantTx).
+	// before it had passed: a price saved after the read takes effect at or
+	// after ReadAt (nextVersionInstantTx), so not at that pin.
 	ReadAt time.Time
 	// Prices holds each pin's prices (PlanPricesFrom), in pin order.
 	Prices []domain.PricesFromPin
 }
 
-// PricesFromPins is PlanPricesFrom for several pins in one snapshot. Usage
-// ingest reads every pin of a customer's open period with it, once per
-// request, before it writes.
+// PricesFromPins is PlanPricesFrom for several pins in one snapshot, with
+// the read's clock. Usage ingest reads every pin of a customer's open
+// period with it, once per request, before it writes.
 func (s *PostgresStore) PricesFromPins(ctx context.Context, tenantID string, pins []PlanPin) (PinsRead, error) {
-	out := PinsRead{Prices: make([]domain.PricesFromPin, len(pins))}
+	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
+	if err != nil {
+		return PinsRead{}, err
+	}
+	defer postgres.Rollback(tx)
+	var out PinsRead
+	if err := tx.QueryRowContext(ctx, `SELECT now()`).Scan(&out.ReadAt); err != nil {
+		return PinsRead{}, fmt.Errorf("read the clock: %w", err)
+	}
+	out.Prices, err = pricesFromPinsTx(ctx, tx, pins)
+	return out, err
+}
+
+// pricesFromPinsTx reads each pin's prices (PlanPricesFrom) on tx, in one
+// statement, so from one snapshot.
+func pricesFromPinsTx(ctx context.Context, tx *sql.Tx, pins []PlanPin) ([]domain.PricesFromPin, error) {
+	out := make([]domain.PricesFromPin, len(pins))
 	planIDs := make([]string, len(pins))
 	ats := make([]string, len(pins))
 	untils := make([]string, len(pins))
@@ -194,14 +214,6 @@ func (s *PostgresStore) PricesFromPins(ctx context.Context, tenantID string, pin
 		// Microseconds, truncated: what a timestamptz parameter carries.
 		ats[i] = p.At.UTC().Format("2006-01-02T15:04:05.999999Z07:00")
 		untils[i] = p.Until.UTC().Format("2006-01-02T15:04:05.999999Z07:00")
-	}
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return PinsRead{}, err
-	}
-	defer postgres.Rollback(tx)
-	if err := tx.QueryRowContext(ctx, `SELECT now()`).Scan(&out.ReadAt); err != nil {
-		return PinsRead{}, fmt.Errorf("read the clock: %w", err)
 	}
 	// The first branch is the version in force at the pin, with no
 	// from_now_at: a version on a plan no one has used is at '-infinity',
@@ -227,7 +239,7 @@ func (s *PostgresStore) PricesFromPins(ctx context.Context, tenantID string, pin
 		WHERE NOT (v.from_now_at IS NULL AND v.removed)
 		ORDER BY r.ord, v.from_now_at NULLS FIRST, p.id`, planIDs, ats, untils)
 	if err != nil {
-		return PinsRead{}, fmt.Errorf("read prices of plans: %w", err)
+		return nil, fmt.Errorf("read prices of plans: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
@@ -235,9 +247,9 @@ func (s *PostgresStore) PricesFromPins(ctx context.Context, tenantID string, pin
 		var ord int
 		r, err := scanPriceRow(rows, &fromNowAt, &ord)
 		if err != nil {
-			return PinsRead{}, fmt.Errorf("read prices of plans: %w", err)
+			return nil, fmt.Errorf("read prices of plans: %w", err)
 		}
-		pp := &out.Prices[ord-1]
+		pp := &out[ord-1]
 		if !fromNowAt.Valid {
 			pp.AtPin = append(pp.AtPin, r.price)
 			continue
@@ -245,10 +257,10 @@ func (s *PostgresStore) PricesFromPins(ctx context.Context, tenantID string, pin
 		pp.FromNow = append(pp.FromNow, domain.PriceVersion{PlanPrice: r.price, ValidFrom: fromNowAt.Time, Removed: r.removed})
 	}
 	if err := rows.Err(); err != nil {
-		return PinsRead{}, fmt.Errorf("read prices of plans: %w", err)
+		return nil, fmt.Errorf("read prices of plans: %w", err)
 	}
-	for i := range out.Prices {
-		domain.ClaimOrder(out.Prices[i].AtPin)
+	for i := range out {
+		domain.ClaimOrder(out[i].AtPin)
 	}
 	return out, nil
 }

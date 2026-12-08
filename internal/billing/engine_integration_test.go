@@ -74,12 +74,12 @@ func (a *pricingStoreAdapter) PlanPricesFrom(ctx context.Context, tenantID, plan
 	return a.store.PlanPricesFrom(ctx, tenantID, planID, pin, until)
 }
 
-func (a *pricingStoreAdapter) LatestFromNow(ctx context.Context, tenantID, planID string) (time.Time, error) {
-	return a.store.LatestFromNow(ctx, tenantID, planID)
+func (a *pricingStoreAdapter) LatestFromNow(ctx context.Context, tenantID, planID string, until time.Time) (time.Time, error) {
+	return a.store.LatestFromNow(ctx, tenantID, planID, until)
 }
 
-func (a *pricingStoreAdapter) LatestFromNowTx(ctx context.Context, tx *sql.Tx, planID string) (time.Time, error) {
-	return a.store.LatestFromNowTx(ctx, tx, planID)
+func (a *pricingStoreAdapter) LatestFromNowTx(ctx context.Context, tx *sql.Tx, planID string, until time.Time) (time.Time, error) {
+	return a.store.LatestFromNowTx(ctx, tx, planID, until)
 }
 
 // usageStoreAdapter wraps usage.PostgresStore to implement billing.UsageAggregator

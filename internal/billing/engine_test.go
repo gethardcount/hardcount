@@ -470,9 +470,9 @@ type mockPricing struct {
 	fromNow map[string][]domain.PriceVersion
 	// pricesErr, when set, is returned by PlanPricesFrom.
 	pricesErr error
-	// racing, when set, is a from_now version a price write commits after
-	// the first price read and before the first commit's proof
-	// (LatestFromNowTx): it joins fromNow then.
+	// racing, when set, is a from_now version a price write commits just
+	// after the first PlanPricesFrom read: it joins fromNow then, so that
+	// read misses it and every later read sees it.
 	racing *domain.PriceVersion
 }
 
@@ -521,22 +521,6 @@ func (m *mockPricing) PlanPricesFrom(_ context.Context, _, planID string, pin, u
 			pp.FromNow = append(pp.FromNow, v)
 		}
 	}
-	return pp, nil
-}
-
-// LatestFromNow is the latest ValidFrom of the plan's from_now versions.
-func (m *mockPricing) LatestFromNow(_ context.Context, _, planID string) (time.Time, error) {
-	var at time.Time
-	for _, v := range m.fromNow[planID] {
-		if v.ValidFrom.After(at) {
-			at = v.ValidFrom
-		}
-	}
-	return at, nil
-}
-
-// LatestFromNowTx is LatestFromNow, after the racing write commits.
-func (m *mockPricing) LatestFromNowTx(ctx context.Context, _ *sql.Tx, planID string) (time.Time, error) {
 	if v := m.racing; v != nil {
 		if m.fromNow == nil {
 			m.fromNow = map[string][]domain.PriceVersion{}
@@ -544,7 +528,24 @@ func (m *mockPricing) LatestFromNowTx(ctx context.Context, _ *sql.Tx, planID str
 		m.fromNow[planID] = append(m.fromNow[planID], *v)
 		m.racing = nil
 	}
-	return m.LatestFromNow(ctx, "", planID)
+	return pp, nil
+}
+
+// LatestFromNow is the latest ValidFrom before until of the plan's from_now
+// versions.
+func (m *mockPricing) LatestFromNow(_ context.Context, _, planID string, until time.Time) (time.Time, error) {
+	var at time.Time
+	for _, v := range m.fromNow[planID] {
+		if v.ValidFrom.After(at) && v.ValidFrom.Before(until) {
+			at = v.ValidFrom
+		}
+	}
+	return at, nil
+}
+
+// LatestFromNowTx is LatestFromNow.
+func (m *mockPricing) LatestFromNowTx(ctx context.Context, _ *sql.Tx, planID string, until time.Time) (time.Time, error) {
+	return m.LatestFromNow(ctx, "", planID, until)
 }
 
 // perUnit is a per_unit catch-all price of meterID at cents.

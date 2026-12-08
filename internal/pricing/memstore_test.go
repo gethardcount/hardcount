@@ -339,11 +339,11 @@ func (m *memStore) PlanPricesFrom(ctx context.Context, tenantID, planID string, 
 	return domain.PricesFromPin{AtPin: byPlan[planID]}, nil
 }
 
-func (m *memStore) LatestFromNow(context.Context, string, string) (time.Time, error) {
+func (m *memStore) LatestFromNow(context.Context, string, string, time.Time) (time.Time, error) {
 	return time.Time{}, nil
 }
 
-func (m *memStore) LatestFromNowTx(context.Context, *sql.Tx, string) (time.Time, error) {
+func (m *memStore) LatestFromNowTx(context.Context, *sql.Tx, string, time.Time) (time.Time, error) {
 	return time.Time{}, nil
 }
 

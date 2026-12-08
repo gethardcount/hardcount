@@ -313,11 +313,11 @@ type PricingReader interface {
 	// period close cannot mix versions inside one invoice.
 	PlanPricesFrom(ctx context.Context, tenantID, planID string, pin, until time.Time) (domain.PricesFromPin, error)
 	// LatestFromNow returns the valid_from of the plan's latest from_now
-	// version, or the zero time. LatestFromNowTx reads it on the caller's
-	// transaction after taking the plan's row FOR KEY SHARE, which waits for
-	// a price write in progress (proveFromNowTx).
-	LatestFromNow(ctx context.Context, tenantID, planID string) (time.Time, error)
-	LatestFromNowTx(ctx context.Context, tx *sql.Tx, planID string) (time.Time, error)
+	// version before until, or the zero time. LatestFromNowTx reads it on the
+	// caller's transaction after taking the plan's row FOR KEY SHARE, which
+	// waits for a price write in progress (proveFromNowTx).
+	LatestFromNow(ctx context.Context, tenantID, planID string, until time.Time) (time.Time, error)
+	LatestFromNowTx(ctx context.Context, tx *sql.Tx, planID string, until time.Time) (time.Time, error)
 }
 
 // InvoiceWriter creates invoices and line items.
@@ -790,21 +790,21 @@ func floorsOf(ends []domain.MeterCoverageEnd) usageFloors {
 
 // CoverageEnd is an interval of another subscription that ended inside a
 // window: its plan, when it started and ended, and its pin, the instant that
-// subscription's last period read the plan's prices at (pinsOf). The meters
-// the plan priced then are the ones that subscription billed, so they are
-// the meters the floor counts (MeterEnds).
+// subscription's last period read the plan's prices at (pinsOf). The floor
+// counts the meters that subscription billed, each up to where it stopped
+// (MeterEnds).
 type CoverageEnd struct {
 	PlanID                string
 	StartsAt, EndsAt, Pin time.Time
 }
 
-// MeterEnds returns, for each meter the interval's plan billed in its last
-// part, the instant the plan stopped billing it: prices is the plan's prices
-// from the pin to EndsAt (PlanPricesFrom). A meter priced at the end stops
-// at EndsAt. One whose last price was removed from now stops at that removal
-// (ADR-130 §4, amendment 2026-12-08), so a later subscription bills its
-// usage after it. One first priced from now inside the interval counts from
-// that change, like any other.
+// MeterEnds returns, for each meter the interval's plan billed, the end of
+// the meter's last part with a price: EndsAt, or the from_now removal of its
+// last price (ADR-130 §4, amendment 2026-12-08). prices is the plan's prices
+// from the pin to EndsAt (PlanPricesFrom). A meter with no priced part gets
+// none. So a meter first priced from now ends at EndsAt, and the next
+// subscription does not bill it again. A meter whose prices were all removed
+// from now ends at the removal, and the next subscription bills it after.
 func (c CoverageEnd) MeterEnds(prices domain.PricesFromPin) []domain.MeterCoverageEnd {
 	from := c.StartsAt
 	if c.Pin.After(from) {
@@ -904,9 +904,10 @@ func (e *Engine) hydrateSegmentPlans(ctx context.Context, sub domain.Subscriptio
 	return nil
 }
 
-// errPeriodMoved: billOnePeriod wrote NOTHING because its snapshot went stale —
-// another closer (a cancel, a sibling close) committed between this close's
-// read and its write (ADR-115).
+// errPeriodMoved: billOnePeriod wrote NOTHING because what it read went
+// stale between its read and its write: another closer (a cancel, a sibling
+// close) committed (ADR-115), or a from_now price write on its plan did
+// (proveFromNowTx).
 // billSubscription re-reads once and re-plans; a second miss leaves the sub
 // to the next fetch.
 var errPeriodMoved = errors.New("billing: period moved under this close — nothing written")
@@ -918,8 +919,8 @@ var errPeriodMoved = errors.New("billing: period moved under this close — noth
 //     It is the first statement, so a period close planned from a stale
 //     snapshot fails here, before any insert. One that waits on another
 //     period close's row lock re-checks against the row that one committed.
-//  2. Prove the plan's prices are the ones read (proveFromNowTx): fromNow is
-//     the plan's latest from_now version as read before pricing.
+//  2. Prove the plan's prices are the ones read (proveFromNowTx): fromNow was
+//     read before pricing.
 //  3. NextInvoiceNumberTx, after step 2, so a lost race uses up no number.
 //  4. CreateInvoiceWithLineItemsTx, then emitFinalizeAuditTx on the same
 //     transaction (ADR-090: the invoice and its audit row commit together).
@@ -934,7 +935,7 @@ var errPeriodMoved = errors.New("billing: period moved under this close — noth
 // a unique violation included, is returned as it is. Either way nothing is
 // written.
 func (e *Engine) commitPeriodClose(ctx context.Context, sub domain.Subscription, expected subscription.PeriodSnapshot,
-	periodStart, periodEnd, nextStart, nextEnd, fromNow time.Time,
+	periodStart, periodEnd, nextStart, nextEnd time.Time, fromNow fromNowRead,
 	inv domain.Invoice, lines []domain.InvoiceLineItem, belowZero netNegativeUsage) (domain.Invoice, error) {
 	var out domain.Invoice
 	err := e.subs.WithTenantTx(ctx, sub.TenantID, func(tx *sql.Tx) error {
@@ -969,7 +970,7 @@ func (e *Engine) commitPeriodClose(ctx context.Context, sub domain.Subscription,
 		return nil
 	})
 	if errors.Is(err, subscription.ErrPeriodMoved) {
-		slog.InfoContext(ctx, "billing period moved under this close — nothing written; re-reading",
+		slog.InfoContext(ctx, "billing period or plan prices moved under this close — nothing written; re-reading",
 			"subscription_id", sub.ID, "tenant_id", sub.TenantID,
 			"period_start", periodStart, "period_end", periodEnd)
 		return domain.Invoice{}, errPeriodMoved
@@ -977,25 +978,41 @@ func (e *Engine) commitPeriodClose(ctx context.Context, sub domain.Subscription,
 	return out, err
 }
 
+// fromNowRead is a bill's read of its plan's latest from_now version that
+// starts before until, the bill's end: at, or the zero time when none does.
+// A version from until on prices none of the bill.
+type fromNowRead struct{ at, until time.Time }
+
+// readFromNow reads sub's plan's latest from_now version before until. A
+// bill calls it before it reads any price, so a write it does not see
+// commits after that, and proveFromNowTx sees it.
+func (e *Engine) readFromNow(ctx context.Context, sub domain.Subscription, until time.Time) (fromNowRead, error) {
+	at, err := e.pricing.LatestFromNow(ctx, sub.TenantID, sub.PlanID, until)
+	return fromNowRead{at: at, until: until}, err
+}
+
 // proveFromNowTx answers subscription.ErrPeriodMoved when sub's plan has a
-// from_now version that was not there when the bill read its prices: read
-// is the plan's latest from_now version then (LatestFromNow). Without it, a
-// from_now price write that commits between the bill's price read and its
+// from_now version before the bill's end that read did not see. Without it,
+// a from_now price write that commits between the bill's price read and its
 // commit leaves the invoice billing the old price for usage after the
 // change. The caller prices again.
 //
 // It takes the plan's row FOR KEY SHARE after the subscription's row, which
 // the bill's compare-and-set locked. The price writer takes the plan's row
 // FOR UPDATE and locks no subscription row, so the two never wait on each
-// other in a cycle. Only sub's plan is read: a subscription holds one plan.
-// A stretch on another plan, left by an earlier release's plan change, ended
-// before this release could save a from_now version on it.
-func (e *Engine) proveFromNowTx(ctx context.Context, tx *sql.Tx, sub domain.Subscription, read time.Time) error {
-	now, err := e.pricing.LatestFromNowTx(ctx, tx, sub.PlanID)
+// other in a cycle. A move takes the old plan here and the new plan in a
+// later statement, not in one as ADR-130 §8 asks; no writer of plan content
+// holds two plans, so that makes no cycle either.
+//
+// Only sub's plan is read: a subscription holds one plan. A stretch on
+// another plan, left by an earlier release's plan change, ended before this
+// release could save a from_now version on it.
+func (e *Engine) proveFromNowTx(ctx context.Context, tx *sql.Tx, sub domain.Subscription, read fromNowRead) error {
+	now, err := e.pricing.LatestFromNowTx(ctx, tx, sub.PlanID, read.until)
 	if err != nil {
 		return err
 	}
-	if !now.Equal(read) {
+	if !now.Equal(read.at) {
 		return subscription.ErrPeriodMoved
 	}
 	return nil
@@ -1441,7 +1458,8 @@ func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusi
 // billSubscription returns cleanly while the sub is still due only when a
 // concurrent change raced it:
 //   - another writer (a period close or a cancel) committed its period first,
-//     twice in a row (errPeriodMoved);
+//     or a from_now price write on its plan committed, twice in a row
+//     (errPeriodMoved);
 //   - a cancel was rescheduled while it fired.
 //
 // The drain does not bill a sub twice in one run, so it reports the sub. It is
@@ -1806,8 +1824,9 @@ func (e *Engine) billNextPeriod(ctx context.Context, sub domain.Subscription, gr
 
 	invoiced, err := e.billOnePeriod(ctx, sub)
 	if errors.Is(err, errPeriodMoved) {
-		// Another writer (a period close or a cancel) committed between this
-		// period close's read and its write, and nothing was written (ADR-115).
+		// Another writer (a period close, a cancel, a from_now price write)
+		// committed between this period close's read and its write, and
+		// nothing was written (ADR-115).
 		return periodPass{moved: true}, nil
 	}
 	if err != nil {
@@ -2036,9 +2055,9 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	if err != nil {
 		return false, err
 	}
-	// The plan's latest from_now version, before pricing: the commit proves
-	// it unchanged (proveFromNowTx).
-	fromNow, err := e.pricing.LatestFromNow(ctx, sub.TenantID, sub.PlanID)
+	// Before pricing: the commit proves the plan's from_now versions
+	// unchanged (proveFromNowTx).
+	fromNow, err := e.readFromNow(ctx, sub, periodEnd)
 	if err != nil {
 		return false, err
 	}
@@ -2426,9 +2445,9 @@ type finalOnCancel struct {
 	taxApp          TaxApplication
 	now             time.Time
 	dueAt           time.Time
-	// fromNow is the plan's latest from_now version when the bill read its
-	// prices; the write proves it unchanged (proveFromNowTx).
-	fromNow time.Time
+	// fromNow was read before the bill priced; the write proves it unchanged
+	// (proveFromNowTx).
+	fromNow fromNowRead
 }
 
 // priceFinalOnCancel runs the guards of a cancel's final invoice and prices
@@ -2484,7 +2503,9 @@ func (e *Engine) priceFinalOnCancel(ctx context.Context, sub domain.Subscription
 	if err != nil {
 		return finalOnCancel{}, err
 	}
-	if p.fromNow, err = e.pricing.LatestFromNow(ctx, sub.TenantID, sub.PlanID); err != nil {
+	// Before pricing: the write proves the plan's from_now versions
+	// unchanged (proveFromNowTx).
+	if p.fromNow, err = e.readFromNow(ctx, sub, canceledAt); err != nil {
 		return finalOnCancel{}, err
 	}
 

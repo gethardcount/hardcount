@@ -99,8 +99,6 @@ func TestPinsOf_EachPlanAtItsFirstStretchInThePeriod(t *testing.T) {
 		pins := pinned(sub, rows, ps, pe)
 		at(t, pins, "pln_a", ps)
 		at(t, pins, "pln_b", change)
-		until(t, pins, "pln_a", change)
-		until(t, pins, "pln_b", pe)
 		// A read that ends before the change has no stretch on pln_b, which
 		// then reads at the period start; no window of that read is on it.
 		at(t, pinned(sub, rows, ps, split), "pln_b", ps)

@@ -123,10 +123,12 @@ func TestPostgresStore_PricesFromPinsAnswersEachPin(t *testing.T) {
 // LatestFromNowTx, the period close's proof (billing proveFromNowTx), waits
 // for a price write in progress and then reads its version: its FOR KEY
 // SHARE on the plan conflicts with the writer's FOR UPDATE (LockPlanTx).
-// While it holds the lock, the next writer waits.
+// While it holds the lock, the next writer waits. A version at or after
+// until is not counted: it prices none of the bill.
 //
 // Mutation: take the plan FOR SHARE in LockPlanTx, or drop the lock from
-// LatestFromNowTx, and the proof reads before the write commits.
+// LatestFromNowTx, and the proof reads without waiting. Count versions at
+// until, and the last read answers the version.
 func TestPostgresStore_LatestFromNowTxWaitsForAPriceWrite(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	store := pricing.NewPostgresStore(db)
@@ -141,11 +143,13 @@ func TestPostgresStore_LatestFromNowTxWaitsForAPriceWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := store.LatestFromNow(ctx, tenantID, plan.ID); err != nil || !got.IsZero() {
+	at := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	until := at.AddDate(0, 1, 0)
+	if got, err := store.LatestFromNow(ctx, tenantID, plan.ID, until); err != nil || !got.IsZero() {
 		t.Fatalf("no from_now version: %v, %v, want the zero time", got, err)
 	}
 
-	// A writer holds the plan and saves a from_now version, then commits.
+	// A writer holds the plan and saves a from_now version.
 	writer, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		t.Fatal(err)
@@ -154,27 +158,44 @@ func TestPostgresStore_LatestFromNowTxWaitsForAPriceWrite(t *testing.T) {
 	if _, err := store.LockPlanTx(ctx, writer, plan.ID); err != nil {
 		t.Fatal(err)
 	}
-	at := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 	if _, err := writer.ExecContext(ctx, `INSERT INTO plan_price_versions (tenant_id, price_id, valid_from, unit_amount_cents, from_now) VALUES ($1, $2, $3, 3, true)`, tenantID, prices[0].ID, at); err != nil {
 		t.Fatal(err)
 	}
-	committed := make(chan error, 1)
-	go func() {
-		time.Sleep(200 * time.Millisecond)
-		committed <- writer.Commit()
-	}()
 
+	// The proof waits on the plan's row; the writer commits once it does.
 	proof, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer postgres.Rollback(proof)
-	got, err := store.LatestFromNowTx(ctx, proof, plan.ID)
-	if err := <-committed; err != nil {
+	type read struct {
+		at  time.Time
+		err error
+	}
+	done := make(chan read, 1)
+	go func() {
+		got, err := store.LatestFromNowTx(ctx, proof, plan.ID, until)
+		done <- read{got, err}
+	}()
+	waiting := false
+	for deadline := time.Now().Add(10 * time.Second); !waiting && time.Now().Before(deadline); {
+		select {
+		case r := <-done:
+			t.Fatalf("the proof read %v (%v) while the write was open; want it to wait", r.at, r.err)
+		case <-time.After(20 * time.Millisecond):
+		}
+		if err := db.Pool.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !waiting {
+		t.Fatal("the proof never waited on the plan's row")
+	}
+	if err := writer.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if err != nil || !got.Equal(at) {
-		t.Errorf("proof during the write: %v, %v, want the version it saved, %v", got, err, at)
+	if r := <-done; r.err != nil || !r.at.Equal(at) {
+		t.Errorf("proof after the write: %v, %v, want the version it saved, %v", r.at, r.err, at)
 	}
 
 	// While the proof holds the plan, the next writer waits.
@@ -188,5 +209,10 @@ func TestPostgresStore_LatestFromNowTxWaitsForAPriceWrite(t *testing.T) {
 	}
 	if _, err := store.LockPlanTx(ctx, next, plan.ID); err == nil {
 		t.Errorf("a writer took the plan while the proof held it")
+	}
+
+	// A version at until is not before it.
+	if got, err := store.LatestFromNow(ctx, tenantID, plan.ID, at); err != nil || !got.IsZero() {
+		t.Errorf("until at the version: %v, %v, want the zero time", got, err)
 	}
 }

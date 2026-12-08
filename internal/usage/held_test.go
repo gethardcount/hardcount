@@ -89,7 +89,7 @@ func TestCountReleased(t *testing.T) {
 			for m := range plans[s.PlanID].ByMeter {
 				windows[m] = append(windows[m], Window{PlanID: s.PlanID, From: start, To: end})
 			}
-			if p, ok := OpenPeriodOf(*s, stretches, windows, plans, end, &started); ok {
+			if p, ok := OpenPeriodOf(*s, stretches, windows, plans, &started); ok {
 				period = &p
 			}
 		}
@@ -100,7 +100,7 @@ func TestCountReleased(t *testing.T) {
 		}
 	}
 	// A plan the caller could not supply prices nothing.
-	p, _ := OpenPeriodOf(active, []Stretch{{PlanID: "pln_tokens", From: start, To: end}}, nil, nil, end, &started)
+	p, _ := OpenPeriodOf(active, []Stretch{{PlanID: "pln_tokens", From: start, To: end}}, nil, nil, &started)
 	var got ReleaseResult
 	countReleased(&got, rows, &p)
 	if got != (ReleaseResult{NotOnPlan: 3, InOpenPeriod: 1, OutsideOpenPeriod: 1}) {
