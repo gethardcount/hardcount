@@ -553,11 +553,12 @@ func (h *exportsHandler) exportSubscriptions(w http.ResponseWriter, r *http.Requ
 // ---- Usage events ----
 
 // usageExportSpanTooLong reports whether from..to is longer than
-// usageExportMaxSpanDays days. It allows one hour more than that many 24-hour
-// days: a day with a daylight-saving change can last 25 hours, so 366 days in
-// the account's time zone can be 366 × 24 hours plus one.
+// usageExportMaxSpanDays days, allowing for clock changes. 366 days in the
+// account's time zone that hold two autumn clock changes and one spring one
+// last 366 × 24 hours plus one clock change: one hour in most zones, two in
+// Antarctica/Troll.
 func usageExportSpanTooLong(from, to time.Time) bool {
-	return to.Sub(from) > usageExportMaxSpanDays*24*time.Hour+time.Hour
+	return to.Sub(from) > usageExportMaxSpanDays*24*time.Hour+2*time.Hour
 }
 
 func (h *exportsHandler) exportUsageEvents(w http.ResponseWriter, r *http.Request) {

@@ -8,8 +8,9 @@ import (
 	"time"
 )
 
-// #1130: 366 days in New York that cross the fall-back to winter time last
-// 366 × 24 hours plus about one, and the export refused them.
+// #1130: these 366 days in New York hold two autumn clock changes and one
+// spring one, so they last 366 × 24 hours plus one hour, and the export
+// refused them.
 func TestUsageExportSpanTooLong_AllowsTheDaylightSavingHour(t *testing.T) {
 	ny, err := time.LoadLocation("America/New_York")
 	if err != nil {
