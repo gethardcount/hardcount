@@ -410,7 +410,13 @@ func (s *Service) updateOnce(ctx context.Context, tenantID, id string, input Upd
 	}
 	err = s.store.WithCustomerRulesLock(ctx, tenantID, id, func(tx *sql.Tx, locked domain.Customer) error {
 		next := locked
-		if name != "" {
+		// A new name is checked as create checks it. An unchanged one is not:
+		// a customer renamed before this check may have a longer one, and the
+		// dashboard sends the name with every save.
+		if name != "" && name != locked.DisplayName {
+			if err := domain.MaxLen("display_name", name, 255); err != nil {
+				return err
+			}
 			next.DisplayName = name
 		}
 		if email != "" {

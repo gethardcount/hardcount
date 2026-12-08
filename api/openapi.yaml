@@ -535,8 +535,7 @@ components:
           type: string
           description: |
             The name shown on invoices, emails and the dashboard. Create
-            refuses one longer than 255 characters; an update does not
-            check the length.
+            and update refuse a new one longer than 255 characters.
         email:
           type: string
           description: |
@@ -9210,8 +9209,8 @@ paths:
                   type: string
                   description: |
                     The new name. Spaces at the ends are trimmed. Empty or
-                    left out keeps the current name. Unlike create, the
-                    update does not check its length.
+                    left out keeps the current name. A new name is at most
+                    255 characters.
                 email:
                   type: string
                   description: |
@@ -9316,9 +9315,10 @@ paths:
         "422":
           description: |
             A field failed validation (`validation_error`, `param` names it):
-            an invalid `email` or CC entry, a CC entry equal to the email,
-            more than 10 CC entries, a new email that is on the CC list, or a
-            `status` other than `active` or `archived`. An unknown field, such
+            a new `display_name` over 255 characters, an invalid `email` or
+            CC entry, a CC entry equal to the email, more than 10 CC entries,
+            a new email that is on the CC list, or a `status` other than
+            `active` or `archived`. An unknown field, such
             as `external_id`, is refused the same way.
           content:
             application/json:
