@@ -62,7 +62,8 @@ func TestMeterUsageIntervals_WindowOpensAtTheFloor(t *testing.T) {
 // stops the closer.
 //
 // Mutation: floor m at every end, whatever the ended plan priced → m's
-// window starts at pln_none's end at 14:00.
+// window starts at pln_none's end at 14:00. Swallow the read error → the
+// first call returns no error.
 func TestLoadUsageFloors_MetersTheEndedPlanPriced(t *testing.T) {
 	d := time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC)
 	boom := errors.New("db down")

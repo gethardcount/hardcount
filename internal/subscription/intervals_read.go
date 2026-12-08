@@ -60,11 +60,12 @@ func (s *PostgresStore) ListPlanIntervalsTx(ctx context.Context, tx *sql.Tx, sub
 // open window (from, to), each with all its intervals. The billing engine
 // starts a subscription's usage window no earlier than such an end, for the
 // meters that interval's plan priced for its subscription
-// (billing.CoverageEnds, ADR-012 amendment). Usage is aggregated per customer
+// (billing.CoverageEnds; ADR-012 amendments of 2026-10-22 and 2026-12-08).
+// Usage is aggregated per customer
 // and meter, so without this, a subscription whose period was backdated to
 // midnight would bill the usage another subscription already billed that day.
 // The ends come from a cancel, and from a move to another plan that an
-// earlier release made. A zero-width row covered nothing.
+// earlier release made.
 //
 // All the intervals come back, not only those that ended in the window: the
 // billing engine reads the plans' prices at the instants that subscription

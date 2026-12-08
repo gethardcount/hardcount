@@ -1043,9 +1043,8 @@ type usagePriceReader interface {
 //   - how the close bills the period (billing.PeriodPlans): the plan
 //     stretches, from its billing intervals, and each plan's pin, the
 //     instant its prices are read for the period;
-//   - where the customer's earlier subscriptions stopped covering a plan in
-//     the period, and the pin each read that plan's prices at
-//     (billing.CoverageEnds).
+//   - where the customer's earlier subscriptions left a plan in the period,
+//     and the pin each read that plan's prices at (billing.CoverageEnds).
 //
 // Then, in one read, it reads each plan's prices at the plan's pin of the
 // period (ADR-130 §4), and each ended plan's prices at its pin. Each set of
@@ -1085,7 +1084,8 @@ func (a usageOpenPeriods) OpenPeriod(ctx context.Context, tenantID, customerID s
 	if err != nil {
 		return nil, fmt.Errorf("prices of the plans: %w", err)
 	}
-	// The ended plans' prices follow the period's own in the answer.
+	// PriceMatchesAt answers in pin order: the period's plans, then the ended
+	// plans.
 	var coverage []domain.MeterCoverageEnd
 	for i, c := range ended {
 		for _, pm := range prices[len(planIDs)+i].Matches {

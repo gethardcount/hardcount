@@ -793,11 +793,12 @@ type CoverageEnd struct {
 
 // CoverageEnds returns each interval of others, of non-zero width, that
 // ended inside the open window (from, to), with its pin. The pin is taken in
-// its subscription's current period, the one its final bill priced: a
-// customer's earlier subscription ends before a later one starts, and the
-// later one's first period starts at midnight that day, so an end inside the
-// later one's window falls in the earlier one's last period. A subscription
-// with no period never billed, so its ends count no meter.
+// its subscription's current period, the one its final bill priced. An
+// earlier subscription ends before a later one starts, and the later one's
+// first period starts at midnight that day, so an end inside the later one's
+// window falls in the earlier one's last period (ADR-012 amendment
+// 2026-12-08 names the one exception, a change of billing timezone). A
+// subscription with no period never billed, so it floors no meter.
 func CoverageEnds(others []domain.SubscriptionIntervals, from, to time.Time) []CoverageEnd {
 	var out []CoverageEnd
 	for _, o := range others {

@@ -75,13 +75,13 @@ so far is billed on a final invoice at the old plan's prices, paid from
 credit. A subscription on the new plan starts, named after it. Its
 first period runs from 00:00 today, in the billing timezone, to the 1st,
 and it bills usage from the move, so the usage before the move is billed
-once, on the final invoice. A meter only the new plan prices is billed from
-00:00 today. The answer is the customer, with `final_invoice_id` when the
+once, on the final invoice. A meter the old plan did not bill is billed
+from 00:00 today. The answer is the customer, with `final_invoice_id` when the
 old plan had usage to bill.
 
 The same route puts a customer with no plan on one. That plan bills their
-usage from 00:00 today, or from the end of a plan of theirs that ended
-today. A move to the plan the customer has changes nothing, even when that
+usage from 00:00 today, or, for the meters that plan billed, from the end
+of a plan of theirs that ended today. A move to the plan the customer has changes nothing, even when that
 plan is archived. A move is refused with `409 invalid_state` for an
 archived customer or an archived plan, and for a plan billed in another
 currency than the customer's billing profile; and with

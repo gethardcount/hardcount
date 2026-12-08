@@ -20,6 +20,9 @@ import (
 // release's plan change in the middle of a period left; the query has to tell
 // the endings that count from those that do not. Which meters an end counts
 // is the billing engine's (billing.CoverageEnds).
+//
+// Mutation: return only the rows that ended in the window → moved comes back
+// with 1 of its 2 rows.
 func TestListCustomerEndedCoverage(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -59,11 +62,12 @@ func TestListCustomerEndedCoverage(t *testing.T) {
 	cancel(cxl.ID, 7)
 
 	// Not counted: a subscription canceled before it ever started (it
-	// covered nothing); another customer's cancel; a cancel past the period
-	// end (sealed AT the period end, the window's bound); and, alone, a
+	// covered nothing); another customer's cancel; and a cancel past the
+	// period end (sealed AT the period end, the window's bound). zw's
 	// zero-width row (an earlier release's plan change onto planM on day 10,
-	// under a cancel backdated to day 8) or the still-open interval the plan
-	// change below leaves on planN.
+	// under a cancel backdated to day 8) and moved's still-open row on planN
+	// come back with their subscriptions, which count through another row;
+	// billing.CoverageEnds skips them.
 	//
 	// A subscription canceled before it ever started (a draft in earlier
 	// releases, or canceled by migration 00235) has no start, no period and
