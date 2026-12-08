@@ -77,6 +77,8 @@ export * from './createInvoicePreviewBodyPeriod';
 export * from './createMeterBody';
 export * from './createPlanBody';
 export * from './createPlanBodyStatus';
+export * from './createRecipePlanBody';
+export * from './createRecipePlanBodyOverrides';
 export * from './createUsageEventBatch422';
 export * from './createUsageEventBatchBodyItem';
 export * from './createUsageEventBatchBodyItemDimensions';

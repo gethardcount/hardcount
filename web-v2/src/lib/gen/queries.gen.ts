@@ -61,6 +61,7 @@ import type {
   CreateInvoicePreviewBody,
   CreateMeterBody,
   CreatePlanBody,
+  CreateRecipePlanBody,
   CreateUsageEventBatch422,
   CreateUsageEventBatchBodyItem,
   CreateUsageEventBody,
@@ -12145,6 +12146,93 @@ export const useInstantiateRecipe = <TError = InvalidBodyResponse | Unauthorized
         TContext
       > => {
       return useMutation(getInstantiateRecipeMutationOptions(options), queryClient);
+    }
+
+export const getCreateRecipePlanUrl = (key: string,) => {
+
+
+
+
+  return `/v1/recipes/${key}/plans`
+}
+
+/**
+ * Makes one more plan from the list, with its own name, code,
+ * currency, markup and providers: for a second tier, or for one
+ * customer on a negotiated rate. It takes the same choices as an
+ * install, in one transaction: it reuses the list's meters or creates
+ * them, creates the plan with the list's prices at the markup, and
+ * saves your provider costs as an install does. It writes no install
+ * record, so it works whether or not the list is installed.
+ *
+ * The plan follows the list as an installed plan does:
+ * `POST /v1/plans/{id}/update-prices/preview` previews it, and right
+ * after it is made that preview is up to date.
+ *
+ * Unlike an install, a `plan_code` another plan holds is refused, not
+ * changed, and nothing is made. Leave `plan_code` out only when no
+ * plan holds the list's default code.
+ * @summary Make another plan from a price list
+ */
+export const createRecipePlan = async (key: string,
+    createRecipePlanBody: CreateRecipePlanBody, options?: RequestInit): Promise<PlanDetail> => {
+
+  return orvalClient<PlanDetail>(getCreateRecipePlanUrl(key),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(createRecipePlanBody)
+  }
+);}
+
+
+
+
+
+export const getCreateRecipePlanMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createRecipePlan>>, TError,{key: string;data: CreateRecipePlanBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
+): UseMutationOptions<Awaited<ReturnType<typeof createRecipePlan>>, TError,{key: string;data: CreateRecipePlanBody}, TContext> => {
+
+const mutationKey = ['createRecipePlan'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createRecipePlan>>, {key: string;data: CreateRecipePlanBody}> = (props) => {
+          const {key,data} = props ?? {};
+
+          return  createRecipePlan(key,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateRecipePlanMutationResult = NonNullable<Awaited<ReturnType<typeof createRecipePlan>>>
+    export type CreateRecipePlanMutationBody = CreateRecipePlanBody
+    export type CreateRecipePlanMutationError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse
+
+    /**
+ * @summary Make another plan from a price list
+ */
+export const useCreateRecipePlan = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createRecipePlan>>, TError,{key: string;data: CreateRecipePlanBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createRecipePlan>>,
+        TError,
+        {key: string;data: CreateRecipePlanBody},
+        TContext
+      > => {
+      return useMutation(getCreateRecipePlanMutationOptions(options), queryClient);
     }
 
 export const getExportCustomersCsvUrl = (params?: ExportCustomersCsvParams,) => {

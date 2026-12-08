@@ -264,3 +264,11 @@ When the plan changes while one of these prices its final invoice, it
 prices once more on its own, as a cancel does; a second change answers
 `409` `concurrent_change` in its own words. It is not a deadlock or a lock
 wait.
+
+## Amendment 2026-12-08 (later): another plan from a price list converts
+
+`POST /v1/recipes/{key}/plans` makes another plan from a list. With
+`default_for_new_customers`, it writes the plan that had the role, as the
+install does, so it calls `respond.ConcurrentChangeAsConflict` too. The
+plan, its prices and record, the costs and its audit row are one
+transaction, so nothing is saved and sending it again is safe.

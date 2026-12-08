@@ -20,6 +20,7 @@ import type { PaymentMethod } from './gen/schemas/paymentMethod'
 import type { ListCreditBalancesBalance } from './gen/schemas/listCreditBalancesBalance'
 import type { RecipePreviewResult } from './gen/schemas/recipePreviewResult'
 import type { RecipeInstance } from './gen/schemas/recipeInstance'
+import type { CreateRecipePlanBody } from './gen/schemas/createRecipePlanBody'
 import type { PlanPriceList } from './gen/schemas/planPriceList'
 import type { UpdatePricesPreview } from './gen/schemas/updatePricesPreview'
 import type { ActivityLine } from './gen/schemas/activityLine'
@@ -467,6 +468,10 @@ export const api = {
     providers: data.providers,
     default_for_new_customers: data.default_for_new_customers,
   }),
+  // One more plan from a list, with the install's choices; a taken plan
+  // code is refused.
+  createRecipePlan: (key: string, body: CreateRecipePlanBody) =>
+    apiRequest<PlanDetail>('POST', `/recipes/${key}/plans`, body),
 
   // Update prices: the preview writes nothing; the update applies the
   // preview whose fingerprint it sends.

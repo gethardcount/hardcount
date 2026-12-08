@@ -38,6 +38,7 @@ func NewHandler(svc *Service) *Handler {
 //	GET    /{key}                      — get one recipe (registry only)
 //	POST   /{key}/preview              — render with overrides, no DB
 //	POST   /{key}/instantiate          — idempotent apply under one tx
+//	POST   /{key}/plans                — one more plan from the list
 //	GET    /instances                  — list installed recipes for tenant
 //
 // There is no uninstall. A recipe is an instantiation event, and the
@@ -53,6 +54,7 @@ func (h *Handler) Routes() chi.Router {
 	r.Get("/{key}", h.get)
 	r.Post("/{key}/preview", h.preview)
 	r.Post("/{key}/instantiate", h.instantiate)
+	r.Post("/{key}/plans", h.createPlan)
 	return r
 }
 
@@ -203,6 +205,40 @@ func (h *Handler) instantiate(w http.ResponseWriter, r *http.Request) {
 	// no-op deserves no record. Service.Instantiate declares that itself,
 	// with audit.MarkSkip on the branch where the badge exists.
 	respond.JSON(w, r, http.StatusCreated, inst)
+}
+
+// PlanRequest is the POST /{key}/plans body: the install's choices, for one
+// more plan. Providers left out takes every provider of the list; an empty
+// list is refused.
+type PlanRequest struct {
+	Overrides              map[string]jsontext.Value `json:"overrides"`
+	Providers              []string                  `json:"providers"`
+	DefaultForNewCustomers bool                      `json:"default_for_new_customers,omitempty"`
+}
+
+func (h *Handler) createPlan(w http.ResponseWriter, r *http.Request) {
+	var req PlanRequest
+	if !respond.DecodeStrict(w, r, &req) {
+		return
+	}
+	overrides, err := readOverrides(req.Overrides)
+	if err != nil {
+		respond.FromError(w, r, err, "recipe")
+		return
+	}
+	// The plan's audit row is written inside the service's transaction
+	// (ADR-090), and accounts for the request.
+	plan, err := h.svc.CreatePlan(r.Context(), auth.TenantID(r.Context()), chi.URLParam(r, "key"), overrides, PlanOptions{
+		Providers:              req.Providers,
+		DefaultForNewCustomers: req.DefaultForNewCustomers,
+	})
+	if err != nil {
+		// Taking the default role can lose a deadlock, as at install: 409,
+		// with nothing saved (ADR-136).
+		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "recipe")
+		return
+	}
+	respond.JSON(w, r, http.StatusCreated, plan)
 }
 
 // UpdatePricesRequest is the body of POST
