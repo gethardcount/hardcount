@@ -34,6 +34,12 @@ type PricingWriter interface {
 	// MakeDefaultTx gives a plan created on tx the default role, and returns
 	// the plan that lost it, nil when none had it.
 	MakeDefaultTx(ctx context.Context, tx *sql.Tx, planID string) (*domain.Plan, error)
+	// GetPlanTx, LatestPricesTx and PlanUsedTx read the plan an update
+	// shows: whether it exists, its prices with their latest versions, and
+	// whether it is used (ADR-130 §5).
+	GetPlanTx(ctx context.Context, tx *sql.Tx, id string) (domain.Plan, error)
+	LatestPricesTx(ctx context.Context, tx *sql.Tx, planID string) ([]domain.PlanPriceLatest, error)
+	PlanUsedTx(ctx context.Context, tx *sql.Tx, planID string) (bool, error)
 }
 
 // AuditEmitter is the narrow in-transaction audit seam (ADR-090).
@@ -46,16 +52,20 @@ type AuditEmitter interface {
 }
 
 // Service is the orchestrator for the recipes feature. It answers "list
-// recipes", "preview" and "instantiate" (idempotent apply). The entities a
-// recipe creates (meters, plans and their prices) live in the pricing
-// domain's store. This service carries one transaction across those writes
-// and the install record, so a recipe is either fully applied or not
-// applied at all. A recipe touches only the catalog (ADR-130 §15).
+// recipes", "preview", "instantiate" (idempotent apply) and the show of a
+// plan's update from its list. The entities a recipe creates (meters, plans
+// and their prices) live in the pricing domain's store, and the provider
+// costs it saves in the usage domain's. This service carries one
+// transaction across those writes and the install record, so a recipe is
+// either fully applied or not applied at all. A recipe creates only the
+// catalog (ADR-130 §15), and saves the account's provider costs, which
+// bill no one.
 type Service struct {
 	db          *postgres.DB
 	store       Store
 	registry    *Registry
 	pricing     PricingWriter
+	costs       CostWriter
 	auditLogger AuditEmitter
 }
 
@@ -66,12 +76,14 @@ func NewService(
 	store Store,
 	registry *Registry,
 	pricing PricingWriter,
+	costs CostWriter,
 ) *Service {
 	return &Service{
 		db:       db,
 		store:    store,
 		registry: registry,
 		pricing:  pricing,
+		costs:    costs,
 	}
 }
 
@@ -225,7 +237,8 @@ func (s *Service) Preview(_ context.Context, recipeKey string, providers []strin
 }
 
 // render looks up the recipe, keeps the providers named and renders it with
-// the overrides. It returns the recipe as listed too.
+// the overrides. It also returns the recipe with those providers as listed:
+// its prices at list rates.
 func (s *Service) render(recipeKey string, providers []string, overrides map[string]any) (domain.Recipe, domain.Recipe, error) {
 	r, ok := s.registry.Get(recipeKey)
 	if !ok {
@@ -239,7 +252,7 @@ func (s *Service) render(recipeKey string, providers []string, overrides map[str
 	if err != nil {
 		return domain.Recipe{}, domain.Recipe{}, errs.Invalid("overrides", err.Error())
 	}
-	return rendered, r, nil
+	return rendered, chosen, nil
 }
 
 // installKeys is the recipe's key, then the keys of the lists it replaces:
@@ -285,9 +298,10 @@ type InstantiateOptions struct {
 
 // Instantiate applies a recipe for tenantID in one transaction, in this
 // order: meters, each plan with its prices and its record, the default role
-// when asked (with an audit row for the plan that lost it), the instance
-// row, then the audit row. Any failure rolls back all of it, so partial state never
-// reaches the tenant. It writes only the catalog (ADR-130 §15). Apply is an
+// when asked (with an audit row for the plan that lost it), the provider
+// costs, the instance row, then the audit row. Any failure rolls back all
+// of it, so partial state never reaches the tenant. It creates only the
+// catalog (ADR-130 §15), and saves costs as saveListCostsTx does. Apply is an
 // idempotent event (ADR-085). A second call on an installed recipe is a
 // no-op that returns the existing instance. It never answers 409, and
 // never creates a second plan.
@@ -438,6 +452,14 @@ func (s *Service) Instantiate(
 		}
 	}
 
+	// Costs: the list's rates without the markup, for the providers taken,
+	// so the margin report has a cost for each priced call. A list holds one
+	// plan (parseRecipe).
+	costIDs, err := s.saveListCostsTx(ctx, tx, tenantID, r.Plans[0].Prices)
+	if err != nil {
+		return domain.RecipeInstance{}, fmt.Errorf("provider costs: %w", err)
+	}
+
 	inst, err := s.store.CreateTx(ctx, tx, domain.RecipeInstance{
 		TenantID:       tenantID,
 		RecipeKey:      recipeKey,
@@ -454,7 +476,7 @@ func (s *Service) Instantiate(
 	// installed objects and the record of what was installed commit or roll
 	// back together. Only the path that installed something writes it. The
 	// idempotent no-op above returns before here.
-	if err := s.emitInstantiated(ctx, tx, rendered, inst, opts.DefaultForNewCustomers); err != nil {
+	if err := s.emitInstantiated(ctx, tx, rendered, inst, costIDs, opts.DefaultForNewCustomers); err != nil {
 		return domain.RecipeInstance{}, err
 	}
 
@@ -478,8 +500,9 @@ func (s *Service) Instantiate(
 // instance row's created-object ids. Those ids include adopted meters
 // (ADR-085), because apply reconnects to an existing meter instead of
 // making a copy. So metadata holds the objects this apply wired, which
-// answers the question an auditor asks.
-func (s *Service) emitInstantiated(ctx context.Context, tx *sql.Tx, rendered domain.Recipe, inst domain.RecipeInstance, defaultForNewCustomers bool) error {
+// answers the question an auditor asks. It also lists the provider costs
+// the install saved: like its prices, they get no audit row of their own.
+func (s *Service) emitInstantiated(ctx context.Context, tx *sql.Tx, rendered domain.Recipe, inst domain.RecipeInstance, costIDs []string, defaultForNewCustomers bool) error {
 	if s.auditLogger == nil {
 		return nil
 	}
@@ -497,6 +520,9 @@ func (s *Service) emitInstantiated(ctx context.Context, tx *sql.Tx, rendered dom
 	}
 	if len(objs.PriceIDs) > 0 {
 		meta["price_ids"] = objs.PriceIDs
+	}
+	if len(costIDs) > 0 {
+		meta["provider_cost_ids"] = costIDs
 	}
 	if defaultForNewCustomers {
 		meta["default_for_new_customers"] = true

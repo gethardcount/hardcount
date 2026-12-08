@@ -15,6 +15,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/usage"
 )
 
 // recipeIntegrationFixture wires the real per-domain stores and services
@@ -25,6 +26,7 @@ type recipeIntegrationFixture struct {
 	svc        *Service
 	store      *PostgresStore
 	pricingSvc *pricing.Service
+	costs      *usage.PostgresStore
 }
 
 func newRecipeFixture(t *testing.T) *recipeIntegrationFixture {
@@ -36,12 +38,14 @@ func newRecipeFixture(t *testing.T) *recipeIntegrationFixture {
 	}
 	pricingSvc := pricing.NewService(pricing.NewPostgresStore(db))
 	store := NewPostgresStore(db)
-	svc := NewService(db, store, registry, pricingSvc)
+	costs := usage.NewPostgresStore(db)
+	svc := NewService(db, store, registry, pricingSvc, costs)
 	return &recipeIntegrationFixture{
 		db:         db,
 		svc:        svc,
 		store:      store,
 		pricingSvc: pricingSvc,
+		costs:      costs,
 	}
 }
 
@@ -129,26 +133,14 @@ func TestService_Instantiate_BuildsFullGraph(t *testing.T) {
 // inject a mid-graph failure so the rollback path is exercised against real
 // DB rows.
 type failingPricingWriter struct {
-	inner PricingWriter
+	PricingWriter
 }
 
-func (f *failingPricingWriter) CreateMeterTx(ctx context.Context, tx *sql.Tx, tenantID string, m domain.Meter) (domain.Meter, error) {
-	return f.inner.CreateMeterTx(ctx, tx, tenantID, m)
-}
-func (f *failingPricingWriter) GetMeterByEventNameTx(ctx context.Context, tx *sql.Tx, eventName string) (domain.Meter, error) {
-	return f.inner.GetMeterByEventNameTx(ctx, tx, eventName)
-}
 func (f *failingPricingWriter) CreatePlanWithPricesTx(ctx context.Context, tx *sql.Tx, tenantID string, p domain.Plan, prices []domain.PlanPrice) (domain.Plan, []domain.PlanPrice, error) {
-	if _, _, err := f.inner.CreatePlanWithPricesTx(ctx, tx, tenantID, p, prices); err != nil {
+	if _, _, err := f.PricingWriter.CreatePlanWithPricesTx(ctx, tx, tenantID, p, prices); err != nil {
 		return domain.Plan{}, nil, err
 	}
 	return domain.Plan{}, nil, errors.New("synthetic failure after the plan and its prices")
-}
-func (f *failingPricingWriter) PlanCodesTx(ctx context.Context, tx *sql.Tx) ([]string, error) {
-	return f.inner.PlanCodesTx(ctx, tx)
-}
-func (f *failingPricingWriter) MakeDefaultTx(ctx context.Context, tx *sql.Tx, planID string) (*domain.Plan, error) {
-	return f.inner.MakeDefaultTx(ctx, tx, planID)
 }
 
 // TestService_Instantiate_AtomicityRollback fails partway through the
@@ -160,12 +152,12 @@ func TestService_Instantiate_AtomicityRollback(t *testing.T) {
 	tenantID := testutil.CreateTestTenant(t, f.db, "atomicity rollback")
 	ctx := postgres.WithLivemode(context.Background(), false)
 
-	failing := &failingPricingWriter{inner: f.pricingSvc}
+	failing := &failingPricingWriter{PricingWriter: f.pricingSvc}
 	registry, err := Load()
 	if err != nil {
 		t.Fatalf("load registry: %v", err)
 	}
-	svc := NewService(f.db, NewPostgresStore(f.db), registry, failing)
+	svc := NewService(f.db, NewPostgresStore(f.db), registry, failing, f.costs)
 
 	_, err = svc.Instantiate(ctx, tenantID, "ai_models", nil, InstantiateOptions{})
 	if err == nil {

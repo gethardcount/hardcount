@@ -232,7 +232,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 		panic(fmt.Sprintf("load recipe registry: %v", err))
 	}
 	recipeStore := recipe.NewPostgresStore(db)
-	recipeSvc := recipe.NewService(db, recipeStore, recipeRegistry, pricingSvc)
+	recipeSvc := recipe.NewService(db, recipeStore, recipeRegistry, pricingSvc, usageStore)
 	recipeH := recipe.NewHandler(recipeSvc)
 
 	// One breaker for charges and the reconciler, across tenants, so both back

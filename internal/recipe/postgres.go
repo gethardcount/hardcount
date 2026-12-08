@@ -142,6 +142,31 @@ func (s *PostgresStore) CreatePlanRecordTx(ctx context.Context, tx *sql.Tx, rec 
 	return err
 }
 
+// GetPlanRecordTx implements Store on the caller's transaction.
+func (s *PostgresStore) GetPlanRecordTx(ctx context.Context, tx *sql.Tx, planID string) (domain.RecipePlanRecord, error) {
+	var (
+		rec                domain.RecipePlanRecord
+		providers, written []byte
+	)
+	err := tx.QueryRowContext(ctx, `
+		SELECT plan_id, tenant_id, recipe_key, recipe_version, markup_percent, to_json(providers), written_rates
+		FROM recipe_plans WHERE plan_id = $1
+	`, planID).Scan(&rec.PlanID, &rec.TenantID, &rec.RecipeKey, &rec.RecipeVersion, &rec.MarkupPercent, &providers, &written)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.RecipePlanRecord{}, errs.ErrNotFound
+	}
+	if err != nil {
+		return domain.RecipePlanRecord{}, err
+	}
+	if err := json.Unmarshal(providers, &rec.Providers); err != nil {
+		return domain.RecipePlanRecord{}, fmt.Errorf("record of plan %s: providers: %w", planID, err)
+	}
+	if err := json.Unmarshal(written, &rec.WrittenRates); err != nil {
+		return domain.RecipePlanRecord{}, fmt.Errorf("record of plan %s: written rates: %w", planID, err)
+	}
+	return rec, nil
+}
+
 // rowScanner is the Scan method that a QueryRowContext row and Rows share,
 // so the per-column scan code lives only in scanInstance.
 type rowScanner interface {

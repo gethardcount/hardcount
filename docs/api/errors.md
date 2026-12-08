@@ -157,6 +157,7 @@ first:
 |---|---|---|
 | `price_exists` | The plan already prices this meter with the same `dimension_match` | Change that price instead |
 | `price_conflict` | Another price on the plan and meter would take the same events with the same number of labels | Make one price more specific |
+| `plan_not_from_price_list` | An update-prices route on a plan no price list made, or made by a list this release no longer has | Change the plan's prices by hand |
 
 **Subscriptions**
 

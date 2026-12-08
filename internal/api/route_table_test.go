@@ -274,7 +274,7 @@ func TestRouteTable_ExemptionsStaySmall(t *testing.T) {
 	want := map[exemptReason]int{
 		reasonSystemEndpoint:     4, // /metrics: POST, PUT, PATCH, DELETE
 		reasonMachineIngest:      3, // usage events, their batch, the LiteLLM callback
-		reasonNonMutatingPreview: 2, // invoice create_preview, recipe preview
+		reasonNonMutatingPreview: 3, // invoice create_preview, recipe preview, a plan's update-prices preview
 		reasonWebhookOwned:       1, // Stripe
 	}
 	for reason, n := range want {

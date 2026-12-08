@@ -77,7 +77,7 @@ func TestService_Instantiate_ConcurrentInstall(t *testing.T) {
 					racerInst = inst
 				},
 			}
-			svc := NewService(f.db, NewPostgresStore(f.db), registry, racing)
+			svc := NewService(f.db, NewPostgresStore(f.db), registry, racing, f.costs)
 
 			counts := func() map[string]int {
 				out := map[string]int{}

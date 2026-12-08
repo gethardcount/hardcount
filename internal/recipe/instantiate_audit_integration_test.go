@@ -56,7 +56,7 @@ func TestRecipeInstantiate_AuditSharedFate(t *testing.T) {
 		if err != nil {
 			t.Fatalf("load registry: %v", err)
 		}
-		svc := NewService(f.db, NewPostgresStore(f.db), registry, f.pricingSvc)
+		svc := NewService(f.db, NewPostgresStore(f.db), registry, f.pricingSvc, f.costs)
 		svc.SetAuditLogger(failingRecipeEmitter{})
 
 		if _, err := svc.Instantiate(ctx, tenantID, "ai_models", nil, InstantiateOptions{}); err == nil {

@@ -3904,6 +3904,172 @@ components:
                   unit_amount_cents: "0.001"
         warnings: []
 
+    UpdatePricesPreview:
+      type: object
+      description: >-
+        The answer to `POST /v1/plans/{id}/update-prices/preview`: what
+        updating the plan from its price list would change, and what it
+        would leave alone. Nothing is written.
+      required: [plan_id, from, to, markup_percent_from, markup_percent, providers_from, providers, effective, prices, costs, fingerprint]
+      properties:
+        plan_id:
+          type: string
+          description: The plan.
+        from:
+          $ref: "#/components/schemas/PriceListVersion"
+          description: |
+            The list and version the plan last took. A plan made before
+            `ai_models` names the list it was made from, such as
+            `anthropic_style` 11.0.0.
+        to:
+          $ref: "#/components/schemas/PriceListVersion"
+          description: The list and version the plan would take.
+        markup_percent_from:
+          type: string
+          description: The markup the plan last took, as a decimal string.
+        markup_percent:
+          type: string
+          description: The markup the prices are compared at, as a decimal string.
+        providers_from:
+          type: array
+          items: { type: string }
+          description: The providers the plan last took.
+        providers:
+          type: array
+          items: { type: string }
+          description: The providers compared, in the list's order.
+        effective:
+          type: string
+          enum: [now, next_period]
+          description: |
+            When the price changes would count: `now` on a plan no customer
+            has used, `next_period` (each customer's next billing period) on
+            a used one, as for a price edited by hand.
+        prices:
+          type: object
+          description: The plan's prices that differ from the list, or that the list wrote and no longer has.
+          required: [changes, left_alone]
+          properties:
+            changes:
+              type: array
+              description: |
+                The prices the update would write, in the list's order:
+                `add`, a price the plan lacks; `rate`, a price whose rate
+                is the one the list last wrote and differs from the list's.
+              items:
+                $ref: "#/components/schemas/UpdatePricesPriceLine"
+            left_alone:
+              type: array
+              description: |
+                The prices the update would leave as they are:
+                - `edited`: you changed the rate the list last wrote, and
+                  the list's rate differs;
+                - `set_by_hand`: the list never wrote this price (you added
+                  it), and the list's rate differs;
+                - `removed`: you removed a price the list wrote;
+                - `gone_from_list`: the list wrote this price and no longer
+                  has it;
+                - `provider_not_taken`: the list's price of a provider not
+                  in `providers`;
+                - `ties`: the list's price would tie with another price of
+                  the plan (`ties_with`), as a hand add would (`409`
+                  `price_conflict`).
+              items:
+                $ref: "#/components/schemas/UpdatePricesPriceLine"
+        costs:
+          type: object
+          description: The account's provider costs that differ from the list's, for the providers compared.
+          required: [changes, left_alone]
+          properties:
+            changes:
+              type: array
+              description: |
+                The provider costs the update would save: `add`, a cost the
+                account lacks; `rate`, a cost whose rate is the one the
+                list last wrote and differs from the list's.
+              items:
+                $ref: "#/components/schemas/UpdatePricesCostLine"
+            left_alone:
+              type: array
+              description: |
+                The costs the update would leave as they are, where the
+                list's rate differs: `edited`, you changed the rate the list
+                last wrote; `set_by_hand`, the list never wrote this cost.
+              items:
+                $ref: "#/components/schemas/UpdatePricesCostLine"
+        fingerprint:
+          type: string
+          description: |
+            A SHA-256 hash, in hex, of everything else in this answer. It
+            changes when anything listed changes.
+    PriceListVersion:
+      type: object
+      description: A price list at one version.
+      required: [key, version]
+      properties:
+        key:
+          type: string
+          description: The list's key.
+        version:
+          type: string
+          description: The list's version.
+    UpdatePricesPriceLine:
+      type: object
+      description: One price of an update-prices preview.
+      required: [kind, meter_id, dimension_match]
+      properties:
+        kind:
+          type: string
+          enum: [add, rate, edited, set_by_hand, removed, gone_from_list, provider_not_taken, ties]
+          description: What the update does to the price, or why it leaves it alone (see `prices` in UpdatePricesPreview).
+        price_id:
+          type: string
+          description: The plan's price. Absent for a price the plan never had.
+        meter_id:
+          type: string
+          description: The meter the price is on.
+        provider:
+          type: string
+          description: The list's provider block of the price. Absent for `gone_from_list`.
+        dimension_match:
+          type: object
+          additionalProperties: { type: string }
+          description: The labels an event must carry for the price to take it.
+        unit_amount_cents:
+          type: string
+          description: The plan's rate from now on, as a decimal string. Absent when it has none.
+        list_unit_amount_cents:
+          type: string
+          description: |
+            The list's rate at `markup_percent`, as a decimal string. Absent
+            for `gone_from_list` and `provider_not_taken`.
+        ties_with:
+          type: string
+          description: For `ties`, the plan's price it would tie with.
+    UpdatePricesCostLine:
+      type: object
+      description: One provider cost of an update-prices preview, in US cents per token.
+      required: [kind, provider, model, token_type, list_unit_cost_cents]
+      properties:
+        kind:
+          type: string
+          enum: [add, rate, edited, set_by_hand]
+          description: What the update does to the cost, or why it leaves it alone (see `costs` in UpdatePricesPreview).
+        provider:
+          type: string
+          description: The provider, `anthropic` or `openai`.
+        model:
+          type: string
+          description: The model, from the price's `model` label.
+        token_type:
+          type: string
+          description: The kind of token, from the price's `token_type` label.
+        unit_cost_cents:
+          type: string
+          description: The account's cost now, as a decimal string. Absent when it has none.
+        list_unit_cost_cents:
+          type: string
+          description: The list's rate without the markup, as a decimal string.
     CustomerBillingProfileInput:
       type: object
       description: |
@@ -13850,6 +14016,186 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /v1/plans/{id}/update-prices/preview:
+    post:
+      tags: [Plans]
+      summary: Preview updating a plan from its price list
+      description: |
+        Shows what bringing a plan a price list made up to the list in this
+        release would change, at the plan's markup and providers or at the
+        ones you send. Nothing is written, and nothing goes to the audit
+        log. The body is optional.
+
+        A price is the list's while its rate is the one the list last wrote
+        for it. Prices are matched by meter and `dimension_match`. A price
+        you edited, added, removed or that ties with yours is listed and left
+        alone, as is one the list no longer has. A price change counts as a
+        price edited by hand does (`effective`).
+
+        Provider costs are compared the same way: for each model and token
+        type of the providers compared, the list's rate without the markup,
+        in USD, under the provider's name (`anthropic`, `openai`). Claude
+        Haiku 5.5 takes its price for prompts up to 100,000 tokens, since a
+        cost has no `context_tier`. A cost you set or changed is left alone.
+        With those costs, the margin report shows a margin of
+        markup ÷ (100 + markup): a markup of 30 reads as 23.08%. That needs
+        no cost typed only for calls made directly to Anthropic or OpenAI on
+        a USD plan: calls through Bedrock, Vertex AI or Azure carry another
+        provider name and get no cost from the list, so the report hides its
+        headline margin until you save their costs. A plan in EUR or GBP
+        takes the list's USD figures as amounts in its own currency, and the
+        report shows its headline margin on a USD plan only.
+      operationId: previewPlanPriceUpdate
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                markup_percent:
+                  description: |
+                    The markup to compare at, from 0 to 1000: a number, or a
+                    string holding one. Left out, the plan's own. A markup
+                    that gives a price more than 12 decimal places is refused
+                    with 422, naming the price.
+                  oneOf:
+                    - type: number
+                    - type: string
+                providers:
+                  type: array
+                  items:
+                    type: string
+                  description: |
+                    The providers to compare, from the list's `providers`,
+                    such as `["anthropic", "openai"]`. Left out, the plan's
+                    own. An empty array, or a name the list does not have, is
+                    refused with 422 (`param: providers`).
+            example:
+              markup_percent: 30
+      responses:
+        "200":
+          description: What the update would change and leave alone. The example shows a few lines of a plan made from `anthropic_style`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpdatePricesPreview"
+              example:
+                plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
+                from:
+                  key: anthropic_style
+                  version: 11.0.0
+                to:
+                  key: ai_models
+                  version: 1.0.0
+                markup_percent_from: "0"
+                markup_percent: "30"
+                providers_from: [anthropic]
+                providers: [anthropic]
+                effective: next_period
+                prices:
+                  changes:
+                    - kind: rate
+                      price_id: hc_prc_dajr672q3gpgqfoq5c2a
+                      meter_id: hc_mtr_dajr122q3gpgqfoq5c10
+                      provider: anthropic
+                      dimension_match:
+                        model: claude-opus-4.5
+                        token_type: input
+                      unit_amount_cents: "0.0005"
+                      list_unit_amount_cents: "0.00065"
+                    - kind: add
+                      meter_id: hc_mtr_dajr122q3gpgqfoq5c10
+                      provider: anthropic
+                      dimension_match:
+                        model: claude-fable-5.2
+                        token_type: input
+                      list_unit_amount_cents: "0.00104"
+                  left_alone:
+                    - kind: edited
+                      price_id: hc_prc_dajr672q3gpgqfoq5c2b
+                      meter_id: hc_mtr_dajr122q3gpgqfoq5c10
+                      provider: anthropic
+                      dimension_match:
+                        model: claude-opus-4.5
+                        token_type: output
+                      unit_amount_cents: "0.002"
+                      list_unit_amount_cents: "0.00325"
+                costs:
+                  changes:
+                    - kind: add
+                      provider: anthropic
+                      model: claude-fable-5.2
+                      token_type: input
+                      list_unit_cost_cents: "0.0008"
+                  left_alone:
+                    - kind: set_by_hand
+                      provider: anthropic
+                      model: claude-opus-4.5
+                      token_type: output
+                      unit_cost_cents: "0.002"
+                      list_unit_cost_cents: "0.0025"
+                fingerprint: 9f2c4a1e6b8d0f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: No such plan.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: invalid_request_error
+                  code: not_found
+                  message: plan not found
+                  request_id: req_dbjg652q3gpgqfoq5cd0
+        "409":
+          description: |
+            `plan_not_from_price_list`: no price list made the plan, or the
+            list that made it is not in this release.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: invalid_request_error
+                  code: plan_not_from_price_list
+                  message: This plan was not made from a price list, so there is nothing to update it from. Change its prices on the plan's page.
+                  request_id: req_dbjg652q3gpgqfoq5cd0
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "422":
+          description: |
+            The markup is not a number from 0 to 1000 or makes a price the
+            plan cannot hold, a provider is not one of the list's, or the
+            body has an unknown field (`validation_error`, `param` is
+            `markup_percent`, `providers` or the field).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: invalid_request_error
+                  code: validation_error
+                  message: must be from 0 to 1000
+                  request_id: req_dbjg652q3gpgqfoq5cd0
+                  param: markup_percent
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /v1/subscriptions:
     get:
       tags: [Subscriptions]
@@ -21065,6 +21411,11 @@ paths:
         installs nothing. A retry returns the first install, or, for another
         recipe, reuses the meter it made. An install is written to the audit
         log; a repeat that installs nothing is not. The body is optional.
+
+        An install also saves your provider costs for the providers taken:
+        the list's rates without the markup, as
+        `POST /v1/plans/{id}/update-prices/preview` describes. A cost you
+        already have is left alone.
       operationId: instantiateRecipe
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"

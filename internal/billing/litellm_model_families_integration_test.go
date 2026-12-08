@@ -65,7 +65,7 @@ func newRecipeTenant(t *testing.T, db *postgres.DB, name string) *recipeTenant {
 	if err != nil {
 		t.Fatalf("load recipes: %v", err)
 	}
-	recipeSvc := recipe.NewService(db, recipe.NewPostgresStore(db), registry, pricingSvc)
+	recipeSvc := recipe.NewService(db, recipe.NewPostgresStore(db), registry, pricingSvc, usageStore)
 	if _, err := recipeSvc.Instantiate(ctx, tenantID, "ai_models", nil, recipe.InstantiateOptions{Providers: []string{"anthropic"}}); err != nil {
 		t.Fatalf("instantiate ai_models: %v", err)
 	}
@@ -342,12 +342,14 @@ func TestLiteLLM_DatedNameBillsAtItsModelsPrice(t *testing.T) {
 }
 
 // TestLiteLLM_ProviderCostIsPerModelName pins what the docs say about
-// provider costs. A cost names one model: a cost saved for an older model,
-// claude-opus-5, does not cover Opus 5.5 calls, which arrive as
-// claude-opus-5.5, so those calls have no cost and the period's margin is
-// not measured for them. A cost saved for claude-opus-5.5 covers the calls
-// that arrive after it, never earlier ones. And provider costs have no
-// context_tier: one Haiku 5.5 cost is stamped on both prompt tiers.
+// provider costs. A cost names one model: the install's cost for an older
+// model, claude-opus-5, does not cover Opus 5.5 calls, which arrive as
+// claude-opus-5.5, so once Opus 5.5's cost is deleted those calls have no
+// cost and the period's margin is not measured for them. A cost saved for
+// claude-opus-5.5 covers the calls that arrive after it, never earlier
+// ones. And provider costs have no context_tier: the install's one Haiku
+// 5.5 cost, its price for prompts up to 100,000 tokens, is stamped on both
+// prompt tiers.
 func TestLiteLLM_ProviderCostIsPerModelName(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	rt := newRecipeTenant(t, db, "Provider Cost Corp")
@@ -379,9 +381,18 @@ func TestLiteLLM_ProviderCostIsPerModelName(t *testing.T) {
 		return n
 	}
 
-	// Costs saved for the older model only.
-	saveCost("claude-opus-5", "input", "0.0004")
-	saveCost("claude-opus-5", "output", "0.002")
+	// The install saved claude-opus-5's costs; Opus 5.5's are deleted.
+	rates, err := rt.usageStore.ListProviderCostRates(rt.ctx, rt.tenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rates {
+		if r.Model == "claude-opus-5.5" {
+			if err := rt.usageStore.DeleteProviderCostRate(rt.ctx, rt.tenantID, r.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	rt.spend("pc_opus55_before", "claude-opus-5-5", 1_000_000, 0, 100_000)
 	for _, e := range events("claude-opus-5-5") {
 		if e.ProviderCostMicros != nil || e.ProviderCostSource != "" {
@@ -405,9 +416,8 @@ func TestLiteLLM_ProviderCostIsPerModelName(t *testing.T) {
 		t.Errorf("unresolved events = %d, want still 2: a cost applies only to events that arrive after it", n)
 	}
 
-	// One Haiku 5.5 cost, the standard tier's, is stamped on a long prompt
-	// too, which bills at the higher price.
-	saveCost("claude-haiku-5.5", "input", "0.00001")
+	// The install's one Haiku 5.5 cost, the standard tier's, is stamped on
+	// a long prompt too, which bills at the higher price.
 	rt.spend("pc_haiku_long", "claude-haiku-5-5", 200_000, 0, 0)
 	for _, e := range events("claude-haiku-5-5") {
 		if e.Dimensions["token_type"] != "input" {

@@ -140,6 +140,59 @@ func (s *PostgresStore) UpsertProviderCostRateAudited(
 	return r, nil
 }
 
+// ProviderCostRatesTx returns the costs the caller's transaction sees (its
+// account's, in its mode), each with the rate a price list last wrote for
+// it.
+func (s *PostgresStore) ProviderCostRatesTx(ctx context.Context, tx *sql.Tx) ([]domain.ProviderCostRate, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT id, tenant_id, provider, model, token_type, unit_cost_cents, currency, created_at, updated_at, list_unit_cost_cents
+		FROM provider_cost_rates
+		ORDER BY provider, model, token_type
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("read provider costs: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []domain.ProviderCostRate
+	for rows.Next() {
+		var r domain.ProviderCostRate
+		if err := rows.Scan(&r.ID, &r.TenantID, &r.Provider, &r.Model, &r.TokenType,
+			&r.UnitCostCents, &r.Currency, &r.CreatedAt, &r.UpdatedAt, &r.ListUnitCostCents); err != nil {
+			return nil, fmt.Errorf("read provider costs: %w", err)
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// SaveListCostTx saves the rate a price list gives a cost, in USD, on the
+// caller's transaction, and records it as the rate the list last wrote. It
+// writes a cost that is missing, or one that is still the list's: its rate
+// equals the rate the list last wrote. It leaves a person's cost alone,
+// even one saved by a request that committed after the caller read the
+// costs, and then returns false.
+func (s *PostgresStore) SaveListCostTx(ctx context.Context, tx *sql.Tx, tenantID string, c domain.ProviderCostRate) (domain.ProviderCostRate, bool, error) {
+	err := tx.QueryRowContext(ctx, `
+		INSERT INTO provider_cost_rates (tenant_id, provider, model, token_type, unit_cost_cents, currency, list_unit_cost_cents)
+		VALUES ($1, $2, $3, $4, $5, 'USD', $5)
+		ON CONFLICT (tenant_id, livemode, provider, model, token_type)
+		DO UPDATE SET unit_cost_cents = EXCLUDED.unit_cost_cents,
+		              list_unit_cost_cents = EXCLUDED.unit_cost_cents,
+		              updated_at = now()
+		WHERE provider_cost_rates.unit_cost_cents = provider_cost_rates.list_unit_cost_cents
+		RETURNING id, tenant_id, provider, model, token_type, unit_cost_cents, currency, created_at, updated_at, list_unit_cost_cents
+	`, tenantID, c.Provider, c.Model, c.TokenType, c.UnitCostCents,
+	).Scan(&c.ID, &c.TenantID, &c.Provider, &c.Model, &c.TokenType,
+		&c.UnitCostCents, &c.Currency, &c.CreatedAt, &c.UpdatedAt, &c.ListUnitCostCents)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.ProviderCostRate{}, false, nil
+	}
+	if err != nil {
+		return domain.ProviderCostRate{}, false, fmt.Errorf("save provider cost %s / %s (%s): %w", c.Provider, c.Model, c.TokenType, err)
+	}
+	return c, true, nil
+}
+
 // DeleteProviderCostRate removes a rate row. Stamped events keep their
 // snapshot (documented — deletion never rewrites history).
 func (s *PostgresStore) DeleteProviderCostRate(ctx context.Context, tenantID, id string) error {

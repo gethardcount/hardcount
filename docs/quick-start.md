@@ -113,7 +113,8 @@ says what went wrong. So a finished run means each step below worked. The IDs (t
    each Claude model and each kind of token, and a monthly plan named
    "AI API". The kinds of token are input, output, cache
    read and cache write. The prices start at Anthropic's public list prices, which you can
-   change later. If you run the demo again, this step reuses the same setup.
+   change later. It also saves those list prices as what Anthropic charges
+   you. If you run the demo again, this step reuses the same setup.
 
    **You see:** `✓ Prices loaded: a tokens meter, a price for each model and token type, and plan hc_pln_…`
 
@@ -124,7 +125,7 @@ says what went wrong. So a finished run means each step below worked. The IDs (t
    **You see:** `✓ Customer ACME Corp (hc_cus_…), on plan hc_pln_… from today`
 
 4. **Save what the AI provider charges you per token.** These are made-up
-   costs for two models. Claude Sonnet 4.5 costs $1.20 per million input
+   costs for two models, in place of the list prices step 2 saved. Claude Sonnet 4.5 costs $1.20 per million input
    tokens, $4.50 per million output tokens and $0.05 per million cache-read
    tokens. Claude Haiku 4.5 costs $0.80 per million input tokens and $4.00
    per million output tokens, closer to its price, so it earns you less.
@@ -266,7 +267,8 @@ At the end, the demo prints two links:
    **You see:**
    - **Usage**: the 25 usage events.
    - **Pricing**: the Tokens meter and the AI API plan.
-   - **Pricing → Provider costs**: the five costs from step 4.
+   - **Pricing → Provider costs**: a cost for each Claude model and kind of
+     token, with the five from step 4.
 
 Home shows the credit: **Credit sold** $50.00, **Credit held** $44.27 and
 **Paid** $50.00, the top-up's payment. The usage invoice adds nothing to

@@ -277,6 +277,29 @@ func (s *PostgresStore) ListPrices(ctx context.Context, tenantID string, planIDs
 	return out, nil
 }
 
+// LatestPricesTx returns every price of the plan, removed ones included,
+// each with its latest version, in the order they were added.
+func (s *PostgresStore) LatestPricesTx(ctx context.Context, tx *sql.Tx, planID string) ([]domain.PlanPriceLatest, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT `+priceIdentityColumns+`, `+versionColumns+`
+		FROM plan_prices p
+		LEFT JOIN LATERAL (`+latestVersion+`) v ON true
+		WHERE p.plan_id = $1
+		ORDER BY p.created_at, p.id`, planID)
+	if err != nil {
+		return nil, fmt.Errorf("read prices of plan %s: %w", planID, err)
+	}
+	found, err := scanPriceRows(rows)
+	if err != nil {
+		return nil, fmt.Errorf("read prices of plan %s: %w", planID, err)
+	}
+	out := make([]domain.PlanPriceLatest, len(found))
+	for i, r := range found {
+		out[i] = domain.PlanPriceLatest{PlanPrice: r.price, Removed: r.removed}
+	}
+	return out, nil
+}
+
 // latestPricesOnMeterTx is every price row of the plan and meter, removed
 // ones included, each with its latest version.
 func latestPricesOnMeterTx(ctx context.Context, tx *sql.Tx, planID, meterID string) ([]priceRow, error) {

@@ -55,9 +55,14 @@ func (m *memStore) CreateTx(_ context.Context, _ *sql.Tx, inst domain.RecipeInst
 	return inst, nil
 }
 
-// CreatePlanRecordTx is never reached: an install needs a real *sql.Tx.
+// CreatePlanRecordTx and GetPlanRecordTx are never reached: an install
+// and a show need a real *sql.Tx.
 func (m *memStore) CreatePlanRecordTx(context.Context, *sql.Tx, domain.RecipePlanRecord) error {
 	return nil
+}
+
+func (m *memStore) GetPlanRecordTx(context.Context, *sql.Tx, string) (domain.RecipePlanRecord, error) {
+	return domain.RecipePlanRecord{}, errs.ErrNotFound
 }
 
 // loadRegistry loads the embedded recipes for tests that need a real
@@ -73,7 +78,7 @@ func loadRegistry(t *testing.T) *Registry {
 }
 
 func TestService_GetRecipe(t *testing.T) {
-	svc := NewService(nil, newMemStore(), loadRegistry(t), nil)
+	svc := NewService(nil, newMemStore(), loadRegistry(t), nil, nil)
 
 	r, err := svc.GetRecipe("ai_models")
 	if err != nil {
@@ -95,7 +100,7 @@ func TestService_GetRecipe(t *testing.T) {
 }
 
 func TestService_Preview_RendersTemplates(t *testing.T) {
-	svc := NewService(nil, newMemStore(), loadRegistry(t), nil)
+	svc := NewService(nil, newMemStore(), loadRegistry(t), nil, nil)
 
 	rendered, err := svc.Preview(context.Background(), "ai_models", nil, map[string]any{
 		"currency":  "EUR",
@@ -127,14 +132,14 @@ func TestService_Preview_RendersTemplates(t *testing.T) {
 }
 
 func TestService_Preview_UnknownRecipe(t *testing.T) {
-	svc := NewService(nil, newMemStore(), loadRegistry(t), nil)
+	svc := NewService(nil, newMemStore(), loadRegistry(t), nil, nil)
 	if _, err := svc.Preview(context.Background(), "no_such_recipe", nil, nil); !errors.Is(err, errs.ErrNotFound) {
 		t.Fatalf("expected ErrNotFound, got %v", err)
 	}
 }
 
 func TestService_Preview_RejectsBadOverride(t *testing.T) {
-	svc := NewService(nil, newMemStore(), loadRegistry(t), nil)
+	svc := NewService(nil, newMemStore(), loadRegistry(t), nil, nil)
 
 	// "currency" enum is [USD, EUR, GBP]; "JPY" must fail.
 	_, err := svc.Preview(context.Background(), "ai_models", nil, map[string]any{
@@ -153,7 +158,7 @@ func TestService_Preview_RejectsBadOverride(t *testing.T) {
 // last naming the price. 1000 is taken, and 999.99: two decimal places fit
 // every price the list has.
 func TestService_Preview_RefusesAMarkup(t *testing.T) {
-	svc := NewService(nil, newMemStore(), loadRegistry(t), nil)
+	svc := NewService(nil, newMemStore(), loadRegistry(t), nil, nil)
 	for _, c := range []struct {
 		markup any
 		want   string
@@ -192,7 +197,7 @@ func TestService_ListRecipes_TagsInstalled(t *testing.T) {
 	} {
 		store := newMemStore()
 		store.byKey[key] = domain.RecipeInstance{ID: "hc_rci_" + key, TenantID: "t1", RecipeKey: key, RecipeVersion: "1.0.0"}
-		items, err := NewService(nil, store, loadRegistry(t), nil).ListRecipes(context.Background(), "t1")
+		items, err := NewService(nil, store, loadRegistry(t), nil, nil).ListRecipes(context.Background(), "t1")
 		if err != nil {
 			t.Fatalf("%s: ListRecipes: %v", key, err)
 		}
@@ -212,7 +217,7 @@ func TestService_ListRecipes_TagsInstalled(t *testing.T) {
 // order, or every provider when none is named. A name the list has no block
 // for is refused before anything is written, naming the ones it has.
 func TestService_ChoosesProviders(t *testing.T) {
-	svc := NewService(nil, newMemStore(), loadRegistry(t), nil)
+	svc := NewService(nil, newMemStore(), loadRegistry(t), nil, nil)
 	for _, c := range []struct {
 		providers []string
 		prices    int
@@ -245,7 +250,7 @@ func TestService_ChoosesProviders(t *testing.T) {
 }
 
 func TestService_Instantiate_UnknownRecipe(t *testing.T) {
-	svc := NewService(nil, newMemStore(), loadRegistry(t), nil)
+	svc := NewService(nil, newMemStore(), loadRegistry(t), nil, nil)
 
 	_, err := svc.Instantiate(context.Background(), "t1", "no_such_recipe", nil, InstantiateOptions{})
 	if !errors.Is(err, errs.ErrNotFound) {
@@ -258,7 +263,7 @@ func TestService_Instantiate_UnknownRecipe(t *testing.T) {
 // to PascalCase) breaks the dashboard at runtime, so we assert the
 // snake_case field names + creates summary + preview wrapper directly.
 func TestWireShape_SnakeCase(t *testing.T) {
-	svc := NewService(nil, newMemStore(), loadRegistry(t), nil)
+	svc := NewService(nil, newMemStore(), loadRegistry(t), nil, nil)
 
 	t.Run("ListRecipes", func(t *testing.T) {
 		items, err := svc.ListRecipes(context.Background(), "t1")

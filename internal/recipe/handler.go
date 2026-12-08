@@ -9,10 +9,12 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/shopspring/decimal"
 
 	"github.com/gethardcount/hardcount/internal/api/respond"
 	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/auth"
+	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
@@ -51,6 +53,15 @@ func (h *Handler) Routes() chi.Router {
 	r.Get("/{key}", h.get)
 	r.Post("/{key}/preview", h.preview)
 	r.Post("/{key}/instantiate", h.instantiate)
+	return r
+}
+
+// PlanRoutes returns the sub-router mounted at /v1/plans/{id}/update-prices:
+//
+//	POST /preview — what updating the plan from its price list would change
+func (h *Handler) PlanRoutes() chi.Router {
+	r := chi.NewRouter()
+	r.Post("/preview", h.showUpdate)
 	return r
 }
 
@@ -190,6 +201,65 @@ func (h *Handler) instantiate(w http.ResponseWriter, r *http.Request) {
 	// no-op deserves no record. Service.Instantiate declares that itself,
 	// with audit.MarkSkip on the branch where the badge exists.
 	respond.JSON(w, r, http.StatusCreated, inst)
+}
+
+// UpdatePricesRequest is the body of POST
+// /v1/plans/{id}/update-prices/preview. A field left out takes the plan's
+// own, from its record. markup_percent is a number or a string holding one,
+// read exactly.
+type UpdatePricesRequest struct {
+	MarkupPercent jsontext.Value `json:"markup_percent,omitzero"`
+	Providers     []string       `json:"providers"`
+}
+
+func (h *Handler) showUpdate(w http.ResponseWriter, r *http.Request) {
+	// It writes nothing: the declaration keeps the audit-coverage detector
+	// from reporting this POST's 200 as a change with no audit row.
+	audit.MarkSkip(r.Context())
+	var req UpdatePricesRequest
+	if !respond.DecodeStrict(w, r, &req, respond.EmptyBodyOK) {
+		return
+	}
+	markup, err := readMarkup(req.MarkupPercent)
+	if err != nil {
+		respond.FromError(w, r, err, "plan")
+		return
+	}
+	show, err := h.svc.ShowUpdate(r.Context(), auth.TenantID(r.Context()), chi.URLParam(r, "id"), UpdateOptions{
+		MarkupPercent: markup,
+		Providers:     req.Providers,
+	})
+	if err != nil {
+		respond.FromError(w, r, err, "plan")
+		return
+	}
+	respond.JSON(w, r, http.StatusOK, show)
+}
+
+// readMarkup reads markup_percent exactly, from a JSON number or a string,
+// and returns nil when it was left out or null.
+func readMarkup(v jsontext.Value) (*decimal.Decimal, error) {
+	var text string
+	switch v.Kind() {
+	case 0, 'n':
+		return nil, nil
+	case '0':
+		text = string(v)
+	case '"':
+		if err := json.Unmarshal(v, &text); err != nil {
+			return nil, errs.Invalid(markupKey, "must be a number, such as 30 or \"12.5\"")
+		}
+	default:
+		return nil, errs.Invalid(markupKey, "must be a number, such as 30 or \"12.5\"")
+	}
+	d, err := domain.ParseDecimalString(markupKey, text)
+	if err == nil {
+		d, err = domain.CheckDecimal(markupKey, d, decimalChoiceLimits)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &d, nil
 }
 
 func (h *Handler) listInstances(w http.ResponseWriter, r *http.Request) {

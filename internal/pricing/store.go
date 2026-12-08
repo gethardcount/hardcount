@@ -49,6 +49,8 @@ type Store interface {
 	MakeDefaultTx(ctx context.Context, tx *sql.Tx, planID string) (*domain.Plan, error)
 	// PlanUsed reports whether the plan is used (ADR-130 §5).
 	PlanUsed(ctx context.Context, tenantID, planID string) (bool, error)
+	// PlanUsedTx is PlanUsed on the caller's transaction.
+	PlanUsedTx(ctx context.Context, tx *sql.Tx, planID string) (bool, error)
 
 	// Plan prices (price_store.go).
 	PriceStore
@@ -71,6 +73,9 @@ type PriceStore interface {
 	// with its version in force then, in claim order (domain.ClaimOrder) per
 	// meter.
 	PlanPricesAt(ctx context.Context, tenantID, planID string, at time.Time) ([]domain.PlanPrice, error)
+	// LatestPricesTx returns every price of the plan, removed ones
+	// included, each with its latest version, on the caller's transaction.
+	LatestPricesTx(ctx context.Context, tx *sql.Tx, planID string) ([]domain.PlanPriceLatest, error)
 }
 
 // PriceOp is the kind of a price change.

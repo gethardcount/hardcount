@@ -1,0 +1,133 @@
+package recipe
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/shopspring/decimal"
+
+	"github.com/gethardcount/hardcount/internal/domain"
+)
+
+// Each plan price falls in one line of the show, by its record and the
+// list. The list's prices are at list rates in all and doubled (a markup of
+// 100%) in taken, which holds the Anthropic ones only.
+func TestPriceUpdates_SortsEachPrice(t *testing.T) {
+	d := decimal.RequireFromString
+	listed := func(provider, model, rate string) domain.RecipePrice {
+		return domain.RecipePrice{Meter: "tokens", Provider: provider,
+			DimensionMatch: map[string]string{"model": model, "token_type": "input"},
+			PriceShape:     domain.PriceShape{UnitAmountCents: d(rate)}}
+	}
+	var all, taken []domain.RecipePrice
+	for _, m := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
+		all = append(all, listed("anthropic", m, "0.001"))
+		taken = append(taken, listed("anthropic", m, "0.002"))
+	}
+	all = append(all, listed("openai", "o", "0.001"))
+
+	onPlan := func(id string, match map[string]string, rate string, removed bool) domain.PlanPriceLatest {
+		p := domain.PlanPriceLatest{PlanPrice: domain.PlanPrice{ID: id, MeterID: "mtr", DimensionMatch: match}, Removed: removed}
+		if !removed {
+			p.UnitAmountCents = d(rate)
+		}
+		return p
+	}
+	input := func(model string) map[string]string { return map[string]string{"model": model, "token_type": "input"} }
+	plan := []domain.PlanPriceLatest{
+		onPlan("pa", input("a"), "0.001", false),                                      // as written: takes the list's rate
+		onPlan("pb", input("b"), "0.0015", false),                                     // edited
+		onPlan("pc", input("c"), "0.0015", false),                                     // never written
+		onPlan("pd", input("d"), "", true),                                            // written, then removed
+		onPlan("pe", input("e"), "0.002", false),                                      // edited to the list's rate: nothing differs
+		onPlan("pg", map[string]string{"model": "g", "region": "eu"}, "0.003", false), // ties with g
+		onPlan("ph", input("h"), "", true),                                            // added by hand, then removed
+		onPlan("po", input("o"), "0.001", false),                                      // OpenAI, not taken
+		onPlan("px", input("x"), "0.001", false),                                      // written; the list no longer has it
+		onPlan("py", input("y"), "0.001", false),                                      // a person's, not in the list: not listed
+	}
+	written := map[string]decimal.Decimal{"pa": d("0.001"), "pb": d("0.001"), "pd": d("0.001"), "pe": d("0.001"), "px": d("0.001")}
+
+	got := priceUpdates(all, taken, map[string]string{"tokens": "mtr"}, plan, written)
+	lines := func(ls []PriceLine) []string {
+		var out []string
+		for _, l := range ls {
+			out = append(out, l.Kind+" "+l.DimensionMatch["model"]+" "+l.PriceID+" "+l.TiesWith)
+		}
+		return out
+	}
+	if want := []string{"rate a pa ", "add f  ", "add h ph "}; !slices.Equal(lines(got.Changes), want) {
+		t.Errorf("changes = %q, want %q", lines(got.Changes), want)
+	}
+	if want := []string{"edited b pb ", "set_by_hand c pc ", "removed d pd ", "ties g  pg", "provider_not_taken o po ", "gone_from_list x px "}; !slices.Equal(lines(got.LeftAlone), want) {
+		t.Errorf("left alone = %q, want %q", lines(got.LeftAlone), want)
+	}
+	if l := got.Changes[0]; !l.UnitAmountCents.Equal(d("0.001")) || !l.ListUnitAmountCents.Equal(d("0.002")) {
+		t.Errorf("rate line: %v to %v, want 0.001 to the list's 0.002", l.UnitAmountCents, l.ListUnitAmountCents)
+	}
+}
+
+// A cost is the list's while its rate is the one the list last wrote; any
+// other is a person's and left alone.
+func TestCostUpdates_SortsEachCost(t *testing.T) {
+	d := decimal.RequireFromString
+	list := []listCost{
+		{"anthropic", "a", "input", d("0.001")},
+		{"anthropic", "b", "input", d("0.001")},
+		{"anthropic", "c", "input", d("0.001")},
+		{"anthropic", "d", "input", d("0.001")},
+		{"anthropic", "e", "input", d("0.001")},
+	}
+	have := func(model, rate, written string) domain.ProviderCostRate {
+		c := domain.ProviderCostRate{Provider: "anthropic", Model: model, TokenType: "input", UnitCostCents: d(rate)}
+		if written != "" {
+			c.ListUnitCostCents = decimal.NewNullDecimal(d(written))
+		}
+		return c
+	}
+	got := costUpdates(list, []domain.ProviderCostRate{
+		have("b", "0.0008", "0.0008"), // as written
+		have("c", "0.0009", "0.0008"), // edited
+		have("d", "0.0009", ""),       // typed before the list wrote it
+		have("e", "0.001", ""),        // typed at the list's rate: nothing differs
+	})
+	lines := func(ls []CostLine) []string {
+		var out []string
+		for _, l := range ls {
+			out = append(out, l.Kind+" "+l.Model)
+		}
+		return out
+	}
+	if want := []string{"add a", "rate b"}; !slices.Equal(lines(got.Changes), want) {
+		t.Errorf("changes = %q, want %q", lines(got.Changes), want)
+	}
+	if want := []string{"edited c", "set_by_hand d"}; !slices.Equal(lines(got.LeftAlone), want) {
+		t.Errorf("left alone = %q, want %q", lines(got.LeftAlone), want)
+	}
+}
+
+// The ai_models list gives one cost per provider, model and token type,
+// under anthropic and openai only. Claude Haiku 5.5's is its price for
+// prompts up to 100,000 tokens, and an embedding model's is an input cost.
+func TestListCosts_AIModels(t *testing.T) {
+	list, _ := loadRegistry(t).Get("ai_models")
+	prices := list.Plans[0].Prices
+	costs := listCosts(prices)
+	seen := map[listCost]bool{}
+	for _, c := range costs {
+		key := listCost{provider: c.provider, model: c.model, tokenType: c.tokenType}
+		if seen[key] || c.model == "" || c.tokenType == "" || (c.provider != "anthropic" && c.provider != "openai") {
+			t.Errorf("cost %+v: a repeat, an empty label or another provider", c)
+		}
+		seen[key] = true
+		if c.model == "claude-haiku-5.5" && c.tokenType == "input" && !c.rate.Equal(decimal.RequireFromString("0.00001")) {
+			t.Errorf("Haiku 5.5 input cost %s, want 0.00001 (prompts up to 100,000 tokens)", c.rate)
+		}
+		if c.model == "text-embedding-3-small" && c.tokenType != "input" {
+			t.Errorf("embedding cost under token type %q, want input", c.tokenType)
+		}
+	}
+	if want := len(prices) - 5; len(costs) != want {
+		t.Errorf("%d costs, want %d: every price but Haiku 5.5's five over 100,000 tokens", len(costs), want)
+	}
+}

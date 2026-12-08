@@ -279,6 +279,17 @@ func (s *Service) GetPlanTx(ctx context.Context, tx *sql.Tx, id string) (domain.
 	return s.store.GetPlanTx(ctx, tx, id)
 }
 
+// PlanUsedTx is PlanUsed on the caller's transaction.
+func (s *Service) PlanUsedTx(ctx context.Context, tx *sql.Tx, planID string) (bool, error) {
+	return s.store.PlanUsedTx(ctx, tx, planID)
+}
+
+// LatestPricesTx returns every price of the plan, removed ones included,
+// each with its latest version, on the caller's transaction.
+func (s *Service) LatestPricesTx(ctx context.Context, tx *sql.Tx, planID string) ([]domain.PlanPriceLatest, error) {
+	return s.store.LatestPricesTx(ctx, tx, planID)
+}
+
 // PlanCodesTx returns the codes of the plans the caller's transaction sees
 // (TxTenant): one tenant's, in one mode.
 func (s *Service) PlanCodesTx(ctx context.Context, tx *sql.Tx) ([]string, error) {
