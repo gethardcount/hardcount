@@ -1203,13 +1203,12 @@ func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page 
 		}
 	}
 
-	// A charge hold refuses every action on a pending or failed invoice
-	// (ADR-127). Same rows as the payment page. A read error leaves it false
-	// (logged): the notice then offers Retry, which the server refuses with
-	// the hold's message.
+	// A charge hold on a failed invoice refuses its Retry (ADR-127), so only
+	// failed invoices join the read. A read error leaves it false (logged):
+	// the notice then offers Retry, which the server refuses with the hold's
+	// message.
 	if ids := distinct(page, func(inv domain.Invoice) string {
-		if inv.OpenForPayment() &&
-			(inv.PaymentStatus == domain.PaymentPending || inv.PaymentStatus == domain.PaymentFailed) {
+		if inv.OpenForPayment() && inv.PaymentStatus == domain.PaymentFailed {
 			return inv.ID
 		}
 		return ""
@@ -1986,9 +1985,10 @@ func (s *Service) RecordOfflinePayment(ctx context.Context, tenantID, id, note s
 	// queues invoice.paid and invoice.payment_recorded.
 	updated, err := s.store.MarkPaidOffline(ctx, tenantID, id, now,
 		func(tx *sql.Tx, locked domain.Invoice) error {
-			// A charge that settled after the read above leaves the row paid;
-			// the paid transition would then be a quiet no-op, and the audit
-			// row below would record a payment that never happened.
+			// A charge that settled after the read above leaves the row paid.
+			// The paid transition would then change nothing, and the request
+			// would answer 200 and expire Checkout for a payment it did not
+			// record.
 			if locked.Status == domain.InvoicePaid {
 				return errs.InvalidState("invoice is already paid")
 			}

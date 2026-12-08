@@ -530,7 +530,7 @@ func TestListPendingTaxCommit_FiltersToOrphans(t *testing.T) {
 }
 
 // TestMarkPaidOffline_ClearsLastPaymentError: a paid invoice carries no
-// earlier charge's failure text (#1459). A card declines, the payment is then
+// earlier charge's failure text. A card declines, the payment is then
 // recorded offline, and last_payment_error is gone.
 func TestMarkPaidOffline_ClearsLastPaymentError(t *testing.T) {
 	db := testutil.SetupTestDB(t)

@@ -205,7 +205,7 @@ func TestDispatcher_InvoiceEmailSaysWhatTheHostedPageCanDo(t *testing.T) {
 
 // An invoice Stripe refused to charge as below its minimum has no Pay button
 // on its hosted page, so its email offers "View invoice" and asks the
-// customer to pay as arranged, with Stripe connected (#1568). The Stripe
+// customer to pay as arranged, with Stripe connected. The Stripe
 // check is not asked.
 func TestSendInvoice_BelowMinimumOffersNoPay(t *testing.T) {
 	srv := newScriptedSMTP(t)

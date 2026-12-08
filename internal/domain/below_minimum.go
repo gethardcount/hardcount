@@ -32,8 +32,8 @@ var ErrBelowMinimumCharge = errs.InvalidState("the amount is below Stripe's mini
 
 // BelowStripeMinimum reports whether Stripe's latest answer to a charge of
 // this open invoice was ErrBelowMinimumCharge: the invoice is finalized and
-// unpaid, and below_minimum_at is set. Every reader of the fact checks it:
-// the attention notice and the hosted page's Pay.
+// unpaid, and below_minimum_at is set. Every reader of the fact goes through
+// it, so the notice, the hosted page's Pay and the invoice email agree.
 //
 // The stamp is Stripe's answer, not a permanent fact. Stripe applies the
 // minimum of the account's settlement currency to a converted charge, so a

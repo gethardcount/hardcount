@@ -268,7 +268,7 @@ func TestEmailOutbox_OutboxSender_RoundTrip(t *testing.T) {
 	sender := email.NewOutboxSender(store)
 
 	pdf := []byte("%PDF-fake")
-	if err := sender.SendInvoice(ctx, tenantID, "ada@example.com", []string{"finance@example.com"}, "Ada", "HC-7", 25_000, "USD", pdf, "hc_pinv_roundtrip", true, false, false); err != nil {
+	if err := sender.SendInvoice(ctx, tenantID, "ada@example.com", []string{"finance@example.com"}, "Ada", "HC-7", 25_000, "USD", pdf, "hc_pinv_roundtrip", true, false, true); err != nil {
 		t.Fatalf("enqueue SendInvoice: %v", err)
 	}
 
@@ -313,6 +313,9 @@ func TestEmailOutbox_OutboxSender_RoundTrip(t *testing.T) {
 	// the flag must survive the queue too.
 	if !fake.lastWrittenOff {
 		t.Error("written-off flag not round-tripped: the customer would be offered View & pay")
+	}
+	if !fake.lastBelowMinimum {
+		t.Error("below-minimum flag not round-tripped: the customer would be offered View & pay")
 	}
 }
 
@@ -413,27 +416,28 @@ func TestEmailOutbox_Counts(t *testing.T) {
 // fakeDeliverer satisfies email.EmailDeliverer — captures the last call so
 // tests can assert which Send* method was invoked with which arguments.
 type fakeDeliverer struct {
-	calls           int
-	lastType        string
-	lastTenant      string
-	lastTo          string
-	lastName        string
-	lastInvoice     string
-	lastAmount      int64
-	lastTakenBack   int64
-	lastByBank      bool
-	lastCurrency    string
-	lastReason      string
-	lastUpdateURL   string
-	lastPDF         []byte
-	lastPublicToken string
-	lastCc          []string
-	lastWrittenOff  bool
+	calls            int
+	lastType         string
+	lastTenant       string
+	lastTo           string
+	lastName         string
+	lastInvoice      string
+	lastAmount       int64
+	lastTakenBack    int64
+	lastByBank       bool
+	lastCurrency     string
+	lastReason       string
+	lastUpdateURL    string
+	lastPDF          []byte
+	lastPublicToken  string
+	lastCc           []string
+	lastWrittenOff   bool
+	lastBelowMinimum bool
 }
 
-func (f *fakeDeliverer) SendInvoice(_ context.Context, tenantID, to string, cc []string, name, inv string, total int64, cur string, pdf []byte, publicToken string, writtenOff, paidFromCredit, _ bool) error {
+func (f *fakeDeliverer) SendInvoice(_ context.Context, tenantID, to string, cc []string, name, inv string, total int64, cur string, pdf []byte, publicToken string, writtenOff, paidFromCredit, belowMinimum bool) error {
 	f.calls++
-	f.lastWrittenOff = writtenOff
+	f.lastWrittenOff, f.lastBelowMinimum = writtenOff, belowMinimum
 	f.lastType, f.lastTenant, f.lastTo, f.lastName, f.lastInvoice = email.TypeInvoice, tenantID, to, name, inv
 	f.lastAmount, f.lastCurrency, f.lastPDF = total, cur, pdf
 	f.lastCc = cc

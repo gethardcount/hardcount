@@ -28,10 +28,10 @@ import (
 // committed (ADR-131).
 //
 // Two ways of stopping are used. Where the code after the commit runs on the
-// caller's context (finalize, offline payment), the context is cancelled. Where
-// it runs on a detached context (a void's AfterVoid), a
-// cancel cannot stop it, so the step right after the commit panics instead:
-// the process dies there.
+// caller's context (finalize), the context is cancelled. Where it runs on a
+// detached context (a void's AfterVoid, an offline payment's Checkout
+// expiry), a cancel cannot stop it, so the step right after the commit
+// panics instead: the process dies there.
 
 // eventsWired builds the invoice store and service with webhook events wired
 // as the router wires them.
@@ -546,28 +546,41 @@ func TestVoid_ProcessStopsAfterCommit_InvoiceVoidedIsQueued(t *testing.T) {
 	}
 }
 
-// TestRecordOfflinePayment_ContextEndsAfterCommit_EventIsQueued: recording a
-// payment made outside Hardcount queues invoice.payment_recorded in the
-// transaction that marks the invoice paid, beside invoice.paid. The caller's
-// context ends right after the commit, and both events and the audit row are
-// still saved. The event carries the amount booked, not the zeroed amount
-// due. A second recording is refused and saves nothing.
-func TestRecordOfflinePayment_ContextEndsAfterCommit_EventIsQueued(t *testing.T) {
+// crashingExpiry is the Checkout expiry, the first step after an offline
+// payment commits. It panics: the process dies there.
+type crashingExpiry struct{}
+
+func (crashingExpiry) StopCollection(context.Context, string, domain.Invoice) {}
+
+func (crashingExpiry) ExpireCheckoutSessions(context.Context, string, domain.Invoice) {
+	panic("process stopped after the offline payment committed")
+}
+
+// TestRecordOfflinePayment_ProcessStopsAfterCommit_EventsAndAuditSaved:
+// recording a payment made outside Hardcount queues invoice.payment_recorded
+// beside invoice.paid, and writes its audit row, in the transaction that
+// marks the invoice paid. The process dies right after the commit, and both
+// events and the audit row are saved. The event carries the amount booked,
+// not the zeroed amount due. A second recording is refused and saves nothing.
+func TestRecordOfflinePayment_ProcessStopsAfterCommit_EventsAndAuditSaved(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	base := postgres.WithLivemode(context.Background(), false)
-	tenantID := testutil.CreateTestTenant(t, db, "Outbox Offline Ends")
+	ctx := postgres.WithLivemode(context.Background(), false)
+	tenantID := testutil.CreateTestTenant(t, db, "Outbox Offline Stops")
 	store, svc := eventsWired(db)
-	inv := seedInvoice(t, db, base, tenantID, domain.Invoice{
-		InvoiceNumber: "HC-OOE-1", Status: domain.InvoiceFinalized,
+	inv := seedInvoice(t, db, ctx, tenantID, domain.Invoice{
+		InvoiceNumber: "HC-OOS-1", Status: domain.InvoiceFinalized,
 		SubtotalCents: 4200, TotalAmountCents: 4200, AmountDueCents: 4200,
 	})
-	ctx, cancel := context.WithCancel(base)
-	defer cancel()
 	svc.SetAuditLogger(audit.NewLogger(db))
-	svc.SetCollectionStopper(&endingStopper{endCaller: cancel})
+	svc.SetCollectionStopper(crashingExpiry{})
 
-	if _, err := svc.RecordOfflinePayment(ctx, tenantID, inv.ID, "Wire ref 7"); err != nil {
-		t.Fatalf("record offline payment: %v", err)
+	survive(func() { _, _ = svc.RecordOfflinePayment(ctx, tenantID, inv.ID, "Wire ref 7") })
+	row, err := store.Get(ctx, tenantID, inv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Status != domain.InvoicePaid {
+		t.Fatalf("status = %s, want paid", row.Status)
 	}
 	oneEventOfTheRow(t, db, store, tenantID, domain.EventInvoicePaid, inv.ID, nil)
 	data := oneEventOfTheRow(t, db, store, tenantID, domain.EventInvoicePaymentRecorded, inv.ID,
@@ -581,7 +594,8 @@ func TestRecordOfflinePayment_ContextEndsAfterCommit_EventIsQueued(t *testing.T)
 		t.Errorf("%d audit_log rows about the invoice, want 1", n)
 	}
 
-	if _, err := svc.RecordOfflinePayment(base, tenantID, inv.ID, ""); err == nil {
+	svc.SetCollectionStopper(nil)
+	if _, err := svc.RecordOfflinePayment(ctx, tenantID, inv.ID, ""); err == nil {
 		t.Fatal("second offline payment succeeded, want refused")
 	}
 	if got := queuedEvents(t, db, tenantID, domain.EventInvoicePaymentRecorded, inv.ID); len(got) != 1 {
@@ -593,7 +607,7 @@ func TestRecordOfflinePayment_ContextEndsAfterCommit_EventIsQueued(t *testing.T)
 }
 
 // TestRecordOfflinePayment_AuditFails_NothingIsSaved: the audit row of a
-// recorded payment is written in the payment's transaction (#974). When it
+// recorded payment is written in the payment's transaction. When it
 // fails, the payment is refused and rolls back: the invoice stays unpaid,
 // and no event and no audit row about it is saved.
 func TestRecordOfflinePayment_AuditFails_NothingIsSaved(t *testing.T) {

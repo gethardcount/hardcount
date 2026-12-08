@@ -62,7 +62,8 @@ type Store interface {
 	// MarkPaidOffline is MarkPaid for Record Offline Payment: it sets
 	// paid_out_of_band and writes no PaymentIntent, and check runs on the
 	// row under the lock and can refuse. record runs after the paid flip, in
-	// the same transaction. Never for a card settlement.
+	// the same transaction, only when this call made the invoice paid; its
+	// error rolls the payment back. Never for a card settlement.
 	MarkPaidOffline(ctx context.Context, tenantID, id string, paidAt time.Time, check func(tx *sql.Tx, locked domain.Invoice) error, record func(tx *sql.Tx, paid domain.Invoice) error) (domain.Invoice, error)
 	// SettleZeroDue marks paid, under the invoice's row lock, a finalized
 	// invoice whose payment is pending or failed, with nothing due, tax ok

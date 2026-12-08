@@ -1097,8 +1097,8 @@ func (s *PostgresStore) MarkPaidReportingTransition(ctx context.Context, tenantI
 // the lock and can miss a charge that started after it. Only the offline
 // path gets a check: the card settlement and the credit-covered settles run
 // inside the charge's own hold and must always be able to record it. record
-// runs on the paid row in the same transaction, and its error rolls the
-// payment back.
+// runs on the paid row in the same transaction, only when this call made it
+// paid, and its error rolls the payment back.
 func (s *PostgresStore) MarkPaidOffline(ctx context.Context, tenantID, id string, paidAt time.Time, check func(tx *sql.Tx, locked domain.Invoice) error, record func(tx *sql.Tx, paid domain.Invoice) error) (domain.Invoice, error) {
 	inv, _, err := s.markPaidReportingTransition(ctx, tenantID, id, "", paidAt, settleOffline, 0, check, record, nil)
 	return inv, err
@@ -2747,9 +2747,8 @@ func (s *PostgresStore) ChargeHoldStateOf(ctx context.Context, tenantID, id stri
 }
 
 // ChargesHeld reports which of the invoices have a charge hold, live or
-// stale: while one is set, every action on a pending or failed invoice is
-// refused (PaymentBlocksActionHeld). One read for a list page; invoices with
-// no hold are absent. Display only, never a gate.
+// stale, read outside any lock. One read for a list page; invoices with no
+// hold are absent. Display only, never a gate.
 func (s *PostgresStore) ChargesHeld(ctx context.Context, tenantID string, invoiceIDs []string) (map[string]bool, error) {
 	out := make(map[string]bool, len(invoiceIDs))
 	if len(invoiceIDs) == 0 {

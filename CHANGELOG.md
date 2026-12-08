@@ -115,7 +115,7 @@ original text.
 - **A recorded payment and its audit entry are saved together.** If the entry can't be written, the payment is refused and the invoice is unchanged. Before, the payment was saved and its entry could be lost.
 - **A paid invoice no longer shows an earlier charge's failure in `last_payment_error`.** An invoice paid on v0.12.0 or earlier keeps it.
 - **`hardcount-bootstrap` prints its curl example with your API's address:** `HARDCOUNT_API_BASE_URL`, or localhost at `PORT`. It always named `http://localhost:8080`.
-- **While a charge on an invoice is being confirmed with Stripe, the invoice's notice says so and offers no action** (`code` `payment.charge_held`). It said the payment failed and offered Retry payment, which answered `409` `payment_in_flight`.
+- **While a retry of a failed invoice is being confirmed with Stripe, its notice says so and offers no action** (`code` `payment.charge_held`). It said the card was declined and offered Retry payment, which answered `409` `payment_in_flight`.
 - **The email for a hand-made invoice below Stripe's minimum charge offers "View invoice", not "View & pay invoice".** Its hosted page has no Pay button.
 
 ## [0.12.0] - 2026-11-30

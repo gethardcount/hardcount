@@ -706,20 +706,43 @@ func TestClassifyInvoiceAttention_PaymentPageOpen(t *testing.T) {
 	}
 }
 
-// While a charge holds a pending or failed invoice, every action on it is
-// refused (#1575), so the notice says a charge is being confirmed and offers
-// none. TestGet_ChargeHeld_NoticeOffersNoRetry reads the hold from Postgres.
+// While a retry holds a failed invoice, its decline notice would offer Retry,
+// which the hold refuses, so the notice says the charge is being confirmed
+// and offers no action. A notice that offers no Retry keeps its own words: a
+// card refused for good, and a pending usage invoice, whose hold is the
+// automatic charge's visit, with no Stripe call. TestGet_ChargeHeld_NoticeOffersNoRetry
+// reads the hold from Postgres.
 func TestClassifyInvoiceAttention_ChargeHeld(t *testing.T) {
-	for _, ps := range []domain.InvoicePaymentStatus{domain.PaymentFailed, domain.PaymentPending} {
-		inv := draft()
-		inv.Status = domain.InvoiceFinalized
-		inv.PaymentStatus = ps
-		inv.AutoChargePending = true
-		att := classifyInvoiceAttention(inv, attentionContext{HasPaymentMethod: true, ChargeHeld: true})
-		if att == nil || att.Code != "payment.charge_held" || att.Reason != domain.AttentionReasonPaymentProcessing || len(att.Actions) != 0 {
-			t.Fatalf("payment_status=%s: got %+v, want payment.charge_held with no action", ps, att)
-		}
-		checkShape(t, att.Message)
+	failed := draft()
+	failed.Status = domain.InvoiceFinalized
+	failed.PaymentStatus = domain.PaymentFailed
+	usage := draft()
+	usage.Status = domain.InvoiceFinalized
+	usage.PaymentStatus = domain.PaymentPending
+	usage.AutoChargePending = true
+	usage.BillingReason = domain.BillingReasonSubscriptionCycle
+	for _, tc := range []struct {
+		name string
+		inv  domain.Invoice
+		atc  attentionContext
+		want string
+	}{
+		{"declined", failed, attentionContext{HasPaymentMethod: true, ChargeHeld: true}, "payment.charge_held"},
+		{"card refused for good", failed, attentionContext{HasPaymentMethod: true, ChargeHeld: true, RetryBlockingDeclineCode: "stolen_card"}, "payment.card_refused"},
+		{"usage invoice", usage, attentionContext{HasPaymentMethod: true, ChargeHeld: true}, "payment." + domain.PaidFromCreditCode},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			att := classifyInvoiceAttention(tc.inv, tc.atc)
+			if att == nil || att.Code != tc.want {
+				t.Fatalf("got %+v, want %s", att, tc.want)
+			}
+			if tc.want == "payment.charge_held" {
+				if att.Reason != domain.AttentionReasonPaymentProcessing || len(att.Actions) != 0 {
+					t.Errorf("got reason %s, actions %v; want payment_processing with no action", att.Reason, att.Actions)
+				}
+				checkShape(t, att.Message)
+			}
+		})
 	}
 }
 

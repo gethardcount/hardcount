@@ -152,21 +152,22 @@ func (m *memStore) ChargesHeld(context.Context, string, []string) (map[string]bo
 
 // MarkPaidOffline: check sees the current in-memory invoice as the locked row.
 // Like the real store, the paid flip sets paid_out_of_band and no PaymentIntent,
-// and record runs on the paid row.
+// record runs on the paid row, and its error puts the invoice back.
 func (m *memStore) MarkPaidOffline(ctx context.Context, tenantID, id string, paidAt time.Time, check func(tx *sql.Tx, locked domain.Invoice) error, record func(tx *sql.Tx, paid domain.Invoice) error) (domain.Invoice, error) {
 	if inv, ok := m.invoices[id]; ok && inv.TenantID == tenantID && check != nil {
 		if err := check(nil, inv); err != nil {
 			return domain.Invoice{}, err
 		}
 	}
-	wasPaid := m.invoices[id].Status == domain.InvoicePaid
+	prev := m.invoices[id]
 	inv, err := m.MarkPaid(ctx, tenantID, id, "", paidAt)
-	if err != nil || wasPaid {
+	if err != nil || prev.Status == domain.InvoicePaid {
 		return inv, err
 	}
 	inv.PaidOutOfBand = true
 	if record != nil {
 		if err := record(nil, inv); err != nil {
+			m.invoices[id] = prev
 			return domain.Invoice{}, err
 		}
 	}
@@ -1161,7 +1162,7 @@ func TestVoid_WrittenOffInvoice_ReversesTaxOnce(t *testing.T) {
 // must (a) succeed and (b) write audit with the originating status in
 // metadata. Voided + already-paid are rejected. The store queues
 // invoice.payment_recorded
-// (TestRecordOfflinePayment_ContextEndsAfterCommit_EventIsQueued).
+// (TestRecordOfflinePayment_ProcessStopsAfterCommit_EventsAndAuditSaved).
 func TestRecordOfflinePayment(t *testing.T) {
 	mkSvc := func() (*Service, *captureAuditInvoice) {
 		svc := NewService(newMemStore(), nil, newMemNumberer())
@@ -1278,7 +1279,7 @@ func TestRecordOfflinePayment(t *testing.T) {
 	// amount_due. MarkPaid flips amount_paid=amount_due and amount_due=0
 	// in one statement, so AmountDueCents on the updated row is 0. The
 	// event's amounts are checked against the store
-	// (TestRecordOfflinePayment_ContextEndsAfterCommit_EventIsQueued).
+	// (TestRecordOfflinePayment_ProcessStopsAfterCommit_EventsAndAuditSaved).
 	t.Run("audit carries the booked amount, not zero", func(t *testing.T) {
 		store := newMemStore()
 		store.invoices["inv_amt"] = domain.Invoice{

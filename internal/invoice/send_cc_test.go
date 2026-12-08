@@ -150,7 +150,7 @@ func TestSendEmail_CCTriState(t *testing.T) {
 // TestSendEmail_SaysWhyThePageHasNoPay: the email must not offer "View & pay"
 // when the invoice's hosted page has no Pay button: a written-off invoice
 // (ADR-110), a usage invoice, which is paid from credit (ADR-088), and one
-// Stripe refused to charge as below its minimum (#1568). The
+// Stripe refused to charge as below its minimum. The
 // handler tells the sender which applies, for the operator's send and the
 // collector's email alike (both go through emailInvoice).
 func TestSendEmail_SaysWhyThePageHasNoPay(t *testing.T) {

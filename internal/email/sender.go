@@ -374,12 +374,11 @@ func (s *Sender) hostedInvoiceURL(publicToken string) string {
 // the request handler sets it via auth middleware, the outbox dispatcher
 // derives it from the email_outbox row.
 //
-// An owed invoice that is not written off, paid from credit (paidFromCredit,
-// a usage invoice) or below Stripe's minimum (belowMinimum) and has a hosted
-// page offers "View & pay" only when that page will offer Pay
-// (canPayOnline). The check is read only then, so a failed read never holds
-// up the other invoices' email. A below-minimum invoice's page has no Pay, so
-// its email offers "View invoice" and asks to pay as arranged.
+// The email offers "View & pay" only when the hosted page will offer Pay: the
+// invoice is owed and has a hosted page, it is not written off, paid from
+// credit (a usage invoice) or below Stripe's minimum, and Stripe is connected
+// (canPayOnline). The Stripe check is read last, so a failed read never holds
+// up another invoice's email.
 func (s *Sender) SendInvoice(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber string, totalCents int64, currency string, pdfBytes []byte, publicToken string, writtenOff, paidFromCredit, belowMinimum bool) error {
 	brand := s.brandingFor(ctx, tenantID)
 	hostedURL := s.hostedInvoiceURL(publicToken)

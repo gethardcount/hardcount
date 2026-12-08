@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
@@ -106,7 +105,6 @@ func TestRecordOfflinePayment_CallerContextEnds_ExpiryStillRuns(t *testing.T) {
 	stopper := &endingStopper{}
 	svc := invoice.NewService(endingStore{PostgresStore: invoice.NewPostgresStore(db), endCaller: cancel}, nil, tenant.NewSettingsStore(db))
 	svc.SetCollectionStopper(stopper)
-	svc.SetAuditLogger(audit.NewLogger(db))
 
 	got, err := svc.RecordOfflinePayment(ctx, tenantID, inv.ID, "")
 	if err != nil {

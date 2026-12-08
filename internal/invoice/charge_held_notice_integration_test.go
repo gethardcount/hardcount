@@ -10,9 +10,9 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// TestGet_ChargeHeld_NoticeOffersNoRetry: while a charge holds a failed
-// invoice, its notice says the charge is being confirmed and offers no action
-// (#1575). Once the hold is released, the decline notice and its Retry come
+// TestGet_ChargeHeld_NoticeOffersNoRetry: while a retry holds a failed
+// invoice, its notice says the charge is being confirmed and offers no
+// action. Once the hold is released, the decline notice and its Retry come
 // back.
 func TestGet_ChargeHeld_NoticeOffersNoRetry(t *testing.T) {
 	db := testutil.SetupTestDB(t)

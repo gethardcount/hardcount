@@ -36,10 +36,6 @@ func main() {
 	if err != nil {
 		fatal("sign-in address: %v", err)
 	}
-	customersURL, err := apiCustomersURL(cfg.Server.APIBaseURL, cfg.Port)
-	if err != nil {
-		fatal("API address: %v", err)
-	}
 
 	// Run the migrations first. migrate.Up manages its own short-lived pool.
 	if err := migrate.Up(cfg.DB.URL); err != nil {
@@ -127,7 +123,7 @@ func main() {
 	fmt.Printf("  %s\n", result.LiveSecretKey)
 	fmt.Println()
 	fmt.Println("  Try it on the API:")
-	fmt.Printf("  curl -H 'Authorization: Bearer %s' %s\n", result.TestSecretKey, customersURL)
+	fmt.Printf("  curl -H 'Authorization: Bearer %s' %s\n", result.TestSecretKey, apiCustomersURL(cfg.Server.APIBaseURL, cfg.Port))
 	fmt.Println()
 	fmt.Println("  Need a second tenant for cross-tenant tests? Re-run with a")
 	fmt.Println("  different email:")
@@ -194,11 +190,12 @@ func signInURL(dashboardBaseURL string) (string, error) {
 
 // apiCustomersURL is the address of the customer list for the printed curl
 // example: on HARDCOUNT_API_BASE_URL when it is set, otherwise on localhost
-// at the server's PORT.
-func apiCustomersURL(apiBaseURL, port string) (string, error) {
-	base := apiBaseURL
-	if base == "" {
-		base = "http://localhost:" + port
+// at the server's PORT. It is only printed, so no value stops the bootstrap.
+func apiCustomersURL(apiBaseURL, port string) string {
+	if apiBaseURL != "" {
+		if u, err := weblink.Build(apiBaseURL, nil, "v1", "customers"); err == nil {
+			return u
+		}
 	}
-	return weblink.Build(base, nil, "v1", "customers")
+	return "http://localhost:" + port + "/v1/customers"
 }
