@@ -4,7 +4,7 @@
     "cache_hit": null,
     "cache_key": null,
     "call_type": "anthropic_messages",
-    "completionStartTime": 1796739625.331742,
+    "completionStartTime": 1796741896.514245,
     "completion_tokens": 500,
     "cost_breakdown": {
       "cache_creation_cost": 0.15,
@@ -21,8 +21,8 @@
       "total_cost": 0.14306
     },
     "custom_llm_provider": "anthropic",
-    "endTime": 1796739625.331742,
-    "end_user": "cus_discount-margin-messages-read-write",
+    "endTime": 1796741896.514245,
+    "end_user": "cus_messages-discount-margin",
     "error_information": {
       "error_class": "",
       "error_code": "",
@@ -36,7 +36,7 @@
       "additional_headers": {
         "llm_provider-content-length": "426",
         "llm_provider-content-type": "application/json",
-        "llm_provider-date": "Tue, 08 Dec 2026 14:20:25 GMT",
+        "llm_provider-date": "Tue, 08 Dec 2026 14:58:16 GMT",
         "llm_provider-server": "BaseHTTP/0.6 Python/3.13.18"
       },
       "api_base": null,
@@ -48,7 +48,7 @@
       "response_cost": null,
       "usage_object": null
     },
-    "id": "chatcmpl-a3d95f0f-e764-4455-9733-6b88385793d9",
+    "id": "chatcmpl-9f244745-2dd3-4124-8fa9-0164ad323156",
     "messages": [
       {
         "content": "KW_READWRITE",
@@ -61,7 +61,7 @@
       "mcp_tool_call_metadata": null,
       "prompt_management_metadata": null,
       "requester_custom_headers": {
-        "x-litellm-customer-id": "cus_discount-margin-messages-read-write"
+        "x-litellm-customer-id": "cus_messages-discount-margin"
       },
       "requester_ip_address": "127.0.0.1",
       "requester_metadata": null,
@@ -97,7 +97,7 @@
       "user_api_key_alias": null,
       "user_api_key_auth_metadata": {},
       "user_api_key_budget_reset_at": null,
-      "user_api_key_end_user_id": "cus_discount-margin-messages-read-write",
+      "user_api_key_end_user_id": "cus_messages-discount-margin",
       "user_api_key_hash": "40bf555e953071ec7126ecc8f134488be77bdc785fad7aa4fb884807c9ac4ed6",
       "user_api_key_max_budget": null,
       "user_api_key_org_alias": null,
@@ -245,8 +245,8 @@
           }
         }
       ],
-      "created": 1796739625,
-      "id": "chatcmpl-a3d95f0f-e764-4455-9733-6b88385793d9",
+      "created": 1796741896,
+      "id": "chatcmpl-9f244745-2dd3-4124-8fa9-0164ad323156",
       "model": "claude-sonnet-4-5-20250929",
       "object": "chat.completion",
       "system_fingerprint": null,
@@ -278,13 +278,13 @@
     },
     "response_cost": 0.14306,
     "response_cost_failure_debug_info": null,
-    "response_time": 0.01809406280517578,
+    "response_time": 0.022108078002929688,
     "saved_cache_cost": 0.0,
     "standard_built_in_tools_params": {
       "file_search": null,
       "web_search_options": null
     },
-    "startTime": 1796739625.313648,
+    "startTime": 1796741896.492137,
     "status": "success",
     "status_fields": {
       "guardrail_status": "not_run",
@@ -292,7 +292,7 @@
     },
     "stream": null,
     "total_tokens": 46500,
-    "trace_id": "b904297b-a93d-4d75-b204-c376b9f2024e",
+    "trace_id": "b0565cd7-4ece-4061-a247-f591f0887b36",
     "user_agent": "Python-urllib/3.13"
   }
 ]

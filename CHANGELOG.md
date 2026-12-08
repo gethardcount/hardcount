@@ -130,7 +130,7 @@ original text.
   - A long email on the customer page no longer breaks mid-word.
   - "Showing … of …" stays on one line on wide list pages.
   - The "Saved" note shows only on the Settings tabs that have a form.
-- **The margin takes off a provider discount you set in LiteLLM** (`cost_discount_config`). A LiteLLM call was costed at the full price, so the margin read too low. LiteLLM's own margin still counts as no cost. Calls recorded before the upgrade keep their cost ([which cost is used](docs/integrations/litellm.md#things-to-know)).
+- **The margin takes off a provider discount you set in LiteLLM** (`cost_discount_config`). A LiteLLM call was costed at the full price, so the margin read too low. LiteLLM's own margin is never a cost: a call whose figures hold it takes your provider costs. Calls recorded before the upgrade keep their cost ([which cost is used](docs/integrations/litellm.md#things-to-know)).
 
 ## [0.12.0] - 2026-11-30
 

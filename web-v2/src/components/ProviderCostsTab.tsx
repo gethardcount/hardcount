@@ -57,7 +57,7 @@ export function ProviderCostsTab() {
       onSuccess: () => {
         invalidate()
         setCostPerMillion('')
-        toast.success('Rate saved — new usage events pick it up automatically')
+        toast.success('Rate saved — new usage without its own cost takes it')
       },
       onError: (err) => showApiError(err, 'Failed to save rate'),
     },
@@ -103,9 +103,10 @@ export function ProviderCostsTab() {
     <>
       <p className="text-sm text-muted-foreground mt-4 max-w-2xl">
         Enter what each AI provider charges you per 1M tokens, and Hardcount shows your
-        margin on each customer. Calls from LiteLLM use the cost LiteLLM reports, so set
-        their costs in LiteLLM; the rates here cover usage that arrives without a
-        cost. Add rates before you send usage: Hardcount works
+        margin on each customer. A call from LiteLLM usually brings LiteLLM's own cost,
+        and Hardcount uses it: change that cost in LiteLLM. The rates here cover all other
+        usage, such as events sent straight to the API and a LiteLLM call's 1-hour cache
+        writes. Add rates before you send usage: Hardcount works
         out each event's cost when it arrives and never goes back to older events.
       </p>
 
@@ -172,8 +173,8 @@ export function ProviderCostsTab() {
             <div className="text-center py-10">
               <p className="text-sm font-medium text-foreground">No rates yet</p>
               <p className="text-sm text-muted-foreground mt-1">
-                Add what you pay per 1M tokens above — margin reporting starts with the
-                first rate.
+                Add what you pay per 1M tokens above. Usage that brings no cost of its
+                own shows a margin once it has a rate.
               </p>
             </div>
           ) : (
@@ -212,7 +213,7 @@ export function ProviderCostsTab() {
           <AlertDialogHeader>
             <AlertDialogTitle>Delete this rate?</AlertDialogTitle>
             <AlertDialogDescription>
-              {deleteTarget ? `New ${deleteTarget.model} ${deleteTarget.token_type} usage records no cost until you add a rate again. Costs already recorded stay as they are.` : ''}
+              {deleteTarget ? `New ${deleteTarget.model} ${deleteTarget.token_type} usage that brings no cost of its own records none until you add a rate again. Costs already recorded stay as they are.` : ''}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

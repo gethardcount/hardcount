@@ -776,21 +776,22 @@ type callCosts struct {
 //   - Zero is a real answer (a free/credited call), not "absent" — it is
 //     stamped as 0 with source 'observed' rather than dropped, so the margin
 //     card can tell "cost was zero" from "we don't know the cost".
-//   - A provider discount set in LiteLLM counts, and LiteLLM's margin never
-//     does (discountScale). Each part is multiplied by the factor before it
-//     is rounded. The table's fallbacks above take no discount: the table
-//     holds the operator's own costs.
+//   - Each part is multiplied by providerCostFactor before it is rounded,
+//     so a provider discount set in LiteLLM counts and LiteLLM's margin
+//     does not. An event priced from the rate table takes no
+//     discount: the table holds the operator's own costs.
 //
 // Dollars-float to micro-dollars uses ROUND HALF UP, matching the rate-table
 // path's ROUND() in internal/usage/postgres.go so the two sources agree at
 // the boundary. The input share is the difference of the rounded figures,
-// so the events of one call add up to the rounded input_cost.
+// so the events of one call add up to the rounded input_cost (times the
+// factor).
 func roleCosts(p StandardLoggingPayload, cacheRead, w5m, w1h int64) callCosts {
 	b := p.CostBreakdown
 	if b == nil {
 		return callCosts{}
 	}
-	scale, ok := discountScale(b)
+	scale, ok := providerCostFactor(b)
 	if !ok {
 		return callCosts{}
 	}
@@ -824,34 +825,35 @@ func roleCosts(p StandardLoggingPayload, cacheRead, w5m, w1h int64) callCosts {
 // keeps. Float error on a sum of a few costs under $10,000 is below 1e-11.
 const partsTolerance = 1e-9
 
-// discountScale returns the factor that turns LiteLLM's parts of a call into
-// what the call cost after the provider discount set in LiteLLM
+// providerCostFactor returns the factor that turns LiteLLM's parts of a call
+// into what the provider charged, after a discount set in LiteLLM
 // (cost_discount_config). ok is false when the parts are not a provider
-// cost, and the call's events then fall to the rate table.
+// cost; the call's events then take the rate table.
 //
-// LiteLLM takes the discount off the call's total only, then adds its margin
-// (cost_margin_config). The margin is a reseller's fee, so total_cost /
-// original_cost is never the factor. With a discount, the parts are told
-// apart by what they add up to: input_cost + output_cost + tool_usage_cost +
-// additional_costs, as LiteLLM sums original_cost (1.83.9 and 1.112.3).
+// LiteLLM takes the discount off the call's total, then adds its margin
+// (cost_margin_config), a reseller's fee. So the factor is never
+// total_cost / original_cost. With a discount or a margin, it checks what
+// the parts add up to (input + output + tool + additional costs, as LiteLLM
+// sums original_cost in 1.83.9 and 1.112.3):
 //
-//   - No discount (absent or 0): 1, with no check, so a call whose parts
-//     do not add up, such as one with additional costs Hardcount does not
-//     read, keeps LiteLLM's figures.
-//   - A discount below 0 or above 1: not usable.
-//   - The parts add up to original_cost: they are before the discount, as
-//     LiteLLM 1.83.9 and 1.112.3 log a priced call. 1 − discount.
-//   - The parts add up to total_cost, and LiteLLM added no margin: LiteLLM
-//     split its discounted total into them, as its
-//     _adjusted_provider_billed_cost does from 1.109 for an upstream that
-//     reports usage.cost. 1, as they are.
-//   - Anything else, such as parts that hold LiteLLM's margin: not usable.
-func discountScale(b *CostBreakdown) (float64, bool) {
-	if b.DiscountPercent == nil || *b.DiscountPercent == 0 {
+//   - No discount and no margin: 1, unchecked, so such a record stamps as
+//     it always has.
+//   - original_cost: the parts are before the discount and the margin, as
+//     LiteLLM logs a call it prices. → 1 − discount.
+//   - total_cost, no margin: LiteLLM split its discounted total into them
+//     (_adjusted_provider_billed_cost, from 1.109, for an upstream that
+//     reports usage.cost). → 1.
+//   - total_cost, with a margin: they hold the margin. → not usable.
+//   - Anything else: → 1 without a discount, so other charges LiteLLM adds
+//     to total_cost leave today's figures alone; not usable with one.
+//   - A discount below 0 or above 1, or a field that is not a number:
+//     → not usable.
+func providerCostFactor(b *CostBreakdown) (float64, bool) {
+	d, margin := float64(b.DiscountPercent), float64(b.MarginTotalAmount)
+	if d == 0 && margin == 0 {
 		return 1, true
 	}
-	d := *b.DiscountPercent
-	if !(d > 0 && d <= 1) {
+	if !(d >= 0 && d <= 1) || math.IsNaN(margin) || math.IsNaN(float64(b.OriginalCost)) {
 		return 0, false
 	}
 	parts := b.InputCost + b.OutputCost + b.ToolUsageCost
@@ -866,9 +868,11 @@ func discountScale(b *CostBreakdown) (float64, bool) {
 	}
 	near := func(x, y float64) bool { return math.Abs(x-y) <= partsTolerance }
 	switch {
-	case b.OriginalCost != nil && near(parts, *b.OriginalCost):
+	case near(parts, float64(b.OriginalCost)):
 		return 1 - d, true
-	case b.MarginTotalAmount == 0 && near(parts, b.TotalCost):
+	case near(parts, b.TotalCost):
+		return 1, margin == 0
+	case d == 0:
 		return 1, true
 	}
 	return 0, false

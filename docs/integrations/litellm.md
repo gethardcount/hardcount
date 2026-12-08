@@ -837,7 +837,8 @@ of them.
 
 ## Things to know
 
-- **A call's cost is LiteLLM's figure, and it never sets the bill.**
+- **A call's cost is LiteLLM's figure where Hardcount can use it, and it
+  never sets the bill.**
   - What the customer pays comes from your prices in Hardcount.
   - What a call cost you is LiteLLM's figure for each kind of token, from
     the record's `cost_breakdown`. Hardcount saves it on each event when it
@@ -854,13 +855,18 @@ of them.
   - LiteLLM's `response_cost` is one total for the whole call, which can
     span up to five events. So Hardcount never saves it on an event.
   - Your [provider costs](../ai-pricing.md#see-your-margin) (`PUT
-    /v1/provider-costs`) are used where LiteLLM's figure cannot be. That is
-    every event of a record with no `cost_breakdown`, or of one with a
-    discount whose figures do not match its totals. It is `input` and
-    `cache_read` when there were cache reads but no `cache_read_cost`. It
-    is `input` and the cache writes when there were 1-hour writes, which
-    LiteLLM 1.83.9 prices wrong, or no `cache_creation_cost`. Your provider
-    costs take no LiteLLM discount.
+    /v1/provider-costs`) are used where LiteLLM's figure cannot be. They
+    take no LiteLLM discount.
+    - Every event of the call: when the record has no `cost_breakdown`,
+      when its figures hold LiteLLM's margin, and with a discount that its
+      figures do not match or that is below 0 or above 1.
+    - `input` and `cache_read`: there were cache reads but no
+      `cache_read_cost`.
+    - `input` and the cache writes: there were 1-hour writes, which LiteLLM
+      1.83.9 prices wrong; or there is no `cache_creation_cost`, or it is
+      more than the rest of `input_cost`.
+    - `input`: LiteLLM priced cache writes the record does not count.
+    - Any event whose figure is below zero.
 - **A Bedrock application inference-profile ARN, a `bedrock/<region>/`
   path, or an aggregator's own name** (such as
   `openrouter/anthropic/claude-sonnet-4.6`) does not match a model. Its

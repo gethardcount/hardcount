@@ -323,19 +323,36 @@ type CostBreakdown struct {
 	CacheCreationCost *float64 `json:"cache_creation_cost,omitempty"`
 	ToolUsageCost     float64  `json:"tool_usage_cost,omitempty"`
 	// AdditionalCosts holds LiteLLM's free-form extra charges, by name. It is
-	// kept raw so an odd value never fails the record, and read only with a
-	// discount (discountScale).
+	// kept raw so an odd value never fails the record, and read only by
+	// providerCostFactor.
 	AdditionalCosts json.RawMessage `json:"additional_costs,omitempty"`
 	// OriginalCost is the call's cost before LiteLLM's discount and margin.
-	OriginalCost *float64 `json:"original_cost,omitempty"`
+	OriginalCost looseFloat `json:"original_cost,omitempty"`
 	// DiscountPercent is the provider discount LiteLLM took off the call's
-	// total (cost_discount_config): 0.2 for 20%. Nil or 0 means none.
-	DiscountPercent *float64 `json:"discount_percent,omitempty"`
+	// total (cost_discount_config): 0.2 for 20%. Absent or 0 means none.
+	DiscountPercent looseFloat `json:"discount_percent,omitempty"`
 	// MarginTotalAmount is what LiteLLM added on top of the discounted cost
 	// (cost_margin_config): a reseller's fee, never a provider cost.
-	MarginTotalAmount float64 `json:"margin_total_amount,omitempty"`
-	// TotalCost is OriginalCost less the discount plus the margin.
+	MarginTotalAmount looseFloat `json:"margin_total_amount,omitempty"`
+	// TotalCost is what LiteLLM charges for the call: OriginalCost less the
+	// discount plus the margin, and in later versions other charges too.
 	TotalCost float64 `json:"total_cost"`
+}
+
+// looseFloat is a number in a cost_breakdown field that only
+// providerCostFactor reads. A value that is not a number decodes as NaN,
+// which providerCostFactor treats as unusable: the call's events take the
+// rate table, and the record is still accepted. A decode error would refuse
+// the whole batch.
+type looseFloat float64
+
+func (f *looseFloat) UnmarshalJSON(b []byte) error {
+	var v float64
+	if err := json.Unmarshal(b, &v); err != nil {
+		v = math.NaN()
+	}
+	*f = looseFloat(v)
+	return nil
 }
 
 // SpendRequest is the wire shape POSTed to /v1/integrations/litellm/spend.

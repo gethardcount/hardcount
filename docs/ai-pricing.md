@@ -171,10 +171,10 @@ token pricing”, version 1.0.0, at a 30% markup, for Anthropic."
 - **To make a price you edited follow the list again,** type the list's
   rate (shown under **Edited by you**), then update.
 - **The costs it saves are the list's,** under `anthropic` and `openai`.
-  They are used for usage that arrives with no cost: a call from LiteLLM
-  brings LiteLLM's ([see your margin](#see-your-margin)). If that usage goes
-  through Bedrock, Google Cloud or Azure, type its costs yourself. Your
-  margin is not your markup: a 30% markup gives 23.08%.
+  They are used for usage that arrives without its own cost
+  ([which](#see-your-margin)). If that usage goes through Bedrock, Google
+  Cloud or Azure, type its costs yourself. Your margin is not your markup: a
+  30% markup gives 23.08%.
 
 Through the API, preview the update at a 30% markup, then make it with the
 preview's `fingerprint`:
@@ -473,7 +473,8 @@ it, never the customer.
 A call from LiteLLM brings LiteLLM's cost for it, and Hardcount uses that
 cost. To change it, set the model's price or a provider discount in
 LiteLLM. The costs you save in Hardcount are used for usage that arrives
-with no cost: events you send to the API yourself, and some LiteLLM calls
+with no cost: events you send to the API yourself, and parts of some
+LiteLLM calls
 ([which, and the LiteLLM settings](integrations/litellm.md#things-to-know)).
 
 1. **Save what your provider charges you per token.** Do this before the
@@ -492,12 +493,11 @@ with no cost: events you send to the API yourself, and some LiteLLM calls
    `model_raw`. A cost on `claude-opus-5` does not cover
    `claude-opus-5.5`.
 
-   A saved cost has no `context_tier`. So one Claude Haiku 5.5 cost covers
-   both of its prices, and the margin is wrong for one of them. At
-   Anthropic's list prices, a prompt over 100,000 tokens costs 5 times as
-   much: if you save the cost of shorter prompts, the margin on longer ones
-   reads too high. A call from LiteLLM brings LiteLLM's cost for that one
-   call instead.
+   A cost has no `context_tier`. So one Claude Haiku 5.5 cost covers both
+   of its prices, and the margin is wrong for one of them. At Anthropic's
+   list prices, a prompt over 100,000 tokens costs 5 times as much: if you
+   save the cost of shorter prompts, the margin on longer ones reads too
+   high.
 
    A cost is `unit_cost_cents`, US cents per token, like every `*_cents`
    field: `0.00012` cents per token is $1.20 per million tokens.
@@ -554,9 +554,9 @@ The margin covers usage only: credits and taxes are left out.
 
 - **Revenue with no model.** Revenue Hardcount cannot match to a model is
   shown apart, in `unattributed_revenue_cents`.
-- **Events with no cost.** A token event with no cost from LiteLLM that
-  names its `provider`, `token_type` and `model` but matches no cost rate
-  is counted in `unresolved_events`. So is an event whose cost, quantity ×
+- **Events with no cost.** A token event is counted in
+  `unresolved_events` when it names its `provider`, `token_type` and
+  `model`, brings no cost from LiteLLM, and matches no cost rate. So is an event whose cost, quantity ×
   `unit_cost_cents`, is too large to record (about $9.2 trillion or more);
   it is still billed.
 - **Events with no cost labels.** An event sent through the usage API

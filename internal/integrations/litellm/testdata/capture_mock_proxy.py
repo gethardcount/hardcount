@@ -424,7 +424,7 @@ def main():
             run("%s-marker" % VARIANT, "/v1/chat/completions",
                 {"model": "claude-sonnet-4-5", "messages": msgs("KW_PLAIN")})
             time.sleep(5)
-            run("%s-messages-read-write" % VARIANT, "/v1/messages",
+            run("messages-%s" % VARIANT, "/v1/messages",
                 {"model": "claude-sonnet-4-5", "max_tokens": 100, "messages": msgs("KW_READWRITE")})
         else:
             # F7: bridged /v1/responses to an Anthropic model, every other variant.
