@@ -18,8 +18,9 @@ import (
 // TestCreditNotePDF_IssuedKeepsIssueTimeParties (ADR-109, #964): a credit note
 // is an issued document like an invoice. Its bill-to and supplier blocks are
 // taken when it is issued and do not follow a later profile or company edit.
-// Both store entry points that issue a credit note are exercised; a draft
-// credit note is the control and must follow the edit.
+// The note is issued by the store's one issue statement
+// (TransitionStatusTx); a draft credit note is the control and must follow
+// the edit.
 func TestCreditNotePDF_IssuedKeepsIssueTimeParties(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -75,22 +76,14 @@ func TestCreditNotePDF_IssuedKeepsIssueTimeParties(t *testing.T) {
 	}
 	draftCN := func(num string) domain.CreditNote {
 		t.Helper()
-		cn, err := store.Create(ctx, tenantID, domain.CreditNote{
+		return CreateForTest(ctx, t, store, tenantID, domain.CreditNote{
 			InvoiceID: inv.ID, CustomerID: cust.ID, CreditNoteNumber: num,
 			Status: domain.CreditNoteDraft, Reason: "order_change",
 			SubtotalCents: 1000, TotalCents: 1000, CreditAmountCents: 1000,
 			Currency: "EUR", RefundStatus: domain.RefundNone,
 		})
-		if err != nil {
-			t.Fatalf("create draft credit note: %v", err)
-		}
-		return cn
 	}
 
-	viaStore := draftCN("CN-SNAP-1")
-	if won, err := store.TransitionStatus(ctx, tenantID, viaStore.ID, domain.CreditNoteDraft, domain.CreditNoteIssued); err != nil || !won {
-		t.Fatalf("issue via TransitionStatus: won=%v err=%v", won, err)
-	}
 	viaTx := draftCN("CN-SNAP-2")
 	tx, err := store.BeginTx(ctx, tenantID)
 	if err != nil {
@@ -124,8 +117,7 @@ func TestCreditNotePDF_IssuedKeepsIssueTimeParties(t *testing.T) {
 		id    string
 		want  want
 	}{
-		{"issued via TransitionStatus", viaStore.ID, before},
-		{"issued via TransitionStatusTx", viaTx.ID, before},
+		{"issued", viaTx.ID, before},
 		{"draft (control)", stillDraft.ID, after},
 	} {
 		bt, ci := render(c.id)
@@ -136,7 +128,7 @@ func TestCreditNotePDF_IssuedKeepsIssueTimeParties(t *testing.T) {
 	}
 
 	// The stored copy keeps the buyer PII encrypted; the read decrypts it.
-	cn, err := store.Get(ctx, tenantID, viaStore.ID)
+	cn, err := store.Get(ctx, tenantID, viaTx.ID)
 	if err != nil {
 		t.Fatalf("get credit note: %v", err)
 	}
@@ -145,7 +137,7 @@ func TestCreditNotePDF_IssuedKeepsIssueTimeParties(t *testing.T) {
 	}
 	var raw string
 	if err := testutil.AdminPool(t).QueryRowContext(ctx,
-		`SELECT bill_to_snapshot::text FROM credit_notes WHERE id = $1`, viaStore.ID).Scan(&raw); err != nil {
+		`SELECT bill_to_snapshot::text FROM credit_notes WHERE id = $1`, viaTx.ID).Scan(&raw); err != nil {
 		t.Fatalf("read raw copy: %v", err)
 	}
 	for _, pii := range []string{"CN Buyer", "ap@cn.test", before.legal, before.taxID} {

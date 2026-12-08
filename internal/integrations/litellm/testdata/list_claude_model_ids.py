@@ -29,9 +29,9 @@ design-litellm-model-families-2026-10-22.md (sections 5.1-5.3 and the
 resolutions), written out here in Python. It is not output from the Go code
 under test, but it is the same rule written a second time, so it shows only
 that the Go code matches it. Two Go tests check the rule itself:
-TestCanonicalModel_LiteLLMPricesAgree compares each mapped key's own LiteLLM
+TestLookupFamily_LiteLLMPricesAgree compares each mapped key's own LiteLLM
 price with the recipe price of the family it maps to, and
-TestCanonicalModel_EndingGrammar tries every family id with endings listed by
+TestLookupFamily_EndingGrammar tries every family id with endings listed by
 hand.
 
 To add a model: add it to FAMILIES and PAGE, remove any probe that is now

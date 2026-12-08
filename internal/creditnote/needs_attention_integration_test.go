@@ -2,7 +2,6 @@ package creditnote_test
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 	"time"
 
@@ -40,18 +39,13 @@ func TestNeedsAttention_UnrecordedRefundOutcome(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create invoice: %v", err)
 		}
-		cn, err := cnStore.CreateUnderInvoiceLock(ctx, tenantID, inv.ID, nil, func(*sql.Tx, []domain.CreditNote) (domain.CreditNote, error) {
-			return domain.CreditNote{
-				InvoiceID: inv.ID, CustomerID: cust.ID, CreditNoteNumber: "CN-" + num,
-				Status: domain.CreditNoteIssued, Reason: "fixture",
-				SubtotalCents: 1000, TotalCents: 1000,
-				RefundAmountCents: refund, CreditAmountCents: 1000 - refund,
-				Currency: "USD", RefundStatus: domain.RefundNone,
-			}, nil
+		cn := creditnote.CreateForTest(ctx, t, cnStore, tenantID, domain.CreditNote{
+			InvoiceID: inv.ID, CustomerID: cust.ID, CreditNoteNumber: "CN-" + num,
+			Status: domain.CreditNoteIssued, Reason: "fixture",
+			SubtotalCents: 1000, TotalCents: 1000,
+			RefundAmountCents: refund, CreditAmountCents: 1000 - refund,
+			Currency: "USD", RefundStatus: domain.RefundNone,
 		})
-		if err != nil {
-			t.Fatalf("create credit note: %v", err)
-		}
 		tx, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
 		if err != nil {
 			t.Fatalf("begin: %v", err)

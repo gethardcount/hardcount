@@ -246,7 +246,7 @@ func TestRetryRefundAudit_SharedFate(t *testing.T) {
 	seedIssuedRefundCN := func(t *testing.T, suffix string, status domain.RefundStatus, refundID string) domain.CreditNote {
 		t.Helper()
 		cust, inv := seedInvoiceForCN(t, db, tenantID, suffix, domain.InvoicePaid, domain.PaymentSucceeded, "pi_"+suffix)
-		cn, err := store.Create(ctx, tenantID, domain.CreditNote{
+		cn := creditnote.CreateForTest(ctx, t, store, tenantID, domain.CreditNote{
 			InvoiceID:         inv.ID,
 			CustomerID:        cust.ID,
 			CreditNoteNumber:  "CN-RETRYAUDIT-" + suffix,
@@ -258,10 +258,7 @@ func TestRetryRefundAudit_SharedFate(t *testing.T) {
 			Currency:          "USD",
 			RefundStatus:      domain.RefundNone,
 		})
-		if err != nil {
-			t.Fatalf("seed credit note: %v", err)
-		}
-		// Stamp the starting refund leg state (Create doesn't persist the id).
+		// Stamp the starting refund leg state (the create does not set the id).
 		if err := store.UpdateRefundStatus(ctx, tenantID, cn.ID, status, refundID); err != nil {
 			t.Fatalf("stamp refund state: %v", err)
 		}

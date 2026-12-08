@@ -151,11 +151,11 @@ func issueNote(t *testing.T, svc *Service, inv domain.Invoice, cn domain.CreditN
 	if cn.RefundStatus == "" {
 		cn.RefundStatus = domain.RefundNone
 	}
-	created, err := store.Create(ctx, inv.TenantID, cn)
+	created, err := store.insert(ctx, inv.TenantID, cn)
 	if err != nil {
 		t.Fatalf("store note: %v", err)
 	}
-	if _, err := store.TransitionStatus(ctx, inv.TenantID, created.ID, domain.CreditNoteDraft, domain.CreditNoteIssued); err != nil {
+	if _, err := store.transition(ctx, inv.TenantID, created.ID, domain.CreditNoteDraft, domain.CreditNoteIssued); err != nil {
 		t.Fatalf("issue note: %v", err)
 	}
 	out, err := svc.runPostIssueExternalLegs(ctx, inv.TenantID, created.ID, store.notes[created.ID], inv)
@@ -180,7 +180,7 @@ func issueFullRefund(t *testing.T, svc *Service) domain.CreditNote {
 func TestRetryRefund_RefusesWithoutTheRefundStore(t *testing.T) {
 	svc, store, _, refunder := setupRefundSvc(t)
 	svc.refunds = nil
-	cn, err := store.Create(context.Background(), "t1", domain.CreditNote{
+	cn, err := store.insert(context.Background(), "t1", domain.CreditNote{
 		TenantID: "t1", InvoiceID: "inv_paid", CustomerID: "cus_1", CreditNoteNumber: "CN-UNWIRED",
 		Status: domain.CreditNoteIssued, Reason: "retry", SubtotalCents: 5000, TotalCents: 5000,
 		RefundAmountCents: 5000, Currency: "USD", RefundStatus: domain.RefundFailed,
@@ -244,7 +244,7 @@ func TestRetryRefund(t *testing.T) {
 	t.Run("failed (create never reached Stripe) → search finds nothing → fresh create succeeds", func(t *testing.T) {
 		svc, store, _, refunder := setupRefundSvc(t)
 
-		cn, err := store.Create(context.Background(), "t1", domain.CreditNote{
+		cn, err := store.insert(context.Background(), "t1", domain.CreditNote{
 			TenantID: "t1", InvoiceID: "inv_paid", CustomerID: "cus_1",
 			CreditNoteNumber:  "CN-RETRY-1",
 			Status:            domain.CreditNoteDraft,
@@ -302,7 +302,7 @@ func TestRetryRefund(t *testing.T) {
 	t.Run("stored id still pending at provider → NO second refund is created", func(t *testing.T) {
 		svc, store, _, refunder := setupRefundSvc(t)
 		refunder.getStatus = domain.RefundPending
-		cn, _ := store.Create(context.Background(), "t1", domain.CreditNote{
+		cn, _ := store.insert(context.Background(), "t1", domain.CreditNote{
 			TenantID: "t1", InvoiceID: "inv_paid", CustomerID: "cus_1",
 			CreditNoteNumber: "CN-STUCK", Status: domain.CreditNoteDraft,
 			Reason: "retry", SubtotalCents: 5000, TotalCents: 5000,
@@ -329,7 +329,7 @@ func TestRetryRefund(t *testing.T) {
 	t.Run("stored id succeeded at provider (missed webhook) → recovered without a create", func(t *testing.T) {
 		svc, store, _, refunder := setupRefundSvc(t)
 		refunder.getStatus = domain.RefundSucceeded
-		cn, _ := store.Create(context.Background(), "t1", domain.CreditNote{
+		cn, _ := store.insert(context.Background(), "t1", domain.CreditNote{
 			TenantID: "t1", InvoiceID: "inv_paid", CustomerID: "cus_1",
 			CreditNoteNumber: "CN-MISSED-WH", Status: domain.CreditNoteDraft,
 			Reason: "retry", SubtotalCents: 5000, TotalCents: 5000,
@@ -357,7 +357,7 @@ func TestRetryRefund(t *testing.T) {
 		svc, store, _, refunder := setupRefundSvc(t)
 		refunder.foundID = "re_orphan_1"
 		refunder.foundStatus = domain.RefundSucceeded
-		cn, _ := store.Create(context.Background(), "t1", domain.CreditNote{
+		cn, _ := store.insert(context.Background(), "t1", domain.CreditNote{
 			TenantID: "t1", InvoiceID: "inv_paid", CustomerID: "cus_1",
 			CreditNoteNumber: "CN-ORPHAN", Status: domain.CreditNoteDraft,
 			Reason: "retry", SubtotalCents: 5000, TotalCents: 5000,
@@ -384,7 +384,7 @@ func TestRetryRefund(t *testing.T) {
 		svc, store, _, refunder := setupRefundSvc(t)
 		refunder.getStatus = domain.RefundFailed
 		refunder.getReason = "expired_or_canceled_card"
-		cn, _ := store.Create(context.Background(), "t1", domain.CreditNote{
+		cn, _ := store.insert(context.Background(), "t1", domain.CreditNote{
 			TenantID: "t1", InvoiceID: "inv_paid", CustomerID: "cus_1",
 			CreditNoteNumber: "CN-DEAD-REDRIVE", Status: domain.CreditNoteDraft,
 			Reason: "retry", SubtotalCents: 5000, TotalCents: 5000,
@@ -413,7 +413,7 @@ func TestRetryRefund(t *testing.T) {
 
 	t.Run("rejects already-succeeded refund", func(t *testing.T) {
 		svc, store, _, _ := setupRefundSvc(t)
-		cn, _ := store.Create(context.Background(), "t1", domain.CreditNote{
+		cn, _ := store.insert(context.Background(), "t1", domain.CreditNote{
 			TenantID: "t1", InvoiceID: "inv_paid", CustomerID: "cus_1",
 			CreditNoteNumber:  "CN-OK",
 			Status:            domain.CreditNoteIssued,
@@ -430,7 +430,7 @@ func TestRetryRefund(t *testing.T) {
 
 	t.Run("rejects draft CN", func(t *testing.T) {
 		svc, store, _, _ := setupRefundSvc(t)
-		cn, _ := store.Create(context.Background(), "t1", domain.CreditNote{
+		cn, _ := store.insert(context.Background(), "t1", domain.CreditNote{
 			TenantID: "t1", InvoiceID: "inv_paid", CustomerID: "cus_1",
 			CreditNoteNumber:  "CN-DRAFT",
 			Status:            domain.CreditNoteDraft,
@@ -446,7 +446,7 @@ func TestRetryRefund(t *testing.T) {
 
 	t.Run("rejects credit-only CN (no refund leg)", func(t *testing.T) {
 		svc, store, _, _ := setupRefundSvc(t)
-		cn, _ := store.Create(context.Background(), "t1", domain.CreditNote{
+		cn, _ := store.insert(context.Background(), "t1", domain.CreditNote{
 			TenantID: "t1", InvoiceID: "inv_paid", CustomerID: "cus_1",
 			CreditNoteNumber:  "CN-CREDIT-ONLY",
 			Status:            domain.CreditNoteIssued,
@@ -469,7 +469,7 @@ func TestRetryRefund(t *testing.T) {
 			Currency:         "USD",
 			TotalAmountCents: 5000,
 		}
-		cn, _ := store.Create(context.Background(), "t1", domain.CreditNote{
+		cn, _ := store.insert(context.Background(), "t1", domain.CreditNote{
 			TenantID: "t1", InvoiceID: "inv_no_pi", CustomerID: "cus_1",
 			CreditNoteNumber:  "CN-NO-PI",
 			Status:            domain.CreditNoteIssued,

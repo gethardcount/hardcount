@@ -395,7 +395,7 @@ func TestRetryPendingCreditNoteTaxReversal_ZeroTaxInvoice_IsReversedLikeAnyOther
 	svc.SetTaxReverser(rev)
 	store.invoices = invoices
 
-	cn, err := store.Create(context.Background(), "t1", domain.CreditNote{
+	cn, err := store.insert(context.Background(), "t1", domain.CreditNote{
 		InvoiceID: "inv_zero_tax", CustomerID: "cus_1", Status: domain.CreditNoteIssued,
 		TotalCents: 1000, TaxReversalPending: true, TaxTransactionID: "",
 	})
@@ -447,7 +447,7 @@ func TestRetryPendingCreditNoteTaxReversal_OneWriteStoresTheReversalAndClearsThe
 	svc.SetTaxReverser(rev)
 	store.invoices = invoices
 
-	cn, err := store.Create(context.Background(), "t1", domain.CreditNote{
+	cn, err := store.insert(context.Background(), "t1", domain.CreditNote{
 		InvoiceID: "inv_tax", CustomerID: "cus_1", Status: domain.CreditNoteIssued,
 		TotalCents: 5500, TaxReversalPending: true, TaxTransactionID: "",
 	})
@@ -475,7 +475,7 @@ func TestRetryPendingCreditNoteTaxReversal_OneWriteStoresTheReversalAndClearsThe
 
 func seedTaxOrphan(t *testing.T, store *memStore, pending bool) domain.CreditNote {
 	t.Helper()
-	cn, err := store.Create(context.Background(), "t1", domain.CreditNote{
+	cn, err := store.insert(context.Background(), "t1", domain.CreditNote{
 		InvoiceID: "inv_tax", CustomerID: "cus_1", Status: domain.CreditNoteIssued,
 		TotalCents: 5500, TaxReversalPending: pending, TaxTransactionID: "",
 	})

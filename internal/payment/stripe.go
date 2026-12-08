@@ -346,7 +346,6 @@ type WebhookStore interface {
 	// idempotency pre-check before running side-effects.
 	WasProcessed(ctx context.Context, tenantID, stripeEventID string) (bool, error)
 	IngestEvent(ctx context.Context, tenantID string, event domain.StripeWebhookEvent) (domain.StripeWebhookEvent, bool, error)
-	ListByInvoice(ctx context.Context, tenantID, invoiceID string) ([]domain.StripeWebhookEvent, error)
 }
 
 func NewStripe(client StripeClient, invoices InvoiceUpdater, webhooks WebhookStore, paymentSetups PaymentSetupStore) *Stripe {

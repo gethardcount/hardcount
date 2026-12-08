@@ -1,3 +1,4 @@
+// Package money holds small, dependency-free helpers for integer-cents math.
 package money
 
 import (
@@ -27,9 +28,13 @@ func MulDivRem(a, b, d int64) (q, r int64, ok bool) {
 	return int64(uq), int64(ur), true
 }
 
-// MulDivRoundHalfToEven returns a×b / d rounded half to even (see
-// RoundHalfToEven), with the product worked out in 128 bits. Requires
-// a, b >= 0 and d > 0. ok is false when the result does not fit int64.
+// MulDivRoundHalfToEven returns a×b / d rounded half to even, with the
+// product worked out in 128 bits. Requires a, b >= 0 and d > 0. ok is false
+// when the result does not fit int64.
+//
+// On an exact tie it rounds to the even integer, not up: half up adds a bias
+// over many amounts, half to even averages to zero. It is the IEEE 754
+// default, and the rule of most accounting systems.
 func MulDivRoundHalfToEven(a, b, d int64) (int64, bool) {
 	q, r, ok := MulDivRem(a, b, d)
 	if !ok {
@@ -47,9 +52,9 @@ func MulDivRoundHalfToEven(a, b, d int64) (int64, bool) {
 }
 
 // MulDivRoundHalfToEvenSigned is MulDivRoundHalfToEven for a and b of any
-// sign: |a×b| / d rounded half to even, with the sign of a×b put back, so
-// negatives round symmetrically as RoundHalfToEven's do. Wherever a×b fits
-// int64 and is not MinInt64, the result is RoundHalfToEven(a*b, d). Requires
+// sign: |a×b| / d rounded half to even, with the sign of a×b put back, so a
+// negative rounds as its magnitude does: -25/10 is -2 as 25/10 is 2, and
+// -26/10 is -3, not the -2 that integer division truncates to. Requires
 // d > 0. ok is false when the result does not fit int64 or is MinInt64,
 // because the range is symmetric.
 func MulDivRoundHalfToEvenSigned(a, b, d int64) (int64, bool) {

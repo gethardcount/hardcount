@@ -25,7 +25,7 @@ var errInjectedEmit = errors.New("injected audit emission failure")
 // seedRefundableCN creates a customer + paid invoice + issued credit note
 // carrying stripeRefundID with refund_status = `status`. Column sets mirror
 // issue_atomicity_integration_test.go; the refund id is stamped through the
-// store's own UpdateRefundStatus (Create doesn't persist it).
+// store's own UpdateRefundStatus (the create does not set it).
 func seedRefundableCN(t *testing.T, db *postgres.DB, tenantID, suffix, stripeRefundID string, status domain.RefundStatus) domain.CreditNote {
 	t.Helper()
 	return seedRefundableCNIn(t, db, postgres.WithLivemode(context.Background(), false), tenantID, suffix, stripeRefundID, status)
@@ -63,7 +63,7 @@ func seedRefundableCNIn(t *testing.T, db *postgres.DB, ctx context.Context, tena
 	}
 
 	store := creditnote.NewPostgresStore(db)
-	cn, err := store.Create(ctx, tenantID, domain.CreditNote{
+	cn := creditnote.CreateForTest(ctx, t, store, tenantID, domain.CreditNote{
 		InvoiceID:         inv.ID,
 		CustomerID:        cust.ID,
 		CreditNoteNumber:  "CN-REFUNDAUDIT-" + suffix,
@@ -75,9 +75,6 @@ func seedRefundableCNIn(t *testing.T, db *postgres.DB, ctx context.Context, tena
 		Currency:          "USD",
 		RefundStatus:      domain.RefundNone,
 	})
-	if err != nil {
-		t.Fatalf("create credit note: %v", err)
-	}
 	// Stamp the Stripe refund id + starting refund status the webhook keys on.
 	if err := store.UpdateRefundStatus(ctx, tenantID, cn.ID, status, stripeRefundID); err != nil {
 		t.Fatalf("stamp refund id/status: %v", err)

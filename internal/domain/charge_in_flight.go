@@ -10,13 +10,6 @@ package domain
 // never empty, since the hosted-page condition's subquery has an id of its
 // own that a bare id would mean.
 
-// ChargeCondition is one condition a charge needs, and what a read of the
-// claim answers when it is the first that does not hold.
-type ChargeCondition struct {
-	SQL     string
-	IfFalse ChargeClaimState
-}
-
 // PaymentNotInFlightSQL holds unless the payment's result is not known yet.
 func PaymentNotInFlightSQL(alias string) string {
 	return column(alias, "payment_status") + " NOT IN ('unknown', 'processing')"
@@ -32,16 +25,6 @@ func ChargeHoldFreeSQL(alias string) string {
 // page (HostedCheckoutLiveSQL): one payer at a time.
 func NoLiveHostedPageSQL(alias string) string {
 	return "NOT " + HostedCheckoutLiveSQL(column(alias, "id"))
-}
-
-// ChargeNotInFlight is the three conditions, in the order a read of a claim
-// names the first that fails.
-func ChargeNotInFlight(alias string) []ChargeCondition {
-	return []ChargeCondition{
-		{PaymentNotInFlightSQL(alias), ChargeHeldByAttempt},
-		{ChargeHoldFreeSQL(alias), ChargeHeldByAttempt},
-		{NoLiveHostedPageSQL(alias), ChargePayingOnHostedPage},
-	}
 }
 
 func column(alias, name string) string { return alias + "." + name }

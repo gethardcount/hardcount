@@ -56,24 +56,24 @@ func readGolden(t *testing.T) []goldenRow {
 	return rows
 }
 
-// TestCanonicalModel_ClaudeIDs runs every Claude model name a LiteLLM 1.83.9
+// TestLookupFamily_ClaudeIDs runs every Claude model name a LiteLLM 1.83.9
 // spend log can carry, the pricing page's ids in each platform's form, and
 // probes, against the expected family in the golden list. The list is
 // written by testdata/list_claude_model_ids.py from the reviewed rule in the
 // design (velox-ops design-litellm-model-families-2026-10-22.md), not from
 // this code. It is the same rule written a second time, so this test shows
-// the code matches it; TestCanonicalModel_LiteLLMPricesAgree and
-// TestCanonicalModel_EndingGrammar check the rule itself.
+// the code matches it; TestLookupFamily_LiteLLMPricesAgree and
+// TestLookupFamily_EndingGrammar check the rule itself.
 //
 // Decision 2 (2026-10-22): a Claude name maps to a family only as the
 // family's exact id, or the id plus a date or version ending. Anything else
 // keeps its raw name and is unpriced, loudly. It never folds into an older
 // family.
-func TestCanonicalModel_ClaudeIDs(t *testing.T) {
+func TestLookupFamily_ClaudeIDs(t *testing.T) {
 	for _, r := range readGolden(t) {
 		form := r.form
-		if got := canonicalModel(form); got != r.want {
-			t.Errorf("canonicalModel(%q) = %q, want %q (%s); %s", form, got, r.want, r.source, regenerate)
+		if got, _ := lookupFamily(form); got.recipeToken != r.want {
+			t.Errorf("lookupFamily(%q) = %q, want %q (%s); %s", form, got.recipeToken, r.want, r.source, regenerate)
 		}
 		// No name may match two Claude families: with strict endings the
 		// match is unique, so the family list's order cannot matter.
@@ -154,14 +154,14 @@ func recipeListPrices(t *testing.T) map[string]map[string]decimal.Decimal {
 	return out
 }
 
-// TestCanonicalModel_LiteLLMPricesAgree checks the matching rule against data
+// TestLookupFamily_LiteLLMPricesAgree checks the matching rule against data
 // it was not written from: LiteLLM's own price for each key. A key that maps
 // to a family must have that family's recipe price for input and output, or
 // 1.1 times it (Bedrock and Google Cloud regional endpoints). A name folded
 // into the wrong family shows here as a price that does not match, such as
 // vertex_ai/claude-opus-4-6@default at Claude Opus 4's $15 / $75 against
 // LiteLLM's $5 / $25.
-func TestCanonicalModel_LiteLLMPricesAgree(t *testing.T) {
+func TestLookupFamily_LiteLLMPricesAgree(t *testing.T) {
 	recipe := recipeListPrices(t)
 	regional := decimal.RequireFromString("1.1")
 	agrees := func(litellm string, list decimal.Decimal) bool {
@@ -213,37 +213,37 @@ var (
 	}
 )
 
-// TestCanonicalModel_EndingGrammar tries every Claude family id with each
+// TestLookupFamily_EndingGrammar tries every Claude family id with each
 // hand-written ending: a snapshot ending keeps the family, any other ending
 // is a model Hardcount does not know and keeps its raw name (decision 2). So a
 // looser ending rule fails here even if the golden list's script is
 // loosened the same way.
-func TestCanonicalModel_EndingGrammar(t *testing.T) {
+func TestLookupFamily_EndingGrammar(t *testing.T) {
 	for _, f := range modelFamilies {
 		if !strings.HasPrefix(f.id, "claude-") {
 			continue
 		}
 		for _, end := range snapshotEndings {
 			for _, form := range []string{f.id + end, "bedrock/us.anthropic." + f.id + end, "vertex_ai/" + f.id + end} {
-				if got := canonicalModel(form); got != f.recipeToken {
-					t.Errorf("canonicalModel(%q) = %q, want %q: %q is a snapshot ending", form, got, f.recipeToken, end)
+				if got, _ := lookupFamily(form); got.recipeToken != f.recipeToken {
+					t.Errorf("lookupFamily(%q) = %q, want %q: %q is a snapshot ending", form, got.recipeToken, f.recipeToken, end)
 				}
 			}
 		}
 		for _, end := range notSnapshotEndings {
 			for _, form := range []string{f.id + end, "anthropic/" + f.id + end, "bedrock/global.anthropic." + f.id + end} {
-				if got := canonicalModel(form); got != "" {
-					t.Errorf("canonicalModel(%q) = %q, want no family: %q is not a snapshot ending, so the name is a model Hardcount does not know (decision 2)", form, got, end)
+				if got, _ := lookupFamily(form); got.recipeToken != "" {
+					t.Errorf("lookupFamily(%q) = %q, want no family: %q is not a snapshot ending, so the name is a model Hardcount does not know (decision 2)", form, got.recipeToken, end)
 				}
 			}
 		}
 	}
 }
 
-// TestCanonicalModel_GoldenScriptFamilies: the golden list's script carries
+// TestLookupFamily_GoldenScriptFamilies: the golden list's script carries
 // its own copy of the Claude families. When one side gains a model and the
 // other does not, say which file to fix.
-func TestCanonicalModel_GoldenScriptFamilies(t *testing.T) {
+func TestLookupFamily_GoldenScriptFamilies(t *testing.T) {
 	raw, err := os.ReadFile("testdata/list_claude_model_ids.py")
 	if err != nil {
 		t.Fatalf("read script: %v", err)
@@ -309,7 +309,7 @@ var pricingPageClaudeIDs = map[string]string{
 	"claude-3-5-haiku-20241022":  "claude-3.5-haiku",
 }
 
-func TestCanonicalModel_PricingPageIDs(t *testing.T) {
+func TestLookupFamily_PricingPageIDs(t *testing.T) {
 	dated := regexp.MustCompile(`-(\d{8})$`)
 	for id, want := range pricingPageClaudeIDs {
 		// Google Cloud names a dated model id@date, and a dateless one
@@ -327,8 +327,8 @@ func TestCanonicalModel_PricingPageIDs(t *testing.T) {
 			"vertex_ai/" + vertex,
 			"azure_ai/" + id,
 		} {
-			if got := canonicalModel(form); got != want {
-				t.Errorf("canonicalModel(%q) = %q, want %q", form, got, want)
+			if got, _ := lookupFamily(form); got.recipeToken != want {
+				t.Errorf("lookupFamily(%q) = %q, want %q", form, got.recipeToken, want)
 			}
 		}
 	}
@@ -353,10 +353,10 @@ var mustStayRaw = []string{
 	"azure_ai/my-claude-deployment",
 }
 
-func TestCanonicalModel_UnknownVersionsStayRaw(t *testing.T) {
+func TestLookupFamily_UnknownVersionsStayRaw(t *testing.T) {
 	for _, raw := range mustStayRaw {
-		if got := canonicalModel(raw); got != "" {
-			t.Errorf("canonicalModel(%q) = %q, want no family (decision 2: an unknown version is never priced as an older model)", raw, got)
+		if got, _ := lookupFamily(raw); got.recipeToken != "" {
+			t.Errorf("lookupFamily(%q) = %q, want no family (decision 2: an unknown version is never priced as an older model)", raw, got.recipeToken)
 		}
 	}
 }

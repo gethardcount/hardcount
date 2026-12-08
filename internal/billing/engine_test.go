@@ -1202,7 +1202,7 @@ func TestPreview_PriceReadError_Aborts(t *testing.T) {
 // derive the per-unit display amount. A line's amount is rounded to cents,
 // so it rarely divides cleanly by the quantity, and truncation biased every
 // displayed unit price downward — systematic over large batches, which
-// accountants catch. Switching to money.RoundHalfToEven produces the
+// accountants catch. Rounding half to even produces the
 // nearest-cent unit while preserving the true AmountCents total.
 //
 // Setup: 66.6667 cents per unit. Usage = 3 → amount = 200.0001, 200 cents.

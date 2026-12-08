@@ -38,12 +38,6 @@ func TestMulDiv_MatchesExactMath(t *testing.T) {
 		if ok && got != want.Int64() {
 			t.Fatalf("MulDivRoundHalfToEven(%d, %d, %d) = %d, want %s", a, b, d, got, want)
 		}
-		// Where the product fits int64, the result is RoundHalfToEven's.
-		if a == 0 || b <= math.MaxInt64/a {
-			if rh := RoundHalfToEven(a*b, d); rh != got {
-				t.Fatalf("MulDivRoundHalfToEven(%d, %d, %d) = %d, RoundHalfToEven = %d", a, b, d, got, rh)
-			}
-		}
 	}
 	const maxV = math.MaxInt64
 	for _, c := range [][3]int64{
@@ -78,8 +72,7 @@ func TestMulDiv_RefusesOutOfRangeArguments(t *testing.T) {
 }
 
 // MulDivRoundHalfToEvenSigned agrees with exact big-integer math, rounding
-// the magnitude half to even and putting the sign back, and equals
-// RoundHalfToEven(a*b, d) wherever a*b fits int64.
+// the magnitude half to even and putting the sign back.
 func TestMulDivSigned_MatchesExactMath(t *testing.T) {
 	maxI, minI := big.NewInt(math.MaxInt64), big.NewInt(-math.MaxInt64)
 	check := func(a, b, d int64) {
@@ -101,13 +94,6 @@ func TestMulDivSigned_MatchesExactMath(t *testing.T) {
 		}
 		if ok && got != q.Int64() {
 			t.Fatalf("MulDivRoundHalfToEvenSigned(%d, %d, %d) = %d, want %s", a, b, d, got, q)
-		}
-		prod := new(big.Int).Mul(big.NewInt(a), big.NewInt(b))
-		// The helper refuses a result of MinInt64 (its range is symmetric).
-		if prod.IsInt64() && prod.Int64() != math.MinInt64 {
-			if rh := RoundHalfToEven(a*b, d); rh != got {
-				t.Fatalf("MulDivRoundHalfToEvenSigned(%d, %d, %d) = %d, RoundHalfToEven = %d", a, b, d, got, rh)
-			}
 		}
 	}
 	const maxV, minV = math.MaxInt64, math.MinInt64

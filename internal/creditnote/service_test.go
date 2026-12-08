@@ -35,7 +35,8 @@ func newMemStore() *memStore {
 	}
 }
 
-func (m *memStore) Create(ctx context.Context, tenantID string, cn domain.CreditNote) (domain.CreditNote, error) {
+// insert stores cn as the real store's insert does.
+func (m *memStore) insert(ctx context.Context, tenantID string, cn domain.CreditNote) (domain.CreditNote, error) {
 	cn.ID = fmt.Sprintf("hc_cn_%d", len(m.notes)+1)
 	cn.TenantID = tenantID
 	// Mirrors the real Postgres store, which reads clock.Now(ctx): the
@@ -45,10 +46,6 @@ func (m *memStore) Create(ctx context.Context, tenantID string, cn domain.Credit
 	cn.UpdatedAt = cn.CreatedAt
 	m.notes[cn.ID] = cn
 	return cn, nil
-}
-
-func (m *memStore) CreateUnderInvoiceLock(ctx context.Context, tenantID, invoiceID string, lines []domain.CreditNoteLineItem, build func(tx *sql.Tx, existing []domain.CreditNote) (domain.CreditNote, error)) (domain.CreditNote, error) {
-	return m.CreateUnderInvoiceLockTxAudited(ctx, nil, tenantID, invoiceID, lines, build, nil)
 }
 
 // CreateUnderInvoiceLockTxAudited mirrors the real store: emit fires once,
@@ -81,7 +78,7 @@ func (m *memStore) createUnderInvoiceLock(ctx context.Context, tenantID, invoice
 	if err != nil {
 		return domain.CreditNote{}, err
 	}
-	created, err := m.Create(ctx, tenantID, cn)
+	created, err := m.insert(ctx, tenantID, cn)
 	if err != nil {
 		return domain.CreditNote{}, err
 	}
@@ -100,7 +97,7 @@ func (m *memStore) createUnderInvoiceLock(ctx context.Context, tenantID, invoice
 // discipline is proven against real Postgres).
 func (m *memStore) CreateUnderInvoiceLockDynamicTx(ctx context.Context, _ *sql.Tx, tenantID, invoiceID string, numbers NumberGenerator, build func(existing []domain.CreditNote) (domain.CreditNote, []domain.CreditNoteLineItem, error)) (domain.CreditNote, error) {
 	var lines []domain.CreditNoteLineItem
-	created, err := m.CreateUnderInvoiceLock(ctx, tenantID, invoiceID, nil, func(_ *sql.Tx, existing []domain.CreditNote) (domain.CreditNote, error) {
+	created, err := m.createUnderInvoiceLock(ctx, tenantID, invoiceID, nil, func(_ *sql.Tx, existing []domain.CreditNote) (domain.CreditNote, error) {
 		cn, ls, err := build(existing)
 		if err != nil {
 			return cn, err
@@ -202,7 +199,8 @@ func (m *memStore) InvoiceSums(_ context.Context, tenantID, invoiceID string) (I
 // NOTE: no UpdateStatus on the double — the unguarded status writer was deleted
 // with the ADR-090 void emission; every status write is a CAS.
 
-func (m *memStore) TransitionStatus(ctx context.Context, tenantID, id string, from, to domain.CreditNoteStatus) (bool, error) {
+// transition is TransitionStatusTx's compare-and-swap.
+func (m *memStore) transition(ctx context.Context, tenantID, id string, from, to domain.CreditNoteStatus) (bool, error) {
 	cn, ok := m.notes[id]
 	if !ok || cn.TenantID != tenantID {
 		return false, errs.ErrNotFound
@@ -385,7 +383,7 @@ func (m *memStore) BeginTx(_ context.Context, _ string) (*sql.Tx, error) {
 }
 
 func (m *memStore) TransitionStatusTx(ctx context.Context, _ *sql.Tx, tenantID, id string, from, to domain.CreditNoteStatus) (bool, error) {
-	return m.TransitionStatus(ctx, tenantID, id, from, to)
+	return m.transition(ctx, tenantID, id, from, to)
 }
 
 func (m *memStore) SetTaxReversalPending(_ context.Context, tenantID, id string, pending bool) error {
