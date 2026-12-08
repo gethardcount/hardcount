@@ -12618,7 +12618,8 @@ export const getExportUsageEventsCsvUrl = (params: ExportUsageEventsCsvParams,) 
  *
  * Streams the usage events in the caller's mode whose `timestamp`
  * falls in the window, newest first, from one consistent snapshot.
- * `from` and `to` are both required and may span at most 366 days.
+ * `from` and `to` are both required and may span at most 366 days, or
+ * up to two hours more when the window holds clock changes.
  * `customer_id`, `meter_id` and `dimensions` narrow it like the event
  * list. Columns: id, customer_id, meter_id, quantity, timestamp,
  * idempotency_key, origin, dimensions_json, provider_cost_cents
