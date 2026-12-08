@@ -12,8 +12,9 @@ import (
 // recipePlansVersion is 00288_recipe_plans.sql.
 const recipePlansVersion = 288
 
-// recipePlansSeed is what releases up to this one leave: installs of the two
-// lists ai_models replaces, with the audit rows their price writes made.
+// recipePlansSeed holds installs of the two lists ai_models replaces, and
+// audit rows for their prices: the shapes releases wrote, and two no
+// release wrote (a JSON number, "NaN") to show what they give.
 // Account ten_r, live mode:
 //   - inst_a, anthropic_style with no markup, made plan pln_a and these
 //     prices. Each one's first edit or removal row holds before as:
@@ -23,7 +24,9 @@ const recipePlansVersion = 288
 //   - prc_num: a JSON number with trailing zeros;
 //   - prc_grad: graduated; prc_pkg: package; prc_nan: "NaN";
 //   - prc_rm: removed, so its row is a delete;
-//   - prc_never: never edited, with only its create row.
+//   - prc_skew: two edits whose clock times are in the wrong order, so the
+//     earliest row's before is the other row's after;
+//   - prc_never: never edited; a create row, which is not an edit.
 //     prc_hand is on pln_a but a person added it, so the install did not list
 //     it;
 //   - inst_o, openai_style with markup 12.5, made pln_o with prc_o;
@@ -43,6 +46,7 @@ INSERT INTO plan_prices (id, tenant_id, plan_id, meter_id, dimension_match) VALU
  ('prc_pkg', 'ten_r', 'pln_a', 'mtr_r', '{"k": "pkg"}'), ('prc_nan', 'ten_r', 'pln_a', 'mtr_r', '{"k": "nan"}'),
  ('prc_rm', 'ten_r', 'pln_a', 'mtr_r', '{"k": "rm"}'), ('prc_never', 'ten_r', 'pln_a', 'mtr_r', '{"k": "never"}'),
  ('prc_hand', 'ten_r', 'pln_a', 'mtr_r', '{"k": "hand"}'), ('prc_o', 'ten_r', 'pln_o', 'mtr_r', '{"k": "o"}'),
+ ('prc_skew', 'ten_r', 'pln_a', 'mtr_r', '{"k": "skew"}'),
  ('prc_b', 'ten_b', 'pln_b', 'mtr_b', '{}');
 INSERT INTO plan_price_versions (id, tenant_id, price_id, valid_from, removed, unit_amount_cents) VALUES
  ('ppv_v12', 'ten_r', 'prc_v12', '2026-08-01Z', false, 0.0009), ('ppv_main', 'ten_r', 'prc_main', '2026-08-01Z', false, 0.002),
@@ -50,19 +54,23 @@ INSERT INTO plan_price_versions (id, tenant_id, price_id, valid_from, removed, u
  ('ppv_pkg', 'ten_r', 'prc_pkg', '2026-08-01Z', false, 0.001), ('ppv_nan', 'ten_r', 'prc_nan', '2026-08-01Z', false, 0.001),
  ('ppv_rm1', 'ten_r', 'prc_rm', '2026-08-01Z', false, 0.004), ('ppv_rm2', 'ten_r', 'prc_rm', '2026-09-01Z', true, NULL),
  ('ppv_never', 'ten_r', 'prc_never', '2026-08-01Z', false, 0.0002), ('ppv_hand', 'ten_r', 'prc_hand', '2026-08-01Z', false, 0.003),
- ('ppv_o', 'ten_r', 'prc_o', '2026-08-01Z', false, 0.000140625), ('ppv_b', 'ten_b', 'prc_b', '2026-08-01Z', false, 0.001);
+ ('ppv_o', 'ten_r', 'prc_o', '2026-08-01Z', false, 0.000140625), ('ppv_b', 'ten_b', 'prc_b', '2026-08-01Z', false, 0.001),
+ ('ppv_skew', 'ten_r', 'prc_skew', '2026-08-01Z', false, 0.0007);
 INSERT INTO recipe_instances (id, tenant_id, recipe_key, recipe_version, overrides, created_object_ids, created_at) VALUES
  ('inst_a', 'ten_r', 'anthropic_style', '11.0.0', '{}',
-  '{"plan_ids": ["pln_a"], "price_ids": ["prc_v12", "prc_main", "prc_num", "prc_grad", "prc_pkg", "prc_nan", "prc_rm", "prc_never"]}', '2026-07-01Z'),
+  '{"plan_ids": ["pln_a"], "price_ids": ["prc_v12", "prc_main", "prc_num", "prc_grad", "prc_pkg", "prc_nan", "prc_rm", "prc_skew", "prc_never"]}', '2026-07-01Z'),
  ('inst_o', 'ten_r', 'openai_style', '9.0.0', '{"markup_percent": "12.5"}', '{"plan_ids": ["pln_o"], "price_ids": ["prc_o"]}', '2026-07-02Z'),
  ('inst_r', 'ten_r', 'replicate_style', '7.0.0', '{}', '{"plan_ids": ["pln_a"], "price_ids": []}', '2026-07-03Z'),
  ('inst_b', 'ten_b', 'anthropic_style', '11.0.0', '{"markup_percent": "1001"}', '{"plan_ids": ["pln_b"], "price_ids": ["prc_b"]}', '2026-07-01Z');
 INSERT INTO audit_log (tenant_id, actor_type, actor_id, action, resource_type, resource_id, metadata, created_at) VALUES
  ('ten_r', 'system', 's', 'update', 'plan_price', 'prc_v12',
-  '{"before": {"mode": "per_unit", "unit_amount_cents": "0.0005", "tiers": [], "package_size": 0, "package_amount_cents": "0"}}', '2026-08-10Z'),
- ('ten_r', 'system', 's', 'update', 'plan_price', 'prc_v12', '{"before": {"unit_amount_cents": "0.0007"}}', '2026-08-20Z'),
- ('ten_r', 'system', 's', 'update', 'plan_price', 'prc_main', '{"before": {"unit_amount_cents": "0.00125"}}', '2026-08-10Z'),
- ('ten_r', 'system', 's', 'update', 'plan_price', 'prc_num', '{"before": {"unit_amount_cents": 0.00030}}', '2026-08-10Z'),
+  '{"before": {"mode": "per_unit", "unit_amount_cents": "0.0005", "tiers": [], "package_size": 0, "package_amount_cents": "0"},
+    "after": {"mode": "per_unit", "unit_amount_cents": "0.0007", "tiers": [], "package_size": 0, "package_amount_cents": "0"}}', '2026-08-10Z'),
+ ('ten_r', 'system', 's', 'update', 'plan_price', 'prc_v12', '{"before": {"unit_amount_cents": "0.0007"}, "after": {"unit_amount_cents": "0.0009"}}', '2026-08-20Z'),
+ ('ten_r', 'system', 's', 'update', 'plan_price', 'prc_main', '{"before": {"unit_amount_cents": "0.00125"}, "after": {"unit_amount_cents": "0.002"}}', '2026-08-10Z'),
+ ('ten_r', 'system', 's', 'update', 'plan_price', 'prc_num', '{"before": {"unit_amount_cents": 0.00030}, "after": {"unit_amount_cents": "0.0004"}}', '2026-08-10Z'),
+ ('ten_r', 'system', 's', 'update', 'plan_price', 'prc_skew', '{"before": {"unit_amount_cents": "0.0005"}, "after": {"unit_amount_cents": "0.0006"}}', '2026-08-12Z'),
+ ('ten_r', 'system', 's', 'update', 'plan_price', 'prc_skew', '{"before": {"unit_amount_cents": "0.0006"}, "after": {"unit_amount_cents": "0.0007"}}', '2026-08-11Z'),
  ('ten_r', 'system', 's', 'update', 'plan_price', 'prc_grad',
   '{"before": {"mode": "graduated", "unit_amount_cents": "0", "tiers": [{"up_to": null, "unit_amount_cents": "2"}], "package_size": 0, "package_amount_cents": "0"}}', '2026-08-10Z'),
  ('ten_r', 'system', 's', 'update', 'plan_price', 'prc_pkg',
@@ -94,8 +102,8 @@ type recipePlanRow struct {
 // (0 when none), the list's provider, and each listed price's written rate.
 // That rate is the before of the price's first edit or removal row when it
 // is a per-unit rate (with mode per_unit, as v0.12.0 wrote it, or with no
-// mode, as this release does), else nothing; for a price never edited or
-// removed it is the rate now. An install of a list no release ships, or
+// mode, as this release does) and no other edit's after, else nothing; for
+// a price never edited or removed it is the rate now. An install of a list no release ships, or
 // with a markup the table refuses, gets no record, and neither stops the
 // upgrade. Down drops the table, and Up builds the same records again.
 func TestRecipePlans_RecordsEachOldInstall(t *testing.T) {

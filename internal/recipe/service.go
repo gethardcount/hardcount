@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 
 	"github.com/shopspring/decimal"
 
@@ -116,8 +117,9 @@ func countCreates(r domain.Recipe) RecipeCreates {
 // ListRecipes returns every recipe in the registry, tagged with this
 // tenant's install state. Each one is rendered with its declared defaults,
 // so no raw template syntax ("{{ .currency }}") leaks into the response. It
-// makes one indexed read per recipe. That is fine at the v1 catalog size
-// (2 recipes). Revisit it if the catalog grows past ~50.
+// makes one indexed read for each key a recipe answers to (its own and the
+// ones it replaces), which is three for the one built-in recipe. Revisit it
+// if the catalog grows past ~50.
 func (s *Service) ListRecipes(ctx context.Context, tenantID string) ([]RecipeListItem, error) {
 	recipes := s.registry.List()
 	out := make([]RecipeListItem, 0, len(recipes))
@@ -325,8 +327,8 @@ func (s *Service) Instantiate(
 	// app.livemode, so a test-mode install never gates a live-mode one.
 	// Additive re-apply of a newer template version is deferred (ADR-085).
 	// v1 ships one version per recipe, so a re-apply at the same version is
-	// a pure no-op. An install of a list this one replaces is its install
-	// too: its plan is brought up to this list by updating its prices.
+	// a pure no-op. An install of a list this one replaces counts as its
+	// install too, and is returned the same way.
 	for _, key := range installKeys(r) {
 		existing, err := s.store.GetByKeyTx(ctx, tx, tenantID, key)
 		if errors.Is(err, errs.ErrNotFound) {
@@ -420,7 +422,7 @@ func (s *Service) Instantiate(
 			RecipeKey:     recipeKey,
 			RecipeVersion: rendered.Version,
 			MarkupPercent: markup,
-			Providers:     rendered.Providers,
+			Providers:     planProviders(p),
 			WrittenRates:  written,
 		}); err != nil {
 			return domain.RecipeInstance{}, fmt.Errorf("plan %q: record: %w", code, err)
@@ -572,4 +574,17 @@ func freePlanCode(desired string, taken map[string]bool) string {
 			return c
 		}
 	}
+}
+
+// planProviders lists the providers a plan's prices name, in order. A
+// recipe names each provider in one plan only, so each plan's record holds
+// its own providers.
+func planProviders(p domain.RecipePlan) []string {
+	var out []string
+	for _, price := range p.Prices {
+		if !slices.Contains(out, price.Provider) {
+			out = append(out, price.Provider)
+		}
+	}
+	return out
 }

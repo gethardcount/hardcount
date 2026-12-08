@@ -132,9 +132,10 @@ the providers: Anthropic, OpenAI or both. Nothing to do before you
 upgrade. The upgrade changes no plan, price or customer.
 
 - **If you applied one of the two,** **Pricing → Recipes** shows "AI
-  models token pricing" as installed, with that install's plan name,
-  currency and markup. Applying `ai_models` returns that install and
-  creates nothing.
+  models token pricing" as installed, with the settings that install was
+  given, such as its plan name, currency and markup. A setting it was not
+  given took the old recipe's default and shows empty. Applying
+  `ai_models` returns that install and creates nothing.
 - **If you applied both,** you keep both plans, each with its own prices,
   and each customer stays on their plan. **Pricing → Recipes** shows "AI
   models token pricing" as installed, with the settings of the
@@ -146,7 +147,10 @@ it was made with. A call to `/v1/recipes/anthropic_style/…` or
 `/v1/recipes/ai_models/…` instead, with `"providers": ["anthropic"]` or
 `["openai"]` for the prices the old recipe gave. The upgrade also notes,
 for each plan the two recipes made, the rate the recipe wrote for each
-price, read from the audit log; nothing you see changes.
+price: the rate before the price's first change in the audit log, or its
+rate now if it never changed. A price whose first change it cannot read
+exactly, such as one that became graduated, gets no rate and will count
+as yours. Nothing you see changes.
 
 ### Migrations 00285 and 00286: the default plan for new customers
 

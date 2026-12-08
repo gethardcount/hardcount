@@ -146,12 +146,15 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const installed = !!recipe.instantiated
+  // An install made under the key of a recipe this one replaced: a setting
+  // it was not given took that recipe's default, which this page does not
+  // know, so it shows empty.
+  const installedAsReplaced = installed && recipe.instantiated?.recipe_key !== recipe.key
   // Installed recipes get a READ-ONLY dialog seeded with the settings the
-  // install actually used (recorded on the badge): re-apply is a no-op that
+  // install was given (recorded on the badge): re-apply is a no-op that
   // never reads overrides, so live inputs here would accept edits that can
-  // do nothing. Preview stays enabled: it shows the list as it is now with
-  // the recorded settings and every provider, since the badge does not
-  // record the providers.
+  // do nothing. It has no Preview: the badge does not record the providers,
+  // so a preview could list prices the plan does not have.
   const [overrides, setOverrides] = useState<Record<string, string | number>>(() => {
     if (!installed) return {}
     const recorded = recipe.instantiated?.overrides ?? {}
@@ -231,7 +234,7 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
     setProviders(prev => recipe.providers.filter(p => p === name ? on : prev.includes(p)))
     setPreview(null)
   }
-  const valueOf = (schema: RecipeOverride) => overrides[schema.key] ?? String(schema.default ?? '')
+  const valueOf = (schema: RecipeOverride) => overrides[schema.key] ?? (installedAsReplaced ? '' : String(schema.default ?? ''))
   // No provider ticked is refused here: the server reads an empty list as
   // every provider.
   const invalid = !installed && (recipe.overridable.some(schema => !overrideValueOk(schema, valueOf(schema))) ||
@@ -274,6 +277,11 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
             </div>
           ) : (
             <p className="text-sm text-muted-foreground mt-2">Nothing to customize — this recipe installs as-is.</p>
+          )}
+          {installedAsReplaced && (
+            <p className="text-xs text-muted-foreground mt-2">
+              Installed from an earlier release's recipe, which this one replaced. A setting not given at install took that recipe's default, so it shows empty here.
+            </p>
           )}
           {installed && (
             <p className="text-xs text-muted-foreground mt-2">
@@ -325,14 +333,16 @@ function RecipeDialog({ recipe, onClose }: { recipe: RecipeListItem; onClose: ()
           <span />
           <div className="flex items-center gap-2">
             <Button variant="outline" onClick={onClose}>Cancel</Button>
-            <Button
-              variant="outline"
-              onClick={() => previewMutation.mutate()}
-              disabled={previewMutation.isPending || invalid}
-            >
-              {previewMutation.isPending ? <Loader2 size={14} className="mr-1.5 animate-spin" /> : <Eye size={14} className="mr-1.5" />}
-              Preview
-            </Button>
+            {!installed && (
+              <Button
+                variant="outline"
+                onClick={() => previewMutation.mutate()}
+                disabled={previewMutation.isPending || invalid}
+              >
+                {previewMutation.isPending ? <Loader2 size={14} className="mr-1.5 animate-spin" /> : <Eye size={14} className="mr-1.5" />}
+                Preview
+              </Button>
+            )}
             <Button
               onClick={() => installMutation.mutate()}
               disabled={installMutation.isPending || !!recipe.instantiated || invalid}

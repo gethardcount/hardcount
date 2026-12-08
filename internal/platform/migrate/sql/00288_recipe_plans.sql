@@ -16,14 +16,17 @@
 -- - for each price the install made, the rate it wrote. That is the rate
 --   before the price's first edit or removal, read from that write's audit
 --   row; or, for a price never edited or removed, its rate now. Every
---   release from v0.9.0 writes a price and its audit row in one transaction,
---   and the audit log refuses update and delete.
--- A price whose first edit row holds no per-unit rate gets no entry, so it
--- counts as a person's: only graduated and package prices, which no list
--- ever wrote, had another shape. An install whose markup is not a number
--- from 0 to 1000, or of a list that no longer exists (replicate_style),
--- gets no record, and its plan is not updated from a list. Nothing is
--- guessed, and no row stops the upgrade.
+--   release from v0.9.0 writes each edit or removal of a price and its
+--   audit row in one transaction, and the audit log refuses update and
+--   delete.
+-- A price gets no entry, and so counts as a person's, when its first edit
+-- row holds no per-unit rate (only graduated and package prices, which no
+-- list ever wrote, had another shape), or when that rate is the rate after
+-- another of its edits. The rows are ordered by the API server's clock, so
+-- the second case means the order cannot be trusted. An install whose
+-- markup is not a number from 0 to 1000, or of a list that no longer exists
+-- (replicate_style), gets no record. Nothing is guessed, and no row stops
+-- the upgrade.
 --
 -- Every table read here forces row-level security, so the bypass is turned
 -- on to reach every account's rows. The insert runs once per mode, because
@@ -63,11 +66,15 @@ SELECT pl.id AS plan_id, i.tenant_id, i.livemode, i.recipe_key, i.recipe_version
            FROM (
                SELECT pp.id AS price_id,
                       CASE
-                          WHEN e.found IS NULL THEN cur.rate
-                          WHEN COALESCE(e.before->>'mode', 'per_unit') = 'per_unit'
-                               AND jsonb_typeof(e.before->'unit_amount_cents') IN ('string', 'number')
-                               AND e.before->>'unit_amount_cents' ~ '^[0-9]+(\.[0-9]+)?$'
-                              THEN trim_scale((e.before->>'unit_amount_cents')::numeric)::text
+                          WHEN e.id IS NULL THEN cur.rate
+                          WHEN NOT EXISTS (
+                              SELECT 1 FROM audit_log b
+                              WHERE b.tenant_id = i.tenant_id AND b.livemode = i.livemode
+                                AND b.resource_type = 'plan_price' AND b.resource_id = pp.id AND b.id <> e.id
+                                AND CASE WHEN b.metadata->'after'->>'unit_amount_cents' ~ '^[0-9]+(\.[0-9]+)?$'
+                                         THEN (b.metadata->'after'->>'unit_amount_cents')::numeric
+                                    END = eb.rate
+                          ) THEN eb.rate::text
                       END AS rate
                FROM jsonb_array_elements_text(
                         CASE jsonb_typeof(i.created_object_ids->'price_ids')
@@ -75,14 +82,27 @@ SELECT pl.id AS plan_id, i.tenant_id, i.livemode, i.recipe_key, i.recipe_version
                             ELSE '[]'::jsonb
                         END) AS ids(price_id)
                JOIN plan_prices pp ON pp.id = ids.price_id AND pp.plan_id = pl.id
+               -- The price's first edit or removal. Its audit row has the
+               -- price's mode, so the lookup is one seek on
+               -- idx_audit_log_resource_v2.
                LEFT JOIN LATERAL (
-                   SELECT true AS found, a.metadata->'before' AS before
+                   SELECT a.id, a.metadata->'before' AS before
                    FROM audit_log a
-                   WHERE a.tenant_id = i.tenant_id AND a.resource_type = 'plan_price'
-                     AND a.resource_id = pp.id AND a.action IN ('update', 'delete')
+                   WHERE a.tenant_id = i.tenant_id AND a.livemode = i.livemode
+                     AND a.resource_type = 'plan_price' AND a.resource_id = pp.id
+                     AND a.action IN ('update', 'delete')
                    ORDER BY a.created_at, a.id
                    LIMIT 1
                ) e ON true
+               -- Its rate before, when that is a per-unit rate.
+               LEFT JOIN LATERAL (
+                   SELECT CASE
+                              WHEN COALESCE(e.before->>'mode', 'per_unit') = 'per_unit'
+                                   AND jsonb_typeof(e.before->'unit_amount_cents') IN ('string', 'number')
+                                   AND e.before->>'unit_amount_cents' ~ '^[0-9]+(\.[0-9]+)?$'
+                                  THEN trim_scale((e.before->>'unit_amount_cents')::numeric)
+                          END AS rate
+               ) eb ON true
                LEFT JOIN LATERAL (
                    SELECT trim_scale(v.unit_amount_cents)::text AS rate
                    FROM plan_price_versions v
@@ -111,4 +131,6 @@ SELECT plan_id, tenant_id, recipe_key, recipe_version, markup_percent, providers
 FROM recipe_plan_records WHERE NOT livemode;
 
 -- +goose Down
+-- This drops the records installs since this migration wrote too; Up again
+-- rebuilds only those of anthropic_style and openai_style installs.
 DROP TABLE recipe_plans;

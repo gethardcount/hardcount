@@ -382,8 +382,10 @@ test('install a recipe: the preview lists what it will create for the providers 
   await expect(dialog.getByLabel('Plan name', { exact: true })).toHaveValue(planName)
   await expect(dialog.getByLabel('Plan name', { exact: true })).toBeDisabled()
   await expect(dialog.getByLabel('Markup (%)', { exact: true })).toHaveValue(String(instance.overrides.markup_percent ?? '0'))
-  // The providers were chosen at install; they are not offered again.
+  // The providers were chosen at install; they are not offered again, and
+  // no preview is offered, since one could list prices the plan lacks.
   await expect(dialog.getByRole('group', { name: 'Providers' })).toHaveCount(0)
+  await expect(dialog.getByRole('button', { name: 'Preview', exact: true })).toHaveCount(0)
   await expect(dialog.getByRole('button', { name: 'Already installed' })).toBeDisabled()
   await dialog.getByRole('button', { name: 'Cancel' }).click()
 
@@ -393,8 +395,14 @@ test('install a recipe: the preview lists what it will create for the providers 
   expect([again.id, again.overrides.markup_percent]).toEqual([instance.id, instance.overrides.markup_percent])
   const instances = (await api<{ data: RecipeInstance[] }>('GET', '/recipes/instances')).data
   expect(instances.filter(i => i.recipe_key === KEY).map(i => i.id)).toEqual([instance.id])
+  // The list shows the newest plans first, so a plan the second install
+  // made would be on its first page; the install's own plan, made on an
+  // earlier run, may be older than that page and is read by its id.
+  const planIDs = instance.created_objects.plan_ids ?? []
   const plans = (await api<{ data: PlanDetail[] }>('GET', '/plans')).data
-  expect(plans.filter(p => p.name === planName).map(p => p.id)).toEqual(instance.created_objects.plan_ids)
+  expect(plans.filter(p => p.name === planName && !planIDs.includes(p.id))).toEqual([])
+  const own = await Promise.all(planIDs.map(id => api<PlanDetail>('GET', `/plans/${id}`)))
+  expect(own.map(p => p.name)).toEqual([planName])
   const meters = (await api<{ data: Meter[] }>('GET', '/meters')).data
   expect(meters.filter(m => m.event_name === 'tokens').map(m => m.id)).toEqual(instance.created_objects.meter_ids)
 })
@@ -403,8 +411,9 @@ test('install a recipe: the preview lists what it will create for the providers 
 // ai_models replaced, has its install record under the old key. The API
 // lists ai_models with that record in `instantiated` (the server's tests
 // check that with real rows; this spec cannot write them), so the page
-// shows the list installed, with the settings of the old install, and
-// offers no install.
+// shows the list installed, with the settings the old install was given;
+// one it was not given shows empty, since it took the old list's default.
+// It offers no install and no preview.
 test('a recipe installed under the key of one it replaced reads as installed', async ({ page }) => {
   const old = {
     id: 'hc_rec_e2e_retired', recipe_key: 'anthropic_style', recipe_version: '11.0.0',
@@ -425,7 +434,10 @@ test('a recipe installed under the key of one it replaced reads as installed', a
   const dialog = page.getByRole('dialog', { name: listed.name })
   await expect(dialog.getByLabel('Plan name', { exact: true })).toHaveValue('Claude API')
   await expect(dialog.getByLabel('Markup (%)', { exact: true })).toHaveValue('30')
+  await expect(dialog.getByLabel('Plan ID', { exact: true })).toHaveValue('')
+  await expect(dialog.getByText("Installed from an earlier release's recipe, which this one replaced.", { exact: false })).toBeVisible()
   await expect(dialog.getByRole('group', { name: 'Providers' })).toHaveCount(0)
+  await expect(dialog.getByRole('button', { name: 'Preview', exact: true })).toHaveCount(0)
   await expect(dialog.getByRole('button', { name: 'Already installed' })).toBeDisabled()
 })
 

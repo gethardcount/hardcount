@@ -2,7 +2,7 @@ key: ai_models
 version: 1.0.0
 name: AI models token pricing
 # The lists this one took over. An install of one of them counts as an
-# install of this list, and a plan made from one is updated from this list.
+# install of this list.
 replaces: [anthropic_style, openai_style]
 summary: |
   Ready-made pricing for reselling Claude (Anthropic) and GPT (OpenAI) API

@@ -72,8 +72,7 @@ type Recipe struct {
 	// order. An install takes all of them unless it names some.
 	Providers []string `json:"providers"`
 	// Replaces names the lists this one took over. An install of one of
-	// them counts as an install of this one, and a plan made from one is
-	// updated from this one.
+	// them counts as an install of this one.
 	Replaces []string `json:"replaces,omitempty"`
 
 	Meters []RecipeMeter `json:"meters"`

@@ -21103,9 +21103,10 @@ paths:
                     The providers whose prices the plan gets, from the
                     recipe's `providers`, such as `["anthropic"]`. Left out
                     or empty, every provider's. A name the recipe does not
-                    list is refused with 422 (`param: providers`).
-                    Installing an installed recipe again returns the first
-                    install, whatever providers it names.
+                    list is refused with 422 (`param: providers`), even
+                    when the recipe is installed. Installing an installed
+                    recipe again with names it lists returns the first
+                    install, whichever of them it names.
                 default_for_new_customers:
                   type: boolean
                   default: false

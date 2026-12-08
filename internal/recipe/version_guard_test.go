@@ -62,7 +62,7 @@ import (
 // openai_style 13.0.0: one plan with a block of each provider's prices,
 // their rates unchanged.
 var pinnedCatalog = map[string]string{
-	"ai_models@1.0.0": "5888a645780f9fcd539557040aa9351818547bf3316d961e3cc1ebd49244991c",
+	"ai_models@1.0.0": "347af0314e413ef0cc7847947589c9408dbe2f285a6bb95b18ee5022cca8c219",
 }
 
 // TestRecipeCatalog_VersionMovesWithContent asserts every embedded recipe's
