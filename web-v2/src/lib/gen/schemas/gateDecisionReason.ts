@@ -15,7 +15,7 @@
 /**
  * Served: `credit_left`, and `not_gated` when the customer's
  * `stop_when_credit_runs_out` is off. Refused: `credit_used_up`;
- * `no_subscription`, no active subscription bills the usage;
+ * `no_plan`, the customer has no plan, so their usage is not billed;
  * `unknown_customer`, no customer has this ID in this account and
  * mode; `archived_customer`; `no_customer`, the parameter is missing
  * or empty.
@@ -27,7 +27,7 @@ export const GateDecisionReason = {
   credit_left: 'credit_left',
   not_gated: 'not_gated',
   credit_used_up: 'credit_used_up',
-  no_subscription: 'no_subscription',
+  no_plan: 'no_plan',
   unknown_customer: 'unknown_customer',
   archived_customer: 'archived_customer',
   no_customer: 'no_customer',

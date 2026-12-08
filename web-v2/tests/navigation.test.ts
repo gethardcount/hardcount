@@ -65,7 +65,7 @@ test("the menu follows the operator's job, in order", () => {
     NAV_SECTIONS.map(s => [s.title, s.items.map(i => i.label)]),
     [
       [null, ['Home']],
-      ['Customers and money', ['Customers', 'Credit', 'Usage', 'Invoices', 'Credit notes', 'Subscriptions']],
+      ['Customers and money', ['Customers', 'Credit', 'Usage', 'Invoices', 'Credit notes']],
       ['Setup', ['Pricing']],
       ['Developers', ['API keys', 'Webhooks', 'Audit log']],
     ],

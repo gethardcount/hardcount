@@ -39,7 +39,7 @@ export interface TypedConfirmDialogProps {
 /**
  * Destructive-action confirmation that requires the user to type a specific
  * word before the confirm button enables. Use for truly irreversible financial
- * or state-changing actions (void invoice, cancel subscription, delete webhook
+ * or state-changing actions (void invoice, end a plan, delete webhook
  * endpoint). For reversible actions (pause, archive) prefer a plain AlertDialog.
  */
 export function TypedConfirmDialog({

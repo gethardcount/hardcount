@@ -38,8 +38,8 @@
  * promise that the event will be billed. Hardcount checks only the
  * customer's current billing periods: time after a period end whose
  * invoice is not built yet is not checked. A later change can change
- * the outcome either way: a subscription created or canceled, or a
- * price added. The invoice is the final
+ * the outcome either way: a plan set, moved or ended, or a price
+ * added. The invoice is the final
  * answer.
  *
  * Two cases can make a present status wrong: a price change whose

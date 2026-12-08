@@ -86,3 +86,14 @@ test('customers with no plan open the customer list filtered to them, singular a
   assert.equal(homeAttentionLines({ noPlan: 1 })[0].text, '1 customer has no plan, so their usage is not billed')
   assert.equal(ATTENTION_LISTS.noPlan.query, 'plan=none&status=active')
 })
+
+// Failing billing leaves an ended period uninvoiced; the customer page
+// shows the failure with Retry billing.
+test('customers whose billing is failing open the customer list filtered to them', () => {
+  const [line] = homeAttentionLines({ billingFailing: 2 })
+  assert.deepEqual([line.text, line.severity, line.to], [
+    'Billing is failing for 2 customers', 'danger', '/customers?billing=failing',
+  ])
+  assert.equal(homeAttentionLines({ billingFailing: 1 })[0].text, 'Billing is failing for 1 customer')
+  assert.equal(ATTENTION_LISTS.billingFailing.query, 'billing=failing')
+})

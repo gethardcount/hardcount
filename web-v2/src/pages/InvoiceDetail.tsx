@@ -29,7 +29,7 @@ import { RecordedFromStripeTag, StripeRefundActions, StripeRefundLine } from '@/
 import { flaggedStripeRefunds } from '@/lib/stripeRefunds'
 import { ActivityList, ActivityZone } from '@/components/ActivityList'
 import { Callout } from '@/components/Callout'
-import { finalizeConfirmLines, genericActions, pickInvoiceNotice, writtenOffSubscriptionLine } from '@/lib/invoiceNotice'
+import { finalizeConfirmLines, genericActions, pickInvoiceNotice, writtenOffPlanLine } from '@/lib/invoiceNotice'
 import { creditLastsText, hasDocument, invoiceActionWords, invoiceLabel, isUnpaidTopup, menuOffersLink, issueDates, paidCreditLastsText, sellerBlock, sellerMissing, showsActivity, topupCredit, SELLER_SETTINGS_PATH } from '@/lib/invoiceDocument'
 import { authApi } from '@/lib/auth'
 import { useAuth } from '@/contexts/AuthContext'
@@ -277,6 +277,13 @@ export default function InvoiceDetailPage() {
     queryFn: () => api.getSubscription(invoice!.subscription_id),
     enabled: !!invoice?.subscription_id,
   })
+  // The plan the invoice billed, for its name. A record an earlier release
+  // left with no plan has none, and shows its own name unlinked.
+  const { data: billedPlan } = useQuery({
+    queryKey: ['plan', subscription?.plan_id],
+    queryFn: () => api.getPlan(subscription!.plan_id!),
+    enabled: !!subscription?.plan_id,
+  })
 
   // The invoice's "now", for Due in N days, Past due and "since X ago". It is
   // asked again on each render, so an invoice left open turns Past due when
@@ -410,16 +417,12 @@ export default function InvoiceDetailPage() {
     // Cross-page caches that surface this invoice. Dashboard recent
     // invoices renders status/payment_status/amount for the most
     // recent rows; CustomerDetail's overview returns recent_invoices
-    // for the same set; SubscriptionDetail's invoices tab is keyed
-    // per-sub. Without these, finalizing or voiding here left the
-    // dashboard / customer / sub pages on stale state.
+    // for the same set. Without these, finalizing or voiding here left the
+    // dashboard and customer pages on stale state.
     queryClient.invalidateQueries({ queryKey: ['dashboard-recent-invoices'] })
     queryClient.invalidateQueries({ queryKey: ['dashboard-overview'] })
     if (invoice?.customer_id) {
       queryClient.invalidateQueries({ queryKey: ['customer-overview', invoice.customer_id] })
-    }
-    if (invoice?.subscription_id) {
-      queryClient.invalidateQueries({ queryKey: ['subscription-invoices', invoice.subscription_id] })
     }
     // A void or a refund of unused credit from this page moves the
     // customer's balance, so every balance-bearing family is refreshed too
@@ -903,7 +906,7 @@ export default function InvoiceDetailPage() {
           (pickInvoiceNotice says why attention wins). Supporting facts sit
           in "Payment details" below the invoice. */}
       {notice === 'written_off' && (() => {
-        const subLine = writtenOffSubscriptionLine(subscription)
+        const subLine = writtenOffPlanLine(subscription)
         // Shown on an invoice you made: a card serves your new invoices only
         // (ADR-113: a written-off invoice is never charged), so this line sets
         // up their collection. Usage invoices are never charged to a card.
@@ -938,9 +941,9 @@ export default function InvoiceDetailPage() {
             {subLine && (
               <p className="flex flex-wrap items-center gap-x-2">
                 {subLine.text}
-                {subLine.openSubscription && subscription && (
-                  <Link to={`/subscriptions/${subscription.id}`} className="inline-flex items-center text-primary hover:underline">
-                    Open subscription <ChevronRight size={14} aria-hidden />
+                {subLine.openCustomer && (
+                  <Link to={`/customers/${invoice.customer_id}`} className="inline-flex items-center text-primary hover:underline">
+                    Open customer <ChevronRight size={14} aria-hidden />
                   </Link>
                 )}
               </p>
@@ -1109,7 +1112,9 @@ export default function InvoiceDetailPage() {
               )}
               {subscription && (
                 <p className="text-sm text-muted-foreground mt-0.5">
-                  Sub: <Link to={`/subscriptions/${subscription.id}`} className="text-primary hover:underline">{subscription.display_name}</Link>
+                  Plan: {subscription.plan_id
+                    ? <Link to={`/plans/${subscription.plan_id}`} className="text-primary hover:underline">{billedPlan?.name ?? subscription.display_name}</Link>
+                    : subscription.display_name}
                 </p>
               )}
             </div>

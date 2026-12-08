@@ -55,8 +55,9 @@ export function actorText(actor: ActivityActor | undefined): string {
 }
 
 // linkRoute is the dashboard route for a link part, or null when there is
-// none; the part then shows as plain text. Credit notes have no page of
-// their own, so the link opens the credit-note list filtered to that number.
+// none; the part then shows as plain text. A subscription has no page of
+// its own: the customer's page shows their plan. Credit notes have none
+// either, so the link opens the credit-note list filtered to that number.
 // Known limit: that list filters in the browser over the 100 newest notes
 // (the list API has no search parameter), so for an account with more than
 // 100 notes an older note's link shows "No credit notes match your search".
@@ -65,8 +66,6 @@ export function linkRoute(link: ActivityLink): string | null {
   switch (link.kind) {
     case 'invoice':
       return `/invoices/${encodeURIComponent(link.id)}`
-    case 'subscription':
-      return `/subscriptions/${encodeURIComponent(link.id)}`
     case 'credit_note':
       return link.label ? `/credit-notes?search=${encodeURIComponent(link.label)}` : null
   }

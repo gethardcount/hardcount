@@ -10,7 +10,7 @@ import { toast } from 'sonner'
 import { api, formatDate, formatDateTime, type PlanDetail, type Customer } from '@/lib/api'
 import { applyApiError, showApiError } from '@/lib/formErrors'
 import { LoadError } from '@/components/LoadError'
-import { genericStatus, subscriptionStatus } from '@/lib/statusLabels'
+import { genericStatus } from '@/lib/statusLabels'
 import { StatusBadge } from '@/components/StatusBadge'
 
 import { Button } from '@/components/ui/button'
@@ -78,9 +78,10 @@ export default function PlanDetailPage() {
 
   const { data: subsPage } = useQuery({
     queryKey: ['plan-subscriptions', id],
-    // The plan's active subscriptions, filtered by the server: in one list
-    // with canceled ones, newer canceled ones would push an active one off the
-    // page. The server returns at most 100; `total` is the real count.
+    // The plan's active records, one per customer on it, filtered by the
+    // server: in one list with ended ones, newer ended ones would push an
+    // active one off the page. The server returns at most 100; `total` is
+    // the real count.
     queryFn: () => api.listSubscriptions(`plan_id=${encodeURIComponent(id!)}&status=active&limit=100`),
     enabled: !!id,
   })
@@ -166,7 +167,7 @@ export default function PlanDetailPage() {
               <p className="text-lg font-semibold text-foreground mt-1">{plan.currency.toUpperCase()}</p>
             </div>
             <div className="min-w-0 px-6 py-4 md:flex-1">
-              <p className="text-sm text-muted-foreground">Active subscriptions</p>
+              <p className="text-sm text-muted-foreground">Customers on it</p>
               <p className="text-lg font-semibold text-foreground mt-1">{subsPage ? subsTotal : '…'}</p>
             </div>
           </div>
@@ -180,29 +181,20 @@ export default function PlanDetailPage() {
         <NextStep to="/customers" className="mt-3">add a customer</NextStep>
       )}
 
-      {/* Subscriptions */}
+      {/* The customers on the plan now, each by their active record. */}
       <Card className="mt-6">
         <CardHeader>
-          <div className="flex items-center justify-between">
-            {/* No count until the list arrives: "(0)" read as "none" (W-17). */}
-            <CardTitle className="text-sm">Active subscriptions{subsPage ? ` (${subsTotal})` : ''}</CardTitle>
-            {subscriptions.length > 0 && (
-              <Link to="/subscriptions" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
-                View all
-              </Link>
-            )}
-          </div>
+          {/* No count until the list arrives: "(0)" read as "none" (W-17). */}
+          <CardTitle className="text-sm">Customers on this plan{subsPage ? ` (${subsTotal})` : ''}</CardTitle>
         </CardHeader>
         <CardContent className="p-0">
           {subscriptions.length > 0 ? (
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Name</TableHead>
                   <TableHead>Customer</TableHead>
-                  <TableHead>Status</TableHead>
                   <TableHead>Current period</TableHead>
-                  <TableHead>Created</TableHead>
+                  <TableHead>On it since</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -213,36 +205,25 @@ export default function PlanDetailPage() {
                     onClick={(e) => {
                       const target = e.target as HTMLElement
                       if (target.closest('button, a, input, select')) return
-                      navigate(`/subscriptions/${sub.id}`)
+                      navigate(`/customers/${sub.customer_id}`)
                     }}
                   >
                     <TableCell>
-                      <span className="inline-flex items-center gap-2">
-                        <Link to={`/subscriptions/${sub.id}`} className="text-sm font-medium text-foreground hover:text-primary transition-colors">
-                          {sub.display_name}
-                        </Link>
-                      </span>
-                      <p className="text-xs text-muted-foreground font-mono">{sub.code}</p>
-                    </TableCell>
-                    <TableCell>
-                      <Link to={`/customers/${sub.customer_id}`} className="text-sm text-primary hover:underline">
+                      <Link to={`/customers/${sub.customer_id}`} className="text-sm font-medium text-foreground hover:text-primary transition-colors">
                         {customerMap?.[sub.customer_id]?.display_name || sub.customer_id.slice(0, 8) + '...'}
                       </Link>
-                    </TableCell>
-                    <TableCell>
-                      <StatusBadge status={subscriptionStatus(sub)} />
                     </TableCell>
                     <TableCell className="text-sm text-muted-foreground">
                       {sub.current_billing_period_display || '\u2014'}
                     </TableCell>
-                    <TableCell className="text-sm text-muted-foreground">{formatDate(sub.created_at)}</TableCell>
+                    <TableCell className="text-sm text-muted-foreground">{formatDate(sub.started_at ?? sub.created_at)}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
             </Table>
           ) : subsPage ? (
             <p className="text-sm text-muted-foreground text-center py-8">
-              {plan.used ? 'No subscription is on this plan now.' : 'No subscriptions are using this plan yet'}
+              {plan.used ? 'No customer is on this plan now.' : 'No customer is on this plan yet.'}
             </p>
           ) : (
             <p className="text-sm text-muted-foreground text-center py-8">Loading…</p>

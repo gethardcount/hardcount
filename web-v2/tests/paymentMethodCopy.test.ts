@@ -2,7 +2,7 @@
 // The page reads chargeable from the API; the type only picks a label.
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
-import { methodDetail, methodLabel, removeMethodSentence, unchargeableNotice } from '../src/lib/paymentMethodCopy.ts'
+import { cardLabel, methodDetail, methodLabel, removeMethodSentence, unchargeableNotice } from '../src/lib/paymentMethodCopy.ts'
 
 const card = { type: 'card', chargeable: true, card_brand: 'visa', card_last4: '4242' }
 const link = { type: 'link', chargeable: false }
@@ -32,4 +32,12 @@ test('removing a method Hardcount can not charge changes no card, with or withou
   assert.equal(removeMethodSentence({ chargeable: false, hasCard: true, onlyCard: false, isDefault: false }), 'The payment method is also removed in Stripe. The cards on file stay as they are.')
   assert.equal(removeMethodSentence({ chargeable: false, hasCard: false, onlyCard: false, isDefault: false }), 'The payment method is also removed in Stripe. The customer still has no card to charge.')
   assert.match(removeMethodSentence({ chargeable: true, hasCard: true, onlyCard: true, isDefault: true }), /only card/)
+})
+
+test('remove card: only card, default with others left, non-default', () => {
+  assert.equal(cardLabel({ card_brand: 'visa', card_last4: '4242' }), 'Visa ····4242')
+  assert.equal(cardLabel({}), 'Card ····????')
+  assert.doesNotMatch(removeMethodSentence({ chargeable: true, hasCard: true, onlyCard: true, isDefault: true }), /emailed/)
+  assert.match(removeMethodSentence({ chargeable: true, hasCard: true, onlyCard: false, isDefault: true }), /newest remaining card becomes the default/)
+  assert.match(removeMethodSentence({ chargeable: true, hasCard: true, onlyCard: false, isDefault: false }), /default card stays the same/)
 })

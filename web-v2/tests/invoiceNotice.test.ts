@@ -9,7 +9,7 @@ import {
   messageLines,
   pickInvoiceNotice,
   stripePaymentUrl,
-  writtenOffSubscriptionLine,
+  writtenOffPlanLine,
 } from '../src/lib/invoiceNotice.ts'
 
 const att = { severity: 'warning' }
@@ -35,19 +35,19 @@ test('on a written-off invoice, attention outranks the written-off notice (one n
   }
 })
 
-test('written-off line: a subscription still billing offers Open subscription', () => {
-  const line = writtenOffSubscriptionLine({ status: 'active' })
-  assert.deepEqual(line, { text: 'The subscription is still billing.', openSubscription: true })
+test('written-off line: a plan still billing offers Open customer', () => {
+  const line = writtenOffPlanLine({ status: 'active' })
+  assert.deepEqual(line, { text: "The customer's plan is still billing.", openCustomer: true })
 })
 
-test('written-off line: a canceled subscription says canceled, with no button', () => {
-  const line = writtenOffSubscriptionLine({ status: 'canceled' })
-  assert.deepEqual(line, { text: 'The subscription is canceled.', openSubscription: false })
+test('written-off line: an ended plan says ended, with no button', () => {
+  const line = writtenOffPlanLine({ status: 'canceled' })
+  assert.deepEqual(line, { text: 'The plan it billed has ended.', openCustomer: false })
 })
 
-test('written-off line: a one-off invoice (no subscription) has no line', () => {
-  assert.equal(writtenOffSubscriptionLine(undefined), null)
-  assert.equal(writtenOffSubscriptionLine(null), null)
+test('written-off line: a one-off invoice (no plan) has no line', () => {
+  assert.equal(writtenOffPlanLine(undefined), null)
+  assert.equal(writtenOffPlanLine(null), null)
 })
 
 test('the never-true "remains active" wording is gone', () => {
@@ -55,7 +55,7 @@ test('the never-true "remains active" wording is gone', () => {
     { status: 'active' as const },
     { status: 'canceled' as const },
   ]) {
-    assert.doesNotMatch(writtenOffSubscriptionLine(sub)?.text ?? '', /remains active/)
+    assert.doesNotMatch(writtenOffPlanLine(sub)?.text ?? '', /remains active/)
   }
 })
 

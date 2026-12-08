@@ -53,14 +53,13 @@ export function createCustomer(): Promise<Customer> {
   })
 }
 
-export function createSubscription(customerId: string, planId: string): Promise<Subscription> {
-  const id = uniq()
-  return api<Subscription>('POST', '/subscriptions', {
-    code: `e2e-sub-${id}`,
-    display_name: `E2E Subscription ${id}`,
-    customer_id: customerId,
-    plan_id: planId,
-  })
+// putOnPlan puts the customer on planId and returns their active record,
+// named as the plan is.
+export async function putOnPlan(customerId: string, planId: string): Promise<Subscription> {
+  await api('POST', `/customers/${customerId}/plan`, { plan_id: planId })
+  const subs = await api<{ data: Subscription[] }>('GET', `/subscriptions?customer_id=${customerId}&status=active`)
+  if (subs.data.length !== 1) throw new Error(`expected one active record, got ${subs.data.length}`)
+  return subs.data[0]
 }
 
 export async function invoicesFor(customerId: string): Promise<Invoice[]> {
@@ -68,16 +67,16 @@ export async function invoicesFor(customerId: string): Promise<Invoice[]> {
   return res.data
 }
 
-// A customer with a monthly subscription, not yet billed.
+// A customer on a monthly plan, not yet billed.
 export async function subscribedCustomer() {
   const plan = await createPlan()
   const customer = await createCustomer()
-  const subscription = await createSubscription(customer.id, plan.id)
+  const subscription = await putOnPlan(customer.id, plan.id)
   return { plan, customer, subscription }
 }
 
-// A customer with one open invoice: 49 calls at $1.00, then the subscription
-// canceled, which issues its final invoice at once.
+// A customer with one open invoice: 49 calls at $1.00, then their plan
+// ended, which issues its final invoice at once.
 export async function billedCustomer() {
   const id = uniq()
   const plan = await api<Plan>('POST', '/plans', {
@@ -88,23 +87,22 @@ export async function billedCustomer() {
   const meter = await createMeter()
   await api('POST', `/plans/${plan.id}/prices`, { meter_id: meter.id, unit_amount_cents: '100' })
   const customer = await createCustomer()
-  const subscription = await createSubscription(customer.id, plan.id)
+  const subscription = await putOnPlan(customer.id, plan.id)
   await api('POST', '/usage-events', { external_customer_id: customer.external_id, event_name: meter.event_name, quantity: '49', idempotency_key: `e2e_${uniq()}` })
-  await api('POST', `/subscriptions/${subscription.id}/cancel`)
-  const invoices = await invoicesFor(customer.id)
-  if (invoices.length !== 1) throw new Error(`expected the cancel's final invoice, got ${invoices.length} invoices`)
-  const invoice = await api<{ invoice: Invoice }>('GET', `/invoices/${invoices[0].id}`)
+  const ended = await api<{ final_invoice_id?: string }>('DELETE', `/customers/${customer.id}/plan`)
+  if (!ended.final_invoice_id) throw new Error("expected the plan's final invoice")
+  const invoice = await api<{ invoice: Invoice }>('GET', `/invoices/${ended.final_invoice_id}`)
   return { plan, customer, subscription, invoice: invoice.invoice }
 }
 
 // Everything the page smoke test needs so that no page renders empty: a billed
-// customer with a live subscription, a meter, a webhook endpoint, and a credit
+// customer on a plan again, a meter, a webhook endpoint, and a credit
 // grant to another customer. The billed customer holds no credit, so its open
 // invoice stays as billed: the auto-charge sweep draws credit onto an open
 // invoice whenever it next runs.
 export async function seedWorld() {
   const billed = await billedCustomer()
-  const subscription = await createSubscription(billed.customer.id, billed.plan.id)
+  const subscription = await putOnPlan(billed.customer.id, billed.plan.id)
   const creditCustomer = await createCustomer()
   const meter = await createMeter()
   const webhook = await api<{ endpoint: { id: string } }>('POST', '/webhook-endpoints/endpoints', {

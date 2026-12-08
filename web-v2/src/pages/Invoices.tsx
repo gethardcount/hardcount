@@ -393,10 +393,10 @@ export default function InvoicesPage() {
               <EmptyState
                 icon={Receipt}
                 title="No invoices yet"
-                description="Invoices are generated when a billing cycle runs for an active subscription."
+                description="A customer's plan makes an invoice when its month ends, and when it ends or moves."
                 action={{
-                  label: 'View subscriptions',
-                  to: '/subscriptions',
+                  label: 'View customers',
+                  to: '/customers',
                   variant: 'outline',
                 }}
               />

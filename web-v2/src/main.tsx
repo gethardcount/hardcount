@@ -135,7 +135,6 @@ const WebhookEndpointDetailPage = lazy(() => import('@/pages/WebhookEndpointDeta
 const ApiKeysPage = lazy(() => import('@/pages/ApiKeys'))
 const SettingsPage = lazy(() => import('@/pages/Settings'))
 const InvoicesPage = lazy(() => import('@/pages/Invoices'))
-const SubscriptionsPage = lazy(() => import('@/pages/Subscriptions'))
 const UsageEventsPage = lazy(() => import('@/pages/UsageEvents'))
 const CreditsPage = lazy(() => import('@/pages/Credits'))
 const CreditNotesPage = lazy(() => import('@/pages/CreditNotes'))
@@ -144,7 +143,6 @@ const PaymentMethodAddedPage = lazy(() => import('@/pages/PaymentMethodAdded'))
 const HostedInvoicePage = lazy(() => import('@/pages/HostedInvoice'))
 const CustomerDetailPage = lazy(() => import('@/pages/CustomerDetail'))
 const InvoiceDetailPage = lazy(() => import('@/pages/InvoiceDetail'))
-const SubscriptionDetailPage = lazy(() => import('@/pages/SubscriptionDetail'))
 const PlanDetailPage = lazy(() => import('@/pages/PlanDetail'))
 const MeterDetailPage = lazy(() => import('@/pages/MeterDetail'))
 const NotFoundPage = lazy(() => import('@/pages/NotFound'))
@@ -187,7 +185,6 @@ const router = createBrowserRouter(createRoutesFromElements(
       <Route path="/webhooks/endpoints/:id" element={<WebhookEndpointDetailPage />} />
       <Route path="/api-keys" element={<ApiKeysPage />} />
       <Route path="/invoices" element={<InvoicesPage />} />
-      <Route path="/subscriptions" element={<SubscriptionsPage />} />
       <Route path="/usage" element={<UsageEventsPage />} />
       <Route path="/credits" element={<CreditsPage />} />
       <Route path="/credit-notes" element={<CreditNotesPage />} />
@@ -195,7 +192,6 @@ const router = createBrowserRouter(createRoutesFromElements(
       <Route path="/settings" element={<SettingsPage />} />
       <Route path="/customers/:id" element={<CustomerDetailPage />} />
       <Route path="/invoices/:id" element={<InvoiceDetailPage />} />
-      <Route path="/subscriptions/:id" element={<SubscriptionDetailPage />} />
       <Route path="/plans/:id" element={<PlanDetailPage />} />
       <Route path="/meters/:id" element={<MeterDetailPage />} />
       {/* Any other address: a mistyped or old link. Signed-out

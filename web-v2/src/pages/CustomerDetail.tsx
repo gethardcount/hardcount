@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { invoiceLabel } from '@/lib/invoiceDocument'
 import { StaleNotice } from '@/components/StaleNotice'
 import { usePageTitle } from '@/hooks/usePageTitle'
@@ -6,7 +6,7 @@ import { useNowFor } from '@/hooks/useNow'
 import { useTenantTimezone } from '@/hooks/useTenantTimezone'
 import { useSingleFlight } from '@/hooks/useSingleFlight'
 import { useNavigate, useParams, Link } from 'react-router-dom'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { authApi } from '@/lib/auth'
 import { useAuth } from '@/contexts/AuthContext'
 import { finalizeConfirmLines } from '@/lib/invoiceNotice'
@@ -26,8 +26,10 @@ import { SendSetupLinkDialog } from '@/components/SendSetupLinkDialog'
 import { CostDashboard } from '@/components/CostDashboard'
 import { Callout } from '@/components/Callout'
 import { CustomerPlanDialog } from '@/components/CustomerPlanDialog'
+import { TypedConfirmDialog } from '@/components/TypedConfirmDialog'
+import { endCustomerPlan } from '@/lib/gen/queries.gen'
 import { customerNeedsPaymentMethod } from '@/lib/paymentReadiness'
-import { NO_CARD_SENTENCE, NO_CARD_TITLE } from '@/lib/subscriptionNotices'
+import { NO_CARD_SENTENCE, NO_CARD_TITLE, billingFailureNextLine, billingFailureTitle } from '@/lib/subscriptionNotices'
 import { methodDetail, methodLabel, removeMethodSentence, unchargeableNotice } from '@/lib/paymentMethodCopy'
 import { invalidateMoneySurfaces } from '@/lib/invalidateMoney'
 import { NO_ANSWER_TITLE, outcomeUnknown, firstTryUnanswered } from '@/lib/errorCopy'
@@ -133,7 +135,7 @@ function subMeta(sub: Subscription): string {
     return `Renews ${formatDate(sub.next_billing_at)}`
   }
   if (sub.status === 'canceled' && sub.canceled_at) {
-    return `Canceled ${formatDate(sub.canceled_at)}`
+    return `Ended ${formatDate(sub.canceled_at)}`
   }
   return ''
 }
@@ -146,6 +148,7 @@ export default function CustomerDetailPage() {
   const [showEditCustomer, setShowEditCustomer] = useState(false)
   const [showEditBilling, setShowEditBilling] = useState(false)
   const [showPlanDialog, setShowPlanDialog] = useState(false)
+  const [showEndPlan, setShowEndPlan] = useState(false)
   const [showNewInvoice, setShowNewInvoice] = useState(false)
   // Collapse-by-default for the "Sent emails" card — show 5 latest
   // rows inline; "Show all" expands into a scroll-constrained list.
@@ -205,30 +208,32 @@ export default function CustomerDetailPage() {
     queryFn: () => api.listPlans().then(r => r.data.filter(p => p.status === 'active')),
   })
 
-  // The card shows active subscriptions, with canceled ones under a toggle.
-  // The server sends each newest first, at most 100; `total` is the real
+  // The Plan card shows the customer's plan, with the plans they had before
+  // under a toggle. A customer has one active record at most; the server
+  // sends the ended ones newest first, at most 100, and `total` is the real
   // count.
   const activeRead = useCustomerSubscriptions(id, 'active')
   const canceledRead = useCustomerSubscriptions(id, 'canceled')
   const activeSubs = activeRead.data?.data ?? []
-  // A customer has one plan at a time: the active record's, named as the
-  // plan is, or as the record is when the plan is archived.
-  const currentPlan = activeSubs[0] && {
-    id: activeSubs[0].plan_id,
-    name: plans?.find(p => p.id === activeSubs[0].plan_id)?.name ?? activeSubs[0].display_name,
-  }
+  const activeSub = activeSubs[0]
+  // A record is named as its plan is, or as the record is when the plan is
+  // archived (the plan list holds active plans only).
+  const planName = (sub: Subscription) => plans?.find(p => p.id === sub.plan_id)?.name ?? sub.display_name
+  // A row opens its plan's page. A record an earlier release left with no
+  // plan opens nothing.
+  const planRow = (sub: Subscription, className: string, children: ReactNode) => sub.plan_id
+    ? <Link key={sub.id} to={`/plans/${sub.plan_id}`} className={className}>{children}</Link>
+    : <div key={sub.id} className={className}>{children}</div>
+  const currentPlan = activeSub && { id: activeSub.plan_id, name: planName(activeSub) }
+  const failure = activeSub?.billing_failure
+  const failureNext = failure ? billingFailureNextLine(failure, failure.next_attempt_at ? formatDateTime(failure.next_attempt_at) : undefined) : null
   const canceledSubs = canceledRead.data?.data ?? []
   const canceledTotal = canceledRead.data?.total ?? canceledSubs.length
   const subsLoaded = !!activeRead.data && !!canceledRead.data
   const subsFailed = [activeRead, canceledRead].filter(read => read.isError && !read.data)
   const subsShown = activeSubs.length + canceledSubs.length
   const subsTotal = (activeRead.data?.total ?? activeSubs.length) + canceledTotal
-  const [showAllActiveSubs, setShowAllActiveSubs] = useState(false)
   const [showTerminalSubs, setShowTerminalSubs] = useState(false)
-  const SUB_VISIBLE_CAP = 5
-  const activeSubsToShow = showAllActiveSubs
-    ? activeSubs
-    : activeSubs.slice(0, SUB_VISIBLE_CAP)
 
   // Operator-side PM list (post-FEAT-3 surface). Lists every attached
   // PM with brand/last4/exp + default flag, drives the multi-card UI
@@ -310,6 +315,49 @@ export default function CustomerDetailPage() {
       queryClient.invalidateQueries({ queryKey: [key] })
     }
   }
+
+  // Bills now the plan whose billing failed or stopped (ADR-119). The
+  // server clears the failure first, so a second failure shows again here.
+  const retryBilling = useMutation({
+    mutationFn: (subscriptionId: string) => api.retrySubscriptionBilling(subscriptionId),
+    onSuccess: (res) => {
+      invalidateAll()
+      invalidatePlanLists()
+      if (res.subscription.billing_failure) {
+        toast.error('Billing failed again. The reason is shown on this page.')
+      } else if (res.still_due) {
+        toast.info('The attempt did not finish. The next billing run will try again.')
+      } else {
+        toast.success('Billing succeeded')
+      }
+    },
+    onError: (err) => showApiError(err, 'Failed to retry billing'),
+  })
+
+  // Ends the customer's plan now (DELETE /v1/customers/{id}/plan), billing
+  // its usage so far on a final invoice. The route ends whatever plan the
+  // customer is on, so the record is read again first: when it is not the
+  // one this page shows, nothing is sent and the page's read is refreshed.
+  const endPlan = useMutation({
+    mutationFn: async () => {
+      const active = await api.listSubscriptions(`customer_id=${encodeURIComponent(id!)}&status=active&limit=1`)
+      if (active.data[0]?.id !== activeSub?.id) return null
+      return endCustomerPlan(id!)
+    },
+    onSuccess: (change) => {
+      setShowEndPlan(false)
+      invalidateAll()
+      invalidatePlanLists()
+      if (!change) {
+        toast.warning("This customer's plan changed since the page loaded", { description: 'Check it, then try again.' })
+        return
+      }
+      toast.success('Plan ended', {
+        description: change.final_invoice_id ? 'Its usage so far is billed on a final invoice.' : undefined,
+      })
+    },
+    onError: (err) => showApiError(err, "Couldn't end the plan"),
+  })
 
   const loading = isLoading
   const error = loadError instanceof Error ? loadError.message : loadError ? String(loadError) : null
@@ -472,8 +520,8 @@ export default function CustomerDetailPage() {
               </Link>
             )}
             <div className="flex-1 min-w-0 px-6 py-4">
-              <p className="text-sm text-muted-foreground">Subscriptions</p>
-              <p className="text-sm font-medium text-foreground mt-1">{subsLoaded ? subsTotal : '…'}</p>
+              <p className="text-sm text-muted-foreground">Plan</p>
+              <p className="text-sm font-medium text-foreground mt-1">{currentPlan?.name ?? (activeRead.data ? 'None' : '…')}</p>
             </div>
             <div className="flex-1 min-w-0 px-6 py-4">
               <p className="text-sm text-muted-foreground">Created</p>
@@ -598,45 +646,57 @@ export default function CustomerDetailPage() {
 
         </div>
         <div className="min-w-0 space-y-6 lg:col-span-2 lg:col-start-1 lg:row-span-2 lg:row-start-1">
-          {/* Subscriptions and invoices first: what the customer pays for and owes. */}
+          {/* The plan and invoices first: what the customer pays for and owes. */}
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-            {/* Subscriptions — compact one-line rows, most recent first.
-                Canceled subs collapse under a toggle so they don't
-                inflate the card on heavy-use customers. Anchored to
-                Stripe / Lago / Orb / Recurly customer-page conventions. */}
+            {/* The customer's plan, and the plans they had before under a
+                toggle. A billing failure shows here, with its retry. */}
             <Card>
               <CardHeader>
                 <div className="flex items-center justify-between">
-                  {/* No count until the list arrives: "(0)" read as "none" (W-17). */}
-                  <CardTitle className="text-sm">Subscriptions{subsLoaded ? ` (${subsTotal})` : ''}</CardTitle>
+                  <CardTitle className="text-sm">Plan</CardTitle>
                   {/* Move with a plan, Put on a plan without one. With no
-                      subscription at all, "Put on a plan" below is the one
-                      button. */}
-                  {!isArchived && subsLoaded && subsTotal > 0 && <Button size="sm" variant={currentPlan ? 'outline' : 'default'} onClick={() => setShowPlanDialog(true)}>{currentPlan ? 'Move' : 'Put on a plan'}</Button>}
+                      plan ever, "Put on a plan" below is the one button. */}
+                  {!isArchived && subsLoaded && subsTotal > 0 && (
+                    <div className="flex items-center gap-2">
+                      {currentPlan && (
+                        <Button size="sm" variant="outline" className="border-destructive text-destructive hover:bg-destructive/10" onClick={() => setShowEndPlan(true)}>
+                          End plan
+                        </Button>
+                      )}
+                      <Button size="sm" variant={currentPlan ? 'outline' : 'default'} onClick={() => setShowPlanDialog(true)}>{currentPlan ? 'Move' : 'Put on a plan'}</Button>
+                    </div>
+                  )}
                 </div>
               </CardHeader>
               <CardContent className="p-0">
                 <div className="divide-y divide-border">
-                  {activeSubsToShow.map(sub => (
-                    // Wraps on a narrow screen, so the date drops below rather
-                    // than the chips squeezing the name out.
-                    <Link key={sub.id} to={`/subscriptions/${sub.id}`} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-6 py-2.5 hover:bg-accent/50 transition-colors">
-                      <div className="flex items-center gap-2 min-w-0 grow">
-                        <StatusBadge status={subscriptionStatus(sub)} className="shrink-0" />
-                        <span className="text-sm font-medium text-foreground truncate">{sub.display_name}</span>
-                      </div>
-                      <span className="text-xs text-muted-foreground whitespace-nowrap">{subMeta(sub)}</span>
-                    </Link>
-                  ))}
-                  {activeSubs.length > SUB_VISIBLE_CAP && !showAllActiveSubs && (
-                    <button
-                      type="button"
-                      onClick={() => setShowAllActiveSubs(true)}
-                      className="flex items-center gap-1 w-full px-6 py-2 text-xs text-muted-foreground hover:bg-accent/50 hover:text-foreground transition-colors"
+                  {activeSub?.billing_failure && (
+                    <Callout
+                      tone="red"
+                      className="mx-6 my-4"
+                      title={billingFailureTitle(activeSub.billing_failure)}
+                      actions={
+                        <Button size="sm" variant="outline" disabled={retryBilling.isPending} onClick={() => retryBilling.mutate(activeSub.id)}>
+                          {retryBilling.isPending && <Loader2 size={14} className="mr-2 animate-spin" />}
+                          Retry billing
+                        </Button>
+                      }
+                      details={<p>Last failed {formatDateTime(activeSub.billing_failure.failed_at)}.</p>}
                     >
-                      <ChevronDown className="h-3 w-3" />
-                      Show {activeSubs.length - SUB_VISIBLE_CAP} more
-                    </button>
+                      <p>{activeSub.billing_failure.last_error}</p>
+                      {failureNext && <p>{failureNext}</p>}
+                    </Callout>
+                  )}
+                  {activeSub && (
+                    // Wraps on a narrow screen, so the date drops below rather
+                    // than the badge squeezing the name out.
+                    planRow(activeSub, 'flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-6 py-2.5 hover:bg-accent/50 transition-colors', <>
+                      <div className="flex items-center gap-2 min-w-0 grow">
+                        <StatusBadge status={subscriptionStatus(activeSub)} className="shrink-0" />
+                        <span className="text-sm font-medium text-foreground truncate">{planName(activeSub)}</span>
+                      </div>
+                      <span className="text-xs text-muted-foreground whitespace-nowrap">{subMeta(activeSub)}</span>
+                    </>)
                   )}
                   {canceledSubs.length > 0 && (
                     <>
@@ -647,26 +707,24 @@ export default function CustomerDetailPage() {
                         className="flex items-center gap-1 w-full px-6 py-2 text-xs text-muted-foreground hover:bg-accent/50 hover:text-foreground transition-colors"
                       >
                         {showTerminalSubs ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-                        {canceledTotal} past {canceledTotal === 1 ? 'subscription' : 'subscriptions'}
+                        {canceledTotal} past {canceledTotal === 1 ? 'plan' : 'plans'}
                       </button>
-                      {showTerminalSubs && canceledSubs.map(sub => (
-                        <Link key={sub.id} to={`/subscriptions/${sub.id}`} className="flex items-center justify-between gap-3 px-6 py-2.5 hover:bg-accent/50 transition-colors">
-                          <div className="flex items-center gap-2 min-w-0 flex-1">
-                            <StatusBadge status={subscriptionStatus(sub)} className="shrink-0" />
-                            <span className="text-sm font-medium text-muted-foreground truncate">{sub.display_name}</span>
-                          </div>
-                          <span className="text-xs text-muted-foreground whitespace-nowrap">{subMeta(sub)}</span>
-                        </Link>
-                      ))}
+                      {showTerminalSubs && canceledSubs.map(sub => planRow(sub, 'flex items-center justify-between gap-3 px-6 py-2.5 hover:bg-accent/50 transition-colors', <>
+                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                          <StatusBadge status={subscriptionStatus(sub)} className="shrink-0" />
+                          <span className="text-sm font-medium text-muted-foreground truncate">{planName(sub)}</span>
+                        </div>
+                        <span className="text-xs text-muted-foreground whitespace-nowrap">{subMeta(sub)}</span>
+                      </>))}
                     </>
                   )}
                   {subsFailed.length > 0 ? (
-                    <LoadError what="this customer's subscriptions" error={subsFailed[0].error} onRetry={() => { for (const read of subsFailed) void read.refetch() }} className="py-6" />
+                    <LoadError what="this customer's plan" error={subsFailed[0].error} onRetry={() => { for (const read of subsFailed) void read.refetch() }} className="py-6" />
                   ) : !subsLoaded && (
                     <p className="px-6 py-6 text-sm text-muted-foreground text-center">Loading…</p>
                   )}
                   {subsLoaded && subsTotal === 0 && (isArchived ? (
-                    <p className="px-6 py-6 text-sm text-muted-foreground text-center">No subscriptions</p>
+                    <p className="px-6 py-6 text-sm text-muted-foreground text-center">No plan</p>
                   ) : (
                     // A new customer's first action: a plan is what bills them.
                     <div className="flex flex-col items-center gap-3 px-6 py-6 text-center">
@@ -1027,6 +1085,20 @@ export default function CustomerDetailPage() {
             invalidateAll()
             invalidatePlanLists()
           }}
+        />
+      )}
+
+      {customer && currentPlan && (
+        <TypedConfirmDialog
+          open={showEndPlan}
+          onOpenChange={setShowEndPlan}
+          title="End plan now"
+          description={`${customer.display_name} leaves ${currentPlan.name} now. Usage so far goes on a final invoice, paid from credit. Invoices already made stay as they are, and unpaid ones stay owed. Usage after this is not billed until they are put on a plan again.`}
+          confirmWord="END"
+          confirmLabel="End plan now"
+          cancelLabel="Keep plan"
+          onConfirm={() => endPlan.mutate()}
+          loading={endPlan.isPending}
         />
       )}
 

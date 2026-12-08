@@ -17,13 +17,16 @@ import type { Subscription } from './subscription';
 
 /**
  * A one-call summary of a customer for a customer page: its active
- * subscriptions, its 5 newest invoices and what it still owes.
+ * subscription, its 5 newest invoices and what it still owes.
  * `GET /v1/customers/{customer_id}/overview` returns it.
  */
 export interface CustomerOverview {
   /** The customer the overview is about. */
   customer_id: string;
-  /** The customer's subscriptions with status `active`, up to 50. */
+  /**
+     * The customer's subscription with status `active`, in a list:
+     * empty, or one, since a customer has one plan at a time.
+     */
   active_subscriptions: Subscription[];
   /** The 5 newest invoices. */
   recent_invoices: Invoice[];

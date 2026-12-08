@@ -1,5 +1,5 @@
-// What an "Upcoming invoice" card shows, for the subscription page and the
-// customer page's Upcoming card (M-SUB-2, M-SUB-8).
+// What the customer page's "Upcoming invoices" card shows (M-SUB-2,
+// M-SUB-8).
 //
 // Three states used to look alike: a preview with no lines yet (a usage plan
 // early in its period) drew a headerless empty table on one page and

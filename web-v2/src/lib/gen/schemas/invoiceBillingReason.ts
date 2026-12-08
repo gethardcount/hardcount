@@ -20,8 +20,9 @@
  * - `subscription_create`: an invoice an earlier release made when a
  *   subscription started, for a base fee billed in advance. No new
  *   invoice has it.
- * - `subscription_cancel`: the final invoice when a subscription is
- *   canceled at once in the middle of a period.
+ * - `subscription_cancel`: the final invoice when a customer's plan
+ *   ends or moves in the middle of a period, or the customer is
+ *   archived.
  * - `subscription_update`: an invoice an earlier release made when a
  *   subscription's items changed in the middle of a period. No new
  *   invoice has it.

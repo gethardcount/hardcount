@@ -24,12 +24,12 @@ export function activityCyclePeriodLabel(
 }
 
 // A window the operator chose (source "explicit": the Activity card's 7d,
-// 30d and 90d, and every Margin card window) is priced at each
-// subscription's current prices, not at the prices each past period had
-// (ADR-130 §10). Only active subscriptions are rated, so a canceled one's
-// usage is not counted. The page says both under the figure. The current billing cycle is exact, so
+// 30d and 90d, and every Margin card window) is priced at the plan's
+// current prices, not at the prices each past period had (ADR-130 §10).
+// Only the active plan is rated, so an ended plan's usage is not counted.
+// The page says both under the figure. The current billing cycle is exact, so
 // it says nothing.
-export const USAGE_ESTIMATE_NOTE = "Estimate at each subscription's current prices. Canceled subscriptions are not counted. Past invoices may differ."
+export const USAGE_ESTIMATE_NOTE = "Estimate at the plan's current prices. Usage on an ended plan is not counted. Past invoices may differ."
 
 // activityTotalLabel heads the Activity card's total. The Cycle total is this
 // period's usage, which no invoice has billed yet, so it is never called

@@ -108,6 +108,9 @@ test('member.removed carries destructive styling; a plain invite does not', () =
 test('rows deep-link to their detail page', () => {
   assert.equal(resourceLink(entry({ resource_type: 'invoice', resource_id: 'hc_inv_1' })), '/invoices/hc_inv_1')
   assert.equal(resourceLink(entry({ resource_type: 'customer', resource_id: 'hc_cus_1' })), '/customers/hc_cus_1')
+  // A subscription opens its customer's page, which shows the plan.
+  assert.equal(resourceLink(entry({ resource_type: 'subscription', resource_id: 'hc_sub_1', metadata: { customer_id: 'hc_cus_1' } })), '/customers/hc_cus_1')
+  assert.equal(resourceLink(entry({ resource_type: 'subscription', resource_id: 'hc_sub_1' })), null)
   // No detail route → no "View" link (rendering one lands on a blank page).
   assert.equal(resourceLink(entry({ resource_type: 'user', resource_id: 'hc_usr_1' })), null)
   // Empty resource_id is guarded even for a mapped type.

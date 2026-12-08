@@ -111,7 +111,7 @@ export function invoiceCurrencyPin(c: CustomerCurrency, what = 'the invoice'): s
     case 'billing_profile':
       return `This customer is billed in ${c.currency} (billing profile), so ${what} is too.`
     case 'subscription':
-      return `This customer is billed in ${c.currency} (subscription plan), so ${what} is too.`
+      return `This customer is billed in ${c.currency} (their plan), so ${what} is too.`
     default:
       return null
   }

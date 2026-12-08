@@ -10,7 +10,7 @@ the screen, and that the main things an operator does work end to end.
   failure names the page. Public pages (sign-in, password reset, invite,
   update payment, the Stripe return page, the hosted invoice) are opened
   signed out, and the emailed-link pages with no code.
-- `journeys.spec.ts` signs in, creates a customer, creates a subscription,
+- `journeys.spec.ts` signs in, creates a customer, puts them on a plan,
   finds an open invoice in the invoices list and opens it, opens the
   public invoice page, grants credit and sells credit. Sell credit with
   "Decide later" must land on an unpaid top-up with Withdraw and no PDF. In
@@ -24,9 +24,10 @@ the screen, and that the main things an operator does work end to end.
   passwords in a row make the sign-in page say how long to wait. Each journey checks that the screen
   shows what the API returned. The arithmetic behind the numbers is tested in
   Go, not here.
-- `subscriptions.spec.ts` changes subscriptions on screen. A cancel needs
-  CANCEL typed, then reads "Ended" on the page and in the list. Each journey
-  checks the page and the toast against the API.
+- `customer-plan.spec.ts` checks the customer page's Plan card: past plans
+  it did not load are counted, a failed read says so with Retry, a billing
+  failure shows with Retry billing, and End plan ends the plan once END is
+  typed. The plan page lists the customers on the plan.
 - `account-setup.spec.ts` sets up what an operator sells and how they
   collect. It creates a meter and a plan, then adds the plan's price for the
   meter, which applies at once while no one has subscribed. It checks that
@@ -69,7 +70,7 @@ the screen, and that the main things an operator does work end to end.
   row shows its delivery status. A refresh that fails says so and keeps the
   list. A later page is not read again by itself, and the pager leads back.
 - `activity.spec.ts` takes screenshots of the activity cards for people to
-  compare: the invoice and subscription Activity cards and the customer's
+  compare: the invoice Activity card and the customer's
   Sent emails, at 1440px and 390px wide. A person reads the
   shots. The files go to `activity-shots/`, which CI uploads as the
   `activity-shots` artifact on every run (see

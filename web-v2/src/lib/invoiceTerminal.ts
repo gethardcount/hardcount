@@ -61,7 +61,7 @@ export function invoiceAmountLabel(status: string | undefined | null): string {
 // `payment_status` and `amount_due_cents` mean different things by status: a
 // void keeps both as they were, a settle zeroes amount_due, a write-off is no
 // longer collected. Read raw, a voided invoice showed "pending" and "$29.00
-// due" on the subscription page, Home, the command palette, the Invoices and
+// due" on Home, the command palette, the Invoices and
 // Dunning lists and the customer's "Last invoice", while its own page said
 // $0.00 (product sweep 2026-10-21, A7 / E1 / E2 / E3). Screens read these
 // fields only through the helpers below; the lint rule in eslint.config.js
