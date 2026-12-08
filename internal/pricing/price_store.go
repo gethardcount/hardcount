@@ -416,9 +416,10 @@ func (s *PostgresStore) WritePricesLockedTx(ctx context.Context, tx *sql.Tx, ten
 		out = append(out, w)
 	}
 	if effective == EffectiveFromNow {
-		// The plan keeps its latest from_now instant: a join reads it under
-		// the plan's lock (subscription's CreateOnPlanTx), and so does the
-		// usage gate.
+		// Record at as the plan's latest from_now instant: it is after every
+		// version on the plan (nextVersionInstantTx). A customer create or a
+		// move reads it with the plan locked (CreateOnPlanTx), and the
+		// gate's marks read it.
 		if _, err := tx.ExecContext(ctx, `UPDATE plans SET latest_from_now_at = $2 WHERE id = $1`, planID, *at); err != nil {
 			return nil, fmt.Errorf("record the from_now instant of plan %s: %w", planID, err)
 		}

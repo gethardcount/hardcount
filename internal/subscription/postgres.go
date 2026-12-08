@@ -99,10 +99,11 @@ func (s *PostgresStore) Create(ctx context.Context, tenantID string, sub domain.
 	return created, nil
 }
 
-// CreateOnPlanTx: see the Store interface. It reads the plan after
-// the customer-rules lock, as createInTx orders its locks, and FOR KEY SHARE,
-// so an archive of the plan or a price write on it (each locks it FOR
-// UPDATE) waits for this transaction, and this read waits for theirs.
+// CreateOnPlanTx: see the Store interface. It takes the customer-rules lock,
+// then reads the plan FOR KEY SHARE, in createInTx's order. An archive of
+// the plan or a price write on it holds the plan FOR UPDATE: this read waits
+// for it and sees its status and latest_from_now_at, and it waits for this
+// transaction in turn.
 func (s *PostgresStore) CreateOnPlanTx(ctx context.Context, tx *sql.Tx, tenantID string, sub domain.Subscription) (domain.Subscription, bool, error) {
 	if err := postgres.LockCustomerRulesTx(ctx, tx, tenantID, sub.CustomerID); err != nil {
 		return domain.Subscription{}, false, err
@@ -125,11 +126,12 @@ func (s *PostgresStore) CreateOnPlanTx(ctx context.Context, tx *sql.Tx, tenantID
 	case status == domain.PlanArchived:
 		return domain.Subscription{}, false, errs.InvalidState(fmt.Sprintf("plan %q is archived — unarchive it or pick an active plan", named))
 	case fromNowAt.Valid && sub.StartedAt != nil && fromNowAt.Time.After(*sub.StartedAt):
-		// Refuse a record that would start before a from_now price change
-		// that committed first. At its start, a price that change ties with
-		// may still be in force, beside it, and the change's own check could
-		// not see this record (ADR-130 §4). The request's time is read once,
-		// at its arrival, so a retry is a new request.
+		// Refuse a record that starts before the plan's latest from_now
+		// change. That change's tie check (pricing's inForceTx) reads only
+		// active subscriptions, so it missed this one, and at this record's
+		// start a price the change ties with may still be in force (ADR-130
+		// §4). The start is the request's time, read once when it arrived,
+		// so the client sends the request again.
 		return domain.Subscription{}, false, errs.InvalidState(
 			"the plan's prices changed from now while this request ran; send the request again").WithCode("concurrent_change")
 	}

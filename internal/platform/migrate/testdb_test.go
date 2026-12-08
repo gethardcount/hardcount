@@ -223,6 +223,8 @@ func addColumnsTheCodeReads(t *testing.T, db *sql.DB) {
 		`ALTER TABLE plans ADD COLUMN IF NOT EXISTS default_for_new_customers boolean NOT NULL DEFAULT false`,
 		// 00290: every read of a plan's prices for billing selects it.
 		`ALTER TABLE plan_price_versions ADD COLUMN IF NOT EXISTS from_now boolean NOT NULL DEFAULT false`,
+		// 00291: the gate's marks and every customer create or move read it.
+		`ALTER TABLE plans ADD COLUMN IF NOT EXISTS latest_from_now_at timestamptz`,
 	} {
 		if _, err := db.Exec(stmt); err != nil {
 			t.Fatalf("add the columns the code reads: %v", err)

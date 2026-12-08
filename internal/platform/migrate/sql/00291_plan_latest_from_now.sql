@@ -1,11 +1,11 @@
 -- +goose Up
 -- latest_from_now_at is the valid_from of the plan's latest from_now price
 -- version (ADR-130 §4, amendment 2026-12-08). The price writer sets it
--- under the plan's lock, in the transaction that writes the versions. A
--- customer joining the plan reads it under the same lock and is refused
--- when it is after the new record's start, and the usage gate reads it in
--- place of a scan of the plan's versions. NULL: the plan has no from_now
--- version.
+-- with the plan locked FOR UPDATE, in the transaction that writes the
+-- versions. A customer create or a move reads it with the plan locked FOR
+-- KEY SHARE, so it waits for the writer, and is refused when it is after
+-- the new record's start. The usage gate's marks read it too. NULL: the
+-- plan has no from_now version.
 --
 -- The fill reads the versions that exist. Only migration 00290's column
 -- marks a version from_now, and v0.12.0 has no such column, so a database

@@ -1240,13 +1240,15 @@ period bills such a version, and how a write marks one.
 - **A customer joining the plan** after a `from_now` change must not start
   before it. A move or a customer create reads its time when the request
   arrives, before it takes the plan's lock. So a change can commit in
-  between, and the tie check could not see the new record. At the record's
-  start, a price that change ties with may still be in force beside it.
-  The join reads the plan's `latest_from_now_at` under the plan's lock. If
-  it is after the record's start, nothing is written and the answer is 409
-  `concurrent_change`: a request reads its time once, so a retry is a new
-  request. The join's start is the server's clock, and the plan's instant
+  between, and its tie check, which reads only active subscriptions, misses
+  the new record. At the record's start, a price the change ties with may
+  still be in force. The move or create reads the plan's
+  `latest_from_now_at` with the plan locked. If it is after the record's
+  start, nothing is written and the answer is 409 `concurrent_change`. The
+  start is the request's time, read once, so the client sends the request
+  again. The record's start is the server's clock, and the plan's instant
   is the database's. A server clock behind the database's refuses joins
-  for that long after a `from_now` change; a retry then succeeds. A
+  for as long as it is behind after a `from_now` change; a retry then
+  succeeds. A
   plan made never-used again (section 5) loses the instant with its
   `from_now` marks.

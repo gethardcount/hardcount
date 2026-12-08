@@ -8903,7 +8903,8 @@ paths:
             and mode (`already_exists`, `param: external_id`). Or `plan_id`
             names an archived plan (`invalid_state`). Or a change to the plan
             held it longer than the database's lock limit, or a price change
-            from now on it committed while the request ran
+            on the customer's plan (the one `plan_id` names, or the default),
+            effective from now, committed while the request ran
             (`concurrent_change`): nothing was written; send the request
             again.
           content:
@@ -9472,10 +9473,10 @@ paths:
             billing first. Code `concurrent_change`: another change to the
             same records stopped the move (Postgres broke a deadlock or ended
             a wait for a lock), the plan changed twice while the final
-            invoice was priced, or a price change from now on the new plan
-            committed while the move ran. Send the same request again, with the same
-            `Idempotency-Key`. A period that had ended and was billed first
-            stays billed.
+            invoice was priced, or a price change on the new plan, effective
+            from now, committed while the move ran. Send the same request
+            again, with the same `Idempotency-Key`. A period that had ended
+            and was billed first stays billed.
           content:
             application/json:
               schema:
