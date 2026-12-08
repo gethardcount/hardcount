@@ -16,3 +16,17 @@ func TestSignInURL(t *testing.T) {
 		})
 	}
 }
+
+func TestAPICustomersURL(t *testing.T) {
+	for _, c := range []struct{ name, base, port, want string }{
+		{"unset: localhost at the server's port", "", "8090", "http://localhost:8090/v1/customers"},
+		{"set", "https://api.example.com/", "8090", "https://api.example.com/v1/customers"},
+		{"unset, a PORT that is not a number", "", "abc", "http://localhost:abc/v1/customers"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := apiCustomersURL(c.base, c.port); got != c.want {
+				t.Errorf("apiCustomersURL(%q, %q) = %q; want %q", c.base, c.port, got, c.want)
+			}
+		})
+	}
+}

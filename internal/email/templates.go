@@ -138,11 +138,11 @@ func escape(s string) string { return html.EscapeString(s) }
 // email says the next credit purchase pays it and offers "View invoice".
 //
 // payOnline is whether the hosted page will offer Pay: the seller has Stripe
-// connected for the invoice's mode (Sender.canPayOnline). Without it the page
-// shows the invoice and says to contact the seller, so the email asks the
-// customer to pay as arranged and offers "View invoice". It is read only for
-// an owed invoice that is not written off and has a hosted page; the other
-// branches ignore it.
+// connected for the invoice's mode (Sender.canPayOnline), and the amount is
+// not below Stripe's minimum charge. Without it the email asks the customer
+// to pay as arranged and offers "View invoice". It is read only for an owed
+// invoice that is not written off and has a hosted page; the other branches
+// ignore it.
 func renderInvoiceHTML(customerName, invoiceNumber, amount string, hostedURL string, zeroDue, writtenOff, paidFromCredit, payOnline bool) (subject, contentHTML, ctaURL, ctaLabel string) {
 	subject = "Invoice " + invoiceNumber + " — " + amount
 	if zeroDue {
@@ -314,9 +314,9 @@ const closedForOnlinePayment = "This invoice is closed for online payment. Pleas
 const paidFromCreditCopy = "The amount due is paid from your prepaid credit, and is taken from your next credit purchase."
 
 // payAsArranged asks the customer to pay an owed invoice that can't be paid
-// online: the seller has no Stripe connected for the invoice's mode, so the
-// hosted page shows the invoice with no Pay button and says to contact the
-// seller to arrange payment. Used in both parts of the invoice email.
+// online: the seller has no Stripe connected for the invoice's mode, or the
+// amount is below Stripe's minimum charge, so the hosted page shows the
+// invoice with no Pay button. Used in both parts of the invoice email.
 const payAsArranged = "Please pay as arranged with us, or contact us to arrange payment."
 
 func renderPaymentFailedHTML(customerName, invoiceNumber, reason, hostedURL string) (subject, contentHTML, ctaURL, ctaLabel string) {

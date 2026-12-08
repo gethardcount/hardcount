@@ -203,6 +203,37 @@ func TestDispatcher_InvoiceEmailSaysWhatTheHostedPageCanDo(t *testing.T) {
 	}
 }
 
+// An invoice Stripe refused to charge as below its minimum has no Pay button
+// on its hosted page, so its email offers "View invoice" and asks the
+// customer to pay as arranged, with Stripe connected. The Stripe
+// check is not asked.
+func TestSendInvoice_BelowMinimumOffersNoPay(t *testing.T) {
+	srv := newScriptedSMTP(t)
+	s := newCCTestSender(t, srv)
+	s.hostedInvoiceBaseURL = "https://pay.example.com"
+	check := &stripeCheck{connected: true}
+	s.SetStripeReadiness(check)
+
+	ctx := postgres.WithLivemode(context.Background(), false)
+	if err := s.SendInvoice(ctx, "t1", "ap@acme.test", nil, "Ada", "INV-0042", 30, "usd", nil, "tok_abc", false, false, true); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+
+	if n := len(check.askedModes()); n != 0 {
+		t.Errorf("Stripe check asked %d times, want 0", n)
+	}
+	html, text := sentParts(t, srv)
+	if !strings.Contains(html, ">View invoice<") {
+		t.Errorf("HTML part has no View invoice button:\n%s", html)
+	}
+	for part, body := range map[string]string{"html": html, "text": text} {
+		if !strings.Contains(body, payAsArranged) {
+			t.Errorf("%s part does not ask to pay as arranged:\n%s", part, body)
+		}
+		assertNoPayWording(t, part, body)
+	}
+}
+
 // A failed read is not "not connected" and not "connected": the send fails,
 // nothing reaches the customer, and the outbox retries the row. So does a
 // Sender with no check wired, and a ctx with no mode.
@@ -226,7 +257,7 @@ func TestSendInvoice_StripeCheckFailureSendsNothing(t *testing.T) {
 			if tc.check != nil {
 				s.SetStripeReadiness(tc.check)
 			}
-			err := s.SendInvoice(tc.ctx, "t1", "ap@acme.test", nil, "Ada", "INV-0042", 6000, "usd", nil, "tok_abc", false, false)
+			err := s.SendInvoice(tc.ctx, "t1", "ap@acme.test", nil, "Ada", "INV-0042", 6000, "usd", nil, "tok_abc", false, false, false)
 			if !errors.Is(err, tc.want) {
 				t.Errorf("invoice send error %v, want %v", err, tc.want)
 			}
@@ -258,7 +289,7 @@ func TestSendInvoice_AsksTheStripeCheckOnlyWhenItWouldOfferToPay(t *testing.T) {
 			s.hostedInvoiceBaseURL = "https://pay.example.com"
 			check := &stripeCheck{err: errors.New("db down")}
 			s.SetStripeReadiness(check)
-			if err := s.SendInvoice(ctx, "t1", "ap@acme.test", nil, "Ada", "INV-0042", tc.dueCents, "usd", nil, tc.token, tc.writtenOff, false); err != nil {
+			if err := s.SendInvoice(ctx, "t1", "ap@acme.test", nil, "Ada", "INV-0042", tc.dueCents, "usd", nil, tc.token, tc.writtenOff, false, false); err != nil {
 				t.Fatalf("send: %v", err)
 			}
 			if n := len(check.askedModes()); n != 0 {

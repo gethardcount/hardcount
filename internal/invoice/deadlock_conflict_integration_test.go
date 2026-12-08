@@ -59,11 +59,11 @@ type deadlockOnceInvoices struct {
 
 // MarkPaidOffline runs the real transaction. When armed, it fails under the
 // row lock, before anything is written.
-func (s *deadlockOnceInvoices) MarkPaidOffline(ctx context.Context, tenantID, id string, paidAt time.Time, check func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error) {
+func (s *deadlockOnceInvoices) MarkPaidOffline(ctx context.Context, tenantID, id string, paidAt time.Time, check func(tx *sql.Tx, locked domain.Invoice) error, record func(tx *sql.Tx, paid domain.Invoice) error) (domain.Invoice, error) {
 	if s.offline.CompareAndSwap(true, false) {
 		check = func(*sql.Tx, domain.Invoice) error { return errPaidFlipDeadlock() }
 	}
-	return s.PostgresStore.MarkPaidOffline(ctx, tenantID, id, paidAt, check)
+	return s.PostgresStore.MarkPaidOffline(ctx, tenantID, id, paidAt, check, record)
 }
 
 func (s *deadlockOnceInvoices) MarkPaid(ctx context.Context, tenantID, id, paymentIntentID string, paidAt time.Time) (domain.Invoice, error) {

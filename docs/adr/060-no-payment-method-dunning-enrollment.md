@@ -272,3 +272,12 @@ taken from the next credit purchase, and offers **View invoice**: its hosted
 page has no **Pay**. Credit is applied before the email is decided, so one
 credit covers is settled and gets no email. A card added later is not
 charged for it.
+
+## Amendment (2026-12-08): the below-minimum invoice email
+
+The case left open above is settled. An invoice Stripe refused to charge as
+below its minimum (`Invoice.BelowStripeMinimum`) has no **Pay** on its hosted
+page, so its invoice email asks the customer to pay as arranged and offers
+**View invoice**, as it does without Stripe. The email reads the same fact as
+the hosted page. An email queued before the upgrade still offers **View &
+pay invoice**.

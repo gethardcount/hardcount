@@ -151,7 +151,7 @@ func reliefNotes(t *testing.T, ctx context.Context, svc *creditnote.Service, ten
 // does: the payment issues it and grants its credit.
 func payOffline(t *testing.T, h *commitHarness, ctx context.Context, invoiceID string) {
 	t.Helper()
-	if _, err := h.invStore.MarkPaidOffline(ctx, h.tenantID, invoiceID, time.Now().UTC(), nil); err != nil {
+	if _, err := h.invStore.MarkPaidOffline(ctx, h.tenantID, invoiceID, time.Now().UTC(), nil, nil); err != nil {
 		t.Fatalf("mark paid: %v", err)
 	}
 }

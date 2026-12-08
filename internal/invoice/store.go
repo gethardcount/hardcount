@@ -61,8 +61,10 @@ type Store interface {
 	MarkPaid(ctx context.Context, tenantID, id string, stripePaymentIntentID string, paidAt time.Time) (domain.Invoice, error)
 	// MarkPaidOffline is MarkPaid for Record Offline Payment: it sets
 	// paid_out_of_band and writes no PaymentIntent, and check runs on the
-	// row under the lock and can refuse. Never for a card settlement.
-	MarkPaidOffline(ctx context.Context, tenantID, id string, paidAt time.Time, check func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error)
+	// row under the lock and can refuse. record runs after the paid flip, in
+	// the same transaction, only when this call made the invoice paid; its
+	// error rolls the payment back. Never for a card settlement.
+	MarkPaidOffline(ctx context.Context, tenantID, id string, paidAt time.Time, check func(tx *sql.Tx, locked domain.Invoice) error, record func(tx *sql.Tx, paid domain.Invoice) error) (domain.Invoice, error)
 	// SettleZeroDue marks paid, under the invoice's row lock, a finalized
 	// invoice whose payment is pending or failed, with nothing due, tax ok
 	// and no charge hold. Anything else is returned unsettled, not as an
@@ -74,6 +76,9 @@ type Store interface {
 	ChargeHeldTx(ctx context.Context, tx *sql.Tx, id string) (domain.ChargeHoldState, error)
 	// ChargeHoldStateOf reads the hold outside any lock, to word a refusal.
 	ChargeHoldStateOf(ctx context.Context, tenantID, id string) (domain.ChargeHoldState, error)
+	// ChargesHeld reports which of the invoices have a charge hold, live or
+	// stale, read outside any lock for the attention notice.
+	ChargesHeld(ctx context.Context, tenantID string, invoiceIDs []string) (map[string]bool, error)
 
 	// ClaimChargeForManualCollect / ReleaseChargeHold: the per-invoice charge
 	// hold (HA hazard #1, ADR-127) — exactly one owner enters the charge leg

@@ -32,6 +32,7 @@ test('a charge being confirmed has a label', () => {
 test('the payment_processing cases are told apart by code', () => {
   assert.equal(attentionReasonLabel('payment_processing', 'payment.processing'), 'Payment processing')
   assert.equal(attentionReasonLabel('payment_processing', 'payment.page_open'), 'Customer is paying')
+  assert.equal(attentionReasonLabel('payment_processing', 'payment.charge_held'), 'Confirming payment')
   assert.equal(attentionReasonLabel('payment_processing', 'payment.recovery_processing'), 'Payment in progress')
   assert.equal(attentionReasonLabel('payment_scheduled', 'payment.scheduled'), 'Payment scheduled')
 })

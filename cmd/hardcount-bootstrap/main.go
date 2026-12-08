@@ -123,7 +123,7 @@ func main() {
 	fmt.Printf("  %s\n", result.LiveSecretKey)
 	fmt.Println()
 	fmt.Println("  Try it on the API:")
-	fmt.Printf("  curl -H 'Authorization: Bearer %s' http://localhost:8080/v1/customers\n", result.TestSecretKey)
+	fmt.Printf("  curl -H 'Authorization: Bearer %s' %s\n", result.TestSecretKey, apiCustomersURL(cfg.Server.APIBaseURL, cfg.Port))
 	fmt.Println()
 	fmt.Println("  Need a second tenant for cross-tenant tests? Re-run with a")
 	fmt.Println("  different email:")
@@ -186,4 +186,16 @@ func signInURL(dashboardBaseURL string) (string, error) {
 		base = "http://localhost:5173"
 	}
 	return weblink.Build(base, nil, "login")
+}
+
+// apiCustomersURL is the address of the customer list for the printed curl
+// example: on HARDCOUNT_API_BASE_URL when it is set, otherwise on localhost
+// at the server's PORT. It is only printed, so no value stops the bootstrap.
+func apiCustomersURL(apiBaseURL, port string) string {
+	if apiBaseURL != "" {
+		if u, err := weblink.Build(apiBaseURL, nil, "v1", "customers"); err == nil {
+			return u
+		}
+	}
+	return "http://localhost:" + port + "/v1/customers"
 }

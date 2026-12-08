@@ -50,9 +50,9 @@ type simSender struct {
 	saw time.Time
 }
 
-func (s *simSender) SendInvoice(ctx context.Context, tenantID, to string, cc []string, a, b string, amount int64, c string, pdf []byte, d string, writtenOff, paidFromCredit bool) error {
+func (s *simSender) SendInvoice(ctx context.Context, tenantID, to string, cc []string, a, b string, amount int64, c string, pdf []byte, d string, writtenOff, paidFromCredit, belowMinimum bool) error {
 	s.saw = instantOn(ctx)
-	return s.ccCapturingSender.SendInvoice(ctx, tenantID, to, cc, a, b, amount, c, pdf, d, writtenOff, paidFromCredit)
+	return s.ccCapturingSender.SendInvoice(ctx, tenantID, to, cc, a, b, amount, c, pdf, d, writtenOff, paidFromCredit, belowMinimum)
 }
 
 // simAudit records the instant each audit row's ctx carries, by action.

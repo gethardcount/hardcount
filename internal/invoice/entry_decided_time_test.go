@@ -203,9 +203,9 @@ func (s *instantStore) SettleZeroDue(ctx context.Context, tenantID, id string, p
 	return s.memStore.SettleZeroDue(ctx, tenantID, id, paidAt)
 }
 
-func (s *instantStore) MarkPaidOffline(ctx context.Context, tenantID, id string, paidAt time.Time, check func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error) {
+func (s *instantStore) MarkPaidOffline(ctx context.Context, tenantID, id string, paidAt time.Time, check func(tx *sql.Tx, locked domain.Invoice) error, record func(tx *sql.Tx, paid domain.Invoice) error) (domain.Invoice, error) {
 	s.at, _ = clock.EffectiveNow(ctx)
-	return s.memStore.MarkPaidOffline(ctx, tenantID, id, paidAt, check)
+	return s.memStore.MarkPaidOffline(ctx, tenantID, id, paidAt, check, record)
 }
 
 func (s *instantStore) MarkPaid(ctx context.Context, tenantID, id, stripeID string, paidAt time.Time) (domain.Invoice, error) {

@@ -28,10 +28,10 @@ import (
 // committed (ADR-131).
 //
 // Two ways of stopping are used. Where the code after the commit runs on the
-// caller's context (finalize, offline payment), the context is cancelled. Where
-// it runs on a detached context (a void's AfterVoid), a
-// cancel cannot stop it, so the step right after the commit panics instead:
-// the process dies there.
+// caller's context (finalize), the context is cancelled. Where it runs on a
+// detached context (a void's AfterVoid, an offline payment's Checkout
+// expiry), a cancel cannot stop it, so the step right after the commit
+// panics instead: the process dies there.
 
 // eventsWired builds the invoice store and service with webhook events wired
 // as the router wires them.
@@ -293,20 +293,20 @@ func TestFinalize_InvoiceFinalizedIsSentOnce(t *testing.T) {
 	}
 }
 
-// failingFinalizeAudit is an audit logger whose in-tx write writes the real
-// audit row on the caller's transaction, then fails: the finalize hook's own
-// write is made before its error.
-type failingFinalizeAudit struct{ real *audit.Logger }
+// failingAuditWrite is an audit logger whose in-tx write writes the real
+// audit row on the caller's transaction, then fails: the caller's own write
+// is made before its error.
+type failingAuditWrite struct{ real *audit.Logger }
 
-func (a failingFinalizeAudit) Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error {
+func (a failingAuditWrite) Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error {
 	return a.real.Log(ctx, tenantID, action, resourceType, resourceID, resourceLabel, metadata)
 }
 
-func (a failingFinalizeAudit) LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error {
+func (a failingAuditWrite) LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error {
 	if err := a.real.LogInTx(ctx, tx, e); err != nil {
 		return err
 	}
-	return errors.New("the finalize audit row could not be written")
+	return errors.New("the audit row could not be written")
 }
 
 // finalizeDrafts are the two kinds of draft a finalize takes out of draft:
@@ -330,7 +330,7 @@ func TestFinalize_HookFails_NothingIsQueued(t *testing.T) {
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "Outbox Finalize Hook Fails")
 	store, svc := eventsWired(db)
-	svc.SetAuditLogger(failingFinalizeAudit{real: audit.NewLogger(db)})
+	svc.SetAuditLogger(failingAuditWrite{real: audit.NewLogger(db)})
 
 	for i, tc := range finalizeDrafts {
 		t.Run(tc.name, func(t *testing.T) {
@@ -546,39 +546,41 @@ func TestVoid_ProcessStopsAfterCommit_InvoiceVoidedIsQueued(t *testing.T) {
 	}
 }
 
-// endingAuditLog is an audit logger whose post-commit Log ends the caller's
-// context: it is the first step after an offline payment commits.
-type endingAuditLog struct {
-	invoice.AuditLogger
-	end context.CancelFunc
+// crashingExpiry is the Checkout expiry, the first step after an offline
+// payment commits. It panics: the process dies there.
+type crashingExpiry struct{}
+
+func (crashingExpiry) StopCollection(context.Context, string, domain.Invoice) {}
+
+func (crashingExpiry) ExpireCheckoutSessions(context.Context, string, domain.Invoice) {
+	panic("process stopped after the offline payment committed")
 }
 
-func (a endingAuditLog) Log(context.Context, string, string, string, string, string, map[string]any) error {
-	a.end()
-	return nil
-}
-
-// TestRecordOfflinePayment_ContextEndsAfterCommit_EventIsQueued: recording a
-// payment made outside Hardcount queues invoice.payment_recorded in the
-// transaction that marks the invoice paid, beside invoice.paid. The caller's
-// context ends right after the commit, and both events are still saved. The
-// event carries the amount booked, not the zeroed amount due. A second
-// recording is refused and queues nothing.
-func TestRecordOfflinePayment_ContextEndsAfterCommit_EventIsQueued(t *testing.T) {
+// TestRecordOfflinePayment_ProcessStopsAfterCommit_EventsAndAuditSaved:
+// recording a payment made outside Hardcount queues invoice.payment_recorded
+// beside invoice.paid, and writes its audit row, in the transaction that
+// marks the invoice paid. The process dies right after the commit, and both
+// events and the audit row are saved. The event carries the amount booked,
+// not the zeroed amount due. A second recording is refused and saves nothing.
+func TestRecordOfflinePayment_ProcessStopsAfterCommit_EventsAndAuditSaved(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	base := postgres.WithLivemode(context.Background(), false)
-	tenantID := testutil.CreateTestTenant(t, db, "Outbox Offline Ends")
+	ctx := postgres.WithLivemode(context.Background(), false)
+	tenantID := testutil.CreateTestTenant(t, db, "Outbox Offline Stops")
 	store, svc := eventsWired(db)
-	inv := seedInvoice(t, db, base, tenantID, domain.Invoice{
-		InvoiceNumber: "HC-OOE-1", Status: domain.InvoiceFinalized,
+	inv := seedInvoice(t, db, ctx, tenantID, domain.Invoice{
+		InvoiceNumber: "HC-OOS-1", Status: domain.InvoiceFinalized,
 		SubtotalCents: 4200, TotalAmountCents: 4200, AmountDueCents: 4200,
 	})
-	ctx, cancel := context.WithCancel(base)
-	defer cancel()
-	svc.SetAuditLogger(endingAuditLog{AuditLogger: audit.NewLogger(db), end: cancel})
+	svc.SetAuditLogger(audit.NewLogger(db))
+	svc.SetCollectionStopper(crashingExpiry{})
 
-	if _, err := svc.RecordOfflinePayment(ctx, tenantID, inv.ID, "Wire ref 7"); err != nil {
-		t.Fatalf("record offline payment: %v", err)
+	survive(func() { _, _ = svc.RecordOfflinePayment(ctx, tenantID, inv.ID, "Wire ref 7") })
+	row, err := store.Get(ctx, tenantID, inv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Status != domain.InvoicePaid {
+		t.Fatalf("status = %s, want paid", row.Status)
 	}
 	oneEventOfTheRow(t, db, store, tenantID, domain.EventInvoicePaid, inv.ID, nil)
 	data := oneEventOfTheRow(t, db, store, tenantID, domain.EventInvoicePaymentRecorded, inv.ID,
@@ -588,11 +590,51 @@ func TestRecordOfflinePayment_ContextEndsAfterCommit_EventIsQueued(t *testing.T)
 		t.Errorf("invoice.payment_recorded amounts: paid %v due %v, want 4200 and 0", paid["amount_paid_cents"], paid["amount_due_cents"])
 	}
 
-	svc.SetAuditLogger(audit.NewLogger(db))
-	if _, err := svc.RecordOfflinePayment(base, tenantID, inv.ID, ""); err == nil {
+	if n := auditRowsAbout(t, db, tenantID, inv.ID); n != 1 {
+		t.Errorf("%d audit_log rows about the invoice, want 1", n)
+	}
+
+	svc.SetCollectionStopper(nil)
+	if _, err := svc.RecordOfflinePayment(ctx, tenantID, inv.ID, ""); err == nil {
 		t.Fatal("second offline payment succeeded, want refused")
 	}
 	if got := queuedEvents(t, db, tenantID, domain.EventInvoicePaymentRecorded, inv.ID); len(got) != 1 {
 		t.Errorf("%d invoice.payment_recorded rows after a refused second payment, want 1", len(got))
+	}
+	if n := auditRowsAbout(t, db, tenantID, inv.ID); n != 1 {
+		t.Errorf("%d audit_log rows after a refused second payment, want 1", n)
+	}
+}
+
+// TestRecordOfflinePayment_AuditFails_NothingIsSaved: the audit row of a
+// recorded payment is written in the payment's transaction. When it
+// fails, the payment is refused and rolls back: the invoice stays unpaid,
+// and no event and no audit row about it is saved.
+func TestRecordOfflinePayment_AuditFails_NothingIsSaved(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	ctx := postgres.WithLivemode(context.Background(), false)
+	tenantID := testutil.CreateTestTenant(t, db, "Outbox Offline Audit Fails")
+	store, svc := eventsWired(db)
+	svc.SetAuditLogger(failingAuditWrite{real: audit.NewLogger(db)})
+	inv := seedInvoice(t, db, ctx, tenantID, domain.Invoice{
+		InvoiceNumber: "HC-OAF-1", Status: domain.InvoiceFinalized,
+		SubtotalCents: 4200, TotalAmountCents: 4200, AmountDueCents: 4200,
+	})
+
+	if _, err := svc.RecordOfflinePayment(ctx, tenantID, inv.ID, "Wire ref 8"); err == nil {
+		t.Fatal("offline payment succeeded although its audit row failed")
+	}
+	row, err := store.Get(ctx, tenantID, inv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Status != domain.InvoiceFinalized || row.AmountDueCents != 4200 {
+		t.Errorf("status %s, amount due %d; want finalized with 4200 due", row.Status, row.AmountDueCents)
+	}
+	if n := outboxRowsAbout(t, db, tenantID, inv.ID); n != 0 {
+		t.Errorf("%d webhook_outbox rows about the invoice, want 0", n)
+	}
+	if n := auditRowsAbout(t, db, tenantID, inv.ID); n != 0 {
+		t.Errorf("%d audit_log rows about the invoice, want 0", n)
 	}
 }
