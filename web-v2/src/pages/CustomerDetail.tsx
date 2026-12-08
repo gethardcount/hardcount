@@ -193,8 +193,8 @@ export default function CustomerDetailPage() {
   // then the live subscription's plan, then the latest invoice, then the
   // workspace default (lib/customerCurrency). Credit is not one of them: each
   // ledger row carries its own currency (ADR-129). Undefined while it loads
-  // or if a read failed: figures read "—" and New invoice stays disabled
-  // rather than use a wrong currency.
+  // or if a read never loaded: figures read "—" and New invoice stays
+  // disabled rather than use a wrong currency.
   const customerCurrency = useCustomerCurrency(id).currency
   const creditCurrency = customerCurrency?.currency
 
@@ -206,10 +206,11 @@ export default function CustomerDetailPage() {
   const meterMap: Record<string, { name: string; unit: string }> = {}
   metersData?.data?.forEach(m => { meterMap[m.id] = { name: m.name, unit: m.unit }; meterMap[m.event_name] = { name: m.name, unit: m.unit } })
 
-  // Under ['plans'], so a plan change refreshes it.
+  // The plan list useCustomerCurrency reads too, so a plan change refreshes it.
   const { data: plans } = useQuery({
-    queryKey: ['plans', 'active'],
-    queryFn: () => api.listPlans().then(r => r.data.filter(p => p.status === 'active')),
+    queryKey: ['plans'],
+    queryFn: () => api.listPlans(),
+    select: r => r.data.filter(p => p.status === 'active'),
   })
 
   // The Plan card shows the customer's plan, with the plans they had before
@@ -385,7 +386,9 @@ export default function CustomerDetailPage() {
   return (
     <>
       <DetailBreadcrumb to="/customers" parentLabel="Customers" currentLabel={customer.display_name} />
-      {loadError && <StaleNotice what="this customer" onRetry={() => refetch()} />}
+      {(loadError || (overviewError && overview)) && (
+        <StaleNotice what="this customer" onRetry={() => { void refetch(); void refetchOverview() }} />
+      )}
 
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3 mb-6">

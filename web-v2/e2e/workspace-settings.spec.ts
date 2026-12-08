@@ -311,10 +311,7 @@ function answerStripeCredentials(page: Page, rows: () => object[]) {
     route.request().method() === 'GET' ? route.fulfill({ json: { data: rows() } }) : route.fallback())
 }
 
-const savedTestKey = {
-  id: 'sp_e2e', tenant_id: 'tn_e2e', livemode: false, secret_key_prefix: 'sk_test', secret_key_last4: '4242',
-  publishable_key: 'pk_test_e2e', created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z',
-}
+const savedTestKey = { id: 'sp_e2e', livemode: false, secret_key_prefix: 'sk_test', secret_key_last4: '4242' }
 
 // #1523: Disconnect sat behind Manage, which opens only once the key is
 // verified and the webhook secret saved, so a refused key could not be removed.
@@ -344,5 +341,5 @@ test('Stripe Tax cannot be picked while no Stripe key works in this mode', async
   await page.goto('/settings?tab=tax')
   const stripeTax = page.getByRole('button', { name: /^Stripe Tax/ })
   await expect(stripeTax).toBeDisabled()
-  await expect(stripeTax).toContainText('It needs a Stripe key that works in test mode')
+  await expect(stripeTax).toContainText('connect Stripe for test mode in the Payments tab first')
 })

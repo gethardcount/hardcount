@@ -82,9 +82,9 @@ export interface CurrencyQueryState {
   data?: unknown
 }
 
-// settledCustomerCurrency answers only once every query has loaded without
-// error. While one loads, answering with the workspace default showed a EUR
-// customer's figures in dollars for a moment. When one has failed, the
+// settledCustomerCurrency answers only once every query has loaded. While
+// one loads, answering with the workspace default showed a EUR customer's
+// figures in dollars for a moment. When one failed its first load, the
 // fallback would be a guess: a failed billing-profile read would skip the
 // profile's currency, and a New invoice dialog would open in a currency the
 // engine then refuses. Undefined makes the page show "—" and keep New invoice

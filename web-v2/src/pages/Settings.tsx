@@ -60,7 +60,7 @@ import { useOnboardingSteps } from '@/hooks/useOnboardingSteps'
 import { EmailSettingsPanel } from '@/components/settings/EmailSettingsPanel'
 import { Callout } from '@/components/Callout'
 import { UnsavedChangesGuard } from '@/components/UnsavedChangesGuard'
-import { stripeVerifyNotice, STRIPE_VERIFY_TOAST_BODY } from '@/lib/stripeVerify'
+import { stripeKeyState, stripeVerifyNotice, STRIPE_VERIFY_TOAST_BODY } from '@/lib/stripeVerify'
 import { CONTENT_BAND } from '@/lib/contentBand'
 import { COMPANY_EMAIL_HINT, CREDIT_LOW_THRESHOLD_HINT, TOPUP_VALIDITY_HINT, sharedSettingsNotice, invoiceNumberPreview } from '@/lib/settingsCopy'
 import { API_ORIGIN } from '@/lib/apiOrigin'
@@ -184,13 +184,15 @@ export default function SettingsPage() {
   const sharedNotice = sharedSettingsNotice(livemode)
   const queryClient = useQueryClient()
   const modeClients = useBothModeQueryClients()
-  // Stripe Tax asks Stripe for each invoice's tax, so it can be picked only
-  // while this mode has a Stripe key that Stripe accepted.
+  // Stripe Tax asks Stripe for each invoice's tax with the key of the
+  // invoice's mode, so it can't be picked while this mode has no key or a
+  // refused one. While the keys load, or if their read failed, the option is
+  // left as it was.
   const { data: stripeCredentials } = useQuery({
     queryKey: ['stripe-credentials'],
     queryFn: () => api.listStripeCredentials(),
   })
-  const stripeKeyWorks = !!stripeCredentials?.data.some(r => r.livemode === livemode && r.verified_at && !r.last_verified_error)
+  const stripeTaxBlocked = !!stripeCredentials && stripeKeyState(stripeCredentials.data, livemode) !== 'connected'
 
   const formMethods = useForm<SettingsFormData>({
     resolver: zodResolver(settingsSchema),
@@ -812,7 +814,7 @@ export default function SettingsPage() {
                     </button>
                     <button
                       type="button"
-                      disabled={!stripeKeyWorks && form.tax_provider !== 'stripe_tax'}
+                      disabled={stripeTaxBlocked && form.tax_provider !== 'stripe_tax'}
                       onClick={() => setValue('tax_provider', 'stripe_tax', { shouldDirty: true })}
                       className={cn(
                         'text-left p-4 rounded-lg border transition-colors disabled:cursor-not-allowed disabled:opacity-60',
@@ -827,7 +829,7 @@ export default function SettingsPage() {
                       </div>
                       <div className="text-xs text-muted-foreground mt-1">
                         Stripe works out the right tax for each customer's country or state.
-                        {!stripeKeyWorks && ` It needs a Stripe key that works in ${livemode ? 'live' : 'test'} mode: connect Stripe in the Payments tab first.`}
+                        {stripeTaxBlocked && ` Each mode uses its own Stripe key: connect Stripe for ${livemode ? 'live' : 'test'} mode in the Payments tab first.`}
                       </div>
                     </button>
                   </div>

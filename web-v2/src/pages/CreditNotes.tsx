@@ -457,7 +457,7 @@ export default function CreditNotesPage() {
               {/* Pagination */}
               {totalPages > 1 && (
                 <div className="border-t border-border px-4 py-3 flex items-center justify-between">
-                  <p className="text-xs text-muted-foreground shrink-0 whitespace-nowrap">
+                  <p className="text-xs text-muted-foreground lg:shrink-0 lg:whitespace-nowrap">
                     Showing {(currentPage - 1) * PAGE_SIZE + 1}
                     {'\u2013'}
                     {Math.min(currentPage * PAGE_SIZE, sorted.length)} of {sorted.length}

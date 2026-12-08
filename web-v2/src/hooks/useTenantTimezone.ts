@@ -26,7 +26,7 @@ export function useTenantToday(): string {
   const [today, setToday] = useState(() => todayIn(tz))
   useEffect(() => {
     const read = () => setToday(todayIn(tz))
-    read() // the zone changed
+    read() // the first run, or a new zone
     const timer = setInterval(read, 60_000)
     return () => clearInterval(timer)
   }, [tz])

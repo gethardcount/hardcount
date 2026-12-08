@@ -21,8 +21,8 @@ export function useCustomerSubscriptions(customerId: string | undefined, status:
 // why. With no currency and no failure, a read behind it is still loading.
 export interface CustomerCurrencyRead {
   currency?: CustomerCurrency
-  // Set when a read the answer needs has failed. The currency stays unknown
-  // until retry loads the failed reads again.
+  // Set when a read the answer needs failed its first load. The currency
+  // stays unknown until retry loads the failed reads again.
   failure?: { error: unknown; retry: () => void }
 }
 
@@ -31,7 +31,7 @@ export interface CustomerCurrencyRead {
 // one), the billing profile, the recent invoices and the account
 // settings (whose default currency is the last answer). The currency is
 // unknown until the customer's reads load, and stays unknown if one of them
-// fails (settledCustomerCurrency says why). The account settings matter only
+// never loads (settledCustomerCurrency says why). The account settings matter only
 // for a customer with no currency of their own.
 export function useCustomerCurrency(customerId: string | undefined): CustomerCurrencyRead {
   const subs = useCustomerSubscriptions(customerId, 'active')
