@@ -231,7 +231,8 @@ func (p PeriodPlan) Stretches() []PlanStretch {
 //     prices are read at for the period.
 //   - coverageEnds is what the period close reads for the period: the
 //     instants the customer's other subscriptions stopped billing each meter
-//     (ListCustomerMeterCoverageEnds over [start, end]).
+//     (CoverageEnds over [start, end], with the meters each ended plan priced
+//     at its pin).
 func (p PeriodPlan) UsageWindows(planMeters map[string][]string, coverageEnds []domain.MeterCoverageEnd) map[string][]UsageWindow {
 	windows := meterUsageIntervals(p.stretches, planMeters, floorsOf(coverageEnds))
 	out := map[string][]UsageWindow{}

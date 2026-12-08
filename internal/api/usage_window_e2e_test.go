@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -286,4 +287,111 @@ func TestUsageWindow_PlanSwappedOffThenMeterOnNewSub_EachBillsItsOwnPart(t *test
 		t.Errorf("A's usage = %dc, want 130c: everything to the plan change at 10:00", got)
 	}
 	wantUsageBilledOnce(t)
+}
+
+// TestUsageWindow_MoveFloor_CountsOnlyTheMetersTheOldPlanBilled: on the
+// morning of a move to B at 10:00, B's window for a meter opens at the move
+// only if the old plan priced that meter at A's pin, which is what A's final
+// bill priced (billing.CoverageEnds). Otherwise B bills the meter from
+// midnight. Three shapes:
+//   - plan C prices no meter for A, and gets a calls price after the move;
+//   - plan D had a calls price and removed it before A joined it;
+//   - plan A prices calls at A's pin and removes the price at 09:30, between
+//     A's pin and the move.
+//
+// Mutation: floor every meter the old plan has a price row for (the old read)
+// → B bills 5c in the first two shapes, from 10:00, and the morning is on no
+// invoice. Read the ended plan at the move instead of at A's pin (engine.go
+// loadUsageFloors, or adapters.go OpenPeriod for the 09:45 event's status) →
+// in the third shape B bills the morning A already billed, or the event is
+// answered with no billing_status.
+func TestUsageWindow_MoveFloor_CountsOnlyTheMetersTheOldPlanBilled(t *testing.T) {
+	// post sends one event stamped ts, arriving at arrival, and returns the answer.
+	post := func(r *lagRig, ts, arrival time.Time, qty int64) map[string]any {
+		r.t.Helper()
+		r.eventSeq++
+		return r.must(http.MethodPost, "/v1/usage-events", arrival, map[string]any{
+			"external_customer_id": r.custExt, "event_name": "calls", "quantity": qty,
+			"timestamp": ts.Format(time.RFC3339), "idempotency_key": fmt.Sprintf("floor-%d", r.eventSeq),
+		}, http.StatusCreated)
+	}
+
+	t.Run("a price added to the old plan after the move", func(t *testing.T) {
+		r := newLagRigBare(t, 0)
+		subA := r.newSub(r.planC, uwDay.AddDate(0, 0, -3).Add(8*time.Hour))
+		r.ingest(dayAt(9, 0), 30)
+		r.newSub(r.planB, dayAt(10, 0))
+		r.ingest(dayAt(11, 0), 5)
+		if got := r.previewUsage(dayAt(12, 0)); got != 35 {
+			t.Errorf("B's preview before the add = %dc, want 35c", got)
+		}
+		add := r.must(http.MethodPost, "/v1/plans/"+r.planC+"/prices", dayAt(13, 0), map[string]any{"meter_id": r.meterID, "unit_amount_cents": "1"}, http.StatusCreated)
+		if flowStr(add, "effective") != "next_period" {
+			t.Fatalf("add to plan C: effective %q, want next_period (A used the plan)", flowStr(add, "effective"))
+		}
+		if got := r.previewUsage(dayAt(14, 0)); got != 35 {
+			t.Errorf("B's preview after the add = %dc, want 35c: A's plan did not price calls when A billed", got)
+		}
+		wantStatus(t, "an event at 09:30, arriving after the add", post(r, dayAt(9, 30), dayAt(14, 30), 2), "")
+		cyc := r.closePeriod(uwDay)
+		if got := cyc.sum("usage"); got != 37 {
+			t.Errorf("B's cycle invoice usage = %dc, want 37c", got)
+		}
+		wantUsageStarts(t, "B's cycle invoice", cyc, uwDay)
+		if got := usageOf(r.invoicesOf(subA)); got != 0 {
+			t.Errorf("A's usage = %dc, want 0c: plan C prices no meter for A", got)
+		}
+		wantUsageBilledOnce(t)
+	})
+
+	t.Run("a price the old plan removed before A joined it", func(t *testing.T) {
+		r := newLagRigBare(t, 0)
+		plan := r.must(http.MethodPost, "/v1/plans", lagP0, map[string]any{
+			"code": "plan_d", "name": "plan_d", "currency": "USD", "prices": centPrices([]string{r.meterID}),
+		}, http.StatusCreated)
+		planD := flowStr(plan, "id")
+		priceID := flowStr(flowList(plan, "prices")[0], "id")
+		if rm := r.must(http.MethodDelete, "/v1/plans/"+planD+"/prices/"+priceID, lagP0, nil, http.StatusOK); flowStr(rm, "effective") != "now" {
+			t.Fatalf("removal from plan D: effective %q, want now (no one has used it)", flowStr(rm, "effective"))
+		}
+		r.newSub(planD, uwDay.AddDate(0, 0, -3).Add(8*time.Hour))
+		r.ingest(dayAt(9, 0), 30)
+		r.newSub(r.planB, dayAt(10, 0))
+		r.ingest(dayAt(11, 0), 5)
+		if got := r.previewUsage(dayAt(12, 0)); got != 35 {
+			t.Errorf("B's preview = %dc, want 35c", got)
+		}
+		cyc := r.closePeriod(uwDay)
+		if got := cyc.sum("usage"); got != 35 {
+			t.Errorf("B's cycle invoice usage = %dc, want 35c: plan D priced nothing for A", got)
+		}
+		wantUsageStarts(t, "B's cycle invoice", cyc, uwDay)
+		wantUsageBilledOnce(t)
+	})
+
+	t.Run("a price the old plan removed between A's pin and the move", func(t *testing.T) {
+		r := newLagRigBare(t, 0)
+		subA := r.newSub(r.planA, uwDay.AddDate(0, 0, -3).Add(8*time.Hour))
+		r.ingest(dayAt(9, 0), 30)
+		plan := r.must(http.MethodGet, "/v1/plans/"+r.planA, dayAt(9, 30), nil, http.StatusOK)
+		priceID := flowStr(flowList(plan, "prices")[0], "id")
+		if rm := r.must(http.MethodDelete, "/v1/plans/"+r.planA+"/prices/"+priceID, dayAt(9, 30), nil, http.StatusOK); flowStr(rm, "effective") != "next_period" {
+			t.Fatalf("removal from plan A: effective %q, want next_period (A uses the plan)", flowStr(rm, "effective"))
+		}
+		// The database stamps the removal with its own clock; put it at 09:30
+		// of day D, after A's pin and before the move.
+		r.exec(`UPDATE plan_price_versions SET valid_from = $1 WHERE price_id = $2 AND removed`, dayAt(9, 30), priceID)
+		r.newSub(r.planB, dayAt(10, 0))
+		r.ingest(dayAt(11, 0), 5)
+		wantStatus(t, "an event at 09:45, A's time, arriving after the move", post(r, dayAt(9, 45), dayAt(10, 30), 7), "outside_subscription")
+		cyc := r.closePeriod(uwDay)
+		if got := cyc.sum("usage"); got != 5 {
+			t.Errorf("B's cycle invoice usage = %dc, want 5c: A's final bill priced calls, so B bills from the move", got)
+		}
+		wantUsageStarts(t, "B's cycle invoice", cyc, dayAt(10, 0))
+		if got := usageOf(r.invoicesOf(subA)); got != 30 {
+			t.Errorf("A's usage = %dc, want 30c, at the price in force at A's pin", got)
+		}
+		wantUsageBilledOnce(t)
+	})
 }

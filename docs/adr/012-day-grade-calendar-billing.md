@@ -1,7 +1,7 @@
 # ADR-012: Day-Grade Calendar Billing & Period Boundary Snapping
 
 **Date:** 2026-05-01
-**Status:** Accepted (amended 2026-07-26, 2026-10-22, 2026-11-29, 2026-11-30, and again 2026-11-30: a subscription holds one plan; amended 2026-12-06: no base fee to prorate; amended 2026-12-06: no anniversary billing; amended 2026-12-07: a customer has one plan)
+**Status:** Accepted (amended 2026-07-26, 2026-10-22, 2026-11-29, 2026-11-30, and again 2026-11-30: a subscription holds one plan; amended 2026-12-06: no base fee to prorate; amended 2026-12-06: no anniversary billing; amended 2026-12-07: a customer has one plan; amended 2026-12-08: a floor counts the meters the other subscription billed)
 
 ## Status
 Accepted
@@ -11,7 +11,7 @@ Accepted
 
 ## Summary
 
-Billing period boundaries snap to midnight in the tenant timezone, so a subscription started at any time of day is billed for that whole day. Proration counts whole days and rounds hour counts, so a daylight-saving shift cannot add or lose a day. Amended 2026-07-26: an item added on the period's first day (in that timezone) is billed for the full period. Mid-period change proration also uses a whole-day ratio ([ADR-042](042-tax-rate-decimal-precision.md)), and the timezone is the org billing timezone ([ADR-077](077-org-level-billing-timezone.md)). Amended 2026-10-22: the snap applies to base fees; a usage window starts no earlier than the trial end or another subscription's end on the meter. Status: active, amended.
+Billing period boundaries snap to midnight in the tenant timezone, so a subscription started at any time of day is billed for that whole day. Proration counts whole days and rounds hour counts, so a daylight-saving shift cannot add or lose a day. Amended 2026-07-26: an item added on the period's first day (in that timezone) is billed for the full period. Mid-period change proration also uses a whole-day ratio ([ADR-042](042-tax-rate-decimal-precision.md)), and the timezone is the org billing timezone ([ADR-077](077-org-level-billing-timezone.md)). Amended 2026-10-22: the snap applies to base fees; a usage window starts no earlier than the trial end or another subscription's end on the meter. Amended 2026-12-08: that end counts only for the meters the other subscription billed. Status: active, amended.
 
 ## Context
 
@@ -362,3 +362,40 @@ amendment of 2026-10-22 stay: a customer canceled and put on a new plan the
 same day has a new subscription whose period starts at 00:00 that day, and
 floor 3 keeps the old subscription's usage before the cancel off the new
 one's invoice.
+
+## Amendment 2026-12-08: a floor counts the meters the other subscription billed
+
+Floor 3 of the amendment of 2026-10-22 counted a meter when the other
+subscription's plan had ever had a price for it. That missed two cases:
+
+- a price added to that plan after the other subscription's pin of its last
+  period: on a plan in use it applies from the next period, so that
+  subscription never billed it;
+- a price the plan removed before that pin, including one removed before
+  that subscription started.
+
+In both, the floor moved the new subscription's window over usage the old
+one never billed, and no invoice billed it. The first is the residual edge
+"Current plan meters" above, for a meter the plan gained.
+
+Now the floor counts the meters the plan priced at the other subscription's
+pin of its last period (ADR-130 §4). Those are the meters its final bill
+priced (`billing.CoverageEnds`, then the plan's prices at that pin). The pin
+is the one of the period the other subscription was in when it ended. That
+is its last period: it ended before the new one started, and the new one's
+first period starts at midnight that day. A subscription that never had a
+period billed nothing, and moves no floor.
+
+The residual edge "Current plan meters" no longer arises. Invoices already
+issued keep their lines.
+
+**Residual edge: a change of billing timezone on the day of a move.** The
+argument above holds while both midnights are in one timezone. If the
+tenant's timezone changed since the other subscription's period began, the
+new subscription's first period can start before that period, inside the
+one before it. The floor then reads the plan at the last period's pin
+only. A meter priced in the period before and removed at the last period's
+start floors nothing, so the new subscription bills again the hours before
+that start, which the other subscription billed. One floor per meter cannot
+say "billed before this instant, not after". It needs a timezone change, a
+move the same day, and a price removed at the period boundary.

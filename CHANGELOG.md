@@ -131,6 +131,7 @@ original text.
   - "Showing … of …" stays on one line on wide list pages.
   - The "Saved" note shows only on the Settings tabs that have a form.
 - **The margin takes off a provider discount you set in LiteLLM** (`cost_discount_config`). A LiteLLM call was costed at the full price, so the margin read too low. LiteLLM's own margin is never a cost: a call whose figures hold it takes your provider costs. Calls recorded before the upgrade keep their cost ([which cost is used](docs/integrations/litellm.md#things-to-know)).
+- **Usage on the morning of a move that no invoice billed.** After a move at 10:00, the new plan bills from midnight each meter the old plan did not bill. A meter the old plan charged for only in earlier months, or only from next month, counted as billed, so its usage before 10:00 was on no invoice. It is now on the new plan's invoice. Invoices already issued keep their lines ([how](docs/concepts/subscriptions.md#another-plan)).
 
 ## [0.12.0] - 2026-11-30
 

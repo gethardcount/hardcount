@@ -1031,7 +1031,7 @@ type usageOpenPeriods struct {
 type usageLiveSubscriptions interface {
 	ActiveByCustomer(ctx context.Context, tenantID, customerID string) (domain.Subscription, bool, error)
 	ListPlanIntervals(ctx context.Context, tenantID, subscriptionID string) ([]domain.PlanInterval, error)
-	ListCustomerMeterCoverageEnds(ctx context.Context, tenantID, customerID, excludeSubID string, from, to time.Time) ([]domain.MeterCoverageEnd, error)
+	ListCustomerEndedCoverage(ctx context.Context, tenantID, customerID, excludeSubID string, from, to time.Time) ([]domain.SubscriptionIntervals, error)
 }
 
 type usagePriceReader interface {
@@ -1043,13 +1043,15 @@ type usagePriceReader interface {
 //   - how the close bills the period (billing.PeriodPlans): the plan
 //     stretches, from its billing intervals, and each plan's pin, the
 //     instant its prices are read for the period;
-//   - where the customer's earlier subscriptions stopped covering a meter in
-//     the period.
+//   - where the customer's earlier subscriptions left a plan in the period,
+//     and the pin each read that plan's prices at (billing.CoverageEnds).
 //
-// Then it reads each plan's prices at the plan's pin of the period (ADR-130
-// §4). Each set of prices records whether its pin had passed. From the
-// meters the plans price at their pins, it builds the period's usage
-// windows, the same ones the close uses (billing.PeriodPlan.UsageWindows).
+// Then, in one read, it reads each plan's prices at the plan's pin of the
+// period (ADR-130 §4), and each ended plan's prices at its pin. Each set of
+// the period's prices records whether its pin had passed. From the meters
+// the plans price at their pins, and the meters the ended plans priced, it
+// builds the period's usage windows, the same ones the close uses
+// (billing.PeriodPlan.UsageWindows).
 // nil: no active subscription with a current period.
 func (a usageOpenPeriods) OpenPeriod(ctx context.Context, tenantID, customerID string) (*usage.OpenPeriod, error) {
 	sub, found, err := a.subs.ActiveByCustomer(ctx, tenantID, customerID)
@@ -1065,18 +1067,30 @@ func (a usageOpenPeriods) OpenPeriod(ctx context.Context, tenantID, customerID s
 		return nil, fmt.Errorf("billing intervals of %s: %w", sub.ID, err)
 	}
 	period := billing.PeriodPlans(sub, start, end, intervals)
-	coverage, err := a.subs.ListCustomerMeterCoverageEnds(ctx, tenantID, sub.CustomerID, sub.ID, start, end)
+	others, err := a.subs.ListCustomerEndedCoverage(ctx, tenantID, sub.CustomerID, sub.ID, start, end)
 	if err != nil {
-		return nil, fmt.Errorf("other subscriptions' meter coverage of %s: %w", sub.ID, err)
+		return nil, fmt.Errorf("other subscriptions' coverage of %s: %w", sub.ID, err)
 	}
+	ended := billing.CoverageEnds(others, start, end)
 	planIDs := slices.Sorted(maps.Keys(period.Pins))
-	pins := make([]pricing.PlanPin, len(planIDs))
+	pins := make([]pricing.PlanPin, len(planIDs), len(planIDs)+len(ended))
 	for i, planID := range planIDs {
 		pins[i] = pricing.PlanPin{PlanID: planID, At: period.Pins[planID]}
+	}
+	for _, c := range ended {
+		pins = append(pins, pricing.PlanPin{PlanID: c.PlanID, At: c.Pin})
 	}
 	prices, err := a.pricing.PriceMatchesAt(ctx, tenantID, pins)
 	if err != nil {
 		return nil, fmt.Errorf("prices of the plans: %w", err)
+	}
+	// PriceMatchesAt answers in pin order: the period's plans, then the ended
+	// plans.
+	var coverage []domain.MeterCoverageEnd
+	for i, c := range ended {
+		for _, pm := range prices[len(planIDs)+i].Matches {
+			coverage = append(coverage, domain.MeterCoverageEnd{MeterID: pm.MeterID, EndsAt: c.EndsAt})
+		}
 	}
 	atPin := map[string]usage.PriceSet{}
 	planMeters := map[string][]string{}

@@ -137,13 +137,21 @@ type PlanInterval struct {
 }
 
 // MeterCoverageEnd is an instant at which a subscription stopped covering a
-// meter: one of its billing_intervals on a plan carrying the meter ended. The
-// billing engine reads
-// another subscription's ends on the same customer and meter as the floor of
-// a usage window (ADR-012 amendment 2026-10-22).
+// meter: one of its billing_intervals ended, on a plan that priced the meter
+// for that subscription. The billing engine reads another subscription's ends
+// on the same customer and meter as the floor of a usage window (ADR-012
+// amendment 2026-10-22).
 type MeterCoverageEnd struct {
 	MeterID string
 	EndsAt  time.Time
+}
+
+// SubscriptionIntervals is a subscription with all its billing_intervals, in
+// start order. The floor of a usage window is built from the customer's other
+// subscriptions in this form (billing.CoverageEnds).
+type SubscriptionIntervals struct {
+	Subscription Subscription
+	Intervals    []PlanInterval
 }
 
 type Subscription struct {
