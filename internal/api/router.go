@@ -294,6 +294,7 @@ func (s *Server) routes() chi.Router {
 			r.Mount("/customers/{customer_id}/payment-methods", s.paymentMethodsH.OperatorRoutes())
 			r.Mount("/meters", s.pricingH.MeterRoutes())
 			r.Mount("/plans", s.pricingH.PlanRoutes())
+			r.Mount("/plans/{id}/update-prices", s.recipeH.PlanRoutes())
 			r.Mount("/recipes", s.recipeH.Routes())
 			r.Mount("/subscriptions", s.subH.Routes())
 			r.Mount("/invoices/create_preview", s.createPreviewH.Routes())

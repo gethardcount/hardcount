@@ -396,6 +396,11 @@ func (s *PostgresStore) PlanUsed(ctx context.Context, tenantID, planID string) (
 	return planUsedTx(ctx, tx, planID)
 }
 
+// PlanUsedTx is PlanUsed on the caller's transaction.
+func (s *PostgresStore) PlanUsedTx(ctx context.Context, tx *sql.Tx, planID string) (bool, error) {
+	return planUsedTx(ctx, tx, planID)
+}
+
 // lockPlanTx takes the plan row FOR UPDATE: a writer of plan content
 // (ADR-130 §8 step 2).
 func lockPlanTx(ctx context.Context, tx *sql.Tx, planID string) (domain.Plan, error) {

@@ -56,13 +56,13 @@ func TestRecipeInstantiate_AuditSharedFate(t *testing.T) {
 		if err != nil {
 			t.Fatalf("load registry: %v", err)
 		}
-		svc := NewService(f.db, NewPostgresStore(f.db), registry, f.pricingSvc)
+		svc := NewService(f.db, NewPostgresStore(f.db), registry, f.pricingSvc, f.costs)
 		svc.SetAuditLogger(failingRecipeEmitter{})
 
 		if _, err := svc.Instantiate(ctx, tenantID, "ai_models", nil, InstantiateOptions{}); err == nil {
 			t.Fatal("instantiate must fail when its audit emission fails (shared fate)")
 		}
-		for _, table := range []string{"recipe_instances", "plans", "meters", "plan_prices"} {
+		for _, table := range []string{"recipe_instances", "plans", "meters", "plan_prices", "provider_cost_rates"} {
 			if n := countRows(t, f.db, tenantID, table); n != 0 {
 				t.Errorf("%s: %d rows survived a failed audit emission — the un-audited install leaked", table, n)
 			}

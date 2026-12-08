@@ -17,7 +17,7 @@ import (
 // more digits than a float64 holds is refused with the digits as sent; as a
 // float64 it would read 100000.
 func TestRecipePreview_ReadsAMarkupExactly(t *testing.T) {
-	routes := NewHandler(NewService(nil, newMemStore(), loadRegistry(t), nil)).Routes()
+	routes := NewHandler(NewService(nil, newMemStore(), loadRegistry(t), nil, nil)).Routes()
 	post := func(body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/ai_models/preview", strings.NewReader(body))
 		req = req.WithContext(requesttest.Context(req.Context()))

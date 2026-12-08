@@ -181,6 +181,7 @@ import type {
   PayloadTooLargeResponse,
   PaymentMethod,
   PlanDetail,
+  PreviewPlanPriceUpdateBody,
   PreviewRecipeBody,
   PriceInput,
   PriceShape,
@@ -222,6 +223,7 @@ import type {
   UpdateCustomerBody,
   UpdateMeterBody,
   UpdatePlanBody,
+  UpdatePricesPreview,
   UpdateWebhookEndpointBody,
   UpsertProviderCostBody,
   UsageAggregate,
@@ -5597,6 +5599,108 @@ export const useRemovePlanPrice = <TError = InvalidBodyResponse | UnauthorizedRe
         TContext
       > => {
       return useMutation(getRemovePlanPriceMutationOptions(options), queryClient);
+    }
+
+export const getPreviewPlanPriceUpdateUrl = (id: string,) => {
+
+
+
+
+  return `/v1/plans/${id}/update-prices/preview`
+}
+
+/**
+ * Shows what bringing a plan a price list made up to the list in this
+ * release would change, at the plan's markup and providers or at the
+ * ones you send. Nothing is written, and nothing goes to the audit
+ * log. The body is optional.
+ *
+ * A price is the list's while its rate is the one the list last wrote
+ * for it. Prices are matched by meter and `dimension_match`. A price
+ * you edited, added, removed or that ties with yours is listed and left
+ * alone, as is one the list no longer has. A price change counts as a
+ * price edited by hand does (`effective`).
+ *
+ * Provider costs are compared the same way: for each model and token
+ * type of the providers compared, the list's rate without the markup,
+ * in USD, under the provider's name (`anthropic`, `openai`). Claude
+ * Haiku 5.5 takes its price for prompts up to 100,000 tokens, since a
+ * cost has no `context_tier`. A cost you set or changed is left alone.
+ *
+ * With those costs, and no cost of your own, the margin report reads
+ * close to markup ÷ (100 + markup): a markup of 30 reads as 23.08%
+ * (`margin_bps` 2308). This holds for calls made directly to Anthropic
+ * or OpenAI, on a USD plan:
+ * - A call through Bedrock, Vertex AI or Azure carries another
+ *   provider name, so the list's costs do not cover it. Unless
+ *   LiteLLM sends its own cost for the call, the report hides its
+ *   headline margin until you save costs for that provider.
+ * - A Claude Haiku 5.5 call whose prompt is over 100,000 tokens is
+ *   costed at the rate for shorter prompts, so its margin reads high.
+ * - A plan in EUR or GBP takes the list's USD figures as amounts in
+ *   its own currency. The report shows a headline margin on USD plans
+ *   only.
+ * @summary Preview updating a plan from its price list
+ */
+export const previewPlanPriceUpdate = async (id: string,
+    previewPlanPriceUpdateBody?: PreviewPlanPriceUpdateBody, options?: RequestInit): Promise<UpdatePricesPreview> => {
+
+  return orvalClient<UpdatePricesPreview>(getPreviewPlanPriceUpdateUrl(id),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(previewPlanPriceUpdateBody)
+  }
+);}
+
+
+
+
+
+export const getPreviewPlanPriceUpdateMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewPlanPriceUpdate>>, TError,{id: string;data?: PreviewPlanPriceUpdateBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
+): UseMutationOptions<Awaited<ReturnType<typeof previewPlanPriceUpdate>>, TError,{id: string;data?: PreviewPlanPriceUpdateBody}, TContext> => {
+
+const mutationKey = ['previewPlanPriceUpdate'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof previewPlanPriceUpdate>>, {id: string;data?: PreviewPlanPriceUpdateBody}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  previewPlanPriceUpdate(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PreviewPlanPriceUpdateMutationResult = NonNullable<Awaited<ReturnType<typeof previewPlanPriceUpdate>>>
+    export type PreviewPlanPriceUpdateMutationBody = PreviewPlanPriceUpdateBody | undefined
+    export type PreviewPlanPriceUpdateMutationError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse
+
+    /**
+ * @summary Preview updating a plan from its price list
+ */
+export const usePreviewPlanPriceUpdate = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewPlanPriceUpdate>>, TError,{id: string;data?: PreviewPlanPriceUpdateBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof previewPlanPriceUpdate>>,
+        TError,
+        {id: string;data?: PreviewPlanPriceUpdateBody},
+        TContext
+      > => {
+      return useMutation(getPreviewPlanPriceUpdateMutationOptions(options), queryClient);
     }
 
 export const getListSubscriptionsUrl = (params?: ListSubscriptionsParams,) => {
@@ -11881,6 +11985,11 @@ export const getInstantiateRecipeUrl = (key: string,) => {
  * installs nothing. A retry returns the first install, or, for another
  * recipe, reuses the meter it made. An install is written to the audit
  * log; a repeat that installs nothing is not. The body is optional.
+ *
+ * An install also saves your provider costs for the providers taken:
+ * the list's rates without the markup, as
+ * `POST /v1/plans/{id}/update-prices/preview` describes. A cost you
+ * already have is left alone.
  * @summary Install a recipe
  */
 export const instantiateRecipe = async (key: string,

@@ -71,7 +71,7 @@ func TestLiteLLM_WedgeE2E(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load recipe registry: %v", err)
 	}
-	recipeSvc := recipe.NewService(db, recipe.NewPostgresStore(db), registry, pricingSvc)
+	recipeSvc := recipe.NewService(db, recipe.NewPostgresStore(db), registry, pricingSvc, usageStore)
 	if _, err := recipeSvc.Instantiate(ctx, tenantID, "ai_models", nil, recipe.InstantiateOptions{Providers: []string{"anthropic"}}); err != nil {
 		t.Fatalf("instantiate ai_models: %v", err)
 	}

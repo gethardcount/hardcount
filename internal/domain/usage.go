@@ -105,6 +105,10 @@ type ProviderCostRate struct {
 	Currency      string          `json:"currency"`
 	CreatedAt     time.Time       `json:"created_at"`
 	UpdatedAt     time.Time       `json:"updated_at"`
+	// ListUnitCostCents is the rate a price list last wrote for this cost,
+	// unset when no list wrote it. A cost whose rate differs from it was
+	// set by a person. It is not on the wire.
+	ListUnitCostCents decimal.NullDecimal `json:"-"`
 }
 
 // HeldUsageReason says why a usage row was held instead of ingested.

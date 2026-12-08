@@ -47,6 +47,13 @@ type PlanPrice struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+// PlanPriceLatest is a price with its latest version: its content from now
+// on, or Removed when that version removes the price.
+type PlanPriceLatest struct {
+	PlanPrice
+	Removed bool
+}
+
 // specificity is the number of labels the price names. Of the prices whose
 // match an event's labels contain, the one with the most labels takes it.
 func (p PlanPrice) specificity() int { return len(p.DimensionMatch) }

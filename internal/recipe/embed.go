@@ -7,6 +7,7 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"slices"
 	"sort"
 	"strings"
 
@@ -82,6 +83,20 @@ func load(fsys fs.FS, dir string) (*Registry, error) {
 func (r *Registry) Get(key string) (domain.Recipe, bool) {
 	rec, ok := r.byKey[key]
 	return rec, ok
+}
+
+// ListFor returns the list a plan's record names: the list of that key, or
+// the list that replaced it.
+func (r *Registry) ListFor(key string) (domain.Recipe, bool) {
+	if rec, ok := r.byKey[key]; ok {
+		return rec, true
+	}
+	for _, rec := range r.byKey {
+		if slices.Contains(rec.Replaces, key) {
+			return rec, true
+		}
+	}
+	return domain.Recipe{}, false
 }
 
 // List returns all loaded recipes sorted alphabetically by key. The

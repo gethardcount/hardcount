@@ -698,12 +698,15 @@ test("a EUR-plan customer's credit balance reads in euros", async ({ page }) => 
 
 test("Margin shows no margin without a provider cost, and each model's margin with one", async ({ page }) => {
   // The card used to read "Provider cost $0.0000" here instead of a dash.
-  // The "not configured" sentence needs a workspace with no provider cost
-  // rate at all; check that first so a rate left in the database fails here
-  // with a reason, not later on a missing sentence.
-  const rates = await api<{ data: unknown[] }>('GET', '/provider-costs')
-  expect(rates.data, 'this test needs a workspace with no provider cost rates; delete them or use a fresh e2e database').toHaveLength(0)
+  // The "not configured" sentence is for an account with no provider cost
+  // at all. This account has some: installing the price list saves them,
+  // and the recipe spec installs it here. So the card gets the server's
+  // answer with cost_rates_configured false, as for such an account.
   const { customer } = await subscribedCustomer()
+  await page.route(url => url.pathname === `/v1/customers/${customer.id}/margin`, async route => {
+    const res = await route.fetch()
+    await route.fulfill({ response: res, json: { ...(await res.json()), cost_rates_configured: false } })
+  })
   await page.goto(`/customers/${customer.id}`)
   const card = page.locator('[data-slot="card"]').filter({ has: page.getByText('Usage billing vs your provider costs') })
   await expect(card.getByText('No provider costs configured, so there is no margin to show.')).toBeVisible()
@@ -715,18 +718,17 @@ test("Margin shows no margin without a provider cost, and each model's margin wi
   await expect(card.getByText(USAGE_ESTIMATE)).toBeVisible()
 
   // With a provider cost for the model, its row shows its own margin: the
-  // number the server worked out, in the same form as the headline. The rate
-  // is deleted at the end, so the check above still holds on the next run.
-  // A plan with the price list's Claude Haiku 4.5 rates. It is made here,
-  // not installed from the list: the recipe spec installs the list, and an
-  // account has one install of it.
+  // number the server worked out, in the same form as the headline. The
+  // model is this run's own, which no list prices, so the list's costs and
+  // a parallel run's play no part. Its costs are deleted at the end.
   const tokens = await tokensMeter()
   const id = uniq()
-  const haikuPrice = (token_type: string, unit_amount_cents: string) =>
-    ({ meter_id: tokens.id, dimension_match: { model: 'claude-haiku-4.5', token_type }, unit_amount_cents })
+  const model = `e2e-margin-${id}`
+  const modelPrice = (token_type: string, unit_amount_cents: string) =>
+    ({ meter_id: tokens.id, dimension_match: { model, token_type }, unit_amount_cents })
   const plan = await api<{ id: string }>('POST', '/plans', {
     code: `margin-${id}`, name: `Margin ${id}`, currency: 'USD',
-    prices: [haikuPrice('input', '0.0001'), haikuPrice('output', '0.0005')],
+    prices: [modelPrice('input', '0.0001'), modelPrice('output', '0.0005')],
   })
   const priced = await createCustomer()
   await putOnPlan(priced.id, plan.id)
@@ -737,7 +739,7 @@ test("Margin shows no margin without a provider cost, and each model's margin wi
     await page.goto('/pricing?tab=provider-costs')
     // Exact: the Provider costs tab's panel is labelled "Provider costs".
     await page.getByLabel('Provider', { exact: true }).fill('anthropic')
-    await page.getByLabel('Model').fill('claude-haiku-4.5')
+    await page.getByLabel('Model').fill(model)
     await page.getByLabel('Token type').fill('input')
     await page.getByLabel('$ per 1M tokens').fill('0.80')
     const putting = page.waitForResponse(r => r.request().method() === 'PUT' && new URL(r.url()).pathname.endsWith('/provider-costs'))
@@ -747,14 +749,15 @@ test("Margin shows no margin without a provider cost, and each model's margin wi
     const rate = (await put.json()) as { id: string; unit_cost_cents: string }
     saved.push(rate)
     expect(rate.unit_cost_cents).toBe('0.00008')
-    await expect(page.getByRole('row').filter({ hasText: 'claude-haiku-4.5' }).getByRole('cell').nth(3)).toHaveText('$0.80')
+    await expect(page.getByRole('row').filter({ hasText: model }).getByRole('cell').nth(3)).toHaveText('$0.80')
     saved.push(await api<{ id: string }>('PUT', '/provider-costs', {
-      provider: 'anthropic', model: 'claude-haiku-4.5', token_type: 'output', unit_cost_cents: '0.0004',
+      provider: 'anthropic', model, token_type: 'output', unit_cost_cents: '0.0004',
     }))
+    // A model LiteLLM's mapper does not know keeps its own name.
     await api('POST', '/integrations/litellm/spend', {
       id: `chatcmpl-e2e-${uniq()}`,
       call_type: 'completion',
-      model: 'claude-haiku-4-5-20251001',
+      model,
       custom_llm_provider: 'anthropic',
       user: priced.external_id,
       usage: { prompt_tokens: 120000, completion_tokens: 50000 },
@@ -766,12 +769,12 @@ test("Margin shows no margin without a provider cost, and each model's margin wi
   const to = new Date(Date.now() + 40 * 86_400_000).toISOString().replace(/\.\d+Z$/, 'Z')
   type Margin = { by_model: { model: string; margin_bps?: number }[] }
   const report = await api<Margin>('GET', `/customers/${priced.id}/margin?from=${from}&to=${to}`)
-  const haiku = report.by_model.find(m => m.model === 'claude-haiku-4.5')
-  expect(haiku?.margin_bps, 'the API gives the haiku row a margin').toBeDefined()
+  const modelRow = report.by_model.find(m => m.model === model)
+  expect(modelRow?.margin_bps, "the API gives the model's row a margin").toBeDefined()
   await page.goto(`/customers/${priced.id}`)
   const pricedCard = page.locator('[data-slot="card"]').filter({ has: page.getByText('Usage billing vs your provider costs') })
-  const row = pricedCard.getByRole('row').filter({ hasText: 'claude-haiku-4.5' })
-  await expect(row.getByRole('cell').last()).toHaveText(`${(haiku!.margin_bps! / 100).toFixed(1)}%`)
+  const row = pricedCard.getByRole('row').filter({ hasText: model })
+  await expect(row.getByRole('cell').last()).toHaveText(`${(modelRow!.margin_bps! / 100).toFixed(1)}%`)
   await expect(pricedCard.getByRole('columnheader', { name: 'Margin' })).toBeVisible()
 })
 

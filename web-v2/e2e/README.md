@@ -33,9 +33,10 @@ the screen, and that the main things an operator does work end to end.
   meter, which applies at once while no one has subscribed. It checks that
   the price and plan forms refuse "9,50", two labels with one name and a
   blank plan name, each under its box, and send nothing. It previews and
-  installs a recipe, which creates only a meter, a plan and its prices, then
-  installs it again. It checks that a plan with a subscriber says price
-  changes wait for the next period, and that the upcoming invoice shows what
+  installs a recipe, which creates only a meter, a plan and its prices and
+  saves the provider's costs at list rates, then installs it again. It
+  checks that a plan with a subscriber says price changes wait for the next
+  period, and that the upcoming invoice shows what
   the API previews.
 - `invoices.spec.ts` takes invoices through their life on screen: a one-off
   invoice from draft to finalized, through the Finalize confirmation (and

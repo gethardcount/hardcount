@@ -77,11 +77,11 @@ func TestService_Instantiate_ConcurrentInstall(t *testing.T) {
 					racerInst = inst
 				},
 			}
-			svc := NewService(f.db, NewPostgresStore(f.db), registry, racing)
+			svc := NewService(f.db, NewPostgresStore(f.db), registry, racing, f.costs)
 
 			counts := func() map[string]int {
 				out := map[string]int{}
-				for _, tbl := range []string{"meters", "plans", "plan_prices", "recipe_instances", "recipe_plans"} {
+				for _, tbl := range []string{"meters", "plans", "plan_prices", "recipe_instances", "recipe_plans", "provider_cost_rates"} {
 					out[tbl] = countRows(t, f.db, tenantID, tbl)
 				}
 				return out
@@ -97,7 +97,9 @@ func TestService_Instantiate_ConcurrentInstall(t *testing.T) {
 
 			// Nothing of the second install is left: only the racer's rows.
 			afterRace := counts()
-			want := map[string]int{"meters": 1, "plans": 1, "recipe_instances": 1, "recipe_plans": 1}
+			list, _ := registry.Get("ai_models")
+			want := map[string]int{"meters": 1, "plans": 1, "recipe_instances": 1, "recipe_plans": 1,
+				"provider_cost_rates": len(listCosts(list.Plans[0].Prices))}
 			for tbl, n := range want {
 				if afterRace[tbl] != n {
 					t.Errorf("%s after the failed install: got %d, want %d", tbl, afterRace[tbl], n)

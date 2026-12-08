@@ -224,6 +224,21 @@ func (m *memStore) PlanUsed(_ context.Context, _, planID string) (bool, error) {
 	return m.used[planID], nil
 }
 
+func (m *memStore) PlanUsedTx(_ context.Context, _ *sql.Tx, planID string) (bool, error) {
+	return m.used[planID], nil
+}
+
+// LatestPricesTx keeps no removed prices, so it returns the plan's prices.
+func (m *memStore) LatestPricesTx(_ context.Context, _ *sql.Tx, planID string) ([]domain.PlanPriceLatest, error) {
+	var out []domain.PlanPriceLatest
+	for _, p := range m.prices {
+		if p.PlanID == planID {
+			out = append(out, domain.PlanPriceLatest{PlanPrice: p})
+		}
+	}
+	return out, nil
+}
+
 func (m *memStore) insertPrice(tenantID, planID string, ch PriceChange) domain.PlanPrice {
 	p := domain.PlanPrice{
 		ID: fmt.Sprintf("hc_prc_%d", len(m.prices)+1), TenantID: tenantID, PlanID: planID,

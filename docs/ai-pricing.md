@@ -21,10 +21,12 @@ A recipe creates, in one call, a monthly plan and its
 prices: one for each model and kind of token. The built-in recipe,
 `ai_models`, has a price for each model in the table below, by provider.
 Its prices bill the `tokens` meter. If you have a meter with that event
-name, the recipe uses it. If not, the recipe creates it. It creates nothing
-else: set webhook endpoints under **Webhooks**. Each price is the
+name, the recipe uses it. If not, the recipe creates it. Each price is the
 provider's public list price plus the markup you set, if any. You can
-change any price later.
+change any price later. The recipe also saves your
+[provider costs](#see-your-margin) for the providers you take: each is the
+list price, without the markup. A cost you saved before is left alone. It
+creates nothing else: set webhook endpoints under **Webhooks**.
 
 | Provider (`providers`) | Models it prices | Kinds of token (`token_type`) |
 |---|---|---|
@@ -357,6 +359,12 @@ it, never the customer.
    a cost you change later applies only to later events. Save one cost for
    each model and kind of token. These are made-up costs for Claude Sonnet
    4.5: $1.20 per million input tokens and $4.50 per million output tokens.
+
+   If you installed `ai_models`, it saved the list price of each model it
+   prices as your cost. Save a cost only where you pay something else. A
+   call through Bedrock, Google Cloud or Azure names another provider, so
+   the saved costs do not cover it
+   ([why](integrations/litellm.md#things-to-know)).
 
    `model` must be the name the usage carries exactly, either `model` or
    `model_raw`. A cost on `claude-opus-5` does not cover

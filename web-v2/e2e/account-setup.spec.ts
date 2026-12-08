@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page, type Response } from '@playwright/test'
-import { api, usd, uniq } from './fixtures/api'
+import { api, apiListAll, usd, uniq } from './fixtures/api'
 import { openedDialog } from './fixtures/dialog'
 import { createCustomer, createPlan, putOnPlan, tokensMeter, type Plan } from './fixtures/seed'
 
@@ -361,6 +361,15 @@ test('install a recipe: the preview lists what it will create for the providers 
     await expect(prices).toContainText(objects.meters[0].name)
     // The install made only catalog objects.
     expect(Object.keys(instance.created_objects).sort()).toEqual(['meter_ids', 'plan_ids', 'price_ids'])
+    // It also saved Anthropic's provider costs at the list's rates: the
+    // markup is on what customers pay, not on what you pay.
+    type Cost = { provider: string; model: string; token_type: string; unit_cost_cents: string }
+    const costs = await apiListAll<Cost>('/provider-costs')
+    const opusInput = recipe.plans[0].prices.find(p => p.provider === 'anthropic'
+      && p.dimension_match.model === 'claude-opus-4.5' && p.dimension_match.token_type === 'input')!
+    expect(costs.find(c => c.provider === 'anthropic' && c.model === 'claude-opus-4.5' && c.token_type === 'input')?.unit_cost_cents)
+      .toBe(opusInput.unit_amount_cents)
+    expect(costs.filter(c => c.provider === 'openai'), 'OpenAI was not taken').toEqual([])
   } else {
     instance = recipe.instantiated
   }

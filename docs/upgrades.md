@@ -124,6 +124,14 @@ are on the customer page. Home counts the customers whose billing is
 failing and opens them in the customer list, where the Subscriptions page
 had a **Billing failing** tab. A plan's page lists the customers on it.
 
+### Migration 00289: the recipe saves provider costs
+
+Applying `ai_models` now also saves your provider costs: the list price of
+each model, without the markup. Nothing to do. The upgrade changes no
+cost. Each cost you saved before counts as yours: applying the recipe
+leaves it alone, and `POST /v1/plans/{id}/update-prices/preview` lists it
+as yours.
+
 ### Migration 00288: one recipe for Anthropic and OpenAI
 
 The recipes `anthropic_style` and `openai_style` are now one, `ai_models`,

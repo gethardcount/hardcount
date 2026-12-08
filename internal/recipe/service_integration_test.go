@@ -15,6 +15,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/usage"
 )
 
 // recipeIntegrationFixture wires the real per-domain stores and services
@@ -25,6 +26,7 @@ type recipeIntegrationFixture struct {
 	svc        *Service
 	store      *PostgresStore
 	pricingSvc *pricing.Service
+	costs      *usage.PostgresStore
 }
 
 func newRecipeFixture(t *testing.T) *recipeIntegrationFixture {
@@ -36,12 +38,14 @@ func newRecipeFixture(t *testing.T) *recipeIntegrationFixture {
 	}
 	pricingSvc := pricing.NewService(pricing.NewPostgresStore(db))
 	store := NewPostgresStore(db)
-	svc := NewService(db, store, registry, pricingSvc)
+	costs := usage.NewPostgresStore(db)
+	svc := NewService(db, store, registry, pricingSvc, costs)
 	return &recipeIntegrationFixture{
 		db:         db,
 		svc:        svc,
 		store:      store,
 		pricingSvc: pricingSvc,
+		costs:      costs,
 	}
 }
 
@@ -129,26 +133,14 @@ func TestService_Instantiate_BuildsFullGraph(t *testing.T) {
 // inject a mid-graph failure so the rollback path is exercised against real
 // DB rows.
 type failingPricingWriter struct {
-	inner PricingWriter
+	PricingWriter
 }
 
-func (f *failingPricingWriter) CreateMeterTx(ctx context.Context, tx *sql.Tx, tenantID string, m domain.Meter) (domain.Meter, error) {
-	return f.inner.CreateMeterTx(ctx, tx, tenantID, m)
-}
-func (f *failingPricingWriter) GetMeterByEventNameTx(ctx context.Context, tx *sql.Tx, eventName string) (domain.Meter, error) {
-	return f.inner.GetMeterByEventNameTx(ctx, tx, eventName)
-}
 func (f *failingPricingWriter) CreatePlanWithPricesTx(ctx context.Context, tx *sql.Tx, tenantID string, p domain.Plan, prices []domain.PlanPrice) (domain.Plan, []domain.PlanPrice, error) {
-	if _, _, err := f.inner.CreatePlanWithPricesTx(ctx, tx, tenantID, p, prices); err != nil {
+	if _, _, err := f.PricingWriter.CreatePlanWithPricesTx(ctx, tx, tenantID, p, prices); err != nil {
 		return domain.Plan{}, nil, err
 	}
 	return domain.Plan{}, nil, errors.New("synthetic failure after the plan and its prices")
-}
-func (f *failingPricingWriter) PlanCodesTx(ctx context.Context, tx *sql.Tx) ([]string, error) {
-	return f.inner.PlanCodesTx(ctx, tx)
-}
-func (f *failingPricingWriter) MakeDefaultTx(ctx context.Context, tx *sql.Tx, planID string) (*domain.Plan, error) {
-	return f.inner.MakeDefaultTx(ctx, tx, planID)
 }
 
 // TestService_Instantiate_AtomicityRollback fails partway through the
@@ -160,12 +152,12 @@ func TestService_Instantiate_AtomicityRollback(t *testing.T) {
 	tenantID := testutil.CreateTestTenant(t, f.db, "atomicity rollback")
 	ctx := postgres.WithLivemode(context.Background(), false)
 
-	failing := &failingPricingWriter{inner: f.pricingSvc}
+	failing := &failingPricingWriter{PricingWriter: f.pricingSvc}
 	registry, err := Load()
 	if err != nil {
 		t.Fatalf("load registry: %v", err)
 	}
-	svc := NewService(f.db, NewPostgresStore(f.db), registry, failing)
+	svc := NewService(f.db, NewPostgresStore(f.db), registry, failing, f.costs)
 
 	_, err = svc.Instantiate(ctx, tenantID, "ai_models", nil, InstantiateOptions{})
 	if err == nil {
@@ -178,6 +170,62 @@ func TestService_Instantiate_AtomicityRollback(t *testing.T) {
 		if n := countRows(t, f.db, tenantID, tbl); n != 0 {
 			t.Errorf("%s after rollback: got %d, want 0", tbl, n)
 		}
+	}
+}
+
+// typingCostWriter is the real cost store, except that a person saves a
+// cost on another connection after the install reads the account's costs
+// and before it writes any.
+type typingCostWriter struct {
+	CostWriter
+	typeCost func()
+	typed    bool
+}
+
+func (w *typingCostWriter) ProviderCostRatesTx(ctx context.Context, tx *sql.Tx) ([]domain.ProviderCostRate, error) {
+	have, err := w.CostWriter.ProviderCostRatesTx(ctx, tx)
+	if !w.typed {
+		w.typed = true
+		w.typeCost()
+	}
+	return have, err
+}
+
+// A cost a person saves while the install runs, after the install read the
+// costs, keeps the person's rate: the install's write skips a cost whose
+// rate is not the one a list wrote.
+func TestService_Instantiate_KeepsACostSavedDuringTheInstall(t *testing.T) {
+	f := newRecipeFixture(t)
+	tenantID := testutil.CreateTestTenant(t, f.db, "cost saved during install")
+	ctx := postgres.WithLivemode(context.Background(), false)
+	registry, err := Load()
+	if err != nil {
+		t.Fatalf("load registry: %v", err)
+	}
+	typing := &typingCostWriter{CostWriter: f.costs, typeCost: func() {
+		if _, err := f.costs.UpsertProviderCostRate(ctx, tenantID, domain.ProviderCostRate{
+			Provider: "anthropic", Model: "claude-opus-4.5", TokenType: "output", UnitCostCents: decimal.RequireFromString("0.002"),
+		}); err != nil {
+			t.Fatalf("save the person's cost: %v", err)
+		}
+	}}
+	svc := NewService(f.db, NewPostgresStore(f.db), registry, f.pricingSvc, typing)
+	if _, err := svc.Instantiate(ctx, tenantID, "ai_models", nil, InstantiateOptions{}); err != nil {
+		t.Fatalf("instantiate: %v", err)
+	}
+
+	rates, err := f.costs.ListProviderCostRates(ctx, tenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := "none"
+	for _, r := range rates {
+		if r.Provider == "anthropic" && r.Model == "claude-opus-4.5" && r.TokenType == "output" {
+			got = r.UnitCostCents.String()
+		}
+	}
+	if got != "0.002" {
+		t.Errorf("the person's opus-4.5 output cost is %s after the install, want 0.002", got)
 	}
 }
 
