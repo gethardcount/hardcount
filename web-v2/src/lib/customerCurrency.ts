@@ -74,18 +74,24 @@ function customerOwnCurrency(input: Omit<CurrencyInput, 'workspaceDefault'>): Cu
 }
 
 // The state of one query feeding the answer (a react-query result fits).
+// data is what the query last loaded; react-query keeps it when a later
+// refresh fails.
 export interface CurrencyQueryState {
   isLoading: boolean
   isError: boolean
+  data?: unknown
 }
 
-// settledCustomerCurrency answers only once every query has loaded without
-// error. While one loads, answering with the workspace default showed a EUR
-// customer's figures in dollars for a moment. When one has failed, the
+// settledCustomerCurrency answers only once every query has loaded. While
+// one loads, answering with the workspace default showed a EUR customer's
+// figures in dollars for a moment. When one failed its first load, the
 // fallback would be a guess: a failed billing-profile read would skip the
 // profile's currency, and a New invoice dialog would open in a currency the
 // engine then refuses. Undefined makes the page show "—" and keep New invoice
 // disabled.
+//
+// A failed refresh is not a failed read: the query still holds what it loaded
+// before, and the answer stays the one it gave.
 //
 // The workspace default is undefined while the account settings load or after
 // they failed. Then only a customer with a currency of their own gets an
@@ -94,7 +100,7 @@ export function settledCustomerCurrency(
   queries: readonly CurrencyQueryState[],
   input: () => Omit<CurrencyInput, 'workspaceDefault'> & { workspaceDefault: string | undefined },
 ): CustomerCurrency | undefined {
-  if (queries.some(q => q.isLoading || q.isError)) return undefined
+  if (queries.some(q => q.isLoading || (q.isError && q.data === undefined))) return undefined
   const i = input()
   if (i.workspaceDefault === undefined) return customerOwnCurrency(i)
   return resolveCustomerCurrency({ ...i, workspaceDefault: i.workspaceDefault })

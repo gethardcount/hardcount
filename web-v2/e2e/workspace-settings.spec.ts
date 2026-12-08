@@ -303,3 +303,43 @@ test("a new default currency reloads Home's figures", async ({ page }) => {
   await expect.poll(() => reads).toEqual({ overview: 2, chart: 2 })
   endOfTest()
 })
+
+// The browser answers the Stripe connection read with `rows`, so these tests
+// leave the account's real connection alone for the tests beside them.
+function answerStripeCredentials(page: Page, rows: () => object[]) {
+  return page.route(url => url.pathname === '/v1/settings/stripe', route =>
+    route.request().method() === 'GET' ? route.fulfill({ json: { data: rows() } }) : route.fallback())
+}
+
+const savedTestKey = { id: 'sp_e2e', livemode: false, secret_key_prefix: 'sk_test', secret_key_last4: '4242' }
+
+// #1523: Disconnect sat behind Manage, which opens only once the key is
+// verified and the webhook secret saved, so a refused key could not be removed.
+test('Disconnect is offered for a key Stripe refused and for one with no webhook secret', async ({ page }) => {
+  const refused = { ...savedTestKey, has_webhook_secret: false, last_verified_error: 'Invalid API Key provided', last_verified_error_kind: 'rejected' }
+  const noWebhookSecret = { ...savedTestKey, has_webhook_secret: false, verified_at: '2026-12-01T00:00:00Z', stripe_account_id: 'acct_e2e' }
+  let row: object = refused
+  await answerStripeCredentials(page, () => [row])
+
+  await page.goto('/settings?tab=payments')
+  await expect(page.getByText("Stripe didn't accept these keys")).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Disconnect test mode' })).toBeVisible()
+
+  row = noWebhookSecret
+  await page.reload()
+  await expect(page.getByText('Webhook pending')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Disconnect test mode' })).toBeVisible()
+})
+
+// #1523: Stripe Tax could be picked and saved with no Stripe connected.
+test('Stripe Tax cannot be picked while no Stripe key works in this mode', async ({ page }) => {
+  const real = await api<Settings>('GET', '/settings')
+  await page.route(url => url.pathname === '/v1/settings', route =>
+    route.request().method() === 'GET' ? route.fulfill({ json: { ...real, tax_provider: 'manual' } }) : route.fallback())
+  await answerStripeCredentials(page, () => [])
+
+  await page.goto('/settings?tab=tax')
+  const stripeTax = page.getByRole('button', { name: /^Stripe Tax/ })
+  await expect(stripeTax).toBeDisabled()
+  await expect(stripeTax).toContainText('connect Stripe for test mode in the Payments tab first')
+})

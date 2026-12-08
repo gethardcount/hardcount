@@ -135,8 +135,9 @@ export default function CreditNotesPage() {
     enabled: refIds.invoices.length > 0,
   })
 
+  // Under ['customers'], so a customer edit refreshes the names.
   const { data: customersData } = useQuery({
-    queryKey: ['customers-by-ids-for-cn', refIds.customers],
+    queryKey: ['customers', 'by-ids', refIds.customers],
     queryFn: () => api.listCustomers(refIds.customers.length > 0 ? `ids=${refIds.customers.join(',')}&limit=${refIds.customers.length}` : ''),
     enabled: refIds.customers.length > 0,
   })
@@ -456,7 +457,7 @@ export default function CreditNotesPage() {
               {/* Pagination */}
               {totalPages > 1 && (
                 <div className="border-t border-border px-4 py-3 flex items-center justify-between">
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-xs text-muted-foreground lg:shrink-0 lg:whitespace-nowrap">
                     Showing {(currentPage - 1) * PAGE_SIZE + 1}
                     {'\u2013'}
                     {Math.min(currentPage * PAGE_SIZE, sorted.length)} of {sorted.length}

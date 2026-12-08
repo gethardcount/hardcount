@@ -11,6 +11,7 @@ import { showApiError } from '@/lib/formErrors'
 import { priceRate } from '@/lib/priceDisplay'
 import { Labels } from '@/components/PlanPricesCard'
 import { LoadError } from '@/components/LoadError'
+import { StaleNotice } from '@/components/StaleNotice'
 
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -64,7 +65,9 @@ export default function MeterDetailPage() {
     return <DetailSkeleton to="/pricing?tab=meters" parentLabel="Meters" />
   }
 
-  if (meterError) {
+  // A failed refresh after a load keeps the page (StaleNotice below);
+  // only a page that never loaded becomes the error screen.
+  if (meterError && !meter) {
     return <LoadError what="this meter" error={meterError} onRetry={() => refetch()} className="py-16" />
   }
 
@@ -75,6 +78,7 @@ export default function MeterDetailPage() {
   return (
     <>
       <DetailBreadcrumb to="/pricing?tab=meters" parentLabel="Meters" currentLabel={meter.name} />
+      {meterError && <StaleNotice what="this meter" onRetry={() => refetch()} />}
 
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3 mb-6">

@@ -16,8 +16,8 @@ import type { UpdateCustomerBodyStatus } from './updateCustomerBodyStatus';
 export type UpdateCustomerBody = {
   /**
      * The new name. Spaces at the ends are trimmed. Empty or
-     * left out keeps the current name. Unlike create, the
-     * update does not check its length.
+     * left out keeps the current name. A name other than the
+     * current one is at most 255 characters.
      */
   display_name?: string;
   /**

@@ -165,11 +165,14 @@ export default function CustomerDetailPage() {
   // The customer's "now", for Past due on the recent-invoice badges.
   const invoiceNow = useNowFor(customer)
 
-  const { data: overview } = useQuery({
+  const { data: overview, error: overviewError, refetch: refetchOverview } = useQuery({
     queryKey: ['customer-overview', id],
     queryFn: () => api.customerOverview(id!),
     enabled: !!id,
   })
+  // A failed refresh keeps the figures already shown; a first load that
+  // failed must not read as "No invoices" and nothing outstanding.
+  const overviewFailed = !!overviewError && !overview
 
   const outstandingAmounts = amountsByCurrencyText(overview?.outstanding_balance?.by_currency ?? [])
 
@@ -190,8 +193,8 @@ export default function CustomerDetailPage() {
   // then the live subscription's plan, then the latest invoice, then the
   // workspace default (lib/customerCurrency). Credit is not one of them: each
   // ledger row carries its own currency (ADR-129). Undefined while it loads
-  // or if a read failed: figures read "—" and New invoice stays disabled
-  // rather than use a wrong currency.
+  // or if a read never loaded: figures read "—" and New invoice stays
+  // disabled rather than use a wrong currency.
   const customerCurrency = useCustomerCurrency(id).currency
   const creditCurrency = customerCurrency?.currency
 
@@ -203,9 +206,11 @@ export default function CustomerDetailPage() {
   const meterMap: Record<string, { name: string; unit: string }> = {}
   metersData?.data?.forEach(m => { meterMap[m.id] = { name: m.name, unit: m.unit }; meterMap[m.event_name] = { name: m.name, unit: m.unit } })
 
+  // The plan list useCustomerCurrency reads too, so a plan change refreshes it.
   const { data: plans } = useQuery({
-    queryKey: ['plans-active'],
-    queryFn: () => api.listPlans().then(r => r.data.filter(p => p.status === 'active')),
+    queryKey: ['plans'],
+    queryFn: () => api.listPlans(),
+    select: r => r.data.filter(p => p.status === 'active'),
   })
 
   // The Plan card shows the customer's plan, with the plans they had before
@@ -239,7 +244,7 @@ export default function CustomerDetailPage() {
   // PM with brand/last4/exp + default flag, drives the multi-card UI
   // below. Card capture stays in Stripe Checkout via setup-session URL
   // — operator never touches PAN.
-  const { data: paymentMethodsList, refetch: refetchPMs } = useQuery({
+  const { data: paymentMethodsList, error: paymentMethodsError, refetch: refetchPMs } = useQuery({
     queryKey: ['customer-payment-methods', id],
     queryFn: () => api.listCustomerPaymentMethods(id!),
     enabled: !!id,
@@ -381,7 +386,9 @@ export default function CustomerDetailPage() {
   return (
     <>
       <DetailBreadcrumb to="/customers" parentLabel="Customers" currentLabel={customer.display_name} />
-      {loadError && <StaleNotice what="this customer" onRetry={() => refetch()} />}
+      {(loadError || (overviewError && overview)) && (
+        <StaleNotice what="this customer" onRetry={() => { void refetch(); void refetchOverview() }} />
+      )}
 
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3 mb-6">
@@ -490,9 +497,7 @@ export default function CustomerDetailPage() {
           <div className="flex flex-col divide-y divide-border md:flex-row md:divide-y-0 md:divide-x">
             <div className="flex-1 min-w-0 px-6 py-4">
               <p className="text-sm text-muted-foreground">Email</p>
-              <div className="flex items-center gap-2 mt-1">
-                <p className="text-sm font-medium text-foreground break-all">{customer.email || '—'}</p>
-              </div>
+              <p className="text-sm font-medium text-foreground mt-1 truncate" title={customer.email || undefined}>{customer.email || '—'}</p>
             </div>
             <CustomerCreditStat customerId={customer.id} zeroCurrency={creditCurrency} />
             {/* Outstanding balance — accounts-receivable exposure for
@@ -505,7 +510,15 @@ export default function CustomerDetailPage() {
                 exposure — keeps the row uncluttered on healthy
                 customers. One figure per currency: total_cents adds
                 currencies together. */}
-            {outstandingAmounts && (
+            {overviewFailed ? (
+              <div className="flex-1 min-w-0 px-6 py-4">
+                <p className="text-sm text-muted-foreground">Outstanding</p>
+                <div className="flex items-center gap-2 mt-1">
+                  <p className="text-sm font-medium text-foreground" title="Couldn't load the outstanding balance">—</p>
+                  <Button variant="outline" size="xs" onClick={() => refetchOverview()}>Retry</Button>
+                </div>
+              </div>
+            ) : outstandingAmounts && (
               <Link to={`/invoices?customer=${id}`} className="flex-1 min-w-0 px-6 py-4 hover:bg-accent/50 transition-colors">
                 <p className="text-sm text-muted-foreground">Outstanding</p>
                 <p className="text-sm font-medium mt-1 text-danger-foreground">
@@ -557,7 +570,11 @@ export default function CustomerDetailPage() {
               </div>
             </CardHeader>
             <CardContent className="p-0">
-              {paymentMethods.length === 0 ? (
+              {!paymentMethodsList ? (
+                paymentMethodsError
+                  ? <LoadError what="the payment methods" error={paymentMethodsError} onRetry={() => refetchPMs()} className="py-6" />
+                  : <p className="px-6 py-6 text-sm text-muted-foreground text-center">Loading…</p>
+              ) : paymentMethods.length === 0 ? (
                 needsCard ? (
                   <Callout
                     tone="amber"
@@ -765,7 +782,11 @@ export default function CustomerDetailPage() {
                       </Link>
                     )
                   })}
-                  {(!overview?.recent_invoices.length) && (
+                  {overviewFailed ? (
+                    <LoadError what="the invoices" error={overviewError} onRetry={() => refetchOverview()} className="py-6" />
+                  ) : !overview ? (
+                    <p className="px-6 py-6 text-sm text-muted-foreground text-center">Loading…</p>
+                  ) : overview.recent_invoices.length === 0 && (
                     <p className="px-6 py-4 text-sm text-muted-foreground">No invoices</p>
                   )}
                 </div>

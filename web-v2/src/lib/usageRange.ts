@@ -128,11 +128,10 @@ export function needsAnyEventCheck(
 
 // The server export (GET /v1/exports/usage-events.csv) streams every
 // matching row, with event ids and ISO 8601 timestamps, but one file covers
-// at most 366 x 24 hours. usageExportWindow picks the civil dates to send:
-// the page's window, or its last 365 days when the window is longer or open
-// ("All time"). 365, not 366: a year of tenant-zone days that holds two
-// autumn clock changes is 366 days and one hour long, and the server refuses
-// it. `clamped` says the file starts later than the page's window, so the
+// at most 366 days. usageExportWindow picks the civil dates to send: the
+// page's window, or its last 365 days when the window is longer or open
+// ("All time"). 365 stays a day under the server's limit, so no time zone's
+// clock changes can take a window over it. `clamped` says the file starts later than the page's window, so the
 // page can say so instead of handing over a file that looks complete.
 export const EXPORT_MAX_DAYS = 365
 

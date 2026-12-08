@@ -60,7 +60,7 @@ import { useOnboardingSteps } from '@/hooks/useOnboardingSteps'
 import { EmailSettingsPanel } from '@/components/settings/EmailSettingsPanel'
 import { Callout } from '@/components/Callout'
 import { UnsavedChangesGuard } from '@/components/UnsavedChangesGuard'
-import { stripeVerifyNotice, STRIPE_VERIFY_TOAST_BODY } from '@/lib/stripeVerify'
+import { stripeKeyState, stripeVerifyNotice, STRIPE_VERIFY_TOAST_BODY } from '@/lib/stripeVerify'
 import { CONTENT_BAND } from '@/lib/contentBand'
 import { COMPANY_EMAIL_HINT, CREDIT_LOW_THRESHOLD_HINT, TOPUP_VALIDITY_HINT, sharedSettingsNotice, invoiceNumberPreview } from '@/lib/settingsCopy'
 import { API_ORIGIN } from '@/lib/apiOrigin'
@@ -184,6 +184,15 @@ export default function SettingsPage() {
   const sharedNotice = sharedSettingsNotice(livemode)
   const queryClient = useQueryClient()
   const modeClients = useBothModeQueryClients()
+  // Stripe Tax asks Stripe for each invoice's tax with the key of the
+  // invoice's mode, so it can't be picked while this mode has no key or a
+  // refused one. While the keys load, or if their read failed, the option is
+  // left as it was.
+  const { data: stripeCredentials } = useQuery({
+    queryKey: ['stripe-credentials'],
+    queryFn: () => api.listStripeCredentials(),
+  })
+  const stripeTaxBlocked = !!stripeCredentials && stripeKeyState(stripeCredentials.data, livemode) !== 'connected'
 
   const formMethods = useForm<SettingsFormData>({
     resolver: zodResolver(settingsSchema),
@@ -399,7 +408,9 @@ export default function SettingsPage() {
           <h1 className="text-2xl font-semibold text-foreground">Settings</h1>
           <p className="text-sm text-muted-foreground mt-1">Your business details, invoice defaults, tax and payment setup</p>
         </div>
-        {!hasChanges && !loading && (
+        {/* Only General, Invoicing and Tax hold the settings form; the other
+            tabs save each change as it is made. */}
+        {!hasChanges && !loading && (tab === 'general' || tab === 'invoicing' || tab === 'tax') && (
           <span className="text-sm text-success-foreground flex items-center gap-1.5 bg-success-subtle px-3 py-1.5 rounded-lg">
             <Check size={14} /> Saved
           </span>
@@ -803,9 +814,10 @@ export default function SettingsPage() {
                     </button>
                     <button
                       type="button"
+                      disabled={stripeTaxBlocked && form.tax_provider !== 'stripe_tax'}
                       onClick={() => setValue('tax_provider', 'stripe_tax', { shouldDirty: true })}
                       className={cn(
-                        'text-left p-4 rounded-lg border transition-colors',
+                        'text-left p-4 rounded-lg border transition-colors disabled:cursor-not-allowed disabled:opacity-60',
                         form.tax_provider === 'stripe_tax'
                           ? 'border-primary bg-primary/5 ring-1 ring-primary'
                           : 'border-border hover:border-muted-foreground/50'
@@ -815,7 +827,10 @@ export default function SettingsPage() {
                         Stripe Tax
                         <span className="text-[10px] px-1.5 py-0.5 rounded bg-primary/10 text-primary font-semibold">AUTO</span>
                       </div>
-                      <div className="text-xs text-muted-foreground mt-1">Stripe works out the right tax for each customer's country or state. Connect Stripe in the Payments tab first.</div>
+                      <div className="text-xs text-muted-foreground mt-1">
+                        Stripe works out the right tax for each customer's country or state.
+                        {stripeTaxBlocked && ` Each mode uses its own Stripe key: connect Stripe for ${livemode ? 'live' : 'test'} mode in the Payments tab first.`}
+                      </div>
                     </button>
                   </div>
                 </div>
@@ -1129,8 +1144,8 @@ const STRIPE_WEBHOOK_EVENTS: { name: string; purpose: string }[] = [
 //
 //   fullyConnected && !managing  → <ConnectedSummary/>  (collapsed row)
 //   fullyConnected &&  managing  → full card with step summaries + rotate/disconnect actions
-//   verified && webhookPending   → full card, step 1 summary, step 2 form
-//   failing                       → full card with error banner, step 1 form
+//   verified && webhookPending   → full card, step 1 summary, step 2 form, disconnect
+//   failing                       → full card with error banner, step 1 form, disconnect
 //   disconnected                  → full card, step 1 form, step 2 locked
 //
 // The `replacingKeys` / `replacingWebhook` booleans are inline editors
@@ -1347,7 +1362,10 @@ function StripeCard({ livemode, current, onChanged }: {
           )}
         </StepRow>
 
-        {managing && connected && (
+        {/* Offered whenever a key is saved, also one Stripe refused or one
+            still waiting for its webhook secret: Manage opens only once both
+            steps are done. */}
+        {connected && (
           <div className="pt-4 border-t border-border">
             <DisconnectAction mode={livemode ? 'live' : 'test'} onDone={onChanged} />
           </div>

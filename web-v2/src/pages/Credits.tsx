@@ -467,7 +467,7 @@ export default function CreditsPage() {
                 {/* Pagination */}
                 {ledgerTotalPages > 1 && (
                   <div className="border-t border-border px-4 py-3 flex items-center justify-between">
-                    <p className="text-xs text-muted-foreground">
+                    <p className="text-xs text-muted-foreground lg:shrink-0 lg:whitespace-nowrap">
                       Showing {(ledgerCurrentPage - 1) * ledgerPageSize + 1}
                       {'\u2013'}
                       {(ledgerCurrentPage - 1) * ledgerPageSize + ledgerPaginated.length} of {ledgerTotal}
@@ -733,7 +733,7 @@ export function CreditDialog({ mode, customerId, customerName, customers, curren
   const effectiveCustomerId = selectedCustomer || customerId
   // The customer's billing currency: the caller's when it knows it, else the
   // picked customer's (lib/customerCurrency). Undefined with no customer
-  // picked, or while a read is loading or failed.
+  // picked, or while a read is loading or never loaded.
   const currencyRead = useCustomerCurrency(effectiveCustomerId || undefined)
   const customerCurrency = effectiveCustomerId ? (currency ?? currencyRead.currency?.currency) : undefined
   // A deduction draws on the credit in one currency, so it offers only the

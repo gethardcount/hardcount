@@ -34,8 +34,8 @@ export interface Customer {
   external_id: string;
   /**
      * The name shown on invoices, emails and the dashboard. Create
-     * refuses one longer than 255 characters; an update does not
-     * check the length.
+     * refuses one longer than 255 characters, and so does an update
+     * that changes it.
      */
   display_name: string;
   /**

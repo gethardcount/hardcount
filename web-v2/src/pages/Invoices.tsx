@@ -174,8 +174,9 @@ export default function InvoicesPage() {
     ;(invoicesData?.data ?? []).forEach(inv => { if (inv.customer_id) set.add(inv.customer_id) })
     return Array.from(set)
   }, [invoicesData])
+  // Under ['customers'], so a customer edit refreshes the names.
   const { data: customersData } = useQuery({
-    queryKey: ['customers-by-ids', customerIds],
+    queryKey: ['customers', 'by-ids', customerIds],
     queryFn: () => api.listCustomers(customerIds.length > 0 ? `ids=${customerIds.join(',')}&limit=${customerIds.length}` : ''),
     enabled: customerIds.length > 0,
   })
@@ -552,7 +553,7 @@ export default function InvoicesPage() {
               {/* Pagination */}
               {totalPages > 1 && (
                 <div className="border-t border-border px-4 py-3 flex items-center justify-between">
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-xs text-muted-foreground lg:shrink-0 lg:whitespace-nowrap">
                     Showing {(page - 1) * PAGE_SIZE + 1}
                     {'\u2013'}
                     {Math.min(page * PAGE_SIZE, total)} of {total}

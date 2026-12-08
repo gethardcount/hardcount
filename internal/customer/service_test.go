@@ -285,6 +285,18 @@ func TestCustomerService_Update(t *testing.T) {
 	if updated.Email != "new@example.com" {
 		t.Errorf("got email %q, want %q", updated.Email, "new@example.com")
 	}
+	// A new name over 255 characters is refused, as create refuses it. A
+	// customer that already has one can still be saved with it.
+	long := strings.Repeat("a", 256)
+	if _, err := svc.Update(ctx, "tenant1", created.ID, UpdateInput{DisplayName: long}); errs.Field(err) != "display_name" {
+		t.Errorf("new 256-character name: err = %v, want a 422 on display_name", err)
+	}
+	c := store.customers[created.ID]
+	c.DisplayName = long
+	store.customers[created.ID] = c
+	if _, err := svc.Update(ctx, "tenant1", created.ID, UpdateInput{DisplayName: long, Email: "other@example.com"}); err != nil {
+		t.Errorf("unchanged 256-character name: err = %v, want the save to pass", err)
+	}
 }
 
 func TestCustomerService_RotateCostDashboardToken(t *testing.T) {

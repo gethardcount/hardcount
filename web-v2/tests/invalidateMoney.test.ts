@@ -12,6 +12,7 @@ import { invalidateMoneySurfaces } from '../src/lib/invalidateMoney.ts'
 const MONEY_KEYS: readonly (readonly unknown[])[] = [
   ['layout', 'analytics-overview'], // sidebar counts
   ['last-invoice', 'cus_1', 'sub_1'], // customer page, "Last invoice"
+  ['upcoming-preview', 'cus_1', 'sub_1'], // customer page, upcoming invoice
   ['command-palette', 'invoices', ''], // command palette
   ['invoices'],
   ['invoice', 'inv_1'],
