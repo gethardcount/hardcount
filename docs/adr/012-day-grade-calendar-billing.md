@@ -389,6 +389,17 @@ period billed nothing, and moves no floor.
 The residual edge "Current plan meters" no longer arises. Invoices already
 issued keep their lines.
 
+**Residual edge: a change of billing timezone on the day of a move.** The
+argument above holds while both midnights are in one timezone. If the
+tenant's timezone changed since the other subscription's period began, the
+new subscription's first period can start before that period, inside the
+one before it. The floor then reads the plan at the last period's pin
+only. A meter priced in the period before and removed at the last period's
+start floors nothing, so the new subscription bills again the hours before
+that start, which the other subscription billed. One floor per meter cannot
+say "billed before this instant, not after". It needs a timezone change, a
+move the same day, and a price removed at the period boundary.
+
 ## Amendment 2026-12-09: a floor ends where the other subscription stopped billing
 
 A price version can count from now inside a running period (ADR-130,
@@ -402,14 +413,3 @@ its end, so the new one's window opens at the end. When the removal is
 before the new subscription's window, the new one bills the meter from
 midnight. With no `from_now` version, the floor is as in the amendment of
 2026-12-08.
-
-**Residual edge: a change of billing timezone on the day of a move.** The
-argument above holds while both midnights are in one timezone. If the
-tenant's timezone changed since the other subscription's period began, the
-new subscription's first period can start before that period, inside the
-one before it. The floor then reads the plan at the last period's pin
-only. A meter priced in the period before and removed at the last period's
-start floors nothing, so the new subscription bills again the hours before
-that start, which the other subscription billed. One floor per meter cannot
-say "billed before this instant, not after". It needs a timezone change, a
-move the same day, and a price removed at the period boundary.

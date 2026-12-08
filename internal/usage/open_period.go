@@ -353,7 +353,7 @@ func (p OpenPeriod) inPeriod(at time.Time, meterID string, labels map[string]any
 // pricing store.
 type OpenPeriodReader interface {
 	// OpenPeriod returns the OpenPeriod of the customer's active
-	// subscription, with each plan's prices at its pins; nil when they have
+	// subscription, with each plan's prices from its pin; nil when they have
 	// none.
 	OpenPeriod(ctx context.Context, tenantID, customerID string) (*OpenPeriod, error)
 }

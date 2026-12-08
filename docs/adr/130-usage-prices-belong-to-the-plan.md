@@ -1191,18 +1191,26 @@ before.
   price. A meter first priced from now counts from the change, like any
   other.
 - **Ingest** (ADR-120, amendment 2026-12-09) answers an event by the prices
-  in force at the event's own time. An event at or after the moment the
-  prices were read gets no `billing_status`: a `from_now` price saved now
-  could still bill it.
+  in force at the event's own time. Two `from_now` writes around the read
+  can make a flag wrong; ADR-120 states them.
 - **The gate.** Each active subscription's mark carries its plan's latest
   `from_now` version, so a change shows on the next ask.
-- **Bills prove their prices.** The period close and a final bill read
-  their plan's latest `from_now` version before they price. On their
+- **Bills prove their prices.** Before they price, the period close and a
+  final bill read their plan's latest `from_now` version that starts before
+  the bill's end (the period end, or the cancel's instant). On their
   transaction, after the subscription's row, they take the plan's row
   `FOR KEY SHARE` and read it again (section 8). The lock waits for a price
-  write in progress. A difference prices the bill again, so a write that
-  commits while a bill prices never leaves usage after the change at the
-  old price. The price writer holds the plan `FOR UPDATE` and locks no
-  subscription row, so the two never wait in a cycle.
+  write in progress. If the two reads differ, the bill is priced again:
+  usage after a change is never billed at the old price. A version from
+  the bill's end on prices none of it. The price writer holds the plan `FOR UPDATE` and locks no
+  subscription row, so the two never wait in a cycle. A move takes the old
+  plan here and the new one in a later statement, not in one as section 8
+  asks. No writer of plan content holds two plans, so that makes no cycle
+  either.
+  One gap is stated, not closed. The cancel's instant is the server's
+  clock, and a version's `valid_from` is the database's. Say the server's
+  clock is ahead of the database's by more than the time a cancel takes to
+  price. Then a write that waits for the cancel can still start inside the
+  billed span, which keeps the old price.
 - **Not yet:** the write itself, with its tie check against a price waiting
   to be removed.

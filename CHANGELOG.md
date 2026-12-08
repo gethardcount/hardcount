@@ -72,7 +72,6 @@ original text.
 - **Breaking for API callers: a customer has one active subscription at a time,** so one plan. A price write no longer answers `meter_overlap`, and nothing answers `already_on_plan` ([upgrade](docs/upgrades.md#migration-00282-a-customer-has-one-plan)).
 - **Breaking for API callers: the code `customer_has_no_subscription` is now `customer_has_no_plan`,** on `POST /v1/invoices/create_preview` and `GET /v1/customers/{id}/usage`. Match the new code.
 - **The Provider costs tab says where a call's cost comes from:** calls from LiteLLM use the cost LiteLLM reports, and the tab's rates cover usage that arrives without one.
-- **A usage event timed at or after the moment Hardcount reads the prices gets no `billing_status`.** An event can be at most 5 minutes ahead, so only those few minutes change; such an event could get `no_price` or `not_on_plan` before ([what no status means](docs/api-surface.md#what-hardcount-found-when-the-event-arrived)).
 
 ### Removed
 

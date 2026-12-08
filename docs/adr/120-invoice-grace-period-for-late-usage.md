@@ -447,7 +447,7 @@ not only when an item joined its plan in the period. Checked only against
 the current items, an event before a swap or a removal would be called
 `not_on_plan` although the close bills it. The prices of every plan of
 the period are read at their pins in the one statement that read their
-meters before (`pricing.PricesFromPins`, which was `PriceMatchesAt`), before the write. The read is
+meters before (`pricing.PriceMatchesAt`), before the write. The read is
 once per customer per request.
 
 **Which window an event is checked against** (review round 1). Inside a
@@ -464,7 +464,7 @@ because the cancel's final invoice ends there.
 
 **A pin still ahead draws no flag.** A price saved now is in force at a
 pin that has not passed: a trial end, for an event in the future skew
-read before it. So the ingest price read also says whether each pin had passed
+read before it. So `PriceMatchesAt` also says whether each pin had passed
 (a wall pin before the read's transaction start; a test-clock pin at or
 before the clock's time), and no flag is drawn from a price set whose pin
 is ahead.
@@ -640,15 +640,25 @@ in force at the event's own time: the prices at the pin, changed by each
 meter's last price, an event of the meter is `not_on_plan`, as for a meter
 the plan never priced.
 
-**An event after the read is not checked.** An event at or after the moment
-ingest read the prices (the read's transaction start) gets no
-`billing_status`: a `from_now` price saved now can still bill it. A sender may
-stamp an event at most 5 minutes ahead, so this is that much at most.
+`PriceMatchesAt` is now `pricing.PricesFromPins`. It returns each pin's
+prices with the read's clock, and ingest compares each pin with that clock
+(a pin before it had passed).
 
-**Where a present status can be wrong** gains one case of the first kind:
-a `from_now` price write whose transaction started before the ingest read
-and commits after it, with an event between the two. It can make one
-`no_price` or `not_on_plan` flag wrong, as a write that spans a pin can.
+**Where a present status can be wrong** gains two cases. Each can make a
+`no_price` or `not_on_plan` flag wrong; a batch or a LiteLLM delivery
+reads the prices once, so it can be every such event of the request.
+
+- A `from_now` price write whose transaction started before the read and
+  commits after it, for an event timed after the version's `valid_from`.
+  This is the case of a write that spans a pin, for a version inside the
+  period.
+- A `from_now` version saved after the read, for an event timed after the
+  version's `valid_from`. An event can be stamped at most 5 minutes ahead.
+
+Not checking an event timed after the read would close the second case.
+But then a sender whose clock runs ahead of the database's, even by
+milliseconds, would get no flag on any event. The flags are how an
+operator sees usage that no price bills, so the case is stated instead.
 
 Each subscription's floor in the period follows the same parts (ADR-012,
 amendment 2026-12-09), and the windows ingest checks against are still the
