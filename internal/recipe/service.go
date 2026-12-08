@@ -36,7 +36,8 @@ type PricingWriter interface {
 	MakeDefaultTx(ctx context.Context, tx *sql.Tx, planID string) (*domain.Plan, error)
 	// GetPlanTx, LatestPricesTx and PlanUsedTx read the plan an update
 	// previews: whether it exists, its prices with their latest versions,
-	// and whether it is used (ADR-130 §5).
+	// and whether it is used (ADR-130 §5). CreatePlan reads its new plan
+	// back with GetPlanTx.
 	GetPlanTx(ctx context.Context, tx *sql.Tx, id string) (domain.Plan, error)
 	LatestPricesTx(ctx context.Context, tx *sql.Tx, planID string) ([]domain.PlanPriceLatest, error)
 	PlanUsedTx(ctx context.Context, tx *sql.Tx, planID string) (bool, error)
@@ -463,10 +464,11 @@ type CreatedPlan struct {
 // CreatePlan makes one more plan from the list recipeKey, at the name, code,
 // currency and markup the overrides choose, in one transaction: the meters,
 // the plan with its prices and its record, the default role when asked,
-// the list's provider costs as Instantiate saves them, and one audit row.
-// It reads and writes no install record, so it works whether or not the
-// list was installed. Unlike Instantiate it does not change a code another
-// plan holds: the person chose it, so it is refused.
+// the list's provider costs as Instantiate saves them, and the audit rows:
+// the plan's, and the row of a plan that lost the default role. It reads
+// and writes no install record, so it works whether or not the list was
+// installed. Instantiate picks a free code such as ai_api_pro_2; this
+// refuses a taken code, because the person chose it.
 func (s *Service) CreatePlan(ctx context.Context, tenantID, recipeKey string, overrides map[string]any, opts PlanOptions) (CreatedPlan, error) {
 	if opts.Providers != nil && len(opts.Providers) == 0 {
 		return CreatedPlan{}, errs.Invalid("providers", "name at least one provider, or leave providers out to take them all")
@@ -513,6 +515,12 @@ func (s *Service) CreatePlan(ctx context.Context, tenantID, recipeKey string, ov
 			"providers":      list.Providers,
 			"price_ids":      priceIDs,
 		}
+		// A meter it made has no audit row of its own, as at install.
+		meterIDList := make([]string, 0, len(rendered.Meters))
+		for _, m := range rendered.Meters {
+			meterIDList = append(meterIDList, meterIDs[m.EventName])
+		}
+		meta["meter_ids"] = meterIDList
 		if len(costIDs) > 0 {
 			meta["provider_cost_ids"] = costIDs
 		}

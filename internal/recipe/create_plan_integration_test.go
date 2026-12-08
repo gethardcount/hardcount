@@ -17,10 +17,10 @@ import (
 )
 
 // A second plan from the installed list, at another markup and with a
-// provider the first did not take: every price is exactly the list's rate
-// times that markup, its preview right after is up to date, the new
-// provider's costs are saved, and the first plan and the install record are
-// untouched. One audit row names the plan.
+// provider the first did not take, made the plan new customers get: every
+// price is exactly the list's rate times that markup, its preview right
+// after is up to date, the new provider's costs are saved, and the first
+// plan and the install record are untouched. One audit row names the plan.
 func TestCreatePlan_AtAnotherMarkup(t *testing.T) {
 	f := newRecipeFixture(t)
 	logger := audit.NewLogger(f.db)
@@ -40,12 +40,12 @@ func TestCreatePlan_AtAnotherMarkup(t *testing.T) {
 
 	got, err := f.svc.CreatePlan(ctx, tenantID, "ai_models", map[string]any{
 		"plan_name": "AI API (Bob)", "plan_code": "ai_api_bob", "markup_percent": jsonNumber("20"),
-	}, PlanOptions{})
+	}, PlanOptions{DefaultForNewCustomers: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Code != "ai_api_bob" || got.Name != "AI API (Bob)" || got.Used || got.DefaultForNewCustomers {
-		t.Errorf("plan = %+v, want ai_api_bob \"AI API (Bob)\", unused, not the default", got.Plan)
+	if got.Code != "ai_api_bob" || got.Name != "AI API (Bob)" || got.Used || !got.DefaultForNewCustomers {
+		t.Errorf("plan = %+v, want ai_api_bob \"AI API (Bob)\", unused, the default", got.Plan)
 	}
 
 	list, _ := f.svc.registry.Get("ai_models")
@@ -110,8 +110,9 @@ func TestCreatePlan_AtAnotherMarkup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 1 || rows[0].ResourceID != got.ID || rows[0].Metadata["markup_percent"] != "20" {
-		t.Errorf("plan audit rows = %+v, want one for %s at 20", rows, got.ID)
+	if len(rows) != 1 || rows[0].ResourceID != got.ID || rows[0].Metadata["markup_percent"] != "20" ||
+		rows[0].Metadata["default_for_new_customers"] != true || rows[0].Metadata["meter_ids"] == nil {
+		t.Errorf("plan audit rows = %+v, want one for %s at 20, the default, with its meter", rows, got.ID)
 	}
 }
 

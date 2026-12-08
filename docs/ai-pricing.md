@@ -118,8 +118,9 @@ plan.
   a price more than 12 decimal places is refused with 422, naming the
   price. A markup with at most two decimal places, such as `12.5` or
   `7.25`, fits every price of the recipe.
-- **The markup counts only when the list writes the prices:** at install
-  and when you [update the plan](#update-a-plan-from-the-list). Between
+- **The markup counts only when the list writes the prices:** at install,
+  when you [update the plan](#update-a-plan-from-the-list) and when you
+  [make another plan](#another-plan-from-the-same-list). Between
   those they are ordinary prices: you change one as any other. The install
   record keeps the markup it was given, as `"30"`.
 - **Applying a recipe a second time returns the setup it made the first
@@ -206,9 +207,9 @@ the list at another markup. Say your customers are on the 30% plan, and Bob
 agreed to 20%:
 
 1. On **Pricing → Recipes**, click **New plan** on the list. The form is
-   the install's: type the plan's name and ID, a markup of 20, and tick the
-   providers. New customers get the plan only if you tick **New customers
-   get this plan**.
+   the install's: type the plan's name and ID and a markup of 20, and
+   untick **OpenAI**. New customers get the plan only if you tick **New
+   customers get this plan**.
 2. Click **Create plan**. The new plan's page says "Made from the price list
    “AI models token pricing”, version 1.0.0, at a 20% markup, for
    Anthropic." It updates from the list as the first plan does.

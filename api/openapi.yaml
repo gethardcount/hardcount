@@ -21911,11 +21911,15 @@ paths:
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "409":
           description: |
-            Nothing is made. `already_exists` with `param: code`: another
-            plan holds the code; choose another. With
-            `default_for_new_customers`, also `concurrent_change`: another
-            write made a plan the default at the same time; send the request
-            again.
+            Nothing is made (`already_exists`): another plan holds the code
+            (`param: code`), so choose another; or another request that ran
+            at the same time created the list's meter (`param: event_name`)
+            first, so retry.
+
+            With `default_for_new_customers`, also `concurrent_change`:
+            another write made a plan the default at the same time, or a
+            write to the plan that had the role held it too long. Nothing is
+            made; send the request again.
           content:
             application/json:
               schema:
@@ -21935,6 +21939,10 @@ paths:
             a provider is not one of the list's, `providers` is empty, or
             the body has an unknown field (`validation_error`, `param` is
             `overrides`, `providers` or the field). Nothing is made.
+            The plan the overrides make must also pass the checks of
+            `POST /v1/plans`: an empty `plan_name` is refused with
+            `param: name`, and a `plan_code` longer than 100 bytes with
+            `param: code`.
           content:
             application/json:
               schema:

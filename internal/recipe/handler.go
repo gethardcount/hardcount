@@ -233,8 +233,9 @@ func (h *Handler) createPlan(w http.ResponseWriter, r *http.Request) {
 		DefaultForNewCustomers: req.DefaultForNewCustomers,
 	})
 	if err != nil {
-		// Taking the default role can lose a deadlock, as at install: 409,
-		// with nothing saved (ADR-136).
+		// Answers a lost deadlock or an ended lock wait with 409, as at
+		// install: taking the default role writes the plan that had it. It
+		// is one transaction, so nothing was saved (ADR-136).
 		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "recipe")
 		return
 	}
