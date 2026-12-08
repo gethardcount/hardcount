@@ -19,15 +19,20 @@ func NewPostgresStore(db *postgres.DB) *PostgresStore { return &PostgresStore{db
 // marksSQL reads a customer's marks in one statement, so they are of one
 // instant. The ledger is its newest 20 entries, not the newest one: an entry is
 // dated by the request or the job that made it, so it may be dated a little
-// before one that was written earlier. tenant_id and livemode are named for the
-// index; row-level security already fences both.
+// before one that was written earlier. Each active subscription carries its
+// plan's latest from_now version: that price change counts inside the running
+// period (ADR-130 §4, amendment 2026-12-08), so it changes the figure. A plan
+// with none adds nothing (concat_ws skips NULL). tenant_id and livemode are
+// named for the index; row-level security already fences both.
 var marksSQL = `
 	SELECT c.id, c.status = '` + string(domain.CustomerStatusArchived) + `', c.stop_when_credit_runs_out,
 		COALESCE((SELECT string_agg(newest.id, ',' ORDER BY newest.id)
 		   FROM (SELECT l.id FROM customer_credit_ledger l
 		          WHERE l.tenant_id = c.tenant_id AND l.customer_id = c.id
 		          ORDER BY l.created_at DESC LIMIT 20) newest), ''),
-		COALESCE((SELECT string_agg(concat_ws(' ', s.id, s.plan_id, s.current_billing_period_start, s.current_billing_period_end), ',' ORDER BY s.id)
+		COALESCE((SELECT string_agg(concat_ws(' ', s.id, s.plan_id, s.current_billing_period_start, s.current_billing_period_end,
+		     (SELECT max(v.valid_from) FROM plan_prices p JOIN plan_price_versions v ON v.price_id = p.id
+		       WHERE p.tenant_id = s.tenant_id AND p.plan_id = s.plan_id AND v.from_now)), ',' ORDER BY s.id)
 		   FROM subscriptions s
 		  WHERE s.tenant_id = c.tenant_id AND s.customer_id = c.id AND s.status = '` + string(domain.SubscriptionActive) + `'), ''),
 		COALESCE((SELECT string_agg(concat_ws(' ', i.id, i.amount_due_cents), ',' ORDER BY i.id)

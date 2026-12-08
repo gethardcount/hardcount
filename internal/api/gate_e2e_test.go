@@ -241,6 +241,30 @@ func TestGate_OnlyTheDrawsChange(t *testing.T) {
 	}
 }
 
+// A price change from now (ADR-130 §4, amendment 2026-12-08) shows on the
+// next ask: it changes the subscription's mark, so the held figure is read
+// again. No write sets from_now yet, so the version is written with SQL.
+//
+// Mutation: leave the plan's from_now versions out of the mark, and the
+// second ask answers the held 18000.
+func TestGate_FromNowPriceChange(t *testing.T) {
+	r := newLagRigGranted(t, 20000)
+	expect := gateOnTwoServers(r)
+	at := lagP0.AddDate(0, 0, 10)
+	r.ingest(lagP0.AddDate(0, 0, 1), 2000)
+	expect("before the change", at, 18000)
+
+	before := gateMarks(r)
+	r.exec(`INSERT INTO plan_price_versions (tenant_id, price_id, valid_from, unit_amount_cents, from_now)
+		SELECT tenant_id, id, $2, 3, true FROM plan_prices WHERE plan_id = $1`, r.planA, lagP0.Add(12*time.Hour))
+	after := gateMarks(r)
+	subs := after.Subscriptions
+	if after.Subscriptions = before.Subscriptions; after != before || subs == before.Subscriptions {
+		t.Errorf("marks %+v became %+v with subscriptions %q, want only the subscriptions changed", before, after, subs)
+	}
+	expect("after the change", at, 20000-3*2000)
+}
+
 // A period's close shows on the next ask: the close's invoice draws the
 // credit, and the usage it bills is not counted again.
 func TestGate_PeriodClose(t *testing.T) {
