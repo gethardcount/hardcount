@@ -164,24 +164,23 @@ Usage events and the margin report give cost as `provider_cost_cents` and
 
 ### Customers and subscriptions
 
-A subscription puts a customer on a plan.
+A subscription is the record of a customer's plan. The customer's routes
+set, move and end it.
 
 | Method | Path | What it does |
 |---|---|---|
 | `POST` | `/v1/customers` | Create a customer, on the plan `plan_id` names or on the default plan |
 | `GET` | `/v1/customers/{id}` | Read a customer, with their `plan_id` |
 | `GET` | `/v1/customers?plan=none` | List the customers with no plan |
+| `GET` | `/v1/customers?billing=failing` | List the customers whose plan's billing is failing |
 | `GET` | `/v1/customers?external_id=…` | Find a customer by your own ID |
 | `POST` | `/v1/customers/{id}/plan` | Move a customer to the plan `plan_id` names now, or give one to a customer with none |
 | `DELETE` | `/v1/customers/{id}/plan` | End a customer's plan now |
-| `POST` | `/v1/subscriptions` | Create a subscription. It starts now. |
 | `GET` | `/v1/subscriptions/{id}` | Read a subscription, with its plan |
-| `POST` | `/v1/subscriptions/{id}/cancel` | Cancel now |
 | `POST` | `/v1/subscriptions/{id}/retry-billing` | Clear a billing failure (an ended period that could not be invoiced) and bill now |
 | `GET` | `/v1/subscriptions?billing=failing` | List subscriptions whose billing is failing |
 
-A cancel, a move or end of a customer's plan, and archiving a customer
-first bill any period that has already ended, then bill the usage so far
+A move or end of a customer's plan, and archiving a customer, first bill any period that has already ended, then bill the usage so far
 on a final invoice. If that period cannot be billed, the call returns `409`
 with code `unbilled_period`. None changes an invoice that already exists.
 
@@ -274,8 +273,8 @@ that the event will be billed.
 
 - Hardcount checks only the customer's current billing periods. Time after a
   period end whose invoice is not built yet is not checked.
-- A later change can change the outcome either way: a subscription
-  created or canceled, or a price added.
+- A later change can change the outcome either way: a plan set, moved or
+  ended, or a price added.
 - The invoice is the final answer.
 
 A present status can be wrong in two cases:
@@ -317,8 +316,9 @@ An event counts toward the billing period its `timestamp` falls in.
   `POST /v1/invoices/{id}/line-items`, then
   `POST /v1/invoices/{id}/finalize`.
 - These actions build the invoice of an ended period at once, with no grace
-  period, whether they come through the API or the dashboard:
-  - a cancel;
+  period, whether they come through the API or the dashboard (**End plan**,
+  **Move**, **Retry billing** on the customer's page):
+  - a move or end of a customer's plan, and an archive;
   - `retry-billing`.
 
 The metric `hardcount_usage_unbilled_total{reason, origin}` counts the events

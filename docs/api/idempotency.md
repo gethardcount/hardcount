@@ -143,8 +143,8 @@ request with the same key.
 **A `409` `concurrent_change` also means a second run is safe.** Like every
 `409`, it is not stored. Another change to the same records stopped the
 request: Postgres broke a deadlock or ended the request's wait for a lock,
-or, on `POST /v1/subscriptions/{id}/cancel`, the subscription changed twice
-while the cancel priced it. It is a `409`, not a `503`, because the same race
+or, on a move or end of a customer's plan or an archive, the plan changed
+twice while the request priced its final invoice. It is a `409`, not a `503`, because the same race
 already answers `409` when it does not deadlock. Send the same request again
 with the same key. [Errors](errors.md#409-conflict) lists the routes that
 answer it and what stays done.

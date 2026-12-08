@@ -55,9 +55,9 @@ Open `http://localhost:8080` and sign in. Hardcount opens in test mode, and it i
 ./quickstart.sh demo
 ```
 
-The demo sets up AI token prices, creates a customer and sells them $50.00 of prepaid credit. It sends token usage the way a LiteLLM proxy would, and shows the credit left as your gateway reads it, the invoice so far and the margin report shown above. Then it cancels the test customer's subscription, so Hardcount issues the invoice now and pays it from the credit.
+The demo sets up AI token prices, creates a customer and sells them $50.00 of prepaid credit. It sends token usage the way a LiteLLM proxy would, and shows the credit left as your gateway reads it, the invoice so far and the margin report shown above. Then it ends the test customer's plan, so Hardcount issues the invoice now and pays it from the credit.
 
-**You see:** eleven steps, each ending in a green ✓, then links to the invoice and the customer. [Each demo step, and where to click](docs/quick-start.md)
+**You see:** ten steps, each ending in a green ✓, then links to the invoice and the customer. [Each demo step, and where to click](docs/quick-start.md)
 
 **3. Stop or remove it**
 

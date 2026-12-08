@@ -116,9 +116,9 @@ card. The refusal only made the operator end the plan first, by hand.
 Lock order: the customer-rules lock, then the subscription row, then the
 invoice-number row, then the customer row. A period close takes the
 subscription row, then the number row, and never the customer-rules lock,
-so the two cannot deadlock (`TestE2E_ArchiveRacesPeriodClose`).
+so the two cannot deadlock (`TestE2E_PlanEndRacesPeriodClose`).
 
 Tests: `TestArchive_EndsThePlan`, `TestUnarchive_EndsNothing`,
 `TestArchive_FailsClosedWithoutPlanEnder` in `internal/customer`;
-`TestE2E_Archive_EndsThePlan`, `TestE2E_ArchiveRacesPeriodClose` and the
+`TestE2E_Archive_EndsThePlan`, `TestE2E_PlanEndRacesPeriodClose` and the
 amended `TestE2E_CustomerLock_ArchiveRacesCreate` in `internal/api`.

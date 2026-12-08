@@ -99,6 +99,31 @@ Until step 2 is done, usage that LiteLLM sends is refused, and a gateway
 gets no answer from the gate: it serves or refuses as you set it to when
 Hardcount cannot answer.
 
+### The subscription create and cancel routes are removed
+
+After the upgrade, `POST /v1/subscriptions` answers `405`, since `GET`
+stays on that path, and `POST /v1/subscriptions/{id}/cancel` answers
+`404`. Nothing to do before you upgrade. After it, change
+any code or script that calls them:
+
+| You called | Call instead |
+|---|---|
+| `POST /v1/subscriptions` for a new customer | `POST /v1/customers` with `plan_id` |
+| `POST /v1/subscriptions` for a customer with no plan | `POST /v1/customers/{id}/plan` with `plan_id` |
+| `POST /v1/subscriptions/{id}/cancel`, then a create on another plan | `POST /v1/customers/{id}/plan` with the new `plan_id`: one call, which bills the old plan's usage so far on a final invoice |
+| `POST /v1/subscriptions/{id}/cancel` | `DELETE /v1/customers/{id}/plan`; its answer's `final_invoice_id` names the final invoice |
+
+The new plan's record is named after the plan; its `code` is its own ID.
+Reading subscriptions, `retry-billing`, the timeline and the
+`subscription.created` and `subscription.canceled` events are unchanged.
+The code `customer_has_no_subscription` is now `customer_has_no_plan`.
+
+In the dashboard, the Subscriptions pages are gone. A customer's plan, its
+past plans, **Move**, **End plan**, a billing failure and **Retry billing**
+are on the customer page. Home counts the customers whose billing is
+failing and opens them in the customer list, where the Subscriptions page
+had a **Billing failing** tab. A plan's page lists the customers on it.
+
 ### Migrations 00285 and 00286: the default plan for new customers
 
 A plan can be the one each new customer starts on
@@ -108,11 +133,11 @@ starts with no plan, as before. Nothing to do before you upgrade.
 
 ### Migration 00282: a customer has one plan
 
-A customer now has one active subscription at a time, so one plan. Creating
-a second answers `409` `customer_has_plan`; cancel the first one before you
-create one on another plan. A price write no longer answers `409`
-`meter_overlap`, and a create no longer answers `already_on_plan`: neither
-can happen with one plan per customer.
+A customer now has one active subscription at a time, so one plan, set,
+moved and ended by the customer's plan routes
+([above](#the-subscription-create-and-cancel-routes-are-removed)). A price
+write no longer answers `409` `meter_overlap`, and nothing answers
+`already_on_plan`: neither can happen with one plan per customer.
 
 **The upgrade stops while any customer has two or more active
 subscriptions.** Which plan they keep is your decision.
@@ -380,7 +405,7 @@ ORDER BY r.tenant_id, r.livemode, r.next_action_at;
 
 If your retry policy canceled the subscription or marked the invoice
 uncollectible at the end, do it by hand once you stop collecting one of
-these: **Cancel** on the subscription's page, **Void invoice** on the
+these: **End plan** on the customer's page, **Void invoice** on the
 invoice's page (invoices are no longer written off:
 [Migration 00280](#migration-00280-invoices-are-no-longer-written-off)).
 
@@ -792,9 +817,9 @@ SET app.bypass_rls = 'on';
 UPDATE plans SET billing_interval = 'monthly' WHERE billing_interval = 'yearly';
 ```
 
-To bill the year so far now instead, cancel the subscription after the
-upgrade, which bills its usage so far, and create a subscription for the
-customer on a monthly plan.
+To bill the year so far now instead, move the customer to a monthly plan
+after the upgrade (`POST /v1/customers/{id}/plan`), which bills the old
+plan's usage so far.
 
 The release with migration `00272_drop_yearly_and_anniversary_billing`
 removes yearly plans and anniversary billing: every period ends at 00:00 on
@@ -906,14 +931,14 @@ every plan and drops every scheduled cancel:
 - A subscription on a plan billed in advance has usually invoiced its
   period in progress already, under that period's dates. If the period has
   usage, its close fails on those dates on every try. Once the period has
-  ended, the subscription cannot be canceled either: a cancel bills the
-  ended period first. So cancel it after the upgrade, before its period
-  ends, which bills its usage so far, and create a subscription for the
-  customer on a plan with no fee. If its period has already ended, do not
+  ended, the plan cannot be ended or moved either: either bills the ended
+  period first. So move the customer to a plan with no fee after the
+  upgrade, before its period ends, which bills its usage so far. If its period has already ended, do not
   run the statement: restore the backup, as the end of this section says.
 - A subscription that was to cancel at its period's end stays active and
-  goes on billing its usage. Cancel it after the upgrade when it should end:
-  the cancel takes effect at once and bills its usage so far.
+  goes on billing its usage. End the customer's plan after the upgrade when
+  it should end (`DELETE /v1/customers/{id}/plan`): the end takes effect at
+  once and bills its usage so far.
 
 ```sql
 SET app.bypass_rls = 'on';
@@ -992,7 +1017,7 @@ To move a customer instead, restore the backup taken before the upgrade, do
 
 The release with migration `00270_drop_scheduled_plan_changes` removes
 scheduled plan changes: a subscription keeps its plan. To move a customer to
-another plan, cancel the subscription and create one on the new plan.
+another plan, use `POST /v1/customers/{id}/plan`.
 
 ### Migration 00266: a meter sums its events
 

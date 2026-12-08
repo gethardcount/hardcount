@@ -53,12 +53,10 @@ usage and never refuses it
 3. **A plan's prices turn the count into money.** A plan has a price for
    each meter it charges: a rate per unit. A price can take only the events
    with certain labels, so one Tokens meter can have a rate for each model and
-   token type. A subscription puts a customer on a plan, billed each calendar
-   month.
+   token type. Each customer is on one plan, billed each calendar month.
 
-   **You see:** the plan under **Pricing**, the subscription under
-   **Subscriptions**, and the bill so far under "Upcoming invoices" on the
-   customer page.
+   **You see:** the plan under **Pricing**, and on the customer page the
+   plan under **Plan** and the bill so far under "Upcoming invoices".
 
 4. **The period ends, and Hardcount makes the invoice.** By default this
    happens 1 to 2 hours after the period ends. Hardcount waits an hour so that
@@ -102,7 +100,7 @@ usage and never refuses it
 
 The invoice preview shows a customer's invoice so far, priced from the
 usage to date. For a test customer you need not wait for the month to end:
-canceling its subscription issues its final invoice at once. The quick
+ending its plan issues its final invoice at once. The quick
 start does both for a demo customer. It connects no Stripe account, so
 nothing is charged. Step by step:
 [Send usage and get your first invoice](first-invoice.md).

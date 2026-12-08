@@ -78,27 +78,21 @@ curl -s -X POST "$HARDCOUNT/v1/meters" \
 ## 2. Create the customer and put it on a plan
 
 Hardcount bills each call to the customer whose external ID (your own ID
-for it) is the call's `user`. Create the customer, and put it on the plan
-from step 1 so that its usage lands on an invoice:
+for it) is the call's `user`. Create the customer on the plan from step 1,
+so that its usage lands on an invoice:
 
 ```bash
 CUSTOMER_REF=acme-proxy
-CUSTOMER_ID=$(jq -n --arg ref "$CUSTOMER_REF" \
-    '{external_id: $ref, display_name: "ACME Corp", email: "billing@acme.com"}' \
+jq -n --arg ref "$CUSTOMER_REF" --arg plan "$PLAN_ID" \
+    '{external_id: $ref, display_name: "ACME Corp", email: "billing@acme.com",
+      plan_id: $plan}' \
   | curl -s -X POST "$HARDCOUNT/v1/customers" \
     -H "Authorization: Bearer $HARDCOUNT_KEY" \
     -H "Content-Type: application/json" \
-    -d @- | jq -r .id)
-jq -n --arg ref "$CUSTOMER_REF" --arg cus "$CUSTOMER_ID" --arg plan "$PLAN_ID" \
-    '{code: ($ref + "-ai-api"), display_name: "ACME Corp AI API",
-      customer_id: $cus, plan_id: $plan}' \
-  | curl -s -X POST "$HARDCOUNT/v1/subscriptions" \
-    -H "Authorization: Bearer $HARDCOUNT_KEY" \
-    -H "Content-Type: application/json" \
-    -d @- | jq '{id, status}'
+    -d @- | jq '{id, plan_id}'
 ```
 
-**You see:** the subscription's ID, and `"status": "active"`.
+**You see:** the customer's ID, and `plan_id` set to the plan's ID.
 
 ## 3. Add Hardcount to the proxy config
 
@@ -324,8 +318,8 @@ customer it is billed to. Give the header only to clients you trust.
    }
    ```
 
-   The preview creates nothing. For a test customer, canceling its
-   subscription issues the invoice at once: [First invoice](../first-invoice.md#steps), step 6.
+   The preview creates nothing. For a test customer, ending its plan
+   issues the invoice at once: [First invoice](../first-invoice.md#steps), step 6.
 
 Once this works, read [What LiteLLM can lose, and what to
 do](#what-litellm-can-lose-and-what-to-do) before you bill real customers

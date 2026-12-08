@@ -59,8 +59,9 @@ After such an outage, retry the affected subscriptions
 
 ### Changes while billing is failing
 
-- A cancel answers 409 `unbilled_period`. It would otherwise act on the
-  period that ended instead of the one that is running.
+- A move or end of the customer's plan, and archiving the customer, answer
+  409 `unbilled_period`. They would otherwise act on the period that ended
+  instead of the one that is running.
 
 ### Why the error rate falls
 
@@ -173,8 +174,8 @@ attempt, so each period is billed once, whichever runs first.
      that list. Run the whole block again. It can retry a subscription
      that is still failing once more, which only makes one more attempt.
 
-A cancel that arrives after the period end on a healthy subscription bills
-the ended period itself and needs no retry.
+A move or end of a plan that arrives after the period end on a healthy
+subscription bills the ended period itself and needs no retry.
 
 `POST /v1/billing/run` is not a retry. It skips subscriptions that are
 waiting or parked.

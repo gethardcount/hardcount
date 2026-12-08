@@ -1090,8 +1090,8 @@ examples do not show it.
 
 ### `subscription.created`
 
-A subscription was created: by `POST /v1/subscriptions`, a customer create
-with a plan, or `POST /v1/customers/{id}/plan`.
+A subscription was created: by a customer create with a plan, or by
+`POST /v1/customers/{id}/plan`.
 
 **Also in `data`:** nothing.
 
@@ -1127,13 +1127,12 @@ with a plan, or `POST /v1/customers/{id}/plan`.
 
 ### `subscription.canceled`
 
-A subscription was canceled. `canceled_by` says who canceled it:
+A subscription ended: the customer moved to another plan, their plan ended
+(`DELETE /v1/customers/{id}/plan`), or they were archived. `canceled_by`
+says who ended it:
 `operator` (a dashboard user or an API key), `customer` or `system`
 (Hardcount itself). An event made before the upgrade to migration 00278 can
 say `dunning`: Hardcount's automatic payment retries ran out.
-
-A move to another plan, the end of a plan (`DELETE /v1/customers/{id}/plan`)
-and archiving the customer send it too, for the plan that ended.
 
 **Also in `data`:** `canceled_by`.
 

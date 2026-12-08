@@ -7,8 +7,10 @@ or an end customer sees.
 
 ## Activity lines
 
-An activity line is one row on an activity card: the invoice and subscription
-Activity cards and the customer's Sent emails card. The backend builds every word of a row. The
+An activity line is one row on an activity card: the invoice's Activity
+card and the customer's Sent emails card, and the rows of a subscription's
+timeline (`GET /v1/subscriptions/{id}/timeline`), which the dashboard no
+longer shows. The backend builds every word of a row. The
 dashboard formats money and times and lays the row out. Use these rules when
 you add or change a row. The decision behind them is
 [ADR-128](../adr/128-activity-line-standard.md).
@@ -90,9 +92,10 @@ A row has up to three lines, and its time sits on the right:
 
    A failure or warning row has a problem line that says what went wrong or
    what it means, unless the title already says all of it. Leave out a problem line that only repeats the title.
-8. **Link what the row's own data names:** an invoice, a credit note or a
-   subscription whose id the row carries, and only while it still exists. A
-   deleted object stays plain text. Never link from a guess.
+8. **Link what the row's own data names:** an invoice or a credit note
+   whose id the row carries, and only while it still exists. A deleted
+   object, and a subscription, which has no page, stay plain text. Never
+   link from a guess.
 
 ## Words to keep out of UI text
 

@@ -109,13 +109,12 @@ decide.
 |---|---|---|
 | `already_exists` | A value that must be unique is taken, such as a customer's `external_id`. `param` names it. | Use another value, or read the one that exists |
 | `invalid_state` | The resource is in the wrong state for this action | Read it, wait or change it, then try again |
-| `concurrent_change` | Another change to the same records stopped the request: Postgres broke a deadlock or ended the request's wait for a lock; for a cancel, a move or end of a customer's plan, or an archive, the plan changed twice while its final invoice was priced; for a plan update or a recipe install, another plan became the default for new customers at the same time. Only the routes listed below answer it. | Send the same request again. With an `Idempotency-Key`, the same key works. Some steps stay done (below). |
+| `concurrent_change` | Another change to the same records stopped the request: Postgres broke a deadlock or ended the request's wait for a lock; for a move or end of a customer's plan, or an archive, the plan changed twice while its final invoice was priced; for a plan update or a recipe install, another plan became the default for new customers at the same time. Only the routes listed below answer it. | Send the same request again. With an `Idempotency-Key`, the same key works. Some steps stay done (below). |
 | `already_bootstrapped` | `POST /v1/bootstrap` after the first account exists | Do not retry |
 | `member_elsewhere` | `GET /v1/auth/invite/{token}` or `POST /v1/auth/accept-invite`, which the invited person's browser calls: the invited email already belongs to another account on this server, and an email can belong to only one. | Do not retry. The person who sent the invitation invites a different address. |
 
 These routes answer `concurrent_change`:
 
-- Subscriptions: create and cancel.
 - Customers: create, update (an archive included), write the billing
   profile, and move or end their plan.
 - Plans: update.
@@ -128,8 +127,8 @@ example on the database user Hardcount runs as. On any other route or step,
 a deadlock or an ended lock wait answers `500` `internal_error`, which an
 `Idempotency-Key` stores ([Idempotency](idempotency.md)).
 
-A cancel prices its final invoice before it writes anything, and so do a
-move or end of a customer's plan and an archive. When the plan changes in
+A move or end of a customer's plan, and an archive, price the final
+invoice before they write anything. When the plan changes in
 that time, for example because its billing period closes, the request
 writes nothing and prices once more on its own. If the plan changes again,
 the request answers `concurrent_change` and nothing changes.
@@ -138,7 +137,7 @@ After `concurrent_change`, a step that the request saved on its own before
 Postgres stopped it stays done. The routes not listed here save nothing
 first:
 
-- **Cancel, a move or end of a customer's plan, and an archive:** the
+- **A move or end of a customer's plan, and an archive:** the
   invoice for a billing period that had already ended. It may already be charged. The
   request sent again does not bill that period twice.
 - **Collect:** the customer's credit that the request applied to the invoice
@@ -164,7 +163,7 @@ first:
 | `code` | When | What to do |
 |---|---|---|
 | `unbilled_period` | A billing period has ended and could not be invoiced, so the change waits | Fix the billing failure (`POST /v1/subscriptions/{id}/retry-billing`), then try again |
-| `customer_has_plan` | Creating a subscription for a customer who already has an active one. A customer has one plan at a time. | Move the customer with `POST /v1/customers/{id}/plan` |
+| `customer_has_plan` | A change would give a customer a second active plan. A customer has one plan at a time, and the plan routes end the old plan first, so this is not expected. | Read the customer, then move them with `POST /v1/customers/{id}/plan` |
 | `billing_not_failing` | `retry-billing` on a subscription whose billing is not failing | Nothing to do |
 
 **Invoices and payments**
@@ -226,7 +225,7 @@ the credit ledger, and report it if the state looks wrong:
 | `validation_error` | A field failed a rule, such as a missing `external_id`, a bad `limit`, a list `sort` or `dir` the list does not take, a field the operation does not take, or a query parameter it does not take. A list filter that takes a fixed set of values got another, such as `status` on the invoice list. `param` names it. | Fix the field |
 | `batch_rejected` | At least one event of a usage batch failed. Nothing was stored. The body lists each failure in `errors`. | Fix the events named, then send the whole batch again |
 | `idempotency_error` | An `Idempotency-Key` was first used by another caller (another API key or dashboard user) or with a different method, path, query string or body | Use a new key for a new request |
-| `customer_has_no_subscription` | An invoice preview or a usage summary for a customer with no active subscription | Send `subscription_id`, or a period with `from` and `to` |
+| `customer_has_no_plan` | An invoice preview or a usage summary for a customer with no plan | Send `subscription_id`, or a period with `from` and `to` |
 | `subscription_has_no_cycle` | An invoice preview for a subscription with no current billing period | Send a period |
 | `missing_email` | You asked to email a payment-method link to a customer with no email | Add an email |
 | `note_too_long` | That email's note is over 2,000 bytes | Shorten it |
@@ -340,7 +339,7 @@ A request body may hold only the fields its operation lists in the
   another case (such as `Email` for `email`). Nothing is changed.
 - A usage batch names each such event in `errors` instead.
 - An operation with no request body, such as
-  `POST /v1/subscriptions/{id}/cancel`, takes no body, `{}` or `null`.
+  `DELETE /v1/customers/{id}/plan`, takes no body, `{}` or `null`.
 - A body that is not one JSON value, holds text that is not valid UTF-8 (a
   `\u` escape of half a surrogate pair counts), or sends a field twice in one
   object is refused with `400`, before any other fault in it. A field sent
