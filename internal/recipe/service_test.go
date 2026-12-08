@@ -55,9 +55,13 @@ func (m *memStore) CreateTx(_ context.Context, _ *sql.Tx, inst domain.RecipeInst
 	return inst, nil
 }
 
-// CreatePlanRecordTx and GetPlanRecordTx are never reached: an install
-// and an update preview need a real *sql.Tx.
+// CreatePlanRecordTx, UpdatePlanRecordTx and GetPlanRecordTx are never
+// reached: an install and an update from the list need a real *sql.Tx.
 func (m *memStore) CreatePlanRecordTx(context.Context, *sql.Tx, domain.RecipePlanRecord) error {
+	return nil
+}
+
+func (m *memStore) UpdatePlanRecordTx(context.Context, *sql.Tx, domain.RecipePlanRecord) error {
 	return nil
 }
 

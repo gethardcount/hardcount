@@ -17,7 +17,7 @@ import type { UpdatePricesPreviewEffective } from './updatePricesPreviewEffectiv
 import type { UpdatePricesPreviewPrices } from './updatePricesPreviewPrices';
 
 /**
- * The answer to `POST /v1/plans/{id}/update-prices/preview`: what updating the plan from its price list would change, and what it would leave alone. Nothing is written.
+ * The answer to `POST /v1/plans/{id}/update-prices/preview`: what updating the plan from its price list would change, and what it would leave alone. `POST /v1/plans/{id}/update-prices` answers it too, as what it wrote.
  */
 export interface UpdatePricesPreview {
   /** The plan. */
@@ -54,8 +54,15 @@ export interface UpdatePricesPreview {
   /** The account's provider costs that differ from the list's, for the providers compared. */
   costs: UpdatePricesPreviewCosts;
   /**
+     * `true` when updating would write nothing: no line in `changes`
+     * or `follows_list`, and `from`, `markup_percent` and `providers`
+     * are the plan's.
+     */
+  up_to_date: boolean;
+  /**
      * A SHA-256 hash, in hex, of everything else in this answer. It
-     * changes when anything listed changes.
+     * changes when anything listed changes. Send it to
+     * `POST /v1/plans/{id}/update-prices` to make this update.
      */
   fingerprint: string;
 }

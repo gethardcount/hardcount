@@ -223,6 +223,7 @@ import type {
   UpdateCustomerBody,
   UpdateMeterBody,
   UpdatePlanBody,
+  UpdatePlanPricesBody,
   UpdatePricesPreview,
   UpdateWebhookEndpointBody,
   UpsertProviderCostBody,
@@ -5601,6 +5602,96 @@ export const useRemovePlanPrice = <TError = InvalidBodyResponse | UnauthorizedRe
       return useMutation(getRemovePlanPriceMutationOptions(options), queryClient);
     }
 
+export const getUpdatePlanPricesUrl = (id: string,) => {
+
+
+
+
+  return `/v1/plans/${id}/update-prices`
+}
+
+/**
+ * Makes the update a preview listed: send the preview's
+ * `fingerprint`, with the `markup_percent` and `providers` it was
+ * made with. Each line in `changes` is written, each `follows_list`
+ * line is recorded as the list's, and the plan takes the list's
+ * version, markup and providers. What the preview leaves alone stays
+ * as it is. You never send a price.
+ *
+ * The update works the preview out again while it holds the plan.
+ * When anything moved since your preview, such as a price, a provider
+ * cost, the plan's record or the list, it writes nothing and answers
+ * `409` `price_list_changed`: preview again. With nothing to change
+ * (`up_to_date`), it writes nothing.
+ *
+ * The price changes count as prices edited by hand do (`effective`),
+ * all from one instant. Each price written gets the audit row a hand
+ * edit gets. A provider cost that takes a new rate gets its own row,
+ * with the rate before. The plan gets one row that names the prices
+ * written, the costs added and the lines recorded as the list's.
+ * @summary Update a plan from its price list
+ */
+export const updatePlanPrices = async (id: string,
+    updatePlanPricesBody: UpdatePlanPricesBody, options?: RequestInit): Promise<UpdatePricesPreview> => {
+
+  return orvalClient<UpdatePricesPreview>(getUpdatePlanPricesUrl(id),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(updatePlanPricesBody)
+  }
+);}
+
+
+
+
+
+export const getUpdatePlanPricesMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updatePlanPrices>>, TError,{id: string;data: UpdatePlanPricesBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
+): UseMutationOptions<Awaited<ReturnType<typeof updatePlanPrices>>, TError,{id: string;data: UpdatePlanPricesBody}, TContext> => {
+
+const mutationKey = ['updatePlanPrices'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updatePlanPrices>>, {id: string;data: UpdatePlanPricesBody}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  updatePlanPrices(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdatePlanPricesMutationResult = NonNullable<Awaited<ReturnType<typeof updatePlanPrices>>>
+    export type UpdatePlanPricesMutationBody = UpdatePlanPricesBody
+    export type UpdatePlanPricesMutationError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse
+
+    /**
+ * @summary Update a plan from its price list
+ */
+export const useUpdatePlanPrices = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updatePlanPrices>>, TError,{id: string;data: UpdatePlanPricesBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updatePlanPrices>>,
+        TError,
+        {id: string;data: UpdatePlanPricesBody},
+        TContext
+      > => {
+      return useMutation(getUpdatePlanPricesMutationOptions(options), queryClient);
+    }
+
 export const getPreviewPlanPriceUpdateUrl = (id: string,) => {
 
 
@@ -5619,7 +5710,9 @@ export const getPreviewPlanPriceUpdateUrl = (id: string,) => {
  * for it. Prices are matched by meter and `dimension_match`. A price
  * you edited, added, removed or that ties with yours is listed and left
  * alone, as is one the list no longer has. A price change counts as a
- * price edited by hand does (`effective`).
+ * price edited by hand does (`effective`). A price at the list's rate
+ * counts as the list's, typed by hand or not: updating records it so
+ * (`follows_list`), and the next list change updates it.
  *
  * Provider costs are compared the same way: for each model and token
  * type of the providers compared, the list's rate without the markup,

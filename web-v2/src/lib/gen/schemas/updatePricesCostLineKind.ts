@@ -23,4 +23,5 @@ export const UpdatePricesCostLineKind = {
   rate: 'rate',
   edited: 'edited',
   set_by_hand: 'set_by_hand',
+  follows_list: 'follows_list',
 } as const;

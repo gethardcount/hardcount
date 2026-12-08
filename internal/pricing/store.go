@@ -51,6 +51,9 @@ type Store interface {
 	PlanUsed(ctx context.Context, tenantID, planID string) (bool, error)
 	// PlanUsedTx is PlanUsed on the caller's transaction.
 	PlanUsedTx(ctx context.Context, tx *sql.Tx, planID string) (bool, error)
+	// LockPlanTx locks the plan FOR UPDATE on the caller's transaction, as a
+	// writer of its content does (ADR-130 §8), or returns errs.ErrNotFound.
+	LockPlanTx(ctx context.Context, tx *sql.Tx, planID string) (domain.Plan, error)
 
 	// Plan prices (price_store.go).
 	PriceStore
@@ -62,6 +65,10 @@ type PriceStore interface {
 	// price writer goes through. It locks the plan, decides "used", checks
 	// the change, writes the version and runs emit, all in one transaction.
 	WritePrice(ctx context.Context, tenantID, planID string, ch PriceChange, emit func(tx *sql.Tx, r PriceWrite) error) (PriceWrite, error)
+	// WritePricesLockedTx applies several changes on the caller's
+	// transaction, which holds the plan's lock (LockPlanTx), as WritePrice
+	// applies one; on a used plan all take effect at one instant.
+	WritePricesLockedTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, changes []PriceChange, emit func(tx *sql.Tx, r PriceWrite) error) ([]PriceWrite, error)
 	// WritePricesTx adds prices to a plan created on tx (POST /v1/plans, the
 	// recipe install). The plan is new, so it is never used: every price
 	// takes one version from the beginning of time.

@@ -193,6 +193,27 @@ func (s *PostgresStore) SaveListCostTx(ctx context.Context, tx *sql.Tx, tenantID
 	return c, true, nil
 }
 
+// MarkListCostTx records a cost's rate as the rate the list last wrote, on
+// the caller's transaction, while the rate is still the one in c, and
+// returns the cost. A cost whose rate moved since the caller read it is
+// left alone, and it returns false. The rate itself is not changed.
+func (s *PostgresStore) MarkListCostTx(ctx context.Context, tx *sql.Tx, c domain.ProviderCostRate) (domain.ProviderCostRate, bool, error) {
+	err := tx.QueryRowContext(ctx, `
+		UPDATE provider_cost_rates SET list_unit_cost_cents = unit_cost_cents
+		WHERE provider = $1 AND model = $2 AND token_type = $3 AND unit_cost_cents = $4
+		RETURNING id, tenant_id, provider, model, token_type, unit_cost_cents, currency, created_at, updated_at, list_unit_cost_cents
+	`, c.Provider, c.Model, c.TokenType, c.UnitCostCents,
+	).Scan(&c.ID, &c.TenantID, &c.Provider, &c.Model, &c.TokenType,
+		&c.UnitCostCents, &c.Currency, &c.CreatedAt, &c.UpdatedAt, &c.ListUnitCostCents)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.ProviderCostRate{}, false, nil
+	}
+	if err != nil {
+		return domain.ProviderCostRate{}, false, fmt.Errorf("mark provider cost %s / %s (%s) as the list's: %w", c.Provider, c.Model, c.TokenType, err)
+	}
+	return c, true, nil
+}
+
 // DeleteProviderCostRate removes a rate row. Stamped events keep their
 // snapshot (documented — deletion never rewrites history).
 func (s *PostgresStore) DeleteProviderCostRate(ctx context.Context, tenantID, id string) error {

@@ -27,4 +27,5 @@ export const UpdatePricesPriceLineKind = {
   gone_from_list: 'gone_from_list',
   provider_not_taken: 'provider_not_taken',
   ties: 'ties',
+  follows_list: 'follows_list',
 } as const;

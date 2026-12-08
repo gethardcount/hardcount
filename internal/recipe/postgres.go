@@ -142,6 +142,26 @@ func (s *PostgresStore) CreatePlanRecordTx(ctx context.Context, tx *sql.Tx, rec 
 	return err
 }
 
+// UpdatePlanRecordTx implements Store on the caller's transaction.
+func (s *PostgresStore) UpdatePlanRecordTx(ctx context.Context, tx *sql.Tx, rec domain.RecipePlanRecord) error {
+	written, err := json.Marshal(rec.WrittenRates)
+	if err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, `
+		UPDATE recipe_plans
+		SET recipe_key = $2, recipe_version = $3, markup_percent = $4, providers = $5::text[], written_rates = $6, updated_at = now()
+		WHERE plan_id = $1
+	`, rec.PlanID, rec.RecipeKey, rec.RecipeVersion, rec.MarkupPercent, rec.Providers, written)
+	if err != nil {
+		return fmt.Errorf("update the record of plan %s: %w", rec.PlanID, err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return fmt.Errorf("update the record of plan %s: %d rows, %v", rec.PlanID, n, err)
+	}
+	return nil
+}
+
 // GetPlanRecordTx implements Store on the caller's transaction.
 func (s *PostgresStore) GetPlanRecordTx(ctx context.Context, tx *sql.Tx, planID string) (domain.RecipePlanRecord, error) {
 	var (

@@ -20,8 +20,9 @@ import (
 )
 
 // CostWriter is the part of the provider cost store the recipe service
-// needs, on the caller's transaction: the account's costs, and saving the
-// rate a price list gives one.
+// needs, on the caller's transaction: the account's costs, saving the rate
+// a price list gives one, and marking a cost already at that rate as the
+// list's.
 type CostWriter interface {
 	// ProviderCostRatesTx returns the costs the transaction sees, each with
 	// the rate a list last wrote for it.
@@ -29,10 +30,14 @@ type CostWriter interface {
 	// SaveListCostTx writes a missing cost, or one that is still the
 	// list's, and reports whether it wrote. It leaves a person's cost alone.
 	SaveListCostTx(ctx context.Context, tx *sql.Tx, tenantID string, c domain.ProviderCostRate) (domain.ProviderCostRate, bool, error)
+	// MarkListCostTx records the cost's rate as the one the list last
+	// wrote while the rate is still c's, and reports whether it did.
+	MarkListCostTx(ctx context.Context, tx *sql.Tx, c domain.ProviderCostRate) (domain.ProviderCostRate, bool, error)
 }
 
 // The kinds of a line in the preview. A change is what updating the plan
-// would write; a line left alone is only listed.
+// would write; a line left alone is only listed; a follows_list line
+// changes the record only.
 const (
 	// kindAdd: the list has a price or cost the plan or account lacks.
 	kindAdd = "add"
@@ -55,6 +60,10 @@ const (
 	// kindTies: adding the list's price would tie with another price of the
 	// plan (409 price_conflict on a hand add).
 	kindTies = "ties"
+	// kindFollowsList: the rate is already the list's, and the record does
+	// not say the list wrote it. Updating records it, so the next list
+	// change updates the price or cost.
+	kindFollowsList = "follows_list"
 )
 
 // The cost of a price that names context_tier is the price for prompts up
@@ -86,6 +95,10 @@ type UpdatePreview struct {
 	Effective string       `json:"effective"`
 	Prices    PriceUpdates `json:"prices"`
 	Costs     CostUpdates  `json:"costs"`
+	// UpToDate is true when updating would write nothing: no line changes
+	// or follows the list, and the list version, markup and providers are
+	// the plan's.
+	UpToDate bool `json:"up_to_date"`
 	// Fingerprint is a hash of everything above: two previews with the same
 	// fingerprint list the same lines.
 	Fingerprint string `json:"fingerprint"`
@@ -98,10 +111,11 @@ type ListVersion struct {
 }
 
 // PriceUpdates are the plan's price lines: those updating the plan would
-// write, and those it would leave alone.
+// write, those it would leave alone, and those whose record it would set.
 type PriceUpdates struct {
-	Changes   []PriceLine `json:"changes"`
-	LeftAlone []PriceLine `json:"left_alone"`
+	Changes     []PriceLine `json:"changes"`
+	LeftAlone   []PriceLine `json:"left_alone"`
+	FollowsList []PriceLine `json:"follows_list"`
 }
 
 // PriceLine is one price of the preview.
@@ -120,13 +134,18 @@ type PriceLine struct {
 	ListUnitAmountCents *decimal.Decimal `json:"list_unit_amount_cents,omitempty"`
 	// TiesWith is the plan's price that a ties line would tie with.
 	TiesWith string `json:"ties_with,omitempty"`
+	// eventName is the event name of the list's meter, so an add on a meter
+	// the account lacks can create it.
+	eventName string
 }
 
 // CostUpdates are the account's provider cost lines: those updating the
-// plan would write, and those it would leave alone.
+// plan would write, those it would leave alone, and those whose list rate
+// it would record.
 type CostUpdates struct {
-	Changes   []CostLine `json:"changes"`
-	LeftAlone []CostLine `json:"left_alone"`
+	Changes     []CostLine `json:"changes"`
+	LeftAlone   []CostLine `json:"left_alone"`
+	FollowsList []CostLine `json:"follows_list"`
 }
 
 // CostLine is one provider cost of the preview, in US cents per token.
@@ -243,6 +262,9 @@ func (s *Service) previewUpdateTx(ctx context.Context, tx *sql.Tx, planID string
 	if used {
 		preview.Effective = "next_period"
 	}
+	preview.UpToDate = preview.From == preview.To && preview.MarkupPercentFrom.Equal(preview.MarkupPercent) &&
+		slices.Equal(preview.ProvidersFrom, preview.Providers) &&
+		len(preview.Prices.Changes)+len(preview.Prices.FollowsList)+len(preview.Costs.Changes)+len(preview.Costs.FollowsList) == 0
 	preview.Fingerprint, err = fingerprint(preview)
 	if err != nil {
 		return UpdatePreview{}, err
@@ -261,7 +283,7 @@ const CodePlanNotFromPriceList = "plan_not_from_price_list"
 // matched to the plan's price of the same meter and labels. A price neither
 // the list has nor the list wrote is not listed.
 func priceUpdates(all, taken []domain.RecipePrice, meterIDs map[string]string, plan []domain.PlanPriceLatest, written map[string]decimal.Decimal) PriceUpdates {
-	out := PriceUpdates{Changes: []PriceLine{}, LeftAlone: []PriceLine{}}
+	out := PriceUpdates{Changes: []PriceLine{}, LeftAlone: []PriceLine{}, FollowsList: []PriceLine{}}
 	onPlan := make(map[string]domain.PlanPriceLatest, len(plan))
 	for _, p := range plan {
 		onPlan[identityKey(p.MeterID, p.DimensionMatch)] = p
@@ -275,7 +297,7 @@ func priceUpdates(all, taken []domain.RecipePrice, meterIDs map[string]string, p
 	for _, lp := range all {
 		key := identityKey(meterIDs[lp.Meter], lp.DimensionMatch)
 		inList[key] = true
-		line := PriceLine{MeterID: meterIDs[lp.Meter], Provider: lp.Provider, DimensionMatch: lp.DimensionMatch}
+		line := PriceLine{MeterID: meterIDs[lp.Meter], Provider: lp.Provider, DimensionMatch: lp.DimensionMatch, eventName: lp.Meter}
 		pp, has := onPlan[key]
 		if has {
 			line.PriceID = pp.ID
@@ -305,8 +327,11 @@ func priceUpdates(all, taken []domain.RecipePrice, meterIDs map[string]string, p
 		case pp.Removed:
 			line.Kind = kindRemoved
 			out.LeftAlone = append(out.LeftAlone, line)
-		case pp.UnitAmountCents.Equal(rate):
+		case pp.UnitAmountCents.Equal(rate) && wrote && w.Equal(rate):
 			// Nothing differs.
+		case pp.UnitAmountCents.Equal(rate):
+			line.Kind = kindFollowsList
+			out.FollowsList = append(out.FollowsList, line)
 		case !wrote:
 			line.Kind = kindSetByHand
 			out.LeftAlone = append(out.LeftAlone, line)
@@ -375,7 +400,7 @@ func listCosts(prices []domain.RecipePrice) []listCost {
 // against the account's costs. A cost is the list's when its rate equals
 // the rate the list last wrote; any other is a person's, and left alone.
 func costUpdates(list []listCost, have []domain.ProviderCostRate) CostUpdates {
-	out := CostUpdates{Changes: []CostLine{}, LeftAlone: []CostLine{}}
+	out := CostUpdates{Changes: []CostLine{}, LeftAlone: []CostLine{}, FollowsList: []CostLine{}}
 	byKey := make(map[[3]string]domain.ProviderCostRate, len(have))
 	for _, c := range have {
 		byKey[[3]string{c.Provider, c.Model, c.TokenType}] = c
@@ -390,8 +415,11 @@ func costUpdates(list []listCost, have []domain.ProviderCostRate) CostUpdates {
 		case !has:
 			line.Kind = kindAdd
 			out.Changes = append(out.Changes, line)
-		case c.UnitCostCents.Equal(lc.rate):
+		case c.UnitCostCents.Equal(lc.rate) && c.ListUnitCostCents.Valid && c.ListUnitCostCents.Decimal.Equal(lc.rate):
 			// Nothing differs.
+		case c.UnitCostCents.Equal(lc.rate):
+			line.Kind = kindFollowsList
+			out.FollowsList = append(out.FollowsList, line)
 		case !c.ListUnitCostCents.Valid:
 			line.Kind = kindSetByHand
 			out.LeftAlone = append(out.LeftAlone, line)
@@ -408,26 +436,75 @@ func costUpdates(list []listCost, have []domain.ProviderCostRate) CostUpdates {
 
 // saveListCostsTx saves the costs of the prices on the caller's
 // transaction, by the rule the preview lists them with: a missing cost is
-// added, a cost that is still the list's takes the list's rate, and a
-// person's is left alone. It returns the ids of the costs it wrote.
+// added, a cost that is still the list's takes the list's rate, a cost
+// already at the list's rate is recorded as the list's, and a person's is
+// left alone. It returns the ids of the costs it wrote.
 func (s *Service) saveListCostsTx(ctx context.Context, tx *sql.Tx, tenantID string, prices []domain.RecipePrice) ([]string, error) {
 	have, err := s.costs.ProviderCostRatesTx(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
-	var ids []string
-	for _, line := range costUpdates(listCosts(prices), have).Changes {
+	w, err := s.writeCostsTx(ctx, tx, tenantID, costUpdates(listCosts(prices), have), false)
+	if err != nil {
+		return nil, err
+	}
+	ids := slices.Clone(w.added)
+	for _, r := range w.rewritten {
+		ids = append(ids, r.saved.ID)
+	}
+	return append(ids, w.marked...), nil
+}
+
+// costWrites are the costs writeCostsTx wrote, by how.
+type costWrites struct {
+	added     []string // ids of costs the account lacked
+	rewritten []costRewrite
+	marked    []string // ids of costs whose rate is now recorded as the list's
+}
+
+// costRewrite is a cost that took the list's new rate.
+type costRewrite struct {
+	saved  domain.ProviderCostRate
+	before decimal.Decimal
+}
+
+// writeCostsTx writes the cost lines on the caller's transaction: each
+// change takes the list's rate, and each follows_list cost has its rate
+// recorded as the list's. A person may save a cost after the caller read
+// the costs; the cost store's guard then leaves it alone, and writeCostsTx
+// skips it, or refuses with price_list_changed when strict.
+func (s *Service) writeCostsTx(ctx context.Context, tx *sql.Tx, tenantID string, costs CostUpdates, strict bool) (costWrites, error) {
+	var out costWrites
+	for _, line := range costs.Changes {
 		saved, wrote, err := s.costs.SaveListCostTx(ctx, tx, tenantID, domain.ProviderCostRate{
 			Provider: line.Provider, Model: line.Model, TokenType: line.TokenType, UnitCostCents: line.ListUnitCostCents,
 		})
-		if err != nil {
-			return nil, err
-		}
-		if wrote {
-			ids = append(ids, saved.ID)
+		switch {
+		case err != nil:
+			return costWrites{}, err
+		case !wrote && strict:
+			return costWrites{}, errPriceListChanged()
+		case !wrote:
+		case line.UnitCostCents == nil:
+			out.added = append(out.added, saved.ID)
+		default:
+			out.rewritten = append(out.rewritten, costRewrite{saved: saved, before: *line.UnitCostCents})
 		}
 	}
-	return ids, nil
+	for _, line := range costs.FollowsList {
+		marked, ok, err := s.costs.MarkListCostTx(ctx, tx, domain.ProviderCostRate{
+			Provider: line.Provider, Model: line.Model, TokenType: line.TokenType, UnitCostCents: line.ListUnitCostCents,
+		})
+		switch {
+		case err != nil:
+			return costWrites{}, err
+		case !ok && strict:
+			return costWrites{}, errPriceListChanged()
+		case ok:
+			out.marked = append(out.marked, marked.ID)
+		}
+	}
+	return out, nil
 }
 
 // identityKey is a price's identity on a plan: its meter and labels.

@@ -3909,8 +3909,9 @@ components:
       description: >-
         The answer to `POST /v1/plans/{id}/update-prices/preview`: what
         updating the plan from its price list would change, and what it
-        would leave alone. Nothing is written.
-      required: [plan_id, from, to, markup_percent_from, markup_percent, providers_from, providers, effective, prices, costs, fingerprint]
+        would leave alone. `POST /v1/plans/{id}/update-prices` answers it
+        too, as what it wrote.
+      required: [plan_id, from, to, markup_percent_from, markup_percent, providers_from, providers, effective, prices, costs, up_to_date, fingerprint]
       properties:
         plan_id:
           type: string
@@ -3952,7 +3953,7 @@ components:
             the plan lacks, and the plan's prices the list wrote and no
             longer has. A removed price, and a price of a provider not
             compared, are listed whatever their rate.
-          required: [changes, left_alone]
+          required: [changes, left_alone, follows_list]
           properties:
             changes:
               type: array
@@ -3982,10 +3983,20 @@ components:
                   `price_conflict`).
               items:
                 $ref: "#/components/schemas/UpdatePricesPriceLine"
+            follows_list:
+              type: array
+              description: |
+                The prices already at the list's rate whose record does not
+                say the list wrote that rate, such as a price you edited and
+                then typed back to the listed amount (`follows_list`). The
+                update records the rate as the list's, so the next list
+                change updates the price. No rate changes.
+              items:
+                $ref: "#/components/schemas/UpdatePricesPriceLine"
         costs:
           type: object
           description: The account's provider costs that differ from the list's, for the providers compared.
-          required: [changes, left_alone]
+          required: [changes, left_alone, follows_list]
           properties:
             changes:
               type: array
@@ -4003,11 +4014,27 @@ components:
                 last wrote; `set_by_hand`, the list never wrote this cost.
               items:
                 $ref: "#/components/schemas/UpdatePricesCostLine"
+            follows_list:
+              type: array
+              description: |
+                The costs already at the list's rate that the list did not
+                write, such as one you typed at the listed amount
+                (`follows_list`). The update records the rate as the list's,
+                so the next list change updates the cost. No rate changes.
+              items:
+                $ref: "#/components/schemas/UpdatePricesCostLine"
+        up_to_date:
+          type: boolean
+          description: |
+            `true` when updating would write nothing: no line in `changes`
+            or `follows_list`, and `from`, `markup_percent` and `providers`
+            are the plan's.
         fingerprint:
           type: string
           description: |
             A SHA-256 hash, in hex, of everything else in this answer. It
-            changes when anything listed changes.
+            changes when anything listed changes. Send it to
+            `POST /v1/plans/{id}/update-prices` to make this update.
     PriceListVersion:
       type: object
       description: A price list at one version.
@@ -4026,7 +4053,7 @@ components:
       properties:
         kind:
           type: string
-          enum: [add, rate, edited, set_by_hand, removed, gone_from_list, provider_not_taken, ties]
+          enum: [add, rate, edited, set_by_hand, removed, gone_from_list, provider_not_taken, ties, follows_list]
           description: What the update does to the price, or why it leaves it alone (see `prices` in UpdatePricesPreview).
         price_id:
           type: string
@@ -4059,7 +4086,7 @@ components:
       properties:
         kind:
           type: string
-          enum: [add, rate, edited, set_by_hand]
+          enum: [add, rate, edited, set_by_hand, follows_list]
           description: What the update does to the cost, or why it leaves it alone (see `costs` in UpdatePricesPreview).
         provider:
           type: string
@@ -14022,6 +14049,158 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /v1/plans/{id}/update-prices:
+    post:
+      tags: [Plans]
+      summary: Update a plan from its price list
+      description: |
+        Makes the update a preview listed: send the preview's
+        `fingerprint`, with the `markup_percent` and `providers` it was
+        made with. Each line in `changes` is written, each `follows_list`
+        line is recorded as the list's, and the plan takes the list's
+        version, markup and providers. What the preview leaves alone stays
+        as it is. You never send a price.
+
+        The update works the preview out again while it holds the plan.
+        When anything moved since your preview, such as a price, a provider
+        cost, the plan's record or the list, it writes nothing and answers
+        `409` `price_list_changed`: preview again. With nothing to change
+        (`up_to_date`), it writes nothing.
+
+        The price changes count as prices edited by hand do (`effective`),
+        all from one instant. Each price written gets the audit row a hand
+        edit gets. A provider cost that takes a new rate gets its own row,
+        with the rate before. The plan gets one row that names the prices
+        written, the costs added and the lines recorded as the list's.
+      operationId: updatePlanPrices
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fingerprint]
+              properties:
+                markup_percent:
+                  description: |
+                    The markup the preview was made at: a number, or a
+                    string holding one. Left out, the plan's own.
+                  oneOf:
+                    - type: number
+                    - type: string
+                providers:
+                  type: array
+                  items:
+                    type: string
+                  description: The providers the preview was made with. Left out, the plan's own.
+                fingerprint:
+                  type: string
+                  description: The `fingerprint` of the preview you are making.
+            example:
+              markup_percent: 30
+              fingerprint: 9f2c4a1e6b8d0f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a
+      responses:
+        "200":
+          description: The update was made, or there was nothing to change. The answer is the preview the update made, worked out again under the plan's lock.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpdatePricesPreview"
+              example:
+                plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
+                from:
+                  key: ai_models
+                  version: 1.0.0
+                to:
+                  key: ai_models
+                  version: 1.0.0
+                markup_percent_from: "0"
+                markup_percent: "30"
+                providers_from: [anthropic]
+                providers: [anthropic]
+                effective: now
+                prices:
+                  changes:
+                    - kind: rate
+                      price_id: hc_prc_dajr672q3gpgqfoq5c2a
+                      meter_id: hc_mtr_dajr122q3gpgqfoq5c10
+                      provider: anthropic
+                      dimension_match:
+                        model: claude-opus-4.5
+                        token_type: input
+                      unit_amount_cents: "0.0005"
+                      list_unit_amount_cents: "0.00065"
+                  left_alone: []
+                  follows_list: []
+                costs:
+                  changes: []
+                  left_alone: []
+                  follows_list: []
+                up_to_date: false
+                fingerprint: 9f2c4a1e6b8d0f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: No such plan.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: invalid_request_error
+                  code: not_found
+                  message: plan not found
+                  request_id: req_dbjg652q3gpgqfoq5cd0
+        "409":
+          description: |
+            `price_list_changed`: the preview no longer holds, and nothing
+            was written; preview again. `plan_not_from_price_list`: no price
+            list made the plan, or the list that made it is not in this
+            release.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: invalid_request_error
+                  code: price_list_changed
+                  message: The plan's prices, the account's provider costs or the price list changed after this preview. Preview again, then update.
+                  request_id: req_dbjg652q3gpgqfoq5cd0
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "422":
+          description: |
+            `fingerprint` is missing, the markup is not a number from 0 to
+            1000 or makes a price the plan cannot hold, a provider is not
+            one of the list's, or the body has an unknown field
+            (`validation_error`, `param` names the field).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: invalid_request_error
+                  code: validation_error
+                  message: send the fingerprint of the preview you are applying
+                  request_id: req_dbjg652q3gpgqfoq5cd0
+                  param: fingerprint
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /v1/plans/{id}/update-prices/preview:
     post:
       tags: [Plans]
@@ -14036,7 +14215,9 @@ paths:
         for it. Prices are matched by meter and `dimension_match`. A price
         you edited, added, removed or that ties with yours is listed and left
         alone, as is one the list no longer has. A price change counts as a
-        price edited by hand does (`effective`).
+        price edited by hand does (`effective`). A price at the list's rate
+        counts as the list's, typed by hand or not: updating records it so
+        (`follows_list`), and the next list change updates it.
 
         Provider costs are compared the same way: for each model and token
         type of the providers compared, the list's rate without the markup,
@@ -14139,6 +14320,7 @@ paths:
                         token_type: output
                       unit_amount_cents: "0.002"
                       list_unit_amount_cents: "0.00325"
+                  follows_list: []
                 costs:
                   changes:
                     - kind: add
@@ -14153,6 +14335,8 @@ paths:
                       token_type: output
                       unit_cost_cents: "0.002"
                       list_unit_cost_cents: "0.0025"
+                  follows_list: []
+                up_to_date: false
                 fingerprint: 9f2c4a1e6b8d0f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a
         "400":
           $ref: "#/components/responses/InvalidBody"

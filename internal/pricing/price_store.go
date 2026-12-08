@@ -341,18 +341,66 @@ func (s *PostgresStore) WritePrice(ctx context.Context, tenantID, planID string,
 		}
 		return PriceWrite{}, err
 	}
-	used, err := planUsedTx(ctx, tx, planID)
+	out, err := s.WritePricesLockedTx(ctx, tx, tenantID, planID, []PriceChange{ch}, emit)
 	if err != nil {
 		return PriceWrite{}, err
 	}
+	if err := tx.Commit(); err != nil {
+		return PriceWrite{}, err
+	}
+	return out[0], nil
+}
 
+// WritePricesLockedTx applies the changes in order on tx, which holds the
+// plan's lock (lockPlanTx), and runs emit after each. On a used plan every
+// version it writes takes effect at one instant, read once after the lock,
+// so the changes apply together.
+func (s *PostgresStore) WritePricesLockedTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, changes []PriceChange, emit func(tx *sql.Tx, r PriceWrite) error) ([]PriceWrite, error) {
+	if len(changes) == 0 {
+		return nil, nil
+	}
+	used, err := planUsedTx(ctx, tx, planID)
+	if err != nil {
+		return nil, err
+	}
+	effective := EffectiveNow
+	var at *time.Time // nil: the plan was never used, so a version runs from the beginning of time
+	if used {
+		effective = EffectiveNextPeriod
+		t, err := nextVersionInstantTx(ctx, tx, planID)
+		if err != nil {
+			return nil, err
+		}
+		at = &t
+	} else if err := settleNeverUsedTx(ctx, tx, planID); err != nil {
+		return nil, err
+	}
+
+	out := make([]PriceWrite, 0, len(changes))
+	for _, ch := range changes {
+		w, err := s.writeOneTx(ctx, tx, tenantID, planID, at, ch)
+		if err != nil {
+			return nil, err
+		}
+		w.Effective = effective
+		if emit != nil {
+			if err := emit(tx, w); err != nil {
+				return nil, fmt.Errorf("audit emission: %w", err)
+			}
+		}
+		out = append(out, w)
+	}
+	return out, nil
+}
+
+// writeOneTx checks one change and writes its version, from `at` (nil: from
+// the beginning of time).
+func (s *PostgresStore) writeOneTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, at *time.Time, ch PriceChange) (PriceWrite, error) {
 	var (
 		target priceRow
-		out    = PriceWrite{Effective: EffectiveNow, Removed: ch.Op == PriceRemove}
+		out    = PriceWrite{Removed: ch.Op == PriceRemove}
+		err    error
 	)
-	if used {
-		out.Effective = EffectiveNextPeriod
-	}
 	switch ch.Op {
 	case PriceAdd:
 		target, out.ReAdded, err = s.addIdentityTx(ctx, tx, tenantID, planID, ch)
@@ -377,26 +425,13 @@ func (s *PostgresStore) WritePrice(ctx context.Context, tenantID, planID string,
 	if ch.Op == PriceRemove {
 		shape = target.price.PriceShape
 	}
-	if !used {
-		if err := settleNeverUsedTx(ctx, tx, planID); err != nil {
-			return PriceWrite{}, err
-		}
-	}
-	v, err := writeVersionTx(ctx, tx, tenantID, planID, target.price.ID, used, ch.Op == PriceRemove, ch.Shape)
+	v, err := writeVersionTx(ctx, tx, tenantID, target.price.ID, at, ch.Op == PriceRemove, ch.Shape)
 	if err != nil {
 		return PriceWrite{}, err
 	}
 	out.Price = target.price
 	out.Price.PriceShape = shape
 	out.Price.UpdatedAt = v.createdAt
-	if emit != nil {
-		if err := emit(tx, out); err != nil {
-			return PriceWrite{}, fmt.Errorf("audit emission: %w", err)
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return PriceWrite{}, err
-	}
 	return out, nil
 }
 
@@ -511,46 +546,47 @@ func settleNeverUsedTx(ctx context.Context, tx *sql.Tx, planID string) error {
 	return nil
 }
 
+// nextVersionInstantTx returns when a version written now on the used plan
+// takes effect. It reads clock_timestamp(), not now(): now() is the
+// transaction's start, so of two racing writes the one saved last could get
+// the earlier time and never apply. Read after the plan lock, and at least 1
+// microsecond after the plan's latest version, so versions on a plan take
+// effect in the order their writes commit (ADR-130 §7).
+func nextVersionInstantTx(ctx context.Context, tx *sql.Tx, planID string) (time.Time, error) {
+	var at time.Time
+	if err := tx.QueryRowContext(ctx, `
+		SELECT GREATEST(clock_timestamp(), COALESCE(MAX(v.valid_from), '-infinity') + interval '1 microsecond')
+		FROM plan_price_versions v JOIN plan_prices p ON p.id = v.price_id
+		WHERE p.plan_id = $1`, planID).Scan(&at); err != nil {
+		return time.Time{}, fmt.Errorf("read the time of plan %s's next price version: %w", planID, err)
+	}
+	return at, nil
+}
+
 // writtenVersion is the version a write appended or put in place.
 type writtenVersion struct {
 	id        string
-	validFrom time.Time
-	infinite  bool // valid_from is '-infinity': the plan was never used
 	createdAt time.Time
 }
 
-// writeVersionTx writes the price's next version. On a plan never used it
-// replaces the price's versions with one from the beginning of time; on a
-// used plan it appends one from now.
-func writeVersionTx(ctx context.Context, tx *sql.Tx, tenantID, planID, priceID string, used, removed bool, shape domain.PriceShape) (writtenVersion, error) {
+// writeVersionTx writes the price's next version. With at nil (a plan never
+// used) it replaces the price's versions with one from the beginning of
+// time; otherwise it appends one from at.
+func writeVersionTx(ctx context.Context, tx *sql.Tx, tenantID, priceID string, at *time.Time, removed bool, shape domain.PriceShape) (writtenVersion, error) {
 	v := writtenVersion{id: postgres.NewID("hc_ppv")}
-	if !used {
+	validFrom := any("-infinity")
+	if at == nil {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM plan_price_versions WHERE price_id = $1`, priceID); err != nil {
 			return writtenVersion{}, fmt.Errorf("replace versions of price %s: %w", priceID, err)
 		}
-		v.infinite = true
 	} else {
-		// clock_timestamp(), not now(): now() is the transaction's start, so
-		// of two racing writes the one saved last could get the earlier time
-		// and never apply. Read after the plan lock, and at least 1
-		// microsecond after the plan's latest version, so versions on a plan
-		// take effect in the order their writes commit (ADR-130 §7).
-		if err := tx.QueryRowContext(ctx, `
-			SELECT GREATEST(clock_timestamp(), COALESCE(MAX(v.valid_from), '-infinity') + interval '1 microsecond')
-			FROM plan_price_versions v JOIN plan_prices p ON p.id = v.price_id
-			WHERE p.plan_id = $1`, planID).Scan(&v.validFrom); err != nil {
-			return writtenVersion{}, fmt.Errorf("read the time of plan %s's next price version: %w", planID, err)
-		}
+		validFrom = *at
 	}
 
 	// A removal stores no rate.
 	var unit decimal.NullDecimal
 	if !removed {
 		unit = decimal.NullDecimal{Decimal: shape.UnitAmountCents, Valid: true}
-	}
-	validFrom := any(v.validFrom)
-	if v.infinite {
-		validFrom = "-infinity"
 	}
 	if err := tx.QueryRowContext(ctx, `
 		INSERT INTO plan_price_versions (id, tenant_id, price_id, valid_from, removed, unit_amount_cents)
@@ -593,7 +629,7 @@ func (s *PostgresStore) WritePricesTx(ctx context.Context, tx *sql.Tx, planID st
 		if err != nil {
 			return nil, err
 		}
-		v, err := writeVersionTx(ctx, tx, tenantID, planID, p.ID, false, false, ch.Shape)
+		v, err := writeVersionTx(ctx, tx, tenantID, p.ID, nil, false, ch.Shape)
 		if err != nil {
 			return nil, err
 		}
