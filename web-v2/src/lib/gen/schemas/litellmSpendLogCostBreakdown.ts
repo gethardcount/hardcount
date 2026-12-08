@@ -11,6 +11,7 @@
  *
  * OpenAPI spec version: 2026-04-07
  */
+import type { LitellmSpendLogCostBreakdownAdditionalCosts } from './litellmSpendLogCostBreakdownAdditionalCosts';
 
 /**
  * The provider's own cost, in dollars. When present, each event's
@@ -27,6 +28,15 @@
  * no `cache_creation_cost`, the input and cache-write events do.
  * With 1-hour cache writes the input and cache-write events always
  * do: LiteLLM prices `cache_creation_cost` at the 5-minute rate.
+ *
+ * With a `discount_percent` or a `margin_total_amount`, the parts
+ * (input, output, tool and additional costs) are checked against
+ * the totals. Parts that add up to `original_cost` are each taken
+ * times (1 − `discount_percent`). Parts that add up to
+ * `total_cost` with no margin are taken as they are. Parts that
+ * hold the margin, or with a discount add up to neither, leave
+ * every event of the call to the provider-costs table, as does a
+ * discount below 0 or above 1 or a value that is not a number.
  */
 export type LitellmSpendLogCostBreakdown = {
   /** The cost of the whole prompt, in dollars, cache reads and writes included. */
@@ -37,8 +47,16 @@ export type LitellmSpendLogCostBreakdown = {
   cache_read_cost?: number;
   /** LiteLLM's cost of the cache writes, in dollars, priced at the 5-minute rate. */
   cache_creation_cost?: number;
-  /** Accepted but not used. */
+  /** The cost of built-in tools, in dollars. Read only to check the parts. */
   tool_usage_cost?: number;
-  /** Accepted but not used. */
+  /** Other charges, in dollars, by name. Read only to check the parts. */
+  additional_costs?: LitellmSpendLogCostBreakdownAdditionalCosts;
+  /** The call's cost before LiteLLM's discount and margin, in dollars. */
+  original_cost?: number;
+  /** The provider discount LiteLLM took off the call (`cost_discount_config`), `0.2` for 20%. */
+  discount_percent?: number;
+  /** The margin LiteLLM added (`cost_margin_config`), in dollars. Never counted as a cost. */
+  margin_total_amount?: number;
+  /** What LiteLLM charges for the call, in dollars. Read only to check the parts. */
   total_cost?: number;
 };

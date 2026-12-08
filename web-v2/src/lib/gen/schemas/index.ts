@@ -300,6 +300,7 @@ export * from './listWebhookEvents200';
 export * from './listWebhookEventsParams';
 export * from './litellmSpendLog';
 export * from './litellmSpendLogCostBreakdown';
+export * from './litellmSpendLogCostBreakdownAdditionalCosts';
 export * from './litellmSpendLogMetadata';
 export * from './litellmSpendLogUsage';
 export * from './litellmSpendLogUsagePromptTokensDetails';
