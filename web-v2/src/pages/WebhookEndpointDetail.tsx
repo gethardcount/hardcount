@@ -18,6 +18,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { LoadError } from '@/components/LoadError'
+import { StaleNotice } from '@/components/StaleNotice'
 import { Callout } from '@/components/Callout'
 import {
   AlertDialog,
@@ -91,7 +92,6 @@ export default function WebhookEndpointDetailPage() {
     // refetch keeps the page honest.
     refetchInterval: 10_000,
   })
-  const error = endpointQuery.error ?? deliveriesError
   // Header numbers come from the SAME stats roll-up as the endpoints
   // table's band — all-time, completed-only denominator — so the page an
   // operator lands on can never contradict the band they clicked. The
@@ -105,6 +105,12 @@ export default function WebhookEndpointDetailPage() {
   })
 
   const endpoint = endpointQuery.data
+  // A read that never loaded shows its error in place of the page. A failed
+  // refresh keeps what is shown, under a StaleNotice: the page polls every
+  // 10 seconds, so one failed poll used to replace all of it.
+  const loadError = (!endpoint && endpointQuery.error) || (!data && deliveriesError) || null
+  const refreshError = !loadError && (endpointQuery.error ?? deliveriesError)
+  const retry = () => { void endpointQuery.refetch(); void refetch() }
   const pausedNotice = pausedEndpointNotice(endpoint?.active, endpoint?.events)
   const deliveries = data?.data ?? []
   const totalDeliveries = data?.total ?? 0
@@ -173,14 +179,15 @@ export default function WebhookEndpointDetailPage() {
         </Button>
       </div>
 
-      {error ? (
+      {loadError ? (
         <Card className="mt-3">
           <CardContent className="p-0">
-            <LoadError what="this endpoint" error={error} onRetry={() => { void endpointQuery.refetch(); void refetch() }} />
+            <LoadError what="this endpoint" error={loadError} onRetry={retry} />
           </CardContent>
         </Card>
       ) : (
         <>
+          {refreshError && <div className="mt-3"><StaleNotice what="this endpoint" onRetry={retry} /></div>}
           <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
             <span className="font-mono text-base text-foreground break-all">{endpoint?.url ?? '…'}</span>
             {endpoint && (
