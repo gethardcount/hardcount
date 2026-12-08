@@ -3,13 +3,13 @@ import { usePageTitle } from '@/hooks/usePageTitle'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, formatDateTime } from '@/lib/api'
 import { CustomerCombobox } from '@/components/CustomerCombobox'
-import { useTenantTimezone } from '@/hooks/useTenantTimezone'
+import { useTenantTimezone, useTenantToday } from '@/hooks/useTenantTimezone'
 import { RANGES, RANGE_KEYS, DEFAULT_RANGE, EXPORT_MAX_DAYS, parseDimensionFilter, parseRange, rangeCaption, windowQueryBounds, usageEmptyKind, usageExportWindow, needsAnyEventCheck } from '@/lib/usageRange'
 import type { Customer, Meter, UsageEvent, UsageEventsAggregate, UsageMeterTotal } from '@/lib/api'
 import { downloadServerCSV } from '@/lib/csv'
 import { formatQuantity, quantityWithUnit } from '@/lib/usageQuantity'
 import { usageNoneYet } from '@/lib/homeNotices'
-import { formatYMDInTZ, startOfDayInTZ, endOfDayInTZ } from '@/lib/dates'
+import { startOfDayInTZ, endOfDayInTZ } from '@/lib/dates'
 import { wallClockNow } from '@/lib/effectiveNow'
 import { showApiError } from '@/lib/formErrors'
 import { LoadError } from '@/components/LoadError'
@@ -73,14 +73,15 @@ export default function UsageEventsPage() {
   // Named activeWindow, not window — shadowing the DOM global in a React
   // component is a debugging trap waiting to happen.
   const tz = useTenantTimezone()
+  // The sparklines and the export end on today in the tenant zone when the
+  // window has no end date (fillDays). A "Last N days" window moves with it.
+  const today = useTenantToday()
   const bounds = useMemo(
     () => windowQueryBounds(range, { from: filterFrom, to: filterTo }, tz),
-    [range, filterFrom, filterTo, tz],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- today moves a "Last N days" window to the new day
+    [range, filterFrom, filterTo, tz, today],
   )
   const activeWindow = bounds.window
-  // The sparklines end on today in the tenant zone when the window has no
-  // end date (fillDays). Like the bounds, it is recomputed when tz changes.
-  const today = useMemo(() => formatYMDInTZ(new Date(wallClockNow()).toISOString(), tz), [tz])
   const { from: fromInstant, to: toInstant } = bounds
   const page = Math.max(1, parseInt(urlState.page) || 1)
   const [events, setEvents] = useState<UsageEvent[]>([])
@@ -294,6 +295,7 @@ export default function UsageEventsPage() {
         </div>
         <select
           value={filterMeter}
+          title={meters.find(m => m.id === filterMeter)?.name}
           onChange={(e) => setUrlState({ meter: e.target.value, page: '1' })}
           className="flex h-9 w-52 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
         >

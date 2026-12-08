@@ -552,6 +552,14 @@ func (h *exportsHandler) exportSubscriptions(w http.ResponseWriter, r *http.Requ
 
 // ---- Usage events ----
 
+// usageExportSpanTooLong reports whether from..to is longer than
+// usageExportMaxSpanDays days. It allows one hour more than that many 24-hour
+// days: a day with a daylight-saving change can last 25 hours, so 366 days in
+// the account's time zone can be 366 × 24 hours plus one.
+func usageExportSpanTooLong(from, to time.Time) bool {
+	return to.Sub(from) > usageExportMaxSpanDays*24*time.Hour+time.Hour
+}
+
 func (h *exportsHandler) exportUsageEvents(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 	if tenantID == "" {
@@ -568,7 +576,7 @@ func (h *exportsHandler) exportUsageEvents(w http.ResponseWriter, r *http.Reques
 		respond.BadRequest(w, r, "usage-events export requires `from` and `to` query params (RFC3339)")
 		return
 	}
-	if to.Sub(from) > usageExportMaxSpanDays*24*time.Hour {
+	if usageExportSpanTooLong(from, to) {
 		respond.BadRequest(w, r, fmt.Sprintf("date range exceeds %d days — split into multiple calls", usageExportMaxSpanDays))
 		return
 	}

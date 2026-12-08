@@ -5,7 +5,25 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
+
+// #1130: 366 days in New York that cross the fall-back to winter time last
+// 366 × 24 hours plus about one, and the export refused them.
+func TestUsageExportSpanTooLong_AllowsTheDaylightSavingHour(t *testing.T) {
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := time.Date(2025, 11, 1, 0, 0, 0, 0, ny)
+	to := time.Date(2026, 11, 1, 23, 59, 59, 0, ny) // 366 days, from and to included
+	if usageExportSpanTooLong(from, to) {
+		t.Errorf("366 days from %s to %s refused", from, to)
+	}
+	if !usageExportSpanTooLong(from, to.AddDate(0, 0, 1)) {
+		t.Error("367 days allowed")
+	}
+}
 
 // An export that fails mid-stream ends the file with an EXPORT_INCOMPLETE
 // record: its status is already 200, so the file is the only place a cut can
