@@ -9,7 +9,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// Each plan price falls in one line of the show, by its record and the
+// Each plan price falls in one line of the preview, by its record and the
 // list. The list's prices are at list rates in all and doubled (a markup of
 // 100%) in taken, which holds the Anthropic ones only.
 func TestPriceUpdates_SortsEachPrice(t *testing.T) {
@@ -41,7 +41,7 @@ func TestPriceUpdates_SortsEachPrice(t *testing.T) {
 		onPlan("pd", input("d"), "", true),                                            // written, then removed
 		onPlan("pe", input("e"), "0.002", false),                                      // edited to the list's rate: nothing differs
 		onPlan("pg", map[string]string{"model": "g", "region": "eu"}, "0.003", false), // ties with g
-		onPlan("ph", input("h"), "", true),                                            // added by hand, then removed
+		onPlan("ph", input("h"), "", true),                                            // added by hand, then removed: left alone
 		onPlan("po", input("o"), "0.001", false),                                      // OpenAI, not taken
 		onPlan("px", input("x"), "0.001", false),                                      // written; the list no longer has it
 		onPlan("py", input("y"), "0.001", false),                                      // a person's, not in the list: not listed
@@ -56,10 +56,10 @@ func TestPriceUpdates_SortsEachPrice(t *testing.T) {
 		}
 		return out
 	}
-	if want := []string{"rate a pa ", "add f  ", "add h ph "}; !slices.Equal(lines(got.Changes), want) {
+	if want := []string{"rate a pa ", "add f  "}; !slices.Equal(lines(got.Changes), want) {
 		t.Errorf("changes = %q, want %q", lines(got.Changes), want)
 	}
-	if want := []string{"edited b pb ", "set_by_hand c pc ", "removed d pd ", "ties g  pg", "provider_not_taken o po ", "gone_from_list x px "}; !slices.Equal(lines(got.LeftAlone), want) {
+	if want := []string{"edited b pb ", "set_by_hand c pc ", "removed d pd ", "ties g  pg", "removed h ph ", "provider_not_taken o po ", "gone_from_list x px "}; !slices.Equal(lines(got.LeftAlone), want) {
 		t.Errorf("left alone = %q, want %q", lines(got.LeftAlone), want)
 	}
 	if l := got.Changes[0]; !l.UnitAmountCents.Equal(d("0.001")) || !l.ListUnitAmountCents.Equal(d("0.002")) {

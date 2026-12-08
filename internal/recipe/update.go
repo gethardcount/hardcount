@@ -31,8 +31,8 @@ type CostWriter interface {
 	SaveListCostTx(ctx context.Context, tx *sql.Tx, tenantID string, c domain.ProviderCostRate) (domain.ProviderCostRate, bool, error)
 }
 
-// The kinds of a line in the show. A change is written by the update; a
-// line left alone is only listed.
+// The kinds of a line in the preview. A change is what updating the plan
+// would write; a line left alone is only listed.
 const (
 	// kindAdd: the list has a price or cost the plan or account lacks.
 	kindAdd = "add"
@@ -41,14 +41,16 @@ const (
 	kindRate = "rate"
 	// kindEdited: a person changed the rate the list last wrote.
 	kindEdited = "edited"
-	// kindSetByHand: the list never wrote this price or cost.
+	// kindSetByHand: no rate the list wrote is on record for this price or
+	// cost. A person set it, or an old plan's history did not show the
+	// rate (migration 00288).
 	kindSetByHand = "set_by_hand"
-	// kindRemoved: a person removed a price the list wrote.
+	// kindRemoved: a person removed this price.
 	kindRemoved = "removed"
 	// kindGoneFromList: the list wrote this price and no longer has it.
 	kindGoneFromList = "gone_from_list"
-	// kindProviderNotTaken: the price is the list's price of a provider the
-	// update does not take.
+	// kindProviderNotTaken: the price is the list's price of a provider not
+	// taken.
 	kindProviderNotTaken = "provider_not_taken"
 	// kindTies: adding the list's price would tie with another price of the
 	// plan (409 price_conflict on a hand add).
@@ -64,11 +66,11 @@ const (
 	costContextTier  = "prompt_up_to_100k"
 )
 
-// UpdateShow is the answer of POST /v1/plans/{id}/update-prices/preview:
+// UpdatePreview is the answer of POST /v1/plans/{id}/update-prices/preview:
 // what updating the plan from its price list would change, and what it
 // leaves alone. Prices are compared at the markup; costs are the list's
 // rates without it, in USD.
-type UpdateShow struct {
+type UpdatePreview struct {
 	PlanID string `json:"plan_id"`
 	// From is the list and version the plan last took, as its record names
 	// them: a plan made before ai_models names the list it was made from.
@@ -84,8 +86,8 @@ type UpdateShow struct {
 	Effective string       `json:"effective"`
 	Prices    PriceUpdates `json:"prices"`
 	Costs     CostUpdates  `json:"costs"`
-	// Fingerprint is a hash of everything above. The update compares it with
-	// the show it works out again, and refuses when they differ.
+	// Fingerprint is a hash of everything above: two previews with the same
+	// fingerprint list the same lines.
 	Fingerprint string `json:"fingerprint"`
 }
 
@@ -95,14 +97,14 @@ type ListVersion struct {
 	Version string `json:"version"`
 }
 
-// PriceUpdates are the plan's price lines: those the update writes, and
-// those it leaves alone.
+// PriceUpdates are the plan's price lines: those updating the plan would
+// write, and those it would leave alone.
 type PriceUpdates struct {
 	Changes   []PriceLine `json:"changes"`
 	LeftAlone []PriceLine `json:"left_alone"`
 }
 
-// PriceLine is one price of the show.
+// PriceLine is one price of the preview.
 type PriceLine struct {
 	Kind string `json:"kind"`
 	// PriceID is the plan's price, empty for a price the plan never had.
@@ -120,14 +122,14 @@ type PriceLine struct {
 	TiesWith string `json:"ties_with,omitempty"`
 }
 
-// CostUpdates are the account's provider cost lines: those the update
-// writes, and those it leaves alone.
+// CostUpdates are the account's provider cost lines: those updating the
+// plan would write, and those it would leave alone.
 type CostUpdates struct {
 	Changes   []CostLine `json:"changes"`
 	LeftAlone []CostLine `json:"left_alone"`
 }
 
-// CostLine is one provider cost of the show, in US cents per token.
+// CostLine is one provider cost of the preview, in US cents per token.
 type CostLine struct {
 	Kind      string `json:"kind"`
 	Provider  string `json:"provider"`
@@ -138,7 +140,7 @@ type CostLine struct {
 	ListUnitCostCents decimal.Decimal  `json:"list_unit_cost_cents"`
 }
 
-// UpdateOptions are a show's choices. A choice left unset takes the plan's
+// UpdateOptions are a preview's choices. A choice left unset takes the plan's
 // own, from its record.
 type UpdateOptions struct {
 	MarkupPercent *decimal.Decimal
@@ -146,36 +148,35 @@ type UpdateOptions struct {
 	Providers []string
 }
 
-// ShowUpdate works out what updating the plan from its price list would
+// PreviewUpdate works out what updating the plan from its price list would
 // change, and writes nothing.
-func (s *Service) ShowUpdate(ctx context.Context, tenantID, planID string, opts UpdateOptions) (UpdateShow, error) {
+func (s *Service) PreviewUpdate(ctx context.Context, tenantID, planID string, opts UpdateOptions) (UpdatePreview, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
-		return UpdateShow{}, err
+		return UpdatePreview{}, err
 	}
 	defer postgres.Rollback(tx)
-	return s.showUpdateTx(ctx, tx, planID, opts)
+	return s.previewUpdateTx(ctx, tx, planID, opts)
 }
 
-// showUpdateTx is ShowUpdate on the caller's transaction, so the update can
-// work the show out again under its lock.
-func (s *Service) showUpdateTx(ctx context.Context, tx *sql.Tx, planID string, opts UpdateOptions) (UpdateShow, error) {
+// previewUpdateTx is PreviewUpdate on the caller's transaction.
+func (s *Service) previewUpdateTx(ctx context.Context, tx *sql.Tx, planID string, opts UpdateOptions) (UpdatePreview, error) {
 	if _, err := s.pricing.GetPlanTx(ctx, tx, planID); err != nil {
 		if errors.Is(err, errs.ErrNotFound) {
-			return UpdateShow{}, errs.NotFound("plan")
+			return UpdatePreview{}, errs.NotFound("plan")
 		}
-		return UpdateShow{}, err
+		return UpdatePreview{}, err
 	}
 	rec, err := s.store.GetPlanRecordTx(ctx, tx, planID)
 	if errors.Is(err, errs.ErrNotFound) {
-		return UpdateShow{}, errs.InvalidState("This plan was not made from a price list, so there is nothing to update it from. Change its prices on the plan's page.").WithCode(CodePlanNotFromPriceList)
+		return UpdatePreview{}, errs.InvalidState("This plan was not made from a price list, so there is nothing to update it from. Change its prices on the plan's page.").WithCode(CodePlanNotFromPriceList)
 	}
 	if err != nil {
-		return UpdateShow{}, err
+		return UpdatePreview{}, err
 	}
 	list, ok := s.registry.ListFor(rec.RecipeKey)
 	if !ok {
-		return UpdateShow{}, errs.InvalidState(fmt.Sprintf("This plan was made from the price list %s, which this release no longer has.", rec.RecipeKey)).WithCode(CodePlanNotFromPriceList)
+		return UpdatePreview{}, errs.InvalidState(fmt.Sprintf("This plan was made from the price list %s, which this release no longer has.", rec.RecipeKey)).WithCode(CodePlanNotFromPriceList)
 	}
 
 	markup := rec.MarkupPercent
@@ -183,46 +184,51 @@ func (s *Service) showUpdateTx(ctx context.Context, tx *sql.Tx, planID string, o
 		markup = *opts.MarkupPercent
 	}
 	if markup.IsNegative() || markup.GreaterThan(maxMarkupPercent) {
-		return UpdateShow{}, errs.Invalid(markupKey, fmt.Sprintf("must be from 0 to %s", maxMarkupPercent))
+		return UpdatePreview{}, errs.Invalid(markupKey, fmt.Sprintf("must be from 0 to %s", maxMarkupPercent))
 	}
 	providers := rec.Providers
 	if opts.Providers != nil {
 		if len(opts.Providers) == 0 {
-			return UpdateShow{}, errs.Invalid("providers", "name at least one provider, or leave providers out to keep the plan's")
+			return UpdatePreview{}, errs.Invalid("providers", "name at least one provider, or leave providers out to keep the plan's")
 		}
 		providers = opts.Providers
 	}
 	chosen, err := chooseProviders(list, providers)
 	if err != nil {
-		return UpdateShow{}, errs.Invalid("providers", err.Error())
+		return UpdatePreview{}, errs.Invalid("providers", err.Error())
 	}
 	listPrices, err := markUp(chosen.Plans[0].Prices, markup)
 	if err != nil {
-		return UpdateShow{}, errs.Invalid(markupKey, err.Error())
+		return UpdatePreview{}, errs.Invalid(markupKey, err.Error())
 	}
 
 	meterIDs := make(map[string]string, len(list.Meters))
 	for _, m := range list.Meters {
 		meter, err := s.pricing.GetMeterByEventNameTx(ctx, tx, m.EventName)
+		if errors.Is(err, errs.ErrNotFound) {
+			// The account lacks this meter: its prices match none of the
+			// plan's, so each is an add.
+			continue
+		}
 		if err != nil {
-			return UpdateShow{}, fmt.Errorf("meter %q of list %s: %w", m.EventName, list.Key, err)
+			return UpdatePreview{}, fmt.Errorf("meter %q of list %s: %w", m.EventName, list.Key, err)
 		}
 		meterIDs[m.EventName] = meter.ID
 	}
 	planPrices, err := s.pricing.LatestPricesTx(ctx, tx, planID)
 	if err != nil {
-		return UpdateShow{}, err
+		return UpdatePreview{}, err
 	}
 	used, err := s.pricing.PlanUsedTx(ctx, tx, planID)
 	if err != nil {
-		return UpdateShow{}, err
+		return UpdatePreview{}, err
 	}
 	costs, err := s.costs.ProviderCostRatesTx(ctx, tx)
 	if err != nil {
-		return UpdateShow{}, err
+		return UpdatePreview{}, err
 	}
 
-	show := UpdateShow{
+	preview := UpdatePreview{
 		PlanID:            planID,
 		From:              ListVersion{Key: rec.RecipeKey, Version: rec.RecipeVersion},
 		To:                ListVersion{Key: list.Key, Version: list.Version},
@@ -235,20 +241,20 @@ func (s *Service) showUpdateTx(ctx context.Context, tx *sql.Tx, planID string, o
 		Costs:             costUpdates(listCosts(chosen.Plans[0].Prices), costs),
 	}
 	if used {
-		show.Effective = "next_period"
+		preview.Effective = "next_period"
 	}
-	show.Fingerprint, err = fingerprint(show)
+	preview.Fingerprint, err = fingerprint(preview)
 	if err != nil {
-		return UpdateShow{}, err
+		return UpdatePreview{}, err
 	}
-	return show, nil
+	return preview, nil
 }
 
-// CodePlanNotFromPriceList is the 409 code of an update on a plan no price
+// CodePlanNotFromPriceList is the 409 code of a preview of a plan no price
 // list made.
 const CodePlanNotFromPriceList = "plan_not_from_price_list"
 
-// priceUpdates sorts each price into a line of the show, in this order:
+// priceUpdates sorts each price into a line of the preview, in this order:
 // the list's prices in the list's order, then the prices the list wrote and
 // no longer has. all is every price of the list, at list rates; taken is
 // the prices of the providers taken, at the markup. A price the list has is
@@ -288,7 +294,7 @@ func priceUpdates(all, taken []domain.RecipePrice, meterIDs map[string]string, p
 		line.ListUnitAmountCents = ref(rate)
 		w, wrote := written[pp.ID]
 		switch {
-		case !has || (pp.Removed && !wrote):
+		case !has:
 			if tie := tiesWith(plan, line.MeterID, lp.DimensionMatch); tie != "" {
 				line.Kind, line.TiesWith = kindTies, tie
 				out.LeftAlone = append(out.LeftAlone, line)
@@ -365,7 +371,7 @@ func listCosts(prices []domain.RecipePrice) []listCost {
 	return out
 }
 
-// costUpdates sorts each of the list's costs into a line of the show,
+// costUpdates sorts each of the list's costs into a line of the preview,
 // against the account's costs. A cost is the list's when its rate equals
 // the rate the list last wrote; any other is a person's, and left alone.
 func costUpdates(list []listCost, have []domain.ProviderCostRate) CostUpdates {
@@ -401,7 +407,7 @@ func costUpdates(list []listCost, have []domain.ProviderCostRate) CostUpdates {
 }
 
 // saveListCostsTx saves the costs of the prices on the caller's
-// transaction, by the rule the show lists them with: a missing cost is
+// transaction, by the rule the preview lists them with: a missing cost is
 // added, a cost that is still the list's takes the list's rate, and a
 // person's is left alone. It returns the ids of the costs it wrote.
 func (s *Service) saveListCostsTx(ctx context.Context, tx *sql.Tx, tenantID string, prices []domain.RecipePrice) ([]string, error) {
@@ -434,13 +440,13 @@ func identityKey(meterID string, match map[string]string) string {
 	return b.String()
 }
 
-// fingerprint hashes the show without its fingerprint, with map keys in
-// order, so the same show always gives the same hash.
-func fingerprint(show UpdateShow) (string, error) {
-	show.Fingerprint = ""
-	b, err := json.Marshal(show, json.Deterministic(true))
+// fingerprint hashes the preview without its fingerprint, with map keys in
+// order, so the same preview always gives the same hash.
+func fingerprint(preview UpdatePreview) (string, error) {
+	preview.Fingerprint = ""
+	b, err := json.Marshal(preview, json.Deterministic(true))
 	if err != nil {
-		return "", fmt.Errorf("fingerprint the show: %w", err)
+		return "", fmt.Errorf("fingerprint the preview: %w", err)
 	}
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:]), nil

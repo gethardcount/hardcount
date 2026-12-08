@@ -14,7 +14,10 @@
 import type { UpdatePricesPriceLine } from './updatePricesPriceLine';
 
 /**
- * The plan's prices that differ from the list, or that the list wrote and no longer has.
+ * The prices whose rate differs from the list's, the list's prices
+ * the plan lacks, and the plan's prices the list wrote and no
+ * longer has. A removed price, and a price of a provider not
+ * compared, are listed whatever their rate.
  */
 export type UpdatePricesPreviewPrices = {
   /**
@@ -27,9 +30,11 @@ export type UpdatePricesPreviewPrices = {
      * The prices the update would leave as they are:
      * - `edited`: you changed the rate the list last wrote, and
      *   the list's rate differs;
-     * - `set_by_hand`: the list never wrote this price (you added
-     *   it), and the list's rate differs;
-     * - `removed`: you removed a price the list wrote;
+     * - `set_by_hand`: no rate the list wrote is on record for
+     *   this price (you added it, or the plan was made before
+     *   `ai_models` and its history did not show the rate), and
+     *   the list's rate differs;
+     * - `removed`: you removed this price;
      * - `gone_from_list`: the list wrote this price and no longer
      *   has it;
      * - `provider_not_taken`: the list's price of a provider not

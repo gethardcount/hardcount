@@ -5626,14 +5626,20 @@ export const getPreviewPlanPriceUpdateUrl = (id: string,) => {
  * in USD, under the provider's name (`anthropic`, `openai`). Claude
  * Haiku 5.5 takes its price for prompts up to 100,000 tokens, since a
  * cost has no `context_tier`. A cost you set or changed is left alone.
- * With those costs, the margin report shows a margin of
- * markup ÷ (100 + markup): a markup of 30 reads as 23.08%. That needs
- * no cost typed only for calls made directly to Anthropic or OpenAI on
- * a USD plan: calls through Bedrock, Vertex AI or Azure carry another
- * provider name and get no cost from the list, so the report hides its
- * headline margin until you save their costs. A plan in EUR or GBP
- * takes the list's USD figures as amounts in its own currency, and the
- * report shows its headline margin on a USD plan only.
+ *
+ * With those costs, and no cost of your own, the margin report reads
+ * close to markup ÷ (100 + markup): a markup of 30 reads as 23.08%
+ * (`margin_bps` 2308). This holds for calls made directly to Anthropic
+ * or OpenAI, on a USD plan:
+ * - A call through Bedrock, Vertex AI or Azure carries another
+ *   provider name, so the list's costs do not cover it. Unless
+ *   LiteLLM sends its own cost for the call, the report hides its
+ *   headline margin until you save costs for that provider.
+ * - A Claude Haiku 5.5 call whose prompt is over 100,000 tokens is
+ *   costed at the rate for shorter prompts, so its margin reads high.
+ * - A plan in EUR or GBP takes the list's USD figures as amounts in
+ *   its own currency. The report shows a headline margin on USD plans
+ *   only.
  * @summary Preview updating a plan from its price list
  */
 export const previewPlanPriceUpdate = async (id: string,

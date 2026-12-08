@@ -173,6 +173,62 @@ func TestService_Instantiate_AtomicityRollback(t *testing.T) {
 	}
 }
 
+// typingCostWriter is the real cost store, except that a person saves a
+// cost on another connection after the install reads the account's costs
+// and before it writes any.
+type typingCostWriter struct {
+	CostWriter
+	typeCost func()
+	typed    bool
+}
+
+func (w *typingCostWriter) ProviderCostRatesTx(ctx context.Context, tx *sql.Tx) ([]domain.ProviderCostRate, error) {
+	have, err := w.CostWriter.ProviderCostRatesTx(ctx, tx)
+	if !w.typed {
+		w.typed = true
+		w.typeCost()
+	}
+	return have, err
+}
+
+// A cost a person saves while the install runs, after the install read the
+// costs, keeps the person's rate: the install's write skips a cost whose
+// rate is not the one a list wrote.
+func TestService_Instantiate_KeepsACostSavedDuringTheInstall(t *testing.T) {
+	f := newRecipeFixture(t)
+	tenantID := testutil.CreateTestTenant(t, f.db, "cost saved during install")
+	ctx := postgres.WithLivemode(context.Background(), false)
+	registry, err := Load()
+	if err != nil {
+		t.Fatalf("load registry: %v", err)
+	}
+	typing := &typingCostWriter{CostWriter: f.costs, typeCost: func() {
+		if _, err := f.costs.UpsertProviderCostRate(ctx, tenantID, domain.ProviderCostRate{
+			Provider: "anthropic", Model: "claude-opus-4.5", TokenType: "output", UnitCostCents: decimal.RequireFromString("0.002"),
+		}); err != nil {
+			t.Fatalf("save the person's cost: %v", err)
+		}
+	}}
+	svc := NewService(f.db, NewPostgresStore(f.db), registry, f.pricingSvc, typing)
+	if _, err := svc.Instantiate(ctx, tenantID, "ai_models", nil, InstantiateOptions{}); err != nil {
+		t.Fatalf("instantiate: %v", err)
+	}
+
+	rates, err := f.costs.ListProviderCostRates(ctx, tenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := "none"
+	for _, r := range rates {
+		if r.Provider == "anthropic" && r.Model == "claude-opus-4.5" && r.TokenType == "output" {
+			got = r.UnitCostCents.String()
+		}
+	}
+	if got != "0.002" {
+		t.Errorf("the person's opus-4.5 output cost is %s after the install, want 0.002", got)
+	}
+}
+
 // TestService_Instantiate_RLSIsolation installs ai_models for tenant
 // A and verifies tenant B sees no instance — both via the recipe store
 // (GetByKey returns ErrNotFound) and via ListRecipes (Instantiated is nil

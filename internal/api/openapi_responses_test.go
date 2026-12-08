@@ -83,7 +83,7 @@ var responseTypes = map[string][]any{
 	"RecipeInstance":              {domain.RecipeInstance{}},
 	"RecipeListItem":              {recipe.RecipeListItem{}},
 	"RecipePreviewResult":         {recipe.PreviewResult{}},
-	"UpdatePricesPreview":         {recipe.UpdateShow{}},
+	"UpdatePricesPreview":         {recipe.UpdatePreview{}},
 	"PriceListVersion":            {recipe.ListVersion{}},
 	"UpdatePricesPriceLine":       {recipe.PriceLine{}},
 	"UpdatePricesCostLine":        {recipe.CostLine{}},

@@ -61,7 +61,7 @@ func (h *Handler) Routes() chi.Router {
 //	POST /preview — what updating the plan from its price list would change
 func (h *Handler) PlanRoutes() chi.Router {
 	r := chi.NewRouter()
-	r.Post("/preview", h.showUpdate)
+	r.Post("/preview", h.previewUpdate)
 	return r
 }
 
@@ -212,7 +212,7 @@ type UpdatePricesRequest struct {
 	Providers     []string       `json:"providers"`
 }
 
-func (h *Handler) showUpdate(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) previewUpdate(w http.ResponseWriter, r *http.Request) {
 	// It writes nothing: the declaration keeps the audit-coverage detector
 	// from reporting this POST's 200 as a change with no audit row.
 	audit.MarkSkip(r.Context())
@@ -225,7 +225,7 @@ func (h *Handler) showUpdate(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "plan")
 		return
 	}
-	show, err := h.svc.ShowUpdate(r.Context(), auth.TenantID(r.Context()), chi.URLParam(r, "id"), UpdateOptions{
+	preview, err := h.svc.PreviewUpdate(r.Context(), auth.TenantID(r.Context()), chi.URLParam(r, "id"), UpdateOptions{
 		MarkupPercent: markup,
 		Providers:     req.Providers,
 	})
@@ -233,7 +233,7 @@ func (h *Handler) showUpdate(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "plan")
 		return
 	}
-	respond.JSON(w, r, http.StatusOK, show)
+	respond.JSON(w, r, http.StatusOK, preview)
 }
 
 // readMarkup reads markup_percent exactly, from a JSON number or a string,

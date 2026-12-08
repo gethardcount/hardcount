@@ -63,17 +63,17 @@ func TestUpdatePricesPreview(t *testing.T) {
 	}
 
 	path := "/v1/plans/" + planID + "/update-prices/preview"
-	preview := func(body any) recipe.UpdateShow {
+	preview := func(body any) recipe.UpdatePreview {
 		t.Helper()
 		code, raw := r.do(http.MethodPost, path, at, body)
 		if code != http.StatusOK {
 			t.Fatalf("preview %v: %d %s", body, code, raw)
 		}
-		var show recipe.UpdateShow
-		if err := json.Unmarshal(raw, &show); err != nil {
+		var p recipe.UpdatePreview
+		if err := json.Unmarshal(raw, &p); err != nil {
 			t.Fatal(err)
 		}
-		return show
+		return p
 	}
 	kinds := func(lines []recipe.PriceLine) map[string]int {
 		out := map[string]int{}
@@ -93,7 +93,7 @@ func TestUpdatePricesPreview(t *testing.T) {
 	fresh := preview(nil)
 	if fresh.From != fresh.To || fresh.To != (recipe.ListVersion{Key: "ai_models", Version: list.Version}) || fresh.Effective != "now" ||
 		len(fresh.Prices.Changes)+len(fresh.Prices.LeftAlone)+len(fresh.Costs.Changes) != 0 {
-		t.Errorf("show after the install: %+v, want ai_models %s on both sides, now, and no price or cost change", fresh, list.Version)
+		t.Errorf("preview after the install: %+v, want ai_models %s on both sides, now, and no price or cost change", fresh, list.Version)
 	}
 	if c := fresh.Costs.LeftAlone; len(c) != 1 || c[0].Kind != "set_by_hand" || c[0].Model != "claude-opus-4.5" || !c[0].ListUnitCostCents.Equal(decimal.RequireFromString("0.0025")) {
 		t.Errorf("costs left alone = %+v, want the typed opus-4.5 output cost beside the list's 0.0025", c)
@@ -155,11 +155,11 @@ func TestUpdatePricesPreview(t *testing.T) {
 	}
 
 	// A plan anthropic_style made names that list in its record (the 00288
-	// backfill); the show says it comes from there.
+	// backfill); the preview says it comes from there.
 	r.exec(`UPDATE recipe_plans SET recipe_key = 'anthropic_style', recipe_version = '11.0.0' WHERE plan_id = $1`, planID)
 	old := preview(nil)
 	if old.From != (recipe.ListVersion{Key: "anthropic_style", Version: "11.0.0"}) || old.To.Key != "ai_models" {
-		t.Errorf("an old plan's show goes from %+v to %+v, want anthropic_style 11.0.0 to ai_models", old.From, old.To)
+		t.Errorf("an old plan's preview goes from %+v to %+v, want anthropic_style 11.0.0 to ai_models", old.From, old.To)
 	}
 	if n := writes(); n != before {
 		t.Errorf("rows after the previews: %d, want %d: a preview writes nothing", n, before)

@@ -52,8 +52,8 @@ type AuditEmitter interface {
 }
 
 // Service is the orchestrator for the recipes feature. It answers "list
-// recipes", "preview", "instantiate" (idempotent apply) and the show of a
-// plan's update from its list. The entities a recipe creates (meters, plans
+// recipes", "preview", "instantiate" (idempotent apply) and the preview of
+// a plan's update from its list. The entities a recipe creates (meters, plans
 // and their prices) live in the pricing domain's store, and the provider
 // costs it saves in the usage domain's. This service carries one
 // transaction across those writes and the install record, so a recipe is
@@ -453,8 +453,8 @@ func (s *Service) Instantiate(
 	}
 
 	// Costs: the list's rates without the markup, for the providers taken,
-	// so the margin report has a cost for each priced call. A list holds one
-	// plan (parseRecipe).
+	// so the margin report has a cost for each direct Anthropic or OpenAI
+	// call. A list holds one plan (parseRecipe).
 	costIDs, err := s.saveListCostsTx(ctx, tx, tenantID, r.Plans[0].Prices)
 	if err != nil {
 		return domain.RecipeInstance{}, fmt.Errorf("provider costs: %w", err)

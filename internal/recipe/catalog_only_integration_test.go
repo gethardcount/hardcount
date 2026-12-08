@@ -10,9 +10,9 @@ import (
 )
 
 // TestService_Instantiate_TouchesOnlyTheCatalog: an install creates meters,
-// a plan and its prices, and nothing else (ADR-130 §15, approved 2026-10-23):
-// no webhook endpoint. The install record and its audit row name only
-// catalog objects.
+// a plan and its prices, and no webhook endpoint (ADR-130 §15, approved
+// 2026-10-23). Beside them it saves provider costs, which bill no one. The
+// install record names only catalog objects.
 func TestService_Instantiate_TouchesOnlyTheCatalog(t *testing.T) {
 	f := newRecipeFixture(t)
 	tenantID := testutil.CreateTestTenant(t, f.db, "catalog only")

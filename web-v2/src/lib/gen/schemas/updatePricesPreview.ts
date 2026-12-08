@@ -44,7 +44,12 @@ export interface UpdatePricesPreview {
      * a used one, as for a price edited by hand.
      */
   effective: UpdatePricesPreviewEffective;
-  /** The plan's prices that differ from the list, or that the list wrote and no longer has. */
+  /**
+     * The prices whose rate differs from the list's, the list's prices
+     * the plan lacks, and the plan's prices the list wrote and no
+     * longer has. A removed price, and a price of a provider not
+     * compared, are listed whatever their rate.
+     */
   prices: UpdatePricesPreviewPrices;
   /** The account's provider costs that differ from the list's, for the providers compared. */
   costs: UpdatePricesPreviewCosts;
