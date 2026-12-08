@@ -18,16 +18,18 @@ this page is the reference behind it.
 ## Ready-made recipes
 
 A recipe creates, in one call, a monthly plan and its
-prices: one for each model and kind of token. The prices bill the meter in the
-table below. If you have a meter with that event name, the recipe uses it.
-If not, the recipe creates it. It creates nothing else: set webhook
-endpoints under **Webhooks**. Each price is the provider's public list
-price plus the markup you set, if any. You can change any price later.
+prices: one for each model and kind of token. The built-in recipe,
+`ai_models`, has a price for each model in the table below, by provider.
+Its prices bill the `tokens` meter. If you have a meter with that event
+name, the recipe uses it. If not, the recipe creates it. It creates nothing
+else: set webhook endpoints under **Webhooks**. Each price is the
+provider's public list price plus the markup you set, if any. You can
+change any price later.
 
-| Recipe | Meter | Models it prices | Kinds of token (`token_type`) |
-|---|---|---|---|
-| `anthropic_style` | `tokens` | `claude-fable-5.2`, `claude-mythos-5.2`, `claude-fable-5.1`, `claude-mythos-5.1`, `claude-opus-5.5`, `claude-sonnet-5.5`, `claude-haiku-5.5` (two prices, by `context_tier`), `claude-fable-5`, `claude-mythos-5`, `claude-opus-5`, `claude-sonnet-5`, `claude-opus-4.8`, `claude-opus-4.7`, `claude-opus-4.6`, `claude-opus-4.5`, `claude-opus-4.1`, `claude-opus-4`, `claude-sonnet-4.6`, `claude-sonnet-4.5`, `claude-sonnet-4`, `claude-haiku-4.5`, `claude-3.5-sonnet`, `claude-3.5-haiku`, `claude-3-opus`, `claude-3-sonnet`, `claude-3-haiku` | `input`, `output`, `cache_read`, `cache_write_5m`, `cache_write_1h` |
-| `openai_style` | `tokens` | `gpt-5.6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.5`, `gpt-5.5-pro`, `gpt-5.4`, `gpt-5.4-pro`, `gpt-5.4-mini`, `gpt-5.4-nano`, `gpt-5.3-codex`, `gpt-5.1`, `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `gpt-4.1`, `gpt-4.1-mini`, `gpt-4.1-nano`, `gpt-4o`, `gpt-4o-mini`, `gpt-4-turbo`, `gpt-3.5-turbo`, `o1`, `o1-pro`, `o1-mini`, `o3`, `o3-pro`, `o3-mini`, `o4-mini`, `text-embedding-3-large`, `text-embedding-3-small`, `text-embedding-ada-002` | `input`, `output`, and `cache_read` where the model has it |
+| Provider (`providers`) | Models it prices | Kinds of token (`token_type`) |
+|---|---|---|
+| `anthropic` | `claude-fable-5.2`, `claude-mythos-5.2`, `claude-fable-5.1`, `claude-mythos-5.1`, `claude-opus-5.5`, `claude-sonnet-5.5`, `claude-haiku-5.5` (two prices, by `context_tier`), `claude-fable-5`, `claude-mythos-5`, `claude-opus-5`, `claude-sonnet-5`, `claude-opus-4.8`, `claude-opus-4.7`, `claude-opus-4.6`, `claude-opus-4.5`, `claude-opus-4.1`, `claude-opus-4`, `claude-sonnet-4.6`, `claude-sonnet-4.5`, `claude-sonnet-4`, `claude-haiku-4.5`, `claude-3.5-sonnet`, `claude-3.5-haiku`, `claude-3-opus`, `claude-3-sonnet`, `claude-3-haiku` | `input`, `output`, `cache_read`, `cache_write_5m`, `cache_write_1h` |
+| `openai` | `gpt-5.6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.5`, `gpt-5.5-pro`, `gpt-5.4`, `gpt-5.4-pro`, `gpt-5.4-mini`, `gpt-5.4-nano`, `gpt-5.3-codex`, `gpt-5.1`, `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `gpt-4.1`, `gpt-4.1-mini`, `gpt-4.1-nano`, `gpt-4o`, `gpt-4o-mini`, `gpt-4-turbo`, `gpt-3.5-turbo`, `o1`, `o1-pro`, `o1-mini`, `o3`, `o3-pro`, `o3-mini`, `o4-mini`, `text-embedding-3-large`, `text-embedding-3-small`, `text-embedding-ada-002` | `input`, `output`, and `cache_read` where the model has it |
 
 Send the model name exactly as the table shows it, in the `model`
 dimension. A LiteLLM proxy does this for you: Hardcount turns a name such as
@@ -65,31 +67,37 @@ dimension. A LiteLLM proxy does this for you: Hardcount turns a name such as
   later models; the recipe charges the same for both. Fast mode, US-only
   inference and batch prices are not applied.
 
-The two AI recipes share the `tokens` meter, so you can apply both. Each
-adds its own plan with its own prices, in the plan's currency. A customer
-has one plan at a time, so one customer cannot be on both plans: putting
-them on the second moves them off the first. To sell both
-providers' models to one customer, apply one recipe, then add the other
-provider's model prices to its plan.
+The plan gets every provider's prices unless you name the ones you want
+in `providers`: `["anthropic"]`, `["openai"]`, or both. With both, one
+customer on the plan can use both providers' models. A recipe applies once
+in each mode, so choose before you apply; to price the other provider's
+models later, add their prices to the plan
+([how](#price-a-model-a-recipe-does-not-cover)).
 
-To see the recipes, and to apply one with your own plan name:
+Earlier releases had a recipe for each provider, `anthropic_style` and
+`openai_style`. If you applied one, `ai_models` counts as applied: applying
+it returns that install and creates nothing
+([upgrading](upgrades.md#migration-00288-one-recipe-for-anthropic-and-openai)).
+
+To see the recipes, and to apply one for OpenAI's models with your own
+plan name:
 
 ```bash
 curl -s "$HARDCOUNT/v1/recipes" -H "Authorization: Bearer $HARDCOUNT_KEY" \
-  | jq -c '[.data[] | {key, name}]'
-curl -s -X POST "$HARDCOUNT/v1/recipes/openai_style/instantiate" \
+  | jq -c '[.data[] | {key, name, providers}]'
+curl -s -X POST "$HARDCOUNT/v1/recipes/ai_models/instantiate" \
   -H "Authorization: Bearer $HARDCOUNT_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"overrides": {"plan_name": "GPT API", "markup_percent": 30}}' \
+  -d '{"providers": ["openai"], "overrides": {"plan_name": "GPT API", "markup_percent": 30}}' \
   | jq -c '{recipe_key, plans: .created_objects.plan_ids}'
 ```
 
-**You see:** the two recipes, then the recipe you applied and its new
-plan:
+**You see:** the recipe and its providers, then the recipe you applied and
+its new plan:
 
 ```text
-[{"key":"anthropic_style","name":"Anthropic (Claude) token pricing"},{"key":"openai_style","name":"OpenAI (GPT) token pricing"}]
-{"recipe_key":"openai_style","plans":["hc_pln_…"]}
+[{"key":"ai_models","name":"AI models token pricing","providers":["anthropic","openai"]}]
+{"recipe_key":"ai_models","plans":["hc_pln_…"]}
 ```
 
 The overrides are `currency` (`USD`, `EUR` or `GBP`), `plan_name`,
@@ -97,11 +105,13 @@ The overrides are `currency` (`USD`, `EUR` or `GBP`), `plan_name`,
 
 - **`markup_percent` raises every price by that percentage:** 30 makes a
   $1.00 list price $1.30. It is from 0 to 1000, and 0 when left out. Send
-  a number or a string holding one, such as `30` or `"12.5"`.
+  a number or a string holding one, such as `30` or `"12.5"`. When the
+  list price is your cost, your margin is markup ÷ (100 + markup): 30
+  gives 23.1%, not 30%.
 - **Hardcount does not round a marked-up price.** A markup that would give
   a price more than 12 decimal places is refused with 422, naming the
   price. A markup with at most two decimal places, such as `12.5` or
-  `7.25`, fits every price of both recipes.
+  `7.25`, fits every price of the recipe.
 - **The markup counts only when the recipe writes the prices.** After
   that they are ordinary prices: you change one as any other, and the
   install record keeps the markup, as `"30"`.
@@ -230,7 +240,7 @@ proxy's own routes, and `claude-opus-4-9` on a pass-through route such as
 `/anthropic/v1/messages`. Price each name your traffic shows, as in [Price
 a model a recipe does not cover](#price-a-model-a-recipe-does-not-cover),
 with one price for each kind of token. This example adds the first name to
-the `anthropic_style` plan "AI API":
+the recipe's plan "AI API":
 
 ```bash
 # Your 100 newest plans. With more, add &offset=100 to look further.
@@ -261,7 +271,7 @@ one. To charge a name another rate,
 add a price with one more label than the recipe's price for the model:
 `model_raw` beside its labels. The price with more labels wins. This
 example charges Claude Opus 4.6 input tokens sent under that name $5.50
-per million, on the `anthropic_style` plan "AI API":
+per million, on the recipe's plan "AI API":
 
 ```bash
 # Your 100 newest plans. With more, add &offset=100 to look further.

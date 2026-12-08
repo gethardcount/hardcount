@@ -88,9 +88,11 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 // PreviewRequest is the POST /preview body. Overrides is open-ended JSON,
 // and the recipe's overridable schema limits its values. The service
 // validates it against the recipe before rendering. Each value is kept as
-// sent, for readOverrides.
+// sent, for readOverrides. Providers names the provider blocks to take;
+// none named takes them all.
 type PreviewRequest struct {
 	Overrides map[string]jsontext.Value `json:"overrides"`
+	Providers []string                  `json:"providers,omitempty"`
 }
 
 // readOverrides decodes the overrides for the service. A JSON number is
@@ -136,7 +138,7 @@ func (h *Handler) preview(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "recipe")
 		return
 	}
-	rec, err := h.svc.Preview(r.Context(), key, overrides)
+	rec, err := h.svc.Preview(r.Context(), key, req.Providers, overrides)
 	if err != nil {
 		respond.FromError(w, r, err, "recipe")
 		return
@@ -148,9 +150,12 @@ func (h *Handler) preview(w http.ResponseWriter, r *http.Request) {
 // (ADR-085). Posting an installed recipe again returns the existing
 // instance, so there is no force or overwrite option.
 // DefaultForNewCustomers gives the recipe's plan the default role.
+// Providers names the provider blocks whose prices the plan takes; none
+// named takes them all.
 type InstantiateRequest struct {
 	Overrides              map[string]jsontext.Value `json:"overrides"`
 	DefaultForNewCustomers bool                      `json:"default_for_new_customers,omitempty"`
+	Providers              []string                  `json:"providers,omitempty"`
 }
 
 func (h *Handler) instantiate(w http.ResponseWriter, r *http.Request) {
@@ -169,6 +174,7 @@ func (h *Handler) instantiate(w http.ResponseWriter, r *http.Request) {
 	inst, err := h.svc.Instantiate(r.Context(), c.TenantID, key, overrides, InstantiateOptions{
 		CreatedBy:              installer,
 		DefaultForNewCustomers: req.DefaultForNewCustomers,
+		Providers:              req.Providers,
 	})
 	if err != nil {
 		// Answers a lost deadlock or an ended lock wait with 409: taking the

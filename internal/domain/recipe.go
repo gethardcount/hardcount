@@ -2,6 +2,8 @@ package domain
 
 import (
 	"time"
+
+	"github.com/shopspring/decimal"
 )
 
 // RecipeInstance is the stored record of a recipe instantiated for a tenant.
@@ -22,6 +24,23 @@ type RecipeInstance struct {
 	CreatedObjects CreatedObjects `json:"created_objects"`
 	CreatedAt      time.Time      `json:"created_at"`
 	CreatedBy      string         `json:"created_by,omitempty"`
+}
+
+// RecipePlanRecord is a plan's record of the price list it follows
+// (recipe_plans): the list and version it last took, the markup, the
+// providers it takes, and the rate the list last wrote for each of its
+// prices. A plan price whose rate differs from the one written here was set
+// by a person, and a plan price with no entry is a person's too.
+type RecipePlanRecord struct {
+	PlanID        string
+	TenantID      string
+	RecipeKey     string
+	RecipeVersion string
+	MarkupPercent decimal.Decimal
+	Providers     []string
+	// WrittenRates maps a plan price id to the unit_amount_cents the list
+	// last wrote for it.
+	WrittenRates map[string]decimal.Decimal
 }
 
 // CreatedObjects is the per-role map of entity IDs a recipe apply produced.
@@ -49,6 +68,13 @@ type Recipe struct {
 	Summary     string           `json:"summary"`
 	Description string           `json:"description,omitempty"`
 	Overridable []RecipeOverride `json:"overridable"`
+	// Providers names the provider blocks of the recipe's plan, in file
+	// order. An install takes all of them unless it names some.
+	Providers []string `json:"providers"`
+	// Replaces names the lists this one took over. An install of one of
+	// them counts as an install of this one, and a plan made from one is
+	// updated from this one.
+	Replaces []string `json:"replaces,omitempty"`
 
 	Meters []RecipeMeter `json:"meters"`
 	Plans  []RecipePlan  `json:"plans"`
@@ -86,7 +112,9 @@ type RecipePlan struct {
 // on, the labels an event must carry, and its rate.
 type RecipePrice struct {
 	// Meter is the event_name of the recipe meter the price is on.
-	Meter          string            `json:"meter"`
+	Meter string `json:"meter"`
+	// Provider is the provider block the price sits in.
+	Provider       string            `json:"provider"`
 	DimensionMatch map[string]string `json:"dimension_match"`
 	PriceShape
 }

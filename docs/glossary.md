@@ -119,7 +119,7 @@ follows.
   are the meters it has a price for. A subscription has one plan.
   A plan's status is active or archived. [More](concepts/meters-and-prices.md)
 - **recipe**: A ready-made pricing setup that one API call applies. The
-  built-in ones are `anthropic_style` and `openai_style`. A recipe creates a plan with its prices, and each
+  built-in one is `ai_models`, with prices for Anthropic's and OpenAI's models. A recipe creates a plan with its prices, and each
   meter they bill that does not exist yet, and nothing else. Applying the same recipe again changes nothing. [More](guides/bill-for-ai-tokens.md)
 - **idempotency key**: A unique string that makes a retry safe: the same
   key means the same operation, so it takes effect once. The main kinds

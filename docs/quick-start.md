@@ -109,7 +109,7 @@ says what went wrong. So a finished run means each step below worked. The IDs (t
    **You see:** `✓ Hardcount is up at http://localhost:8080`
 
 2. **Load ready-made prices for Claude tokens.** One call applies the
-   `anthropic_style` recipe. It creates a meter named Tokens, a price for
+   `ai_models` recipe with Anthropic's prices. It creates a meter named Tokens, a price for
    each Claude model and each kind of token, and a monthly plan named
    "AI API". The kinds of token are input, output, cache
    read and cache write. The prices start at Anthropic's public list prices, which you can

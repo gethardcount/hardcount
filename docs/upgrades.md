@@ -124,6 +124,30 @@ are on the customer page. Home counts the customers whose billing is
 failing and opens them in the customer list, where the Subscriptions page
 had a **Billing failing** tab. A plan's page lists the customers on it.
 
+### Migration 00288: one recipe for Anthropic and OpenAI
+
+The recipes `anthropic_style` and `openai_style` are now one, `ai_models`,
+with a block of prices for each provider. When you apply it, you choose
+the providers: Anthropic, OpenAI or both. Nothing to do before you
+upgrade. The upgrade changes no plan, price or customer.
+
+- **If you applied one of the two,** **Pricing → Recipes** shows "AI
+  models token pricing" as installed, with that install's plan name,
+  currency and markup. Applying `ai_models` returns that install and
+  creates nothing.
+- **If you applied both,** you keep both plans, each with its own prices,
+  and each customer stays on their plan. **Pricing → Recipes** shows "AI
+  models token pricing" as installed, with the settings of the
+  `anthropic_style` install.
+
+Either way, `GET /v1/recipes/instances` lists each install under the key
+it was made with. A call to `/v1/recipes/anthropic_style/…` or
+`/v1/recipes/openai_style/…` answers `404`. Call
+`/v1/recipes/ai_models/…` instead, with `"providers": ["anthropic"]` or
+`["openai"]` for the prices the old recipe gave. The upgrade also notes,
+for each plan the two recipes made, the rate the recipe wrote for each
+price, read from the audit log; nothing you see changes.
+
 ### Migrations 00285 and 00286: the default plan for new customers
 
 A plan can be the one each new customer starts on

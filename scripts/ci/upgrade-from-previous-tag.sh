@@ -283,6 +283,22 @@ SUB_ID=$(post "$TEST_KEY" "/v1/subscriptions" "{\"code\": \"upgrade-real\", \"di
 post "$TEST_KEY" "/v1/usage-events" '{"event_name": "tokens", "external_customer_id": "upgrade-real", "quantity": "1000000", "idempotency_key": "upgrade-real-1", "dimensions": {"provider": "anthropic", "model": "claude-sonnet-4.5", "token_type": "input"}}' > /dev/null
 post "$TEST_KEY" "/v1/subscriptions/$SUB_ID/cancel" > /dev/null
 echo "$PREV_TAG billed a customer on no clock"
+# The demo's recipe plan, with one price changed through the previous
+# release's API. The plan's record, made by the upgrade (00288) or by a
+# release's install, must hold the rate the recipe wrote for each price it
+# made, so the changed price keeps the rate it had before the change. The
+# body is the price's own shape with a new rate: v0.12.0 needs its mode.
+read -r DEMO_PLAN DEMO_PRICES < <(api "$TEST_KEY" "/v1/recipes/instances" \
+  | jq -r '.data[0] | "\(.created_objects.plan_ids[0]) \(.created_objects.price_ids | length)"')
+CHANGED=$(for off in 0 100; do api "$TEST_KEY" "/v1/plans/$DEMO_PLAN/prices?limit=100&offset=$off" | jq -c '.data[]'; done \
+  | jq -sc 'map(select(.dimension_match == {"model": "claude-3-haiku", "token_type": "input"})) | .[0]')
+[ "$CHANGED" != null ] || fail "the demo's plan has no claude-3-haiku input price"
+CHANGED_ID=$(jq -r .id <<< "$CHANGED")
+WRITTEN=$(jq -r .unit_amount_cents <<< "$CHANGED")
+curl -sSf -X PATCH "$BASE/v1/plans/$DEMO_PLAN/prices/$CHANGED_ID" -H "Authorization: Bearer $TEST_KEY" \
+  -H 'Content-Type: application/json' -d "$(jq -c '{unit_amount_cents: "0.5"} + (if .mode then {mode} else {} end)' <<< "$CHANGED")" > /dev/null \
+  || fail "$PREV_TAG did not change the demo plan's claude-3-haiku input price"
+echo "$PREV_TAG changed a price of the demo's recipe plan"
 
 say "snapshot before the upgrade"
 snapshot before
@@ -337,6 +353,13 @@ while read -r mode id; do
   [ "$code" = 404 ] || fail "invoice $id was on a test clock and answers HTTP $code after the upgrade, want 404"
 done < "$OUT/clock-invoices.txt"
 echo "after: every invoice that was on a test clock is gone"
+
+say "the record of the demo's recipe plan"
+got=$(docker exec "$PG_NAME" psql -U hardcount -d hardcount -Atc \
+  "SELECT written_rates->>'$CHANGED_ID', (SELECT count(*) FROM jsonb_object_keys(written_rates)) FROM recipe_plans WHERE plan_id = '$DEMO_PLAN'")
+[ "$got" = "$WRITTEN|$DEMO_PRICES" ] \
+  || fail "the demo plan's record reads \"$got\", want the recipe's rate $WRITTEN for the changed price, and $DEMO_PRICES rates"
+echo "the record holds the rate the recipe wrote for each of the $DEMO_PRICES prices, the changed one too"
 
 say "HEAD on the upgraded database"
 while read -r key; do

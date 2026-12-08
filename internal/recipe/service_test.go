@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -54,6 +55,11 @@ func (m *memStore) CreateTx(_ context.Context, _ *sql.Tx, inst domain.RecipeInst
 	return inst, nil
 }
 
+// CreatePlanRecordTx is never reached: an install needs a real *sql.Tx.
+func (m *memStore) CreatePlanRecordTx(context.Context, *sql.Tx, domain.RecipePlanRecord) error {
+	return nil
+}
+
 // loadRegistry loads the embedded recipes for tests that need a real
 // rendered recipe graph. Failing here means the bundled YAML is broken —
 // surface it as a t.Fatal rather than masking with a nil registry.
@@ -69,15 +75,18 @@ func loadRegistry(t *testing.T) *Registry {
 func TestService_GetRecipe(t *testing.T) {
 	svc := NewService(nil, newMemStore(), loadRegistry(t), nil)
 
-	r, err := svc.GetRecipe("anthropic_style")
+	r, err := svc.GetRecipe("ai_models")
 	if err != nil {
 		t.Fatalf("GetRecipe: %v", err)
 	}
-	if r.Key != "anthropic_style" {
-		t.Errorf("Key: got %q, want anthropic_style", r.Key)
+	if r.Key != "ai_models" {
+		t.Errorf("Key: got %q, want ai_models", r.Key)
 	}
 	if len(r.Overridable) == 0 {
-		t.Error("expected overridable keys on anthropic_style")
+		t.Error("expected overridable keys on ai_models")
+	}
+	if !slices.Equal(r.Providers, []string{"anthropic", "openai"}) || !slices.Equal(r.Replaces, []string{"anthropic_style", "openai_style"}) {
+		t.Errorf("providers %v and replaces %v, want anthropic, openai and the two old lists", r.Providers, r.Replaces)
 	}
 
 	if _, err := svc.GetRecipe("does_not_exist"); !errors.Is(err, errs.ErrNotFound) {
@@ -88,7 +97,7 @@ func TestService_GetRecipe(t *testing.T) {
 func TestService_Preview_RendersTemplates(t *testing.T) {
 	svc := NewService(nil, newMemStore(), loadRegistry(t), nil)
 
-	rendered, err := svc.Preview(context.Background(), "anthropic_style", map[string]any{
+	rendered, err := svc.Preview(context.Background(), "ai_models", nil, map[string]any{
 		"currency":  "EUR",
 		"plan_code": "ai_eur",
 		"plan_name": "AI EUR",
@@ -96,8 +105,8 @@ func TestService_Preview_RendersTemplates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Preview: %v", err)
 	}
-	if rendered.Key != "anthropic_style" {
-		t.Errorf("Key: got %q, want anthropic_style", rendered.Key)
+	if rendered.Key != "ai_models" {
+		t.Errorf("Key: got %q, want ai_models", rendered.Key)
 	}
 	if len(rendered.Objects.Plans) != 1 {
 		t.Fatalf("expected 1 plan, got %d", len(rendered.Objects.Plans))
@@ -109,8 +118,8 @@ func TestService_Preview_RendersTemplates(t *testing.T) {
 		t.Errorf("plan.currency: got %q, want EUR", got)
 	}
 	// A price carries no currency: it takes its plan's (ADR-130 §11).
-	if len(rendered.Objects.Plans[0].Prices) != 135 {
-		t.Errorf("plan prices: got %d, want the recipe's 135", len(rendered.Objects.Plans[0].Prices))
+	if len(rendered.Objects.Plans[0].Prices) != 216 {
+		t.Errorf("plan prices: got %d, want the list's 216", len(rendered.Objects.Plans[0].Prices))
 	}
 	if rendered.Warnings == nil {
 		t.Error("Warnings must be non-nil so JSON serializes as [] not null")
@@ -119,7 +128,7 @@ func TestService_Preview_RendersTemplates(t *testing.T) {
 
 func TestService_Preview_UnknownRecipe(t *testing.T) {
 	svc := NewService(nil, newMemStore(), loadRegistry(t), nil)
-	if _, err := svc.Preview(context.Background(), "no_such_recipe", nil); !errors.Is(err, errs.ErrNotFound) {
+	if _, err := svc.Preview(context.Background(), "no_such_recipe", nil, nil); !errors.Is(err, errs.ErrNotFound) {
 		t.Fatalf("expected ErrNotFound, got %v", err)
 	}
 }
@@ -128,7 +137,7 @@ func TestService_Preview_RejectsBadOverride(t *testing.T) {
 	svc := NewService(nil, newMemStore(), loadRegistry(t), nil)
 
 	// "currency" enum is [USD, EUR, GBP]; "JPY" must fail.
-	_, err := svc.Preview(context.Background(), "anthropic_style", map[string]any{
+	_, err := svc.Preview(context.Background(), "ai_models", nil, map[string]any{
 		"currency": "JPY",
 	})
 	if err == nil {
@@ -141,8 +150,8 @@ func TestService_Preview_RejectsBadOverride(t *testing.T) {
 
 // A markup outside 0 to 1000, one that is not a number, one too long to
 // compare cheaply, and one whose result a price cannot hold are refused, the
-// last naming the price. 1000 is taken, and 999.99 on both recipes: two
-// decimal places fit every price they list.
+// last naming the price. 1000 is taken, and 999.99: two decimal places fit
+// every price the list has.
 func TestService_Preview_RefusesAMarkup(t *testing.T) {
 	svc := NewService(nil, newMemStore(), loadRegistry(t), nil)
 	for _, c := range []struct {
@@ -160,50 +169,78 @@ func TestService_Preview_RefusesAMarkup(t *testing.T) {
 		// 0.00003125 × 1.12345 has 13 decimal places.
 		{"12.345", "tokens price for model=claude-3-haiku, token_type=cache_write_5m"},
 	} {
-		_, err := svc.Preview(context.Background(), "anthropic_style", map[string]any{markupKey: c.markup})
+		_, err := svc.Preview(context.Background(), "ai_models", nil, map[string]any{markupKey: c.markup})
 		if !errors.Is(err, errs.ErrValidation) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("markup %#v: %v, want a validation error with %q", c.markup, err, c.want)
 		}
 	}
 	for _, take := range []struct{ key, markup string }{
-		{"anthropic_style", "1000"}, {"anthropic_style", "999.99"}, {"openai_style", "999.99"},
+		{"ai_models", "1000"}, {"ai_models", "999.99"},
 	} {
-		if _, err := svc.Preview(context.Background(), take.key, map[string]any{markupKey: take.markup}); err != nil {
+		if _, err := svc.Preview(context.Background(), take.key, nil, map[string]any{markupKey: take.markup}); err != nil {
 			t.Errorf("%s markup %s: %v", take.key, take.markup, err)
 		}
 	}
 }
 
+// An install of the list, or of a list it replaces, shows the list as
+// installed; an install of a list nothing replaces (replicate_style) does
+// not.
 func TestService_ListRecipes_TagsInstalled(t *testing.T) {
-	store := newMemStore()
-	store.byKey["anthropic_style"] = domain.RecipeInstance{
-		ID: "hc_rci_existing", TenantID: "t1",
-		RecipeKey: "anthropic_style", RecipeVersion: "1.0.0",
-	}
-	svc := NewService(nil, store, loadRegistry(t), nil)
-
-	items, err := svc.ListRecipes(context.Background(), "t1")
-	if err != nil {
-		t.Fatalf("ListRecipes: %v", err)
-	}
-	if len(items) == 0 {
-		t.Fatal("expected at least one recipe")
-	}
-	var found bool
-	for _, item := range items {
-		if item.Key == "anthropic_style" {
-			found = true
-			if item.Instantiated == nil {
-				t.Error("expected Instantiated to be populated for installed recipe")
-			} else if item.Instantiated.ID != "hc_rci_existing" {
-				t.Errorf("Instantiated.ID: got %q, want hc_rci_existing", item.Instantiated.ID)
-			}
-		} else if item.Instantiated != nil {
-			t.Errorf("recipe %q should be uninstalled but Instantiated is set", item.Key)
+	for key, installed := range map[string]bool{
+		"ai_models": true, "anthropic_style": true, "openai_style": true, "replicate_style": false,
+	} {
+		store := newMemStore()
+		store.byKey[key] = domain.RecipeInstance{ID: "hc_rci_" + key, TenantID: "t1", RecipeKey: key, RecipeVersion: "1.0.0"}
+		items, err := NewService(nil, store, loadRegistry(t), nil).ListRecipes(context.Background(), "t1")
+		if err != nil {
+			t.Fatalf("%s: ListRecipes: %v", key, err)
+		}
+		if len(items) != 1 || items[0].Key != "ai_models" {
+			t.Fatalf("%s: ListRecipes = %v, want ai_models alone", key, items)
+		}
+		switch got := items[0].Instantiated; {
+		case installed && (got == nil || got.ID != "hc_rci_"+key):
+			t.Errorf("an install of %s: Instantiated = %v, want it", key, got)
+		case !installed && got != nil:
+			t.Errorf("an install of %s: Instantiated = %v, want none", key, got)
 		}
 	}
-	if !found {
-		t.Error("anthropic_style not in list")
+}
+
+// The install and the preview take the providers named, in the list's
+// order, or every provider when none is named. A name the list has no block
+// for is refused before anything is written, naming the ones it has.
+func TestService_ChoosesProviders(t *testing.T) {
+	svc := NewService(nil, newMemStore(), loadRegistry(t), nil)
+	for _, c := range []struct {
+		providers []string
+		prices    int
+	}{
+		{nil, 216}, {[]string{"anthropic"}, 135}, {[]string{"openai"}, 81}, {[]string{"openai", "anthropic"}, 216},
+	} {
+		out, err := svc.Preview(context.Background(), "ai_models", c.providers, nil)
+		if err != nil {
+			t.Fatalf("%v: %v", c.providers, err)
+		}
+		prices := out.Objects.Plans[0].Prices
+		if len(prices) != c.prices {
+			t.Errorf("%v: %d prices, want %d", c.providers, len(prices), c.prices)
+		}
+		for _, p := range prices {
+			if len(c.providers) > 0 && !slices.Contains(c.providers, p.Provider) {
+				t.Errorf("%v: a %s price is in the preview", c.providers, p.Provider)
+				break
+			}
+		}
+	}
+	_, err := svc.Preview(context.Background(), "ai_models", []string{"google"}, nil)
+	if !errors.Is(err, errs.ErrValidation) || !strings.Contains(err.Error(), "it has anthropic, openai") {
+		t.Errorf("preview with google: %v, want a validation error naming anthropic, openai", err)
+	}
+	_, err = svc.Instantiate(context.Background(), "t1", "ai_models", nil, InstantiateOptions{Providers: []string{"google"}})
+	if !errors.Is(err, errs.ErrValidation) {
+		t.Errorf("install with google: %v, want a validation error", err)
 	}
 }
 
@@ -236,7 +273,7 @@ func TestWireShape_SnakeCase(t *testing.T) {
 		if err := json.Unmarshal(blob, &raw); err != nil {
 			t.Fatalf("unmarshal: %v", err)
 		}
-		for _, k := range []string{"key", "version", "name", "summary", "overridable", "meters", "plans", "creates"} {
+		for _, k := range []string{"key", "version", "name", "summary", "overridable", "providers", "meters", "plans", "creates"} {
 			if _, ok := raw[k]; !ok {
 				t.Errorf("list response missing %q key (raw=%v)", k, raw)
 			}
@@ -261,7 +298,7 @@ func TestWireShape_SnakeCase(t *testing.T) {
 	})
 
 	t.Run("GetRecipe", func(t *testing.T) {
-		detail, err := svc.GetRecipe("anthropic_style")
+		detail, err := svc.GetRecipe("ai_models")
 		if err != nil {
 			t.Fatalf("GetRecipe: %v", err)
 		}
@@ -281,7 +318,7 @@ func TestWireShape_SnakeCase(t *testing.T) {
 	})
 
 	t.Run("Preview", func(t *testing.T) {
-		out, err := svc.Preview(context.Background(), "anthropic_style", nil)
+		out, err := svc.Preview(context.Background(), "ai_models", nil, nil)
 		if err != nil {
 			t.Fatalf("Preview: %v", err)
 		}

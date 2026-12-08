@@ -28,7 +28,7 @@ func TestPostgresStore_CreateAndGet(t *testing.T) {
 
 	created, err := store.CreateTx(ctx, tx, domain.RecipeInstance{
 		TenantID:      tenantID,
-		RecipeKey:     "anthropic_style",
+		RecipeKey:     "ai_models",
 		RecipeVersion: "1.0.0",
 		Overrides:     map[string]any{"currency": "USD", "plan_name": "AI API"},
 		CreatedObjects: domain.CreatedObjects{
@@ -48,7 +48,7 @@ func TestPostgresStore_CreateAndGet(t *testing.T) {
 		t.Fatalf("commit: %v", err)
 	}
 
-	got, err := store.GetByKey(ctx, tenantID, "anthropic_style")
+	got, err := store.GetByKey(ctx, tenantID, "ai_models")
 	if err != nil {
 		t.Fatalf("GetByKey: %v", err)
 	}
@@ -77,7 +77,7 @@ func TestPostgresStore_GetByKeyNotFound(t *testing.T) {
 	tenantID := testutil.CreateTestTenant(t, db, "recipe miss")
 	store := NewPostgresStore(db)
 
-	_, err := store.GetByKey(postgres.WithLivemode(context.Background(), false), tenantID, "openai_style")
+	_, err := store.GetByKey(postgres.WithLivemode(context.Background(), false), tenantID, "other_list")
 	if !errors.Is(err, errs.ErrNotFound) {
 		t.Fatalf("expected ErrNotFound, got %v", err)
 	}
@@ -98,7 +98,7 @@ func TestPostgresStore_UniqueByTenantKey(t *testing.T) {
 		t.Fatalf("begin: %v", err)
 	}
 	if _, err := store.CreateTx(ctx, tx1, domain.RecipeInstance{
-		TenantID: tenantID, RecipeKey: "anthropic_style", RecipeVersion: "1.0.0",
+		TenantID: tenantID, RecipeKey: "ai_models", RecipeVersion: "1.0.0",
 	}); err != nil {
 		t.Fatalf("first CreateTx: %v", err)
 	}
@@ -112,7 +112,7 @@ func TestPostgresStore_UniqueByTenantKey(t *testing.T) {
 	}
 	defer postgres.Rollback(tx2)
 	if _, err := store.CreateTx(ctx, tx2, domain.RecipeInstance{
-		TenantID: tenantID, RecipeKey: "anthropic_style", RecipeVersion: "1.0.0",
+		TenantID: tenantID, RecipeKey: "ai_models", RecipeVersion: "1.0.0",
 	}); err == nil {
 		t.Fatal("expected UNIQUE-violation error on duplicate (tenant, key) insert")
 	}

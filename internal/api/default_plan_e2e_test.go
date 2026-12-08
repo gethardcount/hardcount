@@ -111,7 +111,7 @@ func TestDefaultPlan_RoleMoves(t *testing.T) {
 	r.must(http.MethodPatch, "/v1/plans/"+r.planC, at, map[string]any{"status": "archived"}, http.StatusOK)
 	setDefault(r.planC, true, http.StatusConflict)
 
-	inst := r.must(http.MethodPost, "/v1/recipes/anthropic_style/instantiate", at, map[string]any{"default_for_new_customers": true}, http.StatusCreated)
+	inst := r.must(http.MethodPost, "/v1/recipes/ai_models/instantiate", at, map[string]any{"default_for_new_customers": true}, http.StatusCreated)
 	recipePlan := inst["created_objects"].(map[string]any)["plan_ids"].([]any)[0].(string)
 	if p := r.must(http.MethodGet, "/v1/plans/"+recipePlan, at, nil, http.StatusOK); p["default_for_new_customers"] != true {
 		t.Errorf("recipe plan installed with the flag: default_for_new_customers %v, want true", p["default_for_new_customers"])

@@ -19,7 +19,7 @@ import (
 func TestRecipePreview_ReadsAMarkupExactly(t *testing.T) {
 	routes := NewHandler(NewService(nil, newMemStore(), loadRegistry(t), nil)).Routes()
 	post := func(body string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "/anthropic_style/preview", strings.NewReader(body))
+		req := httptest.NewRequest(http.MethodPost, "/ai_models/preview", strings.NewReader(body))
 		req = req.WithContext(requesttest.Context(req.Context()))
 		rec := httptest.NewRecorder()
 		routes.ServeHTTP(rec, req)

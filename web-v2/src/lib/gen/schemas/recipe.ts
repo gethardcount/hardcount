@@ -19,7 +19,7 @@ import type { RecipePlan } from './recipePlan';
  * A ready-made pricing setup built into Hardcount: its meters, and its plans with their prices, with every overridable value at its default. Installing it creates those objects. A recipe creates nothing else.
  */
 export interface Recipe {
-  /** The recipe's key, used in the recipe routes, such as `anthropic_style`. */
+  /** The recipe's key, used in the recipe routes, such as `ai_models`. */
   key: string;
   /** The recipe's version. */
   version: string;
@@ -31,6 +31,18 @@ export interface Recipe {
   description?: string;
   /** The values you can set before installing. */
   overridable: RecipeOverride[];
+  /**
+     * The providers the recipe has prices for, such as `anthropic`.
+     * Each price names one in `provider`. An install takes every
+     * provider's prices unless it names the ones it wants.
+     */
+  providers: string[];
+  /**
+     * The keys of earlier recipes this one replaces. An install of
+     * one of them counts as an install of this recipe. Absent when
+     * it replaces none.
+     */
+  replaces?: string[];
   /** The meters the recipe creates or reuses. */
   meters: RecipeMeter[];
   /** The plans the recipe creates, with their prices. */

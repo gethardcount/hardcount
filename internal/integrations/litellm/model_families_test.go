@@ -102,10 +102,13 @@ var litellmPriceExceptions = map[string]string{
 }
 
 // recipeDoc is the part of a recipe YAML these tests read: each plan's
-// prices (ADR-130 §15).
+// prices, by provider (ADR-130 §15).
 type recipeDoc struct {
 	Plans []struct {
-		Prices []recipePrice `yaml:"prices"`
+		Providers []struct {
+			Name   string        `yaml:"name"`
+			Prices []recipePrice `yaml:"prices"`
+		} `yaml:"providers"`
 	} `yaml:"plans"`
 }
 
@@ -114,21 +117,23 @@ type recipePrice struct {
 	UnitAmountCents string            `yaml:"unit_amount_cents"`
 }
 
-// prices lists every plan's prices.
-func (d recipeDoc) prices() []recipePrice {
+// prices lists the provider's prices in every plan.
+func (d recipeDoc) prices(provider string) []recipePrice {
 	var out []recipePrice
 	for _, p := range d.Plans {
-		out = append(out, p.Prices...)
+		for _, b := range p.Providers {
+			if b.Name == provider {
+				out = append(out, b.Prices...)
+			}
+		}
 	}
 	return out
 }
 
-// recipeListPrices reads anthropic_style.yaml into model -> token type ->
-// dollars per million tokens. For a model priced by prompt length it keeps
-// the lower tier's price.
-func recipeListPrices(t *testing.T) map[string]map[string]decimal.Decimal {
+// readRecipeDoc reads the built-in list, ai_models.yaml.
+func readRecipeDoc(t *testing.T) recipeDoc {
 	t.Helper()
-	raw, err := os.ReadFile("../../recipe/recipes/anthropic_style.yaml")
+	raw, err := os.ReadFile("../../recipe/recipes/ai_models.yaml")
 	if err != nil {
 		t.Fatalf("read recipe: %v", err)
 	}
@@ -136,8 +141,16 @@ func recipeListPrices(t *testing.T) map[string]map[string]decimal.Decimal {
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		t.Fatalf("parse recipe: %v", err)
 	}
+	return doc
+}
+
+// recipeListPrices reads the list's anthropic prices into model -> token
+// type -> dollars per million tokens. For a model priced by prompt length it
+// keeps the lower tier's price.
+func recipeListPrices(t *testing.T) map[string]map[string]decimal.Decimal {
+	t.Helper()
 	out := map[string]map[string]decimal.Decimal{}
-	for _, p := range doc.prices() {
+	for _, p := range readRecipeDoc(t).prices("anthropic") {
 		m := p.DimensionMatch
 		if tier := m[DimContextTier]; tier != "" && tier != ContextTierUpTo100k {
 			continue
@@ -149,7 +162,7 @@ func recipeListPrices(t *testing.T) map[string]map[string]decimal.Decimal {
 		out[m["model"]][m["token_type"]] = decimal.RequireFromString(p.UnitAmountCents).Mul(decimal.NewFromInt(10_000))
 	}
 	if len(out) == 0 {
-		t.Fatal("read no prices from anthropic_style.yaml: has the recipe format changed?")
+		t.Fatal("read no anthropic prices from ai_models.yaml: has the recipe format changed?")
 	}
 	return out
 }
@@ -175,7 +188,7 @@ func TestLookupFamily_LiteLLMPricesAgree(t *testing.T) {
 		}
 		list, ok := recipe[r.want]
 		if !ok {
-			t.Errorf("%q maps to %q, which anthropic_style does not price", r.form, r.want)
+			t.Errorf("%q maps to %q, which the list's anthropic prices do not price", r.form, r.want)
 			continue
 		}
 		ok = agrees(r.litellmIn, list["input"]) && agrees(r.litellmOut, list["output"])
@@ -277,7 +290,7 @@ func TestLookupFamily_GoldenScriptFamilies(t *testing.T) {
 // pricingPageClaudeIDs is every model id with a price on Anthropic's pricing
 // page, checked 2026-11-23
 // (https://platform.claude.com/docs/en/about-claude/pricing), and the
-// anthropic_style family each must bill under.
+// family each must bill under in the list's anthropic prices.
 var pricingPageClaudeIDs = map[string]string{
 	"claude-fable-5-2":           "claude-fable-5.2",
 	"claude-mythos-5-2":          "claude-mythos-5.2",

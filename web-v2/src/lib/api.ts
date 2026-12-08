@@ -452,14 +452,17 @@ export const api = {
   // Recipes (pricing templates) — see docs/dev/design/recipes.md
   listRecipes: () => listAll<ListRecipes200['data'][number]>('/recipes'),
   getRecipe: (key: string) => apiRequest<RecipeDetail>('GET', `/recipes/${key}`),
-  previewRecipe: (key: string, overrides: Record<string, string | number>) =>
-    apiRequest<RecipePreviewResult>('POST', `/recipes/${key}/preview`, { overrides }),
+  // providers left out means every provider's prices.
+  previewRecipe: (key: string, overrides: Record<string, string | number>, providers?: string[]) =>
+    apiRequest<RecipePreviewResult>('POST', `/recipes/${key}/preview`, { overrides, providers }),
   instantiateRecipe: (data: {
     key: string
     overrides?: Record<string, string | number>
+    providers?: string[]
     default_for_new_customers?: boolean
   }) => apiRequest<RecipeInstance>('POST', `/recipes/${data.key}/instantiate`, {
     overrides: data.overrides,
+    providers: data.providers,
     default_for_new_customers: data.default_for_new_customers,
   }),
 

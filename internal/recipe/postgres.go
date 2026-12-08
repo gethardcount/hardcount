@@ -128,6 +128,20 @@ func (s *PostgresStore) CreateTx(ctx context.Context, tx *sql.Tx, inst domain.Re
 	return out, nil
 }
 
+// CreatePlanRecordTx implements Store on the caller's transaction. The
+// written rates are stored as decimal strings, so they read back exactly.
+func (s *PostgresStore) CreatePlanRecordTx(ctx context.Context, tx *sql.Tx, rec domain.RecipePlanRecord) error {
+	written, err := json.Marshal(rec.WrittenRates)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO recipe_plans (plan_id, tenant_id, recipe_key, recipe_version, markup_percent, providers, written_rates)
+		VALUES ($1, $2, $3, $4, $5, $6::text[], $7)
+	`, rec.PlanID, rec.TenantID, rec.RecipeKey, rec.RecipeVersion, rec.MarkupPercent, rec.Providers, written)
+	return err
+}
+
 // rowScanner is the Scan method that a QueryRowContext row and Rows share,
 // so the per-column scan code lives only in scanInstance.
 type rowScanner interface {

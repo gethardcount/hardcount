@@ -1,11 +1,8 @@
 package litellm
 
 import (
-	"os"
 	"strings"
 	"testing"
-
-	"gopkg.in/yaml.v3"
 )
 
 // noCachePublished lists model families whose provider publishes NO
@@ -43,21 +40,13 @@ var noCachePublished = map[string]bool{
 // required for Anthropic families only: an OpenAI record carries no
 // cache_creation split, so the mapper never emits them for OpenAI traffic.
 func TestModelFamilies_EveryTokenPricedByARecipe(t *testing.T) {
-	// recipeRoles parses a recipe YAML into model → set of priced
+	// recipeRoles reads a provider's prices into model → set of priced
 	// "context_tier|token_type" pairs, with an empty part standing for a
 	// price that does not name it (a wildcard on that dimension).
-	recipeRoles := func(path string) map[string]map[string]bool {
-		t.Helper()
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("read %s: %v", path, err)
-		}
-		var doc recipeDoc
-		if err := yaml.Unmarshal(raw, &doc); err != nil {
-			t.Fatalf("parse %s: %v", path, err)
-		}
+	doc := readRecipeDoc(t)
+	recipeRoles := func(provider string) map[string]map[string]bool {
 		roles := map[string]map[string]bool{}
-		for _, r := range doc.prices() {
+		for _, r := range doc.prices(provider) {
 			m := r.DimensionMatch["model"]
 			if m == "" {
 				continue
@@ -70,8 +59,8 @@ func TestModelFamilies_EveryTokenPricedByARecipe(t *testing.T) {
 		return roles
 	}
 
-	anthropic := recipeRoles("../../recipe/recipes/anthropic_style.yaml")
-	openai := recipeRoles("../../recipe/recipes/openai_style.yaml")
+	anthropic := recipeRoles("anthropic")
+	openai := recipeRoles("openai")
 
 	// The roles MapPayload can emit — keep in sync with the TokenType*
 	// constants and the emission sites in mapper.go.
@@ -84,14 +73,14 @@ func TestModelFamilies_EveryTokenPricedByARecipe(t *testing.T) {
 		familyRoles := mapperRoles
 		switch {
 		case strings.HasPrefix(f.recipeToken, "claude-"):
-			roles, where = anthropic, "anthropic_style.yaml"
+			roles, where = anthropic, "ai_models.yaml's anthropic block"
 			familyRoles = append(append([]string{}, mapperRoles...), anthropicWriteRoles...)
 		case strings.HasPrefix(f.recipeToken, "gpt-"),
 			strings.HasPrefix(f.recipeToken, "o1"),
 			strings.HasPrefix(f.recipeToken, "o3"),
 			strings.HasPrefix(f.recipeToken, "o4"),
 			strings.HasPrefix(f.recipeToken, "text-embedding-"):
-			roles, where = openai, "openai_style.yaml"
+			roles, where = openai, "ai_models.yaml's openai block"
 		default:
 			t.Errorf("model family %q has no recipe mapping in this test — extend the switch when adding a provider", f.recipeToken)
 			continue

@@ -18,30 +18,28 @@ func TestService_Instantiate_TouchesOnlyTheCatalog(t *testing.T) {
 	tenantID := testutil.CreateTestTenant(t, f.db, "catalog only")
 	ctx := postgres.WithLivemode(context.Background(), false)
 
-	for _, key := range []string{"anthropic_style", "openai_style"} {
-		inst, err := f.svc.Instantiate(ctx, tenantID, key, nil, InstantiateOptions{})
-		if err != nil {
-			t.Fatalf("Instantiate %s: %v", key, err)
-		}
-		b, err := json.Marshal(inst.CreatedObjects)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var objs map[string]any
-		if err := json.Unmarshal(b, &objs); err != nil {
-			t.Fatal(err)
-		}
-		for k := range objs {
-			if k != "meter_ids" && k != "plan_ids" && k != "price_ids" {
-				t.Errorf("%s: created_objects has %q", key, k)
-			}
+	inst, err := f.svc.Instantiate(ctx, tenantID, "ai_models", nil, InstantiateOptions{})
+	if err != nil {
+		t.Fatalf("Instantiate: %v", err)
+	}
+	b, err := json.Marshal(inst.CreatedObjects)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var objs map[string]any
+	if err := json.Unmarshal(b, &objs); err != nil {
+		t.Fatal(err)
+	}
+	for k := range objs {
+		if k != "meter_ids" && k != "plan_ids" && k != "price_ids" {
+			t.Errorf("created_objects has %q", k)
 		}
 	}
 
 	if n := countRows(t, f.db, tenantID, "webhook_endpoints"); n != 0 {
 		t.Errorf("webhook_endpoints: %d, want 0", n)
 	}
-	if n := countRows(t, f.db, tenantID, "plans"); n != 2 {
-		t.Errorf("plans: %d, want 2", n)
+	if n := countRows(t, f.db, tenantID, "plans"); n != 1 {
+		t.Errorf("plans: %d, want 1", n)
 	}
 }

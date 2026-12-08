@@ -37,4 +37,7 @@ type Store interface {
 	// CreateTx inserts a new instance row inside the caller's transaction.
 	// The caller must commit or roll back.
 	CreateTx(ctx context.Context, tx *sql.Tx, inst domain.RecipeInstance) (domain.RecipeInstance, error)
+	// CreatePlanRecordTx inserts the record of a plan the install made, on
+	// the install's transaction.
+	CreatePlanRecordTx(ctx context.Context, tx *sql.Tx, rec domain.RecipePlanRecord) error
 }

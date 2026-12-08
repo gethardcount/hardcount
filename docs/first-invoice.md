@@ -60,7 +60,7 @@ variable into the JSON for you.
 ## Steps
 
 1. **Load ready-made prices for Claude tokens.** One call applies the
-   `anthropic_style` recipe. It creates a meter named Tokens, which adds up
+   `ai_models` recipe with Anthropic's prices. It creates a meter named Tokens, which adds up
    usage events named `tokens`, and a monthly plan named "AI API". The plan
    has a price for each Claude model and each kind of
    token. The prices start at Anthropic's public list
@@ -69,10 +69,10 @@ variable into the JSON for you.
 
    <!-- docs-run: command -->
    ```bash
-   PLAN_ID=$(curl -s -X POST "$HARDCOUNT/v1/recipes/anthropic_style/instantiate" \
+   PLAN_ID=$(curl -s -X POST "$HARDCOUNT/v1/recipes/ai_models/instantiate" \
      -H "Authorization: Bearer $HARDCOUNT_KEY" \
      -H "Content-Type: application/json" \
-     -d '{}' | jq -r '.created_objects.plan_ids[0]')
+     -d '{"providers": ["anthropic"]}' | jq -r '.created_objects.plan_ids[0]')
    echo "$PLAN_ID"
    ```
 

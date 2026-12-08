@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"maps"
 
+	"github.com/shopspring/decimal"
+
 	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
@@ -125,15 +127,17 @@ func (s *Service) ListRecipes(ctx context.Context, tenantID string) ([]RecipeLis
 			return nil, fmt.Errorf("recipe %q: render defaults: %w", r.Key, err)
 		}
 		item := RecipeListItem{Recipe: display, Creates: countCreates(r)}
-		inst, err := s.store.GetByKey(ctx, tenantID, r.Key)
-		switch {
-		case err == nil:
-			instCopy := inst
-			item.Instantiated = &instCopy
-		case errors.Is(err, errs.ErrNotFound):
-			// Not installed for this tenant: leave Instantiated nil.
-		default:
-			return nil, err
+		// An install of a list this one replaces counts as its install.
+		for _, key := range installKeys(r) {
+			inst, err := s.store.GetByKey(ctx, tenantID, key)
+			if errors.Is(err, errs.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			item.Instantiated = &inst
+			break
 		}
 		out = append(out, item)
 	}
@@ -206,20 +210,40 @@ type PreviewObjects struct {
 	Plans  []domain.RecipePlan  `json:"plans"`
 }
 
-// Preview renders a recipe with the caller's overrides, and returns the
-// objects an install would create. It runs in memory, with no database
-// writes and no transactions. It is cheap enough to call on every
+// Preview renders a recipe with the caller's providers and overrides, and
+// returns the objects an install would create. It runs in memory, with no
+// database writes and no transactions. It is cheap enough to call on every
 // keystroke in the override form.
-func (s *Service) Preview(_ context.Context, recipeKey string, overrides map[string]any) (PreviewResult, error) {
-	r, ok := s.registry.Get(recipeKey)
-	if !ok {
-		return PreviewResult{}, errs.ErrNotFound
-	}
-	rendered, err := renderRecipe(r, overrides)
+func (s *Service) Preview(_ context.Context, recipeKey string, providers []string, overrides map[string]any) (PreviewResult, error) {
+	rendered, _, err := s.render(recipeKey, providers, overrides)
 	if err != nil {
-		return PreviewResult{}, errs.Invalid("overrides", err.Error())
+		return PreviewResult{}, err
 	}
 	return previewResultFrom(rendered), nil
+}
+
+// render looks up the recipe, keeps the providers named and renders it with
+// the overrides. It returns the recipe as listed too.
+func (s *Service) render(recipeKey string, providers []string, overrides map[string]any) (domain.Recipe, domain.Recipe, error) {
+	r, ok := s.registry.Get(recipeKey)
+	if !ok {
+		return domain.Recipe{}, domain.Recipe{}, errs.ErrNotFound
+	}
+	chosen, err := chooseProviders(r, providers)
+	if err != nil {
+		return domain.Recipe{}, domain.Recipe{}, errs.Invalid("providers", err.Error())
+	}
+	rendered, err := renderRecipe(chosen, overrides)
+	if err != nil {
+		return domain.Recipe{}, domain.Recipe{}, errs.Invalid("overrides", err.Error())
+	}
+	return rendered, r, nil
+}
+
+// installKeys is the recipe's key, then the keys of the lists it replaces:
+// an install under any of them is its install.
+func installKeys(r domain.Recipe) []string {
+	return append([]string{r.Key}, r.Replaces...)
 }
 
 // previewResultFrom converts a rendered domain.Recipe into the public
@@ -248,16 +272,19 @@ func previewResultFrom(r domain.Recipe) PreviewResult {
 //   - CreatedBy is the ID of the API key or dashboard user that installed
 //     the recipe, recorded on recipe_instances.created_by;
 //   - DefaultForNewCustomers gives the recipe's plan the default role, taken
-//     from the plan that has it.
+//     from the plan that has it;
+//   - Providers names the provider blocks whose prices the plan takes; none
+//     named takes them all.
 type InstantiateOptions struct {
 	CreatedBy              string
 	DefaultForNewCustomers bool
+	Providers              []string
 }
 
 // Instantiate applies a recipe for tenantID in one transaction, in this
-// order: meters, each plan with its prices, the default role when asked
-// (with an audit row for the plan that lost it), the instance row, then the
-// audit row. Any failure rolls back all of it, so partial state never
+// order: meters, each plan with its prices and its record, the default role
+// when asked (with an audit row for the plan that lost it), the instance
+// row, then the audit row. Any failure rolls back all of it, so partial state never
 // reaches the tenant. It writes only the catalog (ADR-130 §15). Apply is an
 // idempotent event (ADR-085). A second call on an installed recipe is a
 // no-op that returns the existing instance. It never answers 409, and
@@ -268,12 +295,11 @@ func (s *Service) Instantiate(
 	overrides map[string]any,
 	opts InstantiateOptions,
 ) (domain.RecipeInstance, error) {
-	r, ok := s.registry.Get(recipeKey)
-	if !ok {
-		return domain.RecipeInstance{}, errs.ErrNotFound
+	rendered, r, err := s.render(recipeKey, opts.Providers, overrides)
+	if err != nil {
+		return domain.RecipeInstance{}, err
 	}
-
-	rendered, err := renderRecipe(r, overrides)
+	markup, err := markupChosen(r, overrides)
 	if err != nil {
 		return domain.RecipeInstance{}, errs.Invalid("overrides", err.Error())
 	}
@@ -299,8 +325,16 @@ func (s *Service) Instantiate(
 	// app.livemode, so a test-mode install never gates a live-mode one.
 	// Additive re-apply of a newer template version is deferred (ADR-085).
 	// v1 ships one version per recipe, so a re-apply at the same version is
-	// a pure no-op.
-	if existing, err := s.store.GetByKeyTx(ctx, tx, tenantID, recipeKey); err == nil {
+	// a pure no-op. An install of a list this one replaces is its install
+	// too: its plan is brought up to this list by updating its prices.
+	for _, key := range installKeys(r) {
+		existing, err := s.store.GetByKeyTx(ctx, tx, tenantID, key)
+		if errors.Is(err, errs.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return domain.RecipeInstance{}, err
+		}
 		// Declare the no-op to the audit-coverage detector. This request is a
 		// mutating POST that answers 201 having changed nothing. Without the
 		// declaration, an observer at the transport cannot tell it from an
@@ -308,8 +342,6 @@ func (s *Service) Instantiate(
 		// reported as an uncovered mutation.
 		audit.MarkSkip(ctx)
 		return existing, nil
-	} else if !errors.Is(err, errs.ErrNotFound) {
-		return domain.RecipeInstance{}, err
 	}
 
 	objs := domain.CreatedObjects{}
@@ -377,8 +409,21 @@ func (s *Service) Instantiate(
 			return domain.RecipeInstance{}, fmt.Errorf("plan %q: %w", code, err)
 		}
 		objs.PlanIDs = append(objs.PlanIDs, created.ID)
+		written := make(map[string]decimal.Decimal, len(createdPrices))
 		for _, cp := range createdPrices {
 			objs.PriceIDs = append(objs.PriceIDs, cp.ID)
+			written[cp.ID] = cp.UnitAmountCents
+		}
+		if err := s.store.CreatePlanRecordTx(ctx, tx, domain.RecipePlanRecord{
+			PlanID:        created.ID,
+			TenantID:      tenantID,
+			RecipeKey:     recipeKey,
+			RecipeVersion: rendered.Version,
+			MarkupPercent: markup,
+			Providers:     rendered.Providers,
+			WrittenRates:  written,
+		}); err != nil {
+			return domain.RecipeInstance{}, fmt.Errorf("plan %q: record: %w", code, err)
 		}
 		if opts.DefaultForNewCustomers {
 			lost, err := s.pricing.MakeDefaultTx(ctx, tx, created.ID)
