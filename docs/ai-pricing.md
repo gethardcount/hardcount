@@ -142,7 +142,8 @@ token pricing”, version 1.0.0, at a 30% markup, for Anthropic."
    prices, and the [provider costs](#see-your-margin) to save. A changed
    price counts as a price you edit by hand does: at once on a plan no
    customer has used, and from each customer's next billing period on a
-   used one.
+   used one. Through the API, `POST /v1/plans/{id}/update-prices` with
+   `"effective": "from_now"` makes the changes count from now instead.
 3. Read what stays as it is, with the reason:
    - **Edited by you:** you changed the rate the list wrote. The line shows
      the list's rate beside yours.
@@ -328,15 +329,25 @@ bill it with a one-off invoice
 A price's rate changes with `PATCH /v1/plans/{id}/prices/{price_id}`, and
 `DELETE` removes it. Its meter and labels never change: for other events,
 add another price. Each billing period of a subscription pays the plan's
-prices as they were at the period's start. If the subscription joined the
-plan during the period, it pays them as they were when it first joined the
-plan in that period. So:
+prices as they were at the period's start, and each change made from now
+from its instant. If the subscription joined the plan during the period,
+it pays them as they were when it first joined the plan in that period.
+So:
 
 - On a plan no subscription has used, a change applies at once
   (`effective: now`).
 - On a used plan, it applies from each subscriber's next billing period
   (`effective: next_period`). The period already open keeps the prices it
   started with.
+- On a used plan, send `"effective": "from_now"` in the body (on a
+  `DELETE`, `?effective=from_now`) and the change applies from now, in the
+  periods already open too. Usage before the change keeps the old rate,
+  and the invoice shows each rate on its own line. Say Acme takes a price
+  from 1¢ to 3¢ on the 10th. Bob's 2,000 units before the 10th bill $20.00
+  at the old rate, and his 2,000 after it bill $60.00 at the new one. A new
+  price is refused with 409 `price_conflict` when it ties with a price some
+  open period still bills, a price you removed from the next period
+  included. Remove that one from now first.
 - A new subscription that starts on the plan after a change pays it from
   its start.
 

@@ -328,7 +328,7 @@ var routeTable = map[routeKey]routeDecl{
 	{"GET", "/v1/plans/{id}/prices"}:               needs(pricingRead).withPaging(),
 	{"POST", "/v1/plans/{id}/prices"}:              needs(pricingWrite).withAudit(explicit("pricing.Service.AddPrice (LogInTx)")),
 	{"PATCH", "/v1/plans/{id}/prices/{price_id}"}:  needs(pricingWrite).withAudit(explicit("pricing.Service.EditPrice (LogInTx)")),
-	{"DELETE", "/v1/plans/{id}/prices/{price_id}"}: needs(pricingWrite).withAudit(explicit("pricing.Service.RemovePrice (LogInTx)")),
+	{"DELETE", "/v1/plans/{id}/prices/{price_id}"}: needs(pricingWrite).withQuery("effective").withAudit(explicit("pricing.Service.RemovePrice (LogInTx)")),
 
 	{"POST", "/v1/plans/{id}/update-prices"}:         needs(pricingWrite).withAudit(explicit("recipe.Service.ApplyUpdate (LogInTx)")),
 	{"POST", "/v1/plans/{id}/update-prices/preview"}: needs(pricingWrite).withAudit(exempt(reasonNonMutatingPreview, "Works out what updating the plan from its price list would change, and writes nothing (recipe.Handler calls audit.MarkSkip).")),

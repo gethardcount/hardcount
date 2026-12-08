@@ -46,8 +46,9 @@ type PricingWriter interface {
 	LockPlanTx(ctx context.Context, tx *sql.Tx, planID string) (domain.Plan, error)
 	// WritePricesLockedTx writes the update's prices under that lock: a
 	// price with an id takes its new rate, one without is added. All take
-	// effect at one instant, and each gets the audit row a hand write gets.
-	WritePricesLockedTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, prices []domain.PlanPrice) ([]domain.PlanPrice, error)
+	// effect at one instant, from now with fromNow, and each gets the audit
+	// row a hand write gets.
+	WritePricesLockedTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, prices []domain.PlanPrice, fromNow bool) ([]domain.PlanPrice, error)
 }
 
 // AuditEmitter is the narrow in-transaction audit seam (ADR-090).

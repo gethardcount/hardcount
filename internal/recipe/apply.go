@@ -33,7 +33,7 @@ func errPriceListChanged() error {
 // fingerprint differs or a cost moved before it was written, 404 for an
 // unknown plan, and 409 plan_not_from_price_list as the preview does. An
 // up-to-date plan writes nothing.
-func (s *Service) ApplyUpdate(ctx context.Context, tenantID, planID string, opts UpdateOptions, fingerprint string) (UpdatePreview, error) {
+func (s *Service) ApplyUpdate(ctx context.Context, tenantID, planID string, opts UpdateOptions, fromNow bool, fingerprint string) (UpdatePreview, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return UpdatePreview{}, err
@@ -61,6 +61,12 @@ func (s *Service) ApplyUpdate(ctx context.Context, tenantID, planID string, opts
 		// detector from reporting this 200 as a change with no audit row.
 		audit.MarkSkip(ctx)
 		return preview, nil
+	}
+	// On a used plan, fromNow makes the prices count from now (ADR-130 §4,
+	// amendment 2026-12-08); the answer and the audit row say so. A plan no
+	// one has used takes them at once either way.
+	if fromNow && preview.Effective == "next_period" {
+		preview.Effective = "from_now"
 	}
 	if err := s.applyTx(ctx, tx, tenantID, plan, preview); err != nil {
 		return UpdatePreview{}, err
@@ -103,7 +109,7 @@ func (s *Service) applyTx(ctx context.Context, tx *sql.Tx, tenantID string, plan
 			PriceShape: domain.PriceShape{UnitAmountCents: *l.ListUnitAmountCents},
 		})
 	}
-	saved, err := s.pricing.WritePricesLockedTx(ctx, tx, tenantID, p.PlanID, prices)
+	saved, err := s.pricing.WritePricesLockedTx(ctx, tx, tenantID, p.PlanID, prices, p.Effective == "from_now")
 	if err != nil {
 		return err
 	}

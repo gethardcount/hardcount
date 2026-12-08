@@ -14,8 +14,8 @@ import (
 // a meter the plan did not price, images, is priced at 5¢ from then. The
 // preview, the estimate over a window, customer usage, the live balance,
 // the gate and the invoice all bill calls in two lines, 20 × 1¢ and 30 × 3¢,
-// and images from the 10th only, 4 × 5¢. No write sets from_now yet, so the
-// versions are written with SQL.
+// and images from the 10th only, 4 × 5¢. A write dates its version by the
+// database's clock, so the versions are written with SQL on the test's 10th.
 //
 // Mutations: split no window, and calls bill 50¢ in one line and images
 // nothing; count a from_now version from the window start, and calls bill

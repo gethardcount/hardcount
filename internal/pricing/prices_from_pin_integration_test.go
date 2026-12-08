@@ -19,8 +19,8 @@ import (
 // each from_now version after it and before until. A next_period version
 // written after the pin is in no part of the period, also beside a from_now
 // one (the part rule: valid_from <= pin, or from_now and valid_from <= the
-// part's start). The flagged versions are written with SQL: no write sets
-// from_now yet.
+// part's start). The versions are written with SQL, each on a chosen day: a
+// write dates its version by the database's clock.
 //
 // Mutations: drop "v.from_now" from the second branch, and the next_period
 // edit prices the period from the 2nd; make "< until" "<=", and the version

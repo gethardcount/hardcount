@@ -793,9 +793,9 @@ components:
     PriceShape:
       type: object
       description: |
-        How a price bills a quantity: quantity × `unit_amount_cents`. It is
-        the body of `PATCH /v1/plans/{id}/prices/{price_id}` and part of
-        every price you add. A request that sends `mode`, `tiers`,
+        How a price bills a quantity: quantity × `unit_amount_cents`. With
+        `effective`, it is the body of `PATCH /v1/plans/{id}/prices/{price_id}`,
+        and it is part of every price you add. A request that sends `mode`, `tiers`,
         `package_size` or `package_amount_cents`, the fields of graduated
         and package prices, which are removed, is refused with 422 and
         `param` naming it.
@@ -872,6 +872,9 @@ components:
         `now`: the plan is not used, so it applies at once.
         `next_period`: each subscriber pays the new content from their next
         billing period; the current period keeps the prices it started with.
+        `from_now`: the write was sent with `effective: from_now`, so each
+        subscriber pays the new content from the instant of the write,
+        inside their current billing period too.
         A subscriber who first joins the plan in a period after the write
         gets it from the join: a subscription that starts after it, or a
         plan change onto the plan that takes effect after it. Each is priced
@@ -885,7 +888,7 @@ components:
           properties:
             effective:
               type: string
-              enum: [now, next_period]
+              enum: [now, next_period, from_now]
               description: When the write applies, as explained above.
             removed:
               type: boolean
@@ -901,10 +904,23 @@ components:
         updated_at: "2026-10-20T14:00:00Z"
         effective: next_period
 
+    PriceEffectiveChoice:
+      type: string
+      enum: [next_period, from_now]
+      default: next_period
+      description: |
+        When a price write on a used plan counts. On a plan no subscription
+        has used, every write applies at once, and the answer says `now`.
+        `next_period` (the default, also when left out or empty): from each
+        subscriber's next billing period.
+        `from_now`: from the instant of the write, inside each subscriber's
+        current billing period too.
+        Any other value, `now` included, is refused with 400.
+
     PriceInput:
       description: |
-        One price to add to a plan: the body of
-        `POST /v1/plans/{id}/prices`, and one entry of `prices` on
+        One price to add to a plan: with `effective`, the body of
+        `POST /v1/plans/{id}/prices`; and one entry of `prices` on
         `POST /v1/plans`. The meter and labels, then the rate. On
         `POST /v1/plans`, a refused field of a price is named with
         `prices[i].` first, such as `prices[0].meter_id`.
@@ -3946,11 +3962,12 @@ components:
           description: The providers compared, in the list's order.
         effective:
           type: string
-          enum: [now, next_period]
+          enum: [now, next_period, from_now]
           description: |
             When the price changes would count: `now` on a plan no customer
             has used, `next_period` (each customer's next billing period) on
-            a used one, as for a price edited by hand.
+            a used one, as for a price edited by hand. An update applied on a
+            used plan with `effective: from_now` answers `from_now`.
         prices:
           type: object
           description: |
@@ -13808,9 +13825,10 @@ paths:
         On a plan no subscription has used, the price applies at once
         (`effective: now`). On a used plan it applies from each subscriber's
         next billing period (`effective: next_period`); until then the plan's
-        other prices bill the meter's usage as before. A subscriber who first
-        joins the plan in a period after the add pays it from the moment they
-        join (see `effective` in the answer).
+        other prices bill the meter's usage as before. Send `effective:
+        from_now` for it to apply from now, in the current periods too. A
+        subscriber who first joins the plan in a period after the add pays it
+        from the moment they join (see `effective` in the answer).
 
         A price that names a removed price's meter and `dimension_match` adds
         that price back under its id. The write is recorded in the audit log.
@@ -13827,7 +13845,12 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/PriceInput"
+              allOf:
+                - $ref: "#/components/schemas/PriceInput"
+                - type: object
+                  properties:
+                    effective:
+                      $ref: "#/components/schemas/PriceEffectiveChoice"
             example:
               meter_id: hc_mtr_dajr122q3gpgqfoq5c10
               dimension_match:
@@ -13853,7 +13876,8 @@ paths:
                 effective: next_period
         "400":
           description: |
-            `invalid_request`: the body is not valid JSON.
+            `invalid_request`: the body is not valid JSON, or `effective` is not
+            `next_period` or `from_now`.
           content:
             application/json:
               schema:
@@ -13888,7 +13912,9 @@ paths:
             on the plan and meter could take the same events with the same
             number of labels, so neither would win; the message names it. Add
             a label to make one more specific, or give a shared label another
-            value.
+            value. With `effective: from_now`, a price an open period still
+            bills counts too, such as one removed from the next period: remove
+            it from now first.
           content:
             application/json:
               schema:
@@ -13930,7 +13956,9 @@ paths:
         identity and cannot change: add a price for other events instead. On a
         plan no subscription has used, the change applies at once; on a used
         plan, from each subscriber's next billing period. The current period
-        keeps the price it started with. A subscriber who first joins the plan
+        keeps the price it started with, unless you send `effective:
+        from_now`: then the change applies from now, in the current periods
+        too. A subscriber who first joins the plan
         in a period after the change pays it from the moment they join (see
         `effective` in the answer). The write is recorded in the audit log.
       operationId: updatePlanPrice
@@ -13951,7 +13979,12 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/PriceShape"
+              allOf:
+                - $ref: "#/components/schemas/PriceShape"
+                - type: object
+                  properties:
+                    effective:
+                      $ref: "#/components/schemas/PriceEffectiveChoice"
             example:
               unit_amount_cents: "0.00025"
       responses:
@@ -13973,7 +14006,8 @@ paths:
                 effective: next_period
         "400":
           description: |
-            `invalid_request`: the body is not valid JSON.
+            `invalid_request`: the body is not valid JSON, or `effective` is not
+            `next_period` or `from_now`.
           content:
             application/json:
               schema:
@@ -14004,6 +14038,26 @@ paths:
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
+        "409":
+          description: |
+            `price_conflict`: with `effective: from_now`, the price would bill
+            from now beside a price on the plan and meter that could take the
+            same events with the same number of labels, so neither would win;
+            the message names it. This happens when the price's add still
+            waits for the next period and the other price, removed from the
+            next period, is still billed by an open period. Remove that one
+            from now first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: invalid_request_error
+                  code: price_conflict
+                  message: Price hc_prc_dajr672q3gpgqfoq5c2a could take the same events with the same number of labels, so neither would win. Add a label to make one of them more specific, or give a shared label a different value.
+                  request_id: req_dbjg652q3gpgqfoq5cd0
+                  param: dimension_match
         "422":
           description: |
             `validation_error`: a rate outside its limits or missing,
@@ -14030,8 +14084,11 @@ paths:
         used plan, it stops billing from each subscriber's next billing
         period; the current period keeps it. A subscriber who first joins the
         plan in a period after the removal does not pay it (see `effective`
-        in the answer). Adding the price back later keeps its id. The write is
-        recorded in the audit log. Send no body.
+        in the answer). With `?effective=from_now` it stops billing from now,
+        in the current periods too. That also ends a price already removed
+        from the next period, while a current period still bills it. Adding
+        the price back later keeps its id. The write is recorded in the audit
+        log. Send no body.
       operationId: removePlanPrice
       parameters:
         - name: id
@@ -14044,6 +14101,12 @@ paths:
           required: true
           schema:
             type: string
+        - name: effective
+          in: query
+          required: false
+          description: When the removal counts on a used plan.
+          schema:
+            $ref: "#/components/schemas/PriceEffectiveChoice"
       responses:
         "200":
           description: The removed price, and when the removal applies.
@@ -14064,7 +14127,19 @@ paths:
                 effective: next_period
                 removed: true
         "400":
-          $ref: "#/components/responses/InvalidBody"
+          description: |
+            `invalid_request`: the body is not valid JSON, or `effective` is
+            not `next_period` or `from_now`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: invalid_request_error
+                  code: invalid_request
+                  message: "effective must be next_period (the default) or from_now"
+                  request_id: req_dbjg652q3gpgqfoq5cd0
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -14072,7 +14147,9 @@ paths:
         "404":
           description: |
             `not_found`: no such plan (`plan not found`), or no such price on
-            it, a removed price included (`price not found`).
+            it, a removed price included (`price not found`). A removal with
+            `effective=from_now` finds a removed price while a current period
+            still bills it.
           content:
             application/json:
               schema:
@@ -14123,7 +14200,8 @@ paths:
         With nothing to change (`up_to_date`), it writes nothing.
 
         The price changes count as prices edited by hand do (`effective`),
-        all from one instant. Each price written gets the audit row a hand
+        all from one instant: from each customer's next billing period on a
+        used plan, or from now with `effective: from_now`. Each price written gets the audit row a hand
         edit gets. A provider cost that takes a new rate gets its own row,
         with the rate before. The plan gets one row that names the prices
         written, the costs added and the lines recorded as the list's.
@@ -14158,6 +14236,8 @@ paths:
                 fingerprint:
                   type: string
                   description: The `fingerprint` of the preview you are making.
+                effective:
+                  $ref: "#/components/schemas/PriceEffectiveChoice"
             example:
               markup_percent: 30
               fingerprint: 9f2c4a1e6b8d0f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a
@@ -14201,7 +14281,19 @@ paths:
                 up_to_date: false
                 fingerprint: 9f2c4a1e6b8d0f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a
         "400":
-          $ref: "#/components/responses/InvalidBody"
+          description: |
+            `invalid_request`: the body is not valid JSON, or `effective` is not
+            `next_period` or `from_now`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: invalid_request_error
+                  code: invalid_request
+                  message: "effective must be next_period (the default) or from_now"
+                  request_id: req_dbjg652q3gpgqfoq5cd0
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -14225,7 +14317,11 @@ paths:
             written; preview again and send the same markup and providers.
             `plan_not_from_price_list`: no price
             list made the plan, or the list that made it is not in this
-            release.
+            release. `price_conflict`: with `effective: from_now`, a price
+            the update adds ties with a price an open period still bills,
+            such as one removed from the next period; the message names it,
+            and nothing was written. Remove that one from now, or update
+            from the next period.
           content:
             application/json:
               schema:

@@ -259,7 +259,7 @@ func (m *memStore) insertPrice(tenantID, planID string, ch PriceChange) domain.P
 
 // WritePrice records the change and applies it to the in-memory price. It
 // answers "now" or "next_period" from used.
-func (m *memStore) WritePrice(_ context.Context, tenantID, planID string, ch PriceChange, emit func(tx *sql.Tx, r PriceWrite) error) (PriceWrite, error) {
+func (m *memStore) WritePrice(_ context.Context, tenantID, planID string, ch PriceChange, _ bool, emit func(tx *sql.Tx, r PriceWrite) error) (PriceWrite, error) {
 	if p, ok := m.plans[planID]; !ok || p.TenantID != tenantID {
 		return PriceWrite{}, errs.NotFound("plan")
 	}
@@ -300,7 +300,7 @@ func (m *memStore) LockPlanTx(context.Context, *sql.Tx, string) (domain.Plan, er
 	return domain.Plan{}, errs.ErrNotFound
 }
 
-func (m *memStore) WritePricesLockedTx(context.Context, *sql.Tx, string, string, []PriceChange, func(*sql.Tx, PriceWrite) error) ([]PriceWrite, error) {
+func (m *memStore) WritePricesLockedTx(context.Context, *sql.Tx, string, string, []PriceChange, bool, func(*sql.Tx, PriceWrite) error) ([]PriceWrite, error) {
 	return nil, errs.ErrNotFound
 }
 

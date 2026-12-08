@@ -13,9 +13,9 @@
  */
 
 /**
- * How a price bills a quantity: quantity × `unit_amount_cents`. It is
- * the body of `PATCH /v1/plans/{id}/prices/{price_id}` and part of
- * every price you add. A request that sends `mode`, `tiers`,
+ * How a price bills a quantity: quantity × `unit_amount_cents`. With
+ * `effective`, it is the body of `PATCH /v1/plans/{id}/prices/{price_id}`,
+ * and it is part of every price you add. A request that sends `mode`, `tiers`,
  * `package_size` or `package_amount_cents`, the fields of graduated
  * and package prices, which are removed, is refused with 422 and
  * `param` naming it.

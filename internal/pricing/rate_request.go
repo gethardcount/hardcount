@@ -73,16 +73,25 @@ func jsonKind(v any) string {
 	return fmt.Sprintf("%T", v)
 }
 
-// priceEditRequest is PATCH /v1/plans/{plan_id}/prices/{id}: content only.
+// PriceAddRequest is POST /v1/plans/{plan_id}/prices: a price, and when it
+// counts on a used plan (domain.RequestedFromNow).
+type PriceAddRequest struct {
+	priceRequest
+	Effective string `json:"effective"`
+}
+
+// PriceEditRequest is PATCH /v1/plans/{plan_id}/prices/{id}: content only,
+// and when it counts on a used plan (domain.RequestedFromNow).
 // meter_id and dimension_match are decoded only to refuse them by name: they
 // are the price's identity.
-type priceEditRequest struct {
+type PriceEditRequest struct {
 	MeterID        *string `json:"meter_id"`
 	DimensionMatch any     `json:"dimension_match"`
+	Effective      string  `json:"effective"`
 	shapeRequest
 }
 
-func (r priceEditRequest) shape() (domain.PriceShape, error) {
+func (r PriceEditRequest) shape() (domain.PriceShape, error) {
 	if r.MeterID != nil {
 		return domain.PriceShape{}, errs.Invalid("meter_id", "is a price's identity and cannot change; add a price on the other meter and remove this one")
 	}

@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/shopspring/decimal"
 
@@ -151,7 +152,7 @@ func TestApplyUpdate_FromAnOlderList(t *testing.T) {
 	// The person's changes: an edited price, a price typed to today's
 	// listed amount, a changed cost and a cost typed at today's amount.
 	for k, rate := range map[tokenKey]decimal.Decimal{opusOut: d("0.0042"), sonnetIn: listRate(t, cur, sonnetIn)} {
-		if _, err := f.pricingSvc.EditPrice(ctx, tenantID, planID, ids[k], domain.PriceShape{UnitAmountCents: rate}); err != nil {
+		if _, err := f.pricingSvc.EditPrice(ctx, tenantID, planID, ids[k], domain.PriceShape{UnitAmountCents: rate}, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -187,7 +188,7 @@ func TestApplyUpdate_FromAnOlderList(t *testing.T) {
 
 	pricesBefore, _ := planRates(t, f, ctx, tenantID, planID)
 	costsBefore := costRates(t, f, ctx, tenantID)
-	applied, err := svc.ApplyUpdate(ctx, tenantID, planID, UpdateOptions{}, p.Fingerprint)
+	applied, err := svc.ApplyUpdate(ctx, tenantID, planID, UpdateOptions{}, false, p.Fingerprint)
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
@@ -305,11 +306,11 @@ func TestApplyUpdate_RefusesWhenThePreviewMoved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.pricingSvc.EditPrice(ctx, tenantID, planID, ids[tokenKey{"claude-opus-4.5", "input"}], domain.PriceShape{UnitAmountCents: d("0.0006")}); err != nil {
+	if _, err := f.pricingSvc.EditPrice(ctx, tenantID, planID, ids[tokenKey{"claude-opus-4.5", "input"}], domain.PriceShape{UnitAmountCents: d("0.0006")}, false); err != nil {
 		t.Fatal(err)
 	}
 	before, _ := planRates(t, f, ctx, tenantID, planID)
-	if _, err := f.svc.ApplyUpdate(ctx, tenantID, planID, opts, p.Fingerprint); errs.Code(err) != CodePriceListChanged {
+	if _, err := f.svc.ApplyUpdate(ctx, tenantID, planID, opts, false, p.Fingerprint); errs.Code(err) != CodePriceListChanged {
 		t.Fatalf("update after a price edit: %v, want %s", err, CodePriceListChanged)
 	}
 	if after, _ := planRates(t, f, ctx, tenantID, planID); !maps.Equal(after, before) {
@@ -377,7 +378,7 @@ func TestApplyUpdate_RefusesWhenThePreviewMoved(t *testing.T) {
 				t.Fatal(err)
 			}
 			svc := NewService(f.db, f.store, registry, f.pricingSvc, &typingCostWriter{CostWriter: f.costs, typeCost: c.during})
-			if _, err := svc.ApplyUpdate(ctx, tenantID, planID, opts, p.Fingerprint); errs.Code(err) != CodePriceListChanged {
+			if _, err := svc.ApplyUpdate(ctx, tenantID, planID, opts, false, p.Fingerprint); errs.Code(err) != CodePriceListChanged {
 				t.Fatalf("update: %v, want %s", err, CodePriceListChanged)
 			}
 			if after, _ := planRates(t, f, ctx, tenantID, planID); !maps.Equal(after, before) {
@@ -436,7 +437,7 @@ func TestApplyUpdate_RecordOnly(t *testing.T) {
 		t.Fatalf("preview = %+v, want no line and not up to date", p)
 	}
 	versions := countRows(t, f.db, tenantID, "plan_price_versions")
-	if _, err := f.svc.ApplyUpdate(ctx, tenantID, planID, UpdateOptions{}, p.Fingerprint); err != nil {
+	if _, err := f.svc.ApplyUpdate(ctx, tenantID, planID, UpdateOptions{}, false, p.Fingerprint); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
 	if n := countRows(t, f.db, tenantID, "plan_price_versions"); n != versions {
@@ -452,5 +453,68 @@ func TestApplyUpdate_RecordOnly(t *testing.T) {
 	}
 	if !now.UpToDate || now.From.Key != "ai_models" {
 		t.Errorf("preview after the update = from %v, up to date %v; want ai_models, up to date", now.From, now.UpToDate)
+	}
+}
+
+// An update applied from now on a used plan answers from_now, and each
+// price it writes is saved from_now, so it counts in the running periods.
+// The preview still says next_period: that is the update's default.
+func TestApplyUpdate_FromNowOnAUsedPlan(t *testing.T) {
+	f := newRecipeFixture(t)
+	tenantID := testutil.CreateTestTenant(t, f.db, "update from now")
+	ctx := postgres.WithLivemode(context.Background(), false)
+	current, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur, _ := current.Get("ai_models")
+	old := olderList(cur, []tokenKey{{"claude-opus-4.5", "input"}, {"claude-haiku-4.5", "output"}})
+	oldSvc := NewService(f.db, f.store, &Registry{byKey: map[string]domain.Recipe{"ai_models": old}}, f.pricingSvc, f.costs)
+	inst, err := oldSvc.Instantiate(ctx, tenantID, "ai_models", nil, InstantiateOptions{Providers: []string{"anthropic"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	planID := inst.CreatedObjects.PlanIDs[0]
+	tx, err := f.db.BeginTx(ctx, postgres.TxTenant, tenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer postgres.Rollback(tx)
+	now := time.Now()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO customers (id, tenant_id, external_id, display_name) VALUES ('hc_cus_ufn', $1, 'ufn', 'ufn')`, tenantID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO subscriptions (id, tenant_id, code, display_name, customer_id, plan_id, status,
+			started_at, current_billing_period_start, current_billing_period_end, next_billing_at)
+		VALUES ('hc_sub_ufn', $1, 'ufn', 'ufn', 'hc_cus_ufn', $2, 'active', $3, $3, $4, $4)`, tenantID, planID, now.AddDate(0, 0, -5), now.AddDate(0, 0, 25)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := NewService(f.db, f.store, current, f.pricingSvc, f.costs)
+	p, err := svc.PreviewUpdate(ctx, tenantID, planID, UpdateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Effective != "next_period" || len(p.Prices.Changes) == 0 {
+		t.Fatalf("preview: effective %s, %d price changes; want next_period and some", p.Effective, len(p.Prices.Changes))
+	}
+	applied, err := svc.ApplyUpdate(ctx, tenantID, planID, UpdateOptions{}, true, p.Fingerprint)
+	if err != nil {
+		t.Fatalf("apply from now: %v", err)
+	}
+	read, err := f.db.BeginTx(ctx, postgres.TxTenant, tenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer postgres.Rollback(read)
+	var flagged int
+	if err := read.QueryRowContext(ctx, `SELECT count(*) FROM plan_price_versions WHERE from_now`).Scan(&flagged); err != nil {
+		t.Fatal(err)
+	}
+	if applied.Effective != "from_now" || flagged != len(p.Prices.Changes) {
+		t.Errorf("applied: effective %s, %d versions saved from_now; want from_now and one for each of the %d price changes", applied.Effective, flagged, len(p.Prices.Changes))
 	}
 }

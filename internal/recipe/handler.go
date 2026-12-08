@@ -276,12 +276,14 @@ func (h *Handler) previewUpdate(w http.ResponseWriter, r *http.Request) {
 }
 
 // ApplyUpdatePricesRequest is the body of POST /v1/plans/{id}/update-prices:
-// the choices the preview was made with, and its fingerprint. A choice
-// left out takes the plan's own, as in the preview.
+// the choices the preview was made with, its fingerprint, and when the
+// prices count on a used plan (next_period, the default, or from_now). A
+// choice left out takes the plan's own, as in the preview.
 type ApplyUpdatePricesRequest struct {
 	MarkupPercent jsontext.Value `json:"markup_percent,omitzero"`
 	Providers     []string       `json:"providers"`
 	Fingerprint   string         `json:"fingerprint"`
+	Effective     string         `json:"effective"`
 }
 
 func (h *Handler) applyUpdate(w http.ResponseWriter, r *http.Request) {
@@ -298,13 +300,18 @@ func (h *Handler) applyUpdate(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "plan")
 		return
 	}
+	fromNow, err := domain.RequestedFromNow(req.Effective)
+	if err != nil {
+		respond.RefuseBody(w, r, "effective", err.Error())
+		return
+	}
 	// An update writes its audit rows inside the service's transaction
 	// (ADR-090), and they account for the request. An update with nothing
 	// to change writes nothing; Service.ApplyUpdate declares that itself.
 	applied, err := h.svc.ApplyUpdate(r.Context(), auth.TenantID(r.Context()), chi.URLParam(r, "id"), UpdateOptions{
 		MarkupPercent: markup,
 		Providers:     req.Providers,
-	}, req.Fingerprint)
+	}, fromNow, req.Fingerprint)
 	if err != nil {
 		respond.FromError(w, r, err, "plan")
 		return

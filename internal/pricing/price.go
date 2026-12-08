@@ -105,28 +105,28 @@ func prefixField(prefix string, err error) error {
 // applies at once; on a used plan, from each subscriber's next period. A
 // price that names a removed price's meter and dimension_match adds that
 // price back under its id.
-func (s *Service) AddPrice(ctx context.Context, tenantID, planID string, in PriceInput) (PriceWrite, error) {
+func (s *Service) AddPrice(ctx context.Context, tenantID, planID string, in PriceInput, fromNow bool) (PriceWrite, error) {
 	ch, err := priceAdd("", in)
 	if err != nil {
 		return PriceWrite{}, err
 	}
-	return s.store.WritePrice(ctx, tenantID, planID, ch, s.priceEmission(ctx, planID))
+	return s.store.WritePrice(ctx, tenantID, planID, ch, fromNow, s.priceEmission(ctx, planID))
 }
 
 // EditPrice changes a price's content. Its meter and dimension_match are its
 // identity: to price other events, add a price.
-func (s *Service) EditPrice(ctx context.Context, tenantID, planID, priceID string, shape domain.PriceShape) (PriceWrite, error) {
+func (s *Service) EditPrice(ctx context.Context, tenantID, planID, priceID string, shape domain.PriceShape, fromNow bool) (PriceWrite, error) {
 	checked, err := checkShape("", shape)
 	if err != nil {
 		return PriceWrite{}, err
 	}
-	return s.store.WritePrice(ctx, tenantID, planID, PriceChange{Op: PriceEdit, PriceID: priceID, Shape: checked}, s.priceEmission(ctx, planID))
+	return s.store.WritePrice(ctx, tenantID, planID, PriceChange{Op: PriceEdit, PriceID: priceID, Shape: checked}, fromNow, s.priceEmission(ctx, planID))
 }
 
-// RemovePrice removes a price from the plan, from each subscriber's next
-// period on a used plan (ADR-130 §5).
-func (s *Service) RemovePrice(ctx context.Context, tenantID, planID, priceID string) (PriceWrite, error) {
-	return s.store.WritePrice(ctx, tenantID, planID, PriceChange{Op: PriceRemove, PriceID: priceID}, s.priceEmission(ctx, planID))
+// RemovePrice removes a price from the plan: on a used plan from each
+// subscriber's next period (ADR-130 §5), or from now with fromNow.
+func (s *Service) RemovePrice(ctx context.Context, tenantID, planID, priceID string, fromNow bool) (PriceWrite, error) {
+	return s.store.WritePrice(ctx, tenantID, planID, PriceChange{Op: PriceRemove, PriceID: priceID}, fromNow, s.priceEmission(ctx, planID))
 }
 
 // LockPlanTx locks the plan on the caller's transaction (TxTenant), as a
@@ -139,9 +139,9 @@ func (s *Service) LockPlanTx(ctx context.Context, tx *sql.Tx, planID string) (do
 // transaction, which holds the plan's lock (LockPlanTx). A price with an id
 // takes its new rate; one without is added on its meter and
 // dimension_match. Each write is checked and audited as a hand write is,
-// and on a used plan all take effect at one instant. It returns the prices
-// as written, an added one with its id.
-func (s *Service) WritePricesLockedTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, prices []domain.PlanPrice) ([]domain.PlanPrice, error) {
+// and on a used plan all take effect at one instant, from now with fromNow.
+// It returns the prices as written, an added one with its id.
+func (s *Service) WritePricesLockedTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, prices []domain.PlanPrice, fromNow bool) ([]domain.PlanPrice, error) {
 	changes := make([]PriceChange, 0, len(prices))
 	for i, p := range prices {
 		shape, err := checkShape(fmt.Sprintf("prices[%d].", i), p.PriceShape)
@@ -154,7 +154,7 @@ func (s *Service) WritePricesLockedTx(ctx context.Context, tx *sql.Tx, tenantID,
 		}
 		changes = append(changes, ch)
 	}
-	writes, err := s.store.WritePricesLockedTx(ctx, tx, tenantID, planID, changes, s.priceEmission(ctx, planID))
+	writes, err := s.store.WritePricesLockedTx(ctx, tx, tenantID, planID, changes, fromNow, s.priceEmission(ctx, planID))
 	if err != nil {
 		return nil, err
 	}

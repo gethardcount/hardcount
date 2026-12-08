@@ -51,7 +51,7 @@ func closeCycle(t *testing.T, f *meteredFixture, ctx context.Context) {
 // mid-period on a used plan: it applies from the next period.
 func editFixturePrice(t *testing.T, f *meteredFixture, ctx context.Context, cents int64) {
 	t.Helper()
-	pw, err := f.pricingSvc.EditPrice(ctx, f.tenantID, f.planID, f.priceID, domain.PriceShape{UnitAmountCents: decimal.NewFromInt(cents)})
+	pw, err := f.pricingSvc.EditPrice(ctx, f.tenantID, f.planID, f.priceID, domain.PriceShape{UnitAmountCents: decimal.NewFromInt(cents)}, false)
 	if err != nil {
 		t.Fatalf("edit price: %v", err)
 	}

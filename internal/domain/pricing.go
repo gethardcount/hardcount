@@ -57,6 +57,24 @@ type PlanPriceLatest struct {
 	Removed bool
 }
 
+// ErrEffective is the answer to a price write whose effective is not one of
+// the two a caller can choose.
+var ErrEffective = errors.New("effective must be next_period (the default) or from_now")
+
+// RequestedFromNow reads the effective a price write asks for (ADR-130 §4,
+// amendment 2026-12-08): "" or next_period, the default, is false; from_now
+// is true. Anything else, now included, is ErrEffective, which the handler
+// answers with a 400.
+func RequestedFromNow(effective string) (bool, error) {
+	switch effective {
+	case "", "next_period":
+		return false, nil
+	case "from_now":
+		return true, nil
+	}
+	return false, ErrEffective
+}
+
 // PricesFromPin is a plan's prices over a span that starts at its pin
 // (ADR-130 §4, amendment 2026-12-08): the prices in force at the pin, and
 // each from_now version written after the pin and inside the span. A

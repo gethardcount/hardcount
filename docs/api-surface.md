@@ -147,6 +147,10 @@ labels takes it. A price change applies:
 
 - at once, on a plan no subscription has used;
 - from each subscriber's next billing period, on a plan that has been used;
+- from now, inside each subscriber's current period too, when you send
+  `effective: from_now` (on a removal, `?effective=from_now`). Usage before
+  the change keeps the old rate, and the invoice shows each rate on its own
+  line;
 - from the moment they join, for a subscriber who first joins the plan in a
   period after the change.
 
@@ -278,14 +282,20 @@ that the event will be billed.
   ended, or a price added.
 - The invoice is the final answer.
 
-A present status can be wrong in two cases:
+A present status can be wrong in four cases:
 
 - A price change began saving before a billing period started, and
   finished after this request read the prices.
 - A subscription change was saved while this request was running.
+- A price change from now began saving before this request read the
+  prices, finished after it, and the event's time is after the change.
+- A price change from now was saved after this request read the prices,
+  and the event's time is after the change. An event can be timed at most
+  5 minutes ahead.
 
 A LiteLLM delivery reads the subscriptions once, so the second case covers
-the whole delivery.
+the whole delivery. A batch or a LiteLLM delivery reads the prices once,
+so the last two cases can cover every event of the request they fit.
 
 Where it is sent:
 

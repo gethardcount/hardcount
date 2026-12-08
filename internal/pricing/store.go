@@ -67,11 +67,13 @@ type PriceStore interface {
 	// WritePrice applies one change to a plan's prices: the chokepoint every
 	// price writer goes through. It locks the plan, decides "used", checks
 	// the change, writes the version and runs emit, all in one transaction.
-	WritePrice(ctx context.Context, tenantID, planID string, ch PriceChange, emit func(tx *sql.Tx, r PriceWrite) error) (PriceWrite, error)
+	WritePrice(ctx context.Context, tenantID, planID string, ch PriceChange, fromNow bool, emit func(tx *sql.Tx, r PriceWrite) error) (PriceWrite, error)
 	// WritePricesLockedTx applies several changes on the caller's
 	// transaction, which holds the plan's lock (LockPlanTx), as WritePrice
-	// applies one; on a used plan all take effect at one instant.
-	WritePricesLockedTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, changes []PriceChange, emit func(tx *sql.Tx, r PriceWrite) error) ([]PriceWrite, error)
+	// applies one; on a used plan all take effect at one instant. fromNow
+	// makes a used plan's changes count from that instant, inside the
+	// running periods too (EffectiveFromNow).
+	WritePricesLockedTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, changes []PriceChange, fromNow bool, emit func(tx *sql.Tx, r PriceWrite) error) ([]PriceWrite, error)
 	// WritePricesTx adds prices to a plan created on tx (POST /v1/plans, the
 	// recipe install). The plan is new, so it is never used: every price
 	// takes one version from the beginning of time.
@@ -124,6 +126,10 @@ const (
 	// EffectiveNextPeriod: the plan is used, so each subscriber pays the
 	// new content from their next billing period.
 	EffectiveNextPeriod Effective = "next_period"
+	// EffectiveFromNow: the plan is used, and the caller asked for the new
+	// content to count from the write's instant, inside the running periods
+	// too (ADR-130 §4, amendment 2026-12-08).
+	EffectiveFromNow Effective = "from_now"
 )
 
 // PriceWrite is the result of a price write.

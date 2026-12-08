@@ -353,7 +353,7 @@ func TestUnpricedUsage_PriceAddedMidPeriodBillsNextPeriod(t *testing.T) {
 
 	pw, err := f.pricingSvc.AddPrice(ctx, f.tenantID, plan.ID, pricing.PriceInput{
 		MeterID: tok.ID, DimensionMatch: map[string]string{"model": "b"}, PriceShape: perUnitShape("2"),
-	})
+	}, false)
 	if err != nil {
 		t.Fatalf("add a price for model b: %v", err)
 	}

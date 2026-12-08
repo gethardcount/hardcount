@@ -11,6 +11,7 @@
  *
  * OpenAPI spec version: 2026-04-07
  */
+import type { PriceEffectiveChoice } from './priceEffectiveChoice';
 
 export type UpdatePlanPricesBody = {
   /**
@@ -22,4 +23,5 @@ export type UpdatePlanPricesBody = {
   providers?: string[];
   /** The `fingerprint` of the preview you are making. */
   fingerprint: string;
+  effective?: PriceEffectiveChoice;
 };

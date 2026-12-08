@@ -118,9 +118,7 @@ func DecodeBody(r *http.Request, v any, opts ...DecodeOption) error {
 // a 422 naming the field for a refused key, otherwise a 400 "invalid JSON
 // body". It marks the request as refused for TrackBodyRefusal.
 func WriteBodyError(w http.ResponseWriter, r *http.Request, err error) {
-	if refused, ok := r.Context().Value(bodyRefusalKey{}).(*atomic.Bool); ok {
-		refused.Store(true)
-	}
+	markBodyRefused(r)
 	if BodyTooLarge(w, r, err) {
 		return
 	}
@@ -134,6 +132,22 @@ func WriteBodyError(w http.ResponseWriter, r *http.Request, err error) {
 		ValidationField(w, r, be.Field, be.Error())
 	default:
 		BadRequest(w, r, "invalid JSON body")
+	}
+}
+
+// RefuseBody writes a 400 invalid_request naming field, for a value in the
+// body that the handler refuses before it changes anything. It marks the
+// request as refused for TrackBodyRefusal, as WriteBodyError does, so the
+// client can send the corrected body under the same Idempotency-Key.
+func RefuseBody(w http.ResponseWriter, r *http.Request, field, message string) {
+	markBodyRefused(r)
+	writeError(w, r, http.StatusBadRequest, "invalid_request", field, message)
+}
+
+// markBodyRefused sets the flag TrackBodyRefusal added to r's context.
+func markBodyRefused(r *http.Request) {
+	if refused, ok := r.Context().Value(bodyRefusalKey{}).(*atomic.Bool); ok {
+		refused.Store(true)
 	}
 }
 
