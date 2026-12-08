@@ -35,6 +35,8 @@ export function invalidateMoneySurfaces(
   qc.invalidateQueries({ queryKey: ['layout', 'analytics-overview'] })
   qc.invalidateQueries({ queryKey: customerId ? ['last-invoice', customerId] : ['last-invoice'] })
   qc.invalidateQueries({ queryKey: ['command-palette', 'invoices'] })
+  // The customer page's upcoming invoice, which credit and payments change.
+  qc.invalidateQueries({ queryKey: customerId ? ['upcoming-preview', customerId] : ['upcoming-preview'] })
 }
 
 // The reads the server scopes to, or orders by, the account's default

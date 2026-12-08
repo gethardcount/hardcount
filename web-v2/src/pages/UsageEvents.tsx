@@ -98,8 +98,9 @@ export default function UsageEventsPage() {
     events.forEach(ev => { if (ev.customer_id) set.add(ev.customer_id) })
     return Array.from(set)
   }, [events])
+  // Under ['customers'], so a customer edit refreshes the names.
   const { data: customersData } = useQuery({
-    queryKey: ['customers-by-ids-for-usage', customerIdsForEvents],
+    queryKey: ['customers', 'by-ids', customerIdsForEvents],
     queryFn: () => api.listCustomers(customerIdsForEvents.length > 0 ? `ids=${customerIdsForEvents.join(',')}&limit=${customerIdsForEvents.length}` : ''),
     enabled: customerIdsForEvents.length > 0,
   })

@@ -135,8 +135,9 @@ export default function CreditNotesPage() {
     enabled: refIds.invoices.length > 0,
   })
 
+  // Under ['customers'], so a customer edit refreshes the names.
   const { data: customersData } = useQuery({
-    queryKey: ['customers-by-ids-for-cn', refIds.customers],
+    queryKey: ['customers', 'by-ids', refIds.customers],
     queryFn: () => api.listCustomers(refIds.customers.length > 0 ? `ids=${refIds.customers.join(',')}&limit=${refIds.customers.length}` : ''),
     enabled: refIds.customers.length > 0,
   })

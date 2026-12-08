@@ -174,8 +174,9 @@ export default function InvoicesPage() {
     ;(invoicesData?.data ?? []).forEach(inv => { if (inv.customer_id) set.add(inv.customer_id) })
     return Array.from(set)
   }, [invoicesData])
+  // Under ['customers'], so a customer edit refreshes the names.
   const { data: customersData } = useQuery({
-    queryKey: ['customers-by-ids', customerIds],
+    queryKey: ['customers', 'by-ids', customerIds],
     queryFn: () => api.listCustomers(customerIds.length > 0 ? `ids=${customerIds.join(',')}&limit=${customerIds.length}` : ''),
     enabled: customerIds.length > 0,
   })

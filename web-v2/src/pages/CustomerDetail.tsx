@@ -206,8 +206,9 @@ export default function CustomerDetailPage() {
   const meterMap: Record<string, { name: string; unit: string }> = {}
   metersData?.data?.forEach(m => { meterMap[m.id] = { name: m.name, unit: m.unit }; meterMap[m.event_name] = { name: m.name, unit: m.unit } })
 
+  // Under ['plans'], so a plan change refreshes it.
   const { data: plans } = useQuery({
-    queryKey: ['plans-active'],
+    queryKey: ['plans', 'active'],
     queryFn: () => api.listPlans().then(r => r.data.filter(p => p.status === 'active')),
   })
 
