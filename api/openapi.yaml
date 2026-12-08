@@ -2522,8 +2522,8 @@ components:
         What you pay an upstream AI provider per token, for one provider,
         model and token type. When a usage event with matching `provider`,
         `model` and `token_type` labels arrives, Hardcount stamps this cost
-        on it, unless the event already brings a cost the provider
-        reported. The margin report adds the stamps up. Editing or deleting
+        on it, unless the event already brings its own cost, as most events
+        from LiteLLM do. The margin report adds the stamps up. Editing or deleting
         a rate changes only events that arrive later. The
         `/v1/provider-costs` routes manage rates.
       required: [id, provider, model, token_type, unit_cost_cents, currency, created_at, updated_at]
@@ -6635,6 +6635,15 @@ components:
             no `cache_creation_cost`, the input and cache-write events do.
             With 1-hour cache writes the input and cache-write events always
             do: LiteLLM prices `cache_creation_cost` at the 5-minute rate.
+
+            With a `discount_percent` or a `margin_total_amount`, the parts
+            (input, output, tool and additional costs) are checked against
+            the totals. Parts that add up to `original_cost` are each taken
+            times (1 − `discount_percent`). Parts that add up to
+            `total_cost` with no margin are taken as they are. Parts that
+            hold the margin, or with a discount add up to neither, leave
+            every event of the call to the provider-costs table, as does a
+            discount below 0 or above 1 or a value that is not a number.
           properties:
             input_cost:
               type: number
@@ -6650,10 +6659,24 @@ components:
               description: LiteLLM's cost of the cache writes, in dollars, priced at the 5-minute rate.
             tool_usage_cost:
               type: number
-              description: Accepted but not used.
+              description: The cost of built-in tools, in dollars. Read only to check the parts.
+            additional_costs:
+              type: object
+              additionalProperties:
+                type: number
+              description: Other charges, in dollars, by name. Read only to check the parts.
+            original_cost:
+              type: number
+              description: The call's cost before LiteLLM's discount and margin, in dollars.
+            discount_percent:
+              type: number
+              description: The provider discount LiteLLM took off the call (`cost_discount_config`), `0.2` for 20%.
+            margin_total_amount:
+              type: number
+              description: The margin LiteLLM added (`cost_margin_config`), in dollars. Never counted as a cost.
             total_cost:
               type: number
-              description: Accepted but not used.
+              description: What LiteLLM charges for the call, in dollars. Read only to check the parts.
         startTime:
           type: number
           description: Unix seconds. Event time when `endTime` is absent.
@@ -20500,9 +20523,10 @@ paths:
       description: |
         Sets the rate for one provider, model and token type: it creates the
         rate, or changes it when one exists for that key. `provider` and
-        `token_type` are stored in lower case. The rate costs usage events
-        that arrive from now on; events already stamped keep their cost. The
-        write is recorded in the audit log.
+        `token_type` are stored in lower case. Matching usage events that
+        arrive from now on take this rate, unless they bring their own
+        cost, as most events from LiteLLM do. Events already stamped keep
+        their cost. The write is recorded in the audit log.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -20605,9 +20629,10 @@ paths:
       description: |
         Deletes the rate. Usage events it already costed keep their stamped
         cost. Events that arrive later with its labels get no cost from it.
-        When no other rate matches them (a rate on the event's other model
-        label can), they get no cost at all, and the margin report counts
-        them in `unresolved_events`, until you set a rate again.
+        They get none at all when they bring no cost of their own and no
+        other rate matches (a rate on the event's other model label can).
+        The margin report then counts them in `unresolved_events` until you
+        set a rate again.
         The delete is recorded in the audit log. Send no body.
       parameters:
         - name: id

@@ -1,13 +1,13 @@
 # ADR-079: Provider cost tables + per-customer margin (COGS)
 
-**Status:** Accepted (2026-07-05; amended 2026-10-14, 2026-10-22; units amended by [ADR-130](130-usage-prices-belong-to-the-plan.md) §3, #1381: a rate is `unit_cost_cents`, US cents per token, and the API sends costs as `provider_cost_cents` and `cost_cents`, decimal strings of cents. The stored stamp `provider_cost_micros` is unchanged.)
+**Status:** Accepted (2026-07-05; amended 2026-10-14, 2026-10-22, 2026-12-08; units amended by [ADR-130](130-usage-prices-belong-to-the-plan.md) §3, #1381: a rate is `unit_cost_cents`, US cents per token, and the API sends costs as `provider_cost_cents` and `cost_cents`, decimal strings of cents. The stored stamp `provider_cost_micros` is unchanged.)
 **Context:** `docs/dev/design/cost-tables.md` (locked design — 4-platform
 quote-verified sweep + 5-lens adversarial panel; this ADR records the
 decisions, the design doc holds the evidence).
 
 ## Summary
 
-Hardcount records what the operator pays LLM providers per token and reports usage margin per customer at `GET /v1/customers/{id}/margin`. Each usage event gets its cost stamped once, at ingest, in `provider_cost_micros`, so a later rate edit never changes past events and nothing recomputes history. Since 2026-08-06, LiteLLM usage carries LiteLLM's own cost for that event's tokens when it reports one; otherwise the cost comes from the operator's rate table. Revenue is split by model only where a price names the model, and the rest goes to `unattributed_revenue_cents` rather than a guessed split. Status: active, amended 2026-10-14: cache reads are now taken out of LiteLLM's input cost, so they are not counted twice. Amended 2026-10-22: rates are in USD only.
+Hardcount records what the operator pays LLM providers per token and reports usage margin per customer at `GET /v1/customers/{id}/margin`. Each usage event gets its cost stamped once, at ingest, in `provider_cost_micros`, so a later rate edit never changes past events and nothing recomputes history. Since 2026-08-06, LiteLLM usage carries LiteLLM's own cost for that event's tokens when it reports one; otherwise the cost comes from the operator's rate table. Revenue is split by model only where a price names the model, and the rest goes to `unattributed_revenue_cents` rather than a guessed split. Status: active, amended 2026-10-14: cache reads are now taken out of LiteLLM's input cost, so they are not counted twice. Amended 2026-10-22: rates are in USD only. Amended 2026-12-08: LiteLLM's cost is stamped after the provider discount set in LiteLLM, and without LiteLLM's margin.
 
 ## Decision
 
@@ -80,3 +80,36 @@ ledger, and report per-customer margin in-app:
   import, regex model match + context-size tiers, cost-plus pricing
   (2-2 verified split — not table stakes), per-customer negotiated
   cost rates.
+
+## Amendment 2026-12-08: a discount set in LiteLLM counts, its margin does not (D4)
+
+LiteLLM takes a provider discount (`cost_discount_config`) off the call's
+total only. The parts in `cost_breakdown`, which D4 stamps, stay at the
+undiscounted price, with `discount_percent` beside them. Records captured
+from the 1.83.9 and 1.112.3 proxies show this. So an operator with a 20%
+discount saw the full price as cost. From 1.109, when the upstream reports
+its own cost, LiteLLM splits its total into the parts after the discount
+and the margin, so a margin there was stamped as cost.
+
+- LiteLLM's margin (`cost_margin_config`) is a reseller's fee, not a
+  provider cost, so `total_cost / original_cost` is never the factor.
+- A record with no discount and no margin is stamped as before, unchecked.
+- With a discount or a margin, the parts (input, output, tool and
+  additional costs) are checked against the call's totals, within 1e-9
+  dollars:
+  - They add up to `original_cost`: each part is stamped at its cost times
+    (1 − `discount_percent`), before it is rounded.
+  - They add up to `total_cost` with no margin: they already carry the
+    discount, and are stamped as they are.
+  - They add up to `total_cost` with a margin: they hold the margin, and
+    the call falls to the table.
+  - Anything else: as before with no discount; the table with one. In
+    1.112.3 that is a call with failed attempts, a partial stream, or a
+    guardrail cost or customer margin on the reported-cost path, which
+    LiteLLM adds to `total_cost` and not to `original_cost`.
+- A discount below 0 or above 1, or one of these fields that is not a
+  number, sends the call to the table. The record is still accepted.
+- The table's own fallbacks take no discount: the table holds the
+  operator's costs. Stamped events keep their stamps.
+
+See `providerCostFactor` in `internal/integrations/litellm/mapper.go`.

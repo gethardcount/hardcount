@@ -80,6 +80,15 @@ export interface LitellmSpendLog {
      * no `cache_creation_cost`, the input and cache-write events do.
      * With 1-hour cache writes the input and cache-write events always
      * do: LiteLLM prices `cache_creation_cost` at the 5-minute rate.
+     *
+     * With a `discount_percent` or a `margin_total_amount`, the parts
+     * (input, output, tool and additional costs) are checked against
+     * the totals. Parts that add up to `original_cost` are each taken
+     * times (1 − `discount_percent`). Parts that add up to
+     * `total_cost` with no margin are taken as they are. Parts that
+     * hold the margin, or with a discount add up to neither, leave
+     * every event of the call to the provider-costs table, as does a
+     * discount below 0 or above 1 or a value that is not a number.
      */
   cost_breakdown?: LitellmSpendLogCostBreakdown;
   /** Unix seconds. Event time when `endTime` is absent. */

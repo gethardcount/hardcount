@@ -71,6 +71,7 @@ original text.
 - **Breaking: archiving a customer ends their plan,** billing the usage so far on a final invoice paid from credit. It was refused while a subscription billed. Restoring the customer gives no plan back ([how](docs/concepts/subscriptions.md#archive-a-customer)).
 - **Breaking for API callers: a customer has one active subscription at a time,** so one plan. A price write no longer answers `meter_overlap`, and nothing answers `already_on_plan` ([upgrade](docs/upgrades.md#migration-00282-a-customer-has-one-plan)).
 - **Breaking for API callers: the code `customer_has_no_subscription` is now `customer_has_no_plan`,** on `POST /v1/invoices/create_preview` and `GET /v1/customers/{id}/usage`. Match the new code.
+- **The Provider costs tab says where a call's cost comes from:** calls from LiteLLM use the cost LiteLLM reports, and the tab's rates cover usage that arrives without one.
 
 ### Removed
 
@@ -129,6 +130,7 @@ original text.
   - A long email on the customer page no longer breaks mid-word.
   - "Showing … of …" stays on one line on wide list pages.
   - The "Saved" note shows only on the Settings tabs that have a form.
+- **The margin takes off a provider discount you set in LiteLLM** (`cost_discount_config`). A LiteLLM call was costed at the full price, so the margin read too low. LiteLLM's own margin is never a cost: a call whose figures hold it takes your provider costs. Calls recorded before the upgrade keep their cost ([which cost is used](docs/integrations/litellm.md#things-to-know)).
 
 ## [0.12.0] - 2026-11-30
 

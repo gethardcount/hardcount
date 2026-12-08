@@ -17,8 +17,8 @@ import type { ProviderCostRateCurrency } from './providerCostRateCurrency';
  * What you pay an upstream AI provider per token, for one provider,
  * model and token type. When a usage event with matching `provider`,
  * `model` and `token_type` labels arrives, Hardcount stamps this cost
- * on it, unless the event already brings a cost the provider
- * reported. The margin report adds the stamps up. Editing or deleting
+ * on it, unless the event already brings its own cost, as most events
+ * from LiteLLM do. The margin report adds the stamps up. Editing or deleting
  * a rate changes only events that arrive later. The
  * `/v1/provider-costs` routes manage rates.
  */

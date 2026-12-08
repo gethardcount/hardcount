@@ -10957,9 +10957,10 @@ export const getUpsertProviderCostUrl = () => {
 /**
  * Sets the rate for one provider, model and token type: it creates the
  * rate, or changes it when one exists for that key. `provider` and
- * `token_type` are stored in lower case. The rate costs usage events
- * that arrive from now on; events already stamped keep their cost. The
- * write is recorded in the audit log.
+ * `token_type` are stored in lower case. Matching usage events that
+ * arrive from now on take this rate, unless they bring their own
+ * cost, as most events from LiteLLM do. Events already stamped keep
+ * their cost. The write is recorded in the audit log.
  * @summary Create or update a provider cost rate
  */
 export const upsertProviderCost = async (upsertProviderCostBody: UpsertProviderCostBody, options?: RequestInit): Promise<ProviderCostRate> => {
@@ -11033,9 +11034,10 @@ export const getDeleteProviderCostUrl = (id: string,) => {
 /**
  * Deletes the rate. Usage events it already costed keep their stamped
  * cost. Events that arrive later with its labels get no cost from it.
- * When no other rate matches them (a rate on the event's other model
- * label can), they get no cost at all, and the margin report counts
- * them in `unresolved_events`, until you set a rate again.
+ * They get none at all when they bring no cost of their own and no
+ * other rate matches (a rate on the event's other model label can).
+ * The margin report then counts them in `unresolved_events` until you
+ * set a rate again.
  * The delete is recorded in the audit log. Send no body.
  * @summary Delete a provider cost rate
  */

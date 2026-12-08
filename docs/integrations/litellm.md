@@ -837,20 +837,36 @@ of them.
 
 ## Things to know
 
-- **LiteLLM's cost figure does not set the bill.**
+- **A call's cost is LiteLLM's figure where Hardcount can use it, and it
+  never sets the bill.**
   - What the customer pays comes from your prices in Hardcount.
-  - What the usage cost you comes from your
-    [provider costs](../ai-pricing.md#see-your-margin) (`PUT
-    /v1/provider-costs`). Hardcount saves that cost on each event when it
-    arrives.
+  - What a call cost you is LiteLLM's figure for each kind of token, from
+    the record's `cost_breakdown`. Hardcount saves it on each event when it
+    arrives: `output_cost` on `output`, `cache_read_cost` on `cache_read`,
+    `cache_creation_cost` on `cache_write_5m`, and the rest of `input_cost`
+    on `input` (LiteLLM's `input_cost` includes cache reads and cache
+    writes).
+  - A provider discount set in LiteLLM
+    ([`cost_discount_config`](https://docs.litellm.ai/docs/proxy/provider_discounts))
+    is taken off each figure. LiteLLM's margin (`cost_margin_config`) is left
+    out: it is a fee on top, not what the provider charges. To change a
+    model's cost, set its prices in LiteLLM, under the model's `model_info`
+    ([custom pricing](https://docs.litellm.ai/docs/proxy/custom_pricing)).
   - LiteLLM's `response_cost` is one total for the whole call, which can
     span up to five events. So Hardcount never saves it on an event.
-  - When the record has `cost_breakdown`, each event gets LiteLLM's cost
-    for its own tokens instead of your provider cost: `output_cost` on
-    `output`, `cache_read_cost` on `cache_read`, and `input_cost` minus
-    `cache_read_cost` on `input` (LiteLLM's `input_cost` includes cache
-    reads and cache writes). If there were cache reads but no
-    `cache_read_cost`, `input` and `cache_read` use your provider costs.
+  - Your [provider costs](../ai-pricing.md#see-your-margin) (`PUT
+    /v1/provider-costs`) are used where LiteLLM's figure cannot be. They
+    take no LiteLLM discount.
+    - Every event of the call: when the record has no `cost_breakdown`,
+      when its figures hold LiteLLM's margin, and with a discount that its
+      figures do not match or that is below 0 or above 1.
+    - `input` and `cache_read`: there were cache reads but no
+      `cache_read_cost`.
+    - `input` and the cache writes: there were 1-hour writes, which LiteLLM
+      1.83.9 prices wrong; or there is no `cache_creation_cost`, or it is
+      more than the rest of `input_cost`.
+    - `input`: LiteLLM priced cache writes the record does not count.
+    - Any event whose figure is below zero.
 - **A Bedrock application inference-profile ARN, a `bedrock/<region>/`
   path, or an aggregator's own name** (such as
   `openrouter/anthropic/claude-sonnet-4.6`) does not match a model. Its
@@ -859,8 +875,9 @@ of them.
   The `provider` label comes from LiteLLM's `custom_llm_provider`. Claude
   through Bedrock arrives as `bedrock`, and through Vertex as `vertex_ai`,
   not `anthropic`. Provider costs match on provider, so add costs for
-  `bedrock` or `vertex_ai` too. Without them, those events have no cost,
-  and the margin report counts them as unresolved.
+  `bedrock` or `vertex_ai` too, for the events that take your provider
+  costs. Without them, those events have no cost, and the margin report
+  counts them as unresolved.
 - **The `tokens` meter must exist.** Without it, each event is held, the
   same as for an unknown `user`, until you create the meter and release
   it.

@@ -18,6 +18,11 @@ VARIANT is one of:
   loghook   only F7, with a custom logging callback whose
             async_logging_hook awaits (it yields before LiteLLM's
             one-record guard is set)
+  discount  one /v1/messages call with cache reads and 5-minute writes,
+            with a 20% Anthropic discount (cost_discount_config)
+  discount-margin
+            the same call, with the discount and a LiteLLM margin
+            (cost_margin_config: 10% plus $0.0005)
 
 OUTDIR gets one JSON file per request (every record the callback posted for
 it) and summary.json (records and distinct ids per request, the callback
@@ -47,6 +52,10 @@ SPLIT_START = {"input_tokens": 1000, "cache_creation_input_tokens": 100000, "cac
                "cache_creation": {"ephemeral_5m_input_tokens": 40000, "ephemeral_1h_input_tokens": 60000},
                "output_tokens": 1}
 SPLIT_FULL = dict(SPLIT_START, output_tokens=500)
+# READWRITE: 1,000 fresh input, 40,000 5m writes, 5,000 cache reads, 500 output.
+READWRITE = {"input_tokens": 1000, "cache_creation_input_tokens": 40000, "cache_read_input_tokens": 5000,
+             "cache_creation": {"ephemeral_5m_input_tokens": 40000, "ephemeral_1h_input_tokens": 0},
+             "output_tokens": 500}
 PLAIN = {"input_tokens": 1000, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 500}
 # message_delta.usage shapes. Anthropic's streaming examples show
 # {"output_tokens": N}; the cumulative shapes cover a delta that repeats the
@@ -134,7 +143,7 @@ class Upstream(BaseHTTPRequestHandler):
             return self._json(529, {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}})
         mid = "msg_" + uuid.uuid4().hex[:24]
         if not body.get("stream"):
-            usage = SPLIT_FULL if kw == "KW_SPLIT" else PLAIN
+            usage = {"KW_SPLIT": SPLIT_FULL, "KW_READWRITE": READWRITE}.get(kw, PLAIN)
             return self._json(200, {"id": mid, "type": "message", "role": "assistant", "model": ANTHROPIC_MODEL,
                                     "content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn",
                                     "stop_sequence": None, "usage": usage})
@@ -238,6 +247,11 @@ def write_config(d):
                  "      guardrail: custom_guard.PostCallGuard\n"
                  "      mode: post_call\n"
                  "      default_on: true\n")
+    settings = ""
+    if VARIANT.startswith("discount"):
+        settings += '  cost_discount_config: {"anthropic": 0.2}\n'
+    if VARIANT == "discount-margin":
+        settings += '  cost_margin_config: {"anthropic": {"percentage": 0.1, "fixed_amount": 0.0005}}\n'
     mock = "http://127.0.0.1:%d" % MOCK
     cfg = """model_list:
   - model_name: claude-sonnet-4-5
@@ -267,7 +281,7 @@ def write_config(d):
       api_key: sk-mock
 litellm_settings:
   callbacks: %(cbs)s
-callback_settings:
+%(settings)scallback_settings:
   hardcount:
     callback_type: generic_api
     endpoint: "http://127.0.0.1:%(cap)d/v1/integrations/litellm/spend"
@@ -279,7 +293,7 @@ callback_settings:
 general_settings:
   master_key: %(mk)s
 %(extra)s""" % {"am": ANTHROPIC_MODEL, "mock": mock, "cbs": json.dumps(callbacks), "cap": CAPTURE,
-               "mk": MASTER_KEY, "extra": extra}
+               "mk": MASTER_KEY, "extra": extra, "settings": settings}
     path = os.path.join(d, "config.yaml")
     with open(path, "w") as f:
         f.write(cfg)
@@ -405,12 +419,21 @@ def main():
             run("f11-generate-content-adapter", "/v1beta/models/claude-sonnet-4-5:generateContent", gem)
             run("f11b-generate-content-adapter-stream",
                 "/v1beta/models/claude-sonnet-4-5:streamGenerateContent?alt=sse", gem)
-        # F7: bridged /v1/responses to an Anthropic model, every variant.
-        n7 = int(os.environ.get("F7_RUNS", "20"))
-        for i in range(n7):
-            run("f7-%s-%02d" % (VARIANT, i), "/v1/responses", {"model": "claude-sonnet-4-5", "input": "KW_SPLIT"})
-        run("f7-%s-stream" % VARIANT, "/v1/responses",
-            {"model": "claude-sonnet-4-5", "input": "KW_SPLIT", "stream": True})
+        if VARIANT.startswith("discount"):
+            # The marker takes the batch the capture server answers 503.
+            run("%s-marker" % VARIANT, "/v1/chat/completions",
+                {"model": "claude-sonnet-4-5", "messages": msgs("KW_PLAIN")})
+            time.sleep(5)
+            run("messages-%s" % VARIANT, "/v1/messages",
+                {"model": "claude-sonnet-4-5", "max_tokens": 100, "messages": msgs("KW_READWRITE")})
+        else:
+            # F7: bridged /v1/responses to an Anthropic model, every other variant.
+            n7 = int(os.environ.get("F7_RUNS", "20"))
+            for i in range(n7):
+                run("f7-%s-%02d" % (VARIANT, i), "/v1/responses",
+                    {"model": "claude-sonnet-4-5", "input": "KW_SPLIT"})
+            run("f7-%s-stream" % VARIANT, "/v1/responses",
+                {"model": "claude-sonnet-4-5", "input": "KW_SPLIT", "stream": True})
 
         # Let the callback flush (and retry the 503'd batch if it does).
         time.sleep(15)
