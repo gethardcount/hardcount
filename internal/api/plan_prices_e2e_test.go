@@ -513,7 +513,9 @@ func TestE2E_PlanPrices_NeverUsedPlanAppliesAtOnce(t *testing.T) {
 //
 // Mutations in settleNeverUsedTx: do nothing, and the prices keep the
 // versions written while the plan was used; keep from_now, and the edited
-// price's version stays flagged; keep each price's oldest version
+// price's version stays flagged; keep the plan's from_now instant, and it
+// stays set, so a join timed before it would be refused; keep each price's
+// oldest version
 // instead of its latest, and the removed price ties with the added price and
 // wins by age, and the edited price bills its old rate. Doing nothing fails
 // only the version count here: a subscriber's prices are pinned at its
@@ -544,10 +546,10 @@ func TestE2E_PlanPrices_NeverUsedAgainForgetsVersionsWrittenWhileUsed(t *testing
 	}
 	reference(`INSERT INTO billing_intervals (tenant_id, subscription_id, plan_id, starts_at, ends_at, source)
 		VALUES ($1, $2, $3, now(), now(), 'test')`, r.tenantID, sub, plan)
-	r.editTo(plan, edited, "3", "next_period")
+	if out := r.must(time.Time{}, http.MethodPatch, "/v1/plans/"+plan+"/prices/"+edited, map[string]any{"unit_amount_cents": "3", "effective": "from_now"}, http.StatusOK); flowStr(out, "effective") != "from_now" {
+		t.Fatalf("from_now edit while the plan is used: %v", out)
+	}
 	r.must(time.Time{}, http.MethodDelete, "/v1/plans/"+plan+"/prices/"+removed, nil, http.StatusOK)
-	// The edit as a from_now write would have made it (no write does yet).
-	reference(`UPDATE plan_price_versions SET from_now = true WHERE price_id = $1 AND valid_from <> '-infinity'`, edited)
 	reference(`DELETE FROM billing_intervals WHERE plan_id = $1`, plan)
 
 	add := r.must(time.Time{}, http.MethodPost, "/v1/plans/"+plan+"/prices", perUnit(tokens, "9", map[string]string{"token_type": "input"}), http.StatusCreated)
@@ -562,6 +564,9 @@ func TestE2E_PlanPrices_NeverUsedAgainForgetsVersionsWrittenWhileUsed(t *testing
 	if n := r.count(`SELECT count(*) FROM plan_price_versions v JOIN plan_prices p ON p.id = v.price_id
 		WHERE p.plan_id = $1 AND v.from_now`, plan); n != 0 {
 		t.Errorf("from_now versions after the never-used write = %d, want 0: from the beginning of time, a version counts everywhere", n)
+	}
+	if n := r.count(`SELECT count(*) FROM plans WHERE id = $1 AND latest_from_now_at IS NOT NULL`, plan); n != 0 {
+		t.Errorf("the plan's from_now instant after the never-used write is set, want none")
 	}
 
 	newSub, p0, p1 := r.subscribe(time.Time{}, r.customer("pp-new-on-pending"), plan)
@@ -737,4 +742,56 @@ func TestE2E_PlanPrices_SwapPricesEachWindowByItsPlan(t *testing.T) {
 	r.ingest(after.Add(time.Minute), "pp-swap", "calls", 5, after.Add(30*time.Second), nil)
 	r.run(p1.Add(time.Hour))
 	wantUsage(t, "close", r.cycle(sub, p0), map[string]int64{aIDs[0]: 10, bIDs[0]: 45})
+}
+
+// TestE2E_PlanPrices_AJoinBeforeAFromNowChangeIsRefused: a customer joining
+// a plan must not start before a from_now price change that committed
+// first. Acme's plan was used (Bob joined and left), so no subscription
+// is active on it. Acme removes its model a price from the next period,
+// then adds a {region: eu} price from now. The two tie, but no running
+// period bills model a, so the add is allowed. A join timed before both
+// would start where model a is still in force, beside the eu price. A move
+// and a customer create timed so are refused with 409 concurrent_change
+// and write nothing; sent again, each starts after the change.
+//
+// Mutation: drop the check in CreateOnPlanTx, and both joins commit.
+func TestE2E_PlanPrices_AJoinBeforeAFromNowChangeIsRefused(t *testing.T) {
+	r := newPPRig(t, "join-before-from-now")
+	tokens := r.meter("tokens")
+	plan, ids := r.plan("pro", perUnit(tokens, "1", map[string]string{"model": "a"}))
+	bob := r.customer("pp-join-bob")
+	r.subscribe(time.Time{}, bob, plan)
+	r.must(time.Time{}, http.MethodDelete, "/v1/customers/"+bob+"/plan", nil, http.StatusOK)
+	carol := r.customer("pp-join-carol")
+
+	// A second before the writes, so the database's clock is past it too.
+	joinAt := time.Now().UTC().Add(-time.Second)
+	if out := r.must(time.Time{}, http.MethodDelete, "/v1/plans/"+plan+"/prices/"+ids[0], nil, http.StatusOK); flowStr(out, "effective") != "next_period" {
+		t.Fatalf("removal of model a: %v, want next_period", out)
+	}
+	eu := perUnit(tokens, "2", map[string]string{"region": "eu"})
+	eu["effective"] = "from_now"
+	r.must(time.Time{}, http.MethodPost, "/v1/plans/"+plan+"/prices", eu, http.StatusCreated)
+
+	move := map[string]any{"plan_id": plan}
+	dave := map[string]any{"external_id": "pp-join-dave", "display_name": "Dave", "email": "dave@example.test", "plan_id": plan}
+	for _, c := range []struct {
+		name, path string
+		body       map[string]any
+	}{
+		{"a move", "/v1/customers/" + carol + "/plan", move},
+		{"a customer create", "/v1/customers", dave},
+	} {
+		if code, out, raw := r.do(joinAt, http.MethodPost, c.path, c.body); code != http.StatusConflict || flowStr(out, "error", "code") != "concurrent_change" {
+			t.Errorf("%s timed before the change: %d %s, want 409 concurrent_change", c.name, code, raw)
+		}
+	}
+	if subs := flowList(r.must(time.Time{}, http.MethodGet, "/v1/subscriptions?customer_id="+carol+"&status=active", nil, http.StatusOK), "data"); len(subs) != 0 {
+		t.Errorf("Carol after the refused move: %v, want no plan", subs)
+	}
+	// Sent again, each starts after the change; the create would be 409
+	// customer exists had the refused one written its customer.
+	later := time.Now().UTC().Add(time.Second)
+	r.must(later, http.MethodPost, "/v1/customers/"+carol+"/plan", move, http.StatusOK)
+	r.must(later, http.MethodPost, "/v1/customers", dave, http.StatusCreated)
 }
