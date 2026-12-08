@@ -339,6 +339,14 @@ func (m *memStore) PlanPricesFrom(ctx context.Context, tenantID, planID string, 
 	return domain.PricesFromPin{AtPin: byPlan[planID]}, nil
 }
 
+func (m *memStore) LatestFromNow(context.Context, string, string) (time.Time, error) {
+	return time.Time{}, nil
+}
+
+func (m *memStore) LatestFromNowTx(context.Context, *sql.Tx, string) (time.Time, error) {
+	return time.Time{}, nil
+}
+
 // seedPlanWithPrice is a plan and one per_unit price on a fresh meter of the
 // tenant, for tests that need a price to point at.
 func seedPlanWithPrice(m *memStore, tenantID string) (domain.Plan, domain.PlanPrice) {

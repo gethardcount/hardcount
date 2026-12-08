@@ -2,6 +2,7 @@ package billing
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand"
 	"slices"
@@ -11,6 +12,9 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/platform/clock"
+	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/subscription"
 )
 
 // partsDay is day d of the window the parts tests price, at the hour h.
@@ -487,5 +491,61 @@ func TestRateParts_FinalBillReadsVersionsUntilTheCancel(t *testing.T) {
 	}
 	if want := []string{"1 x20 = 20 [1T00, 10T00)", "3 x30 = 90 [10T00, 15T00)"}; !slices.Equal(got, want) || subtotal != 110 {
 		t.Errorf("final bill = %q, subtotal %d; want %q, 110", got, subtotal, want)
+	}
+}
+
+// TestPeriodClose_PricesAgainAfterAFromNowWriteCommits: a from_now price
+// write that commits after the close read its prices, and before the close
+// commits, makes the commit answer ErrPeriodMoved (proveFromNowTx). The
+// next pass prices again and bills each part at its version. A cancel's
+// final bill proves the same when it writes.
+//
+// Mutation: drop the proof from commitPeriodClose, and the invoice bills
+// all 50 calls at the old 1c, in one line. Drop it from writeFinalOnCancel,
+// and the final bill writes with no error.
+func TestPeriodClose_PricesAgainAfterAFromNowWriteCommits(t *testing.T) {
+	ps, pe := partsDay(1, 0), time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
+	pricing := callsPricing()
+	calls := pricing.prices["pln_1"][0]
+	calls.VersionID = "v1"
+	pricing.prices["pln_1"][0] = calls
+	v2 := fromNow(calls, "v2", partsDay(10, 0), "3")
+	pricing.racing = &v2
+	usage := &mockUsage{totals: map[string]int64{"mtr_calls": 50}, perInterval: map[string]int64{
+		mockIntervalKey("mtr_calls", ps, partsDay(10, 0)): 20,
+		mockIntervalKey("mtr_calls", partsDay(10, 0), pe): 30,
+	}}
+	subs := &mockSubs{subs: map[string]domain.Subscription{"sub_1": {
+		ID: "sub_1", TenantID: "t1", CustomerID: "cus_1", PlanID: "pln_1", Status: domain.SubscriptionActive,
+		CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: &pe, NextBillingAt: &pe,
+	}}, cycleUpdated: map[string]bool{}}
+	invoices := &mockInvoices{}
+	clk := clock.NewFake(pe.Add(time.Second))
+	e := wireBaseTax(NewEngine(subs, usage, pricing, invoices, nil, &mockSettings{}, nil, nil, clk))
+
+	if _, errs := e.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil); len(errs) > 0 {
+		t.Fatalf("run: %v", errs)
+	}
+	var got []string
+	for _, l := range invoices.lineItems {
+		got = append(got, fmt.Sprintf("%s x%d = %d [%s, %s)", l.NominalUnitAmountDecimal, l.Quantity, l.AmountCents, l.BillingPeriodStart.Format("2T15"), l.BillingPeriodEnd.Format("2T15")))
+	}
+	if want := []string{"1 x20 = 20 [1T00, 10T00)", "3 x30 = 90 [10T00, 1T00)"}; len(invoices.invoices) != 1 || !slices.Equal(got, want) {
+		t.Errorf("%d invoices with lines %q, want 1 with %q", len(invoices.invoices), got, want)
+	}
+
+	// A final bill planned before the write is refused when it writes.
+	pricing.fromNow = nil
+	pricing.racing = &v2
+	ctx := postgres.WithLivemode(context.Background(), true)
+	cancel := domain.Subscription{ID: "sub_2", TenantID: "t1", CustomerID: "cus_1", PlanID: "pln_1", Status: domain.SubscriptionActive,
+		CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: &pe}
+	subs.subs[cancel.ID] = cancel
+	write, err := e.PlanCancelBill(ctx, cancel, partsDay(15, 0))
+	if err != nil {
+		t.Fatalf("plan the final bill: %v", err)
+	}
+	if _, _, err := write(ctx, nil, cancel); !errors.Is(err, subscription.ErrPeriodMoved) {
+		t.Errorf("final bill planned before the write: %v, want ErrPeriodMoved", err)
 	}
 }

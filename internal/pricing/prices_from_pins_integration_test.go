@@ -119,3 +119,74 @@ func TestPostgresStore_PricesFromPinsAnswersEachPin(t *testing.T) {
 		}
 	}
 }
+
+// LatestFromNowTx, the period close's proof (billing proveFromNowTx), waits
+// for a price write in progress and then reads its version: its FOR KEY
+// SHARE on the plan conflicts with the writer's FOR UPDATE (LockPlanTx).
+// While it holds the lock, the next writer waits.
+//
+// Mutation: take the plan FOR SHARE in LockPlanTx, or drop the lock from
+// LatestFromNowTx, and the proof reads before the write commits.
+func TestPostgresStore_LatestFromNowTxWaitsForAPriceWrite(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	store := pricing.NewPostgresStore(db)
+	ctx := postgres.WithLivemode(context.Background(), false)
+	tenantID := testutil.CreateTestTenant(t, db, "Latest from now")
+	m, err := store.CreateMeter(ctx, tenantID, domain.Meter{EventName: "m", Name: "m", Unit: "units"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, prices, err := store.CreatePlanWithPrices(ctx, tenantID, domain.Plan{Code: "lfn", Name: "lfn", Currency: "USD", Status: domain.PlanActive},
+		[]pricing.PriceChange{{Op: pricing.PriceAdd, MeterID: m.ID, Shape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(1)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.LatestFromNow(ctx, tenantID, plan.ID); err != nil || !got.IsZero() {
+		t.Fatalf("no from_now version: %v, %v, want the zero time", got, err)
+	}
+
+	// A writer holds the plan and saves a from_now version, then commits.
+	writer, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer postgres.Rollback(writer)
+	if _, err := store.LockPlanTx(ctx, writer, plan.ID); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	if _, err := writer.ExecContext(ctx, `INSERT INTO plan_price_versions (tenant_id, price_id, valid_from, unit_amount_cents, from_now) VALUES ($1, $2, $3, 3, true)`, tenantID, prices[0].ID, at); err != nil {
+		t.Fatal(err)
+	}
+	committed := make(chan error, 1)
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		committed <- writer.Commit()
+	}()
+
+	proof, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer postgres.Rollback(proof)
+	got, err := store.LatestFromNowTx(ctx, proof, plan.ID)
+	if err := <-committed; err != nil {
+		t.Fatal(err)
+	}
+	if err != nil || !got.Equal(at) {
+		t.Errorf("proof during the write: %v, %v, want the version it saved, %v", got, err, at)
+	}
+
+	// While the proof holds the plan, the next writer waits.
+	next, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer postgres.Rollback(next)
+	if _, err := next.ExecContext(ctx, `SET LOCAL lock_timeout = '100ms'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.LockPlanTx(ctx, next, plan.ID); err == nil {
+		t.Errorf("a writer took the plan while the proof held it")
+	}
+}

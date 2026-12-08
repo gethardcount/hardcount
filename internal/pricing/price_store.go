@@ -127,6 +127,42 @@ func (s *PostgresStore) PlanPricesFrom(ctx context.Context, tenantID, planID str
 	return r.Prices[0], nil
 }
 
+// LatestFromNow returns the valid_from of the plan's latest from_now
+// version, or the zero time when it has none. The period close and a final
+// bill read it before they price the plan, and again on their transaction
+// (LatestFromNowTx): a difference means a from_now write committed after
+// their price read.
+func (s *PostgresStore) LatestFromNow(ctx context.Context, tenantID, planID string) (time.Time, error) {
+	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
+	if err != nil {
+		return time.Time{}, err
+	}
+	defer postgres.Rollback(tx)
+	return latestFromNowTx(ctx, tx, planID)
+}
+
+// LatestFromNowTx is LatestFromNow on the caller's transaction, after it
+// takes the plan's row FOR KEY SHARE. That lock waits for a price write in
+// progress, which holds the row FOR UPDATE (LockPlanTx), so the read sees
+// its version. And it holds off the next write until the caller commits, so
+// that write's version takes effect after the commit (nextVersionInstantTx).
+func (s *PostgresStore) LatestFromNowTx(ctx context.Context, tx *sql.Tx, planID string) (time.Time, error) {
+	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM plans WHERE id = $1 FOR KEY SHARE`, planID); err != nil {
+		return time.Time{}, fmt.Errorf("lock plan %s: %w", planID, err)
+	}
+	return latestFromNowTx(ctx, tx, planID)
+}
+
+func latestFromNowTx(ctx context.Context, tx *sql.Tx, planID string) (time.Time, error) {
+	var at sql.NullTime
+	if err := tx.QueryRowContext(ctx, `
+		SELECT max(v.valid_from) FROM plan_prices p JOIN plan_price_versions v ON v.price_id = p.id
+		WHERE p.plan_id = $1 AND v.from_now`, planID).Scan(&at); err != nil {
+		return time.Time{}, fmt.Errorf("read plan %s's latest from_now version: %w", planID, err)
+	}
+	return at.Time, nil
+}
+
 // PlanPin is one read of a plan's prices: from its pin At to Until
 // (PlanPricesFrom).
 type PlanPin struct {
