@@ -255,8 +255,10 @@ func TestBillingStatus_NoPriceStaysTrueAfterAnEdit(t *testing.T) {
 	if edit["effective"] != "next_period" {
 		t.Fatalf("price add on a used plan: effective = %v, want next_period", edit["effective"])
 	}
+	// Stamped before the read's clock, which an event after it is not
+	// checked against (TestBillingStatus_NotCheckedAfterTheReadsClock).
 	arrive := time.Now().UTC().Add(time.Minute)
-	out := r.postLabelled("tokens", "now-c", arrive.Add(-30*time.Second), arrive, 50, map[string]any{"model": "c"})
+	out := r.postLabelled("tokens", "now-c", started.AddDate(0, 0, 2), arrive, 50, map[string]any{"model": "c"})
 	wantStatus(t, "current-period event the new price would take", out, "no_price")
 
 	r.run(end.Add(2 * time.Hour))
@@ -270,6 +272,51 @@ func TestBillingStatus_NoPriceStaysTrueAfterAnEdit(t *testing.T) {
 	if got := usageBilled(r.invoices()); got != 6 {
 		r.logInvoices(r.invoices())
 		t.Errorf("usage billed = %dc, want the next period's 6c", got)
+	}
+}
+
+// TestBillingStatus_NotCheckedAfterTheReadsClock: an event timed after the
+// moment Hardcount read the prices (a sender may stamp one up to 5 minutes
+// ahead) gets no billing_status: a price saved from now could still bill it
+// (ADR-130 §4, amendment 2026-12-08). One timed before is checked. The
+// read's clock is the database's, so this test runs around the real now.
+//
+// Mutation check: check every event of the period → the event ahead is
+// answered not_on_plan.
+func TestBillingStatus_NotCheckedAfterTheReadsClock(t *testing.T) {
+	r := newLagRigBare(t, 0, WithInvoiceGrace(e2eGrace))
+	r.newMeter("seats")
+	started := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -3)
+	r.newSub(r.planA, started.Add(time.Hour))
+	now := time.Now().UTC()
+	out := r.postLabelled("seats", "seats-behind", now.Add(-2*time.Minute), now, 9, nil)
+	wantStatus(t, "an unpriced meter's event before the read", out, "not_on_plan")
+	out = r.postLabelled("seats", "seats-ahead", now.Add(2*time.Minute), now, 9, nil)
+	wantStatus(t, "an unpriced meter's event after the read", out, "")
+}
+
+// TestBillingStatus_FromNowRemovalOfTheLastPrice: after plan A's only calls
+// price is removed from now on the 10th, an event from the 10th on is
+// answered not_on_plan, as for a meter the plan never priced, and the
+// invoice leaves it out. An event before the 10th keeps the price. No write
+// sets from_now yet, so the removal is written with SQL.
+//
+// Mutation check: classify by the prices at the pin → the late event is
+// answered with no status.
+func TestBillingStatus_FromNowRemovalOfTheLastPrice(t *testing.T) {
+	r := newLagRigWith(t, WithInvoiceGrace(e2eGrace))
+	r.exec(`INSERT INTO plan_price_versions (tenant_id, price_id, valid_from, removed, from_now)
+		SELECT tenant_id, id, $2, true, true FROM plan_prices WHERE plan_id = $1`, r.planA, lagP0.AddDate(0, 0, 9))
+	arrive := lagP0.AddDate(0, 0, 19)
+	out := r.postLabelled("calls", "before-removal", lagP0.AddDate(0, 0, 4), arrive, 8, nil)
+	wantStatus(t, "event before the removal", out, "")
+	out = r.postLabelled("calls", "after-removal", lagP0.AddDate(0, 0, 14), arrive, 300, nil)
+	wantStatus(t, "event after the removal", out, "not_on_plan")
+
+	r.run(lagB.Add(2 * time.Hour))
+	if got := usageBilled(r.invoices()); got != 8 {
+		r.logInvoices(r.invoices())
+		t.Errorf("usage billed = %dc, want 8c: the event before the removal only", got)
 	}
 }
 

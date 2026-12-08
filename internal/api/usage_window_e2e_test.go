@@ -290,21 +290,28 @@ func TestUsageWindow_PlanSwappedOffThenMeterOnNewSub_EachBillsItsOwnPart(t *test
 }
 
 // TestUsageWindow_MoveFloor_CountsOnlyTheMetersTheOldPlanBilled: on the
-// morning of a move to B at 10:00, B's window for a meter opens at the move
-// only if the old plan priced that meter at A's pin, which is what A's final
-// bill priced (billing.CoverageEnds). Otherwise B bills the meter from
-// midnight. Three shapes:
+// morning of a move to B at 10:00, B's window for a meter opens where A's
+// final bill stopped billing it (billing.CoverageEnd.MeterEnds): at the move
+// if the old plan priced the meter then, else at a from_now removal of its
+// last price. A meter the old plan did not bill is billed by B from
+// midnight. Five shapes:
 //   - plan C prices no meter for A, and gets a calls price after the move;
 //   - plan D had a calls price and removed it before A joined it;
 //   - plan A prices calls at A's pin and removes the price at 09:30, between
-//     A's pin and the move.
+//     A's pin and the move;
+//   - plan C prices calls from now at 08:00 (ADR-130 §4, amendment
+//     2026-12-08), so A bills calls from 08:00 to the move;
+//   - plan A removes its calls price from now at 08:00, so A bills calls to
+//     08:00 and B from then.
 //
 // Mutation: floor every meter the old plan has a price row for (the old read)
 // → B bills 5c in the first two shapes, from 10:00, and the morning is on no
 // invoice. Read the ended plan at the move instead of at A's pin (engine.go
 // loadUsageFloors, or adapters.go OpenPeriod for the 09:45 event's status) →
 // in the third shape B bills the morning A already billed, or the event is
-// answered with no billing_status.
+// answered with no billing_status. Floor only the meters priced at A's pin
+// (the read before parts) → in the fourth shape B bills the 30 calls A
+// billed, and in the fifth no one bills them.
 func TestUsageWindow_MoveFloor_CountsOnlyTheMetersTheOldPlanBilled(t *testing.T) {
 	// post sends one event stamped ts, arriving at arrival, and returns the answer.
 	post := func(r *lagRig, ts, arrival time.Time, qty int64) map[string]any {
@@ -391,6 +398,50 @@ func TestUsageWindow_MoveFloor_CountsOnlyTheMetersTheOldPlanBilled(t *testing.T)
 		wantUsageStarts(t, "B's cycle invoice", cyc, dayAt(10, 0))
 		if got := usageOf(r.invoicesOf(subA)); got != 30 {
 			t.Errorf("A's usage = %dc, want 30c, at the price in force at A's pin", got)
+		}
+		wantUsageBilledOnce(t)
+	})
+
+	// No write sets from_now yet, so the versions below are written with SQL.
+	t.Run("a meter the old plan first priced from now", func(t *testing.T) {
+		r := newLagRigBare(t, 0)
+		subA := r.newSub(r.planC, uwDay.AddDate(0, 0, -3).Add(8*time.Hour))
+		r.exec(`INSERT INTO plan_prices (id, tenant_id, plan_id, meter_id, dimension_match) VALUES ('hc_prc_floor_c', $1, $2, $3, '{}')`, r.tenantID, r.planC, r.meterID)
+		r.exec(`INSERT INTO plan_price_versions (tenant_id, price_id, valid_from, unit_amount_cents, from_now) VALUES ($1, 'hc_prc_floor_c', $2, 1, true)`, r.tenantID, dayAt(8, 0))
+		r.ingest(dayAt(7, 0), 10)
+		r.ingest(dayAt(9, 0), 30)
+		r.newSub(r.planB, dayAt(10, 0))
+		r.ingest(dayAt(11, 0), 5)
+		wantStatus(t, "an event at 09:45, A's time, arriving after the move", post(r, dayAt(9, 45), dayAt(10, 30), 7), "outside_subscription")
+		cyc := r.closePeriod(uwDay)
+		if got := cyc.sum("usage"); got != 5 {
+			t.Errorf("B's cycle invoice usage = %dc, want 5c: A billed calls to the move", got)
+		}
+		wantUsageStarts(t, "B's cycle invoice", cyc, dayAt(10, 0))
+		if got := usageOf(r.invoicesOf(subA)); got != 30 {
+			t.Errorf("A's usage = %dc, want 30c: the calls from 08:00 to the move, not the 10 before", got)
+		}
+		wantUsageBilledOnce(t)
+	})
+
+	t.Run("a price the old plan removed from now", func(t *testing.T) {
+		r := newLagRigBare(t, 0)
+		subA := r.newSub(r.planA, uwDay.AddDate(0, 0, -3).Add(8*time.Hour))
+		plan := r.must(http.MethodGet, "/v1/plans/"+r.planA, dayAt(7, 30), nil, http.StatusOK)
+		priceID := flowStr(flowList(plan, "prices")[0], "id")
+		r.exec(`INSERT INTO plan_price_versions (tenant_id, price_id, valid_from, removed, from_now) VALUES ($1, $2, $3, true, true)`, r.tenantID, priceID, dayAt(8, 0))
+		r.ingest(dayAt(7, 0), 10)
+		r.ingest(dayAt(9, 0), 30)
+		r.newSub(r.planB, dayAt(10, 0))
+		r.ingest(dayAt(11, 0), 5)
+		wantStatus(t, "an event at 09:45, arriving after the move", post(r, dayAt(9, 45), dayAt(10, 30), 7), "")
+		cyc := r.closePeriod(uwDay)
+		if got := cyc.sum("usage"); got != 42 {
+			t.Errorf("B's cycle invoice usage = %dc, want 42c: A stopped billing calls at 08:00", got)
+		}
+		wantUsageStarts(t, "B's cycle invoice", cyc, dayAt(8, 0))
+		if got := usageOf(r.invoicesOf(subA)); got != 10 {
+			t.Errorf("A's usage = %dc, want 10c: the calls before 08:00", got)
 		}
 		wantUsageBilledOnce(t)
 	})
