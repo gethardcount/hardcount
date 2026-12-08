@@ -55,7 +55,7 @@ func createPlanWithPrices(t *testing.T, db *postgres.DB, ctx context.Context, te
 // one.
 func addPrice(t *testing.T, db *postgres.DB, ctx context.Context, tenantID, planID string, p priceOn) domain.PlanPrice {
 	t.Helper()
-	pw, err := pricing.NewPostgresStore(db).WritePrice(ctx, tenantID, planID, pricing.PriceChange{Op: pricing.PriceAdd, MeterID: p.meterID, Match: p.match, Shape: p.shape}, nil)
+	pw, err := pricing.NewPostgresStore(db).WritePrice(ctx, tenantID, planID, pricing.PriceChange{Op: pricing.PriceAdd, MeterID: p.meterID, Match: p.match, Shape: p.shape}, false, nil)
 	if err != nil {
 		t.Fatalf("add price to plan %s: %v", planID, err)
 	}
@@ -65,7 +65,7 @@ func addPrice(t *testing.T, db *postgres.DB, ctx context.Context, tenantID, plan
 // editPrice changes a price's content through the store's chokepoint.
 func editPrice(t *testing.T, db *postgres.DB, ctx context.Context, tenantID, planID, priceID string, shape domain.PriceShape) pricing.PriceWrite {
 	t.Helper()
-	pw, err := pricing.NewPostgresStore(db).WritePrice(ctx, tenantID, planID, pricing.PriceChange{Op: pricing.PriceEdit, PriceID: priceID, Shape: shape}, nil)
+	pw, err := pricing.NewPostgresStore(db).WritePrice(ctx, tenantID, planID, pricing.PriceChange{Op: pricing.PriceEdit, PriceID: priceID, Shape: shape}, false, nil)
 	if err != nil {
 		t.Fatalf("edit price %s: %v", priceID, err)
 	}

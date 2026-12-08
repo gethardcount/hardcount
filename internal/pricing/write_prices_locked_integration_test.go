@@ -41,7 +41,7 @@ func TestWritePricesLockedTx_OneInstantPerCall(t *testing.T) {
 			{ID: prices[0].ID, PriceShape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(cents)}},
 			{ID: prices[1].ID, PriceShape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(cents)}},
 			{MeterID: m.ID, DimensionMatch: map[string]string{"model": newModel}, PriceShape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(cents)}},
-		})
+		}, false)
 		if err != nil {
 			t.Fatal(err)
 		}

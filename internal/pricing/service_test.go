@@ -137,7 +137,7 @@ func TestAddPrice_ZeroRatesAllowedNegativeRefused(t *testing.T) {
 			plan, _ := seedPlanWithPrice(store, "t")
 			meterID := store.prices["hc_prc_1"].MeterID
 			before := len(store.writes)
-			_, err := NewService(store).AddPrice(ctx, "t", plan.ID, PriceInput{MeterID: meterID, DimensionMatch: map[string]string{"model": "a"}, PriceShape: tc.shape})
+			_, err := NewService(store).AddPrice(ctx, "t", plan.ID, PriceInput{MeterID: meterID, DimensionMatch: map[string]string{"model": "a"}, PriceShape: tc.shape}, false)
 			if (err == nil) != tc.ok {
 				t.Fatalf("err = %v, want ok=%v", err, tc.ok)
 			}
@@ -156,14 +156,14 @@ func TestEditPrice_CheckedBeforeTheStore(t *testing.T) {
 	store := newMemStore()
 	plan, price := seedPlanWithPrice(store, "t")
 	svc := NewService(store)
-	if _, err := svc.EditPrice(ctx, "t", plan.ID, price.ID, domain.PriceShape{UnitAmountCents: decimal.NewFromInt(-1)}); errs.Field(err) != "unit_amount_cents" {
+	if _, err := svc.EditPrice(ctx, "t", plan.ID, price.ID, domain.PriceShape{UnitAmountCents: decimal.NewFromInt(-1)}, false); errs.Field(err) != "unit_amount_cents" {
 		t.Fatalf("a negative rate: %v, want a refusal on unit_amount_cents", err)
 	}
 	if len(store.writes) != 0 {
 		t.Fatal("a refused edit reached the store")
 	}
 	store.used[plan.ID] = true
-	pw, err := svc.EditPrice(ctx, "t", plan.ID, price.ID, domain.PriceShape{UnitAmountCents: decimal.NewFromInt(3)})
+	pw, err := svc.EditPrice(ctx, "t", plan.ID, price.ID, domain.PriceShape{UnitAmountCents: decimal.NewFromInt(3)}, false)
 	if err != nil {
 		t.Fatalf("edit: %v", err)
 	}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -624,6 +625,59 @@ func TestE2E_PlanPrices_UsedPlanAppliesNextPeriod(t *testing.T) {
 	r.ingest(p1.Add(2*time.Hour), "pp-used", "tokens", 10, p1.Add(time.Hour), map[string]string{"model": "b"})
 	r.run(p2.Add(time.Hour))
 	wantUsage(t, "P1: the edit and the add", r.cycle(sub, p1), map[string]int64{modelA: 50, catchAll: 20})
+}
+
+// TestE2E_PlanPrices_FromNowCountsInTheOpenPeriod: on a used plan, a write
+// sent with effective from_now counts from its instant inside the open
+// period. Acme takes tokens from 1¢ to 3¢ and removes its model b price,
+// both from now. Bob's 2000 tokens before the write bill $20.00 at 1¢; his
+// 2000 after it bill $60.00 at 3¢, model b's 10 included, in two lines, on
+// the preview and on the invoice. A DELETE sends effective in its query.
+//
+// Mutation: make removePrice ignore its query, and the removal answers
+// next_period; model b's 10 tokens would bill 20¢ in a third line.
+func TestE2E_PlanPrices_FromNowCountsInTheOpenPeriod(t *testing.T) {
+	r := newPPRig(t, "from-now")
+	tokens := r.meter("tokens")
+	plan, ids := r.plan("pro", perUnit(tokens, "1", nil), perUnit(tokens, "2", map[string]string{"model": "b"}))
+	catchAll, modelB := ids[0], ids[1]
+	cust := r.customer("pp-from-now")
+	sub, p0, p1 := r.subscribe(time.Time{}, cust, plan)
+	r.ingest(time.Time{}, "pp-from-now", "tokens", 2000, recent(p0), nil)
+
+	edit := r.must(time.Time{}, http.MethodPatch, "/v1/plans/"+plan+"/prices/"+catchAll, map[string]any{"unit_amount_cents": "3", "effective": "from_now"}, http.StatusOK)
+	removed := r.must(time.Time{}, http.MethodDelete, "/v1/plans/"+plan+"/prices/"+modelB+"?effective=from_now", nil, http.StatusOK)
+	if flowStr(edit, "effective") != "from_now" || flowStr(removed, "effective") != "from_now" || removed["removed"] != true {
+		t.Fatalf("edit %v, removal %v; want effective from_now on both", edit, removed)
+	}
+	// A second after the write, so the database's clock has passed it too.
+	after := time.Now().UTC().Add(time.Second)
+	r.ingest(time.Time{}, "pp-from-now", "tokens", 1990, after, map[string]string{"model": "a"})
+	r.ingest(time.Time{}, "pp-from-now", "tokens", 10, after, map[string]string{"model": "b"})
+
+	amounts := func(lines []ppLine) []int64 {
+		var out []int64
+		for _, l := range lines {
+			out = append(out, l.amount)
+		}
+		slices.Sort(out)
+		return out
+	}
+	want := []int64{2000, 6000}
+	preview := r.must(after.Add(time.Minute), http.MethodPost, "/v1/invoices/create_preview", map[string]any{"customer_id": cust, "subscription_id": sub}, http.StatusOK)
+	var previewLines []ppLine
+	for _, l := range flowList(preview, "lines") {
+		if flowStr(l, "line_type") == "usage" {
+			previewLines = append(previewLines, ppLine{amount: flowInt(l, "amount_cents")})
+		}
+	}
+	if got := amounts(previewLines); !slices.Equal(got, want) {
+		t.Errorf("preview usage lines = %v¢, want %v¢", got, want)
+	}
+	r.run(p1.Add(time.Hour))
+	if got := amounts(r.cycle(sub, p0).usage()); !slices.Equal(got, want) {
+		t.Errorf("invoice usage lines = %v¢, want %v¢", got, want)
+	}
 }
 
 // TestE2E_PlanPrices_OldContractRefused: the rating rules and meter pricing

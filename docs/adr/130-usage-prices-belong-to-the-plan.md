@@ -1,7 +1,7 @@
 # ADR-130: Usage prices belong to the plan, and a price edit applies from each subscriber's next period
 
 **Date:** 2026-10-23
-**Status:** Accepted (product owner, 2026-10-23). PR-0b (#1367) shipped the plan step of the lock order (section 8). PR-1 (#1373) shipped the one rater. PR-2 (#1376) shipped section 2, one aggregation per meter; #1379 amended it on 2026-10-24 (held rows do not fix the aggregation). PR-3 (#1381) shipped section 3, price shapes and units. PR-4 (#1386) shipped sections 1, 4 to 11 and 14 to 16: prices on the plan, the edit rule for usage prices, overrides, test clocks, the rest of the lock order, windows, customer usage, currency, `base_bill_timing` and the API; recipes installed through a parser that turned the old YAML into plan prices. PR-4b (#1388) amended section 4 step 3 on 2026-10-26: each plan of a period is priced where the subscription first joined it in the period. PR-5 (#1389) shipped the recipe part of section 15: a recipe file holds only meters and plans with their prices, and an install creates no dunning policy or webhook endpoint. PR-6 (#1390) shipped section 12, with D07 folded in: the answer that writes an event carries a `billing_status` when Hardcount finds a reason the event is not billed, what Hardcount found then and not a promise (ADR-120 amendment 2026-10-27), and one unbilled counter. PR-7, the base fee next-period rule, was cut from v0.9.0 on 2026-10-27 (section 5): the base fee stays locked while the plan is used (amended 2026-11-30). Not built yet: the polish of PR-8, before the v0.9.0 tag. Each rule below names the PR that brings it. Amended 2026-11-29: the item changes in the middle of a period are removed ([amendment](#amendment-2026-11-29-item-changes-in-the-middle-of-a-period-are-removed)). Amended 2026-11-30: billing thresholds are removed ([amendment](#amendment-2026-11-30-no-threshold-invoice-to-continue-or-to-read)). Amended 2026-11-30 (later): a subscription holds one plan, so a plan is pinned at the period start, the subscription's start or its first stretch ([amendment](#amendment-2026-11-30-a-subscription-holds-one-plan)). Amended 2026-12-01: a meter sums its events, and section 2's other aggregations are gone ([amendment](#amendment-2026-12-01-a-meter-sums-its-events)). Amended 2026-12-06: a plan has no base fee, so section 5's base fee rows and section 14 are gone ([amendment](#amendment-2026-12-06-a-plan-has-no-base-fee)). Amended 2026-12-07: customer price overrides are removed, so section 6 is gone ([amendment](#amendment-2026-12-07-customer-price-overrides-are-removed)). Amended 2026-12-07 (later): graduated and package prices are removed: a price has only its rate, `unit_amount_cents`, and no `mode` ([amendment](#amendment-2026-12-07-graduated-and-package-prices-are-removed)). Amended 2026-12-07 (third): a customer has one plan, so the meter-overlap and one-subscription-per-plan checks are gone ([amendment](#amendment-2026-12-07-a-customer-has-one-plan)). Amended 2026-12-08: an update from a price list writes its versions from one instant ([amendment](#amendment-2026-12-08-an-update-from-a-price-list-writes-its-versions-from-one-instant)). Amended 2026-12-08 ([ADR-012](012-day-grade-calendar-billing.md#amendment-2026-12-08-a-floor-counts-the-meters-the-other-subscription-billed)): a usage floor counts the meters the plan priced at the other subscription's pin, not every meter it has ever priced. Amended 2026-12-08 (later): a price version can count from now, inside the running period; the readers of a period are built, the write is not yet ([amendment](#amendment-2026-12-08-a-price-version-can-count-from-now)).
+**Status:** Accepted (product owner, 2026-10-23). PR-0b (#1367) shipped the plan step of the lock order (section 8). PR-1 (#1373) shipped the one rater. PR-2 (#1376) shipped section 2, one aggregation per meter; #1379 amended it on 2026-10-24 (held rows do not fix the aggregation). PR-3 (#1381) shipped section 3, price shapes and units. PR-4 (#1386) shipped sections 1, 4 to 11 and 14 to 16: prices on the plan, the edit rule for usage prices, overrides, test clocks, the rest of the lock order, windows, customer usage, currency, `base_bill_timing` and the API; recipes installed through a parser that turned the old YAML into plan prices. PR-4b (#1388) amended section 4 step 3 on 2026-10-26: each plan of a period is priced where the subscription first joined it in the period. PR-5 (#1389) shipped the recipe part of section 15: a recipe file holds only meters and plans with their prices, and an install creates no dunning policy or webhook endpoint. PR-6 (#1390) shipped section 12, with D07 folded in: the answer that writes an event carries a `billing_status` when Hardcount finds a reason the event is not billed, what Hardcount found then and not a promise (ADR-120 amendment 2026-10-27), and one unbilled counter. PR-7, the base fee next-period rule, was cut from v0.9.0 on 2026-10-27 (section 5): the base fee stays locked while the plan is used (amended 2026-11-30). Not built yet: the polish of PR-8, before the v0.9.0 tag. Each rule below names the PR that brings it. Amended 2026-11-29: the item changes in the middle of a period are removed ([amendment](#amendment-2026-11-29-item-changes-in-the-middle-of-a-period-are-removed)). Amended 2026-11-30: billing thresholds are removed ([amendment](#amendment-2026-11-30-no-threshold-invoice-to-continue-or-to-read)). Amended 2026-11-30 (later): a subscription holds one plan, so a plan is pinned at the period start, the subscription's start or its first stretch ([amendment](#amendment-2026-11-30-a-subscription-holds-one-plan)). Amended 2026-12-01: a meter sums its events, and section 2's other aggregations are gone ([amendment](#amendment-2026-12-01-a-meter-sums-its-events)). Amended 2026-12-06: a plan has no base fee, so section 5's base fee rows and section 14 are gone ([amendment](#amendment-2026-12-06-a-plan-has-no-base-fee)). Amended 2026-12-07: customer price overrides are removed, so section 6 is gone ([amendment](#amendment-2026-12-07-customer-price-overrides-are-removed)). Amended 2026-12-07 (later): graduated and package prices are removed: a price has only its rate, `unit_amount_cents`, and no `mode` ([amendment](#amendment-2026-12-07-graduated-and-package-prices-are-removed)). Amended 2026-12-07 (third): a customer has one plan, so the meter-overlap and one-subscription-per-plan checks are gone ([amendment](#amendment-2026-12-07-a-customer-has-one-plan)). Amended 2026-12-08: an update from a price list writes its versions from one instant ([amendment](#amendment-2026-12-08-an-update-from-a-price-list-writes-its-versions-from-one-instant)). Amended 2026-12-08 ([ADR-012](012-day-grade-calendar-billing.md#amendment-2026-12-08-a-floor-counts-the-meters-the-other-subscription-billed)): a usage floor counts the meters the plan priced at the other subscription's pin, not every meter it has ever priced. Amended 2026-12-08 (later): a price version can count from now, inside the running period; the readers of a period and the write are built ([amendment](#amendment-2026-12-08-a-price-version-can-count-from-now)).
 
 ## Summary
 
@@ -286,9 +286,15 @@ and no shared key with different values could both take one event: 409
 409 `price_exists` while that price takes part; a removed one is added
 back (section 6). So the winner for any event is unique: two matching
 candidates agree on every shared key, and equal key counts were refused.
-A removed price and a later tying price are never in force at one pin,
-because versions on a plan take effect in the order their writes commit
-(section 7). On a plan that is never-used again (its only references were
+One rule says which prices count: every write that leaves a price in force
+(an add, an edit, an add back) is checked against every price in force
+when it is made. A removal needs no check. Versions on a plan take effect
+in the order their writes commit. So a `next_period` write, in force from
+each subscriber's next period, meets only the prices that take part from
+now on. A `from_now` write (amendment 2026-12-08) is in force in the
+running periods too. It also meets each price that an active subscription
+still has in force at its pin, such as a price waiting to be removed at
+the next period. On a plan that is never-used again (its only references were
 scheduled plan changes onto it, cleared or replaced before they applied), a
 write first puts every price of the plan at its latest version from the
 beginning of time (section 5), so a price removed while the plan was used
@@ -1143,9 +1149,7 @@ prices, and its events ingested meanwhile can carry a wrong `no_price` or
 A price version marked `from_now` (migration 00290) counts from its
 `valid_from` inside the periods already running, not only from each
 subscription's next period. This amendment records how every reader of a
-period bills such a version. The write that marks one comes later, with
-its wire name; until then nothing sets the flag, and every bill is as
-before.
+period bills such a version, and how a write marks one.
 
 - **Parts.** A `from_now` version written after the pin splits the windows
   of its own meter at its `valid_from`. Each span between two splits is a
@@ -1212,5 +1216,16 @@ before.
   clock is ahead of the database's by more than the time a cancel takes to
   price. Then a write that waits for the cancel can still start inside the
   billed span, which keeps the old price.
-- **Not yet:** the write itself, with its tie check against a price waiting
-  to be removed.
+- **The write.** A price add, edit or removal, and an update from a price
+  list, take an optional `effective`: `next_period`, the default, or
+  `from_now`. On a used plan, `from_now` marks every version the call
+  writes, all at the call's one instant, and the answer says `from_now`.
+  A plan no one has used takes every write at once and answers `now`;
+  `now` is not a value a caller sends.
+- **Its tie check** is section 4's one rule. The pin of an active
+  subscription there is the later of its period start and its start.
+- **A price waiting to be removed** at the next period can be removed from
+  now while an active subscription still has it in force; after that it is
+  not found. An edit of one is not found: add it back. A price whose
+  next-period add is still waiting can be edited from now, and then counts
+  from now.

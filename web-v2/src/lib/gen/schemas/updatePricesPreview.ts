@@ -41,7 +41,8 @@ export interface UpdatePricesPreview {
   /**
      * When the price changes would count: `now` on a plan no customer
      * has used, `next_period` (each customer's next billing period) on
-     * a used one, as for a price edited by hand.
+     * a used one, as for a price edited by hand. An update applied on a
+     * used plan with `effective: from_now` answers `from_now`.
      */
   effective: UpdatePricesPreviewEffective;
   /**

@@ -21,4 +21,5 @@ export type PriceWriteEffective = typeof PriceWriteEffective[keyof typeof PriceW
 export const PriceWriteEffective = {
   now: 'now',
   next_period: 'next_period',
+  from_now: 'from_now',
 } as const;

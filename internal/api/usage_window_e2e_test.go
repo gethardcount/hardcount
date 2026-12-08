@@ -402,7 +402,8 @@ func TestUsageWindow_MoveFloor_CountsOnlyTheMetersTheOldPlanBilled(t *testing.T)
 		wantUsageBilledOnce(t)
 	})
 
-	// No write sets from_now yet, so the versions below are written with SQL.
+	// A write dates its version by the database's clock, so the versions
+	// below are written with SQL at the test's instants.
 	t.Run("a meter the old plan first priced from now", func(t *testing.T) {
 		r := newLagRigBare(t, 0)
 		subA := r.newSub(r.planC, uwDay.AddDate(0, 0, -3).Add(8*time.Hour))

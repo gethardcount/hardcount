@@ -15,7 +15,8 @@
 /**
  * When the price changes would count: `now` on a plan no customer
  * has used, `next_period` (each customer's next billing period) on
- * a used one, as for a price edited by hand.
+ * a used one, as for a price edited by hand. An update applied on a
+ * used plan with `effective: from_now` answers `from_now`.
  */
 export type UpdatePricesPreviewEffective = typeof UpdatePricesPreviewEffective[keyof typeof UpdatePricesPreviewEffective];
 
@@ -23,4 +24,5 @@ export type UpdatePricesPreviewEffective = typeof UpdatePricesPreviewEffective[k
 export const UpdatePricesPreviewEffective = {
   now: 'now',
   next_period: 'next_period',
+  from_now: 'from_now',
 } as const;

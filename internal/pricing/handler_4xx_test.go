@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -127,5 +128,27 @@ func TestPricingHandler_RemovedFieldsRefused(t *testing.T) {
 	}
 	if len(store.meters) != 0 || len(store.plans) != 0 || len(store.writes) != 0 {
 		t.Errorf("a refused request wrote something: %+v", store)
+	}
+}
+
+// TestPricingHandler_EffectiveNowIs400: a price write may ask for
+// next_period or from_now. now is what an answer says for a plan no one
+// has used, not a choice: it is refused with 400 before the store is
+// reached, naming the two values. A DELETE sends it in the query.
+func TestPricingHandler_EffectiveNowIs400(t *testing.T) {
+	h := newTestHandler()
+	ids := map[string]string{"id": "hc_pln_1", "price_id": "hc_prc_1"}
+	for _, c := range []struct {
+		name, method, target, body string
+		fn                         func(http.ResponseWriter, *http.Request)
+	}{
+		{"add", http.MethodPost, "/", `{"meter_id":"hc_mtr_1","unit_amount_cents":"1","effective":"now"}`, h.addPrice},
+		{"edit", http.MethodPatch, "/", `{"unit_amount_cents":"1","effective":"now"}`, h.editPrice},
+		{"remove", http.MethodDelete, "/?effective=now", "", h.removePrice},
+	} {
+		rr := doJSON(t, c.fn, c.method, c.target, c.body, ids)
+		if body := rr.Body.String(); rr.Code != http.StatusBadRequest || !strings.Contains(body, "next_period") || !strings.Contains(body, "from_now") {
+			t.Errorf("%s with effective now: %d %s, want 400 naming next_period and from_now", c.name, rr.Code, body)
+		}
 	}
 }

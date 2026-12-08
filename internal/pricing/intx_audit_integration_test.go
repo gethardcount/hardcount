@@ -232,10 +232,10 @@ func TestPriceWriteAudit_SharedFate(t *testing.T) {
 	t.Run("an edit and a removal are each recorded", func(t *testing.T) {
 		plan, price := f.seedPlan(t, "audited")
 		svc := f.auditedSvc()
-		if _, err := svc.EditPrice(f.ctx, f.tenantID, plan.ID, price.ID, domain.PriceShape{UnitAmountCents: decimal.NewFromInt(5)}); err != nil {
+		if _, err := svc.EditPrice(f.ctx, f.tenantID, plan.ID, price.ID, domain.PriceShape{UnitAmountCents: decimal.NewFromInt(5)}, false); err != nil {
 			t.Fatalf("edit: %v", err)
 		}
-		if _, err := svc.RemovePrice(f.ctx, f.tenantID, plan.ID, price.ID); err != nil {
+		if _, err := svc.RemovePrice(f.ctx, f.tenantID, plan.ID, price.ID, false); err != nil {
 			t.Fatalf("remove: %v", err)
 		}
 		rows := f.rows(t, "plan_price", price.ID)
@@ -265,7 +265,7 @@ func TestPriceWriteAudit_SharedFate(t *testing.T) {
 		svc := pricing.NewService(f.store)
 		svc.SetAuditLogger(emitter)
 		ghost := postgres.NewID("hc_prc")
-		if _, err := svc.RemovePrice(f.ctx, f.tenantID, plan.ID, ghost); !errors.Is(err, errs.ErrNotFound) {
+		if _, err := svc.RemovePrice(f.ctx, f.tenantID, plan.ID, ghost, false); !errors.Is(err, errs.ErrNotFound) {
 			t.Fatalf("removing a price that does not exist must be a 404; got %v", err)
 		}
 		if emitter.calls != 0 {
@@ -278,7 +278,7 @@ func TestPriceWriteAudit_SharedFate(t *testing.T) {
 		emitter := &landThenFailEmitter{logger: f.logger}
 		svc := pricing.NewService(f.store)
 		svc.SetAuditLogger(emitter)
-		if _, err := svc.RemovePrice(f.ctx, f.tenantID, plan.ID, price.ID); err == nil {
+		if _, err := svc.RemovePrice(f.ctx, f.tenantID, plan.ID, price.ID, false); err == nil {
 			t.Fatal("a removal must fail when its audit emission fails (shared fate)")
 		}
 		if emitter.calls != 1 {

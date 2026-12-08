@@ -52,3 +52,17 @@ func TestRecipePreview_ReadsAMarkupExactly(t *testing.T) {
 		t.Errorf("long markup: %d %s, want 422 naming 99999.999999999999", long.Code, long.Body)
 	}
 }
+
+// TestApplyUpdate_EffectiveNowIs400: applying an update may ask for
+// next_period or from_now, as a price write may; now is refused with 400
+// before the plan is read.
+func TestApplyUpdate_EffectiveNowIs400(t *testing.T) {
+	routes := NewHandler(NewService(nil, newMemStore(), loadRegistry(t), nil, nil)).PlanRoutes()
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"fingerprint":"f","effective":"now"}`))
+	req = req.WithContext(requesttest.Context(req.Context()))
+	rec := httptest.NewRecorder()
+	routes.ServeHTTP(rec, req)
+	if body := rec.Body.String(); rec.Code != http.StatusBadRequest || !strings.Contains(body, "from_now") {
+		t.Errorf("effective now: %d %s, want 400 naming from_now", rec.Code, body)
+	}
+}

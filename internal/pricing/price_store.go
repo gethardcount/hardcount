@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -343,7 +344,7 @@ func latestPriceTx(ctx context.Context, tx *sql.Tx, planID, priceID string) (pri
 }
 
 // WritePrice applies ch to the plan's prices. See the top of this file.
-func (s *PostgresStore) WritePrice(ctx context.Context, tenantID, planID string, ch PriceChange, emit func(tx *sql.Tx, r PriceWrite) error) (PriceWrite, error) {
+func (s *PostgresStore) WritePrice(ctx context.Context, tenantID, planID string, ch PriceChange, fromNow bool, emit func(tx *sql.Tx, r PriceWrite) error) (PriceWrite, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return PriceWrite{}, err
@@ -359,7 +360,7 @@ func (s *PostgresStore) WritePrice(ctx context.Context, tenantID, planID string,
 		}
 		return PriceWrite{}, err
 	}
-	out, err := s.WritePricesLockedTx(ctx, tx, tenantID, planID, []PriceChange{ch}, emit)
+	out, err := s.WritePricesLockedTx(ctx, tx, tenantID, planID, []PriceChange{ch}, fromNow, emit)
 	if err != nil {
 		return PriceWrite{}, err
 	}
@@ -372,8 +373,11 @@ func (s *PostgresStore) WritePrice(ctx context.Context, tenantID, planID string,
 // WritePricesLockedTx applies the changes in order on tx, which holds the
 // plan's lock (lockPlanTx), and runs emit after each. On a used plan every
 // version it writes takes effect at one instant, read once after the lock,
-// so the changes apply together.
-func (s *PostgresStore) WritePricesLockedTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, changes []PriceChange, emit func(tx *sql.Tx, r PriceWrite) error) ([]PriceWrite, error) {
+// so the changes apply together. With fromNow they count from that instant
+// inside the running periods too (EffectiveFromNow); without, from each
+// subscriber's next period. A plan no one has used takes them at once
+// either way.
+func (s *PostgresStore) WritePricesLockedTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, changes []PriceChange, fromNow bool, emit func(tx *sql.Tx, r PriceWrite) error) ([]PriceWrite, error) {
 	if len(changes) == 0 {
 		return nil, nil
 	}
@@ -385,6 +389,9 @@ func (s *PostgresStore) WritePricesLockedTx(ctx context.Context, tx *sql.Tx, ten
 	var at *time.Time // nil: the plan was never used, so a version runs from the beginning of time
 	if used {
 		effective = EffectiveNextPeriod
+		if fromNow {
+			effective = EffectiveFromNow
+		}
 		t, err := nextVersionInstantTx(ctx, tx, planID)
 		if err != nil {
 			return nil, err
@@ -396,7 +403,7 @@ func (s *PostgresStore) WritePricesLockedTx(ctx context.Context, tx *sql.Tx, ten
 
 	out := make([]PriceWrite, 0, len(changes))
 	for _, ch := range changes {
-		w, err := s.writeOneTx(ctx, tx, tenantID, planID, at, ch)
+		w, err := s.writeOneTx(ctx, tx, tenantID, planID, at, effective == EffectiveFromNow, ch)
 		if err != nil {
 			return nil, err
 		}
@@ -412,8 +419,9 @@ func (s *PostgresStore) WritePricesLockedTx(ctx context.Context, tx *sql.Tx, ten
 }
 
 // writeOneTx checks one change and writes its version, from `at` (nil: from
-// the beginning of time).
-func (s *PostgresStore) writeOneTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, at *time.Time, ch PriceChange) (PriceWrite, error) {
+// the beginning of time). fromNow marks the version from_now, and checks it
+// against the prices still in force in the running periods (checkAdd).
+func (s *PostgresStore) writeOneTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, at *time.Time, fromNow bool, ch PriceChange) (PriceWrite, error) {
 	var (
 		target priceRow
 		out    = PriceWrite{Removed: ch.Op == PriceRemove}
@@ -421,15 +429,12 @@ func (s *PostgresStore) writeOneTx(ctx context.Context, tx *sql.Tx, tenantID, pl
 	)
 	switch ch.Op {
 	case PriceAdd:
-		target, out.ReAdded, err = s.addIdentityTx(ctx, tx, tenantID, planID, ch)
+		target, out.ReAdded, err = s.addIdentityTx(ctx, tx, tenantID, planID, ch, fromNow)
 		if err != nil {
 			return PriceWrite{}, err
 		}
 	case PriceEdit, PriceRemove:
-		target, err = latestPriceTx(ctx, tx, planID, ch.PriceID)
-		if errors.Is(err, errs.ErrNotFound) || (err == nil && target.removed) {
-			return PriceWrite{}, errs.NotFound("price")
-		}
+		target, err = s.changedPriceTx(ctx, tx, planID, ch, fromNow)
 		if err != nil {
 			return PriceWrite{}, err
 		}
@@ -443,7 +448,7 @@ func (s *PostgresStore) writeOneTx(ctx context.Context, tx *sql.Tx, tenantID, pl
 	if ch.Op == PriceRemove {
 		shape = target.price.PriceShape
 	}
-	v, err := writeVersionTx(ctx, tx, tenantID, target.price.ID, at, ch.Op == PriceRemove, ch.Shape)
+	v, err := writeVersionTx(ctx, tx, tenantID, target.price.ID, at, ch.Op == PriceRemove, fromNow, ch.Shape)
 	if err != nil {
 		return PriceWrite{}, err
 	}
@@ -454,12 +459,61 @@ func (s *PostgresStore) writeOneTx(ctx context.Context, tx *sql.Tx, tenantID, pl
 	return out, nil
 }
 
+// changedPriceTx reads the price an edit or a removal changes, with its
+// latest version. A price whose latest version is a removal is not found,
+// with one exception: a from_now removal of a price an active subscription
+// still has in force (waiting to be removed at its next period) ends it now.
+// Its shape is then the rate it had. A from_now edit is checked as an add
+// of the price is (checkAdd): from now it is in force in the running
+// periods, perhaps for the first time (a next-period add still waiting).
+func (s *PostgresStore) changedPriceTx(ctx context.Context, tx *sql.Tx, planID string, ch PriceChange, fromNow bool) (priceRow, error) {
+	target, err := latestPriceTx(ctx, tx, planID, ch.PriceID)
+	if errors.Is(err, errs.ErrNotFound) {
+		return priceRow{}, errs.NotFound("price")
+	}
+	if err != nil {
+		return priceRow{}, err
+	}
+	if target.removed {
+		if !fromNow || ch.Op != PriceRemove {
+			return priceRow{}, errs.NotFound("price")
+		}
+		waiting, err := inForceTx(ctx, tx, planID, []string{target.price.ID})
+		if err != nil {
+			return priceRow{}, err
+		}
+		if !waiting[target.price.ID] {
+			return priceRow{}, errs.NotFound("price")
+		}
+		if target.price.UnitAmountCents, err = lastRateTx(ctx, tx, target.price.ID); err != nil {
+			return priceRow{}, err
+		}
+		return target, nil
+	}
+	if fromNow && ch.Op == PriceEdit {
+		rows, err := latestPricesOnMeterTx(ctx, tx, planID, target.price.MeterID)
+		if err != nil {
+			return priceRow{}, err
+		}
+		others := slices.DeleteFunc(rows, func(r priceRow) bool { return r.price.ID == target.price.ID })
+		inForce, err := inForceOfTx(ctx, tx, planID, others)
+		if err != nil {
+			return priceRow{}, err
+		}
+		if err := checkAdd(others, target.price.DimensionMatch, inForce); err != nil {
+			return priceRow{}, err
+		}
+	}
+	return target, nil
+}
+
 // addIdentityTx finds or makes the price row an add writes to, after the
 // checks of ADR-130 §4: an identical dimension_match on the plan and meter is
 // price_exists while that price takes part, and is added back (the same row,
 // the same id) when it was removed; a price that ties with one that takes
-// part is price_conflict.
-func (s *PostgresStore) addIdentityTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, ch PriceChange) (priceRow, bool, error) {
+// part is price_conflict. A from_now add also counts the prices still in
+// force in the running periods (checkAdd).
+func (s *PostgresStore) addIdentityTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, ch PriceChange, fromNow bool) (priceRow, bool, error) {
 	// The meter must be the caller's: a foreign key check does not apply
 	// row-level security, so the insert alone would accept another tenant's
 	// or the other mode's meter.
@@ -473,7 +527,13 @@ func (s *PostgresStore) addIdentityTx(ctx context.Context, tx *sql.Tx, tenantID,
 	if err != nil {
 		return priceRow{}, false, err
 	}
-	if err := checkAdd(rows, ch.Match); err != nil {
+	var inForce map[string]bool
+	if fromNow {
+		if inForce, err = inForceOfTx(ctx, tx, planID, rows); err != nil {
+			return priceRow{}, false, err
+		}
+	}
+	if err := checkAdd(rows, ch.Match, inForce); err != nil {
 		return priceRow{}, false, err
 	}
 	for _, r := range rows {
@@ -488,17 +548,21 @@ func (s *PostgresStore) addIdentityTx(ctx context.Context, tx *sql.Tx, tenantID,
 	return priceRow{price: p}, false, nil
 }
 
-// checkAdd checks a new match against the plan's prices on its meter (rows,
-// each with its latest version). Only prices that take part from now on
-// count: a removed price and a later price tying with it are never in force
-// at one pin, because versions on a plan take effect in the order their
-// writes commit (ADR-130 §4).
-func checkAdd(rows []priceRow, match map[string]string) error {
+// checkAdd checks a match that a write leaves in force against the plan's
+// other prices on its meter (rows, each with its latest version). A price
+// counts when its latest version takes part, so it is in force from each
+// subscriber's next period. For a from_now write a price also counts when
+// inForce holds it: an active subscription still has it in force in the
+// running period, such as a price waiting to be removed at the next period
+// (ADR-130 §4, amendment 2026-12-08). A removed price with the same match is
+// the one an add brings back, so it ties with nothing.
+func checkAdd(rows []priceRow, match map[string]string, inForce map[string]bool) error {
 	for _, r := range rows {
-		if r.removed {
+		same := domain.SameMatch(r.price.DimensionMatch, match)
+		if r.removed && (same || !inForce[r.price.ID]) {
 			continue
 		}
-		if domain.SameMatch(r.price.DimensionMatch, match) {
+		if same {
 			return errs.AlreadyExists("dimension_match", fmt.Sprintf(
 				"Price %s already prices this meter with the same dimension_match. Edit that price instead.", r.price.ID)).WithCode(errs.CodePriceExists)
 		}
@@ -509,6 +573,68 @@ func checkAdd(rows []priceRow, match map[string]string) error {
 		}
 	}
 	return nil
+}
+
+// inForceOfTx is inForceTx for the removed prices of rows, the only ones
+// checkAdd asks about.
+func inForceOfTx(ctx context.Context, tx *sql.Tx, planID string, rows []priceRow) (map[string]bool, error) {
+	var ids []string
+	for _, r := range rows {
+		if r.removed {
+			ids = append(ids, r.price.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	return inForceTx(ctx, tx, planID, ids)
+}
+
+// inForceTx returns which of the plan's prices ids an active subscription
+// of the plan still has in force: at its pin, the price's latest version
+// at or before the pin, or saved from now, is not a removal. The pin is the
+// later of the subscription's period start and its start (ADR-130 §4). A
+// close running late leaves an older period start, so a price waiting to be
+// removed counts a little longer: that errs toward refusing a tie. The
+// caller holds the plan's lock, so no subscription joins the plan meanwhile.
+func inForceTx(ctx context.Context, tx *sql.Tx, planID string, ids []string) (map[string]bool, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT p.id FROM plan_prices p
+		WHERE p.plan_id = $1 AND p.id = ANY($2::text[]) AND EXISTS (
+			SELECT 1 FROM subscriptions s
+			WHERE s.plan_id = p.plan_id AND s.status = 'active' AND NOT (
+				SELECT v.removed FROM plan_price_versions v
+				WHERE v.price_id = p.id
+				  AND (v.from_now OR v.valid_from <= GREATEST(s.current_billing_period_start, s.started_at))
+				ORDER BY v.valid_from DESC
+				LIMIT 1))`, planID, ids)
+	if err != nil {
+		return nil, fmt.Errorf("read which prices of plan %s are in force: %w", planID, err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
+// lastRateTx is the rate of the price's latest version that is not a
+// removal: what a price waiting to be removed still bills.
+func lastRateTx(ctx context.Context, tx *sql.Tx, priceID string) (decimal.Decimal, error) {
+	var rate decimal.Decimal
+	if err := tx.QueryRowContext(ctx, `
+		SELECT unit_amount_cents FROM plan_price_versions
+		WHERE price_id = $1 AND NOT removed
+		ORDER BY valid_from DESC
+		LIMIT 1`, priceID).Scan(&rate); err != nil {
+		return decimal.Decimal{}, fmt.Errorf("read the last rate of price %s: %w", priceID, err)
+	}
+	return rate, nil
 }
 
 // insertPriceTx writes a price's identity. Its created_at is the database's
@@ -591,8 +717,8 @@ type writtenVersion struct {
 
 // writeVersionTx writes the price's next version. With at nil (a plan never
 // used) it replaces the price's versions with one from the beginning of
-// time; otherwise it appends one from at.
-func writeVersionTx(ctx context.Context, tx *sql.Tx, tenantID, priceID string, at *time.Time, removed bool, shape domain.PriceShape) (writtenVersion, error) {
+// time; otherwise it appends one from at, marked from_now when fromNow.
+func writeVersionTx(ctx context.Context, tx *sql.Tx, tenantID, priceID string, at *time.Time, removed, fromNow bool, shape domain.PriceShape) (writtenVersion, error) {
 	v := writtenVersion{id: postgres.NewID("hc_ppv")}
 	validFrom := any("-infinity")
 	if at == nil {
@@ -609,10 +735,10 @@ func writeVersionTx(ctx context.Context, tx *sql.Tx, tenantID, priceID string, a
 		unit = decimal.NullDecimal{Decimal: shape.UnitAmountCents, Valid: true}
 	}
 	if err := tx.QueryRowContext(ctx, `
-		INSERT INTO plan_price_versions (id, tenant_id, price_id, valid_from, removed, unit_amount_cents)
-		VALUES ($1, $2, $3, $4::timestamptz, $5, $6)
+		INSERT INTO plan_price_versions (id, tenant_id, price_id, valid_from, removed, unit_amount_cents, from_now)
+		VALUES ($1, $2, $3, $4::timestamptz, $5, $6, $7)
 		RETURNING created_at`,
-		v.id, tenantID, priceID, validFrom, removed, unit).Scan(&v.createdAt); err != nil {
+		v.id, tenantID, priceID, validFrom, removed, unit, fromNow).Scan(&v.createdAt); err != nil {
 		return writtenVersion{}, fmt.Errorf("write a version of price %s: %w", priceID, err)
 	}
 	return v, nil
@@ -638,7 +764,7 @@ func (s *PostgresStore) WritePricesTx(ctx context.Context, tx *sql.Tx, planID st
 				return nil, err
 			}
 		}
-		if err := checkAdd(byMeter[ch.MeterID], ch.Match); err != nil {
+		if err := checkAdd(byMeter[ch.MeterID], ch.Match, nil); err != nil {
 			var de *errs.DomainError
 			if errors.As(err, &de) {
 				de.Field = fmt.Sprintf("prices[%d].dimension_match", i)
@@ -649,7 +775,7 @@ func (s *PostgresStore) WritePricesTx(ctx context.Context, tx *sql.Tx, planID st
 		if err != nil {
 			return nil, err
 		}
-		v, err := writeVersionTx(ctx, tx, tenantID, p.ID, nil, false, ch.Shape)
+		v, err := writeVersionTx(ctx, tx, tenantID, p.ID, nil, false, false, ch.Shape)
 		if err != nil {
 			return nil, err
 		}

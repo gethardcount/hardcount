@@ -36,6 +36,7 @@ import type {
   APIKeyRotation,
   AcceptInvitation200,
   AcceptInvitationBody,
+  AddPlanPriceBody,
   AdjustCreditsBody,
   AggregateUsageEventsParams,
   AnalyticsOverview,
@@ -184,8 +185,6 @@ import type {
   PlanDetail,
   PreviewPlanPriceUpdateBody,
   PreviewRecipeBody,
-  PriceInput,
-  PriceShape,
   PriceWrite,
   ProviderCostRate,
   RateLimitedResponse,
@@ -197,6 +196,7 @@ import type {
   RecipePreviewResult,
   RecordInvoicePaymentBody,
   ReleaseHeldUsageBody,
+  RemovePlanPriceParams,
   RequestPasswordReset200,
   RequestPasswordResetBody,
   RetrySubscriptionBilling200,
@@ -224,6 +224,7 @@ import type {
   UpdateCustomerBody,
   UpdateMeterBody,
   UpdatePlanBody,
+  UpdatePlanPriceBody,
   UpdatePlanPricesBody,
   UpdatePricesPreview,
   UpdateWebhookEndpointBody,
@@ -5374,23 +5375,24 @@ export const getAddPlanPriceUrl = (id: string,) => {
  * On a plan no subscription has used, the price applies at once
  * (`effective: now`). On a used plan it applies from each subscriber's
  * next billing period (`effective: next_period`); until then the plan's
- * other prices bill the meter's usage as before. A subscriber who first
- * joins the plan in a period after the add pays it from the moment they
- * join (see `effective` in the answer).
+ * other prices bill the meter's usage as before. Send `effective:
+ * from_now` for it to apply from now, in the current periods too. A
+ * subscriber who first joins the plan in a period after the add pays it
+ * from the moment they join (see `effective` in the answer).
  *
  * A price that names a removed price's meter and `dimension_match` adds
  * that price back under its id. The write is recorded in the audit log.
  * @summary Add a price to a plan
  */
 export const addPlanPrice = async (id: string,
-    priceInput: PriceInput, options?: RequestInit): Promise<PriceWrite> => {
+    addPlanPriceBody: AddPlanPriceBody, options?: RequestInit): Promise<PriceWrite> => {
 
   return orvalClient<PriceWrite>(getAddPlanPriceUrl(id),
   {
     ...options,
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(priceInput)
+    body: JSON.stringify(addPlanPriceBody)
   }
 );}
 
@@ -5399,8 +5401,8 @@ export const addPlanPrice = async (id: string,
 
 
 export const getAddPlanPriceMutationOptions = <TError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addPlanPrice>>, TError,{id: string;data: PriceInput}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof addPlanPrice>>, TError,{id: string;data: PriceInput}, TContext> => {
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addPlanPrice>>, TError,{id: string;data: AddPlanPriceBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
+): UseMutationOptions<Awaited<ReturnType<typeof addPlanPrice>>, TError,{id: string;data: AddPlanPriceBody}, TContext> => {
 
 const mutationKey = ['addPlanPrice'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -5412,7 +5414,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof addPlanPrice>>, {id: string;data: PriceInput}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof addPlanPrice>>, {id: string;data: AddPlanPriceBody}> = (props) => {
           const {id,data} = props ?? {};
 
           return  addPlanPrice(id,data,requestOptions)
@@ -5426,18 +5428,18 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
   return  { mutationFn, ...mutationOptions }}
 
     export type AddPlanPriceMutationResult = NonNullable<Awaited<ReturnType<typeof addPlanPrice>>>
-    export type AddPlanPriceMutationBody = PriceInput
+    export type AddPlanPriceMutationBody = AddPlanPriceBody
     export type AddPlanPriceMutationError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse
 
     /**
  * @summary Add a price to a plan
  */
 export const useAddPlanPrice = <TError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addPlanPrice>>, TError,{id: string;data: PriceInput}, TContext>, request?: SecondParameter<typeof orvalClient>}
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addPlanPrice>>, TError,{id: string;data: AddPlanPriceBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof addPlanPrice>>,
         TError,
-        {id: string;data: PriceInput},
+        {id: string;data: AddPlanPriceBody},
         TContext
       > => {
       return useMutation(getAddPlanPriceMutationOptions(options), queryClient);
@@ -5457,21 +5459,23 @@ export const getUpdatePlanPriceUrl = (id: string,
  * identity and cannot change: add a price for other events instead. On a
  * plan no subscription has used, the change applies at once; on a used
  * plan, from each subscriber's next billing period. The current period
- * keeps the price it started with. A subscriber who first joins the plan
+ * keeps the price it started with, unless you send `effective:
+ * from_now`: then the change applies from now, in the current periods
+ * too. A subscriber who first joins the plan
  * in a period after the change pays it from the moment they join (see
  * `effective` in the answer). The write is recorded in the audit log.
  * @summary Change a price's rate
  */
 export const updatePlanPrice = async (id: string,
     priceId: string,
-    priceShape: PriceShape, options?: RequestInit): Promise<PriceWrite> => {
+    updatePlanPriceBody: UpdatePlanPriceBody, options?: RequestInit): Promise<PriceWrite> => {
 
   return orvalClient<PriceWrite>(getUpdatePlanPriceUrl(id,priceId),
   {
     ...options,
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(priceShape)
+    body: JSON.stringify(updatePlanPriceBody)
   }
 );}
 
@@ -5480,8 +5484,8 @@ export const updatePlanPrice = async (id: string,
 
 
 export const getUpdatePlanPriceMutationOptions = <TError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updatePlanPrice>>, TError,{id: string;priceId: string;data: PriceShape}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof updatePlanPrice>>, TError,{id: string;priceId: string;data: PriceShape}, TContext> => {
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updatePlanPrice>>, TError,{id: string;priceId: string;data: UpdatePlanPriceBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
+): UseMutationOptions<Awaited<ReturnType<typeof updatePlanPrice>>, TError,{id: string;priceId: string;data: UpdatePlanPriceBody}, TContext> => {
 
 const mutationKey = ['updatePlanPrice'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -5493,7 +5497,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updatePlanPrice>>, {id: string;priceId: string;data: PriceShape}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updatePlanPrice>>, {id: string;priceId: string;data: UpdatePlanPriceBody}> = (props) => {
           const {id,priceId,data} = props ?? {};
 
           return  updatePlanPrice(id,priceId,data,requestOptions)
@@ -5507,30 +5511,38 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
   return  { mutationFn, ...mutationOptions }}
 
     export type UpdatePlanPriceMutationResult = NonNullable<Awaited<ReturnType<typeof updatePlanPrice>>>
-    export type UpdatePlanPriceMutationBody = PriceShape
+    export type UpdatePlanPriceMutationBody = UpdatePlanPriceBody
     export type UpdatePlanPriceMutationError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse
 
     /**
  * @summary Change a price's rate
  */
 export const useUpdatePlanPrice = <TError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updatePlanPrice>>, TError,{id: string;priceId: string;data: PriceShape}, TContext>, request?: SecondParameter<typeof orvalClient>}
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updatePlanPrice>>, TError,{id: string;priceId: string;data: UpdatePlanPriceBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof updatePlanPrice>>,
         TError,
-        {id: string;priceId: string;data: PriceShape},
+        {id: string;priceId: string;data: UpdatePlanPriceBody},
         TContext
       > => {
       return useMutation(getUpdatePlanPriceMutationOptions(options), queryClient);
     }
 
 export const getRemovePlanPriceUrl = (id: string,
-    priceId: string,) => {
+    priceId: string,
+    params?: RemovePlanPriceParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/v1/plans/${id}/prices/${priceId}`
+  return stringifiedParams.length > 0 ? `/v1/plans/${id}/prices/${priceId}?${stringifiedParams}` : `/v1/plans/${id}/prices/${priceId}`
 }
 
 /**
@@ -5538,14 +5550,18 @@ export const getRemovePlanPriceUrl = (id: string,
  * used plan, it stops billing from each subscriber's next billing
  * period; the current period keeps it. A subscriber who first joins the
  * plan in a period after the removal does not pay it (see `effective`
- * in the answer). Adding the price back later keeps its id. The write is
- * recorded in the audit log. Send no body.
+ * in the answer). With `?effective=from_now` it stops billing from now,
+ * in the current periods too. That also ends a price already removed
+ * from the next period, while a current period still bills it. Adding
+ * the price back later keeps its id. The write is recorded in the audit
+ * log. Send no body.
  * @summary Remove a price from a plan
  */
 export const removePlanPrice = async (id: string,
-    priceId: string, options?: RequestInit): Promise<PriceWrite> => {
+    priceId: string,
+    params?: RemovePlanPriceParams, options?: RequestInit): Promise<PriceWrite> => {
 
-  return orvalClient<PriceWrite>(getRemovePlanPriceUrl(id,priceId),
+  return orvalClient<PriceWrite>(getRemovePlanPriceUrl(id,priceId,params),
   {
     ...options,
     method: 'DELETE'
@@ -5558,9 +5574,9 @@ export const removePlanPrice = async (id: string,
 
 
 
-export const getRemovePlanPriceMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removePlanPrice>>, TError,{id: string;priceId: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof removePlanPrice>>, TError,{id: string;priceId: string}, TContext> => {
+export const getRemovePlanPriceMutationOptions = <TError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removePlanPrice>>, TError,{id: string;priceId: string;params?: RemovePlanPriceParams}, TContext>, request?: SecondParameter<typeof orvalClient>}
+): UseMutationOptions<Awaited<ReturnType<typeof removePlanPrice>>, TError,{id: string;priceId: string;params?: RemovePlanPriceParams}, TContext> => {
 
 const mutationKey = ['removePlanPrice'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -5572,10 +5588,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removePlanPrice>>, {id: string;priceId: string}> = (props) => {
-          const {id,priceId} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removePlanPrice>>, {id: string;priceId: string;params?: RemovePlanPriceParams}> = (props) => {
+          const {id,priceId,params} = props ?? {};
 
-          return  removePlanPrice(id,priceId,requestOptions)
+          return  removePlanPrice(id,priceId,params,requestOptions)
         }
 
 
@@ -5587,17 +5603,17 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type RemovePlanPriceMutationResult = NonNullable<Awaited<ReturnType<typeof removePlanPrice>>>
 
-    export type RemovePlanPriceMutationError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse
+    export type RemovePlanPriceMutationError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse
 
     /**
  * @summary Remove a price from a plan
  */
-export const useRemovePlanPrice = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removePlanPrice>>, TError,{id: string;priceId: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
+export const useRemovePlanPrice = <TError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removePlanPrice>>, TError,{id: string;priceId: string;params?: RemovePlanPriceParams}, TContext>, request?: SecondParameter<typeof orvalClient>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof removePlanPrice>>,
         TError,
-        {id: string;priceId: string},
+        {id: string;priceId: string;params?: RemovePlanPriceParams},
         TContext
       > => {
       return useMutation(getRemovePlanPriceMutationOptions(options), queryClient);
@@ -5627,7 +5643,8 @@ export const getUpdatePlanPricesUrl = (id: string,) => {
  * With nothing to change (`up_to_date`), it writes nothing.
  *
  * The price changes count as prices edited by hand do (`effective`),
- * all from one instant. Each price written gets the audit row a hand
+ * all from one instant: from each customer's next billing period on a
+ * used plan, or from now with `effective: from_now`. Each price written gets the audit row a hand
  * edit gets. A provider cost that takes a new rate gets its own row,
  * with the rate before. The plan gets one row that names the prices
  * written, the costs added and the lines recorded as the list's.
@@ -5649,7 +5666,7 @@ export const updatePlanPrices = async (id: string,
 
 
 
-export const getUpdatePlanPricesMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
+export const getUpdatePlanPricesMutationOptions = <TError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updatePlanPrices>>, TError,{id: string;data: UpdatePlanPricesBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
 ): UseMutationOptions<Awaited<ReturnType<typeof updatePlanPrices>>, TError,{id: string;data: UpdatePlanPricesBody}, TContext> => {
 
@@ -5678,12 +5695,12 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type UpdatePlanPricesMutationResult = NonNullable<Awaited<ReturnType<typeof updatePlanPrices>>>
     export type UpdatePlanPricesMutationBody = UpdatePlanPricesBody
-    export type UpdatePlanPricesMutationError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse
+    export type UpdatePlanPricesMutationError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse
 
     /**
  * @summary Update a plan from its price list
  */
-export const useUpdatePlanPrices = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
+export const useUpdatePlanPrices = <TError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updatePlanPrices>>, TError,{id: string;data: UpdatePlanPricesBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof updatePlanPrices>>,

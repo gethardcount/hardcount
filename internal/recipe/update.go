@@ -95,7 +95,8 @@ type UpdatePreview struct {
 	ProvidersFrom     []string        `json:"providers_from"`
 	Providers         []string        `json:"providers"`
 	// Effective is when the price changes would count: now on a plan no
-	// customer has used, next_period on a used one.
+	// customer has used, next_period on a used one. An update applied on a
+	// used plan with effective from_now answers from_now.
 	Effective string       `json:"effective"`
 	Prices    PriceUpdates `json:"prices"`
 	Costs     CostUpdates  `json:"costs"`

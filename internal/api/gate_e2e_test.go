@@ -243,7 +243,8 @@ func TestGate_OnlyTheDrawsChange(t *testing.T) {
 
 // A price change from now (ADR-130 §4, amendment 2026-12-08) shows on the
 // next ask: it changes the subscription's mark, so the held figure is read
-// again. No write sets from_now yet, so the version is written with SQL.
+// again. A write dates its version by the database's clock, so the version
+// is written with SQL at the test's instant.
 //
 // Mutation: leave the plan's from_now versions out of the mark, and the
 // second ask answers the held 18000.

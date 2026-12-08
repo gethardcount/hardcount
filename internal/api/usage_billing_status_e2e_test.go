@@ -276,8 +276,9 @@ func TestBillingStatus_NoPriceStaysTrueAfterAnEdit(t *testing.T) {
 // TestBillingStatus_FromNowRemovalOfTheLastPrice: after plan A's only calls
 // price is removed from now on the 10th, an event from the 10th on is
 // answered not_on_plan, as for a meter the plan never priced, and the
-// invoice leaves it out. An event before the 10th keeps the price. No write
-// sets from_now yet, so the removal is written with SQL.
+// invoice leaves it out. An event before the 10th keeps the price. A write
+// dates its version by the database's clock, so the removal is written with
+// SQL on the test's 10th.
 //
 // Mutation check: classify by the prices at the pin → the late event is
 // answered with no status.

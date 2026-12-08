@@ -461,7 +461,7 @@ func TestService_Instantiate_AdoptsAMeterOtherPlansPrice(t *testing.T) {
 	}
 	if _, err := f.pricingSvc.AddPrice(ctx, tenantID, operator.ID, pricing.PriceInput{
 		MeterID: tokens.ID, PriceShape: domain.PriceShape{UnitAmountCents: decimal.RequireFromString("0.0001")},
-	}); err != nil {
+	}, false); err != nil {
 		t.Fatalf("pre-create catch-all: %v", err)
 	}
 	before, err := f.pricingSvc.ListPlanPrices(ctx, tenantID, operator.ID)

@@ -315,8 +315,13 @@ func (h *Handler) listPrices(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) addPrice(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 	// Strict: a removed or misspelled field is refused by name, not ignored.
-	var req priceRequest
+	var req PriceAddRequest
 	if !respond.DecodeStrict(w, r, &req) {
+		return
+	}
+	fromNow, err := domain.RequestedFromNow(req.Effective)
+	if err != nil {
+		respond.BadRequest(w, r, err.Error())
 		return
 	}
 	in, err := req.input("")
@@ -324,7 +329,7 @@ func (h *Handler) addPrice(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "price")
 		return
 	}
-	pw, err := h.svc.AddPrice(r.Context(), tenantID, chi.URLParam(r, "id"), in)
+	pw, err := h.svc.AddPrice(r.Context(), tenantID, chi.URLParam(r, "id"), in, fromNow)
 	if err != nil {
 		respond.FromError(w, r, err, "price")
 		return
@@ -334,8 +339,13 @@ func (h *Handler) addPrice(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) editPrice(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
-	var req priceEditRequest
+	var req PriceEditRequest
 	if !respond.DecodeStrict(w, r, &req) {
+		return
+	}
+	fromNow, err := domain.RequestedFromNow(req.Effective)
+	if err != nil {
+		respond.BadRequest(w, r, err.Error())
 		return
 	}
 	shape, err := req.shape()
@@ -343,7 +353,7 @@ func (h *Handler) editPrice(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "price")
 		return
 	}
-	pw, err := h.svc.EditPrice(r.Context(), tenantID, chi.URLParam(r, "id"), chi.URLParam(r, "price_id"), shape)
+	pw, err := h.svc.EditPrice(r.Context(), tenantID, chi.URLParam(r, "id"), chi.URLParam(r, "price_id"), shape, fromNow)
 	if err != nil {
 		respond.FromError(w, r, err, "price")
 		return
@@ -355,8 +365,14 @@ func (h *Handler) removePrice(w http.ResponseWriter, r *http.Request) {
 	if !respond.NoBody(w, r) {
 		return
 	}
+	// A DELETE has no body, so the choice is the query's effective.
+	fromNow, err := domain.RequestedFromNow(r.URL.Query().Get("effective"))
+	if err != nil {
+		respond.BadRequest(w, r, err.Error())
+		return
+	}
 	tenantID := auth.TenantID(r.Context())
-	pw, err := h.svc.RemovePrice(r.Context(), tenantID, chi.URLParam(r, "id"), chi.URLParam(r, "price_id"))
+	pw, err := h.svc.RemovePrice(r.Context(), tenantID, chi.URLParam(r, "id"), chi.URLParam(r, "price_id"), fromNow)
 	if err != nil {
 		respond.FromError(w, r, err, "price")
 		return

@@ -50,6 +50,11 @@ const serverSet = "Read-only. The handler decodes the type it returns; the serve
 // name of `dimensions`, and an event that still sends it is refused with 422.
 const propertiesRefused = "Not a field: the old name of dimensions. The handler decodes it only to refuse the event with 422."
 
+// identityRefused is why a price edit decodes meter_id and dimension_match:
+// they are the price's identity, and an edit that sends one is refused
+// with 422 naming it.
+const identityRefused = "Not a field of an edit: the price's identity. The handler decodes it only to refuse the edit with 422."
+
 // readOnly maps each name to serverSet.
 func readOnly(names ...string) map[string]string {
 	out := make(map[string]string, len(names))
@@ -78,8 +83,8 @@ var requestBodies = map[string]requestBody{
 	"PATCH /v1/webhook-endpoints/endpoints/{id}":                        {body: webhook.UpdateEndpointInput{}},
 	"POST /v1/plans":                                                    {body: pricing.CreatePlanInput{}},
 	"PATCH /v1/plans/{id}":                                              {body: pricing.UpdatePlanInput{}},
-	"POST /v1/plans/{id}/prices":                                        {body: pricing.PriceInput{}},
-	"PATCH /v1/plans/{id}/prices/{price_id}":                            {body: domain.PriceShape{}},
+	"POST /v1/plans/{id}/prices":                                        {body: pricing.PriceAddRequest{}},
+	"PATCH /v1/plans/{id}/prices/{price_id}":                            {body: pricing.PriceEditRequest{}, undocumented: map[string]string{"meter_id": identityRefused, "dimension_match": identityRefused}},
 	"POST /v1/customers/{id}/plan":                                      {body: subscription.MovePlanInput{}},
 	"POST /v1/usage-events":                                             {body: usage.APIEvent{}, undocumented: map[string]string{"properties": propertiesRefused}},
 	"POST /v1/usage-events/batch":                                       {body: []usage.APIEvent{}, undocumented: map[string]string{"[].properties": propertiesRefused}},

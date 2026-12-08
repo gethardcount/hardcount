@@ -20,6 +20,9 @@ import type { PriceWriteEffective } from './priceWriteEffective';
  * `now`: the plan is not used, so it applies at once.
  * `next_period`: each subscriber pays the new content from their next
  * billing period; the current period keeps the prices it started with.
+ * `from_now`: the write was sent with `effective: from_now`, so each
+ * subscriber pays the new content from the instant of the write,
+ * inside their current billing period too.
  * A subscriber who first joins the plan in a period after the write
  * gets it from the join: a subscription that starts after it, or a
  * plan change onto the plan that takes effect after it. Each is priced
