@@ -117,6 +117,18 @@ original text.
 - **`hardcount-bootstrap` prints its curl example with your API's address:** `HARDCOUNT_API_BASE_URL`, or localhost at `PORT`. It always named `http://localhost:8080`.
 - **While a retry of a failed invoice is being confirmed with Stripe, its notice says so and offers no action** (`code` `payment.charge_held`). It said the card was declined and offered Retry payment, which answered `409` `payment_in_flight`.
 - **The email for a hand-made invoice below Stripe's minimum charge offers "View invoice", not "View & pay invoice".** Its hosted page has no Pay button.
+- **The customer page says when it couldn't load something.** With the invoices and outstanding balance unread, both offer Retry; the page said "No invoices" and hid Outstanding. The payment methods card says it is loading, not "No payment methods". A failed refresh keeps the figures and **New invoice** as they were; the figures turned to dashes.
+- **A failed refresh keeps the Meter and Webhook endpoint pages on screen,** under a note with Retry. The error replaced the whole page.
+- **Settings offers Disconnect for a Stripe key that Stripe refused, or one still waiting for its webhook secret.** It was only under **Manage**, which opens once both steps are done.
+- **Stripe Tax can't be picked while the mode has no Stripe key, or one that Stripe refused,** and the option says so. It could be picked and saved.
+- **The usage-events export takes a 366-day window that holds clock changes,** up to two hours over 366 × 24 hours. It refused one that held two autumn clock changes.
+- **`PATCH /v1/customers/{id}` refuses a new `display_name` over 255 characters,** as create does. A customer that already has a longer one keeps it.
+- **After a change, the dashboard refreshes the customer page's plan names, the customer names on Invoices, Credit notes and Usage, and a customer's upcoming invoice.** They kept the old values until a reload.
+- **Smaller dashboard fixes:**
+  - The Usage page moves to the new day after midnight, and shows a long meter name on hover.
+  - A long email on the customer page no longer breaks mid-word.
+  - "Showing … of …" stays on one line on wide list pages.
+  - The "Saved" note shows only on the Settings tabs that have a form.
 
 ## [0.12.0] - 2026-11-30
 

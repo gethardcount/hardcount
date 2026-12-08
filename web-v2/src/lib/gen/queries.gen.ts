@@ -972,11 +972,10 @@ export const getUpdateCustomerUrl = (id: string,) => {
  * - A new `email` that is already on the CC list is refused with 422
  *   unless you send a new `additional_emails` too.
  *
- * When the customer has a linked Stripe customer, every update then
- * sends Stripe the customer's email and the billing profile's fields:
- * legal name (as the Stripe name), phone, address, tax status and tax
- * ID. `display_name` is not sent to Stripe. A Stripe failure is
- * logged and does not fail the call. The change is written to the audit
+ * When the customer has a linked Stripe customer and the update changes
+ * the email, the new email is then sent to Stripe. Nothing else is,
+ * `display_name` included: the billing profile is sent when it is
+ * saved. A Stripe failure is logged and does not fail the call. The change is written to the audit
  * log (it records that the email changed, not the address).
  * @summary Update a customer
  */
