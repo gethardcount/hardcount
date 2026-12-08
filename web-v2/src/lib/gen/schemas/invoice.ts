@@ -305,7 +305,9 @@ export interface Invoice {
      * that did not succeed. Usually Stripe's message, which is written
      * for the cardholder, with card numbers and email addresses masked.
      * It can also be Hardcount's own text, such as `customer has no
-     * payment method on file`. Absent when there is none.
+     * payment method on file`. Absent when there is none, and once the
+     * invoice is paid (an invoice paid on v0.12.0 or earlier may keep
+     * it).
      */
   last_payment_error?: string;
   /**
