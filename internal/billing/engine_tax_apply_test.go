@@ -33,6 +33,16 @@ func (s *taxSettings) Get(_ context.Context, _ string) (domain.TenantSettings, e
 	}, nil
 }
 
+// taxLines drives applyTax as an operator's invoice is taxed: under the
+// account's tax-inclusive setting, deferring on a provider failure.
+func (e *Engine) taxLines(ctx context.Context, tenantID, customerID, currency string, subtotal int64, lineItems []domain.InvoiceLineItem) (TaxApplication, error) {
+	ctx, ts, err := e.loadTaxSettings(ctx, tenantID)
+	if err != nil {
+		return TaxApplication{}, err
+	}
+	return e.applyTax(ctx, ts, ts.TaxInclusive, deferTax, tenantID, customerID, currency, subtotal, lineItems)
+}
+
 func (s *taxSettings) NextInvoiceNumberTx(_ context.Context, _ *sql.Tx, _ string) (string, error) {
 	return "", errors.New("NextInvoiceNumberTx must not be called in tax-apply tests")
 }
@@ -112,11 +122,11 @@ func newInclusiveManualEngine(rateBP int64, name string) *Engine {
 	}
 }
 
-func TestApplyTaxToLineItems_ManualFlatRate(t *testing.T) {
+func TestApplyTax_ManualFlatRate(t *testing.T) {
 	e := newManualEngine(1850, "VAT", nil)
 	lineItems := []domain.InvoiceLineItem{{AmountCents: 10000, Description: "base", Quantity: 1}}
 
-	r, err := e.ApplyTaxToLineItems(context.Background(), "t1", "cus_1", "USD", 10000, 0, lineItems)
+	r, err := e.taxLines(context.Background(), "t1", "cus_1", "USD", 10000, lineItems)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -135,14 +145,14 @@ func TestApplyTaxToLineItems_ManualFlatRate(t *testing.T) {
 	}
 }
 
-func TestApplyTaxToLineItems_ExemptStatusZeroesTax(t *testing.T) {
+func TestApplyTax_ExemptStatusZeroesTax(t *testing.T) {
 	profiles := map[string]domain.CustomerBillingProfile{
 		"cus_1": {CustomerID: "cus_1", TaxStatus: tax.StatusExempt, TaxExemptReason: "501(c)(3) nonprofit"},
 	}
 	e := newManualEngine(1850, "VAT", profiles)
 	lineItems := []domain.InvoiceLineItem{{AmountCents: 10000, Quantity: 1}}
 
-	r, err := e.ApplyTaxToLineItems(context.Background(), "t1", "cus_1", "USD", 10000, 0, lineItems)
+	r, err := e.taxLines(context.Background(), "t1", "cus_1", "USD", 10000, lineItems)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -160,14 +170,14 @@ func TestApplyTaxToLineItems_ExemptStatusZeroesTax(t *testing.T) {
 	}
 }
 
-func TestApplyTaxToLineItems_ReverseChargeStatus(t *testing.T) {
+func TestApplyTax_ReverseChargeStatus(t *testing.T) {
 	profiles := map[string]domain.CustomerBillingProfile{
 		"cus_1": {CustomerID: "cus_1", Country: "DE", TaxStatus: tax.StatusReverseCharge, TaxID: "DE123456789"},
 	}
 	e := newManualEngine(1850, "VAT", profiles)
 	lineItems := []domain.InvoiceLineItem{{AmountCents: 10000, Quantity: 1}}
 
-	r, err := e.ApplyTaxToLineItems(context.Background(), "t1", "cus_1", "USD", 10000, 0, lineItems)
+	r, err := e.taxLines(context.Background(), "t1", "cus_1", "USD", 10000, lineItems)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -182,11 +192,11 @@ func TestApplyTaxToLineItems_ReverseChargeStatus(t *testing.T) {
 	}
 }
 
-func TestApplyTaxToLineItems_ZeroSubtotal(t *testing.T) {
+func TestApplyTax_ZeroSubtotal(t *testing.T) {
 	e := newManualEngine(1850, "VAT", nil)
 	lineItems := []domain.InvoiceLineItem{{AmountCents: 0}}
 
-	r, err := e.ApplyTaxToLineItems(context.Background(), "t1", "cus_1", "USD", 0, 0, lineItems)
+	r, err := e.taxLines(context.Background(), "t1", "cus_1", "USD", 0, lineItems)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -195,22 +205,7 @@ func TestApplyTaxToLineItems_ZeroSubtotal(t *testing.T) {
 	}
 }
 
-// The providers tax the whole line amounts, so a discount would be taken off
-// a total whose tax it never lowered. No invoice has one: it is refused.
-func TestApplyTaxToLineItems_RefusesADiscount(t *testing.T) {
-	e := newManualEngine(1850, "VAT", nil)
-	for _, discount := range []int64{5000, -5000} {
-		lineItems := []domain.InvoiceLineItem{{AmountCents: 10000, Quantity: 1}}
-		if _, err := e.ApplyTaxToLineItems(context.Background(), "t1", "cus_1", "USD", 10000, discount, lineItems); err == nil {
-			t.Fatalf("a discount of %d was accepted, want an error", discount)
-		}
-		if lineItems[0].TaxAmountCents != 0 || lineItems[0].TotalAmountCents != 0 {
-			t.Errorf("discount %d: line tax/total = %d/%d after the refusal, want the line untouched", discount, lineItems[0].TaxAmountCents, lineItems[0].TotalAmountCents)
-		}
-	}
-}
-
-func TestApplyTaxToLineItems_ProviderResultMapped(t *testing.T) {
+func TestApplyTax_ProviderResultMapped(t *testing.T) {
 	// A provider that returns jurisdictional breakdown data — verify the
 	// engine stamps per-line Jurisdiction/TaxCode/TaxRate back onto line
 	// items without extra arithmetic.
@@ -231,7 +226,7 @@ func TestApplyTaxToLineItems_ProviderResultMapped(t *testing.T) {
 	}
 	lineItems := []domain.InvoiceLineItem{{AmountCents: 10000, Quantity: 1}}
 
-	r, err := e.ApplyTaxToLineItems(context.Background(), "t1", "cus_1", "USD", 10000, 0, lineItems)
+	r, err := e.taxLines(context.Background(), "t1", "cus_1", "USD", 10000, lineItems)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -248,7 +243,7 @@ func TestApplyTaxToLineItems_ProviderResultMapped(t *testing.T) {
 	}
 }
 
-func TestApplyTaxToLineItems_ProviderErrorDefersInvoice(t *testing.T) {
+func TestApplyTax_ProviderErrorDefersInvoice(t *testing.T) {
 	// A provider error defers the invoice (tax_status=pending) rather
 	// than charge a wrong tax.
 	provider := &stubProvider{err: errors.New("stripe down")}
@@ -258,7 +253,7 @@ func TestApplyTaxToLineItems_ProviderErrorDefersInvoice(t *testing.T) {
 	}
 	lineItems := []domain.InvoiceLineItem{{AmountCents: 10000, Quantity: 1}}
 
-	r, err := e.ApplyTaxToLineItems(context.Background(), "t1", "cus_1", "USD", 10000, 0, lineItems)
+	r, err := e.taxLines(context.Background(), "t1", "cus_1", "USD", 10000, lineItems)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -279,7 +274,7 @@ func TestApplyTaxToLineItems_ProviderErrorDefersInvoice(t *testing.T) {
 	}
 }
 
-func TestApplyTaxToLineItems_NoneProvider(t *testing.T) {
+func TestApplyTax_NoneProvider(t *testing.T) {
 	// tax_provider='none' short-circuits the whole pipeline to zero tax.
 	e := &Engine{
 		settings: &taxSettings{provider: "none"},
@@ -289,7 +284,7 @@ func TestApplyTaxToLineItems_NoneProvider(t *testing.T) {
 	}
 	lineItems := []domain.InvoiceLineItem{{AmountCents: 10000, Quantity: 1}}
 
-	r, err := e.ApplyTaxToLineItems(context.Background(), "t1", "cus_1", "USD", 10000, 0, lineItems)
+	r, err := e.taxLines(context.Background(), "t1", "cus_1", "USD", 10000, lineItems)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -301,12 +296,12 @@ func TestApplyTaxToLineItems_NoneProvider(t *testing.T) {
 	}
 }
 
-func TestApplyTaxToLineItems_Inclusive_Simple(t *testing.T) {
+func TestApplyTax_Inclusive_Simple(t *testing.T) {
 	// $118 gross at 18% inclusive → $100 net + $18 tax.
 	e := newInclusiveManualEngine(1800, "GST")
 	lineItems := []domain.InvoiceLineItem{{AmountCents: 11800, Quantity: 1}}
 
-	r, err := e.ApplyTaxToLineItems(context.Background(), "t1", "cus_1", "USD", 11800, 0, lineItems)
+	r, err := e.taxLines(context.Background(), "t1", "cus_1", "USD", 11800, lineItems)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -327,11 +322,11 @@ func TestApplyTaxToLineItems_Inclusive_Simple(t *testing.T) {
 	}
 }
 
-func TestApplyTaxToLineItems_Inclusive_ZeroRate(t *testing.T) {
+func TestApplyTax_Inclusive_ZeroRate(t *testing.T) {
 	e := newInclusiveManualEngine(0, "")
 	lineItems := []domain.InvoiceLineItem{{AmountCents: 10000, Quantity: 1}}
 
-	r, err := e.ApplyTaxToLineItems(context.Background(), "t1", "cus_1", "USD", 10000, 0, lineItems)
+	r, err := e.taxLines(context.Background(), "t1", "cus_1", "USD", 10000, lineItems)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -343,7 +338,7 @@ func TestApplyTaxToLineItems_Inclusive_ZeroRate(t *testing.T) {
 	}
 }
 
-func TestApplyTaxToLineItems_RoundingReconciliation(t *testing.T) {
+func TestApplyTax_RoundingReconciliation(t *testing.T) {
 	// Three lines at 7.25% produce per-line rounding drift; the residual is
 	// apportioned by largest remainder (ADR-046) so line-tax sums match the
 	// invoice-level total. This test asserts only the sum invariant; the
@@ -355,7 +350,7 @@ func TestApplyTaxToLineItems_RoundingReconciliation(t *testing.T) {
 		{AmountCents: 334, Quantity: 1},
 	}
 
-	r, err := e.ApplyTaxToLineItems(context.Background(), "t1", "cus_1", "USD", 1000, 0, lineItems)
+	r, err := e.taxLines(context.Background(), "t1", "cus_1", "USD", 1000, lineItems)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -368,7 +363,7 @@ func TestApplyTaxToLineItems_RoundingReconciliation(t *testing.T) {
 	}
 }
 
-func TestApplyTaxToLineItems_NoProvidersFailsLoudly(t *testing.T) {
+func TestApplyTax_NoProvidersFailsLoudly(t *testing.T) {
 	// Engine must fail with a clear error when the tax provider
 	// resolver isn't wired — pre-fix this silently zero-taxed,
 	// which masked production misconfigurations. Tests that need
@@ -376,7 +371,7 @@ func TestApplyTaxToLineItems_NoProvidersFailsLoudly(t *testing.T) {
 	e := &Engine{settings: &taxSettings{provider: "manual", rateBP: 1800}}
 	lineItems := []domain.InvoiceLineItem{{AmountCents: 10000, Quantity: 1}}
 
-	_, err := e.ApplyTaxToLineItems(context.Background(), "t1", "cus_1", "USD", 10000, 0, lineItems)
+	_, err := e.taxLines(context.Background(), "t1", "cus_1", "USD", 10000, lineItems)
 	if err == nil {
 		t.Fatal("expected error when tax provider resolver is unwired, got nil")
 	}

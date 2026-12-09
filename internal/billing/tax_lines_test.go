@@ -35,7 +35,7 @@ func (*negativeRejectingProvider) Reverse(_ context.Context, _ tax.ReversalReque
 // storedSplitPair is the ADR-048 Phase C line shape as it exists on a
 // persisted proration invoice: the negative unused-time credit plus the
 // positive remaining-time charge. This is what the retry family feeds back
-// into ApplyTaxToLineItems.
+// into applyTax.
 func storedSplitPair() []domain.InvoiceLineItem {
 	return []domain.InvoiceLineItem{
 		{Description: "Unused time on Starter", AmountCents: -1200, Quantity: 1},
@@ -183,13 +183,13 @@ func TestExpandTaxResultLines_MissingProviderLinesLeaveRefEmpty(t *testing.T) {
 	}
 }
 
-// TestApplyTaxToLineItems_RetrySplitPair_ProviderNeverSeesNegative is the
+// TestApplyTax_RetrySplitPair_ProviderNeverSeesNegative is the
 // issue #556 regression: the retry family re-runs the chokepoint against the
 // STORED split pair; a provider with the real Stripe Tax constraint must
 // still succeed, and the per-line taxes must land exactly where the
 // create-time split put them. Reverting collapseTaxRequestLines turns this
 // red at the provider boundary — the mutation-verify is structural.
-func TestApplyTaxToLineItems_RetrySplitPair_ProviderNeverSeesNegative(t *testing.T) {
+func TestApplyTax_RetrySplitPair_ProviderNeverSeesNegative(t *testing.T) {
 	e := &Engine{
 		settings: &taxSettings{provider: "stripe_tax", rateBP: 1000, name: "Sales Tax"},
 		taxProviders: stubResolver(&negativeRejectingProvider{
@@ -198,7 +198,7 @@ func TestApplyTaxToLineItems_RetrySplitPair_ProviderNeverSeesNegative(t *testing
 	}
 	lines := storedSplitPair()
 
-	r, err := e.ApplyTaxToLineItems(context.Background(), "t1", "cus_1", "USD", 1800, 0, lines)
+	r, err := e.taxLines(context.Background(), "t1", "cus_1", "USD", 1800, lines)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -218,15 +218,15 @@ func TestApplyTaxToLineItems_RetrySplitPair_ProviderNeverSeesNegative(t *testing
 	}
 }
 
-// TestApplyTaxToLineItems_ManualRetryPreservesSplitPartition pins the second
+// TestApplyTax_ManualRetryPreservesSplitPartition pins the second
 // #556 instance: pre-fix, a manual-provider retry on a stored split pair
 // clamped the negative base and redistributed the whole tax onto the charge
 // line (0 / 180), silently rewriting the create-time split (−120 / 300).
-func TestApplyTaxToLineItems_ManualRetryPreservesSplitPartition(t *testing.T) {
+func TestApplyTax_ManualRetryPreservesSplitPartition(t *testing.T) {
 	e := newManualEngine(1000, "Sales Tax", nil)
 	lines := storedSplitPair()
 
-	r, err := e.ApplyTaxToLineItems(context.Background(), "t1", "cus_1", "USD", 1800, 0, lines)
+	r, err := e.taxLines(context.Background(), "t1", "cus_1", "USD", 1800, lines)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

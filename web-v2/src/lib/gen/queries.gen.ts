@@ -9592,29 +9592,16 @@ export const getRetryInvoiceTaxUrl = (id: string,) => {
 /**
  * Calculates tax again on a draft invoice whose `tax_status` is
  * `pending`, after you fixed the cause (for example the customer's
- * address). It also refreshes a draft whose Stripe Tax calculation
- * expires within 1 hour or has expired, and was never recorded, which
- * finalize refuses. The route takes no body. A top-up is refused with
- * 409: its tax is set when it is created, and its payment charges that
+ * address). The route takes no body. A top-up is refused with 409:
+ * its tax is set when it is created, and its payment charges that
  * tax.
  *
- * Each call rewrites the tax on the lines and the invoice. A retry of
- * pending tax adds one to `tax_retry_count`; refreshing an expired
- * calculation does not. A retry that succeeds clears
+ * Each call rewrites the tax on the lines and the invoice, and adds
+ * one to `tax_retry_count`. A retry that succeeds clears
  * `tax_pending_reason` and `tax_error_code`. A retry that still fails
  * records the new error code and answers 200 with the updated
- * invoice, so check its `attention`.
- *
- * When the tax resolves on an invoice the billing engine made, the
- * call also finalizes it, in the same transaction as the tax. If
- * nothing is then due,
- * the invoice is marked paid at once; otherwise the automatic charge
- * collects it on its next run. An invoice you created stays a draft
- * for you to finalize. If the finalize fails, the call returns 500 or
- * 409 and the tax is not saved: the invoice stays a draft with its tax
- * pending and keeps its notice. The try is counted (toward the
- * automatic retries, for an error Hardcount retries). A 409 names the
- * finalize failure; for a 500 the server log says why.
+ * invoice, so check its `attention`. The invoice stays a draft for you
+ * to finalize; finalize works out its tax again.
  * @summary Retry tax calculation on a draft invoice
  */
 export const retryInvoiceTax = async (id: string, options?: RequestInit): Promise<Invoice> => {

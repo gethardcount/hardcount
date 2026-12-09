@@ -101,9 +101,6 @@ func TestCheckTaxCalculationUsable_DirectContract(t *testing.T) {
 		if !errors.As(err, &de) || de.Code != "tax_calculation_expired" {
 			t.Fatalf("want stable code tax_calculation_expired, got %+v", err)
 		}
-		if !strings.Contains(err.Error(), "retry tax to refresh, then finalize") {
-			t.Fatalf("the message must carry the operator remedy, got %v", err)
-		}
 	})
 	t.Run("fresh calc passes", func(t *testing.T) {
 		e := &Engine{

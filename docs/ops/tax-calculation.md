@@ -44,7 +44,7 @@ If Stripe Tax fails, the invoice waits; Hardcount never falls back to a guessed 
 
 ## Options that work with every provider
 
-- **Tax-inclusive pricing** (Settings → Tax). When it is on, the prices on an invoice you make already include tax, and Hardcount shows the tax part inside them. When it is off, tax is added on top. A top-up's price is always before tax, and a usage invoice carries no tax either way. A switch applies to invoices created after it. An issued invoice is never taxed again. A draft keeps the terms it was created in, also when its tax is worked out again at its finalize, a tax retry or a refresh; to price a draft in the new terms, delete it and create it again.
+- **Tax-inclusive pricing** (Settings → Tax). When it is on, the prices on an invoice you make already include tax, and Hardcount shows the tax part inside them. When it is off, tax is added on top. A top-up's price is always before tax, and a usage invoice carries no tax either way. A switch applies to invoices created after it. An issued invoice is never taxed again. A draft keeps the terms it was created in, also when its tax is worked out again at its finalize or a tax retry. To price a draft in the new terms, delete it and create it again.
 - **A customer's tax status**, set in the customer's **Billing Profile**:
   - **Standard**: tax applies as usual.
   - **Exempt**: no tax. Hardcount asks for the reason.
@@ -64,11 +64,9 @@ This happens only with Stripe Tax. A top-up is then not created, and the create 
 | The tax provider can't calculate tax for this customer's region | Add a tax registration for that region in Stripe, then retry | No |
 | Tax calculation failed for an unknown reason | Retry. If it keeps failing, check the server log. | Yes, up to 8 times |
 
-While the invoice waits like this, **Finalize** is refused. That lasts until a retry finalizes the invoice, or you void it; the 8-try limit stops the automatic retries, not the wait. If the finalize keeps failing, fix the cause the server log names and click **Retry tax**, or void the draft.
+While the invoice waits like this, the dashboard does not offer **Finalize**. That lasts until a retry works out the tax, or you void it; the 8-try limit stops the automatic retries, not the wait. A retry leaves the invoice a draft: click **Finalize** to issue it, and the finalize works out its tax again.
 
 After 8 automatic tries, Hardcount stops and the notice says so. Click the notice's retry button to try again: **Retry now** when the provider could not be reached or Stripe is now connected, **Retry tax** otherwise.
-
-Stripe keeps a tax calculation for 90 days, and Hardcount finalizes with one until 1 hour before it expires. A draft whose calculation is not yet recorded in Stripe's tax reports and has passed that point is refused at finalize with `tax_calculation_expired`. Retry the tax (`POST /v1/invoices/{id}/retry-tax`), then finalize.
 
 When a tax commit fails on a finalized invoice, Hardcount retries it until the calculation expires. The cause can last for days, such as a Stripe key that cannot write tax transactions, or a Stripe Tax incident. The tax is recorded after the cause is fixed, any time within the 90 days. Allow up to about a day after the fix: Stripe repeats its saved answer to a request, an error included, for 24 hours. After each failed try Hardcount waits before the next: an eighth of the time since the invoice was last written, at least 1 hour and at most 12 hours. The tax reversal of a voided invoice waits the same way. The invoice's `tax_next_retry_at` is the time of the next try. A commit made late is posted in Stripe's reporting period of the day it is made, not of the invoice's date, so tax for an invoice of one month can appear in the next month's report.
 
@@ -85,7 +83,7 @@ With tax-inclusive pricing, the retry keeps the total at the sum of the line pri
 
 Later versions tax the line prices. They do not restore a lowered draft: a retry taxes what the lines charge, and they already charge the lowered amounts. From v0.10.0, a retry also drops the draft's `discount_cents`. Its total then rises by that amount, to the sum of the lowered lines, and is still short.
 
-**Check.** Run this before you upgrade, in `psql` as the database owner ([why the first line](runbook/index.md#before-you-start)). After the upgrade, a retry changes the lines and the discount it looks for. So if you upgraded already, it still finds each invoice that no retry has touched since.
+**Check.** Run this before you upgrade, in `psql` as the database owner ([why the first line](runbook/index.md#before-you-start)). After the upgrade, a retry changes the lines and the discount it looks for, and from migration 00299 a subscription's draft that waited for tax is untaxed. So if you upgraded already, it still finds each invoice that neither has touched since.
 
 ```sql
 SET app.bypass_rls = 'on';

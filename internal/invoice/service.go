@@ -35,15 +35,6 @@ type InvoiceNumberer interface {
 // Stripe error shouldn't leave the invoice stuck in draft.
 type TaxCommitter interface {
 	CommitTax(ctx context.Context, tenantID, invoiceID, calculationID string) error
-	// CheckTaxCalculationUsable answers, BEFORE the finalize transition:
-	// can this invoice's build-time calculation still be committed? Non-nil
-	// means it is expired at the provider and can never commit — the one
-	// commit failure the post-finalize path must NOT swallow, because the
-	// orphan reconciler is blocked by the same age rule and the invoice
-	// would end up collected with tax printed but never reported. All
-	// internal uncertainty (store unwired, row missing, lookup error)
-	// returns nil: only a PROVEN expiry may block a finalize.
-	CheckTaxCalculationUsable(ctx context.Context, tenantID, invoiceID, calculationID string) error
 }
 
 // TaxReverser issues a reversal of the invoice's committed tax transaction
@@ -71,7 +62,7 @@ type CreditNoteTotaler interface {
 }
 
 // stepsBudget bounds the steps after a commit that run on a context their
-// caller cannot cancel: a tax retry's, an offline payment's and a void's.
+// caller cannot cancel: an offline payment's and a void's.
 // It is above three Stripe calls at their limit (3 × 92s), so a
 // call that can still succeed is not cut.
 const stepsBudget = 5 * time.Minute
@@ -80,12 +71,9 @@ const stepsBudget = 5 * time.Minute
 // retry-tax endpoint depends on. Satisfied by billing.Engine in
 // production — the contract lives next to the handler that calls it.
 type TaxRetrier interface {
-	// RetryTaxForInvoice recomputes a draft's tax and writes it. then, when
-	// not nil, runs on the write's transaction before it commits, with the
-	// taxed row and the transaction's ctx: RetryTax finalizes there. A then
-	// error rolls the write back and is returned.
-	RetryTaxForInvoice(ctx context.Context, tenantID, invoiceID string,
-		then func(ctx context.Context, tx *sql.Tx, taxed domain.Invoice) error) (domain.Invoice, error)
+	// RetryTaxForInvoice recomputes the tax of a draft whose tax is pending
+	// and writes it.
+	RetryTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error)
 	// ComputeTaxForInvoice computes tax for a draft invoice regardless of
 	// tax_status. Finalize calls this for manual / operator-composed
 	// invoices, which accrue line items incrementally and have no tax until
@@ -843,10 +831,8 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 		TaxInclusive: ts.TaxInclusive,
 		Memo:         strings.TrimSpace(input.Memo),
 		// Operator-composed invoices are billing_reason='manual', mirroring
-		// Stripe. The marker drives two behaviours: (1) Finalize computes tax
-		// at finalize-time for these (usage invoices carry none), and
-		// (2) auto-finalize-after-tax-retry skips them so the operator keeps
-		// the explicit finalize step while a draft is still being composed.
+		// Stripe. Finalize computes tax at finalize-time for these (usage
+		// invoices carry none).
 		BillingReason: domain.BillingReasonManual,
 	}
 
@@ -1020,8 +1006,8 @@ func (s *Service) ApplyCreditBalance(ctx context.Context, tenantID, id string) (
 // SettleZeroDue marks a finalized invoice with nothing left to pay as PAID —
 // the ADR-066 terminal for zero-due invoices (Stripe parity: zero-amount
 // invoices auto-mark paid with no payment attempt). Called by the manual
-// finalize's collect step; the engine's cycle and tax-retry writers carry
-// their own equivalent arms. Defensive re-read: only a FINALIZED,
+// finalize's collect step; the engine's cycle writers carry their own
+// equivalent arm. Defensive re-read: only a FINALIZED,
 // still-pending, zero-due invoice settles — the store's MarkPaid guard
 // additionally rejects drafts and non-ok tax (the DEMO-000906 class), so a
 // racing tax-pending draft can never jump to paid through here. paid_at is
@@ -1490,9 +1476,8 @@ func (s *Service) List(ctx context.Context, filter ListFilter) ([]domain.Invoice
 	return s.attachAttentionAll(ctx, invs), total, nil
 }
 
-// Finalize is the operator's finalize of a draft (POST /v1/invoices/{id}/finalize).
-// A tax retry finalizes an engine draft through RetryTax instead, inside its
-// tax write's transaction; both use finalizeHook and afterFinalize.
+// Finalize is the operator's finalize of a draft (POST /v1/invoices/{id}/finalize),
+// and the only path that issues one.
 func (s *Service) Finalize(ctx context.Context, tenantID, id string) (domain.Invoice, error) {
 	inv, err := s.store.Get(ctx, tenantID, id)
 	if err != nil {
@@ -1546,32 +1531,6 @@ func (s *Service) Finalize(ctx context.Context, tenantID, id string) (domain.Inv
 		}
 		inv = taxed
 	}
-	// Expired-calculation check, BEFORE the transition — and ONLY for a
-	// calculation whose transaction was never recorded. The tax commit
-	// below deliberately does not unwind a finalize (transient provider
-	// errors defer to the orphan reconciler, which re-commits within its
-	// window) — but an EXPIRED calculation is permanent: the reconciler
-	// is blocked by the same age rule, so deferring it produces an
-	// invoice collected with tax printed and never reported to Stripe.
-	// Refusing here, while the invoice is still a draft, is the only
-	// point where the guard's own remedy — "retry tax to refresh, then
-	// finalize" — is still available.
-	//
-	// The TaxTransactionID gate is load-bearing, found by walking the
-	// first version of this check against a live engine-built draft:
-	// cycle invoices commit their tax AT BUILD TIME (best-effort, right
-	// after the row is durable), so an engine-built draft whose calc has
-	// aged usually already carries its transaction and needs NO commit
-	// at finalize. Blocking that shape would send the operator to "retry
-	// tax", minting a second calculation beside a committed transaction —
-	// double-reported tax. Only the shape where the build-time commit
-	// FAILED (calc present, transaction absent) both needs the commit and
-	// can never get it once expired.
-	if s.taxCommitter != nil && inv.TaxCalculationID != "" && inv.TaxTransactionID == "" {
-		if err := s.taxCommitter.CheckTaxCalculationUsable(ctx, tenantID, id, inv.TaxCalculationID); err != nil {
-			return domain.Invoice{}, err
-		}
-	}
 	// Anchor issue + due dates to the finalize moment for operator-composed
 	// (manual) invoices, mirroring Stripe's finalized_at: a manual draft is
 	// "issued" when the operator finalizes it, possibly long after
@@ -1595,7 +1554,7 @@ func (s *Service) Finalize(ctx context.Context, tenantID, id string) (domain.Inv
 }
 
 // finalizeHook builds the hook a finalize transaction runs after the flip,
-// for an operator's Finalize and for a tax retry that finalizes (RetryTax).
+// for an operator's Finalize.
 // On that transaction it writes the finalize audit row (ADR-090), so every
 // finalize through this service leaves exactly one row, and a finalize
 // without its row does not commit. The actor comes from ctx: the operator on
@@ -2301,18 +2260,10 @@ func buildLineItem(input AddLineItemInput, currency string) (domain.InvoiceLineI
 
 // RetryTax routes a "Retry tax" action through the billing engine: the
 // operator's button, the tax_retry sweep and the two fan-outs (Stripe
-// connect, billing-profile save). When the tax resolves on an
-// engine-generated draft (shouldAutoFinalizeAfterRetry), it finalizes the
-// draft inside the tax write's transaction (the engine's hook). The tax and
-// the finalize commit together or not at all, so no engine draft is left
-// with tax ok and no finalize. (See ADR-017.)
-//
-// A failed finalize leaves the row as it was before the try and returns an
-// error naming the finalize;
-// the engine counts the try when the tax was pending. A rival that finalized
-// during the calculation gets the store's 409. After the commit, the
-// finalize's steps and the $0 settle run on a stepsBudget ctx. Manual
-// invoices stay drafts. An error comes back with no invoice.
+// connect, billing-profile save). The invoice stays a draft for the operator
+// to finalize, which works out the tax again anyway. Only an operator's draft
+// can be waiting for tax: billing's invoices carry none and a top-up refuses
+// rather than wait.
 //
 // A top-up is refused: its tax is set when it is created and is what its
 // payment charges, so a retry must not rewrite it.
@@ -2329,93 +2280,17 @@ func (s *Service) RetryTax(ctx context.Context, tenantID, invoiceID string) (dom
 	if current.BillingReason == domain.BillingReasonTopup {
 		return domain.Invoice{}, errs.InvalidState("A top-up's tax is set when it is created, and its payment charges that tax. To price it again, withdraw it and sell the credit again.")
 	}
-	var (
-		finalized bool
-		hookErr   error
-	)
-	then := func(ctx context.Context, tx *sql.Tx, taxed domain.Invoice) error {
-		if !shouldAutoFinalizeAfterRetry(taxed) {
-			return nil
-		}
-		if _, err := s.store.FinalizeDraftTx(ctx, tx, tenantID, taxed.ID, s.finalizeHook(ctx, tenantID)); err != nil {
-			hookErr = fmt.Errorf("finalize: %w", err)
-			return hookErr
-		}
-		finalized = true
-		return nil
-	}
-	inv, err := s.taxRetrier.RetryTaxForInvoice(ctx, tenantID, invoiceID, then)
+	inv, err := s.taxRetrier.RetryTaxForInvoice(ctx, tenantID, invoiceID)
 	if err != nil {
-		if hookErr != nil {
-			slog.ErrorContext(ctx, "invoice: tax retry resolved the tax but did not finalize; the row is left as it was, and the try is counted when its tax was pending",
-				"tenant_id", tenantID, "invoice_id", invoiceID, "error", hookErr)
-			return domain.Invoice{}, fmt.Errorf("the tax was calculated but the invoice could not be finalized, so the tax was not saved: %w", err)
-		}
 		return domain.Invoice{}, err
 	}
-	if !finalized {
-		return s.attachAttention(ctx, inv), nil
-	}
-	stepsCtx, cancel := run.Detach(ctx, stepsBudget)
-	defer cancel()
-	final := s.afterFinalize(stepsCtx, tenantID, inv)
-	// Nothing owed after finalize (a $0 invoice): settle it now so the
-	// operator who clicked Retry tax sees it paid. The auto-charge sweep
-	// would settle it too (it is queued), just a tick later. Credits are not
-	// applied to drafts, so a credit-covered invoice is not $0 here; the
-	// collector applies the credits and settles it.
-	if final.AmountDueCents <= 0 {
-		paid, perr := s.store.MarkPaid(stepsCtx, tenantID, invoiceID, "", s.clock.Now(stepsCtx))
-		if perr != nil {
-			slog.Warn("invoice: auto-pay after tax-retry finalize failed; invoice stays finalized with $0 due",
-				"error", perr, "tenant_id", tenantID, "invoice_id", invoiceID,
-				"amount_due_cents", final.AmountDueCents)
-			return s.attachAttention(stepsCtx, final), nil
-		}
-		return s.attachAttention(stepsCtx, paid), nil
-	}
-	// Still owed after finalize: nothing more to do here. The finalize
-	// queued the invoice for collection (auto_charge_pending), and the
-	// auto-charge sweep is its collector: credits, the card, or the invoice
-	// email.
-	return s.attachAttention(stepsCtx, final), nil
-}
-
-// shouldAutoFinalizeAfterRetry encodes the gate for chaining a
-// successful retry into Finalize. All must be true:
-//
-//   - Tax is now resolved (status=ok). Pending/failed retries leave
-//     the invoice draft regardless.
-//   - Invoice came from the engine, not a manual draft. Manual
-//     drafts can still be works-in-progress (operator may add line
-//     items, edit memo, etc.); auto-finalize would surprise them.
-//     billing_reason='manual' marks operator-created drafts.
-//   - Not a top-up: only its payment issues it (errTopupFinalize), so a
-//     finalize here would fail and roll the tax write back.
-//
-// Subscription PaymentMethod readiness is intentionally not gated
-// here — Finalize doesn't require a PM (PM matters for collection,
-// which fires post-finalize via the auto-charge path).
-func shouldAutoFinalizeAfterRetry(inv domain.Invoice) bool {
-	if inv.Status != domain.InvoiceDraft {
-		return false
-	}
-	if inv.TaxStatus != domain.InvoiceTaxOK {
-		return false
-	}
-	if isOperatorComposed(inv) || inv.BillingReason == domain.BillingReasonTopup {
-		return false
-	}
-	return true
+	return s.attachAttention(ctx, inv), nil
 }
 
 // isOperatorComposed reports whether an invoice was created by an operator
 // (the one-off composer / ad-hoc charge path) rather than the billing
 // engine (domain.Invoice.OperatorComposed). Drives finalize-time tax
-// computation (manual invoices have no tax until finalize) and the
-// auto-finalize-after-retry gate (manual drafts may still be
-// works-in-progress, so we don't finalize them out from under the
-// operator).
+// computation: manual invoices have no tax until finalize.
 func isOperatorComposed(inv domain.Invoice) bool {
 	return inv.OperatorComposed()
 }
@@ -2427,10 +2302,8 @@ func isOperatorComposed(inv domain.Invoice) bool {
 // operator just supplied fresh credentials, the system should
 // catch up the work that was waiting on that signal. ADR-019.
 //
-// Reuses RetryTax per row, which already includes the auto-finalize
-// chain (ADR-017): engine-generated invoices that recompute clean
-// will move from draft → finalized in the same call. Manual drafts
-// stay draft for explicit operator finalize.
+// Reuses RetryTax per row; each invoice stays a draft for the operator
+// to finalize.
 //
 // Errors are collected, not aborted-on. One bad row (e.g. concurrent
 // operator click racing the same retry) shouldn't stall the rest of
@@ -2519,8 +2392,8 @@ func (s *Service) CountProviderConfigErrors(ctx context.Context, tenantID string
 
 // RetryPendingTax is the background-reconciler entry. Scans
 // invoices whose retryable-coded tax failure is due for another
-// attempt, calls RetryTax for each (which may auto-finalize on
-// success), returns counts for telemetry.
+// attempt, calls RetryTax for each, and returns counts for
+// telemetry.
 //
 // Cross-tenant: each invoice carries its tenant_id, and RetryTax
 // re-pins it on ctx through the engine's path. Bounded by `batch`

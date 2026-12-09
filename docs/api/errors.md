@@ -194,7 +194,6 @@ first:
 | `invoice_lines_changed` | The invoice changed while the request ran | Read it again, then retry |
 | `invoice_not_manual` | You tried to add a line to a draft invoice that billing made for a subscription. That invoice keeps the lines and tax that billing gave it. | Bill the charge on its own one-off invoice |
 | `customer_currency_conflict` | A one-off invoice's currency is not the customer's billing currency | Use the customer's currency |
-| `tax_calculation_expired` | Stripe Tax's calculation for the invoice is too old to finalize | Retry the tax, then finalize |
 | `stripe_refund_unresolved` | Retrying a credit note's refund, refunding a top-up's unused credit (commit relief), or marking a refund as returned another way, while a refund made in Stripe for this invoice is not recorded yet, or is still in progress at Stripe | If it is not recorded: record it, attach it or dismiss it on the invoice. If it is in progress: wait for Stripe to settle it. Then send the request again. |
 | `dispute_loss_unrecorded` | Refunding a top-up's unused credit (commit relief) while a dispute the customer's bank won on its payment has no credit note yet | Write it with `POST /v1/invoices/{id}/disputes/{dispute_id}/record-loss`, then refund what is left |
 | `credit_block_changed` | The customer's credit changed while it was being returned | Retry |

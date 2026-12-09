@@ -1,7 +1,6 @@
 package invoice
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -38,11 +37,13 @@ func TestFinalize_WaitingForATaxWrite_SeesItsPendingTax(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// The tax write: it makes the tax pending and holds the row until
+			// the finalize waits for it.
 			done := make(chan error, 1)
-			_, err = r.store.UpdateTaxAtomic(r.ctx, r.tenantID, d.ID, domain.InvoiceTaxRetryUpdate{
-				SubtotalCents: 5000, TotalAmountCents: 5000, BasisSubtotalCents: 5000, InitialAttempt: true,
-				TaxFacts: domain.TaxFacts{TaxStatus: domain.InvoiceTaxPending, TaxErrorCode: "provider_outage"},
-			}, items, func(context.Context, *sql.Tx, domain.Invoice) error {
+			err = r.db.WithTenantTx(r.ctx, r.tenantID, func(tx *sql.Tx) error {
+				if _, err := tx.ExecContext(r.ctx, `UPDATE invoices SET tax_status = 'pending', tax_error_code = 'provider_outage' WHERE id = $1`, d.ID); err != nil {
+					return err
+				}
 				go func() { done <- tc.finalize(r, d.ID, []string{items[0].ID}) }()
 				return r.waitForLockWaiter(tc.waitsOn)
 			})

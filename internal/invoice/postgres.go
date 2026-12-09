@@ -697,7 +697,14 @@ func (s *PostgresStore) FinalizeDraft(ctx context.Context, tenantID, id string, 
 		return domain.Invoice{}, err
 	}
 	defer postgres.Rollback(tx)
-	inv, err := s.FinalizeDraftTx(ctx, tx, tenantID, id, onFinalized)
+	inv, err := s.updateStatusInTx(ctx, tx, id, domain.InvoiceFinalized)
+	if err != nil {
+		return domain.Invoice{}, err
+	}
+	if err := runOnFinalizedTx(tx, inv, onFinalized); err != nil {
+		return domain.Invoice{}, err
+	}
+	inv, err = s.finalizedTx(ctx, tx, tenantID, inv)
 	if err != nil {
 		return domain.Invoice{}, err
 	}
@@ -713,21 +720,6 @@ func (s *PostgresStore) FinalizeDraft(ctx context.Context, tenantID, id string, 
 // unnumbered finalized top-up too; this error names the reason.
 func errTopupFinalize() error {
 	return errs.InvalidState("A top-up is issued when it is paid: collect it, send it, or record a payment.")
-}
-
-// FinalizeDraftTx is FinalizeDraft on the caller's transaction: the flip, the
-// hook, and the token and invoice.finalized (finalizedTx). A tax retry runs it
-// inside UpdateTaxAtomic's transaction, so the tax write and the finalize
-// commit together. (See ADR-017.) The caller commits.
-func (s *PostgresStore) FinalizeDraftTx(ctx context.Context, tx *sql.Tx, tenantID, id string, onFinalized func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error) {
-	inv, err := s.updateStatusInTx(ctx, tx, id, domain.InvoiceFinalized)
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	if err := runOnFinalizedTx(tx, inv, onFinalized); err != nil {
-		return domain.Invoice{}, err
-	}
-	return s.finalizedTx(ctx, tx, tenantID, inv)
 }
 
 // runOnFinalizedTx runs a finalize hook (the finalize audit row) on the
@@ -2074,17 +2066,9 @@ func errLinesChanged() error {
 // (caller surfaces 409), invoice_lines_changed when a line was added after
 // the computation read the invoice, and errs.ErrNotFound when the invoice
 // doesn't exist (caller surfaces 404).
-//
-// then, when not nil, runs on the same transaction after the tax is written
-// and before the commit, with the taxed row; it receives the transaction's
-// ctx. A tax retry finalizes the draft there, so the tax and the finalize
-// commit together or not at all. (See ADR-017.) A then error rolls the tax write
-// back and is returned. After a then, the row is read again on the
-// transaction and that is what is returned.
 func (s *PostgresStore) UpdateTaxAtomic(
 	ctx context.Context, tenantID, invoiceID string,
 	update domain.InvoiceTaxRetryUpdate, lineItems []domain.InvoiceLineItem,
-	then func(ctx context.Context, tx *sql.Tx, taxed domain.Invoice) error,
 ) (domain.Invoice, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -2210,39 +2194,10 @@ func (s *PostgresStore) UpdateTaxAtomic(
 	if err != nil {
 		return domain.Invoice{}, err
 	}
-	if then != nil {
-		if err := then(ctx, tx, inv); err != nil {
-			return domain.Invoice{}, err
-		}
-		if err := tx.QueryRowContext(ctx, `SELECT `+invCols+` FROM invoices WHERE id = $1`, invoiceID).Scan(s.scanInvDest(&inv)...); err != nil {
-			return domain.Invoice{}, fmt.Errorf("read the invoice after its tax write's hook: %w", err)
-		}
-	}
-
 	if err := tx.Commit(); err != nil {
 		return domain.Invoice{}, err
 	}
 	return inv, nil
-}
-
-// RecordTaxRetryAttempt counts a tax retry whose write was rolled back
-// because the finalize that rode on it failed (UpdateTaxAtomic's then). The
-// row is still a draft with tax pending, as it was before the try. Adding the
-// try to tax_retry_count and moving tax_next_retry_at keeps the 8-try cap and
-// the backoff in force, so the row does not head the tax_retry sweep's page
-// on every tick. A row that is no longer a draft with tax pending is left
-// alone, and that is not an error.
-func (s *PostgresStore) RecordTaxRetryAttempt(ctx context.Context, tenantID, invoiceID string, nextRetryAt *time.Time) error {
-	return s.db.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `
-			UPDATE invoices
-			   SET tax_retry_count = tax_retry_count + 1,
-			       tax_next_retry_at = $2,
-			       updated_at = $3
-			 WHERE id = $1 AND status = 'draft' AND tax_status = 'pending'`,
-			invoiceID, postgres.NullableTime(nextRetryAt), clock.Now(ctx))
-		return err
-	})
 }
 
 // CreateWithLineItems creates an invoice and all its line items in a single

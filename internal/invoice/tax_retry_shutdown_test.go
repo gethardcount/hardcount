@@ -2,34 +2,15 @@ package invoice
 
 import (
 	"context"
-	"database/sql"
-	"errors"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	"github.com/go-chi/chi/v5"
-
-	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tax"
 )
-
-// finalizeFailingStore fails the draft→finalized write, the one durable step
-// of finalize for an engine invoice. A tax retry finalizes on its tax write's
-// transaction (FinalizeDraftTx).
-type finalizeFailingStore struct {
-	*memStore
-}
-
-func (s finalizeFailingStore) FinalizeDraftTx(context.Context, *sql.Tx, string, string, func(*sql.Tx, domain.Invoice) error) (domain.Invoice, error) {
-	return domain.Invoice{}, errors.New("connection reset")
-}
 
 func taxPendingCycleDraft(id string) domain.Invoice {
 	return domain.Invoice{
@@ -38,96 +19,6 @@ func taxPendingCycleDraft(id string) domain.Invoice {
 		TaxFacts:      domain.TaxFacts{TaxStatus: domain.InvoiceTaxPending, TaxErrorCode: "provider_outage"},
 		BillingReason: domain.BillingReasonSubscriptionCycle, Currency: "USD",
 		TotalAmountCents: 5000, AmountDueCents: 5000, CreatedAt: time.Now().UTC(),
-	}
-}
-
-// TestRetryTax_FinalizeFailure_NothingIsSaved (P1-29): the finalize rides on
-// the tax write's transaction, so a failed finalize rolls the tax write back.
-// The row stays a draft with tax pending, which a sweep lists again, and
-// RetryTax returns the error, so the sweep counts it.
-func TestRetryTax_FinalizeFailure_NothingIsSaved(t *testing.T) {
-	t.Run("RetryTax returns the error; the row is as it was", func(t *testing.T) {
-		mem := newMemStore()
-		mem.invoices["inv_1"] = taxPendingCycleDraft("inv_1")
-		svc := NewService(finalizeFailingStore{mem}, nil, newMemNumberer())
-		svc.SetTaxRetrier(&stubTaxRetrier{store: mem})
-
-		out, err := svc.RetryTax(context.Background(), "t1", "inv_1")
-		if err == nil {
-			t.Fatal("RetryTax = nil after a failed finalize, want the error")
-		}
-		if out.ID != "" {
-			t.Errorf("RetryTax returned invoice %q with its error, want none: nothing was saved", out.ID)
-		}
-		got := mem.invoices["inv_1"]
-		if got.Status != domain.InvoiceDraft || got.TaxStatus != domain.InvoiceTaxPending {
-			t.Errorf("status = %s, tax_status = %s; want draft with tax pending (the tax write rolled back with the finalize)", got.Status, got.TaxStatus)
-		}
-	})
-
-	t.Run("RetryPendingTax counts it as an error, not as advanced", func(t *testing.T) {
-		mem := newMemStore()
-		mem.invoices["inv_1"] = taxPendingCycleDraft("inv_1")
-		svc := NewService(finalizeFailingStore{mem}, nil, newMemNumberer())
-		svc.SetTaxRetrier(&stubTaxRetrier{store: mem})
-
-		processed, errs := svc.RetryPendingTax(postgres.WithLivemode(context.Background(), true), 50)
-		if processed != 0 || len(errs) != 1 {
-			t.Errorf("RetryPendingTax = %d processed, %d errors; want 0 and 1", processed, len(errs))
-		}
-	})
-}
-
-// finalizeRefusingStore refuses the draft→finalized write as a state
-// conflict.
-type finalizeRefusingStore struct {
-	*memStore
-}
-
-func (s finalizeRefusingStore) FinalizeDraftTx(context.Context, *sql.Tx, string, string, func(*sql.Tx, domain.Invoice) error) (domain.Invoice, error) {
-	return domain.Invoice{}, errs.InvalidState("invoice is not a draft")
-}
-
-// TestRetryTaxHandler_FinalizeFailure_NoAuditRow: a click whose finalize
-// failed saved no tax, so it answers the error and writes no retry_tax audit
-// row. A state conflict answers 409 with a message naming the finalize; a
-// database error answers 500 internal_error (its text stays in the log).
-func TestRetryTaxHandler_FinalizeFailure_NoAuditRow(t *testing.T) {
-	cases := []struct {
-		name     string
-		store    func(*memStore) Store
-		wantCode int
-		wantBody string
-	}{
-		{"database error", func(m *memStore) Store { return finalizeFailingStore{m} }, http.StatusInternalServerError, "internal_error"},
-		{"state conflict", func(m *memStore) Store { return finalizeRefusingStore{m} }, http.StatusConflict, "could not be finalized"},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			mem := newMemStore()
-			draft := taxPendingCycleDraft("inv_1")
-			draft.InvoiceNumber = "INV-001"
-			mem.invoices["inv_1"] = draft
-			svc := NewService(c.store(mem), nil, newMemNumberer())
-			svc.SetTaxRetrier(&stubTaxRetrier{store: mem})
-			aud := &capturingInvoiceAudit{}
-			h := &Handler{svc: svc, auditLogger: aud}
-
-			req := httptest.NewRequest(http.MethodPost, "/v1/invoices/inv_1/retry-tax", nil)
-			rctx := chi.NewRouteContext()
-			rctx.URLParams.Add("id", "inv_1")
-			reqCtx := auth.WithTenantID(req.Context(), "t1")
-			reqCtx = context.WithValue(reqCtx, chi.RouteCtxKey, rctx)
-			rr := httptest.NewRecorder()
-			h.retryTax(rr, req.WithContext(reqCtx))
-
-			if rr.Code != c.wantCode || !strings.Contains(rr.Body.String(), c.wantBody) {
-				t.Errorf("status = %d, body %s; want %d containing %q", rr.Code, rr.Body.String(), c.wantCode, c.wantBody)
-			}
-			if _, ok := aud.firstOf(domain.AuditActionRetryTax); ok {
-				t.Errorf("retry_tax audit row written for a click that saved no tax; actions=%v", aud.actions())
-			}
-		})
 	}
 }
 
@@ -140,15 +31,13 @@ type cancellingRetrier struct {
 	calls  int
 }
 
-func (f *cancellingRetrier) RetryTaxForInvoice(ctx context.Context, tenantID, invoiceID string,
-	then func(ctx context.Context, tx *sql.Tx, taxed domain.Invoice) error,
-) (domain.Invoice, error) {
+func (f *cancellingRetrier) RetryTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
 	f.calls++
 	if err := ctx.Err(); err != nil {
 		return domain.Invoice{}, err
 	}
 	defer f.cancel()
-	return (&stubTaxRetrier{store: f.store}).RetryTaxForInvoice(ctx, tenantID, invoiceID, then)
+	return (&stubTaxRetrier{store: f.store}).RetryTaxForInvoice(ctx, tenantID, invoiceID)
 }
 
 func (f *cancellingRetrier) ComputeTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
@@ -159,10 +48,6 @@ func (f *cancellingRetrier) ComputeTaxForInvoice(ctx context.Context, tenantID, 
 type cancellingCommitter struct {
 	cancel context.CancelFunc
 	calls  int
-}
-
-func (f *cancellingCommitter) CheckTaxCalculationUsable(context.Context, string, string, string) error {
-	return nil
 }
 
 func (f *cancellingCommitter) CommitTax(ctx context.Context, _, _, _ string) error {
@@ -302,10 +187,6 @@ func (d deferLog) DeferTaxWork(ctx context.Context, tenantID, id string, next ti
 	return d.memStore.DeferTaxWork(ctx, tenantID, id, next)
 }
 
-func (h *hangingFirst) CheckTaxCalculationUsable(context.Context, string, string, string) error {
-	return nil
-}
-
 func (h *hangingFirst) CommitTax(ctx context.Context, _, _, _ string) error { return h.wait(ctx) }
 
 func (h *hangingFirst) ReverseTax(ctx context.Context, _ string, req tax.ReversalRequest) (*tax.ReversalResult, error) {
@@ -320,13 +201,11 @@ type hangingRetrier struct {
 	stubTaxRetrier
 }
 
-func (h *hangingRetrier) RetryTaxForInvoice(ctx context.Context, tenantID, invoiceID string,
-	then func(ctx context.Context, tx *sql.Tx, taxed domain.Invoice) error,
-) (domain.Invoice, error) {
+func (h *hangingRetrier) RetryTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
 	if err := h.wait(ctx); err != nil {
 		return domain.Invoice{}, err
 	}
-	return h.stubTaxRetrier.RetryTaxForInvoice(ctx, tenantID, invoiceID, then)
+	return h.stubTaxRetrier.RetryTaxForInvoice(ctx, tenantID, invoiceID)
 }
 
 // lateReverser answers when the row's time is used up.

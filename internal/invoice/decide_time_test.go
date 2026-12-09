@@ -14,14 +14,14 @@ func stuckDraft(id, customerID, code string) domain.Invoice {
 	return domain.Invoice{
 		ID: id, TenantID: "t1", CustomerID: customerID, Status: domain.InvoiceDraft,
 		TaxFacts:      domain.TaxFacts{TaxStatus: domain.InvoiceTaxPending, TaxErrorCode: code},
-		BillingReason: "subscription_cycle", Currency: "USD", CreatedAt: time.Now().UTC(),
+		BillingReason: domain.BillingReasonManual, Currency: "USD", CreatedAt: time.Now().UTC(),
 	}
 }
 
 // The connect fan-out outlives the connect request, so it drops the
 // request's instant (tenantstripe.Service.startPostConnectRetry) and each
-// invoice binds its own. In both modes each invoice is retried and settled
-// on its own read of the server's clock.
+// invoice binds its own. In both modes each invoice is retried on its own
+// read of the server's clock.
 func TestRetryProviderConfigErrors_EachInvoiceReadsItsOwnTime(t *testing.T) {
 	past := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 	for name, live := range map[string]bool{"test mode": false, "live mode": true} {
@@ -44,9 +44,9 @@ func TestRetryProviderConfigErrors_EachInvoiceReadsItsOwnTime(t *testing.T) {
 			}
 			seen := map[time.Time]bool{}
 			for _, id := range ids {
-				at, paid := retrier.at[id], store.invoices[id].PaidAt
-				if !reads[at] || seen[at] || paid == nil || !paid.Equal(at) {
-					t.Errorf("%s retried on %v, paid at %v; want its own read of the server's clock for both", id, at, paid)
+				at := retrier.at[id]
+				if !reads[at] || seen[at] {
+					t.Errorf("%s retried on %v; want its own read of the server's clock", id, at)
 				}
 				seen[at] = true
 			}

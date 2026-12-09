@@ -29,7 +29,7 @@ import (
 // HC-000001, HC-000002, ... deterministically; Get returns a zero-value
 // TenantSettings so net_payment_terms defaults to the engine's fallback.
 // wireBaseTax wires a tax resolver onto an engine — required for
-// any path that calls ApplyTaxToLineItems. Production engine
+// any path that calls applyTax. Production engine
 // always has this wired; the engine fails loudly when it's not
 // (no silent zero-tax fallback). Tests that don't exercise
 // tax-specific behavior use this to satisfy the wiring without
@@ -578,8 +578,6 @@ func priceWith(id, meterID string, match map[string]string, shape domain.PriceSh
 
 type mockInvoices struct {
 	mu sync.Mutex
-	// taxTriesRecorded counts RecordTaxRetryAttempt calls.
-	taxTriesRecorded int
 	// claimState is the answer ChargeClaimStateOf gives for an invoice, as
 	// the test sets it; claimStateErr fails the read. The fake does not copy
 	// the claim's rule: the store's SQL is the rule, and
@@ -827,9 +825,7 @@ func (m *mockInvoices) ListLineItems(_ context.Context, _, invoiceID string) ([]
 	return out, nil
 }
 
-func (m *mockInvoices) UpdateTaxAtomic(ctx context.Context, tenantID, invoiceID string, update domain.InvoiceTaxRetryUpdate, lineItems []domain.InvoiceLineItem,
-	then func(ctx context.Context, tx *sql.Tx, taxed domain.Invoice) error,
-) (domain.Invoice, error) {
+func (m *mockInvoices) UpdateTaxAtomic(_ context.Context, tenantID, invoiceID string, update domain.InvoiceTaxRetryUpdate, lineItems []domain.InvoiceLineItem) (domain.Invoice, error) {
 	idx := -1
 	for i, inv := range m.invoices {
 		if inv.ID == invoiceID && inv.TenantID == tenantID {
@@ -847,8 +843,6 @@ func (m *mockInvoices) UpdateTaxAtomic(ctx context.Context, tenantID, invoiceID 
 	if inv.Status != domain.InvoiceDraft {
 		return domain.Invoice{}, errs.InvalidState(fmt.Sprintf("invoice must be draft (current: %s)", inv.Status))
 	}
-	// then's error rolls the whole write back, as the store's transaction does.
-	before, beforeLines := inv, append([]domain.InvoiceLineItem(nil), m.lineItems...)
 	byID := make(map[string]domain.InvoiceLineItem, len(lineItems))
 	for _, li := range lineItems {
 		byID[li.ID] = li
@@ -893,27 +887,7 @@ func (m *mockInvoices) UpdateTaxAtomic(ctx context.Context, tenantID, invoiceID 
 	}
 	inv.AmountDueCents = due
 	m.invoices[idx] = inv
-	if then != nil {
-		if err := then(ctx, nil, inv); err != nil {
-			m.invoices[idx], m.lineItems = before, beforeLines
-			return domain.Invoice{}, err
-		}
-		inv = m.invoices[idx]
-	}
 	return inv, nil
-}
-
-// RecordTaxRetryAttempt mirrors the store: a draft with tax pending gains a
-// try and its next retry time; any other row is left alone.
-func (m *mockInvoices) RecordTaxRetryAttempt(_ context.Context, tenantID, invoiceID string, nextRetryAt *time.Time) error {
-	m.taxTriesRecorded++
-	for i, inv := range m.invoices {
-		if inv.ID == invoiceID && inv.TenantID == tenantID && inv.Status == domain.InvoiceDraft && inv.TaxStatus == domain.InvoiceTaxPending {
-			m.invoices[i].TaxRetryCount++
-			m.invoices[i].TaxNextRetryAt = nextRetryAt
-		}
-	}
-	return nil
 }
 
 // ---------------------------------------------------------------------------

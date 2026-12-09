@@ -29,11 +29,10 @@ import (
 type stripeTaxFake struct {
 	client *stripe.Client
 
-	mu        sync.Mutex
-	rateBP    int64
-	codeRates map[string]int64 // tax code → rate in basis points, in place of rateBP
-	failNext  bool
-	requests  []stripeTaxFakeRequest
+	mu       sync.Mutex
+	rateBP   int64
+	failNext bool
+	requests []stripeTaxFakeRequest
 }
 
 // stripeTaxFakeRequest is what one calculation request asked for.
@@ -62,18 +61,6 @@ func (f *stripeTaxFake) SetRate(bp int64) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.rateBP = bp
-}
-
-// SetCodeRate taxes the lines that carry tax code code at bp, whatever rate
-// SetRate set. Stripe rates a product by its code, and a zero-rated
-// product's code carries 0.
-func (f *stripeTaxFake) SetCodeRate(code string, bp int64) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.codeRates == nil {
-		f.codeRates = map[string]int64{}
-	}
-	f.codeRates[code] = bp
 }
 
 // FailNext makes the next calculation fail with a 500, as an outage does.
@@ -130,9 +117,6 @@ func (f *stripeTaxFake) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		rate := f.rateBP
-		if bp, set := f.codeRates[r.PostForm.Get(key+"[tax_code]")]; set {
-			rate = bp
-		}
 		behavior := r.PostForm.Get(key + "[tax_behavior]")
 		var lineTax int64
 		var ok bool

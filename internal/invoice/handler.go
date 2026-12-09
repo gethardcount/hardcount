@@ -511,8 +511,7 @@ func (h *Handler) finalize(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// service.Finalize's transaction queued invoice.finalized (the store) and
-	// wrote the finalize audit row (finalizeHook). The tax retry finalizes a
-	// draft through the same hook, inside its tax write's transaction.
+	// wrote the finalize audit row (finalizeHook).
 
 	// Finalize emails nothing itself. The collector below emails the invoice
 	// once when no card pays it: a usage invoice, which credit pays, or a
@@ -1099,14 +1098,8 @@ func (h *Handler) releaseCollectHold(ctx context.Context, tenantID, invoiceID st
 // HTTP error — the dashboard wants the new code to render). 409 when
 // the gate fails (status != draft, or tax_status not retryable), and when
 // the invoice was finalized while its tax was being calculated. 404 when the
-// invoice doesn't exist. When the tax resolves but the auto-finalize fails,
-// the call fails and the tax is not saved: the finalize rides on the tax write's
-// transaction, so the invoice stays a draft with its tax pending. A state
-// conflict answers 409 with a message naming the finalize; a database error
-// answers 500 internal_error, and the server log names the cause. The
-// retry_tax audit row is written only on success. A failed click still
-// counts the try when the tax was pending (tax_retry_count and
-// tax_next_retry_at change), and that leaves no audit row.
+// invoice doesn't exist. The retry_tax audit row is written only on
+// success.
 func (h *Handler) retryTax(w http.ResponseWriter, r *http.Request) {
 	if !respond.NoBody(w, r) {
 		return

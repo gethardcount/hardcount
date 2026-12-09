@@ -1,11 +1,11 @@
 # ADR-017: Background tax-retry reconciler + auto-finalize on success
 
-**Status:** Accepted (amended 2026-11-29: pausing collection is removed)
+**Status:** Accepted (amended 2026-11-29: pausing collection is removed; amended 2026-12-10: no retry finalizes)
 **Date:** 2026-05-04
 
 ## Summary
 
-When tax calculation fails, the invoice stays a draft and a background job retries the tax. It waits 5 min, 15 min, 1 h, 4 h, 12 h, 1 day, 2 days and 4 days (±10% jitter), then stops after 8 attempts and leaves the error showing. Only `provider_outage`, `unknown` and, since 2026-07-29, `provider_not_configured` are retried; the other codes need an operator action. When a retry succeeds on an invoice the engine made (`billing_reason` is not `manual`), the invoice is finalized automatically, and manual drafts stay drafts. Status: active. Amended 2026-11-10: the finalize commits in the tax write's transaction; a failed finalize leaves the tax pending and counts as a try.
+When tax calculation fails, the invoice stays a draft and a background job retries the tax. It waits 5 min, 15 min, 1 h, 4 h, 12 h, 1 day, 2 days and 4 days (±10% jitter), then stops after 8 attempts and leaves the error showing. Only `provider_outage`, `unknown` and, since 2026-07-29, `provider_not_configured` are retried; the other codes need an operator action. When a retry succeeds on an invoice the engine made (`billing_reason` is not `manual`), the invoice is finalized automatically, and manual drafts stay drafts. Status: active. Amended 2026-11-10: the finalize commits in the tax write's transaction; a failed finalize leaves the tax pending and counts as a try. Amended 2026-12-10: no retry finalizes; the auto-finalize is removed.
 
 ## Context
 
@@ -260,3 +260,26 @@ Pausing collection is removed, so the hook reads no pause. A retry that
 works out the tax of a draft the engine made finalizes it in the tax
 write's transaction; a failed finalize still leaves the tax pending and
 counts a try.
+
+## Amendment 2026-12-10: no retry finalizes
+
+Billing makes no invoice whose tax can wait any more: a usage invoice carries
+no tax, and a top-up refuses rather than wait (ADR-078's 2026-12-09
+amendment). The only draft whose tax is pending is one an operator made, and
+the auto-finalize never ran on those. So the auto-finalize is removed, with
+what served only it:
+
+- `RetryTax` passes no hook. The engine's `RetryTaxForInvoice` and
+  `UpdateTaxAtomic` take none, and `RecordTaxRetryAttempt` and the store's
+  `FinalizeDraftTx` are gone. A retry writes the tax and leaves the draft for
+  the operator, whose Finalize works out the tax again anyway.
+- The refresh of an expired Stripe Tax calculation is removed, from the
+  retry and from Finalize's refusal (`tax_calculation_expired`). An
+  operator's draft gets a fresh calculation at each finalize, and billing's
+  drafts carry none. `CommitTax` still refuses an expired calculation.
+- Usage drafts whose tax was still pending are written as untaxed by
+  migration 00299; it stops the upgrade on one that holds a tax. After it,
+  only the operator's Finalize issues such a draft.
+
+The sweep, the Stripe-connect retry and the billing-profile retry stay: an
+operator's draft whose tax failed at finalize still uses them.

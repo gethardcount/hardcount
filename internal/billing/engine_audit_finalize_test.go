@@ -59,7 +59,7 @@ func (erroringEngineAudit) LogInTx(context.Context, *sql.Tx, audit.Entry) error 
 // the ADR-090 migration: an engine-created FINALIZED invoice writes exactly one
 // finalize row, IN THE INVOICE'S TRANSACTION;
 // drafts (tax pending) are skipped — they get their row from
-// service.Finalize when the tax-retry chain finalizes them, and writing here too
+// service.Finalize when the operator finalizes them, and writing here too
 // would double-count.
 func TestFinalizeAuditEmission(t *testing.T) {
 	inv := domain.Invoice{
