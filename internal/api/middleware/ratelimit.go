@@ -148,6 +148,14 @@ func (rl *RateLimiter) AllowKey(ctx context.Context, key string) (int, time.Time
 	return remaining, resetAt, allowed
 }
 
+// AllowKeyRetry is AllowKey for a bucket of more than one request. When it
+// refuses, retryIn is how long until the next request may pass, which is
+// sooner than the time the whole bucket is full again.
+func (rl *RateLimiter) AllowKeyRetry(ctx context.Context, key string) (retryIn time.Duration, allowed bool) {
+	_, _, retryIn, allowed = rl.allow(ctx, key)
+	return retryIn, allowed
+}
+
 // allow checks the rate limit for key and returns (remaining, resetAt,
 // retryIn, allowed). resetAt is when the bucket is full again. retryIn is how
 // long until the next request may pass, and 0 when this one is allowed. When

@@ -13,6 +13,7 @@
     "credits_applied_cents": 0,
     "currency": "USD",
     "customer_id": "hc_cus_golden",
+    "customer_started": false,
     "discount_cents": 0,
     "due_at": "2026-10-01T12:00:00Z",
     "id": "hc_inv_golden",

@@ -458,6 +458,12 @@ func (h *Handler) viewInvoice(w http.ResponseWriter, r *http.Request) {
 		PostalCode:   bt.PostalCode,
 		Country:      bt.Country,
 	}
+	// A top-up the customer started is reached from their cost link, which
+	// shows no name, email or address (ADR-032), so until it is paid its page
+	// shows none either.
+	if inv.CustomerStarted && inv.Status != domain.InvoicePaid {
+		billTo = viewBillTo{}
+	}
 	branding := viewBranding{
 		CompanyName:         ci.Name,
 		CompanyEmail:        ci.Email,

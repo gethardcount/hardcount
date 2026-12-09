@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/platform/walk"
 )
 
 // Store is the invoice persistence Service uses. It lists only the methods
@@ -41,6 +42,10 @@ type Store interface {
 	// snapshot; #975: refusals re-run there). A closure error rolls the flip
 	// back.
 	UpdateStatusWithReversalPrior(ctx context.Context, tenantID, id string, status domain.InvoiceStatus, fn func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error)
+	// VoidChecked is UpdateStatusWithReversalPrior to voided, with check run
+	// on the locked row before the void closes the invoice's checkout
+	// claims. A check error changes nothing.
+	VoidChecked(ctx context.Context, tenantID, id string, check, fn func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error)
 	// FinalizeWithDates flips status to finalized AND re-stamps issued_at +
 	// due_at to the finalize moment. Used for operator-composed (manual)
 	// invoices so the issue/due dates anchor to issuance, not draft-create
@@ -78,6 +83,16 @@ type Store interface {
 	// ChargeHeldTx: the charge hold — none, live or stale (ADR-127). Caller
 	// holds the row lock on tx.
 	ChargeHeldTx(ctx context.Context, tx *sql.Tx, id string) (domain.ChargeHoldState, error)
+	// HostedPaymentUnsettledTx reports whether the invoice has a hosted
+	// payment page that may still take the customer's money, or a hosted
+	// payment not recorded yet, with no time limit
+	// (domain.HostedPaymentUnsettledSQL). Caller holds the row lock on tx.
+	HostedPaymentUnsettledTx(ctx context.Context, tx *sql.Tx, id string) (bool, error)
+	// ListAbandonedCustomerTopups lists, across tenants in ctx's mode, the
+	// top-ups customers started that are still unpaid drafts, made at or
+	// before madeBy, with no payment in flight. It pages by (created_at, id)
+	// after after, for walk.Walk.
+	ListAbandonedCustomerTopups(ctx context.Context, madeBy time.Time, after walk.Key, limit int) ([]domain.Invoice, error)
 	// ChargeHoldStateOf reads the hold outside any lock, to word a refusal.
 	ChargeHoldStateOf(ctx context.Context, tenantID, id string) (domain.ChargeHoldState, error)
 	// ChargesHeld reports which of the invoices have a charge hold, live or

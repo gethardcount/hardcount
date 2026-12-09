@@ -63,6 +63,7 @@ var txBypassUsers = map[string]string{
 	"internal/email/outbox.go OutboxStore.claimBatch":                                        "background",
 	"internal/email/outbox.go OutboxStore.markCAS":                                           "background",
 	"internal/invoice/postgres.go PostgresStore.ListAutoChargePending":                       "background",
+	"internal/invoice/postgres.go PostgresStore.ListAbandonedCustomerTopups":                 "background",
 	"internal/invoice/postgres.go PostgresStore.ListPendingTaxCommit":                        "background",
 	"internal/invoice/postgres.go PostgresStore.ListPendingTaxRetry":                         "background",
 	"internal/invoice/postgres.go PostgresStore.ListPendingTaxReversal":                      "background",

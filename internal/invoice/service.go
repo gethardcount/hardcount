@@ -700,6 +700,9 @@ type CreateInput struct {
 	// a partial set of lines. Omitted (nil) keeps the bare-header create
 	// for callers that add lines incrementally afterwards.
 	LineItems []AddLineItemInput `json:"line_items,omitempty"`
+	// customerStarted marks a top-up the customer started from their cost
+	// link (StartCustomerTopup). Unexported, so no request body can set it.
+	customerStarted bool
 }
 
 // Create creates a one-off draft invoice. Every instant it stamps is the one
@@ -919,6 +922,7 @@ func (s *Service) createTopup(ctx context.Context, tenantID string, input Create
 		TaxFacts:           taxed.TaxFacts,
 		TotalAmountCents:   total,
 		AmountDueCents:     total,
+		CustomerStarted:    input.customerStarted,
 	}
 	audit := s.createEmission(ctx, 1)
 	emit := func(tx *sql.Tx, out domain.Invoice) error {
@@ -2615,8 +2619,9 @@ func (s *Service) RetryPendingTaxCommit(ctx context.Context, batch int) (int, []
 // limit) and its write. The sweep goes on with the next row.
 const rowBudget = 5 * time.Minute
 
-// rowContext is the context of one row of a tax sweep: rowBudget, and one
-// instant for the invoice's work; the tick binds none.
+// rowContext is the context of one row of a sweep (the tax sweeps, the
+// withdrawal of abandoned top-ups): rowBudget, and one instant for the
+// invoice's work; the tick binds none.
 func (s *Service) rowContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return run.Limit(clock.EnsureEffectiveNow(ctx, s.clock), rowBudget)
 }

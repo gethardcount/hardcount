@@ -217,6 +217,7 @@ func serve() {
 	// Make the tax reversal an issued credit note still owes.
 	scheduler.SetCreditNoteTaxReversalRetrier(server.CreditNoteSvc)
 	scheduler.SetPaymentReconciler(server.PaymentReconciler)
+	scheduler.SetTopupWithdrawer(server.InvoiceSvc)
 	scheduler.SetGate(gate)
 
 	// Track scheduler runs so /health/ready can report a stalled scheduler in

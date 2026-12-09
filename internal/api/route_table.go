@@ -300,6 +300,8 @@ var routeTable = map[routeKey]routeDecl{
 	// in a browser from a mail or a chat; those add their own tracking
 	// parameters to a link.
 	{"GET", "/v1/public/cost-dashboard/{token}"}: outsideAuth().withAnyQuery(),
+	// The customer's own purchase of credit, when the account turns it on.
+	{"POST", "/v1/public/cost-dashboard/{token}/topups"}: outsideAuth().withAudit(explicit("invoice.Service.StartCustomerTopup (LogInTx, through Create)")),
 
 	// --- tenant-wide reads ------------------------------------------------
 	// The audit log's export needs what reading it does: the file is the

@@ -86,7 +86,7 @@ Without `SMTP_HOST`, Hardcount sends no email: every send fails with "SMTP not c
 | `SMTP_TLS` | `starttls` (port 587), `implicit` (port 465) or `none`. | `starttls`. Any other value stops start-up. In production, `none` makes every send fail. |
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | Login for the email server. | Unset: Hardcount sends without logging in. |
 | `SMTP_FROM` | The sender address on every email. | `billing@hardcount.local` |
-| `HOSTED_INVOICE_BASE_URL` | Address of the hosted invoice page: the "View & pay invoice" link in emails, and where Stripe Checkout returns a customer who paid there. | Unset: emails have no invoice link, and the page shows no **Pay** button, with a warning. A set value that is not a full `http://` or `https://` address with a host stops start-up. |
+| `HOSTED_INVOICE_BASE_URL` | Address of the hosted invoice page: the "View & pay invoice" link in emails, and where Stripe Checkout returns a customer who paid there. | Unset: emails have no invoice link, the page shows no **Pay** button, with a warning, and customers cannot buy credit from their cost link. A set value that is not a full `http://` or `https://` address with a host stops start-up. |
 | `DASHBOARD_BASE_URL` | The dashboard's address, for password-reset and team-invite links. | Unset: password-reset emails are not sent and invites are refused, with a warning. A set value that is not a full `http://` or `https://` address with a host stops start-up. |
 
 ## Stripe and payments

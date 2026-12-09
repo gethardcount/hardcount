@@ -35,3 +35,9 @@ export const CREDIT_LOW_THRESHOLD_HINT =
 // reaches only top-ups made after it.
 export const TOPUP_VALIDITY_HINT =
   'Blank means it never expires. A change applies to top-ups created from then on, since each top-up keeps the days it had when it was made.'
+
+// Like the low-balance threshold, the smallest purchase is one number applied
+// in each customer's own currency. Stripe refuses a card payment under about
+// 0.50 in most currencies, so the server takes nothing smaller.
+export const CUSTOMER_TOPUP_MIN_HINT =
+  "The smallest amount a customer can buy from their cost link, in their own currency. 5.00 is a good start. Blank means they can't buy credit there."

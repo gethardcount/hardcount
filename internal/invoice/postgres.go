@@ -241,7 +241,7 @@ const invCols = `id, tenant_id, customer_id, COALESCE(subscription_id,''), COALE
 	COALESCE(billing_timezone,''), charge_attempt_seq,
 	COALESCE(provider_payment_status,''), provider_synced_at,
 	bill_to_snapshot, supplier_snapshot, below_minimum_at, paid_out_of_band, invoice_emailed_at,
-	tax_inclusive`
+	tax_inclusive, customer_started`
 
 // qualifiedInvCols returns invCols with every column reference prefixed
 // by the given table alias, for a query that names invoices by an alias.
@@ -447,6 +447,22 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.I
 // Last, it queues the move's event on tx (invoice.voided) and returns the
 // invoice as tx leaves it, the closure's writes included (statusChangedTx).
 func (s *PostgresStore) UpdateStatusWithReversalPrior(ctx context.Context, tenantID, id string, status domain.InvoiceStatus, fn func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error) {
+	return s.updateStatusLocked(ctx, tenantID, id, status, nil, fn)
+}
+
+// VoidChecked voids the invoice as UpdateStatusWithReversalPrior does, but
+// first runs check on the locked row, before the void changes anything. The
+// void closes the invoice's open checkout claims, so a check of its payment
+// page (HostedPaymentUnsettledTx) must run before it. A check error leaves the
+// invoice as it was.
+func (s *PostgresStore) VoidChecked(ctx context.Context, tenantID, id string, check, fn func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error) {
+	return s.updateStatusLocked(ctx, tenantID, id, domain.InvoiceVoided, check, fn)
+}
+
+// updateStatusLocked is the body of UpdateStatusWithReversalPrior and
+// VoidChecked: lock the row, run check, flip the status, run fn, queue the
+// event. Either function may be nil.
+func (s *PostgresStore) updateStatusLocked(ctx context.Context, tenantID, id string, status domain.InvoiceStatus, check, fn func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return domain.Invoice{}, err
@@ -463,6 +479,11 @@ func (s *PostgresStore) UpdateStatusWithReversalPrior(ctx context.Context, tenan
 			return domain.Invoice{}, errs.ErrNotFound
 		}
 		return domain.Invoice{}, fmt.Errorf("lock invoice for status flip: %w", err)
+	}
+	if check != nil {
+		if err := check(tx, prior); err != nil {
+			return domain.Invoice{}, err
+		}
 	}
 	if _, err := s.updateStatusInTx(ctx, tx, id, status); err != nil {
 		return domain.Invoice{}, err
@@ -2372,8 +2393,8 @@ func (s *PostgresStore) createWithLineItemsInTx(ctx context.Context, tx *sql.Tx,
 			tax_provider, tax_calculation_id, tax_reverse_charge, tax_exempt_reason,
 			tax_status, tax_deferred_at, tax_retry_count, tax_pending_reason, tax_error_code, billing_reason,
 			public_token_encrypted, public_token_hash, paid_at, voided_at,
-			billing_timezone, auto_charge_pending, tax_inclusive)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,'{}',$27,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44)
+			billing_timezone, auto_charge_pending, tax_inclusive, customer_started)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,'{}',$27,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45)
 		RETURNING `+invCols,
 		id, tenantID, inv.CustomerID, postgres.NullableString(inv.SubscriptionID), invoiceNumberArg(inv),
 		inv.Status, inv.PaymentStatus, inv.Currency,
@@ -2393,7 +2414,7 @@ func (s *PostgresStore) createWithLineItemsInTx(ctx context.Context, tx *sql.Tx,
 		postgres.NullableTime(inv.PaidAt), postgres.NullableTime(inv.VoidedAt),
 		postgres.NullableString(inv.BillingTimezone),
 		collectionQueuedAtFinalize(inv.Status, inv.PaymentStatus),
-		inv.TaxInclusive,
+		inv.TaxInclusive, inv.CustomerStarted,
 	).Scan(s.scanInvDest(&inv)...)
 
 	if err != nil {
@@ -3171,6 +3192,60 @@ func (s *PostgresStore) ListAutoChargePending(ctx context.Context, after walk.Ke
 	return invoices, rows.Err()
 }
 
+// ListAbandonedCustomerTopups is the scheduler's list of unpaid top-ups
+// customers started (Service.WithdrawAbandonedTopups). TxBypass crosses
+// tenants, so the mode is filtered here. It leaves out a top-up whose payment
+// may be under way: a charge whose result is not known yet, a charge hold,
+// or a hosted payment page the sweep has not settled.
+func (s *PostgresStore) ListAbandonedCustomerTopups(ctx context.Context, madeBy time.Time, after walk.Key, limit int) ([]domain.Invoice, error) {
+	live, err := postgres.Livemode(ctx)
+	if err != nil {
+		return nil, err
+	}
+	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
+	if err != nil {
+		return nil, err
+	}
+	defer postgres.Rollback(tx)
+	rows, err := tx.QueryContext(ctx, `
+		SELECT `+invCols+` FROM invoices i
+		WHERE i.customer_started AND i.status = 'draft' AND i.billing_reason = 'topup'
+		  AND i.livemode = $1
+		  AND i.created_at <= $2
+		  AND `+domain.PaymentNotInFlightSQL("i")+`
+		  AND `+domain.ChargeHoldFreeSQL("i")+`
+		  AND NOT `+domain.HostedPaymentUnsettledSQL("i.id")+`
+		  AND (i.created_at, i.id) > ($3, $4)
+		ORDER BY i.created_at, i.id
+		LIMIT $5
+	`, live, madeBy, after.At, after.ID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list abandoned customer top-ups: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []domain.Invoice
+	for rows.Next() {
+		var inv domain.Invoice
+		if err := rows.Scan(s.scanInvDest(&inv)...); err != nil {
+			return nil, err
+		}
+		out = append(out, inv)
+	}
+	return out, rows.Err()
+}
+
+// HostedPaymentUnsettledTx reads domain.HostedPaymentUnsettledSQL for one
+// invoice on tx. Run after the row lock, in its own statement, so it sees a
+// hosted claim that committed while this transaction waited for the lock:
+// under READ COMMITTED each statement reads the latest commits.
+func (s *PostgresStore) HostedPaymentUnsettledTx(ctx context.Context, tx *sql.Tx, id string) (bool, error) {
+	var live bool
+	if err := tx.QueryRowContext(ctx, `SELECT `+domain.HostedPaymentUnsettledSQL("$1::text"), id).Scan(&live); err != nil {
+		return false, fmt.Errorf("read the invoice's payment page: %w", err)
+	}
+	return live, nil
+}
+
 // ListUnknownPayments returns invoices whose payment_status is 'unknown' and
 // whose last update is older than `olderThan` — the reconciler's cooling
 // window before querying Stripe for the authoritative outcome.
@@ -3812,7 +3887,7 @@ func (s *PostgresStore) scanInvDest(inv *domain.Invoice) []any {
 		domain.SnapshotScanner[domain.DocumentBillTo]{Dst: &inv.BillToSnapshot, Open: s.openBillTo},
 		domain.SnapshotScanner[domain.DocumentSupplier]{Dst: &inv.SupplierSnapshot},
 		&inv.BelowMinimumAt, &inv.PaidOutOfBand, &inv.InvoiceEmailedAt,
-		&inv.TaxInclusive,
+		&inv.TaxInclusive, &inv.CustomerStarted,
 	}
 }
 

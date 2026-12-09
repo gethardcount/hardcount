@@ -98,10 +98,14 @@ type TenantSettings struct {
 	// usable after its payment. A new top-up copies it onto its line
 	// (InvoiceLineItem.CreditValidDays), so a later change leaves an unpaid
 	// one as it was. Nil: bought credit never expires.
-	TopupCreditValidDays *int    `json:"topup_credit_valid_days,omitempty"`
-	TaxRate              float64 `json:"tax_rate"` // Percent rate (4-decimal precision via NUMERIC(7,4)). 7.25 = 7.25%. ADR-042/043.
-	TaxName              string  `json:"tax_name,omitempty"`
-	TaxInclusive         bool    `json:"tax_inclusive"`
+	TopupCreditValidDays *int `json:"topup_credit_valid_days,omitempty"`
+	// CustomerTopupMinCents is the smallest purchase of credit a customer can
+	// start from their cost link, in minor units of the customer's currency.
+	// Nil: customers cannot buy from the link.
+	CustomerTopupMinCents *int64  `json:"customer_topup_min_cents,omitempty"`
+	TaxRate               float64 `json:"tax_rate"` // Percent rate (4-decimal precision via NUMERIC(7,4)). 7.25 = 7.25%. ADR-042/043.
+	TaxName               string  `json:"tax_name,omitempty"`
+	TaxInclusive          bool    `json:"tax_inclusive"`
 	// TaxProvider selects the backend that computes tax (internal/tax):
 	// 'none' charges no tax, 'manual' applies the flat TaxRate above, and
 	// 'stripe_tax' asks Stripe Tax.

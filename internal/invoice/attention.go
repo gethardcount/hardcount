@@ -284,6 +284,11 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 	// that cannot happen.
 	case inv.BelowStripeMinimum():
 		return classifyAmountBelowMinimum(inv)
+	// A top-up the customer started waits for the customer, not the seller:
+	// the scheduler withdraws it if they do not pay
+	// (Service.WithdrawAbandonedTopups).
+	case inv.UnpaidTopup() && inv.PaymentStatus == domain.PaymentPending && inv.CustomerStarted:
+		return nil
 	case inv.UnpaidTopup() && inv.PaymentStatus == domain.PaymentPending:
 		return classifyTopupAwaitingPayment(inv, atc)
 	// Before payment_scheduled: "no card" is the reason to act on, not the

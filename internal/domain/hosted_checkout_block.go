@@ -25,6 +25,23 @@ package domain
 // error) delays collection by a day instead of stopping it. The sweep logs
 // every failure it hits.
 func HostedCheckoutLiveSQL(invoiceID string) string {
+	return hostedCheckoutSQL(invoiceID, `
+		      AND COALESCE(cs.expires_at, cs.created_at + interval '1 hour') + interval '24 hours' > now()`)
+}
+
+// HostedPaymentUnsettledSQL is HostedCheckoutLiveSQL without the 24-hour
+// lapse: true while the invoice has an unfilled claim, or a recorded session
+// the hosted sweep has not resolved, however old. The withdrawal of a
+// customer's unpaid top-up waits on it (invoice.WithdrawAbandonedTopups): a
+// void cannot be undone, so a payment not recorded yet must never lapse
+// into one.
+func HostedPaymentUnsettledSQL(invoiceID string) string {
+	return hostedCheckoutSQL(invoiceID, "")
+}
+
+// hostedCheckoutSQL is the two fragments above. recordedLapse ends a
+// recorded session's block, or is empty for none.
+func hostedCheckoutSQL(invoiceID, recordedLapse string) string {
 	return `EXISTS (
 		SELECT 1 FROM checkout_sessions cs
 		WHERE cs.invoice_id = ` + invoiceID + `
@@ -32,8 +49,7 @@ func HostedCheckoutLiveSQL(invoiceID string) string {
 		    (cs.stripe_session_id IS NULL AND cs.status = 'open'
 		      AND cs.created_at + interval '65 minutes' > now())
 		    OR (cs.stripe_session_id IS NOT NULL
-		      AND cs.status IN ('open', 'superseded', 'completed')
-		      AND COALESCE(cs.expires_at, cs.created_at + interval '1 hour') + interval '24 hours' > now())
+		      AND cs.status IN ('open', 'superseded', 'completed')` + recordedLapse + `)
 		  )
 	)`
 }

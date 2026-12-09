@@ -25,6 +25,10 @@ type Handler struct {
 	auditLogger *audit.Logger
 	costSvc     CostDashboardService
 	sentEmails  SentEmailsLister
+	// purchases and purchaseLimit serve the customer's own purchase of
+	// credit from the cost link (SetPurchases).
+	purchases     TopupStarter
+	purchaseLimit KeyLimiter
 	// apiBaseURL is the public-facing origin used to compose the
 	// `public_url` field on the rotate-cost-dashboard-token response.
 	// Empty → the operator gets back just the relative path; production
@@ -531,9 +535,8 @@ func reference(kind activity.LinkKind, id, label string) activity.Part {
 // subscriptions (id + plan name + period only), usage (meter + rules
 // + totals), totals, projected_total_cents.
 func (h *Handler) publicCostDashboard(w http.ResponseWriter, r *http.Request) {
-	token := strings.TrimSpace(chi.URLParam(r, "token"))
-	if token == "" || !strings.HasPrefix(token, costDashboardTokenPrefix) {
-		respond.Unauthorized(w, r, "invalid cost-dashboard token")
+	token, ok := costDashboardToken(w, r)
+	if !ok {
 		return
 	}
 	if h.costSvc == nil {
@@ -552,6 +555,17 @@ func (h *Handler) publicCostDashboard(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, r, http.StatusOK, proj)
 }
 
+// costDashboardToken reads the token in the path. A value that cannot be a
+// cost-dashboard token is answered 401 here, as an unknown one is.
+func costDashboardToken(w http.ResponseWriter, r *http.Request) (string, bool) {
+	token := strings.TrimSpace(chi.URLParam(r, "token"))
+	if token == "" || !strings.HasPrefix(token, costDashboardTokenPrefix) {
+		respond.Unauthorized(w, r, "invalid cost-dashboard token")
+		return "", false
+	}
+	return token, true
+}
+
 // SetCostDashboardService wires the public-projection assembler used
 // by GET /v1/public/cost-dashboard/{token}. Optional in narrow tests.
 func (h *Handler) SetCostDashboardService(s CostDashboardService) {
@@ -559,11 +573,13 @@ func (h *Handler) SetCostDashboardService(s CostDashboardService) {
 }
 
 // PublicCostDashboardRoutes returns the chi router for the
-// unauthenticated /v1/public/cost-dashboard/{token} surface. Mounted
-// separately in router.go with its own rate-limit bucket.
+// unauthenticated /v1/public/cost-dashboard/{token} surface: the read, and
+// the customer's own purchase of credit. router.go mounts it in the public
+// group, which shares one per-address bucket with the hosted invoice page.
 func (h *Handler) PublicCostDashboardRoutes() chi.Router {
 	r := chi.NewRouter()
 	r.Get("/{token}", h.publicCostDashboard)
+	r.Post("/{token}/topups", h.startPurchase)
 	return r
 }
 

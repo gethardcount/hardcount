@@ -78,6 +78,8 @@ export * from './createInvoicePreviewBodyPeriod';
 export * from './createMeterBody';
 export * from './createPlanBody';
 export * from './createPlanBodyStatus';
+export * from './createPublicCostDashboardTopup201';
+export * from './createPublicCostDashboardTopupBody';
 export * from './createRecipePlanBody';
 export * from './createRecipePlanBodyOverrides';
 export * from './createUsageEventBatch422';

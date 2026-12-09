@@ -514,7 +514,17 @@ type Invoice struct {
 	// BillingReason classifies the trigger that produced this invoice. It is
 	// stamped at creation and never changed.
 	BillingReason InvoiceBillingReason `json:"billing_reason,omitempty"`
+	// CustomerStarted is true for a top-up the customer started from their
+	// cost link. Stamped at creation and never changed. The scheduler
+	// withdraws one left unpaid (CustomerTopupAbandonAfter).
+	CustomerStarted bool `json:"customer_started"`
 }
+
+// CustomerTopupAbandonAfter is how long a top-up the customer started waits
+// for its payment. The first hourly billing run after it withdraws the
+// top-up, unless a payment may be under way on it
+// (invoice.Service.WithdrawAbandonedTopups).
+const CustomerTopupAbandonAfter = 2 * time.Hour
 
 // ItemChangeType names the kind of an item change an earlier release
 // recorded in a proration_failed audit row (change_type in its metadata).

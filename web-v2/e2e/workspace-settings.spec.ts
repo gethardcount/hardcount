@@ -280,6 +280,36 @@ test('a Settings save sends only what changed, then shows a tax rate saved after
   await expect(taxRate).toHaveValue('10')
 })
 
+// The smallest purchase is typed in the currency's units and saved in minor
+// units. Blank turns customers' purchases off. The browser answers the saves,
+// as the test above does, so the account stays as it was.
+test('the smallest purchase from the cost link saves in minor units, and blank turns it off', async ({ page }) => {
+  type MinSettings = Settings & { customer_topup_min_cents?: number | null }
+  let current = await api<MinSettings>('GET', '/settings')
+  await page.route(url => url.pathname === '/v1/settings', async route => {
+    if (route.request().method() === 'PUT') current = { ...current, ...(route.request().postDataJSON() as Partial<MinSettings>) }
+    return route.fulfill({ json: current })
+  })
+  await page.goto('/settings?tab=invoicing')
+  const smallest = page.getByLabel('Smallest purchase from the cost link', { exact: true })
+  const save = async (typed: string, sent: number | null, shown: string) => {
+    await smallest.fill(typed)
+    const saving = page.waitForRequest(r => r.method() === 'PUT' && new URL(r.url()).pathname === '/v1/settings')
+    await page.getByRole('button', { name: 'Save changes' }).click()
+    expect((await saving).postDataJSON()).toEqual({ customer_topup_min_cents: sent })
+    // The save bar ("Save changes", then "Saving...") goes once the answer
+    // has reset the form.
+    await expect(page.getByRole('button', { name: /^Sav/ })).toHaveCount(0)
+    await expect(smallest).toHaveValue(shown)
+  }
+  await save('5', 500, '5.00')
+  await save('', null, '')
+
+  await smallest.fill('0.40')
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await expect(page.locator('p.text-destructive', { hasText: 'Enter from 0.50 to 1,000,000.00, or leave it blank to turn purchases off' })).toBeVisible()
+})
+
 test("a new default currency reloads Home's figures", async ({ page }) => {
   // Home's figures and revenue chart are in the default currency, so a new
   // one reads them again, within the cache's 30 s too.

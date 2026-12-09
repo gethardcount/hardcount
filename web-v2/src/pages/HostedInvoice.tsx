@@ -290,6 +290,9 @@ export default function HostedInvoicePage() {
     [bill_to.city, bill_to.state, bill_to.postal_code].filter(Boolean).join(', '),
     bill_to.country,
   ])
+  // The server sends no bill-to for a top-up the customer started, until it
+  // is paid; then the heading goes too.
+  const hasBillTo = !!bill_to.name || !!bill_to.email || billToAddress.length > 0
 
   // ---- Status banner ----
   const banner = (() => {
@@ -509,7 +512,8 @@ export default function HostedInvoicePage() {
             </div>
 
             {/* Two-column meta: Bill to / From */}
-            <div className={hasFrom ? 'grid grid-cols-1 sm:grid-cols-2 gap-6' : 'grid grid-cols-1 gap-6'}>
+            <div className={hasFrom && hasBillTo ? 'grid grid-cols-1 sm:grid-cols-2 gap-6' : 'grid grid-cols-1 gap-6'}>
+              {hasBillTo && (
               <section>
                 <h3 className="text-xs text-muted-foreground uppercase tracking-wider mb-2">
                   {partyHeading(subject)}
@@ -524,6 +528,7 @@ export default function HostedInvoicePage() {
                   <p key={i} className="text-sm text-muted-foreground">{line}</p>
                 ))}
               </section>
+              )}
               {hasFrom && (
               <section>
                 <h3 className="text-xs text-muted-foreground uppercase tracking-wider mb-2">

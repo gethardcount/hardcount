@@ -17,6 +17,7 @@ the first four (see [Change a limit](#change-a-limit)).
 | Sign-in, password reset and invites (`/v1/auth…`), and `/v1/bootstrap` | 100 a minute | Client IP address |
 | The hosted invoice page and the public cost dashboard (`/v1/public/…`) | 60 a minute | Client IP address |
 | `POST /v1/customers/{customer_id}/payment-methods/send-setup-email` | 1 a minute, only on a server with Redis | Customer |
+| A purchase from a cost link: `POST /v1/public/cost-dashboard/{token}/topups` | 10 an hour, only on a server with Redis, on top of the public-page limit | Customer |
 
 - Each API key has its own counts. A usage-only key on a gateway and a
   secret key on your server never use up each other's limit.
@@ -75,6 +76,10 @@ the checks on the body, the customer, its email and SMTP, even one that then
 failed. A request refused by those checks, for example because the customer
 has no email, does not count.
 
+A purchase from a cost link counts once its token and body are good, even
+if it is then refused, for example because the amount is under the smallest
+purchase.
+
 Sign-in has a second, separate guard: after failed sign-ins it answers `429`
 with code `login_throttled`. See [Errors](errors.md#429-too-many-requests).
 
@@ -130,6 +135,7 @@ value stops start-up.
 | `HARDCOUNT_RATE_LIMIT_GATE_PER_SEC` | `200` | The gate (`GET /v1/gate`), a second |
 | `HARDCOUNT_RATE_LIMIT_AUTH_PER_MIN` | `100` | Sign-in, password reset, invites and `/v1/bootstrap`, a minute |
 
-The public-page limit and the setup-link limit cannot be changed. Behind a
+The public-page limit, the setup-link limit and the purchase limit cannot be
+changed. Behind a
 load balancer, set `TRUST_PROXY`, or every client shares the load balancer's
 address and its per-address limits. More: [Settings](../settings.md).

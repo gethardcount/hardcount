@@ -161,6 +161,7 @@ var inlineResponseTypes = map[string]any{
 	"POST /v1/customers/{customer_id}/payment-methods/send-setup-email 202": paymentmethods.SendSetupEmailResponse{},
 	"POST /v1/customers/{customer_id}/payment-methods/setup-session 201":    paymentmethods.SetupSessionResponse{},
 	"GET /v1/public/cost-dashboard/{token} 200":                             usage.CostDashboardProjection{},
+	"POST /v1/public/cost-dashboard/{token}/topups 201":                     customer.PurchaseResponse{},
 	"POST /v1/public/invoices/{token}/checkout 200":                         hostedinvoice.CheckoutResponse{},
 	"GET /v1/webhook_events/{id}/deliveries 200":                            webhook.DeliveriesResponse{},
 	"POST /v1/auth/login 200":                                               user.LoginResponse{},
