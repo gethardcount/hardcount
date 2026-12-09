@@ -19,3 +19,9 @@
 # shown on the API from #1730; invoices from before 00228 take the account's
 # setting at the upgrade. It says how the amounts were read and changes none.
 invoice tax_inclusive
+
+# Whether the customer started the invoice: a top-up they bought from their
+# cost link (00295). False for every invoice made before the upgrade, since
+# the account or the engine made each. It says who started the invoice and
+# changes no amount.
+invoice customer_started
