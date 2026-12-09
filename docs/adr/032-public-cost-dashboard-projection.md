@@ -6,7 +6,7 @@
 
 ## Summary
 
-`GET /v1/public/cost-dashboard/{token}` returns one customer's current-period usage and cost as sanitized JSON that a partner can show in its own app. The `hc_pcd_` token is the only credential: rotating it ends the old URL at once, and an invalid or rotated token gets the same 401. Fields come from an explicit allowlist, so email, names, billing profile and metadata never leak, and the endpoint shares the hosted invoice page's 60-per-minute-per-IP limit. The token is stored only as a SHA-256 hash (migration 0172) and is shown once, when it is rotated. Status: active, amended 2026-10-12: the response also carries the customer's credit position, including an estimate of what remains after this period's usage. Amended 2026-12-09: the token can also start a purchase of credit.
+`GET /v1/public/cost-dashboard/{token}` returns one customer's current-period usage and cost as sanitized JSON that a partner can show in its own app. The `hc_pcd_` token is the only credential: rotating it ends the old URL at once, and an invalid or rotated token gets the same 401. Fields come from an explicit allowlist, so email, names, billing profile and metadata never leak, and the endpoint shares the hosted invoice page's 60-per-minute-per-IP limit. The token is stored only as a SHA-256 hash (migration 0172) and is shown once, when it is rotated. Status: active, amended 2026-10-12: the response also carries the customer's credit position, including an estimate of what remains after this period's usage. Amended 2026-12-09: the token can also start a purchase of credit, and opens a page for the customer, `/credit/{token}`.
 
 ## Context
 
@@ -167,4 +167,5 @@ A customer who sees their credit run low on the cost link should be able to buy 
 - **The page shows none of the customer's details until it is paid,** as the projection shows none. Stripe's checkout page, opened from **Pay**, does show the customer's email: the session is made for the Stripe customer so that the card is saved for later charges. So a leaked token can show that email to whoever clicks Pay. A paid top-up is an invoice, and shows its bill-to as any invoice does.
 - **The audit log names the customer** as the actor of the top-up it made.
 - **The seller's list shows no notice** for a top-up the customer started while it waits: the customer is the one to pay it.
+- **The customer has a page at the link,** `/credit/{token}` at `HOSTED_INVOICE_BASE_URL`, the address the rotate answer gives as `page_url`. It shows the credit left in each currency and, unless a purchase would be refused whatever the amount, an amount box and **Buy credit**. The projection says which in `purchase`: the currency and the smallest amount, or null. A refusal is shown in the server's own words, which are written for the customer. nginx logs `[redacted]` in place of the token, as for the other links.
 

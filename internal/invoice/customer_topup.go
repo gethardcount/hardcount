@@ -38,33 +38,9 @@ const maxCommitGrantCents = 100_000_000
 // (customerTopupRefusal): the operator's words name steps only the seller
 // can take.
 func (s *Service) StartCustomerTopup(ctx context.Context, tenantID, customerID string, amountCents int64) (domain.Invoice, error) {
-	ts, err := s.settings.Get(ctx, tenantID)
-	if err != nil {
-		return domain.Invoice{}, fmt.Errorf("read tenant settings: %w", err)
-	}
-	if ts.CustomerTopupMinCents == nil {
-		return domain.Invoice{}, errs.InvalidState("This account doesn't sell credit from this link.").WithCode(CustomerTopupOffCode)
-	}
-	if s.stripeChecker == nil {
-		return domain.Invoice{}, errors.New("invoice: Stripe checker not wired (SetStripeChecker), so a purchase cannot tell whether Stripe is connected")
-	}
-	live, err := postgres.Livemode(ctx)
+	ts, err := s.customerTopupOpen(ctx, tenantID)
 	if err != nil {
 		return domain.Invoice{}, err
-	}
-	connected, err := s.stripeChecker.HasFor(ctx, tenantID, live)
-	if err != nil {
-		return domain.Invoice{}, fmt.Errorf("read the Stripe connection: %w", err)
-	}
-	if !connected {
-		kind := "test"
-		if live {
-			kind = "live"
-		}
-		return domain.Invoice{}, errs.InvalidState(fmt.Sprintf("The seller hasn't connected Stripe for %s payments, so credit can't be bought online.", kind)).WithCode(errs.CodeOnlinePaymentUnavailable)
-	}
-	if s.hostedPayOff {
-		return domain.Invoice{}, errs.InvalidState("The seller's server has no payment page address (HOSTED_INVOICE_BASE_URL), so credit can't be bought online.").WithCode(errs.CodeOnlinePaymentUnavailable)
 	}
 	if smallest := *ts.CustomerTopupMinCents; amountCents < smallest {
 		return domain.Invoice{}, errs.Invalid("amount_cents", fmt.Sprintf("must be at least %d, the smallest purchase, in minor units of your currency", smallest))
@@ -89,6 +65,74 @@ func (s *Service) StartCustomerTopup(ctx context.Context, tenantID, customerID s
 		return domain.Invoice{}, customerTopupRefusal(err, ts.CompanyName)
 	}
 	return inv, nil
+}
+
+// CustomerTopupOffer is what a customer can buy from their cost link: credit
+// in Currency, from MinCents.
+type CustomerTopupOffer struct {
+	Currency string
+	MinCents int64
+}
+
+// CustomerTopupOfferFor returns what the customer can buy from their cost
+// link, or nil when StartCustomerTopup would refuse every amount. The
+// currency is the one Create gives the top-up. ctx carries the customer's
+// mode.
+func (s *Service) CustomerTopupOfferFor(ctx context.Context, tenantID, customerID string) (*CustomerTopupOffer, error) {
+	ts, err := s.customerTopupOpen(ctx, tenantID)
+	if err != nil {
+		return nil, unlessRefusal(err)
+	}
+	currency, err := s.resolveCurrency(ctx, tenantID, customerID, "", ts.DefaultCurrency)
+	if err != nil {
+		return nil, unlessRefusal(err)
+	}
+	return &CustomerTopupOffer{Currency: currency, MinCents: *ts.CustomerTopupMinCents}, nil
+}
+
+// unlessRefusal is err, or nil when err refuses the purchase (an
+// *errs.DomainError): a refused purchase means no offer, not a failed read.
+func unlessRefusal(err error) error {
+	if _, refused := errors.AsType[*errs.DomainError](err); refused {
+		return nil
+	}
+	return err
+}
+
+// customerTopupOpen returns the account's settings when its customers can
+// buy credit from their cost links in ctx's mode. Otherwise it refuses, in
+// the customer's words, in this order: purchases are off, Stripe is not
+// connected in this mode, or the server has no payment page address.
+func (s *Service) customerTopupOpen(ctx context.Context, tenantID string) (domain.TenantSettings, error) {
+	ts, err := s.settings.Get(ctx, tenantID)
+	if err != nil {
+		return ts, fmt.Errorf("read tenant settings: %w", err)
+	}
+	if ts.CustomerTopupMinCents == nil {
+		return ts, errs.InvalidState("This account doesn't sell credit from this link.").WithCode(CustomerTopupOffCode)
+	}
+	if s.stripeChecker == nil {
+		return ts, errors.New("invoice: Stripe checker not wired (SetStripeChecker), so a purchase cannot tell whether Stripe is connected")
+	}
+	live, err := postgres.Livemode(ctx)
+	if err != nil {
+		return ts, err
+	}
+	connected, err := s.stripeChecker.HasFor(ctx, tenantID, live)
+	if err != nil {
+		return ts, fmt.Errorf("read the Stripe connection: %w", err)
+	}
+	if !connected {
+		kind := "test"
+		if live {
+			kind = "live"
+		}
+		return ts, errs.InvalidState(fmt.Sprintf("The seller hasn't connected Stripe for %s payments, so credit can't be bought online.", kind)).WithCode(errs.CodeOnlinePaymentUnavailable)
+	}
+	if s.hostedPayOff {
+		return ts, errs.InvalidState("The seller's server has no payment page address (HOSTED_INVOICE_BASE_URL), so credit can't be bought online.").WithCode(errs.CodeOnlinePaymentUnavailable)
+	}
+	return ts, nil
 }
 
 // customerTopupRefusal words a refusal of the purchase for the customer. It

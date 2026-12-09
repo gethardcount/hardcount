@@ -54,5 +54,5 @@ Nothing read or wrote `customer_portal_sessions`, `customer_portal_magic_links` 
 
 ## Amendment 2026-12-09: a purchase from the cost link is not a portal
 
-A customer can now buy credit from their cost link (ADR-032, amendment 2026-12-09). That is one action on a surface they already had, not a portal: there is no sign-in, no session and no change to the customer's account. The customer surfaces stay the two tokens: the hosted invoice page and the cost link.
+A customer can now buy credit from their cost link (ADR-032, amendment 2026-12-09). That is one action on a surface they already had, not a portal: there is no sign-in, no session and no change to the customer's account. The customer surfaces stay the two tokens: the hosted invoice page and the cost link. The cost link's page, `/credit/{token}`, shows the credit and the purchase on the same token.
 

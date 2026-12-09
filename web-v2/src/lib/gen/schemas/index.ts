@@ -165,6 +165,7 @@ export * from './getPublicCostDashboard200';
 export * from './getPublicCostDashboard200BillingPeriod';
 export * from './getPublicCostDashboard200BillingPeriodSource';
 export * from './getPublicCostDashboard200CreditsItem';
+export * from './getPublicCostDashboard200Purchase';
 export * from './getPublicCostDashboard200SubscriptionsItem';
 export * from './getPublicCostDashboard200TotalsItem';
 export * from './getPublicCostDashboard200UsageItem';

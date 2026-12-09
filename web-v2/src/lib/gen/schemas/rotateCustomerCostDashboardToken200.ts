@@ -24,4 +24,12 @@ export type RotateCustomerCostDashboardToken200 = {
      * Without it, the path alone.
      */
   public_url: string;
+  /**
+     * The customer's credit page: `/credit/` and the token,
+     * after the server's `HOSTED_INVOICE_BASE_URL` when that
+     * is set. Without it, the path alone. The page shows
+     * their credit left and, when purchases are on, lets them
+     * buy more.
+     */
+  page_url: string;
 };

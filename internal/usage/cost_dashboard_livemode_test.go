@@ -66,6 +66,7 @@ func TestCostDashboard_PinsCustomerLivemode(t *testing.T) {
 			// exactly the path we assert.
 			a := NewCostDashboardAssembler(lookup, usageViewForTest(), lister, &fakeCredits{})
 			a.SetLiveBalanceReader(&fakeLive{})
+			a.SetPurchases(&fakePurchases{})
 
 			// ctx deliberately carries NO livemode — the public route is
 			// unauthenticated and never set one. The fix must pin it from

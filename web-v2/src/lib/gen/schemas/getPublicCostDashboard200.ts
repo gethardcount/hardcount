@@ -13,6 +13,7 @@
  */
 import type { GetPublicCostDashboard200BillingPeriod } from './getPublicCostDashboard200BillingPeriod';
 import type { GetPublicCostDashboard200CreditsItem } from './getPublicCostDashboard200CreditsItem';
+import type { GetPublicCostDashboard200Purchase } from './getPublicCostDashboard200Purchase';
 import type { GetPublicCostDashboard200SubscriptionsItem } from './getPublicCostDashboard200SubscriptionsItem';
 import type { GetPublicCostDashboard200TotalsItem } from './getPublicCostDashboard200TotalsItem';
 import type { GetPublicCostDashboard200UsageItem } from './getPublicCostDashboard200UsageItem';
@@ -54,4 +55,14 @@ export type GetPublicCostDashboard200 = {
      * returns. It is an estimate: tax is not subtracted.
      */
   credits: GetPublicCostDashboard200CreditsItem[];
+  /**
+     * What the customer can buy with
+     * `POST /v1/public/cost-dashboard/{token}/topups`. Null
+     * when that would refuse any amount: purchases are off
+     * (`customer_topup_min_cents` unset), Stripe is not
+     * connected in the customer's mode, the server has no
+     * `HOSTED_INVOICE_BASE_URL`, or the customer is archived.
+     * @nullable
+     */
+  purchase: GetPublicCostDashboard200Purchase;
 };

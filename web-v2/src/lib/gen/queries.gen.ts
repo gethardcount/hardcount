@@ -778,10 +778,11 @@ export const getRotateCustomerCostDashboardTokenUrl = (id: string,) => {
 
 /**
  * Makes a new public cost-dashboard token for the customer and returns
- * it with the page's address. The token is the only credential for
+ * it with two addresses: the JSON and the customer's credit page. The
+ * token is the only credential for
  * `GET /v1/public/cost-dashboard/{token}`, so anyone with the link can
- * read the customer's usage and cost. The previous token stops working
- * at once.
+ * read the customer's usage and cost, and buy credit on their account
+ * when purchases are on. The previous token stops working at once.
  *
  * Hardcount keeps only a hash of the token, so this answer is the only
  * time you see it: copy it now. The rotation is written to the audit
@@ -2239,6 +2240,10 @@ export const getGetPublicCostDashboardUrl = (token: string,) => {
  * with `billing_period.source` `no_subscription`: `subscriptions`,
  * `usage` and `totals` are empty, and `credits` still lists the credit
  * balance.
+ *
+ * The customer's credit page, `/credit/{token}` at the server's
+ * `HOSTED_INVOICE_BASE_URL`, shows this answer's credit and, when
+ * `purchase` is set, lets them buy more.
  *
  * Limited to 60 requests a minute per IP address. The limit is shared
  * with the hosted invoice pages.

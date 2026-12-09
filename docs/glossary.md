@@ -325,7 +325,9 @@ follows.
   in two forms: a card on the customer page in the dashboard, and a public
   JSON address that a partner can embed. That address opens with a secret
   token that is shown once. It changes nothing, except that it can start a
-  purchase of credit, once you turn that on.
+  purchase of credit, once you turn that on. The same token opens the
+  customer's credit page, which shows their credit left and lets them buy
+  more.
   [More](adr/032-public-cost-dashboard-projection.md)
 
 **Next:** see these words in action in the [quick start](quick-start.md).

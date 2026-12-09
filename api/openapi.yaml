@@ -9142,10 +9142,11 @@ paths:
       operationId: rotateCustomerCostDashboardToken
       description: |
         Makes a new public cost-dashboard token for the customer and returns
-        it with the page's address. The token is the only credential for
+        it with two addresses: the JSON and the customer's credit page. The
+        token is the only credential for
         `GET /v1/public/cost-dashboard/{token}`, so anyone with the link can
-        read the customer's usage and cost. The previous token stops working
-        at once.
+        read the customer's usage and cost, and buy credit on their account
+        when purchases are on. The previous token stops working at once.
 
         Hardcount keeps only a hash of the token, so this answer is the only
         time you see it: copy it now. The rotation is written to the audit
@@ -9158,12 +9159,12 @@ paths:
             type: string
       responses:
         "200":
-          description: The new token and the public page address.
+          description: The new token and its two addresses.
           content:
             application/json:
               schema:
                 type: object
-                required: [token, public_url]
+                required: [token, public_url, page_url]
                 properties:
                   token:
                     type: string
@@ -9179,9 +9180,19 @@ paths:
                       `/v1/public/cost-dashboard/` and the token, after the
                       server's `HARDCOUNT_API_BASE_URL` when that is set.
                       Without it, the path alone.
+                  page_url:
+                    type: string
+                    x-show-once: true
+                    description: |
+                      The customer's credit page: `/credit/` and the token,
+                      after the server's `HOSTED_INVOICE_BASE_URL` when that
+                      is set. Without it, the path alone. The page shows
+                      their credit left and, when purchases are on, lets them
+                      buy more.
               example:
                 token: hc_pcd_3f9a1c7e5b2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f2a4c6e8b0d1f3a
                 public_url: https://api.example.com/v1/public/cost-dashboard/hc_pcd_3f9a1c7e5b2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f2a4c6e8b0d1f3a
+                page_url: https://billing.example.com/credit/hc_pcd_3f9a1c7e5b2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f2a4c6e8b0d1f3a
         "400":
           $ref: "#/components/responses/InvalidBody"
         "401":
@@ -10737,6 +10748,10 @@ paths:
         `usage` and `totals` are empty, and `credits` still lists the credit
         balance.
 
+        The customer's credit page, `/credit/{token}` at the server's
+        `HOSTED_INVOICE_BASE_URL`, shows this answer's credit and, when
+        `purchase` is set, lets them buy more.
+
         Limited to 60 requests a minute per IP address. The limit is shared
         with the hosted invoice pages.
       parameters:
@@ -10753,7 +10768,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [customer_id, tenant_id, livemode, billing_period, subscriptions, usage, totals, projected_total_cents, credits]
+                required: [customer_id, tenant_id, livemode, billing_period, subscriptions, usage, totals, projected_total_cents, credits, purchase]
                 properties:
                   customer_id:
                     type: string
@@ -10962,6 +10977,27 @@ paths:
                           description: |
                             How far past zero the customer has gone, in minor
                             units. Their next credit purchase pays it first.
+                  purchase:
+                    type: object
+                    nullable: true
+                    description: |
+                      What the customer can buy with
+                      `POST /v1/public/cost-dashboard/{token}/topups`. Null
+                      when that would refuse any amount: purchases are off
+                      (`customer_topup_min_cents` unset), Stripe is not
+                      connected in the customer's mode, the server has no
+                      `HOSTED_INVOICE_BASE_URL`, or the customer is archived.
+                    required: [currency, min_amount_cents]
+                    properties:
+                      currency:
+                        type: string
+                        description: The currency of the purchase, the customer's billing currency.
+                      min_amount_cents:
+                        type: integer
+                        format: int64
+                        description: |
+                          The smallest purchase, `customer_topup_min_cents`,
+                          in minor units.
               example:
                 customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
                 tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
@@ -11000,6 +11036,9 @@ paths:
                     promotional_remaining_cents: 5000
                     estimated_remaining_cents: 1250
                     past_zero_cents: 0
+                purchase:
+                  currency: USD
+                  min_amount_cents: 500
         "401":
           description: |
             The token has the wrong prefix or matches no customer. Rotate the

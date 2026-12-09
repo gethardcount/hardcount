@@ -226,7 +226,7 @@ export const api = {
   createCustomer: (data: { external_id: string; display_name: string; email?: string; additional_emails?: string[]; plan_id?: string }) =>
     apiRequest<Customer>('POST', '/customers', data),
   rotateCostDashboardToken: (customerId: string) =>
-    apiRequest<{ token: string; public_url: string }>('POST', `/customers/${customerId}/rotate-cost-dashboard-token`),
+    apiRequest<{ token: string; public_url: string; page_url: string }>('POST', `/customers/${customerId}/rotate-cost-dashboard-token`),
   listCustomerSentEmails: (customerId: string) =>
     listAll<SentEmail>(`/customers/${customerId}/sent-emails`),
 

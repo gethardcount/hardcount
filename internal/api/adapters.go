@@ -1011,6 +1011,18 @@ func (a customerTopupStarter) StartCustomerTopup(ctx context.Context, tenantID, 
 	return weblink.Build(a.pageBaseURL, nil, "invoice", inv.PublicToken)
 }
 
+// costDashboardPurchases adapts the invoice service to the cost link's
+// purchase block (usage.CostDashboardPurchases).
+type costDashboardPurchases struct{ invoices *invoice.Service }
+
+func (a costDashboardPurchases) PurchaseOffer(ctx context.Context, tenantID, customerID string) (*usage.CostDashboardPurchase, error) {
+	offer, err := a.invoices.CustomerTopupOfferFor(ctx, tenantID, customerID)
+	if err != nil || offer == nil {
+		return nil, err
+	}
+	return &usage.CostDashboardPurchase{Currency: offer.Currency, MinAmountCents: offer.MinCents}, nil
+}
+
 // costDashboardCredits adapts the credit service to the narrow reader the
 // public cost-dashboard assembler uses (usage.CostDashboardCreditReader), so
 // the usage package does not import the credit domain.

@@ -2155,7 +2155,7 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
 // it live under the "All data is read-only" banner let an operator revoke a
 // customer's working dashboard URL on a record the page called frozen.
 function PublicCostDashboardCard({ customerId, readOnly = false }: { customerId: string; readOnly?: boolean }) {
-  const [latest, setLatest] = useState<{ token: string; public_url: string } | null>(null)
+  const [latest, setLatest] = useState<{ token: string; public_url: string; page_url: string } | null>(null)
   const [rotating, setRotating] = useState(false)
   // Asks first: the page can't tell whether a URL already exists (only its
   // hash is stored), and a new one stops any earlier URL at once, including
@@ -2189,18 +2189,33 @@ function PublicCostDashboardCard({ customerId, readOnly = false }: { customerId:
       <CardContent className="space-y-3">
         <p className="text-xs text-muted-foreground">
           Generate a shareable URL the customer can embed in their own app to view their cycle cost
-          breakdown without an API key. Rotation invalidates any previous URL immediately.
+          breakdown without an API key, and a page to send them with their credit left. Rotation
+          invalidates any previous URL immediately.
         </p>
         {latest ? (
           <div className="rounded-md border border-border bg-muted/50 p-3 space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-muted-foreground">URL</span>
-              <Button size="sm" variant="outline" onClick={() => copy(latest.public_url)}>Copy</Button>
+              <span className="text-xs text-muted-foreground">Credit page</span>
+              <Button size="sm" variant="outline" onClick={() => copy(latest.page_url)} aria-label="Copy the credit page URL">Copy</Button>
+            </div>
+            <code className="block text-[11px] font-mono break-all text-foreground">{latest.page_url}</code>
+            <p className="text-[11px] text-muted-foreground">
+              Their credit left, and Buy credit when <strong>Smallest purchase from the cost link</strong> is set under Settings → Invoicing.
+            </p>
+            {/* Like the URL below: a path when the server has no address
+                for the customer's pages. */}
+            {!/^https?:\/\//i.test(latest.page_url) && (
+              <p className="text-[11px] text-amber-700 dark:text-amber-400">
+                This is a path, not a full URL — your customer can't open it as-is. Set{' '}
+                <code className="font-mono">HOSTED_INVOICE_BASE_URL</code> to your hosted invoice page's address and
+                re-generate.
+              </p>
+            )}
+            <div className="flex items-center justify-between gap-2 pt-2">
+              <span className="text-xs text-muted-foreground">JSON URL</span>
+              <Button size="sm" variant="outline" onClick={() => copy(latest.public_url)} aria-label="Copy the JSON URL">Copy</Button>
             </div>
             <code className="block text-[11px] font-mono break-all text-foreground">{latest.public_url}</code>
-            <p className="text-[11px] text-amber-700 dark:text-amber-400">
-              Save this URL now — Hardcount doesn't show it again after navigation. Re-rotate to mint a new one.
-            </p>
             {/* The server composes an absolute URL only when HARDCOUNT_API_BASE_URL
                 is set; unset, public_url is a bare path and the thing the
                 operator copies cannot be opened by their customer. The server
@@ -2217,6 +2232,9 @@ function PublicCostDashboardCard({ customerId, readOnly = false }: { customerId:
                 re-generate, or prefix the path with that origin yourself.
               </p>
             )}
+            <p className="text-[11px] text-amber-700 dark:text-amber-400">
+              Save these URLs now — Hardcount doesn't show them again after navigation. Re-rotate to mint new ones.
+            </p>
           </div>
         ) : null}
         {!readOnly && (

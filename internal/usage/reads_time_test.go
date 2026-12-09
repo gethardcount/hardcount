@@ -56,6 +56,7 @@ func TestCostDashboard_ReadsTheBoundInstant(t *testing.T) {
 	a := NewCostDashboardAssembler(fakeTokenLookup{cust: domain.Customer{ID: "cus_1", TenantID: "t1"}}, cu, subs, &fakeCredits{})
 	live := &fakeLive{}
 	a.SetLiveBalanceReader(live)
+	a.SetPurchases(&fakePurchases{})
 	if _, err := a.GetByToken(boundCtx(bound), "hc_pcd_x"); err != nil {
 		t.Fatalf("GetByToken: %v", err)
 	}

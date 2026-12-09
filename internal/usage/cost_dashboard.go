@@ -27,7 +27,19 @@ type CostDashboardAssembler struct {
 	subscriptions SubscriptionLister
 	credits       CostDashboardCreditReader
 	live          CostDashboardLiveBalance
+	purchases     CostDashboardPurchases
 }
+
+// CostDashboardPurchases says what the customer can buy from their cost link,
+// or nil when they can buy nothing. Implemented in internal/api over
+// invoice.Service.CustomerTopupOfferFor, the checks the purchase itself makes.
+type CostDashboardPurchases interface {
+	PurchaseOffer(ctx context.Context, tenantID, customerID string) (*CostDashboardPurchase, error)
+}
+
+// SetPurchases wires the purchase block. A setter because the invoice service
+// is built after this assembler at boot.
+func (a *CostDashboardAssembler) SetPurchases(p CostDashboardPurchases) { a.purchases = p }
 
 // CostDashboardLiveBalance computes the customer's live credit figure. It is
 // the same function the secret-key read GET /v1/credits/balance/{id}/live
@@ -60,7 +72,8 @@ type CustomerTokenLookup interface {
 }
 
 // NewCostDashboardAssembler wires the public-projection assembler.
-// All four deps are required, and so is SetLiveBalanceReader before serving.
+// All four deps are required, and so are SetLiveBalanceReader and
+// SetPurchases before serving.
 func NewCostDashboardAssembler(customers CustomerTokenLookup, usageSvc *CustomerUsageService, subs SubscriptionLister, credits CostDashboardCreditReader) *CostDashboardAssembler {
 	if usageSvc == nil {
 		panic("usage.NewCostDashboardAssembler: the customer usage service is required")
@@ -96,6 +109,7 @@ func NewCostDashboardAssembler(customers CustomerTokenLookup, usageSvc *Customer
 //     single-number summary the widget surfaces as the headline)
 //   - credits (balance, remaining prepaid commit and promotional credit,
 //     usage not yet billed, and an estimate of what is left after it)
+//   - purchase (what the customer can buy from the link, or null)
 type CostDashboardProjection struct {
 	CustomerID          string                      `json:"customer_id"`
 	TenantID            string                      `json:"tenant_id"`
@@ -112,6 +126,16 @@ type CostDashboardProjection struct {
 	// contract pre-outreach so partner UIs never face a mid-pilot schema
 	// addition (ADR-032 consumer-ready JSON).
 	Livemode bool `json:"livemode"`
+	// Purchase is what the customer can buy with POST .../topups: null when a
+	// purchase would be refused whatever the amount.
+	Purchase *CostDashboardPurchase `json:"purchase"`
+}
+
+// CostDashboardPurchase is the credit a customer can buy from their cost
+// link: in Currency, from MinAmountCents (customer_topup_min_cents).
+type CostDashboardPurchase struct {
+	Currency       string `json:"currency"`
+	MinAmountCents int64  `json:"min_amount_cents"`
 }
 
 // CostDashboardCredits is the customer's credit position in one currency
@@ -267,6 +291,18 @@ func (a *CostDashboardAssembler) GetByToken(ctx context.Context, token string) (
 	// entry is consistent with itself.
 	credits := mergeCredits(summary, live)
 
+	if a.purchases == nil {
+		return nil, fmt.Errorf("read the purchase offer: reader not wired")
+	}
+	// An archived customer's purchase is refused (customer.startPurchase), so
+	// nothing is offered.
+	var purchase *CostDashboardPurchase
+	if cust.Status != domain.CustomerStatusArchived {
+		if purchase, err = a.purchases.PurchaseOffer(ctx, cust.TenantID, cust.ID); err != nil {
+			return nil, fmt.Errorf("read the purchase offer: %w", err)
+		}
+	}
+
 	if !found {
 		return CostDashboardProjection{
 			Credits:       credits,
@@ -277,6 +313,7 @@ func (a *CostDashboardAssembler) GetByToken(ctx context.Context, token string) (
 			Usage:         []CostDashboardMeter{},
 			Totals:        []CostDashboardTotal{},
 			Livemode:      cust.Livemode,
+			Purchase:      purchase,
 		}, nil
 	}
 
@@ -289,6 +326,7 @@ func (a *CostDashboardAssembler) GetByToken(ctx context.Context, token string) (
 		CustomerID: cust.ID,
 		TenantID:   cust.TenantID,
 		Livemode:   cust.Livemode,
+		Purchase:   purchase,
 		BillingPeriod: CostDashboardPeriod{
 			Start:  res.Period.From,
 			End:    res.Period.To,

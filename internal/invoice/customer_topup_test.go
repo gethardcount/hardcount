@@ -118,3 +118,44 @@ func TestStartCustomerTopup_RefusalInTheCustomersWords(t *testing.T) {
 		})
 	}
 }
+
+// The cost link offers what StartCustomerTopup sells: nothing when it would
+// refuse every amount, else the smallest amount in the top-up's currency. A
+// failed read is an error, not "nothing to buy".
+func TestCustomerTopupOfferFor(t *testing.T) {
+	ctx := postgres.WithLivemode(context.Background(), false)
+	smallest := int64(500)
+	on := domain.TenantSettings{DefaultCurrency: "USD", CustomerTopupMinCents: &smallest}
+	for _, c := range []struct {
+		name        string
+		settings    domain.TenantSettings
+		stripe      stripeIs
+		pageAddress bool
+		facts       currencyFactsFake
+		want        *CustomerTopupOffer
+	}{
+		{"purchases off", domain.TenantSettings{DefaultCurrency: "USD"}, true, true, currencyFactsFake{}, nil},
+		{"Stripe not connected", on, false, true, currencyFactsFake{}, nil},
+		{"no payment page address", on, true, false, currencyFactsFake{}, nil},
+		{"a currency Create refuses", on, true, true, currencyFactsFake{profile: "EUR", plan: "USD"}, nil},
+		{"the account's currency", on, true, true, currencyFactsFake{}, &CustomerTopupOffer{Currency: "USD", MinCents: 500}},
+		{"the customer's billing currency", on, true, true, currencyFactsFake{profile: "EUR"}, &CustomerTopupOffer{Currency: "EUR", MinCents: 500}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			svc := newPurchaseService(c.settings, c.stripe, c.pageAddress, &countingTaxer{})
+			svc.SetCustomerCurrencyFacts(c.facts)
+			got, err := svc.CustomerTopupOfferFor(ctx, "t1", "cus_1")
+			if err != nil || (got == nil) != (c.want == nil) || (got != nil && *got != *c.want) {
+				t.Errorf("offer %+v, err %v; want %+v", got, err, c.want)
+			}
+		})
+	}
+
+	t.Run("a failed read", func(t *testing.T) {
+		svc := newPurchaseService(on, true, true, &countingTaxer{})
+		svc.SetCustomerCurrencyFacts(currencyFactsFake{err: errors.New("db down")})
+		if got, err := svc.CustomerTopupOfferFor(ctx, "t1", "cus_1"); !errors.Is(err, ErrCurrencyUnavailable) {
+			t.Errorf("offer %+v, err %v; want ErrCurrencyUnavailable", got, err)
+		}
+	})
+}
