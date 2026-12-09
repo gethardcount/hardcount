@@ -91,7 +91,8 @@ func TestDrainAttribution_PersistedInMetadata(t *testing.T) {
 	// $30 of g2.
 	invoiceStore := invoice.NewPostgresStore(db)
 	inv, err := invoiceStore.CreateWithLineItems(ctx, tenantID, domain.Invoice{
-		CustomerID: cust.ID, Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
+		BillingReason: domain.BillingReasonSubscriptionCancel,
+		CustomerID:    cust.ID, Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
 		AmountDueCents: 7000, TotalAmountCents: 7000, SubtotalCents: 7000, Currency: "USD",
 	}, nil)
 	if err != nil {

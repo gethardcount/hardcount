@@ -225,9 +225,9 @@ export interface Invoice {
   amount_paid_cents: number;
   /**
      * How much of the customer's credit balance paid this invoice, in
-     * the currency's minor unit (cents for USD). Credit is applied when
-     * the invoice is collected (after finalize, or by
-     * `POST /v1/invoices/{id}/collect`). A void gives it back to the
+     * the currency's minor unit (cents for USD). Credit pays only a
+     * usage invoice, and is applied when it is collected (after
+     * finalize, each billing run, or `POST /v1/invoices/{id}/collect`). A void gives it back to the
      * customer's balance, and a credit note issued before payment can
      * give part of it back, lowering this figure.
      */
@@ -311,10 +311,10 @@ export interface Invoice {
      */
   last_payment_error?: string;
   /**
-     * True while the invoice is queued for the automatic charge, which
-     * applies credit and then charges the saved card. A usage invoice
-     * (one a subscription's billing made) is never charged to a card:
-     * it stays queued until credit pays it. Absent when false.
+     * True while the invoice is queued for the automatic charge. A usage
+     * invoice (one a subscription's billing made) is paid from credit
+     * only: it stays queued until credit pays it. Any other invoice is
+     * charged to the saved card. Absent when false.
      */
   auto_charge_pending?: boolean;
   /**

@@ -6,7 +6,7 @@ usually paid on its hosted page, or charged to their saved card
 ([Sell prepaid credit](../guides/sell-prepaid-credit.md)). An invoice for a
 subscription's usage is paid from that credit, and no card is charged for it
 ([Usage invoices](#usage-invoices)). An invoice you make by hand is charged
-to the saved card right after it is issued, after the credit. When a charge
+to the saved card right after it is issued, and credit does not pay it. When a charge
 fails, Hardcount emails the customer, and the invoice waits for you
 ([After a failed payment](#after-a-failed-payment)). This page explains that
 flow, the payment statuses, and the webhooks your app gets.
@@ -51,10 +51,9 @@ This flow is for an invoice you make by hand.
    payment method of another type that reaches Hardcount another way is
    listed with its type and never charged, so it never becomes the
    default.
-2. **The invoice is issued.** Hardcount first uses any credit the customer
-   holds ([Credits](credits.md)). If credit covers it all, the invoice is
-   paid and nothing is charged.
-3. **Hardcount charges the default card** for what is left, naming that
+2. **The invoice is issued.** Credit does not pay it: the customer's credit
+   pays only their usage invoices ([Credits](credits.md#when-credit-pays-an-invoice)).
+3. **Hardcount charges the default card** for the amount due, naming that
    exact card. The charge is a Stripe PaymentIntent: Stripe's record of one
    attempt to take money.
 4. **The charge succeeds or fails.** Success marks the invoice `paid`. A
@@ -90,8 +89,8 @@ Hardcount does not retry a declined charge on a schedule. Home shows a line
 for the open invoices with a failed payment, which opens the list. On each
 invoice you can:
 
-- **Collect payment** (`POST /v1/invoices/{id}/collect`): it first uses any
-  credit the customer got since, then charges their default card.
+- **Collect payment** (`POST /v1/invoices/{id}/collect`): it charges their
+  default card again.
 - **Email payment link**: the customer pays on the hosted invoice page.
 - Record a payment made another way, write the invoice off, or void it.
 

@@ -76,8 +76,9 @@ export async function subscribedCustomer() {
 }
 
 // A customer with one open invoice: 49 calls at $1.00, then their plan
-// ended, which issues its final invoice at once.
-export async function billedCustomer() {
+// ended, which issues its final invoice at once. creditCents of credit,
+// granted before the plan ends, pays part of it.
+export async function billedCustomer(creditCents = 0) {
   const id = uniq()
   const plan = await api<Plan>('POST', '/plans', {
     code: `e2e-usage-plan-${id}`,
@@ -88,6 +89,9 @@ export async function billedCustomer() {
   await api('POST', `/plans/${plan.id}/prices`, { meter_id: meter.id, unit_amount_cents: '100' })
   const customer = await createCustomer()
   const subscription = await putOnPlan(customer.id, plan.id)
+  if (creditCents > 0) {
+    await api('POST', '/credits/grant', { customer_id: customer.id, currency: 'USD', amount_cents: creditCents, description: 'E2E credit used by an invoice' })
+  }
   await api('POST', '/usage-events', { external_customer_id: customer.external_id, event_name: meter.event_name, quantity: '49', idempotency_key: `e2e_${uniq()}` })
   const ended = await api<{ final_invoice_id?: string }>('DELETE', `/customers/${customer.id}/plan`)
   if (!ended.final_invoice_id) throw new Error("expected the plan's final invoice")

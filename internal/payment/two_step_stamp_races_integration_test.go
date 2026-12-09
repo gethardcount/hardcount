@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	ledger "github.com/gethardcount/hardcount/internal/credit"
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
 // From review 4 (2026-11-10): the ways the design could confirm, or charge
@@ -169,31 +169,36 @@ func (c *afterCreateHook) CreateUnconfirmedPaymentIntent(ctx context.Context, p 
 	return res, err
 }
 
-// The customer's credit is applied to the invoice between the charge's read
-// of the invoice and its stamp (applying credit does not read the charge
-// hold). The PaymentIntent was created for the old amount, so the stamp must
-// not apply and nothing may be confirmed: the stamp's amount predicate is the
-// only thing that stops a charge of the amount before the credit.
+// The invoice's amount due falls between the charge's read of the invoice and
+// its stamp. The PaymentIntent was created for the old amount, so the stamp
+// must not apply and nothing may be confirmed: the stamp's amount predicate is
+// the only thing that stops a charge of the old amount. No writer lowers the
+// amount due of an invoice a card pays today (credit pays only a usage
+// invoice, which no card pays), so the hook writes it directly; the predicate
+// stops any writer that would.
 //
 // The attempt ends there: the hold is cleared and the counter moved, so the
 // next charge creates a new PaymentIntent for the reduced amount under a new
 // key. Under the old key Stripe answers "same key, other parameters", which
 // reads as an unclear charge: the hold was kept, the invoice waited for the
 // stale-hold sweep, and the breaker every tenant shares counted a failure.
-func TestTwoStep_CreditBeforeTheStamp_NothingConfirmed_ThenTheNewAmountOnce(t *testing.T) {
-	r := newTwoStepRig(t, "Credit Before Stamp")
-	inv := r.seed("INV-CREDIT-STAMP")
+func TestTwoStep_AmountFallsBeforeTheStamp_NothingConfirmed_ThenTheNewAmountOnce(t *testing.T) {
+	r := newTwoStepRig(t, "Amount Falls Before Stamp")
+	inv := r.seed("INV-AMOUNT-STAMP")
 	const credit = 4000
-	credits := ledger.NewPostgresStore(r.db)
-	if _, err := ledger.NewService(credits).Grant(r.ctx, r.tenantID, ledger.GrantInput{
-		CustomerID: inv.CustomerID, Currency: "USD", AmountCents: credit, Description: "prepaid",
-	}); err != nil {
-		t.Fatalf("grant credit: %v", err)
-	}
 	hooked := &afterCreateHook{fakeStripe: r.fake}
 	hooked.hook = func() {
-		if applied, err := credits.ApplyToInvoiceAtomic(r.ctx, r.tenantID, inv.CustomerID, inv.ID, "Applied to "+inv.InvoiceNumber, inv.AmountDueCents, time.Now().UTC()); err != nil || applied != credit {
-			t.Fatalf("apply credit inside the create: %d applied, err %v; want %d", applied, err, credit)
+		tx, err := r.db.BeginTx(r.ctx, postgres.TxBypass, "")
+		if err != nil {
+			t.Fatalf("begin: %v", err)
+		}
+		defer postgres.Rollback(tx)
+		if _, err := tx.ExecContext(r.ctx, `UPDATE invoices SET amount_due_cents = amount_due_cents - $2,
+			credits_applied_cents = credits_applied_cents + $2 WHERE id = $1`, inv.ID, credit); err != nil {
+			t.Fatalf("lower the amount due inside the create: %v", err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatalf("commit: %v", err)
 		}
 	}
 	r.rewire(hooked)

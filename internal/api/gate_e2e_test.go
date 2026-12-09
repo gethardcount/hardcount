@@ -107,8 +107,9 @@ func TestE2E_Gate(t *testing.T) {
 			"line_items":  []map[string]any{{"description": "Seats", "quantity": 1, "unit_amount_cents": cents}},
 		}), "id")
 		do(200, "POST", "/v1/invoices/"+id+"/finalize", nil)
-		// Draws the credit. It answers 409 when that leaves something to charge,
-		// since the customer has no card.
+		// Credit pays only a usage invoice, so the invoice is made one. Collect
+		// draws the credit, and answers 409 paid_from_credit when some is left due.
+		markUsageInvoice(t, db, id)
 		flowDo(t, ts, "POST", "/v1/invoices/"+id+"/collect", flowReq{bearer: secret})
 		return id
 	}

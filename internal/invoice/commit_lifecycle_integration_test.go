@@ -95,11 +95,25 @@ func (h *commitHarness) newCustomer(t *testing.T, ctx context.Context, round int
 	return cust.ID
 }
 
-// seedPayable inserts a finalized non-commit invoice as a drain target.
+// seedPayable inserts a finalized invoice the operator made, the kind a card
+// pays.
 func (h *commitHarness) seedPayable(t *testing.T, ctx context.Context, custID string, dueCents int64, round int) string {
 	t.Helper()
+	return h.seedInvoice(t, ctx, custID, "", dueCents, round)
+}
+
+// seedUsage inserts a finalized usage invoice as a credit drain target: a
+// cancel's final invoice, which draws credit at the instant it is applied and
+// holds no grant from expiry.
+func (h *commitHarness) seedUsage(t *testing.T, ctx context.Context, custID string, dueCents int64, round int) string {
+	t.Helper()
+	return h.seedInvoice(t, ctx, custID, domain.BillingReasonSubscriptionCancel, dueCents, round)
+}
+
+func (h *commitHarness) seedInvoice(t *testing.T, ctx context.Context, custID string, reason domain.InvoiceBillingReason, dueCents int64, round int) string {
+	t.Helper()
 	inv, err := invoice.NewPostgresStore(h.db).CreateWithLineItems(ctx, h.tenantID, domain.Invoice{
-		CustomerID: custID, InvoiceNumber: fmt.Sprintf("HC-CONC-%d", round),
+		CustomerID: custID, InvoiceNumber: fmt.Sprintf("HC-CONC-%d", round), BillingReason: reason,
 		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
 		Currency: "USD", SubtotalCents: dueCents, TotalAmountCents: dueCents, AmountDueCents: dueCents,
 		BillingPeriodStart: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC),

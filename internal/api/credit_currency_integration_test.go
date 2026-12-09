@@ -289,8 +289,8 @@ func TestInvoiceCreate_CurrencyIsTheCustomers(t *testing.T) {
 	wantCreated(e.invoice(t, bare, "", 3000), "GBP", "no currency, no facts: the workspace default")
 }
 
-// The operator's collect route: a credit pays only an invoice in its own
-// currency.
+// The operator's collect route: a credit pays only a usage invoice in its
+// own currency.
 func TestCreditCurrency_CollectAppliesOnlySameCurrency(t *testing.T) {
 	e := newCcyEnv(t, "Credit Collect Currency")
 	cust := e.customer(t, "ccy-collect")
@@ -300,6 +300,8 @@ func TestCreditCurrency_CollectAppliesOnlySameCurrency(t *testing.T) {
 		t.Helper()
 		id := flowStr(e.invoice(t, cust, currency, 3000).want(t, 201, "create "+currency+" invoice").body, "id")
 		e.call(t, "POST", "/v1/invoices/"+id+"/finalize", nil).want(t, 200, "finalize "+currency)
+		// Credit pays only a usage invoice, so the invoice is made one.
+		markUsageInvoice(t, e.db, id)
 		e.call(t, "POST", "/v1/invoices/"+id+"/collect", nil)
 		return flowObj(e.call(t, "GET", "/v1/invoices/"+id, nil).want(t, 200, "get "+currency+" invoice").body, "invoice")
 	}

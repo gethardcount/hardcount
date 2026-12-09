@@ -2743,11 +2743,12 @@ func (e *Engine) emailInvoiceOnce(ctx context.Context, inv domain.Invoice) {
 	}
 }
 
-// processAutoCharge collects one finalized invoice: it applies credits and
-// settles a zero amount due. Then a usage invoice (PaidFromCreditOnly) is
-// emailed once and left queued for later credit; any other invoice is
-// charged to the saved card, or, with no card or no Stripe connected, emailed
-// once. The sweep (RetryPendingCharges) calls it for each queued invoice, and
+// processAutoCharge collects one finalized invoice. A usage invoice
+// (PaidFromCreditOnly) has credit applied, is settled when nothing is left
+// due, and is otherwise emailed once and left queued for later credit. Any
+// other invoice is paid in money: settled when it owes nothing, else charged
+// to the saved card, or, with no card or no Stripe connected, emailed once.
+// The sweep (RetryPendingCharges) calls it for each queued invoice, and
 // CollectInvoice once right after a finalize, so collection has one
 // implementation.
 //
@@ -2835,13 +2836,15 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 	if at != nil {
 		settleAt = *at
 	}
-	// Apply the customer's credits before charging, so the charge is never
-	// for the amount before credits. ApplyToInvoiceAt is safe to re-run: it
-	// takes min(amount_due, current balance), so an invoice already applied
-	// or an empty balance applies nothing. If it fails, skip the invoice
-	// rather than charge the full amount: auto_charge_pending stays set and a
-	// later run retries.
-	if e.credits != nil && inv.AmountDueCents > 0 {
+	// Apply the customer's credit to a usage invoice, the one kind credit
+	// pays (ADR-088's 2026-12-09 amendment); an invoice the operator makes is
+	// paid in money. The kind never changes after the invoice is created, so
+	// reading it from this row, before the apply locks it, is safe.
+	// ApplyToInvoiceAt is safe to re-run: it takes min(amount_due, current
+	// balance), so an invoice already applied or an empty balance applies
+	// nothing. If it fails, skip the invoice rather than charge the full
+	// amount: auto_charge_pending stays set and a later run retries.
+	if e.credits != nil && inv.PaidFromCreditOnly() && inv.AmountDueCents > 0 {
 		if _, err := e.credits.ApplyToInvoiceAt(ctx, inv.TenantID, inv.CustomerID, inv.ID, inv.AmountDueCents, settleAt, inv.InvoiceNumber); err != nil {
 			// Nothing reached Stripe yet: release the hold so a later run
 			// can claim the invoice at once.
@@ -2927,8 +2930,7 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 		// hold, so a card attached now is charged without waiting for the
 		// hold to expire. The invoice stays queued on purpose, and the sweep
 		// visits it every tick (it reads the whole queue). That visit charges
-		// it once a card is attached, settles it if credits arrive, and
-		// retries an email that was skipped.
+		// it once a card is attached and retries an email that was skipped.
 		release()
 		return charged, errs
 	}

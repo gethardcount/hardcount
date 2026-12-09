@@ -940,19 +940,20 @@ type CreditApplier interface {
 	ApplyToInvoiceAt(ctx context.Context, tenantID, customerID, invoiceID string, amountCents int64, at time.Time, invoiceNumber ...string) (int64, error)
 }
 
-// SetCreditApplier wires the credit-balance drain used at manual finalize
-// (ADR-088: the balance applies to one-off invoices too — Stripe parity).
+// SetCreditApplier wires the credit-balance drain that Collect uses on a
+// usage invoice (ADR-088).
 func (s *Service) SetCreditApplier(c CreditApplier) {
 	s.creditApplier = c
 }
 
 // ApplyCreditBalance drains the customer's credit balance against a
-// FINALIZED invoice and returns the refreshed row (ADR-088). The ledger
-// entry is at the instant bound on ctx.
+// FINALIZED usage invoice and returns the refreshed row (ADR-088). The store
+// refuses any other kind of invoice. The ledger entry is at the instant
+// bound on ctx.
 // No-op (invoice returned unchanged) when no applier is wired, nothing is
 // due, or the invoice isn't finalized — a draft's credits wait for
-// finalize. An apply error is returned for the caller to route to the
-// retry sweep, which re-applies atomically before its own charge.
+// finalize. An apply error is returned to the caller; the invoice stays
+// queued, and the sweep applies the credit again.
 func (s *Service) ApplyCreditBalance(ctx context.Context, tenantID, id string) (domain.Invoice, error) {
 	inv, err := s.store.Get(ctx, tenantID, id)
 	if err != nil {

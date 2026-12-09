@@ -346,6 +346,23 @@ func seedFinalizedInvoice(t *testing.T, db *postgres.DB, ctx context.Context, te
 	return invID
 }
 
+// markUsageInvoice makes a seeded invoice a usage invoice, the one kind
+// credit pays: a cancel's final invoice.
+func markUsageInvoice(t *testing.T, db *postgres.DB, ctx context.Context, tenantID, invID string) {
+	t.Helper()
+	tx, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer postgres.Rollback(tx)
+	if _, err := tx.ExecContext(ctx, `UPDATE invoices SET billing_reason = 'subscription_cancel' WHERE id = $1`, invID); err != nil {
+		t.Fatalf("make it a usage invoice: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+}
+
 // TestMarkPaidCardSettlement_EnqueuesPaymentSucceededInTx is the regression for
 // the 2026-06-22 hybrid fix: on the CARD path, payment.succeeded is enqueued
 // IN-TX alongside invoice.paid (so it's crash-safe with the paid-flip), exactly

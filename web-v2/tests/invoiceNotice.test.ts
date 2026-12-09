@@ -77,7 +77,8 @@ test('the finalize confirmation says what finalizing does', () => {
   assert.match(card[0], /can't edit it afterwards/)
   assert.match(card[0], /void/)
   assert.equal(card.length, 2)
-  assert.match(card[1], /credit balance first/)
+  // Credit pays only a usage invoice, so the line promises none here.
+  assert.doesNotMatch(card[1], /credit/)
   assert.match(card[1], /charges their card on file/)
   assert.doesNotMatch(card[1], /emails/)
 
@@ -136,7 +137,6 @@ test('the finalize confirmation promises no charge and no link while Stripe is n
       for (const hasEmail of [true, false]) {
         const lines = finalizeConfirmLines({ stripeConnected: false, hasCard, hasEmail, canSendEmail, taxAtFinalize: false })
         assert.equal(lines.length, 2)
-        assert.match(lines[1], /credit balance first/)
         assert.match(lines[1], /Stripe isn't connected in this mode, so no card can be charged or added online/)
         assert.match(lines[1], /Connect Stripe under Settings/)
         assert.doesNotMatch(lines[1], /charges their card|emails/)

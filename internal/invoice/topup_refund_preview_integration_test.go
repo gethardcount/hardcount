@@ -63,7 +63,7 @@ func TestTopupRefundPreview_IsWhatReliefDoes(t *testing.T) {
 		{"part of it that returns the last of the payment", func(t *testing.T, r *outsideRig) string {
 			inv, pi := r.topup(t, 9000, 10000, 0)
 			r.n++
-			usage := r.h.seedPayable(t, r.ctx, r.h.custID, 8000, 900+r.n)
+			usage := r.h.seedUsage(t, r.ctx, r.h.custID, 8000, 900+r.n)
 			if _, err := credit.NewPostgresStore(r.h.db).ApplyToInvoiceAtomic(r.ctx, r.h.tenantID, r.h.custID, usage, "usage", 8000, time.Now().UTC()); err != nil {
 				t.Fatalf("draw: %v", err)
 			}

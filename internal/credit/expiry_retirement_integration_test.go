@@ -76,12 +76,15 @@ func seedExpiredGrant(t *testing.T, db *postgres.DB, ctx context.Context, svc *c
 
 var invoiceSeq atomic.Int64
 
+// createOpenInvoice makes a draft usage invoice that tests grant expiry at
+// the instant credit is applied, not at its issue: a cancel's final invoice.
 func createOpenInvoice(t *testing.T, ctx context.Context, invoiceStore *invoice.PostgresStore, tenantID, customerID string, amountCents int64) domain.Invoice {
 	t.Helper()
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	dueAt := now.Add(7 * 24 * time.Hour)
 	issuedAt := now
 	inv, err := invoiceStore.CreateWithLineItems(ctx, tenantID, domain.Invoice{
+		BillingReason:      domain.BillingReasonSubscriptionCancel,
 		InvoiceNumber:      fmt.Sprintf("EXP-%d", invoiceSeq.Add(1)),
 		CustomerID:         customerID,
 		Status:             domain.InvoiceDraft,

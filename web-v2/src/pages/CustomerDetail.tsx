@@ -1152,9 +1152,8 @@ export default function CustomerDetailPage() {
           onFailed={() => invalidateMoneySurfaces(queryClient, { customerId: id })}
           onCreated={({ invoice, result }) => {
             setShowNewInvoice(false)
-            // Finalizing (Save & send) applies the customer's credit to the
-            // invoice, so the credit balance, the commit/promo split and the
-            // outstanding total all move: refresh every money surface.
+            // Finalizing (Save & send) issues the invoice and can charge it,
+            // so the outstanding total moves: refresh every money surface.
             invalidateMoneySurfaces(queryClient, { customerId: id, invoiceId: invoice.id })
             showOutcome(newInvoiceOutcome(invoice.invoice_number, result), {
               label: 'View invoice',

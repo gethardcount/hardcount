@@ -173,17 +173,16 @@ test('payment predicates: collect, awaiting payment, in flight', () => {
   assert.equal(invoicePaymentSucceeded(open), false)
 })
 
-test('Collect payment is offered with a card, and on a below-minimum invoice without one', () => {
+test('Collect payment is offered only with a card to charge', () => {
   const open = { ...base, status: 'finalized', payment_status: 'pending' }
   assert.equal(invoiceShowsCollect(open, true), true)
   assert.equal(invoiceShowsCollect(open, false), false)
-  // Stripe refused the amount as below its minimum: Collect applies the
-  // credit balance and charges no card, so it is offered either way.
+  // Below Stripe's minimum: Collect asks Stripe again, which needs a card.
+  // Credit does not pay an invoice you make.
   assert.equal(invoiceShowsCollect(open, true, 'amount_below_minimum'), true)
-  assert.equal(invoiceShowsCollect(open, false, 'amount_below_minimum'), true)
-  // Still nothing to collect on a closed or settled invoice.
-  assert.equal(invoiceShowsCollect({ ...open, status: 'voided' }, false, 'amount_below_minimum'), false)
-  assert.equal(invoiceShowsCollect({ ...open, amount_due_cents: 0 }, true, 'amount_below_minimum'), false)
+  assert.equal(invoiceShowsCollect(open, false, 'amount_below_minimum'), false)
+  // Nothing to collect on a settled invoice.
+  assert.equal(invoiceShowsCollect({ ...open, amount_due_cents: 0 }, true), false)
   // A usage invoice is paid from credit: no card is charged for it.
   assert.equal(invoiceShowsCollect(open, true, 'paid_from_credit'), false)
 })

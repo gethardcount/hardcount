@@ -454,7 +454,7 @@ func TestCommitRelief_BoundedByTheDocumentCap(t *testing.T) {
 	reviewerCase := func(t *testing.T, name string) (*outsideRig, domain.Invoice) {
 		r := newOutsideRig(t, name)
 		inv, pi := r.topup(t, 9000, 10000, 0)
-		usage := r.h.seedPayable(t, r.ctx, r.h.custID, 8000, 900)
+		usage := r.h.seedUsage(t, r.ctx, r.h.custID, 8000, 900)
 		if _, err := credit.NewPostgresStore(r.h.db).ApplyToInvoiceAtomic(r.ctx, r.h.tenantID, r.h.custID, usage, "usage", 8000, time.Now().UTC()); err != nil {
 			t.Fatalf("draw: %v", err)
 		}

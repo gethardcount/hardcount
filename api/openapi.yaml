@@ -1600,9 +1600,8 @@ components:
           `provider_response`, names it. Nothing was charged, the invoice
           stays `finalized` with `payment_status` `pending`, it is not
           charged again automatically, and the customer is not emailed. Void it or record a
-          payment. `POST /v1/invoices/{id}/collect` applies the customer's
-          credit balance and marks the invoice paid if that covers it, and
-          otherwise asks Stripe again. Stripe's answer can change (for a
+          payment. `POST /v1/invoices/{id}/collect` asks Stripe again.
+          Stripe's answer can change (for a
           converted charge the minimum is the settlement currency's), and a
           different answer ends this reason.
         - `paid_from_credit`: a usage invoice (one a subscription's billing
@@ -2133,9 +2132,9 @@ components:
           format: int64
           description: |
             How much of the customer's credit balance paid this invoice, in
-            the currency's minor unit (cents for USD). Credit is applied when
-            the invoice is collected (after finalize, or by
-            `POST /v1/invoices/{id}/collect`). A void gives it back to the
+            the currency's minor unit (cents for USD). Credit pays only a
+            usage invoice, and is applied when it is collected (after
+            finalize, each billing run, or `POST /v1/invoices/{id}/collect`). A void gives it back to the
             customer's balance, and a credit note issued before payment can
             give part of it back, lowering this figure.
         billing_period_start:
@@ -2245,10 +2244,10 @@ components:
         auto_charge_pending:
           type: boolean
           description: |
-            True while the invoice is queued for the automatic charge, which
-            applies credit and then charges the saved card. A usage invoice
-            (one a subscription's billing made) is never charged to a card:
-            it stays queued until credit pays it. Absent when false.
+            True while the invoice is queued for the automatic charge. A usage
+            invoice (one a subscription's billing made) is paid from credit
+            only: it stays queued until credit pays it. Any other invoice is
+            charged to the saved card. Absent when false.
         invoice_emailed_at:
           type: string
           format: date-time
@@ -10889,9 +10888,7 @@ paths:
                       less those two: above zero `estimated_remaining_cents`,
                       below zero `past_zero_cents`. These five are the same
                       figures `GET /v1/credits/balance/{customer_id}/live`
-                      returns. It is an estimate: tax, and what an invoice
-                      you make will draw when it is collected, are not
-                      subtracted.
+                      returns. It is an estimate: tax is not subtracted.
                     items:
                       type: object
                       required: [currency, balance_cents, waiting_for_credit_cents, unbilled_usage_cents, commit_remaining_cents, promotional_remaining_cents, estimated_remaining_cents, past_zero_cents]
@@ -17403,16 +17400,19 @@ paths:
         for the automatic charge, which runs on a schedule (hourly by
         default).
 
-        1. The customer's credit balance is applied first. If it covers the
-           whole amount, the invoice is marked paid and no card is charged.
-           An invoice that credit applied earlier already covers, with
-           nothing left due, is marked paid the same way, and no credit is
-           applied again.
-        2. Otherwise Hardcount charges the remaining amount to the customer's
-           saved payment method with a Stripe PaymentIntent. A usage invoice
-           (one a subscription's billing made) is never charged to a card:
+        1. A usage invoice (one a subscription's billing made) is paid from
+           credit only. The customer's credit balance is applied, and if it
+           covers the whole amount the invoice is marked paid. Otherwise
            Collect answers `409` `paid_from_credit`, and what is left is
-           taken from the customer's next credit purchase.
+           taken from the customer's next credit purchase. No card is
+           charged for it.
+        2. An invoice you make is paid in money: no credit is applied to it.
+           Hardcount charges the amount due to the customer's saved payment
+           method with a Stripe PaymentIntent, and answers `409`
+           `no_payment_method` when there is none.
+
+        An invoice with nothing left due, which credit applied earlier
+        covered, is marked paid, and no credit is applied again.
 
         A paid invoice sends the `invoice.paid` webhook event (and
         `payment.succeeded` for a card payment). A payment Stripe is still
@@ -17559,14 +17559,13 @@ paths:
             credit purchase. Code `amount_below_minimum`: the amount is below Stripe's minimum
             charge, so nothing was charged; the invoice stays open with
             `payment_status` `pending`. Collect
-            applies the credit balance first and asks Stripe each time
-            anything is still owed: for a converted charge, Stripe's minimum
-            follows the account's settlement currency. Code `card_refused`:
+            asks Stripe again each time: for a converted charge, Stripe's
+            minimum follows the account's settlement currency. Code `card_refused`:
             the customer's bank refused the saved card for good on this
             invoice (a hard decline such as `lost_card`), so Hardcount does
             not charge it again and nothing reached Stripe; the customer needs
             a different card, or can pay on the hosted invoice page. Code
-            `concurrent_change`: the customer's credit covered the invoice,
+            `concurrent_change`: the customer's credit covered a usage invoice,
             and Postgres stopped the settle because of another change to the
             same records (it broke a deadlock, or ended a wait for a lock).
             Nothing was charged, and any credit
@@ -18933,23 +18932,24 @@ paths:
           `footer`), creates the hosted-page `public_token`, and records
           the tax with Stripe Tax when that is the provider.
         - Sends the `invoice.finalized` webhook event. Its
-          `amount_due_cents` is before customer credit is applied.
+          `amount_due_cents` is before credit is applied to a usage invoice;
+          an invoice you make gets no credit.
 
         Collecting, right after, in the same request (the same steps as the
         automatic charge):
-        1. The customer's credit balance is applied. If it covers the amount
-           due, the invoice is marked paid and no card is charged.
-        2. A usage invoice, one the billing engine made for a subscription,
-           is paid from credit only: no card is charged for it. What is left
-           stays due and queued, and the customer's next credit purchase
-           pays it.
-        3. Otherwise the saved card is charged with a Stripe PaymentIntent.
+        1. A usage invoice, one the billing engine made for a subscription,
+           is paid from credit only. The customer's credit balance is
+           applied, and if it covers the amount due the invoice is marked
+           paid. What is left stays due and queued, and the customer's next
+           credit purchase pays it. No card is charged for it.
+        2. An invoice you make is paid in money, with no credit applied: the
+           saved card is charged with a Stripe PaymentIntent.
            A successful charge marks the invoice paid, sends `invoice.paid`
            and `payment.succeeded`, and queues a receipt email to the
            customer when they have an email address. A declined charge sets
            `payment_status` to `failed`, sends `payment.failed`, and emails
            the customer.
-        4. When no card pays it (a usage invoice, no card on file, or Stripe
+        3. When no card pays it (a usage invoice, no card on file, or Stripe
            not connected for the invoice's mode), the customer is emailed
            the invoice, once, when they have an email address and the server
            can send email. `invoice_emailed_at` records it.
@@ -21150,8 +21150,7 @@ paths:
         `GET /v1/gate`, which holds its answers. A top-up shows on the next
         read.
 
-        Not included, so the figure can read high: tax, and what an invoice
-        you make will draw when it is collected. A usage-only key
+        Not included, so the figure can read high: tax. A usage-only key
         (`hc_ingest_…`) or a secret key can call it.
       parameters:
         - name: customer_id

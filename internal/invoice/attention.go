@@ -304,12 +304,11 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 // Warning, not Critical: no money was lost and nothing is failing, but no
 // automatic step will ever collect it, so it waits on the operator. Void is
 // the one button; Record offline payment is already in the page's menu, and
-// Collect payment stays on the page: it applies the customer's credit
-// balance first and pays the invoice when that covers it, and otherwise asks
-// Stripe again (its answer can change with the account's settlement
-// currency; it answers at once and charges nothing if not). Stripe's sentence,
-// which names the minimum, goes in ProviderResponse; the detail names no
-// figure, because the minimum depends on the account's settlement currency.
+// with a card on file Collect payment stays on the page: it asks Stripe again
+// (its answer can change with the account's settlement currency; it answers
+// at once and charges nothing if not). Stripe's sentence, which names the
+// minimum, goes in ProviderResponse; the detail names no figure, because the
+// minimum depends on the account's settlement currency.
 func classifyAmountBelowMinimum(inv domain.Invoice) *domain.Attention {
 	since := *inv.BelowMinimumAt
 	return &domain.Attention{
@@ -320,7 +319,7 @@ func classifyAmountBelowMinimum(inv domain.Invoice) *domain.Attention {
 		Detail: "Stripe won't charge this amount because it is below Stripe's minimum, which depends on the currency your Stripe account settles in; " +
 			"Stripe's reply under Provider response names it. Nothing was charged. " +
 			"Hardcount doesn't retry it on its own and doesn't email the customer about it. " +
-			"Collect payment applies the customer's credit balance and pays the invoice if that covers it; otherwise it asks Stripe again. " +
+			"With a card on file, Collect payment asks Stripe again. " +
 			"To collect it later, add the amount to the customer's next invoice by hand, then void this one. Record offline payment is in the ⋯ menu.",
 		DocURL:           docURL("amount-below-minimum"),
 		Actions:          []domain.AttentionActionItem{{Code: domain.AttentionActionVoidInvoice, Label: "Void invoice"}},

@@ -229,21 +229,17 @@ func TestCancel_TheCloseAndTheCancelShareOneInstant(t *testing.T) {
 
 // Finalize collects right after it finalizes. An invoice's route runs on one
 // instant, and the finalize and the settle both read it, so an invoice that
-// credits cover is issued and paid at that one time: one read of the
-// server's clock, in both modes.
-func TestFinalize_ACreditCoveredInvoiceIsIssuedAndPaidAtOneInstant(t *testing.T) {
+// owes nothing is issued and paid at that one time: one read of the server's
+// clock, in both modes.
+func TestFinalize_AnInvoiceOwingNothingIsIssuedAndPaidAtOneInstant(t *testing.T) {
 	for _, live := range []bool{false, true} {
 		t.Run(map[bool]string{false: "test mode", true: "live"}[live], func(t *testing.T) {
 			r := newInstantRig(t, live)
 			cust := r.must(http.MethodPost, "/v1/customers", lagP0, map[string]any{
 				"external_id": "cus_fin", "display_name": "Fin", "email": "fin@example.test",
 			}, http.StatusCreated)
-			r.must(http.MethodPost, "/v1/credits/grant", lagP0, map[string]any{
-				"customer_id": cust["id"], "currency": "USD", "amount_cents": 3000, "description": "covers the invoice",
-			}, http.StatusCreated)
 			inv := r.must(http.MethodPost, "/v1/invoices", lagP0, map[string]any{
 				"customer_id": cust["id"], "currency": "USD",
-				"line_items": []map[string]any{{"description": "one-off", "quantity": 1, "unit_amount_cents": 3000}},
 			}, http.StatusCreated)
 			id := inv["id"].(string)
 			start := lagP0.Add(time.Hour)

@@ -7959,16 +7959,19 @@ export const getCollectInvoicePaymentUrl = (id: string,) => {
  * for the automatic charge, which runs on a schedule (hourly by
  * default).
  *
- * 1. The customer's credit balance is applied first. If it covers the
- *    whole amount, the invoice is marked paid and no card is charged.
- *    An invoice that credit applied earlier already covers, with
- *    nothing left due, is marked paid the same way, and no credit is
- *    applied again.
- * 2. Otherwise Hardcount charges the remaining amount to the customer's
- *    saved payment method with a Stripe PaymentIntent. A usage invoice
- *    (one a subscription's billing made) is never charged to a card:
+ * 1. A usage invoice (one a subscription's billing made) is paid from
+ *    credit only. The customer's credit balance is applied, and if it
+ *    covers the whole amount the invoice is marked paid. Otherwise
  *    Collect answers `409` `paid_from_credit`, and what is left is
- *    taken from the customer's next credit purchase.
+ *    taken from the customer's next credit purchase. No card is
+ *    charged for it.
+ * 2. An invoice you make is paid in money: no credit is applied to it.
+ *    Hardcount charges the amount due to the customer's saved payment
+ *    method with a Stripe PaymentIntent, and answers `409`
+ *    `no_payment_method` when there is none.
+ *
+ * An invoice with nothing left due, which credit applied earlier
+ * covered, is marked paid, and no credit is applied again.
  *
  * A paid invoice sends the `invoice.paid` webhook event (and
  * `payment.succeeded` for a card payment). A payment Stripe is still
@@ -9380,23 +9383,24 @@ export const getFinalizeInvoiceUrl = (id: string,) => {
  *   `footer`), creates the hosted-page `public_token`, and records
  *   the tax with Stripe Tax when that is the provider.
  * - Sends the `invoice.finalized` webhook event. Its
- *   `amount_due_cents` is before customer credit is applied.
+ *   `amount_due_cents` is before credit is applied to a usage invoice;
+ *   an invoice you make gets no credit.
  *
  * Collecting, right after, in the same request (the same steps as the
  * automatic charge):
- * 1. The customer's credit balance is applied. If it covers the amount
- *    due, the invoice is marked paid and no card is charged.
- * 2. A usage invoice, one the billing engine made for a subscription,
- *    is paid from credit only: no card is charged for it. What is left
- *    stays due and queued, and the customer's next credit purchase
- *    pays it.
- * 3. Otherwise the saved card is charged with a Stripe PaymentIntent.
+ * 1. A usage invoice, one the billing engine made for a subscription,
+ *    is paid from credit only. The customer's credit balance is
+ *    applied, and if it covers the amount due the invoice is marked
+ *    paid. What is left stays due and queued, and the customer's next
+ *    credit purchase pays it. No card is charged for it.
+ * 2. An invoice you make is paid in money, with no credit applied: the
+ *    saved card is charged with a Stripe PaymentIntent.
  *    A successful charge marks the invoice paid, sends `invoice.paid`
  *    and `payment.succeeded`, and queues a receipt email to the
  *    customer when they have an email address. A declined charge sets
  *    `payment_status` to `failed`, sends `payment.failed`, and emails
  *    the customer.
- * 4. When no card pays it (a usage invoice, no card on file, or Stripe
+ * 3. When no card pays it (a usage invoice, no card on file, or Stripe
  *    not connected for the invoice's mode), the customer is emailed
  *    the invoice, once, when they have an email address and the server
  *    can send email. `invoice_emailed_at` records it.
@@ -11449,8 +11453,7 @@ export const getGetLiveCreditBalanceUrl = (customerId: string,) => {
  * `GET /v1/gate`, which holds its answers. A top-up shows on the next
  * read.
  *
- * Not included, so the figure can read high: tax, and what an invoice
- * you make will draw when it is collected. A usage-only key
+ * Not included, so the figure can read high: tax. A usage-only key
  * (`hc_ingest_…`) or a secret key can call it.
  * @summary Get a customer's live credit balance
  */

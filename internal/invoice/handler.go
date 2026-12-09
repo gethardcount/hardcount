@@ -90,8 +90,8 @@ type SubscriptionLabeler interface {
 	SubscriptionLabel(ctx context.Context, tenantID, subscriptionID string) (string, error)
 }
 
-// Collector collects one finalized invoice now: credits, then the saved card,
-// or the invoice email when there is none. Satisfied by the billing
+// Collector collects one finalized invoice now: credit for a usage invoice,
+// the saved card for any other, or the invoice email when no card pays it. Satisfied by the billing
 // engine's CollectInvoice, which is the same collector the auto-charge sweep
 // runs. Declared here so the invoice package doesn't import billing. at nil
 // means the instant bound on ctx.
@@ -520,12 +520,12 @@ func (h *Handler) finalize(w http.ResponseWriter, r *http.Request) {
 	// receipt (from the Stripe webhook), as in Stripe's charge_automatically
 	// model. Operators can still send it explicitly via POST /{id}/send.
 
-	// Collect now through the billing engine's one collector (credits, then
-	// the card for an operator's invoice, or the invoice email). The finalize
-	// write already queued the invoice, so if this is unwired or the process
-	// dies mid-call the auto-charge sweep collects it on its next tick. It runs on the
-	// request's instant, so the invoice email it may enqueue carries the
-	// invoice's billing anchor (ADR-104).
+	// Collect now through the billing engine's one collector: credit for a
+	// usage invoice, the card for an operator's invoice, or the invoice email.
+	// The finalize write already queued the invoice, so if this is unwired or
+	// the process dies mid-call the auto-charge sweep collects it on its next
+	// tick. It runs on the request's instant, so the invoice email it may
+	// enqueue carries the invoice's billing anchor (ADR-104).
 	if h.collector != nil {
 		h.collector.CollectInvoice(r.Context(), tenantID, inv.ID, nil)
 		// Respond with the post-collection state (paid, failed, or still
@@ -785,66 +785,22 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Post-credit truth (ADR-088): drain the balance, then charge the RELOADED
-	// remainder — never the handler snapshot. Charging pre-credit would
-	// consummate exactly the overcharge the sweep exists to avoid.
-	//
-	// This runs BEFORE the payment-method check, which is the order the engine
-	// sweep has always used (billing/engine.go applies credit, then settles a
-	// fully-covered invoice with MarkPaid and no payment method involved). This
-	// handler's comment claimed to "mirror the sweep" while doing the opposite:
-	// it demanded a card first, so an invoice a customer's balance covered
-	// ENTIRELY was refused for want of a card it never needed — and the
-	// zero-due branch below, whose whole premise is "settle without a card
-	// charge", was unreachable without one.
-	//
-	// Bad-debt recovery is where that bites hardest: goodwill credit is
-	// exactly how a written-off invoice gets covered, and the
-	// customer who was written off is the least likely to have a working card
-	// on file.
-	inv, err = h.svc.ApplyCreditBalance(r.Context(), tenantID, id)
-	if err != nil {
-		// Release the hold and answer 503: no charge was sent. Collect sent
-		// again applies no credit twice, because ApplyCreditBalance re-reads
-		// the amount due under the invoice's row lock.
-		h.releaseCollectHold(r.Context(), tenantID, id, hold)
-		respond.FromError(w, r, collectUnavailable(err), "credit")
-		return
-	}
-	if inv.AmountDueCents <= 0 {
-		// Credits covered it — settle without a card charge, and without ever
-		// asking whether there was a card. No charge was sent, so the hold is
-		// released either way; left set, it would wait for the stale-hold
-		// sweep (ADR-127).
-		settled, serr := h.svc.SettleZeroDue(r.Context(), tenantID, id)
-		h.releaseCollectHold(r.Context(), tenantID, id, hold)
-		if serr != nil {
-			// A settle that lost a deadlock or a lock wait may be sent again:
-			// no charge was sent, and the credit applied above stays applied.
-			// The resend finds nothing due, so it applies no credit and
-			// settles the invoice from the credit already applied
-			// (collectNothingDue, ADR-136). Only this branch: a deadlock or
-			// lock wait after a card charge keeps its stored 500.
-			respond.FromError(w, r, collectUnavailable(respond.ConcurrentChangeAsConflict(r, serr)), "invoice")
-			return
-		}
-		// SettleZeroDue can return the invoice unsettled (not finalized, or
-		// no longer pending); only a settle this call made is audited.
-		if settled.Status == domain.InvoicePaid {
-			h.auditNoChargeCollect(r.Context(), tenantID, settled, "credit")
-		}
-		respond.JSON(w, r, http.StatusOK, settled)
-		return
-	}
-
-	// A usage invoice is paid from the customer's credit only: no card is
-	// charged for it. The credit applied above stays applied, and the rest
-	// is taken from their next credit purchase. Nothing was sent to Stripe,
-	// so the hold is released.
+	// Credit pays a usage invoice only (ADR-088's 2026-12-09 amendment): an
+	// invoice the operator makes, and a top-up, are paid in money, so they go
+	// on to the card. The kind never changes after the invoice is created, so
+	// the row read above decides it.
 	if inv.PaidFromCreditOnly() {
+		h.collectFromCredit(w, r, tenantID, id, hold)
+		return
+	}
+	// Read the invoice again under the hold: the charger charges the invoice it
+	// is given, and counts on this read for the amount due and the attempt
+	// counter as they are now. No writer changes an operator's finalized
+	// invoice between the first read and the claim today; this read keeps a
+	// later one from charging a stale amount.
+	if inv, err = h.svc.Get(r.Context(), tenantID, id); err != nil {
 		h.releaseCollectHold(r.Context(), tenantID, id, hold)
-		respond.ConflictCoded(w, r, "", domain.PaidFromCreditCode,
-			"this invoice is paid from the customer's prepaid credit, and no card is charged for it. Their credit does not cover it yet: the rest is taken from their next credit purchase")
+		respond.FromError(w, r, collectUnavailable(err), "invoice")
 		return
 	}
 
@@ -858,9 +814,7 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 	}
 	if ps.SetupStatus != domain.PaymentSetupReady || ps.StripeCustomerID == "" {
 		// Provably pre-Stripe — free the lease so the sweep isn't
-		// locked out for the window. Any credit already applied STAYS applied:
-		// it was legitimately owed to this invoice, and amount_due is now
-		// correct for whatever settles it later.
+		// locked out for the window.
 		h.releaseCollectHold(r.Context(), tenantID, id, hold)
 		respond.ConflictCoded(w, r, "", "no_payment_method", "customer has no payment method set up")
 		return
@@ -1006,6 +960,54 @@ func collectUnavailable(err error) error {
 		return err
 	}
 	return errs.Unavailable("collect_unavailable", "the payment could not be started, and no card was charged — retry the request", err)
+}
+
+// collectFromCredit collects a usage invoice under the charge hold the
+// caller claimed: it applies the customer's credit, settles the invoice when
+// nothing is left due, and otherwise answers paid_from_credit. It reloads the
+// amount due after the credit, so it never acts on the amount before it.
+func (h *Handler) collectFromCredit(w http.ResponseWriter, r *http.Request, tenantID, id string, hold domain.ChargeHold) {
+	inv, err := h.svc.ApplyCreditBalance(r.Context(), tenantID, id)
+	if err != nil {
+		// Release the hold and answer 503: no charge was sent. Collect sent
+		// again applies no credit twice, because ApplyCreditBalance re-reads
+		// the amount due under the invoice's row lock.
+		h.releaseCollectHold(r.Context(), tenantID, id, hold)
+		respond.FromError(w, r, collectUnavailable(err), "credit")
+		return
+	}
+	if inv.AmountDueCents <= 0 {
+		// Credits covered it — settle without a card charge, and without ever
+		// asking whether there was a card. No charge was sent, so the hold is
+		// released either way; left set, it would wait for the stale-hold
+		// sweep (ADR-127).
+		settled, serr := h.svc.SettleZeroDue(r.Context(), tenantID, id)
+		h.releaseCollectHold(r.Context(), tenantID, id, hold)
+		if serr != nil {
+			// A settle that lost a deadlock or a lock wait may be sent again:
+			// no charge was sent, and the credit applied above stays applied.
+			// The resend finds nothing due, so it applies no credit and
+			// settles the invoice from the credit already applied
+			// (collectNothingDue, ADR-136). Only this branch: a deadlock or
+			// lock wait after a card charge keeps its stored 500.
+			respond.FromError(w, r, collectUnavailable(respond.ConcurrentChangeAsConflict(r, serr)), "invoice")
+			return
+		}
+		// SettleZeroDue can return the invoice unsettled (not finalized, or
+		// no longer pending); only a settle this call made is audited.
+		if settled.Status == domain.InvoicePaid {
+			h.auditNoChargeCollect(r.Context(), tenantID, settled, "credit")
+		}
+		respond.JSON(w, r, http.StatusOK, settled)
+		return
+	}
+
+	// No card is charged for a usage invoice. The credit applied above stays
+	// applied, and the rest is taken from the customer's next credit
+	// purchase. Nothing was sent to Stripe, so the hold is released.
+	h.releaseCollectHold(r.Context(), tenantID, id, hold)
+	respond.ConflictCoded(w, r, "", domain.PaidFromCreditCode,
+		"this invoice is paid from the customer's prepaid credit, and no card is charged for it. Their credit does not cover it yet: the rest is taken from their next credit purchase")
 }
 
 // collectNothingDue is Collect on a finalized, unpaid invoice with nothing

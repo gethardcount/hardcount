@@ -761,7 +761,8 @@ func drainMetadataJSON(drainedFrom []drainedBlock) []byte {
 // credit ledger entry could be created but the invoice's denormalized
 // amount_due fail to update, leaving the customer double-billed.
 //
-// Returns the amount deducted (0 if balance is zero or invoice is free).
+// Returns the amount deducted (0 if balance is zero or invoice is free). An
+// invoice that is not a usage invoice is refused (errs.ErrInvalidState).
 // Writes across two tables (customer_credit_ledger + invoices) inside one
 // tenant-scoped tx — intentional: the invoice's credit fields are a cache of
 // the ledger's source of truth, and they must stay in lockstep.
@@ -786,47 +787,38 @@ func (s *PostgresStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, cust
 	// sweep or Collect read it on an earlier connection), and before
 	// ADR-078 a settle racing this apply silently burned credits into an
 	// already-paid invoice (usage entry + credits_applied bump committed
-	// while GREATEST capped the due at 0). The re-read also enforces that
-	// commit funding invoices are CASH instruments: a customer's balance —
-	// including the commit's own just-granted credits — must never pay the
-	// invoice that funds a grant ("credits buy credits": revenue booked on
-	// zero cash).
+	// while GREATEST capped the due at 0).
 	//
-	// The same read takes billing_reason and issued_at: a period's invoice
-	// tests grant expiry at its issued_at (see liveAt below).
+	// The same read takes billing_reason and issued_at: billing_reason for the
+	// rule below, and a period's invoice tests grant expiry at its issued_at
+	// (see liveAt below).
 	var (
-		invStatus       string
-		invAmountDue    int64
-		billingReason   sql.NullString
-		issuedAt        sql.NullTime
-		isCommitFunding bool
-		currency        string
+		invStatus     string
+		invAmountDue  int64
+		billingReason sql.NullString
+		issuedAt      sql.NullTime
+		currency      string
 	)
 	// invoices.currency has no CHECK and only the store's insert uppercases
 	// it, so the read uppercases too: a stored "eur" must not miss EUR blocks.
 	err = tx.QueryRowContext(ctx, `
-		SELECT i.status, i.amount_due_cents, i.billing_reason, i.issued_at, UPPER(i.currency),
-			EXISTS (
-				SELECT 1 FROM invoice_line_items li
-				WHERE li.invoice_id = i.id AND li.tenant_id = i.tenant_id
-				  AND li.commit_granted_cents IS NOT NULL
-			)
+		SELECT i.status, i.amount_due_cents, i.billing_reason, i.issued_at, UPPER(i.currency)
 		FROM invoices i
 		WHERE i.id = $1 AND i.tenant_id = $2
 		FOR UPDATE OF i
-	`, invoiceID, tenantID).Scan(&invStatus, &invAmountDue, &billingReason, &issuedAt, &currency, &isCommitFunding)
+	`, invoiceID, tenantID).Scan(&invStatus, &invAmountDue, &billingReason, &issuedAt, &currency)
 	if err == sql.ErrNoRows {
 		return 0, fmt.Errorf("apply credits: invoice %s: %w", invoiceID, errs.ErrNotFound)
 	}
 	if err != nil {
 		return 0, fmt.Errorf("apply credits: lock invoice %s: %w", invoiceID, err)
 	}
-	if isCommitFunding {
-		// Designed no-op, not a failure (ADR-078 D4). Stored-PM auto-charge
-		// still collects commit invoices with real cash.
-		slog.DebugContext(ctx, "credit apply skipped: commit funding invoices are cash instruments",
-			"invoice_id", invoiceID, "customer_id", customerID)
-		return 0, nil
+	// Credit pays only a usage invoice (ADR-088's 2026-12-09 amendment): an
+	// invoice the operator makes, and a top-up, are paid in money. The callers
+	// do not apply credit to any other kind; this refusal under the row lock
+	// stops a caller that would.
+	if !(domain.Invoice{BillingReason: domain.InvoiceBillingReason(billingReason.String)}).PaidFromCreditOnly() {
+		return 0, errs.InvalidState(fmt.Sprintf("credit pays only usage invoices; invoice %s is paid in money", invoiceID))
 	}
 	switch domain.InvoiceStatus(invStatus) {
 	case domain.InvoiceDraft, domain.InvoiceFinalized:
@@ -901,8 +893,8 @@ func (s *PostgresStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, cust
 	// FIFO-drain active positive blocks (Orb's credit-block model).
 	// drainPositiveBlocks returns the actual drained amount (≤
 	// requested) — partial-application (invoice > balance) naturally
-	// drains only what's available; the leftover stays on the
-	// invoice for the PaymentIntent to cover. Negative balance was
+	// drains only what's available; the leftover stays due on the
+	// invoice, for the customer's next credit purchase. Negative balance was
 	// short-circuited above.
 	//
 	// Cap the drain at the authoritative balance, NOT the sum of blocks'

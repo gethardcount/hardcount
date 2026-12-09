@@ -409,8 +409,6 @@ has left, because these are not subtracted:
 - **Tax.** The invoice adds tax; the estimate does not. Credit pays the
   tax too, so with 10% tax, $30.00 of credit pays for about $27.27 of
   usage.
-- **An invoice you make, not collected yet.** Its collection can draw on the
-  credit first.
 - **Usage sent after a period has ended and before Hardcount has closed it.**
   Hardcount closes a period on the first billing run after
   `INVOICE_GRACE_PERIOD` has passed, so this gap lasts 1 to 2 hours by

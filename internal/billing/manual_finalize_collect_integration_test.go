@@ -42,8 +42,12 @@ func (c *amountCharger) ChargeInvoice(_ context.Context, _ string, inv domain.In
 // POST /invoices/{id}/finalize end to end against Postgres, with the real
 // billing engine wired as the handler's collector the way the router wires it.
 // It proves the request collects through the one collector: a $0 invoice comes
-// back paid, and a credit-holding customer's card is charged only the
-// remainder after the real ledger drains.
+// back paid, and a credit-holding customer's card is charged the whole amount
+// with their credit left alone, as credit pays only a usage invoice (ADR-088's
+// 2026-12-09 amendment).
+//
+// Mutation: drop inv.PaidFromCreditOnly() from processAutoCharge's credit
+// step; the store refuses the apply, and the collector charges nothing.
 func TestManualFinalize_CollectsThroughTheEngine_E2E(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -109,7 +113,7 @@ func TestManualFinalize_CollectsThroughTheEngine_E2E(t *testing.T) {
 		}
 	})
 
-	t.Run("credit-holding customer → ledger drains, card charged the remainder", func(t *testing.T) {
+	t.Run("credit-holding customer → credit untouched, card charged the whole amount", func(t *testing.T) {
 		cusID := newCustomer(t, "cus_mf_credit")
 		if _, err := creditSvc.Grant(clock.WithEffectiveNow(ctx, time.Now().UTC().Add(-time.Hour)), tenantID, credit.GrantInput{
 			Currency:   "USD",
@@ -128,15 +132,15 @@ func TestManualFinalize_CollectsThroughTheEngine_E2E(t *testing.T) {
 		}
 		before := len(charger.got)
 		finalize(t, draft.ID)
-		if len(charger.got) != before+1 || charger.got[before] != 3000 {
-			t.Fatalf("charges = %v, want one charge of 3000 (5000 - 2000 credits)", charger.got[before:])
+		if len(charger.got) != before+1 || charger.got[before] != 5000 {
+			t.Fatalf("charges = %v, want one charge of 5000", charger.got[before:])
 		}
 		bal, err := testutil.BalanceUSD(creditSvc.GetBalance(ctx, tenantID, cusID))
 		if err != nil {
 			t.Fatalf("balance: %v", err)
 		}
-		if bal.BalanceCents != 0 {
-			t.Errorf("ledger balance = %d, want 0 (drained into the invoice)", bal.BalanceCents)
+		if bal.BalanceCents != 2000 {
+			t.Errorf("ledger balance = %d, want 2000 (untouched)", bal.BalanceCents)
 		}
 	})
 }

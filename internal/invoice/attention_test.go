@@ -1080,10 +1080,10 @@ func TestClassify_AmountBelowMinimum(t *testing.T) {
 			if !strings.Contains(att.Detail, "next invoice") {
 				t.Errorf("detail %q does not say how to bill it on the next invoice", att.Detail)
 			}
-			// Collect payment applies a credit balance before it charges, so
-			// it can still pay the invoice: the detail says so.
-			if !strings.Contains(att.Detail, "credit balance") {
-				t.Errorf("detail %q does not say Collect payment applies a credit balance", att.Detail)
+			// Collect payment asks Stripe again. Credit does not pay an
+			// invoice the operator makes, so the detail offers none.
+			if !strings.Contains(att.Detail, "Collect payment asks Stripe again") || strings.Contains(att.Detail, "credit") {
+				t.Errorf("detail %q, want Collect payment to ask Stripe again and no credit", att.Detail)
 			}
 			// The minimum depends on the account's settlement currency, so
 			// Hardcount names no figure; Stripe's sentence in provider_response

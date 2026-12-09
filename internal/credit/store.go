@@ -31,8 +31,8 @@ type Store interface {
 	// every balance writer takes; re-entrant within tx.
 	LockCustomerCreditTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string) error
 	// ApplyToInvoiceAtomic debits credits and reduces invoice.amount_due
-	// atomically. `at` stamps both the new ledger usage entry and the
-	// invoice's updated_at. Zero means clock.Now(ctx).
+	// atomically, for a usage invoice only. `at` stamps both the new ledger
+	// usage entry and the invoice's updated_at. Zero means clock.Now(ctx).
 	ApplyToInvoiceAtomic(ctx context.Context, tenantID, customerID, invoiceID, invoiceDesc string, invoiceAmountCents int64, at time.Time) (int64, error)
 
 	// AdjustAtomic appends a manual adjustment entry in `currency` with the

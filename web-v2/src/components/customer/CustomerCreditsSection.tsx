@@ -63,7 +63,7 @@ export function CustomerCreditsSection({ customer, currency, readOnly }: {
   return (
     <Section
       title="Credit"
-      description="Prepaid balance applied to this customer's invoices before payment is collected."
+      description="Prepaid balance that pays this customer's usage invoices."
       actions={
         !readOnly && (
           <>

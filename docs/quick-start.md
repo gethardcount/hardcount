@@ -214,8 +214,8 @@ says what went wrong. So a finished run means each step below worked. The IDs (t
     does not wait: it ends ACME Corp's plan, which issues its final invoice
     now, for the usage so far. Usage sent for ACME Corp afterwards is not
     billed. Each run of
-    the demo makes a new customer. Credit pays an invoice before any card is
-    charged, so the credit pays this one in full and nothing is owed. The
+    the demo makes a new customer. A usage invoice is paid from credit, so
+    the credit pays this one in full and nothing is owed. The
     demo checks that the invoice bills what the preview showed, that its PDF
     renders, and that the credit went down by the invoice's total.
 

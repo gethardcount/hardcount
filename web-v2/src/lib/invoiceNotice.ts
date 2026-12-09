@@ -61,9 +61,9 @@ export function stripePaymentUrl(paymentIntentId: string, livemode: boolean): st
 // What finalizing a draft does, for the confirmation before it (#1109). It
 // follows the server: invoice.Service.Finalize issues the invoice (a manual
 // one gets its tax worked out first), and the finalize route then collects it
-// at once through billing.CollectInvoice: the customer's credit balance first,
-// then the card on file, or with no card the invoice by email. A usage invoice
-// stops after the credit (domain.Invoice.PaidFromCreditOnly).
+// at once through billing.CollectInvoice: the card on file, or with no card
+// the invoice by email. A usage invoice is paid from the customer's credit
+// instead (domain.Invoice.PaidFromCreditOnly).
 //   - hasCard: whether the customer has a default card; undefined while the
 //     page has not loaded it.
 //   - hasEmail: whether the customer has an email address.
@@ -94,25 +94,25 @@ export function finalizeConfirmLines(o: {
     lines.push(`Hardcount then applies the customer's credit balance right away. No card is charged for a usage invoice: if anything is left to pay, it is taken from their next credit purchase${email}.`)
     return lines
   }
-  const collect = "Hardcount then collects payment right away. It uses the customer's credit balance first."
+  const collect = 'Hardcount then collects payment right away.'
   if (o.stripeConnected === false) {
     lines.push(`${collect} Stripe isn't connected in this mode, so no card can be charged or added online. Connect Stripe under Settings to collect by card.`)
   } else if (o.stripeConnected === undefined) {
-    lines.push(`${collect} If anything is left to pay, it charges their card on file if they have one and if Stripe is connected.`)
+    lines.push(`${collect} It charges their card on file if they have one and if Stripe is connected.`)
   } else if (o.hasCard === true) {
-    lines.push(`${collect} If anything is left to pay, it charges their card on file.`)
+    lines.push(`${collect} It charges their card on file.`)
   } else if (o.hasCard === false) {
     if (!o.hasEmail) {
       lines.push(`${collect} The customer has no card on file and no email address, so nothing is charged.`)
     } else if (canEmail) {
-      lines.push(`${collect} The customer has no card on file, so if anything is left to pay, Hardcount emails them the invoice.`)
+      lines.push(`${collect} The customer has no card on file, so Hardcount emails them the invoice.`)
     } else {
-      lines.push(`${collect} The customer has no card on file and this server can't send email, so if anything is left to pay, send them the invoice yourself.`)
+      lines.push(`${collect} The customer has no card on file and this server can't send email, so send them the invoice yourself.`)
     }
   } else if (canEmail) {
-    lines.push(`${collect} If anything is left to pay, it charges their card on file, or emails them the invoice.`)
+    lines.push(`${collect} It charges their card on file, or emails them the invoice.`)
   } else {
-    lines.push(`${collect} If anything is left to pay, it charges their card on file if they have one.`)
+    lines.push(`${collect} It charges their card on file if they have one.`)
   }
   return lines
 }

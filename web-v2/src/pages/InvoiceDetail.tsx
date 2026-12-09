@@ -696,9 +696,7 @@ export default function InvoiceDetailPage() {
           {/* No card → no collect. A greyed-out primary next to the
               banner's active primary was competing noise; the banner owns
               the next step (2026-07-22 audit, P3-2 — Stripe hides the
-              collect action when it cannot run). A below-minimum invoice
-              keeps it: Collect applies the credit balance there, which
-              needs no card. */}
+              collect action when it cannot run). */}
           {/* Not on a card the bank refused for good: the server refuses that
               charge (#966), and the notice offers Update payment method. */}
           {invoiceShowsCollect(invoice, hasPaymentMethod, invoice.attention?.reason) && invoice.attention?.code !== 'payment.card_refused' && (
@@ -1584,8 +1582,8 @@ export default function InvoiceDetailPage() {
 
       {/* Collect Confirm — Collect payment and the notice's Charge now both
           charge the customer's card at once, so they ask first and name the
-          amount and the card. Credit is applied before the card, as the
-          server does (ADR-088), so the charge can be smaller. */}
+          amount and the card. Credit pays only a usage invoice (ADR-088), and
+          Collect is never offered on one, so the whole amount due is charged. */}
       <AlertDialog open={showCollectConfirm} onOpenChange={(open) => { if (!open && !collectMutation.isPending) setShowCollectConfirm(false) }}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -1594,25 +1592,29 @@ export default function InvoiceDetailPage() {
               {formatCents(invoiceDueCents(invoice), invoice.currency)} {unpaidTopup ? 'for' : 'due on'} {invoiceLabel(invoice)} from {customer?.display_name || invoice.bill_to_snapshot?.display_name || 'this customer'}.
             </AlertDialogDescription>
           </AlertDialogHeader>
-          {/* A top-up is what buys credit: no credit balance is applied to it,
-              so only a card can pay it. */}
           <div className="space-y-2 text-sm text-muted-foreground">
-            {!unpaidTopup && <p>Any credit balance the customer has is used first.</p>}
             <p>
               {defaultCard
-                ? `${unpaidTopup ? 'It is' : 'Whatever is left is'} charged to ${defaultCard.card_last4 ? cardLabel(defaultCard) : "the customer's default card"} right away.`
+                ? `It is charged to ${defaultCard.card_last4 ? cardLabel(defaultCard) : "the customer's default card"} right away.`
                 : unpaidTopup
                   ? 'No card is on file, so it can\'t be charged. Send the customer its link instead.'
-                  : 'No card is on file, so only the credit balance can pay it.'}
+                  : 'No card is on file, so it can\'t be charged. Record a payment made another way, or send the customer the invoice.'}
             </p>
           </div>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={collectMutation.isPending}>Cancel</AlertDialogCancel>
-            {(defaultCard || !unpaidTopup) && (
+            {defaultCard && (
               <AlertDialogAction onClick={() => collectMutation.mutate()} disabled={collectMutation.isPending}>
                 {collectMutation.isPending
                   ? <><Loader2 size={14} className="animate-spin mr-1.5" />Collecting…</>
-                  : defaultCard ? `Charge ${formatCents(invoiceDueCents(invoice), invoice.currency)}` : 'Apply credit'}
+                  : `Charge ${formatCents(invoiceDueCents(invoice), invoice.currency)}`}
+              </AlertDialogAction>
+            )}
+            {/* With no card, an invoice you make is paid another way: the
+                dialog opens Record a payment, where Apply credit used to be. */}
+            {!defaultCard && !unpaidTopup && (
+              <AlertDialogAction onClick={() => { setShowCollectConfirm(false); setShowRecordPaymentDialog(true) }}>
+                {words.recordPayment}
               </AlertDialogAction>
             )}
           </AlertDialogFooter>

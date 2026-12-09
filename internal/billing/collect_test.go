@@ -39,6 +39,15 @@ func collectFixture() (*Engine, *mockInvoices, *fakeInvoiceEmailer, domain.Invoi
 	return e, invoices, emailer, inv
 }
 
+// usageCollectFixture is collectFixture with a usage invoice, the one kind
+// credit pays.
+func usageCollectFixture() (*Engine, *mockInvoices, *fakeInvoiceEmailer, domain.Invoice) {
+	e, invoices, emailer, inv := collectFixture()
+	inv.BillingReason = domain.BillingReasonSubscriptionCycle
+	invoices.invoices[0] = inv
+	return e, invoices, emailer, inv
+}
+
 func autoChargePending(t *testing.T, invoices *mockInvoices, id string) bool {
 	t.Helper()
 	for _, iv := range invoices.invoices {
@@ -157,7 +166,8 @@ func TestCollectInvoice(t *testing.T) {
 	})
 
 	t.Run("draft → not collected", func(t *testing.T) {
-		e, invoices, notifier, inv := collectFixture()
+		// A usage draft, so the credit check below could fail.
+		e, invoices, notifier, inv := usageCollectFixture()
 		invoices.invoices[0].Status = domain.InvoiceDraft
 		invoices.invoices[0].TaxStatus = domain.InvoiceTaxPending
 		charger := &recordingCharger{}
@@ -192,7 +202,7 @@ func TestCollectInvoice(t *testing.T) {
 	})
 
 	t.Run("credits apply at the caller's anchor (cycle boundary), not now", func(t *testing.T) {
-		e, invoices, _, inv := collectFixture()
+		e, invoices, _, inv := usageCollectFixture()
 		applier := &anchorCreditApplier{inv: invoices}
 		e.credits = applier
 		boundary := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
@@ -204,30 +214,29 @@ func TestCollectInvoice(t *testing.T) {
 	})
 }
 
-// TestCollect_Credits pins ADR-088 on the one collector: credits are consumed
-// before any card charge, a fully covered invoice settles paid with no charge,
-// and an apply FAILURE never charges the pre-credit amount (trap R1).
+// TestCollect_Credits pins ADR-088, as amended on 2026-12-09, on the one
+// collector: an invoice the operator makes gets no credit and is charged the
+// whole amount; a usage invoice that credit covers settles paid with no
+// charge; and an apply failure leaves a usage invoice queued (trap R1).
 func TestCollect_Credits(t *testing.T) {
 	ctx := postgres.WithLivemode(context.Background(), false)
 
-	t.Run("partial credit → card charged exactly the remainder", func(t *testing.T) {
+	t.Run("an invoice the operator makes → no credit, card charged the whole amount", func(t *testing.T) {
 		e, invoices, _, inv := collectFixture()
 		e.paymentSetups = &fakePaymentSetups{ready: true, stripeCustomerID: "cus_stripe"}
 		charger := &recordingCharger{}
 		e.charger = charger
-		e.credits = &fakeCreditApplier{inv: invoices, applyCents: 2000}
+		applier := &fakeCreditApplier{inv: invoices, applyCents: 2000}
+		e.credits = applier
 
 		e.CollectInvoice(ctx, "t1", inv.ID, nil)
-		if len(charger.got) != 1 {
-			t.Fatalf("charges = %d, want 1", len(charger.got))
-		}
-		if charger.got[0].AmountDueCents != 3000 {
-			t.Errorf("charged = %d, want post-credit remainder 3000", charger.got[0].AmountDueCents)
+		if applier.calls != 0 || len(charger.got) != 1 || charger.got[0].AmountDueCents != 5000 {
+			t.Fatalf("credit applies %d, charges %v; want no credit and one charge of 5000", applier.calls, charger.got)
 		}
 	})
 
-	t.Run("full credit → settled paid, no charge", func(t *testing.T) {
-		e, invoices, notifier, inv := collectFixture()
+	t.Run("a usage invoice credit covers → settled paid, no charge", func(t *testing.T) {
+		e, invoices, notifier, inv := usageCollectFixture()
 		e.paymentSetups = &fakePaymentSetups{ready: true, stripeCustomerID: "cus_stripe"}
 		charger := &recordingCharger{}
 		e.charger = charger
@@ -246,8 +255,8 @@ func TestCollect_Credits(t *testing.T) {
 		}
 	})
 
-	t.Run("apply FAILS → card NEVER charged pre-credit, stays queued (R1)", func(t *testing.T) {
-		e, invoices, _, inv := collectFixture()
+	t.Run("a usage invoice whose apply FAILS → nothing charged, stays queued (R1)", func(t *testing.T) {
+		e, invoices, _, inv := usageCollectFixture()
 		e.paymentSetups = &fakePaymentSetups{ready: true, stripeCustomerID: "cus_stripe"}
 		charger := &recordingCharger{}
 		e.charger = charger

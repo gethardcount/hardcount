@@ -170,7 +170,7 @@ follows.
   period's usage, or when the plan ends or moves. It is paid from the customer's prepaid
   credit only: no card is charged for it, and what credit does not cover is
   taken from their next credit purchase. An invoice you make by hand, and a
-  top-up, can be charged to a card.
+  top-up, are paid in money, never from credit.
   [More](concepts/payments.md#usage-invoices)
 - **hosted invoice page**: A public web page for one issued invoice, or
   for a top-up waiting to be paid. It opens from a secret link, so the customer needs no login. It
@@ -195,7 +195,8 @@ follows.
   Examples: a prepaid commit, free promotional credit, or a goodwill
   credit. The balance is a ledger of
   grant, usage, expiry and adjustment entries. Each grant is a block that
-  invoices draw down when billed: promotional credit first, then the
+  usage invoices draw down when billed (credit pays no other invoice):
+  promotional credit first, then the
   soonest to expire, then the oldest. A draw-down updates the grant entry's
   used amount in place. A void puts drawn credit back on the grants it
   came from, with their expiry and kind. A share of an expired grant

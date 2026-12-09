@@ -26,7 +26,8 @@ type answersStore struct {
 	*memStore
 	getErr, claimErr error
 	settleErr        error // fails both zero-due settles
-	holdErr, reGet   error // fail the two reads after a refused claim
+	holdErr          error // fails the hold read after a refused claim
+	reGet            error // fails every invoice read after the claim
 	refuseClaim      bool
 	changedTo        *domain.Invoice // what another writer made of the invoice
 	claimed          bool
@@ -207,6 +208,7 @@ func TestCollect_FaultBeforeStripeIs503(t *testing.T) {
 		nothingDue   bool
 		processing   bool
 		covered      bool // credit covers the whole invoice
+		usage        bool // a usage invoice, the one kind credit pays
 		wantStatus   int
 		wantReleased int // how many times Collect released its hold
 	}{
@@ -214,15 +216,16 @@ func TestCollect_FaultBeforeStripeIs503(t *testing.T) {
 		{name: "the claim", store: answersStore{claimErr: fault}, wantStatus: 503},
 		{name: "the hold read after a refused claim", store: answersStore{refuseClaim: true, holdErr: fault}, wantStatus: 503},
 		{name: "the invoice read after a refused claim", store: answersStore{refuseClaim: true, reGet: fault}, wantStatus: 503},
-		{name: "the credit step", creditErr: fault, wantStatus: 503, wantReleased: 1},
+		{name: "the credit step", usage: true, creditErr: fault, wantStatus: 503, wantReleased: 1},
+		{name: "the invoice read after the claim", store: answersStore{reGet: fault}, wantStatus: 503, wantReleased: 1},
 		{name: "the payment setup read", setupErr: fault, wantStatus: 503, wantReleased: 1},
 		{name: "the refused-card read", refusalErr: fault, wantStatus: 503, wantReleased: 1},
 		{name: "the settle with nothing due", nothingDue: true, store: answersStore{settleErr: fault}, wantStatus: 503},
 		{name: "the hold read after a refused settle", nothingDue: true, processing: true, store: answersStore{holdErr: fault}, wantStatus: 503},
-		{name: "the settle of an invoice credit covered", covered: true, store: answersStore{settleErr: fault}, wantStatus: 503, wantReleased: 1},
+		{name: "the settle of an invoice credit covered", usage: true, covered: true, store: answersStore{settleErr: fault}, wantStatus: 503, wantReleased: 1},
 		{name: "a charge not sent", chargeErr: domain.ErrChargeNotSent, wantStatus: 503},
 		{name: "a missing invoice", store: answersStore{getErr: errs.ErrNotFound}, wantStatus: 404},
-		{name: "a wrong state at the settle", covered: true, store: answersStore{settleErr: errs.InvalidState("voided meanwhile")}, wantStatus: 409, wantReleased: 1},
+		{name: "a wrong state at the settle", usage: true, covered: true, store: answersStore{settleErr: errs.InvalidState("voided meanwhile")}, wantStatus: 409, wantReleased: 1},
 		{name: "the charger refuses the state", chargeErr: errs.InvalidState("voided meanwhile").WithCode("not_payable"), wantStatus: 409},
 		{name: "a charge that reached Stripe", chargeErr: fault, wantStatus: 500},
 	} {
@@ -234,6 +237,9 @@ func TestCollect_FaultBeforeStripeIs503(t *testing.T) {
 			}
 			if tc.processing {
 				seed.PaymentStatus = domain.PaymentProcessing
+			}
+			if tc.usage {
+				seed.BillingReason = domain.BillingReasonSubscriptionCycle
 			}
 			inv, err := mem.Create(context.Background(), "t1", seed)
 			if err != nil {

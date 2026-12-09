@@ -319,9 +319,9 @@ func TestFailedClose_ThenSuccess_DrawsTheGrantLiveAtThePeriodEnd(t *testing.T) {
 // commit, or a finalize with no nudge). The customer's grant expired an hour
 // ago and was not yet retired. A subscription_cycle invoice tests that expiry
 // at its issued_at, so it draws it; the usage entry is
-// still stamped at the collection instant (#1281). A manual invoice issued
-// at the same instant tests expiry when it is collected, and so does nothing
-// differently; nor does a cycle invoice issued after the grant expired.
+// still stamped at the collection instant (#1281). A cancel's final invoice
+// issued at the same instant tests expiry when it is collected, so it draws
+// nothing; nor does a cycle invoice issued after the grant expired.
 //
 // Fails before the fix: the sweep drew nothing, and $50.00 was left each.
 // Mutation: pass `at` instead of issued_at to the drain.
@@ -338,7 +338,7 @@ func TestSweepCollect_CycleInvoiceDrawsCreditLiveAtIssuedAt(t *testing.T) {
 		drawn  int64
 	}{
 		{"cycle", domain.BillingReasonSubscriptionCycle, now.Add(-3 * time.Hour), 2000},
-		{"manual", domain.BillingReasonManual, now.Add(-3 * time.Hour), 0},
+		{"cancel", domain.BillingReasonSubscriptionCancel, now.Add(-3 * time.Hour), 0},
 		{"cycle issued after the expiry", domain.BillingReasonSubscriptionCycle, now.Add(-30 * time.Minute), 0},
 	}
 	invIDs := make([]string, len(cases))
@@ -369,14 +369,7 @@ func TestSweepCollect_CycleInvoiceDrawsCreditLiveAtIssuedAt(t *testing.T) {
 		if inv.CreditsAppliedCents != tc.drawn {
 			t.Errorf("%s: credits applied = %d, want %d", tc.name, inv.CreditsAppliedCents, tc.drawn)
 		}
-		if tc.reason == domain.BillingReasonManual {
-			// An operator's invoice is charged to the card for the rest.
-			if got := x.charger.charges(inv.ID); !equalCharges(got, 5000) {
-				t.Errorf("%s: card charges = %v, want [5000]", tc.name, got)
-			}
-		} else {
-			x.leftDue(t, tc.name, inv, 5000-tc.drawn)
-		}
+		x.leftDue(t, tc.name, inv, 5000-tc.drawn)
 		if tc.drawn == 0 {
 			continue
 		}

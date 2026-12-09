@@ -82,11 +82,9 @@ Choose one for each invoice:
   `POST /v1/invoices/{id}/finalize`, then void this one. The total must be
   at or above Stripe's minimum, or Stripe refuses that invoice too.
 
-- **Pay it from credit.** If the customer has a credit balance, or you grant
-  one, **Collect payment** applies it and pays the invoice when it covers the
-  amount. With too little credit and a card on file, Collect asks Stripe
+- **Ask Stripe again.** With a card on file, **Collect payment** asks Stripe
   again: if Stripe still refuses, it answers `amount_below_minimum` and
-  nothing is charged. Any credit it applied stays applied.
+  nothing is charged. Credit does not pay an invoice you make.
 
 The hosted page has no Pay button for this invoice, so don't ask the
 customer to pay there. Pay comes back once Collect payment gets a different

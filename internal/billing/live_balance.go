@@ -56,8 +56,7 @@ func (e *Engine) SetLiveBalanceReaders(credits CreditBalanceReader, subs ActiveS
 // the credit that invoice can draw. The result lists the ledger's currencies,
 // those a usage invoice waits in, and that one, sorted.
 //
-// It leaves out these, so the figure can read high: tax, a hand-made invoice
-// not collected yet (its collection draws credit first), and a grant that
+// It leaves out these, so the figure can read high: tax, and a grant that
 // expires before the period closes (spendable now, but gone when the close
 // draws credit).
 //

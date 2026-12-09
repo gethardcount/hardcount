@@ -274,8 +274,8 @@ func TestExpireCredits_NoGrace_HoldIsTheOwedClose(t *testing.T) {
 
 // TestApplyToInvoice_PeriodInvoiceIssuedAtTheExpiryInstantDrawsTheGrant: a
 // period invoice issued exactly at the grant's expires_at draws the grant,
-// however late it is collected. A manual invoice collected after that
-// instant draws nothing (control).
+// however late it is collected. A cancel's final invoice, which tests expiry
+// when it is collected, draws nothing after that instant (control).
 //
 // Fails before the fix: the drain took only blocks with expires_at after the
 // draw instant. Mutation: put `expires_at > $3` back in drainPositiveBlocks.
@@ -290,7 +290,7 @@ func TestApplyToInvoice_PeriodInvoiceIssuedAtTheExpiryInstantDrawsTheGrant(t *te
 		drawn  int64
 	}{
 		{"cycle", domain.BillingReasonSubscriptionCycle, 2000},
-		{"manual", domain.BillingReasonManual, 0},
+		{"cancel", domain.BillingReasonSubscriptionCancel, 0},
 	}
 	for i, tc := range cases {
 		custID := cust.ID

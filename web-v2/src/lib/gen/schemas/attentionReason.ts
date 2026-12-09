@@ -111,9 +111,8 @@
  *   `provider_response`, names it. Nothing was charged, the invoice
  *   stays `finalized` with `payment_status` `pending`, it is not
  *   charged again automatically, and the customer is not emailed. Void it or record a
- *   payment. `POST /v1/invoices/{id}/collect` applies the customer's
- *   credit balance and marks the invoice paid if that covers it, and
- *   otherwise asks Stripe again. Stripe's answer can change (for a
+ *   payment. `POST /v1/invoices/{id}/collect` asks Stripe again.
+ *   Stripe's answer can change (for a
  *   converted charge the minimum is the settlement currency's), and a
  *   different answer ends this reason.
  * - `paid_from_credit`: a usage invoice (one a subscription's billing

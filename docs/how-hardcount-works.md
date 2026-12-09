@@ -86,12 +86,11 @@ usage and never refuses it
    the customer's credit.
 
 6. **A failed card payment waits for you.** An invoice you make by hand is
-   charged to the customer's saved card, after their credit. When that charge
+   charged to the customer's saved card; credit does not pay it. When that charge
    fails, Hardcount sends a `payment.failed` webhook and, once email is set
    up, emails the customer. Nothing charges the invoice again on its own.
-   **Collect payment** on the invoice's page charges the card again, first
-   using any credit the customer got since; you can also record a payment
-   made another way, or void the invoice.
+   **Collect payment** on the invoice's page charges the card again; you can
+   also record a payment made another way, or void the invoice.
 
    **You see:** a line on **Home** for the open invoices with a failed
    payment. The invoice's page says what failed and what to do.

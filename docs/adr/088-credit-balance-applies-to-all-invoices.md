@@ -1,6 +1,6 @@
 # ADR-088: Customer credit balance applies to every invoice when it is collected, card charged the remainder
 
-**Status:** Accepted (2026-07-11; amended 2026-10-08, 2026-10-19; amended 2026-11-30: no threshold invoice is made, see the [amendment](#amendment-2026-11-30-no-threshold-invoice); amended 2026-12-07: no card is charged for a usage invoice, see the [amendment](#amendment-2026-12-07-a-usage-invoice-is-paid-from-credit-only))
+**Status:** Accepted (2026-07-11; amended 2026-10-08, 2026-10-19; amended 2026-11-30: no threshold invoice is made, see the [amendment](#amendment-2026-11-30-no-threshold-invoice); amended 2026-12-07: no card is charged for a usage invoice, see the [amendment](#amendment-2026-12-07-a-usage-invoice-is-paid-from-credit-only); amended 2026-12-09: credit pays usage invoices only, see the [amendment](#amendment-2026-12-09-credit-pays-usage-invoices-only))
 **Context:** ADR-087 recorded credit-apply presence as a per-site product
 decision (census D2, trap R1) rather than a refactor side-effect. This ADR is
 that decision, grounded in a 103-agent adversarially-verified survey of
@@ -8,6 +8,8 @@ primary vendor docs (Stripe, Chargebee, Lago, Orb, Metronome — all claims
 3-0 verified, 2026-07-11).
 
 ## Summary
+
+**Amended 2026-12-09:** credit pays only a usage invoice. An invoice the operator makes, and a top-up, are paid in money ([amendment](#amendment-2026-12-09-credit-pays-usage-invoices-only)). The text below, which applies credit to every invoice, is kept as the record of what was decided.
 
 **Amended 2026-12-07:** a usage invoice is paid from credit only: what credit leaves is not charged to a card ([amendment](#amendment-2026-12-07-a-usage-invoice-is-paid-from-credit-only)).
 
@@ -167,6 +169,41 @@ next credit purchase pays it, and the gate and the live balance count it
 against their credit until then. The collector emails the customer the
 invoice once, **Collect payment** answers `409` `paid_from_credit`, and the
 hosted page offers no **Pay**. An invoice the operator makes, and a top-up,
-keep this ADR's rule: credit first, then the card for the rest. Migration
+keep this ADR's rule: credit first, then the card for the rest
+(*superseded 2026-12-09: credit pays neither, see
+[the amendment](#amendment-2026-12-09-credit-pays-usage-invoices-only)*). Migration
 00279 put each open usage invoice back in the queue, and stops while a card
 payment on one waits for Stripe's answer.
+
+## Amendment 2026-12-09: credit pays usage invoices only
+
+Credit pays only a usage invoice (`domain.Invoice.PaidFromCreditOnly`). An
+invoice the operator makes, and a top-up, are paid in money: by card, on the
+hosted page, or with a recorded payment. The collector applies no credit to
+one. **Collect payment** charges the card for the whole amount, or answers
+`409` `no_payment_method` when there is no card. Both read the kind before
+they lock the invoice, which is safe because it never changes after the
+invoice is created. `ApplyToInvoiceAtomic` refuses any other kind under the
+invoice's row lock (`errs.ErrInvalidState`), so a caller that applied credit
+to one would fail, not pay it. Only a top-up holds a commit line, so the
+refusal also covers the store's old rule that a commit invoice takes no
+credit, which is removed.
+
+**Why.** This ADR followed Stripe's customer balance, which pays every
+invoice, one-off invoices included. Hardcount's credit is not that balance.
+A customer buys it with a top-up to spend on usage, like Lago's wallet and
+Stripe's billing credits, and both of those leave one-off invoices out.
+Lago excludes them with no override (see Industry evidence). Stripe says
+"You can only apply credit grants to subscription items that use metered
+prices and report usage through Meters". Its list of what they never pay
+includes "One-off invoices that weren't created by a subscription"
+(docs.stripe.com/billing/subscriptions/usage-based/billing-credits, read
+2026-12-09). Since the 2026-12-07 amendment, credit is the only way Hardcount
+collects a usage invoice, so credit spent on an operator's invoice would be taken
+from the customer's usage. The support question that
+[the split call](#why-apply-at-manual-invoices-too-the-split-call) feared,
+"why didn't my credit apply?", now has a one-line answer: credit pays usage.
+
+No migration: credit already applied to an operator's invoice stays applied.
+The [upgrade notes](../upgrades.md#credit-pays-usage-invoices-only) list
+each unpaid one whose customer holds credit.
