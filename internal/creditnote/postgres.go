@@ -517,7 +517,7 @@ func (s *PostgresStore) BeginTx(ctx context.Context, tenantID string) (*sql.Tx, 
 // this call won. The compare-and-swap is NOT committed here, so the caller
 // folds the status flip and its other writes into one commit. Exactly one
 // caller gets won=true.
-func (s *PostgresStore) TransitionStatusTx(ctx context.Context, tx *sql.Tx, tenantID, id string, from, to domain.CreditNoteStatus) (bool, error) {
+func (s *PostgresStore) TransitionStatusTx(ctx context.Context, tx *sql.Tx, tenantID, id string, from, to domain.CreditNoteStatus, reverseTax bool) (bool, error) {
 	now := clock.Now(ctx)
 	var issuedAt, voidedAt *time.Time
 	if to == domain.CreditNoteIssued {
@@ -543,13 +543,14 @@ func (s *PostgresStore) TransitionStatusTx(ctx context.Context, tx *sql.Tx, tena
 	// write) left an issued note that nothing listed. The marker is cleared
 	// by the write that stores the reversal (SetTaxTransaction). It is set
 	// even when the invoice's own tax transaction has not been recorded yet:
-	// the sweep lists the note once it has.
+	// the sweep lists the note once it has. It is never set when reverseTax
+	// is false: a lost dispute's note reverses no tax (TakeBackForLostDisputeTx).
 	var customerID string
 	err := tx.QueryRowContext(ctx, `
 		UPDATE credit_notes SET status=$1, issued_at=COALESCE($2, issued_at),
 			voided_at=COALESCE($3, voided_at), updated_at=$4,
 			tax_reversal_pending = CASE WHEN $7 THEN (
-				total_cents > 0 AND EXISTS (
+				$8 AND total_cents > 0 AND EXISTS (
 					SELECT 1 FROM invoices i
 					WHERE i.id = credit_notes.invoice_id
 					  AND i.tenant_id = credit_notes.tenant_id
@@ -560,7 +561,7 @@ func (s *PostgresStore) TransitionStatusTx(ctx context.Context, tx *sql.Tx, tena
 		WHERE id=$5 AND status=$6
 		RETURNING customer_id`,
 		to, postgres.NullableTime(issuedAt), postgres.NullableTime(voidedAt), now, id, from,
-		to == domain.CreditNoteIssued).Scan(&customerID)
+		to == domain.CreditNoteIssued, reverseTax).Scan(&customerID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

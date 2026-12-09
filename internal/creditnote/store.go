@@ -66,8 +66,9 @@ type Store interface {
 	// TransitionStatusTx is a compare-and-swap status flip on the caller's
 	// coordinator tx: it succeeds (won=true) only if the credit note is
 	// currently in `from`, and commits with the note's insert and its other
-	// writes.
-	TransitionStatusTx(ctx context.Context, tx *sql.Tx, tenantID, id string, from, to domain.CreditNoteStatus) (bool, error)
+	// writes. reverseTax false issues the note without marking it as owing a
+	// tax reversal: a lost dispute's note, which reverses no tax.
+	TransitionStatusTx(ctx context.Context, tx *sql.Tx, tenantID, id string, from, to domain.CreditNoteStatus, reverseTax bool) (bool, error)
 	UpdateRefundStatus(ctx context.Context, tenantID, id string, status domain.RefundStatus, stripeRefundID string) error
 	// UpdateRefundStatusAudited is UpdateRefundStatus with the ADR-090 in-tx
 	// emission for the operator refund RETRY: `prior` is read under the row

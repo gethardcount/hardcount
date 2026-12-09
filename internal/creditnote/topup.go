@@ -155,8 +155,9 @@ func (s *Service) issueNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, 
 // the linked create).
 func (s *Service) issueCreatedTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, cn domain.CreditNote) (domain.CreditNote, error) {
 	// Trivially won on a row this transaction created, but the one writer of
-	// issued, and it stamps issued_at.
-	won, err := s.store.TransitionStatusTx(ctx, tx, tenantID, cn.ID, domain.CreditNoteDraft, domain.CreditNoteIssued)
+	// issued, and it stamps issued_at. A bank's return is issued with no tax
+	// reversal owed (TakeBackForLostDisputeTx).
+	won, err := s.store.TransitionStatusTx(ctx, tx, tenantID, cn.ID, domain.CreditNoteDraft, domain.CreditNoteIssued, !cn.ReturnedByBank)
 	if err != nil {
 		return domain.CreditNote{}, fmt.Errorf("issue credit note %s: %w", cn.CreditNoteNumber, err)
 	}
@@ -285,6 +286,11 @@ var errNothingToRecord = errors.New("the payment's credit notes already return a
 // note's id, or "" when the documents have no room left. The caller holds the
 // invoice row and the dispute row, and read unbilledCents (UnbilledUsageCents)
 // before its transaction.
+//
+// The note has no tax and is issued with no tax reversal owed, so the tax on
+// the payment stays reported, as Stripe does (ADR-080's 2026-12-09
+// amendment): "Stripe won't: ... Automatically create a tax reversal for
+// disputes" (docs.stripe.com/tax/payment-intent/simplified).
 func (s *Service) TakeBackForLostDisputeTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, d domain.InvoiceDispute, unbilledCents int64) (string, error) {
 	if s.credits == nil || s.numbers == nil {
 		return "", fmt.Errorf("recording a lost dispute on a top-up is not wired: it needs the credit granter and the number generator")
@@ -312,7 +318,7 @@ func (s *Service) TakeBackForLostDisputeTx(ctx context.Context, tx *sql.Tx, tena
 			CustomerID:           inv.CustomerID,
 			Status:               domain.CreditNoteDraft,
 			Reason:               disputeLossReason,
-			SubtotalCents:        total, // a top-up carries no tax
+			SubtotalCents:        total,
 			TotalCents:           total,
 			OutOfBandAmountCents: total,
 			CommitRetiredCents:   hold.takesBackFor(total, room),

@@ -416,7 +416,7 @@ func (s *Service) createLinkedTx(ctx context.Context, tx *sql.Tx, tenantID strin
 		if linkRow, err = s.linkUnderLockTx(ctx, lockTx, inv.ID, input.linked, existingCNs); err != nil {
 			return domain.CreditNote{}, err
 		}
-		existingTotal, existingTaxReversed, err := noteSums(inv.ID, existingCNs)
+		existingTotal, _, err := noteSums(inv.ID, existingCNs)
 		if err != nil {
 			return domain.CreditNote{}, err
 		}
@@ -428,7 +428,7 @@ func (s *Service) createLinkedTx(ctx context.Context, tx *sql.Tx, tenantID strin
 		if err != nil {
 			return domain.CreditNote{}, err
 		}
-		cn, err := buildCreditNote(input, inv, subtotal, existingTotal, existingTaxReversed, card)
+		cn, err := buildCreditNote(input, inv, subtotal, existingCNs, card)
 		if err != nil {
 			return domain.CreditNote{}, err
 		}
@@ -654,44 +654,12 @@ func (s *Service) reversePendingTax(ctx context.Context, cn domain.CreditNote) e
 // buildCreditNote runs the tax breakout, the three-channel allocation and the
 // card refund cap for a note that records a refund made in Stripe, returning
 // the credit note to insert, not numbered yet. Called under the invoice's
-// credit-note lock with the lock-stable sums of the notes already on the
-// invoice; card is the invoice's cardRoom read under the same lock.
-func buildCreditNote(input CreateInput, inv domain.Invoice, subtotal, existingTotal, existingTaxReversed int64, card cardRoom) (domain.CreditNote, error) {
-	// Break out proportional tax from the gross subtotal. The invoice's
-	// tax_amount / total_amount ratio tells us what fraction of the gross
-	// was tax; apply the same ratio to the CN's gross subtotal so a
-	// partial credit reverses the same fraction of tax the invoice
-	// originally collected. Zero-tax invoices (tax_amount==0 or no
-	// provider) produce zero tax on the CN, preserving legacy behaviour.
-	//
-	// Cumulative residual true-up (2026-05-25). This is a SEQUENTIAL/temporal
-	// reconciliation, distinct from the per-line apportionment in ADR-046:
-	// integer-division proportional tax accumulates floor() residuals across
-	// multiple CNs issued over time, so the sum of per-CN tax can fall short
-	// of the invoice tax by up to (N−1) cents. Because the CNs are issued one
-	// at a time (not distributed across peer lines at once), the correct fix
-	// is a true-up on the LAST event: the CN that EXHAUSTS the invoice
-	// (cumulative CN total reaches the invoice total) absorbs the residual so
-	// the cumulative tax reversed equals the original tax exactly. Non-
-	// exhausting CNs use the pure proportional formula. The persisted
-	// `tax_amount_cents` on the CN drives both the dashboard display and the
-	// upstream Stripe Tax reversal Reference shape, so both surfaces converge
-	// on the same total.
-	var taxAmount, netSubtotal int64
-	netSubtotal = subtotal
-	if inv.TotalAmountCents > 0 && inv.TaxAmountCents > 0 {
-		if subtotal == inv.TotalAmountCents-existingTotal {
-			// This CN exhausts the invoice — absorb the residual.
-			taxAmount = inv.TaxAmountCents - existingTaxReversed
-		} else {
-			// tax × subtotal can exceed int64 on a large invoice; big.Int
-			// division truncates exactly as int64 "/" did, without the wrap.
-			taxAmount = new(big.Int).Quo(
-				new(big.Int).Mul(big.NewInt(inv.TaxAmountCents), big.NewInt(subtotal)),
-				big.NewInt(inv.TotalAmountCents),
-			).Int64()
-		}
-		netSubtotal = subtotal - taxAmount
+// credit-note lock with the notes already on the invoice; card is the
+// invoice's cardRoom read under the same lock.
+func buildCreditNote(input CreateInput, inv domain.Invoice, subtotal int64, existing []domain.CreditNote, card cardRoom) (domain.CreditNote, error) {
+	netSubtotal, taxAmount, err := splitNoteTax(inv, subtotal, existing)
+	if err != nil {
+		return domain.CreditNote{}, err
 	}
 
 	// Allocation (ADR-038, amended 2026-12-07). Every note now records a
@@ -743,6 +711,47 @@ func buildCreditNote(input CreateInput, inv domain.Invoice, subtotal, existingTo
 		Currency:             inv.Currency,
 		RefundStatus:         domain.RefundNone,
 	}, nil
+}
+
+// splitNoteTax splits the total of a note that gives back part of inv's sale
+// into net and tax at the invoice's tax-to-total ratio, rounded down. The
+// note that returns the rest of the invoice takes the rest of the tax, so the
+// notes reverse exactly the tax the invoice collected. After a lost dispute's
+// note, each note takes its share rounded down instead: that note reverses no
+// tax (TakeBackForLostDisputeTx), and taking the rest would reverse its share
+// too (ADR-080's 2026-12-09 amendment). An invoice with no tax gives no tax.
+// existing is the notes already on the invoice, read under its credit-note
+// lock.
+func splitNoteTax(inv domain.Invoice, total int64, existing []domain.CreditNote) (net, tax int64, err error) {
+	if inv.TotalAmountCents <= 0 || inv.TaxAmountCents <= 0 {
+		return total, 0, nil
+	}
+	existingTotal, existingTax, err := noteSums(inv.ID, existing)
+	if err != nil {
+		return 0, 0, err
+	}
+	if total == inv.TotalAmountCents-existingTotal && !hasBankReturn(existing) {
+		tax = inv.TaxAmountCents - existingTax
+	} else {
+		// tax × total can exceed int64 on a large invoice; big.Int division
+		// truncates as int64 "/" does, without the wrap.
+		tax = new(big.Int).Quo(
+			new(big.Int).Mul(big.NewInt(inv.TaxAmountCents), big.NewInt(total)),
+			big.NewInt(inv.TotalAmountCents),
+		).Int64()
+	}
+	return total - tax, tax, nil
+}
+
+// hasBankReturn reports whether any of notes records a dispute the
+// customer's bank won.
+func hasBankReturn(notes []domain.CreditNote) bool {
+	for _, cn := range notes {
+		if cn.ReturnedByBank {
+			return true
+		}
+	}
+	return false
 }
 
 // CommitReliefInput is the operator request for a paid-commit refund
@@ -866,7 +875,7 @@ func (s *Service) CreateAndIssueCommitRelief(ctx context.Context, tenantID strin
 			return domain.CreditNote{}, nil, err
 		}
 		grantID = plan.hold.GrantID
-		return reliefNote(inv, input.Reason, plan.taken, plan.x, refund, oob)
+		return reliefNote(inv, existing, input.Reason, plan.taken, plan.x, refund, oob)
 	})
 	if err != nil {
 		return domain.CreditNote{}, err
@@ -929,10 +938,10 @@ func (s *Service) reliefPrecheck(ctx context.Context, tenantID string, input Com
 	case inv.Status != domain.InvoicePaid || inv.PaymentStatus != domain.PaymentSucceeded:
 		return ctx, domain.Invoice{}, 0, errs.InvalidState("This top-up is not paid, so it granted no credit to refund; withdraw it if it is no longer wanted.")
 	}
-	// A top-up's total is above zero (its line's price and quantity are) and
-	// carries no tax: createTopup writes none, finalize refuses a top-up and
-	// tax retry finds no calculation to refresh. So its total is what was paid
-	// for the credit, and the note reverses no tax.
+	// A top-up's total is above zero (its line's price and quantity are), and it
+	// is what was paid for the credit, tax included: relief's cash follows it,
+	// and the note carries the top-up's tax on what it returns (splitNoteTax).
+	// No top-up carries tax yet, so today that tax is 0.
 	unbilled, err := s.UnbilledUsageCents(ctx, tenantID, inv)
 	if err != nil {
 		return ctx, domain.Invoice{}, 0, fmt.Errorf("read unbilled usage for commit relief: %w", err)
@@ -1222,18 +1231,25 @@ func reliefSplit(input CommitReliefInput, inv domain.Invoice, x int64, card card
 
 // reliefNote is the note a relief writes, not numbered yet: r credit taken
 // back for x cash, refund of it to the card and oob paid back another way.
-// It reverses no tax (a top-up carries none): its subtotal is its total.
-func reliefNote(inv domain.Invoice, reason string, r, x, refund, oob int64) (domain.CreditNote, []domain.CreditNoteLineItem, error) {
+// x is net plus the top-up's tax on it (splitNoteTax), since the top-up's
+// price per credit includes its tax. existing is the notes already on the
+// top-up.
+func reliefNote(inv domain.Invoice, existing []domain.CreditNote, reason string, r, x, refund, oob int64) (domain.CreditNote, []domain.CreditNoteLineItem, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		reason = reliefReason
+	}
+	net, tax, err := splitNoteTax(inv, x, existing)
+	if err != nil {
+		return domain.CreditNote{}, nil, err
 	}
 	header := domain.CreditNote{
 		InvoiceID:            inv.ID,
 		CustomerID:           inv.CustomerID,
 		Status:               domain.CreditNoteDraft, // issued by issueNoteTx, same tx
 		Reason:               reason,
-		SubtotalCents:        x,
+		SubtotalCents:        net,
+		TaxAmountCents:       tax,
 		TotalCents:           x,
 		RefundAmountCents:    refund,
 		OutOfBandAmountCents: oob,
@@ -1525,7 +1541,8 @@ func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID, id str
 	// #310 itself cannot recover this — it scans voided/uncollectible invoices,
 	// while a CN reversal lands on a finalized/paid invoice and stamps
 	// credit_notes.tax_transaction_id, structurally invisible to that sweep.
-	if s.taxRev != nil && inv.TaxTransactionID != "" && cn.TaxTransactionID == "" && cn.TotalCents > 0 {
+	// A lost dispute's note reverses no tax (TakeBackForLostDisputeTx).
+	if s.taxRev != nil && inv.TaxTransactionID != "" && cn.TaxTransactionID == "" && cn.TotalCents > 0 && !cn.ReturnedByBank {
 		res, err := s.taxRev.ReverseTax(ctx, tenantID, tax.ReversalRequest{
 			OriginalTransactionID: inv.TaxTransactionID,
 			CreditNoteID:          cn.ID,

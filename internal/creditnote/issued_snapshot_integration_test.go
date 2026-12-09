@@ -89,7 +89,7 @@ func TestCreditNotePDF_IssuedKeepsIssueTimeParties(t *testing.T) {
 	if err != nil {
 		t.Fatalf("begin: %v", err)
 	}
-	if won, err := store.TransitionStatusTx(ctx, tx, tenantID, viaTx.ID, domain.CreditNoteDraft, domain.CreditNoteIssued); err != nil || !won {
+	if won, err := store.TransitionStatusTx(ctx, tx, tenantID, viaTx.ID, domain.CreditNoteDraft, domain.CreditNoteIssued, true); err != nil || !won {
 		t.Fatalf("issue via TransitionStatusTx: won=%v err=%v", won, err)
 	}
 	if err := tx.Commit(); err != nil {

@@ -1,7 +1,7 @@
 # ADR-080: Paid-commit credit-note relief (ADR-078 phase 2)
 
 Date: 2026-07-06
-Status: Accepted (amended 2026-11-30: a threshold invoice no longer blocks relief, see the [amendment](#amendment-2026-11-30-only-a-period-invoice-blocks-relief))
+Status: Accepted. Amended 2026-11-30: a threshold invoice no longer blocks relief ([amendment](#amendment-2026-11-30-only-a-period-invoice-blocks-relief)). Amended 2026-12-09: tax on a top-up's notes ([amendment](#amendment-2026-12-09-tax-on-a-top-ups-notes)).
 Supplements: ADR-078 (prepaid commits phase 1), ADR-061 (atomic CN issue)
 Design basis: docs/dev/design/commit-cn-relief.md (3-lens divergent panel +
 adversarial judge; the cap arithmetic was mechanically verified against
@@ -9,7 +9,7 @@ adversarial judge; the cap arithmetic was mechanically verified against
 
 ## Summary
 
-A paid prepaid-commit invoice (credits bought up front, sometimes at a discount) can be refunded partly or fully with a relief credit note: a `commit_relief` block on `POST /v1/credit-notes`. The operator names how many credits to retire, and the cash follows the price paid per credit, so a $9,000 commit worth $10,000 refunds $5,400 for $6,000 unused. One function, `topupNoteCash`, computes that cash cumulatively, so any series of partial refunds adds up to no more than was paid. The note is created and issued, and the credits retired, in one transaction; only the Stripe refund and the tax reversal run after commit, with retry. Status: active; ordinary credit notes on a commit invoice are refused and point to relief, and relief never pays into the credit balance. Amended 2026-11-25: relief takes only unused credit, is refused on a disputed payment, and its card cap counts refunds made in Stripe. Amended again 2026-11-25: money returned outside Hardcount (a refund made in Stripe, a lost dispute) is a credit note that takes back the credit it paid for, and relief refunds no more than the payment's documents leave.
+A paid prepaid-commit invoice (credits bought up front, sometimes at a discount) can be refunded partly or fully with a relief credit note: a `commit_relief` block on `POST /v1/credit-notes`. The operator names how many credits to retire, and the cash follows the price paid per credit, so a $9,000 commit worth $10,000 refunds $5,400 for $6,000 unused. One function, `topupNoteCash`, computes that cash cumulatively, so any series of partial refunds adds up to no more than was paid. The note is created and issued, and the credits retired, in one transaction; only the Stripe refund and the tax reversal run after commit, with retry. Status: active; ordinary credit notes on a commit invoice are refused and point to relief, and relief never pays into the credit balance. Amended 2026-11-25: relief takes only unused credit, is refused on a disputed payment, and its card cap counts refunds made in Stripe. Amended again 2026-11-25: money returned outside Hardcount (a refund made in Stripe, a lost dispute) is a credit note that takes back the credit it paid for, and relief refunds no more than the payment's documents leave. Amended 2026-12-09: relief and a refund made in Stripe carry the top-up's tax on what they return; a lost dispute reverses no tax.
 
 ## Context
 
@@ -228,3 +228,40 @@ now draws as of its issue
 ([ADR-071 amendment](071-credit-expiry-retires-the-block.md#amendment-2026-11-30-a-threshold-invoice-does-not-draw-as-of-its-issue)).
 So only such an invoice refuses relief. A `threshold` invoice still in your
 records does not.
+
+## Amendment 2026-12-09: tax on a top-up's notes
+
+A top-up carries no tax today. Once one does, its notes say how much of what
+they return is tax.
+
+- **Relief and a refund made in Stripe** give back part of the sale. Their
+  total is split into net and tax at the top-up's tax-to-total ratio, rounded
+  down (`splitNoteTax`). The note that returns the rest of the top-up takes
+  the rest of its tax, so the notes reverse exactly the tax collected.
+  - Relief of $40 of credit on a $120 top-up ($100 + $20 tax) writes
+    $40 + $8 = $48, and the reversal sends $48 to Stripe.
+  - The refund recorder split tax this way before. Relief wrote none.
+- **A lost dispute reverses no tax.** Its note's subtotal is its total, its
+  tax is 0, and it is issued without a tax reversal owed.
+  - Stripe does the same: "Stripe won't: ... Automatically create a tax
+    reversal for disputes" (docs.stripe.com/tax/payment-intent/simplified).
+    "Disputes that are upheld by the cardholder's bank. Stripe Tax doesn't
+    decrease the balance of the collected total tax" (docs.stripe.com/tax/reports).
+  - The tax on the payment stays reported. That errs toward reporting too
+    much tax, never too little, and the operator's accountant adjusts for
+    the loss.
+- **After a bank's return, no note takes the rest of the tax.** The rest
+  would move the bank's share of the tax onto a later note. Each later note
+  takes its share rounded down, which never reverses more than the top-up's
+  tax less the bank's share. A few cents may stay unreversed.
+
+**Upgrading.** A top-up made from a v0.10.0 invoice (migration 00251) can
+carry a Stripe Tax transaction with no tax on it. Before this change, a lost
+dispute on one was reversed at Stripe, which lowered the sales Stripe
+reports; now it is not. A lost dispute's note issued before the upgrade and
+still owing its reversal keeps the mark, and the sweep still makes it.
+
+**Rejected: reversing only the tax on the credit a lost dispute takes back.**
+A note's total must be the money returned, and its subtotal plus tax must
+equal its total. The part that pays for credit already used would need a new
+column, a changed identity and a new field on every credit note.

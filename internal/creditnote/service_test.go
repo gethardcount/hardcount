@@ -382,8 +382,14 @@ func (m *memStore) BeginTx(_ context.Context, _ string) (*sql.Tx, error) {
 	return nil, nil
 }
 
-func (m *memStore) TransitionStatusTx(ctx context.Context, _ *sql.Tx, tenantID, id string, from, to domain.CreditNoteStatus) (bool, error) {
-	return m.transition(ctx, tenantID, id, from, to)
+func (m *memStore) TransitionStatusTx(ctx context.Context, _ *sql.Tx, tenantID, id string, from, to domain.CreditNoteStatus, reverseTax bool) (bool, error) {
+	won, err := m.transition(ctx, tenantID, id, from, to)
+	if won && to == domain.CreditNoteIssued && !reverseTax {
+		cn := m.notes[id]
+		cn.TaxReversalPending = false
+		m.notes[id] = cn
+	}
+	return won, err
 }
 
 func (m *memStore) SetTaxReversalPending(_ context.Context, tenantID, id string, pending bool) error {
