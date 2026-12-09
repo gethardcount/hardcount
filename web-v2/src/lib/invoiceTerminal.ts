@@ -71,6 +71,7 @@ export interface InvoiceMoneyInput {
   status?: string | null
   billing_reason?: string
   payment_status?: string
+  tax_status?: string
   amount_due_cents: number
   amount_paid_cents?: number
   credits_applied_cents?: number
