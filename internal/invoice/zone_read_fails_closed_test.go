@@ -2,7 +2,6 @@ package invoice
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"testing"
 	"time"
@@ -138,7 +137,7 @@ func TestFinalize_ZonedDraft_DueInItsOwnZone_WithoutReadingSettings(t *testing.T
 // countingTaxes counts the tax computations a finalize asks for.
 type countingTaxes struct{ computed int }
 
-func (c *countingTaxes) RetryTaxForInvoice(context.Context, string, string, func(context.Context, *sql.Tx, domain.Invoice) error) (domain.Invoice, error) {
+func (c *countingTaxes) RetryTaxForInvoice(context.Context, string, string) (domain.Invoice, error) {
 	return domain.Invoice{}, errors.New("not used")
 }
 

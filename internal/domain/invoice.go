@@ -573,10 +573,7 @@ type InvoiceTaxRetryUpdate struct {
 	// now". A future time keeps the row out of the worker's scan until the
 	// backoff window ends. It is set per the exponential schedule in
 	// internal/billing/tax_retry.go while Status stays pending, and cleared
-	// (nil) when the status moves to ok or exempt. Auto-finalize on a clean
-	// tax outcome rides on this update's transaction (UpdateTaxAtomic's
-	// then; see ADR-017), through the same finalize hook and steps after the
-	// commit as a manual Finalize.
+	// (nil) when the status moves to ok or exempt.
 	//
 	// This update writes the column only on a draft. On a finalized invoice
 	// the same column is the next attempt of a failed tax commit or tax

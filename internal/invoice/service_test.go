@@ -385,32 +385,23 @@ type stubTaxRetrier struct {
 // RetryTaxForInvoice resolves the tax and runs then as the store would, on
 // the write's "transaction": a then error puts the row back as it was and is
 // returned.
-func (s *stubTaxRetrier) RetryTaxForInvoice(ctx context.Context, tenantID, invoiceID string,
-	then func(ctx context.Context, tx *sql.Tx, taxed domain.Invoice) error,
-) (domain.Invoice, error) {
+func (s *stubTaxRetrier) RetryTaxForInvoice(_ context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
 	s.calls++
 	s.calledOn = append(s.calledOn, invoiceID)
 	inv, ok := s.store.invoices[invoiceID]
 	if !ok || inv.TenantID != tenantID {
 		return domain.Invoice{}, errs.ErrNotFound
 	}
-	before := inv
 	inv.TaxStatus = domain.InvoiceTaxOK
 	inv.TaxPendingReason = ""
 	inv.TaxErrorCode = ""
 	s.store.invoices[invoiceID] = inv
-	if then != nil {
-		if err := then(ctx, nil, inv); err != nil {
-			s.store.invoices[invoiceID] = before
-			return domain.Invoice{}, err
-		}
-	}
-	return s.store.invoices[invoiceID], nil
+	return inv, nil
 }
 
 // ComputeTaxForInvoice mirrors the finalize-time compute: resolve tax to ok
 // on a draft regardless of incoming tax_status. The stub leaves the amount
-// untouched (the real engine runs ApplyTaxToLineItems); tests that assert on
+// untouched (the real engine runs applyTax); tests that assert on
 // computed tax amounts use the real engine via integration coverage.
 func (s *stubTaxRetrier) ComputeTaxForInvoice(_ context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
 	inv, ok := s.store.invoices[invoiceID]
@@ -1460,10 +1451,6 @@ type recordingTaxCommitter struct {
 // The fake's check always passes — expiry behavior is pinned by the
 // engine's own tests plus TestFinalize_ExpiredTaxCalculationBlocks, which
 // uses a fake that returns the expiry error.
-func (r *recordingTaxCommitter) CheckTaxCalculationUsable(context.Context, string, string, string) error {
-	return nil
-}
-
 func (r *recordingTaxCommitter) CommitTax(ctx context.Context, _, invoiceID, _ string) error {
 	r.at = append(r.at, clock.Now(ctx))
 	r.calls = append(r.calls, invoiceID)
@@ -1565,157 +1552,12 @@ type instantSeeingRetrier struct {
 	at map[string]time.Time
 }
 
-func (r *instantSeeingRetrier) RetryTaxForInvoice(ctx context.Context, tenantID, invoiceID string,
-	then func(ctx context.Context, tx *sql.Tx, taxed domain.Invoice) error,
-) (domain.Invoice, error) {
+func (r *instantSeeingRetrier) RetryTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
 	if r.at == nil {
 		r.at = map[string]time.Time{}
 	}
 	r.at[invoiceID], _ = clock.EffectiveNow(ctx)
-	return r.stubTaxRetrier.RetryTaxForInvoice(ctx, tenantID, invoiceID, then)
-}
-
-// TestRetryTax_AutoFinalize_QueuesForCollection pins the handoff between the
-// tax reconciler and the auto-charge sweep. RetryTax auto-finalizes an engine
-// invoice the moment tax resolves — but finalizing is not collecting: nothing
-// applies credit or emails the customer. The ONLY thing
-// that re-drives collection afterwards is auto_charge_pending, which is what
-// the sweep lists on (ListAutoChargePending).
-//
-// Without the flag the charge sweeps skip it (flag false), and it sits
-// finalized and owed until an operator notices the banner —
-// the same silent-overdue sink already fixed for the manual-finalize path.
-func TestRetryTax_AutoFinalize_QueuesForCollection(t *testing.T) {
-	store := newMemStore()
-	now := time.Now().UTC()
-
-	store.invoices["inv_stuck"] = domain.Invoice{
-		ID: "inv_stuck", TenantID: "t1", CustomerID: "cus_a",
-		Status: domain.InvoiceDraft, PaymentStatus: domain.PaymentPending,
-		TaxFacts: domain.TaxFacts{
-			TaxStatus: domain.InvoiceTaxPending, TaxErrorCode: "provider_outage",
-		},
-		BillingReason:    "subscription_cycle",
-		Currency:         "USD",
-		TotalAmountCents: 5000,
-		AmountDueCents:   5000,
-		CreatedAt:        now,
-	}
-
-	svc := NewService(store, nil, newMemNumberer())
-	svc.SetTaxRetrier(&stubTaxRetrier{store: store})
-
-	out, err := svc.RetryTax(context.Background(), "t1", "inv_stuck")
-	if err != nil {
-		t.Fatalf("RetryTax: %v", err)
-	}
-	if out.Status != domain.InvoiceFinalized {
-		t.Fatalf("status = %s, want finalized (the auto-finalize precondition)", out.Status)
-	}
-	if out.AmountDueCents <= 0 {
-		t.Fatalf("amount_due = %d, want > 0 (the zero-due arm settles paid instead)", out.AmountDueCents)
-	}
-
-	stored := store.invoices["inv_stuck"]
-	if !stored.AutoChargePending {
-		t.Error("auto_charge_pending = false after auto-finalize: no sweep will ever collect this invoice")
-	}
-}
-
-// expiredTaxCommitter is a TaxCommitter whose pre-check reports the calc as
-// expired — the shape the engine returns for a build-time calculation older
-// than the provider's 24h TTL.
-type expiredTaxCommitter struct {
-	commits int
-}
-
-func (f *expiredTaxCommitter) CheckTaxCalculationUsable(context.Context, string, string, string) error {
-	return errs.InvalidState("tax calculation expired (age 25h0m, max 23h0m) — retry tax to refresh, then finalize").
-		WithCode("tax_calculation_expired")
-}
-
-func (f *expiredTaxCommitter) CommitTax(context.Context, string, string, string) error {
-	f.commits++
-	return nil
-}
-
-// TestFinalize_ExpiredTaxCalculationBlocks pins the walk-found fix: an
-// engine-built draft whose build-time calculation has expired must be REFUSED
-// at finalize with the operator remedy — not finalized with the commit
-// failure swallowed into a log line. Pre-fix, finalize succeeded, the commit
-// warn'd, and the invoice ended up collected with tax printed on the PDF but
-// never reported to Stripe; the orphan reconciler could never recover it
-// because the same age rule blocks its re-commit.
-func TestFinalize_ExpiredTaxCalculationBlocks(t *testing.T) {
-	store := newMemStore()
-	svc := NewService(store, nil, newMemNumberer())
-	committer := &expiredTaxCommitter{}
-	svc.SetTaxCommitter(committer)
-	ctx := context.Background()
-
-	// Engine-built shape: a cycle draft carrying a successful build-time
-	// calculation that has sat long enough to age.
-	store.invoices["draft1"] = domain.Invoice{
-		ID: "draft1", TenantID: "t1", Status: domain.InvoiceDraft,
-		BillingReason: domain.BillingReasonSubscriptionCycle,
-		TaxFacts: domain.TaxFacts{
-			TaxStatus: domain.InvoiceTaxOK, TaxProvider: "stripe_tax",
-			TaxCalculationID: "taxcalc_aged",
-		},
-	}
-
-	_, err := svc.Finalize(ctx, "t1", "draft1")
-	if !errors.Is(err, errs.ErrInvalidState) {
-		t.Fatalf("finalize of an expired-calc draft must refuse with ErrInvalidState, got %v", err)
-	}
-	if !strings.Contains(err.Error(), "retry tax to refresh, then finalize") {
-		t.Fatalf("the refusal must carry the operator remedy, got %v", err)
-	}
-	// The load-bearing halves: the invoice did NOT transition, and the
-	// commit was never attempted against the expired calc.
-	if got := store.invoices["draft1"].Status; got != domain.InvoiceDraft {
-		t.Fatalf("invoice must stay draft after the refusal, got %s", got)
-	}
-	if committer.commits != 0 {
-		t.Fatalf("CommitTax must not run against an expired calc, ran %d times", committer.commits)
-	}
-}
-
-// TestFinalize_CommittedCalcSkipsExpiryCheck is the refinement the LIVE walk
-// forced: engine-built cycle invoices commit their tax at BUILD time, so an
-// engine draft whose calc has aged usually carries calc + transaction
-// together. An aged calc with a committed transaction must NOT block finalize
-// (nothing is left to commit) and must NOT re-commit (expiry noise, pointless
-// provider call).
-// The first version of the pre-check blocked this shape — sending the
-// operator to "retry tax", which would have minted a second calculation
-// beside the committed transaction: double-reported tax.
-func TestFinalize_CommittedCalcSkipsExpiryCheck(t *testing.T) {
-	store := newMemStore()
-	svc := NewService(store, nil, newMemNumberer())
-	committer := &expiredTaxCommitter{} // Check would refuse — must never be consulted
-	svc.SetTaxCommitter(committer)
-
-	store.invoices["draft2"] = domain.Invoice{
-		ID: "draft2", TenantID: "t1", Status: domain.InvoiceDraft,
-		BillingReason: domain.BillingReasonSubscriptionCycle,
-		TaxFacts: domain.TaxFacts{
-			TaxStatus: domain.InvoiceTaxOK, TaxProvider: "stripe_tax",
-			TaxCalculationID: "taxcalc_aged",
-		},
-		TaxTransactionID: "tax_committed_at_build",
-	}
-
-	got, err := svc.Finalize(context.Background(), "t1", "draft2")
-	if err != nil {
-		t.Fatalf("an aged-but-committed calc must not block finalize: %v", err)
-	}
-	if got.Status != domain.InvoiceFinalized {
-		t.Fatalf("want finalized, got %s", got.Status)
-	}
-	if committer.commits != 0 {
-		t.Fatalf("no re-commit for an already-committed calc, ran %d times", committer.commits)
-	}
+	return r.stubTaxRetrier.RetryTaxForInvoice(ctx, tenantID, invoiceID)
 }
 
 // TestServiceReads_SetBillingPeriodDisplay pins the Period row of every

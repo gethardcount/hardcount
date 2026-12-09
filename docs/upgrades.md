@@ -172,6 +172,42 @@ be paid.** **Collect payment** and **Record a payment** answer `409`
 started on it still goes through. Withdraw it and sell the credit again
 ([tax on prepaid credit](ai-pricing.md#tax-on-prepaid-credit)).
 
+### Migration 00299: usage drafts waiting for tax
+
+**A usage invoice still a draft because its tax is pending becomes untaxed
+when you upgrade, as a usage invoice made now is.** Its tax status turns ok,
+its lines read that credit pays them, and no amount changes. Migration 00294
+stops on such a draft only in live mode on an account that charges tax, so
+this meets the ones left in test mode and on an account that has stopped
+charging tax. After the upgrade, only **Finalize** on the draft's page (or
+`POST /v1/invoices/{id}/finalize`) issues it: a tax retry no longer
+finalizes an invoice.
+
+**The upgrade stops, changing nothing, while such a draft holds a tax amount
+or a tax calculation,** and names each. Restore the backup you took before
+the upgrade and start v0.12.0. There, finalize each listed draft (**Retry
+tax**, then **Finalize**) or void it, then upgrade again. To list them
+first, run this in `psql` as the database owner on v0.12.0:
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT i.tenant_id, i.livemode, i.invoice_number, i.id, i.tax_amount_cents, i.tax_calculation_id
+FROM invoices i
+WHERE i.status = 'draft' AND i.tax_status = 'pending'
+  AND COALESCE(i.billing_reason, '') NOT IN ('', 'manual', 'topup')
+  AND (i.tax_amount_cents <> 0 OR i.tax_calculation_id <> ''
+       OR EXISTS (SELECT 1 FROM invoice_line_items li
+                   WHERE li.invoice_id = i.id AND li.tax_amount_cents <> 0))
+ORDER BY i.tenant_id, i.invoice_number;
+```
+
+**You see:** one row per draft that stops the upgrade. No rows means it
+runs.
+
+In test mode, a usage draft can carry tax with a Stripe Tax calculation
+never recorded at Stripe. It now finalizes with no expiry check, so if the
+calculation has expired, its tax is not recorded with Stripe.
+
 ### Migration 00297: the low-credit warning follows the live figure
 
 **If your code tops up on `credit.balance_low`, deploy the guide's new

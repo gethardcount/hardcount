@@ -514,10 +514,8 @@ export default function InvoiceDetailPage() {
         })
       }
     },
-    // A failed retry saves no tax, but it can still change the page: a try
-    // whose finalize failed is counted (the retry count and the next retry
-    // time move), and a 409 can mean another retry finalized the invoice
-    // meanwhile. Reload so the page shows the invoice as it is now.
+    // A failed retry saves no tax, but a 409 can mean the invoice was
+    // finalized meanwhile. Reload so the page shows the invoice as it is now.
     onError: err => { invalidateAll(); showApiError(err, 'Failed to retry tax') },
   })
 
@@ -593,9 +591,6 @@ export default function InvoiceDetailPage() {
   // the server refuses (money the customer sent goes on a top-up).
   const showRecordOffline = invoice.status === 'uncollectible' ||
     (!paidFromCredit(invoice) && (invoiceCanCollect(invoice) || (unclearCharge && invoice.status === 'finalized')))
-  // Never on a top-up: its tax is set when it is created (the server refuses).
-  const showRetryTax = invoice.status === 'draft' && invoice.billing_reason !== 'topup' &&
-    !!invoice.tax_calculation_id && !invoice.tax_transaction_id
   // Hidden on a draft (not issued yet) and a voided invoice (cancelled), and
   // while the payment is unresolved: the server refuses all three, because
   // the email asks the customer to pay (and while the payment is unresolved
@@ -744,27 +739,13 @@ export default function InvoiceDetailPage() {
               <MoreHorizontal size={16} />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
-              {/* Drafts with a tax calculation can refresh it here. The
-                  attention banner offers Retry tax only while tax is
-                  pending/failed — but finalize also refuses a draft whose
-                  SUCCESSFUL calculation has expired at the provider (90 days),
-                  with "retry tax to refresh, then finalize". That draft has
-                  no banner, so without this item the toast names a remedy
-                  the page nowhere offers. The server gates misuse: a fresh
-                  calculation answers with a clear 409. */}
-              {showRetryTax && (
-                <DropdownMenuItem onClick={() => retryTaxMutation.mutate()} disabled={acting || retryTaxMutation.isPending}>
-                  <RotateCw size={14} className="mr-2" />
-                  Retry tax
-                </DropdownMenuItem>
-              )}
               {showRecordOffline && (
                 <DropdownMenuItem onClick={() => setShowRecordPaymentDialog(true)} disabled={acting}>
                   <Receipt size={14} className="mr-2" />
                   {words.recordPayment}
                 </DropdownMenuItem>
               )}
-              {(showRetryTax || showRecordOffline) && <DropdownMenuSeparator />}
+              {showRecordOffline && <DropdownMenuSeparator />}
 
               {showEmailInvoice && (
                 <DropdownMenuItem onClick={() => setShowEmailModal(true)} disabled={acting}>

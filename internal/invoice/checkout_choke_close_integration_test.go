@@ -2,7 +2,6 @@ package invoice_test
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 	"time"
 
@@ -126,19 +125,4 @@ func TestChokePointCloses(t *testing.T) {
 			t.Fatalf("claim after partial credit = %q, want superseded", got)
 		}
 	})
-}
-
-// countRows runs a count query on the tenant's rows.
-func countRows(t *testing.T, db *postgres.DB, ctx context.Context, tenantID, query string, args ...any) int {
-	t.Helper()
-	tx, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
-	defer postgres.Rollback(tx)
-	var n int
-	if err := tx.QueryRowContext(ctx, query, args...).Scan(&n); err != nil && err != sql.ErrNoRows {
-		t.Fatalf("count: %v", err)
-	}
-	return n
 }

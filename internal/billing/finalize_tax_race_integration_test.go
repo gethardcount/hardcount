@@ -25,14 +25,6 @@ type secondRequestCommitter struct {
 	second func()
 }
 
-func (c *secondRequestCommitter) CheckTaxCalculationUsable(context.Context, string, string, string) error {
-	if f := c.second; f != nil {
-		c.second = nil
-		f()
-	}
-	return nil
-}
-
 func (r *oneTxRig) manualDraft(num string) domain.Invoice {
 	r.t.Helper()
 	d, err := r.store.CreateWithLineItems(r.ctx, r.tenantID, domain.Invoice{

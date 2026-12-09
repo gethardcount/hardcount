@@ -325,20 +325,6 @@ func TestIssuedInvoice_EveryFinalizeWriterStamps(t *testing.T) {
 			}
 			return d.ID
 		}},
-		{"tax retry auto-finalize: RetryTax → FinalizeDraft", func(t *testing.T, r *snapRig) string {
-			id := r.taxPendingDraft(t, "SNAP-W-7")
-			if _, err := r.svc.RetryTax(r.ctx, r.tenantID, id); err != nil {
-				t.Fatalf("retry tax: %v", err)
-			}
-			return id
-		}},
-		{"profile-save flush: RetryCustomerDataErrors → FinalizeDraft", func(t *testing.T, r *snapRig) string {
-			id := r.taxPendingDraft(t, "SNAP-W-8")
-			if n, errs := r.svc.RetryCustomerDataErrors(r.ctx, r.tenantID, r.custID); n != 1 || len(errs) > 0 {
-				t.Fatalf("RetryCustomerDataErrors = %d, %v; want 1 and no errors", n, errs)
-			}
-			return id
-		}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -384,63 +370,6 @@ func TestIssuedInvoice_ReturnedRowCarriesSnapshot(t *testing.T) {
 	if fin.SupplierSnapshot == nil || fin.SupplierSnapshot.Name != eraBefore.company {
 		t.Errorf("Finalize returned supplier copy %+v, want company %q", fin.SupplierSnapshot, eraBefore.company)
 	}
-}
-
-// taxPendingDraft is a cycle draft parked on a customer-data tax error, the
-// shape RetryCustomerDataErrors flushes when the operator saves the profile.
-func (r *snapRig) taxPendingDraft(t *testing.T, num string) string {
-	t.Helper()
-	p := r.protoInvoice(num, domain.InvoiceDraft, domain.BillingReasonSubscriptionCycle)
-	p.TaxStatus = domain.InvoiceTaxPending
-	p.TaxErrorCode = "customer_data_invalid"
-	d, err := r.store.CreateWithLineItems(r.ctx, r.tenantID, p, nil)
-	if err != nil {
-		t.Fatalf("create tax-pending draft: %v", err)
-	}
-	r.svc.SetTaxRetrier(&resolvingTaxRetrier{db: r.db, store: r.store})
-	return d.ID
-}
-
-// resolvingTaxRetrier stands in for the billing engine's tax recompute: it
-// writes the invoice's tax as resolved through the real store's
-// UpdateTaxAtomic, with RetryTax's hook on that transaction, which is all
-// RetryTax needs to auto-finalize.
-type resolvingTaxRetrier struct {
-	db    *postgres.DB
-	store *PostgresStore
-}
-
-func (f *resolvingTaxRetrier) RetryTaxForInvoice(ctx context.Context, tenantID, invoiceID string,
-	then func(ctx context.Context, tx *sql.Tx, taxed domain.Invoice) error,
-) (domain.Invoice, error) {
-	return resolveTaxThen(ctx, f.store, tenantID, invoiceID, then)
-}
-
-// resolveTaxThen writes a draft's tax as resolved (status ok, no error code,
-// the amounts it has) through UpdateTaxAtomic, running then on its
-// transaction, as the engine's retry does.
-func resolveTaxThen(ctx context.Context, store *PostgresStore, tenantID, invoiceID string,
-	then func(ctx context.Context, tx *sql.Tx, taxed domain.Invoice) error,
-) (domain.Invoice, error) {
-	inv, err := store.Get(ctx, tenantID, invoiceID)
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	lines, err := store.ListLineItems(ctx, tenantID, invoiceID)
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	facts := inv.TaxFacts
-	facts.TaxStatus, facts.TaxErrorCode, facts.TaxPendingReason, facts.TaxDeferredAt = domain.InvoiceTaxOK, "", "", nil
-	return store.UpdateTaxAtomic(ctx, tenantID, invoiceID, domain.InvoiceTaxRetryUpdate{
-		SubtotalCents: inv.SubtotalCents, DiscountCents: inv.DiscountCents,
-		TaxFacts: facts, TotalAmountCents: inv.TotalAmountCents,
-		BasisSubtotalCents: inv.SubtotalCents, BasisDiscountCents: inv.DiscountCents,
-	}, lines, then)
-}
-
-func (f *resolvingTaxRetrier) ComputeTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
-	return f.store.Get(ctx, tenantID, invoiceID)
 }
 
 // TestIssuedInvoice_BuyerTaxIDIsTheInvoicesOwn: when the invoice carries the

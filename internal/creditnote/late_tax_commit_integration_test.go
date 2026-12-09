@@ -23,10 +23,6 @@ func (c *storingCommitter) CommitTax(ctx context.Context, tenantID, invoiceID, _
 	return c.invoices.SetTaxTransaction(ctx, tenantID, invoiceID, c.txID)
 }
 
-func (c *storingCommitter) CheckTaxCalculationUsable(context.Context, string, string, string) error {
-	return nil
-}
-
 // An invoice's tax commit fails for days (a Stripe key that cannot write tax
 // transactions). On day 1 a refund of it made in Stripe is recorded as a
 // credit note: the note owes a tax

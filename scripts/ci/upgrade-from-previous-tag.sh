@@ -306,6 +306,15 @@ snapshot before
   || fail "no finalized invoice before the upgrade: the comparison would prove nothing"
 jq -r 'select((.invoice.test_clock_id // "") != "") | "\(.mode) \(.invoice.id)"' "$OUT/before-raw.jsonl" > "$OUT/clock-invoices.txt"
 echo "before: $(wc -l < "$OUT/clock-invoices.txt" | tr -d ' ') invoices on a test clock"
+# Usage drafts whose tax is pending: 00299 writes those that hold no tax as
+# untaxed, and stops the upgrade on one that holds a tax.
+docker exec "$PG_NAME" psql -U hardcount -d hardcount -Atc \
+  "SELECT format('before: %s usage drafts with tax pending and no tax, %s holding a tax', count(*) FILTER (WHERE NOT held), count(*) FILTER (WHERE held))
+     FROM (SELECT i.tax_amount_cents <> 0 OR i.tax_calculation_id <> ''
+                  OR EXISTS (SELECT 1 FROM invoice_line_items li WHERE li.invoice_id = i.id AND li.tax_amount_cents <> 0) AS held
+             FROM invoices i
+            WHERE i.status = 'draft' AND i.tax_status = 'pending'
+              AND COALESCE(i.billing_reason, '') NOT IN ('', 'manual', 'topup')) d"
 stop_api prev
 
 say "upgrade: HEAD starts on the same database"

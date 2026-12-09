@@ -2,7 +2,6 @@ package invoice_test
 
 import (
 	"context"
-	"database/sql"
 	"reflect"
 	"testing"
 
@@ -31,10 +30,6 @@ func (c *committingTaxCommitter) CommitTax(ctx context.Context, tenantID, invoic
 	}
 	c.committed = inv
 	return c.store.SetTaxTransaction(ctx, tenantID, invoiceID, "tx_"+calculationID)
-}
-
-func (c *committingTaxCommitter) CheckTaxCalculationUsable(context.Context, string, string, string) error {
-	return nil
 }
 
 // TestFinalize_UnderStripeTax_EventIsTheFinalizedRow: invoice.finalized
@@ -74,16 +69,13 @@ func TestFinalize_UnderStripeTax_EventIsTheFinalizedRow(t *testing.T) {
 
 // resolvingRetrier stands in for the billing engine's tax recompute: it
 // writes the draft's tax as resolved through the real store's
-// UpdateTaxAtomic, keeping its Stripe Tax calculation, and runs RetryTax's
-// hook on that transaction, as the engine does.
+// UpdateTaxAtomic, keeping its Stripe Tax calculation.
 type resolvingRetrier struct {
 	db    *postgres.DB
 	store *invoice.PostgresStore
 }
 
-func (r resolvingRetrier) RetryTaxForInvoice(ctx context.Context, tenantID, invoiceID string,
-	then func(ctx context.Context, tx *sql.Tx, taxed domain.Invoice) error,
-) (domain.Invoice, error) {
+func (r resolvingRetrier) RetryTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
 	inv, err := r.store.Get(ctx, tenantID, invoiceID)
 	if err != nil {
 		return domain.Invoice{}, err
@@ -98,57 +90,11 @@ func (r resolvingRetrier) RetryTaxForInvoice(ctx context.Context, tenantID, invo
 		SubtotalCents: inv.SubtotalCents, DiscountCents: inv.DiscountCents,
 		TaxFacts: facts, TotalAmountCents: inv.TotalAmountCents,
 		BasisSubtotalCents: inv.SubtotalCents, BasisDiscountCents: inv.DiscountCents,
-	}, lines, then)
+	}, lines)
 }
 
 func (r resolvingRetrier) ComputeTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
 	return r.store.Get(ctx, tenantID, invoiceID)
-}
-
-// taxPendingCycleDraft seeds a subscription's draft whose Stripe Tax
-// calculation is parked on a provider outage, the shape a tax retry
-// finalizes on its own.
-func taxPendingCycleDraft(t *testing.T, db *postgres.DB, ctx context.Context, tenantID, num string) domain.Invoice {
-	t.Helper()
-	return seedInvoice(t, db, ctx, tenantID, domain.Invoice{
-		InvoiceNumber: num, Status: domain.InvoiceDraft, BillingReason: domain.BillingReasonSubscriptionCycle,
-		SubtotalCents: 10000, TotalAmountCents: 10800, AmountDueCents: 10800,
-		TaxFacts: domain.TaxFacts{
-			TaxAmountCents: 800, TaxProvider: "stripe_tax", TaxCalculationID: "taxcalc_" + num,
-			TaxStatus: domain.InvoiceTaxPending, TaxErrorCode: "provider_outage",
-		},
-	})
-}
-
-// TestRetryTax_UnderStripeTax_ResponseIsTheInvoiceNow: a tax retry finalizes a
-// subscription's draft that is still owed. POST /v1/invoices/{id}/retry-tax
-// responds with what RetryTax returns, so it is the invoice as
-// GET /v1/invoices/{id} shows it: with the tax transaction recorded after the
-// finalize committed. invoice.finalized stays the row the finalize committed.
-func TestRetryTax_UnderStripeTax_ResponseIsTheInvoiceNow(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	ctx := postgres.WithLivemode(context.Background(), false)
-	tenantID := testutil.CreateTestTenant(t, db, "Retry Tax Response")
-	store, svc := eventsWired(db)
-	committer := &committingTaxCommitter{store: store}
-	svc.SetTaxCommitter(committer)
-	svc.SetTaxRetrier(resolvingRetrier{db: db, store: store})
-	draft := taxPendingCycleDraft(t, db, ctx, tenantID, "HC-RT-RESP-1")
-
-	returned, err := svc.RetryTax(ctx, tenantID, draft.ID)
-	if err != nil {
-		t.Fatalf("retry tax: %v", err)
-	}
-	final, err := store.Get(ctx, tenantID, draft.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if final.Status != domain.InvoiceFinalized || final.AmountDueCents <= 0 || final.TaxTransactionID != "tx_taxcalc_HC-RT-RESP-1" {
-		t.Fatalf("after the retry: status %s, %d due, tax_transaction_id %q; want finalized, still owed, tx_taxcalc_HC-RT-RESP-1",
-			final.Status, final.AmountDueCents, final.TaxTransactionID)
-	}
-	assertEventIsTheCommittedRow(t, db, tenantID, draft.ID, committer.committed)
-	assertIsTheInvoiceNow(t, "RetryTax", returned, final)
 }
 
 // assertEventIsTheCommittedRow checks that exactly one invoice.finalized was

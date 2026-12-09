@@ -28,15 +28,11 @@ import (
 
 const linePrice = 12000
 
-// zeroRatedCode is a product tax code a test rates with
-// stripeTaxFake.SetCodeRate.
-const zeroRatedCode = "txcd_zero_rated_test"
-
-func newStripeTaxEngine(fake *stripeTaxFake, inclusive bool, calcCreatedAt time.Time) *Engine {
+func newStripeTaxEngine(fake *stripeTaxFake, inclusive bool) *Engine {
 	return &Engine{
 		settings:     &taxSettings{provider: "stripe_tax", name: "VAT", inclusive: inclusive},
 		taxProviders: stubResolver(tax.NewStripeTaxProvider(fake)),
-		taxCalcStore: &guardCalcStore{createdAt: calcCreatedAt},
+		taxCalcStore: &guardCalcStore{createdAt: time.Now().UTC()},
 		profiles: &taxProfiles{profiles: map[string]domain.CustomerBillingProfile{
 			"cus_1": {CustomerID: "cus_1", Country: "GB", PostalCode: "SW1A 1AA"},
 		}},
@@ -47,14 +43,6 @@ func grossLine(id string, cents int64) domain.InvoiceLineItem {
 	return domain.InvoiceLineItem{
 		ID: id, InvoiceID: "inv_1", Description: "Pro - base fee", LineType: domain.LineTypeBaseFee,
 		Quantity: 1, UnitAmountCents: cents, AmountCents: cents, TotalAmountCents: cents,
-	}
-}
-
-// codedLine is a usage line priced cents, with product tax code code.
-func codedLine(id string, cents int64, code string) domain.InvoiceLineItem {
-	return domain.InvoiceLineItem{
-		ID: id, InvoiceID: "inv_1", Description: "API calls", LineType: domain.LineTypeUsage,
-		Quantity: 1, UnitAmountCents: cents, AmountCents: cents, TotalAmountCents: cents, TaxCode: code,
 	}
 }
 
@@ -81,7 +69,7 @@ func engineDraft(reason domain.InvoiceBillingReason, lines ...domain.InvoiceLine
 		t.Helper()
 		ctx := postgres.WithLivemode(t.Context(), false)
 		lines := slices.Clone(lines)
-		app, err := e.ApplyTaxToLineItems(ctx, "t1", "cus_1", "USD", sumAmounts(lines), 0, lines)
+		app, err := e.taxLines(ctx, "t1", "cus_1", "USD", sumAmounts(lines), lines)
 		if err != nil {
 			t.Fatalf("build-time tax: %v", err)
 		}
@@ -164,13 +152,13 @@ func rateTo(bp int64) func(*stripeTaxFake) {
 	return func(f *stripeTaxFake) { f.SetRate(bp) }
 }
 
-func TestRetryTax_TaxInclusiveDraft_TaxesTheGross(t *testing.T) {
-	expired := time.Now().UTC().Add(-30 * time.Hour)
+// The finalize-time compute runs computeAndPersistInvoiceTax, as a retry of
+// pending tax does, with no tax_status check.
+func TestRecomputeTax_TaxInclusiveDraft_TaxesTheGross(t *testing.T) {
 	cycle := domain.BillingReasonSubscriptionCycle
 	for _, tc := range []struct {
 		name      string
 		inclusive bool
-		setup     func(*stripeTaxFake) // before the build
 		build     draftBuild
 		change    func(*stripeTaxFake) // between the build and the retry
 
@@ -182,28 +170,7 @@ func TestRetryTax_TaxInclusiveDraft_TaxesTheGross(t *testing.T) {
 		wantLines    []lineWant
 	}{
 		{
-			name: "engine draft, calculation expired, same rate", inclusive: true,
-			build:       engineDraft(cycle, grossLine("li_base", linePrice)),
-			wantRequest: []int64{linePrice}, wantStatus: domain.InvoiceTaxOK,
-			wantSubtotal: 10000, wantTax: 2000, wantTotal: linePrice,
-			wantLines: []lineWant{{10000, 2000, linePrice}},
-		},
-		{
-			name: "engine draft, calculation expired, rate now 25%", inclusive: true,
-			build: engineDraft(cycle, grossLine("li_base", linePrice)), change: rateTo(2500),
-			wantRequest: []int64{linePrice}, wantStatus: domain.InvoiceTaxOK,
-			wantSubtotal: 9600, wantTax: 2400, wantTotal: linePrice,
-			wantLines: []lineWant{{9600, 2400, linePrice}},
-		},
-		{
-			name: "engine draft, calculation expired, provider down on the retry", inclusive: true,
-			build: engineDraft(cycle, grossLine("li_base", linePrice)), change: (*stripeTaxFake).FailNext,
-			wantRequest: []int64{linePrice}, wantStatus: domain.InvoiceTaxPending,
-			wantSubtotal: linePrice, wantTax: 0, wantTotal: linePrice,
-			wantLines: []lineWant{{linePrice, 0, linePrice}},
-		},
-		{
-			name: "operator draft taxed at a failed finalize, calculation expired, rate now 25%", inclusive: true,
+			name: "operator draft taxed at a failed finalize, rate now 25%", inclusive: true,
 			build: operatorDraft(grossLine("li_fee", linePrice)), change: rateTo(2500),
 			wantRequest: []int64{linePrice}, wantStatus: domain.InvoiceTaxOK,
 			wantSubtotal: 9600, wantTax: 2400, wantTotal: linePrice,
@@ -219,19 +186,6 @@ func TestRetryTax_TaxInclusiveDraft_TaxesTheGross(t *testing.T) {
 			wantLines: []lineWant{{10000, 2000, linePrice}},
 		},
 		{
-			// Two lines in two forms: the base fee taxed at the build (stored
-			// net), and a zero-rated line (no tax, so stored at its price).
-			// The zero rate is 5% by the refresh. Both are taxed at their
-			// price, and both store their new net.
-			name: "engine draft, a zero-rated line taxed at the refresh", inclusive: true,
-			setup:       func(f *stripeTaxFake) { f.SetCodeRate(zeroRatedCode, 0) },
-			build:       engineDraft(cycle, grossLine("li_base", linePrice), codedLine("li_usage", 6000, zeroRatedCode)),
-			change:      func(f *stripeTaxFake) { f.SetCodeRate(zeroRatedCode, 500) },
-			wantRequest: []int64{linePrice, 6000}, wantStatus: domain.InvoiceTaxOK,
-			wantSubtotal: 15714, wantTax: 2286, wantTotal: 18000,
-			wantLines: []lineWant{{10000, 2000, linePrice}, {5714, 286, 6000}},
-		},
-		{
 			// The second line came after the failed finalize, untaxed. Both
 			// keep the amount entered.
 			name: "operator draft, a line added after a failed finalize, rate now 25%", inclusive: true,
@@ -243,8 +197,8 @@ func TestRetryTax_TaxInclusiveDraft_TaxesTheGross(t *testing.T) {
 		},
 		// Unchanged behavior: a tax-exclusive line amount is before tax.
 		{
-			name: "tax-exclusive engine draft, calculation expired", inclusive: false,
-			build:       engineDraft(cycle, grossLine("li_base", linePrice)),
+			name: "tax-exclusive operator draft", inclusive: false,
+			build:       operatorDraft(grossLine("li_fee", linePrice)),
 			wantRequest: []int64{linePrice}, wantStatus: domain.InvoiceTaxOK,
 			wantSubtotal: linePrice, wantTax: 2400, wantTotal: 14400,
 			wantLines: []lineWant{{linePrice, 2400, 14400}},
@@ -252,26 +206,23 @@ func TestRetryTax_TaxInclusiveDraft_TaxesTheGross(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := newStripeTaxFake(t, 2000)
-			e := newStripeTaxEngine(fake, tc.inclusive, expired)
-			if tc.setup != nil {
-				tc.setup(fake)
-			}
+			e := newStripeTaxEngine(fake, tc.inclusive)
 			tc.build(t, e, fake)
 			if tc.change != nil {
 				tc.change(fake)
 			}
 
-			inv, err := e.RetryTaxForInvoice(postgres.WithLivemode(t.Context(), false), "t1", "inv_1", nil)
+			inv, err := e.ComputeTaxForInvoice(postgres.WithLivemode(t.Context(), false), "t1", "inv_1")
 			if err != nil {
-				t.Fatalf("retry tax: %v", err)
+				t.Fatalf("recompute tax: %v", err)
 			}
 
 			reqs := fake.Requests()
 			if len(reqs) != 2 {
-				t.Fatalf("calculations = %d, want 2 (the first one and the retry)", len(reqs))
+				t.Fatalf("calculations = %d, want 2 (the first one and the recompute)", len(reqs))
 			}
 			if got := reqs[1]; !slices.Equal(got.Amounts, tc.wantRequest) || got.Inclusive != tc.inclusive {
-				t.Errorf("retry asked Stripe to tax %v (inclusive=%v), want %v (inclusive=%v): the line prices", got.Amounts, got.Inclusive, tc.wantRequest, tc.inclusive)
+				t.Errorf("recompute asked Stripe to tax %v (inclusive=%v), want %v (inclusive=%v): the line prices", got.Amounts, got.Inclusive, tc.wantRequest, tc.inclusive)
 			}
 			if inv.TaxStatus != tc.wantStatus {
 				t.Errorf("tax_status = %s, want %s", inv.TaxStatus, tc.wantStatus)
@@ -285,21 +236,17 @@ func TestRetryTax_TaxInclusiveDraft_TaxesTheGross(t *testing.T) {
 // two lines: a credit for the unused time on the old plan (negative) and a
 // charge for the new one. The provider never sees a negative line, so the
 // credit is folded into the charge for the calculation, and the result is
-// split back over the two lines by their amounts. The first retry taxes
-// the pair and stores each at its new net; the refresh after a rate change
-// must split the line prices again, not the nets.
+// split back over the two lines by their amounts. The retry taxes the pair
+// and stores each at its new net.
 func TestRetryTax_TaxInclusiveProrationDraft_CreditLineKeepsTheTotal(t *testing.T) {
 	fake := newStripeTaxFake(t, 2000)
-	e := newStripeTaxEngine(fake, true, time.Now().UTC().Add(-30*time.Hour))
+	e := newStripeTaxEngine(fake, true)
 	credit := grossLine("li_credit", -4000)
 	credit.Description = "Unused time on Basic"
 	charge := grossLine("li_charge", 16000)
 	charge.Description = "Remaining time on Pro"
 	pendingDraft(domain.BillingReasonSubscriptionUpdate, credit, charge)(t, e, fake)
-	ctx := postgres.WithLivemode(t.Context(), false)
-
-	// 1. The pending tax is retried and succeeds.
-	inv, err := e.RetryTaxForInvoice(ctx, "t1", "inv_1", nil)
+	inv, err := e.RetryTaxForInvoice(postgres.WithLivemode(t.Context(), false), "t1", "inv_1")
 	if err != nil {
 		t.Fatalf("retry tax: %v", err)
 	}
@@ -307,17 +254,6 @@ func TestRetryTax_TaxInclusiveProrationDraft_CreditLineKeepsTheTotal(t *testing.
 		t.Fatalf("calculation requests = %+v, want the retry to tax the pair as one 12000 line", got)
 	}
 	assertTaxedDraft(t, e, inv, 10000, 2000, 12000, []lineWant{{-3333, -667, -4000}, {13333, 2667, 16000}})
-
-	// 2. The calculation expires and the rate is now 25%: the refresh.
-	fake.SetRate(2500)
-	inv, err = e.RetryTaxForInvoice(ctx, "t1", "inv_1", nil)
-	if err != nil {
-		t.Fatalf("refresh: %v", err)
-	}
-	if got := fake.Requests(); len(got) != 3 || !slices.Equal(got[2].Amounts, []int64{12000}) {
-		t.Fatalf("calculation requests = %+v, want the refresh to tax the pair's 12000 too", got)
-	}
-	assertTaxedDraft(t, e, inv, 9600, 2400, 12000, []lineWant{{-3200, -800, -4000}, {12800, 3200, 16000}})
 }
 
 // Who made a draft decides the amount its lines keep after a
@@ -346,10 +282,10 @@ func TestRetryTax_TaxInclusive_LineAmountFollowsWhoMadeTheDraft(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			fake := newStripeTaxFake(t, 2000)
-			e := newStripeTaxEngine(fake, true, time.Now().UTC())
+			e := newStripeTaxEngine(fake, true)
 			pendingDraft(tc.reason, grossLine("li_1", linePrice))(t, e, fake)
 
-			inv, err := e.RetryTaxForInvoice(postgres.WithLivemode(t.Context(), false), "t1", "inv_1", nil)
+			inv, err := e.RetryTaxForInvoice(postgres.WithLivemode(t.Context(), false), "t1", "inv_1")
 			if err != nil {
 				t.Fatalf("retry tax: %v", err)
 			}

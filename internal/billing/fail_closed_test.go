@@ -23,12 +23,12 @@ func TestApplyTax_ProfileReadErrorFails(t *testing.T) {
 	e := newManualEngine(1850, "VAT", map[string]domain.CustomerBillingProfile{})
 	e.profiles = &taxProfiles{err: errBlip}
 	lines := []domain.InvoiceLineItem{{AmountCents: 10000, Quantity: 1}}
-	if _, err := e.ApplyTaxToLineItems(context.Background(), "t1", "cus_1", "USD", 10000, 0, lines); !errors.Is(err, errBlip) {
+	if _, err := e.taxLines(context.Background(), "t1", "cus_1", "USD", 10000, lines); !errors.Is(err, errBlip) {
 		t.Fatalf("err = %v, want the profile read error", err)
 	}
 
 	e.profiles = &taxProfiles{profiles: map[string]domain.CustomerBillingProfile{}} // cus_1 has none
-	if _, err := e.ApplyTaxToLineItems(context.Background(), "t1", "cus_1", "USD", 10000, 0, []domain.InvoiceLineItem{{AmountCents: 10000, Quantity: 1}}); err != nil {
+	if _, err := e.taxLines(context.Background(), "t1", "cus_1", "USD", 10000, []domain.InvoiceLineItem{{AmountCents: 10000, Quantity: 1}}); err != nil {
 		t.Fatalf("no billing profile must still compute tax: %v", err)
 	}
 }
@@ -128,12 +128,12 @@ func TestApplyTax_RecordRequiredOnlyForProviderCalculations(t *testing.T) {
 		taxProviders: stubResolver(&stubProvider{result: &tax.Result{Provider: "stripe_tax", CalculationID: "taxcalc_1", TotalTaxCents: 0}}),
 		taxCalcStore: &guardCalcStore{recordErr: errBlip},
 	}
-	if _, err := withCalc.ApplyTaxToLineItems(context.Background(), "t1", "cus_1", "USD", 10000, 0, lines()); !errors.Is(err, errBlip) {
+	if _, err := withCalc.taxLines(context.Background(), "t1", "cus_1", "USD", 10000, lines()); !errors.Is(err, errBlip) {
 		t.Fatalf("provider calculation, record fails: err = %v, want the record error", err)
 	}
 	manual := newManualEngine(1850, "VAT", nil)
 	manual.taxCalcStore = &guardCalcStore{recordErr: errBlip}
-	if _, err := manual.ApplyTaxToLineItems(context.Background(), "t1", "cus_1", "USD", 10000, 0, lines()); err != nil {
+	if _, err := manual.taxLines(context.Background(), "t1", "cus_1", "USD", 10000, lines()); err != nil {
 		t.Fatalf("manual tax, record fails: err = %v, want nil (audit-only)", err)
 	}
 }
@@ -149,39 +149,6 @@ func TestCheckTaxCalculationUsable_ResolveErrorFails(t *testing.T) {
 	}
 	if err := e.CheckTaxCalculationUsable(context.Background(), "t1", "inv_1", "taxcalc_1"); !errors.Is(err, errBlip) {
 		t.Fatalf("err = %v, want the resolve error", err)
-	}
-}
-
-// countingProvider counts Calculate calls (each one is a paid provider call).
-type countingProvider struct {
-	stubProvider
-	calls int
-}
-
-func (c *countingProvider) Calculate(ctx context.Context, r tax.Request) (*tax.Result, error) {
-	c.calls++
-	return c.stubProvider.Calculate(ctx, r)
-}
-
-// Retry tax refreshes an OK draft's calculation only when the guard PROVES it
-// expired. A guard that cannot read its inputs is not proof: refreshing on it
-// mints a second calculation beside one that may still be committable.
-func TestRetryTax_RefreshesOnlyAProvenExpiredCalculation(t *testing.T) {
-	prov := &countingProvider{stubProvider: stubProvider{result: &tax.Result{Provider: "stripe_tax", CalculationID: "taxcalc_new"}}}
-	e := &Engine{
-		settings:     &taxSettings{provider: "stripe_tax"},
-		taxProviders: stubResolver(prov),
-		taxCalcStore: &guardCalcStore{lookupErr: errBlip},
-		invoices: &mockInvoices{invoices: []domain.Invoice{{
-			ID: "inv_1", TenantID: "t1", Status: domain.InvoiceDraft,
-			TaxFacts: domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK, TaxCalculationID: "taxcalc_old"},
-		}}},
-	}
-	if _, err := e.RetryTaxForInvoice(context.Background(), "t1", "inv_1", nil); !errors.Is(err, errBlip) {
-		t.Fatalf("err = %v, want the guard's read error", err)
-	}
-	if prov.calls != 0 {
-		t.Fatalf("%d provider calculation(s) on an unproven expiry, want 0", prov.calls)
 	}
 }
 

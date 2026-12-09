@@ -133,9 +133,9 @@ func (s *Scheduler) SetLoginThrottleCleaner(cleaner LoginThrottleCleaner) {
 // tick scans invoices stuck at tax_status pending with a
 // retryable code (domain.TaxRetryableErrorCodes: provider_outage,
 // unknown, provider_not_configured) past their backoff
-// timestamp, recomputes tax, and (on success + non-manual
-// invoices) auto-finalizes. Without this hook, tax-pending
-// invoices wait on an operator click forever. ADR-017.
+// timestamp and recomputes tax; the invoice stays a draft for the
+// operator to finalize. Without this hook, tax-pending invoices wait
+// on an operator click forever. ADR-017.
 func (s *Scheduler) SetTaxRetrier(r TaxRetrier) {
 	s.taxRetrier = r
 }

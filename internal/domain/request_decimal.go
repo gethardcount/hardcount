@@ -33,7 +33,7 @@ var (
 	// The limit does not bound what a rate bills. Rate × quantity, the
 	// invoice's sum and its total with tax are each refused with
 	// ErrAmountOverflow when they do not fit int64 (ComputeAmountCents,
-	// billing.ApplyTaxToLineItems).
+	// billing.Engine.applyTax).
 	rateLimits = DecimalLimits{IntDigits: 18, Scale: 12}
 	// ProviderCostLimits fit provider_cost_rates.unit_cost_cents,
 	// NUMERIC(22,12) (cents per token).
