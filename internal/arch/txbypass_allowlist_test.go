@@ -62,6 +62,7 @@ var txBypassUsers = map[string]string{
 	"internal/creditnote/postgres.go PostgresStore.ListPendingCreditNoteTaxReversal":         "background",
 	"internal/email/outbox.go OutboxStore.claimBatch":                                        "background",
 	"internal/email/outbox.go OutboxStore.markCAS":                                           "background",
+	"internal/gate/postgres.go PostgresStore.Levels":                                         "background",
 	"internal/invoice/postgres.go PostgresStore.ListAutoChargePending":                       "background",
 	"internal/invoice/postgres.go PostgresStore.ListAbandonedCustomerTopups":                 "background",
 	"internal/invoice/postgres.go PostgresStore.ListPendingTaxCommit":                        "background",

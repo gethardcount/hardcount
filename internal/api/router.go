@@ -107,6 +107,7 @@ type Server struct {
 	// email whose invoice was settled while it was queued.
 	EmailSettledChecker email.InvoiceSettledChecker
 	CreditSvc           *credit.Service
+	CreditWarner        *gate.Warner // the credit_warning job
 	InvoiceSvc          *invoice.Service
 	CreditNoteSvc       *creditnote.Service
 	SubscriptionSvc     *subscription.Service

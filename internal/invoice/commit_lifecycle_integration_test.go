@@ -60,30 +60,6 @@ func newCommitHarness(t *testing.T, name string) (*commitHarness, context.Contex
 	}, ctx
 }
 
-// armLowThreshold sets (or clears with 0) the tenant's balance_low threshold.
-func (h *commitHarness) armLowThreshold(t *testing.T, ctx context.Context, cents int64) {
-	t.Helper()
-	tx, err := h.db.BeginTx(ctx, postgres.TxTenant, h.tenantID)
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
-	defer postgres.Rollback(tx)
-	var v any
-	if cents > 0 {
-		v = cents
-	}
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO tenant_settings (tenant_id, credit_balance_low_threshold_cents)
-		VALUES ($1, $2)
-		ON CONFLICT (tenant_id) DO UPDATE SET credit_balance_low_threshold_cents = $2
-	`, h.tenantID, v); err != nil {
-		t.Fatalf("arm threshold: %v", err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatalf("commit: %v", err)
-	}
-}
-
 // newCustomer creates a fresh customer for per-round isolation.
 func (h *commitHarness) newCustomer(t *testing.T, ctx context.Context, round int) string {
 	t.Helper()

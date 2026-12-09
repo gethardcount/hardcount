@@ -1149,25 +1149,39 @@ say `dunning`: Hardcount's automatic payment retries ran out.
 ## Credit: `data.credit_balance`
 
 `data.credit_balance` is the customer's credit balance in one currency, as
-`GET /v1/credits/balance/{customer_id}` lists it, after the change that sent
-the event. The balance events follow the settled balance, not usage, so do
-not use them to decide whether to keep serving a customer:
-[why](../webhooks.md#the-credit-events-follow-the-settled-balance).
+`GET /v1/credits/balance/{customer_id}` lists it, when the event was sent.
+`credit.balance_low` follows the live figure, and the other balance events
+the settled balance. None of them is for deciding whether to keep serving a
+customer:
+[which balance each follows](../webhooks.md#which-balance-each-credit-event-follows).
 
 ### `credit.balance_low`
 
-The settled credit balance in one currency fell below your account's
-threshold, `threshold_cents`. `reason` says why the balance fell:
+What the customer can still spend, in the currency they are invoiced in,
+fell below your account's threshold, `threshold_cents`. This is the live
+figure, as `GET /v1/credits/balance/{customer_id}/live` gives it: the
+settled balance, less what their usage invoices still have to draw and the
+usage not invoiced yet. `live_balance` is that figure's entry.
+`data.credit_balance` is the settled balance, which is usually still above
+the threshold.
 
-- `usage`: an invoice drew the credit;
-- `expiry`: credit expired;
-- `adjustment`: credit was deducted by hand;
+Hardcount checks the figure about once a minute and sends the event once
+per crossing. After it, nothing more is sent until a check finds the figure
+at or above the threshold again, such as after a top-up. A top-up too small
+to reach the threshold sends nothing.
+
+`reason` says why the figure fell, from what the credit ledger shows since
+the last check, the safest first:
+
 - `refund`: a credit note took back credit a top-up bought, for a refund of
   unused credit, a refund made in Stripe or a lost dispute. Never top up
   automatically on it: that credit went back because its money went back to
   the customer.
+- `expiry`: credit expired;
+- `adjustment`: credit was deducted by hand;
+- `usage`: none of these, so the customer's usage spent it.
 
-**Also in `data`:** `reason`, `threshold_cents`.
+**Also in `data`:** `live_balance`, `reason`, `threshold_cents`.
 
 <details>
 <summary>Example message</summary>
@@ -1186,6 +1200,14 @@ threshold, `threshold_cents`. `reason` says why the balance fell:
       "total_retired": 500,
       "total_used": 8000
     },
+    "live_balance": {
+      "balance_cents": 900,
+      "currency": "USD",
+      "estimated_remaining_cents": 750,
+      "past_zero_cents": 0,
+      "unbilled_usage_cents": 150,
+      "waiting_for_credit_cents": 0
+    },
     "reason": "usage",
     "threshold_cents": 1000
   },
@@ -1199,7 +1221,8 @@ threshold, `threshold_cents`. `reason` says why the balance fell:
 ### `credit.balance_depleted`
 
 The settled credit balance in one currency reached zero or less. `reason`
-says why, as on [`credit.balance_low`](#creditbalance_low).
+says why: `usage` (an invoice drew the credit), `expiry`, `adjustment` or
+`refund`, as on [`credit.balance_low`](#creditbalance_low).
 
 **Also in `data`:** `reason`.
 

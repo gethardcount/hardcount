@@ -7161,11 +7161,12 @@ components:
           nullable: true
           minimum: 1
           description: |
-            When a customer's credit in one currency drops below this
-            amount, in that currency's minor units, the `credit.balance_low`
-            webhook fires: 1000 means $10.00 of USD credit and €10.00 of EUR
-            credit. Send null to turn it off. Answers leave it out while it
-            is off.
+            When what a customer can still spend, with usage not invoiced
+            yet, drops below this amount in the currency they are invoiced
+            in, the `credit.balance_low` webhook fires, checked about once a
+            minute. It is in that currency's minor units: 1000 means $10.00
+            of USD credit and €10.00 of EUR credit. Send null to turn it
+            off. Answers leave it out while it is off.
         topup_credit_valid_days:
           type: integer
           nullable: true
@@ -12475,8 +12476,9 @@ paths:
             Only the balances that need attention, of customers who are not
             archived. `out`: a balance of zero or less. `low`: above zero and
             below the account's `credit_balance_low_threshold_cents`; with no
-            threshold set, the list is empty. Any other value is a 422 with
-            `param: balance`.
+            threshold set, the list is empty. Both read the settled balance,
+            not the live figure `credit.balance_low` follows. Any other value
+            is a 422 with `param: balance`.
           schema:
             type: string
             enum: [out, low]

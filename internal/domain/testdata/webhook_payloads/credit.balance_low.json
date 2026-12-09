@@ -9,6 +9,14 @@
     "total_retired": 500,
     "total_used": 8000
   },
+  "live_balance": {
+    "balance_cents": 900,
+    "currency": "USD",
+    "estimated_remaining_cents": 750,
+    "past_zero_cents": 0,
+    "unbilled_usage_cents": 150,
+    "waiting_for_credit_cents": 0
+  },
   "reason": "usage",
   "threshold_cents": 1000
 }

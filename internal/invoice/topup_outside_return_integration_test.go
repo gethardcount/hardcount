@@ -176,7 +176,6 @@ func TestTopupStripeRefund_TakesBackTheCreditItPaidFor(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newOutsideRig(t, "Outside Refund "+tc.name)
-			r.h.armLowThreshold(t, r.ctx, 1)
 			if tc.pendingDraw {
 				now := time.Now().UTC()
 				if _, err := r.h.invStore.CreateWithLineItems(r.ctx, r.h.tenantID, domain.Invoice{

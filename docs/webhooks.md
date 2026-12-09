@@ -254,26 +254,49 @@ The credit events carry the customer's credit balance in one currency. The
 list, with examples:
 [Credit events](api/webhook-events.md#credit-datacredit_balance).
 
-### The credit events follow the settled balance
+### Which balance each credit event follows
 
-`credit.balance_low`, `credit.balance_depleted` and
-`credit.balance_recovered` follow the settled balance: the credit a customer
-holds after every invoice issued so far. They fire when an invoice, a grant,
-an adjustment or an expiry moves that balance. They do not follow usage.
-A void can give credit back. That moves the balance once.
-If part of the returned credit expires at once, because its grant is
-already past its expiry date, the events follow the net change.
+`credit.balance_low` follows the live figure: what a customer can still
+spend in the currency they are invoiced in. It is the settled balance, less
+what their usage invoices still have to draw and the usage not invoiced
+yet, as `GET /v1/credits/balance/{customer_id}/live` gives it.
 
-Each currency has its own balance, and each event is about one of them: a
-customer whose EUR credit runs out gets `credit.balance_depleted` with
-`credit_balance.currency` `EUR` even while it holds USD credit. Credit pays
-only invoices in its own currency. The low threshold is one number applied
-in each currency's own units: 1000 means $10.00 for USD credit and €10.00
-for EUR credit.
+- Hardcount checks the figure about once a minute, for each customer whose
+  usage or credit moved, or whose credit expired, since the last check. A
+  figure that moves with none of these, such as when an unpaid usage invoice
+  is voided, is checked at the customer's next usage or credit change.
+- The event is sent once when the figure falls below the threshold in your
+  settings, and nothing more until a check finds it at or above the
+  threshold again.
+- It comes about a minute after the crossing: a customer spending $1 a
+  minute has spent about $1 more by then.
+- A customer who never held credit in that currency is never warned. Credit
+  in another currency is not checked: it cannot pay their usage invoices.
+- One copy of Hardcount does the checks. It keeps up with about 1,000
+  customers sending usage in the same minute. With more, a round of checks
+  takes longer than a minute, and the warning comes later.
+
+`credit.balance_depleted` and `credit.balance_recovered` follow the settled
+balance: the credit a customer holds after every invoice issued so far. They
+fire when an invoice, a grant, an adjustment or an expiry moves that
+balance. They do not follow usage. A void can give credit back. That moves
+the balance once. If part of the returned credit expires at once, because
+its grant is already past its expiry date, the events follow the net change.
+
+Each currency has its own settled balance, and each of these two events is
+about one of them: a customer whose EUR credit runs out gets
+`credit.balance_depleted` with `credit_balance.currency` `EUR` even while it
+holds USD credit. Credit pays only invoices in its own currency. The low
+threshold is one number applied in each currency's own units: 1000 means
+$10.00 for USD credit and €10.00 for EUR credit.
 
 Usage draws on credit only when it is invoiced. A customer billed at the end
 of the period can use up all their credit in the first week, and
 `credit.balance_depleted` fires weeks later, when the invoice is issued.
+
+Home's count of low credit balances and `GET /v1/credits/balances?balance=low`
+follow the settled balance too, so they can list other customers than the
+ones `credit.balance_low` warned about.
 
 So use these events to remind a customer to top up, and to keep your own
 records in step. Do not use them to decide whether to keep serving a

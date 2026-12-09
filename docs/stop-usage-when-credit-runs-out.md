@@ -442,11 +442,12 @@ rather than at zero.
 
 ## Do not use the credit webhooks for this
 
-The `credit.balance_*` webhooks follow the settled balance, which moves when
-an invoice, grant, adjustment or expiry is written, not when usage arrives.
-So they can fire weeks after the credit ran out. Use them for top-up
-reminders, and the gate to decide whether to serve
-([why](webhooks.md#the-credit-events-follow-the-settled-balance)).
+`credit.balance_low` follows the live figure, but is checked about once a
+minute. `credit.balance_depleted` and `credit.balance_recovered` follow the
+settled balance, which moves when an invoice, grant, adjustment or expiry is
+written, not when usage arrives, so they can fire weeks after the credit ran
+out. Use them for top-up reminders, and the gate to decide whether to serve
+([which balance each follows](webhooks.md#which-balance-each-credit-event-follows)).
 
 ## The same figure on the public cost page
 

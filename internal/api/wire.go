@@ -367,7 +367,9 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	customerUsageSvc.SetRater(engine)
 	creditSvc.SetLiveBalanceReader(engine)
 	costDashboardSvc.SetLiveBalanceReader(engine)
-	gateSvc := gate.NewService(gate.NewPostgresStore(db), engine)
+	gateStore := gate.NewPostgresStore(db)
+	gateSvc := gate.NewService(gateStore, engine)
+	creditWarner := gate.NewWarner(gateStore, engine, creditStore, outboxStore)
 	// Usage reads through the server's clock: the request's instant when ctx
 	// carries one, else a read of that clock.
 	usageSvc.SetClock(clk)
@@ -401,7 +403,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	audit.MustWired(creditSvc, subSvc, invoiceSvc, creditNoteSvc,
 		stripeAdapter, paymentMethodsSvc, engine, hostedInvoiceStripe,
 		customerSvc, pricingSvc, recipeSvc, providerCostH, usageSvc)
-	webhook.MustWiredOutbox(invoiceStore, creditStore, subStore, paymentMethodsStore, creditNoteSvc)
+	webhook.MustWiredOutbox(invoiceStore, creditStore, subStore, paymentMethodsStore, creditNoteSvc, creditWarner)
 	stripeAdapter.MustHaveAnomalyRecorder()
 	// Money returned outside Hardcount on a top-up is a credit note that
 	// takes its credit back; the dispute notices on a top-up read its figures.
@@ -505,6 +507,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 		EmailSender:         emailSender,
 		EmailSettledChecker: invoiceStore,
 		CreditSvc:           creditSvc,
+		CreditWarner:        creditWarner,
 		InvoiceSvc:          invoiceSvc,
 		CreditNoteSvc:       creditNoteSvc,
 		SubscriptionSvc:     subSvc,

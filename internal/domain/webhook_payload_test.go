@@ -149,7 +149,8 @@ func goldenWebhookData(t *testing.T, eventType string) map[string]any {
 	case EventCreditBalanceDepleted:
 		return CreditBalanceWebhookData(goldenCreditBalance(), map[string]any{"reason": string(CreditBalanceUsage)})
 	case EventCreditBalanceLow:
-		return CreditBalanceWebhookData(goldenCreditBalance(), map[string]any{"reason": string(CreditBalanceUsage), "threshold_cents": int64(1000)})
+		live := CreditLiveCurrency{Currency: "USD", BalanceCents: 900, UnbilledUsageCents: 150, EstimatedRemainingCents: 750}
+		return CreditBalanceWebhookData(goldenCreditBalance(), map[string]any{"live_balance": live, "reason": string(CreditBalanceUsage), "threshold_cents": int64(1000)})
 	case EventCreditCommitRetired:
 		return CreditBalanceWebhookData(goldenCreditBalance(), map[string]any{
 			"grant_id": "hc_ccl_golden", "funding_invoice_id": "hc_inv_commit", "credit_note_id": "hc_cn_golden",

@@ -95,7 +95,9 @@ var webhookEventExtras = map[string][]string{
 	EventSubscriptionCreated:  {},
 	EventSubscriptionCanceled: {"canceled_by"},
 
-	EventCreditBalanceLow:       {"reason", "threshold_cents"},
+	// live_balance: the live figure that crossed the level, the balance's
+	// entry in GET /v1/credits/balance/{customer_id}/live.
+	EventCreditBalanceLow:       {"live_balance", "reason", "threshold_cents"},
 	EventCreditBalanceDepleted:  {"reason"},
 	EventCreditBalanceRecovered: {},
 	EventCreditCommitRetired: {

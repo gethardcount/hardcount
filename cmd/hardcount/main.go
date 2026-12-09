@@ -165,7 +165,7 @@ func serve() {
 	registerMetrics(prometheus.DefaultRegisterer, appPool, db, cfg.InvoiceGracePeriod)
 
 	// Leader gate (ADR-114). Each singleton loop (billing, the two
-	// outbox dispatchers and webhook delivery retry) runs one tick at a time
+	// outbox dispatchers, webhook delivery retry and the credit warning) runs one tick at a time
 	// under a lease in leader_leases. Each role's
 	// claim statement re-checks the lease token in SQL. Every statement stands alone, so the gate is
 	// safe behind a transaction-mode pooler.
@@ -267,7 +267,7 @@ func serve() {
 	// entries without their invoice update, or webhook deliveries in flight.
 	var workers sync.WaitGroup
 
-	workers.Add(2)
+	workers.Add(3)
 	go func() {
 		defer workers.Done()
 		scheduler.Start(ctx)
@@ -275,6 +275,10 @@ func serve() {
 	go func() {
 		defer workers.Done()
 		server.WebhookOutSvc.StartRetryWorker(ctx, 30*time.Second, gate)
+	}()
+	go func() {
+		defer workers.Done()
+		server.CreditWarner.Start(ctx, gate)
 	}()
 
 	// The outbox dispatchers always run (ADR-040). The webhook dispatcher

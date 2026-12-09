@@ -163,13 +163,17 @@ To stop serving a customer whose credit has run out, see
 
 | Event | When |
 |---|---|
-| `credit.balance_low` | A currency's balance falls below the low-balance threshold in your settings. With no threshold set, it is never sent. |
-| `credit.balance_depleted` | A currency's balance reaches 0. |
-| `credit.balance_recovered` | A currency's balance goes back above 0. |
+| `credit.balance_low` | The live balance, in the currency the customer is invoiced in, falls below the low-balance threshold in your settings. Checked about once a minute, and sent once until the live balance is back at or above the threshold. With no threshold set, it is never sent. |
+| `credit.balance_depleted` | A currency's settled balance reaches 0. |
+| `credit.balance_recovered` | A currency's settled balance goes back above 0. |
 | `credit.commit_retired` | A credit note took back commit credit. |
 
-These follow the settled balance, so they can come weeks after the live
-balance reached 0. Use them for top-up reminders, not to stop usage.
+`credit.balance_depleted` and `credit.balance_recovered` follow the settled
+balance, so they can come weeks after the live balance reached 0. Home's
+count of low credit balances, and `GET /v1/credits/balances?balance=low`,
+follow the settled balance too. Use the events for top-up reminders, not to
+stop usage:
+[which balance each follows](../webhooks.md#which-balance-each-credit-event-follows).
 
 More: every event, with an example message: [Webhook events](../api/webhook-events.md#credit-datacredit_balance).
 

@@ -458,3 +458,52 @@ one".
   operator withdraws the unpaid top-ups and sells them again.
 - Working the tax out again before each payment was built and not merged:
   no peer does it, and it tripled the code.
+
+## Amendment 2026-12-10 — `credit.balance_low` follows the live figure
+
+**Context.** Decision 9 computed the low crossing on the settled balance,
+inside the ledger write. Usage moves that balance only when an invoice draws
+it. So the warning came at the period's invoice: often weeks after the
+customer could spend nothing, and long after the gate refused them
+([ADR-142](142-the-server-decides-the-gate.md)). An operator's own top-up
+code acting on it was too late to keep the customer served.
+
+**Decision.**
+
+- `credit.balance_low` follows the gate's figure, in the currency the
+  customer is invoiced in: the settled balance, less what usage invoices
+  still have to draw and the usage not invoiced yet. The ledger write no
+  longer sends it; `credit.balance_depleted` and `credit.balance_recovered`
+  stay on the settled balance, in the write.
+- The `credit_warning` job (`gate.Warner`) runs once a minute on one server,
+  for live mode then test mode, over the accounts with a level. It reads the
+  customers who once held credit and whose usage or ledger moved, or whose
+  credit expired, since its last run, five at once. An expiry lowers the
+  figure at the grant's `expires_at`, before the sweep writes its entry.
+  Each figure is read between two reads of the gate's marks, so a period
+  that closes during the read is not acted on.
+- Once per crossing is one column, `customers.credit_low_warned_at` (NULL:
+  the customer can be warned). The job sets it and queues the event in one
+  transaction, under its lease's fence, only when it was NULL and the
+  customer held credit in that currency. A read that finds the figure at or
+  above the level sets it back to NULL. Every customer starts NULL, so a
+  credited customer already under the level is warned once after the
+  upgrade.
+- The payload keeps the settled balance and adds `live_balance`. `reason`
+  stays: the safest of the ledger's falls since the run's window began,
+  refund first, and usage when there is none
+  (`credit.PostgresStore.BalanceLowDataTx`).
+
+**Consequences.**
+
+- The warning comes about a minute after the crossing. One process keeps up
+  with about 1,000 customers sending usage in the same minute (ADR-142's
+  0.1 to 0.3 s a read at 100,000 events). With more, a run takes longer than
+  a minute and the warning is later.
+- A figure that moves with no usage and no ledger entry (a voided usage
+  invoice, a from-now price cut, a changed level) is read at the customer's
+  next usage or ledger entry.
+- Home's low count and `GET /v1/credits/balances?balance=low` still follow
+  the settled balance.
+- Not built: a level per customer, a recovered event for the live figure, an
+  email to the customer, warning from the gate's own reads.

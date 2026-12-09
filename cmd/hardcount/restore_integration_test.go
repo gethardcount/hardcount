@@ -105,10 +105,16 @@ func TestRestoreBegin_AnchorPauseAndClear(t *testing.T) {
 func TestRestoreBegin_PausesDunningInABackupFromBefore00278(t *testing.T) {
 	testutil.SetupTestDB(t)
 	admin := testutil.AdminPool(t)
+	// The cleanup puts back the CHECK as it was read, so the roles of this
+	// release stay allowed for the tests after this one.
+	var check string
+	if err := admin.QueryRow(`SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'leader_leases_role_check'`).Scan(&check); err != nil {
+		t.Fatal(err)
+	}
 	mustExec(t, admin, `ALTER TABLE leader_leases DROP CONSTRAINT leader_leases_role_check`)
 	t.Cleanup(func() {
 		mustExec(t, admin, `DELETE FROM leader_leases WHERE role = 'dunning'`)
-		mustExec(t, admin, `ALTER TABLE leader_leases ADD CONSTRAINT leader_leases_role_check CHECK (role = ANY (ARRAY['billing'::text, 'webhook_outbox'::text, 'email_outbox'::text, 'webhook_delivery'::text]))`)
+		mustExec(t, admin, `ALTER TABLE leader_leases ADD CONSTRAINT leader_leases_role_check `+check)
 	})
 	mustExec(t, admin, `INSERT INTO leader_leases (role, holder_token) VALUES ('billing', 1), ('dunning', 1)`)
 

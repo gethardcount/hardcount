@@ -22,6 +22,7 @@ var goroutines = map[string][]string{
 	"cmd/hardcount/main.go serve": {
 		"the billing job: shutdown waits for workers",
 		"the webhook retry worker: shutdown waits for workers",
+		"the credit warning job: shutdown waits for workers",
 		"the webhook dispatcher: shutdown waits for workers",
 		"the email dispatcher: shutdown waits for workers",
 		"the listener: the HTTP shutdown ends it",
@@ -29,6 +30,7 @@ var goroutines = map[string][]string{
 	},
 	"internal/api/middleware/audit_detector.go AuditUncoveredMutationsByRoute": {"the function drains it"},
 	"internal/gate/gate.go Service.startRead":                                  {"it only reads; the next ask reads again"},
+	"internal/gate/warning.go Warner.runAccount":                               {"runAccount waits for it"},
 	"internal/platform/leader/manager.go Manager.startHeartbeat":               {"heartbeat.stop waits for it"},
 	"internal/tenantstripe/service.go Service.startPostConnectRetry": {
 		"the tax retry sweep repeats provider_not_configured; provider_auth waits for Retry tax or the next connect",

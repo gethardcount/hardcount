@@ -89,8 +89,9 @@ Hardcount does the rest on its own:
 - It sends a webhook for each step that changes an invoice, a payment or a
   subscription. Credit used or expired sends no webhook of
   its own. The `credit.balance_*` webhooks are sent only when a balance
-  crosses a threshold: it falls below your low-balance setting, reaches 0,
-  or goes back above 0 ([Credits](credits.md#webhooks)).
+  crosses a threshold: the live balance falls below your low-balance
+  setting, or the settled balance reaches 0 or goes back above 0
+  ([Credits](credits.md#webhooks)).
 
 ## Test mode and live mode
 
