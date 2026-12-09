@@ -137,12 +137,10 @@ func TestTopup_UnpaidIsOutOfHomeOpenListOutstandingAndAutoCharge(t *testing.T) {
 }
 
 // Finalize refuses a top-up, which its payment issues, and changes nothing.
-// Without the refusal in Service.Finalize the draft takes the engine's
-// finalize (a top-up is not an operator's draft), and the
+// Service.Finalize refuses it, and so does the store's finalize under it
+// (errTopupFinalize), with this 409 and its sentence. Without both, the
 // invoices_invoice_number_check constraint refuses a finalized row with no
-// number: a 500, not this 409 and its sentence. Without that constraint too,
-// the top-up is finalized unnumbered and sends invoice.finalized, which the
-// checks after the answer catch.
+// number: a 500.
 func TestTopup_FinalizeIsRefused(t *testing.T) {
 	e := newTopupEnv(t, "Topup Finalize Co")
 	_, id := e.create(t)

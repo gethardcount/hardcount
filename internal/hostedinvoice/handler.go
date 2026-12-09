@@ -681,8 +681,8 @@ func (h *Handler) checkoutReturnURLs(token string) (successURL, cancelURL string
 }
 
 // payEnabled encodes the "can the customer click Pay" rule in one place.
-// Finalized invoices and unpaid top-ups with a positive amount_due are
-// payable. Paid invoices aren't (already settled). Voided invoices aren't
+// An invoice open for payment (domain.Invoice.OpenForPayment) with a positive
+// amount_due is payable. Paid invoices aren't (already settled). Voided invoices aren't
 // (no longer owed).
 // amount_due=0 isn't payable either — that's a credit-fully-covered
 // invoice, not a Pay action. Nor is a usage invoice: no card is charged for

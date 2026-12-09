@@ -25,7 +25,7 @@ func TestFinalize_WaitingForATaxWrite_SeesItsPendingTax(t *testing.T) {
 			_, err := r.store.FinalizeDraft(r.ctx, r.tenantID, id, nil)
 			return err
 		}},
-		{"FinalizeWithDates", "SELECT status FROM invoices WHERE id = $1 FOR UPDATE", func(r *snapRig, id string, lines []string) error {
+		{"FinalizeWithDates", "SELECT status, COALESCE(billing_reason, '') FROM invoices WHERE id = $1 FOR UPDATE", func(r *snapRig, id string, lines []string) error {
 			now := time.Now().UTC()
 			_, err := r.store.FinalizeWithDates(r.ctx, r.tenantID, id, now, now, lines, nil)
 			return err

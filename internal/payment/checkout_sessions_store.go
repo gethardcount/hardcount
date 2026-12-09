@@ -93,7 +93,8 @@ func (s *CheckoutSessionStore) ClaimOpenAudited(ctx context.Context, tenantID, i
 	if err != nil {
 		return CheckoutClaim{}, false, fmt.Errorf("payable re-check: %w", err)
 	}
-	// A finalized invoice, or an unpaid top-up, which the payment issues.
+	// A finalized invoice, or an unpaid top-up whose tax is ok, which the
+	// payment issues (domain.Invoice.OpenForPayment).
 	if !openForPayment || amountDue <= 0 {
 		return CheckoutClaim{}, false, ErrInvoiceNotPayable
 	}

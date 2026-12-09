@@ -2,6 +2,7 @@ package invoice_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,6 +23,7 @@ type topupHarness struct {
 	ctx       context.Context
 	tenantID  string
 	custID    string
+	store     *invoice.PostgresStore
 	invSvc    *invoice.Service
 	creditSvc *credit.Service
 }
@@ -44,7 +46,7 @@ func newTopupHarness(t *testing.T, name string) *topupHarness {
 	if err != nil {
 		t.Fatalf("create customer: %v", err)
 	}
-	return &topupHarness{db: db, ctx: ctx, tenantID: tenantID, custID: cust.ID,
+	return &topupHarness{db: db, ctx: ctx, tenantID: tenantID, custID: cust.ID, store: invStore,
 		invSvc: invoice.NewService(invStore, nil, settings), creditSvc: creditSvc}
 }
 
@@ -61,6 +63,97 @@ func (h *topupHarness) topup(t *testing.T) domain.Invoice {
 		t.Fatalf("create top-up: %v", err)
 	}
 	return draft
+}
+
+// A top-up's tax is always ok: the database refuses any other.
+func TestTopup_DatabaseKeepsItsTaxOk(t *testing.T) {
+	h := newTopupHarness(t, "Topup Tax Ok")
+	draft := h.topup(t)
+	tx, err := h.db.BeginTx(h.ctx, postgres.TxBypass, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer postgres.Rollback(tx)
+	_, err = tx.ExecContext(h.ctx, `UPDATE invoices SET tax_status = 'pending' WHERE id = $1`, draft.ID)
+	if err == nil || !strings.Contains(err.Error(), "invoices_topup_tax_ok") {
+		t.Fatalf("top-up set to tax pending: %v, want invoices_topup_tax_ok to refuse it", err)
+	}
+}
+
+// Only a top-up's payment issues it. The store's two finalize paths refuse
+// it, and the tax retry leaves it a draft without an error.
+func TestTopup_OnlyItsPaymentIssuesIt(t *testing.T) {
+	h := newTopupHarness(t, "Topup Not Finalized")
+	draft := h.topup(t)
+	lines, err := h.store.ListLineItems(h.ctx, h.tenantID, draft.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The ids Finalize would have taxed, so only the top-up rule refuses.
+	lineIDs := []string{lines[0].ID}
+	now := time.Now()
+	for name, finalize := range map[string]func() error{
+		"FinalizeDraft": func() error {
+			_, err := h.store.FinalizeDraft(h.ctx, h.tenantID, draft.ID, nil)
+			return err
+		},
+		"FinalizeWithDates": func() error {
+			_, err := h.store.FinalizeWithDates(h.ctx, h.tenantID, draft.ID, now, now, lineIDs, nil)
+			return err
+		},
+	} {
+		if err := finalize(); err == nil || !strings.Contains(err.Error(), "A top-up is issued when it is paid") {
+			t.Errorf("%s on an unpaid top-up: %v, want the top-up refusal", name, err)
+		}
+	}
+	h.invSvc.SetTaxRetrier(resolvingRetrier{db: h.db, store: h.store})
+	if _, err := h.invSvc.RetryTax(h.ctx, h.tenantID, draft.ID); err != nil {
+		t.Errorf("tax retry on an unpaid top-up: %v, want it to leave the top-up a draft", err)
+	}
+	got, err := h.store.Get(h.ctx, h.tenantID, draft.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != domain.InvoiceDraft || got.InvoiceNumber != "" {
+		t.Errorf("top-up is %s %q, want an unnumbered draft", got.Status, got.InvoiceNumber)
+	}
+}
+
+// No payment starts on a top-up whose tax is pending, which the settle would
+// refuse once the money is taken: OpenForPayment and its SQL form, which the
+// charge claims and the hosted session's claim use, admit an unpaid top-up
+// only with its tax ok, and agree on every case.
+func TestOpenForPayment_TopupNeedsItsTaxOk(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	tx, err := db.BeginTx(ctx, postgres.TxBypass, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer postgres.Rollback(tx)
+	for _, c := range []struct {
+		status domain.InvoiceStatus
+		reason domain.InvoiceBillingReason
+		tax    domain.InvoiceTaxStatus
+		want   bool
+	}{
+		{domain.InvoiceDraft, domain.BillingReasonTopup, domain.InvoiceTaxOK, true},
+		{domain.InvoiceDraft, domain.BillingReasonTopup, domain.InvoiceTaxPending, false},
+		{domain.InvoiceFinalized, domain.BillingReasonManual, domain.InvoiceTaxOK, true},
+		{domain.InvoiceDraft, domain.BillingReasonManual, domain.InvoiceTaxOK, false},
+	} {
+		inv := domain.Invoice{Status: c.status, BillingReason: c.reason}
+		inv.TaxStatus = c.tax
+		var inSQL bool
+		if err := tx.QueryRowContext(ctx, `SELECT `+domain.OpenForPaymentSQL("i")+`
+			FROM (VALUES ($1::text, $2::text, $3::text)) AS i (status, billing_reason, tax_status)`,
+			c.status, c.reason, c.tax).Scan(&inSQL); err != nil {
+			t.Fatal(err)
+		}
+		if inv.OpenForPayment() != c.want || inSQL != c.want {
+			t.Errorf("%s %s tax %s: OpenForPayment %t, SQL %t, want %t", c.status, c.reason, c.tax, inv.OpenForPayment(), inSQL, c.want)
+		}
+	}
 }
 
 // Money received another way for a top-up is one call: the payment issues it,

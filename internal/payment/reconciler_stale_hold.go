@@ -136,7 +136,7 @@ func (r *Reconciler) markChecked(ctx context.Context, inv domain.Invoice) {
 }
 
 // openForCharge is the state a charge claim admits: open for payment
-// (finalized, or an unpaid top-up) and pending or failed. Only there does a
+// (domain.Invoice.OpenForPayment) and pending or failed. Only there does a
 // cleared hold move the counter.
 func openForCharge(inv domain.Invoice) bool {
 	return inv.OpenForPayment() &&
