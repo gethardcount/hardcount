@@ -74,7 +74,7 @@ func newMeteredFixture(t *testing.T, name string) *meteredFixture {
 	engine := billing.NewEngine(
 		subAdapter,
 		&usageStoreAdapter{usageStore},
-		&pricingStoreAdapter{pricingStore},
+		&pricingStoreAdapter{store: pricingStore},
 		invAdapter,
 		nil, settingsStore, testPaymentSetupsNoPM{}, testChargerSentinel{}, nil,
 	)

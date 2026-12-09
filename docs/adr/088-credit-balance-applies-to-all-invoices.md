@@ -207,3 +207,10 @@ from the customer's usage. The support question that
 No migration: credit already applied to an operator's invoice stays applied.
 The [upgrade notes](../upgrades.md#credit-pays-usage-invoices-only) list
 each unpaid one whose customer holds credit.
+
+From the same day a usage invoice carries no tax, because the credit was
+taxed when it was bought ([ADR-078's 2026-12-09
+amendment](078-prepaid-commits-phase-1.md#amendment-2026-12-09--the-purchase-carries-the-tax-the-usage-carries-none)).
+So credit is the only thing that pays a usage invoice still being
+collected: recording a payment on one answers `409` `paid_from_credit`. A
+written-off one still takes a payment.

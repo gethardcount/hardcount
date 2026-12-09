@@ -72,7 +72,7 @@ func TestWireFormat_EverySendPath(t *testing.T) {
 			return s.SendPaymentReceipt(ctx, "t1", "ap@acme.test", nil, cust, "INV-000123", 123456, "eur", "tok_abc", nil)
 		}, []string{cust}},
 		{"topup-offer", func() error {
-			return s.SendTopupOffer(ctx, "t1", "ap@acme.test", []string{"finance@acme.test"}, cust, 4500, domain.TopupCredit{CreditCents: 5000}, "eur", "tok_abc")
+			return s.SendTopupOffer(ctx, "t1", "ap@acme.test", []string{"finance@acme.test"}, cust, domain.TopupPay{TotalCents: 4500}, domain.TopupCredit{CreditCents: 5000}, "eur", "tok_abc")
 		}, []string{cust, "Buy credit: https://pay.example.com/invoice/tok_abc"}},
 		{"payment-failed", func() error {
 			return s.SendPaymentFailed(ctx, "t1", "ap@acme.test", nil, cust, "INV-000123", "card_declined", "tok_abc", domain.DeclineAskNone)

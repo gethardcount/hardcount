@@ -158,8 +158,8 @@ const (
 	// AttentionReasonPaidFromCredit: a usage invoice (PaidFromCreditOnly)
 	// that credit does not cover yet. No card is charged for it. It stays
 	// queued: each billing run applies the customer's credit, so their next
-	// credit purchase settles it. The operator can record a payment made
-	// another way, or void it.
+	// credit purchase settles it. The operator can void it; money the
+	// customer sent is recorded on a top-up, whose credit then pays it.
 	AttentionReasonPaidFromCredit AttentionReason = PaidFromCreditCode
 )
 

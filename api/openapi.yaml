@@ -2452,11 +2452,13 @@ components:
             Why the line was taxed as it was, in Stripe Tax's words
             (`standard_rated`, `reverse_charge`, `not_collecting`,
             `customer_exempt`, `product_exempt`, `zero_rated` and others).
-            `prepaid_credit_purchase` is Hardcount's own value, on a prepaid
-            commit purchase line under the manual or Stripe Tax provider:
-            the line is not taxed, and the usage the credit pays for is
-            taxed when invoiced. Otherwise absent for providers other than
-            Stripe Tax.
+            Two values are Hardcount's own. `paid_from_prepaid_credit` is on
+            a usage invoice's line under the manual or Stripe Tax provider:
+            the line carries no tax, because the credit that pays it was
+            taxed when it was bought. `prepaid_credit_purchase` is on a
+            prepaid credit purchase line made by v0.12.0 or earlier, which
+            was not taxed. Otherwise absent for providers other than Stripe
+            Tax.
         total_amount_cents:
           type: integer
           format: int64
@@ -16255,9 +16257,11 @@ paths:
         A top-up: send one line with `commit_granted_cents` and nothing else
         (no `subscription_id`; `net_payment_term_days` does not apply). The invoice gets
         billing reason `topup` and stays a draft that takes no other line,
-        with no number and no due date. Its tax is decided now: buying
-        credit is untaxed (`tax_reason` `prepaid_credit_purchase`), and the
-        usage the credit pays for is taxed when it is invoiced. It has its
+        with no number and no due date. Its tax is worked out now, on the
+        price paid and added on top (never included, whatever the account's
+        `tax_inclusive`): buying credit carries the tax, and the usage
+        invoices the credit pays carry none. If the tax provider cannot
+        answer, nothing is created (`422` or `503`). It has its
         hosted-page `public_token` at once, and its line keeps the account's
         `topup_credit_valid_days` as `credit_valid_days`. Charge the saved
         card with `POST /v1/invoices/{id}/collect`, email the customer the
@@ -16346,9 +16350,12 @@ paths:
             a subscription of another customer, an invalid line item (the
             message names the line number, `param` the field), a commit line
             beside another line, a top-up with a `subscription_id`, line items whose
-            total does not fit 64-bit cents (`param` is `line_items`), or an
+            total does not fit 64-bit cents (`param` is `line_items`), an
             unknown field (`param` names it; the body must use only the
-            fields listed here).
+            fields listed here), or a top-up whose customer the tax provider
+            cannot tax (`param` `customer`; code
+            `tax_customer_data_invalid` or `tax_jurisdiction_unsupported`):
+            fix the customer's billing details and send it again.
           content:
             application/json:
               schema:
@@ -16384,7 +16391,9 @@ paths:
         "503":
           description: |
             The customer's currency could not be read (code
-            `currency_unavailable`). Retry the request.
+            `currency_unavailable`), or the tax provider could not work out a
+            top-up's tax (a code starting `tax_`, such as
+            `tax_provider_outage`). Nothing was created. Retry the request.
           content:
             application/json:
               schema:
@@ -17116,6 +17125,15 @@ paths:
         Marks a `finalized` or `uncollectible` invoice as paid for money
         received another way, such as a bank transfer, cheque or cash. The
         full amount due is recorded; partial payments are not supported.
+
+        A usage invoice (one a subscription's billing made) still being
+        collected is refused with `409 paid_from_credit`: credit is the only
+        thing that pays it. To take money the customer sent for it, create a
+        top-up whose credit is the amount due, priced so its total with tax
+        is what they sent, and record the payment on the top-up; its credit
+        pays the usage invoice when you collect it, or at the next billing
+        run. A written-off one still
+        takes a payment.
         The invoice gets `paid_out_of_band: true` and no
         `stripe_payment_intent_id`, so there is no card to refund later.
 
@@ -17237,7 +17255,8 @@ paths:
         "409":
           description: |
             The payment cannot be recorded. Codes: `invalid_state` (draft,
-            voided or already paid), `payment_in_flight` (a payment is
+            voided or already paid), `paid_from_credit` (a usage invoice
+            still being collected), `payment_in_flight` (a payment is
             processing, or a charge still holds the invoice), and
             `concurrent_change` (Postgres stopped the request because of
             another change to the same records: it broke a deadlock, or ended a
@@ -19124,7 +19143,9 @@ paths:
         `pending`, after you fixed the cause (for example the customer's
         address). It also refreshes a draft whose Stripe Tax calculation
         expires within 1 hour or has expired, and was never recorded, which
-        finalize refuses. The route takes no body.
+        finalize refuses. The route takes no body. A top-up is refused with
+        409: its tax is set when it is created, and its payment charges that
+        tax.
 
         Each call rewrites the tax on the lines and the invoice. A retry of
         pending tax adds one to `tax_retry_count`; refreshing an expired

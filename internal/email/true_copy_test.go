@@ -77,22 +77,23 @@ func TestInvoiceEmail_UsageInvoiceSaysCreditPaysIt(t *testing.T) {
 	}
 }
 
-// A top-up's offer reads as what the customer buys, for how much, and for
-// how long: nothing about an invoice, an amount due or a due date, since
-// none exists until it is paid. Its receipt, once there is an invoice, adds
+// A top-up's offer reads as what the customer buys, for how much with the
+// tax in it, and for how long: nothing about an invoice, an amount due or a
+// due date, since none exists until it is paid. Its receipt, once there is an invoice, adds
 // the credit and how long it lasts.
 func TestTopupEmails_SayWhatIsBought(t *testing.T) {
 	const hosted = "https://pay.example.com/i/tok"
 	days := 365
 	credit := domain.TopupCredit{CreditCents: 10000, ValidDays: &days}
-	subject, rawHTML, ctaURL, ctaLabel := renderTopupOfferHTML("Ada", "Acme", 9000, credit, "usd", hosted)
+	pay := domain.TopupPay{TotalCents: 10800, TaxCents: 1800, TaxName: "VAT"}
+	subject, rawHTML, ctaURL, ctaLabel := renderTopupOfferHTML("Ada", "Acme", pay, credit, "usd", hosted)
 	if subject != "Buy prepaid credit from Acme" || ctaURL != hosted || ctaLabel != "Buy credit" {
 		t.Errorf("offer: subject %q, CTA %q %q", subject, ctaLabel, ctaURL)
 	}
-	text := topupOfferTextBody("Ada", "Acme", 9000, credit, "usd", hosted)
+	text := topupOfferTextBody("Ada", "Acme", pay, credit, "usd", hosted)
 	for part, body := range map[string]string{"html": stdhtml.UnescapeString(rawHTML), "text": text} {
 		for _, want := range []string{
-			"Acme sent you a link to buy USD 100.00 of prepaid credit for USD 90.00.",
+			"Acme sent you a link to buy USD 100.00 of prepaid credit for USD 108.00 (USD 90.00 plus USD 18.00 VAT).",
 			"The credit is added to your account as soon as your payment goes through. It is valid for 365 days after payment.",
 			"This is not a bill: you pay only if you want the credit.",
 		} {

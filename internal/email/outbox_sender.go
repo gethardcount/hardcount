@@ -69,6 +69,10 @@ type outboxMessage struct {
 	// credit_cents is an ordinary invoice's receipt.
 	CreditCents     int64 `json:"credit_cents,omitempty"`
 	CreditValidDays *int  `json:"credit_valid_days,omitempty"`
+	// TaxCents and TaxName are the tax in a top-up offer's AmountCents. An
+	// offer queued before top-ups carried tax has neither.
+	TaxCents int64  `json:"tax_cents,omitempty"`
+	TaxName  string `json:"tax_name,omitempty"`
 	// Reason is the payment_failed email's reason line: Stripe's message
 	// for a card error, or the different-card message
 	// (payment.customerFailureReason). The previous release's settle
@@ -248,13 +252,15 @@ func (s *OutboxSender) SendInvoice(ctx context.Context, tenantID, to string, cc 
 // SendTopupOffer enqueues the link to buy prepaid credit on an unpaid top-up.
 // It carries no PDF: a top-up has no document until it is paid. Satisfies
 // invoice.EmailSender.
-func (s *OutboxSender) SendTopupOffer(ctx context.Context, tenantID, invoiceID, to string, cc []string, customerName string, payCents int64, credit domain.TopupCredit, currency, publicToken string) error {
+func (s *OutboxSender) SendTopupOffer(ctx context.Context, tenantID, invoiceID, to string, cc []string, customerName string, pay domain.TopupPay, credit domain.TopupCredit, currency, publicToken string) error {
 	return s.enqueue(ctx, tenantID, TypeTopupOffer, outboxMessage{
 		InvoiceID:       invoiceID,
 		To:              to,
 		Cc:              cc,
 		CustomerName:    customerName,
-		AmountCents:     payCents,
+		AmountCents:     pay.TotalCents,
+		TaxCents:        pay.TaxCents,
+		TaxName:         pay.TaxName,
 		Currency:        currency,
 		CreditCents:     credit.CreditCents,
 		CreditValidDays: credit.ValidDays,

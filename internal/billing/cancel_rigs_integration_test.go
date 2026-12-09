@@ -115,6 +115,7 @@ type usageCancelRig struct {
 	credit     *credit.Service
 	cn         *creditnote.Service
 	engine     *billing.Engine
+	pricing    *pricingStoreAdapter
 	subSvc     *subscription.Service
 	charger    *invoiceCharger
 	emailer    *testInvoiceEmailer
@@ -168,9 +169,10 @@ func newUsageCancelRig(t *testing.T, db *postgres.DB, name string, o cancelRigOp
 	}
 	charger := &invoiceCharger{}
 	emailer := &testInvoiceEmailer{}
+	prices := &pricingStoreAdapter{store: pricingStore}
 	e := billing.NewEngine(
 		&subStoreAdapter{subStore}, &usageStoreAdapter{usageStore},
-		&pricingStoreAdapter{pricingStore}, &invoiceStoreAdapter{invStore},
+		prices, &invoiceStoreAdapter{invStore},
 		creditSvc, settings, payments, charger, clock.NewFake(rigPeriodStart.Add(time.Hour)),
 	)
 	e.SetIntervalReader(subStore)
@@ -213,7 +215,7 @@ func newUsageCancelRig(t *testing.T, db *postgres.DB, name string, o cancelRigOp
 	return &usageCancelRig{
 		ctx: ctx, db: db, tenantID: tenantID, customerID: cust.ID, subID: sub.ID, lastPaidID: last.ID,
 		invStore: invStore, invSvc: invSvc, credit: creditSvc, cn: cnSvc,
-		engine: e, subSvc: subSvc, charger: charger, emailer: emailer, cancelAt: rigCancelAt,
+		engine: e, pricing: prices, subSvc: subSvc, charger: charger, emailer: emailer, cancelAt: rigCancelAt,
 	}
 }
 
@@ -335,7 +337,7 @@ func newUnpaidRig(t *testing.T, name string) *unpaidRig {
 
 	e := billing.NewEngine(
 		&subStoreAdapter{r.subStore}, &usageStoreAdapter{usageStore},
-		&pricingStoreAdapter{pricingStore}, &invoiceStoreAdapter{r.invStore},
+		&pricingStoreAdapter{store: pricingStore}, &invoiceStoreAdapter{r.invStore},
 		creditSvc, settings, testPaymentSetupsNoPM{}, testChargerSentinel{}, clock.NewFake(periodStart.Add(time.Minute)),
 	)
 	e.SetIntervalReader(r.subStore)

@@ -94,7 +94,9 @@ func TestCommitRelief_RequestEndsAfterTheCommit_TheRefundIsStillSent(t *testing.
 				t.Fatal(err)
 			}
 			grant := int64(10000)
-			topup, err := invoice.NewService(invStore, nil, settings).Create(ctx, tenantID, invoice.CreateInput{
+			topups := invoice.NewService(invStore, nil, settings)
+			topups.SetTopupTaxer(testutil.UntaxedTopups{})
+			topup, err := topups.Create(ctx, tenantID, invoice.CreateInput{
 				CustomerID: cust.ID, Currency: "usd",
 				LineItems: []invoice.AddLineItemInput{{Description: "Prepaid credit", Quantity: 1, UnitAmountCents: 9000, CommitGrantedCents: &grant}},
 			})

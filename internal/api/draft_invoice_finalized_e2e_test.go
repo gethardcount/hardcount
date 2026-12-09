@@ -5,56 +5,29 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
-	"github.com/gethardcount/hardcount/internal/tax"
 )
 
-// TestE2E_DraftCycleInvoice_FinalizedOnceAtFinalize (#1279): an invoice born
-// a draft (its tax pending) sends no invoice.finalized and writes no finalize
-// audit row until it is finalized; then it gets exactly one of each, from the
-// finalize itself. An engine draft is finalized by the tax retry that
-// resolves its tax.
-//
-// The first period's cycle invoice (born finalized) is the control: the same
-// queries find its event and its row, so a zero for the draft is the missing
-// effect, not a wrong query.
-func TestE2E_DraftCycleInvoice_FinalizedOnceAtFinalize(t *testing.T) {
-	r := newLagRig(t)
-	r.ingest(lagP0.AddDate(0, 0, 5), 100)
-	r.run(lagB.Add(time.Hour))
-	first := r.cycleInvoice(r.invoices(), lagP0).id
-	r.wantFinalizedOnce(first, domain.BillingReasonSubscriptionCycle)
-	r.must(http.MethodPost, "/v1/invoices/"+first+"/record-payment", lagB.Add(2*time.Hour), map[string]any{"note": "fixture"}, http.StatusOK)
-
-	r.ingest(lagB.AddDate(0, 0, 5), 100)
-	resolver := &refusingTaxResolver{inner: tax.NewResolver(nil), refuse: true}
-	r.srv.BillingEngine.SetTaxProviderResolver(resolver)
-	r.run(lagP2.Add(time.Hour))
-	draft := r.cycleInvoice(r.invoices(), lagB)
-	if draft.status != string(domain.InvoiceDraft) {
-		t.Fatalf("cycle invoice status = %s, want draft (tax pending)", draft.status)
+// TestE2E_PendingTaxInvoice_FinalizedOnceAtFinalize (#1279): a draft whose
+// finalize found its tax pending sends no invoice.finalized and writes no
+// finalize audit row. Once its tax is retried and it is finalized, it has
+// exactly one of each, from that finalize.
+func TestE2E_PendingTaxInvoice_FinalizedOnceAtFinalize(t *testing.T) {
+	r := newTaxFlagRig(t, false)
+	id, resolver := r.pendingManualInvoice()
+	if n := r.finalizedEvents(id); n != 0 {
+		t.Errorf("refused finalize: %d invoice.finalized events, want 0", n)
 	}
-	if n := r.finalizedEvents(draft.id); n != 0 {
-		t.Errorf("draft cycle invoice: %d invoice.finalized events, want 0", n)
-	}
-	if n := r.finalizeRows(draft.id); n != 0 {
-		t.Errorf("draft cycle invoice: %d finalize audit rows, want 0", n)
+	if n := r.finalizeRows(id); n != 0 {
+		t.Errorf("refused finalize: %d finalize audit rows, want 0", n)
 	}
 
 	resolver.refuse = false
-	r.must(http.MethodPost, "/v1/invoices/"+draft.id+"/retry-tax", lagP2.Add(2*time.Hour), nil, http.StatusOK)
-	if got := flowStr(r.invoice(draft.id), "status"); got != string(domain.InvoiceFinalized) {
-		t.Fatalf("cycle invoice status = %s after its tax resolved, want finalized", got)
-	}
-	if n := r.finalizedEvents(draft.id); n != 1 {
-		t.Errorf("after finalize: %d invoice.finalized events, want 1", n)
-	}
-	if n := r.finalizeRows(draft.id); n != 1 {
-		t.Errorf("after finalize: %d finalize audit rows, want 1", n)
-	}
+	r.must(http.MethodPost, "/v1/invoices/"+id+"/retry-tax", lagP0, nil, http.StatusOK)
+	r.must(http.MethodPost, "/v1/invoices/"+id+"/finalize", lagP0, nil, http.StatusOK)
+	r.wantFinalizedOnce(id)
 }
 
 func (r *lagRig) finalizedEvents(invoiceID string) int {
@@ -68,15 +41,14 @@ func (r *lagRig) finalizeRows(invoiceID string) int {
 }
 
 // wantFinalizedOnce checks that invoiceID has exactly one invoice.finalized
-// event carrying the invoice's own facts, and exactly one finalize audit row
-// naming the billing reason that created it.
-func (r *lagRig) wantFinalizedOnce(invoiceID string, reason domain.InvoiceBillingReason) {
+// event carrying the invoice's own facts, and exactly one finalize audit row.
+func (r *lagRig) wantFinalizedOnce(invoiceID string) {
 	r.t.Helper()
 	if n := r.finalizedEvents(invoiceID); n != 1 {
-		r.t.Errorf("%s invoice %s: %d invoice.finalized events, want 1", reason, invoiceID, n)
+		r.t.Errorf("invoice %s: %d invoice.finalized events, want 1", invoiceID, n)
 	}
 	if n := r.finalizeRows(invoiceID); n != 1 {
-		r.t.Errorf("%s invoice %s: %d finalize audit rows, want 1", reason, invoiceID, n)
+		r.t.Errorf("invoice %s: %d finalize audit rows, want 1", invoiceID, n)
 	}
 
 	ctx := context.Background()
@@ -103,7 +75,7 @@ func (r *lagRig) wantFinalizedOnce(invoiceID string, reason domain.InvoiceBillin
 		}
 		// The event carries the invoice and nothing beside it (ADR-131).
 		if err := domain.CheckWebhookData(domain.EventInvoiceFinalized, p); err != nil {
-			r.t.Errorf("%s invoice.finalized payload: %v (payload %s)", reason, err, raw)
+			r.t.Errorf("invoice.finalized payload: %v (payload %s)", err, raw)
 		}
 		got, _ := p[domain.WebhookResourceInvoice].(map[string]any)
 		want := map[string]any{
@@ -114,15 +86,9 @@ func (r *lagRig) wantFinalizedOnce(invoiceID string, reason domain.InvoiceBillin
 		}
 		for k, v := range want {
 			if got[k] != v {
-				r.t.Errorf("%s invoice.finalized invoice %s = %v, want %v (payload %s)", reason, k, got[k], v, raw)
+				r.t.Errorf("invoice.finalized invoice %s = %v, want %v (payload %s)", k, got[k], v, raw)
 			}
 		}
 	}
 
-	var triggeredBy string
-	err = tx.QueryRowContext(ctx, `SELECT COALESCE(metadata->>'triggered_by', '') FROM audit_log
-		WHERE action = 'finalize' AND resource_type = 'invoice' AND resource_id = $1 ORDER BY created_at LIMIT 1`, invoiceID).Scan(&triggeredBy)
-	if err == nil && triggeredBy != string(reason) {
-		r.t.Errorf("finalize audit row for %s: triggered_by = %q, want %q", invoiceID, triggeredBy, reason)
-	}
 }

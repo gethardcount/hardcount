@@ -699,8 +699,17 @@ func hostedInvoiceCheckoutParams(
 	currency := strings.ToLower(claim.Currency)
 	productName := "Invoice " + inv.InvoiceNumber
 	if inv.BillingReason == domain.BillingReasonTopup {
-		// A top-up has no number until it is paid.
+		// A top-up has no number until it is paid. Stripe's page shows one
+		// line for the whole amount, so its name says the tax in it.
 		productName = "Prepaid credit"
+		if inv.TaxAmountCents > 0 {
+			taxName := inv.TaxName
+			if taxName == "" {
+				taxName = "tax"
+			}
+			productName += ": " + domain.FormatMoneyMinor(inv.AmountDueCents-inv.TaxAmountCents, inv.Currency) +
+				" plus " + domain.FormatMoneyMinor(inv.TaxAmountCents, inv.Currency) + " " + taxName
+		}
 	}
 	// Put the metadata on both the session and the PaymentIntent. Session
 	// metadata lives only on the checkout_session object, and Stripe does

@@ -87,9 +87,12 @@ export function hostedHeading(subject: HostedSubject, invoiceNumber: string): st
   }
 }
 
-// offerSentence is what the customer buys and pays, on an unpaid top-up.
-export function offerSentence(pay: string, credit: string): string {
-  return `You pay ${pay}. You get ${credit} of credit, added to your account as soon as your payment goes through.`
+// offerSentence is what the customer buys and pays, on an unpaid top-up, with
+// the tax in the price when it has some: "You pay $120.00 ($100.00 plus
+// $20.00 VAT)."
+export function offerSentence(pay: string, credit: string, tax?: { net: string, amount: string, name: string }): string {
+  const price = tax ? `${pay} (${tax.net} plus ${tax.amount} ${tax.name})` : pay
+  return `You pay ${price}. You get ${credit} of credit, added to your account as soon as your payment goes through.`
 }
 
 // withdrawnSentence is the whole story of a top-up withdrawn unpaid.

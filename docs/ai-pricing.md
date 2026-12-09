@@ -446,39 +446,54 @@ top up automatically: [Sell prepaid credit](guides/sell-prepaid-credit.md).
 
 ### Tax on prepaid credit
 
-With a tax provider on, Hardcount charges tax once: on the usage, not on the
-credit purchase. It treats buying credit as an advance payment. The usage the credit pays for is taxed when it is invoiced.
+With a tax provider on, Hardcount charges tax once: on the credit purchase,
+not on the usage. A top-up's price is before tax, and the tax is added on
+top when the top-up is created. The usage invoices the credit pays carry no
+tax.
 
-At 10% tax, the commit above is invoiced at $9,000 with no tax. A later
-usage invoice of $1,000 carries $100 of tax, and the credit pays all $1,100
-of it. So with tax on, the credit covers less usage than its face value:
-the $10,000 of credit pays for about $9,091 of usage and $909 of tax.
+At 10% tax, the commit above costs $9,000 plus $900 of tax: $9,900. The tax
+is on the price paid, not on the $10,000 of credit. A later usage invoice of
+$1,000 carries no tax, and the credit pays all of it, so the $10,000 of
+credit pays for $10,000 of usage.
 
-- **You see:** the commit line has tax 0 and `"tax_reason":
-  "prepaid_credit_purchase"`. The dashboard marks it "Prepaid credit, not
-  taxed", and the PDF says why there is no tax.
-- **Refunds:** refunding unused credit reverses no tax, because the
-  purchase carried none
+- **You see:** the top-up, its page, its email and its PDF show the price,
+  the tax and the total. A usage invoice's lines have tax 0 and
+  `"tax_reason": "paid_from_prepaid_credit"`. The dashboard marks them "Paid
+  from prepaid credit", and the PDF says the tax was charged when the credit
+  was bought.
+- **When the tax provider cannot answer,** the top-up is not created: `422`
+  when it cannot tax the customer, for example with no country on their
+  billing details, and `503` when it is down. Fix the details, or try again.
+- **Refunds:** refunding unused credit gives back its share of the tax.
+  A lost dispute gives back none: the tax on that payment stays charged,
+  and its notice says so
   ([how a refund works](adr/080-paid-commit-cn-relief.md)).
-- **Free (promotional) credit** pays usage invoices the same way, tax
-  included.
+- **Money received for credit goes on a top-up,** a bank transfer too:
+  record the payment on the top-up. A grant (`POST /v1/credits/grant`) is
+  for free credit only, and never carries tax.
+- **Free (promotional) credit** pays usage invoices the same way. Nobody
+  paid for it, so it carried no tax.
+- **If your account starts charging tax later,** credit it sold before then
+  was sold without tax, and the usage that credit pays carries none.
+- **Tax-inclusive prices** (**Settings → Tax**) apply to invoices you make
+  by hand. A top-up's price is always before tax.
 
-Tax rules for prepayments differ by country. Some tax a prepayment when it
-is received, others when the service is used. Before you sell commits with
-tax on, check with your tax adviser:
+With Stripe Tax, the top-up's line is sent with the account's **Default
+product tax code**, as every line is. The default, `txcd_10103001`, is
+software as a service bought by a business. If you sell credit to people
+for their personal use, set `txcd_10103000`
+([Tax](ops/tax-calculation.md#stripe-tax)).
 
-- whether your country taxes prepaid credit when it is bought or when it is
-  used;
-- whether that depends on what the credit can be spent on;
-- if you sell credit below face value, as in the example, whether its use
-  is taxed on the price paid. Hardcount taxes the usage at its price, so the
-  $9,000 commit above leads to tax on about $9,091 of usage;
-- what your invoices must say about an untaxed prepayment.
+Tax rules for prepayments differ by country. Taxing the purchase fits
+credit for one service at one rate. Before you sell credit with tax on,
+check with your tax adviser:
 
-Hardcount has no setting to tax the purchase instead. If your country requires
-it, [open an issue](https://github.com/gethardcount/hardcount/issues) before you
-sell commits with tax on.
-[The decision and its reasons](adr/078-prepaid-commits-phase-1.md#amendment-2026-10-19--the-purchase-is-not-taxed-the-usage-it-pays-for-is).
+- if the credit can be spent on services taxed at different rates;
+- if you sell in a US state that taxes a prepayment when it is used, not
+  when it is bought;
+- what your top-ups must say about the credit they sell.
+
+[The decision and its reasons](adr/078-prepaid-commits-phase-1.md#amendment-2026-12-09--the-purchase-carries-the-tax-the-usage-carries-none).
 
 ## See your margin
 

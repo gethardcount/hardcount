@@ -6,9 +6,6 @@ import (
 	"fmt"
 	"slices"
 	"testing"
-	"time"
-
-	"github.com/shopspring/decimal"
 
 	"github.com/gethardcount/hardcount/internal/billing"
 	"github.com/gethardcount/hardcount/internal/customer"
@@ -18,7 +15,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
-	"github.com/gethardcount/hardcount/internal/subscription/subscriptiontest"
 	"github.com/gethardcount/hardcount/internal/tax"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
@@ -38,114 +34,6 @@ var inclusiveLineCases = []struct {
 	{"three lines of 10.00 at 20%", 20, []int64{1000, 1000, 1000}},
 	{"two lines of 10.04 at 20%", 20, []int64{1004, 1004}},
 	{"two lines of 0.01 at 50%", 50, []int64{1, 1}},
-}
-
-// A subscription's cycle invoice: one usage line per price, each at 1 cent a
-// unit. The tax provider is down at the close, so the
-// invoice is a draft waiting for tax. Once the provider is back, the tax is
-// worked out from the stored lines, and worked out again from the lines
-// that first computation stored.
-func TestCycleClose_TaxInclusiveManual_ChargesThePrices(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	for _, tc := range inclusiveLineCases {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := postgres.WithLivemode(t.Context(), false)
-			tenantID := testutil.CreateTestTenant(t, db, "Inclusive Cycle "+tc.name)
-			settings := tenant.NewSettingsStore(db)
-			setInclusiveManualTax(t, ctx, settings, tenantID, tc.rate)
-
-			customers := customer.NewPostgresStore(db)
-			cust, err := customers.Create(ctx, tenantID, domain.Customer{ExternalID: "cus_incl_cycle", DisplayName: "Inclusive Cycle"})
-			if err != nil {
-				t.Fatalf("create customer: %v", err)
-			}
-
-			pricingStore := pricing.NewPostgresStore(db)
-			pricingSvc := pricing.NewService(pricingStore)
-			var prices []pricing.PriceInput
-			var meterIDs []string
-			for i := range tc.prices {
-				m, err := pricingSvc.CreateMeter(ctx, tenantID, pricing.CreateMeterInput{
-					EventName: fmt.Sprintf("calls_%d", i), Name: fmt.Sprintf("Calls %d", i), Unit: "calls",
-				})
-				if err != nil {
-					t.Fatalf("create meter: %v", err)
-				}
-				meterIDs = append(meterIDs, m.ID)
-				prices = append(prices, pricing.PriceInput{MeterID: m.ID, PriceShape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(1)}})
-			}
-			plan, _, err := pricingSvc.CreatePlan(ctx, tenantID, pricing.CreatePlanInput{
-				Code: "incl", Name: "Inclusive", Currency: "USD",
-				Prices: prices,
-			})
-			if err != nil {
-				t.Fatalf("create plan: %v", err)
-			}
-
-			subs := subscription.NewPostgresStore(db)
-			periodStart := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
-			periodEnd := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
-			sub, err := subs.Create(ctx, tenantID, domain.Subscription{
-				Code: "sub-incl", DisplayName: "Inclusive", CustomerID: cust.ID,
-				PlanID:    plan.ID,
-				Status:    domain.SubscriptionActive,
-				StartedAt: &periodStart, CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: bivPE(periodStart),
-			})
-			if err != nil {
-				t.Fatalf("create subscription: %v", err)
-			}
-			subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd)
-
-			usageStore := usage.NewPostgresStore(db)
-			usedAt := periodStart.AddDate(0, 0, 2)
-			for i, meterID := range meterIDs {
-				if _, err := usage.NewService(usageStore).Ingest(ctx, tenantID, usage.IngestInput{
-					CustomerID: cust.ID, MeterID: meterID, Quantity: decimal.NewFromInt(tc.prices[i]), Timestamp: &usedAt,
-				}); err != nil {
-					t.Fatalf("ingest usage: %v", err)
-				}
-			}
-
-			invoices := invoice.NewPostgresStore(db)
-			engine := billing.NewEngine(
-				&subStoreAdapter{subs}, &usageStoreAdapter{usageStore},
-				&pricingStoreAdapter{pricingStore}, &invoiceStoreAdapter{invoices},
-				nil, settings, testPaymentSetupsNoPM{}, testChargerSentinel{},
-				clock.NewFake(periodEnd.Add(time.Hour)), customers,
-			)
-			engine.SetIntervalReader(subs)
-			manual := &outageTax{Provider: tax.NewManualProvider(tc.rate, "VAT")}
-			manual.down.Store(true)
-			engine.SetTaxProviderResolver(fixedTaxResolver{manual})
-			engine.SetStripeReadiness(testStripeConnected{})
-			engine.SetInvoiceEmailer(&testInvoiceEmailer{})
-
-			if n, failures := engine.RunCycleForTenant(ctx, tenantID, 50); n != 1 || len(failures) != 0 {
-				t.Fatalf("cycle close = %d invoice(s), failures %v; want 1, none", n, failures)
-			}
-			invs, _, err := invoices.List(ctx, invoice.ListFilter{TenantID: tenantID, SubscriptionID: sub.ID})
-			if err != nil || len(invs) != 1 {
-				t.Fatalf("invoices = %d, %v; want 1", len(invs), err)
-			}
-			if invs[0].Status != domain.InvoiceDraft || invs[0].TaxStatus != domain.InvoiceTaxPending {
-				t.Fatalf("after the close: status/tax_status = %s/%s, want draft/pending", invs[0].Status, invs[0].TaxStatus)
-			}
-
-			// ComputeTaxForInvoice taxes a draft and leaves it a draft.
-			manual.down.Store(false)
-			if _, err := engine.ComputeTaxForInvoice(ctx, tenantID, invs[0].ID); err != nil {
-				t.Fatalf("compute tax: %v", err)
-			}
-			first := assertChargesThePrices(t, ctx, invoices, tenantID, invs[0].ID, tc.prices, true)
-
-			if _, err := engine.ComputeTaxForInvoice(ctx, tenantID, invs[0].ID); err != nil {
-				t.Fatalf("compute tax again: %v", err)
-			}
-			if again := assertChargesThePrices(t, ctx, invoices, tenantID, invs[0].ID, tc.prices, true); !slices.Equal(again, first) {
-				t.Errorf("after computing the tax again, lines (amount, tax, total) = %v, want %v as first computed", again, first)
-			}
-		})
-	}
 }
 
 // An invoice an operator composed is taxed when it is finalized. A finalize
@@ -240,7 +128,7 @@ func newComposedRig(t *testing.T, db *postgres.DB, name string, rate float64) co
 	invoices := invoice.NewPostgresStore(db)
 	engine := billing.NewEngine(
 		&subStoreAdapter{subscription.NewPostgresStore(db)}, &usageStoreAdapter{usage.NewPostgresStore(db)},
-		&pricingStoreAdapter{pricing.NewPostgresStore(db)}, &invoiceStoreAdapter{invoices},
+		&pricingStoreAdapter{store: pricing.NewPostgresStore(db)}, &invoiceStoreAdapter{invoices},
 		nil, settings, testPaymentSetupsNoPM{}, testChargerSentinel{}, clock.Real(),
 	)
 	engine.SetTaxProviderResolver(tax.NewResolver(nil))
@@ -366,4 +254,13 @@ func assertChargesThePrices(t *testing.T, ctx context.Context, invoices *invoice
 		return cmp.Or(cmp.Compare(a.total, b.total), cmp.Compare(a.tax, b.tax), cmp.Compare(a.amount, b.amount))
 	})
 	return got
+}
+
+// lineWant is one stored line: amount, tax and total.
+type lineWant struct{ amount, tax, total int64 }
+
+func sorted(s []int64) []int64 {
+	out := slices.Clone(s)
+	slices.Sort(out)
+	return out
 }

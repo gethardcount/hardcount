@@ -18,7 +18,7 @@ Set it in the dashboard under **Settings → Tax → Tax calculation → Tax pro
 | **Manual (flat rate)** | One rate on every line of every invoice, with a name you choose, such as "VAT" or "Sales Tax". | You sell in one place with one legal rate, or you have not set up Stripe Tax. |
 | **Stripe Tax** | Stripe works out the rate for each customer's location, and records each invoice in Stripe's tax reports. | You sell in several countries or US states, or you need Stripe's tax reports to include Hardcount's invoices. Needs Stripe connected under **Settings → Payments**. |
 
-One line is never taxed under any provider: a prepaid-commit purchase, where the customer pays up front for credit. It is not sent to Stripe Tax either, so a commit-only invoice has no Stripe Tax record. The usage the credit pays for is taxed when it is invoiced ([why](../ai-pricing.md#tax-on-prepaid-credit)).
+Tax is charged when credit is bought, not when it is used. A top-up is taxed when you create it, on its price, with the tax on top; if the provider cannot answer, it is not created. A usage invoice carries no tax under any provider, because the customer's credit pays it, and is not sent to Stripe Tax. An invoice you make is taxed when you finalize it ([why](../ai-pricing.md#tax-on-prepaid-credit)).
 
 If Stripe Tax fails, the invoice waits; Hardcount never falls back to a guessed rate ([what to do](#when-tax-cannot-be-worked-out)).
 
@@ -37,14 +37,14 @@ If Stripe Tax fails, the invoice waits; Hardcount never falls back to a guessed 
 
 1. Connect Stripe under **Settings → Payments**, in each mode you use. Test mode and live mode use separate Stripe keys, so connect both.
 2. In your Stripe account, add your tax registrations.
-3. Choose **Stripe Tax** and save. You can also set a **Default product tax code**. Stripe uses it for usage. Left empty, Hardcount saves `txcd_10103001`, Stripe's code for software as a service bought by a business.
+3. Choose **Stripe Tax** and save. You can also set a **Default product tax code**. Stripe uses it for every line, a top-up's too. Left empty, Hardcount saves `txcd_10103001`, Stripe's code for software as a service bought by a business. If you sell credit to people for their personal use, set `txcd_10103000`.
 4. Make sure each customer has a full address, at least the country. Stripe Tax cannot work out tax without it.
 
    **You see:** the next invoice has a tax line that matches Stripe's calculation.
 
 ## Options that work with every provider
 
-- **Tax-inclusive pricing** (Settings → Tax). When it is on, your prices already include tax, and Hardcount shows the tax part inside them. When it is off, tax is added on top. A switch applies to invoices created after it. An issued invoice is never taxed again. A draft keeps the terms it was created in, also when its tax is worked out again at its finalize, a tax retry or a refresh; to price a draft in the new terms, delete it and create it again.
+- **Tax-inclusive pricing** (Settings → Tax). When it is on, the prices on an invoice you make already include tax, and Hardcount shows the tax part inside them. When it is off, tax is added on top. A top-up's price is always before tax, and a usage invoice carries no tax either way. A switch applies to invoices created after it. An issued invoice is never taxed again. A draft keeps the terms it was created in, also when its tax is worked out again at its finalize, a tax retry or a refresh; to price a draft in the new terms, delete it and create it again.
 - **A customer's tax status**, set in the customer's **Billing Profile**:
   - **Standard**: tax applies as usual.
   - **Exempt**: no tax. Hardcount asks for the reason.
@@ -53,7 +53,7 @@ If Stripe Tax fails, the invoice waits; Hardcount never falls back to a guessed 
 
 ## When tax cannot be worked out
 
-This happens only with Stripe Tax. The invoice waits: it is not issued, emailed or charged. The invoice page shows a notice with the reason and a retry button. The button reads **Retry now** when the provider could not be reached, or when Stripe is connected now but was not at the first try. Otherwise it reads **Retry tax**.
+This happens only with Stripe Tax. A top-up is then not created, and the create says why: `422` for the customer's details, `503` when the provider cannot be reached. An invoice you make waits: it is not issued, emailed or charged. The invoice page shows a notice with the reason and a retry button. The button reads **Retry now** when the provider could not be reached, or when Stripe is connected now but was not at the first try. Otherwise it reads **Retry tax**.
 
 | The notice says | What to do | Retried by itself? |
 |---|---|---|
@@ -64,9 +64,7 @@ This happens only with Stripe Tax. The invoice waits: it is not issued, emailed 
 | The tax provider can't calculate tax for this customer's region | Add a tax registration for that region in Stripe, then retry | No |
 | Tax calculation failed for an unknown reason | Retry. If it keeps failing, check the server log. | Yes, up to 8 times |
 
-When the tax is worked out on an invoice billing made, Hardcount finalizes it in the same step. If that finalize fails, the tax is not saved: the invoice keeps its notice and its last tax error, and the server log says why (`tax retry resolved the tax but did not finalize`). The try is counted, toward the 8 for an error Hardcount retries by itself.
-
-While the invoice waits like this, **Finalize** is refused. That lasts until a retry finalizes the invoice, or you void it; the 8-try limit stops the automatic retries, not the wait. If the finalize keeps failing, fix the cause the server log names and click **Retry tax**, or void the draft and bill the period on a [one-off invoice](../concepts/invoices.md#when-hardcount-makes-an-invoice).
+While the invoice waits like this, **Finalize** is refused. That lasts until a retry finalizes the invoice, or you void it; the 8-try limit stops the automatic retries, not the wait. If the finalize keeps failing, fix the cause the server log names and click **Retry tax**, or void the draft.
 
 After 8 automatic tries, Hardcount stops and the notice says so. Click the notice's retry button to try again: **Retry now** when the provider could not be reached or Stripe is now connected, **Retry tax** otherwise.
 

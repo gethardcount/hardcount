@@ -703,7 +703,9 @@ func TestCatchUp_AppliesThePaymentOfAnUnpaidTopup(t *testing.T) {
 		t.Fatalf("create customer: %v", err)
 	}
 	grant := int64(6000)
-	topup, err := invoice.NewService(r.invoices, nil, settings).Create(ctx, tenantID, invoice.CreateInput{
+	topups := invoice.NewService(r.invoices, nil, settings)
+	topups.SetTopupTaxer(testutil.UntaxedTopups{})
+	topup, err := topups.Create(ctx, tenantID, invoice.CreateInput{
 		CustomerID: cust.ID, Currency: "USD",
 		LineItems: []invoice.AddLineItemInput{{Description: "Prepaid credit", Quantity: 1, UnitAmountCents: catchUpDue, CommitGrantedCents: &grant}},
 	})

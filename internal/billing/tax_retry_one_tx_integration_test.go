@@ -159,7 +159,7 @@ func newOneTxRig(t *testing.T, name string) *oneTxRig {
 	ht := &hookedTax{Provider: tax.NewManualProvider(10, "VAT")}
 	engine := billing.NewEngine(
 		&subStoreAdapter{subs}, &usageStoreAdapter{usage.NewPostgresStore(db)},
-		&pricingStoreAdapter{pricing.NewPostgresStore(db)}, invs,
+		&pricingStoreAdapter{store: pricing.NewPostgresStore(db)}, invs,
 		credit.NewService(credit.NewPostgresStore(db)), settings, testPaymentSetupsNoPM{}, testChargerSentinel{},
 		clock.Real(), customers,
 	)

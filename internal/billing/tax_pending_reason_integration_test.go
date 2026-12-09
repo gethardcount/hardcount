@@ -7,9 +7,16 @@ import (
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/tax"
+	"github.com/gethardcount/hardcount/internal/testutil"
 )
+
+// fixedTaxResolver resolves every tenant to one provider.
+type fixedTaxResolver struct{ p tax.Provider }
+
+func (r fixedTaxResolver) Resolve(context.Context, domain.TenantSettings) (tax.Provider, error) {
+	return r.p, nil
+}
 
 // failingTax fails every calculation with err.
 type failingTax struct {
@@ -21,18 +28,18 @@ func (p failingTax) Calculate(context.Context, tax.Request) (*tax.Result, error)
 	return nil, p.err
 }
 
-// TestTaxDeferredClose_ReasonCutInsideACharacter_SavesTheDraft: Stripe Tax
-// fails at the cycle close, and its error is long and not plain ASCII. The
-// close saves the period's invoice as a draft with tax pending, and the
-// error, cut before the character the cut would split, in tax_pending_reason.
-// Postgres refuses text that is not valid UTF-8 (SQLSTATE 22021), so when the
-// cut split the character the close failed on every retry, until the
-// subscription was parked.
+// TestTaxDeferredFinalize_ReasonCutInsideACharacter_SavesTheDraft: Stripe
+// Tax fails when an invoice you made is finalized, and its error is long and
+// not plain ASCII. The invoice stays a draft with tax pending, and the error,
+// cut before the character the cut would split, goes in tax_pending_reason.
+// Postgres refuses text that is not valid UTF-8 (SQLSTATE 22021), so a cut
+// that split the character failed the write.
 //
 // Two cuts feed the column: tax.CleanMessage keeps 200 bytes of a plain
 // error and adds "…", and the engine keeps 500 bytes of the message in a
 // Stripe JSON envelope.
-func TestTaxDeferredClose_ReasonCutInsideACharacter_SavesTheDraft(t *testing.T) {
+func TestTaxDeferredFinalize_ReasonCutInsideACharacter_SavesTheDraft(t *testing.T) {
+	db := testutil.SetupTestDB(t)
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -50,19 +57,12 @@ func TestTaxDeferredClose_ReasonCutInsideACharacter_SavesTheDraft(t *testing.T) 
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env := newBillFailureEnv(t, "Tax Reason "+tc.name)
-			eng := env.newEngine(&subStoreAdapter{env.subs}, env.pricing)
-			eng.SetTaxProviderResolver(fixedTaxResolver{failingTax{Provider: tax.NewNoneProvider(), err: tc.err}})
-			sub := env.dueSub(t, "sub-tax-reason", env.planOK, env.periodEnd)
+			r := newComposedRig(t, db, "Tax Reason "+tc.name, 20)
+			r.engine.SetTaxProviderResolver(fixedTaxResolver{failingTax{Provider: tax.NewNoneProvider(), err: tc.err}})
+			draft := r.create(t, []int64{1000})
+			_, _ = r.svc.Finalize(r.ctx, r.tenantID, draft.ID) // the provider fails: the invoice waits
 
-			if n, errs := eng.RunCycle(env.ctx, 50, nil); n != 1 || len(errs) > 0 {
-				t.Fatalf("close: generated=%d errs=%v, want 1 invoice", n, errs)
-			}
-			invs, _, err := env.invoices.List(env.ctx, invoice.ListFilter{TenantID: env.tenantID, SubscriptionID: sub.ID})
-			if err != nil || len(invs) != 1 {
-				t.Fatalf("list invoices: %d invoices, err %v; want 1", len(invs), err)
-			}
-			inv, err := env.invoices.Get(env.ctx, env.tenantID, invs[0].ID)
+			inv, err := r.invoices.Get(r.ctx, r.tenantID, draft.ID)
 			if err != nil {
 				t.Fatalf("get invoice: %v", err)
 			}

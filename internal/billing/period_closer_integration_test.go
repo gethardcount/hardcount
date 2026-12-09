@@ -49,7 +49,7 @@ func newPeriodWriter(f *meteredFixture) *periodWriter {
 	engine := billing.NewEngine(
 		subs,
 		&usageStoreAdapter{usage.NewPostgresStore(f.db)},
-		&pricingStoreAdapter{pricing.NewPostgresStore(f.db)},
+		&pricingStoreAdapter{store: pricing.NewPostgresStore(f.db)},
 		invs,
 		nil, f.settings, testPaymentSetupsNoPM{}, testChargerSentinel{}, nil,
 	)

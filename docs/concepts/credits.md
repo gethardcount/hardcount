@@ -69,7 +69,7 @@ pays it right after it is issued:
 
 - It lowers `amount_due_cents`, and `credits_applied_cents` shows by how
   much. The invoice's total does not change.
-- It pays the whole amount due, tax included.
+- A usage invoice carries no tax: the credit was taxed when it was bought.
 - If credit covers it all, the invoice is marked `paid`.
 - No card is charged for a usage invoice. What credit does not cover stays
   due, and each billing run applies the customer's credit again, so their
@@ -106,16 +106,16 @@ A prepaid commit is credit the customer pays for up front, such as "pay
 $9,000, get $10,000 of credit". You sell it on a top-up: a one-off invoice
 whose only line is the commit line.
 
-- `unit_amount_cents` is what the customer pays;
+- `unit_amount_cents` is the price, before tax: any tax is added on top;
 - `commit_granted_cents` is the credit they get, and can be more.
 
 A top-up is a draft with no number until it is paid. When it is paid, by
 the saved card, on its hosted page or recorded by you, it is numbered and
 issued, and the customer gets a block of kind `commit`. The block expires
 `topup_credit_valid_days` after the payment, as the setting stood when the
-top-up was made; unset, it never expires. The purchase is not taxed; the
-usage the credit pays for is. To withdraw a top-up nobody paid, void it: it
-granted nothing.
+top-up was made; unset, it never expires. The purchase carries the tax;
+the usage invoices the credit pays carry none. To withdraw a top-up nobody
+paid, void it: it granted nothing.
 
 More: [Sell prepaid credit](../guides/sell-prepaid-credit.md), with every
 call and what the customer sees, and
@@ -123,8 +123,8 @@ call and what the customer sees, and
 
 ## Worked example: $10,000 of credit, one month of usage
 
-A customer buys a commit: they pay $9,000 and get $10,000 of credit, with
-no expiry. You also grant them $500 of promotional credit that expires on
+A customer buys a commit: they pay $9,000, plus any tax, and get $10,000 of
+credit, with no expiry. You also grant them $500 of promotional credit that expires on
 December 31. Their USD blocks:
 
 | Block | Kind | Amount | Expires |
@@ -132,20 +132,20 @@ December 31. Their USD blocks:
 | 1 | `commit` | $10,000.00 | never |
 | 2 | `promotional` | $500.00 | December 31 |
 
-In July they use $1,200.00 of tokens. With 10% tax, the July invoice is
-$1,200.00 + $120.00 = $1,320.00. It is issued on August 1 and spends
-credit in order:
+In July they use $1,200.00 of tokens. The July invoice is $1,200.00, with
+no tax: the tax was charged when the credit was bought. It is issued on
+August 1 and spends credit in order:
 
 1. Block 2 first, because it is promotional: $500.00. Nothing is left in
    it.
-2. Then block 1: $1,320.00 − $500.00 = $820.00. $9,180.00 is left.
+2. Then block 1: $1,200.00 − $500.00 = $700.00. $9,300.00 is left.
 
-The invoice shows `credits_applied_cents` 132,000 and `amount_due_cents`
+The invoice shows `credits_applied_cents` 120,000 and `amount_due_cents`
 0, so it is paid and no card is charged. The customer's balance is now
-$10,500.00 − $1,320.00 = $9,180.00.
+$10,500.00 − $1,200.00 = $9,300.00.
 
-If you void that July invoice later, its $1,320.00 goes back: $500.00 to
-block 2, still expiring on December 31, and $820.00 to block 1.
+If you void that July invoice later, its $1,200.00 goes back: $500.00 to
+block 2, still expiring on December 31, and $700.00 to block 1.
 
 ## Your app's view: the live balance
 

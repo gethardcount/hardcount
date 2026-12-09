@@ -93,6 +93,15 @@ type TaxRetrier interface {
 	ComputeTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error)
 }
 
+// TopupTaxer works out a top-up's tax at its create. Satisfied by
+// billing.Engine, which owns the tax provider.
+type TopupTaxer interface {
+	// TaxTopup prices a top-up's line before the top-up is stored, and
+	// refuses when the tax provider cannot answer: 422 for the customer's
+	// details, 503 otherwise. Nothing is stored either way.
+	TaxTopup(ctx context.Context, tenantID, customerID, currency string, line domain.InvoiceLineItem) (domain.TopupTax, error)
+}
+
 // PaymentMethodReader is the narrow lookup the attention classifier
 // uses to decide between no_payment_method (operator-actionable) and
 // awaiting_payment (engine race window). Satisfied by the api package's
@@ -186,6 +195,7 @@ type Service struct {
 	creditNotes    CreditNoteTotaler
 	creditReverser CreditReverser
 	taxRetrier     TaxRetrier
+	topupTaxer     TopupTaxer
 	paymentMethods PaymentMethodReader
 	stripeChecker  StripeChecker
 	customerReader CustomerReader
@@ -370,6 +380,12 @@ func (s *Service) SetCreditReverser(r CreditReverser) {
 // Production passes billing.Engine; tests can pass any implementation.
 func (s *Service) SetTaxRetrier(r TaxRetrier) {
 	s.taxRetrier = r
+}
+
+// SetTopupTaxer wires the tax at a top-up's create. Production passes
+// billing.Engine. Without it a top-up's create is refused.
+func (s *Service) SetTopupTaxer(t TopupTaxer) {
+	s.topupTaxer = t
 }
 
 // SetPaymentMethodReader wires the customer payment-setup lookup used
@@ -825,7 +841,7 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 		Memo:         strings.TrimSpace(input.Memo),
 		// Operator-composed invoices are billing_reason='manual', mirroring
 		// Stripe. The marker drives two behaviours: (1) Finalize computes tax
-		// at finalize-time for these (cycle invoices already carry it), and
+		// at finalize-time for these (usage invoices carry none), and
 		// (2) auto-finalize-after-tax-retry skips them so the operator keeps
 		// the explicit finalize step while a draft is still being composed.
 		BillingReason: domain.BillingReasonManual,
@@ -858,11 +874,17 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 
 // createTopup creates a top-up: a draft that sells prepaid credit, frozen at
 // create. It has no number (the payment issues and numbers it), no due date,
-// and its hosted-page token, so it can be paid at once. Its tax is decided
-// here: buying credit is an advance payment, untaxed
-// (TaxReasonPrepaidCreditPurchase), and the usage it pays for is taxed when
-// invoiced. The line keeps the tenant's credit validity as it is now, so a
-// later change of the setting leaves this top-up as it was.
+// and its hosted-page token, so it can be paid at once. The line keeps the
+// tenant's credit validity as it is now, so a later change of the setting
+// leaves this top-up as it was.
+//
+// Its tax is worked out here, before anything is stored, and the customer
+// pays it: the line's price is before tax, and the usage the credit pays for
+// carries none (ADR-078's 2026-12-09 amendment). When the tax provider
+// cannot answer, the create is refused and nothing is stored (TaxTopup), so
+// a top-up's tax is always settled. The tax_calculations row is linked to
+// the top-up on the create's transaction, so the top-up's own calculation
+// can be found later.
 //
 // It takes no subscription: it bills no period. Payment terms do not apply:
 // nothing is owed until it is paid, so it is stored with none.
@@ -870,8 +892,18 @@ func (s *Service) createTopup(ctx context.Context, tenantID string, input Create
 	if input.SubscriptionID != "" {
 		return domain.Invoice{}, errs.Invalid("subscription_id", "a top-up buys credit for the customer, so it takes no subscription_id")
 	}
-	line.TaxabilityReason = domain.TaxReasonPrepaidCreditPurchase
 	line.CreditValidDays = ts.TopupCreditValidDays
+	if s.topupTaxer == nil {
+		return domain.Invoice{}, fmt.Errorf("invoice: top-up taxer not wired (SetTopupTaxer), so a top-up's tax cannot be worked out")
+	}
+	taxed, err := s.topupTaxer.TaxTopup(ctx, tenantID, input.CustomerID, line.Currency, line)
+	if err != nil {
+		return domain.Invoice{}, err
+	}
+	total, err := domain.AddCents(taxed.SubtotalCents, taxed.TaxAmountCents)
+	if err != nil {
+		return domain.Invoice{}, errs.Invalid("line_items", "the price with its tax is too large")
+	}
 	inv := domain.Invoice{
 		CustomerID:         input.CustomerID,
 		SubscriptionID:     input.SubscriptionID,
@@ -881,15 +913,24 @@ func (s *Service) createTopup(ctx context.Context, tenantID string, input Create
 		Currency:           line.Currency,
 		BillingPeriodStart: periodStart,
 		BillingPeriodEnd:   periodEnd,
-		TaxInclusive:       ts.TaxInclusive,
 		Memo:               strings.TrimSpace(input.Memo),
 		BillingReason:      domain.BillingReasonTopup,
-		SubtotalCents:      line.AmountCents,
-		TotalAmountCents:   line.AmountCents,
-		AmountDueCents:     line.AmountCents,
+		SubtotalCents:      taxed.SubtotalCents,
+		TaxFacts:           taxed.TaxFacts,
+		TotalAmountCents:   total,
+		AmountDueCents:     total,
 	}
-	inv.TaxStatus = domain.InvoiceTaxOK
-	return s.store.CreateNumberedAudited(ctx, tenantID, inv, []domain.InvoiceLineItem{line}, nil, s.createEmission(ctx, 1))
+	audit := s.createEmission(ctx, 1)
+	emit := func(tx *sql.Tx, out domain.Invoice) error {
+		if err := s.store.LinkTaxCalculationTx(ctx, tx, out.ID, taxed.CalculationRecordID); err != nil {
+			return err
+		}
+		if audit == nil {
+			return nil
+		}
+		return audit(tx, out)
+	}
+	return s.store.CreateNumberedAudited(ctx, tenantID, inv, []domain.InvoiceLineItem{taxed.Line}, nil, emit)
 }
 
 // createEmission builds the in-tx audit emission for an operator/API invoice
@@ -1460,11 +1501,10 @@ func (s *Service) Finalize(ctx context.Context, tenantID, id string) (domain.Inv
 		return domain.Invoice{}, errs.InvalidState(fmt.Sprintf("can only finalize draft invoices, current status: %s", inv.Status))
 	}
 	// Compute tax for operator-composed (manual) invoices at finalize.
-	// Cycle invoices already carry engine-computed tax from build time;
-	// manual invoices accrue line items in the composer and have none
-	// until now. This mirrors Stripe, which calculates tax when an invoice
-	// is finalized rather than at draft-create. The tenant's provider
-	// decides:
+	// Usage invoices carry no tax (ADR-078, 2026-12-09 amendment); manual
+	// invoices accrue line items in the composer and have none until now.
+	// This mirrors Stripe, which calculates tax when an invoice is finalized
+	// rather than at draft-create. The tenant's provider decides:
 	//
 	//   - 'none': tax 0;
 	//   - 'manual': a flat rate, worked out here;
@@ -1918,6 +1958,12 @@ func (s *Service) AfterVoid(ctx context.Context, tenantID string, voided domain.
 	_ = s.reverseInvoiceTax(ctx, tenantID, voided, "inv_taxrev_"+voided.ID)
 }
 
+// recordOnUsageInvoice is RecordOfflinePayment's refusal on a usage invoice
+// still being collected, with the way to record the money instead.
+const recordOnUsageInvoice = "A usage invoice is paid from the customer's prepaid credit only. " +
+	"To take money the customer sent, sell them a top-up whose credit is the amount due, priced so its total with tax is what they sent, and record the payment on the top-up. " +
+	"Its credit pays this invoice when you collect payment on it, or at the next billing run."
+
 // RecordOfflinePayment is the operator-driven Stripe-parity offline-
 // recovery path. Lets the operator mark an unpaid invoice as paid
 // without going through a PaymentIntent — for cheque, wire, cash,
@@ -1927,7 +1973,13 @@ func (s *Service) AfterVoid(ctx context.Context, tenantID string, voided domain.
 // Allowed source states: finalized, and uncollectible (an invoice written
 // off before write-offs were removed, whose customer paid after all).
 // Rejects paid (nothing to do), voided (terminal), a processing payment,
-// and a charge that holds the invoice. An 'unknown' payment is allowed once
+// and a charge that holds the invoice. It also rejects a finalized usage
+// invoice: credit is the only thing that pays a usage invoice still being
+// collected, because the tax was charged when the credit was bought (ADR-078's
+// 2026-12-09 amendment), so money recorded on it would carry no tax. Money
+// the customer sent is recorded on a top-up instead. A written-off one keeps
+// this path: it was taxed before tax moved to the top-up, and nothing writes
+// one off now. An 'unknown' payment is allowed once
 // its hold has ended, for a customer who paid another way: a card payment
 // Stripe took after all is flagged as payment.duplicate_charge, to refund.
 //
@@ -1950,6 +2002,10 @@ func (s *Service) RecordOfflinePayment(ctx context.Context, tenantID, id, note s
 		// An unpaid top-up is issued by the payment it records.
 		if !inv.UnpaidTopup() {
 			return domain.Invoice{}, errs.InvalidState("finalize the invoice before recording a payment")
+		}
+	case domain.InvoiceFinalized:
+		if inv.PaidFromCreditOnly() {
+			return domain.Invoice{}, errs.InvalidState(recordOnUsageInvoice).WithCode(domain.PaidFromCreditCode)
 		}
 	}
 	if b := domain.PaymentBlocksAction(inv, domain.ActionRecordOfflinePayment); b.Blocked {
@@ -2246,10 +2302,20 @@ func buildLineItem(input AddLineItemInput, currency string) (domain.InvoiceLineI
 // finalize's steps and the $0 settle run on a stepsBudget ctx. Manual
 // invoices stay drafts. An error comes back with no invoice.
 //
+// A top-up is refused: its tax is set when it is created and is what its
+// payment charges, so a retry must not rewrite it.
+//
 // ctx carries the action's instant, bound by the caller.
 func (s *Service) RetryTax(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
 	if s.taxRetrier == nil {
 		return domain.Invoice{}, errs.InvalidState("tax retry is not configured")
+	}
+	current, err := s.store.Get(ctx, tenantID, invoiceID)
+	if err != nil {
+		return domain.Invoice{}, err
+	}
+	if current.BillingReason == domain.BillingReasonTopup {
+		return domain.Invoice{}, errs.InvalidState("A top-up's tax is set when it is created, and its payment charges that tax. To price it again, withdraw it and sell the credit again.")
 	}
 	var (
 		finalized bool

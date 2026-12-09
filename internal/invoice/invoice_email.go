@@ -115,7 +115,7 @@ func (h *Handler) emailInvoice(ctx context.Context, tenantID string, inv domain.
 		if !ok {
 			return fmt.Errorf("top-up %s has no commit line", inv.ID)
 		}
-		if err := h.emailSender.SendTopupOffer(ctx, tenantID, inv.ID, to, cc, bt.Name, inv.AmountDueCents, credit, inv.Currency, inv.PublicToken); err != nil {
+		if err := h.emailSender.SendTopupOffer(ctx, tenantID, inv.ID, to, cc, bt.Name, domain.TopupPayOf(inv), credit, inv.Currency, inv.PublicToken); err != nil {
 			return err
 		}
 	} else {

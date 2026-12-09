@@ -76,3 +76,27 @@ func TestHostedInvoiceCheckoutParams_StableAcrossReDrives(t *testing.T) {
 		t.Fatalf("idempotency keys = %q, %q, want the claim id %q", firstKey, secondKey, claim.ID)
 	}
 }
+
+// A top-up's Stripe line names the tax in it, since Stripe's page shows one
+// line for the whole amount; an untaxed one is plain "Prepaid credit".
+// Mutation: drop the tax from the name → the taxed case reads "Prepaid credit".
+func TestHostedInvoiceCheckoutParams_TopupNamesItsTax(t *testing.T) {
+	claim, _ := hostedCheckoutTestInputs()
+	claim.AmountCents = 12000
+	for _, tc := range []struct {
+		taxCents int64
+		want     string
+	}{
+		{2000, "Prepaid credit: 100.00 USD plus 20.00 USD VAT"},
+		{0, "Prepaid credit"},
+	} {
+		inv := domain.Invoice{ID: "inv_1", CustomerID: "cus_1", Currency: "USD", BillingReason: domain.BillingReasonTopup,
+			AmountDueCents: 10000 + tc.taxCents, TaxFacts: domain.TaxFacts{TaxAmountCents: tc.taxCents, TaxName: "VAT"}}
+		v := encodeHostedCheckoutParams(claim, inv)
+		for _, key := range []string{"line_items[0][price_data][product_data][name]", "payment_intent_data[description]"} {
+			if got := v.Get(key); !slices.Equal(got, []string{tc.want}) {
+				t.Errorf("tax %dc: %s = %q, want [%q]", tc.taxCents, key, got, tc.want)
+			}
+		}
+	}
+}

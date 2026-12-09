@@ -77,24 +77,27 @@ func (r *lagRig) taxInclusiveOf(invoiceID string) bool {
 }
 
 // taxFlagWriters is every writer of an invoice whose lines are priced, one per
-// billing reason. Each writes its invoice and returns its id.
+// billing reason. Each writes its invoice and returns its id. A usage invoice
+// carries no tax, so its prices never include it: it records false under
+// both settings.
 var taxFlagWriters = []struct {
 	name  string
+	usage bool
 	write func(r *lagRig) string
 }{
-	{"cycle close", func(r *lagRig) string {
+	{"cycle close", true, func(r *lagRig) string {
 		r.createSub(lagP0)
 		r.ingest(lagP0.AddDate(0, 0, 5), 100)
 		r.run(lagB)
 		return r.onlyInvoice(domain.BillingReasonSubscriptionCycle)
 	}},
-	{"cancel", func(r *lagRig) string {
+	{"cancel", true, func(r *lagRig) string {
 		r.createSub(lagP0)
 		r.ingest(lagP0.AddDate(0, 0, 5), 100)
 		r.cancelNow(lagP0.AddDate(0, 0, 10))
 		return r.onlyInvoice(domain.BillingReasonSubscriptionCancel)
 	}},
-	{"manual invoice", func(r *lagRig) string {
+	{"manual invoice", false, func(r *lagRig) string {
 		inv := r.must(http.MethodPost, "/v1/invoices", lagP0, map[string]any{
 			"customer_id": r.custID,
 			"line_items":  []map[string]any{{"description": "setup", "quantity": 1, "unit_amount_cents": 5000}},
@@ -109,8 +112,8 @@ func TestInvoiceTaxInclusive_EveryWriterRecordsTheSetting(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/inclusive=%v", w.name, inclusive), func(t *testing.T) {
 				r := newTaxFlagRig(t, inclusive)
 				id := w.write(r)
-				if got := r.taxInclusiveOf(id); got != inclusive {
-					t.Errorf("tax_inclusive = %v on the %s invoice, want %v: the tenant's setting when its lines were priced", got, w.name, inclusive)
+				if got, want := r.taxInclusiveOf(id), inclusive && !w.usage; got != want {
+					t.Errorf("tax_inclusive = %v on the %s invoice, want %v", got, w.name, want)
 				}
 			})
 		}
@@ -144,17 +147,31 @@ func (p refusingProvider) Calculate(ctx context.Context, req tax.Request) (*tax.
 	return p.Provider.Calculate(ctx, req)
 }
 
+// pendingManualInvoice creates a one-off invoice of 3000c and finalizes it
+// while the tax provider refuses: the finalize answers 409 and the invoice
+// stays a draft with its tax pending. Returns its id and the resolver, which
+// refuses until told otherwise.
+func (r *lagRig) pendingManualInvoice() (string, *refusingTaxResolver) {
+	r.t.Helper()
+	resolver := &refusingTaxResolver{inner: tax.NewResolver(nil), refuse: true}
+	r.srv.BillingEngine.SetTaxProviderResolver(resolver)
+	inv := r.must(http.MethodPost, "/v1/invoices", lagP0, map[string]any{
+		"customer_id": r.custID,
+		"line_items":  []map[string]any{{"description": "setup", "quantity": 1, "unit_amount_cents": 3000}},
+	}, http.StatusCreated)
+	id := inv["id"].(string)
+	r.must(http.MethodPost, "/v1/invoices/"+id+"/finalize", lagP0, nil, http.StatusConflict)
+	if got := r.invoice(id)["tax_status"]; got != string(domain.InvoiceTaxPending) {
+		r.t.Fatalf("tax_status = %v, want pending: the provider refused", got)
+	}
+	return id, resolver
+}
+
 // An invoice whose tax calculation fails is kept with its tax pending, and it
-// records whether its prices include tax all the same: the settings were read
-// before the provider was called.
+// records whether its prices include tax all the same.
 func TestInvoiceTaxInclusive_RecordedWhenTheTaxIsLeftPending(t *testing.T) {
 	r := newTaxFlagRig(t, true)
-	r.srv.BillingEngine.SetTaxProviderResolver(&refusingTaxResolver{inner: tax.NewResolver(nil), refuse: true})
-	r.createSub(lagP0)
-	id := r.closeFirstPeriod(3000)
-	if got := r.invoice(id)["tax_status"]; got != string(domain.InvoiceTaxPending) {
-		t.Fatalf("tax_status = %v, want pending: the provider refused", got)
-	}
+	id, _ := r.pendingManualInvoice()
 	if !r.taxInclusiveOf(id) {
 		t.Error("tax_inclusive = false on an invoice priced with tax included and its tax left pending")
 	}
@@ -185,13 +202,10 @@ func TestInvoiceTaxInclusive_WrittenOnceAndNeverUpdated(t *testing.T) {
 
 	t.Run("a pending invoice, its tax retried after the switch", func(t *testing.T) {
 		r := newTaxFlagRig(t, true)
-		resolver := &refusingTaxResolver{inner: tax.NewResolver(nil), refuse: true}
-		r.srv.BillingEngine.SetTaxProviderResolver(resolver)
-		r.createSub(lagP0)
-		id := r.closeFirstPeriod(3000)
+		id, resolver := r.pendingManualInvoice()
 		r.setTaxInclusive(false)
 		resolver.refuse = false
-		r.must(http.MethodPost, "/v1/invoices/"+id+"/retry-tax", lagB.Add(2*time.Hour), nil, http.StatusOK)
+		r.must(http.MethodPost, "/v1/invoices/"+id+"/retry-tax", lagP0, nil, http.StatusOK)
 		if got := r.invoice(id)["tax_status"]; got == string(domain.InvoiceTaxPending) {
 			t.Fatalf("tax_status still pending after the retry; the retry did not run")
 		}

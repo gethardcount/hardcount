@@ -514,9 +514,9 @@ test('sell credit, decide later, and land on the unpaid top-up', async ({ page }
   const credits = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Credit', exact: true }) })
   await credits.getByRole('button', { name: 'Sell credit' }).click()
   const dialog = await openedDialog(page, 'Sell credit')
-  await dialog.getByLabel(/^What the customer pays/).fill('90.00')
+  await dialog.getByLabel(/^Price, before tax/).fill('90.00')
   await dialog.getByLabel(/^The credit they get/).fill('100.00')
-  await expect(dialog.getByText('They get $10.00 more credit than they pay.')).toBeVisible()
+  await expect(dialog.getByText('They get $10.00 more credit than the price.')).toBeVisible()
   await dialog.getByRole('radio', { name: /^Decide later/ }).click()
   await dialog.getByRole('button', { name: 'Create top-up' }).click()
 

@@ -68,7 +68,7 @@ func wireLive(t *testing.T, f *meteredFixture, ctx context.Context) *liveFixture
 	engine := billing.NewEngine(
 		f.subAdapter,
 		&usageStoreAdapter{usage.NewPostgresStore(f.db)},
-		&pricingStoreAdapter{pricing.NewPostgresStore(f.db)},
+		&pricingStoreAdapter{store: pricing.NewPostgresStore(f.db)},
 		f.invAdapter,
 		creditSvc, f.settings, testPaymentSetupsNoPM{}, testChargerSentinel{}, nil,
 	)

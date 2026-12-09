@@ -100,8 +100,8 @@ test('the credit defaults to the price, and each amount must be above 0', () => 
 })
 
 test('a credit that differs from the price is said in one line', () => {
-  assert.equal(discountLine(9000, 10000, money), 'They get $10.00 more credit than they pay.')
-  assert.equal(discountLine(10000, 9000, money), 'They pay $10.00 more than the credit they get.')
+  assert.equal(discountLine(9000, 10000, money), 'They get $10.00 more credit than the price.')
+  assert.equal(discountLine(10000, 9000, money), 'The price is $10.00 more than the credit they get.')
   assert.equal(discountLine(9000, 9000, money), null)
 })
 

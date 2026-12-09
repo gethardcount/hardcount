@@ -9,52 +9,39 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gethardcount/hardcount/internal/billing"
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/tax"
 )
 
-// changingTaxResolver serves the tenant's tax provider, wrapped so that each
-// Calculate first runs change, while change is set.
-type changingTaxResolver struct {
-	inner *tax.Resolver
-	mu    sync.Mutex
-	// change runs inside each Calculate with the call's context; nil runs
+// changingIntervals reads billing intervals from the store, and first runs
+// change, while change is set. A cancel reads them when it is planned.
+type changingIntervals struct {
+	billing.IntervalSnapshotter
+	mu sync.Mutex
+	// change runs inside each read with the call's context; nil runs
 	// nothing.
 	change func(ctx context.Context)
 }
 
-func (c *changingTaxResolver) Resolve(ctx context.Context, ts domain.TenantSettings) (tax.Provider, error) {
-	prov, err := c.inner.Resolve(ctx, ts)
-	if err != nil {
-		return nil, err
+func (c *changingIntervals) ListPlanIntervals(ctx context.Context, tenantID, subscriptionID string) ([]domain.PlanInterval, error) {
+	c.mu.Lock()
+	change := c.change
+	c.mu.Unlock()
+	if change != nil {
+		change(ctx)
 	}
-	return changingProvider{Provider: prov, c: c}, nil
+	return c.IntervalSnapshotter.ListPlanIntervals(ctx, tenantID, subscriptionID)
 }
 
-func (c *changingTaxResolver) set(change func(ctx context.Context)) {
+func (c *changingIntervals) set(change func(ctx context.Context)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.change = change
 }
 
-type changingProvider struct {
-	tax.Provider
-	c *changingTaxResolver
-}
-
-func (p changingProvider) Calculate(ctx context.Context, req tax.Request) (*tax.Result, error) {
-	p.c.mu.Lock()
-	change := p.c.change
-	p.c.mu.Unlock()
-	if change != nil {
-		change(ctx)
-	}
-	return p.Provider.Calculate(ctx, req)
-}
-
 // TestCancel_PeriodClosedWhilePriced_Answers409: an immediate cancel through
 // the API (DELETE /v1/customers/{id}/plan) whose period the billing run
-// closes while the cancel waits on its tax call (ADR-139). The cancel's
+// closes while the cancel is planned (ADR-139). The cancel's
 // compare-and-set finds the period moved and writes nothing; its second
 // attempt finds a period that starts after the cancel instant and plans
 // nothing. The cancel answers 409 concurrent_change: the subscription is not
@@ -70,13 +57,13 @@ func TestCancel_PeriodClosedWhilePriced_Answers409(t *testing.T) {
 	path := "/v1/customers/" + r.custID + "/plan"
 	r.ingest(lagP0.AddDate(0, 0, 3), 150)
 
-	resolver := &changingTaxResolver{inner: tax.NewResolver(nil)}
-	r.srv.BillingEngine.SetTaxProviderResolver(resolver)
+	reads := &changingIntervals{IntervalSnapshotter: r.srv.subStore}
+	r.srv.BillingEngine.SetIntervalReader(reads)
 	var moveErrs []error
 	priced, moving := 0, false
-	resolver.set(func(ctx context.Context) {
+	reads.set(func(ctx context.Context) {
 		if moving {
-			return // a tax call of the close itself
+			return // a read of the close itself
 		}
 		priced++
 		moving = true
@@ -101,8 +88,8 @@ func TestCancel_PeriodClosedWhilePriced_Answers409(t *testing.T) {
 	if code != http.StatusConflict || env.Error.Code != "concurrent_change" {
 		t.Fatalf("cancel whose period was closed while it was priced: %d %s, want 409 concurrent_change from the handler", code, raw)
 	}
-	if priced != 1 {
-		t.Errorf("cancel tax calculations = %d, want 1: the second attempt plans nothing", priced)
+	if priced == 0 {
+		t.Fatal("the cancel read no billing intervals, so the billing run never ran while it was planned")
 	}
 	if s := r.sub(); s.CurrentBillingPeriodStart == nil || !s.CurrentBillingPeriodStart.Equal(lagB) {
 		t.Fatalf("after the run: period start %v, want %v", s.CurrentBillingPeriodStart, lagB)
@@ -125,7 +112,7 @@ func TestCancel_PeriodClosedWhilePriced_Answers409(t *testing.T) {
 		}
 	}
 
-	resolver.set(nil)
+	reads.set(nil)
 	r.ingest(lagB.AddDate(0, 0, 3), 150) // the second period's usage, for the final invoice
 	if code, raw := r.do(http.MethodDelete, path, lagB.Add(15*24*time.Hour), nil); code != http.StatusOK {
 		t.Fatalf("resend: %d %s, want 200", code, raw)

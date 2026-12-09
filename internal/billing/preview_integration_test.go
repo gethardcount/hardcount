@@ -59,7 +59,7 @@ func newPreviewFixture(t *testing.T, name string) *previewFixture {
 	engine := billing.NewEngine(
 		&subStoreAdapter{subStore},
 		&usageStoreAdapter{usageStore},
-		&pricingStoreAdapter{pricingStore},
+		&pricingStoreAdapter{store: pricingStore},
 		&invoiceStoreAdapter{invoiceStore},
 		nil, settingsStore, testPaymentSetupsNoPM{}, testChargerSentinel{}, nil,
 	)

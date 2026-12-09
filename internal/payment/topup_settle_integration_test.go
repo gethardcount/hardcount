@@ -91,6 +91,7 @@ func newTopupRig(t *testing.T, name string) *topupRig {
 	invStore.SetInvoiceNumberer(settings)
 	customers := customer.NewPostgresStore(db)
 	invSvc := invoice.NewService(invStore, nil, settings)
+	invSvc.SetTopupTaxer(testutil.UntaxedTopups{})
 	invSvc.SetCustomerReader(customers)
 
 	tenantID := testutil.CreateTestTenant(t, db, name)

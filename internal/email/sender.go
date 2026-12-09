@@ -419,13 +419,13 @@ func (s *Sender) SendInvoice(ctx context.Context, tenantID, to string, cc []stri
 }
 
 // SendTopupOffer sends the link to buy prepaid credit on an unpaid top-up:
-// payCents is what the customer pays, credit what they get. It attaches no
-// PDF, because a top-up has no document until it is paid.
-func (s *Sender) SendTopupOffer(ctx context.Context, tenantID, to string, cc []string, customerName string, payCents int64, credit domain.TopupCredit, currency, publicToken string) error {
+// pay is what the customer pays, credit what they get. It attaches no PDF,
+// because a top-up has no document until it is paid.
+func (s *Sender) SendTopupOffer(ctx context.Context, tenantID, to string, cc []string, customerName string, pay domain.TopupPay, credit domain.TopupCredit, currency, publicToken string) error {
 	brand := s.brandingFor(ctx, tenantID)
 	hostedURL := s.hostedInvoiceURL(publicToken)
 
-	subject, contentHTML, ctaURL, ctaLabel := renderTopupOfferHTML(customerName, brand.CompanyName, payCents, credit, currency, hostedURL)
+	subject, contentHTML, ctaURL, ctaLabel := renderTopupOfferHTML(customerName, brand.CompanyName, pay, credit, currency, hostedURL)
 	htmlBody, err := renderLayout(layoutInputs{
 		Subject: subject, CompanyName: brand.CompanyName, LogoURL: brand.LogoURL,
 		BrandColor: brand.BrandColor, SupportURL: brand.SupportURL,
@@ -434,7 +434,7 @@ func (s *Sender) SendTopupOffer(ctx context.Context, tenantID, to string, cc []s
 	if err != nil {
 		return fmt.Errorf("render topup offer html: %w", err)
 	}
-	textBody := topupOfferTextBody(customerName, brand.CompanyName, payCents, credit, currency, hostedURL)
+	textBody := topupOfferTextBody(customerName, brand.CompanyName, pay, credit, currency, hostedURL)
 
 	return s.sendRich(ctx, richMessage{
 		TenantID: tenantID, To: to, Cc: cc, Subject: subject,
@@ -655,9 +655,9 @@ func invoiceTextBody(customerName, invoiceNumber, amount, currency, hostedURL st
 
 // topupOfferTextBody is the plain-text part of the top-up offer
 // (renderTopupOfferHTML).
-func topupOfferTextBody(customerName, companyName string, payCents int64, credit domain.TopupCredit, currency, hostedURL string) string {
+func topupOfferTextBody(customerName, companyName string, pay domain.TopupPay, credit domain.TopupCredit, currency, hostedURL string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Hi %s,\n\n%s\n\n", customerName, strings.Join(topupOfferCopy(companyName, payCents, credit, currency), "\n\n"))
+	fmt.Fprintf(&b, "Hi %s,\n\n%s\n\n", customerName, strings.Join(topupOfferCopy(companyName, pay, credit, currency), "\n\n"))
 	if hostedURL != "" {
 		fmt.Fprintf(&b, "Buy credit: %s\n", hostedURL)
 	}

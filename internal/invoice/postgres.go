@@ -1404,9 +1404,9 @@ func (s *PostgresStore) issueAndPayTopupLockedTx(ctx context.Context, tx *sql.Tx
 	// none holds one on an unpaid top-up and then writes it: every writer of
 	// a table that references invoices (charge attempts, checkout sessions,
 	// credit notes, line items, Stripe refunds, disputes) locks or updates the
-	// invoice row first, which waits for the caller's lock, and tax
-	// calculations never reach a draft. Email
-	// and audit rows reference no invoice.
+	// invoice row first, which waits for the caller's lock, and a top-up's
+	// tax calculation is linked in the transaction that creates it. Email and
+	// audit rows reference no invoice.
 	var customerID string
 	if err := tx.QueryRowContext(ctx, `SELECT customer_id FROM invoices WHERE id = $1 FOR UPDATE`, id).Scan(&customerID); err != nil {
 		return domain.Invoice{}, fmt.Errorf("pay top-up %s: lock the invoice: %v", id, err)
@@ -2280,8 +2280,9 @@ func (s *PostgresStore) CreateNumberedAudited(
 		return domain.Invoice{}, err
 	}
 	if emit != nil {
+		// emit writes the audit row, and a top-up's calculation link first.
 		if err := emit(tx, out); err != nil {
-			return domain.Invoice{}, fmt.Errorf("audit emission: %w", err)
+			return domain.Invoice{}, fmt.Errorf("after the insert: %w", err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -2297,6 +2298,26 @@ func (s *PostgresStore) CreateNumberedAudited(
 // commits or rolls back with the caller's change.
 func (s *PostgresStore) CreateWithLineItemsTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error) {
 	return s.createWithLineItemsInTx(ctx, tx, tenantID, inv, items)
+}
+
+// LinkTaxCalculationTx links the tax_calculations row recordID to invoiceID
+// on tx: the row is written when the tax is worked out, before the invoice
+// exists, and its invoice_id references the invoice. It fails unless exactly
+// that one unlinked row changed, so a top-up never stands without the
+// calculation its tax came from. A no-op when recordID is empty, as when no
+// calculation store is wired.
+func (s *PostgresStore) LinkTaxCalculationTx(ctx context.Context, tx *sql.Tx, invoiceID, recordID string) error {
+	if recordID == "" {
+		return nil
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE tax_calculations SET invoice_id = $1 WHERE id = $2 AND invoice_id IS NULL`, invoiceID, recordID)
+	if err != nil {
+		return fmt.Errorf("link tax calculation %s to invoice: %w", recordID, err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return fmt.Errorf("link tax calculation %s to invoice: %d unlinked rows changed (%v), want 1", recordID, n, err)
+	}
+	return nil
 }
 
 // createWithLineItemsInTx is the shared body. The exported wrappers

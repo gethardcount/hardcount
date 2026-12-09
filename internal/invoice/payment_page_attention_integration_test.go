@@ -24,6 +24,7 @@ func TestGet_PaymentPageOpenBanner_RealStore(t *testing.T) {
 	inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-PAGE-OPEN")
 	store := invoice.NewPostgresStore(db)
 	svc := invoice.NewService(store, nil, tenant.NewSettingsStore(db))
+	svc.SetTopupTaxer(testutil.UntaxedTopups{})
 	svc.SetPaymentPageReader(store)
 
 	got, err := svc.Get(ctx, tenantID, inv.ID)

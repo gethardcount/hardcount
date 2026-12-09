@@ -164,6 +164,144 @@ page when the customer has a card. It applies their credit first, then
 charges their card for the rest. With no card it answers `409`
 `no_payment_method`, and the credit it applied stays applied.
 
+### Migration 00294: the tax moves to the credit purchase
+
+**A top-up now carries the tax, and a usage invoice carries none.** When
+you sell Bob $100.00 of credit and your account charges 20% VAT, he pays
+$120.00: $100.00 plus $20.00 VAT. The top-up, its page, its email and its
+PDF show all three. The $100.00 of credit pays his usage invoices, which
+show no tax and say "Paid from prepaid credit. Any tax was charged when the
+credit was bought." A top-up's price is always before tax, even when your
+prices include tax. Invoices you make by hand are taxed as before.
+
+**On an account that charges tax, the upgrade stops while it holds, in live
+mode, something the new rule would tax twice or not at all,** and names
+each:
+
+- credit with no tax that can still pay usage: credit sold on v0.12.0, and
+  credit a credit note or a void gave back. Expired credit counts while a
+  period close still owes it;
+- an unpaid top-up with no tax;
+- a usage invoice that carries tax and that credit can still pay: one with
+  an amount due, or one written off with credit applied;
+- a usage draft whose tax is pending or charged.
+
+An account charges tax when it uses Stripe Tax, or the manual provider at a
+rate above 0. Credit and top-ups of a customer marked exempt or reverse
+charge do not stop it, and neither does test mode. Credit nobody bought
+does not stop it either: promotional credit, a grant with no kind, and a
+positive adjustment. After the upgrade it pays usage with no tax, as new
+promotional credit does. If a customer paid you for such credit, deduct it
+and refund it as in step 5.
+
+**Before you upgrade, run this query,** on v0.12.0 and as the database
+owner. It lists what stops the upgrade:
+
+```sql
+SET app.bypass_rls = 'on';
+WITH charging AS (
+  SELECT tenant_id FROM tenant_settings
+  WHERE tax_provider = 'stripe_tax' OR (tax_provider = 'manual' AND tax_rate > 0)
+)
+SELECT g.tenant_id, 'credit with no tax' AS kind, c.external_id AS customer,
+       NULL AS invoice, sum(g.amount_cents - g.consumed_cents) AS cents, g.currency
+FROM customer_credit_ledger g
+JOIN charging USING (tenant_id)
+JOIN customers c ON c.id = g.customer_id
+LEFT JOIN customer_billing_profiles bp ON bp.customer_id = g.customer_id
+WHERE g.livemode AND g.amount_cents > g.consumed_cents
+  AND COALESCE(bp.tax_status, 'standard') NOT IN ('exempt', 'reverse_charge')
+  AND ((g.grant_kind = 'commit'
+        AND NOT EXISTS (SELECT 1 FROM invoice_line_items li
+                         WHERE li.invoice_id = g.source_invoice_id
+                           AND li.commit_granted_cents IS NOT NULL AND li.tax_amount_cents > 0))
+       OR g.source_credit_note_id IS NOT NULL
+       OR g.source_invoice_reversal_id IS NOT NULL)
+  AND (g.expires_at IS NULL OR g.expires_at >= now()
+       OR EXISTS (SELECT 1 FROM subscriptions s
+                   WHERE s.tenant_id = g.tenant_id AND s.customer_id = g.customer_id
+                     AND s.status = 'active' AND s.next_billing_at <= g.expires_at)
+       OR EXISTS (SELECT 1 FROM invoices d
+                   WHERE d.tenant_id = g.tenant_id AND d.customer_id = g.customer_id
+                     AND d.billing_reason = 'subscription_cycle' AND d.issued_at <= g.expires_at
+                     AND (d.status = 'draft' OR d.auto_charge_pending)))
+GROUP BY g.tenant_id, c.external_id, g.currency
+UNION ALL
+SELECT i.tenant_id, 'unpaid top-up with no tax', c.external_id, i.id,
+       i.total_amount_cents, i.currency
+FROM invoices i
+JOIN charging USING (tenant_id)
+JOIN customers c ON c.id = i.customer_id
+LEFT JOIN customer_billing_profiles bp ON bp.customer_id = i.customer_id
+WHERE i.livemode AND i.billing_reason = 'topup' AND i.status = 'draft'
+  AND i.tax_amount_cents = 0
+  AND COALESCE(bp.tax_status, 'standard') NOT IN ('exempt', 'reverse_charge')
+UNION ALL
+SELECT i.tenant_id,
+       CASE i.status WHEN 'finalized' THEN 'usage invoice with tax, amount due'
+                     WHEN 'uncollectible' THEN 'usage invoice with tax, written off'
+                     ELSE 'usage draft with tax' END,
+       c.external_id, i.invoice_number,
+       CASE i.status WHEN 'finalized' THEN i.amount_due_cents
+                     WHEN 'uncollectible' THEN i.credits_applied_cents END,
+       i.currency
+FROM invoices i
+JOIN charging USING (tenant_id)
+JOIN customers c ON c.id = i.customer_id
+WHERE i.livemode
+  AND COALESCE(i.billing_reason, '') NOT IN ('', 'manual', 'topup')
+  AND ((i.status = 'finalized' AND i.tax_amount_cents > 0 AND i.amount_due_cents > 0)
+    OR (i.status = 'uncollectible' AND i.tax_amount_cents > 0 AND i.credits_applied_cents > 0)
+    OR (i.status = 'draft' AND (i.tax_status = 'pending' OR i.tax_amount_cents > 0)))
+ORDER BY 1, 2, 3, 4;
+```
+
+**You see:** one row per customer's credit or per invoice, with what it is
+in `kind`. For credit, `cents` is what is left; for a top-up, its total;
+for an invoice written off, the credit applied to it. Clear them on
+v0.12.0, in this order:
+
+1. Sell no credit until the upgrade: credit sold on v0.12.0 is sold without
+   tax. On each unpaid top-up, use **Withdraw**.
+2. On each draft whose tax is pending, use **Retry tax** once the provider
+   answers. **Finalize** each other draft. Each is then finalized and
+   collected as before.
+3. Void each written-off invoice. The credit applied to it comes back, and
+   the query lists it as credit.
+4. Collect payment on each invoice with an amount due, or record a payment
+   for money the customer sent you. If you void one instead, bill its
+   usage on an invoice you make by hand: voiding drops what it charged.
+5. Give back the credit each listed customer has left. Refund credit sold
+   on a top-up with a credit note with a `commit_relief` block on that
+   top-up ([how](guides/sell-prepaid-credit.md#refund-unused-credit)). It
+   keeps back what the customer's usage not yet billed will draw. Take the
+   rest, and credit a credit note or a void gave back, with **Credits →
+   Deduct**, and pay the customer for it outside Hardcount. Deduct takes
+   promotional credit first: if the query still lists the customer, deduct
+   what is left too, and grant the promotional part back after the
+   upgrade. Expired credit can't be deducted: the period close that owes it
+   draws it. Wait for that close, then collect what it bills.
+
+A period close on v0.12.0 bills tax as before, so it can add rows. Run the
+query again just before you upgrade, and upgrade once it returns no row.
+After the upgrade, usage the customer had not been billed for is paid from
+credit they buy then, with tax.
+
+**If your prices include tax,** lower each usage price by your rate after
+the upgrade, counted from now: divide it by 1 plus the rate. At 20%, $1.20
+becomes $1.00. On the plan's page, change each price and pick **From now**,
+or send `"effective": "from_now"` to `PATCH /v1/plans/{id}/prices/{price_id}`
+([how](ai-pricing.md#change-a-price)). Usage before the change keeps the
+old price, so change it right after the upgrade. Until you do, $1.20 of
+Bob's usage takes $1.20 of credit, which cost him $1.44. That includes his
+usage since his last period close: the next close bills it with no tax.
+
+**If the upgrade stopped here,** with `migration 00294 moves tax from usage
+invoices to credit purchases`, it changed nothing, and the migrations before
+it stay applied. v0.12.0 does not run on this database, and no statement
+can stand in for these steps. Restore the backup you took before the
+upgrade, start v0.12.0, do the steps above, and upgrade again.
+
 ### Migration 00289: the recipe saves provider costs
 
 Applying `ai_models` now also saves your provider costs: the list price of
@@ -379,8 +517,11 @@ ORDER BY i.tenant_id, i.livemode, i.id;
 **No card is charged for an invoice a subscription's billing makes.** The
 customer's prepaid credit pays it: each billing run applies their credit to
 it, and what credit does not cover is taken from their next credit purchase.
-Until then the invoice stays open, and its page has no **Pay** button. You
-can still record a payment made another way, or void it. Invoices you make
+Until then the invoice stays open, and its page has no **Pay** button.
+Credit is the only thing that pays it: to take money the customer sent for
+it, sell them a top-up whose credit is the amount due, priced so its total
+with tax is what they sent, and record the payment on the top-up. Its
+credit pays the invoice. Or void it. Invoices you make
 by hand, and top-ups, are charged to a card as before. A Stripe payment page
 a customer opened on v0.12.0 closes an hour after it opened; a payment made
 on it before then pays the invoice, once.

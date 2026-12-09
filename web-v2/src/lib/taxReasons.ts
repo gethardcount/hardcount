@@ -19,8 +19,10 @@ const NON_TRIVIAL_LABELS: Record<string, string> = {
   not_subject_to_tax: 'Not subject to tax',
   reduced_rated: 'Reduced rate',
   zero_rated: 'Zero rated',
-  // Hardcount's own reason, not Stripe's: a prepaid commit purchase is not
-  // taxed; the usage it pays for is (ADR-078 amendment 2026-10-19).
+  // Hardcount's own reasons, not Stripe's. A usage line is paid from prepaid
+  // credit, whose purchase carried the tax (ADR-078 amendment 2026-12-09).
+  // Credit bought on v0.12.0 or earlier was untaxed; its lines keep the old one.
+  paid_from_prepaid_credit: 'Paid from prepaid credit',
   prepaid_credit_purchase: 'Prepaid credit, not taxed',
 }
 
@@ -30,4 +32,18 @@ const NON_TRIVIAL_LABELS: Record<string, string> = {
 export function taxReasonLabel(reason: string | undefined | null): string | null {
   if (!reason || reason === 'standard_rated') return null
   return NON_TRIVIAL_LABELS[reason] ?? reason
+}
+
+// ownReasonLegends is the PDF's legend for Hardcount's own reasons, in its
+// words (internal/invoice/tax_legends.go): one sentence per reason found on
+// the invoice's lines, so a line with no tax does not read as a mistake.
+export function ownReasonLegends(reasons: (string | undefined | null)[]): string[] {
+  const legends: string[] = []
+  if (reasons.includes('paid_from_prepaid_credit')) {
+    legends.push('Paid from prepaid credit. Any tax was charged when the credit was bought.')
+  }
+  if (reasons.includes('prepaid_credit_purchase')) {
+    legends.push('Prepaid credit is not taxed when bought; any tax is charged on the usage it pays for.')
+  }
+  return legends
 }

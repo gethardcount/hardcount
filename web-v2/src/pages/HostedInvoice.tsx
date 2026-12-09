@@ -546,7 +546,19 @@ export default function HostedInvoicePage() {
                 of its line and totals (which end in "Amount due"). */}
             {unpaidTopup && (
               <section className="space-y-1 text-sm text-foreground">
-                <p>{offerSentence(formatCents(invoiceDueCents(invoice), invoice.currency), formatCents(unpaidTopup.credit_cents, invoice.currency))}</p>
+                <p>{offerSentence(
+                  formatCents(invoiceDueCents(invoice), invoice.currency),
+                  formatCents(unpaidTopup.credit_cents, invoice.currency),
+                  invoice.tax_amount_cents > 0
+                    ? {
+                        net: formatCents(invoiceDueCents(invoice) - invoice.tax_amount_cents, invoice.currency),
+                        amount: formatCents(invoice.tax_amount_cents, invoice.currency),
+                        name: invoice.tax_name || 'tax',
+                      }
+                    : undefined,
+                )}</p>
+                {invoice.tax_reverse_charge && <p>Reverse charge — customer self-assesses VAT/GST.</p>}
+                {invoice.tax_exempt_reason && !invoice.tax_reverse_charge && <p>Tax-exempt — {invoice.tax_exempt_reason}</p>}
                 <p>{unpaidTopup.validity}</p>
               </section>
             )}

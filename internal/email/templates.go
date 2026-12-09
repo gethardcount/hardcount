@@ -201,12 +201,12 @@ func renderInvoiceHTML(customerName, invoiceNumber, amount string, hostedURL str
 // renderTopupOfferHTML is the link to buy prepaid credit on an unpaid top-up.
 // The top-up has no invoice number and no PDF until it is paid, and nothing
 // is owed before then, so the email shows no amount due and no due date.
-func renderTopupOfferHTML(customerName, companyName string, payCents int64, credit domain.TopupCredit, currency, hostedURL string) (subject, contentHTML, ctaURL, ctaLabel string) {
+func renderTopupOfferHTML(customerName, companyName string, pay domain.TopupPay, credit domain.TopupCredit, currency, hostedURL string) (subject, contentHTML, ctaURL, ctaLabel string) {
 	subject = "Buy prepaid credit from " + sellerName(companyName)
 	var b strings.Builder
 	b.WriteString(`<h1 style="margin:0 0 12px;font-size:20px;color:#111827;">Buy prepaid credit</h1>`)
 	b.WriteString(`<p style="margin:0 0 8px;color:#4b5563;">Hi ` + escape(customerName) + `,</p>`)
-	for _, p := range topupOfferCopy(companyName, payCents, credit, currency) {
+	for _, p := range topupOfferCopy(companyName, pay, credit, currency) {
 		b.WriteString(`<p style="margin:0 0 8px;color:#4b5563;">` + escape(p) + `</p>`)
 	}
 	if hostedURL != "" {
@@ -218,9 +218,9 @@ func renderTopupOfferHTML(customerName, companyName string, payCents int64, cred
 
 // topupOfferCopy is the top-up offer's body, one paragraph a line, shared by
 // its HTML and plain-text parts so the two cannot drift: what the customer
-// buys and for how much, when the credit arrives and how long it lasts, and
-// that nothing is owed.
-func topupOfferCopy(companyName string, payCents int64, credit domain.TopupCredit, currency string) []string {
+// buys and for how much, with the tax in it, when the credit arrives and how
+// long it lasts, and that nothing is owed.
+func topupOfferCopy(companyName string, pay domain.TopupPay, credit domain.TopupCredit, currency string) []string {
 	seller := sellerName(companyName)
 	if companyName == "" {
 		// The fallback starts the sentence; a company name keeps its own case.
@@ -228,10 +228,23 @@ func topupOfferCopy(companyName string, payCents int64, credit domain.TopupCredi
 	}
 	return []string{
 		seller + " sent you a link to buy " + formatAmount(credit.CreditCents, currency) +
-			" of prepaid credit for " + formatAmount(payCents, currency) + ".",
+			" of prepaid credit for " + formatAmount(pay.TotalCents, currency) + taxPart(pay, currency) + ".",
 		"The credit is added to your account as soon as your payment goes through. " + domain.CreditValidityLine(credit.ValidDays),
 		"This is not a bill: you pay only if you want the credit.",
 	}
+}
+
+// taxPart is the tax in a top-up offer's price, as " (USD 100.00 plus USD
+// 20.00 VAT)", or "" when it has none.
+func taxPart(pay domain.TopupPay, currency string) string {
+	if pay.TaxCents <= 0 {
+		return ""
+	}
+	name := pay.TaxName
+	if name == "" {
+		name = "tax"
+	}
+	return " (" + formatAmount(pay.TotalCents-pay.TaxCents, currency) + " plus " + formatAmount(pay.TaxCents, currency) + " " + name + ")"
 }
 
 // sellerName names the seller in an email's words: the tenant's company

@@ -63,7 +63,7 @@ func TestManualFinalize_CollectsThroughTheEngine_E2E(t *testing.T) {
 	charger := &amountCharger{}
 	engine := billing.NewEngine(
 		&subStoreAdapter{subscription.NewPostgresStore(db)}, &usageStoreAdapter{usage.NewPostgresStore(db)},
-		&pricingStoreAdapter{pricing.NewPostgresStore(db)}, &invoiceStoreAdapter{invoiceStore},
+		&pricingStoreAdapter{store: pricing.NewPostgresStore(db)}, &invoiceStoreAdapter{invoiceStore},
 		creditSvc, settings, testPaymentSetupsReady{}, charger, clock.Real(),
 	)
 	engine.SetTaxProviderResolver(tax.NewResolver(nil))

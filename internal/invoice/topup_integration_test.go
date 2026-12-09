@@ -46,8 +46,10 @@ func newTopupHarness(t *testing.T, name string) *topupHarness {
 	if err != nil {
 		t.Fatalf("create customer: %v", err)
 	}
+	invSvc := invoice.NewService(invStore, nil, settings)
+	invSvc.SetTopupTaxer(testutil.UntaxedTopups{})
 	return &topupHarness{db: db, ctx: ctx, tenantID: tenantID, custID: cust.ID, store: invStore,
-		invSvc: invoice.NewService(invStore, nil, settings), creditSvc: creditSvc}
+		invSvc: invSvc, creditSvc: creditSvc}
 }
 
 func (h *topupHarness) create(t *testing.T, ctx context.Context, item invoice.AddLineItemInput) (domain.Invoice, error) {
@@ -63,6 +65,33 @@ func (h *topupHarness) topup(t *testing.T) domain.Invoice {
 		t.Fatalf("create top-up: %v", err)
 	}
 	return draft
+}
+
+// missingCalcTopups taxes a top-up as UntaxedTopups does, but names a
+// calculation row that does not exist.
+type missingCalcTopups struct{ testutil.UntaxedTopups }
+
+func (m missingCalcTopups) TaxTopup(ctx context.Context, tenantID, customerID, currency string, line domain.InvoiceLineItem) (domain.TopupTax, error) {
+	tt, err := m.UntaxedTopups.TaxTopup(ctx, tenantID, customerID, currency, line)
+	tt.CalculationRecordID = "hc_tcalc_missing"
+	return tt, err
+}
+
+// A top-up is created with the calculation its tax came from linked, or not
+// at all: a calculation row that cannot be linked fails the create, which
+// leaves no invoice.
+// Mutation: accept any row count in LinkTaxCalculationTx → it is created.
+func TestTopup_CreateFailsWhenItsCalculationCannotBeLinked(t *testing.T) {
+	h := newTopupHarness(t, "Topup Calc Link")
+	h.invSvc.SetTopupTaxer(missingCalcTopups{})
+	grant := int64(10000)
+	if _, err := h.create(t, h.ctx, invoice.AddLineItemInput{Description: "Prepaid credit", Quantity: 1, UnitAmountCents: 9000, CommitGrantedCents: &grant}); err == nil {
+		t.Fatal("create: no error, want the calculation link to refuse")
+	}
+	invs, _, err := h.store.List(h.ctx, invoice.ListFilter{TenantID: h.tenantID})
+	if err != nil || len(invs) != 0 {
+		t.Fatalf("invoices after the refused create: %d, err %v; want none", len(invs), err)
+	}
 }
 
 // A top-up's tax is always ok: the database refuses any other.
@@ -81,7 +110,8 @@ func TestTopup_DatabaseKeepsItsTaxOk(t *testing.T) {
 }
 
 // Only a top-up's payment issues it. The store's two finalize paths refuse
-// it, and the tax retry leaves it a draft without an error.
+// it, and so does the tax retry, which would rewrite the tax its payment
+// charges.
 func TestTopup_OnlyItsPaymentIssuesIt(t *testing.T) {
 	h := newTopupHarness(t, "Topup Not Finalized")
 	draft := h.topup(t)
@@ -107,8 +137,8 @@ func TestTopup_OnlyItsPaymentIssuesIt(t *testing.T) {
 		}
 	}
 	h.invSvc.SetTaxRetrier(resolvingRetrier{db: h.db, store: h.store})
-	if _, err := h.invSvc.RetryTax(h.ctx, h.tenantID, draft.ID); err != nil {
-		t.Errorf("tax retry on an unpaid top-up: %v, want it to leave the top-up a draft", err)
+	if _, err := h.invSvc.RetryTax(h.ctx, h.tenantID, draft.ID); err == nil || !strings.Contains(err.Error(), "A top-up's tax is set when it is created") {
+		t.Errorf("tax retry on an unpaid top-up: %v, want the top-up refusal", err)
 	}
 	got, err := h.store.Get(h.ctx, h.tenantID, draft.ID)
 	if err != nil {

@@ -7142,9 +7142,11 @@ export const getCreateInvoiceUrl = () => {
  * A top-up: send one line with `commit_granted_cents` and nothing else
  * (no `subscription_id`; `net_payment_term_days` does not apply). The invoice gets
  * billing reason `topup` and stays a draft that takes no other line,
- * with no number and no due date. Its tax is decided now: buying
- * credit is untaxed (`tax_reason` `prepaid_credit_purchase`), and the
- * usage the credit pays for is taxed when it is invoiced. It has its
+ * with no number and no due date. Its tax is worked out now, on the
+ * price paid and added on top (never included, whatever the account's
+ * `tax_inclusive`): buying credit carries the tax, and the usage
+ * invoices the credit pays carry none. If the tax provider cannot
+ * answer, nothing is created (`422` or `503`). It has its
  * hosted-page `public_token` at once, and its line keeps the account's
  * `topup_credit_valid_days` as `credit_valid_days`. Charge the saved
  * card with `POST /v1/invoices/{id}/collect`, email the customer the
@@ -7784,6 +7786,15 @@ export const getRecordInvoicePaymentUrl = (id: string,) => {
  * Marks a `finalized` or `uncollectible` invoice as paid for money
  * received another way, such as a bank transfer, cheque or cash. The
  * full amount due is recorded; partial payments are not supported.
+ *
+ * A usage invoice (one a subscription's billing made) still being
+ * collected is refused with `409 paid_from_credit`: credit is the only
+ * thing that pays it. To take money the customer sent for it, create a
+ * top-up whose credit is the amount due, priced so its total with tax
+ * is what they sent, and record the payment on the top-up; its credit
+ * pays the usage invoice when you collect it, or at the next billing
+ * run. A written-off one still
+ * takes a payment.
  * The invoice gets `paid_out_of_band: true` and no
  * `stripe_payment_intent_id`, so there is no card to refund later.
  *
@@ -9486,7 +9497,9 @@ export const getRetryInvoiceTaxUrl = (id: string,) => {
  * `pending`, after you fixed the cause (for example the customer's
  * address). It also refreshes a draft whose Stripe Tax calculation
  * expires within 1 hour or has expired, and was never recorded, which
- * finalize refuses. The route takes no body.
+ * finalize refuses. The route takes no body. A top-up is refused with
+ * 409: its tax is set when it is created, and its payment charges that
+ * tax.
  *
  * Each call rewrites the tax on the lines and the invoice. A retry of
  * pending tax adds one to `tax_retry_count`; refreshing an expired

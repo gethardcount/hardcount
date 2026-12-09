@@ -191,11 +191,13 @@ export function SellCreditDialog({ customerId, open, onOpenChange }: {
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="space-y-2">
-              <Label htmlFor="sell-credit-pay">What the customer pays{symbol}</Label>
+              <Label htmlFor="sell-credit-pay">Price, before tax{symbol}</Label>
               <Input id="sell-credit-pay" type="text" inputMode="decimal" placeholder="100.00" value={payText}
                 aria-invalid={!!errors.pay}
                 onChange={e => { setPayText(e.target.value); setErrors(er => ({ ...er, pay: undefined })) }} />
-              {errors.pay && <p className="text-xs text-destructive">{errors.pay}</p>}
+              {errors.pay
+                ? <p className="text-xs text-destructive">{errors.pay}</p>
+                : <p className="text-xs text-muted-foreground">Any tax is added on top when you create it.</p>}
             </div>
             <div className="space-y-2">
               <Label htmlFor="sell-credit-credit">The credit they get{symbol}</Label>
@@ -204,7 +206,7 @@ export function SellCreditDialog({ customerId, open, onOpenChange }: {
                 onChange={e => { setCreditText(e.target.value); setErrors(er => ({ ...er, credit: undefined })) }} />
               {errors.credit
                 ? <p className="text-xs text-destructive">{errors.credit}</p>
-                : <p className="text-xs text-muted-foreground">Empty means the same as they pay.</p>}
+                : <p className="text-xs text-muted-foreground">Empty means the same as the price.</p>}
             </div>
           </div>
           {differs && <p className="-mt-2 text-xs text-muted-foreground">{differs}</p>}

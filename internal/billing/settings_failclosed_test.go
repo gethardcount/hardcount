@@ -10,7 +10,6 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
-	"github.com/gethardcount/hardcount/internal/tax"
 )
 
 var errSettingsDown = errors.New("settings read: connection reset")
@@ -33,34 +32,19 @@ func (f *flakySettings) Get(_ context.Context, _ string) (domain.TenantSettings,
 	return f.ts, nil
 }
 
-// recordingTaxCalcs counts tax_calculations rows. A write that fails after a
-// row is recorded leaves an orphan row behind.
-type recordingTaxCalcs struct{ records int }
-
-func (r *recordingTaxCalcs) Record(context.Context, string, string, tax.Request, *tax.Result) (string, error) {
-	r.records++
-	return "taxcalc_test", nil
-}
-func (r *recordingTaxCalcs) LookupCalculationUsableUntil(context.Context, string, string, string) (time.Time, error) {
-	return time.Time{}, nil
-}
-func (r *recordingTaxCalcs) LinkInvoice(context.Context, string, string, string) error { return nil }
-
 func defaultTermsSettings() domain.TenantSettings {
 	return domain.TenantSettings{NetPaymentTerms: 30, Timezone: "UTC", TaxProvider: "none"}
 }
 
 // failEachSettingsRead runs write once cleanly to count its settings reads,
 // then once per read with that read failing, and asserts every failing run
-// returns an error, writes no invoice and records no tax calculation (every
-// settings read happens before tax is computed). It is order-independent: a
-// read added later is covered without editing the test (P24 — no silent
-// defaults in billing).
-func failEachSettingsRead(t *testing.T, write func(s *flakySettings, taxCalcs *recordingTaxCalcs) (written int, err error)) {
+// returns an error and writes no invoice. It is order-independent: a read
+// added later is covered without editing the test (P24 — no silent defaults
+// in billing).
+func failEachSettingsRead(t *testing.T, write func(s *flakySettings) (written int, err error)) {
 	t.Helper()
 	clean := &flakySettings{ts: defaultTermsSettings()}
-	cleanTax := &recordingTaxCalcs{}
-	n, err := write(clean, cleanTax)
+	n, err := write(clean)
 	if err != nil {
 		t.Fatalf("clean run: %v", err)
 	}
@@ -70,30 +54,22 @@ func failEachSettingsRead(t *testing.T, write func(s *flakySettings, taxCalcs *r
 	if clean.calls == 0 {
 		t.Fatal("clean run made no settings reads")
 	}
-	if cleanTax.records == 0 {
-		t.Fatal("clean run recorded no tax calculation; the fixture does not reach tax")
-	}
 	for k := 1; k <= clean.calls; k++ {
 		s := &flakySettings{ts: defaultTermsSettings(), failOn: k}
-		taxCalcs := &recordingTaxCalcs{}
-		written, err := write(s, taxCalcs)
+		written, err := write(s)
 		if err == nil {
 			t.Errorf("settings read %d of %d failed but the write succeeded (a silent default was used)", k, clean.calls)
 		}
 		if written != 0 {
 			t.Errorf("settings read %d of %d failed but %d invoice(s) were written", k, clean.calls, written)
 		}
-		if taxCalcs.records != 0 {
-			t.Errorf("settings read %d of %d failed after tax was recorded (%d orphan tax_calculations rows)", k, clean.calls, taxCalcs.records)
-		}
 	}
 }
 
 func TestRunCycle_EverySettingsReadFailsClosed(t *testing.T) {
-	failEachSettingsRead(t, func(s *flakySettings, taxCalcs *recordingTaxCalcs) (int, error) {
+	failEachSettingsRead(t, func(s *flakySettings) (int, error) {
 		engine, subs, _, _, invoices := setupEngine()
 		engine.settings = s
-		engine.SetTaxCalculationStore(taxCalcs)
 		_, runErrs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil)
 		if len(runErrs) > 0 {
 			if subs.cycleUpdated["sub_1"] {
@@ -159,9 +135,8 @@ func cancelFixture(settings SettingsReader) (*Engine, domain.Subscription, *mock
 }
 
 func TestBillFinalOnImmediateCancel_EverySettingsReadFailsClosed(t *testing.T) {
-	failEachSettingsRead(t, func(s *flakySettings, taxCalcs *recordingTaxCalcs) (int, error) {
+	failEachSettingsRead(t, func(s *flakySettings) (int, error) {
 		engine, sub, invoices := cancelFixture(s)
-		engine.SetTaxCalculationStore(taxCalcs)
 		_, err := engine.BillFinalOnCancel(postgres.WithLivemode(context.Background(), true), sub)
 		return len(invoices.invoices), err
 	})

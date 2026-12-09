@@ -27,7 +27,7 @@ type ccCapturingSender struct {
 	belowMinimum   bool
 }
 
-func (c *ccCapturingSender) SendTopupOffer(context.Context, string, string, string, []string, string, int64, domain.TopupCredit, string, string) error {
+func (c *ccCapturingSender) SendTopupOffer(context.Context, string, string, string, []string, string, domain.TopupPay, domain.TopupCredit, string, string) error {
 	c.called = true
 	return nil
 }

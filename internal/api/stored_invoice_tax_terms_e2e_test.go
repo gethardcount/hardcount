@@ -4,10 +4,8 @@ import (
 	"fmt"
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/tax"
 )
 
 // A stored invoice's tax is worked out in the terms it was priced in, not the
@@ -36,14 +34,11 @@ func TestTaxRetry_KeepsTheTermsTheInvoiceWasPricedIn(t *testing.T) {
 	for _, inclusive := range []bool{true, false} {
 		t.Run(fmt.Sprintf("priced with tax included=%v", inclusive), func(t *testing.T) {
 			r := newTaxFlagRig(t, inclusive)
-			resolver := &refusingTaxResolver{inner: tax.NewResolver(nil), refuse: true}
-			r.srv.BillingEngine.SetTaxProviderResolver(resolver)
-			r.createSub(lagP0)
-			id := r.closeFirstPeriod(3000)
+			id, resolver := r.pendingManualInvoice()
 
 			r.setTaxInclusive(!inclusive)
 			resolver.refuse = false
-			r.must(http.MethodPost, "/v1/invoices/"+id+"/retry-tax", lagB.Add(2*time.Hour), nil, http.StatusOK)
+			r.must(http.MethodPost, "/v1/invoices/"+id+"/retry-tax", lagP0, nil, http.StatusOK)
 			if got := r.invoice(id)["tax_status"]; got == string(domain.InvoiceTaxPending) {
 				t.Fatalf("tax_status still pending after the retry; the retry did not run")
 			}
