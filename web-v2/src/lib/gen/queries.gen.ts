@@ -11449,8 +11449,8 @@ export const getGetLiveCreditBalanceUrl = (customerId: string,) => {
  * `GET /v1/gate`, which holds its answers. A top-up shows on the next
  * read.
  *
- * Not included, so the figure can read high: tax, and what a hand-made
- * invoice not collected yet will draw. A usage-only key
+ * Not included, so the figure can read high: tax, and what an invoice
+ * you make will draw when it is collected. A usage-only key
  * (`hc_ingest_…`) or a secret key can call it.
  * @summary Get a customer's live credit balance
  */

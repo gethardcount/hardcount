@@ -20,12 +20,12 @@ export interface CreditLiveCurrency {
   currency: string;
   /** Settled ledger balance in this currency, less what is left of any grant past its expiry date that the hourly expiry run has not written off yet (an invoice cannot draw on such a grant), in the currency's minor unit. Can be negative. */
   balance_cents: number;
-  /** What the customer's usage invoices already issued still have to draw from their credit, in the currency's minor unit. It stays in `balance_cents` until the billing run draws it, at most an hour later. */
+  /** What the customer's usage invoices, draft or issued, still have to draw from their credit, in the currency's minor unit. The billing run draws it from `balance_cents`, or from credit added later when the balance does not cover it. */
   waiting_for_credit_cents: number;
   /** Metered usage that the next invoice of each subscription invoiced in this currency will bill, priced as the period close prices it, in the currency's minor unit. Each meter is counted for the time a plan carrying it was on the subscription. */
   unbilled_usage_cents: number;
   /** `balance_cents` minus `waiting_for_credit_cents` and `unbilled_usage_cents`, never below zero, in the currency's minor unit. `GET /v1/gate` gives the same figure. */
   estimated_remaining_cents: number;
-  /** How far past zero the customer has gone, in the currency's minor unit: the other two parts less `balance_cents`, when that is above zero, else 0. Their next credit purchase pays it first. */
+  /** How far past zero the customer has gone, in the currency's minor unit: `waiting_for_credit_cents` plus `unbilled_usage_cents` less `balance_cents`, when that is above zero, else 0. Their next credit purchase pays it first. */
   past_zero_cents: number;
 }

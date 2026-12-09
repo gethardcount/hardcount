@@ -40,9 +40,9 @@ export interface GateDecision {
   currency: string | null;
   /**
      * What is left of the customer's credit, in the currency's minor
-     * unit (cents for USD), never below zero: the same figure as
-     * `estimated_remaining_cents` in
-     * `GET /v1/credits/balance/{customer_id}/live`.
+     * unit (cents for USD), never below zero: the live read's
+     * `estimated_remaining_cents` in `currency`
+     * (`GET /v1/credits/balance/{customer_id}/live`).
      * @nullable
      */
   estimated_remaining_cents: number | null;
