@@ -488,21 +488,32 @@ code acting on it was too late to keep the customer served.
   customer held credit in that currency. A read that finds the figure at or
   above the level sets it back to NULL. Every customer starts NULL, so a
   credited customer already under the level is warned once after the
-  upgrade.
+  upgrade, at the first run that reads them.
 - The payload keeps the settled balance and adds `live_balance`. `reason`
-  stays: the safest of the ledger's falls since the run's window began,
-  refund first, and usage when there is none
-  (`credit.PostgresStore.BalanceLowDataTx`).
+  stays, read from the run's window
+  (`credit.PostgresStore.BalanceLowDataTx`). It is refund when a refund took
+  credit back, so a receiver that skips it never buys that credit back.
+  Otherwise it is usage when the customer sent any, since they still need
+  credit; then expiry; then adjustment.
+- A run's window starts five minutes before this process's last whole run
+  began, and at most an hour and five minutes back. Each customer's check
+  binds one instant and has a minute; the reads share five slots across
+  the accounts.
 
 **Consequences.**
 
 - The warning comes about a minute after the crossing. One process keeps up
-  with about 1,000 customers sending usage in the same minute (ADR-142's
-  0.1 to 0.3 s a read at 100,000 events). With more, a run takes longer than
-  a minute and the warning is later.
-- A figure that moves with no usage and no ledger entry (a voided usage
-  invoice, a from-now price cut, a changed level) is read at the customer's
-  next usage or ledger entry.
+  with about 1,000 customers who sent usage in the last five minutes
+  (ADR-142's 0.1 to 0.3 s a read at 100,000 events). The look-back reads a
+  customer again in each run of those five minutes. With more, a run takes
+  longer than a minute and the warning is later.
+- These are read at the customer's next usage or ledger entry:
+  - a figure that moves with no usage and no ledger entry (a voided usage
+    invoice, a from-now price cut, a changed level);
+  - usage dated more than five minutes before it arrives, since
+    `usage_events` keeps only the time the caller gives;
+  - changes from before the last hour, after no process ran the job for that
+    long. Keeping the window's start in the database would close this one.
 - Home's low count and `GET /v1/credits/balances?balance=low` still follow
   the settled balance.
 - Not built: a level per customer, a recovered event for the live figure, an

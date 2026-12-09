@@ -262,9 +262,13 @@ what their usage invoices still have to draw and the usage not invoiced
 yet, as `GET /v1/credits/balance/{customer_id}/live` gives it.
 
 - Hardcount checks the figure about once a minute, for each customer whose
-  usage or credit moved, or whose credit expired, since the last check. A
-  figure that moves with none of these, such as when an unpaid usage invoice
-  is voided, is checked at the customer's next usage or credit change.
+  usage or credit moved, or whose credit expired, since the last check.
+  These are checked at the customer's next usage or credit change instead:
+  - a figure that moves with none of these, such as when an unpaid usage
+    invoice is voided;
+  - usage sent with a time more than five minutes back, such as a backfill;
+  - changes from before the last hour, after Hardcount was stopped for
+    longer than that.
 - The event is sent once when the figure falls below the threshold in your
   settings, and nothing more until a check finds it at or above the
   threshold again.
@@ -273,8 +277,8 @@ yet, as `GET /v1/credits/balance/{customer_id}/live` gives it.
 - A customer who never held credit in that currency is never warned. Credit
   in another currency is not checked: it cannot pay their usage invoices.
 - One copy of Hardcount does the checks. It keeps up with about 1,000
-  customers sending usage in the same minute. With more, a round of checks
-  takes longer than a minute, and the warning comes later.
+  customers who sent usage in the last five minutes. With more, a round of
+  checks takes longer than a minute, and the warning comes later.
 
 `credit.balance_depleted` and `credit.balance_recovered` follow the settled
 balance: the credit a customer holds after every invoice issued so far. They
@@ -305,7 +309,8 @@ subtracts the usage not yet invoiced. See
 [Stop usage when credit runs out](stop-usage-when-credit-runs-out.md).
 
 A typical receiver for prepaid customers subscribes to `credit.balance_low`
-(remind the customer to top up), `credit.balance_recovered` (a top-up
-landed), and `subscription.canceled` (turn off their service).
+(remind the customer to top up), `credit.balance_recovered` (credit came
+back after the settled balance reached zero), and `subscription.canceled`
+(turn off their service).
 
 **Next:** stop serving a customer at zero: [Stop usage when credit runs out](stop-usage-when-credit-runs-out.md).

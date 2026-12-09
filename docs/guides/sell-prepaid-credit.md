@@ -451,11 +451,13 @@ threshold.
   a check finds the figure at or above it again. A top-up too small to reach
   the threshold sends nothing.
 - `credit.balance_depleted` fires when a currency's settled balance reaches
-  zero or less, which happens when an invoice draws the credit, with or
-  without a threshold. After a low warning whose top-up was not paid, it is
+  zero or less, with or without a threshold: when an invoice draws the
+  credit, or credit expires, is deducted or is taken back. After a low warning whose top-up was not paid, it is
   the next event that comes, so the handler below takes both.
-- **`data.reason` says why the balance fell:** `usage`, `expiry`,
-  `adjustment` or `refund`. Top up only on `usage`. `refund` is credit a
+- **`data.reason` says why it fell:** `refund`, `usage`, `expiry` or
+  `adjustment`. On `credit.balance_low` it is `refund` when a refund took
+  credit back since the last check, and otherwise `usage` when the customer
+  sent usage. Top up only on `usage`. `refund` is credit a
   top-up bought, taken back because its money went back to the customer: a
   refund, or a dispute the bank won. Pausing the customer's key is right
   whatever the reason.

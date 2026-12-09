@@ -549,20 +549,25 @@ func TestE2E_WebhookPayloads_CreditBalance(t *testing.T) {
 	call("POST", "/v1/usage-events", map[string]any{
 		"external_customer_id": "wp-credit", "event_name": "wp_calls", "quantity": 4500, "idempotency_key": "wp-use-1",
 	}).want(t, 201, "report usage")
+	// A deduction in the same window: usage still names the fall.
+	call("POST", "/v1/credits/adjust", map[string]any{
+		"customer_id": customerID, "currency": "USD", "amount_cents": -100, "description": "a cent or so",
+	}).want(t, 201, "deduct")
+	events.next("deduct")
 	srv.CreditWarner.Run(leadertest.Token(t, testutil.AdminPool(t), testutil.AtRealTime(), leader.RoleCreditWarning))
 	got = events.next("usage below the threshold", domain.EventCreditBalanceLow)
 	low := got[domain.EventCreditBalanceLow]
 	checkEventResource(t, "credit.balance_low", low, balance("USD"))
 	live := flowList(call("GET", "/v1/credits/balance/"+customerID+"/live", nil).want(t, 200, "get live balance").body, "balances")
-	if len(live) != 1 || !reflect.DeepEqual(low.Data["live_balance"], live[0]) || flowInt(live[0], "estimated_remaining_cents") != 500 {
-		t.Errorf("credit.balance_low live_balance = %v, want the live read's entry %v, 500 left", low.Data["live_balance"], live)
+	if len(live) != 1 || !reflect.DeepEqual(low.Data["live_balance"], live[0]) || flowInt(live[0], "estimated_remaining_cents") != 400 {
+		t.Errorf("credit.balance_low live_balance = %v, want the live read's entry %v, 400 left", low.Data["live_balance"], live)
 	}
 	if low.Data["threshold_cents"] != float64(1000) || low.Data["reason"] != "usage" {
 		t.Errorf("credit.balance_low threshold_cents = %v, reason = %v; want 1000, usage", low.Data["threshold_cents"], low.Data["reason"])
 	}
 
 	call("POST", "/v1/credits/adjust", map[string]any{
-		"customer_id": customerID, "currency": "USD", "amount_cents": -5000, "description": "all of it",
+		"customer_id": customerID, "currency": "USD", "amount_cents": -4900, "description": "all of it",
 	}).want(t, 201, "adjust to zero")
 	got = events.next("adjust to zero", domain.EventCreditBalanceDepleted)
 	checkEventResource(t, "credit.balance_depleted", got[domain.EventCreditBalanceDepleted], balance("USD"))

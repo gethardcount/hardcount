@@ -69,8 +69,8 @@ type Level struct {
 }
 
 // Levels lists the accounts that set a warning level
-// (credit_balance_low_threshold_cents). It reads every account, so it skips
-// row-level security and names the column it filters on.
+// (credit_balance_low_threshold_cents). It reads every account, so it runs
+// outside row-level security.
 func (s *PostgresStore) Levels(ctx context.Context) ([]Level, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
 	if err != nil {
@@ -83,7 +83,7 @@ func (s *PostgresStore) Levels(ctx context.Context) ([]Level, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []Level
 	for rows.Next() {
 		var l Level
@@ -104,9 +104,10 @@ type Candidate struct {
 
 // Candidates lists the active customers who once held credit and whose usage
 // or ledger moved after since, or whose credit expired between since and
-// until, in ctx's mode. Usage is found by its events' times, which a caller
-// dates, so since must reach back past a late event. An expiry lowers the
-// figure at expires_at, before the sweep writes its entry.
+// until, in ctx's mode. Usage is found by the time its event carries, which
+// the caller sets: an event dated before since is not found, and the customer
+// is read at their next row. An expiry lowers the figure at expires_at,
+// before the sweep writes its entry.
 func (s *PostgresStore) Candidates(ctx context.Context, tenantID string, since, until time.Time) ([]Candidate, error) {
 	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
@@ -135,7 +136,7 @@ func (s *PostgresStore) Candidates(ctx context.Context, tenantID string, since, 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []Candidate
 	for rows.Next() {
 		var c Candidate

@@ -12,8 +12,10 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
+	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/leader"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/run"
 	"github.com/gethardcount/hardcount/internal/platform/scheduler"
 )
 
@@ -23,14 +25,18 @@ const (
 	// warnLookBack widens each search for customers whose usage or ledger
 	// moved. A row is dated by its event or by the request that wrote it,
 	// which can be minutes before the row is there to find: a gateway's batch
-	// of usage, a long transaction.
+	// of usage, a long transaction. A row dated further back is found at the
+	// customer's next one.
 	warnLookBack = 5 * time.Minute
-	// warnFirstLook is how far back a process's first search reaches, for
-	// the minutes no process ran the job.
-	warnFirstLook = time.Hour
-	// warnReads is how many figures the job reads at once. The gate's own
+	// warnMostBack is the furthest a search starts back: a process's first,
+	// or one after no process ran the job for that long. It covers the runs
+	// other servers made while they held the job.
+	warnMostBack = time.Hour
+	// warnReads is how many figures a run reads at once. The gate's own
 	// reads have maxFigures more.
 	warnReads = 5
+	// warnCheckLimit ends one customer's check: its reads and its write.
+	warnCheckLimit = time.Minute
 )
 
 // BalanceLowData builds credit.balance_low's data on tx, with its reason
@@ -51,9 +57,9 @@ type Enqueuer interface {
 // level: once per crossing, until a read finds the figure back at or above
 // the level. It is the credit_warning job, which runs once a minute on one
 // server, in live mode, then test mode. Each run reads the customers whose
-// usage or ledger moved, or whose credit expired, since the last run. So a
-// figure that changes with none of these (a voided invoice, a price change)
-// is read at the customer's next usage or ledger entry.
+// usage or ledger moved, or whose credit expired, since this process's last
+// run. So a figure that changes with none of these (a voided invoice, a price
+// change) is read at the customer's next usage or ledger entry.
 type Warner struct {
 	store    *PostgresStore
 	marks    MarksReader
@@ -61,7 +67,7 @@ type Warner struct {
 	balances BalanceLowData
 	outbox   Enqueuer
 
-	// searched is when each mode's last whole run started.
+	// searched is when each mode's last whole run in this process started.
 	searched map[bool]time.Time
 }
 
@@ -89,37 +95,44 @@ func (w *Warner) Run(ctx context.Context) {
 	}
 }
 
+// runMode checks the candidates of every account, warnReads at a time
+// across the accounts.
 func (w *Warner) runMode(ctx context.Context, live bool, levels []Level) {
-	//nolint:forbidigo // wall-clock: the search window, not a billing instant
 	started := time.Now()
-	since := w.searched[live]
-	if since.IsZero() {
-		since = started.Add(-warnFirstLook)
+	since := started.Add(-warnMostBack)
+	if last := w.searched[live]; last.After(since) {
+		since = last
 	}
 	since = since.Add(-warnLookBack)
+	slots := make(chan struct{}, warnReads)
+	var wg sync.WaitGroup
 	for _, l := range levels {
-		w.runAccount(ctx, l, since, started)
+		if ctx.Err() != nil {
+			break
+		}
+		w.runAccount(ctx, l, since, started, slots, &wg)
 	}
+	wg.Wait()
 	// A run cut short searches its window again next time.
 	if ctx.Err() == nil {
 		w.searched[live] = started
 	}
 }
 
-// runAccount checks the account's candidates, warnReads at a time.
-func (w *Warner) runAccount(ctx context.Context, l Level, since, until time.Time) {
+// runAccount starts a check of each of the account's candidates, each when
+// it takes a slot. wg counts the checks.
+func (w *Warner) runAccount(ctx context.Context, l Level, since, until time.Time, slots chan struct{}, wg *sync.WaitGroup) {
 	candidates, err := w.store.Candidates(ctx, l.TenantID, since, until)
 	if err != nil {
-		slog.ErrorContext(ctx, "credit warning: the customers to check were not read", "tenant_id", l.TenantID, "error", err)
+		if ctx.Err() == nil {
+			slog.ErrorContext(ctx, "credit warning: the customers to check were not read", "tenant_id", l.TenantID, "error", err)
+		}
 		return
 	}
-	slots := make(chan struct{}, warnReads)
-	var wg sync.WaitGroup
 	for _, c := range candidates {
 		select {
 		case slots <- struct{}{}:
 		case <-ctx.Done():
-			wg.Wait()
 			return
 		}
 		wg.Add(1)
@@ -131,14 +144,16 @@ func (w *Warner) runAccount(ctx context.Context, l Level, since, until time.Time
 			}
 		}()
 	}
-	wg.Wait()
 }
 
 // check reads the customer's figure and moves their mark: it sends the
 // warning when the figure is under the level and the customer can be warned,
-// and clears the mark when the figure is back at or above it. A panic is its
+// and clears the mark when the figure is back at or above it. It binds one
+// instant, so the figure and the reason read the same time. A panic is its
 // error: a goroutine's panic would stop the server.
 func (w *Warner) check(ctx context.Context, l Level, c Candidate, since time.Time) (err error) {
+	ctx, cancel := run.Limit(clock.EnsureEffectiveNow(ctx, clock.Real()), warnCheckLimit)
+	defer cancel()
 	defer func() {
 		if p := recover(); p != nil {
 			slog.ErrorContext(ctx, "credit warning: a check panicked", "tenant_id", l.TenantID, "customer_id", c.CustomerID, "panic", fmt.Sprint(p), "stack", string(debug.Stack()))
@@ -176,12 +191,15 @@ func (w *Warner) check(ctx context.Context, l Level, c Candidate, since time.Tim
 // no active subscription).
 func (w *Warner) steadyFigure(ctx context.Context, tenantID, externalID string) (domain.CreditLiveCurrency, bool, error) {
 	m, err := w.marks.Marks(ctx, tenantID, externalID)
-	for range maxReads {
+	for reads := 0; ; reads++ {
 		if errors.Is(err, errs.ErrNotFound) || err == nil && (m.Archived || m.Subscriptions == "") {
 			return domain.CreditLiveCurrency{}, false, nil
 		}
 		if err != nil {
 			return domain.CreditLiveCurrency{}, false, fmt.Errorf("read marks: %w", err)
+		}
+		if reads == maxReads {
+			return domain.CreditLiveCurrency{}, false, errors.New("the customer changed under every read")
 		}
 		figure, ok, ferr := w.figures.InvoicedCredit(ctx, tenantID, m.CustomerID)
 		if ferr != nil || !ok {
@@ -193,5 +211,4 @@ func (w *Warner) steadyFigure(ctx context.Context, tenantID, externalID string) 
 		}
 		m = after
 	}
-	return domain.CreditLiveCurrency{}, false, errors.New("the customer changed under every read")
 }

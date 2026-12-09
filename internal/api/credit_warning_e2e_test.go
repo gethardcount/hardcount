@@ -120,9 +120,13 @@ func TestE2E_CreditWarning(t *testing.T) {
 	srv.CreditWarner.Run(lease)
 	warnings("900 left after the top-up", 2)
 
-	// Another holder takes the lease: the old one's run writes nothing.
+	// Another holder takes the lease: the old one's runs write nothing.
 	grant(2000)
 	taken := leadertest.Token(t, admin, testutil.AtRealTime(), leader.RoleCreditWarning)
+	srv.CreditWarner.Run(lease)
+	if !warned() {
+		t.Error("a run on a lost lease re-armed the warning")
+	}
 	srv.CreditWarner.Run(taken)
 	use("cw-acme", 2000)
 	srv.CreditWarner.Run(lease)

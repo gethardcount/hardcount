@@ -3,7 +3,7 @@
 -- credit_warning job (gate.Warner). The column is the once-per-crossing mark:
 -- when the customer was warned, and NULL while they can be warned again. Every
 -- customer starts NULL, so one already under the account's level is warned
--- once, at the job's first read after the upgrade.
+-- once, at the job's first read of them after the upgrade.
 ALTER TABLE customers ADD COLUMN credit_low_warned_at timestamp with time zone;
 
 -- The job's lease role joins the CHECK.

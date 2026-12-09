@@ -1149,7 +1149,8 @@ say `dunning`: Hardcount's automatic payment retries ran out.
 ## Credit: `data.credit_balance`
 
 `data.credit_balance` is the customer's credit balance in one currency, as
-`GET /v1/credits/balance/{customer_id}` lists it, when the event was sent.
+`GET /v1/credits/balance/{customer_id}` lists it, when the event was made.
+A retry carries the same figures, so read the balance again before you act.
 `credit.balance_low` follows the live figure, and the other balance events
 the settled balance. None of them is for deciding whether to keep serving a
 customer:
@@ -1159,27 +1160,43 @@ customer:
 
 What the customer can still spend, in the currency they are invoiced in,
 fell below your account's threshold, `threshold_cents`. This is the live
-figure, as `GET /v1/credits/balance/{customer_id}/live` gives it: the
-settled balance, less what their usage invoices still have to draw and the
-usage not invoiced yet. `live_balance` is that figure's entry.
+figure, as `GET /v1/credits/balance/{customer_id}/live` gives it.
 `data.credit_balance` is the settled balance, which is usually still above
 the threshold.
+
+`live_balance` is the live figure's entry when the event was made:
+
+- `balance_cents`: the credit that can be spent now. It leaves out credit
+  past its expiry date, so it can be below `credit_balance.balance_cents`
+  until Hardcount writes that credit off.
+- `waiting_for_credit_cents`: what the customer's usage invoices still have
+  to draw.
+- `unbilled_usage_cents`: the usage no invoice has billed yet.
+- `estimated_remaining_cents`: what is left after both, never below zero.
+- `past_zero_cents`: how far below zero it would be.
+
+The threshold is compared with `estimated_remaining_cents` less
+`past_zero_cents`.
 
 Hardcount checks the figure about once a minute and sends the event once
 per crossing. After it, nothing more is sent until a check finds the figure
 at or above the threshold again, such as after a top-up. A top-up too small
 to reach the threshold sends nothing.
 
-`reason` says why the figure fell, from what the credit ledger shows since
-the last check, the safest first:
+`reason` says why the figure fell since the last check. It is the first of
+these that happened:
 
-- `refund`: a credit note took back credit a top-up bought, for a refund of
-  unused credit, a refund made in Stripe or a lost dispute. Never top up
-  automatically on it: that credit went back because its money went back to
-  the customer.
-- `expiry`: credit expired;
-- `adjustment`: credit was deducted by hand;
-- `usage`: none of these, so the customer's usage spent it.
+1. `refund`: a credit note took back credit a top-up bought, for a refund
+   of unused credit, a refund made in Stripe or a lost dispute. Never top
+   up automatically on it: that credit went back because its money went
+   back to the customer.
+2. `usage`: the customer sent usage.
+3. `expiry`: credit expired.
+4. `adjustment`: credit was deducted by hand.
+
+With none of them, it is `usage`. A crossing is sent once, so a handler that
+skips one gets no other `credit.balance_low` until the figure is back at or
+above the threshold.
 
 **Also in `data`:** `live_balance`, `reason`, `threshold_cents`.
 
@@ -1191,21 +1208,21 @@ the last check, the safest first:
   "created_at": "2026-10-01T12:00:00Z",
   "data": {
     "credit_balance": {
-      "balance_cents": 900,
+      "balance_cents": 2000,
       "currency": "USD",
       "customer_id": "hc_cus_golden",
       "total_deducted": 500,
       "total_expired": 100,
       "total_granted": 10000,
       "total_retired": 500,
-      "total_used": 8000
+      "total_used": 6900
     },
     "live_balance": {
-      "balance_cents": 900,
+      "balance_cents": 2000,
       "currency": "USD",
-      "estimated_remaining_cents": 750,
+      "estimated_remaining_cents": 800,
       "past_zero_cents": 0,
-      "unbilled_usage_cents": 150,
+      "unbilled_usage_cents": 1200,
       "waiting_for_credit_cents": 0
     },
     "reason": "usage",

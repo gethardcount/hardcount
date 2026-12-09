@@ -234,9 +234,10 @@ var KnownWebhookEventTypes = map[string]bool{
 
 // CreditBalanceReason says why a credit balance fell, on credit.balance_low
 // and credit.balance_depleted. On depleted the writer that moves the balance
-// states it. On low it is the safest of the ledger's falls since the last
-// check, refund first (credit.PostgresStore.BalanceLowDataTx), and usage
-// when there is none. A receiver that tops up automatically acts on usage
+// states it. On low it is refund when a refund took credit back since the
+// last check, otherwise usage when the customer sent usage, otherwise expiry,
+// then adjustment, and usage when there is none
+// (credit.PostgresStore.BalanceLowDataTx). A receiver that tops up automatically acts on usage
 // only: never on refund, which is bought credit taken back because its money
 // went back to the customer.
 type CreditBalanceReason string

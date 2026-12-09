@@ -1318,28 +1318,31 @@ func balanceEventDataTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, c
 
 // BalanceLowDataTx is credit.balance_low's data, read on tx, for a crossing of
 // the live figure (gate.Warner): the balance in currency as the API returns
-// it, extra, and the reason. The reason comes from the falls in currency since
-// `since`, the safest first: refund, so a receiver that skips it never buys
-// back credit a refund took; then expiry, then adjustment. With none of them
+// it, extra, and the reason. The reason is why the figure fell since `since`:
+// refund when a refund took credit back, so a receiver that skips it never
+// buys that credit back; otherwise usage when the customer sent any, since
+// they still need credit; otherwise expiry, then adjustment. With none of them
 // it is usage, which moves only the figure until an invoice draws it.
 func (s *PostgresStore) BalanceLowDataTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, currency string, since time.Time, extra map[string]any) (map[string]any, error) {
-	// rank is the safest fall's place in reasons, 0 when there is none.
+	// rank is the reason's place in reasons, 0 when there is none.
 	// commit_refund_retire marks a credit note's take-back
 	// (retireCommitSliceTx). A grant past its expires_at with credit left is
 	// an expiry the sweep has not written yet, which the figure already
 	// leaves out (spendableSQL).
-	reasons := []domain.CreditBalanceReason{domain.CreditBalanceUsage, domain.CreditBalanceRefund, domain.CreditBalanceExpiry, domain.CreditBalanceAdjustment}
+	reasons := []domain.CreditBalanceReason{domain.CreditBalanceUsage, domain.CreditBalanceRefund, domain.CreditBalanceUsage, domain.CreditBalanceExpiry, domain.CreditBalanceAdjustment}
 	var rank int
 	if err := tx.QueryRowContext(ctx, `
 		SELECT COALESCE(MIN(rank), 0) FROM (
 			SELECT CASE
 				WHEN metadata->>'reason' = 'commit_refund_retire' THEN 1
-				WHEN entry_type = 'expiry' THEN 2
-				WHEN entry_type = 'adjustment' THEN 3 END AS rank
+				WHEN entry_type = 'expiry' THEN 3
+				WHEN entry_type = 'adjustment' THEN 4 END AS rank
 			FROM customer_credit_ledger
 			WHERE tenant_id = $1 AND customer_id = $2 AND currency = $3 AND created_at > $4 AND amount_cents < 0
 			UNION ALL
-			SELECT 2 FROM customer_credit_ledger
+			(SELECT 2 FROM usage_events WHERE tenant_id = $1 AND customer_id = $2 AND "timestamp" > $4 LIMIT 1)
+			UNION ALL
+			SELECT 3 FROM customer_credit_ledger
 			WHERE tenant_id = $1 AND customer_id = $2 AND currency = $3 AND entry_type = 'grant'
 			  AND consumed_cents < amount_cents AND expires_at > $4 AND expires_at < $5) falls`,
 		tenantID, customerID, currency, since, clock.Now(ctx),
