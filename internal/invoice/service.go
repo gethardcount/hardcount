@@ -1006,8 +1006,8 @@ func (s *Service) ApplyCreditBalance(ctx context.Context, tenantID, id string) (
 // SettleZeroDue marks a finalized invoice with nothing left to pay as PAID —
 // the ADR-066 terminal for zero-due invoices (Stripe parity: zero-amount
 // invoices auto-mark paid with no payment attempt). Called by the manual
-// finalize's collect step; the engine's cycle and tax-retry writers carry
-// their own equivalent arms. Defensive re-read: only a FINALIZED,
+// finalize's collect step; the engine's cycle writers carry their own
+// equivalent arm. Defensive re-read: only a FINALIZED,
 // still-pending, zero-due invoice settles — the store's MarkPaid guard
 // additionally rejects drafts and non-ok tax (the DEMO-000906 class), so a
 // racing tax-pending draft can never jump to paid through here. paid_at is
@@ -1476,9 +1476,8 @@ func (s *Service) List(ctx context.Context, filter ListFilter) ([]domain.Invoice
 	return s.attachAttentionAll(ctx, invs), total, nil
 }
 
-// Finalize is the operator's finalize of a draft (POST /v1/invoices/{id}/finalize).
-// A tax retry finalizes an engine draft through RetryTax instead, inside its
-// tax write's transaction; both use finalizeHook and afterFinalize.
+// Finalize is the operator's finalize of a draft (POST /v1/invoices/{id}/finalize),
+// and the only path that issues one.
 func (s *Service) Finalize(ctx context.Context, tenantID, id string) (domain.Invoice, error) {
 	inv, err := s.store.Get(ctx, tenantID, id)
 	if err != nil {
@@ -2303,10 +2302,8 @@ func isOperatorComposed(inv domain.Invoice) bool {
 // operator just supplied fresh credentials, the system should
 // catch up the work that was waiting on that signal. ADR-019.
 //
-// Reuses RetryTax per row, which already includes the auto-finalize
-// chain (ADR-017): engine-generated invoices that recompute clean
-// will move from draft → finalized in the same call. Manual drafts
-// stay draft for explicit operator finalize.
+// Reuses RetryTax per row; each invoice stays a draft for the operator
+// to finalize.
 //
 // Errors are collected, not aborted-on. One bad row (e.g. concurrent
 // operator click racing the same retry) shouldn't stall the rest of
@@ -2395,8 +2392,8 @@ func (s *Service) CountProviderConfigErrors(ctx context.Context, tenantID string
 
 // RetryPendingTax is the background-reconciler entry. Scans
 // invoices whose retryable-coded tax failure is due for another
-// attempt, calls RetryTax for each (which may auto-finalize on
-// success), returns counts for telemetry.
+// attempt, calls RetryTax for each, and returns counts for
+// telemetry.
 //
 // Cross-tenant: each invoice carries its tenant_id, and RetryTax
 // re-pins it on ctx through the engine's path. Bounded by `batch`

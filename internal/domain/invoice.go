@@ -300,8 +300,8 @@ const (
 //
 // A finalized invoice implies its amounts are correct. With tax deferred,
 // TotalAmountCents is the subtotal plus zero tax, which is wrong at
-// finalize. The tax retry moves the invoice from draft to finalized when the
-// calculation succeeds.
+// finalize. It stays a draft until the operator's Finalize, which works out
+// the tax again.
 func InvoiceFinalizationStatus(taxStatus InvoiceTaxStatus) InvoiceStatus {
 	if taxStatus == InvoiceTaxPending {
 		return InvoiceDraft

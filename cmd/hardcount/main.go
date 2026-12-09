@@ -342,8 +342,8 @@ func serve() {
 	// Stage 2 (at most 30s): the scheduler and the dispatchers. Their ticks
 	// run on ctx, which is now cancelled, and abort atomically at their next
 	// database call. This wait is for the work that runs
-	// detached (run.Detach, run.Record): a Stripe charge, a tax retry's finalize and its
-	// CommitTax, and an outbox row's detached mark. Waiting lets a tick that
+	// detached (run.Detach, run.Record): a Stripe charge, a tax retry's write, a
+	// finalize's CommitTax, and an outbox row's detached mark. Waiting lets a tick that
 	// is part-way through record its result, instead of leaving a claimed
 	// row for its lease to expire. Each Stripe attempt has a 30s client
 	// timeout, but stripe-go retries a timeout up to twice, so this stage's

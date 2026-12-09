@@ -181,28 +181,44 @@ stops on such a draft only in live mode on an account that charges tax, so
 this meets the ones left in test mode and on an account that has stopped
 charging tax. After the upgrade, only **Finalize** on the draft's page (or
 `POST /v1/invoices/{id}/finalize`) issues it: a tax retry no longer
-finalizes an invoice.
+finalizes an invoice. Nothing flags it for attention after the upgrade, so
+list the drafts first with the query below.
 
-**The upgrade stops, changing nothing, while such a draft holds a tax amount
-or a tax calculation,** and names each. Restore the backup you took before
-the upgrade and start v0.12.0. There, finalize each listed draft (**Retry
-tax**, then **Finalize**) or void it, then upgrade again. To list them
-first, run this in `psql` as the database owner on v0.12.0:
+**The upgrade stops, changing nothing, and names each usage draft that
+holds a tax it would mishandle.** That is one whose tax is pending and that
+holds a tax amount or a tax calculation. In live mode, it is also one that
+holds a Stripe Tax calculation not recorded at Stripe, since finalize no
+longer checks its expiry. Restore the backup you took before the upgrade and start v0.12.0.
+There, finalize or void each listed draft, then upgrade again. Click
+**Retry tax** first if its tax is pending or **Finalize** asks for it.
+
+Run this in `psql` as the database owner on v0.12.0:
 
 ```sql
 SET app.bypass_rls = 'on';
-SELECT i.tenant_id, i.livemode, i.invoice_number, i.id, i.tax_amount_cents, i.tax_calculation_id
+SELECT i.tenant_id, i.livemode, i.invoice_number, i.id, i.tax_status,
+       i.tax_amount_cents, i.tax_calculation_id,
+       i.tax_status <> 'pending'
+         OR i.tax_amount_cents <> 0 OR i.tax_calculation_id <> ''
+         OR EXISTS (SELECT 1 FROM invoice_line_items li
+                     WHERE li.invoice_id = i.id AND li.tax_amount_cents <> 0) AS stops_upgrade
 FROM invoices i
-WHERE i.status = 'draft' AND i.tax_status = 'pending'
+WHERE i.status = 'draft'
   AND COALESCE(i.billing_reason, '') NOT IN ('', 'manual', 'topup')
-  AND (i.tax_amount_cents <> 0 OR i.tax_calculation_id <> ''
-       OR EXISTS (SELECT 1 FROM invoice_line_items li
-                   WHERE li.invoice_id = i.id AND li.tax_amount_cents <> 0))
-ORDER BY i.tenant_id, i.invoice_number;
+  AND (i.tax_status = 'pending'
+       OR (i.livemode AND i.tax_calculation_id <> ''
+           AND COALESCE(i.tax_transaction_id, '') = ''))
+ORDER BY i.tenant_id, i.livemode DESC, i.invoice_number;
 ```
 
-**You see:** one row per draft that stops the upgrade. No rows means it
-runs.
+**You see:** one row per usage draft the upgrade changes or stops on. Where
+`stops_upgrade` is true, finalize or void the draft on v0.12.0 first. The
+others the upgrade makes untaxed: finalize each on its page afterwards.
+
+If you priced tax-inclusive on Stripe Tax with v0.9.2 or earlier, run the
+check in
+[Invoices an earlier version under-billed](ops/tax-calculation.md#invoices-an-earlier-version-under-billed)
+first: after this upgrade it no longer finds such a draft.
 
 In test mode, a usage draft can carry tax with a Stripe Tax calculation
 never recorded at Stripe. It now finalizes with no expiry check, so if the

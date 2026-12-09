@@ -8,6 +8,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
+	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/tax"
 )
 
@@ -18,11 +19,20 @@ func (downTax) Calculate(context.Context, tax.Request) (*tax.Result, error) {
 	return nil, errors.New("tax provider is down")
 }
 
-// secondRequestCommitter runs second once, when Finalize checks whether its
-// tax calculation expired: after it saved the tax, before it finalizes.
-type secondRequestCommitter struct {
-	recordingCommitter
+// secondRequestRetrier runs second once, right after Finalize's tax is
+// saved and before Finalize issues the invoice.
+type secondRequestRetrier struct {
+	invoice.TaxRetrier
 	second func()
+}
+
+func (r *secondRequestRetrier) ComputeTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
+	inv, err := r.TaxRetrier.ComputeTaxForInvoice(ctx, tenantID, invoiceID)
+	if f := r.second; f != nil {
+		r.second = nil
+		f()
+	}
+	return inv, err
 }
 
 func (r *oneTxRig) manualDraft(num string) domain.Invoice {
@@ -51,7 +61,7 @@ func TestFinalize_TaxWentPendingDuringIt_StaysADraft(t *testing.T) {
 	inv := r.manualDraft("FIN-TAX-RACE")
 	working := r.tax.Provider
 	var secondErr error
-	r.svc.SetTaxCommitter(&secondRequestCommitter{second: func() {
+	r.svc.SetTaxRetrier(&secondRequestRetrier{TaxRetrier: r.engine, second: func() {
 		r.tax.Provider = downTax{working}
 		_, secondErr = r.svc.Finalize(r.ctx, r.tenantID, inv.ID)
 		r.tax.Provider = working

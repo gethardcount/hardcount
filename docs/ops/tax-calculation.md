@@ -64,7 +64,7 @@ This happens only with Stripe Tax. A top-up is then not created, and the create 
 | The tax provider can't calculate tax for this customer's region | Add a tax registration for that region in Stripe, then retry | No |
 | Tax calculation failed for an unknown reason | Retry. If it keeps failing, check the server log. | Yes, up to 8 times |
 
-While the invoice waits like this, **Finalize** is refused. That lasts until a retry works out the tax, or you void it; the 8-try limit stops the automatic retries, not the wait. A retry leaves the invoice a draft: click **Finalize** to issue it, and the finalize works out its tax again.
+While the invoice waits like this, the dashboard does not offer **Finalize**. That lasts until a retry works out the tax, or you void it; the 8-try limit stops the automatic retries, not the wait. A retry leaves the invoice a draft: click **Finalize** to issue it, and the finalize works out its tax again.
 
 After 8 automatic tries, Hardcount stops and the notice says so. Click the notice's retry button to try again: **Retry now** when the provider could not be reached or Stripe is now connected, **Retry tax** otherwise.
 
@@ -83,7 +83,7 @@ With tax-inclusive pricing, the retry keeps the total at the sum of the line pri
 
 Later versions tax the line prices. They do not restore a lowered draft: a retry taxes what the lines charge, and they already charge the lowered amounts. From v0.10.0, a retry also drops the draft's `discount_cents`. Its total then rises by that amount, to the sum of the lowered lines, and is still short.
 
-**Check.** Run this before you upgrade, in `psql` as the database owner ([why the first line](runbook/index.md#before-you-start)). After the upgrade, a retry changes the lines and the discount it looks for. So if you upgraded already, it still finds each invoice that no retry has touched since.
+**Check.** Run this before you upgrade, in `psql` as the database owner ([why the first line](runbook/index.md#before-you-start)). After the upgrade, a retry changes the lines and the discount it looks for, and from migration 00299 a subscription's draft that waited for tax is untaxed. So if you upgraded already, it still finds each invoice that neither has touched since.
 
 ```sql
 SET app.bypass_rls = 'on';

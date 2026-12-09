@@ -242,11 +242,6 @@ func (m *memStore) FinalizeWithDates(_ context.Context, tenantID, id string, iss
 	return m.mintToken(id), nil
 }
 
-// FinalizeDraftTx is FinalizeDraft; the memStore has no transaction.
-func (m *memStore) FinalizeDraftTx(ctx context.Context, _ *sql.Tx, tenantID, id string, onFinalized func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error) {
-	return m.FinalizeDraft(ctx, tenantID, id, onFinalized)
-}
-
 // memTaxOK is requireTaxOK for a fixture, where "" is ok.
 func memTaxOK(inv domain.Invoice) error {
 	if inv.TaxStatus == "" {

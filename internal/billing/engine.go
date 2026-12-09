@@ -117,8 +117,8 @@ func (e *Engine) auditWriter() AuditWriter { return e.auditLogger }
 // Engine invoices are born finalized and never pass through
 // invoice.Service.finalizeHook, so without this row they leave no audit
 // trace. A draft (tax pending) is skipped: finalizeHook writes its row on the
-// transaction that finalizes it (the operator's Finalize, or the tax retry's
-// finalize), and a row here too would count it twice.
+// transaction that finalizes it (the operator's Finalize), and a row here
+// too would count it twice.
 //
 // LogInTx takes tenant_id and actor from ctx and the transaction's GUC, and
 // created_at is the machine's time, so the Entry carries only the row's own
@@ -445,7 +445,6 @@ type TaxCalculationWriter interface {
 // commit guard stops using it, so one about to expire isn't sent to Stripe
 // just to bounce. The expiry itself is the calculation's own: Stripe Tax's
 // expires_at, 90 days after it was made (tax.CalculationUsableUntilSQL).
-// Operator guidance on expiry: "Retry tax to refresh, then finalize."
 const taxCalculationExpiryMargin = time.Hour
 
 // rowBudget bounds one row of a billing tick, with everything it starts: one
@@ -454,8 +453,7 @@ const taxCalculationExpiryMargin = time.Hour
 // invoice's collection. The tick goes on with the next row.
 const rowBudget = 5 * time.Minute
 
-// commitBudget bounds a tax retry's write, with the finalize that runs inside
-// it: one transaction of local statements on a ctx its caller cannot cancel
+// commitBudget bounds a tax retry's write: one transaction of local statements on a ctx its caller cannot cancel
 // (computeAndPersistInvoiceTax). 30s is the limit the same transaction has on
 // an API request. Inside a longer run it ends with that run if that is earlier.
 const commitBudget = 30 * time.Second
@@ -546,7 +544,9 @@ func (e *Engine) CommitTax(ctx context.Context, tenantID, invoiceID, calculation
 //
 // CommitTax runs it, so an expired calculation is never sent to Stripe. No
 // finalize needs it: an operator's invoice gets a fresh calculation at
-// finalize (ComputeTaxForInvoice), and billing's invoices carry none.
+// finalize (ComputeTaxForInvoice), and billing's invoices made now carry
+// none. Migration 00299 stops the upgrade on a live usage draft from earlier
+// that holds a calculation not recorded at Stripe.
 //
 // Returns nil when there is nothing to check: the store, resolver or settings
 // reader is not wired, there is no calculation, or no tax_calculations row
@@ -587,8 +587,8 @@ func (e *Engine) CheckTaxCalculationUsable(ctx context.Context, tenantID, invoic
 			de := errs.InvalidState(fmt.Sprintf(
 				"tax calculation expired (usable until %s): Stripe no longer records its tax",
 				usableUntil.UTC().Format(time.RFC3339)))
-			// Stable machine code: integrators and the dashboard branch on
-			// this, never on the message text.
+			// A stable code, so a reader of the error need not parse the
+			// message.
 			return de.WithCode("tax_calculation_expired")
 		}
 	} else if !errors.Is(lookupErr, errs.ErrNotFound) {
@@ -1433,7 +1433,7 @@ func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusi
 			// caller refuses rather than defers (a top-up, which must stand
 			// with the calculation its tax came from). The expiry check
 			// (CheckTaxCalculationUsable) reads this row; with no row it
-			// passes, and a calculation too old to commit could be finalized.
+			// passes, and a calculation too old is sent to Stripe to be refused.
 			// Otherwise a manual or none result's row is only a record, so a
 			// failed write is only logged.
 			if res.CalculationID != "" || onFailure == refuseTax {

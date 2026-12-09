@@ -275,7 +275,6 @@ func TestIssuedInvoice_ReverseChargeLegendUsesSnapshot(t *testing.T) {
 //   - final-on-cancel: CreateWithLineItemsTx → createWithLineItemsInTx
 //   - engine draft finalize (tax-deferred cycle draft): Service.Finalize → FinalizeDraft → updateStatusInTx
 //   - operator-composed finalize: Service.Finalize → FinalizeWithDates
-//   - tax-retry auto-finalize and the profile-save flush: RetryTax / RetryCustomerDataErrors → FinalizeDraft → updateStatusInTx
 //
 // The billing engine's own entry points are covered end-to-end in
 // internal/billing/issued_snapshot_integration_test.go.

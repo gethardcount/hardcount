@@ -192,15 +192,14 @@ func (s *Service) Connect(ctx context.Context, tenantID string, in ConnectInput)
 // startPostConnectRetry runs the post-connect retry in a goroutine. The
 // retry outlives the request. Its ctx keeps the request's values without
 // its cancel: the tenant, the mode (checkMode proved it is the
-// connection's), the actor, so the invoices it finalizes are recorded under
-// the operator who connected, and the request id. It is capped at
+// connection's), the actor, so the retries it makes are recorded under the
+// operator who connected, and the request id. It is capped at
 // PostConnectRetryTimeout. It drops the request's instant, as work a request
 // starts and leaves running does, so each invoice binds its own, as a job's
 // row does.
 //
 // Nothing waits for it at shutdown. A stop mid-row leaves that row pending
-// or finalized, never between: a tax retry writes the tax and the finalize
-// in one transaction. The rows it did not reach stay in the needs-attention
+// or taxed, never between: a tax retry writes the tax in one transaction. The rows it did not reach stay in the needs-attention
 // list: the tax_retry sweep retries the provider_not_configured ones, and a
 // provider_auth one waits for a Retry tax click or the next connect. A wait
 // would not change what a stopped retry leaves.

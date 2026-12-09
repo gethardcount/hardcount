@@ -134,8 +134,8 @@ func (s *Scheduler) SetLoginThrottleCleaner(cleaner LoginThrottleCleaner) {
 // retryable code (domain.TaxRetryableErrorCodes: provider_outage,
 // unknown, provider_not_configured) past their backoff
 // timestamp and recomputes tax; the invoice stays a draft for the
-// operator to finalize. Without this hook, tax-pending invoices wait
-// on an operator click forever. ADR-017.
+// operator to finalize. Without this hook, a tax-pending invoice
+// waits for an operator's Retry tax. ADR-017.
 func (s *Scheduler) SetTaxRetrier(r TaxRetrier) {
 	s.taxRetrier = r
 }
@@ -260,11 +260,9 @@ func (s *Scheduler) runBillingCycleForMode(ctx context.Context, live bool, panic
 	// Run the recovery reconcilers in their fixed order (s.reconcilers). Each
 	// finds, from what the database holds, rows whose work after a commit is
 	// missing or failed, and does that work again; doing it twice is safe.
-	// payment_unknown and the tax reconcilers run before auto-charge below:
-	//   - a charge whose result was unknown and that in fact succeeded is
-	//     marked paid before anything charges the invoice again;
-	//   - an invoice the tax reconcilers just finalized is charged in this
-	//     tick, not the next.
+	// payment_unknown runs before auto-charge below, so a charge whose result
+	// was unknown and that in fact succeeded is marked paid before anything
+	// charges the invoice again.
 	// runReconcilers logs each and records its sweep metric.
 	runReconcilers(ctx, mode, s.reconcilers(), s.batch, panics)
 
