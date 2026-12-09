@@ -1,7 +1,7 @@
 import { test, expect, type Locator, type Page, type Route } from '@playwright/test'
 import { api, apiListAll, usd, usdBalance, uniq } from './fixtures/api'
 import { openedDialog } from './fixtures/dialog'
-import { billedCustomer, createCustomer, invoicesFor, type Invoice } from './fixtures/seed'
+import { billedCustomer, createCustomer, invoicesFor, openHandMadeInvoice, type Invoice } from './fixtures/seed'
 
 // Invoices through the screen: issue one, settle it, close it.
 // Each journey does the steps an operator does, then reads the API and checks
@@ -271,7 +271,7 @@ test('finalize confirmation with Stripe connected: the no-card email is promised
 })
 
 test('an open invoice: an offline payment settles it, and neither the open nor the paid invoice offers a credit note', async ({ page }) => {
-  const { invoice } = await billedCustomer()
+  const { invoice } = await openHandMadeInvoice()
   const id = uniq()
   expect(invoice.status).toBe('finalized')
   await page.goto(`/invoices/${invoice.id}`)
@@ -314,6 +314,14 @@ test('an open invoice: an offline payment settles it, and neither the open nor t
   await expect(figure(page, 'Amount paid')).toContainText(usd(paid.amount_paid_cents))
   await expect(page.getByRole('button', { name: /^Pay/ })).toHaveCount(0)
   await expect(page.getByText(/Online payment isn.t set up/)).toHaveCount(0)
+})
+
+test('a usage invoice still being collected offers no offline payment: only credit pays it', async ({ page }) => {
+  const { invoice } = await billedCustomer()
+  await page.goto(`/invoices/${invoice.id}`)
+  const menu = await invoiceActions(page)
+  await expect(menu.getByRole('menuitem', { name: 'Void invoice' })).toBeVisible()
+  await expect(menu.getByRole('menuitem', { name: 'Record offline payment' })).toHaveCount(0)
 })
 
 test('voiding an unpaid invoice gives back the credit it used, and the payment page says so', async ({ page }) => {

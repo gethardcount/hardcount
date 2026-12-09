@@ -45,7 +45,8 @@ the screen, and that the main things an operator does work end to end.
   invoice from draft to finalized, through the Finalize confirmation (and
   Save & send), the Finalize confirmation's email line with Stripe connected
   (the Stripe connection and the server's email setting are set in the
-  browser), an offline payment, and a void.
+  browser), an offline payment on an invoice made by hand (a usage invoice
+  still being collected offers none: only credit pays it), and a void.
   Each journey checks the dashboard and the customer's payment page against
   the API. The customer's page must wait for the account settings, and New
   invoice must then start at their payment terms: the browser holds the
