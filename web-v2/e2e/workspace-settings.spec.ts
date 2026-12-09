@@ -297,6 +297,9 @@ test('the smallest purchase from the cost link saves in minor units, and blank t
     const saving = page.waitForRequest(r => r.method() === 'PUT' && new URL(r.url()).pathname === '/v1/settings')
     await page.getByRole('button', { name: 'Save changes' }).click()
     expect((await saving).postDataJSON()).toEqual({ customer_topup_min_cents: sent })
+    // The save bar ("Save changes", then "Saving...") goes once the answer
+    // has reset the form.
+    await expect(page.getByRole('button', { name: /^Sav/ })).toHaveCount(0)
     await expect(smallest).toHaveValue(shown)
   }
   await save('5', 500, '5.00')
