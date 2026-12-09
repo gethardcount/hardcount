@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useParams } from 'react-router-dom'
 import { FileQuestion, Loader2 } from 'lucide-react'
@@ -120,6 +120,13 @@ function BuyCredit({ token, offer }: { token: string; offer: CreditOffer }) {
   const [amount, setAmount] = useState(() => amountText(offer.min_amount_cents))
   const [error, setError] = useState<string | null>(null)
   const [state, setState] = useState<'idle' | 'starting' | 'leaving'>('idle')
+  // Back from the payment page, the browser may show this page as it was
+  // left, with the button still waiting: make it usable again.
+  useEffect(() => {
+    const restored = (e: PageTransitionEvent) => { if (e.persisted) setState('idle') }
+    window.addEventListener('pageshow', restored)
+    return () => window.removeEventListener('pageshow', restored)
+  }, [])
 
   const buy = async (e: FormEvent) => {
     e.preventDefault()

@@ -46,9 +46,10 @@ export function purchaseAmount(text: string, offer: CreditOffer): { ok: true; ce
 const tryLater = 'We couldn’t start this purchase. Try again in a few minutes.'
 
 // purchaseRefusal is what the page says when the server did not start the
-// purchase: a refusal's own sentence, written for the customer (invoice
-// StartCustomerTopup). A failure that is not a refusal, or no answer, gets
-// the page's own words.
+// purchase: the refusal's own sentence, as the server words it. The
+// purchase's refusals are written for the customer (customer.startPurchase,
+// invoice.StartCustomerTopup). A failure that is not a refusal, or no
+// answer, gets the page's own words.
 export function purchaseRefusal(status: number, body: unknown): string {
   if (status === 401) return 'This link no longer works. Ask the sender for the current link.'
   const message = (body as { error?: { message?: unknown } } | null)?.error?.message

@@ -43,10 +43,10 @@ func (s *Service) StartCustomerTopup(ctx context.Context, tenantID, customerID s
 		return domain.Invoice{}, err
 	}
 	if smallest := *ts.CustomerTopupMinCents; amountCents < smallest {
-		return domain.Invoice{}, errs.Invalid("amount_cents", fmt.Sprintf("must be at least %d, the smallest purchase, in minor units of your currency", smallest))
+		return domain.Invoice{}, errs.Invalid("amount_cents", "The smallest purchase is "+formatCentsIn("", smallest)+".")
 	}
 	if amountCents > maxCommitGrantCents {
-		return domain.Invoice{}, errs.Invalid("amount_cents", fmt.Sprintf("cannot exceed %d (1,000,000.00 in your currency)", maxCommitGrantCents))
+		return domain.Invoice{}, errs.Invalid("amount_cents", "The largest purchase is "+formatCentsIn("", maxCommitGrantCents)+".")
 	}
 
 	grant := amountCents
@@ -75,9 +75,11 @@ type CustomerTopupOffer struct {
 }
 
 // CustomerTopupOfferFor returns what the customer can buy from their cost
-// link, or nil when StartCustomerTopup would refuse every amount. The
-// currency is the one Create gives the top-up. ctx carries the customer's
-// mode.
+// link, or nil when StartCustomerTopup refuses whatever the amount, for a
+// reason known before the tax provider is asked: purchases off, Stripe not
+// connected in this mode, no payment page address, or a currency Create
+// refuses. The currency is the one Create gives the top-up. ctx carries the
+// customer's mode.
 func (s *Service) CustomerTopupOfferFor(ctx context.Context, tenantID, customerID string) (*CustomerTopupOffer, error) {
 	ts, err := s.customerTopupOpen(ctx, tenantID)
 	if err != nil {

@@ -102,8 +102,11 @@ func (h *Handler) startPurchase(w http.ResponseWriter, r *http.Request) {
 	}
 	if retryIn, allowed := h.purchaseLimit.AllowKeyRetry(r.Context(), "customer-topup:"+cust.TenantID+":"+cust.ID); !allowed {
 		w.Header().Set("Retry-After", strconv.Itoa(max(int(math.Ceil(retryIn.Seconds())), 1)))
-		respond.Error(w, r, http.StatusTooManyRequests, "rate_limited",
-			fmt.Sprintf("This link has started too many purchases. Try again in %d minutes.", max(int(math.Ceil(retryIn.Minutes())), 1)))
+		wait := "1 minute"
+		if minutes := int(math.Ceil(retryIn.Minutes())); minutes > 1 {
+			wait = fmt.Sprintf("%d minutes", minutes)
+		}
+		respond.Error(w, r, http.StatusTooManyRequests, "rate_limited", "This link has started too many purchases. Try again in "+wait+".")
 		return
 	}
 

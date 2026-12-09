@@ -24,10 +24,10 @@ func (f *fakePurchases) PurchaseOffer(ctx context.Context, _, _ string) (*CostDa
 }
 
 // The cost link says what the customer can buy from it, with or without a
-// plan: the offer read in the customer's mode. An archived customer, whose
-// purchase is refused, is offered nothing. A failed read fails the response.
+// plan. An archived customer, whose purchase is refused, is offered nothing.
+// A failed read offers nothing, and the rest of the answer stands.
 func TestCostDashboard_PurchaseBlock(t *testing.T) {
-	bob := domain.Customer{ID: "cus_1", TenantID: "t1", Livemode: true}
+	bob := domain.Customer{ID: "cus_1", TenantID: "t1"}
 	offer := &CostDashboardPurchase{Currency: "USD", MinAmountCents: 500}
 	read := func(cust domain.Customer, subs SubscriptionLister, p *fakePurchases) (*CostDashboardPurchase, error) {
 		t.Helper()
@@ -50,8 +50,8 @@ func TestCostDashboard_PurchaseBlock(t *testing.T) {
 			if err != nil {
 				t.Fatalf("GetByToken: %v", err)
 			}
-			if got == nil || *got != *offer || !p.gotLivemode {
-				t.Errorf("purchase %+v asked in live mode %v; want %+v from a live-mode read", got, p.gotLivemode, *offer)
+			if got == nil || *got != *offer {
+				t.Errorf("purchase %+v, want %+v", got, *offer)
 			}
 		})
 	}
@@ -69,10 +69,10 @@ func TestCostDashboard_PurchaseBlock(t *testing.T) {
 		}
 	})
 
-	t.Run("a failed read fails the response", func(t *testing.T) {
-		boom := errors.New("settings unavailable")
-		if _, err := read(bob, &recordingLister{}, &fakePurchases{err: boom}); !errors.Is(err, boom) {
-			t.Fatalf("err = %v, want the offer read's", err)
+	t.Run("a failed read offers nothing", func(t *testing.T) {
+		got, err := read(bob, &recordingLister{}, &fakePurchases{offer: offer, err: errors.New("settings unavailable")})
+		if err != nil || got != nil {
+			t.Errorf("purchase %+v, err %v; want none and no error", got, err)
 		}
 	})
 }

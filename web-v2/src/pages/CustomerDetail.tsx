@@ -2200,7 +2200,7 @@ function PublicCostDashboardCard({ customerId, readOnly = false }: { customerId:
             </div>
             <code className="block text-[11px] font-mono break-all text-foreground">{latest.page_url}</code>
             <p className="text-[11px] text-muted-foreground">
-              Their credit left, and Buy credit when <strong>Smallest purchase from the cost link</strong> is set under Settings → Invoicing.
+              Their credit left, and Buy credit when <strong>Smallest purchase from the cost link</strong> is set under Settings → Invoicing and Stripe is connected.
             </p>
             {/* Like the URL below: a path when the server has no address
                 for the customer's pages. */}

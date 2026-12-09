@@ -58,10 +58,15 @@ export type GetPublicCostDashboard200 = {
   /**
      * What the customer can buy with
      * `POST /v1/public/cost-dashboard/{token}/topups`. Null
-     * when that would refuse any amount: purchases are off
+     * when that refuses any amount for a reason known before
+     * the tax provider is asked: purchases are off
      * (`customer_topup_min_cents` unset), Stripe is not
      * connected in the customer's mode, the server has no
-     * `HOSTED_INVOICE_BASE_URL`, or the customer is archived.
+     * `HOSTED_INVOICE_BASE_URL`, the customer's currency
+     * can't be used (`customer_currency_conflict`), or the
+     * customer is archived. Null too when that could not be
+     * read. The purchase still checks again, and the tax
+     * provider can still refuse it.
      * @nullable
      */
   purchase: GetPublicCostDashboard200Purchase;

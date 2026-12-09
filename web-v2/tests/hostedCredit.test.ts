@@ -1,10 +1,6 @@
 // The customer's credit page at their cost link: its figures, its amount box
 // and what it says when the server refuses a purchase.
 
-import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import { creditFigures, purchaseAmount, purchaseRefusal } from '../src/lib/hostedCredit.ts'
@@ -45,23 +41,4 @@ test('a refusal is shown as the server words it; anything else in the page’s w
   assert.equal(purchaseRefusal(500, said('internal error')), later)
   assert.equal(purchaseRefusal(0, null), later)
   assert.equal(purchaseRefusal(401, said('invalid cost-dashboard token')), 'This link no longer works. Ask the sender for the current link.')
-})
-
-async function renderPage(purchase: typeof offer | null): Promise<string> {
-  const { default: HostedCreditPage } = await import('../src/pages/HostedCredit.tsx')
-  const client = new QueryClient()
-  client.setQueryData(['public-credit', 'tok'], { credits: [credit('USD', 2500, 0)], purchase, livemode: true })
-  return renderToStaticMarkup(createElement(QueryClientProvider, { client },
-    createElement(MemoryRouter, { initialEntries: ['/credit/tok'] },
-      createElement(Routes, null, createElement(Route, { path: '/credit/:token', element: createElement(HostedCreditPage) })))))
-}
-
-test('the page offers Buy credit from the smallest amount, and only the figures when purchases are off', async () => {
-  const on = await renderPage(offer)
-  assert.match(on, /\$25\.00/)
-  assert.match(on, /value="5\.00"/)
-  assert.match(on, />Buy credit</)
-  const off = await renderPage(null)
-  assert.match(off, /\$25\.00/)
-  assert.doesNotMatch(off, /Buy credit|<input/)
 })

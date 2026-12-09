@@ -66,7 +66,8 @@ func TestCostDashboard_PinsCustomerLivemode(t *testing.T) {
 			// exactly the path we assert.
 			a := NewCostDashboardAssembler(lookup, usageViewForTest(), lister, &fakeCredits{})
 			a.SetLiveBalanceReader(&fakeLive{})
-			a.SetPurchases(&fakePurchases{})
+			purchases := &fakePurchases{}
+			a.SetPurchases(purchases)
 
 			// ctx deliberately carries NO livemode — the public route is
 			// unauthenticated and never set one. The fix must pin it from
@@ -82,6 +83,11 @@ func TestCostDashboard_PinsCustomerLivemode(t *testing.T) {
 			if lister.gotLivemode != tt.custLivemode {
 				t.Fatalf("downstream read scoped to livemode=%v, want %v (livemode not pinned from customer)",
 					lister.gotLivemode, tt.custLivemode)
+			}
+			// What the customer can buy depends on the mode: Stripe is
+			// connected per mode.
+			if purchases.calls != 1 || purchases.gotLivemode != tt.custLivemode {
+				t.Errorf("purchase offer read %d times, in livemode=%v; want once in %v", purchases.calls, purchases.gotLivemode, tt.custLivemode)
 			}
 		})
 	}

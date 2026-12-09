@@ -27,6 +27,8 @@ test.describe('the customer, with no sign-in', () => {
     await api('POST', '/credits/grant', { customer_id: customer.id, currency: 'USD', amount_cents: 2500, description: 'E2E credit on the credit page' })
     await page.goto(`/credit/${await creditToken(customer.id)}`)
     await expect(page.getByRole('heading', { level: 1, name: 'Your credit' })).toBeVisible()
+    // The suite runs in test mode, which the page says.
+    await expect(page.getByRole('status')).toHaveText('Test mode — this page is a test, and no real payment will be collected.')
     await expect(page.getByRole('definition').filter({ hasText: usd(2500) })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Buy credit' })).toHaveCount(0)
   })

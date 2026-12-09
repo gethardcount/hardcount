@@ -224,10 +224,10 @@ The simplest way is to send the customer their credit page.
 `POST /v1/customers/{id}/rotate-cost-dashboard-token`). The page shows their
 credit left in each currency, an amount box that starts at the smallest
 purchase, and **Buy credit**, which opens the top-up's payment page. A
-refusal shows the customer the message in the table below. When a purchase
-would be refused whatever the amount, the page shows the credit only, and the
-link's JSON has `"purchase": null`; otherwise `purchase` holds the
-`currency` and the `min_amount_cents`.
+refusal shows the customer the message in the table below. When one of the
+table's first two refusals applies, or the customer's currency conflicts,
+the page shows the credit only, and the link's JSON has `"purchase": null`;
+otherwise `purchase` holds the `currency` and the `min_amount_cents`.
 
 To start a purchase from your own app instead, your server sends the amount, in minor units of the customer's currency,
 with the customer's token in `COST_TOKEN`. No API key is sent: the token is

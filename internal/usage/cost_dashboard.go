@@ -3,6 +3,7 @@ package usage
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 	"time"
@@ -127,7 +128,9 @@ type CostDashboardProjection struct {
 	// addition (ADR-032 consumer-ready JSON).
 	Livemode bool `json:"livemode"`
 	// Purchase is what the customer can buy with POST .../topups: null when a
-	// purchase would be refused whatever the amount.
+	// purchase is refused whatever the amount, for a reason known before the
+	// tax provider is asked (CostDashboardPurchases), or when that could not
+	// be read.
 	Purchase *CostDashboardPurchase `json:"purchase"`
 }
 
@@ -295,11 +298,15 @@ func (a *CostDashboardAssembler) GetByToken(ctx context.Context, token string) (
 		return nil, fmt.Errorf("read the purchase offer: reader not wired")
 	}
 	// An archived customer's purchase is refused (customer.startPurchase), so
-	// nothing is offered.
+	// nothing is offered. A failed read offers nothing either, and is logged:
+	// the purchase itself checks again, and the rest of the answer, which
+	// partners embed, does not depend on it.
 	var purchase *CostDashboardPurchase
 	if cust.Status != domain.CustomerStatusArchived {
 		if purchase, err = a.purchases.PurchaseOffer(ctx, cust.TenantID, cust.ID); err != nil {
-			return nil, fmt.Errorf("read the purchase offer: %w", err)
+			slog.WarnContext(ctx, "cost link: could not read what the customer can buy, so it offers nothing",
+				"tenant_id", cust.TenantID, "customer_id", cust.ID, "error", err)
+			purchase = nil
 		}
 	}
 
