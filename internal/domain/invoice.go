@@ -145,22 +145,23 @@ const PaidFromCreditCode = "paid_from_credit"
 
 // UnpaidTopup reports whether the invoice is a top-up not yet paid: a draft
 // with no number that a payment issues and pays in one transaction. It is the
-// one draft a customer can pay, so every payment gate admits it beside a
-// finalized invoice (OpenForPaymentSQL is the SQL form).
+// one draft a customer can pay (OpenForPayment).
 func (i Invoice) UnpaidTopup() bool {
 	return i.Status == InvoiceDraft && i.BillingReason == BillingReasonTopup
 }
 
 // OpenForPayment reports whether a payment may be taken for the invoice:
-// a finalized one, or an unpaid top-up.
+// a finalized one, or an unpaid top-up whose tax is ok. The settle refuses
+// tax that is not ok, so a payment taken for a top-up with tax pending would
+// grant no credit.
 func (i Invoice) OpenForPayment() bool {
-	return i.Status == InvoiceFinalized || i.UnpaidTopup()
+	return i.Status == InvoiceFinalized || (i.UnpaidTopup() && i.TaxStatus == InvoiceTaxOK)
 }
 
 // OpenForPaymentSQL is OpenForPayment as a predicate on the invoices table
 // under alias, for the charge claims and their re-checks.
 func OpenForPaymentSQL(alias string) string {
-	return "(" + alias + ".status = 'finalized' OR (" + alias + ".status = 'draft' AND " + alias + ".billing_reason = 'topup'))"
+	return "(" + alias + ".status = 'finalized' OR (" + alias + ".status = 'draft' AND " + alias + ".billing_reason = 'topup' AND " + alias + ".tax_status = 'ok'))"
 }
 
 // HasCardPayment reports whether this invoice's settled money is refundable to

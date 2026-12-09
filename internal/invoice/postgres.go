@@ -492,10 +492,11 @@ func (s *PostgresStore) UpdateStatusWithReversalPrior(ctx context.Context, tenan
 // EARLIER snapshot on a different tx —
 // without the predicate, a pay-vs-void race flips paid→voided, voiding an
 // invoice the customer just paid, and a void-vs-finalize race resurrects an
-// annulled invoice. The CAS covers status only. Payment state and the
+// annulled invoice. The CAS covers status, and the top-up rule below. Payment state and the
 // charge hold are checked by Void on the row its locking variant reads
 // (#975), not here: this body also serves draft→finalized. Allowed sources
-// per target (matching the service-layer state machine): finalized←draft;
+// per target (matching the service-layer state machine): finalized←draft,
+// but not a top-up (errTopupFinalize);
 // voided←draft/finalized/uncollectible (never paid). Nothing writes
 // uncollectible any more: an invoice written off
 // before write-offs were removed can still be voided or paid.
@@ -533,22 +534,27 @@ func (s *PostgresStore) updateStatusInTx(ctx context.Context, tx *sql.Tx, id str
 				WHEN $1 = 'finalized' AND payment_status = 'pending' THEN TRUE
 				ELSE auto_charge_pending END
 		WHERE id = $4 AND status = ANY($5)
+		  AND ($1 <> 'finalized' OR billing_reason IS DISTINCT FROM 'topup')
 		RETURNING `+invCols,
 		status, postgres.NullableTime(voidedAt), now, id,
 		allowedSources,
 	).Scan(s.scanInvDest(&inv)...)
 
 	if err == sql.ErrNoRows {
-		var cur string
-		rerr := tx.QueryRowContext(ctx, `SELECT status FROM invoices WHERE id = $1`, id).Scan(&cur)
+		var cur domain.Invoice
+		rerr := tx.QueryRowContext(ctx, `SELECT status, COALESCE(billing_reason, '') FROM invoices WHERE id = $1`, id).
+			Scan(&cur.Status, &cur.BillingReason)
 		if rerr == sql.ErrNoRows {
 			return domain.Invoice{}, errs.ErrNotFound
 		}
 		if rerr != nil {
 			return domain.Invoice{}, rerr
 		}
+		if status == domain.InvoiceFinalized && cur.UnpaidTopup() {
+			return domain.Invoice{}, errTopupFinalize()
+		}
 		return domain.Invoice{}, errs.InvalidState(fmt.Sprintf(
-			"cannot transition invoice to %s from %s", status, cur))
+			"cannot transition invoice to %s from %s", status, cur.Status))
 	}
 	if err != nil {
 		return domain.Invoice{}, err
@@ -595,15 +601,19 @@ func (s *PostgresStore) FinalizeWithDates(ctx context.Context, tenantID, id stri
 	// added after the tax write would otherwise be finalized with no tax
 	// (#1298). AddLineItemAtomicAudited takes this row lock too, so a line either
 	// lands first and is seen here, or finds the invoice finalized.
-	var locked string
-	err = tx.QueryRowContext(ctx, `SELECT status FROM invoices WHERE id = $1 FOR UPDATE`, id).Scan(&locked)
+	var locked domain.Invoice
+	err = tx.QueryRowContext(ctx, `SELECT status, COALESCE(billing_reason, '') FROM invoices WHERE id = $1 FOR UPDATE`, id).
+		Scan(&locked.Status, &locked.BillingReason)
 	if err == sql.ErrNoRows {
 		return domain.Invoice{}, errs.ErrNotFound
 	}
 	if err != nil {
 		return domain.Invoice{}, err
 	}
-	if locked == string(domain.InvoiceDraft) {
+	if locked.UnpaidTopup() {
+		return domain.Invoice{}, errTopupFinalize()
+	}
+	if locked.Status == domain.InvoiceDraft {
 		same, lerr := lineIDsMatchTx(ctx, tx, id, taxedLineIDs)
 		if lerr != nil {
 			return domain.Invoice{}, lerr
@@ -673,6 +683,14 @@ func (s *PostgresStore) FinalizeDraft(ctx context.Context, tenantID, id string, 
 		return domain.Invoice{}, err
 	}
 	return inv, nil
+}
+
+// errTopupFinalize refuses draft to finalized for a top-up. Only its payment
+// issues it (issueAndPayTopupLockedTx), in the transaction that numbers it and
+// grants its credit. invoices_invoice_number_check refuses an unnumbered
+// top-up that is not a draft too; this names the reason instead.
+func errTopupFinalize() error {
+	return errs.InvalidState("A top-up is issued when it is paid: collect it, send it, or record a payment.")
 }
 
 // FinalizeDraftTx is FinalizeDraft on the caller's transaction: the flip, the

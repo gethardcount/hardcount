@@ -1453,7 +1453,7 @@ func (s *Service) Finalize(ctx context.Context, tenantID, id string) (domain.Inv
 		return domain.Invoice{}, err
 	}
 	if inv.UnpaidTopup() {
-		return domain.Invoice{}, errs.InvalidState("A top-up is issued when it is paid: collect it, send it, or record a payment.")
+		return domain.Invoice{}, errTopupFinalize()
 	}
 	if inv.Status != domain.InvoiceDraft {
 		return domain.Invoice{}, errs.InvalidState(fmt.Sprintf("can only finalize draft invoices, current status: %s", inv.Status))
@@ -2303,15 +2303,16 @@ func (s *Service) RetryTax(ctx context.Context, tenantID, invoiceID string) (dom
 }
 
 // shouldAutoFinalizeAfterRetry encodes the gate for chaining a
-// successful retry into Finalize. Both must be true:
+// successful retry into Finalize. All must be true:
 //
 //   - Tax is now resolved (status=ok). Pending/failed retries leave
 //     the invoice draft regardless.
 //   - Invoice came from the engine, not a manual draft. Manual
 //     drafts can still be works-in-progress (operator may add line
 //     items, edit memo, etc.); auto-finalize would surprise them.
-//     billing_reason='manual' marks operator-created drafts; every other
-//     reason qualifies for auto-finalize.
+//     billing_reason='manual' marks operator-created drafts.
+//   - Not a top-up: only its payment issues it (errTopupFinalize), so a
+//     finalize here would fail and roll the tax write back.
 //
 // Subscription PaymentMethod readiness is intentionally not gated
 // here — Finalize doesn't require a PM (PM matters for collection,
@@ -2323,7 +2324,7 @@ func shouldAutoFinalizeAfterRetry(inv domain.Invoice) bool {
 	if inv.TaxStatus != domain.InvoiceTaxOK {
 		return false
 	}
-	if isOperatorComposed(inv) {
+	if isOperatorComposed(inv) || inv.BillingReason == domain.BillingReasonTopup {
 		return false
 	}
 	return true
