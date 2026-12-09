@@ -59,12 +59,9 @@ export function followsListSentence(prices: number, costs: number): string {
   return `${what} already ${prices + costs === 1 ? 'matches' : 'match'} the list and will follow it again.`
 }
 
-// When the price changes count: as for a price edited by hand.
-export function effectiveSentence(effective: UpdatePricesPreview['effective']): string {
-  return effective === 'now'
-    ? 'The new prices count at once: no customer has used this plan.'
-    : "The new prices count from each customer's next billing period."
-}
+// Said when an update counts at once: on a used plan the dialog asks when
+// it counts instead (EffectiveChoice).
+export const AT_ONCE_SENTENCE = 'The new prices count at once: no customer has used this plan.'
 
 // What the plan follows after the update, when that differs from what it
 // follows now; '' when it does not. With no line to write it says so first.

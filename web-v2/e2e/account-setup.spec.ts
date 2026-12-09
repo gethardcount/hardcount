@@ -22,7 +22,7 @@ interface PlanPrice {
   unit_amount_cents: string
 }
 interface PriceWrite extends PlanPrice {
-  effective: 'now' | 'next_period'
+  effective: 'now' | 'next_period' | 'from_now'
 }
 interface Meter {
   id: string
@@ -260,7 +260,7 @@ test('the price and plan forms refuse an amount they cannot read, under its box,
   expect(stored.prices).toEqual([])
 })
 
-test('a plan with a subscriber says price changes wait for the next period, and the upcoming invoice shows what the API previews', async ({ page }) => {
+test('a plan with a subscriber says a price change asks when it counts, and the upcoming invoice shows what the API previews', async ({ page }) => {
   const id = uniq()
   const meter = await api<Meter>('POST', '/meters', {
     event_name: `e2e_notice_${id}`, name: `E2E Notice calls ${id}`, unit: 'call',
@@ -275,10 +275,80 @@ test('a plan with a subscriber says price changes wait for the next period, and 
 
   await page.goto(`/plans/${plan.id}`)
   await expect(card(page, 'Usage prices (1)').getByTestId('plan-prices-notice')).toHaveText(
-    "Price changes apply from each subscriber's next billing period. A subscriber who joins this plan after a change, by subscribing or moving to it, pays the new prices from then, unless the same subscription was on this plan earlier in that billing period.")
+    "When you change a price, you choose when it counts: from each customer's next billing period, or from now. A subscriber who joins this plan after a change, by subscribing or moving to it, pays the new prices from then, unless the same subscription was on this plan earlier in that billing period.")
 
   // The plan's rate, 2 cents a call.
   expect(usageRate(await expectUpcomingInvoiceMatchesAPI(page, customer.id))).toEqual([2])
+})
+
+test('on a used plan a price counts from the next period unless from now is picked; a from-now clash with a price being removed names it and how to remove it', async ({ page }) => {
+  const id = uniq()
+  const meter = await api<Meter>('POST', '/meters', {
+    event_name: `e2e_from_now_${id}`, name: `E2E From-now calls ${id}`, unit: 'call',
+  })
+  const plan = await api<PlanDetail>('POST', '/plans', {
+    code: `e2e-from-now-${id}`, name: `E2E From-now plan ${id}`, currency: 'USD',
+    prices: [{ meter_id: meter.id, unit_amount_cents: '2' }, { meter_id: meter.id, dimension_match: { model: 'b' }, unit_amount_cents: '3' }],
+  })
+  await putOnPlan((await createCustomer()).id, plan.id)
+  // Removed from the next period: this period still bills it, and the page
+  // no longer lists it.
+  const waiting = plan.prices.find(p => p.dimension_match.model === 'b')!
+  await api('DELETE', `/plans/${plan.id}/prices/${waiting.id}`)
+
+  await page.goto(`/plans/${plan.id}`)
+  const prices = card(page, 'Usage prices (1)')
+  await prices.getByRole('button', { name: 'Edit price' }).click()
+  const change = await openedDialog(page, 'Change price')
+  await expect(change.getByRole('radio', { name: "From each customer's next billing period" })).toBeChecked()
+  await change.getByRole('radio', { name: 'From now' }).check()
+  await change.getByLabel(/^Price per unit/).fill('4')
+  const changing = apiCall(page, 'PATCH', /\/plans\/[^/]+\/prices\/[^/]+$/)
+  await change.getByRole('button', { name: 'Save' }).click()
+  const changed = await changing
+  expect(changed.request().postDataJSON()).toMatchObject({ unit_amount_cents: '400', effective: 'from_now' })
+  expect(((await changed.json()) as PriceWrite).effective).toBe('from_now')
+  await expect(toasts(page).getByText('Price saved. It counts from now.', { exact: true })).toBeVisible()
+
+  // A one-label price ties with the waiting one from now: refused, and the
+  // notice says what clashed and how to remove that price from now.
+  await prices.getByRole('button', { name: 'Add price' }).click()
+  const add = await openedDialog(page, 'Add price')
+  await add.getByRole('button', { name: 'Select a meter…' }).click()
+  await pick(page, meter.name, new RegExp(`^${escapeRegExp(meter.name)} \\(`))
+  await add.getByRole('button', { name: 'Add label' }).click()
+  await add.getByLabel('Label 1 key').fill('token_type')
+  await add.getByLabel('Label 1 value').fill('input')
+  await add.getByLabel(/^Price per unit/).fill('5')
+  await add.getByRole('radio', { name: 'From now' }).check()
+  const refused = apiCall(page, 'POST', /\/plans\/[^/]+\/prices$/)
+  await add.getByRole('button', { name: 'Add price' }).click()
+  expect((await refused).status()).toBe(409)
+  const clash = add.getByRole('alert').filter({ hasText: 'Clashes with a price being removed' })
+  await expect(clash).toContainText(`Price ${waiting.id} is still billed this period and could take the same events as this price.`)
+  await clash.getByText('How to remove it from now', { exact: true }).click()
+  await expect(clash.getByText(`DELETE /v1/plans/${plan.id}/prices/${waiting.id}?effective=from_now`, { exact: true })).toBeVisible()
+
+  // From the next period the waiting price is gone, so the same price saves.
+  await add.getByRole('radio', { name: "From each customer's next billing period" }).check()
+  await expect(clash).toBeHidden()
+  const adding = apiCall(page, 'POST', /\/plans\/[^/]+\/prices$/)
+  await add.getByRole('button', { name: 'Add price' }).click()
+  const added = await adding
+  expect(added.status()).toBe(201)
+  expect(added.request().postDataJSON().effective).toBeUndefined()
+  await expect(add).toBeHidden()
+
+  // A removal from now sends it in the query.
+  await card(page, 'Usage prices (2)').getByTestId('plan-price-row').filter({ hasNotText: 'token_type' }).getByRole('button', { name: 'Remove price' }).click()
+  const remove = await openedDialog(page, 'Remove price?')
+  await remove.getByRole('radio', { name: 'From now' }).check()
+  await expect(remove.getByText("From now, its events go to another price of the plan that matches them, or aren't billed if none does. Events before now keep this price.", { exact: true })).toBeVisible()
+  const removing = apiCall(page, 'DELETE', /\/plans\/[^/]+\/prices\/[^/]+$/)
+  await remove.getByRole('button', { name: 'Remove price' }).click()
+  expect(new URL((await removing).url()).searchParams.get('effective')).toBe('from_now')
+  await expect(toasts(page).getByText('Price removed. It stops counting from now.', { exact: true })).toBeVisible()
+  await expect(card(page, 'Usage prices (1)').getByTestId('plan-price-row')).toContainText('token_type')
 })
 
 test('install a recipe: the preview lists what it will create for the providers ticked at the markup typed, the install creates it once, and installing again changes nothing', async ({ page }) => {
@@ -440,6 +510,8 @@ test('update the installed plan from its price list: the dialog lists what chang
   const recipe = (await api<{ data: RecipeListItem[] }>('GET', '/recipes')).data.find(r => r.key === 'ai_models')!
   const planId = recipe.instantiated?.created_objects.plan_ids?.[0]
   expect(planId, 'the install test above installed ai_models').toBeDefined()
+  // A subscriber makes the plan used, so the dialog asks when the update counts.
+  await putOnPlan((await createCustomer()).id, planId!)
   const before = await api<PlanDetail>('GET', `/plans/${planId}`)
   const list = before.price_list!
   const markup = list.markup_percent === '30' ? '35' : '30'
@@ -474,9 +546,9 @@ test('update the installed plan from its price list: the dialog lists what chang
   await expect(dialog.getByText(/^Edited by you \(\d+\)$/)).toBeVisible()
   await expect(dialog.getByRole('listitem').filter({ hasText: 'claude-opus-4.5 · output' })).toContainText("yours $42.00 / 1M tokens, the list's $")
   await expect(dialog.getByRole('listitem').filter({ hasText: 'Cost: Anthropic · claude-haiku-4.5 · input' })).toContainText('yours $0.90 / 1M tokens')
-  await expect(dialog.getByText(first.effective === 'now'
-    ? 'The new prices count at once: no customer has used this plan.'
-    : "The new prices count from each customer's next billing period.", { exact: true })).toBeVisible()
+  // A used plan asks when the update counts, next period first.
+  await expect(dialog.getByRole('radio', { name: "From each customer's next billing period" })).toBeChecked()
+  await dialog.getByRole('radio', { name: 'From now' }).check()
 
   // A price typed to the list's rate meanwhile moves the preview. The
   // update writes nothing and the dialog previews again, saying so; it does
@@ -493,9 +565,9 @@ test('update the installed plan from its price list: the dialog lists what chang
 
   // The update sends the preview on screen and writes it.
   await dialog.getByRole('button', { name: 'Update prices' }).click()
-  await expect(toasts(page).getByText(`${before.name} now follows version ${second.to.version} of the list.`, { exact: true })).toBeVisible()
+  await expect(toasts(page).getByText(`${before.name} now follows version ${second.to.version} of the list. The new prices count from now.`, { exact: true })).toBeVisible()
   expect(updates.map(r => r.status())).toEqual([409, 200])
-  expect(updates[1].request().postDataJSON()).toEqual({ markup_percent: markup, providers: ['anthropic'], fingerprint: second.fingerprint })
+  expect(updates[1].request().postDataJSON()).toEqual({ markup_percent: markup, providers: ['anthropic'], fingerprint: second.fingerprint, effective: 'from_now' })
   await expect(listCard).toContainText(`at a ${markup}% markup`)
   const after = await api<PlanDetail>('GET', `/plans/${planId}`)
   const rate = (m: Record<string, string>) => after.prices.find(p => JSON.stringify(p.dimension_match) === JSON.stringify(m))?.unit_amount_cents

@@ -141,9 +141,10 @@ token pricing”, version 1.0.0, at a 30% markup, for Anthropic."
 2. Read what changes: each price with its rate now and the list's, the new
    prices, and the [provider costs](#see-your-margin) to save. A changed
    price counts as a price you edit by hand does: at once on a plan no
-   customer has used, and from each customer's next billing period on a
-   used one. Through the API, `POST /v1/plans/{id}/update-prices` with
-   `"effective": "from_now"` makes the changes count from now instead.
+   customer has used. On a used one, the dialog asks **When does it
+   count?** Pick **From each customer's next billing period** (the
+   default) or **From now**. Through the API, send
+   `"effective": "from_now"` to `POST /v1/plans/{id}/update-prices`.
 3. Read what stays as it is, with the reason:
    - **Edited by you:** you changed the rate the list wrote. The line shows
      the list's rate beside yours.
@@ -357,8 +358,15 @@ So:
 
 On the dashboard, open the plan under **Pricing**. Its **Usage prices**
 card shows the prices as a rate card, one row per model with a column per
-token type, priced per 1M tokens. Select a price to change or remove it; the
-card says which of the two applies before you save.
+token type, priced per 1M tokens. Select a price to change or remove it. On
+a plan no customer has used, the change applies at once. On a used plan,
+the add, change and remove dialogs ask when the change counts. Pick **From
+each customer's next billing period** (the default) or **From now**. The
+page does not list a price you removed from the next period. If a new price
+from now ties with one, the dialog names it. Remove that price from now
+through the API, with
+`DELETE /v1/plans/{id}/prices/{price_id}?effective=from_now`, or choose
+the next period.
 
 ## Price a Claude model Hardcount does not know
 

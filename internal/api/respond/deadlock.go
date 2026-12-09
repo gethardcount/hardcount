@@ -12,8 +12,9 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/request"
 )
 
-// concurrentChangeMessage is the 409's message. The dashboard shows it to an
-// operator as it is, so it names no cause, no SQL and no idempotency key.
+// concurrentChangeMessage is the 409's message for API callers. It names no
+// cause, no SQL and no idempotency key. The dashboard shows its own sentence
+// for the code (web-v2/src/lib/errorCopy.ts).
 const concurrentChangeMessage = "Another change to the same records ran at the same time, so this request stopped before it finished. Send it again."
 
 // ConcurrentChange is the 409 concurrent_change: the change stopped, with
