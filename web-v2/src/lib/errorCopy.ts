@@ -92,8 +92,8 @@ export function errorSentence(err: unknown): string {
     case 'request':
       // The server's sentence names the Idempotency-Key, a word for API callers.
       if (api!.code === 'conflict_idempotency') return UNANSWERED_MESSAGE
-      // Every 409 concurrent_change ends "send the request again", words for
-      // API callers; a person tries again.
+      // A 409 concurrent_change tells an API caller to send the request
+      // again; a person tries again.
       if (api!.code === 'concurrent_change') return CONCURRENT_CHANGE_MESSAGE
       return sentence(api!.message)
     default:

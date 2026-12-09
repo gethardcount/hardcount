@@ -46,7 +46,7 @@ export function priceDialogDescription(used: boolean): string {
 export function priceWriteToast(w: { effective: 'now' | PriceEffective; removed?: boolean }): string {
   if (w.effective === 'from_now') return w.removed ? 'Price removed. It stops counting from now.' : 'Price saved. It counts from now.'
   const what = w.removed ? 'Price removed' : 'Price saved'
-  const when = w.effective === 'now' ? '' : ", from each subscriber's next billing period"
+  const when = w.effective === 'now' ? '' : ", from each customer's next billing period"
   return `${what}${when}.`
 }
 
@@ -56,34 +56,28 @@ export function priceRemoveSentence(used: boolean, e: PriceEffective = 'next_per
   if (!used) return "It is removed at once. Its events go to another price of the plan that matches them, or aren't billed if none does."
   return e === 'from_now'
     ? "From now, its events go to another price of the plan that matches them, or aren't billed if none does. Events before now keep this price."
-    : "From each subscriber's next billing period, its events go to another price of the plan that matches them, or aren't billed if none does. A subscriber who joins this plan after the removal, by subscribing or moving to it, doesn't pay this price, unless the same subscription was on this plan earlier in that billing period."
+    : "From each customer's next billing period, its events go to another price of the plan that matches them, or aren't billed if none does. A subscriber who joins this plan after the removal, by subscribing or moving to it, doesn't pay this price, unless the same subscription was on this plan earlier in that billing period."
 }
 
-// A change from now that the server refused with 409 price_conflict because
-// of a price waiting to be removed at the next period: the running periods
-// still bill it, and the plan page does not list it (ADR-130 §4). The
-// server's message names the price. A price the page lists is an ordinary
-// clash, which the server's own message explains, so this returns null for
-// it, and for any other refusal.
-export function waitingRemovalClash(err: { code?: string; message: string }, listedIds: readonly string[]): { priceId: string } | null {
+// clashedPriceId returns the price a 409 price_conflict names ("Price
+// hc_prc_… could take the same events…"), or null for any other refusal.
+export function clashedPriceId(err: { code?: string; message: string }): string | null {
   if (err.code !== 'price_conflict') return null
-  const priceId = err.message.match(/\bhc_prc_[0-9a-z]+\b/)?.[0]
-  if (!priceId || listedIds.includes(priceId)) return null
-  return { priceId }
+  return err.message.match(/\bhc_prc_[0-9a-z]+\b/)?.[0] ?? null
 }
 
-// The words for a waiting-removal clash, in the dashboard's notice shape:
-// what clashed and what to do in the sentence, the why and the API call in
-// the details. The page cannot remove such a price, so the call is the way
-// to remove it from now; choosing the next period needs no call.
+// The words for a from-now write that ties with a price waiting to be
+// removed (lib/priceClash), in the dashboard's notice shape: what clashed and
+// what to do in the sentence, why and the API call in the details. The page
+// cannot remove such a price, so the call is how to remove it from now.
 export function waitingRemovalClashCopy(what: 'price' | 'update', planId: string, priceId: string): { title: string; sentence: string; details: string; call: string } {
-  const next = `“${EFFECTIVE_LABELS.next_period}”`
+  const todo = `choose “${EFFECTIVE_LABELS.next_period}”, or first remove that price from now through the API.`
   return {
     title: 'Clashes with a price being removed',
     sentence: what === 'price'
-      ? `From now, this price and price ${priceId} could both take the same events, and that price is still billed this period. Choose ${next}, or remove that price from now first.`
-      : `Nothing was updated: from now, a price this update adds and price ${priceId} could both take the same events, and that price is still billed this period. Choose ${next}, or remove that price from now first.`,
-    details: `Price ${priceId} is waiting to be removed at each customer's next billing period, so the plan page doesn't list it. The two have the same number of labels, so neither would win. To remove it from now, use the API:`,
+      ? `Price ${priceId}, still billed this period, could take the same events as this price from now; ${todo}`
+      : `Nothing was updated: price ${priceId}, still billed this period, could take the same events as a price this update adds or changes; ${todo}`,
+    details: `Price ${priceId} is waiting to be removed at each customer's next billing period, so the plan page doesn't list it. The two have the same number of labels, so neither would win. To remove it from now:`,
     call: `DELETE /v1/plans/${planId}/prices/${priceId}?effective=from_now`,
   }
 }

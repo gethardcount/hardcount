@@ -217,7 +217,5 @@ test('a try turned away because the first has not answered reads as not answered
 // prices changed from now, tells a person to try again, not to send a request.
 test('a request stopped by a change at the same moment says to try again', () => {
   const err = new FakeApiError("the plan's prices changed from now while this request ran; send the request again", 409, { code: 'concurrent_change', method: 'POST' })
-  assert.deepEqual(errorToast(err, "Couldn't move the customer"), {
-    show: true, tone: 'error', title: "Couldn't move the customer", description: CONCURRENT_CHANGE_MESSAGE, copyId: undefined,
-  })
+  assert.equal(errorSentence(err), CONCURRENT_CHANGE_MESSAGE)
 })

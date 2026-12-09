@@ -11,7 +11,8 @@ import type { UpdatePricesPriceLine } from '@/lib/gen/schemas/updatePricesPriceL
 import type { UpdatePricesCostLine } from '@/lib/gen/schemas/updatePricesCostLine'
 import { getListProviderCostsQueryKey } from '@/lib/gen/queries.gen'
 import { showApiError } from '@/lib/formErrors'
-import { effectiveHint, waitingRemovalClash, type PriceEffective } from '@/lib/pricingCopy'
+import { effectiveHint, type PriceEffective } from '@/lib/pricingCopy'
+import { waitingRemovalOf } from '@/lib/priceClash'
 import { money, unitScale } from '@/lib/priceDisplay'
 import {
   AT_ONCE_SENTENCE, LEFT_ALONE_REASONS, count, followsListSentence, listFor, madeFromSentence, providerName, recordSentence,
@@ -33,6 +34,13 @@ import {
 
 // PriceListCard is the plan page's line for a plan a price list made: the
 // list, version, markup and providers it last took, and Update prices.
+// asksWhen reports whether the dialog asks when the update counts: only
+// when prices change on a used plan. A plan no one has used takes them at
+// once.
+function asksWhen(p: UpdatePricesPreview): boolean {
+  return p.effective === 'next_period' && p.prices.changes.length > 0
+}
+
 export function PriceListCard({ plan, list, meters }: { plan: PlanDetail; list: PlanPriceList; meters: Meter[] }) {
   const [open, setOpen] = useState(false)
   const { data: recipes } = useQuery({ queryKey: ['recipes'], queryFn: api.listRecipes, select: (r) => r.data })
@@ -61,8 +69,9 @@ function isMarkup(s: string): boolean {
 // preview on screen. A changed markup or tick previews again. When the
 // update answers 409 price_list_changed, the dialog previews again and says
 // so; it never sends the update again by itself. On a used plan it asks
-// when the update counts, as the price dialogs do; a 409 price_conflict from
-// now names the price waiting to be removed it clashes with.
+// when the changed prices count, as the price dialogs do. An update from now
+// that ties with a price waiting to be removed shows that price and what to
+// do.
 function UpdatePricesDialog({ plan, list, recipe, meters, onClose }: {
   plan: PlanDetail
   list: PlanPriceList
@@ -103,8 +112,9 @@ function UpdatePricesDialog({ plan, list, recipe, meters, onClose }: {
     mutationFn: (shown: UpdatePricesPreview) =>
       api.updatePlanPrices(plan.id, {
         markup_percent: shown.markup_percent, providers: shown.providers, fingerprint: shown.fingerprint,
-        ...(shown.effective === 'next_period' && effective === 'from_now' ? { effective: 'from_now' as const } : {}),
+        ...(asksWhen(shown) && effective === 'from_now' ? { effective: 'from_now' as const } : {}),
       }),
+    onMutate: () => setClash(null),
     onSuccess: (made) => {
       toast.success(`${plan.name} now follows version ${made.to.version} of the list.${made.effective === 'from_now' ? ' The new prices count from now.' : ''}`)
       queryClient.invalidateQueries({ queryKey: ['plan', plan.id] })
@@ -112,18 +122,15 @@ function UpdatePricesDialog({ plan, list, recipe, meters, onClose }: {
       queryClient.invalidateQueries({ queryKey: getListProviderCostsQueryKey() })
       onClose()
     },
-    onError: (e) => {
+    onError: async (e, shown) => {
       if (e instanceof ApiError && e.code === 'price_list_changed') {
         setMoved(true)
         void preview.refetch()
         return
       }
-      const clashed = e instanceof ApiError && effective === 'from_now' ? waitingRemovalClash(e, plan.prices.map(x => x.id)) : null
-      if (clashed) {
-        setClash(clashed.priceId)
-        return
-      }
-      showApiError(e, 'Update failed')
+      const waiting = asksWhen(shown) && effective === 'from_now' ? await waitingRemovalOf(e, plan.id) : null
+      if (waiting) setClash(waiting)
+      else showApiError(e, 'Update failed')
     },
   })
   const writing = update.isPending
@@ -199,7 +206,7 @@ function UpdatePricesDialog({ plan, list, recipe, meters, onClose }: {
           </div>
         )}
 
-        {p && !err && p.effective === 'next_period' && p.prices.changes.length > 0 && (
+        {p && !err && asksWhen(p) && (
           <EffectiveChoice name="update-prices-effective" value={effective} disabled={writing}
             onChange={(v) => setInput(() => setEffective(v))} hint={(v) => effectiveHint('update', v)} />
         )}

@@ -325,7 +325,7 @@ test('on a used plan a price counts from the next period unless from now is pick
   await add.getByRole('button', { name: 'Add price' }).click()
   expect((await refused).status()).toBe(409)
   const clash = add.getByRole('alert').filter({ hasText: 'Clashes with a price being removed' })
-  await expect(clash).toContainText(`From now, this price and price ${waiting.id} could both take the same events`)
+  await expect(clash).toContainText(`Price ${waiting.id}, still billed this period, could take the same events as this price from now`)
   await clash.getByText('How to remove it from now', { exact: true }).click()
   await expect(clash.getByText(`DELETE /v1/plans/${plan.id}/prices/${waiting.id}?effective=from_now`, { exact: true })).toBeVisible()
 
@@ -510,6 +510,8 @@ test('update the installed plan from its price list: the dialog lists what chang
   const recipe = (await api<{ data: RecipeListItem[] }>('GET', '/recipes')).data.find(r => r.key === 'ai_models')!
   const planId = recipe.instantiated?.created_objects.plan_ids?.[0]
   expect(planId, 'the install test above installed ai_models').toBeDefined()
+  // A subscriber makes the plan used, so the dialog asks when the update counts.
+  await putOnPlan((await createCustomer()).id, planId!)
   const before = await api<PlanDetail>('GET', `/plans/${planId}`)
   const list = before.price_list!
   const markup = list.markup_percent === '30' ? '35' : '30'
@@ -545,8 +547,8 @@ test('update the installed plan from its price list: the dialog lists what chang
   await expect(dialog.getByRole('listitem').filter({ hasText: 'claude-opus-4.5 · output' })).toContainText("yours $42.00 / 1M tokens, the list's $")
   await expect(dialog.getByRole('listitem').filter({ hasText: 'Cost: Anthropic · claude-haiku-4.5 · input' })).toContainText('yours $0.90 / 1M tokens')
   // A used plan asks when the update counts, next period first.
-  if (first.effective === 'now') await expect(dialog.getByText('The new prices count at once: no customer has used this plan.', { exact: true })).toBeVisible()
-  else await expect(dialog.getByRole('radio', { name: "From each customer's next billing period" })).toBeChecked()
+  await expect(dialog.getByRole('radio', { name: "From each customer's next billing period" })).toBeChecked()
+  await dialog.getByRole('radio', { name: 'From now' }).check()
 
   // A price typed to the list's rate meanwhile moves the preview. The
   // update writes nothing and the dialog previews again, saying so; it does
@@ -563,9 +565,9 @@ test('update the installed plan from its price list: the dialog lists what chang
 
   // The update sends the preview on screen and writes it.
   await dialog.getByRole('button', { name: 'Update prices' }).click()
-  await expect(toasts(page).getByText(`${before.name} now follows version ${second.to.version} of the list.`, { exact: true })).toBeVisible()
+  await expect(toasts(page).getByText(`${before.name} now follows version ${second.to.version} of the list. The new prices count from now.`, { exact: true })).toBeVisible()
   expect(updates.map(r => r.status())).toEqual([409, 200])
-  expect(updates[1].request().postDataJSON()).toEqual({ markup_percent: markup, providers: ['anthropic'], fingerprint: second.fingerprint })
+  expect(updates[1].request().postDataJSON()).toEqual({ markup_percent: markup, providers: ['anthropic'], fingerprint: second.fingerprint, effective: 'from_now' })
   await expect(listCard).toContainText(`at a ${markup}% markup`)
   const after = await api<PlanDetail>('GET', `/plans/${planId}`)
   const rate = (m: Record<string, string>) => after.prices.find(p => JSON.stringify(p.dimension_match) === JSON.stringify(m))?.unit_amount_cents

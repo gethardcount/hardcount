@@ -3,14 +3,15 @@ import { Link } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { Loader2, Pencil, Plus, Trash2 } from 'lucide-react'
-import { api, ApiError, type Meter, type PlanDetail, type PlanPrice, type PriceWrite } from '@/lib/api'
+import { api, type Meter, type PlanDetail, type PlanPrice, type PriceWrite } from '@/lib/api'
 import { showApiError } from '@/lib/formErrors'
 import { money, priceRate, unitScale } from '@/lib/priceDisplay'
 import { buildRateCard, rowMatches } from '@/lib/rateCard'
 import {
   effectiveHint, newMeterFromNowSentence, planPricesNotice, priceDialogDescription, priceRemoveSentence, priceWriteToast,
-  waitingRemovalClash, type PriceEffective,
+  type PriceEffective,
 } from '@/lib/pricingCopy'
+import { waitingRemovalOf } from '@/lib/priceClash'
 import { labelRowsToMatch, type LabelRow, type LabelRowError } from '@/lib/dimensionLabels'
 import { buildPriceShape } from '@/lib/priceShapeForm'
 import { PriceShapeFields, usePriceShape } from '@/components/PriceShapeFields'
@@ -57,12 +58,12 @@ function fromNow(plan: PlanDetail, e: PriceEffective): 'from_now' | undefined {
   return plan.used && e === 'from_now' ? 'from_now' : undefined
 }
 
-// refusedFromNow handles a refused write: a change from now that clashes
-// with a price waiting to be removed sets clash, which the dialog shows with
-// what to do; any other refusal is a toast.
-function refusedFromNow(err: unknown, plan: PlanDetail, e: PriceEffective, setClash: (id: string | null) => void, title: string) {
-  const clash = fromNow(plan, e) && err instanceof ApiError ? waitingRemovalClash(err, plan.prices.map(p => p.id)) : null
-  if (clash) setClash(clash.priceId)
+// refused shows why a write was refused: a write from now that ties with a
+// price waiting to be removed sets clash, which the dialog shows with what
+// to do; any other refusal is a toast.
+async function refused(err: unknown, plan: PlanDetail, e: PriceEffective, setClash: (id: string) => void, title: string) {
+  const waiting = fromNow(plan, e) ? await waitingRemovalOf(err, plan.id) : null
+  if (waiting) setClash(waiting)
   else showApiError(err, title)
 }
 
@@ -258,11 +259,12 @@ function AddPriceDialog({ plan, meters, onClose, onSaved }: { plan: PlanDetail; 
   const [labels, setLabelsRaw] = useState<LabelRow[]>([])
   const [labelErrors, setLabelErrors] = useState<Record<number, LabelRowError>>({})
   // Any edit to the labels clears their refusals.
-  const setLabels: typeof setLabelsRaw = (v) => { setLabelErrors({}); setLabelsRaw(v) }
+  // The price a from-now add clashed with; any new input clears it.
+  const [clash, setClash] = useState<string | null>(null)
+  const setLabels: typeof setLabelsRaw = (v) => { setLabelErrors({}); setClash(null); setLabelsRaw(v) }
   const shape = usePriceShape()
   const [saving, setSaving] = useState(false)
   const [effective, setEffective] = useState<PriceEffective>('next_period')
-  const [clash, setClash] = useState<string | null>(null)
   const meter = meters.find(m => m.id === meterId)
   const firstOnMeter = !!meterId && !plan.prices.some(p => p.meter_id === meterId)
 
@@ -279,7 +281,7 @@ function AddPriceDialog({ plan, meters, onClose, onSaved }: { plan: PlanDetail; 
     try {
       onSaved(await api.addPlanPrice(plan.id, { meter_id: meterId, dimension_match: read.match, ...built.shape, effective: fromNow(plan, effective) }))
     } catch (err) {
-      refusedFromNow(err, plan, effective, setClash, 'Failed to add price')
+      await refused(err, plan, effective, setClash, 'Failed to add price')
     } finally {
       setSaving(false)
     }
@@ -292,13 +294,13 @@ function AddPriceDialog({ plan, meters, onClose, onSaved }: { plan: PlanDetail; 
           <DialogTitle>Add price</DialogTitle>
           <DialogDescription>{priceDialogDescription(plan.used)}</DialogDescription>
         </DialogHeader>
-        <form onSubmit={submit} noValidate className="space-y-4">
+        <form onSubmit={submit} onChange={() => setClash(null)} noValidate className="space-y-4">
           <div>
             <Label>Meter</Label>
             <div className="mt-1">
               <Combobox
                 value={meterId}
-                onChange={(v) => setMeterId(v ?? '')}
+                onChange={(v) => { setClash(null); setMeterId(v ?? '') }}
                 options={meters.map(m => ({ value: m.id, label: `${m.name} (${m.event_name})`, keywords: [m.event_name] }))}
                 placeholder="Select a meter…"
                 emptyMessage="No meter matches that search."
@@ -342,7 +344,7 @@ function AddPriceDialog({ plan, meters, onClose, onSaved }: { plan: PlanDetail; 
 
           {plan.used && (
             <div className="space-y-2">
-              <EffectiveChoice name="add-price-effective" value={effective} onChange={(v) => { setClash(null); setEffective(v) }} hint={(v) => effectiveHint('price', v)} />
+              <EffectiveChoice name="add-price-effective" value={effective} onChange={setEffective} hint={(v) => effectiveHint('price', v)} disabled={saving} />
               {effective === 'from_now' && firstOnMeter && (
                 <p className="text-xs text-muted-foreground pl-6">{newMeterFromNowSentence(meter?.name ?? meterId)}</p>
               )}
@@ -366,6 +368,7 @@ function EditPriceDialog({ plan, price, meter, onClose, onSaved, onRemove }: { p
   const shape = usePriceShape(price)
   const [saving, setSaving] = useState(false)
   const [effective, setEffective] = useState<PriceEffective>('next_period')
+  // The price a from-now change clashed with; any new input clears it.
   const [clash, setClash] = useState<string | null>(null)
 
   const submit = async (e: React.FormEvent) => {
@@ -378,7 +381,7 @@ function EditPriceDialog({ plan, price, meter, onClose, onSaved, onRemove }: { p
     try {
       onSaved(await api.updatePlanPrice(plan.id, price.id, { ...built.shape, effective: fromNow(plan, effective) }))
     } catch (err) {
-      refusedFromNow(err, plan, effective, setClash, 'Failed to change price')
+      await refused(err, plan, effective, setClash, 'Failed to change price')
     } finally {
       setSaving(false)
     }
@@ -391,7 +394,7 @@ function EditPriceDialog({ plan, price, meter, onClose, onSaved, onRemove }: { p
           <DialogTitle>Change price</DialogTitle>
           <DialogDescription>{priceDialogDescription(plan.used)}</DialogDescription>
         </DialogHeader>
-        <form onSubmit={submit} noValidate className="space-y-4">
+        <form onSubmit={submit} onChange={() => setClash(null)} noValidate className="space-y-4">
           <div className="bg-muted rounded-lg px-4 py-3 space-y-1">
             <p className="text-sm text-foreground">{meter?.name ?? price.meter_id}</p>
             <Labels match={price.dimension_match} />
@@ -399,7 +402,7 @@ function EditPriceDialog({ plan, price, meter, onClose, onSaved, onRemove }: { p
           </div>
           <PriceShapeFields f={shape} currency={plan.currency} idPrefix="edit-price" />
           {plan.used && (
-            <EffectiveChoice name="edit-price-effective" value={effective} onChange={(v) => { setClash(null); setEffective(v) }} hint={(v) => effectiveHint('price', v)} />
+            <EffectiveChoice name="edit-price-effective" value={effective} onChange={setEffective} hint={(v) => effectiveHint('price', v)} disabled={saving} />
           )}
           {clash && <ClashCallout what="price" planId={plan.id} priceId={clash} />}
           <DialogFooter>
@@ -440,7 +443,7 @@ function RemovePriceDialog({ plan, price, meter, onClose, onRemoved }: { plan: P
           </DialogDescription>
         </DialogHeader>
         <Labels match={price.dimension_match} />
-        {plan.used && <EffectiveChoice name="remove-price-effective" value={effective} onChange={setEffective} disabled={removing} />}
+        {plan.used && <EffectiveChoice name="remove-price-effective" question="When does the removal count?" value={effective} onChange={setEffective} disabled={removing} />}
         <p className="text-sm text-muted-foreground">{priceRemoveSentence(plan.used, effective)}</p>
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>

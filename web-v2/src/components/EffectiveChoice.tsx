@@ -4,8 +4,9 @@ import { EFFECTIVE_LABELS, EFFECTIVE_QUESTION, type PriceEffective } from '@/lib
 // customer's next billing period, first and the default, or from now. hint
 // gives the line under each choice, or nothing. A plan no one has used asks
 // nothing, so its dialogs leave this out.
-export function EffectiveChoice({ name, value, onChange, hint, disabled }: {
+export function EffectiveChoice({ name, question = EFFECTIVE_QUESTION, value, onChange, hint, disabled }: {
   name: string
+  question?: string
   value: PriceEffective
   onChange: (e: PriceEffective) => void
   hint?: (e: PriceEffective) => string
@@ -13,7 +14,7 @@ export function EffectiveChoice({ name, value, onChange, hint, disabled }: {
 }) {
   return (
     <fieldset className="space-y-2" disabled={disabled}>
-      <legend className="text-sm font-medium text-foreground mb-2">{EFFECTIVE_QUESTION}</legend>
+      <legend className="text-sm font-medium text-foreground mb-2">{question}</legend>
       {(['next_period', 'from_now'] as const).map(e => (
         <div key={e} className="flex items-start gap-2">
           <input
