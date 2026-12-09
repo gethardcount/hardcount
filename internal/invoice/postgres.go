@@ -492,9 +492,10 @@ func (s *PostgresStore) UpdateStatusWithReversalPrior(ctx context.Context, tenan
 // EARLIER snapshot on a different tx —
 // without the predicate, a pay-vs-void race flips paid→voided, voiding an
 // invoice the customer just paid, and a void-vs-finalize race resurrects an
-// annulled invoice. The CAS covers status, and the top-up rule below. Payment state and the
-// charge hold are checked by Void on the row its locking variant reads
-// (#975), not here: this body also serves draft→finalized. Allowed sources
+// annulled invoice. The CAS covers the status and, for a finalize, refuses a
+// top-up. Payment state and the charge hold are checked by Void on the row
+// its locking variant reads (#975), not here: this body also serves
+// draft→finalized. Allowed sources
 // per target (matching the service-layer state machine): finalized←draft,
 // but not a top-up (errTopupFinalize);
 // voided←draft/finalized/uncollectible (never paid). Nothing writes
@@ -685,10 +686,10 @@ func (s *PostgresStore) FinalizeDraft(ctx context.Context, tenantID, id string, 
 	return inv, nil
 }
 
-// errTopupFinalize refuses draft to finalized for a top-up. Only its payment
-// issues it (issueAndPayTopupLockedTx), in the transaction that numbers it and
-// grants its credit. invoices_invoice_number_check refuses an unnumbered
-// top-up that is not a draft too; this names the reason instead.
+// errTopupFinalize is the error a store finalize gives for an unpaid top-up.
+// Only its payment issues it (issueAndPayTopupLockedTx), in the transaction that
+// numbers it and grants its credit. invoices_invoice_number_check refuses an
+// unnumbered finalized top-up too; this error names the reason.
 func errTopupFinalize() error {
 	return errs.InvalidState("A top-up is issued when it is paid: collect it, send it, or record a payment.")
 }
@@ -2475,8 +2476,8 @@ func invoiceNumberArg(inv domain.Invoice) any {
 // (domain.HostedCheckoutLiveSQL says when a page counts as live).
 var noLiveHostedPageSQL = domain.NoLiveHostedPageSQL("invoices")
 
-// openForPaymentSQL admits a finalized invoice and an unpaid top-up, the two
-// a charge may be sent for (domain.Invoice.OpenForPayment).
+// openForPaymentSQL admits the invoices a charge may be sent for
+// (domain.Invoice.OpenForPayment).
 var openForPaymentSQL = domain.OpenForPaymentSQL("invoices")
 
 // lockInvoiceForChargeClaim takes the invoice row lock before a charge
@@ -2797,7 +2798,7 @@ func (s *PostgresStore) ChargesHeld(ctx context.Context, tenantID string, invoic
 // (ADR-127): true only while the owner's hold is still the one it wrote and
 // has at least domain.ChargeSendMargin left, the charge counter is still the
 // one its idempotency key was built from, and the invoice is still open for
-// payment (finalized, or an unpaid top-up) and unpaid. The charge sends
+// payment (domain.Invoice.OpenForPayment) and unpaid. The charge sends
 // nothing on false.
 //
 //   - Hold: a charger that stalled past its hold (the sweep cleared it and
@@ -2843,8 +2844,8 @@ func (s *PostgresStore) ConfirmChargeHold(ctx context.Context, tenantID, id stri
 // differ, so Stripe cannot dedupe them. 'unknown' is excluded: a payment that
 // may have succeeded is the reconciler's, never charged again blind.
 //
-// It admits an open invoice: a finalized one, or an unpaid top-up, the one
-// draft a charge may be sent for (its payment issues it). An uncollectible
+// It admits an invoice open for payment (domain.Invoice.OpenForPayment): a
+// finalized one, or an unpaid top-up whose tax is ok, which its payment issues. An uncollectible
 // invoice is excluded (ADR-113): a written-off invoice is settled only by a
 // recorded payment, never by a charge Hardcount starts.
 func (s *PostgresStore) ClaimChargeForManualCollect(ctx context.Context, tenantID, id string) (domain.ChargeHold, error) {

@@ -2,8 +2,6 @@ package invoice_test
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -108,7 +106,7 @@ func TestTopup_OnlyItsPaymentIssuesIt(t *testing.T) {
 			t.Errorf("%s on an unpaid top-up: %v, want the top-up refusal", name, err)
 		}
 	}
-	h.invSvc.SetTaxRetrier(taxWrittenRetrier{h})
+	h.invSvc.SetTaxRetrier(resolvingRetrier{db: h.db, store: h.store})
 	if _, err := h.invSvc.RetryTax(h.ctx, h.tenantID, draft.ID); err != nil {
 		t.Errorf("tax retry on an unpaid top-up: %v, want it to leave the top-up a draft", err)
 	}
@@ -119,35 +117,6 @@ func TestTopup_OnlyItsPaymentIssuesIt(t *testing.T) {
 	if got.Status != domain.InvoiceDraft || got.InvoiceNumber != "" {
 		t.Errorf("top-up is %s %q, want an unnumbered draft", got.Status, got.InvoiceNumber)
 	}
-}
-
-// taxWrittenRetrier stands in for the engine's tax retry once the tax is
-// written: it runs then on a transaction with the invoice as it is.
-type taxWrittenRetrier struct{ h *topupHarness }
-
-func (r taxWrittenRetrier) RetryTaxForInvoice(ctx context.Context, tenantID, invoiceID string,
-	then func(ctx context.Context, tx *sql.Tx, taxed domain.Invoice) error,
-) (domain.Invoice, error) {
-	inv, err := r.h.store.Get(ctx, tenantID, invoiceID)
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	tx, err := r.h.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	defer postgres.Rollback(tx)
-	if err := then(ctx, tx, inv); err != nil {
-		return domain.Invoice{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return domain.Invoice{}, err
-	}
-	return r.h.store.Get(ctx, tenantID, invoiceID)
-}
-
-func (taxWrittenRetrier) ComputeTaxForInvoice(context.Context, string, string) (domain.Invoice, error) {
-	return domain.Invoice{}, errors.New("not in this double")
 }
 
 // No payment starts on a top-up whose tax is pending, which the settle would

@@ -87,7 +87,7 @@ type attentionContext struct {
 	// (HostedCheckoutLiveSQL). While it holds, every Hardcount charge refuses to
 	// start (ADR-068 "one payer at a time"), so a banner offering Retry would
 	// offer a button that is refused. The invoice service reads it for
-	// unpaid invoices open for payment: finalized ones and unpaid top-ups.
+	// unpaid invoices open for payment (domain.Invoice.OpenForPayment).
 	PaymentPageOpen bool
 
 	// ChargeHeld: a charge hold, live or stale (ADR-127), is on a failed

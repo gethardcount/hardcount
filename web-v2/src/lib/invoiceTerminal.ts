@@ -150,11 +150,12 @@ export function hasUnclearCharge(inv: InvoiceMoneyInput): boolean {
 
 /**
  * Whether a payment may be taken for the invoice, the server's rule
- * (domain.Invoice.OpenForPayment): a finalized invoice, or an unpaid top-up,
- * which its payment issues.
+ * (domain.Invoice.OpenForPayment): a finalized invoice, or an unpaid top-up
+ * whose tax is ok, which its payment issues.
  */
-export function openForPayment(inv: { status?: string | null; billing_reason?: string }): boolean {
-  return inv.status === 'finalized' || (inv.status === 'draft' && inv.billing_reason === 'topup')
+export function openForPayment(inv: { status?: string | null; billing_reason?: string; tax_status?: string }): boolean {
+  return inv.status === 'finalized' ||
+    (inv.status === 'draft' && inv.billing_reason === 'topup' && inv.tax_status === 'ok')
 }
 
 /**
