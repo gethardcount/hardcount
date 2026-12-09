@@ -162,7 +162,7 @@ func (m *memStore) GetSpendableBalanceTx(ctx context.Context, _ *sql.Tx, tenantI
 	return m.GetSpendableBalance(ctx, tenantID, customerID, at)
 }
 
-func (m *memStore) GetBalanceAfterDraws(context.Context, string, string, time.Time) (map[string]int64, error) {
+func (m *memStore) GetSpendableCredit(context.Context, string, string, time.Time) (map[string]domain.SpendableCredit, error) {
 	return nil, errors.New("not in this double")
 }
 

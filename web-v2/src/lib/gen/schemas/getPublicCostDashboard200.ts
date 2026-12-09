@@ -44,13 +44,16 @@ export type GetPublicCostDashboard200 = {
      * ordered by currency. `balance_cents` is the ledger
      * balance in that currency, less any grant past its expiry
      * date that is not yet written off: credit is drawn down
-     * when an invoice is issued, so it does not move with
-     * usage. `unbilled_usage_cents` is the usage no invoice
-     * has billed yet that will be invoiced in that currency,
-     * and `estimated_remaining_cents` is the balance minus
-     * that, never below zero. These three are the same figures
-     * `GET /v1/credits/balance/{customer_id}/live` returns.
-     * It is an estimate: tax and unpaid invoices are not
+     * when an invoice draws it, so it does not move with
+     * usage. `waiting_for_credit_cents` is what usage invoices
+     * still have to draw from it, and `unbilled_usage_cents`
+     * the usage no invoice has billed yet that will be
+     * invoiced in that currency. What is left is the balance
+     * less those two: above zero `estimated_remaining_cents`,
+     * below zero `past_zero_cents`. These five are the same
+     * figures `GET /v1/credits/balance/{customer_id}/live`
+     * returns. It is an estimate: tax, and what a hand-made
+     * invoice not collected yet will draw, are not
      * subtracted.
      */
   credits: GetPublicCostDashboard200CreditsItem[];

@@ -69,9 +69,12 @@ type Decision struct {
 	ExternalCustomerID string  `json:"external_customer_id"`
 	Currency           *string `json:"currency"`
 	// EstimatedRemainingCents is what is left in Currency, never below zero.
-	EstimatedRemainingCents *int64     `json:"estimated_remaining_cents"`
-	ComputedAt              *time.Time `json:"computed_at"`
-	AgeSeconds              *int       `json:"age_seconds"`
+	EstimatedRemainingCents *int64 `json:"estimated_remaining_cents"`
+	// PastZeroCents is how far past zero the customer has gone, which their
+	// next credit pays first. At most one of the two is above zero.
+	PastZeroCents *int64     `json:"past_zero_cents"`
+	ComputedAt    *time.Time `json:"computed_at"`
+	AgeSeconds    *int       `json:"age_seconds"`
 	// AskAgainSeconds is how long a gateway may keep this answer.
 	AskAgainSeconds int `json:"ask_again_seconds"`
 }
@@ -364,7 +367,8 @@ func (a *answer) decision(externalID string, now time.Time) Decision {
 	if d.Serve {
 		d.Reason = CreditLeft
 	}
-	d.Currency, d.EstimatedRemainingCents, d.ComputedAt, d.AgeSeconds = &figure.Currency, &figure.EstimatedRemainingCents, &computedAt, &age
+	d.Currency, d.EstimatedRemainingCents, d.PastZeroCents = &figure.Currency, &figure.EstimatedRemainingCents, &figure.PastZeroCents
+	d.ComputedAt, d.AgeSeconds = &computedAt, &age
 	d.AskAgainSeconds = int(again.Seconds())
 	return d
 }

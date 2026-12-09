@@ -1367,24 +1367,38 @@ func (s *PostgresStore) GetSpendableBalanceTx(ctx context.Context, tx *sql.Tx, t
 	return currencyCentsTx(ctx, tx, spendableSQL, tenantID, customerID, at)
 }
 
-// GetBalanceAfterDraws is GetSpendableBalance less what the customer's invoices
-// still have to draw (domain.CustomerDrawsPendingSQL). Between a period's close
-// and its draw the period's usage is billed and its credit still in the
-// balance. One statement, so both are of one instant. A currency may be below
-// zero.
-func (s *PostgresStore) GetBalanceAfterDraws(ctx context.Context, tenantID, customerID string, at time.Time) (map[string]int64, error) {
+// GetSpendableCredit is, per currency, GetSpendableBalance and what the
+// customer's invoices still have to draw (domain.CustomerDrawsPendingSQL).
+// Between a period's close and its draw the period's usage is billed and its
+// credit still in the balance. One statement, so both are of one instant. A
+// currency with a waiting invoice and no ledger entry has a zero balance.
+func (s *PostgresStore) GetSpendableCredit(ctx context.Context, tenantID, customerID string, at time.Time) (map[string]domain.SpendableCredit, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return nil, err
 	}
 	defer postgres.Rollback(tx)
-	return currencyCentsTx(ctx, tx, `
-		SELECT currency, SUM(cents)::bigint FROM (
-			SELECT * FROM (`+spendableSQL+`) spendable (currency, cents)
+	rows, err := tx.QueryContext(ctx, `
+		SELECT currency, SUM(spendable)::bigint, SUM(waiting)::bigint FROM (
+			SELECT currency, cents, 0 FROM (`+spendableSQL+`) spendable (currency, cents)
 			UNION ALL
-			SELECT UPPER(i.currency), -i.amount_due_cents
+			SELECT UPPER(i.currency), 0, i.amount_due_cents
 			  FROM `+domain.CustomerDrawsPendingSQL("$1::text", "$2::text")+`
-		) x GROUP BY currency`, tenantID, customerID, at)
+		) x (currency, spendable, waiting) GROUP BY currency`, tenantID, customerID, at)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]domain.SpendableCredit{}
+	for rows.Next() {
+		var c string
+		var sc domain.SpendableCredit
+		if err := rows.Scan(&c, &sc.BalanceCents, &sc.WaitingForCreditCents); err != nil {
+			return nil, err
+		}
+		out[c] = sc
+	}
+	return out, rows.Err()
 }
 
 // spendableSQL: see GetSpendableBalance. $1 is the tenant, $2 the customer, $3

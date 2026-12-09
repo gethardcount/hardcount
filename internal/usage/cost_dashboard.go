@@ -123,16 +123,18 @@ type CostDashboardProjection struct {
 // UnbilledUsageCents, never below zero.
 //
 // UnbilledUsageCents is NOT projected_total_cents: the projection sums
-// every currency, and unbilled usage is one currency's. The three live
+// every currency, and unbilled usage is one currency's. The five live
 // fields come from CostDashboardLiveBalance (issue #1019), so the block adds
-// up on its own: estimated = max(balance - unbilled, 0).
+// up on its own: estimated - past zero = balance - waiting - unbilled.
 type CostDashboardCredits struct {
 	Currency                  string `json:"currency"`
 	BalanceCents              int64  `json:"balance_cents"`
 	CommitRemainingCents      int64  `json:"commit_remaining_cents"`
 	PromotionalRemainingCents int64  `json:"promotional_remaining_cents"`
+	WaitingForCreditCents     int64  `json:"waiting_for_credit_cents"`
 	UnbilledUsageCents        int64  `json:"unbilled_usage_cents"`
 	EstimatedRemainingCents   int64  `json:"estimated_remaining_cents"`
+	PastZeroCents             int64  `json:"past_zero_cents"`
 }
 
 type CostDashboardPeriod struct {
@@ -194,8 +196,10 @@ func mergeCredits(summary []CostDashboardCredits, live domain.CreditLiveBalance)
 	for _, l := range live.Balances {
 		e := entry(l.Currency)
 		e.BalanceCents = l.BalanceCents
+		e.WaitingForCreditCents = l.WaitingForCreditCents
 		e.UnbilledUsageCents = l.UnbilledUsageCents
 		e.EstimatedRemainingCents = l.EstimatedRemainingCents
+		e.PastZeroCents = l.PastZeroCents
 	}
 	out := make([]CostDashboardCredits, 0, len(byCurrency))
 	for _, e := range byCurrency {
@@ -259,7 +263,7 @@ func (a *CostDashboardAssembler) GetByToken(ctx context.Context, token string) (
 	if err != nil {
 		return nil, fmt.Errorf("read live credit balance: %w", err)
 	}
-	// One read supplies the three live figures of each currency, so each
+	// One read supplies the five live figures of each currency, so each
 	// entry is consistent with itself.
 	credits := mergeCredits(summary, live)
 

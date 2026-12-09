@@ -98,21 +98,21 @@ func TestCostDashboard_CarriesCreditBalance(t *testing.T) {
 }
 
 // TestCostDashboard_LiveFiguresComeFromTheLiveRead pins issue #1019: the
-// page's balance, unbilled usage and estimated remaining are the live read's
-// own three numbers, passed through untouched. The assembler must not derive
+// page's balance, waiting for credit, unbilled usage, estimated remaining and
+// past zero are the live read's own five numbers, passed through untouched. The assembler must not derive
 // an estimate itself (it used to subtract projected_total_cents, which is a
 // different quantity), or the page and GET /v1/credits/balance/{id}/live
 // could disagree.
 func TestCostDashboard_LiveFiguresComeFromTheLiveRead(t *testing.T) {
 	lookup := fakeTokenLookup{cust: domain.Customer{ID: "hc_cus_1", TenantID: "hc_ten_1", Livemode: false}}
 
-	t.Run("the three live fields are the live read's", func(t *testing.T) {
+	t.Run("the five live fields are the live read's", func(t *testing.T) {
 		// The credit summary's own balance (9999) is stale on purpose: the
 		// block must be consistent with itself, so the live read's wins.
 		credits := &fakeCredits{summary: []CostDashboardCredits{{Currency: "USD", BalanceCents: 9999, CommitRemainingCents: 5000}}}
 		live := &fakeLive{live: domain.CreditLiveBalance{Balances: []domain.CreditLiveCurrency{
-			{Currency: "EUR", BalanceCents: 0, UnbilledUsageCents: 700, EstimatedRemainingCents: 0},
-			{Currency: "USD", BalanceCents: 4000, UnbilledUsageCents: 1000, EstimatedRemainingCents: 3000},
+			{Currency: "EUR", BalanceCents: 0, UnbilledUsageCents: 700, EstimatedRemainingCents: 0, PastZeroCents: 700},
+			{Currency: "USD", BalanceCents: 4000, WaitingForCreditCents: 500, UnbilledUsageCents: 1000, EstimatedRemainingCents: 2500},
 		}}}
 		a := NewCostDashboardAssembler(lookup, usageViewForTest(), &recordingLister{}, credits)
 		a.SetLiveBalanceReader(live)
@@ -127,12 +127,12 @@ func TestCostDashboard_LiveFiguresComeFromTheLiveRead(t *testing.T) {
 		if len(all) != 2 || all[0].Currency != "EUR" || all[1].Currency != "USD" {
 			t.Fatalf("credits = %+v, want EUR then USD", all)
 		}
-		if all[0].UnbilledUsageCents != 700 || all[0].BalanceCents != 0 {
-			t.Errorf("EUR = %+v, want unbilled 700 and no balance", all[0])
+		if all[0].UnbilledUsageCents != 700 || all[0].BalanceCents != 0 || all[0].PastZeroCents != 700 {
+			t.Errorf("EUR = %+v, want unbilled 700, no balance, 700 past zero", all[0])
 		}
 		c := all[1]
-		if c.BalanceCents != 4000 || c.UnbilledUsageCents != 1000 || c.EstimatedRemainingCents != 3000 {
-			t.Errorf("credits = %+v, want balance 4000, unbilled 1000, estimated 3000", c)
+		if c.BalanceCents != 4000 || c.WaitingForCreditCents != 500 || c.UnbilledUsageCents != 1000 || c.EstimatedRemainingCents != 2500 {
+			t.Errorf("credits = %+v, want balance 4000, waiting 500, unbilled 1000, estimated 2500", c)
 		}
 		if c.CommitRemainingCents != 5000 {
 			t.Errorf("commit remaining = %d, want 5000 from the credit summary", c.CommitRemainingCents)

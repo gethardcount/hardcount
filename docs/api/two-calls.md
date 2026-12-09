@@ -53,10 +53,14 @@ these four variables.
 A line for the event, then one line for each currency the customer has
 credit or unbilled usage in. In that line:
 
-- `estimated_remaining_cents` is the credit left: the balance minus the
-  usage not invoiced yet, and never below 0;
+- `estimated_remaining_cents` is the credit left: the balance minus what
+  invoices still have to draw and the usage not invoiced yet, and never
+  below 0;
 - `balance_cents` is the credit balance;
 - `unbilled_usage_cents` is the usage not invoiced yet.
+
+The read also returns `waiting_for_credit_cents`, what invoices still have
+to draw, and `past_zero_cents`, how far past zero the customer has gone.
 
 Amounts are in the currency's smallest unit, such as cents. A retry also
 prints a line, such as `429 rate_limited: retrying in 1 s`, to standard

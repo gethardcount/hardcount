@@ -67,7 +67,7 @@ func (w *world) InvoicedCredit(ctx context.Context, _, _ string) (domain.CreditL
 		onRead()
 	}
 	w.mu.Unlock()
-	return domain.CreditLiveCurrency{Currency: "USD", EstimatedRemainingCents: remaining}, true, err
+	return domain.CreditLiveCurrency{Currency: "USD", EstimatedRemainingCents: max(remaining, 0), PastZeroCents: max(-remaining, 0)}, true, err
 }
 
 // set changes the world, and marks acme's ledger as changed.
@@ -120,6 +120,7 @@ func TestAsk_Reasons(t *testing.T) {
 	}{
 		{"credit left", "acme", 1, nil, true, CreditLeft},
 		{"used up", "acme", 0, nil, false, CreditUsedUp},
+		{"past zero", "acme", -58, nil, false, CreditUsedUp},
 		{"spaces around the ID", " acme ", 1, nil, true, CreditLeft},
 		{"no subscription", "acme", 100, func(m *Marks) { m.Subscriptions = "" }, false, NoPlan},
 		{"not gated, at zero", "acme", 0, func(m *Marks) { m.Gated = false }, true, NotGated},
@@ -143,8 +144,11 @@ func TestAsk_Reasons(t *testing.T) {
 				if d.Serve != tc.serve || d.Reason != tc.reason || (w.figures == 1) != hasFigure || d.AskAgainSeconds != 5 {
 					t.Errorf("%+v after %d figure reads, want serve=%v %s, a figure read: %v, again in 5 s", d, w.figures, tc.serve, tc.reason, hasFigure)
 				}
-				if (d.Currency != nil) != hasFigure || (d.EstimatedRemainingCents != nil) != hasFigure || (d.AgeSeconds != nil) != hasFigure || (d.ComputedAt != nil) != hasFigure {
+				if (d.Currency != nil) != hasFigure || (d.EstimatedRemainingCents != nil) != hasFigure || (d.PastZeroCents != nil) != hasFigure || (d.AgeSeconds != nil) != hasFigure || (d.ComputedAt != nil) != hasFigure {
 					t.Errorf("figure fields %+v, want them set: %v", d, hasFigure)
+				}
+				if hasFigure && (*d.EstimatedRemainingCents != max(tc.remaining, 0) || *d.PastZeroCents != max(-tc.remaining, 0)) {
+					t.Errorf("figure %d left, %d past zero, want %d", *d.EstimatedRemainingCents, *d.PastZeroCents, tc.remaining)
 				}
 				impossible := tc.reason == NoCustomer || tc.reason == UnknownCustomer && tc.externalID != "nobody"
 				if (w.lookups == 0) != impossible {

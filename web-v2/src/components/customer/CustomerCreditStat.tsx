@@ -4,10 +4,10 @@ import { cn } from '@/lib/utils'
 import { useCustomerCreditFigure } from '@/hooks/useCustomerCreditFigure'
 import { Button } from '@/components/ui/button'
 
-// CustomerCreditStat is the customer page's top credit figure: what is left
-// after this period's usage, with the balance and the usage not invoiced yet
-// beside it (lib/liveCredit). One figure per currency, never added together;
-// a customer with no credit and no usage reads zero in its billing currency.
+// CustomerCreditStat is the customer page's top credit figure: what is left,
+// with its parts and how far past zero beside it (lib/liveCredit). One figure
+// per currency, never added together; a customer with no credit and no usage
+// reads zero in its billing currency.
 // No zero fallback for a failed read: a dash with Retry.
 export function CustomerCreditStat({ customerId, zeroCurrency }: { customerId: string; zeroCurrency?: string }) {
   const { figure, live, settled } = useCustomerCreditFigure(customerId)
@@ -37,6 +37,9 @@ export function CustomerCreditStat({ customerId, zeroCurrency }: { customerId: s
       {/* The parts, when there is one currency; the Credits section has them for each. */}
       {figure?.figures.length === 1 && figure.figures[0].line && (
         <p className="text-xs text-muted-foreground mt-0.5">{figure.figures[0].line}</p>
+      )}
+      {figure?.figures.length === 1 && figure.figures[0].pastZero && (
+        <p className="text-xs text-warning-foreground mt-0.5">{figure.figures[0].pastZero}</p>
       )}
     </>
   )

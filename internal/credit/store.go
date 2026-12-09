@@ -49,9 +49,9 @@ type Store interface {
 	// grants already past their expiry at `at` that the expiry sweep has not
 	// written off: the amount a draw at that instant could use.
 	GetSpendableBalance(ctx context.Context, tenantID, customerID string, at time.Time) (map[string]int64, error)
-	// GetBalanceAfterDraws is GetSpendableBalance less what the customer's
-	// invoices still have to draw.
-	GetBalanceAfterDraws(ctx context.Context, tenantID, customerID string, at time.Time) (map[string]int64, error)
+	// GetSpendableCredit is, per currency, GetSpendableBalance and what the
+	// customer's invoices still have to draw from it.
+	GetSpendableCredit(ctx context.Context, tenantID, customerID string, at time.Time) (map[string]domain.SpendableCredit, error)
 	// GetSpendableBalanceTx is GetSpendableBalance on the caller's tx.
 	GetSpendableBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string, at time.Time) (map[string]int64, error)
 	// ListBalances returns one page of the (customer, currency) balances the

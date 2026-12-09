@@ -3003,18 +3003,20 @@ components:
         balances:
           - currency: USD
             balance_cents: 5000
+            waiting_for_credit_cents: 0
             unbilled_usage_cents: 2400
             estimated_remaining_cents: 2600
+            past_zero_cents: 0
         computed_at: "2026-10-20T12:00:00Z"
 
     GateDecision:
       type: object
       description: |
         Whether to serve a customer, from `GET /v1/gate`. `currency`,
-        `estimated_remaining_cents`, `computed_at` and `age_seconds` are null
-        when no figure was read: every reason but `credit_left` and
-        `credit_used_up`.
-      required: [serve, reason, external_customer_id, currency, estimated_remaining_cents, computed_at, age_seconds, ask_again_seconds]
+        `estimated_remaining_cents`, `past_zero_cents`, `computed_at` and
+        `age_seconds` are null when no figure was read: every reason but
+        `credit_left` and `credit_used_up`.
+      required: [serve, reason, external_customer_id, currency, estimated_remaining_cents, past_zero_cents, computed_at, age_seconds, ask_again_seconds]
       properties:
         serve:
           type: boolean
@@ -3042,8 +3044,17 @@ components:
           nullable: true
           description: |
             What is left of the customer's credit, in the currency's minor
-            unit (cents for USD), never below zero. A customer invoiced in
-            several currencies gets the one with the least left.
+            unit (cents for USD), never below zero: the same figure as
+            `estimated_remaining_cents` in
+            `GET /v1/credits/balance/{customer_id}/live`.
+        past_zero_cents:
+          type: integer
+          format: int64
+          nullable: true
+          description: |
+            How far past zero the customer has gone, in the currency's minor
+            unit. Their next credit purchase pays it first. At most one of
+            this and `estimated_remaining_cents` is above zero.
         computed_at:
           type: string
           format: date-time
@@ -3064,6 +3075,7 @@ components:
         external_customer_id: acme-42
         currency: USD
         estimated_remaining_cents: 0
+        past_zero_cents: 58
         computed_at: "2026-10-20T12:00:00Z"
         age_seconds: 3
         ask_again_seconds: 5
@@ -3075,11 +3087,15 @@ components:
         USD). `balance_cents` is the credit the customer can spend in it:
         the settled ledger balance, which moves only when an invoice, grant,
         adjustment or expiry is written, less any grant that is past its
-        expiry date and not yet written off. `unbilled_usage_cents` is the
-        usage of the current period that no invoice has billed yet and that
-        will be invoiced in this currency. `estimated_remaining_cents` is
-        the first minus the second, never below zero.
-      required: [currency, balance_cents, unbilled_usage_cents, estimated_remaining_cents]
+        expiry date and not yet written off. `waiting_for_credit_cents` is
+        what the customer's usage invoices still have to draw from it.
+        `unbilled_usage_cents` is the usage of the current period that no
+        invoice has billed yet and that will be invoiced in this currency.
+        What is left is the balance less the other two: above zero it is
+        `estimated_remaining_cents`, below zero `past_zero_cents`, and the
+        other is 0. So `estimated_remaining_cents` − `past_zero_cents` =
+        `balance_cents` − `waiting_for_credit_cents` − `unbilled_usage_cents`.
+      required: [currency, balance_cents, waiting_for_credit_cents, unbilled_usage_cents, estimated_remaining_cents, past_zero_cents]
       properties:
         currency:
           type: string
@@ -3092,6 +3108,14 @@ components:
             grant past its expiry date that the hourly expiry run has not
             written off yet (an invoice cannot draw on such a grant), in the
             currency's minor unit. Can be negative.
+        waiting_for_credit_cents:
+          type: integer
+          format: int64
+          description: >
+            What the customer's usage invoices already issued still have to
+            draw from their credit, in the currency's minor unit. It stays in
+            `balance_cents` until the billing run draws it, at most an hour
+            later.
         unbilled_usage_cents:
           type: integer
           format: int64
@@ -3104,14 +3128,23 @@ components:
           type: integer
           format: int64
           description: >
-            `balance_cents` minus `unbilled_usage_cents`, floored at zero, in
-            the currency's minor unit. To see how far past zero a customer
-            is, subtract the two parts yourself.
+            `balance_cents` minus `waiting_for_credit_cents` and
+            `unbilled_usage_cents`, never below zero, in the currency's minor
+            unit. `GET /v1/gate` gives the same figure.
+        past_zero_cents:
+          type: integer
+          format: int64
+          description: >
+            How far past zero the customer has gone, in the currency's minor
+            unit: the other two parts less `balance_cents`, when that is above
+            zero, else 0. Their next credit purchase pays it first.
       example:
         currency: USD
         balance_cents: 5000
+        waiting_for_credit_cents: 0
         unbilled_usage_cents: 2400
         estimated_remaining_cents: 2600
+        past_zero_cents: 0
 
     RecipeOverride:
       type: object
@@ -10847,17 +10880,20 @@ paths:
                       ordered by currency. `balance_cents` is the ledger
                       balance in that currency, less any grant past its expiry
                       date that is not yet written off: credit is drawn down
-                      when an invoice is issued, so it does not move with
-                      usage. `unbilled_usage_cents` is the usage no invoice
-                      has billed yet that will be invoiced in that currency,
-                      and `estimated_remaining_cents` is the balance minus
-                      that, never below zero. These three are the same figures
-                      `GET /v1/credits/balance/{customer_id}/live` returns.
-                      It is an estimate: tax and unpaid invoices are not
+                      when an invoice draws it, so it does not move with
+                      usage. `waiting_for_credit_cents` is what usage invoices
+                      still have to draw from it, and `unbilled_usage_cents`
+                      the usage no invoice has billed yet that will be
+                      invoiced in that currency. What is left is the balance
+                      less those two: above zero `estimated_remaining_cents`,
+                      below zero `past_zero_cents`. These five are the same
+                      figures `GET /v1/credits/balance/{customer_id}/live`
+                      returns. It is an estimate: tax, and what a hand-made
+                      invoice not collected yet will draw, are not
                       subtracted.
                     items:
                       type: object
-                      required: [currency, balance_cents, unbilled_usage_cents, commit_remaining_cents, promotional_remaining_cents, estimated_remaining_cents]
+                      required: [currency, balance_cents, waiting_for_credit_cents, unbilled_usage_cents, commit_remaining_cents, promotional_remaining_cents, estimated_remaining_cents, past_zero_cents]
                       properties:
                         currency:
                           type: string
@@ -10868,6 +10904,10 @@ paths:
                           description: |
                             The credit balance in this currency, in its minor
                             unit (cents for USD).
+                        waiting_for_credit_cents:
+                          type: integer
+                          format: int64
+                          description: What usage invoices still have to draw from the balance, in minor units.
                         unbilled_usage_cents:
                           type: integer
                           format: int64
@@ -10886,8 +10926,14 @@ paths:
                           type: integer
                           format: int64
                           description: |
-                            The balance minus unbilled usage, never below
-                            zero, in minor units.
+                            The balance minus what waits for credit and the
+                            unbilled usage, never below zero, in minor units.
+                        past_zero_cents:
+                          type: integer
+                          format: int64
+                          description: |
+                            How far past zero the customer has gone, in minor
+                            units. Their next credit purchase pays it first.
               example:
                 customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
                 tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
@@ -10920,10 +10966,12 @@ paths:
                 credits:
                   - currency: USD
                     balance_cents: 5000
+                    waiting_for_credit_cents: 0
                     unbilled_usage_cents: 3750
                     commit_remaining_cents: 0
                     promotional_remaining_cents: 5000
                     estimated_remaining_cents: 1250
+                    past_zero_cents: 0
         "401":
           description: |
             The token has the wrong prefix or matches no customer. Rotate the
@@ -21088,8 +21136,9 @@ paths:
       operationId: getLiveCreditBalance
       description: |
         How much credit the customer has left right now, per currency: the
-        settled balance less the usage no invoice has billed yet in that
-        currency. Use it to decide in your
+        settled balance less what their usage invoices still have to draw and
+        the usage no invoice has billed yet in that currency. It is the
+        figure `GET /v1/gate` gives, with its parts. Use it to decide in your
         own code whether to keep serving a prepaid customer; Hardcount records
         usage and never refuses it.
 
@@ -21100,8 +21149,8 @@ paths:
         `GET /v1/gate`, which holds its answers. A top-up shows on the next
         read.
 
-        Not included, so the figure can read high: tax and amounts due on
-        unpaid invoices. A usage-only key
+        Not included, so the figure can read high: tax, and what a hand-made
+        invoice not collected yet will draw. A usage-only key
         (`hc_ingest_…`) or a secret key can call it.
       parameters:
         - name: customer_id
@@ -21122,8 +21171,10 @@ paths:
                 balances:
                   - currency: USD
                     balance_cents: 5000
+                    waiting_for_credit_cents: 0
                     unbilled_usage_cents: 2400
                     estimated_remaining_cents: 2600
+                    past_zero_cents: 0
                 computed_at: "2026-10-20T12:00:00Z"
         "401":
           $ref: "#/components/responses/Unauthorized"
@@ -21155,8 +21206,8 @@ paths:
 
         Every customer answers `200` with a reason, also an unknown one. The
         figure is what is left of the customer's credit, in the currency they
-        are invoiced in: the live credit balance, less what their issued
-        invoices still have to draw.
+        are invoiced in: the live credit balance's `estimated_remaining_cents`,
+        with `past_zero_cents` beside it.
 
         Hardcount holds each customer's last figure in memory. An ask gets it
         at once while nothing it depends on changed: the customer's credit,
@@ -21195,6 +21246,7 @@ paths:
                 external_customer_id: acme-42
                 currency: USD
                 estimated_remaining_cents: 0
+                past_zero_cents: 58
                 computed_at: "2026-10-20T12:00:00Z"
                 age_seconds: 3
                 ask_again_seconds: 5

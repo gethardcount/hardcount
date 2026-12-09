@@ -54,7 +54,7 @@ func TestGetLiveBalance_ReturnsThePartsAndTheResult(t *testing.T) {
 	h := liveHandler(&liveStub{live: domain.CreditLiveBalance{
 		Balances: []domain.CreditLiveCurrency{
 			{Currency: "EUR", BalanceCents: 500, UnbilledUsageCents: 0, EstimatedRemainingCents: 500},
-			{Currency: "USD", BalanceCents: 4000, UnbilledUsageCents: 1000, EstimatedRemainingCents: 3000},
+			{Currency: "USD", BalanceCents: 4000, WaitingForCreditCents: 500, UnbilledUsageCents: 1000, EstimatedRemainingCents: 2500},
 		},
 		ComputedAt: at,
 	}})
@@ -64,7 +64,7 @@ func TestGetLiveBalance_ReturnsThePartsAndTheResult(t *testing.T) {
 		t.Fatalf("got %d, want 200; body=%s", rr.Code, rr.Body.String())
 	}
 	// Decoded into maps so the test pins the wire names, and that nothing
-	// beyond the documented fields is sent: three at the top, four per
+	// beyond the documented fields is sent: three at the top, six per
 	// currency (ADR-129).
 	var body map[string]any
 	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
@@ -80,8 +80,10 @@ func TestGetLiveBalance_ReturnsThePartsAndTheResult(t *testing.T) {
 	want := map[string]any{
 		"currency":                  "USD",
 		"balance_cents":             float64(4000),
+		"waiting_for_credit_cents":  float64(500),
 		"unbilled_usage_cents":      float64(1000),
-		"estimated_remaining_cents": float64(3000),
+		"estimated_remaining_cents": float64(2500),
+		"past_zero_cents":           float64(0),
 	}
 	usd, _ := balances[1].(map[string]any)
 	if len(usd) != len(want) {

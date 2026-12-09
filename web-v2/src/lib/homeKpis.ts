@@ -8,7 +8,7 @@ import { amountsByCurrencyText, formatCents, type CurrencyAmount } from './money
 // creditBalanceByCurrency (internal/analytics/overview.go): the sum of the
 // credit ledger, per currency.
 export const CREDIT_HELD_DEFINITION =
-  'Credit your customers hold in each currency, before usage not invoiced yet.'
+  'Credit your customers hold in each currency, before invoices waiting for credit and usage not invoiced yet.'
 
 // creditSoldByCurrency (internal/analytics/overview.go): the credit the
 // top-ups paid in the period granted, which a discount makes more than the

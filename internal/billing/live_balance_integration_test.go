@@ -336,17 +336,14 @@ func TestLiveBalance_ExpiredGrantNotYetSwept_NotSpendable(t *testing.T) {
 	}
 }
 
-// The estimate never goes below zero; the parts show how far past it the
+// The estimate never goes below zero; past zero says how far beyond it the
 // customer is.
-func TestLiveBalance_FlooredAtZero_PartsShowTheOverage(t *testing.T) {
+func TestLiveBalance_FlooredAtZero_PastZeroShowsTheOverage(t *testing.T) {
 	lf := newLiveFixture(t, "Live Balance Floor", 1000)
 	lf.ingestUsage(t, lf.ctx, 25, 100) // $25.00 of usage against $10.00 of credit
 
-	if got := lf.estimated(t); got != 0 {
-		t.Errorf("estimated remaining = %d, want 0", got)
-	}
-	if live := lf.live(t); live.BalanceCents != 1000 || live.UnbilledUsageCents != 2500 {
-		t.Errorf("parts = balance %d, unbilled %d; want 1000 and 2500", live.BalanceCents, live.UnbilledUsageCents)
+	if live := lf.live(t); live.EstimatedRemainingCents != 0 || live.PastZeroCents != 1500 || live.BalanceCents != 1000 || live.UnbilledUsageCents != 2500 {
+		t.Errorf("live = %+v; want 0 left, 1500 past zero, from 1000 of balance and 2500 of usage", live)
 	}
 }
 
@@ -402,8 +399,8 @@ type duringRead struct {
 	fn func()
 }
 
-func (d *duringRead) BalanceAfterDraws(ctx context.Context, tenantID, customerID string) (map[string]int64, error) {
-	balances, err := d.Service.BalanceAfterDraws(ctx, tenantID, customerID)
+func (d *duringRead) SpendableCredit(ctx context.Context, tenantID, customerID string) (map[string]domain.SpendableCredit, error) {
+	balances, err := d.Service.SpendableCredit(ctx, tenantID, customerID)
 	if fn := d.fn; fn != nil {
 		d.fn = nil
 		fn()

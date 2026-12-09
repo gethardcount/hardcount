@@ -20,6 +20,8 @@ export type GetPublicCostDashboard200CreditsItem = {
      * unit (cents for USD).
      */
   balance_cents: number;
+  /** What usage invoices still have to draw from the balance, in minor units. */
+  waiting_for_credit_cents: number;
   /** Usage no invoice has billed yet, in minor units. */
   unbilled_usage_cents: number;
   /**
@@ -30,8 +32,13 @@ export type GetPublicCostDashboard200CreditsItem = {
   /** What is left of promotional credit, in minor units. */
   promotional_remaining_cents: number;
   /**
-     * The balance minus unbilled usage, never below
-     * zero, in minor units.
+     * The balance minus what waits for credit and the
+     * unbilled usage, never below zero, in minor units.
      */
   estimated_remaining_cents: number;
+  /**
+     * How far past zero the customer has gone, in minor
+     * units. Their next credit purchase pays it first.
+     */
+  past_zero_cents: number;
 };
