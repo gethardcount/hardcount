@@ -153,7 +153,8 @@ The settled balance changes only when an invoice, grant, adjustment or
 expiry is written. Usage not invoiced yet does not lower it. To know what a
 customer can still spend right now, read the live balance:
 `GET /v1/credits/balance/{customer_id}/live`. It subtracts the period's
-usage not yet invoiced.
+usage not yet invoiced and what usage invoices still have to draw, and says
+how far past zero the customer has gone. The gate gives the same figure.
 
 To stop serving a customer whose credit has run out, see
 [Stop usage when credit runs out](../stop-usage-when-credit-runs-out.md).

@@ -51,6 +51,7 @@ curl -s -G "$HARDCOUNT/v1/gate" --data-urlencode "external_customer_id=acme-1" \
   "external_customer_id": "acme-1",
   "currency": "USD",
   "estimated_remaining_cents": 0,
+  "past_zero_cents": 58,
   "computed_at": "2026-12-01T09:30:00Z",
   "age_seconds": 3,
   "ask_again_seconds": 2
@@ -108,7 +109,8 @@ their last answer until it is 5 minutes old, also when it says serve.
 
 Usage past the balance is invoiced when the period closes. No card is charged for
 it: the invoice stays due, the gate counts its amount due against the credit, and
-the customer's next credit purchase pays it.
+the customer's next credit purchase pays it. `past_zero_cents` says how far past
+zero the customer has gone.
 
 ### When there is no answer
 
@@ -174,8 +176,10 @@ The read answers:
     {
       "currency": "USD",
       "balance_cents": 4000,
+      "waiting_for_credit_cents": 0,
       "unbilled_usage_cents": 1000,
-      "estimated_remaining_cents": 3000
+      "estimated_remaining_cents": 3000,
+      "past_zero_cents": 0
     }
   ],
   "computed_at": "2026-10-13T09:30:00Z"
@@ -183,15 +187,18 @@ The read answers:
 ```
 
 `balances` has one entry per currency: each currency the customer holds
-credit in, and the currency their active subscription will invoice usage in.
+credit in, each currency a usage invoice waits for credit in, and the currency
+their active subscription will invoice usage in.
 No entry in the customer's currency means no credit in it.
 
 | Field | Meaning |
 |---|---|
 | `currency` | The currency of the entry. |
-| `balance_cents` | The credit the customer can spend now in this currency: what is left after every invoice issued so far. A grant that is past its expiry date is not counted. |
+| `balance_cents` | The credit the customer can spend now in this currency: the ledger balance, which moves when an invoice draws on it. A grant that is past its expiry date is not counted. |
+| `waiting_for_credit_cents` | What the customer's usage invoices, draft or issued, still have to draw. The billing run draws it from the balance, or from credit added later when the balance does not cover it. |
 | `unbilled_usage_cents` | What the usage of the current period will cost when it is invoiced in this currency. |
-| `estimated_remaining_cents` | The first minus the second, never below zero. Gate on this. |
+| `estimated_remaining_cents` | The balance minus the two above it, never below zero. Gate on this. It is the gate's figure. |
+| `past_zero_cents` | How far past zero the customer has gone: `waiting_for_credit_cents` plus `unbilled_usage_cents` less `balance_cents`, when that is above zero. Their next credit purchase pays it first. |
 | `computed_at` | When Hardcount worked the figures out. |
 
 Here the customer has $40.00 of credit and $10.00 of usage not invoiced
@@ -199,9 +206,9 @@ yet: 4,000 − 1,000 = 3,000 cents, so $30.00 is left.
 
 A customer ID that is not in your account and mode answers `404`.
 
-`estimated_remaining_cents` stops at zero. To see how far past zero a
-customer has gone, subtract `unbilled_usage_cents` from `balance_cents`
-yourself.
+At most one of `estimated_remaining_cents` and `past_zero_cents` is above
+zero: `estimated_remaining_cents` − `past_zero_cents` = `balance_cents` −
+`waiting_for_credit_cents` − `unbilled_usage_cents`.
 
 ### Poll it and cache it
 
@@ -375,11 +382,15 @@ customer again straight after a top-up and update your cache.
 
 ## What the figure includes
 
-The gate and the live balance use one figure, but for the two the gate corrects
-below.
+The gate and the live balance use one figure; the gate also reads it again when
+a period closes during the read (below).
 
 - Every credit grant, adjustment and expiry.
 - Every invoice that has already drawn on the credit.
+- Every usage invoice still to draw on it: a closed period's, or a cancel's.
+  So a customer with one of those unpaid, such as one their credit did not
+  cover, has nothing left after a top-up smaller than what it owes: that
+  invoice draws the credit first.
 - The metered usage of the current period, priced with the same rules the
   invoice will use.
 
@@ -398,12 +409,8 @@ has left, because these are not subtracted:
 - **Tax.** The invoice adds tax; the estimate does not. Credit pays the
   tax too, so with 10% tax, $30.00 of credit pays for about $27.27 of
   usage.
-- **Unpaid invoices.** An invoice that is issued but not yet settled can
-  still draw on the credit. The gate subtracts every usage invoice still to
-  draw: a closed period's, or a cancel's. So a customer with one of those
-  unpaid, such as one their credit did not cover, is refused after a top-up
-  smaller than what it owes: that invoice draws the credit first. An invoice
-  you make is not subtracted, by the gate or here.
+- **An invoice you make, not collected yet.** Its collection can draw on the
+  credit first.
 - **Usage sent after a period has ended and before Hardcount has closed it.**
   Hardcount closes a period on the first billing run after
   `INVOICE_GRACE_PERIOD` has passed, so this gap lasts 1 to 2 hours by
@@ -426,7 +433,7 @@ It can read lower than the truth in two cases:
   credit that expired after the period ended, although that period's
   invoice still draws on that credit
   ([why](adr/071-credit-expiry-retires-the-block.md)).
-- **In the gate, the same after the close,** until that invoice has drawn: it is
+- **The same after the close,** until that invoice has drawn: it is
   subtracted, and the expired credit it draws on is not counted.
 
 Usage sent for a customer who has no active subscription is recorded but not
@@ -446,7 +453,7 @@ reminders, and the gate to decide whether to serve
 ## The same figure on the public cost page
 
 The public cost dashboard, `GET /v1/public/cost-dashboard/{token}`, returns
-the live balance's three numbers for each currency in its `credits` array.
+the live balance's five numbers for each currency in its `credits` array.
 
 **Next:** how credit is granted, used and expired: [Credits](concepts/credits.md).
 Remind customers to top up with the [credit webhooks](webhooks.md#credit-datacredit_balance).

@@ -220,7 +220,7 @@ could not be billed.
 | `POST` | `/v1/credits/grant` | Give a customer prepaid credit in one currency. It pays only invoices in that currency |
 | `GET` | `/v1/credits/balance/{customer_id}` | The settled balance, one per currency: changes when an invoice, grant, adjustment or expiry is written |
 | `GET` | `/v1/gate` | Whether to serve a customer, by your own ID: the read a gateway makes before a call |
-| `GET` | `/v1/credits/balance/{customer_id}/live` | The balance you can spend now, per currency: settled, without expired grants, minus usage not yet invoiced. Poll it and cache it. |
+| `GET` | `/v1/credits/balance/{customer_id}/live` | The balance you can spend now, per currency: settled, without expired grants, minus what usage invoices still have to draw and usage not yet invoiced. The gate's figure, with its parts. Poll it and cache it. |
 
 To stop serving a customer when credit runs out, ask the gate. See
 [Stop usage when credit runs out](stop-usage-when-credit-runs-out.md).

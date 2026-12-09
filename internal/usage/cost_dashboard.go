@@ -117,22 +117,24 @@ type CostDashboardProjection struct {
 // CostDashboardCredits is the customer's credit position in one currency
 // (issue #86, ADR-129). Amounts in two currencies are never added together.
 //
-// BalanceCents is the ledger balance: credit is drawn down when an invoice is
-// issued, so it does not move during a billing period. EstimatedRemainingCents
-// is the figure a "live balance" widget wants: the balance minus
-// UnbilledUsageCents, never below zero.
+// BalanceCents is the ledger balance: it moves when an invoice draws the
+// credit, not as usage arrives. EstimatedRemainingCents is the figure a "live
+// balance" widget wants: the balance less WaitingForCreditCents and
+// UnbilledUsageCents, never below zero, with PastZeroCents beside it.
 //
 // UnbilledUsageCents is NOT projected_total_cents: the projection sums
-// every currency, and unbilled usage is one currency's. The three live
+// every currency, and unbilled usage is one currency's. The five live
 // fields come from CostDashboardLiveBalance (issue #1019), so the block adds
-// up on its own: estimated = max(balance - unbilled, 0).
+// up on its own: estimated - past zero = balance - waiting - unbilled.
 type CostDashboardCredits struct {
 	Currency                  string `json:"currency"`
 	BalanceCents              int64  `json:"balance_cents"`
 	CommitRemainingCents      int64  `json:"commit_remaining_cents"`
 	PromotionalRemainingCents int64  `json:"promotional_remaining_cents"`
+	WaitingForCreditCents     int64  `json:"waiting_for_credit_cents"`
 	UnbilledUsageCents        int64  `json:"unbilled_usage_cents"`
 	EstimatedRemainingCents   int64  `json:"estimated_remaining_cents"`
+	PastZeroCents             int64  `json:"past_zero_cents"`
 }
 
 type CostDashboardPeriod struct {
@@ -174,8 +176,8 @@ type CostDashboardTotal struct {
 }
 
 // mergeCredits joins the ledger summary and the live figure by currency: the
-// balance, unbilled usage and estimate come from the live read, the
-// commit/promotional split from the summary. The result is ordered by
+// five live fields come from the live read, the commit/promotional split from
+// the summary. The result is ordered by
 // currency and is never nil.
 func mergeCredits(summary []CostDashboardCredits, live domain.CreditLiveBalance) []CostDashboardCredits {
 	byCurrency := map[string]*CostDashboardCredits{}
@@ -194,8 +196,10 @@ func mergeCredits(summary []CostDashboardCredits, live domain.CreditLiveBalance)
 	for _, l := range live.Balances {
 		e := entry(l.Currency)
 		e.BalanceCents = l.BalanceCents
+		e.WaitingForCreditCents = l.WaitingForCreditCents
 		e.UnbilledUsageCents = l.UnbilledUsageCents
 		e.EstimatedRemainingCents = l.EstimatedRemainingCents
+		e.PastZeroCents = l.PastZeroCents
 	}
 	out := make([]CostDashboardCredits, 0, len(byCurrency))
 	for _, e := range byCurrency {
@@ -259,7 +263,7 @@ func (a *CostDashboardAssembler) GetByToken(ctx context.Context, token string) (
 	if err != nil {
 		return nil, fmt.Errorf("read live credit balance: %w", err)
 	}
-	// One read supplies the three live figures of each currency, so each
+	// One read supplies the five live figures of each currency, so each
 	// entry is consistent with itself.
 	credits := mergeCredits(summary, live)
 

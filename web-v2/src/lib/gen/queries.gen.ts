@@ -11436,8 +11436,9 @@ export const getGetLiveCreditBalanceUrl = (customerId: string,) => {
 
 /**
  * How much credit the customer has left right now, per currency: the
- * settled balance less the usage no invoice has billed yet in that
- * currency. Use it to decide in your
+ * settled balance less what their usage invoices still have to draw and
+ * the usage no invoice has billed yet in that currency. It is the
+ * figure `GET /v1/gate` gives, with its parts. Use it to decide in your
  * own code whether to keep serving a prepaid customer; Hardcount records
  * usage and never refuses it.
  *
@@ -11448,8 +11449,8 @@ export const getGetLiveCreditBalanceUrl = (customerId: string,) => {
  * `GET /v1/gate`, which holds its answers. A top-up shows on the next
  * read.
  *
- * Not included, so the figure can read high: tax and amounts due on
- * unpaid invoices. A usage-only key
+ * Not included, so the figure can read high: tax, and what an invoice
+ * you make will draw when it is collected. A usage-only key
  * (`hc_ingest_…`) or a secret key can call it.
  * @summary Get a customer's live credit balance
  */
@@ -11564,8 +11565,8 @@ export const getAskGateUrl = (params?: AskGateParams,) => {
  *
  * Every customer answers `200` with a reason, also an unknown one. The
  * figure is what is left of the customer's credit, in the currency they
- * are invoiced in: the live credit balance, less what their issued
- * invoices still have to draw.
+ * are invoiced in: the live credit balance's `estimated_remaining_cents`,
+ * with `past_zero_cents` beside it.
  *
  * Hardcount holds each customer's last figure in memory. An ask gets it
  * at once while nothing it depends on changed: the customer's credit,

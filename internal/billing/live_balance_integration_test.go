@@ -150,7 +150,8 @@ func dashboardUSD(credits []usage.CostDashboardCredits) usage.CostDashboardCredi
 
 // estimated is the estimated remaining credit. It reads both surfaces and
 // fails unless the public dashboard's credits block carries the engine read's
-// numbers and they add up: estimated = max(balance - unbilled, 0).
+// five numbers and they add up: estimated - past zero = balance - waiting -
+// unbilled.
 func (lf *liveFixture) estimated(t *testing.T) int64 {
 	t.Helper()
 	got, err := lf.dashboard.GetByToken(lf.ctx, lf.token)
@@ -159,13 +160,13 @@ func (lf *liveFixture) estimated(t *testing.T) int64 {
 	}
 	c := dashboardUSD(got.(usage.CostDashboardProjection).Credits)
 	live := lf.live(t)
-	if c.EstimatedRemainingCents != live.EstimatedRemainingCents || c.BalanceCents != live.BalanceCents || c.UnbilledUsageCents != live.UnbilledUsageCents {
-		t.Errorf("the two surfaces disagree: dashboard balance/unbilled/estimated = %d/%d/%d, live read = %d/%d/%d",
-			c.BalanceCents, c.UnbilledUsageCents, c.EstimatedRemainingCents,
-			live.BalanceCents, live.UnbilledUsageCents, live.EstimatedRemainingCents)
+	page := domain.CreditLiveCurrency{Currency: "USD", BalanceCents: c.BalanceCents, WaitingForCreditCents: c.WaitingForCreditCents,
+		UnbilledUsageCents: c.UnbilledUsageCents, EstimatedRemainingCents: c.EstimatedRemainingCents, PastZeroCents: c.PastZeroCents}
+	if page != live {
+		t.Errorf("the two surfaces disagree: dashboard %+v, live read %+v", page, live)
 	}
-	if want := max(live.BalanceCents-live.UnbilledUsageCents, 0); live.EstimatedRemainingCents != want {
-		t.Errorf("estimated remaining = %d, want max(%d - %d, 0) = %d", live.EstimatedRemainingCents, live.BalanceCents, live.UnbilledUsageCents, want)
+	if live.EstimatedRemainingCents-live.PastZeroCents != live.BalanceCents-live.WaitingForCreditCents-live.UnbilledUsageCents || min(live.EstimatedRemainingCents, live.PastZeroCents) != 0 {
+		t.Errorf("live read %+v does not add up", live)
 	}
 	return c.EstimatedRemainingCents
 }
@@ -336,17 +337,14 @@ func TestLiveBalance_ExpiredGrantNotYetSwept_NotSpendable(t *testing.T) {
 	}
 }
 
-// The estimate never goes below zero; the parts show how far past it the
+// The estimate never goes below zero; past zero says how far beyond it the
 // customer is.
-func TestLiveBalance_FlooredAtZero_PartsShowTheOverage(t *testing.T) {
+func TestLiveBalance_FlooredAtZero_PastZeroShowsTheOverage(t *testing.T) {
 	lf := newLiveFixture(t, "Live Balance Floor", 1000)
 	lf.ingestUsage(t, lf.ctx, 25, 100) // $25.00 of usage against $10.00 of credit
 
-	if got := lf.estimated(t); got != 0 {
-		t.Errorf("estimated remaining = %d, want 0", got)
-	}
-	if live := lf.live(t); live.BalanceCents != 1000 || live.UnbilledUsageCents != 2500 {
-		t.Errorf("parts = balance %d, unbilled %d; want 1000 and 2500", live.BalanceCents, live.UnbilledUsageCents)
+	if live := lf.live(t); live.EstimatedRemainingCents != 0 || live.PastZeroCents != 1500 || live.BalanceCents != 1000 || live.UnbilledUsageCents != 2500 {
+		t.Errorf("live = %+v; want 0 left, 1500 past zero, from 1000 of balance and 2500 of usage", live)
 	}
 }
 
@@ -402,8 +400,8 @@ type duringRead struct {
 	fn func()
 }
 
-func (d *duringRead) BalanceAfterDraws(ctx context.Context, tenantID, customerID string) (map[string]int64, error) {
-	balances, err := d.Service.BalanceAfterDraws(ctx, tenantID, customerID)
+func (d *duringRead) SpendableCredit(ctx context.Context, tenantID, customerID string) (map[string]domain.SpendableCredit, error) {
+	balances, err := d.Service.SpendableCredit(ctx, tenantID, customerID)
 	if fn := d.fn; fn != nil {
 		d.fn = nil
 		fn()

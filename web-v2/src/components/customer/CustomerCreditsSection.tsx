@@ -18,8 +18,8 @@ import { CreditDialog } from '@/pages/Credits'
 import { SellCreditDialog } from '@/components/SellCreditDialog'
 
 // CustomerCreditsSection is the customer page's credit picture: the credit
-// left after this period's usage in each currency, with the balance and the
-// usage not invoiced yet (lib/liveCredit), and where the credit went
+// left in each currency, with its parts and how far past zero
+// (lib/liveCredit), and where the credit went
 // (granted, used by invoices, expired, taken back, deducted); every grant, including the finished ones behind a
 // toggle; the latest ledger entries; Sell credit (a top-up the customer
 // pays) and Grant credit (credit with no payment).
@@ -97,6 +97,7 @@ export function CustomerCreditsSection({ customer, currency, readOnly }: {
                   <div key={f.currency} className="min-w-0">
                     <p className="text-xl font-semibold tabular-nums">{formatCents(f.cents, f.currency)}</p>
                     {f.line && <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">{f.line}</p>}
+                    {f.pastZero && <p className="mt-0.5 text-xs text-warning-foreground tabular-nums">{f.pastZero}</p>}
                     {totals && <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">{totals}</p>}
                     {r && (r.commit_remaining_cents > 0 || r.promotional_remaining_cents > 0) && (
                       // Kind split of the balance: money-backed commit must not

@@ -8,7 +8,7 @@ import {
 } from '../src/lib/homeKpis.ts'
 
 test('each card says what it counts, in the words the server computes it with', () => {
-  assert.equal(CREDIT_HELD_DEFINITION, 'Credit your customers hold in each currency, before usage not invoiced yet.')
+  assert.equal(CREDIT_HELD_DEFINITION, 'Credit your customers hold in each currency, before invoices waiting for credit and usage not invoiced yet.')
   // A top-up sold at a discount grants more than was paid.
   assert.equal(CREDIT_SOLD_DEFINITION, 'Credit bought with top-ups paid in this period. A discounted top-up counts the credit it gave, not its price.')
   // Credit applied to an invoice is not counted again as a payment.

@@ -389,7 +389,7 @@ func TestExpireCredits_HoldsAGrantExpiringAtAPeriodInvoiceIssue(t *testing.T) {
 //
 // Fails before the fix: all three treated expires_at itself as expired.
 // Mutations: put `expires_at > $3` back in commitGrantStateSQL, or
-// `expires_at <= $3` back in GetSpendableBalance.
+// `expires_at <= $3` back in spendableSQL.
 func TestLivenessAtTheExpiryInstant_DrainSpendableExposureAgree(t *testing.T) {
 	db, ctx, tenantID, cust, store, svc, invoiceStore := expirySetup(t, "expiry_boundary_agree")
 	now := time.Now().UTC().Truncate(time.Microsecond)
@@ -402,11 +402,11 @@ func TestLivenessAtTheExpiryInstant_DrainSpendableExposureAgree(t *testing.T) {
 
 	spendable := func(at time.Time) int64 {
 		t.Helper()
-		v, err := store.GetSpendableBalance(ctx, tenantID, cust.ID, at)
+		v, err := store.GetSpendableCredit(ctx, tenantID, cust.ID, at)
 		if err != nil {
 			t.Fatalf("spendable at %v: %v", at, err)
 		}
-		return v["USD"]
+		return v["USD"].BalanceCents
 	}
 	drawable := func(at time.Time) int64 {
 		t.Helper()

@@ -212,8 +212,9 @@ follows.
   paid; its payment numbers it, issues it and adds the credit. Void it to
   withdraw it. [More](concepts/credits.md#prepaid-commits)
 - **live balance**: What a customer's credit is worth right now: the
-  balance, less the usage of the open period that no invoice has billed
-  yet, priced. [More](stop-usage-when-credit-runs-out.md#the-live-balance)
+  balance, less what usage invoices still have to draw and the usage of the
+  open period that no invoice has billed yet, priced. The gate gives the same
+  figure. [More](stop-usage-when-credit-runs-out.md#the-live-balance)
 - **gate**: The read your gateway makes before a call: whether to serve this
   customer, and why (`GET /v1/gate`).
   [More](stop-usage-when-credit-runs-out.md#ask-the-gate)

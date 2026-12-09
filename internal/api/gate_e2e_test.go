@@ -241,6 +241,88 @@ func TestGate_OnlyTheDrawsChange(t *testing.T) {
 	}
 }
 
+// liveParts is the customer's USD credit, part by part, as the live read and
+// the public cost page give it.
+type liveParts struct{ balance, waiting, unbilled, left, pastZero int64 }
+
+// oneFigure checks the rig's customer's USD credit on the live read and the
+// public cost page (token), part by part, and on the gate, which gives what is
+// left and past zero, or no figure when the customer has no plan. Each read is
+// at the instant given.
+func oneFigure(r *lagRig, token string) func(when string, at time.Time, want liveParts, plan bool) {
+	return func(when string, at time.Time, want liveParts, plan bool) {
+		r.t.Helper()
+		usd := func(list any) liveParts {
+			for _, e := range list.([]any) {
+				if m := e.(map[string]any); m["currency"] == "USD" {
+					c := func(k string) int64 { return int64(m[k].(float64)) }
+					return liveParts{c("balance_cents"), c("waiting_for_credit_cents"), c("unbilled_usage_cents"), c("estimated_remaining_cents"), c("past_zero_cents")}
+				}
+			}
+			return liveParts{}
+		}
+		live := usd(r.must(http.MethodGet, "/v1/credits/balance/"+r.custID+"/live", at, nil, http.StatusOK)["balances"])
+		page := usd(r.must(http.MethodGet, "/v1/public/cost-dashboard/"+token, at, nil, http.StatusOK)["credits"])
+		if live != want || page != want {
+			r.t.Errorf("%s: live %+v, page %+v, want %+v", when, live, page, want)
+		}
+		g := r.must(http.MethodGet, "/v1/gate?external_customer_id="+r.custExt, at, nil, http.StatusOK)
+		figure := fmt.Sprint(g["estimated_remaining_cents"], " ", g["past_zero_cents"])
+		if wantFigure := fmt.Sprint(want.left, " ", want.pastZero); plan && figure != wantFigure || !plan && (g["reason"] != "no_plan" || figure != "<nil> <nil>") {
+			r.t.Errorf("%s: the gate answered %v, want %s left and past zero, a plan: %v", when, g, wantFigure, plan)
+		}
+	}
+}
+
+// The live read and the public cost page give the gate's figure. The usage
+// invoice still to draw the credit comes off it, before and after a top-up,
+// until its collection draws the credit. Past zero is how far the customer has
+// gone beyond their credit.
+//
+// Mutation: leave the waiting invoice out of liveCurrency's sum, as the live
+// read did before, and all three say 4500 left after the top-up, not 2500.
+func TestGate_PageAndLiveGiveTheGatesFigure(t *testing.T) {
+	r := newLagRig(t)
+	token := r.must(http.MethodPost, "/v1/customers/"+r.custID+"/rotate-cost-dashboard-token", lagP0, nil, http.StatusOK)["token"].(string)
+	expect := oneFigure(r, token)
+	r.ingest(lagP0.AddDate(0, 0, 1), 2000)
+	closed := lagB.Add(2 * time.Hour)
+	if n := r.run(closed); n != 1 {
+		t.Fatalf("%d invoices at the close, want 1", n)
+	}
+	r.ingest(closed, 500)
+	at := closed.Add(time.Hour)
+	expect("the invoice waits for its 2000, with 500 of usage since", at, liveParts{waiting: 2000, unbilled: 500, pastZero: 2500}, true)
+
+	topup := r.must(http.MethodPost, "/v1/invoices", at, map[string]any{
+		"customer_id": r.custID,
+		"line_items":  []map[string]any{{"description": "Prepaid credit", "quantity": 1, "unit_amount_cents": 5000, "commit_granted_cents": 5000}},
+	}, http.StatusCreated)["id"].(string)
+	r.must(http.MethodPost, "/v1/invoices/"+topup+"/record-payment", at, map[string]any{"note": "Wire"}, http.StatusOK)
+	expect("a top-up of 5000", at, liveParts{balance: 5000, waiting: 2000, unbilled: 500, left: 2500}, true)
+
+	r.must(http.MethodPost, "/v1/invoices/"+r.invoices()[0].id+"/collect", at, nil, http.StatusOK)
+	expect("the invoice's collection drew its 2000", at, liveParts{balance: 3000, unbilled: 500, left: 2500}, true)
+}
+
+// With no plan the gate gives no figure, and the live read and the cost page
+// still take off the plan's invoice that waits for credit.
+func TestGate_NoPlanStillTakesOffTheWaitingInvoice(t *testing.T) {
+	r := newLagRig(t)
+	token := r.must(http.MethodPost, "/v1/customers/"+r.custID+"/rotate-cost-dashboard-token", lagP0, nil, http.StatusOK)["token"].(string)
+	expect := oneFigure(r, token)
+	r.ingest(lagP0.AddDate(0, 0, 1), 2000)
+	closed := lagB.Add(2 * time.Hour)
+	if n := r.run(closed); n != 1 {
+		t.Fatalf("%d invoices at the close, want 1", n)
+	}
+	r.cancelNow(closed)
+	expect("the plan ended with the invoice waiting", closed, liveParts{waiting: 2000, pastZero: 2000}, false)
+
+	r.must(http.MethodPost, "/v1/credits/grant", closed, map[string]any{"customer_id": r.custID, "currency": "USD", "amount_cents": 5000, "description": "prepaid"}, http.StatusCreated)
+	expect("credit granted", closed, liveParts{balance: 5000, waiting: 2000, left: 3000}, false)
+}
+
 // A price change from now (ADR-130 §4, amendment 2026-12-08) shows on the
 // next ask: it changes the subscription's mark, so the held figure is read
 // again. A write dates its version by the database's clock, so the version

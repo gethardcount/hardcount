@@ -152,15 +152,31 @@ type CreditLiveBalance struct {
 
 // CreditLiveCurrency is the live position in one currency. BalanceCents is
 // the credit that can be spent: the settled ledger balance, without any grant
-// past its expiry that the sweep has not written off yet. UnbilledUsageCents
-// is the usage of the current period or periods that no invoice has billed
-// yet and that will be invoiced in this currency. EstimatedRemainingCents is
-// the difference, floored at zero. The parts are returned beside the result,
-// so a caller can see how far past zero a customer is (BalanceCents -
-// UnbilledUsageCents), and so the arithmetic on a page adds up.
+// past its expiry that the sweep has not written off yet.
+// WaitingForCreditCents is what the customer's usage invoices still have to
+// draw from it. UnbilledUsageCents is the usage of the current period or
+// periods that no invoice has billed yet and that will be invoiced in this
+// currency. What is left is the balance less the other two: above zero it is
+// EstimatedRemainingCents; below zero PastZeroCents is how far below. The
+// other is 0. So
+//
+//	EstimatedRemainingCents - PastZeroCents = BalanceCents - WaitingForCreditCents - UnbilledUsageCents
+//
+// The parts are returned beside the result, so the arithmetic on a page adds up.
 type CreditLiveCurrency struct {
 	Currency                string `json:"currency"`
 	BalanceCents            int64  `json:"balance_cents"`
+	WaitingForCreditCents   int64  `json:"waiting_for_credit_cents"`
 	UnbilledUsageCents      int64  `json:"unbilled_usage_cents"`
 	EstimatedRemainingCents int64  `json:"estimated_remaining_cents"`
+	PastZeroCents           int64  `json:"past_zero_cents"`
+}
+
+// SpendableCredit is a customer's credit in one currency and the draws still
+// to come on it. BalanceCents is what a draw could use now: the ledger, less
+// any grant past its expiry that the sweep has not written off yet.
+// WaitingForCreditCents is what their usage invoices still have to draw.
+type SpendableCredit struct {
+	BalanceCents          int64
+	WaitingForCreditCents int64
 }

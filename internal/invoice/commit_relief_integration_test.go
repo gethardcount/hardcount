@@ -480,11 +480,11 @@ func TestCommitRelief_PendingDrawSaysTheWayOut(t *testing.T) {
 			row.custID = tc.pending(t)
 			topup := row.createTopup(t, ctx, "USD", 9000, 10000)
 			payOffline(t, &row, ctx, topup.ID)
-			// The gate counts the draw too: its figure is less the 10.00 the
-			// invoice still draws, and it is one of the marks.
-			left, err := credit.NewService(credit.NewPostgresStore(h.db)).BalanceAfterDraws(ctx, h.tenantID, row.custID)
-			if err != nil || left["USD"] != 10000-1000 {
-				t.Errorf("after the draws still to come: %v, %v; want 9000", left, err)
+			// The live figure counts the draw too: the credit less the 10.00 the
+			// invoice still draws, which the gate also marks.
+			credits, err := credit.NewService(credit.NewPostgresStore(h.db)).SpendableCredit(ctx, h.tenantID, row.custID)
+			if usd := credits["USD"]; err != nil || usd.BalanceCents-usd.WaitingForCreditCents != 10000-1000 {
+				t.Errorf("after the draws still to come: %v, %v; want 9000", credits, err)
 			}
 			cust, err := customer.NewPostgresStore(h.db).Get(ctx, h.tenantID, row.custID)
 			if err != nil {

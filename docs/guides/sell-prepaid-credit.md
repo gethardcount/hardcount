@@ -170,7 +170,8 @@ curl -s "$HARDCOUNT/v1/credits/balance/$CUSTOMER_ID" \
 The customer paid $90 and holds $100 of bought credit.
 
 This balance moves when an invoice, a grant or an adjustment is written, not as
-usage arrives. What is left right now, with the usage no invoice has billed yet:
+usage arrives. What is left right now, after the usage no invoice has billed yet
+and any usage invoice still to draw on it:
 
 ```bash
 curl -s "$HARDCOUNT/v1/credits/balance/$CUSTOMER_ID/live" \

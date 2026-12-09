@@ -30,7 +30,8 @@ type CustomerReader interface {
 }
 
 // LiveBalanceReader computes a customer's live credit figure: the settled
-// balance less usage not yet billed. Implemented by *billing.Engine, which
+// balance less what invoices still have to draw and the usage not yet billed.
+// Implemented by *billing.Engine, which
 // owns the computation because it must price usage the way the period close
 // does; wired in wire.go. Defined here so credit does not import billing.
 type LiveBalanceReader interface {
@@ -555,18 +556,12 @@ func (s *Service) GetBalance(ctx context.Context, tenantID, customerID string) (
 	return s.store.GetBalance(ctx, tenantID, customerID)
 }
 
-// SpendableBalance is the credit a draw could use right now, per currency:
-// the ledger balance less any grant past its expiry that the sweep has not
-// written off yet. "Now" is clock.Now(ctx), the instant bound on ctx, the
-// same instant a draw would judge expiry at.
-func (s *Service) SpendableBalance(ctx context.Context, tenantID, customerID string) (map[string]int64, error) {
-	return s.store.GetSpendableBalance(ctx, tenantID, customerID, clock.Now(ctx))
-}
-
-// BalanceAfterDraws is SpendableBalance less what the customer's invoices still
-// have to draw.
-func (s *Service) BalanceAfterDraws(ctx context.Context, tenantID, customerID string) (map[string]int64, error) {
-	return s.store.GetBalanceAfterDraws(ctx, tenantID, customerID, clock.Now(ctx))
+// SpendableCredit is, per currency, the credit a draw could use right now and
+// what the customer's invoices still have to draw from it. "Now" is
+// clock.Now(ctx), the instant bound on ctx, the same instant a draw would
+// judge expiry at.
+func (s *Service) SpendableCredit(ctx context.Context, tenantID, customerID string) (map[string]domain.SpendableCredit, error) {
+	return s.store.GetSpendableCredit(ctx, tenantID, customerID, clock.Now(ctx))
 }
 
 // SetLiveBalanceReader wires the live figure behind LiveBalance.

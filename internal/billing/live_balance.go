@@ -11,15 +11,14 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// CreditBalanceReader reads the credit a customer can spend right now, per
-// currency: the ledger sum, less what is left of any grant that is past its
-// expiry but has not been written off by the expiry sweep yet. A draw skips
+// CreditBalanceReader reads, per currency, the credit a customer can spend
+// right now and what their issued invoices still have to draw from it. The
+// first is the ledger sum, less what is left of any grant that is past its
+// expiry but has not been written off by the expiry sweep yet: a draw skips
 // such a grant, so counting it would promise credit no invoice can use.
 // Implemented by *credit.Service.
 type CreditBalanceReader interface {
-	SpendableBalance(ctx context.Context, tenantID, customerID string) (map[string]int64, error)
-	// BalanceAfterDraws is that, less what issued invoices still have to draw.
-	BalanceAfterDraws(ctx context.Context, tenantID, customerID string) (map[string]int64, error)
+	SpendableCredit(ctx context.Context, tenantID, customerID string) (map[string]domain.SpendableCredit, error)
 }
 
 // ActiveSubscriptionReader reads a customer's active subscription; found is
@@ -36,10 +35,15 @@ func (e *Engine) SetLiveBalanceReaders(credits CreditBalanceReader, subs ActiveS
 }
 
 // LiveCreditBalance computes a customer's live credit figure, per currency
-// (ADR-129). Every reader of the figure calls it, so no two disagree. In
-// each currency:
+// (ADR-129). Every reader of the figure calls it, the gate through
+// InvoicedCredit, so no two disagree. In each currency:
 //
-//	estimated remaining = max(spendable balance - unbilled usage, 0)
+//	left = spendable balance - waiting for credit - unbilled usage
+//	estimated remaining = max(left, 0), past zero = max(-left, 0)
+//
+// Waiting for credit is what usage invoices, draft or issued, still have to
+// draw. The billing run draws it from the balance, or from credit added later
+// when the balance falls short.
 //
 // Unbilled usage is what the period close would bill for usage if the
 // customer's active subscription closed now: over its current period, with
@@ -49,12 +53,13 @@ func (e *Engine) SetLiveBalanceReaders(credits CreditBalanceReader, subs ActiveS
 //
 // The unbilled usage counts in the currency the close invoice will be issued
 // in (Engine.invoiceCurrency, which sets that currency), so it is set against
-// the credit that invoice can draw. The result lists the ledger's currencies
-// and that one, sorted.
+// the credit that invoice can draw. The result lists the ledger's currencies,
+// those a usage invoice waits in, and that one, sorted.
 //
-// It leaves out these, so the figure can read high: tax, amounts due on
-// unpaid invoices, and a grant that expires before the period closes
-// (spendable now, but gone when the close draws credit).
+// It leaves out these, so the figure can read high: tax, a hand-made invoice
+// not collected yet (its collection draws credit first), and a grant that
+// expires before the period closes (spendable now, but gone when the close
+// draws credit).
 //
 // The reads are separate transactions: the balance, the subscription, then
 // its billing intervals and per meter its usage. A period
@@ -69,19 +74,47 @@ func (e *Engine) SetLiveBalanceReaders(credits CreditBalanceReader, subs ActiveS
 // customer's events in the window. Callers poll and cache; this is
 // not a per-request check.
 func (e *Engine) LiveCreditBalance(ctx context.Context, tenantID, customerID string) (domain.CreditLiveBalance, error) {
-	if e.creditBalances == nil || e.customerSubs == nil {
-		return domain.CreditLiveBalance{}, fmt.Errorf("live credit balance: readers not wired")
+	out, _, err := e.liveCredit(ctx, tenantID, customerID)
+	return out, err
+}
+
+// InvoicedCredit is LiveCreditBalance's entry in the currency the customer's
+// close invoice is issued in, the one whose credit it draws. false: no active
+// subscription, so no invoice. The gate (GET /v1/gate) refuses on it.
+//
+// Its reads are separate transactions, as LiveCreditBalance's are: the gate
+// reads the customer's marks before and after, and a period that closed in
+// between makes it read again.
+func (e *Engine) InvoicedCredit(ctx context.Context, tenantID, customerID string) (domain.CreditLiveCurrency, bool, error) {
+	out, invoiced, err := e.liveCredit(ctx, tenantID, customerID)
+	if err != nil || invoiced == "" {
+		return domain.CreditLiveCurrency{}, false, err
 	}
-	balances, err := e.creditBalances.SpendableBalance(ctx, tenantID, customerID)
+	for _, b := range out.Balances {
+		if b.Currency == invoiced {
+			return b, true, nil
+		}
+	}
+	return domain.CreditLiveCurrency{}, false, fmt.Errorf("invoiced credit: no entry in %s", invoiced)
+}
+
+// liveCredit is LiveCreditBalance, and the currency the close invoice is
+// issued in: "" with no active subscription. The credit is read before the
+// usage, which the gate's test of a period closing between them relies on.
+func (e *Engine) liveCredit(ctx context.Context, tenantID, customerID string) (domain.CreditLiveBalance, string, error) {
+	if e.creditBalances == nil || e.customerSubs == nil {
+		return domain.CreditLiveBalance{}, "", fmt.Errorf("live credit balance: readers not wired")
+	}
+	credits, err := e.creditBalances.SpendableCredit(ctx, tenantID, customerID)
 	if err != nil {
-		return domain.CreditLiveBalance{}, fmt.Errorf("live credit balance: read balance: %w", err)
+		return domain.CreditLiveBalance{}, "", fmt.Errorf("live credit balance: read balance: %w", err)
 	}
 	u, err := e.unbilled(ctx, tenantID, customerID)
 	if err != nil {
-		return domain.CreditLiveBalance{}, err
+		return domain.CreditLiveBalance{}, "", err
 	}
-	currencies := slices.Collect(maps.Keys(balances))
-	if _, ok := balances[u.currency]; u.found && !ok {
+	currencies := slices.Collect(maps.Keys(credits))
+	if _, ok := credits[u.currency]; u.found && !ok {
 		currencies = append(currencies, u.currency)
 	}
 	sort.Strings(currencies)
@@ -91,40 +124,13 @@ func (e *Engine) LiveCreditBalance(ctx context.Context, tenantID, customerID str
 		ComputedAt: e.clock.Now(ctx),
 	}
 	for _, c := range currencies {
-		live, err := liveCurrency(c, balances[c], u.in(c))
+		live, err := liveCurrency(c, credits[c], u.in(c))
 		if err != nil {
-			return domain.CreditLiveBalance{}, err
+			return domain.CreditLiveBalance{}, "", err
 		}
 		out.Balances = append(out.Balances, live)
 	}
-	return out, nil
-}
-
-// InvoicedCredit is what is left of the customer's credit in the currency their
-// close invoice is issued in, the one whose credit it draws, less what their
-// issued invoices still have to draw. false: no active subscription, so no
-// invoice. The gate (GET /v1/gate) refuses on it.
-//
-// Its reads are separate transactions, as LiveCreditBalance's are: the gate
-// reads the customer's marks before and after, and a period that closed in
-// between makes it read again.
-func (e *Engine) InvoicedCredit(ctx context.Context, tenantID, customerID string) (domain.CreditLiveCurrency, bool, error) {
-	if e.creditBalances == nil || e.customerSubs == nil {
-		return domain.CreditLiveCurrency{}, false, fmt.Errorf("invoiced credit: readers not wired")
-	}
-	balances, err := e.creditBalances.BalanceAfterDraws(ctx, tenantID, customerID)
-	if err != nil {
-		return domain.CreditLiveCurrency{}, false, fmt.Errorf("invoiced credit: read balance: %w", err)
-	}
-	u, err := e.unbilled(ctx, tenantID, customerID)
-	if err != nil || !u.found {
-		return domain.CreditLiveCurrency{}, false, err
-	}
-	live, err := liveCurrency(u.currency, balances[u.currency], u.cents)
-	if err != nil {
-		return domain.CreditLiveCurrency{}, false, err
-	}
-	return live, true, nil
+	return out, u.currency, nil
 }
 
 // unbilledUsage is the unbilled usage of the customer's active subscription,
@@ -165,19 +171,29 @@ func (e *Engine) unbilled(ctx context.Context, tenantID, customerID string) (unb
 	return unbilledUsage{found: true, currency: strings.ToUpper(currency), cents: cents}, nil
 }
 
-// liveCurrency is the live position in one currency. The unbilled usage comes
-// off the balance, floored at 0: usage past it is invoiced, not taken from
-// credit. unbilled sums priced usage amounts, so it is never negative.
-func liveCurrency(currency string, balance, unbilled int64) (domain.CreditLiveCurrency, error) {
-	remaining, err := addCents(balance, -unbilled)
+// liveCurrency is the live position in one currency: the balance less what
+// waits for credit and the unbilled usage. What is left above zero is the
+// estimate, and below zero how far past zero the customer has gone, which
+// their next credit pays first.
+func liveCurrency(currency string, credit domain.SpendableCredit, unbilled int64) (domain.CreditLiveCurrency, error) {
+	left, err := subCents(credit.BalanceCents, credit.WaitingForCreditCents)
+	if err == nil {
+		left, err = subCents(left, unbilled)
+	}
+	var pastZero int64
+	if err == nil && left < 0 {
+		pastZero, err = subCents(0, left)
+	}
 	if err != nil {
 		return domain.CreditLiveCurrency{}, fmt.Errorf("live credit balance: remaining in %s: %w", currency, err)
 	}
 	return domain.CreditLiveCurrency{
 		Currency:                currency,
-		BalanceCents:            balance,
+		BalanceCents:            credit.BalanceCents,
+		WaitingForCreditCents:   credit.WaitingForCreditCents,
 		UnbilledUsageCents:      unbilled,
-		EstimatedRemainingCents: max(remaining, 0),
+		EstimatedRemainingCents: max(left, 0),
+		PastZeroCents:           pastZero,
 	}, nil
 }
 

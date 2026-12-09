@@ -129,7 +129,7 @@ func (h *Handler) getBalance(w http.ResponseWriter, r *http.Request) {
 }
 
 // getLiveBalance answers "how much credit does this customer have left right
-// now": the settled balance less the usage no invoice has billed yet. It runs
+// now": billing.Engine.LiveCreditBalance, the gate's figure with its parts. It runs
 // a usage aggregation per meter, so integrations poll it on an interval and
 // cache the answer (docs/stop-usage-when-credit-runs-out.md).
 func (h *Handler) getLiveBalance(w http.ResponseWriter, r *http.Request) {

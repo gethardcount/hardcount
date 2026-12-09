@@ -304,7 +304,7 @@ test('the Home cards show credit held, credit sold, paid and usage billed, each 
   await expect(page.getByRole('heading', { level: 1, name: 'Home', exact: true })).toBeVisible()
   // Each definition is on its card as text, not only in a hover tooltip.
   const card = (definition: string) => page.getByText(definition, { exact: true }).locator('..')
-  await expect(card('Credit your customers hold in each currency, before usage not invoiced yet.')).toContainText('$100.00 + €25.00')
+  await expect(card('Credit your customers hold in each currency, before invoices waiting for credit and usage not invoiced yet.')).toContainText('$100.00 + €25.00')
   await expect(card('Credit bought with top-ups paid in this period. A discounted top-up counts the credit it gave, not its price.')).toContainText('$100.00')
   await expect(card('What customers paid for invoices paid in this period, by card or offline. Credit is counted once, when it was bought.')).toContainText('$90.00')
   await expect(card('Usage on invoices issued in this period. Void invoices are not counted.')).toContainText('$0.00')

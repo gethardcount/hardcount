@@ -15,9 +15,9 @@ import type { GateDecisionReason } from './gateDecisionReason';
 
 /**
  * Whether to serve a customer, from `GET /v1/gate`. `currency`,
- * `estimated_remaining_cents`, `computed_at` and `age_seconds` are null
- * when no figure was read: every reason but `credit_left` and
- * `credit_used_up`.
+ * `estimated_remaining_cents`, `past_zero_cents`, `computed_at` and
+ * `age_seconds` are null when no figure was read: every reason but
+ * `credit_left` and `credit_used_up`.
  */
 export interface GateDecision {
   /** Whether to serve the customer. */
@@ -40,11 +40,19 @@ export interface GateDecision {
   currency: string | null;
   /**
      * What is left of the customer's credit, in the currency's minor
-     * unit (cents for USD), never below zero. A customer invoiced in
-     * several currencies gets the one with the least left.
+     * unit (cents for USD), never below zero: the live read's
+     * `estimated_remaining_cents` in `currency`
+     * (`GET /v1/credits/balance/{customer_id}/live`).
      * @nullable
      */
   estimated_remaining_cents: number | null;
+  /**
+     * How far past zero the customer has gone, in the currency's minor
+     * unit. Their next credit purchase pays it first. At most one of
+     * this and `estimated_remaining_cents` is above zero.
+     * @nullable
+     */
+  past_zero_cents: number | null;
   /**
      * When the server computed the figure.
      * @nullable

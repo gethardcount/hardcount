@@ -13,15 +13,19 @@
  */
 
 /**
- * The live position in one currency, in its minor unit (cents for USD). `balance_cents` is the credit the customer can spend in it: the settled ledger balance, which moves only when an invoice, grant, adjustment or expiry is written, less any grant that is past its expiry date and not yet written off. `unbilled_usage_cents` is the usage of the current period that no invoice has billed yet and that will be invoiced in this currency. `estimated_remaining_cents` is the first minus the second, never below zero.
+ * The live position in one currency, in its minor unit (cents for USD). `balance_cents` is the credit the customer can spend in it: the settled ledger balance, which moves only when an invoice, grant, adjustment or expiry is written, less any grant that is past its expiry date and not yet written off. `waiting_for_credit_cents` is what the customer's usage invoices still have to draw from it. `unbilled_usage_cents` is the usage of the current period that no invoice has billed yet and that will be invoiced in this currency. What is left is the balance less the other two: above zero it is `estimated_remaining_cents`, below zero `past_zero_cents`, and the other is 0. So `estimated_remaining_cents` − `past_zero_cents` = `balance_cents` − `waiting_for_credit_cents` − `unbilled_usage_cents`.
  */
 export interface CreditLiveCurrency {
   /** The currency of this position, uppercase (for example `USD`). */
   currency: string;
   /** Settled ledger balance in this currency, less what is left of any grant past its expiry date that the hourly expiry run has not written off yet (an invoice cannot draw on such a grant), in the currency's minor unit. Can be negative. */
   balance_cents: number;
+  /** What the customer's usage invoices, draft or issued, still have to draw from their credit, in the currency's minor unit. The billing run draws it from `balance_cents`, or from credit added later when the balance does not cover it. */
+  waiting_for_credit_cents: number;
   /** Metered usage that the next invoice of each subscription invoiced in this currency will bill, priced as the period close prices it, in the currency's minor unit. Each meter is counted for the time a plan carrying it was on the subscription. */
   unbilled_usage_cents: number;
-  /** `balance_cents` minus `unbilled_usage_cents`, floored at zero, in the currency's minor unit. To see how far past zero a customer is, subtract the two parts yourself. */
+  /** `balance_cents` minus `waiting_for_credit_cents` and `unbilled_usage_cents`, never below zero, in the currency's minor unit. `GET /v1/gate` gives the same figure. */
   estimated_remaining_cents: number;
+  /** How far past zero the customer has gone, in the currency's minor unit: `waiting_for_credit_cents` plus `unbilled_usage_cents` less `balance_cents`, when that is above zero, else 0. Their next credit purchase pays it first. */
+  past_zero_cents: number;
 }
