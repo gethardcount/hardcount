@@ -146,6 +146,31 @@ func TestIssue_NoReversalWhenInvoiceHasNoTransactionID(t *testing.T) {
 	}
 }
 
+// A lost dispute's note reverses no tax, so the leg after its issue does not
+// call Stripe Tax for it. Mutation: drop !cn.ReturnedByBank from the leg.
+func TestIssue_NoReversalForABanksReturn(t *testing.T) {
+	t.Parallel()
+	invoices := &memInvoiceReader{invoices: map[string]domain.Invoice{"inv_topup": {
+		ID: "inv_topup", TenantID: "t1", CustomerID: "cus_1", BillingReason: domain.BillingReasonTopup,
+		Status: domain.InvoicePaid, PaymentStatus: domain.PaymentSucceeded,
+		Currency: "USD", SubtotalCents: 10000, TaxFacts: domain.TaxFacts{TaxAmountCents: 2000},
+		TotalAmountCents: 12000, AmountPaidCents: 12000,
+		StripePaymentIntentID: "pi_3", TaxTransactionID: "tx_upstream_3",
+	}}}
+	rev := &fakeTaxReverser{}
+	svc := NewService(newMemStore(), invoices, &fakeRefunder{}, &fakeCreditGranter{})
+	svc.SetNumberGenerator(&fakeCNNumbers{})
+	svc.SetTaxReverser(rev)
+
+	issueNote(t, svc, invoices.invoices["inv_topup"], domain.CreditNote{
+		Reason: "Payment reversed in a dispute", SubtotalCents: 12000, TotalCents: 12000,
+		OutOfBandAmountCents: 12000, ReturnedByBank: true,
+	})
+	if len(rev.calls) != 0 {
+		t.Errorf("reverse calls: got %d, want 0 (a bank's return reverses no tax)", len(rev.calls))
+	}
+}
+
 // TestIssue_NoReverserWiredDoesNotCall covers the narrow-test and
 // no-provider-configured paths. Without SetTaxReverser the CN issues
 // normally without crashing.

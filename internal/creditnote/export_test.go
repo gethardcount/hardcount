@@ -40,7 +40,7 @@ func TransitionForTest(ctx context.Context, s *PostgresStore, tenantID, id strin
 		return false, err
 	}
 	defer postgres.Rollback(tx)
-	won, err := s.TransitionStatusTx(ctx, tx, tenantID, id, from, to)
+	won, err := s.TransitionStatusTx(ctx, tx, tenantID, id, from, to, true)
 	if err != nil {
 		return false, err
 	}

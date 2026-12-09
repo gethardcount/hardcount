@@ -57,6 +57,7 @@ original text.
 
 ### Changed
 
+- **A lost dispute on a top-up reverses no tax at Stripe,** as with Stripe's own disputes. Its credit note has no tax. Today this changes only a top-up made from a v0.10.0 invoice that Stripe Tax recorded: its lost dispute no longer lowers the sales Stripe reports.
 - **A recipe choice of type `int` is now `decimal`**, read exactly from a JSON number or a string holding one. No recipe had an `int` choice. An install record keeps a decimal choice as the string of its number.
 - **Breaking for API callers: request bodies are read more strictly.** Each of these answers `400`.
   - A field sent twice in one object: `param` names it, and a usage batch with one is refused whole. The last value was taken.

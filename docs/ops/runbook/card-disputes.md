@@ -110,6 +110,8 @@ The status tells you where the dispute is:
      `out_of_band_amount_cents` (the bank returned it, not a card refund), its
      reason is "Payment reversed in a dispute", and Hardcount emails it to
      no one. The dispute's `credit_note_id` names it.
+   - **It reverses no tax,** as with Stripe's own disputes: the tax on the
+     payment stays reported, and your accountant adjusts for the loss.
    - **It takes back the unused credit** that money paid for, at the price
      paid. A note that uses up what the credit notes allow takes all the
      unused credit. A dispute lost again after an appeal writes no second

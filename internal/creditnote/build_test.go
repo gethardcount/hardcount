@@ -134,7 +134,7 @@ func TestBuildCreditNote_SplitsTheTotalAndCapsTheCard(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cn, err := buildCreditNote(CreateInput{InvoiceID: inv.ID, Reason: " refund ", RefundAmountCents: tc.refund, OutOfBandAmountCents: tc.oob},
-				inv, 5000, 0, 0, room)
+				inv, 5000, nil, room)
 			if tc.field != "" {
 				if errs.Field(err) != tc.field || !strings.Contains(err.Error(), tc.messageContains) {
 					t.Fatalf("err = %v, want refused on %s naming %q", err, tc.field, tc.messageContains)
@@ -153,34 +153,39 @@ func TestBuildCreditNote_SplitsTheTotalAndCapsTheCard(t *testing.T) {
 }
 
 // A note's tax is the invoice's tax ratio of its total, rounded down, and
-// the note that credits the last of the invoice takes the rest of the tax,
-// so the notes together reverse exactly the tax the invoice collected. An
-// invoice with no tax gives notes with none.
-func TestBuildCreditNote_TaxIsProportionalAndTheLastNoteTakesTheRest(t *testing.T) {
+// the note that returns the last of the invoice takes the rest of the tax,
+// so the notes together reverse exactly the tax the invoice collected. After
+// a bank's return, which reverses no tax, the last note takes only its share:
+// the rest would reverse the bank's share too. An invoice with no tax gives
+// notes with none.
+func TestSplitNoteTax(t *testing.T) {
 	// 82.60 = 70.00 net + 12.60 IGST (18%).
 	taxed := cardInvoice()
 	taxed.Currency, taxed.TotalAmountCents, taxed.AmountPaidCents, taxed.TaxAmountCents = "INR", 8260, 8260, 1260
 	untaxed := cardInvoice()
 	untaxed.TotalAmountCents, untaxed.AmountPaidCents, untaxed.TaxAmountCents = 10000, 10000, 0
+	refunded := []domain.CreditNote{{Status: domain.CreditNoteIssued, SubtotalCents: 221, TaxAmountCents: 39, TotalCents: 260}}
+	byBank := []domain.CreditNote{{Status: domain.CreditNoteIssued, SubtotalCents: 260, TotalCents: 260, ReturnedByBank: true}}
 	for _, tc := range []struct {
-		name                        string
-		inv                         domain.Invoice
-		total, priorTotal, priorTax int64
-		wantTax                     int64
+		name     string
+		inv      domain.Invoice
+		total    int64
+		existing []domain.CreditNote
+		wantTax  int64
 	}{
 		{name: "a first part: floor(1260 × 260 / 8260)", inv: taxed, total: 260, wantTax: 39},
 		{name: "a part that leaves some: floor(1260 × 4000 / 8260)", inv: taxed, total: 4000, wantTax: 610},
-		{name: "the last part takes the rest: 1260 − 39, not 1220", inv: taxed, total: 8000, priorTotal: 260, priorTax: 39, wantTax: 1221},
+		{name: "the last part takes the rest: 1260 − 39, not 1220", inv: taxed, total: 8000, existing: refunded, wantTax: 1221},
+		{name: "the last part after a bank's return: floor(1260 × 8000 / 8260), not 1260", inv: taxed, total: 8000, existing: byBank, wantTax: 1220},
 		{name: "no tax on the invoice", inv: untaxed, total: 3000, wantTax: 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cn, err := buildCreditNote(CreateInput{InvoiceID: tc.inv.ID, Reason: "refund", RefundAmountCents: tc.total},
-				tc.inv, tc.total, tc.priorTotal, tc.priorTax, cardRoom{refundable: tc.total})
+			net, tax, err := splitNoteTax(tc.inv, tc.total, tc.existing)
 			if err != nil {
-				t.Fatalf("buildCreditNote: %v", err)
+				t.Fatalf("splitNoteTax: %v", err)
 			}
-			if cn.TaxAmountCents != tc.wantTax || cn.SubtotalCents != tc.total-tc.wantTax || cn.TotalCents != tc.total {
-				t.Errorf("tax %d, net %d, total %d; want tax %d of %d", cn.TaxAmountCents, cn.SubtotalCents, cn.TotalCents, tc.wantTax, tc.total)
+			if tax != tc.wantTax || net != tc.total-tc.wantTax {
+				t.Errorf("net %d, tax %d; want tax %d of %d", net, tax, tc.wantTax, tc.total)
 			}
 		})
 	}
