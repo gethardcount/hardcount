@@ -1876,6 +1876,16 @@ func TestTopupAwaitingPaymentAttention_OnlyWhileNothingIsCharged(t *testing.T) {
 	}
 }
 
+// A top-up the customer started has no notice while it waits: the customer
+// pays it, not the seller, and the scheduler withdraws it if they do not.
+func TestTopupAwaitingPaymentAttention_NoneForTheCustomersOwn(t *testing.T) {
+	inv := unpaidTopup()
+	inv.CustomerStarted = true
+	if att := classifyInvoiceAttention(inv, attentionContext{StripeConnected: true}); att != nil {
+		t.Errorf("got %+v, want no notice", att)
+	}
+}
+
 // While the customer has a top-up's payment page open, no charge can start
 // and nothing may be recorded beside it: the page-open notice shows, with no
 // action, whatever the server can send.

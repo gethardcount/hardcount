@@ -1900,6 +1900,7 @@ components:
         - created_at
         - updated_at
         - paid_out_of_band
+        - customer_started
       properties:
         id:
           type: string
@@ -2308,6 +2309,13 @@ components:
           description: When the invoice last changed.
         billing_reason:
           $ref: "#/components/schemas/InvoiceBillingReason"
+        customer_started:
+          type: boolean
+          description: |
+            True for a top-up the customer started from their cost link
+            (`POST /v1/public/cost-dashboard/{token}/topups`). If it is still
+            unpaid 2 hours after it was made, and no payment page is open,
+            Hardcount withdraws it. False for every other invoice.
       example:
         id: hc_inv_dbj84b2q3gpgqfoq5c40
         tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
@@ -2361,6 +2369,7 @@ components:
         created_at: "2026-11-01T00:05:00Z"
         updated_at: "2026-11-01T00:05:03Z"
         billing_reason: subscription_cycle
+        customer_started: false
 
     InvoiceLineItem:
       type: object
@@ -2866,6 +2875,7 @@ components:
           paid_at: "2026-11-01T00:05:03Z"
           stripe_payment_intent_id: pi_3QHk2fLkdIwHu7ix0a1b2c3d
           paid_out_of_band: false
+          customer_started: false
           public_token: hc_pinv_9f2c4e1a7b3d5f6081a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f701
           net_payment_term_days: 30
           created_at: "2026-11-01T00:05:00Z"
@@ -4743,6 +4753,7 @@ components:
             issued_at: "2026-11-01T00:05:00Z"
             due_at: "2026-12-01T00:05:00Z"
             paid_out_of_band: false
+            customer_started: false
             net_payment_term_days: 30
             billing_reason: subscription_cycle
             created_at: "2026-11-01T00:05:00Z"
@@ -6271,6 +6282,7 @@ components:
           paid_at: "2026-11-01T00:05:03Z"
           stripe_payment_intent_id: pi_3QHk2fLkdIwHu7ix0a1b2c3d
           paid_out_of_band: false
+          customer_started: false
           public_token: hc_pinv_9f2c4e1a7b3d5f6081a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f701
           net_payment_term_days: 30
           created_at: "2026-11-01T00:05:00Z"
@@ -6365,6 +6377,7 @@ components:
           paid_at: "2026-11-01T00:05:03Z"
           stripe_payment_intent_id: pi_3QHk2fLkdIwHu7ix0a1b2c3d
           paid_out_of_band: false
+          customer_started: false
           public_token: hc_pinv_9f2c4e1a7b3d5f6081a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f701
           net_payment_term_days: 30
           created_at: "2026-11-01T00:05:00Z"
@@ -7164,6 +7177,17 @@ components:
             (`credit_valid_days`), so a change applies to top-ups created
             after it. Send null for credit that never expires (the default);
             answers leave it out then.
+        customer_topup_min_cents:
+          type: integer
+          format: int64
+          nullable: true
+          minimum: 50
+          description: |
+            The smallest purchase of credit a customer can start from their
+            cost link (`POST /v1/public/cost-dashboard/{token}/topups`), in
+            minor units of the customer's currency. Setting it turns those
+            purchases on. Send null to turn them off (the default); answers
+            leave it out then.
         tax_provider:
           type: string
           enum: [none, manual, stripe_tax]
@@ -10108,6 +10132,7 @@ paths:
                     issued_at: "2026-11-01T00:05:00Z"
                     due_at: "2026-12-01T00:05:00Z"
                     paid_out_of_band: false
+                    customer_started: false
                     net_payment_term_days: 30
                     billing_reason: subscription_cycle
                     created_at: "2026-11-01T00:05:00Z"
@@ -10990,6 +11015,158 @@ paths:
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "429":
           $ref: "#/components/responses/RateLimited"
+
+  /v1/public/cost-dashboard/{token}/topups:
+    post:
+      tags: [Public]
+      security: []
+      summary: Buy credit from the customer's cost link
+      operationId: createPublicCostDashboardTopup
+      description: |
+        Public: no API key. The customer behind the `hc_pcd_` token buys
+        prepaid credit. Hardcount makes a top-up of one line: `amount_cents`
+        of credit at that price, in the customer's currency, with its tax
+        worked out now. The answer is the address of the top-up's payment
+        page, where the customer sees the tax and pays by card. The credit is
+        added when the payment goes through.
+
+        It works only when the account sets `customer_topup_min_cents`. A
+        top-up made here has `customer_started` true. If it is still unpaid
+        2 hours after it was made, and no payment page is open, Hardcount
+        withdraws it, which sends `invoice.voided`.
+
+        Each customer can start 10 purchases an hour, whoever holds the link.
+        The route also counts toward the 60 requests a minute per IP address
+        it shares with the other public routes. The audit log names the
+        customer as the actor.
+      parameters:
+        - name: token
+          in: path
+          required: true
+          description: The cost-dashboard token, `hc_pcd_` and 64 hex characters.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [amount_cents]
+              properties:
+                amount_cents:
+                  type: integer
+                  format: int64
+                  description: |
+                    The credit to buy, in minor units of the customer's
+                    currency: also its price before tax. At least
+                    `customer_topup_min_cents`, at most 100000000.
+            example:
+              amount_cents: 2000
+      responses:
+        "201":
+          description: The top-up is made. Send the customer to its payment page.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url]
+                properties:
+                  url:
+                    type: string
+                    description: The top-up's payment page, under `HOSTED_INVOICE_BASE_URL`.
+              example:
+                url: https://billing.example.com/invoice/hc_pinv_9f2c4e7a1b3d5f6e8a0c2e4f6a8b0d1c3e5f7a9b1d3f5e7a9c1e3f5a7b9d1f3e5
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          description: |
+            The token has the wrong prefix or matches no customer.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: authentication_error
+                  code: unauthorized
+                  message: invalid cost-dashboard token
+                  request_id: req_dbjg652q3gpgqfoq5cd0
+        "409":
+          description: |
+            The customer can't buy credit here. Nothing was made, and the tax
+            provider was not asked. The code says why:
+            `customer_topup_off` when the account has not set
+            `customer_topup_min_cents`, or the customer is archived.
+            `online_payment_unavailable` when the account has not connected
+            Stripe in the customer's mode, or the server has no
+            `HOSTED_INVOICE_BASE_URL`; the message says which.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: invalid_request_error
+                  code: customer_topup_off
+                  message: This account doesn't sell credit from this link.
+                  request_id: req_dbjg652q3gpgqfoq5cd0
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "422":
+          description: |
+            `amount_cents` is missing, under `customer_topup_min_cents` or over
+            100000000 (`validation_error`, `param` `amount_cents`), and the
+            tax provider was not asked. Or the tax provider can't tax the
+            customer as their billing details stand (`tax_customer_data_invalid`
+            or `tax_jurisdiction_unsupported`): the seller must update them.
+            Nothing was made.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: invalid_request_error
+                  code: tax_customer_data_invalid
+                  message: We can't work out the tax on this purchase. Contact Acme to update your billing details.
+                  request_id: req_dbjg652q3gpgqfoq5cd0
+        "429":
+          description: |
+            Too many requests. Code `rate_limited`: this customer started 10
+            purchases in the last hour, or this IP address sent more than 60
+            requests a minute to the public routes. Wait for the seconds in
+            `Retry-After`.
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: rate_limit_error
+                  code: rate_limited
+                  message: This link has started 10 purchases in the last hour. Try again later.
+                  request_id: req_dbjg652q3gpgqfoq5cd0
+        "503":
+          description: |
+            The tax provider could not work out the tax (a code starting
+            `tax_`, such as `tax_provider_outage`), or the customer's currency
+            could not be read (`currency_unavailable`). Nothing was made. Try
+            again.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: api_error
+                  code: tax_provider_outage
+                  message: We can't work out the tax on this purchase right now. Try again in a few minutes.
+                  request_id: req_dbjg652q3gpgqfoq5cd0
 
   /v1/public/invoices/{token}:
     get:
@@ -16196,6 +16373,7 @@ paths:
                     paid_at: "2026-11-01T00:05:03Z"
                     stripe_payment_intent_id: pi_3QHk2fLkdIwHu7ix0a1b2c3d
                     paid_out_of_band: false
+                    customer_started: false
                     public_token: hc_pinv_9f2c4e1a7b3d5f6081a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f701
                     net_payment_term_days: 30
                     created_at: "2026-11-01T00:05:00Z"
@@ -16323,6 +16501,7 @@ paths:
                 issued_at: "2026-11-02T15:30:00Z"
                 due_at: "2026-12-02T15:30:00Z"
                 paid_out_of_band: false
+                customer_started: false
                 net_payment_term_days: 30
                 memo: Onboarding for the Acme rollout
                 created_at: "2026-11-02T15:30:00Z"
@@ -16620,6 +16799,7 @@ paths:
                   paid_at: "2026-11-01T00:05:03Z"
                   stripe_payment_intent_id: pi_3QHk2fLkdIwHu7ix0a1b2c3d
                   paid_out_of_band: false
+                  customer_started: false
                   public_token: hc_pinv_9f2c4e1a7b3d5f6081a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f701
                   net_payment_term_days: 30
                   created_at: "2026-11-01T00:05:00Z"
@@ -17062,6 +17242,7 @@ paths:
                 due_at: "2026-12-02T16:00:00Z"
                 voided_at: "2026-11-05T09:12:00Z"
                 paid_out_of_band: false
+                customer_started: false
                 public_token: hc_pinv_3b8e1d0c9f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c
                 net_payment_term_days: 30
                 memo: Onboarding for the Acme rollout
@@ -17232,6 +17413,7 @@ paths:
                 due_at: "2026-12-02T16:00:00Z"
                 paid_at: "2026-11-20T11:00:00Z"
                 paid_out_of_band: true
+                customer_started: false
                 public_token: hc_pinv_3b8e1d0c9f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c
                 net_payment_term_days: 30
                 memo: Onboarding for the Acme rollout
@@ -17372,6 +17554,7 @@ paths:
                 paid_at: "2026-11-01T00:05:03Z"
                 stripe_payment_intent_id: pi_3QHk2fLkdIwHu7ix0a1b2c3d
                 paid_out_of_band: false
+                customer_started: false
                 public_token: hc_pinv_c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7019f2c4e1a7b3d5f6081a2b3
                 net_payment_term_days: 30
                 created_at: "2026-11-01T00:05:00Z"
@@ -17522,6 +17705,7 @@ paths:
                 paid_at: "2026-11-03T10:00:02Z"
                 stripe_payment_intent_id: pi_3QHk9aLkdIwHu7ix5f6a7b8c
                 paid_out_of_band: false
+                customer_started: false
                 public_token: hc_pinv_3b8e1d0c9f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c
                 net_payment_term_days: 30
                 memo: Onboarding for the Acme rollout
@@ -19048,6 +19232,7 @@ paths:
                 paid_at: "2026-11-02T16:00:02Z"
                 stripe_payment_intent_id: pi_3QHk9aLkdIwHu7ix5f6a7b8c
                 paid_out_of_band: false
+                customer_started: false
                 public_token: hc_pinv_3b8e1d0c9f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c
                 net_payment_term_days: 30
                 memo: Onboarding for the Acme rollout
@@ -19246,6 +19431,7 @@ paths:
                 issued_at: "2026-12-01T00:05:00Z"
                 due_at: "2026-12-31T00:05:00Z"
                 paid_out_of_band: false
+                customer_started: false
                 auto_charge_pending: true
                 public_token: hc_pinv_c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7019f2c4e1a7b3d5f6081a2b3
                 net_payment_term_days: 30

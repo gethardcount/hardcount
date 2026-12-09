@@ -32,6 +32,7 @@ export const SETTINGS_FIELDS: ReadonlyArray<{ field: string; tab: SettingsFormTa
   { field: 'net_payment_terms', tab: 'invoicing', label: 'Payment terms' },
   { field: 'credit_balance_low_threshold', tab: 'invoicing', label: 'Credit low-balance alert' },
   { field: 'topup_credit_valid_days', tab: 'invoicing', label: 'Bought credit lasts' },
+  { field: 'customer_topup_min', tab: 'invoicing', label: 'Smallest purchase from the cost link' },
   { field: 'invoice_footer', tab: 'invoicing', label: 'Invoice footer' },
   { field: 'tax_id', tab: 'tax', label: 'Tax ID' },
   { field: 'tax_provider', tab: 'tax', label: 'Tax provider' },

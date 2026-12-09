@@ -16,6 +16,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/walk"
 	"github.com/gethardcount/hardcount/internal/tax"
 )
 
@@ -140,6 +141,23 @@ func (m *memStore) UpdateStatusWithReversalPrior(ctx context.Context, tenantID, 
 // against real Postgres in charge_hold_guard_integration_test.go.
 func (m *memStore) ChargeHeldTx(_ context.Context, _ *sql.Tx, _ string) (domain.ChargeHoldState, error) {
 	return domain.ChargeHoldNone, nil
+}
+
+func (m *memStore) VoidChecked(ctx context.Context, tenantID, id string, check, fn func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error) {
+	if prev, ok := m.invoices[id]; ok && check != nil {
+		if err := check(nil, prev); err != nil {
+			return domain.Invoice{}, err
+		}
+	}
+	return m.UpdateStatusWithReversalPrior(ctx, tenantID, id, domain.InvoiceVoided, fn)
+}
+
+func (m *memStore) PaymentPageLiveTx(context.Context, *sql.Tx, string) (bool, error) {
+	return false, nil
+}
+
+func (m *memStore) ListAbandonedCustomerTopups(context.Context, time.Time, walk.Key, int) ([]domain.Invoice, error) {
+	return nil, nil
 }
 
 func (m *memStore) ChargeHoldStateOf(_ context.Context, _, _ string) (domain.ChargeHoldState, error) {

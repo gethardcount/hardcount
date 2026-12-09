@@ -1,12 +1,12 @@
 # ADR-032: Public cost-dashboard projection — token shape + sanitization contract
 
-**Status:** Accepted (corrected 2026-08-03, amended 2026-10-12)
+**Status:** Accepted (corrected 2026-08-03, amended 2026-10-12, 2026-12-09)
 **Date:** 2026-05-14
 **Related**: ADR-021 (hosted-invoice public token shape), ADR-031 (per-plan bill_timing)
 
 ## Summary
 
-`GET /v1/public/cost-dashboard/{token}` returns one customer's current-period usage and cost as sanitized JSON that a partner can show in its own app. The `hc_pcd_` token is the only credential: rotating it ends the old URL at once, and an invalid or rotated token gets the same 401. Fields come from an explicit allowlist, so email, names, billing profile and metadata never leak, and the endpoint shares the hosted invoice page's 60-per-minute-per-IP limit. The token is stored only as a SHA-256 hash (migration 0172) and is shown once, when it is rotated. Status: active, amended 2026-10-12: the response also carries the customer's credit position, including an estimate of what remains after this period's usage.
+`GET /v1/public/cost-dashboard/{token}` returns one customer's current-period usage and cost as sanitized JSON that a partner can show in its own app. The `hc_pcd_` token is the only credential: rotating it ends the old URL at once, and an invalid or rotated token gets the same 401. Fields come from an explicit allowlist, so email, names, billing profile and metadata never leak, and the endpoint shares the hosted invoice page's 60-per-minute-per-IP limit. The token is stored only as a SHA-256 hash (migration 0172) and is shown once, when it is rotated. Status: active, amended 2026-10-12: the response also carries the customer's credit position, including an estimate of what remains after this period's usage. Amended 2026-12-09: the token can also start a purchase of credit.
 
 ## Context
 
@@ -156,4 +156,14 @@ A user asked for a balance their own customers can see (issue #86). The projecti
 - It is labelled an estimate. The projection excludes tax, and totals in different currencies are added together.
 - A failed credit read fails the whole response. A zero balance shown to a customer who holds credit would be wrong and silent.
 - The endpoint is still polled. Push updates were asked for as a preference and are not built.
+
+## Amendment 2026-12-09: the token can start a purchase of credit
+
+A customer who sees their credit run low on the cost link should be able to buy more there. `POST /v1/public/cost-dashboard/{token}/topups` with `amount_cents` makes a top-up for the token's customer, in their currency, and answers the address of its payment page. The token is no longer read-only: it can make one kind of invoice. It still cannot pay, change or read anything else.
+
+- **Off by default.** The account turns it on by setting the smallest purchase (`customer_topup_min_cents`, 0.50 or more). There is no largest amount beyond the grant cap.
+- **Refusals come first.** Purchases off, no Stripe in the customer's mode, no `HOSTED_INVOICE_BASE_URL`, and an amount under the smallest are each refused, with their own message, before the tax provider is asked.
+- **A leaked token can only make unpaid top-ups.** No money moves until someone pays on the page. Each customer may start 10 purchases an hour, and the hourly billing run withdraws one still unpaid 2 hours after it was made, once no payment page is open for it. The withdrawal sends `invoice.voided`, and the invoice says `customer_started: true`.
+- **The audit log names the customer** as the actor of the top-up it made.
+- **The seller's list shows no notice** for a top-up the customer started while it waits: the customer is the one to pay it.
 

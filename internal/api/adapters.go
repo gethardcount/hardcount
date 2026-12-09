@@ -26,6 +26,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/paymentmethods"
 	"github.com/gethardcount/hardcount/internal/platform/activity"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/weblink"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/tenant"
@@ -991,6 +992,23 @@ func (a *memberTenantNamerAdapter) GetTenantName(ctx context.Context, tenantID s
 		return "", err
 	}
 	return t.Name, nil
+}
+
+// customerTopupStarter adapts the invoice service to customer.TopupStarter:
+// it starts the customer's purchase and returns the address of the top-up's
+// payment page. StartCustomerTopup refuses when pageBaseURL is empty
+// (SetHostedPayConfigured), so the address is never a bare path.
+type customerTopupStarter struct {
+	invoices    *invoice.Service
+	pageBaseURL string
+}
+
+func (a customerTopupStarter) StartCustomerTopup(ctx context.Context, tenantID, customerID string, amountCents int64) (string, error) {
+	inv, err := a.invoices.StartCustomerTopup(ctx, tenantID, customerID, amountCents)
+	if err != nil {
+		return "", err
+	}
+	return weblink.Build(a.pageBaseURL, nil, "invoice", inv.PublicToken)
 }
 
 // costDashboardCredits adapts the credit service to the narrow reader the

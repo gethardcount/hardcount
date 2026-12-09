@@ -65,6 +65,7 @@ Under Stripe Tax, `tax_transaction_id` can be recorded after this event;
       "credits_applied_cents": 0,
       "currency": "USD",
       "customer_id": "hc_cus_golden",
+      "customer_started": false,
       "discount_cents": 0,
       "due_at": "2026-10-01T12:00:00Z",
       "id": "hc_inv_golden",
@@ -125,6 +126,7 @@ the rest.
       "credits_applied_cents": 0,
       "currency": "USD",
       "customer_id": "hc_cus_golden",
+      "customer_started": false,
       "discount_cents": 0,
       "due_at": "2026-10-01T12:00:00Z",
       "id": "hc_inv_golden",
@@ -186,6 +188,7 @@ earlier; or `draft` for a top-up, which the payment numbered and issued.
       "credits_applied_cents": 0,
       "currency": "USD",
       "customer_id": "hc_cus_golden",
+      "customer_started": false,
       "discount_cents": 0,
       "due_at": "2026-10-01T12:00:00Z",
       "id": "hc_inv_golden",
@@ -227,6 +230,11 @@ An invoice was voided. Under Stripe Tax, Hardcount reverses the invoice's
 tax just after the void is saved, so the invoice in this event has no
 `tax_reversed_at`; `GET /v1/invoices/{id}` shows it once that is done.
 
+Hardcount also withdraws a purchase that a customer started from their cost
+link and did not pay: at the first hourly billing run 2 hours after it was
+made, once no payment page is open for it. This event is sent then, and its
+invoice has `customer_started: true`.
+
 **Also in `data`:** nothing.
 
 <details>
@@ -247,6 +255,7 @@ tax just after the void is saved, so the invoice in this event has no
       "credits_applied_cents": 0,
       "currency": "USD",
       "customer_id": "hc_cus_golden",
+      "customer_started": false,
       "discount_cents": 0,
       "due_at": "2026-10-01T12:00:00Z",
       "id": "hc_inv_golden",
@@ -326,6 +335,7 @@ A charge was collected. The invoice names its PaymentIntent.
       "credits_applied_cents": 0,
       "currency": "USD",
       "customer_id": "hc_cus_golden",
+      "customer_started": false,
       "discount_cents": 0,
       "due_at": "2026-10-01T12:00:00Z",
       "id": "hc_inv_golden",
@@ -386,6 +396,7 @@ it, because the customer saw it there and can try again.
       "credits_applied_cents": 0,
       "currency": "USD",
       "customer_id": "hc_cus_golden",
+      "customer_started": false,
       "discount_cents": 0,
       "due_at": "2026-10-01T12:00:00Z",
       "id": "hc_inv_golden",
@@ -453,6 +464,7 @@ Hardcount (`paid_out_of_band` is true).
       "credits_applied_cents": 0,
       "currency": "USD",
       "customer_id": "hc_cus_golden",
+      "customer_started": false,
       "discount_cents": 0,
       "due_at": "2026-10-01T12:00:00Z",
       "id": "hc_inv_golden",
@@ -518,6 +530,7 @@ saved with the payment, so this invoice, and the invoice in that payment's
       "credits_applied_cents": 0,
       "currency": "USD",
       "customer_id": "hc_cus_golden",
+      "customer_started": false,
       "discount_cents": 0,
       "due_at": "2026-10-01T12:00:00Z",
       "id": "hc_inv_golden",
@@ -585,6 +598,7 @@ or none.
       "credits_applied_cents": 0,
       "currency": "USD",
       "customer_id": "hc_cus_golden",
+      "customer_started": false,
       "discount_cents": 0,
       "due_at": "2026-10-01T12:00:00Z",
       "id": "hc_inv_golden",
@@ -648,6 +662,7 @@ charge, an earlier one, or none.
       "credits_applied_cents": 0,
       "currency": "USD",
       "customer_id": "hc_cus_golden",
+      "customer_started": false,
       "discount_cents": 0,
       "due_at": "2026-10-01T12:00:00Z",
       "id": "hc_inv_golden",
@@ -730,6 +745,7 @@ and how to turn on Stripe's dispute events:
       "credits_applied_cents": 0,
       "currency": "USD",
       "customer_id": "hc_cus_golden",
+      "customer_started": false,
       "discount_cents": 0,
       "due_at": "2026-10-01T12:00:00Z",
       "id": "hc_inv_golden",
@@ -816,6 +832,7 @@ and no second event is sent.
       "credits_applied_cents": 0,
       "currency": "USD",
       "customer_id": "hc_cus_golden",
+      "customer_started": false,
       "discount_cents": 0,
       "due_at": "2026-10-01T12:00:00Z",
       "id": "hc_inv_golden",
@@ -901,6 +918,7 @@ send no event. Hardcount hears of a refund made in Stripe only with
       "credits_applied_cents": 0,
       "currency": "USD",
       "customer_id": "hc_cus_golden",
+      "customer_started": false,
       "discount_cents": 0,
       "due_at": "2026-10-01T12:00:00Z",
       "id": "hc_inv_golden",

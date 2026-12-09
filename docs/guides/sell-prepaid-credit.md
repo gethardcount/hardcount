@@ -6,8 +6,9 @@ through the calls: create the top-up (`POST /v1/invoices`), then take the
 payment by charging the saved card (`collect`), sending the payment link
 (`send`) or recording a payment (`record-payment`), or withdraw it (`void`).
 Then what the customer sees, the top-up's history, how to refund the credit
-the customer has not used, and how to top up a customer's credit
-automatically from your own code.
+the customer has not used, how to let customers buy credit from their cost
+link, and how to top up a customer's credit automatically from your own
+code.
 
 Think of a gift card: the customer buys it once, and each purchase after
 that spends from it.
@@ -23,11 +24,12 @@ that spends from it.
   ([Connect Stripe](connect-stripe.md)). Recording a payment you received
   needs neither.
 
-Two settings are set in the dashboard, not with an API key, under
+Three settings are set in the dashboard, not with an API key, under
 **Settings → Invoicing**. One is how long bought credit lasts, from 1 to
-3650 days ([below](#how-long-the-credit-lasts)). The other is the
+3650 days ([below](#how-long-the-credit-lasts)). Another is the
 low-balance alert that [automatic top-up](#automatic-top-up-with-your-own-code)
-starts from. The
+starts from. The last is the smallest purchase a customer can make from
+their [cost link](#let-customers-buy-from-their-cost-link). The
 seller name in the customer's email and on their payment page is the
 business name in **Settings → General**.
 
@@ -207,6 +209,49 @@ A charge on it afterwards is refused with `409` `not_payable`. A card payment th
 arrives is recorded as a payment on a voided invoice, which raises the
 `payment.received_on_voided_invoice` event and grants no credit. Refund that
 payment in Stripe: the customer paid for an offer you withdrew.
+
+## Let customers buy from their cost link
+
+A customer's cost link (`GET /v1/public/cost-dashboard/{token}`) can also
+start a purchase of credit. It is off until you set the smallest purchase:
+**Settings → Invoicing → Smallest purchase from the cost link**. 5.00 is a
+good start, and 0.50 is the least it takes. It also needs Stripe connected
+in the customer's mode, and `HOSTED_INVOICE_BASE_URL` on the server.
+
+Your page sends the amount, in minor units of the customer's currency, with
+the customer's token in `COST_TOKEN`. No API key is sent: the token is the
+credential.
+
+```bash
+curl -s -X POST "$HARDCOUNT/v1/public/cost-dashboard/$COST_TOKEN/topups" \
+  -H "Content-Type: application/json" \
+  -d '{"amount_cents": 2000}' | jq -c .
+```
+
+**You see:** `{"url":"https://billing.example.com/invoice/hc_pinv_…"}`.
+Send the customer there to pay. The top-up sells credit equal to the amount,
+at that price, and its tax is worked out as on any top-up. In your invoice
+list it has `customer_started: true` and no notice while it waits, and its
+audit row names the customer.
+
+A refusal says why, and nothing is made:
+
+| Answer | When |
+|---|---|
+| `409` `customer_topup_off` | No smallest purchase is set, or the customer is archived |
+| `409` `online_payment_unavailable` | Stripe is not connected in the customer's mode, or the server has no `HOSTED_INVOICE_BASE_URL` |
+| `422` `validation_error`, `param` `amount_cents` | The amount is under the smallest purchase |
+| `422` with a `tax_…` code | The tax provider cannot tax the customer, for example Stripe Tax with no address. The message is for the customer: "We can't work out the tax on this purchase. Contact Acme Cloud to update your billing details." Fix the customer's billing details. |
+| `503` with a `tax_…` code | The tax provider did not answer. Try again in a few minutes. |
+| `429` `rate_limited` | The customer started 10 purchases in the last hour |
+
+A purchase the customer does not pay is withdrawn by Hardcount at the first
+hourly billing run 2 hours after it was made, once no payment page is open
+for it. That sends
+`invoice.voided`, with `customer_started: true` on the invoice.
+
+Anyone with the link can start purchases, but no money moves until someone
+pays. To stop a link, rotate its token.
 
 ## What the customer sees
 

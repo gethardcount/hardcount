@@ -62,6 +62,8 @@ import type {
   CreateInvoicePreviewBody,
   CreateMeterBody,
   CreatePlanBody,
+  CreatePublicCostDashboardTopup201,
+  CreatePublicCostDashboardTopupBody,
   CreateRecipePlanBody,
   CreateUsageEventBatch422,
   CreateUsageEventBatchBodyItem,
@@ -2331,6 +2333,94 @@ export function useGetPublicCostDashboard<TData = Awaited<ReturnType<typeof getP
 
 
 
+
+export const getCreatePublicCostDashboardTopupUrl = (token: string,) => {
+
+
+
+
+  return `/v1/public/cost-dashboard/${token}/topups`
+}
+
+/**
+ * Public: no API key. The customer behind the `hc_pcd_` token buys
+ * prepaid credit. Hardcount makes a top-up of one line: `amount_cents`
+ * of credit at that price, in the customer's currency, with its tax
+ * worked out now. The answer is the address of the top-up's payment
+ * page, where the customer sees the tax and pays by card. The credit is
+ * added when the payment goes through.
+ *
+ * It works only when the account sets `customer_topup_min_cents`. A
+ * top-up made here has `customer_started` true. If it is still unpaid
+ * 2 hours after it was made, and no payment page is open, Hardcount
+ * withdraws it, which sends `invoice.voided`.
+ *
+ * Each customer can start 10 purchases an hour, whoever holds the link.
+ * The route also counts toward the 60 requests a minute per IP address
+ * it shares with the other public routes. The audit log names the
+ * customer as the actor.
+ * @summary Buy credit from the customer's cost link
+ */
+export const createPublicCostDashboardTopup = async (token: string,
+    createPublicCostDashboardTopupBody: CreatePublicCostDashboardTopupBody, options?: RequestInit): Promise<CreatePublicCostDashboardTopup201> => {
+
+  return orvalClient<CreatePublicCostDashboardTopup201>(getCreatePublicCostDashboardTopupUrl(token),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(createPublicCostDashboardTopupBody)
+  }
+);}
+
+
+
+
+
+export const getCreatePublicCostDashboardTopupMutationOptions = <TError = InvalidBodyResponse | Error | PayloadTooLargeResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createPublicCostDashboardTopup>>, TError,{token: string;data: CreatePublicCostDashboardTopupBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
+): UseMutationOptions<Awaited<ReturnType<typeof createPublicCostDashboardTopup>>, TError,{token: string;data: CreatePublicCostDashboardTopupBody}, TContext> => {
+
+const mutationKey = ['createPublicCostDashboardTopup'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createPublicCostDashboardTopup>>, {token: string;data: CreatePublicCostDashboardTopupBody}> = (props) => {
+          const {token,data} = props ?? {};
+
+          return  createPublicCostDashboardTopup(token,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreatePublicCostDashboardTopupMutationResult = NonNullable<Awaited<ReturnType<typeof createPublicCostDashboardTopup>>>
+    export type CreatePublicCostDashboardTopupMutationBody = CreatePublicCostDashboardTopupBody
+    export type CreatePublicCostDashboardTopupMutationError = InvalidBodyResponse | Error | PayloadTooLargeResponse
+
+    /**
+ * @summary Buy credit from the customer's cost link
+ */
+export const useCreatePublicCostDashboardTopup = <TError = InvalidBodyResponse | Error | PayloadTooLargeResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createPublicCostDashboardTopup>>, TError,{token: string;data: CreatePublicCostDashboardTopupBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createPublicCostDashboardTopup>>,
+        TError,
+        {token: string;data: CreatePublicCostDashboardTopupBody},
+        TContext
+      > => {
+      return useMutation(getCreatePublicCostDashboardTopupMutationOptions(options), queryClient);
+    }
 
 export const getGetHostedInvoiceUrl = (token: string,) => {
 

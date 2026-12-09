@@ -32,6 +32,9 @@ var settingsPhonePattern = regexp.MustCompile(`^[\+\d\s\-\(\)]{7,20}$`)
 // maxTopupCreditValidDays caps topup_credit_valid_days at ten years.
 const maxTopupCreditValidDays = 3650
 
+// minCustomerTopupCents is the lowest customer_topup_min_cents.
+const minCustomerTopupCents = 50
+
 // brandColorPattern accepts the lowercase 7-char hex form (#rrggbb). Short
 // form (#rgb), uppercase, and alpha (#rrggbbaa) are rejected so we keep the
 // downstream PDF parser trivially simple (3×hex pairs). UI normalizes on
@@ -79,7 +82,8 @@ const settingsColumns = `tenant_id, default_currency, timezone, invoice_prefix, 
 	COALESCE(company_email,''), COALESCE(company_phone,''), COALESCE(logo_url,''),
 	COALESCE(brand_color,''),
 	COALESCE(tax_id,''), COALESCE(support_url,''), COALESCE(invoice_footer,''),
-	credit_balance_low_threshold_cents, topup_credit_valid_days, created_at, updated_at`
+	credit_balance_low_threshold_cents, topup_credit_valid_days, customer_topup_min_cents,
+	created_at, updated_at`
 
 func scanSettings(row *sql.Row) (domain.TenantSettings, error) {
 	var ts domain.TenantSettings
@@ -93,7 +97,8 @@ func scanSettings(row *sql.Row) (domain.TenantSettings, error) {
 		&ts.CompanyEmail, &ts.CompanyPhone, &ts.LogoURL,
 		&ts.BrandColor,
 		&ts.TaxID, &ts.SupportURL, &ts.InvoiceFooter,
-		&ts.CreditBalanceLowThresholdCents, &ts.TopupCreditValidDays, &ts.CreatedAt, &ts.UpdatedAt)
+		&ts.CreditBalanceLowThresholdCents, &ts.TopupCreditValidDays, &ts.CustomerTopupMinCents,
+		&ts.CreatedAt, &ts.UpdatedAt)
 	return ts, err
 }
 
@@ -169,7 +174,8 @@ func (s *SettingsStore) Update(ctx context.Context, tenantID string, change func
 			company_email = $19, company_phone = $20,
 			logo_url = $21, brand_color = $22,
 			tax_id = $23, support_url = $24, invoice_footer = $25,
-			credit_balance_low_threshold_cents = $26, topup_credit_valid_days = $27, updated_at = $28
+			credit_balance_low_threshold_cents = $26, topup_credit_valid_days = $27,
+			customer_topup_min_cents = $28, updated_at = $29
 		WHERE tenant_id = $1
 		RETURNING `+settingsColumns,
 		tenantID, ts.DefaultCurrency, ts.Timezone, ts.InvoicePrefix, ts.CreditNotePrefix,
@@ -182,7 +188,7 @@ func (s *SettingsStore) Update(ctx context.Context, tenantID string, change func
 		postgres.NullableString(ts.CompanyEmail), postgres.NullableString(ts.CompanyPhone),
 		postgres.NullableString(ts.LogoURL), postgres.NullableString(ts.BrandColor),
 		postgres.NullableString(ts.TaxID), postgres.NullableString(ts.SupportURL), postgres.NullableString(ts.InvoiceFooter),
-		ts.CreditBalanceLowThresholdCents, ts.TopupCreditValidDays, time.Now().UTC(),
+		ts.CreditBalanceLowThresholdCents, ts.TopupCreditValidDays, ts.CustomerTopupMinCents, time.Now().UTC(),
 	))
 	if err != nil {
 		return domain.TenantSettings{}, err
@@ -414,10 +420,10 @@ func (h *SettingsHandler) upsert(w http.ResponseWriter, r *http.Request) {
 	var before domain.TenantSettings
 	result, err := h.store.Update(r.Context(), tenantID, func(ts *domain.TenantSettings) error {
 		before = *ts
-		// The threshold and the validity are pointers, and decoding a number
-		// into a non-nil pointer writes into the value it points at. before
-		// gets its own copy, or it would read the new value and the diff would
-		// miss the change.
+		// The threshold, the validity and the smallest purchase are pointers,
+		// and decoding a number into a non-nil pointer writes into the value
+		// it points at. before gets its own copy, or it would read the new
+		// value and the diff would miss the change.
 		if p := ts.CreditBalanceLowThresholdCents; p != nil {
 			v := *p
 			before.CreditBalanceLowThresholdCents = &v
@@ -425,6 +431,10 @@ func (h *SettingsHandler) upsert(w http.ResponseWriter, r *http.Request) {
 		if p := ts.TopupCreditValidDays; p != nil {
 			v := *p
 			before.TopupCreditValidDays = &v
+		}
+		if p := ts.CustomerTopupMinCents; p != nil {
+			v := *p
+			before.CustomerTopupMinCents = &v
 		}
 		if err := respond.DecodeValue(body, ts, respond.ReadOnly("tenant_id", "created_at", "updated_at")); err != nil {
 			return err
@@ -521,8 +531,8 @@ func diffSettings(before, after domain.TenantSettings) map[string]any {
 
 // nullForAValue returns a key of body that sends null for a setting that
 // holds a value, such as tax_rate. The decode sets it to zero, and 0% tax is
-// not what null says. A pointer may be null: the threshold and the validity
-// clear on it.
+// not what null says. A pointer may be null: the threshold, the validity and
+// the smallest purchase clear on it.
 func nullForAValue(body []byte) string {
 	var top map[string]jsontext.Value
 	if json.Unmarshal(body, &top) != nil {
@@ -595,6 +605,14 @@ func validateSettings(ts *domain.TenantSettings) error {
 	if d := ts.TopupCreditValidDays; d != nil && (*d < 1 || *d > maxTopupCreditValidDays) {
 		return errs.Invalid("topup_credit_valid_days",
 			fmt.Sprintf("must be between 1 and %d days; leave it unset for credit that never expires", maxTopupCreditValidDays))
+	}
+	// The smallest purchase a customer can start from their cost link.
+	// Stripe's smallest charge is 50 minor units or more in nearly every
+	// currency (docs.stripe.com/currencies), so a lower floor would only
+	// start top-ups no card can pay.
+	if m := ts.CustomerTopupMinCents; m != nil && *m < minCustomerTopupCents {
+		return errs.Invalid("customer_topup_min_cents",
+			fmt.Sprintf("must be at least %d; leave it unset to stop customers buying credit from their link", minCustomerTopupCents))
 	}
 
 	// Canonical UPPERCASE before persisting — ValidateCurrency accepts

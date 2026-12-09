@@ -73,6 +73,7 @@ var requestBodies = map[string]requestBody{
 	"PUT /v1/customers/{id}/billing-profile":                            {body: domain.CustomerBillingProfile{}, undocumented: readOnly("customer_id", "tenant_id", "profile_status", "created_at", "updated_at")},
 	"POST /v1/customers/{customer_id}/payment-methods/send-setup-email": {body: paymentmethods.SendSetupEmailRequest{}},
 	"POST /v1/customers/{customer_id}/payment-methods/setup-session":    {body: paymentmethods.SetupSessionRequest{}},
+	"POST /v1/public/cost-dashboard/{token}/topups":                     {body: customer.PurchaseRequest{}},
 	"POST /v1/meters":                                                   {body: pricing.CreateMeterInput{}},
 	"PATCH /v1/meters/{id}":                                             {body: pricing.UpdateMeterInput{}},
 	"POST /v1/credit-notes":                                             {body: creditnote.CreateRequest{}},

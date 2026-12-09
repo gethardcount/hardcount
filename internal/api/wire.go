@@ -544,6 +544,11 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	// outage risks only a second email, so it fails open.
 	setupLinkCooldown := mw.NewRateLimiter(rdb, "setup_link", 1, time.Minute, mw.FailOpen)
 	paymentMethodsH.SetCooldown(setupLinkCooldown)
+	// Each customer's purchases from their cost link, against a leaked link
+	// asking the tax provider without end. It fails closed in production, as
+	// the public pages' bucket in front of it does.
+	customerTopupLimiter := mw.NewRateLimiter(rdb, "customer_topup", customer.PurchasesPerHour, time.Hour, failClosedInProd)
+	customerH.SetPurchases(customerTopupStarter{invoices: invoiceSvc, pageBaseURL: srv.HostedInvoiceBaseURL}, customerTopupLimiter)
 
 	s.db = db
 	s.clk = clk

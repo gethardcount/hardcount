@@ -127,6 +127,20 @@ func TestValidateSettings_CreditNotePrefixDiffersFromInvoicePrefix(t *testing.T)
 	}
 }
 
+// The smallest purchase from a cost link may be unset (purchases off), or 50
+// or more.
+func TestValidateSettings_CustomerTopupMin(t *testing.T) {
+	for _, tc := range []struct {
+		min    *int64
+		refuse bool
+	}{{nil, false}, {new(int64(49)), true}, {new(int64(50)), false}} {
+		err := validateSettings(&domain.TenantSettings{CustomerTopupMinCents: tc.min})
+		if refused := errs.Field(err) == "customer_topup_min_cents"; refused != tc.refuse || (err != nil && !refused) {
+			t.Errorf("min %v: got %v, want refused %v", tc.min, err, tc.refuse)
+		}
+	}
+}
+
 // A null for a setting that holds a value is named; a pointer setting may be
 // null, and clears.
 func TestNullForAValue(t *testing.T) {
@@ -135,8 +149,8 @@ func TestNullForAValue(t *testing.T) {
 		`{"net_payment_terms":null}`:                   "net_payment_terms",
 		`{"tax_inclusive":null}`:                       "tax_inclusive",
 		`{"company_name":"A","default_currency":null}`: "default_currency",
-		`{"credit_balance_low_threshold_cents":null,"topup_credit_valid_days":null}`: "",
-		`{"tax_rate":0,"company_name":""}`:                                           "",
+		`{"credit_balance_low_threshold_cents":null,"topup_credit_valid_days":null,"customer_topup_min_cents":null}`: "",
+		`{"tax_rate":0,"company_name":""}`: "",
 	} {
 		if got := nullForAValue([]byte(body)); got != want {
 			t.Errorf("%s: %q, want %q", body, got, want)

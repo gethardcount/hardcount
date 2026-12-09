@@ -56,6 +56,13 @@ type CreditNoteTaxReversalRetrier interface {
 	RetryPendingCreditNoteTaxReversal(ctx context.Context, batch int) (int, []error)
 }
 
+// TopupWithdrawer withdraws the top-ups customers started from their cost
+// link and left unpaid (domain.CustomerTopupAbandonAfter). Implemented by
+// *invoice.Service.
+type TopupWithdrawer interface {
+	WithdrawAbandonedTopups(ctx context.Context, batch int) (int, []error)
+}
+
 // IdempotencyCleaner cleans up expired idempotency keys.
 type IdempotencyCleaner interface {
 	Cleanup(ctx context.Context) (int, error)
@@ -82,6 +89,7 @@ type Scheduler struct {
 	taxRetrier        TaxRetrier
 	cnTaxReversals    CreditNoteTaxReversalRetrier
 	paymentReconciler PaymentReconciler
+	topupWithdrawer   TopupWithdrawer
 	gate              leader.Gate
 	interval          time.Duration
 	batch             int
@@ -146,6 +154,12 @@ func (s *Scheduler) SetCreditNoteTaxReversalRetrier(r CreditNoteTaxReversalRetri
 // anything charges the invoice again or bills new work.
 func (s *Scheduler) SetPaymentReconciler(r PaymentReconciler) {
 	s.paymentReconciler = r
+}
+
+// SetTopupWithdrawer wires the withdrawal of unpaid top-ups customers
+// started. Without it each one stays an unpaid draft for good.
+func (s *Scheduler) SetTopupWithdrawer(w TopupWithdrawer) {
+	s.topupWithdrawer = w
 }
 
 // SetGate wires the leader gate (ADR-114). Start refuses to run without one:
@@ -224,7 +238,8 @@ func (s *Scheduler) runBillingTick(ctx context.Context) {
 }
 
 // runBillingCycleForMode runs a single mode's half-cycle, in the step order
-// below: reconcile → auto-charge retry → bill → expire credits.
+// below: reconcile → auto-charge retry → bill → expire credits → withdraw
+// abandoned top-ups.
 // Called twice per tick — once with ctx livemode=true, once with
 // livemode=false. Logs are tagged with the mode so operators can distinguish
 // partitions.
@@ -314,6 +329,20 @@ func (s *Scheduler) runBillingCycleForMode(ctx context.Context, live bool, panic
 			}
 			if expired > 0 {
 				slog.Info("credits expired", "mode", mode, "count", expired)
+			}
+		}()
+	}
+
+	// 3. Withdraw the top-ups customers started and left unpaid.
+	if s.topupWithdrawer != nil {
+		func() {
+			defer panics.Guard("step", "topup_withdrawal", "mode", mode)
+			withdrawn, wErrs := s.topupWithdrawer.WithdrawAbandonedTopups(ctx, s.batch)
+			for _, e := range wErrs {
+				slog.Error("top-up withdrawal error", "mode", mode, "error", e)
+			}
+			if withdrawn > 0 {
+				slog.Info("abandoned top-ups withdrawn", "mode", mode, "count", withdrawn)
 			}
 		}()
 	}

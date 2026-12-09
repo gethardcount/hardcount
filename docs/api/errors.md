@@ -182,6 +182,7 @@ first:
 | `payment_in_flight` | A card charge for the invoice is running, or its result is not known yet. Every charge takes a second or so. A void, offline payment, refund of unused credit, collection or email would run at the same time as that charge. | Wait a few minutes, then retry. After an unclear answer from Stripe, Hardcount can take about an hour to settle the charge. On an unclear charge (`unknown`), a void or an offline payment goes through once 5 minutes have passed since the charge began. |
 | `payment_in_progress` | A payment for this invoice is already in progress, on the hosted page for example | Wait, then read the invoice |
 | `not_payable` | The invoice cannot be paid now, for example it is voided. Collect answers it for a draft that is not a top-up, a voided invoice and a written-off one; the hosted page answers it for a paid one too. | Do not retry. For a written-off debt, record an offline payment or issue a new invoice. |
+| `customer_topup_off` | A customer's purchase from their cost link, when the account has no smallest purchase set (`customer_topup_min_cents`), or the customer is archived | Set the smallest purchase in **Settings** to let customers buy |
 | `topup_too_old` | The top-up was made more than 60 days ago and is still unpaid, so no payment starts on it and none is recorded. Collect, Record a payment and the hosted page's Pay answer it. A payment that started earlier still settles. | Do not retry. Withdraw the top-up and sell the credit again. |
 | `invoice_already_paid` | Collect on a paid invoice | Nothing to do |
 | `no_payment_method` | Collect when the customer has no card set up | Send the customer a setup link |
@@ -205,7 +206,7 @@ first:
 | `email_not_configured` | An action that sends email, on a server with no email set up (`SMTP_HOST`). Nothing was sent. | The person who runs your server sets up email: [Email setup](../ops/email-setup.md) |
 | `stripe_not_connected` | An action that needs Stripe, in a mode with no Stripe keys | Connect Stripe under **Settings** |
 | `return_address_not_set` | A setup link (`send-setup-email`, or `setup-session` with no `return_url`) on a server with no `CUSTOMER_PORTAL_URL`, so Stripe would have no page to send the customer back to. Nothing was created at Stripe. | The person who runs your server sets `CUSTOMER_PORTAL_URL`: [Settings](../settings.md) |
-| `online_payment_unavailable` | The hosted invoice page cannot take a card: the seller has not connected Stripe for this mode, or the server has no address for Stripe to send the customer back to (`HOSTED_INVOICE_BASE_URL`) | The customer pays another way |
+| `online_payment_unavailable` | The hosted invoice page cannot take a card, or a customer's purchase from their cost link cannot start: the seller has not connected Stripe for this mode, or the server has no address for Stripe to send the customer back to (`HOSTED_INVOICE_BASE_URL`) | The customer pays another way. For a purchase: connect Stripe, or set `HOSTED_INVOICE_BASE_URL` |
 
 **Rare: a record that must be unique already exists**
 
@@ -246,7 +247,7 @@ Each sends a `Retry-After` header with the seconds to wait.
 
 | `code` | When | What to do |
 |---|---|---|
-| `rate_limited` | Over a [rate limit](rate-limits.md) | Wait `Retry-After` seconds, then retry |
+| `rate_limited` | Over a [rate limit](rate-limits.md), such as a cost link's 10 purchases an hour | Wait `Retry-After` seconds, then retry |
 | `login_throttled` | Too many failed sign-ins for an email | Wait, then sign in again |
 | `cooldown_active` | Someone asked to email this customer a payment-method link less than a minute ago, and that request passed the checks on the body, the customer, its email and SMTP, even if it then failed. Counted only on a server with Redis. | Wait a minute, then send it with a new `Idempotency-Key`: this answer is stored like any other |
 

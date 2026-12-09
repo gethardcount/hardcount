@@ -322,9 +322,10 @@ follows.
   [the decision](adr/079-provider-cost-tables.md)
 - **cost dashboard**: A view of one customer's usage, charges and expected
   bill for the current period. It never shows your provider cost. It comes
-  in two forms: a card on the customer page in the dashboard, and a public,
-  read-only JSON address that a partner can embed. That address opens with
-  a secret token that is shown once.
+  in two forms: a card on the customer page in the dashboard, and a public
+  JSON address that a partner can embed. That address opens with a secret
+  token that is shown once. It changes nothing, except that it can start a
+  purchase of credit, once you turn that on.
   [More](adr/032-public-cost-dashboard-projection.md)
 
 **Next:** see these words in action in the [quick start](quick-start.md).

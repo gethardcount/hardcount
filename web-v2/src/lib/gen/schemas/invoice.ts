@@ -368,4 +368,11 @@ export interface Invoice {
   /** When the invoice last changed. */
   updated_at: string;
   billing_reason?: InvoiceBillingReason;
+  /**
+     * True for a top-up the customer started from their cost link
+     * (`POST /v1/public/cost-dashboard/{token}/topups`). If it is still
+     * unpaid 2 hours after it was made, and no payment page is open,
+     * Hardcount withdraws it. False for every other invoice.
+     */
+  customer_started: boolean;
 }

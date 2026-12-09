@@ -1,6 +1,6 @@
 # ADR-051: Remove the customer self-serve portal
 
-- Status: Accepted (amended 2026-12-01)
+- Status: Accepted (amended 2026-12-01, 2026-12-09)
 - Date: 2026-06-09
 - Relates: ADR-039 (coupons cut — same retain-schema pattern), the B2B-not-B2B2C auth stance, the positioning wedge (AI-native, self-host)
 
@@ -51,3 +51,8 @@ The `customer_portal_sessions` and `customer_portal_magic_links` tables were kep
 ## Amendment 2026-12-01: the tables are gone
 
 Nothing read or wrote `customer_portal_sessions`, `customer_portal_magic_links` or `billing_provider_connections`. Migration 00265 drops all three; its Down makes them again, empty. A portal would be designed anew.
+
+## Amendment 2026-12-09: a purchase from the cost link is not a portal
+
+A customer can now buy credit from their cost link (ADR-032, amendment 2026-12-09). That is one action on a surface they already had, not a portal: there is no sign-in, no session and no change to the customer's account. The customer surfaces stay the two tokens: the hosted invoice page and the cost link.
+

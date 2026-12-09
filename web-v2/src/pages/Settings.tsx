@@ -62,7 +62,7 @@ import { Callout } from '@/components/Callout'
 import { UnsavedChangesGuard } from '@/components/UnsavedChangesGuard'
 import { stripeKeyState, stripeVerifyNotice, STRIPE_VERIFY_TOAST_BODY } from '@/lib/stripeVerify'
 import { CONTENT_BAND } from '@/lib/contentBand'
-import { COMPANY_EMAIL_HINT, CREDIT_LOW_THRESHOLD_HINT, TOPUP_VALIDITY_HINT, sharedSettingsNotice, invoiceNumberPreview } from '@/lib/settingsCopy'
+import { COMPANY_EMAIL_HINT, CREDIT_LOW_THRESHOLD_HINT, CUSTOMER_TOPUP_MIN_HINT, TOPUP_VALIDITY_HINT, sharedSettingsNotice, invoiceNumberPreview } from '@/lib/settingsCopy'
 import { API_ORIGIN } from '@/lib/apiOrigin'
 import { isLocalAddress, stripeListenCommand, stripeWebhookUrl } from '@/lib/stripeWebhookUrl'
 
@@ -116,6 +116,12 @@ const settingsSchema = z.object({
   // Whole days; '' = bought credit never expires. The range (1 to 3650) is
   // the server's to refuse, with its own sentence at the field.
   topup_credit_valid_days: z.string().regex(/^\s*-?\d*\s*$/, 'Enter a whole number of days, or leave it blank'),
+  // Amount in the customer's currency; '' = customers can't buy from their
+  // cost link. The server's smallest is 50 minor units (0.50).
+  customer_topup_min: z.string()
+    .regex(/^\d*(\.\d{1,2})?$/, 'Amount like 5 or 5.00')
+    .refine(v => (dollarsToWholeCents(v) ?? 0) >= 50, 'Enter 0.50 or more, or leave it blank to turn purchases off')
+    .or(z.literal('')),
 })
 
 type SettingsFormData = z.infer<typeof settingsSchema>
@@ -207,6 +213,7 @@ export default function SettingsPage() {
       default_currency: '', timezone: '',
       credit_balance_low_threshold: '',
       topup_credit_valid_days: '',
+      customer_topup_min: '',
     },
   })
   const { register, handleSubmit, watch, reset, setValue, formState: { errors: formErrors, isDirty } } = formMethods
@@ -244,6 +251,7 @@ export default function SettingsPage() {
           ? (s.credit_balance_low_threshold_cents / 100).toString()
           : '',
         topup_credit_valid_days: s.topup_credit_valid_days != null ? String(s.topup_credit_valid_days) : '',
+        customer_topup_min: s.customer_topup_min_cents != null ? (s.customer_topup_min_cents / 100).toFixed(2) : '',
       }
       reset(f)
       setTaxRateText(null)
@@ -286,7 +294,7 @@ export default function SettingsPage() {
       // loaded (its default values). The server keeps every field the body
       // leaves out, so this save cannot put back an older value of a field
       // someone else saved since this page loaded.
-      const { credit_balance_low_threshold, topup_credit_valid_days, ...rest } = changedSettings(formMethods.formState.defaultValues, data)
+      const { credit_balance_low_threshold, topup_credit_valid_days, customer_topup_min, ...rest } = changedSettings(formMethods.formState.defaultValues, data)
       const updated = await updateTenantSettings({
         ...rest,
         // Dollar string -> cents (null clears the threshold: alerts off).
@@ -300,6 +308,10 @@ export default function SettingsPage() {
         // Days string -> number (null: bought credit never expires).
         ...(topup_credit_valid_days !== undefined && {
           topup_credit_valid_days: topup_credit_valid_days.trim() === '' ? null : Number(topup_credit_valid_days.trim()),
+        }),
+        // Amount string -> minor units (null: purchases off).
+        ...(customer_topup_min !== undefined && {
+          customer_topup_min_cents: customer_topup_min === '' ? null : dollarsToWholeCents(customer_topup_min),
         }),
       })
       const f = {
@@ -324,6 +336,7 @@ export default function SettingsPage() {
           ? (updated.credit_balance_low_threshold_cents / 100).toString()
           : '',
         topup_credit_valid_days: updated.topup_credit_valid_days != null ? String(updated.topup_credit_valid_days) : '',
+        customer_topup_min: updated.customer_topup_min_cents != null ? (updated.customer_topup_min_cents / 100).toFixed(2) : '',
       }
       reset(f)
       setTaxRateText(null)
@@ -337,8 +350,8 @@ export default function SettingsPage() {
       writeSavedSettings(modeClients, updated)
       toast.success('Settings saved')
     } catch (err) {
-      // The server names its fields; only the threshold is named differently
-      // in the form (dollars, not cents).
+      // The server names its fields; the two amounts are named differently
+      // in the form (major units, not cents).
       const fields: Record<string, string> = {
         ...Object.fromEntries([
           'company_name', 'company_email', 'company_phone',
@@ -351,6 +364,7 @@ export default function SettingsPage() {
         ].map(f => [f, f])),
         credit_balance_low_threshold_cents: 'credit_balance_low_threshold',
         topup_credit_valid_days: 'topup_credit_valid_days',
+        customer_topup_min_cents: 'customer_topup_min',
       }
       applyApiError(formMethods, err, fields, { toastTitle: 'Failed to save settings' })
       // applyApiError marks a field the server named; if that field is on
@@ -724,6 +738,18 @@ export default function SettingsPage() {
                     {formErrors.topup_credit_valid_days
                       ? <p className="text-xs text-destructive mt-1">{formErrors.topup_credit_valid_days.message}</p>
                       : <p className="text-xs text-muted-foreground mt-1.5">{TOPUP_VALIDITY_HINT}</p>}
+                  </div>
+                  <div>
+                    <Label htmlFor="settings-customer-topup-min">Smallest purchase from the cost link</Label>
+                    <div className="mt-1 max-w-[200px]">
+                      <Input id="settings-customer-topup-min" inputMode="decimal"
+                        {...register('customer_topup_min')}
+                        className={cn(formErrors.customer_topup_min && 'border-destructive')}
+                        placeholder="Off" />
+                    </div>
+                    {formErrors.customer_topup_min
+                      ? <p className="text-xs text-destructive mt-1">{formErrors.customer_topup_min.message}</p>
+                      : <p className="text-xs text-muted-foreground mt-1.5">{CUSTOMER_TOPUP_MIN_HINT}</p>}
                   </div>
                   <div className="md:col-span-2">
                     <Label htmlFor="settings-invoice-footer">Invoice footer</Label>
