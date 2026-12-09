@@ -126,7 +126,7 @@ func TestBalanceCrossings_ConcurrentGrantAndDrain(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("seed grant: %v", err)
 		}
-		target := h.seedPayable(t, ctx, cust, 500, round)
+		target := h.seedUsage(t, ctx, cust, 500, round)
 
 		var wg sync.WaitGroup
 		errCh := make(chan error, 2)

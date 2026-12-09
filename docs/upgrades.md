@@ -124,6 +124,46 @@ are on the customer page. Home counts the customers whose billing is
 failing and opens them in the customer list, where the Subscriptions page
 had a **Billing failing** tab. A plan's page lists the customers on it.
 
+### Credit pays usage invoices only
+
+**A customer's prepaid credit no longer pays an invoice you make.** It pays
+only their usage invoices, the ones their plan's billing makes. An invoice
+you make by hand is paid in money: **Collect payment** charges the
+customer's card for the whole amount, and answers `409` `no_payment_method`
+when they have no card. Before, it applied their credit first, and each
+billing run applied credit that arrived later. A top-up is paid by card, as
+before. Credit already applied to an invoice stays applied.
+
+**Before you upgrade, run this query,** on v0.12.0 and as the database
+owner. It lists each unpaid invoice you made whose customer holds credit in
+its currency. After the upgrade, that credit does not pay it:
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT * FROM (
+  SELECT i.tenant_id, i.livemode, c.external_id AS customer, i.invoice_number,
+         i.amount_due_cents, i.currency,
+         (SELECT COALESCE(sum(l.amount_cents), 0) FROM customer_credit_ledger l
+           WHERE l.tenant_id = i.tenant_id AND l.customer_id = i.customer_id
+             AND UPPER(l.currency) = UPPER(i.currency)) AS credit_cents
+  FROM invoices i
+  JOIN customers c ON c.id = i.customer_id
+  WHERE i.status = 'finalized'
+    AND COALESCE(i.billing_reason, '') IN ('', 'manual')
+    AND i.payment_status IN ('pending', 'failed')
+    AND i.amount_due_cents > 0
+) unpaid
+WHERE credit_cents > 0
+ORDER BY tenant_id, livemode DESC, customer, invoice_number;
+```
+
+**You see:** one row per invoice, with the customer's credit in
+`credit_cents`. To have their credit pay one, collect it on v0.12.0 before
+you upgrade: `POST /v1/invoices/{id}/collect`, or **Collect payment** on its
+page when the customer has a card. It applies their credit first, then
+charges their card for the rest. With no card it answers `409`
+`no_payment_method`, and the credit it applied stays applied.
+
 ### Migration 00289: the recipe saves provider costs
 
 Applying `ai_models` now also saves your provider costs: the list price of

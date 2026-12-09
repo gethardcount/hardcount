@@ -39,7 +39,7 @@ sends it when it is finalized. A top-up (`billing_reason` `topup`) sends it
 when it is paid, just before `invoice.paid`, with its new `invoice_number`.
 
 Its `amount_due_cents` is the amount before credit, and
-`credits_applied_cents` is 0: Hardcount uses credit when it collects the
+`credits_applied_cents` is 0: Hardcount uses credit when it collects a usage
 invoice, just after this event
 ([invoice.finalized shows the amount before credit](../webhooks.md#invoicefinalized-shows-the-amount-before-credit)).
 Under Stripe Tax, `tax_transaction_id` can be recorded after this event;

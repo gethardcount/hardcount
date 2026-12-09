@@ -116,8 +116,8 @@ func TestCollect_StaleHold_RefusedWith409AndNoCharge(t *testing.T) {
 	}
 }
 
-// 14 (Collect). Credits cover the whole invoice, so Collect settles it with no
-// charge — and releases its hold. Left set, it would wait for the stale-hold
+// 14 (Collect). Credits cover the whole usage invoice, so Collect settles it
+// with no charge — and releases its hold. Left set, it would wait for the stale-hold
 // sweep for no reason.
 func TestCollect_CreditsCoverIt_SettledAndHoldReleased(t *testing.T) {
 	db := testutil.SetupTestDB(t)
@@ -125,6 +125,7 @@ func TestCollect_CreditsCoverIt_SettledAndHoldReleased(t *testing.T) {
 	tenantID := testutil.CreateTestTenant(t, db, "Collect Credit Covered")
 	store := invoice.NewPostgresStore(db)
 	inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-COLLECT-CREDIT")
+	markUsageInvoice(t, db, ctx, tenantID, inv.ID)
 
 	svc := invoice.NewService(store, nil, tenant.NewSettingsStore(db))
 	svc.SetCreditApplier(creditsCoverAll{db: db})

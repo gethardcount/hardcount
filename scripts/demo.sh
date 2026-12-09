@@ -227,8 +227,8 @@ green "✓ Checked: the cost matches your rates and usage, and the usage matches
 step "10. Issue the invoice now, paid from ACME Corp's credit"
 # A plan's invoice is issued when its month ends. ACME Corp is a test
 # customer, so the demo ends its plan instead: that issues the final
-# invoice now, for the usage so far. Credit pays an invoice before any card
-# is charged.
+# invoice now, for the usage so far. Credit pays a usage invoice, and no
+# card is charged for one.
 ENDED=$(req DELETE "/v1/customers/$CUST_ID/plan")
 INV_ID=$(echo "$ENDED" | jq -r '.final_invoice_id // empty')
 [ -n "$INV_ID" ] || { echo "✗ no invoice issued"; echo "$ENDED" | jq .; exit 1; }

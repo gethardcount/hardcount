@@ -86,19 +86,12 @@ function recentInvoice(page: Page, invoiceNumber: string) {
   return card.getByRole('link').filter({ hasText: invoiceNumber })
 }
 
-// A one-off invoice for $49.00 that used `creditCents` of the customer's
-// credit balance when it was finalized.
+// A usage invoice for $49.00 that used `creditCents` of the customer's
+// credit balance when it was issued. Credit pays only a usage invoice.
 async function invoicePaidPartlyByCredit(creditCents: number) {
-  const customer = await createCustomer()
-  await api('POST', '/credits/grant', { customer_id: customer.id, currency: 'USD', amount_cents: creditCents, description: 'E2E credit used by an invoice' })
-  const draft = await api<Invoice>('POST', '/invoices', {
-    customer_id: customer.id,
-    currency: 'USD',
-    line_items: [{ description: 'E2E setup fee', line_type: 'add_on', quantity: 1, unit_amount_cents: 4900 }],
-  })
-  await api('POST', `/invoices/${draft.id}/finalize`)
-  const { invoice } = await getInvoice(draft.id)
-  return { customer, invoice }
+  const billed = await billedCustomer(creditCents)
+  const { invoice } = await getInvoice(billed.invoice.id)
+  return { customer: billed.customer, invoice }
 }
 
 test('a one-off invoice: save a draft from the customer page, add a line, finalize; Save & send finalizes even without email', async ({ page }) => {
@@ -157,8 +150,8 @@ test('a one-off invoice: save a draft from the customer page, add a line, finali
   await page.keyboard.press('Escape')
 
   // Finalize asks first (#1109) and says what will happen: the invoice is
-  // issued for good, its tax is worked out now (a manual invoice), and what
-  // happens to anything left to pay. With Stripe not connected in this mode
+  // issued for good, its tax is worked out now (a manual invoice), and how it
+  // is paid. With Stripe not connected in this mode
   // (CI connects none), no card can be charged or added online, so it
   // promises neither. With Stripe connected, this customer, who has no card,
   // is emailed the invoice, but only when this server can send email (SMTP
@@ -174,9 +167,9 @@ test('a one-off invoice: save a draft from the customer page, add a line, finali
     await expect(confirm).toContainText("Stripe isn't connected in this mode, so no card can be charged or added online. Connect Stripe under Settings to collect by card.")
     await expect(confirm).not.toContainText('emails them')
   } else if (canEmail) {
-    await expect(confirm).toContainText('The customer has no card on file, so if anything is left to pay, Hardcount emails them the invoice.')
+    await expect(confirm).toContainText('The customer has no card on file, so Hardcount emails them the invoice.')
   } else {
-    await expect(confirm).toContainText("The customer has no card on file and this server can't send email, so if anything is left to pay, send them the invoice yourself.")
+    await expect(confirm).toContainText("The customer has no card on file and this server can't send email, so send them the invoice yourself.")
     await expect(confirm).not.toContainText('emails them')
   }
   await confirm.getByRole('button', { name: 'Cancel', exact: true }).click()
@@ -266,9 +259,9 @@ test('finalize confirmation with Stripe connected: the no-card email is promised
     await page.getByRole('button', { name: 'Finalize', exact: true }).click()
     const confirm = page.getByRole('alertdialog', { name: `Finalize invoice ${draft.invoice_number}?` })
     if (can) {
-      await expect(confirm).toContainText('The customer has no card on file, so if anything is left to pay, Hardcount emails them the invoice.')
+      await expect(confirm).toContainText('The customer has no card on file, so Hardcount emails them the invoice.')
     } else {
-      await expect(confirm).toContainText("The customer has no card on file and this server can't send email, so if anything is left to pay, send them the invoice yourself.")
+      await expect(confirm).toContainText("The customer has no card on file and this server can't send email, so send them the invoice yourself.")
     }
     await expect(confirm).not.toContainText("Stripe isn't connected")
     await confirm.getByRole('button', { name: 'Cancel', exact: true }).click()
@@ -326,7 +319,7 @@ test('an open invoice: an offline payment settles it, and neither the open nor t
 test('voiding an unpaid invoice gives back the credit it used, and the payment page says so', async ({ page }) => {
   const voidable = await invoicePaidPartlyByCredit(1000)
 
-  // Void. The invoice used $10.00 of credit at finalize; voiding returns it.
+  // Void. The invoice used $10.00 of credit when it was issued; voiding returns it.
   const { customer, invoice } = voidable
   expect(invoice.credits_applied_cents).toBe(1000)
   expect(await creditBalance(customer.id)).toBe(0)
@@ -556,8 +549,7 @@ test('Collect payment asks first, naming the amount and the card, and is not off
   const amount = usd(invoice.amount_due_cents)
   const confirm = page.getByRole('alertdialog', { name: `Collect ${amount} now?` })
   await expect(confirm).toContainText(`${amount} due on ${invoice.invoice_number} from ${customer.display_name}.`)
-  await expect(confirm).toContainText('Any credit balance the customer has is used first.')
-  await expect(confirm).toContainText('Whatever is left is charged to Visa ····4242 right away.')
+  await expect(confirm).toContainText('It is charged to Visa ····4242 right away.')
   await expect(confirm.getByRole('button', { name: `Charge ${amount}` })).toBeVisible()
   await confirm.getByRole('button', { name: 'Cancel' }).click()
   await expect(confirm).toBeHidden()

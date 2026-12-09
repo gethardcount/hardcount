@@ -1,7 +1,7 @@
 # Sell prepaid credit
 
 This guide sells a customer prepaid credit with the API: they pay up front,
-and later invoices in the same currency draw the credit down. It walks
+and later usage invoices in the same currency draw the credit down. It walks
 through the calls: create the top-up (`POST /v1/invoices`), then take the
 payment by charging the saved card (`collect`), sending the payment link
 (`send`) or recording a payment (`record-payment`), or withdraw it (`void`).

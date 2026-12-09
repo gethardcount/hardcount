@@ -122,12 +122,13 @@ func (i Invoice) OperatorComposed() bool {
 	return i.BillingReason == "" || i.BillingReason == BillingReasonManual
 }
 
-// PaidFromCreditOnly reports whether no card is charged for the invoice:
-// it bills a subscription's usage. The customer's prepaid credit pays it, and
-// what credit does not cover is taken from their next credit purchase, so it
-// stays queued until credit settles it, a payment is recorded or it is
-// voided. An operator's invoice and a top-up can still be charged to a card.
-// Every place that would charge a card or offer to asks this.
+// PaidFromCreditOnly reports whether the invoice is a usage invoice: it bills
+// a subscription's usage. It is the one kind credit pays (ADR-088's
+// 2026-12-09 amendment), and no card is charged for it: what credit does not
+// cover is taken from the customer's next credit purchase, so it stays queued
+// until credit settles it, a payment is recorded or it is voided. An
+// operator's invoice and a top-up are paid in money, never from credit.
+// Every place that applies credit, charges a card or offers to asks this.
 func (i Invoice) PaidFromCreditOnly() bool {
 	return !i.OperatorComposed() && i.BillingReason != BillingReasonTopup
 }

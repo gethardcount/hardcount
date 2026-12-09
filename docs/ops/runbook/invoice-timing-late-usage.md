@@ -236,15 +236,18 @@ rows of `PLAN`, this subscription's plan.
    `total_amount_cents` is `CENTS`.
 
 5. **Check the draft's amount, then finalize it.** Finalizing charges the
-   customer at once: prepaid credit first, then the saved card.
+   customer's saved card at once. Credit does not pay an invoice you make:
+   for a customer who pays from prepaid credit, take the amount from their
+   credit with an adjustment (`POST /v1/credits/adjust`), then record a
+   payment on the invoice.
 
    ```bash
    curl -sS -X POST "$API/v1/invoices/<draft id>/finalize" -H "Authorization: Bearer $KEY" \
      | jq '{status, payment_status, amount_due_cents}'
    ```
 
-   **You see:** `"status": "finalized"`, or `"paid"` when credit or the
-   card paid it at once, and the amount due.
+   **You see:** `"status": "finalized"`, or `"paid"` when the card paid it
+   at once, and the amount due.
 
 **To stop it happening again:** if a pipeline often delivers later than
 the grace, raise `INVOICE_GRACE_PERIOD` above its worst delay (a duration

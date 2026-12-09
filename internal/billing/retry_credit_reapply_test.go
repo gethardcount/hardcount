@@ -76,39 +76,13 @@ func retryHarness(t *testing.T, applier *fakeCreditApplier) (*mockInvoices, *rec
 	return inv, charger, engine
 }
 
-// TestRetrySweep_ReappliesCreditsBeforeCharge locks the H1 fix: an invoice in
-// the auto-charge sweep gets customer credits applied BEFORE the card is
-// charged, and the charge fires for the reduced remainder — never the raw
-// pre-credit amount_due. Pre-fix the sweep charged 1000 with 400 of credits
-// sitting unconsumed.
-func TestRetrySweep_ReappliesCreditsBeforeCharge(t *testing.T) {
-	applier := &fakeCreditApplier{applyCents: 400}
-	_, charger, engine := retryHarness(t, applier)
-
-	charged, errs := engine.RetryPendingCharges(postgres.WithLivemode(context.Background(), true), 50, nil)
-	if len(errs) != 0 {
-		t.Fatalf("errors: %v", errs)
-	}
-	if charged != 1 {
-		t.Fatalf("charged: got %d, want 1", charged)
-	}
-	if applier.calls != 1 {
-		t.Fatalf("credit applier calls: got %d, want 1", applier.calls)
-	}
-	if len(charger.got) != 1 {
-		t.Fatalf("charge calls: got %d, want 1", len(charger.got))
-	}
-	if got := charger.got[0].AmountDueCents; got != 600 {
-		t.Errorf("charged amount_due: got %d, want 600 (1000 - 400 credits)", got)
-	}
-}
-
 // TestRetrySweep_FullyCreditCovered_MarksPaidWithoutCharge: when credits cover
-// the entire remainder, the invoice settles from the balance — MarkPaid, flag
-// cleared, no card charge at all.
+// a usage invoice's whole amount due, it settles from the balance — MarkPaid,
+// flag cleared, no card charge at all.
 func TestRetrySweep_FullyCreditCovered_MarksPaidWithoutCharge(t *testing.T) {
 	applier := &fakeCreditApplier{applyCents: 1000}
 	inv, charger, engine := retryHarness(t, applier)
+	inv.invoices[0].BillingReason = domain.BillingReasonSubscriptionCycle
 
 	charged, errs := engine.RetryPendingCharges(postgres.WithLivemode(context.Background(), true), 50, nil)
 	if len(errs) != 0 {
@@ -129,13 +103,13 @@ func TestRetrySweep_FullyCreditCovered_MarksPaidWithoutCharge(t *testing.T) {
 	}
 }
 
-// TestRetrySweep_CreditApplyFailure_SkipsCharge: a failed credit application
-// must SKIP the charge (and leave the flag set for the next tick) — charging
-// the raw amount_due would consummate the overcharge the cycle path's
-// flag-and-retry exists to prevent.
-func TestRetrySweep_CreditApplyFailure_SkipsCharge(t *testing.T) {
+// TestRetrySweep_CreditApplyFailure_LeavesItQueued: a failed credit
+// application on a usage invoice leaves the flag set for the next tick, and
+// is a skip, not an error.
+func TestRetrySweep_CreditApplyFailure_LeavesItQueued(t *testing.T) {
 	applier := &fakeCreditApplier{err: errors.New("db blip")}
 	inv, charger, engine := retryHarness(t, applier)
+	inv.invoices[0].BillingReason = domain.BillingReasonSubscriptionCycle
 	// What the store answers after the hold is released: still queued.
 	inv.claimState = map[string]domain.ChargeClaimState{"inv_1": domain.ChargeClaimable}
 

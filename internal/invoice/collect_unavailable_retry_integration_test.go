@@ -72,34 +72,37 @@ func (c *chargedCents) ChargeInvoiceNow(_ context.Context, _ string, inv domain.
 }
 
 // After Collect's 503 the same Idempotency-Key runs again, and the second run
-// does nothing twice. The invoice is 5000c and the customer has 2000c of
-// credit, so a whole run applies 2000c and charges 3000c.
+// does nothing twice. The invoice is 5000c.
 //
-//   - The credit is applied but its answer is lost: the resend applies no
-//     more credit and charges 3000c once.
-//   - The claim is taken but its answer is lost: the hold it left refuses the
-//     resend with 409 payment_in_flight, and no card is charged.
+//   - A usage invoice, whose customer has 2000c of credit: the credit is
+//     applied but its answer is lost. The resend applies no more credit and
+//     answers 409 paid_from_credit for the 3000c left, which no card pays.
+//   - On an invoice the operator makes, the claim is taken but its answer is
+//     lost: the hold it left refuses the resend with 409 payment_in_flight,
+//     and no card is charged.
 func TestCollect_Unavailable_TheSameKeyRunsAgainAndDoesNothingTwice(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	for _, tc := range []struct {
 		name       string
 		store      func(*invoice.PostgresStore) invoice.Store
 		loseCredit bool
-		wantResend int
-		wantCents  []int64
+		wantCode   string // the resend's 409 code
 		wantUsage  int
 	}{
-		{name: "credit loses its answer", loseCredit: true, wantResend: 200, wantCents: []int64{3000}, wantUsage: 1},
-		{name: "claim loses its answer", wantResend: 409,
+		{name: "credit loses its answer", loseCredit: true, wantCode: "paid_from_credit", wantUsage: 1},
+		{name: "claim loses its answer", wantCode: "payment_in_flight",
 			store: func(pg *invoice.PostgresStore) invoice.Store { return &claimLosesItsAnswer{PostgresStore: pg} }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newDeadlockInvoiceRig(t, db, "Collect Unavailable "+tc.name)
 			credits := credit.NewService(credit.NewPostgresStore(db))
-			if _, err := credits.Grant(r.ctx, r.tenantID, credit.GrantInput{
-				CustomerID: r.inv.CustomerID, Currency: "USD", AmountCents: 2000, Description: "covers part of the invoice",
-			}); err != nil {
-				t.Fatalf("grant credit: %v", err)
+			if tc.loseCredit {
+				markUsageInvoice(t, db, r.ctx, r.tenantID, r.inv.ID)
+				if _, err := credits.Grant(r.ctx, r.tenantID, credit.GrantInput{
+					CustomerID: r.inv.CustomerID, Currency: "USD", AmountCents: 2000, Description: "covers part of the invoice",
+				}); err != nil {
+					t.Fatalf("grant credit: %v", err)
+				}
 			}
 			var store invoice.Store = r.store
 			if tc.store != nil {
@@ -123,14 +126,11 @@ func TestCollect_Unavailable_TheSameKeyRunsAgainAndDoesNothingTwice(t *testing.T
 			}
 
 			resend := r.post("collect", "idem-unavailable", "")
-			if resend.Code != tc.wantResend || resend.Header().Get("Idempotent-Replayed") != "" {
-				t.Fatalf("resend: %d (replayed %q) %s, want %d from the handler", resend.Code, resend.Header().Get("Idempotent-Replayed"), resend.Body.String(), tc.wantResend)
+			if resend.Code != http.StatusConflict || resend.Header().Get("Idempotent-Replayed") != "" || !strings.Contains(resend.Body.String(), tc.wantCode) {
+				t.Fatalf("resend: %d (replayed %q) %s, want 409 %s from the handler", resend.Code, resend.Header().Get("Idempotent-Replayed"), resend.Body.String(), tc.wantCode)
 			}
-			if tc.wantResend == http.StatusConflict && !strings.Contains(resend.Body.String(), "payment_in_flight") {
-				t.Errorf("resend: %s, want payment_in_flight", resend.Body.String())
-			}
-			if len(charger.amounts) != len(tc.wantCents) || (len(tc.wantCents) == 1 && charger.amounts[0] != tc.wantCents[0]) {
-				t.Errorf("charged %v, want %v", charger.amounts, tc.wantCents)
+			if len(charger.amounts) != 0 {
+				t.Errorf("charged %v, want no charge", charger.amounts)
 			}
 			if n := r.usageEntries(); n != tc.wantUsage {
 				t.Errorf("%d credit usage entries, want %d", n, tc.wantUsage)

@@ -50,15 +50,19 @@ func leftHarness(t *testing.T) (*mockInvoices, *fakeCreditApplier, *transientCha
 func TestCollect_WorkLeftForTheNextRun(t *testing.T) {
 	for _, c := range []struct {
 		name  string
+		usage bool // a usage invoice, the one kind credit is applied to
 		leave func(*fakeCreditApplier, *transientCharger)
 	}{
-		{"credits that could not be applied",
+		{"credits that could not be applied", true,
 			func(a *fakeCreditApplier, _ *transientCharger) { a.err = errors.New("db blip") }},
-		{"a transient refusal",
-			func(a *fakeCreditApplier, ch *transientCharger) { a.applyCents = 0; ch.transient = true }},
+		{"a transient refusal", false,
+			func(_ *fakeCreditApplier, ch *transientCharger) { ch.transient = true }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			inv, applier, charger, engine := leftHarness(t)
+			if c.usage {
+				inv.invoices[0].BillingReason = domain.BillingReasonSubscriptionCycle
+			}
 			c.leave(applier, charger)
 
 			charged, errs := engine.RetryPendingCharges(postgres.WithLivemode(context.Background(), true), 50, nil)
@@ -137,6 +141,10 @@ func TestCollect_WhatTheOperatorReads(t *testing.T) {
 	} {
 		setup := func(t *testing.T) *Engine {
 			inv, applier, _, engine := leftHarness(t)
+			if c.credits != nil {
+				// Credit is applied to a usage invoice only.
+				inv.invoices[0].BillingReason = domain.BillingReasonSubscriptionCycle
+			}
 			applier.applyCents = 0
 			applier.err = c.credits
 			if c.charger != nil {
@@ -210,6 +218,7 @@ func TestCollect_RefusedClaimSaysWhatIsLeft(t *testing.T) {
 func TestFinalizeCancelInvoice_CollectsAtTheCallersInstant(t *testing.T) {
 	at := time.Date(2026, 5, 3, 0, 0, 0, 0, time.UTC)
 	inv, applier, _, engine := leftHarness(t)
+	inv.invoices[0].BillingReason = domain.BillingReasonSubscriptionCancel
 	ctx := clock.WithEffectiveNow(postgres.WithLivemode(context.Background(), false), at)
 
 	engine.FinalizeCancelInvoice(ctx, domain.Subscription{ID: "sub_1", TenantID: "t1"}, inv.invoices[0])

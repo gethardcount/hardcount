@@ -59,7 +59,7 @@ Each route is under `/v1/invoices/{id}`.
 |---|---|---|---|
 | `draft` | `POST …/finalize` | `finalized` | `invoice.finalized` |
 | `draft`, a top-up | Its payment: `POST …/collect`, the customer paying on its page, or `POST …/record-payment` | `paid` | `invoice.paid` when the payment settles |
-| `finalized` | Hardcount collects it: credit, then, for an invoice you made, the card. A usage invoice is paid from credit only | `paid` | `invoice.paid`; `payment.succeeded` for a card payment |
+| `finalized` | Hardcount collects it: a usage invoice from credit only, an invoice you made from the card | `paid` | `invoice.paid`; `payment.succeeded` for a card payment |
 | `finalized`, `uncollectible` | `POST …/record-payment`, for a payment made outside Hardcount | `paid` | `invoice.payment_recorded` and `invoice.paid` |
 | `draft`, `finalized`, `uncollectible` | `POST …/void` | `voided` | `invoice.voided` |
 
@@ -98,13 +98,15 @@ the total equals that sum.
 
 Then, right after the invoice is finalized, Hardcount collects it:
 
-6. **Credit.** Any credit the customer holds in the invoice's currency
-   lowers `amount_due_cents`, and `credits_applied_cents` shows by how
-   much. The total does not change, and credit pays the tax too.
-7. **The rest.** A usage invoice, one a subscription's billing made, is
-   paid from credit only: what is still due waits, and the customer's next
-   credit purchase pays it. On an invoice you make, it is charged to the
-   customer's saved card ([Payments](payments.md#usage-invoices)).
+6. **Credit, on a usage invoice.** A usage invoice, one a subscription's
+   billing made, is paid from credit only. Any credit the customer holds in
+   the invoice's currency lowers `amount_due_cents`, and
+   `credits_applied_cents` shows by how much. The total does not change, and
+   credit pays the tax too. What is still due waits, and the customer's next
+   credit purchase pays it.
+7. **The card, on an invoice you make.** It is paid in money, never from
+   credit: it is charged to the customer's saved card
+   ([Payments](payments.md#usage-invoices)).
 
 Because credit comes after finalizing, the `invoice.finalized` webhook
 shows the amount due before credit. `invoice.paid` shows the final split.

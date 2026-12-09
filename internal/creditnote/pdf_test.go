@@ -234,7 +234,7 @@ func TestSettlementLines(t *testing.T) {
 func TestSettlementLines_CreditNamesItsCurrency(t *testing.T) {
 	t.Parallel()
 	got := settlementLines(domain.CreditNote{CreditAmountCents: 1000, Currency: "EUR"}, "€")
-	want := "€10.00 added to your EUR credit balance. Applied automatically to future invoices in EUR."
+	want := "€10.00 added to your EUR credit balance. Applied automatically to future usage invoices in EUR."
 	if len(got) != 1 || got[0] != want {
 		t.Errorf("lines = %q, want [%q]", got, want)
 	}

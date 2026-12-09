@@ -301,7 +301,7 @@ func (s *reliefSequence) close() string {
 		return "close with nothing to bill"
 	}
 	s.n++
-	inv := s.h.seedPayable(s.t, s.ctx, s.h.custID, s.unbilled.cents, 10000+s.n)
+	inv := s.h.seedUsage(s.t, s.ctx, s.h.custID, s.unbilled.cents, 10000+s.n)
 	drawn, err := credit.NewPostgresStore(s.h.db).ApplyToInvoiceAtomic(s.ctx, s.h.tenantID, s.h.custID, inv, "usage", s.unbilled.cents, time.Now().UTC())
 	if err != nil {
 		s.t.Fatalf("close: %v", err)

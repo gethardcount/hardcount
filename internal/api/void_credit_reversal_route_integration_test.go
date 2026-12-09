@@ -52,8 +52,26 @@ func newVoidRig(t *testing.T) *voidRig {
 	return r
 }
 
-// finalizedInvoice creates and finalizes a 100.00 USD manual invoice. The
-// customer holds no credit while it finalizes, so none is applied.
+// markUsageInvoice makes an invoice a usage invoice, the one kind credit
+// pays: a cancel's final invoice.
+func markUsageInvoice(t *testing.T, db *postgres.DB, id string) {
+	t.Helper()
+	tx, err := db.BeginTx(context.Background(), postgres.TxBypass, "")
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer postgres.Rollback(tx)
+	if _, err := tx.Exec(`UPDATE invoices SET billing_reason = 'subscription_cancel' WHERE id = $1`, id); err != nil {
+		t.Fatalf("make it a usage invoice: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+}
+
+// finalizedInvoice creates and finalizes a 100.00 USD invoice, then makes it a
+// usage invoice so credit can pay it. It is an operator's invoice while it
+// finalizes, so no credit is applied then.
 func (r *voidRig) finalizedInvoice() string {
 	r.t.Helper()
 	id := flowStr(r.call("POST", "/v1/invoices", flowReq{body: map[string]any{
@@ -61,6 +79,7 @@ func (r *voidRig) finalizedInvoice() string {
 		"line_items": []map[string]any{{"description": "Seats", "quantity": 1, "unit_amount_cents": 10000}},
 	}}).want(r.t, 201, "create invoice").body, "id")
 	r.call("POST", "/v1/invoices/"+id+"/finalize", flowReq{}).want(r.t, 200, "finalize")
+	markUsageInvoice(r.t, r.db, id)
 	return id
 }
 
@@ -126,10 +145,12 @@ func TestVoid_RacingCreditApplication_ReturnsWhatWasDrawn(t *testing.T) {
 	for round := range rounds {
 		invoiceID := r.finalizedInvoice()
 		// One application already on the invoice, so every void has
-		// something to hand back.
+		// something to hand back. It draws the whole balance: 10, and what the
+		// voids of earlier rounds handed back.
 		r.grant(10)
-		if drawn, err := r.credits.ApplyToInvoice(r.ctx, r.tenantID, r.custID, invoiceID, 10); err != nil || drawn != 10 {
-			t.Fatalf("round %d: first application drew %d (%v), want 10", round, drawn, err)
+		want := r.balance()
+		if drawn, err := r.credits.ApplyToInvoice(r.ctx, r.tenantID, r.custID, invoiceID, want); err != nil || drawn != want {
+			t.Fatalf("round %d: first application drew %d (%v), want %d", round, drawn, err, want)
 		}
 		r.grant(25)
 		held += 35

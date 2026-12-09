@@ -230,17 +230,18 @@ Two things change how you read the amounts in those events.
 
 ### `invoice.finalized` shows the amount before credit
 
-Hardcount uses the customer's credit when it collects the invoice. That is
-after it sends `invoice.finalized`, usually within seconds. For an invoice you
-made, it then charges the card for what is left; a usage invoice waits for
-the customer's next credit purchase. So in this event's invoice:
+Hardcount uses the customer's credit when it collects a usage invoice. That
+is after it sends `invoice.finalized`, usually within seconds. What credit
+leaves waits for the customer's next credit purchase. So in this event's
+invoice:
 
 - `amount_due_cents` is the amount before credit.
 - `credits_applied_cents` is 0: credit is used after this event.
 
-Credit is used again each time Hardcount tries to collect an unpaid invoice:
-each billing run for a usage invoice, and **Collect payment** for one you
-made. So credit the customer gets later can pay an older invoice.
+Credit is used again each time Hardcount tries to collect an unpaid usage
+invoice: each billing run, and **Collect payment**. So credit the customer
+gets later can pay an older usage invoice. Credit does not pay an invoice
+you make: its card is charged the whole amount due.
 
 No invoice event is sent when credit pays only part of an invoice. When
 credit pays all of it, `invoice.paid` is sent. To know what is still owed,

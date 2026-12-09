@@ -253,9 +253,9 @@ func (s *Scheduler) runBillingCycleForMode(ctx context.Context, live bool, panic
 	// runReconcilers logs each and records its sweep metric.
 	runReconcilers(ctx, mode, s.reconcilers(), s.batch, panics)
 
-	// 0. Collect queued invoices: apply credit, then settle $0, charge an
-	// operator's invoice, or email the invoice once (a usage invoice, or no
-	// card). Visits every queued invoice, page by page, so the ones that stay
+	// 0. Collect queued invoices: apply credit to a usage invoice, settle one
+	// that owes nothing, charge an operator's invoice to the card, or email the
+	// invoice once (a usage invoice credit leaves due, or no card). Visits every queued invoice, page by page, so the ones that stay
 	// queued never hold back the rest. The engine logs the sweep summary; it
 	// stamps liveness each time it reads a page of invoices, before working it.
 	func() {

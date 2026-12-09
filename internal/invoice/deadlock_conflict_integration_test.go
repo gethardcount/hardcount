@@ -199,10 +199,12 @@ func TestDeadlockLoss_AnswersConflict_NotStored(t *testing.T) {
 	})
 
 	t.Run("collect_zero_due", func(t *testing.T) {
-		// The customer's credit covers the whole invoice, so Collect applies it
-		// and settles with no card charge. The settle loses the deadlock; the
-		// credit, applied in its own transaction before it, stays applied.
+		// The customer's credit covers the whole usage invoice, so Collect
+		// applies it and settles with no card charge. The settle loses the
+		// deadlock; the credit, applied in its own transaction before it, stays
+		// applied.
 		r := newDeadlockInvoiceRig(t, db, "Deadlock Collect")
+		markUsageInvoice(t, db, r.ctx, r.tenantID, r.inv.ID)
 		if _, err := credit.NewService(credit.NewPostgresStore(db)).Grant(r.ctx, r.tenantID, credit.GrantInput{
 			CustomerID: r.inv.CustomerID, Currency: "USD", AmountCents: 5000, Description: "covers the invoice",
 		}); err != nil {

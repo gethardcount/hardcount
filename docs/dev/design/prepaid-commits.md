@@ -137,6 +137,11 @@ out) the funded grant's **remaining** balance in the same
 ### D4. Commit invoices are cash instruments
 
 - **Credit balance can never pay a commit funding invoice.**
+  *Since 2026-12-09, credit pays only a usage invoice
+  ([ADR-088's amendment](../../adr/088-credit-balance-applies-to-all-invoices.md#amendment-2026-12-09-credit-pays-usage-invoices-only)).
+  Only a top-up holds a commit line, so `ApplyToInvoiceAtomic` refuses it
+  with `errs.ErrInvalidState`, like any invoice that is not a usage
+  invoice. The no-op below is gone.*
   `ApplyToInvoiceAtomic` no-ops (returns 0) for invoices carrying a
   commit line — enforced INSIDE Apply via the in-tx invoice re-read (D6),
   covering all callers (auto-charge sweep `engine.go:5273`, dunning retry
@@ -184,7 +189,8 @@ on the feature's hottest flow. Fix, in scope:
 - `ApplyToInvoiceAtomic`: lock the **invoice row FOR UPDATE first**,
   re-read `status`/`amount_due_cents`/commit-line presence in-tx —
   no-op unless status ∈ (draft, finalized) AND due > 0 AND not a
-  commit-funding invoice (D4) — then advisory lock, then ledger rows,
+  commit-funding invoice (D4; since 2026-12-09 any invoice that is not a
+  usage invoice is refused instead) — then advisory lock, then ledger rows,
   drain against the re-read amount (kills the stale-amount_due race:
   settle-vs-reapply silently burning credits into a paid invoice).
   NOTE: draft stays allowed — billOnePeriod applies credits to

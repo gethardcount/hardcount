@@ -129,8 +129,8 @@ func (s *minChargeStripe) count(call string) int {
 //     open and unpaid, the auto-charge queue drops it, the customer gets no
 //     email, and the notice tells the operator what to do;
 //   - Collect payment asks Stripe again (Stripe answers at once, nothing is
-//     charged) and answers with the refusal, and pays the invoice from a
-//     credit balance that covers it;
+//     charged) and answers with the refusal, also when the customer holds
+//     credit that would cover it: credit pays only a usage invoice;
 //   - the payment timeline shows each refusal as a warning, not as a failed
 //     payment;
 //   - the hosted page offers no Pay button; for a customer with no card a
@@ -301,17 +301,21 @@ func TestE2E_BelowStripeMinimum_NotADecline(t *testing.T) {
 		t.Errorf("hosted Pay on A asked Stripe for a session (%d calls, was %d)", n, sessionsBefore)
 	}
 
-	// With a credit balance, Collect payment applies it, and a credit that
-	// covers the amount pays the invoice with no charge.
+	// Credit pays only a usage invoice: with a credit balance that would
+	// cover it, Collect payment still asks Stripe, answers with the refusal,
+	// and leaves the credit alone.
 	call("POST", "/v1/credits/grant", flowReq{body: map[string]any{
 		"customer_id": custA, "currency": "USD", "amount_cents": 50, "description": "Goodwill",
 	}}).want(t, 201, "grant credit A")
-	call("POST", "/v1/invoices/"+invA+"/collect", flowReq{}).want(t, 200, "collect A with credit")
-	if inv := getInvoice(invA); flowStr(inv, "status") != "paid" || flowInt(inv, "amount_due_cents") != 0 {
-		t.Errorf("invoice A after Collect with credit: status %v amount due %v, want paid and 0", inv["status"], inv["amount_due_cents"])
+	if res := call("POST", "/v1/invoices/"+invA+"/collect", flowReq{}); res.status != 409 || res.errCode() != "amount_below_minimum" {
+		t.Errorf("collect A with credit: status %d code %q, want 409 amount_below_minimum", res.status, res.errCode())
 	}
-	if n := stripe.count("POST /v1/payment_intents"); n != 2 {
-		t.Errorf("charges sent after Collect with credit: %d, want 2 (the credit paid it)", n)
+	if inv := getInvoice(invA); flowStr(inv, "status") != "finalized" || flowInt(inv, "amount_due_cents") != 30 || flowInt(inv, "credits_applied_cents") != 0 {
+		t.Errorf("invoice A after Collect with credit: status %v amount due %v credits applied %v, want finalized, 30 and 0",
+			inv["status"], inv["amount_due_cents"], inv["credits_applied_cents"])
+	}
+	if n := stripe.count("POST /v1/payment_intents"); n != 3 {
+		t.Errorf("charges sent after Collect with credit: %d, want 3 (Stripe asked again)", n)
 	}
 
 	// B: a customer with no card. Hardcount has never charged the invoice, so

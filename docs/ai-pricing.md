@@ -440,8 +440,8 @@ jq -n --arg meter "$METER_ID" \
 A prepaid commit is credit a customer pays for up front, such as $9,000 for
 $10,000 of credit. You sell it on a top-up: an invoice with one line that
 carries `commit_granted_cents`, which stays an unnumbered draft until it is
-paid. Its payment issues it and adds the credit, and later invoices in the
-same currency draw it down. Every call, what the customer sees, and how to
+paid. Its payment issues it and adds the credit, and later usage invoices
+in the same currency draw it down. Every call, what the customer sees, and how to
 top up automatically: [Sell prepaid credit](guides/sell-prepaid-credit.md).
 
 ### Tax on prepaid credit

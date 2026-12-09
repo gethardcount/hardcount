@@ -3,12 +3,16 @@ package credit_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/credit"
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
@@ -27,11 +31,13 @@ func seedCustomer(t *testing.T, db *postgres.DB, ctx context.Context, tenantID, 
 	return cust.ID
 }
 
-// seedPayableInvoice inserts a finalized non-commit invoice the drain can
-// target (ApplyToInvoiceAtomic now locks + re-reads the invoice row, ADR-078).
+// seedPayableInvoice inserts a finalized usage invoice the drain can target:
+// a cancel's final invoice, which draws credit at the instant it is applied
+// and holds no grant from expiry.
 func seedPayableInvoice(t *testing.T, db *postgres.DB, ctx context.Context, tenantID, customerID string, dueCents int64, number string) string {
 	t.Helper()
 	inv, err := invoice.NewPostgresStore(db).CreateWithLineItems(ctx, tenantID, domain.Invoice{
+		BillingReason: domain.BillingReasonSubscriptionCancel,
 		CustomerID:    customerID,
 		InvoiceNumber: number,
 		Status:        domain.InvoiceFinalized,
@@ -181,54 +187,46 @@ func TestAdjustClawback_PromotionalFirst(t *testing.T) {
 	}
 }
 
-// TestApplyToInvoice_CommitInvoiceIsCashInstrument pins ADR-078 D4: the
-// customer's balance — including the commit's own just-granted credits — can
-// never pay the invoice that funds a grant ("credits buy credits": the
-// panel-blocking auto-charge sweep scenario where a card-less customer's
-// $10k commit invoice is settled by draining its own $10k grant, booking
-// revenue on zero cash).
-func TestApplyToInvoice_CommitInvoiceIsCashInstrument(t *testing.T) {
+// TestApplyToInvoice_RefusesAnInvoicePaidInMoney pins ADR-088's 2026-12-09
+// amendment at the store: credit pays only a usage invoice. An invoice the
+// operator makes (billing reason manual, or none), and a top-up, are refused
+// under the row lock, with the balance untouched. So a top-up's commit grant
+// can never pay for the top-up itself (ADR-078 D4).
+//
+// Mutation: drop the PaidFromCreditOnly refusal in ApplyToInvoiceAtomic.
+func TestApplyToInvoice_RefusesAnInvoicePaidInMoney(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 
-	store := credit.NewPostgresStore(db)
-	svc := credit.NewService(store)
-	tenantID := testutil.CreateTestTenant(t, db, "Commit Cash Instrument")
-	custID := seedCustomer(t, db, ctx, tenantID, "cus_cash_instrument")
-
-	// Pre-existing balance that must NOT drain into the commit invoice.
+	svc := credit.NewService(credit.NewPostgresStore(db))
+	tenantID := testutil.CreateTestTenant(t, db, "Credit Refuses Money Invoices")
+	custID := seedCustomer(t, db, ctx, tenantID, "cus_paid_in_money")
 	if _, err := svc.Grant(ctx, tenantID, credit.GrantInput{
-		Currency:   "USD",
-		CustomerID: custID, AmountCents: 50000, Description: "existing balance",
+		Currency: "USD", CustomerID: custID, AmountCents: 50000, Description: "existing balance",
 	}); err != nil {
 		t.Fatalf("grant: %v", err)
 	}
 
-	// A finalized invoice carrying a commit line.
-	invID := seedPayableInvoice(t, db, ctx, tenantID, custID, 10000, "HC-COMMIT-CASH")
-	{
-		tx, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
+	for i, reason := range []domain.InvoiceBillingReason{"", domain.BillingReasonManual, domain.BillingReasonTopup} {
+		var lines []domain.InvoiceLineItem
+		if reason == domain.BillingReasonTopup {
+			granted := int64(12000) // a top-up holds one line, its commit line
+			lines = []domain.InvoiceLineItem{{LineType: domain.LineTypeAddOn, Description: "Prepaid credit", Currency: "USD",
+				Quantity: 1, UnitAmountCents: 10000, AmountCents: 10000, TotalAmountCents: 10000, CommitGrantedCents: &granted}}
+		}
+		inv, err := invoice.NewPostgresStore(db).CreateWithLineItems(ctx, tenantID, domain.Invoice{
+			BillingReason: reason, CustomerID: custID, InvoiceNumber: fmt.Sprintf("HC-MONEY-%d", i),
+			Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending, Currency: "USD",
+			TaxFacts:      domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
+			SubtotalCents: 10000, TotalAmountCents: 10000, AmountDueCents: 10000,
+		}, lines)
 		if err != nil {
-			t.Fatalf("begin: %v", err)
+			t.Fatalf("%q: seed invoice: %v", reason, err)
 		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO invoice_line_items (id, invoice_id, tenant_id, line_type, description,
-				quantity, unit_amount_cents, amount_cents, total_amount_cents, currency, commit_granted_cents)
-			VALUES ($1, $2, $3, 'add_on', 'Q3 commit', 1, 10000, 10000, 10000, 'USD', 12000)
-		`, postgres.NewID("hc_ili"), invID, tenantID); err != nil {
-			t.Fatalf("seed commit line: %v", err)
+		applied, err := svc.ApplyToInvoice(ctx, tenantID, custID, inv.ID, 10000, inv.InvoiceNumber)
+		if applied != 0 || !errors.Is(err, errs.ErrInvalidState) || !strings.Contains(err.Error(), "credit pays only usage invoices") {
+			t.Errorf("%q: applied %d, err %v; want 0 and the usage-only refusal", reason, applied, err)
 		}
-		if err := tx.Commit(); err != nil {
-			t.Fatalf("commit: %v", err)
-		}
-	}
-
-	applied, err := svc.ApplyToInvoice(ctx, tenantID, custID, invID, 10000, "HC-COMMIT-CASH")
-	if err != nil {
-		t.Fatalf("apply: %v", err)
-	}
-	if applied != 0 {
-		t.Fatalf("applied = %d, want 0 — credits must never pay a commit funding invoice", applied)
 	}
 	bal, err := testutil.BalanceUSD(svc.GetBalance(ctx, tenantID, custID))
 	if err != nil {

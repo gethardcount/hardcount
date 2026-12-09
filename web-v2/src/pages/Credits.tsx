@@ -557,7 +557,7 @@ export default function CreditsPage() {
         <div className="min-w-0 flex-1 basis-72">
           <h1 className="text-2xl font-semibold text-foreground">Credit</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Each customer's balance, before invoices waiting for credit and usage not invoiced yet. Hardcount uses it to pay their invoices in the same currency before charging their card{customersWithCredits.size > 0 ? ` · ${totalOutstanding} across ${customersWithCredits.size} customer${customersWithCredits.size !== 1 ? 's' : ''}` : ''}
+            Each customer's balance, before invoices waiting for credit and usage not invoiced yet. Hardcount uses it to pay their usage invoices in the same currency{customersWithCredits.size > 0 ? ` · ${totalOutstanding} across ${customersWithCredits.size} customer${customersWithCredits.size !== 1 ? 's' : ''}` : ''}
           </p>
         </div>
         {customersWithCredits.size > 0 && (

@@ -724,10 +724,10 @@ func settlementLines(cn domain.CreditNote, symbol string) []string {
 		}
 	}
 	if cn.CreditAmountCents > 0 {
-		// The credit is in the invoice's currency and pays only invoices in
-		// it (ADR-129), so the line names the currency.
+		// The credit is in the invoice's currency and pays only usage
+		// invoices in it (ADR-129, ADR-088), so the line names the currency.
 		ccy := strings.ToUpper(cn.Currency)
-		lines = append(lines, fmt.Sprintf("%s added to your %s credit balance. Applied automatically to future invoices in %s.", cnFormatCents(cn.CreditAmountCents, symbol), ccy, ccy))
+		lines = append(lines, fmt.Sprintf("%s added to your %s credit balance. Applied automatically to future usage invoices in %s.", cnFormatCents(cn.CreditAmountCents, symbol), ccy, ccy))
 	}
 	if cn.OutOfBandAmountCents > 0 {
 		lines = append(lines, fmt.Sprintf("%s returned to you another way, outside this billing system.", cnFormatCents(cn.OutOfBandAmountCents, symbol)))

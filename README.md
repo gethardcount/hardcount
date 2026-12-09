@@ -14,7 +14,7 @@
   <a href="CHANGELOG.md"><img alt="Release" src="https://img.shields.io/github/v/tag/gethardcount/hardcount?label=release"></a>
 </p>
 
-For teams that resell model access to their own customers through an LLM gateway such as LiteLLM. You sell a customer credit, and they pay for it by card on a hosted page. Your gateway sends each call's tokens, Hardcount prices them per model, and your gateway reads what the customer has left. Each invoice is paid from the credit, and you see what each customer costs you. Your billing data stays in your own Postgres.
+For teams that resell model access to their own customers through an LLM gateway such as LiteLLM. You sell a customer credit, and they pay for it by card on a hosted page. Your gateway sends each call's tokens, Hardcount prices them per model, and your gateway reads what the customer has left. Each usage invoice is paid from the credit, and you see what each customer costs you. Your billing data stays in your own Postgres.
 
 Free and open source (MIT): no paid edition, no fee on what you bill, and light enough to run yourself. Stripe charges the card at its normal fee. [Why Hardcount →](#why-hardcount)
 

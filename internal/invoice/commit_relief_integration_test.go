@@ -157,10 +157,10 @@ func payOffline(t *testing.T, h *commitHarness, ctx context.Context, invoiceID s
 }
 
 // drain consumes `cents` of the customer's credits against a seeded
-// payable invoice (the real drawdown path).
+// usage invoice (the real drawdown path).
 func drain(t *testing.T, h *commitHarness, ctx context.Context, cents int64, round int) {
 	t.Helper()
-	target := h.seedPayable(t, ctx, h.custID, cents, round)
+	target := h.seedUsage(t, ctx, h.custID, cents, round)
 	applied, err := credit.NewPostgresStore(h.db).ApplyToInvoiceAtomic(ctx, h.tenantID, h.custID, target, "drain", cents, time.Now().UTC())
 	if err != nil {
 		t.Fatalf("drain: %v", err)
@@ -321,7 +321,7 @@ func TestCommitRelief_ConcurrentDrawdown(t *testing.T) {
 	payOffline(t, h, ctx, inv.ID)
 	cnSvc := newReliefCNService(h)
 
-	target := h.seedPayable(t, ctx, h.custID, 4000, 5)
+	target := h.seedUsage(t, ctx, h.custID, 4000, 5)
 	var wg sync.WaitGroup
 	var reliefCN domain.CreditNote
 	var reliefErr error

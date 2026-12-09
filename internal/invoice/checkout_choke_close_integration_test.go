@@ -91,6 +91,9 @@ func TestChokePointCloses(t *testing.T) {
 		store := invoice.NewPostgresStore(db)
 		invID := seedFinalizedInvoice(t, db, ctx, tenantID)
 		claimID := seedOpenClaim(t, db, ctx, tenantID, invID)
+		// Credit pays only a usage invoice. An open claim on one is a payment
+		// page opened before usage invoices stopped taking cards.
+		markUsageInvoice(t, db, ctx, tenantID, invID)
 
 		// Partial credit through the LIVE balance-credit writer
 		// (credit.ApplyToInvoiceAtomic): the open claim's minted amount is

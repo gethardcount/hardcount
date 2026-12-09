@@ -1,12 +1,12 @@
 # Credits
 
-Credit is money a customer can spend on future invoices, such as prepaid
-credit they bought or free credit you gave them. This page covers how
+Credit is money a customer can spend on their usage invoices, such as
+prepaid credit they bought or free credit you gave them. This page covers how
 credit is added, the order in which it pays invoices, when it expires, and
 how your app reads what is left.
 
 Think of a gift card with several top-ups. Each top-up is its own block,
-and each invoice spends from the blocks in a fixed order.
+and each usage invoice spends from the blocks in a fixed order.
 
 ## The credit ledger
 
@@ -64,20 +64,20 @@ is skipped.
 
 ## When credit pays an invoice
 
-Credit pays an invoice right after it is issued, before any card charge:
+Credit pays only a usage invoice, one a subscription's billing makes. It
+pays it right after it is issued:
 
 - It lowers `amount_due_cents`, and `credits_applied_cents` shows by how
   much. The invoice's total does not change.
 - It pays the whole amount due, tax included.
-- If credit covers it all, the invoice is marked `paid` and no card is
-  charged.
-- A usage invoice is paid from credit only, and no card is charged for it.
-  What credit does not cover stays due, and each billing run applies the
-  customer's credit again, so their next credit purchase pays it.
-- On an invoice you made by hand, each later charge, automatic or **Collect
-  payment**, first uses any credit the customer got since. So credit you add
-  later can pay an older unpaid invoice: a declined one once you collect it.
-- An invoice that sells a prepaid commit is never paid with credit.
+- If credit covers it all, the invoice is marked `paid`.
+- No card is charged for a usage invoice. What credit does not cover stays
+  due, and each billing run applies the customer's credit again, so their
+  next credit purchase pays it.
+
+An invoice you make by hand, and a top-up, are paid in money: by card, on
+the hosted invoice page, or with a payment you record. Credit never pays
+them, so a customer's balance is spent only on their usage.
 
 ## Expiry
 

@@ -111,6 +111,7 @@ func TestProcessAutoCharge_ReleasesClaimOnPreStripeSkips(t *testing.T) {
 			invoices: []domain.Invoice{{
 				ID: "inv_credfail", TenantID: "t1", CustomerID: "cus_1",
 				Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
+				BillingReason:     domain.BillingReasonSubscriptionCycle, // a usage invoice, the one kind credit pays
 				AutoChargePending: true, AmountDueCents: 1000,
 			}},
 		}
@@ -196,6 +197,7 @@ func TestProcessAutoCharge_HoldTokenAndNoChargeReleases(t *testing.T) {
 		base := &mockInvoices{invoices: []domain.Invoice{{
 			ID: "inv_refresh", TenantID: "t1", CustomerID: "cus_1",
 			Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
+			BillingReason:     domain.BillingReasonSubscriptionCycle, // a usage invoice, the one kind credit pays
 			AutoChargePending: true, AmountDueCents: 1000,
 		}}}
 		credits := &fakeCreditApplier{inv: base, applyCents: 100}

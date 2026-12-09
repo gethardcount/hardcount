@@ -84,7 +84,7 @@ export function setupSteps(f: SetupFacts): SetupStep[] {
     {
       key: 'credit',
       label: 'Sell a customer credit',
-      desc: 'Prepaid credit pays their invoices before their card is charged',
+      desc: 'Prepaid credit pays their usage invoices',
       optional: false,
       actions: [{ label: 'Sell credit', to: '/credits' }],
       done: f.credit,

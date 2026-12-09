@@ -63,7 +63,8 @@ func (r *ccyRig) block(customerID, currency string, cents int64) domain.CreditLe
 func (r *ccyRig) invoiceIn(customerID, currency string, cents int64, number string) string {
 	r.t.Helper()
 	inv, err := invoice.NewPostgresStore(r.db).CreateWithLineItems(r.ctx, r.tenantID, domain.Invoice{
-		CustomerID: customerID, InvoiceNumber: number,
+		BillingReason: domain.BillingReasonSubscriptionCancel,
+		CustomerID:    customerID, InvoiceNumber: number,
 		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending, Currency: currency,
 		SubtotalCents: cents, TotalAmountCents: cents, AmountDueCents: cents,
 		BillingPeriodStart: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC),

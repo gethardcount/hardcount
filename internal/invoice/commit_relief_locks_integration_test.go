@@ -294,7 +294,7 @@ func reachedWithin(t *testing.T, p *pause, name string) {
 
 func (r *lockRig) drawdown(t *testing.T) func(context.Context) error {
 	r.n++
-	usage := r.h.seedPayable(t, r.ctx, r.h.custID, 100, 1000+r.n)
+	usage := r.h.seedUsage(t, r.ctx, r.h.custID, 100, 1000+r.n)
 	return func(ctx context.Context) error {
 		_, err := credit.NewPostgresStore(r.h.db).ApplyToInvoiceAtomic(ctx, r.h.tenantID, r.h.custID, usage, "usage", 100, time.Now().UTC())
 		return err

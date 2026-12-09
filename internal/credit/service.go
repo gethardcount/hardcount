@@ -322,11 +322,13 @@ func topupGrant(st commitGrantState) TopupGrant {
 // ApplyToInvoice deducts credits from a customer's balance AND reduces the
 // invoice's amount_due_cents in a single atomic transaction. Either both
 // happen or neither does — there is no window where the ledger is debited
-// but the invoice still shows the pre-credit amount due (which would cause
-// double-billing when the PaymentIntent charges for the full original total).
+// but the invoice still shows the pre-credit amount due (which would take
+// the same amount twice: once from the ledger, once more when the invoice is
+// paid).
 //
 // Returns the amount deducted. If balance is 0 or invoice amount is 0,
-// returns 0 without any writes.
+// returns 0 without any writes. Credit pays only a usage invoice: any other
+// is refused.
 func (s *Service) ApplyToInvoice(ctx context.Context, tenantID, customerID, invoiceID string, invoiceAmountCents int64, invoiceNumber ...string) (int64, error) {
 	return s.ApplyToInvoiceAt(ctx, tenantID, customerID, invoiceID, invoiceAmountCents, time.Time{}, invoiceNumber...)
 }
