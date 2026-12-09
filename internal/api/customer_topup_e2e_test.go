@@ -14,8 +14,9 @@ import (
 
 // A customer buys credit from their cost link. The purchase is refused until
 // the account sets customer_topup_min_cents and connects Stripe. Then it
-// makes a top-up the customer can pay on its page. The seller sees it as
-// the customer's, with no notice, and the audit log names the customer.
+// makes a top-up the customer can pay on its page, which shows none of the
+// customer's details, as the cost link shows none. The seller sees it as the
+// customer's, with no notice, and the audit log names the customer.
 func TestE2E_CustomerBuysCreditFromTheCostLink(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	const pages = "https://billing.bob-buys.test"
@@ -65,6 +66,9 @@ func TestE2E_CustomerBuysCreditFromTheCostLink(t *testing.T) {
 	if flowInt(page, "invoice", "amount_due_cents") != 2000 || page["pay_enabled"] != true || flowInt(page, "topup", "credit_cents") != 2000 {
 		t.Errorf("page: due %d, pay_enabled %v, credit %d; want 2000, true, 2000",
 			flowInt(page, "invoice", "amount_due_cents"), page["pay_enabled"], flowInt(page, "topup", "credit_cents"))
+	}
+	if billTo, _ := page["bill_to"].(map[string]any); len(billTo) != 0 {
+		t.Errorf("page bill_to = %v, want nothing of the customer's", billTo)
 	}
 
 	list := flowList(call("GET", "/v1/invoices?customer_id="+cust, nil).want(t, 200, "list invoices").body, "data")

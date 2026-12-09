@@ -127,13 +127,13 @@ func TestValidateSettings_CreditNotePrefixDiffersFromInvoicePrefix(t *testing.T)
 	}
 }
 
-// The smallest purchase from a cost link may be unset (purchases off), or 50
-// or more.
+// The smallest purchase from a cost link may be unset (purchases off), or
+// from 50 to the largest credit a top-up grants.
 func TestValidateSettings_CustomerTopupMin(t *testing.T) {
 	for _, tc := range []struct {
 		min    *int64
 		refuse bool
-	}{{nil, false}, {new(int64(49)), true}, {new(int64(50)), false}} {
+	}{{nil, false}, {new(int64(49)), true}, {new(int64(50)), false}, {new(int64(100_000_000)), false}, {new(int64(100_000_001)), true}} {
 		err := validateSettings(&domain.TenantSettings{CustomerTopupMinCents: tc.min})
 		if refused := errs.Field(err) == "customer_topup_min_cents"; refused != tc.refuse || (err != nil && !refused) {
 			t.Errorf("min %v: got %v, want refused %v", tc.min, err, tc.refuse)

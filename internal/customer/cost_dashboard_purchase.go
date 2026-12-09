@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"time"
@@ -15,9 +16,10 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// PurchasesPerHour is how many purchases one customer can start from their
-// cost link in an hour, whoever holds the link. Each one asks the tax
-// provider, so this bounds the calls a leaked link can make.
+// PurchasesPerHour is how fast one customer can start purchases from their
+// cost link, whoever holds the link: 10 at once, then one every 6 minutes as
+// the bucket refills. It bounds the tax-provider calls a leaked link can
+// cause.
 const PurchasesPerHour = 10
 
 // TopupStarter starts a purchase of credit the customer asked for from their
@@ -28,15 +30,16 @@ type TopupStarter interface {
 	StartCustomerTopup(ctx context.Context, tenantID, customerID string, amountCents int64) (pageURL string, err error)
 }
 
-// KeyLimiter spends one request from key's bucket. Satisfied by
+// KeyLimiter spends one request from key's bucket and, when it refuses, says
+// how long until the next one may pass. Satisfied by
 // *middleware.RateLimiter.
 type KeyLimiter interface {
-	AllowKey(ctx context.Context, key string) (remaining int, resetAt time.Time, allowed bool)
+	AllowKeyRetry(ctx context.Context, key string) (retryIn time.Duration, allowed bool)
 }
 
 // SetPurchases wires POST /v1/public/cost-dashboard/{token}/topups: starter
 // makes the top-up, and limit counts each customer's purchases
-// (PurchasesPerHour). Both are required for the route to answer.
+// (PurchasesPerHour). Without both the route answers 500.
 func (h *Handler) SetPurchases(starter TopupStarter, limit KeyLimiter) {
 	h.purchases = starter
 	h.purchaseLimit = limit
@@ -59,16 +62,25 @@ type PurchaseResponse struct {
 // the actor of the top-up's audit row.
 //
 // In order, it refuses:
+//   - a body without a whole amount_cents. The body is read first, as on
+//     every route, so a bad body is named whatever the token;
 //   - a token that does not resolve: 401, as the read does;
 //   - an archived customer: 409 customer_topup_off;
-//   - a body without a whole amount_cents;
-//   - the customer's 11th purchase in an hour: 429. A purchase that is
-//     refused next counts too.
+//   - a customer past their purchases for now (PurchasesPerHour): 429.
 //
-// Then StartCustomerTopup refuses, or makes the top-up.
+// Then StartCustomerTopup refuses, or makes the top-up. A purchase it
+// refuses has already been counted.
 func (h *Handler) startPurchase(w http.ResponseWriter, r *http.Request) {
 	if h.purchases == nil || h.purchaseLimit == nil {
 		respond.FromError(w, r, errors.New("customer purchases not wired (SetPurchases)"), "topup")
+		return
+	}
+	var body PurchaseRequest
+	if !respond.DecodeStrict(w, r, &body) {
+		return
+	}
+	if body.AmountCents == nil {
+		respond.FromError(w, r, errs.Required("amount_cents"), "topup")
 		return
 	}
 	token, ok := costDashboardToken(w, r)
@@ -88,18 +100,10 @@ func (h *Handler) startPurchase(w http.ResponseWriter, r *http.Request) {
 		respond.Error(w, r, http.StatusConflict, "customer_topup_off", "This account doesn't sell credit from this link.")
 		return
 	}
-	var body PurchaseRequest
-	if !respond.DecodeStrict(w, r, &body) {
-		return
-	}
-	if body.AmountCents == nil {
-		respond.FromError(w, r, errs.Required("amount_cents"), "topup")
-		return
-	}
-	if _, resetAt, allowed := h.purchaseLimit.AllowKey(r.Context(), "customer-topup:"+cust.TenantID+":"+cust.ID); !allowed {
-		w.Header().Set("Retry-After", strconv.Itoa(max(int(time.Until(resetAt).Seconds()), 1)))
+	if retryIn, allowed := h.purchaseLimit.AllowKeyRetry(r.Context(), "customer-topup:"+cust.TenantID+":"+cust.ID); !allowed {
+		w.Header().Set("Retry-After", strconv.Itoa(max(int(math.Ceil(retryIn.Seconds())), 1)))
 		respond.Error(w, r, http.StatusTooManyRequests, "rate_limited",
-			fmt.Sprintf("This link has started %d purchases in the last hour. Try again later.", PurchasesPerHour))
+			fmt.Sprintf("This link has started too many purchases. Try again in %d minutes.", max(int(math.Ceil(retryIn.Minutes())), 1)))
 		return
 	}
 

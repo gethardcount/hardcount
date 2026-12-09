@@ -516,13 +516,14 @@ type Invoice struct {
 	BillingReason InvoiceBillingReason `json:"billing_reason,omitempty"`
 	// CustomerStarted is true for a top-up the customer started from their
 	// cost link. Stamped at creation and never changed. The scheduler
-	// withdraws one still unpaid CustomerTopupAbandonAfter after it was made.
+	// withdraws one left unpaid (CustomerTopupAbandonAfter).
 	CustomerStarted bool `json:"customer_started"`
 }
 
-// CustomerTopupAbandonAfter is how long a top-up the customer started can
-// wait for its payment. After it, with no payment page live, the scheduler
-// withdraws it (invoice.Service.WithdrawAbandonedTopups).
+// CustomerTopupAbandonAfter is how long a top-up the customer started waits
+// for its payment. The first hourly billing run after it withdraws the
+// top-up, unless a payment may be under way on it
+// (invoice.Service.WithdrawAbandonedTopups).
 const CustomerTopupAbandonAfter = 2 * time.Hour
 
 // ItemChangeType names the kind of an item change an earlier release

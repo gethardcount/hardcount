@@ -218,9 +218,11 @@ start a purchase of credit. It is off until you set the smallest purchase:
 good start, and 0.50 is the least it takes. It also needs Stripe connected
 in the customer's mode, and `HOSTED_INVOICE_BASE_URL` on the server.
 
-Your page sends the amount, in minor units of the customer's currency, with
-the customer's token in `COST_TOKEN`. No API key is sent: the token is the
-credential.
+Your server sends the amount, in minor units of the customer's currency,
+with the customer's token in `COST_TOKEN`. No API key is sent: the token is
+the credential. A browser on your own site can send it only if the site is
+in `CORS_ALLOWED_ORIGINS`, which also trusts the site for dashboard
+sign-in, so send it from your server.
 
 ```bash
 curl -s -X POST "$HARDCOUNT/v1/public/cost-dashboard/$COST_TOKEN/topups" \
@@ -230,9 +232,11 @@ curl -s -X POST "$HARDCOUNT/v1/public/cost-dashboard/$COST_TOKEN/topups" \
 
 **You see:** `{"url":"https://billing.example.com/invoice/hc_pinv_…"}`.
 Send the customer there to pay. The top-up sells credit equal to the amount,
-at that price, and its tax is worked out as on any top-up. In your invoice
-list it has `customer_started: true` and no notice while it waits, and its
-audit row names the customer.
+at that price, and its tax is worked out as on any top-up. Until it is
+paid, the page shows none of the customer's details, as the cost link shows
+none; Stripe's checkout page shows their email. In your invoice list it has
+`customer_started: true` and no notice while it waits, and its audit row
+names the customer.
 
 A refusal says why, and nothing is made:
 
@@ -240,18 +244,23 @@ A refusal says why, and nothing is made:
 |---|---|
 | `409` `customer_topup_off` | No smallest purchase is set, or the customer is archived |
 | `409` `online_payment_unavailable` | Stripe is not connected in the customer's mode, or the server has no `HOSTED_INVOICE_BASE_URL` |
-| `422` `validation_error`, `param` `amount_cents` | The amount is under the smallest purchase |
-| `422` with a `tax_…` code | The tax provider cannot tax the customer, for example Stripe Tax with no address. The message is for the customer: "We can't work out the tax on this purchase. Contact Acme Cloud to update your billing details." Fix the customer's billing details. |
-| `503` with a `tax_…` code | The tax provider did not answer. Try again in a few minutes. |
-| `429` `rate_limited` | The customer started 10 purchases in the last hour |
+| `422` `validation_error`, `param` `amount_cents` | The amount is missing, under the smallest purchase, or over 1,000,000.00 |
+| `422` `tax_customer_data_invalid` or `tax_jurisdiction_unsupported` | The tax provider cannot tax the customer, for example Stripe Tax with no address. The message is for the customer: "We can't work out the tax on this purchase. Contact Acme Cloud to update your billing details." Fix the customer's billing details, or add a tax registration for their location in Stripe. |
+| `503` `tax_provider_auth` or `tax_provider_not_configured` | Your tax setup can't be used. The customer is told to contact you. Fix the tax provider under **Settings → Tax**. |
+| `503`, another `tax_…` code or `currency_unavailable` | The tax provider did not answer, or a read failed. Try again in a few minutes. |
+| `429` `rate_limited` | The customer has started 10 purchases, and the next is not due yet: one comes back every 6 minutes |
+
+A rarer refusal, such as `customer_currency_conflict`, keeps its code, and
+its message tells the customer to contact you.
 
 A purchase the customer does not pay is withdrawn by Hardcount at the first
-hourly billing run 2 hours after it was made, once no payment page is open
-for it. That sends
-`invoice.voided`, with `customer_started: true` on the invoice.
+hourly billing run 2 hours after it was made, unless a payment may be under
+way on it. That sends `invoice.voided`, with `customer_started: true` on the
+invoice.
 
 Anyone with the link can start purchases, but no money moves until someone
-pays. To stop a link, rotate its token.
+pays. To stop a link, rotate its token. A purchase page already made stays
+open until the top-up is paid or withdrawn.
 
 ## What the customer sees
 

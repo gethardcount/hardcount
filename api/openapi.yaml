@@ -7182,6 +7182,7 @@ components:
           format: int64
           nullable: true
           minimum: 50
+          maximum: 100000000
           description: |
             The smallest purchase of credit a customer can start from their
             cost link (`POST /v1/public/cost-dashboard/{token}/topups`), in
@@ -11032,13 +11033,15 @@ paths:
 
         It works only when the account sets `customer_topup_min_cents`. A
         top-up made here has `customer_started` true. If it is still unpaid
-        2 hours after it was made, and no payment page is open, Hardcount
-        withdraws it, which sends `invoice.voided`.
+        2 hours after it was made, the next hourly billing run withdraws it,
+        unless a payment may be under way, which sends `invoice.voided`.
+        Until it is paid, its page shows no name, email or address of the
+        customer; Stripe's checkout page shows their email.
 
-        Each customer can start 10 purchases an hour, whoever holds the link.
-        The route also counts toward the 60 requests a minute per IP address
-        it shares with the other public routes. The audit log names the
-        customer as the actor.
+        Each customer can start 10 purchases at once, then one every 6
+        minutes, whoever holds the link. The route also counts toward the 60
+        requests a minute per IP address it shares with the other public
+        routes. The audit log names the customer as the actor.
       parameters:
         - name: token
           in: path
@@ -11101,7 +11104,9 @@ paths:
             `customer_topup_min_cents`, or the customer is archived.
             `online_payment_unavailable` when the account has not connected
             Stripe in the customer's mode, or the server has no
-            `HOSTED_INVOICE_BASE_URL`; the message says which.
+            `HOSTED_INVOICE_BASE_URL`; the message says which. A rarer
+            refusal, such as `customer_currency_conflict`, keeps its own code,
+            with a message that says to contact the seller.
           content:
             application/json:
               schema:
@@ -11134,10 +11139,10 @@ paths:
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "429":
           description: |
-            Too many requests. Code `rate_limited`: this customer started 10
-            purchases in the last hour, or this IP address sent more than 60
-            requests a minute to the public routes. Wait for the seconds in
-            `Retry-After`.
+            Too many requests. Code `rate_limited`: this customer has started
+            their 10 purchases and the next is not due yet (one every 6
+            minutes), or this IP address sent more than 60 requests a minute
+            to the public routes. Wait for the seconds in `Retry-After`.
           headers:
             Retry-After:
               $ref: "#/components/headers/RetryAfter"
@@ -11149,14 +11154,16 @@ paths:
                 error:
                   type: rate_limit_error
                   code: rate_limited
-                  message: This link has started 10 purchases in the last hour. Try again later.
+                  message: This link has started too many purchases. Try again in 6 minutes.
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "503":
           description: |
-            The tax provider could not work out the tax (a code starting
-            `tax_`, such as `tax_provider_outage`), or the customer's currency
-            could not be read (`currency_unavailable`). Nothing was made. Try
-            again.
+            Nothing was made. The tax provider could not work out the tax (a
+            code starting `tax_`, such as `tax_provider_outage`), or the
+            customer's currency could not be read (`currency_unavailable`):
+            try again in a few minutes. Or the seller's tax setup can't be
+            used (`tax_provider_auth`, `tax_provider_not_configured`): the
+            message says to contact the seller.
           content:
             application/json:
               schema:

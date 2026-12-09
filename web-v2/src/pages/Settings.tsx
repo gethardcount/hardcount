@@ -117,10 +117,11 @@ const settingsSchema = z.object({
   // the server's to refuse, with its own sentence at the field.
   topup_credit_valid_days: z.string().regex(/^\s*-?\d*\s*$/, 'Enter a whole number of days, or leave it blank'),
   // Amount in the customer's currency; '' = customers can't buy from their
-  // cost link. The server's smallest is 50 minor units (0.50).
+  // cost link. The server takes 50 to 100,000,000 minor units.
   customer_topup_min: z.string()
     .regex(/^\d*(\.\d{1,2})?$/, 'Amount like 5 or 5.00')
-    .refine(v => (dollarsToWholeCents(v) ?? 0) >= 50, 'Enter 0.50 or more, or leave it blank to turn purchases off')
+    .refine(v => { const c = dollarsToWholeCents(v) ?? 0; return c >= 50 && c <= 100_000_000 },
+      'Enter from 0.50 to 1,000,000.00, or leave it blank to turn purchases off')
     .or(z.literal('')),
 })
 

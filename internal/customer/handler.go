@@ -574,8 +574,8 @@ func (h *Handler) SetCostDashboardService(s CostDashboardService) {
 
 // PublicCostDashboardRoutes returns the chi router for the
 // unauthenticated /v1/public/cost-dashboard/{token} surface: the read, and
-// the customer's own purchase of credit. Mounted separately in router.go
-// with its own rate-limit bucket.
+// the customer's own purchase of credit. router.go mounts it in the public
+// group, which shares one per-address bucket with the hosted invoice page.
 func (h *Handler) PublicCostDashboardRoutes() chi.Router {
 	r := chi.NewRouter()
 	r.Get("/{token}", h.publicCostDashboard)

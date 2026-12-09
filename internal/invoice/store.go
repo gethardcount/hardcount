@@ -83,10 +83,11 @@ type Store interface {
 	// ChargeHeldTx: the charge hold — none, live or stale (ADR-127). Caller
 	// holds the row lock on tx.
 	ChargeHeldTx(ctx context.Context, tx *sql.Tx, id string) (domain.ChargeHoldState, error)
-	// PaymentPageLiveTx reports whether the invoice has a hosted payment page
-	// that may still take the customer's money, or a hosted payment not yet
-	// recorded (domain.HostedCheckoutLiveSQL). Caller holds the row lock on tx.
-	PaymentPageLiveTx(ctx context.Context, tx *sql.Tx, id string) (bool, error)
+	// HostedPaymentUnsettledTx reports whether the invoice has a hosted
+	// payment page that may still take the customer's money, or a hosted
+	// payment not recorded yet, with no time limit
+	// (domain.HostedPaymentUnsettledSQL). Caller holds the row lock on tx.
+	HostedPaymentUnsettledTx(ctx context.Context, tx *sql.Tx, id string) (bool, error)
 	// ListAbandonedCustomerTopups lists, across tenants in ctx's mode, the
 	// top-ups customers started that are still unpaid drafts, made at or
 	// before madeBy, with no payment in flight. It pages by (created_at, id)

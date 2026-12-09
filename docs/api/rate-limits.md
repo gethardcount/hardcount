@@ -78,7 +78,7 @@ has no email, does not count.
 
 A purchase from a cost link counts once its token and body are good, even
 if it is then refused, for example because the amount is under the smallest
-purchase. `Retry-After` is the wait until the customer's full 10 are back.
+purchase.
 
 Sign-in has a second, separate guard: after failed sign-ins it answers `429`
 with code `login_throttled`. See [Errors](errors.md#429-too-many-requests).

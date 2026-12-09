@@ -152,7 +152,7 @@ func (m *memStore) VoidChecked(ctx context.Context, tenantID, id string, check, 
 	return m.UpdateStatusWithReversalPrior(ctx, tenantID, id, domain.InvoiceVoided, fn)
 }
 
-func (m *memStore) PaymentPageLiveTx(context.Context, *sql.Tx, string) (bool, error) {
+func (m *memStore) HostedPaymentUnsettledTx(context.Context, *sql.Tx, string) (bool, error) {
 	return false, nil
 }
 

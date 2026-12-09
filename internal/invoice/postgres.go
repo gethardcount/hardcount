@@ -453,7 +453,7 @@ func (s *PostgresStore) UpdateStatusWithReversalPrior(ctx context.Context, tenan
 // VoidChecked voids the invoice as UpdateStatusWithReversalPrior does, but
 // first runs check on the locked row, before the void changes anything. The
 // void closes the invoice's open checkout claims, so a check of its payment
-// page (PaymentPageLiveTx) must run before it. A check error leaves the
+// page (HostedPaymentUnsettledTx) must run before it. A check error leaves the
 // invoice as it was.
 func (s *PostgresStore) VoidChecked(ctx context.Context, tenantID, id string, check, fn func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error) {
 	return s.updateStatusLocked(ctx, tenantID, id, domain.InvoiceVoided, check, fn)
@@ -3195,8 +3195,8 @@ func (s *PostgresStore) ListAutoChargePending(ctx context.Context, after walk.Ke
 // ListAbandonedCustomerTopups is the scheduler's list of unpaid top-ups
 // customers started (Service.WithdrawAbandonedTopups). TxBypass crosses
 // tenants, so the mode is filtered here. It leaves out a top-up whose payment
-// may be under way, by the charge claims' own rules: a result not known yet,
-// a charge hold, or a live payment page.
+// may be under way: a charge whose result is not known yet, a charge hold,
+// or a hosted payment page the sweep has not settled.
 func (s *PostgresStore) ListAbandonedCustomerTopups(ctx context.Context, madeBy time.Time, after walk.Key, limit int) ([]domain.Invoice, error) {
 	live, err := postgres.Livemode(ctx)
 	if err != nil {
@@ -3214,7 +3214,7 @@ func (s *PostgresStore) ListAbandonedCustomerTopups(ctx context.Context, madeBy 
 		  AND i.created_at <= $2
 		  AND `+domain.PaymentNotInFlightSQL("i")+`
 		  AND `+domain.ChargeHoldFreeSQL("i")+`
-		  AND `+domain.NoLiveHostedPageSQL("i")+`
+		  AND NOT `+domain.HostedPaymentUnsettledSQL("i.id")+`
 		  AND (i.created_at, i.id) > ($3, $4)
 		ORDER BY i.created_at, i.id
 		LIMIT $5
@@ -3234,13 +3234,13 @@ func (s *PostgresStore) ListAbandonedCustomerTopups(ctx context.Context, madeBy 
 	return out, rows.Err()
 }
 
-// PaymentPageLiveTx reads domain.HostedCheckoutLiveSQL for one invoice on
-// tx. Run after the row lock, in its own statement, it sees a hosted claim
-// that committed while this transaction waited for the lock
-// (lockInvoiceForChargeClaim has the reason).
-func (s *PostgresStore) PaymentPageLiveTx(ctx context.Context, tx *sql.Tx, id string) (bool, error) {
+// HostedPaymentUnsettledTx reads domain.HostedPaymentUnsettledSQL for one
+// invoice on tx. Run after the row lock, in its own statement, so it sees a
+// hosted claim that committed while this transaction waited for the lock:
+// under READ COMMITTED each statement reads the latest commits.
+func (s *PostgresStore) HostedPaymentUnsettledTx(ctx context.Context, tx *sql.Tx, id string) (bool, error) {
 	var live bool
-	if err := tx.QueryRowContext(ctx, `SELECT `+domain.HostedCheckoutLiveSQL("$1::text"), id).Scan(&live); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT `+domain.HostedPaymentUnsettledSQL("$1::text"), id).Scan(&live); err != nil {
 		return false, fmt.Errorf("read the invoice's payment page: %w", err)
 	}
 	return live, nil

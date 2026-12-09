@@ -39,8 +39,16 @@ func (h *commitHarness) age(t *testing.T, id string, ago time.Duration) {
 
 func (h *commitHarness) openPaymentPage(t *testing.T, id string) {
 	t.Helper()
+	h.recordSession(t, id, "open", 50*time.Minute)
+}
+
+// recordSession records a hosted Checkout session on the invoice in status,
+// expiring expiresIn from now (negative: in the past).
+func (h *commitHarness) recordSession(t *testing.T, id, status string, expiresIn time.Duration) {
+	t.Helper()
 	bypassExec(t, h.db, `INSERT INTO checkout_sessions (id, tenant_id, invoice_id, livemode, stripe_session_id, amount_cents, currency, status, expires_at)
-		VALUES ($1, $2, $3, false, 'cs_' || $1, 2000, 'USD', 'open', now() + interval '50 minutes')`, postgres.NewID("hc_cks"), h.tenantID, id)
+		VALUES ($1, $2, $3, false, 'cs_' || $1, 2000, 'USD', $4, now() + make_interval(secs => $5))`,
+		postgres.NewID("hc_cks"), h.tenantID, id, status, expiresIn.Seconds())
 }
 
 func (h *commitHarness) status(t *testing.T, ctx context.Context, id string) domain.InvoiceStatus {
@@ -53,7 +61,8 @@ func (h *commitHarness) status(t *testing.T, ctx context.Context, id string) dom
 }
 
 // The scheduler withdraws a top-up the customer started and left unpaid for
-// 2 hours, with invoice.voided, and leaves every other top-up as it is.
+// 2 hours, with invoice.voided. It leaves every top-up a payment may be under
+// way on, the seller's, and the other mode's.
 func TestWithdrawAbandonedTopups_OnlyTheCustomersUnpaidAfterTwoHours(t *testing.T) {
 	h, ctx := newCommitHarness(t, "Withdraw Abandoned")
 	h.invStore.SetOutboxEnqueuer(webhook.NewOutboxStore(h.db))
@@ -61,6 +70,15 @@ func TestWithdrawAbandonedTopups_OnlyTheCustomersUnpaidAfterTwoHours(t *testing.
 	young := h.startCustomerTopup(t, ctx, time.Hour)
 	paying := h.startCustomerTopup(t, ctx, 3*time.Hour)
 	h.openPaymentPage(t, paying.ID)
+	// Paid on its page a day and more ago; the payment is not recorded yet.
+	paidNotRecorded := h.startCustomerTopup(t, ctx, 30*time.Hour)
+	h.recordSession(t, paidNotRecorded.ID, "completed", -25*time.Hour)
+	charging := h.startCustomerTopup(t, ctx, 3*time.Hour)
+	bypassExec(t, h.db, `UPDATE invoices SET payment_status = 'processing' WHERE id = $1`, charging.ID)
+	held := h.startCustomerTopup(t, ctx, 3*time.Hour)
+	bypassExec(t, h.db, `UPDATE invoices SET auto_charge_claimed_until = now() + interval '5 minutes' WHERE id = $1`, held.ID)
+	live := h.startCustomerTopup(t, ctx, 3*time.Hour)
+	bypassExec(t, h.db, `UPDATE invoices SET livemode = true WHERE id = $1`, live.ID)
 	sellers := h.createTopup(t, ctx, "USD", 2000, 2000)
 	h.age(t, sellers.ID, 3*time.Hour)
 
@@ -76,11 +94,17 @@ func TestWithdrawAbandonedTopups_OnlyTheCustomersUnpaidAfterTwoHours(t *testing.
 		{"unpaid 3 hours", abandoned.ID, domain.InvoiceVoided},
 		{"unpaid 1 hour", young.ID, domain.InvoiceDraft},
 		{"its payment page open", paying.ID, domain.InvoiceDraft},
+		{"paid on its page, not recorded", paidNotRecorded.ID, domain.InvoiceDraft},
+		{"a charge's result not known", charging.ID, domain.InvoiceDraft},
+		{"a charge held", held.ID, domain.InvoiceDraft},
 		{"the seller's", sellers.ID, domain.InvoiceDraft},
 	} {
 		if got := h.status(t, ctx, c.id); got != c.want {
 			t.Errorf("%s: status %s, want %s", c.name, got, c.want)
 		}
+	}
+	if got := h.status(t, postgres.WithLivemode(ctx, true), live.ID); got != domain.InvoiceDraft {
+		t.Errorf("the other mode's: status %s, want draft", got)
 	}
 
 	var started string
@@ -103,14 +127,16 @@ func TestWithdrawAbandonedTopups_OnlyTheCustomersUnpaidAfterTwoHours(t *testing.
 // between the sweep's read and its lock.
 type pageOpensAfterTheList struct {
 	*invoice.PostgresStore
-	h *commitHarness
-	t *testing.T
+	h      *commitHarness
+	t      *testing.T
+	opened *int
 }
 
 func (s pageOpensAfterTheList) ListAbandonedCustomerTopups(ctx context.Context, madeBy time.Time, after walk.Key, limit int) ([]domain.Invoice, error) {
 	listed, err := s.PostgresStore.ListAbandonedCustomerTopups(ctx, madeBy, after, limit)
 	for _, inv := range listed {
 		s.h.openPaymentPage(s.t, inv.ID)
+		*s.opened++
 	}
 	return listed, err
 }
@@ -121,10 +147,11 @@ func TestWithdrawAbandonedTopups_PageOpenedAfterTheListKeepsIt(t *testing.T) {
 	h, ctx := newCommitHarness(t, "Withdraw Race")
 	inv := h.startCustomerTopup(t, ctx, 3*time.Hour)
 
-	svc := invoice.NewService(pageOpensAfterTheList{PostgresStore: h.invStore, h: h, t: t}, nil, tenant.NewSettingsStore(h.db))
+	opened := 0
+	svc := invoice.NewService(pageOpensAfterTheList{PostgresStore: h.invStore, h: h, t: t, opened: &opened}, nil, tenant.NewSettingsStore(h.db))
 	n, errs := svc.WithdrawAbandonedTopups(ctx, 50)
-	if n != 0 || len(errs) != 0 {
-		t.Fatalf("withdrew %d, errors %v; want 0 and none", n, errs)
+	if opened != 1 || n != 0 || len(errs) != 0 {
+		t.Fatalf("opened %d pages, withdrew %d, errors %v; want 1, 0 and none", opened, n, errs)
 	}
 	if got := h.status(t, ctx, inv.ID); got != domain.InvoiceDraft {
 		t.Errorf("status %s, want draft: the customer may be paying", got)

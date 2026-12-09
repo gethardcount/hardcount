@@ -182,7 +182,7 @@ first:
 | `payment_in_flight` | A card charge for the invoice is running, or its result is not known yet. Every charge takes a second or so. A void, offline payment, refund of unused credit, collection or email would run at the same time as that charge. | Wait a few minutes, then retry. After an unclear answer from Stripe, Hardcount can take about an hour to settle the charge. On an unclear charge (`unknown`), a void or an offline payment goes through once 5 minutes have passed since the charge began. |
 | `payment_in_progress` | A payment for this invoice is already in progress, on the hosted page for example | Wait, then read the invoice |
 | `not_payable` | The invoice cannot be paid now, for example it is voided. Collect answers it for a draft that is not a top-up, a voided invoice and a written-off one; the hosted page answers it for a paid one too. | Do not retry. For a written-off debt, record an offline payment or issue a new invoice. |
-| `customer_topup_off` | A customer's purchase from their cost link, when the account has no smallest purchase set (`customer_topup_min_cents`), or the customer is archived | Set the smallest purchase in **Settings** to let customers buy |
+| `customer_topup_off` | A customer's purchase from their cost link, when the account has no smallest purchase set (`customer_topup_min_cents`), or the customer is archived | Set the smallest purchase in **Settings** to let customers buy. An archived customer cannot buy. |
 | `topup_too_old` | The top-up was made more than 60 days ago and is still unpaid, so no payment starts on it and none is recorded. Collect, Record a payment and the hosted page's Pay answer it. A payment that started earlier still settles. | Do not retry. Withdraw the top-up and sell the credit again. |
 | `invoice_already_paid` | Collect on a paid invoice | Nothing to do |
 | `no_payment_method` | Collect when the customer has no card set up | Send the customer a setup link |
@@ -247,7 +247,7 @@ Each sends a `Retry-After` header with the seconds to wait.
 
 | `code` | When | What to do |
 |---|---|---|
-| `rate_limited` | Over a [rate limit](rate-limits.md), such as a cost link's 10 purchases an hour | Wait `Retry-After` seconds, then retry |
+| `rate_limited` | Over a [rate limit](rate-limits.md), such as a cost link's purchases | Wait `Retry-After` seconds, then retry |
 | `login_throttled` | Too many failed sign-ins for an email | Wait, then sign in again |
 | `cooldown_active` | Someone asked to email this customer a payment-method link less than a minute ago, and that request passed the checks on the body, the customer, its email and SMTP, even if it then failed. Counted only on a server with Redis. | Wait a minute, then send it with a new `Idempotency-Key`: this answer is stored like any other |
 
@@ -277,7 +277,7 @@ Each sends a `Retry-After` header with the seconds to wait.
 | `ingest_unavailable` | The usage store did not answer, or could not write the events. | Send the same events, with the same keys, after `Retry-After` (1 second): each is recorded once |
 | `collect_unavailable` | `POST /v1/invoices/{id}/collect` was stopped before its first request to Stripe, by a database fault, unreadable Stripe credentials or too many recent Stripe failures. No card was charged. Credit it applied stays applied, and is not applied twice. | Retry the same request after `Retry-After` (1 second), with the same `Idempotency-Key` if you sent one. If that answers `409` `payment_in_flight`, wait as that code says. |
 | `gate_unavailable` | `GET /v1/gate` holds no answer younger than 5 minutes for the customer, and the read failed or took over 2 seconds | Use the last answer you kept, and ask again after `Retry-After` (1 second) |
-| `currency_unavailable` | `POST /v1/invoices` could not read the customer's currency. No invoice was made. | Retry the same request, with the same `Idempotency-Key` if you sent one |
+| `currency_unavailable` | `POST /v1/invoices`, or a purchase from a cost link, could not read the customer's currency. No invoice was made. | Retry the same request, with the same `Idempotency-Key` if you sent one |
 | `settings_unavailable` | `POST /v1/invoices/{id}/finalize` could not read the account's time zone, which sets the due date of a draft created before invoices carried their own zone. The invoice was not finalized. | Retry the same request after `Retry-After` (1 second), with the same `Idempotency-Key` if you sent one |
 | `unbilled_usage_unavailable` | Record-loss, or a credit note with `stripe_refund_id` on a top-up, could not read the customer's usage not invoiced yet, which the note counts as credit already used. Nothing was written. | Retry the same request after `Retry-After` (1 second), with the same `Idempotency-Key` if you sent one |
 

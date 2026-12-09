@@ -304,7 +304,7 @@ test('the smallest purchase from the cost link saves in minor units, and blank t
 
   await smallest.fill('0.40')
   await page.getByRole('button', { name: 'Save changes' }).click()
-  await expect(page.locator('p.text-destructive', { hasText: 'Enter 0.50 or more, or leave it blank to turn purchases off' })).toBeVisible()
+  await expect(page.locator('p.text-destructive', { hasText: 'Enter from 0.50 to 1,000,000.00, or leave it blank to turn purchases off' })).toBeVisible()
 })
 
 test("a new default currency reloads Home's figures", async ({ page }) => {

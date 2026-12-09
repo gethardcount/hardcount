@@ -34,8 +34,9 @@ const maxCommitGrantCents = 100_000_000
 //   - the server has no payment page address (HOSTED_INVOICE_BASE_URL);
 //   - amountCents is under customer_topup_min_cents, or over the grant cap.
 //
-// A tax refusal comes back in words for the customer: the operator's words
-// name steps only the seller can take.
+// A refusal from Create comes back in words for the customer
+// (customerTopupRefusal): the operator's words name steps only the seller
+// can take.
 func (s *Service) StartCustomerTopup(ctx context.Context, tenantID, customerID string, amountCents int64) (domain.Invoice, error) {
 	ts, err := s.settings.Get(ctx, tenantID)
 	if err != nil {
@@ -56,10 +57,14 @@ func (s *Service) StartCustomerTopup(ctx context.Context, tenantID, customerID s
 		return domain.Invoice{}, fmt.Errorf("read the Stripe connection: %w", err)
 	}
 	if !connected {
-		return domain.Invoice{}, errs.InvalidState("The seller hasn't connected Stripe in this mode, so credit can't be bought online.").WithCode(errs.CodeOnlinePaymentUnavailable)
+		kind := "test"
+		if live {
+			kind = "live"
+		}
+		return domain.Invoice{}, errs.InvalidState(fmt.Sprintf("The seller hasn't connected Stripe for %s payments, so credit can't be bought online.", kind)).WithCode(errs.CodeOnlinePaymentUnavailable)
 	}
 	if s.hostedPayOff {
-		return domain.Invoice{}, errs.InvalidState("This server has no payment page address (HOSTED_INVOICE_BASE_URL), so credit can't be bought online.").WithCode(errs.CodeOnlinePaymentUnavailable)
+		return domain.Invoice{}, errs.InvalidState("The seller's server has no payment page address (HOSTED_INVOICE_BASE_URL), so credit can't be bought online.").WithCode(errs.CodeOnlinePaymentUnavailable)
 	}
 	if smallest := *ts.CustomerTopupMinCents; amountCents < smallest {
 		return domain.Invoice{}, errs.Invalid("amount_cents", fmt.Sprintf("must be at least %d, the smallest purchase, in minor units of your currency", smallest))
@@ -80,21 +85,41 @@ func (s *Service) StartCustomerTopup(ctx context.Context, tenantID, customerID s
 		}},
 		customerStarted: true,
 	})
-	if err == nil {
-		return inv, nil
+	if err != nil {
+		return domain.Invoice{}, customerTopupRefusal(err, ts.CompanyName)
 	}
-	code := errs.Code(err)
-	if !strings.HasPrefix(code, "tax_") {
-		return domain.Invoice{}, err
-	}
-	seller := ts.CompanyName
+	return inv, nil
+}
+
+// customerTopupRefusal words a refusal of the purchase for the customer. It
+// keeps the status and code, and says who can fix it: the customer, by
+// waiting, or the seller, named by seller (the account's company name).
+// An error that is not a refusal (a 500) passes through.
+func customerTopupRefusal(err error, seller string) error {
 	if seller == "" {
 		seller = "the seller"
 	}
-	if errors.Is(err, errs.ErrValidation) {
-		return domain.Invoice{}, errs.Invalid("", fmt.Sprintf("We can't work out the tax on this purchase. Contact %s to update your billing details.", seller)).WithCode(code)
+	const later = "right now. Try again in a few minutes."
+	contact := "Contact " + seller + "."
+	if errors.Is(err, ErrCurrencyUnavailable) {
+		return errs.Unavailable("currency_unavailable", "We can't start this purchase "+later, err)
 	}
-	return domain.Invoice{}, errs.Unavailable(code, "We can't work out the tax on this purchase right now. Try again in a few minutes.", err)
+	de, ok := errors.AsType[*errs.DomainError](err)
+	if !ok {
+		return err
+	}
+	switch de.Code {
+	case "tax_customer_data_invalid":
+		return errs.Invalid("", "We can't work out the tax on this purchase. Contact "+seller+" to update your billing details.").WithCode(de.Code)
+	case "tax_jurisdiction_unsupported":
+		return errs.Invalid("", "We can't work out the tax for your location. "+contact).WithCode(de.Code)
+	case "tax_provider_auth", "tax_provider_not_configured":
+		return errs.Unavailable(de.Code, "We can't work out the tax on this purchase. "+contact, err)
+	}
+	if strings.HasPrefix(de.Code, "tax_") {
+		return errs.Unavailable(de.Code, "We can't work out the tax on this purchase "+later, err)
+	}
+	return &errs.DomainError{Kind: de.Kind, Code: de.Code, Message: "We can't start this purchase. " + contact}
 }
 
 // WithdrawAbandonedTopups withdraws the top-ups customers started that are
@@ -105,8 +130,10 @@ func (s *Service) StartCustomerTopup(ctx context.Context, tenantID, customerID s
 //
 // The list leaves out a top-up whose payment may be under way, and
 // withdrawAbandoned checks that again on the locked row. Void itself does
-// not check for a live payment page: an operator's void closes the page on
-// purpose, but here the customer may be paying.
+// not check for a payment page: an operator's void closes the page on
+// purpose, but here the customer may be paying. The page check has no time
+// limit, unlike a charge's (domain.HostedPaymentUnsettledSQL): a payment the
+// sweep cannot record keeps its top-up rather than see it voided.
 //
 // It reads the whole list with a cursor, so a top-up it cannot withdraw
 // never holds back the ones after it. It returns how many it withdrew, and
@@ -143,8 +170,9 @@ func (s *Service) WithdrawAbandonedTopups(ctx context.Context, batch int) (int, 
 // withdrawAbandoned voids one listed top-up, then runs Void's steps after the
 // commit (AfterVoid). On the locked row, before the void, it must still be an
 // unpaid top-up the customer started, made at or before madeBy, pass Void's
-// checks, and have no live payment page. Otherwise it changes nothing and
-// returns an errs.ErrInvalidState error.
+// checks (no charge in flight or held), and have no hosted payment the sweep
+// has not settled. Otherwise it changes nothing and returns an
+// errs.ErrInvalidState error.
 func (s *Service) withdrawAbandoned(ctx context.Context, tenantID, id string, madeBy time.Time) error {
 	check := func(tx *sql.Tx, locked domain.Invoice) error {
 		if !locked.CustomerStarted || !locked.UnpaidTopup() || locked.CreatedAt.After(madeBy) {
@@ -156,12 +184,12 @@ func (s *Service) withdrawAbandoned(ctx context.Context, tenantID, id string, ma
 		if err := s.refuseWhileChargeHeld(ctx, tx, locked, domain.ActionVoid); err != nil {
 			return err
 		}
-		live, err := s.store.PaymentPageLiveTx(ctx, tx, id)
+		unsettled, err := s.store.HostedPaymentUnsettledTx(ctx, tx, id)
 		if err != nil {
 			return err
 		}
-		if live {
-			return errs.InvalidState("the customer may be paying on its payment page")
+		if unsettled {
+			return errs.InvalidState("the customer may be paying, or may have paid, on its payment page")
 		}
 		return nil
 	}

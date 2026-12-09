@@ -3,6 +3,7 @@ package invoice
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -60,7 +61,7 @@ func TestStartCustomerTopup_RefusesBeforeTheTaxCall(t *testing.T) {
 		wantWords   string
 	}{
 		{"purchases off", domain.TenantSettings{DefaultCurrency: "USD"}, true, true, 2000, CustomerTopupOffCode, "", "doesn't sell credit"},
-		{"Stripe not connected", on, false, true, 2000, errs.CodeOnlinePaymentUnavailable, "", "connected Stripe"},
+		{"Stripe not connected", on, false, true, 2000, errs.CodeOnlinePaymentUnavailable, "", "connected Stripe for test payments"},
 		{"no payment page address", on, true, false, 2000, errs.CodeOnlinePaymentUnavailable, "", "HOSTED_INVOICE_BASE_URL"},
 		{"under the smallest", on, true, true, 499, "", "amount_cents", "at least 500"},
 		{"over the grant cap", on, true, true, maxCommitGrantCents + 1, "", "amount_cents", "cannot exceed"},
@@ -78,9 +79,10 @@ func TestStartCustomerTopup_RefusesBeforeTheTaxCall(t *testing.T) {
 	}
 }
 
-// A tax refusal reaches the customer in words for them, with its code: the
-// operator's words name steps only the seller can take.
-func TestStartCustomerTopup_TaxRefusalInTheCustomersWords(t *testing.T) {
+// A refusal reaches the customer in words for them, with its status and code:
+// the operator's words name steps only the seller can take. Each says who
+// can fix it: the customer, by waiting, or the seller.
+func TestStartCustomerTopup_RefusalInTheCustomersWords(t *testing.T) {
 	ctx := postgres.WithLivemode(context.Background(), false)
 	smallest := int64(500)
 	ts := domain.TenantSettings{DefaultCurrency: "USD", CustomerTopupMinCents: &smallest, CompanyName: "Acme"}
@@ -92,14 +94,26 @@ func TestStartCustomerTopup_TaxRefusalInTheCustomersWords(t *testing.T) {
 	}{
 		{"no address", errs.Invalid("customer", "The tax provider can't tax this customer: no country. Fix the customer's billing details, then try again.").WithCode("tax_customer_data_invalid"),
 			errs.ErrValidation, "We can't work out the tax on this purchase. Contact Acme to update your billing details."},
+		{"a location not taxed", errs.Invalid("customer", "The tax provider can't tax this customer's location: x. Add a tax registration for it in Stripe.").WithCode("tax_jurisdiction_unsupported"),
+			errs.ErrValidation, "We can't work out the tax for your location. Contact Acme."},
 		{"an outage", errs.Unavailable("tax_provider_outage", "The tax provider could not work out the tax: stripe 500. Try again.", errors.New("stripe 500")),
 			errs.ErrUnavailable, "We can't work out the tax on this purchase right now. Try again in a few minutes."},
+		{"the seller's tax keys", errs.Unavailable("tax_provider_auth", "The tax provider could not work out the tax: bad key. Try again.", errors.New("401")),
+			errs.ErrUnavailable, "We can't work out the tax on this purchase. Contact Acme."},
+		{"currency unread", fmt.Errorf("%w: db down", ErrCurrencyUnavailable),
+			errs.ErrUnavailable, "We can't start this purchase right now. Try again in a few minutes."},
+		{"another refusal", errs.InvalidState("this customer is billed in EUR (billing profile); a manual invoice uses the customer's currency").WithCode("customer_currency_conflict"),
+			errs.ErrInvalidState, "We can't start this purchase. Contact Acme."},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, err := newPurchaseService(ts, true, true, &countingTaxer{err: c.taxErr}).StartCustomerTopup(ctx, "t1", "cus_1", 2000)
+			wantCode := errs.Code(c.taxErr)
+			if wantCode == "" {
+				wantCode = "currency_unavailable"
+			}
 			de, ok := errors.AsType[*errs.DomainError](err)
-			if !ok || !errors.Is(err, c.wantKind) || de.Code != errs.Code(c.taxErr) || de.Message != c.wantWords {
-				t.Errorf("err = %#v, want kind %v, code %q, message %q", err, c.wantKind, errs.Code(c.taxErr), c.wantWords)
+			if !ok || !errors.Is(err, c.wantKind) || de.Code != wantCode || de.Message != c.wantWords {
+				t.Errorf("err = %#v, want kind %v, code %q, message %q", err, c.wantKind, wantCode, c.wantWords)
 			}
 		})
 	}

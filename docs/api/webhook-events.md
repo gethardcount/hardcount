@@ -232,8 +232,8 @@ tax just after the void is saved, so the invoice in this event has no
 
 Hardcount also withdraws a purchase that a customer started from their cost
 link and did not pay: at the first hourly billing run 2 hours after it was
-made, once no payment page is open for it. This event is sent then, and its
-invoice has `customer_started: true`.
+made, unless a payment may be under way on it. This event is sent then, and
+its invoice has `customer_started: true`.
 
 **Also in `data`:** nothing.
 

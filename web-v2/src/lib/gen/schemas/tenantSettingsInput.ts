@@ -71,6 +71,7 @@ export interface TenantSettingsInput {
      * purchases on. Send null to turn them off (the default); answers
      * leave it out then.
      * @minimum 50
+     * @maximum 100000000
      * @nullable
      */
   customer_topup_min_cents?: number | null;

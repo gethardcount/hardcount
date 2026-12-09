@@ -2352,13 +2352,15 @@ export const getCreatePublicCostDashboardTopupUrl = (token: string,) => {
  *
  * It works only when the account sets `customer_topup_min_cents`. A
  * top-up made here has `customer_started` true. If it is still unpaid
- * 2 hours after it was made, and no payment page is open, Hardcount
- * withdraws it, which sends `invoice.voided`.
+ * 2 hours after it was made, the next hourly billing run withdraws it,
+ * unless a payment may be under way, which sends `invoice.voided`.
+ * Until it is paid, its page shows no name, email or address of the
+ * customer; Stripe's checkout page shows their email.
  *
- * Each customer can start 10 purchases an hour, whoever holds the link.
- * The route also counts toward the 60 requests a minute per IP address
- * it shares with the other public routes. The audit log names the
- * customer as the actor.
+ * Each customer can start 10 purchases at once, then one every 6
+ * minutes, whoever holds the link. The route also counts toward the 60
+ * requests a minute per IP address it shares with the other public
+ * routes. The audit log names the customer as the actor.
  * @summary Buy credit from the customer's cost link
  */
 export const createPublicCostDashboardTopup = async (token: string,

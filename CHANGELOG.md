@@ -42,7 +42,7 @@ original text.
 
 ### Added
 
-- **Customers can buy credit from their cost link.** Set **Smallest purchase from the cost link** under **Settings → Invoicing**; then `POST /v1/public/cost-dashboard/{token}/topups` makes a top-up and answers its payment page. Invoices show `customer_started`. One left unpaid is withdrawn after 2 hours, with `invoice.voided` ([how](docs/guides/sell-prepaid-credit.md#let-customers-buy-from-their-cost-link)).
+- **Customers can buy credit from their cost link.** Set **Smallest purchase from the cost link** under **Settings → Invoicing**; then `POST /v1/public/cost-dashboard/{token}/topups` makes a top-up and answers its payment page. Invoices show `customer_started`. One left unpaid is withdrawn about 2 hours later, with `invoice.voided` ([how](docs/guides/sell-prepaid-credit.md#let-customers-buy-from-their-cost-link)).
 - **Your gateway can ask whether to serve a customer:** `GET /v1/gate`, by your own customer ID and with a usage-only key. It refuses one whose prepaid credit is used up, when **Stop when credit runs out** is on: for new customers, so turn it off for those you bill by invoice. Yours from before have it off ([how](docs/stop-usage-when-credit-runs-out.md#ask-the-gate)).
 - **A LiteLLM plugin refuses a customer whose prepaid credit has run out.** Copy one file next to your proxy's config; it asks `GET /v1/gate` before each call ([how](docs/integrations/litellm.md#6-stop-a-customer-whose-credit-has-run-out)).
 - **`GET /v1/webhook-endpoints/events` answers `delivery_status` and `customer_id`** beside each event.

@@ -32,15 +32,17 @@ func (s *recordingStarter) StartCustomerTopup(ctx context.Context, tenantID, cus
 	return "https://billing.example.test/invoice/hc_pinv_x", nil
 }
 
+// limiterAllows refuses with the bucket's next request 6 minutes away.
 type limiterAllows bool
 
-func (l limiterAllows) AllowKey(context.Context, string) (int, time.Time, bool) {
-	return 0, time.Now().Add(time.Hour), bool(l)
+func (l limiterAllows) AllowKeyRetry(context.Context, string) (time.Duration, bool) {
+	return 6 * time.Minute, bool(l)
 }
 
 // The purchase route starts the purchase for the token's customer, in its
-// mode and as its actor. It refuses an archived customer and a customer
-// past their hourly purchases without starting one.
+// mode and as its actor. It refuses an archived customer, and a customer
+// past their purchases with the wait until the next one, without starting
+// one.
 func TestStartPurchase_ForTheTokensCustomer(t *testing.T) {
 	store := newMemoryStore()
 	svc := NewService(store)
@@ -54,15 +56,16 @@ func TestStartPurchase_ForTheTokensCustomer(t *testing.T) {
 		t.Fatalf("rotate: %v", err)
 	}
 	for _, c := range []struct {
-		name      string
-		archived  bool
-		allowed   limiterAllows
-		wantCode  int
-		wantCalls int
+		name       string
+		archived   bool
+		allowed    limiterAllows
+		wantCode   int
+		wantCalls  int
+		retryAfter string
 	}{
-		{"a purchase", false, true, http.StatusCreated, 1},
-		{"an archived customer", true, true, http.StatusConflict, 0},
-		{"past the hourly purchases", false, false, http.StatusTooManyRequests, 0},
+		{"a purchase", false, true, http.StatusCreated, 1, ""},
+		{"an archived customer", true, true, http.StatusConflict, 0, ""},
+		{"past their purchases", false, false, http.StatusTooManyRequests, 0, "360"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			stored := store.customers[cust.ID]
@@ -76,8 +79,9 @@ func TestStartPurchase_ForTheTokensCustomer(t *testing.T) {
 			h.SetPurchases(starter, c.allowed)
 			rr := httptest.NewRecorder()
 			h.PublicCostDashboardRoutes().ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/"+token+"/topups", strings.NewReader(`{"amount_cents":2000}`)))
-			if rr.Code != c.wantCode || starter.calls != c.wantCalls {
-				t.Fatalf("got %d with %d purchases started, want %d with %d: %s", rr.Code, starter.calls, c.wantCode, c.wantCalls, rr.Body.String())
+			if rr.Code != c.wantCode || starter.calls != c.wantCalls || rr.Header().Get("Retry-After") != c.retryAfter {
+				t.Fatalf("got %d with %d purchases started, Retry-After %q; want %d with %d, %q: %s",
+					rr.Code, starter.calls, rr.Header().Get("Retry-After"), c.wantCode, c.wantCalls, c.retryAfter, rr.Body.String())
 			}
 			if c.wantCalls == 1 && (starter.tenant != "tenant1" || starter.customer != cust.ID || starter.actor != cust.ID || starter.live != cust.Livemode) {
 				t.Errorf("started for tenant %q customer %q actor %q live %v; want tenant1, %s as customer and actor, live %v",
