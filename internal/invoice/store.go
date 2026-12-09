@@ -31,6 +31,9 @@ type Store interface {
 	// before the invoice existed, to invoiceID on tx. A no-op when recordID
 	// is empty.
 	LinkTaxCalculationTx(ctx context.Context, tx *sql.Tx, invoiceID, recordID string) error
+	// TopupTaxAge reads what decides whether an unpaid top-up's tax is still
+	// current (TopupTaxAge.current).
+	TopupTaxAge(ctx context.Context, tenantID, invoiceID string) (TopupTaxAge, error)
 	Get(ctx context.Context, tenantID, id string) (domain.Invoice, error)
 	List(ctx context.Context, filter ListFilter) ([]domain.Invoice, int, error)
 	// UpdateStatusWithReversalPrior flips the status AND runs fn on the SAME

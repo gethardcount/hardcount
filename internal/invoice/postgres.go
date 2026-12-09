@@ -2049,8 +2049,10 @@ func errLinesChanged() error {
 // columns, counts the attempt in tax_retry_count (not the initial one), and
 // recomputes total + amount_due. The engine passes the amount each line
 // keeps: on billing's draft the net of the new calculation, on an
-// operator's the amount entered. Returns errs.InvalidState when the invoice is not a draft
-// (caller surfaces 409), invoice_lines_changed when a line was added after
+// operator's the amount entered. It links update.CalculationRecordID, when
+// set, to the invoice. Returns errs.InvalidState when the invoice is not a
+// draft (caller surfaces 409), payment_in_flight while a payment may be
+// taking the invoice's total, invoice_lines_changed when a line was added after
 // the computation read the invoice, and errs.ErrNotFound when the invoice
 // doesn't exist (caller surfaces 404).
 //
@@ -2097,6 +2099,22 @@ func (s *PostgresStore) UpdateTaxAtomic(
 	if status != domain.InvoiceDraft {
 		return domain.Invoice{}, errs.InvalidState(fmt.Sprintf(
 			"invoice tax is only mutable on draft invoices (current: %s)", status))
+	}
+	// Refuse while a payment may be taking the total this write replaces. An
+	// unpaid top-up is a draft that can be paid; the charge claims make the
+	// same test (charge_in_flight.go). It is read after the lock, in a
+	// statement of its own, for the reason lockInvoiceForChargeClaim gives: a
+	// hosted page's claim inserts its session without changing this row.
+	var noCharge bool
+	if err := tx.QueryRowContext(ctx,
+		`SELECT `+domain.PaymentNotInFlightSQL("invoices")+` AND `+domain.ChargeHoldFreeSQL("invoices")+` AND `+noLiveHostedPageSQL+`
+		   FROM invoices WHERE id = $1`, invoiceID,
+	).Scan(&noCharge); err != nil {
+		return domain.Invoice{}, fmt.Errorf("read the invoice's payment state: %w", err)
+	}
+	if !noCharge {
+		return domain.Invoice{}, errs.InvalidState("A payment for this top-up is in progress, so its tax can't be worked out again. Wait until the payment finishes, then try again.").
+			WithCode("payment_in_flight")
 	}
 
 	// The computation read the header and the lines before calling the tax
@@ -2187,6 +2205,9 @@ func (s *PostgresStore) UpdateTaxAtomic(
 		update.InitialAttempt,
 	).Scan(s.scanInvDest(&inv)...)
 	if err != nil {
+		return domain.Invoice{}, err
+	}
+	if err := s.LinkTaxCalculationTx(ctx, tx, invoiceID, update.CalculationRecordID); err != nil {
 		return domain.Invoice{}, err
 	}
 	if then != nil {
@@ -2318,6 +2339,45 @@ func (s *PostgresStore) LinkTaxCalculationTx(ctx context.Context, tx *sql.Tx, in
 		return fmt.Errorf("link tax calculation %s to invoice: %d unlinked rows changed (%v), want 1", recordID, n, err)
 	}
 	return nil
+}
+
+// TopupTaxAge reads, for one invoice: its newest linked calculation's time;
+// when the invoice names a provider calculation, the end of that
+// calculation's life, read as the commit sweep reads it
+// (tax.CalculationUsableUntilSQL on the oldest row); when the customer's
+// billing profile and the account's settings were last saved; and whether the
+// account charges tax.
+func (s *PostgresStore) TopupTaxAge(ctx context.Context, tenantID, invoiceID string) (TopupTaxAge, error) {
+	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
+	if err != nil {
+		return TopupTaxAge{}, err
+	}
+	defer postgres.Rollback(tx)
+	var a TopupTaxAge
+	err = tx.QueryRowContext(ctx, `
+		SELECT latest.created_at,
+		       CASE WHEN COALESCE(i.tax_calculation_id, '') <> '' THEN
+		         (SELECT `+tax.CalculationUsableUntilSQL+`
+		            FROM tax_calculations c
+		           WHERE c.tenant_id = i.tenant_id AND c.provider_ref = i.tax_calculation_id
+		           ORDER BY c.created_at ASC LIMIT 1)
+		       END,
+		       p.updated_at, ts.updated_at,
+		       COALESCE(ts.tax_provider = 'stripe_tax' OR (ts.tax_provider = 'manual' AND ts.tax_rate > 0), false)
+		  FROM invoices i
+		  LEFT JOIN LATERAL (SELECT created_at FROM tax_calculations
+		                      WHERE invoice_id = i.id ORDER BY created_at DESC LIMIT 1) latest ON true
+		  LEFT JOIN customer_billing_profiles p ON p.tenant_id = i.tenant_id AND p.customer_id = i.customer_id
+		  LEFT JOIN tenant_settings ts ON ts.tenant_id = i.tenant_id
+		 WHERE i.id = $1`, invoiceID,
+	).Scan(&a.CalculatedAt, &a.UsableUntil, &a.ProfileSavedAt, &a.SettingsSavedAt, &a.AccountChargesTax)
+	if err == sql.ErrNoRows {
+		return TopupTaxAge{}, errs.ErrNotFound
+	}
+	if err != nil {
+		return TopupTaxAge{}, fmt.Errorf("read top-up tax age: %w", err)
+	}
+	return a, nil
 }
 
 // createWithLineItemsInTx is the shared body. The exported wrappers

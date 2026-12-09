@@ -148,6 +148,15 @@ export function payErrorCopy(code: string | undefined, seller: string, status = 
   const it = thing(subject)
   const who = seller || `the sender of this ${it}`
   const inFlight = `A payment for this ${it} is already being processed, so you can\u2019t pay twice. Refresh the page in a minute.`
+  // The tax was worked out again before the payment, and the total changed.
+  // The page loads the new total (HostedInvoice).
+  if (code === 'topup_total_changed') {
+    return `The tax on this ${it} was worked out again, and its total changed. Nothing was charged. Check the new total, then pay.`
+  }
+  // The tax provider can't tax the customer's details, such as an address.
+  if (status === 422) {
+    return `The tax for this ${it} couldn\u2019t be worked out from your details. Nothing was charged. Contact ${who} to fix them.`
+  }
   if (status === 409 && code !== 'not_payable' && code !== 'online_payment_unavailable' && code !== 'amount_below_minimum') {
     return inFlight
   }

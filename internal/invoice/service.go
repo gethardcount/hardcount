@@ -93,13 +93,18 @@ type TaxRetrier interface {
 	ComputeTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error)
 }
 
-// TopupTaxer works out a top-up's tax at its create. Satisfied by
+// TopupTaxer works out a top-up's tax at its create, and again before a
+// payment whose tax is not current (refreshTopupTax). Satisfied by
 // billing.Engine, which owns the tax provider.
 type TopupTaxer interface {
 	// TaxTopup prices a top-up's line before the top-up is stored, and
 	// refuses when the tax provider cannot answer: 422 for the customer's
 	// details, 503 otherwise. Nothing is stored either way.
 	TaxTopup(ctx context.Context, tenantID, customerID, currency string, line domain.InvoiceLineItem) (domain.TopupTax, error)
+	// RetaxTopup works out a stored unpaid top-up's tax again and writes it
+	// with its calculation linked. It refuses as TaxTopup does, and with
+	// payment_in_flight while a payment may be taking the total.
+	RetaxTopup(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error)
 }
 
 // PaymentMethodReader is the narrow lookup the attention classifier
@@ -382,8 +387,9 @@ func (s *Service) SetTaxRetrier(r TaxRetrier) {
 	s.taxRetrier = r
 }
 
-// SetTopupTaxer wires the tax at a top-up's create. Production passes
-// billing.Engine. Without it a top-up's create is refused.
+// SetTopupTaxer wires the tax at a top-up's create, and again before its
+// payment (refreshTopupTax). Production passes billing.Engine. Without it a
+// top-up's create is refused.
 func (s *Service) SetTopupTaxer(t TopupTaxer) {
 	s.topupTaxer = t
 }
@@ -2010,6 +2016,12 @@ func (s *Service) RecordOfflinePayment(ctx context.Context, tenantID, id, note s
 	}
 	if b := domain.PaymentBlocksAction(inv, domain.ActionRecordOfflinePayment); b.Blocked {
 		return domain.Invoice{}, errs.InvalidState(b.Message).WithCode(b.Code)
+	}
+	// Work a top-up's tax out again when its calculation is too old to
+	// commit, and refuse if that changed the total: the payment would not be
+	// the money that came.
+	if err := s.refreshTopupTax(ctx, inv, forRecord); err != nil {
+		return domain.Invoice{}, err
 	}
 	// BAD-DEBT RECOVERY WARNINGS. Deliberately WARN, never refuse — the money
 	// already arrived. The governing rule for this whole area: refuse to CREATE

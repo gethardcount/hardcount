@@ -62,9 +62,14 @@ import (
 // unauthenticated and has no tenant context yet. The livemode is what
 // resolveInvoice pins on the request context so every downstream
 // RLS-scoped read (line items, customer, settings) hits the right rows.
+//
+// RefreshTopupTax makes an unpaid top-up's tax current for a charge, or
+// refuses (invoice.Service.RefreshTopupTax). Pay calls it before the
+// checkout session.
 type InvoiceResolver interface {
 	GetByPublicToken(ctx context.Context, token string) (domain.Invoice, bool, error)
 	GetWithLineItems(ctx context.Context, tenantID, id string) (domain.Invoice, []domain.InvoiceLineItem, error)
+	RefreshTopupTax(ctx context.Context, inv domain.Invoice) error
 }
 
 // TopupGrantReader reads the credit a paid top-up granted: the amount and
@@ -588,6 +593,10 @@ func (h *Handler) createCheckoutSession(w http.ResponseWriter, r *http.Request) 
 	// customer actor so the checkout-claim audit row (ADR-090, emitted in
 	// the claim tx downstream) attributes to the customer, not "System".
 	ctx := auth.WithCustomerActor(r.Context(), inv.CustomerID)
+	if err := h.invoices.RefreshTopupTax(ctx, inv); err != nil {
+		refuseTopupTax(w, r, inv.ID, err)
+		return
+	}
 	sessionURL, err := h.stripe.CreateInvoicePaymentSession(ctx, inv.TenantID, inv, successURL, cancelURL)
 	if err != nil {
 		// Typed claim-protocol outcomes get honest 409s (ADR-068), not a
@@ -615,6 +624,34 @@ func (h *Handler) createCheckoutSession(w http.ResponseWriter, r *http.Request) 
 	}
 
 	respond.JSON(w, r, http.StatusOK, CheckoutResponse{URL: sessionURL})
+}
+
+// refuseTopupTax answers RefreshTopupTax's refusal to the customer. The code
+// passes through, for the page's copy; the message is the page's own, since
+// the service writes its message for the operator. A 503 is logged and asks
+// for a retry after a second, as respond.FromError's does.
+func refuseTopupTax(w http.ResponseWriter, r *http.Request, invoiceID string, err error) {
+	code := errs.Code(err)
+	switch {
+	case code == invoice.TopupTotalChangedCode:
+		respond.Error(w, r, http.StatusConflict, code,
+			"the total changed when its tax was worked out again; nothing was charged")
+	case errors.Is(err, errs.ErrInvalidState):
+		if code == "" {
+			code = "invalid_state"
+		}
+		respond.Error(w, r, http.StatusConflict, code, "this offer can't be paid now; nothing was charged")
+	case errors.Is(err, errs.ErrValidation):
+		respond.Error(w, r, http.StatusUnprocessableEntity, code,
+			"the tax for this customer could not be worked out; nothing was charged")
+	case errors.Is(err, errs.ErrUnavailable):
+		slog.ErrorContext(r.Context(), "hostedinvoice: top-up tax unavailable", "invoice_id", invoiceID, "error", err)
+		w.Header().Set("Retry-After", "1")
+		respond.Error(w, r, http.StatusServiceUnavailable, code, "the tax could not be worked out; nothing was charged")
+	default:
+		slog.ErrorContext(r.Context(), "hostedinvoice: refresh top-up tax", "invoice_id", invoiceID, "error", err)
+		respond.InternalError(w, r)
+	}
 }
 
 // CheckoutResponse is POST /v1/public/invoices/{token}/checkout: the Stripe

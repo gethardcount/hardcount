@@ -575,6 +575,12 @@ func (m *memStore) CreateWithLineItems(_ context.Context, tenantID string, inv d
 
 func (m *memStore) LinkTaxCalculationTx(context.Context, *sql.Tx, string, string) error { return nil }
 
+// TopupTaxAge answers as an account that charges no tax: a top-up's tax is
+// always current.
+func (m *memStore) TopupTaxAge(context.Context, string, string) (TopupTaxAge, error) {
+	return TopupTaxAge{}, nil
+}
+
 // CreateNumberedAudited mirrors the store contract (ADR-090): number runs
 // first and names the invoice, emit runs after the rows exist and before
 // "commit"; an emit error rolls the write back and surfaces. The fake has no

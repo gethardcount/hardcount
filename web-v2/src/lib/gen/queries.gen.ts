@@ -2558,6 +2558,11 @@ export const getCreateHostedInvoiceCheckoutUrl = (token: string,) => {
  * unless the amount due changed. After paying, Stripe sends the
  * customer back to the hosted page with `?paid=1`. The Stripe webhook,
  * not this redirect, marks the invoice paid. The route takes no body.
+ *
+ * Before the page is made, a top-up's tax is worked out again when it
+ * is not current, as **Collect payment** does
+ * (`POST /v1/invoices/{id}/collect`). A changed total answers `409`
+ * `topup_total_changed`; the hosted page then shows the new total.
  * @summary Start paying the invoice in Stripe Checkout
  */
 export const createHostedInvoiceCheckout = async (token: string, options?: RequestInit): Promise<CreateHostedInvoiceCheckout200> => {
@@ -7806,7 +7811,10 @@ export const getRecordInvoicePaymentUrl = (id: string,) => {
  *
  * On a top-up still a draft, the payment numbers it, issues it, marks
  * it paid and grants its credit, all at once; `recovered_from` is
- * `draft`.
+ * `draft`. If the top-up's Stripe Tax calculation ends within 3 days,
+ * or it has none on an account that charges tax, its tax is worked out
+ * again first. A changed total answers `409 topup_total_changed`, and
+ * nothing is recorded.
  *
  * On a written-off invoice, read its `recovery_warning` first: it says
  * when the payment will not reconcile on its own. The payment is still
@@ -8001,6 +8009,13 @@ export const getCollectInvoicePaymentUrl = (id: string,) => {
  * customer's balance runs low: send an `Idempotency-Key`, and a retry
  * with the same key answers what the first call answered and never
  * charges twice.
+ *
+ * Before the charge, a top-up's tax is worked out again when it is not
+ * current: its Stripe Tax calculation ends within 14 days, the
+ * customer's billing profile or the account's settings were saved
+ * after it, or it has none on an account that charges tax. A changed
+ * total answers `409 topup_total_changed`, and nothing is charged; the
+ * top-up keeps the new total, which the next call charges.
  *
  * A written-off (`uncollectible`) invoice cannot be charged here.
  * Record an offline payment or issue a new invoice instead. The route

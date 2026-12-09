@@ -1537,6 +1537,54 @@ func (e *Engine) TaxTopup(ctx context.Context, tenantID, customerID, currency st
 	}, nil
 }
 
+// RetaxTopup works out an unpaid top-up's tax again, as TaxTopup did at its
+// create, and writes it with its new calculation linked. It refuses, and
+// writes nothing, when the provider cannot answer (taxRefusal: 503 or 422)
+// or while a payment may be taking the top-up's total (UpdateTaxAtomic's
+// payment_in_flight). invoice.Service calls it before a payment is taken
+// whose tax is not current (RefreshTopupTax).
+func (e *Engine) RetaxTopup(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
+	inv, err := e.invoices.GetInvoice(ctx, tenantID, invoiceID)
+	if err != nil {
+		return domain.Invoice{}, err
+	}
+	if !inv.UnpaidTopup() {
+		return domain.Invoice{}, errs.InvalidState("only an unpaid top-up's tax is worked out again before its payment")
+	}
+	items, err := e.invoices.ListLineItems(ctx, tenantID, invoiceID)
+	if err != nil {
+		return domain.Invoice{}, fmt.Errorf("list top-up line: %w", err)
+	}
+	if len(items) != 1 {
+		return domain.Invoice{}, fmt.Errorf("top-up %s has %d lines, want 1", invoiceID, len(items))
+	}
+	// Send the line as the create did, without the old calculation's stamps:
+	// a stamped tax code would beat the account's default product tax code.
+	line := items[0]
+	line.TaxRate, line.TaxAmountCents, line.TotalAmountCents = 0, 0, line.AmountCents
+	line.TaxJurisdiction, line.TaxCode, line.TaxabilityReason = "", "", ""
+	taxed, err := e.TaxTopup(ctx, tenantID, inv.CustomerID, inv.Currency, line)
+	if err != nil {
+		return domain.Invoice{}, err
+	}
+	update := domain.InvoiceTaxRetryUpdate{
+		SubtotalCents:    taxed.SubtotalCents,
+		TaxFacts:         taxed.TaxFacts,
+		TotalAmountCents: taxed.SubtotalCents + taxed.TaxAmountCents,
+		// Not a retry of a failed calculation: count nothing.
+		InitialAttempt:      true,
+		BasisSubtotalCents:  inv.SubtotalCents,
+		BasisDiscountCents:  inv.DiscountCents,
+		CalculationRecordID: taxed.CalculationRecordID,
+	}
+	if err := ctx.Err(); err != nil {
+		return domain.Invoice{}, err
+	}
+	writeCtx, cancel := run.Detach(ctx, commitBudget)
+	defer cancel()
+	return e.invoices.UpdateTaxAtomic(writeCtx, tenantID, invoiceID, update, []domain.InvoiceLineItem{taxed.Line}, nil)
+}
+
 // errStillDue is the failure drainDue reports for a subscription it billed
 // without error in this run that came back due on a later page.
 // billSubscription returns cleanly while the sub is still due only when a

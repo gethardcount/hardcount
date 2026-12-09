@@ -464,6 +464,19 @@ credit pays for $10,000 of usage.
 - **When the tax provider cannot answer,** the top-up is not created: `422`
   when it cannot tax the customer, for example with no country on their
   billing details, and `503` when it is down. Fix the details, or try again.
+- **Before a top-up is paid,** its tax is worked out again when it is not
+  current. Before a charge (**Collect payment** or the hosted page's Pay),
+  it is not current when the customer's billing details or your settings
+  were saved after it, or its Stripe Tax calculation ends within 14 days.
+  Before a payment you record, only the calculation counts, which needs 3
+  days left: the money came for the total the top-up showed. If the total
+  changes, nothing is charged or recorded: the answer is `409`
+  `topup_total_changed`, and the top-up shows the new total, which the next
+  try takes. **Collect payment** and **Record a payment** name both totals.
+  While a payment for the top-up is in progress, its tax is not worked out
+  again. Otherwise a top-up keeps the tax worked out when it was made: after
+  a tax rate or your tax setup changes, withdraw the unpaid top-ups and sell
+  them again.
 - **Refunds:** refunding unused credit gives back its share of the tax.
   A lost dispute gives back none: the tax on that payment stays charged,
   and its notice says so
@@ -474,7 +487,9 @@ credit pays for $10,000 of usage.
 - **Free (promotional) credit** pays usage invoices the same way. Nobody
   paid for it, so it carried no tax.
 - **If your account starts charging tax later,** credit it sold before then
-  was sold without tax, and the usage that credit pays carries none.
+  was sold without tax, and the usage that credit pays carries none. A
+  top-up not paid yet gets the tax when it is charged; a payment you record
+  keeps the tax the top-up was sold with.
 - **Tax-inclusive prices** (**Settings → Tax**) apply to invoices you make
   by hand. A top-up's price is always before tax.
 

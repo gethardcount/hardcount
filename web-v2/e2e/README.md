@@ -12,7 +12,9 @@ the screen, and that the main things an operator does work end to end.
   signed out, and the emailed-link pages with no code.
 - `journeys.spec.ts` signs in, creates a customer, puts them on a plan,
   finds an open invoice in the invoices list and opens it, opens the
-  public invoice page, grants credit and sells credit. Sell credit with
+  public invoice page, grants credit and sells credit. On a top-up's
+  public page, Pay refused because the total changed shows the new total.
+  Sell credit with
   "Decide later" must land on an unpaid top-up with Withdraw and no PDF. In
   Grant credit, it picks the
   second of two customers with the same name with the keyboard, and checks

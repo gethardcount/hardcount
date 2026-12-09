@@ -59,6 +59,35 @@ test.describe('signed out', () => {
     await expect(page.getByText('Processing your payment…')).toBeVisible()
   })
 
+  // Pay on a top-up whose tax was worked out again at a new total (409
+  // topup_total_changed): the page says nothing was charged and shows the new
+  // total before the next try. CI connects no Stripe, so Pay and the
+  // server's refusal are stubbed in the browser; the Go tests cover the refusal.
+  test('Pay on a top-up whose total changed shows the new total before the next try', async ({ page }) => {
+    const customer = await createCustomer()
+    const topup = await api<Invoice>('POST', '/invoices', {
+      customer_id: customer.id,
+      currency: 'USD',
+      line_items: [{ description: 'Prepaid credit', line_type: 'add_on', quantity: 1, unit_amount_cents: 9000, commit_granted_cents: 10000 }],
+    })
+    let refused = false
+    await page.route(`**/v1/public/invoices/${topup.public_token}`, async route => {
+      const answer = await route.fetch()
+      const body = await answer.json()
+      body.pay_enabled = true
+      if (refused) Object.assign(body.invoice, { tax_amount_cents: 900, total_amount_cents: 9900, amount_due_cents: 9900 })
+      await route.fulfill({ response: answer, json: body })
+    })
+    await page.route(`**/v1/public/invoices/${topup.public_token}/checkout`, route => {
+      refused = true
+      return route.fulfill({ status: 409, json: { error: { type: 'invalid_request_error', code: 'topup_total_changed', message: 'the total changed when its tax was worked out again; nothing was charged' } } })
+    })
+    await page.goto(`/invoice/${topup.public_token}`)
+    await page.getByRole('button', { name: 'Pay $90.00' }).click()
+    await expect(page.getByText('The tax on this offer was worked out again, and its total changed. Nothing was charged. Check the new total, then pay.')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Pay $99.00' })).toBeVisible()
+  })
+
   test('a bad hosted invoice link reads as an invalid link', async ({ page }) => {
     await page.goto('/invoice/hc_pinv_does_not_exist')
     await expect(page.getByRole('heading', { level: 1, name: 'This link isn’t valid' })).toBeVisible()

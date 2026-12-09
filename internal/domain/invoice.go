@@ -553,6 +553,10 @@ type InvoiceTaxRetryUpdate struct {
 	// would be left out of the total the write replaces (#1298).
 	BasisSubtotalCents int64
 	BasisDiscountCents int64
+	// CalculationRecordID, when set, is the tax_calculations row this tax
+	// came from. The write links it to the invoice in the same transaction,
+	// as a top-up's create does: a top-up stands with its calculation.
+	CalculationRecordID string
 }
 
 // InvoiceLineItem is one line of an invoice: what it bills, its quantity

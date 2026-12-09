@@ -2,6 +2,7 @@ package testutil
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/gethardcount/hardcount/internal/domain"
 )
@@ -19,4 +20,10 @@ func (UntaxedTopups) TaxTopup(_ context.Context, _, _, _ string, line domain.Inv
 		SubtotalCents: line.AmountCents,
 		TaxFacts:      domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
 	}, nil
+}
+
+// RetaxTopup is never reached: a top-up UntaxedTopups priced has no
+// calculation, and an account that charges no tax needs none.
+func (UntaxedTopups) RetaxTopup(_ context.Context, _, invoiceID string) (domain.Invoice, error) {
+	return domain.Invoice{}, fmt.Errorf("testutil.UntaxedTopups: top-up %s asked to be taxed again on an account that charges tax", invoiceID)
 }

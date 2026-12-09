@@ -190,6 +190,7 @@ first:
 | `card_refused` | The bank refused the saved card for good | Ask the customer for a new card |
 | `invoice_not_sendable` | You asked to email a draft or voided invoice | Finalize it first, or do not send it |
 | `invoice_lines_changed` | The invoice changed while the request ran | Read it again, then retry |
+| `topup_total_changed` | Collect, the hosted page's Pay or a recorded payment on a top-up whose tax was worked out again first, because it was no longer current, and its total changed. Collect and a recorded payment name both totals in the message. Nothing was charged or recorded; the top-up keeps the new total. | Read the top-up, check the new total, then retry |
 | `invoice_not_manual` | You tried to add a line to a draft invoice that billing made for a subscription. That invoice keeps the lines and tax that billing gave it. | Bill the charge on its own one-off invoice |
 | `customer_currency_conflict` | A one-off invoice's currency is not the customer's billing currency | Use the customer's currency |
 | `tax_calculation_expired` | Stripe Tax's calculation for the invoice is too old to finalize | Retry the tax, then finalize |
@@ -277,6 +278,7 @@ Each sends a `Retry-After` header with the seconds to wait.
 | `gate_unavailable` | `GET /v1/gate` holds no answer younger than 5 minutes for the customer, and the read failed or took over 2 seconds | Use the last answer you kept, and ask again after `Retry-After` (1 second) |
 | `currency_unavailable` | `POST /v1/invoices` could not read the customer's currency. No invoice was made. | Retry the same request, with the same `Idempotency-Key` if you sent one |
 | `settings_unavailable` | `POST /v1/invoices/{id}/finalize` could not read the account's time zone, which sets the due date of a draft created before invoices carried their own zone. The invoice was not finalized. | Retry the same request after `Retry-After` (1 second), with the same `Idempotency-Key` if you sent one |
+| `topup_tax_unavailable` | Collect, the hosted page's Pay or a recorded payment could not check a top-up's tax. Nothing was charged or recorded. | Retry the same request after `Retry-After` (1 second) |
 | `unbilled_usage_unavailable` | Record-loss, or a credit note with `stripe_refund_id` on a top-up, could not read the customer's usage not invoiced yet, which the note counts as credit already used. Nothing was written. | Retry the same request after `Retry-After` (1 second), with the same `Idempotency-Key` if you sent one |
 
 ### 504 Gateway Timeout

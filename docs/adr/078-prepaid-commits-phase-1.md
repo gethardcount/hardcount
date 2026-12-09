@@ -419,3 +419,42 @@ instead; the docs send such an account to its adviser.
 - The tax machinery that served usage invoices (deferred tax at the close,
   the commit after the close) stays until it is removed with tax-inclusive
   prices.
+
+## Amendment 2026-12-09 — a top-up's tax is current when it is paid
+
+**Decision.** Before a payment for a top-up is started or recorded, its tax
+is worked out again when it is not current. The payment then takes the new
+total, or is refused if the total changed.
+
+**Why.** A top-up can wait weeks for its payment. Paid after its Stripe Tax
+calculation ended, it was issued and its credit granted, and its tax was
+never reported: the commit sweep skips a calculation that has ended. A
+customer's new address or a new tax rate also left the top-up at the tax
+worked out before them.
+
+**How.**
+
+- `invoice.Service.RefreshTopupTax` runs before **Collect payment** and the
+  hosted page's Pay claim the charge, and inside **Record a payment**.
+- For a charge, the tax is current while its calculation stays usable for
+  14 more days (a bank debit can take two weeks to settle; cards settle at
+  once), and neither the customer's billing profile nor the account's
+  settings were saved after it. The database stamps the calculation and the
+  app stamps the saves, so a save up to 5 minutes before the calculation
+  counts as after it. For a recorded payment, the money has come: only the
+  calculation's age counts, with 3 days left for the commit.
+- Otherwise a top-up keeps the tax worked out when it was made. A top-up is
+  paid within minutes or days, and a tax rate or a tax setup rarely changes
+  in that window: after one does, the operator withdraws the unpaid top-ups
+  and sells them again.
+- A top-up with no calculation, made by an earlier release, is current only
+  on an account that charges no tax.
+- `Engine.RetaxTopup` works the tax out as at create, links the new
+  calculation, and writes it only while no payment may be taking the total.
+  While one may, a charge goes on to its claim, which refuses it or reuses
+  that payment's page; a recorded payment is refused (`409`
+  `payment_in_flight`). The provider's refusals are the create's: `422` or
+  `503`.
+- A changed total answers `409` `topup_total_changed`, naming both totals.
+  The top-up keeps the new total; the dashboard and the hosted page show it
+  before the next try.

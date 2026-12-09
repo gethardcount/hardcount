@@ -11188,6 +11188,11 @@ paths:
         unless the amount due changed. After paying, Stripe sends the
         customer back to the hosted page with `?paid=1`. The Stripe webhook,
         not this redirect, marks the invoice paid. The route takes no body.
+
+        Before the page is made, a top-up's tax is worked out again when it
+        is not current, as **Collect payment** does
+        (`POST /v1/invoices/{id}/collect`). A changed total answers `409`
+        `topup_total_changed`; the hosted page then shows the new total.
       parameters:
         - name: token
           in: path
@@ -11236,6 +11241,10 @@ paths:
             to. `amount_below_minimum` when Stripe's
             latest answer for the amount was that it is below Stripe's
             minimum charge, so no payment page is made for it.
+            `topup_total_changed` when a top-up's tax was worked out again
+            and its total changed; nothing was charged. `invalid_state` when
+            a top-up was paid or withdrawn while its tax was being worked
+            out again.
           content:
             application/json:
               schema:
@@ -11249,7 +11258,12 @@ paths:
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
-          description: The request has a body with a field. This route takes no body (`param` names the field).
+          description: |
+            The request has a body with a field. This route takes no body
+            (`param` names the field). Code `tax_customer_data_invalid` or
+            `tax_jurisdiction_unsupported`: the tax provider cannot tax a
+            top-up's customer while its tax is worked out again; the seller
+            must fix the customer's billing details.
           content:
             application/json:
               schema:
@@ -11293,6 +11307,22 @@ paths:
                   type: api_error
                   code: stripe_error
                   message: failed to create checkout session
+                  request_id: req_dbjg652q3gpgqfoq5cd0
+        "503":
+          description: |
+            Code `stripe_unavailable`: the server has no Stripe set up. Code
+            `topup_tax_unavailable`, or a code starting `tax_` such as
+            `tax_provider_outage`: a top-up's tax could not be checked or
+            worked out again. Nothing was charged; the customer can try again.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: api_error
+                  code: tax_provider_outage
+                  message: the tax could not be worked out; nothing was charged
                   request_id: req_dbjg652q3gpgqfoq5cd0
 
   /v1/meters:
@@ -17145,7 +17175,10 @@ paths:
 
         On a top-up still a draft, the payment numbers it, issues it, marks
         it paid and grants its credit, all at once; `recovered_from` is
-        `draft`.
+        `draft`. If the top-up's Stripe Tax calculation ends within 3 days,
+        or it has none on an account that charges tax, its tax is worked out
+        again first. A changed total answers `409 topup_total_changed`, and
+        nothing is recorded.
 
         On a written-off invoice, read its `recovery_warning` first: it says
         when the payment will not reconcile on its own. The payment is still
@@ -17257,7 +17290,11 @@ paths:
             The payment cannot be recorded. Codes: `invalid_state` (draft,
             voided or already paid), `paid_from_credit` (a usage invoice
             still being collected), `payment_in_flight` (a payment is
-            processing, or a charge still holds the invoice), and
+            processing, a charge still holds the invoice, or a top-up whose
+            calculation is too old must be taxed again while a payment for it
+            may be in flight), `topup_total_changed` (a top-up's tax was worked out again and its
+            total changed; the message names both totals, and the top-up
+            keeps the new one), and
             `concurrent_change` (Postgres stopped the request because of
             another change to the same records: it broke a deadlock, or ended a
             wait for a lock; send the same request again, with the same
@@ -17275,7 +17312,11 @@ paths:
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
-          description: The body has a field other than `note` (`param` names it).
+          description: |
+            The body has a field other than `note` (`param` names it), or the
+            tax provider cannot tax a top-up's customer while its tax is
+            worked out again (`param` `customer`; code
+            `tax_customer_data_invalid` or `tax_jurisdiction_unsupported`).
           content:
             application/json:
               schema:
@@ -17289,6 +17330,22 @@ paths:
                   param: amount_cents
         "429":
           $ref: "#/components/responses/RateLimited"
+        "503":
+          description: |
+            A top-up's tax could not be checked (code
+            `topup_tax_unavailable`) or worked out again (a code starting
+            `tax_`, such as `tax_provider_outage`). Nothing was recorded.
+            Retry the request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: api_error
+                  code: tax_provider_outage
+                  message: "The tax provider could not work out the tax: the service is unavailable. Try again."
+                  request_id: req_dbjg652q3gpgqfoq5cd0
 
   /v1/invoices/{id}/rotate-public-token:
     post:
@@ -17451,6 +17508,13 @@ paths:
         with the same key answers what the first call answered and never
         charges twice.
 
+        Before the charge, a top-up's tax is worked out again when it is not
+        current: its Stripe Tax calculation ends within 14 days, the
+        customer's billing profile or the account's settings were saved
+        after it, or it has none on an account that charges tax. A changed
+        total answers `409 topup_total_changed`, and nothing is charged; the
+        top-up keeps the new total, which the next call charges.
+
         A written-off (`uncollectible`) invoice cannot be charged here.
         Record an offline payment or issue a new invoice instead. The route
         takes no body.
@@ -17572,7 +17636,10 @@ paths:
             it answers the same, read the invoice.
             Code `payment_in_flight`: a charge on the invoice is running, or its
             result is not known yet and Hardcount is reading the payment from
-            Stripe (within about an hour). Code `paid_from_credit`: a usage
+            Stripe (within about an hour). Code `topup_total_changed`: a
+            top-up's tax was worked out again and its total changed; the
+            message names both totals, and the top-up keeps the new one.
+            Code `paid_from_credit`: a usage
             invoice, which no card is charged for; the credit applied first
             stays applied, and what is left is taken from the customer's next
             credit purchase. Code `amount_below_minimum`: the amount is below Stripe's minimum
@@ -17606,7 +17673,10 @@ paths:
         "422":
           description: |
             Code `validation_error`: the request has a body with a field
-            (this route takes no body, and `param` names the field).
+            (this route takes no body, and `param` names the field). Code
+            `tax_customer_data_invalid` or `tax_jurisdiction_unsupported`
+            (`param` `customer`): the tax provider cannot tax a top-up's
+            customer while its tax is worked out again; nothing was charged.
           content:
             application/json:
               schema:
@@ -17651,7 +17721,9 @@ paths:
             credentials or too many recent Stripe failures stopped the
             request before its first request to Stripe, so no card was
             charged. Credit the request applied stays applied, and is not
-            applied twice.
+            applied twice. Code `topup_tax_unavailable`, or a code starting
+            `tax_` such as `tax_provider_outage`: a top-up's tax could not be
+            checked or worked out again, and no card was charged.
             This answer is not stored under the `Idempotency-Key`: send the
             same request with the same key after `Retry-After`. If that
             answers `409` `payment_in_flight`, wait as that code says.

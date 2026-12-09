@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
+	"github.com/gethardcount/hardcount/internal/invoice"
 )
 
 // ---- In-memory fakes ----
@@ -24,6 +26,8 @@ type fakeInvoices struct {
 	byToken   map[string]domain.Invoice // token → invoice
 	lineItems map[string][]domain.InvoiceLineItem
 	live      bool // the livemode GetByPublicToken answers
+	// refreshErr is RefreshTopupTax's refusal.
+	refreshErr error
 }
 
 func newFakeInvoices() *fakeInvoices {
@@ -31,6 +35,11 @@ func newFakeInvoices() *fakeInvoices {
 		byToken:   make(map[string]domain.Invoice),
 		lineItems: make(map[string][]domain.InvoiceLineItem),
 	}
+}
+
+// RefreshTopupTax answers refreshErr: nil, the tax is current.
+func (f *fakeInvoices) RefreshTopupTax(context.Context, domain.Invoice) error {
+	return f.refreshErr
 }
 
 func (f *fakeInvoices) GetByPublicToken(_ context.Context, token string) (domain.Invoice, bool, error) {
@@ -397,6 +406,46 @@ func TestCheckout_Finalized_ReturnsURL(t *testing.T) {
 	}
 	if stripe.lastCancel != "https://app.hardcount.dev/invoice/hc_pinv_pay" {
 		t.Errorf("cancel url = %q", stripe.lastCancel)
+	}
+}
+
+// Pay checks a top-up's tax before it opens a checkout session. A refusal
+// keeps its code, for the page's copy, and never the operator's message.
+func TestCheckout_TopupTaxRefused_NoSession(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		err      error
+		status   int
+		wantCode string
+	}{
+		{name: "total changed", err: errs.InvalidState("This top-up's tax was worked out again").WithCode(invoice.TopupTotalChangedCode),
+			status: http.StatusConflict, wantCode: invoice.TopupTotalChangedCode},
+		{name: "customer data", err: errs.Invalid("address", "This top-up's tax: the address is incomplete").WithCode("tax_customer_data_invalid"),
+			status: http.StatusUnprocessableEntity, wantCode: "tax_customer_data_invalid"},
+		{name: "paid meanwhile", err: errs.InvalidState("This top-up's tax: invoice tax is only mutable on draft invoices"),
+			status: http.StatusConflict, wantCode: "invalid_state"},
+		{name: "provider down", err: errs.Unavailable("tax_provider_outage", "This top-up's tax: the provider is down", errors.New("timeout")),
+			status: http.StatusServiceUnavailable, wantCode: "tax_provider_outage"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fi := newFakeInvoices()
+			fc := newFakeCustomers()
+			fs := newFakeSettings()
+			seedFinalized(t, fi, fc, fs, "hc_pinv_retax")
+			fi.refreshErr = tc.err
+			stripe := &fakeCheckout{url: "https://checkout.stripe.com/c/cs_test_abc"}
+			w := httptest.NewRecorder()
+			mountRouter(newTestHandler(fi, fc, fs, stripe)).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/hc_pinv_retax/checkout", nil))
+			if w.Code != tc.status || !strings.Contains(w.Body.String(), `"code":"`+tc.wantCode+`"`) || strings.Contains(w.Body.String(), "This top-up's tax") {
+				t.Errorf("%d %s, want %d %s with the page's own message", w.Code, w.Body.String(), tc.status, tc.wantCode)
+			}
+			if stripe.lastTenant != "" {
+				t.Error("a checkout session was opened")
+			}
+			if tc.status == http.StatusServiceUnavailable && w.Header().Get("Retry-After") != "1" {
+				t.Errorf("Retry-After = %q, want 1", w.Header().Get("Retry-After"))
+			}
+		})
 	}
 }
 

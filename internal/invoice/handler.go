@@ -769,6 +769,13 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A top-up's tax must be current before its charge: the charge issues it
+	// at that total, and the tax commit after it needs a usable calculation.
+	if err := h.svc.RefreshTopupTax(r.Context(), inv); err != nil {
+		respond.FromError(w, r, err, "invoice")
+		return
+	}
+
 	// Per-invoice charge lease (2026-07-21 snapshot-race audit): manual
 	// collect was the one charge initiator outside the mutual-exclusion
 	// ring — a concurrent sweep charge, or a credit apply landing

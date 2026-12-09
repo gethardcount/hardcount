@@ -456,7 +456,9 @@ export default function InvoiceDetailPage() {
     // unknown" from errorToast, since the card may have been charged.
     // The page reloads either way: a failed request can still leave a change,
     // such as the credit applied before a settle that answered 409
-    // concurrent_change, so the amount due shown may be stale.
+    // concurrent_change, or a top-up's new total after its tax was worked
+    // out again (409 topup_total_changed), so the amount due shown may be
+    // stale.
     onError: (err) => { invalidateAll(); setShowCollectConfirm(false); showApiError(err, "Couldn't charge") },
   })
 
@@ -489,7 +491,10 @@ export default function InvoiceDetailPage() {
       setRecordPaymentNote('')
       if (invoice) showOutcome(invoicePageOutcome('payment_recorded', invoice))
     },
-    onError: (err) => showApiError(err, 'Failed to record payment'),
+    // The page reloads: a top-up whose tax was worked out again keeps its
+    // new total (409 topup_total_changed), and the dialog shows it before
+    // the next click.
+    onError: (err) => { invalidateAll(); showApiError(err, 'Failed to record payment') },
   })
 
   const rotatePublicTokenMutation = useMutation({

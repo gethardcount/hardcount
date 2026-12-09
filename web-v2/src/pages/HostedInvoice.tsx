@@ -226,6 +226,9 @@ export default function HostedInvoicePage() {
         setPayingStatus('idle')
         // Customer-safe copy keyed on the code, never the server message.
         setPayError(payErrorCopy(body?.error?.code, seller, res.status, subject))
+        // The top-up's tax was worked out again and its total changed: load
+        // the new total, so the customer sees it before paying.
+        if (body?.error?.code === 'topup_total_changed') void invoiceQuery.refetch()
         return
       }
       const { url } = (await res.json()) as { url: string }
