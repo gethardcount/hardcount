@@ -150,7 +150,8 @@ func dashboardUSD(credits []usage.CostDashboardCredits) usage.CostDashboardCredi
 
 // estimated is the estimated remaining credit. It reads both surfaces and
 // fails unless the public dashboard's credits block carries the engine read's
-// numbers and they add up: estimated = max(balance - unbilled, 0).
+// five numbers and they add up: estimated - past zero = balance - waiting -
+// unbilled.
 func (lf *liveFixture) estimated(t *testing.T) int64 {
 	t.Helper()
 	got, err := lf.dashboard.GetByToken(lf.ctx, lf.token)
@@ -159,13 +160,13 @@ func (lf *liveFixture) estimated(t *testing.T) int64 {
 	}
 	c := dashboardUSD(got.(usage.CostDashboardProjection).Credits)
 	live := lf.live(t)
-	if c.EstimatedRemainingCents != live.EstimatedRemainingCents || c.BalanceCents != live.BalanceCents || c.UnbilledUsageCents != live.UnbilledUsageCents {
-		t.Errorf("the two surfaces disagree: dashboard balance/unbilled/estimated = %d/%d/%d, live read = %d/%d/%d",
-			c.BalanceCents, c.UnbilledUsageCents, c.EstimatedRemainingCents,
-			live.BalanceCents, live.UnbilledUsageCents, live.EstimatedRemainingCents)
+	page := domain.CreditLiveCurrency{Currency: "USD", BalanceCents: c.BalanceCents, WaitingForCreditCents: c.WaitingForCreditCents,
+		UnbilledUsageCents: c.UnbilledUsageCents, EstimatedRemainingCents: c.EstimatedRemainingCents, PastZeroCents: c.PastZeroCents}
+	if page != live {
+		t.Errorf("the two surfaces disagree: dashboard %+v, live read %+v", page, live)
 	}
-	if want := max(live.BalanceCents-live.UnbilledUsageCents, 0); live.EstimatedRemainingCents != want {
-		t.Errorf("estimated remaining = %d, want max(%d - %d, 0) = %d", live.EstimatedRemainingCents, live.BalanceCents, live.UnbilledUsageCents, want)
+	if live.EstimatedRemainingCents-live.PastZeroCents != live.BalanceCents-live.WaitingForCreditCents-live.UnbilledUsageCents || min(live.EstimatedRemainingCents, live.PastZeroCents) != 0 {
+		t.Errorf("live read %+v does not add up", live)
 	}
 	return c.EstimatedRemainingCents
 }

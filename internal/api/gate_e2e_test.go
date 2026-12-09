@@ -245,10 +245,10 @@ func TestGate_OnlyTheDrawsChange(t *testing.T) {
 // the public cost page give it.
 type liveParts struct{ balance, waiting, unbilled, left, pastZero int64 }
 
-// oneFigure checks the rig's customer's USD credit at the instant at on the
-// live read and the public cost page (token), part by part, and on the gate,
-// which gives what is left and past zero, or no figure when the customer has
-// no plan.
+// oneFigure checks the rig's customer's USD credit on the live read and the
+// public cost page (token), part by part, and on the gate, which gives what is
+// left and past zero, or no figure when the customer has no plan. Each read is
+// at the instant given.
 func oneFigure(r *lagRig, token string) func(when string, at time.Time, want liveParts, plan bool) {
 	return func(when string, at time.Time, want liveParts, plan bool) {
 		r.t.Helper()
@@ -306,7 +306,7 @@ func TestGate_PageAndLiveGiveTheGatesFigure(t *testing.T) {
 }
 
 // With no plan the gate gives no figure, and the live read and the cost page
-// still take off the last invoice that waits for credit.
+// still take off the plan's invoice that waits for credit.
 func TestGate_NoPlanStillTakesOffTheWaitingInvoice(t *testing.T) {
 	r := newLagRig(t)
 	token := r.must(http.MethodPost, "/v1/customers/"+r.custID+"/rotate-cost-dashboard-token", lagP0, nil, http.StatusOK)["token"].(string)

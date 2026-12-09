@@ -99,10 +99,10 @@ func TestCostDashboard_CarriesCreditBalance(t *testing.T) {
 
 // TestCostDashboard_LiveFiguresComeFromTheLiveRead pins issue #1019: the
 // page's balance, waiting for credit, unbilled usage, estimated remaining and
-// past zero are the live read's own five numbers, passed through untouched. The assembler must not derive
-// an estimate itself (it used to subtract projected_total_cents, which is a
-// different quantity), or the page and GET /v1/credits/balance/{id}/live
-// could disagree.
+// past zero are the live read's own five numbers, passed through untouched.
+// The assembler must not derive an estimate itself (it used to subtract
+// projected_total_cents, which is a different quantity), or the page and GET
+// /v1/credits/balance/{id}/live could disagree.
 func TestCostDashboard_LiveFiguresComeFromTheLiveRead(t *testing.T) {
 	lookup := fakeTokenLookup{cust: domain.Customer{ID: "hc_cus_1", TenantID: "hc_ten_1", Livemode: false}}
 

@@ -158,15 +158,11 @@ func (m *memStore) AppendEntry(ctx context.Context, tenantID string, entry domai
 	return entry, nil
 }
 
-func (m *memStore) GetSpendableBalanceTx(ctx context.Context, _ *sql.Tx, tenantID, customerID string, at time.Time) (map[string]int64, error) {
-	return m.GetSpendableBalance(ctx, tenantID, customerID, at)
-}
-
 func (m *memStore) GetSpendableCredit(context.Context, string, string, time.Time) (map[string]domain.SpendableCredit, error) {
 	return nil, errors.New("not in this double")
 }
 
-func (m *memStore) GetSpendableBalance(_ context.Context, _, customerID string, at time.Time) (map[string]int64, error) {
+func (m *memStore) GetSpendableBalanceTx(_ context.Context, _ *sql.Tx, _, customerID string, at time.Time) (map[string]int64, error) {
 	spendable := map[string]int64{}
 	for _, e := range m.entries {
 		if e.CustomerID != customerID {

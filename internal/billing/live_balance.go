@@ -41,8 +41,9 @@ func (e *Engine) SetLiveBalanceReaders(credits CreditBalanceReader, subs ActiveS
 //	left = spendable balance - waiting for credit - unbilled usage
 //	estimated remaining = max(left, 0), past zero = max(-left, 0)
 //
-// Waiting for credit is what usage invoices already issued still have to
-// draw: until the billing run draws it, it is still in the balance.
+// Waiting for credit is what usage invoices, draft or issued, still have to
+// draw. The billing run draws it from the balance, or from credit added later
+// when the balance falls short.
 //
 // Unbilled usage is what the period close would bill for usage if the
 // customer's active subscription closed now: over its current period, with
@@ -52,8 +53,8 @@ func (e *Engine) SetLiveBalanceReaders(credits CreditBalanceReader, subs ActiveS
 //
 // The unbilled usage counts in the currency the close invoice will be issued
 // in (Engine.invoiceCurrency, which sets that currency), so it is set against
-// the credit that invoice can draw. The result lists the ledger's currencies
-// and that one, sorted.
+// the credit that invoice can draw. The result lists the ledger's currencies,
+// those a usage invoice waits in, and that one, sorted.
 //
 // It leaves out these, so the figure can read high: tax, a hand-made invoice
 // not collected yet (its collection draws credit first), and a grant that

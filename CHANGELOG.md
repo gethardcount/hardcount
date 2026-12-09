@@ -73,7 +73,7 @@ original text.
 - **Breaking for API callers: a customer has one active subscription at a time,** so one plan. A price write no longer answers `meter_overlap`, and nothing answers `already_on_plan` ([upgrade](docs/upgrades.md#migration-00282-a-customer-has-one-plan)).
 - **Breaking for API callers: the code `customer_has_no_subscription` is now `customer_has_no_plan`,** on `POST /v1/invoices/create_preview` and `GET /v1/customers/{id}/usage`. Match the new code.
 - **The Provider costs tab says where a call's cost comes from:** calls from LiteLLM use the cost LiteLLM reports, and the tab's rates cover usage that arrives without one.
-- **The live credit balance and the public cost dashboard give the gate's figure.** `estimated_remaining_cents` now also takes off usage invoices waiting to be paid from credit, so it matches `GET /v1/gate`. Before, from a period close or a top-up until the next billing run, it could show credit the gate refused. New: `waiting_for_credit_cents`, and `past_zero_cents`, how far past zero the customer has gone, which their next credit purchase pays first. `GET /v1/gate` returns `past_zero_cents` too, and the customer page's **Credit left** shows both.
+- **API callers: the live credit balance and the public cost dashboard give the gate's figure.** `estimated_remaining_cents` also takes off usage invoices waiting for credit, now in `waiting_for_credit_cents`. Read how far past zero a customer has gone from `past_zero_cents`, also on `GET /v1/gate`, instead of subtracting the parts. The customer page shows both when above zero.
 
 ### Removed
 

@@ -117,10 +117,10 @@ type CostDashboardProjection struct {
 // CostDashboardCredits is the customer's credit position in one currency
 // (issue #86, ADR-129). Amounts in two currencies are never added together.
 //
-// BalanceCents is the ledger balance: credit is drawn down when an invoice is
-// issued, so it does not move during a billing period. EstimatedRemainingCents
-// is the figure a "live balance" widget wants: the balance minus
-// UnbilledUsageCents, never below zero.
+// BalanceCents is the ledger balance: it moves when an invoice draws the
+// credit, not as usage arrives. EstimatedRemainingCents is the figure a "live
+// balance" widget wants: the balance less WaitingForCreditCents and
+// UnbilledUsageCents, never below zero, with PastZeroCents beside it.
 //
 // UnbilledUsageCents is NOT projected_total_cents: the projection sums
 // every currency, and unbilled usage is one currency's. The five live
@@ -176,8 +176,8 @@ type CostDashboardTotal struct {
 }
 
 // mergeCredits joins the ledger summary and the live figure by currency: the
-// balance, unbilled usage and estimate come from the live read, the
-// commit/promotional split from the summary. The result is ordered by
+// five live fields come from the live read, the commit/promotional split from
+// the summary. The result is ordered by
 // currency and is never nil.
 func mergeCredits(summary []CostDashboardCredits, live domain.CreditLiveBalance) []CostDashboardCredits {
 	byCurrency := map[string]*CostDashboardCredits{}

@@ -155,7 +155,8 @@ says what went wrong. So a finished run means each step below worked. The IDs (t
 
 7. **See what ACME Corp has left.** This is the number your gateway reads to
    decide whether to keep serving ACME Corp: the balance, less the usage not
-   invoiced yet. The demo reads it the way a gateway does, with a usage-only
+   invoiced yet and any invoice waiting for credit (none here). The demo reads
+   it the way a gateway does, with a usage-only
    key. It makes the key, reads with it, and revokes it, and never prints
    the key.
 

@@ -30,7 +30,8 @@ type CustomerReader interface {
 }
 
 // LiveBalanceReader computes a customer's live credit figure: the settled
-// balance less usage not yet billed. Implemented by *billing.Engine, which
+// balance less what invoices still have to draw and the usage not yet billed.
+// Implemented by *billing.Engine, which
 // owns the computation because it must price usage the way the period close
 // does; wired in wire.go. Defined here so credit does not import billing.
 type LiveBalanceReader interface {

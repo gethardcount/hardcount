@@ -187,17 +187,18 @@ The read answers:
 ```
 
 `balances` has one entry per currency: each currency the customer holds
-credit in, and the currency their active subscription will invoice usage in.
+credit in, each currency a usage invoice waits for credit in, and the currency
+their active subscription will invoice usage in.
 No entry in the customer's currency means no credit in it.
 
 | Field | Meaning |
 |---|---|
 | `currency` | The currency of the entry. |
 | `balance_cents` | The credit the customer can spend now in this currency: the ledger balance, which moves when an invoice draws on it. A grant that is past its expiry date is not counted. |
-| `waiting_for_credit_cents` | What the customer's usage invoices still have to draw from the balance. The billing run draws it, at most an hour later. |
+| `waiting_for_credit_cents` | What the customer's usage invoices, draft or issued, still have to draw. The billing run draws it from the balance, or from credit added later when the balance does not cover it. |
 | `unbilled_usage_cents` | What the usage of the current period will cost when it is invoiced in this currency. |
 | `estimated_remaining_cents` | The balance minus the two above it, never below zero. Gate on this. It is the gate's figure. |
-| `past_zero_cents` | How far past zero the customer has gone, when the two are more than the balance. Their next credit purchase pays it first. |
+| `past_zero_cents` | How far past zero the customer has gone: `waiting_for_credit_cents` plus `unbilled_usage_cents` less `balance_cents`, when that is above zero. Their next credit purchase pays it first. |
 | `computed_at` | When Hardcount worked the figures out. |
 
 Here the customer has $40.00 of credit and $10.00 of usage not invoiced
@@ -432,7 +433,7 @@ It can read lower than the truth in two cases:
   credit that expired after the period ended, although that period's
   invoice still draws on that credit
   ([why](adr/071-credit-expiry-retires-the-block.md)).
-- **In the gate, the same after the close,** until that invoice has drawn: it is
+- **The same after the close,** until that invoice has drawn: it is
   subtracted, and the expired credit it draws on is not counted.
 
 Usage sent for a customer who has no active subscription is recorded but not

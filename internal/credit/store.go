@@ -45,14 +45,13 @@ type Store interface {
 	// GetBalance returns one balance per currency the customer's ledger
 	// holds, ordered by currency; none for an empty ledger (ADR-129).
 	GetBalance(ctx context.Context, tenantID, customerID string) ([]domain.CreditBalance, error)
-	// GetSpendableBalance is the balance per currency less what is left of
-	// grants already past their expiry at `at` that the expiry sweep has not
-	// written off: the amount a draw at that instant could use.
-	GetSpendableBalance(ctx context.Context, tenantID, customerID string, at time.Time) (map[string]int64, error)
-	// GetSpendableCredit is, per currency, GetSpendableBalance and what the
-	// customer's invoices still have to draw from it.
+	// GetSpendableCredit is, per currency, the credit a draw at `at` could use
+	// and what the customer's invoices still have to draw from it.
 	GetSpendableCredit(ctx context.Context, tenantID, customerID string, at time.Time) (map[string]domain.SpendableCredit, error)
-	// GetSpendableBalanceTx is GetSpendableBalance on the caller's tx.
+	// GetSpendableBalanceTx is the balance per currency less what is left of
+	// grants already past their expiry at `at` that the expiry sweep has not
+	// written off: the amount a draw at that instant could use. On the
+	// caller's tx.
 	GetSpendableBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string, at time.Time) (map[string]int64, error)
 	// ListBalances returns one page of the (customer, currency) balances the
 	// filter picks ("" for all) and how many there are.

@@ -1344,31 +1344,22 @@ func balanceEventDataTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, c
 	return domain.CreditBalanceWebhookData(bs[0], extra), nil
 }
 
-// GetSpendableBalance is the credit a draw at `at` could use, per currency:
-// the ledger sum, less what is left of every positive block already past its
-// expires_at. Such a block stays in the sum until the expiry sweep writes its
-// expiry entry, but drainPositiveBlocks skips it (it takes expires_at >= now),
-// so an invoice issued in between draws nothing from it. The expired predicate
-// is the exact complement of the drain's liveness predicate; keep the two in
-// step. One statement, so the sum and the expired part are the same snapshot.
-// A currency the ledger does not hold is absent from the map.
-func (s *PostgresStore) GetSpendableBalance(ctx context.Context, tenantID, customerID string, at time.Time) (map[string]int64, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	defer postgres.Rollback(tx)
-	return s.GetSpendableBalanceTx(ctx, tx, tenantID, customerID, at)
-}
-
-// GetSpendableBalanceTx is GetSpendableBalance on the caller's tx, so a writer
-// holding the customer's credit lock reads the balance it is about to change.
+// GetSpendableBalanceTx is the credit a draw at `at` could use, per currency,
+// on the caller's tx, so a writer holding the customer's credit lock reads the
+// balance it is about to change. It is the ledger sum, less what is left of
+// every positive block already past its expires_at. Such a block stays in the
+// sum until the expiry sweep writes its expiry entry, but drainPositiveBlocks
+// skips it (it takes expires_at >= now), so an invoice issued in between draws
+// nothing from it. The expired predicate is the exact complement of the
+// drain's liveness predicate; keep the two in step. One statement, so the sum
+// and the expired part are the same snapshot. A currency the ledger does not
+// hold is absent from the map.
 func (s *PostgresStore) GetSpendableBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string, at time.Time) (map[string]int64, error) {
 	return currencyCentsTx(ctx, tx, spendableSQL, tenantID, customerID, at)
 }
 
-// GetSpendableCredit is, per currency, GetSpendableBalance and what the
-// customer's invoices still have to draw (domain.CustomerDrawsPendingSQL).
+// GetSpendableCredit is, per currency, GetSpendableBalanceTx's balance and
+// what the customer's invoices still have to draw (domain.CustomerDrawsPendingSQL).
 // Between a period's close and its draw the period's usage is billed and its
 // credit still in the balance. One statement, so both are of one instant. A
 // currency with a waiting invoice and no ledger entry has a zero balance.
@@ -1401,7 +1392,7 @@ func (s *PostgresStore) GetSpendableCredit(ctx context.Context, tenantID, custom
 	return out, rows.Err()
 }
 
-// spendableSQL: see GetSpendableBalance. $1 is the tenant, $2 the customer, $3
+// spendableSQL: see GetSpendableBalanceTx. $1 is the tenant, $2 the customer, $3
 // the instant.
 const spendableSQL = `
 		SELECT currency,

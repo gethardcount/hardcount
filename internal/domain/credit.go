@@ -157,7 +157,8 @@ type CreditLiveBalance struct {
 // draw from it. UnbilledUsageCents is the usage of the current period or
 // periods that no invoice has billed yet and that will be invoiced in this
 // currency. What is left is the balance less the other two: above zero it is
-// EstimatedRemainingCents, below zero PastZeroCents, and the other is 0. So
+// EstimatedRemainingCents; below zero PastZeroCents is how far below. The
+// other is 0. So
 //
 //	EstimatedRemainingCents - PastZeroCents = BalanceCents - WaitingForCreditCents - UnbilledUsageCents
 //
@@ -171,8 +172,8 @@ type CreditLiveCurrency struct {
 	PastZeroCents           int64  `json:"past_zero_cents"`
 }
 
-// SpendableCredit is a customer's credit in one currency before the draws
-// still to come. BalanceCents is what a draw could use now: the ledger, less
+// SpendableCredit is a customer's credit in one currency and the draws still
+// to come on it. BalanceCents is what a draw could use now: the ledger, less
 // any grant past its expiry that the sweep has not written off yet.
 // WaitingForCreditCents is what their usage invoices still have to draw.
 type SpendableCredit struct {

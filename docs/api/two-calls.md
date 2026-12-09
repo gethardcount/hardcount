@@ -51,7 +51,7 @@ these four variables.
 ## What each example prints
 
 A line for the event, then one line for each currency the customer has
-credit or unbilled usage in. In that line:
+credit, an invoice waiting for credit, or unbilled usage in. In that line:
 
 - `estimated_remaining_cents` is the credit left: the balance minus what
   invoices still have to draw and the usage not invoiced yet, and never
@@ -118,7 +118,7 @@ hc POST /v1/usage-events "$EVENT" | jq -c '{id, quantity}' || exit 1
 
 # 2. Read the credit the customer can spend now.
 hc GET "/v1/credits/balance/$CUSTOMER_ID/live" \
-  | jq -c '.balances[] | {currency, balance_cents, unbilled_usage_cents, estimated_remaining_cents}'
+  | jq -c '.balances[] | {currency, balance_cents, waiting_for_credit_cents, unbilled_usage_cents, estimated_remaining_cents, past_zero_cents}'
 ```
 
 It prints the event's `id` and `quantity`, then the balance fields as JSON.
@@ -189,7 +189,7 @@ console.log(sent.status === 201 ? "recorded" : "already recorded", sent.json.id)
 const live = await hc("GET", `/v1/credits/balance/${process.env.CUSTOMER_ID}/live`);
 for (const b of live.json.balances) {
   console.log(`${b.currency}: ${b.estimated_remaining_cents} left of ${b.balance_cents}, ` +
-    `${b.unbilled_usage_cents} used and not yet invoiced (cents)`);
+    `${b.waiting_for_credit_cents} waiting for credit, ${b.unbilled_usage_cents} used and not yet invoiced (cents)`);
 }
 ```
 
@@ -261,6 +261,7 @@ print("recorded" if status == 201 else "already recorded", sent["id"])
 status, live = hc("GET", f"/v1/credits/balance/{os.environ['CUSTOMER_ID']}/live")
 for b in live["balances"]:
     print(f"{b['currency']}: {b['estimated_remaining_cents']} left of {b['balance_cents']}, "
+          f"{b['waiting_for_credit_cents']} waiting for credit, "
           f"{b['unbilled_usage_cents']} used and not yet invoiced (cents)")
 ```
 
@@ -383,6 +384,7 @@ func main() {
 		Balances []struct {
 			Currency                string `json:"currency"`
 			BalanceCents            int64  `json:"balance_cents"`
+			WaitingForCreditCents   int64  `json:"waiting_for_credit_cents"`
 			UnbilledUsageCents      int64  `json:"unbilled_usage_cents"`
 			EstimatedRemainingCents int64  `json:"estimated_remaining_cents"`
 		} `json:"balances"`
@@ -392,8 +394,8 @@ func main() {
 		os.Exit(1)
 	}
 	for _, b := range live.Balances {
-		fmt.Printf("%s: %d left of %d, %d used and not yet invoiced (cents)\n",
-			b.Currency, b.EstimatedRemainingCents, b.BalanceCents, b.UnbilledUsageCents)
+		fmt.Printf("%s: %d left of %d, %d waiting for credit, %d used and not yet invoiced (cents)\n",
+			b.Currency, b.EstimatedRemainingCents, b.BalanceCents, b.WaitingForCreditCents, b.UnbilledUsageCents)
 	}
 }
 ```

@@ -7,7 +7,7 @@
 import { formatCents } from './money.ts'
 import type { CreditLiveBalance } from './gen/schemas/creditLiveBalance.ts'
 
-export const LIVE_UNREAD = "Couldn't read this period's usage, so this is the balance before it."
+export const LIVE_UNREAD = "Couldn't read this period's usage, so this is the balance before it and before invoices waiting for credit."
 
 export interface CreditFigure {
   label: 'Credit left' | 'Credit balance'

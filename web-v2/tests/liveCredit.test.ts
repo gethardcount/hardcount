@@ -32,7 +32,7 @@ test('a failed live read shows the balance and says the usage was not read', () 
     figures: [{ currency: 'USD', cents: 5000, line: null, pastZero: null }],
     note: LIVE_UNREAD,
   })
-  assert.equal(LIVE_UNREAD, "Couldn't read this period's usage, so this is the balance before it.")
+  assert.equal(LIVE_UNREAD, "Couldn't read this period's usage, so this is the balance before it and before invoices waiting for credit.")
 })
 
 test('nothing is shown while a read is still loading', () => {

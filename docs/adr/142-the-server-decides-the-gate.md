@@ -99,6 +99,23 @@ A refusal is a `200`, so that a gateway's error handling never meets it.
   gateway's last answer covers it.
 - A usage-only key learns whether an external ID exists and what it has left.
 
+## Amendment 2026-12-09: one figure for every surface
+
+- **The live balance is the gate's figure.** `billing.Engine.LiveCreditBalance`
+  takes the spendable balance and what usage invoices still have to draw in one
+  statement (`credit.Service.SpendableCredit`), and `InvoicedCredit` is its entry
+  in the invoice currency. The live endpoint, the public cost dashboard and the
+  customer page give what the gate gives; the gate alone reads again when its
+  marks change during the read.
+- **Each entry adds up:** `estimated_remaining_cents` − `past_zero_cents` =
+  `balance_cents` − `waiting_for_credit_cents` − `unbilled_usage_cents`. The
+  estimate still stops at zero; past zero is a field of its own, on the gate's
+  answer too, so a gateway that serves while the estimate is above zero works
+  as before.
+- **Why.** The live read left out the waiting invoices, so a page could show
+  credit the gate refused, from a close or a top-up until the billing run drew
+  them.
+
 ## References
 
 - [ADR-133](133-api-key-types-secret-and-ingest.md): the usage-only key
