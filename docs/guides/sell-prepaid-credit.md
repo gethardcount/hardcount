@@ -218,7 +218,18 @@ start a purchase of credit. It is off until you set the smallest purchase:
 good start, and 0.50 is the least it takes. It also needs Stripe connected
 in the customer's mode, and `HOSTED_INVOICE_BASE_URL` on the server.
 
-Your server sends the amount, in minor units of the customer's currency,
+The simplest way is to send the customer their credit page.
+**Generate URL** on the customer's page shows its address,
+`<HOSTED_INVOICE_BASE_URL>/credit/<token>` (`page_url` in the answer of
+`POST /v1/customers/{id}/rotate-cost-dashboard-token`). The page shows their
+credit left in each currency, an amount box that starts at the smallest
+purchase, and **Buy credit**, which opens the top-up's payment page. A
+refusal shows the customer the message in the table below. When one of the
+table's first two refusals applies, or the customer's currency conflicts,
+the page shows the credit only, and the link's JSON has `"purchase": null`;
+otherwise `purchase` holds the `currency` and the `min_amount_cents`.
+
+To start a purchase from your own app instead, your server sends the amount, in minor units of the customer's currency,
 with the customer's token in `COST_TOKEN`. No API key is sent: the token is
 the credential. A browser on your own site can send it only if the site is
 in `CORS_ALLOWED_ORIGINS`, which also trusts the site for dashboard

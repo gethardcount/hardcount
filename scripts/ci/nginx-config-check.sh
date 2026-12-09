@@ -5,8 +5,8 @@
 #   - nginx -t accepts each one;
 #   - a link's token reaches neither access log, from the path, the query or
 #     the Referer;
-#   - the dashboard's pages, the hosted invoice page among them, carry the
-#     security headers, once each.
+#   - the dashboard's pages, the hosted invoice and credit pages among them,
+#     carry the security headers, once each.
 #
 # The images and the config files each container gets are read from
 # docker-compose.yml and Dockerfile.dashboard, so the check runs what the
@@ -63,7 +63,7 @@ failures=0
 fail() { printf 'FAIL  %s\n' "$1"; failures=$((failures + 1)); }
 
 echo "== Security headers on the dashboard's pages"
-for path in / /invoice/hc_pinv_secret00 /assets/app.js /assets/missing.js; do
+for path in / /invoice/hc_pinv_secret00 /credit/hc_pcd_secret05 /assets/app.js /assets/missing.js; do
   headers=$(curl -sS -o /dev/null -D - "$base$path" | tr -d '\r')
   for want in "X-Frame-Options: DENY" "Content-Security-Policy: frame-ancestors 'none'" \
       "X-Content-Type-Options: nosniff" "Referrer-Policy: strict-origin-when-cross-origin"; do
@@ -80,6 +80,8 @@ done <<'EOF'
 /invoice/hc_pinv_secret01?paid=1 /invoice/hc_pinv_secret02
 /v1/public/invoices/hc_pinv_secret03/pdf /invoice/hc_pinv_secret04
 /v1/public/cost-dashboard/hc_pcd_secret07 /
+/credit/hc_pcd_secret15 /credit/hc_pcd_secret16
+/v1/public/cost-dashboard/hc_pcd_secret17/topups /credit/hc_pcd_secret18
 /v1/auth/invite/secret08 /accept-invite?token=secret09
 /reset-password?token=secret10&next=1 /
 /v1/auth/password-reset/check?token=secret11 /reset-password?token=secret12

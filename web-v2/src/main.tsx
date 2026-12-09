@@ -141,6 +141,7 @@ const CreditNotesPage = lazy(() => import('@/pages/CreditNotes'))
 const AuditLogPage = lazy(() => import('@/pages/AuditLog'))
 const PaymentMethodAddedPage = lazy(() => import('@/pages/PaymentMethodAdded'))
 const HostedInvoicePage = lazy(() => import('@/pages/HostedInvoice'))
+const HostedCreditPage = lazy(() => import('@/pages/HostedCredit'))
 const CustomerDetailPage = lazy(() => import('@/pages/CustomerDetail'))
 const InvoiceDetailPage = lazy(() => import('@/pages/InvoiceDetail'))
 const PlanDetailPage = lazy(() => import('@/pages/PlanDetail'))
@@ -205,6 +206,9 @@ const router = createBrowserRouter(createRoutesFromElements(
         ?status=success|cancel query. */}
     <Route path="/payment-method-added" element={<PaymentMethodAddedPage />} />
     <Route path="/invoice/:token" element={<HostedInvoicePage />} />
+    {/* The customer's credit page, at their cost link. Public: the token
+        is the credential. */}
+    <Route path="/credit/:token" element={<HostedCreditPage />} />
   </Route>,
 ))
 

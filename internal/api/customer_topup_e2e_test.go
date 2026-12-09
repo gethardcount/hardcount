@@ -12,11 +12,12 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// A customer buys credit from their cost link. The purchase is refused until
-// the account sets customer_topup_min_cents and connects Stripe. Then it
-// makes a top-up the customer can pay on its page, which shows none of the
-// customer's details, as the cost link shows none. The seller sees it as the
-// customer's, with no notice, and the audit log names the customer.
+// A customer buys credit from their cost link. The purchase is refused, and
+// the link's JSON offers none, until the account sets
+// customer_topup_min_cents and connects Stripe. Then it makes a top-up the
+// customer can pay on its page, which shows none of the customer's details,
+// as the cost link shows none. The seller sees it as the customer's, with no
+// notice, and the audit log names the customer.
 func TestE2E_CustomerBuysCreditFromTheCostLink(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	const pages = "https://billing.bob-buys.test"
@@ -33,7 +34,20 @@ func TestE2E_CustomerBuysCreditFromTheCostLink(t *testing.T) {
 	cust := flowStr(call("POST", "/v1/customers", map[string]any{
 		"external_id": "bob", "display_name": "Bob", "email": "bob@bob-buys.test",
 	}).want(t, 201, "create customer").body, "id")
-	token := flowStr(call("POST", "/v1/customers/"+cust+"/rotate-cost-dashboard-token", nil).want(t, 200, "rotate token").body, "token")
+	rotated := call("POST", "/v1/customers/"+cust+"/rotate-cost-dashboard-token", nil).want(t, 200, "rotate token").body
+	token := flowStr(rotated, "token")
+	if got := flowStr(rotated, "page_url"); got != pages+"/credit/"+token {
+		t.Errorf("page_url %q, want the credit page under %s", got, pages)
+	}
+	offer := func(what string) any {
+		t.Helper()
+		body := flowDo(t, ts, "GET", "/v1/public/cost-dashboard/"+token, flowReq{}).want(t, 200, what).body
+		purchase, ok := body["purchase"]
+		if !ok {
+			t.Fatalf("%s: the JSON has no purchase key", what)
+		}
+		return purchase
+	}
 	buy := func(amount int64, status int, what string) flowResp {
 		t.Helper()
 		return flowDo(t, ts, "POST", "/v1/public/cost-dashboard/"+token+"/topups", flowReq{body: map[string]any{"amount_cents": amount}}).want(t, status, what)
@@ -42,16 +56,25 @@ func TestE2E_CustomerBuysCreditFromTheCostLink(t *testing.T) {
 	if code := flowStr(buy(2000, 409, "purchases off").body, "error", "code"); code != "customer_topup_off" {
 		t.Errorf("purchases off: code %q, want customer_topup_off", code)
 	}
+	if got := offer("purchases off"); got != nil {
+		t.Errorf("purchases off: purchase %v, want null", got)
+	}
 	// The setting is saved by a dashboard session, so the test writes it.
 	ccyEnv{db: db}.exec(t, `INSERT INTO tenant_settings (tenant_id, customer_topup_min_cents) VALUES ($1, 500)
 		ON CONFLICT (tenant_id) DO UPDATE SET customer_topup_min_cents = 500`, tenantID)
 	if code := flowStr(buy(2000, 409, "Stripe not connected").body, "error", "code"); code != "online_payment_unavailable" {
 		t.Errorf("Stripe not connected: code %q, want online_payment_unavailable", code)
 	}
+	if got := offer("Stripe not connected"); got != nil {
+		t.Errorf("Stripe not connected: purchase %v, want null", got)
+	}
 	if _, err := tenantstripe.NewStore(db).Upsert(callerCtx(tenantID, false), tenantstripe.UpsertInput{
 		TenantID: tenantID, Livemode: false, SecretKey: "sk_test_bob_buys", PublishableKey: "pk_test_bob_buys",
 	}); err != nil {
 		t.Fatalf("connect stripe: %v", err)
+	}
+	if got, _ := offer("purchases on").(map[string]any); flowStr(got, "currency") != "USD" || flowInt(got, "min_amount_cents") != 500 {
+		t.Errorf("purchases on: purchase %v, want USD from 500", got)
 	}
 	if param := flowStr(buy(499, 422, "under the smallest").body, "error", "param"); param != "amount_cents" {
 		t.Errorf("under the smallest: param %q, want amount_cents", param)

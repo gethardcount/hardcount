@@ -65,6 +65,7 @@ func TestCostDashboard_CarriesCreditBalance(t *testing.T) {
 		a.SetLiveBalanceReader(&fakeLive{live: domain.CreditLiveBalance{Balances: []domain.CreditLiveCurrency{
 			{Currency: "USD", BalanceCents: 7500, EstimatedRemainingCents: 7500},
 		}}})
+		a.SetPurchases(&fakePurchases{})
 
 		got, err := a.GetByToken(context.Background(), "hc_pcd_x")
 		if err != nil {
@@ -116,6 +117,7 @@ func TestCostDashboard_LiveFiguresComeFromTheLiveRead(t *testing.T) {
 		}}}
 		a := NewCostDashboardAssembler(lookup, usageViewForTest(), &recordingLister{}, credits)
 		a.SetLiveBalanceReader(live)
+		a.SetPurchases(&fakePurchases{})
 
 		got, err := a.GetByToken(context.Background(), "hc_pcd_x")
 		if err != nil {

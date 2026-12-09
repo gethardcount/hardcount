@@ -47,8 +47,8 @@ function toUserContext(s: SessionInfo): UserContext | null {
   }
 }
 
-// Customer-facing pages reached from emailed links — hosted invoice,
-// payment update and its return page. Their visitors are end customers
+// Customer-facing pages reached from links — hosted invoice, the credit
+// page at the cost link, and the return page after adding a card. Their visitors are end customers
 // with no operator session, so the whoami bootstrap below is a
 // guaranteed 401 in their console, and nothing on these routes renders
 // operator state. The /login-family routes are NOT listed: their
@@ -56,6 +56,7 @@ function toUserContext(s: SessionInfo): UserContext | null {
 function isCustomerTokenRoute(pathname: string): boolean {
   return (
     pathname.startsWith('/invoice/') ||
+    pathname.startsWith('/credit/') ||
     pathname === '/payment-method-added'
   )
 }

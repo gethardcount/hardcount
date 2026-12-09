@@ -63,8 +63,8 @@ func TestStartCustomerTopup_RefusesBeforeTheTaxCall(t *testing.T) {
 		{"purchases off", domain.TenantSettings{DefaultCurrency: "USD"}, true, true, 2000, CustomerTopupOffCode, "", "doesn't sell credit"},
 		{"Stripe not connected", on, false, true, 2000, errs.CodeOnlinePaymentUnavailable, "", "connected Stripe for test payments"},
 		{"no payment page address", on, true, false, 2000, errs.CodeOnlinePaymentUnavailable, "", "HOSTED_INVOICE_BASE_URL"},
-		{"under the smallest", on, true, true, 499, "", "amount_cents", "at least 500"},
-		{"over the grant cap", on, true, true, maxCommitGrantCents + 1, "", "amount_cents", "cannot exceed"},
+		{"under the smallest", on, true, true, 499, "", "amount_cents", "The smallest purchase is 5.00."},
+		{"over the grant cap", on, true, true, maxCommitGrantCents + 1, "", "amount_cents", "The largest purchase is 1,000,000.00."},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			taxer := &countingTaxer{}
@@ -117,4 +117,60 @@ func TestStartCustomerTopup_RefusalInTheCustomersWords(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The cost link offers what StartCustomerTopup sells: nothing when it would
+// refuse every amount, else the smallest amount in the top-up's currency. A
+// failed read is an error, not "nothing to buy".
+func TestCustomerTopupOfferFor(t *testing.T) {
+	ctx := postgres.WithLivemode(context.Background(), false)
+	smallest := int64(500)
+	on := domain.TenantSettings{DefaultCurrency: "USD", CustomerTopupMinCents: &smallest}
+	for _, c := range []struct {
+		name        string
+		settings    domain.TenantSettings
+		stripe      stripeIs
+		pageAddress bool
+		facts       currencyFactsFake
+		want        *CustomerTopupOffer
+	}{
+		{"purchases off", domain.TenantSettings{DefaultCurrency: "USD"}, true, true, currencyFactsFake{}, nil},
+		{"Stripe not connected", on, false, true, currencyFactsFake{}, nil},
+		{"no payment page address", on, true, false, currencyFactsFake{}, nil},
+		{"a currency Create refuses", on, true, true, currencyFactsFake{profile: "EUR", plan: "USD"}, nil},
+		{"the account's currency", on, true, true, currencyFactsFake{}, &CustomerTopupOffer{Currency: "USD", MinCents: 500}},
+		{"the customer's billing currency", on, true, true, currencyFactsFake{profile: "EUR"}, &CustomerTopupOffer{Currency: "EUR", MinCents: 500}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			svc := newPurchaseService(c.settings, c.stripe, c.pageAddress, &countingTaxer{})
+			svc.SetCustomerCurrencyFacts(c.facts)
+			got, err := svc.CustomerTopupOfferFor(ctx, "t1", "cus_1")
+			if err != nil || (got == nil) != (c.want == nil) || (got != nil && *got != *c.want) {
+				t.Errorf("offer %+v, err %v; want %+v", got, err, c.want)
+			}
+		})
+	}
+
+	t.Run("a failed read of the currency", func(t *testing.T) {
+		svc := newPurchaseService(on, true, true, &countingTaxer{})
+		svc.SetCustomerCurrencyFacts(currencyFactsFake{err: errors.New("db down")})
+		if got, err := svc.CustomerTopupOfferFor(ctx, "t1", "cus_1"); !errors.Is(err, ErrCurrencyUnavailable) {
+			t.Errorf("offer %+v, err %v; want ErrCurrencyUnavailable", got, err)
+		}
+	})
+
+	t.Run("a failed read of the Stripe connection", func(t *testing.T) {
+		svc := newPurchaseService(on, true, true, &countingTaxer{})
+		svc.SetStripeChecker(stripeUnread{})
+		if got, err := svc.CustomerTopupOfferFor(ctx, "t1", "cus_1"); err == nil {
+			t.Errorf("offer %+v with no error; want the read's error", got)
+		}
+	})
+}
+
+// stripeUnread is a Stripe checker whose read fails.
+type stripeUnread struct{}
+
+func (stripeUnread) HasFor(context.Context, string, bool) (bool, error) {
+	return false, errors.New("decrypt the Stripe key")
 }

@@ -34,6 +34,10 @@ type Handler struct {
 	// Empty → the operator gets back just the relative path; production
 	// wires the real origin via SetAPIBaseURL.
 	apiBaseURL string
+	// creditPageBaseURL is the origin of the customer's pages
+	// (HOSTED_INVOICE_BASE_URL), for the `page_url` field on the same
+	// response. Empty, page_url is a path.
+	creditPageBaseURL string
 }
 
 // SentEmailRow is the wire-shape of a single email_outbox row returned
@@ -115,6 +119,13 @@ func (h *Handler) SetAuditLogger(l *audit.Logger) {
 // and the operator composes the full URL themselves.
 func (h *Handler) SetAPIBaseURL(u string) {
 	h.apiBaseURL = u
+}
+
+// SetCreditPageBaseURL wires the origin of the customer's pages, where the
+// credit page lives (HOSTED_INVOICE_BASE_URL), for the `page_url` field on
+// the rotate-cost-dashboard-token response.
+func (h *Handler) SetCreditPageBaseURL(u string) {
+	h.creditPageBaseURL = u
 }
 
 // SetSentEmailsLister wires the email-outbox lister used by
@@ -374,7 +385,8 @@ func (h *Handler) getBillingProfile(w http.ResponseWriter, r *http.Request) {
 // immediately (no grace window — read-only surface, rotation intent
 // is "stop the previous URL right now").
 //
-// Response body: { "token": "hc_pcd_<64 hex>", "public_url": "<url>" }.
+// Response body: { "token": "hc_pcd_<64 hex>", "public_url": "<url>",
+// "page_url": "<url>" }: the JSON address, and the customer's credit page.
 // Audit log records the rotation with no plaintext token.
 func (h *Handler) rotateCostDashboardToken(w http.ResponseWriter, r *http.Request) {
 	if !respond.NoBody(w, r) {
@@ -407,9 +419,18 @@ func (h *Handler) rotateCostDashboardToken(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
+	pageURL := "/credit/" + token
+	if h.creditPageBaseURL != "" {
+		if pageURL, err = weblink.Build(h.creditPageBaseURL, nil, pageURL); err != nil {
+			respond.FromError(w, r, err, "customer")
+			return
+		}
+	}
+
 	respond.JSON(w, r, http.StatusOK, map[string]string{
 		"token":      token,
 		"public_url": publicURL,
+		"page_url":   pageURL,
 	})
 }
 

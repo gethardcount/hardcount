@@ -549,6 +549,8 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	// the public pages' bucket in front of it does.
 	customerTopupLimiter := mw.NewRateLimiter(rdb, "customer_topup", customer.PurchasesPerHour, time.Hour, failClosedInProd)
 	customerH.SetPurchases(customerTopupStarter{invoices: invoiceSvc, pageBaseURL: srv.HostedInvoiceBaseURL}, customerTopupLimiter)
+	costDashboardSvc.SetPurchases(costDashboardPurchases{invoices: invoiceSvc})
+	customerH.SetCreditPageBaseURL(srv.HostedInvoiceBaseURL)
 
 	s.db = db
 	s.clk = clk

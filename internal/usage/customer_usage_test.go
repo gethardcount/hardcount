@@ -335,6 +335,7 @@ func TestCostDashboard_ProjectionExcludesNoPriceRows(t *testing.T) {
 	lookup := fakeTokenLookup{cust: domain.Customer{ID: "cus_1", TenantID: "t1", Livemode: false}}
 	a := NewCostDashboardAssembler(lookup, svc, subs, &fakeCredits{})
 	a.SetLiveBalanceReader(&fakeLive{})
+	a.SetPurchases(&fakePurchases{})
 	got, err := a.GetByToken(context.Background(), "hc_pcd_whatever")
 	if err != nil {
 		t.Fatalf("GetByToken: %v", err)

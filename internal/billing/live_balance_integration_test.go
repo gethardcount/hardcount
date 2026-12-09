@@ -32,6 +32,14 @@ type liveFixture struct {
 	token     string
 }
 
+// noPurchases offers nothing: these tests read the dashboard's credit, not
+// what the customer can buy.
+type noPurchases struct{}
+
+func (noPurchases) PurchaseOffer(context.Context, string, string) (*usage.CostDashboardPurchase, error) {
+	return nil, nil
+}
+
 // liveTestCredits adapts the credit service to the dashboard's credit reader,
 // as internal/api does in production.
 type liveTestCredits struct{ svc *credit.Service }
@@ -87,6 +95,7 @@ func wireLive(t *testing.T, f *meteredFixture, ctx context.Context) *liveFixture
 	usageView.SetRater(engine)
 	dashboard := usage.NewCostDashboardAssembler(customerStore, usageView, f.subStore, liveTestCredits{creditSvc})
 	dashboard.SetLiveBalanceReader(engine)
+	dashboard.SetPurchases(noPurchases{})
 
 	return &liveFixture{meteredFixture: f, ctx: ctx, creditSvc: creditSvc, dashboard: dashboard, token: token}
 }
