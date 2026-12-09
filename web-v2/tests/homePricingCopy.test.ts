@@ -3,7 +3,7 @@
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import {
-  clashedPriceId, planPricesNotice, priceRemoveSentence, priceWriteToast, waitingRemovalClashCopy,
+  clashedPriceId, effectiveHint, planPricesNotice, priceRemoveSentence, priceWriteToast, waitingRemovalClashCopy,
 } from '../src/lib/pricingCopy.ts'
 import { formatQuantity, quantityWithUnit, unitFor } from '../src/lib/usageQuantity.ts'
 import { setupChecklistState, usageNoneYet } from '../src/lib/homeNotices.ts'
@@ -38,6 +38,13 @@ test('removing a price says when it stops billing', () => {
   assert.doesNotMatch(priceRemoveSentence(true), /midnight|later today|still pays|unless they were/)
 })
 
+// An added price has no old rate. Before it, its events went to a broader
+// price, to none, or to a price waiting to be removed; the hint is true for all.
+test('adding a price from now promises no old rate', () => {
+  assert.equal(effectiveHint('add', 'from_now'),
+    'Events this price matches pay it from the moment you save. Before that they are billed as they were: by another price of the plan that matched them, or not at all.')
+})
+
 test('a tie names the price it ties with; other refusals name none', () => {
   const msg = 'Price hc_prc_dcc7s3jmajd could take the same events with the same number of labels, so neither would win. Add a label to make one of them more specific, or give a shared label a different value.'
   assert.equal(clashedPriceId({ code: 'price_conflict', message: msg }), 'hc_prc_dcc7s3jmajd')
@@ -48,8 +55,8 @@ test('a tie names the price it ties with; other refusals name none', () => {
 // it and says the way to remove it from now is the API.
 test('a clash with a price being removed says what to do, and the call that does it', () => {
   const c = waitingRemovalClashCopy('update', 'hc_pln_1', 'hc_prc_2')
-  assert.match(c.sentence, /^Nothing was updated: price hc_prc_2, still billed this period, /)
-  assert.match(c.sentence, /; choose “From each customer's next billing period”, or first remove that price from now through the API\.$/)
+  assert.match(c.sentence, /^Nothing was updated: price hc_prc_2 is still billed this period and /)
+  assert.match(c.sentence, /\. Choose “From each customer's next billing period”, or first remove that price from now through the API\.$/)
   assert.equal(c.call, 'DELETE /v1/plans/hc_pln_1/prices/hc_prc_2?effective=from_now')
 })
 

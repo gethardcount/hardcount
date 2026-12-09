@@ -325,7 +325,7 @@ test('on a used plan a price counts from the next period unless from now is pick
   await add.getByRole('button', { name: 'Add price' }).click()
   expect((await refused).status()).toBe(409)
   const clash = add.getByRole('alert').filter({ hasText: 'Clashes with a price being removed' })
-  await expect(clash).toContainText(`Price ${waiting.id}, still billed this period, could take the same events as this price from now`)
+  await expect(clash).toContainText(`Price ${waiting.id} is still billed this period and could take the same events as this price.`)
   await clash.getByText('How to remove it from now', { exact: true }).click()
   await expect(clash.getByText(`DELETE /v1/plans/${plan.id}/prices/${waiting.id}?effective=from_now`, { exact: true })).toBeVisible()
 

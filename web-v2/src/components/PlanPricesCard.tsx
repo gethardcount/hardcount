@@ -8,7 +8,7 @@ import { showApiError } from '@/lib/formErrors'
 import { money, priceRate, unitScale } from '@/lib/priceDisplay'
 import { buildRateCard, rowMatches } from '@/lib/rateCard'
 import {
-  effectiveHint, newMeterFromNowSentence, planPricesNotice, priceDialogDescription, priceRemoveSentence, priceWriteToast,
+  effectiveHint, planPricesNotice, priceDialogDescription, priceRemoveSentence, priceWriteToast,
   type PriceEffective,
 } from '@/lib/pricingCopy'
 import { waitingRemovalOf } from '@/lib/priceClash'
@@ -265,8 +265,6 @@ function AddPriceDialog({ plan, meters, onClose, onSaved }: { plan: PlanDetail; 
   const shape = usePriceShape()
   const [saving, setSaving] = useState(false)
   const [effective, setEffective] = useState<PriceEffective>('next_period')
-  const meter = meters.find(m => m.id === meterId)
-  const firstOnMeter = !!meterId && !plan.prices.some(p => p.meter_id === meterId)
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -343,12 +341,7 @@ function AddPriceDialog({ plan, meters, onClose, onSaved }: { plan: PlanDetail; 
           <PriceShapeFields f={shape} currency={plan.currency} idPrefix="add-price" />
 
           {plan.used && (
-            <div className="space-y-2">
-              <EffectiveChoice name="add-price-effective" value={effective} onChange={setEffective} hint={(v) => effectiveHint('price', v)} disabled={saving} />
-              {effective === 'from_now' && firstOnMeter && (
-                <p className="text-xs text-muted-foreground pl-6">{newMeterFromNowSentence(meter?.name ?? meterId)}</p>
-              )}
-            </div>
+            <EffectiveChoice name="add-price-effective" value={effective} onChange={setEffective} hint={(v) => effectiveHint('add', v)} disabled={saving} />
           )}
           {clash && <ClashCallout what="price" planId={plan.id} priceId={clash} />}
 

@@ -12,19 +12,19 @@ export const EFFECTIVE_LABELS: Record<PriceEffective, string> = {
   from_now: 'From now',
 }
 
-// The hint under each choice: for one price, or for an update from a price
-// list, which changes many.
-export function effectiveHint(what: 'price' | 'update', e: PriceEffective): string {
+// The hint under each choice: for a price added, a price changed, or an
+// update from a price list, which changes many. An added price has no old
+// rate: before it, its events went to another price of the plan, or to none.
+export function effectiveHint(what: 'add' | 'price' | 'update', e: PriceEffective): string {
   if (e === 'next_period') return "This period keeps today's prices."
-  return what === 'price'
-    ? "Usage from the moment you save pays the new price. Usage before it keeps the old one, and this period's invoice shows a line for each."
-    : "Usage from the moment you update pays the new prices. Each changed price gets a line for before and after the update on this period's invoices."
-}
-
-// Said under "From now" when the price added is the plan's first on its
-// meter: the plan did not bill that usage before.
-export function newMeterFromNowSentence(meterName: string): string {
-  return `This plan bills ${meterName} usage from now. Usage before now isn't billed.`
+  switch (what) {
+    case 'add':
+      return 'Events this price matches pay it from the moment you save. Before that they are billed as they were: by another price of the plan that matched them, or not at all.'
+    case 'price':
+      return "Usage from the moment you save pays the new price. Usage before it keeps the old one, and this period's invoice shows a line for each."
+    case 'update':
+      return "Usage from the moment you update pays the new prices. Each changed price gets a line for before and after the update on this period's invoices."
+  }
 }
 
 // When a change to a plan's usage prices applies (ADR-130 §5), said on the
@@ -38,7 +38,7 @@ export function planPricesNotice(used: boolean): string {
 // The description of the add and change dialogs.
 export function priceDialogDescription(used: boolean): string {
   return used
-    ? 'This plan has had subscribers, so choose below when the change counts.'
+    ? 'This plan has had customers, so choose below when the change counts.'
     : planPricesNotice(false)
 }
 
@@ -68,15 +68,15 @@ export function clashedPriceId(err: { code?: string; message: string }): string 
 
 // The words for a from-now write that ties with a price waiting to be
 // removed (lib/priceClash), in the dashboard's notice shape: what clashed and
-// what to do in the sentence, why and the API call in the details. The page
+// what to do in the body, why and the API call in the details. The page
 // cannot remove such a price, so the call is how to remove it from now.
 export function waitingRemovalClashCopy(what: 'price' | 'update', planId: string, priceId: string): { title: string; sentence: string; details: string; call: string } {
-  const todo = `choose “${EFFECTIVE_LABELS.next_period}”, or first remove that price from now through the API.`
+  const todo = `Choose “${EFFECTIVE_LABELS.next_period}”, or first remove that price from now through the API.`
   return {
     title: 'Clashes with a price being removed',
     sentence: what === 'price'
-      ? `Price ${priceId}, still billed this period, could take the same events as this price from now; ${todo}`
-      : `Nothing was updated: price ${priceId}, still billed this period, could take the same events as a price this update adds or changes; ${todo}`,
+      ? `Price ${priceId} is still billed this period and could take the same events as this price. ${todo}`
+      : `Nothing was updated: price ${priceId} is still billed this period and could take the same events as a price this update adds or changes. ${todo}`,
     details: `Price ${priceId} is waiting to be removed at each customer's next billing period, so the plan page doesn't list it. The two have the same number of labels, so neither would win. To remove it from now:`,
     call: `DELETE /v1/plans/${planId}/prices/${priceId}?effective=from_now`,
   }
