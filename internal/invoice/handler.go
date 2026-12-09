@@ -906,6 +906,8 @@ var errNoAmountDue = errs.InvalidState("invoice has no amount due").WithCode("no
 //
 //   - a charge hold is set, live or expired: 409 payment_in_flight (ADR-127);
 //   - collectRefusal refuses the invoice as it now reads: that 409;
+//   - a top-up past its pay window, which the claim refuses on its age, with
+//     no hosted payment under way: 409 topup_too_old (TopupPayRefusal);
 //   - nothing is due now: 409 no_amount_due;
 //   - none of these, so a payment is under way, on the payment page for
 //     example: 409 payment_in_progress.
@@ -930,6 +932,20 @@ func (h *Handler) refusedClaim(w http.ResponseWriter, r *http.Request, tenantID,
 	if err := collectRefusal(current); err != nil {
 		respond.FromError(w, r, err, "invoice")
 		return
+	}
+	// A top-up past its pay window says so, unless the customer may be paying
+	// it on its page: that payment started before the window closed, and is
+	// answered as in progress below.
+	if err := h.svc.TopupPayRefusal(r.Context(), current); err != nil {
+		live, liveErr := h.svc.PaymentPageLive(r.Context(), tenantID, id)
+		if liveErr != nil {
+			respond.FromError(w, r, collectUnavailable(liveErr), "invoice")
+			return
+		}
+		if !live {
+			respond.FromError(w, r, err, "invoice")
+			return
+		}
 	}
 	if current.AmountDueCents <= 0 {
 		respond.FromError(w, r, errNoAmountDue, "invoice")

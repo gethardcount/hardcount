@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/shopspring/decimal"
+
+	"github.com/gethardcount/hardcount/internal/errs"
 )
 
 // InvoiceStatus is where an invoice is in its life: draft, finalized, paid,
@@ -166,6 +168,38 @@ func (i Invoice) OpenForPayment() bool {
 // under alias, for the charge claims and their re-checks.
 func OpenForPaymentSQL(alias string) string {
 	return "(" + alias + ".status = 'finalized' OR (" + alias + ".status = 'draft' AND " + alias + ".billing_reason = 'topup' AND " + alias + ".tax_status = 'ok'))"
+}
+
+// TopupPayWindow is how long after it was made an unpaid top-up can be paid.
+// Its tax is fixed when it is made, from a calculation Stripe keeps 90 days;
+// the 30 days left let a payment that started on the last day settle and
+// report its tax.
+const TopupPayWindow = 60 * 24 * time.Hour
+
+// TopupTooOldCode is the refusal of a payment on an unpaid top-up past
+// TopupPayWindow.
+const TopupTooOldCode = "topup_too_old"
+
+// ErrTopupTooOld refuses a payment the operator starts or records on an
+// unpaid top-up past TopupPayWindow.
+var ErrTopupTooOld = errs.InvalidState(fmt.Sprintf(
+	"This top-up is more than %d days old, so it can't be paid. Withdraw it and sell the credit again.",
+	int(TopupPayWindow.Hours()/24))).WithCode(TopupTooOldCode)
+
+// TopupTooOld reports an unpaid top-up made TopupPayWindow or more before
+// now: no payment starts on it, and none is recorded. It is not part of
+// OpenForPayment, so a payment that started earlier still settles, and the
+// reconcilers still finish it.
+func (i Invoice) TopupTooOld(now time.Time) bool {
+	return i.UnpaidTopup() && !now.Before(i.CreatedAt.Add(TopupPayWindow))
+}
+
+// TopupPayableSQL is the negation of TopupTooOld as a predicate on the
+// invoices table under alias, at the instant in the placeholder param, for
+// the claims that start a payment.
+func TopupPayableSQL(alias, param string) string {
+	return fmt.Sprintf("NOT (%[1]s.status = 'draft' AND %[1]s.billing_reason = 'topup' AND %[1]s.created_at + make_interval(secs => %[3]d) <= %[2]s)",
+		alias, param, int64(TopupPayWindow/time.Second))
 }
 
 // HasCardPayment reports whether this invoice's settled money is refundable to

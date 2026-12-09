@@ -164,6 +164,14 @@ page when the customer has a card. It applies their credit first, then
 charges their card for the rest. With no card it answers `409`
 `no_payment_method`, and the credit it applied stays applied.
 
+### A top-up can be paid for 60 days
+
+**An unpaid top-up made more than 60 days before you upgrade can no longer
+be paid.** **Collect payment** and **Record a payment** answer `409`
+`topup_too_old`, and its page says the offer has expired. A payment already
+started on it still goes through. Withdraw it and sell the credit again
+([tax on prepaid credit](ai-pricing.md#tax-on-prepaid-credit)).
+
 ### Migration 00294: the tax moves to the credit purchase
 
 **A top-up now carries the tax, and a usage invoice carries none.** When

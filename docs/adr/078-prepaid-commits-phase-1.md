@@ -419,3 +419,42 @@ instead; the docs send such an account to its adviser.
 - The tax machinery that served usage invoices (deferred tax at the close,
   the commit after the close) stays until it is removed with tax-inclusive
   prices.
+
+## Amendment 2026-12-09 — a top-up can be paid for 60 days
+
+**Context.** A top-up's tax is worked out when it is made, and committed to
+Stripe Tax after it is paid. Stripe keeps a calculation for 90 days. A
+top-up paid after its calculation ended was issued and its credit granted,
+and its tax was never reported: the commit sweep skips a calculation that
+has ended.
+
+**Decision.** A top-up's tax is fixed when it is made. An unpaid top-up can
+be paid for 60 days after it was made (`domain.TopupPayWindow`). After that
+no payment starts on it and none is recorded; the operator withdraws it and
+sells the credit again. Peers fix the tax the same way. Stripe Invoicing
+works tax out "at the time of invoice finalisation"; after that "you can't
+change most of its details, including fields related to the amount or
+customer", and for a change you "create a new invoice and void the old
+one".
+
+**How.**
+
+- The rule is checked where a payment starts: Collect payment and its
+  claim, the hosted page's Pay and its claim, the charge just before it
+  reaches Stripe, and Record a payment. Go compares with `clock.Now(ctx)`;
+  the claims take that instant as a parameter (`domain.TopupPayableSQL`).
+- It is not part of `OpenForPayment`, which the reconcile of a paid hosted
+  session and the end of an unknown attempt read; the settle checks the
+  top-up's state, not its age. So a payment started on day 59 still settles
+  on day 61. The 30 days left of the calculation's 90 cover its settle and
+  the tax commit's retries.
+- Collect payment and Record a payment answer `409` `topup_too_old`; the
+  hosted page shows no Pay button and says the offer has expired.
+
+**Consequences.**
+
+- A top-up keeps the tax worked out when it was made. After a tax rate, the
+  account's tax setup or the customer's billing details change, the
+  operator withdraws the unpaid top-ups and sells them again.
+- Working the tax out again before each payment was built and not merged:
+  no peer does it, and it tripled the code.

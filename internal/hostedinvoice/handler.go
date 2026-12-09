@@ -52,6 +52,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/invoice"
+	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/weblink"
 )
@@ -124,6 +125,10 @@ const PayUnavailableBelowMinimum = domain.BelowMinimumCode
 // that is owed (domain.Invoice.PaidFromCreditOnly): no card is charged for
 // it, and the customer's next credit purchase pays it.
 const PayUnavailablePaidFromCredit = domain.PaidFromCreditCode
+
+// PayUnavailableTopupTooOld is pay_unavailable_reason for an unpaid top-up
+// past its pay window (domain.Invoice.TopupTooOld): no payment starts on it.
+const PayUnavailableTopupTooOld = domain.TopupTooOldCode
 
 type Handler struct {
 	invoices    InvoiceResolver
@@ -207,9 +212,9 @@ type HostedInvoicePayload struct {
 	Topup *viewTopup `json:"topup,omitempty"`
 	// PayUnavailableReason says why an owed invoice has no Pay button:
 	// "online_payment_unavailable" when it can't be paid online (no payment
-	// provider connected, or no hosted invoice address on this server), or
-	// the below-minimum code. Empty when Pay is enabled, or when nothing is
-	// owed.
+	// provider connected, or no hosted invoice address on this server), the
+	// below-minimum code, or "topup_too_old" for a top-up past its pay
+	// window. Empty when Pay is enabled, or when nothing is owed.
 	PayUnavailableReason string `json:"pay_unavailable_reason,omitempty"`
 	// Livemode marks whether this invoice is real money. The SPA shows a
 	// "Test mode" banner when false — an unmarked test invoice is
@@ -488,7 +493,11 @@ func (h *Handler) viewInvoice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	owed := payEnabled(inv)
+	// A top-up past its pay window is still unpaid, but no payment starts on
+	// it: the page says so in place of Pay.
+	payable := payEnabled(inv)
+	expired := payable && inv.TopupTooOld(clock.Now(r.Context()))
+	owed := payable && !expired
 	live, err := postgres.Livemode(r.Context())
 	if err != nil {
 		slog.ErrorContext(r.Context(), "hostedinvoice: view", "error", err)
@@ -520,7 +529,7 @@ func (h *Handler) viewInvoice(w http.ResponseWriter, r *http.Request) {
 		CreditNotes:          toViewCreditNotes(notes),
 		PayEnabled:           owed && online && !belowMinimum,
 		Topup:                toViewTopup(inv, items, grant, time.Now()), // wall clock: whether the credit has expired yet, for display
-		PayUnavailableReason: payUnavailableReason(owed, online, belowMinimum, fromCredit),
+		PayUnavailableReason: payUnavailableReason(owed, online, belowMinimum, fromCredit, expired),
 		// resolveToken pinned the row's livemode onto the request ctx.
 		Livemode: live,
 	})
@@ -545,6 +554,12 @@ func (h *Handler) createCheckoutSession(w http.ResponseWriter, r *http.Request) 
 		// honest state code so integrators know the operation was rejected.
 		respond.Error(w, r, http.StatusConflict, "not_payable",
 			"invoice is not in a payable state")
+		return
+	}
+	// Refuse Pay on a top-up past its pay window: a page opened before the
+	// window closed can still send it.
+	if inv.TopupTooOld(clock.Now(r.Context())) {
+		respond.Error(w, r, http.StatusConflict, domain.TopupTooOldCode, "this offer has expired, so it can't be paid")
 		return
 	}
 	if inv.BelowStripeMinimum() {
@@ -727,12 +742,14 @@ func (h *Handler) onlinePaymentReady(ctx context.Context, inv domain.Invoice) (b
 
 // payUnavailableReason is set only when money is owed but can't be paid
 // online, so the page says why instead of nothing: a usage invoice is paid
-// from credit (fromCredit), the amount is below Stripe's minimum charge, or
-// onlinePaymentReady is false.
-func payUnavailableReason(owed, online, belowMinimum, fromCredit bool) string {
+// from credit (fromCredit), a top-up is past its pay window (expired), the
+// amount is below Stripe's minimum charge, or onlinePaymentReady is false.
+func payUnavailableReason(owed, online, belowMinimum, fromCredit, expired bool) string {
 	switch {
 	case fromCredit:
 		return PayUnavailablePaidFromCredit
+	case expired:
+		return PayUnavailableTopupTooOld
 	case owed && belowMinimum:
 		return PayUnavailableBelowMinimum
 	case owed && !online:

@@ -676,6 +676,10 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 	if !inv.OpenForPayment() {
 		return notSent("invoice not open", errs.InvalidState(fmt.Sprintf("can only charge a finalized invoice, current status: %s", inv.Status)).WithCode("not_payable"))
 	}
+	// Nor a top-up past its pay window: the charge would start after it.
+	if inv.TopupTooOld(s.clock.Now(ctx)) {
+		return notSent("top-up too old", domain.ErrTopupTooOld)
+	}
 	description := fmt.Sprintf("Invoice %s", inv.InvoiceNumber)
 	if inv.UnpaidTopup() {
 		purpose, description = piPurposeTopup, "Prepaid credit"

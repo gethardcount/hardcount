@@ -2531,10 +2531,10 @@ var chargeHoldFree = domain.ChargeHoldFreeSQL("invoices")
 var chargeHoldTTLSecs = domain.ChargeHoldTTL.Seconds()
 
 // claimChargeHold runs one claim: lock the row, then the UPDATE whose WHERE
-// is the claim's whole predicate, where (chargeClaimSQL). It returns the hold
-// value written — the claim's token — or the zero ChargeHold when the claim
-// was refused.
-func (s *PostgresStore) claimChargeHold(ctx context.Context, tenantID, id, where string) (domain.ChargeHold, error) {
+// is the claim's whole predicate, where (chargeClaimSQL). args fill where's
+// placeholders from $3. It returns the hold value written — the claim's
+// token — or the zero ChargeHold when the claim was refused.
+func (s *PostgresStore) claimChargeHold(ctx context.Context, tenantID, id, where string, args ...any) (domain.ChargeHold, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return domain.ChargeHold{}, err
@@ -2545,7 +2545,7 @@ func (s *PostgresStore) claimChargeHold(ctx context.Context, tenantID, id, where
 		return domain.ChargeHold{}, err
 	}
 	var until time.Time
-	err = tx.QueryRowContext(ctx, chargeClaimSQL(where), id, chargeHoldTTLSecs).Scan(&until)
+	err = tx.QueryRowContext(ctx, chargeClaimSQL(where), append([]any{id, chargeHoldTTLSecs}, args...)...).Scan(&until)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.ChargeHold{}, nil
 	}
@@ -2868,11 +2868,13 @@ func (s *PostgresStore) ConfirmChargeHold(ctx context.Context, tenantID, id stri
 // It admits an invoice open for payment (domain.Invoice.OpenForPayment): a
 // finalized one, or an unpaid top-up whose tax is ok, which its payment issues. An uncollectible
 // invoice is excluded (ADR-113): a written-off invoice is settled only by a
-// recorded payment, never by a charge Hardcount starts.
+// recorded payment, never by a charge Hardcount starts. So is a top-up past
+// its pay window, at the request's instant (domain.TopupPayableSQL).
 func (s *PostgresStore) ClaimChargeForManualCollect(ctx context.Context, tenantID, id string) (domain.ChargeHold, error) {
 	return s.claimChargeHold(ctx, tenantID, id, chargeClaimWhere(`payment_status IN ('pending', 'failed')
 		  AND `+openForPaymentSQL+`
-		  AND amount_due_cents > 0`))
+		  AND `+domain.TopupPayableSQL("invoices", "$3")+`
+		  AND amount_due_cents > 0`), clock.Now(ctx))
 }
 
 // staleHoldRecheckAfter is how long a hold the sweep could not clear waits
