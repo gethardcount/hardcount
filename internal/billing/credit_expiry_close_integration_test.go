@@ -232,18 +232,6 @@ func (x *expiryEnv) leftDue(t *testing.T, label string, inv domain.Invoice, want
 	}
 }
 
-func equalCharges(got []int64, want ...int64) bool {
-	if len(got) != len(want) {
-		return false
-	}
-	for i := range got {
-		if got[i] != want[i] {
-			return false
-		}
-	}
-	return true
-}
-
 // TestFailedClose_ThenSuccess_DrawsTheGrantLiveAtThePeriodEnd: billing day,
 // and the close fails (a counted failure; or a panic, which G1's drain saves
 // as a failure while the tick still goes on to its expiry step). The
