@@ -306,12 +306,13 @@ func outboxEvents(t *testing.T, db *postgres.DB, ctx context.Context, tenantID, 
 }
 
 // TestBalanceCrossingEvents pins the ADR-078 D8 alert semantics end-to-end on
-// the real transactional outbox: value crossings (low / depleted / recovered)
-// enqueue in the same tx as the ledger write, the low threshold comes from
-// tenant_settings, and payloads carry customer_id + balance_cents (+
-// threshold_cents on low) so consumers can layer per-customer logic. low and
-// depleted say why the balance fell, as each writer states it: usage,
-// adjustment, expiry, or refund when a note takes bought credit back.
+// the real transactional outbox: value crossings (depleted / recovered)
+// enqueue in the same tx as the ledger write, and payloads carry the
+// balance. depleted says why the balance fell, as each writer states it:
+// usage, adjustment, expiry, or refund when a note takes bought credit back.
+// A ledger write never queues credit.balance_low, which follows the live
+// figure (gate.Warner), but the falls it leaves give that event its reason
+// (BalanceLowDataTx).
 func TestBalanceCrossingEvents(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -351,32 +352,33 @@ func TestBalanceCrossingEvents(t *testing.T) {
 		t.Fatalf("recovered events after first grant = %d, want 1", got)
 	}
 
-	// 10000 → 3000 via drain: crosses below the 5000 threshold → low fires
-	// with balance + threshold payload.
+	// 10000 → 3000 via drain crosses the $50 level, and queues no low event.
 	target := seedPayableInvoice(t, db, ctx, tenantID, custID, 7000, "HC-CROSS-1")
 	if _, err := svc.ApplyToInvoice(ctx, tenantID, custID, target, 7000, "HC-CROSS-1"); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
-	lows := outboxEvents(t, db, ctx, tenantID, domain.EventCreditBalanceLow)
-	if len(lows) != 1 {
-		t.Fatalf("low events = %d, want 1", len(lows))
+	if got := len(outboxEvents(t, db, ctx, tenantID, domain.EventCreditBalanceLow)); got != 0 {
+		t.Fatalf("low events from a ledger write = %d, want 0", got)
 	}
-	if err := domain.CheckWebhookData(domain.EventCreditBalanceLow, lows[0]); err != nil {
-		t.Fatal(err)
+	reasonSince := func(since time.Time) any {
+		t.Helper()
+		tx, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
+		if err != nil {
+			t.Fatalf("begin: %v", err)
+		}
+		defer postgres.Rollback(tx)
+		data, err := store.BalanceLowDataTx(ctx, tx, tenantID, custID, "USD", since, map[string]any{"threshold_cents": 5000})
+		if err != nil {
+			t.Fatalf("low data: %v", err)
+		}
+		return data["reason"]
 	}
-	lowBalance := lows[0][domain.WebhookResourceCreditBalance].(map[string]any)
-	if lowBalance["balance_cents"] != float64(3000) || lows[0]["threshold_cents"] != float64(5000) {
-		t.Errorf("low payload = %v, want balance_cents=3000 threshold_cents=5000", lows[0])
-	}
-	if lowBalance["customer_id"] != custID || lowBalance["currency"] != "USD" {
-		t.Errorf("low payload balance = %v, want %s in USD", lowBalance, custID)
-	}
-	if lows[0]["reason"] != "usage" {
-		t.Errorf("low reason = %v, want usage", lows[0]["reason"])
+	beforeAdjust := time.Now()
+	if r := reasonSince(beforeAdjust); r != "usage" {
+		t.Errorf("low reason with no fall since = %v, want usage", r)
 	}
 
-	// 3000 → 0 via clawback: depleted fires; low does NOT re-fire (already
-	// below threshold — crossing semantics, not level semantics).
+	// 3000 → 0 via clawback: depleted fires.
 	if _, err := svc.Adjust(ctx, tenantID, credit.AdjustInput{
 		Currency:   "USD",
 		CustomerID: custID, AmountCents: -3000, Description: "zero out",
@@ -390,8 +392,8 @@ func TestBalanceCrossingEvents(t *testing.T) {
 	if depleted[0]["reason"] != "adjustment" {
 		t.Errorf("depleted reason = %v, want adjustment", depleted[0]["reason"])
 	}
-	if got := len(outboxEvents(t, db, ctx, tenantID, domain.EventCreditBalanceLow)); got != 1 {
-		t.Errorf("low events after depletion = %d, want still 1 (no re-fire below threshold)", got)
+	if r := reasonSince(beforeAdjust); r != "adjustment" {
+		t.Errorf("low reason after the clawback = %v, want adjustment", r)
 	}
 
 	// 0 → 2000: recovered fires again (complement of depleted — without it a
@@ -413,10 +415,18 @@ func TestBalanceCrossingEvents(t *testing.T) {
 		t.Errorf("recovered payload = %v, want no reason: only a fall carries one", recovered[1])
 	}
 
-	// 2000 → 0 when that grant expires and the sweep writes it off.
+	// 2000 → 0 when that grant expires a minute back, before and after the
+	// sweep writes it off, stamped at the expiry.
+	beforeExpiry := time.Now().Add(-2 * time.Minute)
 	expireNow(t, db, ctx, tenantID, custID)
+	if r := reasonSince(beforeExpiry); r != "expiry" {
+		t.Errorf("low reason after the expiry, before the sweep = %v, want expiry", r)
+	}
 	if _, errsList := svc.ExpireCredits(ctx); len(errsList) > 0 {
 		t.Fatalf("sweep: %v", errsList)
+	}
+	if r := reasonSince(beforeExpiry); r != "expiry" {
+		t.Errorf("low reason after the sweep = %v, want expiry", r)
 	}
 	// 1000 of a top-up's credit → 0 when a note takes it back.
 	topup := seedPayableInvoice(t, db, ctx, tenantID, custID, 900, "HC-CROSS-TOPUP")
@@ -440,6 +450,10 @@ func TestBalanceCrossingEvents(t *testing.T) {
 	}
 	if len(reasons) != 3 || reasons[1] != "expiry" || reasons[2] != "refund" {
 		t.Errorf("depleted reasons = %v, want [adjustment expiry refund]", reasons)
+	}
+	// The safest fall names the low event: refund over expiry over adjustment.
+	if r := reasonSince(beforeExpiry); r != "refund" {
+		t.Errorf("low reason after the expiry and the take-back = %v, want refund", r)
 	}
 }
 

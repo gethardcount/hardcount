@@ -121,3 +121,13 @@ A refusal is a `200`, so that a gateway's error handling never meets it.
 - [ADR-133](133-api-key-types-secret-and-ingest.md): the usage-only key
 - Migration 00264
 - [Stop usage when credit runs out](../stop-usage-when-credit-runs-out.md)
+
+## Amendment 2026-12-10: the low warning reads the same figure
+
+- **`credit.balance_low` follows the gate's figure**
+  ([ADR-078, amendment 2026-12-10](078-prepaid-commits-phase-1.md#amendment-2026-12-10--creditbalance_low-follows-the-live-figure)).
+  The `credit_warning` job reads it between two reads of the marks, as an
+  ask does, with five reads of its own beside the gate's five.
+- **It does not ride on the gate's reads.** Those cover only gated customers
+  a gateway is asking about, on each process apart; the job covers every
+  customer who holds credit.

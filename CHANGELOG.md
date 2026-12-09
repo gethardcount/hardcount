@@ -40,6 +40,7 @@ original text.
 - **Run the query in [Migration 00282](docs/upgrades.md#migration-00282-a-customer-has-one-plan) before you upgrade: a customer with two or more active subscriptions stops the upgrade, which names them.** On v0.12.0, cancel all but one, or put the customer on one new plan that holds every price they pay. Stopped there, v0.12.0 no longer runs on the database.
 - **If a live account charges tax, run the query in [Migration 00294](docs/upgrades.md#migration-00294-the-tax-moves-to-the-credit-purchase) before you upgrade: credit with no tax that can still pay usage, an unpaid top-up with no tax, a usage invoice with tax that credit can still pay, or a usage draft with tax stops the upgrade, which names each.** On v0.12.0, sell no credit, withdraw the top-ups, settle the invoices, and refund or deduct the credit the listed customers have left. Stopped there, v0.12.0 no longer runs on the database.
 - **A meter that counts, or takes the highest or the latest value, sums after the upgrade, which stops and names them while one has a price that can still make a bill.** List yours first ([query and steps](docs/upgrades.md#migration-00266-a-meter-sums-its-events)).
+- **If your code tops up on `credit.balance_low`, deploy the guide's new handler before you upgrade.** It reads `GET /v1/credits/balance/{customer_id}/live` and compares `estimated_remaining_cents` with your threshold: the settled balance is usually still above it when the event comes. Credited customers already below it are warned once more ([what to expect](docs/upgrades.md#migration-00297-the-low-credit-warning-follows-the-live-figure)).
 
 ### Added
 
@@ -61,6 +62,7 @@ original text.
 
 ### Changed
 
+- **Breaking: `credit.balance_low` follows what the customer can still spend, with usage not invoiced yet.** It comes about a minute after that figure falls below your threshold, in the currency they are invoiced in. Then not again until the figure is back at the threshold. `data.live_balance` carries the figure ([which balance each event follows](docs/webhooks.md#which-balance-each-credit-event-follows)).
 - **A lost dispute on a top-up reverses no tax at Stripe,** as with Stripe's own disputes. Its credit note has no tax. Today this changes only a top-up made from a v0.10.0 invoice that Stripe Tax recorded: its lost dispute no longer lowers the sales Stripe reports.
 - **A recipe choice of type `int` is now `decimal`**, read exactly from a JSON number or a string holding one. No recipe had an `int` choice. An install record keeps a decimal choice as the string of its number.
 - **Breaking for API callers: request bodies are read more strictly.** Each of these answers `400`.

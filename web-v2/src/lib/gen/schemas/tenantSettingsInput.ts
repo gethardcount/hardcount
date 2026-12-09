@@ -44,11 +44,12 @@ export interface TenantSettingsInput {
      */
   net_payment_terms?: number;
   /**
-     * When a customer's credit in one currency drops below this
-     * amount, in that currency's minor units, the `credit.balance_low`
-     * webhook fires: 1000 means $10.00 of USD credit and €10.00 of EUR
-     * credit. Send null to turn it off. Answers leave it out while it
-     * is off.
+     * When what a customer can still spend, with usage not invoiced
+     * yet, drops below this amount in the currency they are invoiced
+     * in, the `credit.balance_low` webhook fires, checked about once a
+     * minute. It is in that currency's minor units: 1000 means $10.00
+     * of USD credit and €10.00 of EUR credit. Send null to turn it
+     * off. Answers leave it out while it is off.
      * @minimum 1
      * @nullable
      */

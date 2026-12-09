@@ -8,22 +8,25 @@ import (
 	"testing"
 )
 
-// The six leader-only claim funnels (ADR-114). Each must (1) take its
-// fence token from the ctx pinned to ITS OWN role and (2) carry
-// leader_fence(...) inside the claim statement. A funnel that loses either
-// half in a refactor is a tick that can run twice after a takeover — the
-// integration tests prove one funnel honours the fence; this pins that the
-// others still have one to honour.
-var leaderFunnels = map[string]struct{ fn, role string }{
-	"internal/subscription/postgres.go": {"GetDueBilling", "RoleBilling"},
-	"internal/webhook/postgres.go":      {"ListPendingDeliveries", "RoleWebhookDelivery"},
-	"internal/webhook/outbox.go":        {"ProcessBatch", "RoleWebhookOutbox"},
-	"internal/email/outbox.go":          {"claimBatch", "RoleEmailOutbox"},
+// The leader-only claim funnels (ADR-114). Each must (1) take its fence
+// token from the ctx pinned to ITS OWN role and (2) carry leader_fence(...)
+// inside the claim statement. A funnel that loses either half in a refactor
+// is a tick that can run twice after a takeover — the integration tests
+// prove one funnel honours the fence; this pins that the others still have
+// one to honour.
+var leaderFunnels = []struct{ file, fn, role string }{
+	{"internal/subscription/postgres.go", "GetDueBilling", "RoleBilling"},
+	{"internal/webhook/postgres.go", "ListPendingDeliveries", "RoleWebhookDelivery"},
+	{"internal/webhook/outbox.go", "ProcessBatch", "RoleWebhookOutbox"},
+	{"internal/email/outbox.go", "claimBatch", "RoleEmailOutbox"},
+	{"internal/gate/postgres.go", "Warn", "RoleCreditWarning"},
+	{"internal/gate/postgres.go", "Rearm", "RoleCreditWarning"},
 }
 
 func TestLeaderFunnels_KeepTheirFence(t *testing.T) {
 	root := repoRoot(t)
-	for rel, want := range leaderFunnels {
+	for _, want := range leaderFunnels {
+		rel := want.file
 		src, err := os.ReadFile(filepath.Join(root, rel))
 		if err != nil {
 			t.Fatalf("%s: %v", rel, err)
@@ -67,7 +70,7 @@ func TestSingletonLoops_AreExactlyTheLeaderRoles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"RoleBilling", "RoleWebhookOutbox", "RoleEmailOutbox", "RoleWebhookDelivery"}
+	want := []string{"RoleBilling", "RoleWebhookOutbox", "RoleEmailOutbox", "RoleWebhookDelivery", "RoleCreditWarning"}
 	for _, r := range want {
 		if seen[r] != 1 {
 			t.Errorf("leader.%s: %d scheduler.Run sites, want exactly 1", r, seen[r])

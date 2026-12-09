@@ -111,7 +111,6 @@ func TestTopupMarkPaid_ConcurrentRedelivery_GrantsOnce(t *testing.T) {
 // multiple rounds because the interleaving is scheduler-dependent.
 func TestBalanceCrossings_ConcurrentGrantAndDrain(t *testing.T) {
 	h, ctx := newCommitHarness(t, "Commit Concurrent Crossings")
-	h.armLowThreshold(t, ctx, 0) // low alerts off; depleted/recovered only
 
 	for round := range 15 {
 		cust := h.newCustomer(t, ctx, round)

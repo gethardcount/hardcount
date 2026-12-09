@@ -1,8 +1,8 @@
 // Package scheduler hosts the standard tick-loop runner that every
 // ticker-driven singleton worker in Hardcount uses. The authoritative list
-// is `grep -rn "scheduler.Run("`. There are four: billing (1h in production,
-// 5m in local), webhook_outbox (2s), email_outbox (5s) and webhook_delivery
-// (30s).
+// is `grep -rn "scheduler.Run("`. There are five: billing (1h in production,
+// 5m in local), webhook_outbox (2s), email_outbox (5s), webhook_delivery
+// (30s) and credit_warning (1m).
 //
 // Every loop is leader-gated (ADR-114). A tick runs only when this replica
 // leads the role for that tick, on a ctx carrying the lease token that the

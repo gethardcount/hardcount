@@ -193,12 +193,13 @@ Under `internal/`:
 
 ## Background work
 
-Four jobs take a [leader lease](#design-rules):
+Five jobs take a [leader lease](#design-rules):
 
 - **`billing`**, every hour (5 minutes when `APP_ENV=local`). Runs for live mode, then test mode. Retries stuck charges and tax. Charges invoices waiting for payment. Closes billing periods into invoices. Expires credits.
 - **`webhook_outbox`**, every 2 seconds. Sends queued webhook events.
 - **`email_outbox`**, every 5 seconds. Sends queued emails.
 - **`webhook_delivery`**, every 30 seconds. Retries failed deliveries.
+- **`credit_warning`**, every minute. Runs for live mode, then test mode. Sends `credit.balance_low` when a customer's live credit falls below the account's threshold.
 
 An **outbox** is a table of messages waiting to be sent (`webhook_outbox`, `email_outbox`). Write to one in the same transaction as the change that needs the message: `OutboxStore.Enqueue(ctx, tx, ...)`.
 

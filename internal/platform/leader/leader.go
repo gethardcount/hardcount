@@ -37,10 +37,11 @@ const (
 	RoleWebhookOutbox   Role = "webhook_outbox"
 	RoleEmailOutbox     Role = "email_outbox"
 	RoleWebhookDelivery Role = "webhook_delivery"
+	RoleCreditWarning   Role = "credit_warning"
 )
 
 // Roles is every role a binary may lead.
-var Roles = []Role{RoleBilling, RoleWebhookOutbox, RoleEmailOutbox, RoleWebhookDelivery}
+var Roles = []Role{RoleBilling, RoleWebhookOutbox, RoleEmailOutbox, RoleWebhookDelivery, RoleCreditWarning}
 
 // The lease timings are compiled in, like the tick interval. A mis-set TTL
 // would mean two leaders at once with no error, so it is not a setting.

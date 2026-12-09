@@ -40,8 +40,8 @@ type OutboxEnqueuer interface {
 }
 
 // SetOutboxEnqueuer wires transactional balance-crossing events (ADR-078:
-// credit.balance_low / balance_depleted / balance_recovered). Optional —
-// when unset, no events are enqueued.
+// credit.balance_depleted / balance_recovered). Optional — when unset, no
+// events are enqueued.
 func (s *PostgresStore) SetOutboxEnqueuer(o OutboxEnqueuer) { s.outbox = o }
 
 // emitBalanceCrossings enqueues the ADR-078 balance-VALUE crossing events for
@@ -52,14 +52,14 @@ func (s *PostgresStore) SetOutboxEnqueuer(o OutboxEnqueuer) { s.outbox = o }
 //
 // Crossings are defined on the raw SUM(amount_cents) balance of the currency
 // the write is in (ADR-129): a customer whose EUR credit runs out is depleted
-// in EUR even while it holds USD credit. The low threshold is one number
-// applied in each currency's own units. Known, accepted lag: an
+// in EUR even while it holds USD credit. Known, accepted lag: an
 // expired-but-unswept block keeps SUM positive until the expiry sweep retires
 // it — the sweep's expiry entry produces the crossing then (minutes-scale,
-// matches the expiry discipline).
+// matches the expiry discipline). credit.balance_low follows the live figure
+// instead, and gate.Warner sends it.
 //
-// reason is why the balance fell, which low and depleted carry: the caller
-// states it, since one ledger kind (adjustment) is written for an operator's
+// reason is why the balance fell, which depleted carries: the caller states
+// it, since one ledger kind (adjustment) is written for an operator's
 // deduction and for a note taking bought credit back alike.
 func (s *PostgresStore) emitBalanceCrossings(ctx context.Context, tx *sql.Tx, tenantID, customerID, currency string, before, after int64, reason domain.CreditBalanceReason) error {
 	if s.outbox == nil || before == after {
@@ -86,26 +86,6 @@ func (s *PostgresStore) emitBalanceCrossings(ctx context.Context, tx *sql.Tx, te
 		}
 		if _, err := s.outbox.Enqueue(ctx, tx, tenantID, domain.EventCreditBalanceRecovered, d); err != nil {
 			return fmt.Errorf("enqueue credit.balance_recovered: %w", err)
-		}
-	}
-	// Low-threshold crossing: only when the tenant configured one. Read
-	// in-tx (RLS-scoped); NULL/absent = low alerts off. Fires alongside
-	// depleted when a single write crosses both lines — per-cause events,
-	// consumers subscribe to what they need.
-	var threshold sql.NullInt64
-	if err := tx.QueryRowContext(ctx,
-		`SELECT credit_balance_low_threshold_cents FROM tenant_settings WHERE tenant_id = $1`,
-		tenantID,
-	).Scan(&threshold); err != nil && err != sql.ErrNoRows {
-		return fmt.Errorf("read balance-low threshold: %w", err)
-	}
-	if threshold.Valid && threshold.Int64 > 0 && before >= threshold.Int64 && after < threshold.Int64 {
-		p, err := data(map[string]any{"reason": string(reason), "threshold_cents": threshold.Int64})
-		if err != nil {
-			return err
-		}
-		if _, err := s.outbox.Enqueue(ctx, tx, tenantID, domain.EventCreditBalanceLow, p); err != nil {
-			return fmt.Errorf("enqueue credit.balance_low: %w", err)
 		}
 	}
 	return nil
@@ -1334,6 +1314,46 @@ func balanceEventDataTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, c
 		return nil, fmt.Errorf("read the %s balance for the webhook: %d rows, want 1", currency, len(bs))
 	}
 	return domain.CreditBalanceWebhookData(bs[0], extra), nil
+}
+
+// BalanceLowDataTx is credit.balance_low's data, read on tx, for a crossing of
+// the live figure (gate.Warner): the balance in currency as the API returns
+// it, extra, and the reason. The reason is why the figure fell since `since`:
+// refund when a refund took credit back, so a receiver that skips it never
+// buys that credit back; otherwise usage when the customer sent any, since
+// they still need credit; otherwise expiry, then adjustment. With none of them
+// it is usage, which moves only the figure until an invoice draws it.
+func (s *PostgresStore) BalanceLowDataTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, currency string, since time.Time, extra map[string]any) (map[string]any, error) {
+	// rank is the reason's place in reasons, 0 when there is none.
+	// commit_refund_retire marks a credit note's take-back
+	// (retireCommitSliceTx). A grant past its expires_at with credit left is
+	// an expiry the sweep has not written yet, which the figure already
+	// leaves out (spendableSQL).
+	reasons := []domain.CreditBalanceReason{domain.CreditBalanceUsage, domain.CreditBalanceRefund, domain.CreditBalanceUsage, domain.CreditBalanceExpiry, domain.CreditBalanceAdjustment}
+	var rank int
+	if err := tx.QueryRowContext(ctx, `
+		SELECT COALESCE(MIN(rank), 0) FROM (
+			SELECT CASE
+				WHEN metadata->>'reason' = 'commit_refund_retire' THEN 1
+				WHEN entry_type = 'expiry' THEN 3
+				WHEN entry_type = 'adjustment' THEN 4 END AS rank
+			FROM customer_credit_ledger
+			WHERE tenant_id = $1 AND customer_id = $2 AND currency = $3 AND created_at > $4 AND amount_cents < 0
+			UNION ALL
+			(SELECT 2 FROM usage_events WHERE tenant_id = $1 AND customer_id = $2 AND "timestamp" > $4 LIMIT 1)
+			UNION ALL
+			SELECT 3 FROM customer_credit_ledger
+			WHERE tenant_id = $1 AND customer_id = $2 AND currency = $3 AND entry_type = 'grant'
+			  AND consumed_cents < amount_cents AND expires_at > $4 AND expires_at < $5) falls`,
+		tenantID, customerID, currency, since, clock.Now(ctx),
+	).Scan(&rank); err != nil {
+		return nil, fmt.Errorf("read why the %s balance fell: %w", currency, err)
+	}
+	data := map[string]any{"reason": string(reasons[rank])}
+	for k, v := range extra {
+		data[k] = v
+	}
+	return balanceEventDataTx(ctx, tx, tenantID, customerID, currency, data)
 }
 
 // GetSpendableBalanceTx is the credit a draw at `at` could use, per currency,

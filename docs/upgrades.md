@@ -172,6 +172,31 @@ be paid.** **Collect payment** and **Record a payment** answer `409`
 started on it still goes through. Withdraw it and sell the credit again
 ([tax on prepaid credit](ai-pricing.md#tax-on-prepaid-credit)).
 
+### Migration 00297: the low-credit warning follows the live figure
+
+**If your code tops up on `credit.balance_low`, deploy the guide's new
+handler before you upgrade.** The event now comes when the live figure falls
+below your threshold, while the settled balance is usually still above it.
+A handler that reads `GET /v1/credits/balance/{customer_id}` again finds the
+balance above the threshold and does nothing. It then tops up only on
+`credit.balance_depleted`, when an invoice draws the credit, after the gate
+has refused the customer. Read `GET /v1/credits/balance/{customer_id}/live`
+instead, and compare `estimated_remaining_cents`, in its `balances` list,
+with the threshold
+([the handler](guides/sell-prepaid-credit.md#automatic-top-up-with-your-own-code)).
+The new handler works with the event before and after the upgrade.
+
+After the upgrade:
+
+- A customer who holds credit and whose live figure is already below the
+  threshold is warned once, even one warned before the upgrade. Their
+  settled balance can be well above the threshold, so expect a round of
+  warnings, and of top-ups if your handler makes them.
+- The first check reads the customers whose usage or credit moved in the
+  last hour. The others are checked at their next usage or credit change.
+- `reason` on those first warnings looks back an hour, so a refund from
+  before that reads as `usage`.
+
 ### Migration 00294: the tax moves to the credit purchase
 
 **A top-up now carries the tax, and a usage invoice carries none.** When

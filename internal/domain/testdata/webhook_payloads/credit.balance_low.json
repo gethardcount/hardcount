@@ -1,13 +1,21 @@
 {
   "credit_balance": {
-    "balance_cents": 900,
+    "balance_cents": 2000,
     "currency": "USD",
     "customer_id": "hc_cus_golden",
     "total_deducted": 500,
     "total_expired": 100,
     "total_granted": 10000,
     "total_retired": 500,
-    "total_used": 8000
+    "total_used": 6900
+  },
+  "live_balance": {
+    "balance_cents": 2000,
+    "currency": "USD",
+    "estimated_remaining_cents": 800,
+    "past_zero_cents": 0,
+    "unbilled_usage_cents": 1200,
+    "waiting_for_credit_cents": 0
   },
   "reason": "usage",
   "threshold_cents": 1000

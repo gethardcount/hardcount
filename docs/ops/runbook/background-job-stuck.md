@@ -131,6 +131,11 @@ The next tick starts one interval after it ends.
      [The failure is Hardcount's own](webhook-endpoint-failing.md#the-failure-is-hardcounts-own).
      The bullet above still covers a `webhook_delivery` panic outside a
      delivery, such as in the read that claims the batch.
+   - **`credit_warning`:** a panic while it checks one customer is in the
+     `credit warning: a check panicked` line, with `customer_id`. The run
+     goes on with the other customers, and the customer is checked again
+     at the next run while its usage or credit moved in the last few
+     minutes. Any other panic is in the `scheduler panic recovered` line.
 
    The panicking step or row runs again one interval later on whichever
    replica leads, so a restart does not fix it: find the input in the
@@ -168,7 +173,7 @@ in flight.
 
 ## How the jobs share work
 
-Four background jobs must run on exactly one replica at a time. Each is
+Five background jobs must run on exactly one replica at a time. Each is
 called a role:
 
 | Role | Runs every |
@@ -177,6 +182,7 @@ called a role:
 | `webhook_outbox` | 2 s |
 | `email_outbox` | 5 s |
 | `webhook_delivery` (the webhook retry worker) | 30 s |
+| `credit_warning` (sends `credit.balance_low`) | 1 minute |
 
 Each role is one row in the `leader_leases` table.
 

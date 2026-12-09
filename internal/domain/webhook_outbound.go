@@ -162,26 +162,23 @@ const (
 	EventPaymentRefundedInStripe = "payment.refunded_in_stripe"
 	EventSubscriptionCreated     = "subscription.created"
 	EventSubscriptionCanceled    = "subscription.canceled"
-	// The credit balance events fire when the balance value crosses a line
-	// (ADR-078). Each ledger-writing transaction computes SUM(amount_cents)
-	// before and after, and enqueues the event in the same transaction
-	// (transactional outbox). They are well ordered per customer, because
-	// every balance writer holds the per-customer advisory lock. Payloads
-	// carry customer_id and balance_cents (plus threshold_cents on
-	// balance_low). So consumers with commits of different sizes can add
-	// per-customer logic without server config.
-	//
-	// The three balance events are per currency (ADR-129). Each one is about
-	// the balance in the payload's `currency`, which the crossing is
-	// computed on. Payload: customer_id, currency, balance_cents (plus
-	// threshold_cents on low). low and depleted also carry the
-	// CreditBalanceReason the writer states.
+	// credit.balance_depleted and credit.balance_recovered fire when the
+	// settled balance crosses zero (ADR-078). Each ledger-writing transaction
+	// computes SUM(amount_cents) before and after, and enqueues the event in
+	// the same transaction (transactional outbox). They are well ordered per
+	// customer, because every balance writer holds the per-customer advisory
+	// lock. Each is about the balance in one currency, the payload's
+	// `currency` (ADR-129). depleted also carries the CreditBalanceReason the
+	// writer states.
 
-	// EventCreditBalanceLow fires when the balance crosses from >= to < the
-	// tenant's configured threshold
-	// (tenant_settings.credit_balance_low_threshold_cents). The threshold
-	// applies in each currency's own units, and when it is unset the event
-	// never fires.
+	// EventCreditBalanceLow fires when the customer's live figure (what is
+	// left with usage not yet invoiced, in the currency they are invoiced in)
+	// falls under the tenant's level
+	// (tenant_settings.credit_balance_low_threshold_cents), once per crossing.
+	// gate.Warner checks it once a minute. The level applies in each
+	// currency's own units, and when it is unset the event never fires. The
+	// payload carries the settled balance, the live entry (live_balance),
+	// threshold_cents and the reason.
 	EventCreditBalanceLow = "credit.balance_low"
 	// EventCreditBalanceDepleted fires on the >0 → <=0 crossing. It has a
 	// known lag: an expired block that is not swept yet keeps SUM positive
@@ -236,14 +233,18 @@ var KnownWebhookEventTypes = map[string]bool{
 }
 
 // CreditBalanceReason says why a credit balance fell, on credit.balance_low
-// and credit.balance_depleted. The writer that moves the balance states it;
-// it is never read from the ledger entry's kind. A receiver that tops up
-// automatically acts on usage only: never on refund, which is bought credit
-// taken back because its money went back to the customer.
+// and credit.balance_depleted. On depleted the writer that moves the balance
+// states it. On low it is refund when a refund took credit back since the
+// last check, otherwise usage when the customer sent usage, otherwise expiry,
+// then adjustment, and usage when there is none
+// (credit.PostgresStore.BalanceLowDataTx). A receiver that tops up automatically acts on usage
+// only: never on refund, which is bought credit taken back because its money
+// went back to the customer.
 type CreditBalanceReason string
 
 const (
-	// CreditBalanceUsage: an invoice drew the credit.
+	// CreditBalanceUsage: usage spent the credit. On depleted, an invoice
+	// drew it.
 	CreditBalanceUsage CreditBalanceReason = "usage"
 	// CreditBalanceExpiry: a grant expired, including credit returned to a
 	// grant already past its expiry, which nets as expiry.

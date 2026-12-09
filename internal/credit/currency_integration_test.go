@@ -406,26 +406,6 @@ func TestBalanceCrossings_PerCurrency(t *testing.T) {
 			t.Errorf("EUR recovered events = %d, want 2 (first block, then the top-up)", n)
 		}
 	})
-
-	t.Run("the low threshold applies in each currency", func(t *testing.T) {
-		r := newCcyRig(t, "Crossing Low", true)
-		r.exec(`INSERT INTO tenant_settings (tenant_id, credit_balance_low_threshold_cents) VALUES ($1, 800)
-			ON CONFLICT (tenant_id) DO UPDATE SET credit_balance_low_threshold_cents = 800`, r.tenantID)
-		cust := r.customer("cus_cross_low")
-		r.block(cust, "USD", 1000)
-		r.block(cust, "EUR", 900)
-		inv := r.invoiceIn(cust, "EUR", 200, "HC-LOW-EUR")
-		if _, err := r.svc.ApplyToInvoice(r.ctx, r.tenantID, cust, inv, 200); err != nil {
-			t.Fatalf("apply: %v", err)
-		}
-		if n := eventsWithCurrency(r, domain.EventCreditBalanceLow, "EUR"); n != 1 {
-			t.Errorf("EUR low events = %d, want 1 (900 → 700 crosses 800)", n)
-		}
-		if n := r.scanInt(`SELECT count(*) FROM webhook_outbox WHERE tenant_id = $1 AND event_type = $2 AND (payload->'credit_balance'->>'balance_cents')::bigint = 700`,
-			r.tenantID, domain.EventCreditBalanceLow); n != 1 {
-			t.Errorf("low events with balance_cents 700 = %d, want 1 (the EUR balance, not the total)", n)
-		}
-	})
 }
 
 // T5 (ledger part): rows a writer derives from another row take that row's

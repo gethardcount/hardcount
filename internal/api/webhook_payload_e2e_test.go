@@ -13,6 +13,8 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
+	"github.com/gethardcount/hardcount/internal/platform/leader"
+	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenantstripe"
 	"github.com/gethardcount/hardcount/internal/testutil"
@@ -497,10 +499,12 @@ func TestE2E_WebhookPayloads_Subscription(t *testing.T) {
 }
 
 // TestE2E_WebhookPayloads_CreditBalance drives the credit.balance_*
-// emitters through grants and adjustments.
+// emitters: grants and adjustments for the settled balance, usage and the
+// credit_warning job for the live figure.
 func TestE2E_WebhookPayloads_CreditBalance(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	srv := NewServer(db, clock.Real(), nil)
+	ts := httptest.NewServer(srv)
 	defer ts.Close()
 
 	tenantID := testutil.CreateTestTenant(t, db, "Webhook Payload Credit Co")
@@ -511,8 +515,13 @@ func TestE2E_WebhookPayloads_CreditBalance(t *testing.T) {
 	}
 	events := &webhookCursor{t: t, db: db, tenantID: tenantID}
 
+	meter := flowStr(call("POST", "/v1/meters", map[string]any{"event_name": "wp_calls", "name": "Calls", "unit": "calls"}).want(t, 201, "create meter").body, "id")
+	plan := flowStr(call("POST", "/v1/plans", map[string]any{
+		"code": "wp-credit", "name": "WP credit", "currency": "USD",
+		"prices": []map[string]any{{"meter_id": meter, "unit_amount_cents": "1"}},
+	}).want(t, 201, "create plan").body, "id")
 	customerID := flowStr(call("POST", "/v1/customers", map[string]any{
-		"external_id": "wp-credit", "display_name": "Webhook Payload Credit",
+		"external_id": "wp-credit", "display_name": "Webhook Payload Credit", "plan_id": plan,
 	}).want(t, 201, "create customer").body, "id")
 	// Only a dashboard session changes settings.
 	flowDo(t, ts, "PUT", "/v1/settings", flowReq{
@@ -537,18 +546,28 @@ func TestE2E_WebhookPayloads_CreditBalance(t *testing.T) {
 	got := events.next("grant", domain.EventCreditBalanceRecovered)
 	checkEventResource(t, "credit.balance_recovered", got[domain.EventCreditBalanceRecovered], balance("USD"))
 
+	call("POST", "/v1/usage-events", map[string]any{
+		"external_customer_id": "wp-credit", "event_name": "wp_calls", "quantity": 4500, "idempotency_key": "wp-use-1",
+	}).want(t, 201, "report usage")
+	// A deduction in the same window: usage still names the fall.
 	call("POST", "/v1/credits/adjust", map[string]any{
-		"customer_id": customerID, "currency": "USD", "amount_cents": -4500, "description": "take most back",
-	}).want(t, 201, "adjust down")
-	got = events.next("adjust below the threshold", domain.EventCreditBalanceLow)
+		"customer_id": customerID, "currency": "USD", "amount_cents": -100, "description": "a cent or so",
+	}).want(t, 201, "deduct")
+	events.next("deduct")
+	srv.CreditWarner.Run(leadertest.Token(t, testutil.AdminPool(t), testutil.AtRealTime(), leader.RoleCreditWarning))
+	got = events.next("usage below the threshold", domain.EventCreditBalanceLow)
 	low := got[domain.EventCreditBalanceLow]
 	checkEventResource(t, "credit.balance_low", low, balance("USD"))
-	if low.Data["threshold_cents"] != float64(1000) {
-		t.Errorf("credit.balance_low threshold_cents = %v, want 1000", low.Data["threshold_cents"])
+	live := flowList(call("GET", "/v1/credits/balance/"+customerID+"/live", nil).want(t, 200, "get live balance").body, "balances")
+	if len(live) != 1 || !reflect.DeepEqual(low.Data["live_balance"], live[0]) || flowInt(live[0], "estimated_remaining_cents") != 400 {
+		t.Errorf("credit.balance_low live_balance = %v, want the live read's entry %v, 400 left", low.Data["live_balance"], live)
+	}
+	if low.Data["threshold_cents"] != float64(1000) || low.Data["reason"] != "usage" {
+		t.Errorf("credit.balance_low threshold_cents = %v, reason = %v; want 1000, usage", low.Data["threshold_cents"], low.Data["reason"])
 	}
 
 	call("POST", "/v1/credits/adjust", map[string]any{
-		"customer_id": customerID, "currency": "USD", "amount_cents": -500, "description": "the rest",
+		"customer_id": customerID, "currency": "USD", "amount_cents": -4900, "description": "all of it",
 	}).want(t, 201, "adjust to zero")
 	got = events.next("adjust to zero", domain.EventCreditBalanceDepleted)
 	checkEventResource(t, "credit.balance_depleted", got[domain.EventCreditBalanceDepleted], balance("USD"))

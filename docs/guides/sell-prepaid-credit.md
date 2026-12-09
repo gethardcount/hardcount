@@ -431,26 +431,33 @@ card.
 
 **The event:** `credit.balance_low`
 ([its message](../api/webhook-events.md#creditbalance_low)). Its
-`data.credit_balance` names the customer (`customer_id`), the `currency` and
-the `balance_cents` after the change, and `data.threshold_cents` is your
+`data.live_balance` is what the customer can still spend, in its
+`estimated_remaining_cents`. `data.credit_balance` names the customer
+(`customer_id`) and the `currency`, and `data.threshold_cents` is your
 threshold.
 
 - **The threshold** is **Settings → Invoicing → Credit low-balance alert**
   (`credit_balance_low_threshold_cents`). It is one number for the whole
   account, applied in each currency's own units, not one per customer.
-  With none set, the event is never sent. Home also lists the balances
-  below it, and the ones that ran out, under "needs attention".
-- **It fires once per crossing:** when one change takes a currency's balance
-  from at or above the threshold to below it. Further spending below the
-  threshold sends nothing more, until the balance is back at or above it.
-- **It follows the settled balance**, which changes when an invoice, a
-  grant, an adjustment or an expiry is written, not as usage arrives
-  ([why](../webhooks.md#the-credit-events-follow-the-settled-balance)).
-- `credit.balance_depleted` fires when a balance reaches zero or less, with
-  or without a threshold. After a low crossing whose top-up was not paid,
-  it is the next event that comes, so the handler below takes both.
-- **`data.reason` says why the balance fell:** `usage`, `expiry`,
-  `adjustment` or `refund`. Top up only on `usage`. `refund` is credit a
+  With none set, the event is never sent. Home lists the settled balances
+  below it, and the ones that ran out, under "needs attention", so its list
+  can differ from the customers the event warned about.
+- **It follows the live figure**: what the customer can still spend with
+  their usage not invoiced yet, in the currency they are invoiced in.
+  Hardcount checks it about once a minute
+  ([which balance each event follows](../webhooks.md#which-balance-each-credit-event-follows)).
+- **It fires once per crossing:** when a check finds the figure below the
+  threshold. Further spending below the threshold sends nothing more, until
+  a check finds the figure at or above it again. A top-up too small to reach
+  the threshold sends nothing.
+- `credit.balance_depleted` fires when a currency's settled balance reaches
+  zero or less, with or without a threshold: when an invoice draws the
+  credit, or credit expires, is deducted or is taken back. After a low warning whose top-up was not paid, it is
+  the next event that comes, so the handler below takes both.
+- **`data.reason` says why it fell:** `refund`, `usage`, `expiry` or
+  `adjustment`. On `credit.balance_low` it is `refund` when a refund took
+  credit back since the last check, and otherwise `usage` when the customer
+  sent usage. Top up only on `usage`. `refund` is credit a
   top-up bought, taken back because its money went back to the customer: a
   refund, or a dispute the bank won. Pausing the customer's key is right
   whatever the reason.
@@ -496,8 +503,8 @@ def on_webhook(raw: bytes, signature: str) -> int:
     cus, cur = data["credit_balance"]["customer_id"], data["credit_balance"]["currency"]
     enough = data.get("threshold_cents", 1)  # balance_depleted has no threshold: any credit is enough
     with locks[cus]:
-        balances = api("GET", f"/credits/balance/{cus}")[1]["data"]
-        if not any(b["currency"] == cur and b["balance_cents"] >= enough for b in balances):
+        live = api("GET", f"/credits/balance/{cus}/live")[1]["balances"]
+        if not any(b["currency"] == cur and b["estimated_remaining_cents"] >= enough for b in live):
             drafts = api("GET", f"/invoices?customer_id={cus}&status=draft")[1]["data"]
             topup = next((i for i in drafts if i["billing_reason"] == "topup" and i["currency"] == cur), None)
             if topup is None:
@@ -531,13 +538,16 @@ What it does, in order:
    `credit.balance_depleted`, and one whose `reason` is not `usage`. Keep
    `handled` and `linked` in your database, so a restart does not forget
    them.
-2. **Takes the customer's lock.** One change can send both events, and the
-   second must find the first's top-up. **With more than one worker or
+2. **Takes the customer's lock.** The two events can come close together,
+   and the second must find the first's top-up. **With more than one worker or
    process, use a lock in your database instead**: a lock in memory holds
    only within one process.
-3. **Reads the balance again.** If it is back at or above the threshold (or
-   above zero, for `credit.balance_depleted`), a payment already landed, and
-   it does nothing.
+3. **Reads what the customer can still spend**, from the live balance. If it
+   is back at or above the threshold (or above zero, for
+   `credit.balance_depleted`), a payment already landed, and it does
+   nothing. Read the live balance, not `GET /v1/credits/balance`: the
+   settled balance is usually still above the threshold when
+   `credit.balance_low` comes, so the handler would never top up.
 4. **Reuses an unpaid top-up** in the event's currency, so a second event
    never makes a second top-up, and a delivery after a crash between the
    create and the charge charges the top-up already made. Otherwise it

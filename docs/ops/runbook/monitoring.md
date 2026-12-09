@@ -115,7 +115,7 @@ Notes on three rows:
 - `hardcount_http_requests_in_flight`: requests this replica is answering now
 - `hardcount_leader_held{role}`: 1 while a replica holds the role's lease (a
   tick is running), else 0. Roles: `billing`, `webhook_outbox`,
-  `email_outbox`, `webhook_delivery`. A 1 that stays
+  `email_outbox`, `webhook_delivery`, `credit_warning`. A 1 that stays
   while `hardcount_leader_last_tick_age_seconds` grows is a tick still
   running: a long billing drain (`hardcount_billing_due_subscriptions`
   falling), or a tick stuck but still renewing.
