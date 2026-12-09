@@ -40,6 +40,10 @@ business name in **Settings → General**.
 | Bought credit | The credit a paid top-up adds to the customer's balance (`grant_kind` `commit` in the API). |
 | Withdraw | Void a top-up nobody paid. It granted nothing, and its link stops working. |
 
+Money a customer sends for credit, a bank transfer too, goes on a top-up:
+create one and record the payment on it. A grant (`POST /v1/credits/grant`)
+is for free credit only, and never carries tax.
+
 In the dashboard, **Sell credit** on the customer's page, or on the Credit
 page, makes the same top-up as step 1.
 
@@ -58,9 +62,9 @@ dashboard session".
 ## 1. Create the top-up
 
 An invoice with one line that carries `commit_granted_cents`, and nothing
-else, is a top-up. `unit_amount_cents` is what the customer pays, and
-`commit_granted_cents` is the credit they get. Here they pay $90 for $100 of
-credit: a $10 discount.
+else, is a top-up. `unit_amount_cents` is the price, before tax, and
+`commit_granted_cents` is the credit they get. Here the price is $90 for
+$100 of credit: a $10 discount.
 
 ```bash
 TOPUP=$(jq -n --arg cus "$CUSTOMER_ID" \
@@ -79,8 +83,12 @@ echo "$TOPUP" | jq -c '{id, status, billing_reason, invoice_number, amount_due_c
 `{"id":"hc_inv_dc2q1ejmajdrmuv09q60","status":"draft","billing_reason":"topup","invoice_number":"","amount_due_cents":9000,"due_at":null,"tax_amount_cents":0}`
 
 The top-up has no number and no due date: nothing is owed until it is paid.
-The purchase carries no tax, because the usage the credit pays for is taxed
-([tax on prepaid credit](../ai-pricing.md#tax-on-prepaid-credit)). Its line,
+Its tax is worked out now, on the $90, and added on top: on an account that
+charges 20% VAT, `amount_due_cents` is 10800 and `tax_amount_cents` 1800.
+The usage invoices the credit pays carry none
+([tax on prepaid credit](../ai-pricing.md#tax-on-prepaid-credit)). If the
+tax provider cannot answer, nothing is created: `422` names the customer's
+details to fix, and `503` means try again. Its line,
 read with `GET /v1/invoices/$TOPUP_ID`, shows `credit_valid_days` when the
 credit expires, and leaves it out when it never does.
 
@@ -205,21 +213,22 @@ payment in Stripe: the customer paid for an offer you withdrew.
 **The email** (step 2, send): the subject "Buy prepaid credit from Acme
 Cloud", then:
 
-> Acme Cloud sent you a link to buy USD 100.00 of prepaid credit for USD 90.00.
+> Acme Cloud sent you a link to buy USD 100.00 of prepaid credit for USD 108.00 (USD 90.00 plus USD 18.00 VAT).
 >
 > The credit is added to your account as soon as your payment goes through.
 > It is valid for 365 days after payment.
 >
 > This is not a bill: you pay only if you want the credit.
 
-and a **Buy credit** button. The validity sentence is "It never expires."
-when no validity is set.
+and a **Buy credit** button, here on an account that charges 20% VAT. With
+no tax, the first sentence ends "for USD 90.00.". The validity sentence is
+"It never expires." when no validity is set.
 
 **The payment page**, in each state:
 
 | State | What it shows |
 |---|---|
-| Unpaid | "Buy prepaid credit", then "You pay $90.00. You get $100.00 of credit, added to your account as soon as your payment goes through.", the validity sentence and a **Pay $90.00** button. No number, no amount due, no PDF. |
+| Unpaid | "Buy prepaid credit", then "You pay $108.00 ($90.00 plus $18.00 VAT). You get $100.00 of credit, added to your account as soon as your payment goes through.", a reverse-charge or exempt line when one applies, the validity sentence and a **Pay $108.00** button. Stripe's page names the line "Prepaid credit: 90.00 USD plus 18.00 USD VAT". No number, no amount due, no PDF. |
 | Paid | The invoice, with its number and "Paid", then "Credit added: $100.00", the validity sentence and its PDF. |
 | Withdrawn | "Offer withdrawn", then "This offer was withdrawn by Acme Cloud." No number and no PDF. |
 

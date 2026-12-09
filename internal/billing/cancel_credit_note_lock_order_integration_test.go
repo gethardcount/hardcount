@@ -4,14 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"slices"
-	"sync"
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/creditnote"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/subscription"
-	"github.com/gethardcount/hardcount/internal/tax"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
@@ -202,47 +200,18 @@ func TestCancel_ConcurrentCreditNoteOnThePeriodsInvoice_BothCommit(t *testing.T)
 	}
 }
 
-// probeTaxResolver serves the tenant's real tax provider, wrapped so that
-// each Calculate first runs probe.
-type probeTaxResolver struct {
-	inner *tax.Resolver
-	probe func()
-}
-
-func (p *probeTaxResolver) Resolve(ctx context.Context, ts domain.TenantSettings) (tax.Provider, error) {
-	prov, err := p.inner.Resolve(ctx, ts)
-	if err != nil {
-		return nil, err
-	}
-	return probedProvider{Provider: prov, probe: p.probe}, nil
-}
-
-type probedProvider struct {
-	tax.Provider
-	probe func()
-}
-
-func (p probedProvider) Calculate(ctx context.Context, req tax.Request) (*tax.Result, error) {
-	p.probe()
-	return p.Provider.Calculate(ctx, req)
-}
-
-// The final invoice's tax call is a network call for a Stripe Tax tenant. It
-// runs before the cancel takes the number row, so no invoice or credit note
-// of the tenant waits on it.
+// A cancel plans its final invoice before it takes the number row, so no
+// invoice or credit note of the tenant waits on its planning.
 //
 // Mutation: price the final invoice in writePlanned, after numbering it → the
-// tax call runs holding the number row.
-func TestCancel_TaxCallHoldsNoNumberRow(t *testing.T) {
+// planning runs holding the number row.
+func TestCancel_PlanningHoldsNoNumberRow(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	admin := testutil.AdminPool(t)
-	r := newUsageCancelRig(t, db, "P1-08 tax call holds no lock", cancelRigOpts{usageUnits: 3000})
+	r := newUsageCancelRig(t, db, "P1-08 planning holds no lock", cancelRigOpts{usageUnits: 3000})
 
-	var (
-		mu    sync.Mutex
-		probe []bool // whether the number row was free, at each tax call
-	)
-	probeFn := func() {
+	var free []bool // whether the number row was free, at each planning
+	probePlans(r.pricing, func(context.Context, int) {
 		tx, err := admin.BeginTx(r.ctx, nil)
 		if err != nil {
 			t.Errorf("probe: begin: %v", err)
@@ -250,21 +219,16 @@ func TestCancel_TaxCallHoldsNoNumberRow(t *testing.T) {
 		}
 		_, err = tx.ExecContext(r.ctx, `SELECT 1 FROM tenant_settings WHERE tenant_id = $1 FOR UPDATE NOWAIT`, r.tenantID)
 		_ = tx.Rollback() // the probe only asked for the lock; nothing to keep
-		mu.Lock()
-		probe = append(probe, err == nil)
-		mu.Unlock()
-	}
-	r.engine.SetTaxProviderResolver(&probeTaxResolver{inner: tax.NewResolver(nil), probe: probeFn})
+		free = append(free, err == nil)
+	})
 
 	r.cancelImmediately(t)
 
-	mu.Lock()
-	defer mu.Unlock()
-	if len(probe) != 1 {
-		t.Fatalf("tax calculations during the cancel = %d, want 1 (the final invoice's)", len(probe))
+	if len(free) != 1 {
+		t.Fatalf("plannings during the cancel = %d, want 1 (the final invoice's)", len(free))
 	}
-	if !probe[0] {
-		t.Error("during the final invoice's tax call the number row was held; want it free")
+	if !free[0] {
+		t.Error("while the final invoice was planned the number row was held; want it free")
 	}
 	if r.finalInvoice(t).TotalAmountCents != 3000 {
 		t.Error("the final invoice is not the 3000c of usage")

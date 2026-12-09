@@ -186,7 +186,7 @@ first:
 | `no_payment_method` | Collect when the customer has no card set up | Send the customer a setup link |
 | `no_amount_due` | Collect on an invoice with nothing due that it did not mark paid: credit covered it while the request ran, or a payment is processing | Send Collect again. If it answers the same, read the invoice. |
 | `amount_below_minimum` | The amount is below Stripe's smallest card charge | Void it, record an offline payment, or bill it later |
-| `paid_from_credit` | Collect on a usage invoice that credit does not cover. No card is charged for it: the credit applied stays applied, and what is left is taken from the customer's next credit purchase | Wait for that purchase, record a payment made another way, or void it |
+| `paid_from_credit` | Collect on a usage invoice that credit does not cover, or a payment recorded on one. Credit is the only thing that pays it: the credit applied stays applied, and what is left is taken from the customer's next credit purchase | Wait for that purchase, or void it. For money the customer sent, sell them a top-up whose credit is the amount due, priced so its total with tax is what they sent, and record the payment there |
 | `card_refused` | The bank refused the saved card for good | Ask the customer for a new card |
 | `invoice_not_sendable` | You asked to email a draft or voided invoice | Finalize it first, or do not send it |
 | `invoice_lines_changed` | The invoice changed while the request ran | Read it again, then retry |

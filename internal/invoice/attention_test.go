@@ -1493,7 +1493,8 @@ func TestClassifyDisputeLost_WithPaymentAnomaly(t *testing.T) {
 // while the note is not written and the payment's documents still have
 // room; record-loss writes it. When the bank returned more than the
 // documents had left, it says in money what the customer has back twice,
-// never a sum of earlier refunds.
+// never a sum of earlier refunds. A taxed top-up's notice says the tax
+// stays charged.
 func TestClassifyDisputeLost_OnATopup(t *testing.T) {
 	closedAt := time.Date(2026, 10, 3, 12, 0, 0, 0, time.UTC)
 	inv := domain.Invoice{
@@ -1509,6 +1510,7 @@ func TestClassifyDisputeLost_OnATopup(t *testing.T) {
 	lossNote := func(total, taken int64) domain.CreditNote {
 		return domain.CreditNote{ID: "cn_l", CreditNoteNumber: "CN-2", Status: domain.CreditNoteIssued, TotalCents: total, OutOfBandAmountCents: total, CommitRetiredCents: taken}
 	}
+	taxedRefund := domain.CreditNote{ID: "cn_r", CreditNoteNumber: "CN-1", Status: domain.CreditNoteIssued, TotalCents: 3000, TaxAmountCents: 500, RefundAmountCents: 3000, CommitRetiredCents: 2500}
 	room := func(c int64) *int64 { return &c }
 	twice := func(c int64) string { return "paid " + domain.FormatMoneyMinor(c, "USD") + " twice" }
 	for _, tc := range []struct {
@@ -1520,25 +1522,34 @@ func TestClassifyDisputeLost_OnATopup(t *testing.T) {
 		message  []string
 		detail   []string
 		never    []string
+		taxCents int64
 	}{
 		{"recorded", lost(9000, "USD", "cn_l"), []domain.CreditNote{lossNote(9000, 7000)}, nil, domain.AttentionSeverityWarning,
-			[]string{domain.FormatMoneyMinor(9000, "USD"), domain.FormatMoneyMinor(7000, "USD")}, []string{"CN-2", "du_lost_1", "paid outside Hardcount"}, []string{"twice", "/credits/grant"}},
+			[]string{domain.FormatMoneyMinor(9000, "USD"), domain.FormatMoneyMinor(7000, "USD")}, []string{"CN-2", "du_lost_1", "paid outside Hardcount"}, []string{"twice", "/credits/grant", "not reversed"}, 0},
+		{"recorded, taxed", lost(9000, "USD", "cn_l"), []domain.CreditNote{lossNote(9000, 7500)}, nil, domain.AttentionSeverityWarning,
+			nil, []string{"The note has no tax, so the " + domain.FormatMoneyMinor(1500, "USD") + " VAT on that payment was not reversed."}, nil, 1500},
+		{"recorded, taxed, after a refund", lost(9000, "USD", "cn_l"), []domain.CreditNote{taxedRefund, lossNote(4000, 3750)}, nil, domain.AttentionSeverityWarning,
+			nil, []string{"The note has no tax, so the " + domain.FormatMoneyMinor(1000, "USD") + " VAT on that payment was not reversed."}, nil, 1500},
 		{"recorded, after a refund", lost(9000, "USD", "cn_l"), []domain.CreditNote{refundNote, lossNote(4000, 4445)}, nil, domain.AttentionSeverityWarning,
-			[]string{domain.FormatMoneyMinor(4445, "USD"), twice(5000), "bill them again or write it off"}, []string{"CN-2"}, []string{"Earlier refunds"}},
+			[]string{domain.FormatMoneyMinor(4445, "USD"), twice(5000), "bill them again or write it off"}, []string{"CN-2"}, []string{"Earlier refunds"}, 0},
 		{"recorded, its note not read", lost(9000, "USD", "cn_l"), nil, nil, domain.AttentionSeverityWarning,
-			[]string{"recorded it"}, nil, []string{"not recorded"}},
+			[]string{"recorded it"}, nil, []string{"not recorded"}, 0},
 		{"nothing left to record", lost(9000, "USD", ""), nil, room(0), domain.AttentionSeverityWarning,
-			[]string{"nothing left to record", twice(9000)}, nil, []string{"Earlier refunds"}},
+			[]string{"nothing left to record", twice(9000)}, nil, []string{"Earlier refunds"}, 0},
 		{"in another currency", lost(9000, "EUR", ""), nil, nil, domain.AttentionSeverityWarning,
-			[]string{"no credit", "EUR"}, []string{"commit relief", "out_of_band_amount_cents", "the bank returned it"}, nil},
+			[]string{"no credit", "EUR"}, []string{"commit relief", "out_of_band_amount_cents", "the bank returned it"}, nil, 0},
 		{"not recorded yet", lost(9000, "USD", ""), nil, room(9000), domain.AttentionSeverityCritical,
 			[]string{domain.FormatMoneyMinor(9000, "USD"), "not recorded"},
 			[]string{"Hardcount could not read the customer's credit when the loss arrived. Record the loss to write its credit note and take back the unused credit."},
-			[]string{"twice", "POST", "/v1/"}},
+			[]string{"twice", "POST", "/v1/"}, 0},
 		{"not recorded yet, after a refund", lost(9000, "USD", ""), nil, room(4000), domain.AttentionSeverityCritical,
-			[]string{"not recorded", twice(5000)}, nil, nil},
+			[]string{"not recorded", twice(5000)}, nil, nil, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			inv := inv
+			if tc.taxCents > 0 {
+				inv.TaxAmountCents, inv.TaxName = tc.taxCents, "VAT"
+			}
 			att := classifyInvoiceAttention(inv, attentionContext{LostDispute: tc.dispute, TopupNotes: tc.notes, LossRoomCents: tc.room})
 			if att == nil || att.Reason != domain.AttentionReasonDisputeLost || att.Code != "payment.dispute_lost" || att.Severity != tc.severity {
 				t.Fatalf("attention %+v, want %s dispute_lost", att, tc.severity)

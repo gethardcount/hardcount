@@ -31,28 +31,20 @@ import (
 // customer's billing profile is saved) rebuilds the request from those stored
 // lines.
 //
-// It also leaves out each commit line (a line that buys prepaid credit,
-// IsCommitLine): buying credit is an advance payment, and the usage the
-// credit pays for is taxed on its own invoice (ADR-078 amendment). A commit
-// line is in no group, so it gets no provider result, and the caller marks
-// it untaxed. It never absorbs a negative line either.
+// A commit line (one that buys prepaid credit) is taxed like any other: the
+// purchase carries the tax (ADR-078's 2026-12-09 amendment). It never absorbs
+// a negative line, which no invoice with a commit line has.
 func collapseTaxRequestLines(lineItems []domain.InvoiceLineItem, defaultTaxCode string) (reqLines []tax.RequestLine, groups [][]int, err error) {
 	negatives := []int{}
-	hasCommit := false
 	for i := range lineItems {
-		if lineItems[i].IsCommitLine() {
-			hasCommit = true
-			continue
-		}
 		if lineItems[i].AmountCents < 0 {
 			negatives = append(negatives, i)
 		}
 	}
 
-	// Fast path, with no negative line and no commit line (every invoice
-	// except a stored ADR-048 proration pair and a prepaid credit purchase):
-	// one request line per item, in the same order.
-	if len(negatives) == 0 && !hasCommit {
+	// Fast path, with no negative line (every invoice except a stored ADR-048
+	// proration pair): one request line per item, in the same order.
+	if len(negatives) == 0 {
 		reqLines = make([]tax.RequestLine, len(lineItems))
 		groups = make([][]int, len(lineItems))
 		for i, li := range lineItems {
@@ -103,7 +95,7 @@ func collapseTaxRequestLines(lineItems []domain.InvoiceLineItem, defaultTaxCode 
 	}
 
 	for i, li := range lineItems {
-		if absorbed[i] || li.IsCommitLine() {
+		if absorbed[i] {
 			continue
 		}
 		group := append([]int{i}, absorberOf[i]...)
@@ -125,28 +117,6 @@ func collapseTaxRequestLines(lineItems []domain.InvoiceLineItem, defaultTaxCode 
 		groups = append(groups, group)
 	}
 	return reqLines, groups, nil
-}
-
-// stampUntaxedCommitLine marks a commit line (a line that buys prepaid
-// credit, which collapseTaxRequestLines left out of the request) as untaxed:
-// no tax, and the line total is its amount. reason is commitLineTaxReason's.
-func stampUntaxedCommitLine(li *domain.InvoiceLineItem, reason string) {
-	li.TaxRate = 0
-	li.TaxAmountCents = 0
-	li.TaxJurisdiction = ""
-	li.TaxabilityReason = reason
-	li.TotalAmountCents = li.AmountCents
-}
-
-// commitLineTaxReason is the tax_reason an untaxed commit line (a line that
-// buys prepaid credit) carries. An account on the none provider collects no
-// tax, so its invoices say nothing about tax on the line: no reason, so no
-// dashboard label and no PDF legend.
-func commitLineTaxReason(providerName string) string {
-	if providerName == "none" {
-		return ""
-	}
-	return domain.TaxReasonPrepaidCreditPurchase
 }
 
 // checkLineAmountsFit returns ErrAmountOverflow when the absolute values of
@@ -181,8 +151,8 @@ func addCentsSigned(a, b int64) (int64, bool) {
 // of the lines, not the stored header. An invoice without a commit line
 // keeps the subtotal it was given.
 //
-// Commit lines exist only on manual invoices, and an operator's lines always
-// hold what was entered (a tax write keeps their amounts; see
+// A commit line is on a top-up, or on a manual invoice an earlier version
+// made, and those lines always hold what was entered (a tax write keeps their amounts; see
 // keepEnteredAmounts), so their sum is what to tax from. The header can be
 // wrong. Commit lines were once taxed, and a tax-inclusive draft taxed then
 // stored a header with the commit line's tax taken out. Taxed from that

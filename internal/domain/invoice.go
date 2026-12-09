@@ -124,11 +124,14 @@ func (i Invoice) OperatorComposed() bool {
 
 // PaidFromCreditOnly reports whether the invoice is a usage invoice: it bills
 // a subscription's usage. It is the one kind credit pays (ADR-088's
-// 2026-12-09 amendment), and no card is charged for it: what credit does not
-// cover is taken from the customer's next credit purchase, so it stays queued
-// until credit settles it, a payment is recorded or it is voided. An
-// operator's invoice and a top-up are paid in money, never from credit.
-// Every place that applies credit, charges a card or offers to asks this.
+// 2026-12-09 amendment), and credit is the only thing that pays one still
+// being collected: no card is charged and no payment is recorded for it,
+// because the tax was charged when the credit was bought (ADR-078's
+// 2026-12-09 amendment). What credit does not cover is taken from the
+// customer's next credit purchase, so it stays queued until credit settles it
+// or it is voided. An operator's invoice and a top-up are paid in money,
+// never from credit. Every place that applies credit, charges a card, records
+// a payment or offers to asks this.
 func (i Invoice) PaidFromCreditOnly() bool {
 	return !i.OperatorComposed() && i.BillingReason != BillingReasonTopup
 }
@@ -587,12 +590,13 @@ type InvoiceLineItem struct {
 	TaxCode         string  `json:"tax_code,omitempty"`
 	// TaxabilityReason carries Stripe's structured reason (for example
 	// "standard_rated", "reverse_charge", "not_collecting",
-	// "customer_exempt", "product_exempt", "zero_rated"). On a
-	// prepaid-commit purchase line under the manual or Stripe Tax provider,
-	// it carries Hardcount's own TaxReasonPrepaidCreditPurchase. The
-	// dashboard shows a badge for non-trivial values, and the PDF adds a
-	// legend when a line is customer-exempt, product-exempt or a prepaid
-	// credit purchase. Otherwise it is empty for non-Stripe providers.
+	// "customer_exempt", "product_exempt", "zero_rated"), or one of
+	// Hardcount's own: TaxReasonPaidFromCredit on a usage line, and, on a
+	// top-up line stored before tax moved to the top-up,
+	// TaxReasonPrepaidCreditPurchase. The dashboard shows a badge for
+	// non-trivial values, and the PDF adds a legend when a line is
+	// customer-exempt, product-exempt, paid from credit or an untaxed credit
+	// purchase. Otherwise it is empty for non-Stripe providers.
 	TaxabilityReason string `json:"tax_reason,omitempty"`
 	TotalAmountCents int64  `json:"total_amount_cents"`
 	Currency         string `json:"currency"`
@@ -658,6 +662,20 @@ type TopupCredit struct {
 	ValidDays   *int
 }
 
+// TopupPay is what the customer pays for an unpaid top-up: the total, and the
+// tax in it with the tax's name, so its offer can say "$120.00 ($100.00 plus
+// $20.00 VAT)". TaxCents is 0 for a top-up with no tax.
+type TopupPay struct {
+	TotalCents int64
+	TaxCents   int64
+	TaxName    string
+}
+
+// TopupPayOf is what the customer pays for the unpaid top-up inv.
+func TopupPayOf(inv Invoice) TopupPay {
+	return TopupPay{TotalCents: inv.AmountDueCents, TaxCents: inv.TaxAmountCents, TaxName: inv.TaxName}
+}
+
 // TopupCreditOf reads a top-up's credit from its commit line; ok is false
 // when no line is one.
 func TopupCreditOf(items []InvoiceLineItem) (TopupCredit, bool) {
@@ -696,11 +714,27 @@ func CreditExpiryLine(expiresAt *time.Time, now time.Time, loc *time.Location) s
 	}
 }
 
-// TaxReasonPrepaidCreditPurchase is the tax_reason on a prepaid-commit
-// purchase line. The purchase is an advance payment: the line is left out of
-// the tax request and carries no tax, and the usage the credit pays for is
-// taxed when it is invoiced (ADR-078 amendment 2026-10-19).
+// TaxReasonPrepaidCreditPurchase is the tax_reason on a top-up line stored
+// while buying credit was untaxed and the usage it paid for was taxed
+// (ADR-078's 2026-10-19 amendment). Nothing writes it now; those lines keep
+// it, so their documents still explain the missing tax.
 const TaxReasonPrepaidCreditPurchase = "prepaid_credit_purchase"
+
+// TaxReasonPaidFromCredit is the tax_reason on a usage line: it carries no
+// tax because the credit that pays it was taxed when it was bought (ADR-078's
+// 2026-12-09 amendment). The PDF prints a legend that says so.
+const TaxReasonPaidFromCredit = "paid_from_prepaid_credit"
+
+// TopupTax is a top-up's line priced by the tax provider before the top-up
+// is stored: the line with its tax, the top-up's subtotal and tax facts, and
+// the tax_calculations row the answer was written to (empty when none was),
+// which the top-up's create links to it.
+type TopupTax struct {
+	Line          InvoiceLineItem
+	SubtotalCents int64
+	TaxFacts
+	CalculationRecordID string
+}
 
 // effectiveUnitAmountDecimal is the per-unit price in decimal cents, derived
 // from the line's amount and quantity (amount_cents / quantity). It is the

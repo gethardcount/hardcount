@@ -61,6 +61,8 @@ func TestOutboxMessage_EveryPayloadKeyIsClassified(t *testing.T) {
 		// facts, no link or token.
 		"credit_cents": true, "credit_valid_days": true, "credit_taken_back_cents": true,
 		"returned_by_bank": true,
+		// The tax in a top-up offer's amount: a fact, no link or token.
+		"tax_cents": true, "tax_name": true,
 		// Which payment-failed copy was sent: no link, no token.
 		"decline_ask": true,
 	}

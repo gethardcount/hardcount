@@ -251,7 +251,7 @@ func TestTopup_HistoryBeforePayment(t *testing.T) {
 		t.Fatalf("record the declined charge: %v", err)
 	}
 	if err := email.NewOutboxSender(email.NewOutboxStore(e.db)).SendTopupOffer(ctx, e.tenantID, id, "topup@topup.test", nil,
-		"Topup", 9000, domain.TopupCredit{CreditCents: 10000}, "USD", "hc_pinv_topup_history"); err != nil {
+		"Topup", domain.TopupPay{TotalCents: 9000}, domain.TopupCredit{CreditCents: 10000}, "USD", "hc_pinv_topup_history"); err != nil {
 		t.Fatalf("queue the top-up's link: %v", err)
 	}
 

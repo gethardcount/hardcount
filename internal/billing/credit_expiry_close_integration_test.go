@@ -2,10 +2,8 @@ package billing_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,9 +22,8 @@ import (
 // ADR-071 §2 (amended 2026-10-19), end to end: a period's invoice draws on the
 // credit grants that were live when the period ended, however late it is
 // built or collected, and the expiry sweep does not retire such a grant
-// first. The real triggers are a close that fails on billing day and waits on
-// the ADR-119 retry ladder, and a close whose Stripe Tax call failed so its
-// invoice is finalized hours later (#653).
+// first. The real trigger is a close that fails on billing day and waits on
+// the ADR-119 retry ladder (#653).
 
 // perInvoiceCharger records the amount of every charge, per invoice, and
 // reports success. A charge is what the card pays after credit.
@@ -53,7 +50,7 @@ func (c *perInvoiceCharger) charges(invoiceID string) []int64 {
 
 // gapInvoices runs beforeClaim when the collector claims an invoice: after
 // the close has committed and before the credit draw. That gap is where a
-// slow post-commit step (CommitTax is a Stripe call) leaves room for a sweep.
+// slow post-commit step leaves room for a sweep.
 type gapInvoices struct {
 	*hookedInvoices
 	beforeClaim func(invoiceID string)
@@ -64,27 +61,6 @@ func (g *gapInvoices) ClaimAutoCharge(ctx context.Context, tenantID, id string) 
 		g.beforeClaim(id)
 	}
 	return g.hookedInvoices.ClaimAutoCharge(ctx, tenantID, id)
-}
-
-// fixedTaxResolver resolves every tenant to one provider.
-type fixedTaxResolver struct{ p tax.Provider }
-
-func (r fixedTaxResolver) Resolve(context.Context, domain.TenantSettings) (tax.Provider, error) {
-	return r.p, nil
-}
-
-// outageTax fails every calculation while down, as Stripe Tax does in an
-// outage, and computes no tax once it is back.
-type outageTax struct {
-	tax.Provider
-	down atomic.Bool
-}
-
-func (p *outageTax) Calculate(ctx context.Context, req tax.Request) (*tax.Result, error) {
-	if p.down.Load() {
-		return nil, errors.New("tax provider unavailable (test)")
-	}
-	return p.Provider.Calculate(ctx, req)
 }
 
 // expiryEnv is the billing-failure fixture (a real engine on a fake clock at
@@ -99,7 +75,7 @@ type expiryEnv struct {
 	eng     *billing.Engine
 }
 
-func newExpiryEnv(t *testing.T, name string, taxProvider tax.Provider) *expiryEnv {
+func newExpiryEnv(t *testing.T, name string) *expiryEnv {
 	t.Helper()
 	env := newBillFailureEnv(t, name)
 	x := &expiryEnv{
@@ -108,17 +84,13 @@ func newExpiryEnv(t *testing.T, name string, taxProvider tax.Provider) *expiryEn
 		charger:        &perInvoiceCharger{},
 		gap:            &gapInvoices{hookedInvoices: env.invs},
 	}
-	var resolver billing.TaxProviderResolver = tax.NewResolver(nil)
-	if taxProvider != nil {
-		resolver = fixedTaxResolver{taxProvider}
-	}
 	e := billing.NewEngine(
 		&subStoreAdapter{env.subs}, &usageStoreAdapter{usage.NewPostgresStore(env.db)},
 		env.pricing, x.gap, x.credits, tenant.NewSettingsStore(env.db),
 		testPaymentSetupsReady{}, x.charger, env.clock,
 	)
 	e.SetIntervalReader(env.subs)
-	e.SetTaxProviderResolver(resolver)
+	e.SetTaxProviderResolver(tax.NewResolver(nil))
 	e.SetStripeReadiness(testStripeConnected{})
 	e.SetInvoiceEmailer(&testInvoiceEmailer{})
 	x.eng = e
@@ -257,7 +229,7 @@ func TestFailedClose_ThenSuccess_DrawsTheGrantLiveAtThePeriodEnd(t *testing.T) {
 		{name: "grant expires at the period end"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			x := newExpiryEnv(t, "Expiry Failed Close "+tc.name, nil)
+			x := newExpiryEnv(t, "Expiry Failed Close "+tc.name)
 			sub := x.dueSub(t, "sub-failed-close", x.planBad, x.periodEnd)
 			grant := x.backdatedGrant(t, sub.CustomerID, 3000, x.periodEnd.Add(tc.expiry))
 
@@ -314,7 +286,7 @@ func TestFailedClose_ThenSuccess_DrawsTheGrantLiveAtThePeriodEnd(t *testing.T) {
 // Fails before the fix: the sweep drew nothing, and $50.00 was left each.
 // Mutation: pass `at` instead of issued_at to the drain.
 func TestSweepCollect_CycleInvoiceDrawsCreditLiveAtIssuedAt(t *testing.T) {
-	x := newExpiryEnv(t, "Expiry Sweep Collect", nil)
+	x := newExpiryEnv(t, "Expiry Sweep Collect")
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	x.clock.Set(now)
 	expires := now.Add(-time.Hour)
@@ -372,60 +344,6 @@ func TestSweepCollect_CycleInvoiceDrawsCreditLiveAtIssuedAt(t *testing.T) {
 	}
 }
 
-// TestTaxDeferredClose_RetryTaxLater_DrawsTheGrant (#653): billing day, and
-// Stripe Tax is down, so the close commits the period's invoice as a draft
-// and moves the subscription to the next period. The grant expires six hours
-// later and the sweep runs. Tax comes back, the tax retry finalizes the draft
-// and queues it (nothing nudges collection), and the sweep runs again: an
-// operator's Retry tax can land after a tick's collection step and before
-// its expiry step. A day after the period ended, the collection sweep draws
-// the grant.
-//
-// Fails before the fix. Needs both halves: the hold (the draft, then the
-// queued invoice) and the draw at issued_at; remove either and $49.00 is
-// left due.
-func TestTaxDeferredClose_RetryTaxLater_DrawsTheGrant(t *testing.T) {
-	taxp := &outageTax{Provider: tax.NewNoneProvider()}
-	taxp.down.Store(true)
-	x := newExpiryEnv(t, "Expiry Tax Deferred Close", taxp)
-	sub := x.dueSub(t, "sub-tax-deferred", x.planOK, x.periodEnd)
-	grant := x.backdatedGrant(t, sub.CustomerID, 3000, x.periodEnd.Add(6*time.Hour))
-
-	if n, errs := x.eng.RunCycle(x.ctx, 50, nil); n != 1 || len(errs) > 0 {
-		t.Fatalf("close: generated=%d errs=%v, want 1 invoice", n, errs)
-	}
-	draft := x.periodInvoice(t, sub.ID)
-	if draft.Status != domain.InvoiceDraft || draft.TaxStatus != domain.InvoiceTaxPending {
-		t.Fatalf("setup: invoice status/tax = %s/%s, want draft/pending", draft.Status, draft.TaxStatus)
-	}
-	x.expire(t)
-	if got := x.consumed(t, grant); got != 0 {
-		t.Fatalf("grant consumed=%d while the period's draft waits for tax, want 0", got)
-	}
-
-	taxp.down.Store(false)
-	invSvc := invoice.NewService(x.invoices, x.clock, tenant.NewSettingsStore(x.db))
-	invSvc.SetTaxRetrier(x.eng)
-	fin, err := invSvc.RetryTax(x.ctx, x.tenantID, draft.ID)
-	if err != nil || fin.Status != domain.InvoiceFinalized || !fin.AutoChargePending {
-		t.Fatalf("retry tax: status=%s queued=%v err=%v, want finalized and queued", fin.Status, fin.AutoChargePending, err)
-	}
-	x.expire(t)
-	if got := x.consumed(t, grant); got != 0 {
-		t.Fatalf("grant consumed=%d while the finalized invoice waits for collection, want 0", got)
-	}
-
-	x.clock.Advance(24 * time.Hour)
-	if _, errs := x.eng.RetryPendingCharges(x.ctx, 50, nil); len(errs) > 0 {
-		t.Fatalf("collection sweep: %v", errs)
-	}
-	inv := x.invoiceByID(t, draft.ID)
-	if inv.CreditsAppliedCents != 3000 {
-		t.Errorf("credits applied = %d, want 3000 (the grant was live at the period end)", inv.CreditsAppliedCents)
-	}
-	x.leftDue(t, "the period invoice", inv, 1900)
-}
-
 // TestExpiryVsCloseCollect_NoGapInTheHandoff: the expiry sweep runs while a
 // due period is closed and collected, at every point of the hand-off: freely
 // concurrent, inside the close transaction (before it commits), and after the
@@ -436,7 +354,7 @@ func TestTaxDeferredClose_RetryTaxLater_DrawsTheGrant(t *testing.T) {
 // a sweep between the close commit and the draw then retires the grant and
 // the whole amount is left due.
 func TestExpiryVsCloseCollect_NoGapInTheHandoff(t *testing.T) {
-	x := newExpiryEnv(t, "Expiry Close Handoff", nil)
+	x := newExpiryEnv(t, "Expiry Close Handoff")
 	const total = int64(4900)
 	modes := []string{"concurrent", "inside the close", "between the close and the draw"}
 	for round := 0; round < 6; round++ {
@@ -520,7 +438,7 @@ func TestExpiryVsCloseCollect_NoGapInTheHandoff(t *testing.T) {
 // (`expires_at > issued_at`) were both strict, so the sweep retired the grant
 // and $49.00 was left due.
 func TestCycleClose_GrantValidThroughTheLastDay_PaysThePeriodInvoice(t *testing.T) {
-	x := newExpiryEnv(t, "Expiry Valid Through", nil)
+	x := newExpiryEnv(t, "Expiry Valid Through")
 	ny, err := time.LoadLocation("America/New_York")
 	if err != nil {
 		t.Fatalf("load zone: %v", err)

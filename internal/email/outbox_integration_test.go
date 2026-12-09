@@ -444,10 +444,10 @@ func (f *fakeDeliverer) SendInvoice(_ context.Context, tenantID, to string, cc [
 	f.lastPublicToken = publicToken
 	return nil
 }
-func (f *fakeDeliverer) SendTopupOffer(_ context.Context, tenantID, to string, cc []string, name string, pay int64, _ domain.TopupCredit, cur, publicToken string) error {
+func (f *fakeDeliverer) SendTopupOffer(_ context.Context, tenantID, to string, cc []string, name string, pay domain.TopupPay, _ domain.TopupCredit, cur, publicToken string) error {
 	f.calls++
 	f.lastType, f.lastTenant, f.lastTo, f.lastName = email.TypeTopupOffer, tenantID, to, name
-	f.lastAmount, f.lastCurrency = pay, cur
+	f.lastAmount, f.lastCurrency = pay.TotalCents, cur
 	f.lastCc = cc
 	f.lastPublicToken = publicToken
 	return nil

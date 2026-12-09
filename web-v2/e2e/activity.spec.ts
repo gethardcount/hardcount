@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import { apiListAll } from './fixtures/api'
-import { billedCustomer, type Customer } from './fixtures/seed'
+import { openHandMadeInvoice, type Customer } from './fixtures/seed'
 
 // Screenshots of the activity cards, for a person to compare before and after
 // a change to activity lines (ADR-128). They are not a pass/fail check: the
@@ -62,11 +62,12 @@ async function shootCard(page: Page, target: Locator, name: string) {
   await atEachWidth(page, name, file => target.screenshot({ path: file, animations: 'disabled' }))
 }
 
-test('activity shots: an unpaid final invoice through emails and an offline payment (invoice, Sent emails)', async ({ page }) => {
-  // A cancel invoices the usage so far, with no card on file.
-  const billed = await billedCustomer()
-  const customer = billed.customer as Person
-  const invoice = billed.invoice
+test('activity shots: an unpaid invoice through emails and an offline payment (invoice, Sent emails)', async ({ page }) => {
+  // An invoice Acme made by hand, with no card on file. A usage invoice
+  // takes no recorded payment: only credit pays it.
+  const made = await openHandMadeInvoice()
+  const customer = made.customer as Person
+  const invoice = made.invoice
 
   await asPerson(page, 'POST', `/invoices/${invoice.id}/send`, { email: customer.email })
   // Before the payment: an email still queued when the invoice is paid is

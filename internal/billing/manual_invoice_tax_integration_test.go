@@ -67,7 +67,7 @@ func TestManualInvoice_TaxComputedAtFinalize(t *testing.T) {
 	engine := billing.NewEngine(
 		&subStoreAdapter{subStore},
 		&usageStoreAdapter{usageStore},
-		&pricingStoreAdapter{pricingStore},
+		&pricingStoreAdapter{store: pricingStore},
 		&invoiceStoreAdapter{invoiceStore},
 		nil, settingsStore, testPaymentSetupsNoPM{}, testChargerSentinel{}, clock.Real(),
 	)
@@ -189,7 +189,7 @@ func TestManualInvoice_TaxInclusive_TotalEqualsGross(t *testing.T) {
 	engine := billing.NewEngine(
 		&subStoreAdapter{subStore},
 		&usageStoreAdapter{usageStore},
-		&pricingStoreAdapter{pricingStore},
+		&pricingStoreAdapter{store: pricingStore},
 		&invoiceStoreAdapter{invoiceStore},
 		nil, settingsStore, testPaymentSetupsNoPM{}, testChargerSentinel{}, clock.Real(),
 	)

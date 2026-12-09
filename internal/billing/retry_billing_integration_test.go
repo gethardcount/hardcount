@@ -375,7 +375,7 @@ func TestRetryBilling_RunBillsDuringTheRetrysAttempt(t *testing.T) {
 	a := r.dueSub(t, "sub-a", r.planBad, r.periodEnd)
 	r.park(t, a.ID)
 
-	winner := r.newEngine(&subStoreAdapter{r.subs}, &pricingStoreAdapter{pricing.NewPostgresStore(r.db)})
+	winner := r.newEngine(&subStoreAdapter{r.subs}, &pricingStoreAdapter{store: pricing.NewPostgresStore(r.db)})
 	var once sync.Once
 	r.pricing.onBad = func() {
 		once.Do(func() {

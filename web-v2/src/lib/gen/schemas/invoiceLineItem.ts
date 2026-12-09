@@ -61,11 +61,13 @@ export interface InvoiceLineItem {
      * Why the line was taxed as it was, in Stripe Tax's words
      * (`standard_rated`, `reverse_charge`, `not_collecting`,
      * `customer_exempt`, `product_exempt`, `zero_rated` and others).
-     * `prepaid_credit_purchase` is Hardcount's own value, on a prepaid
-     * commit purchase line under the manual or Stripe Tax provider:
-     * the line is not taxed, and the usage the credit pays for is
-     * taxed when invoiced. Otherwise absent for providers other than
-     * Stripe Tax.
+     * Two values are Hardcount's own. `paid_from_prepaid_credit` is on
+     * a usage invoice's line under the manual or Stripe Tax provider:
+     * the line carries no tax, because the credit that pays it was
+     * taxed when it was bought. `prepaid_credit_purchase` is on a
+     * prepaid credit purchase line made by v0.12.0 or earlier, which
+     * was not taxed. Otherwise absent for providers other than Stripe
+     * Tax.
      */
   tax_reason?: string;
   /** The line's amount plus its tax, in the currency's minor unit (cents for USD). */

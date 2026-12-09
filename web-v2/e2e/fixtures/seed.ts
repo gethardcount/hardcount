@@ -99,6 +99,21 @@ export async function billedCustomer(creditCents = 0) {
   return { plan, customer, subscription, invoice: invoice.invoice }
 }
 
+// A customer with one open invoice Acme made by hand: a $49.00 setup fee,
+// finalized. It takes a recorded payment. A usage invoice still being
+// collected does not: only credit pays it.
+export async function openHandMadeInvoice() {
+  const customer = await createCustomer()
+  const draft = await api<Invoice>('POST', '/invoices', {
+    customer_id: customer.id,
+    currency: 'USD',
+    line_items: [{ description: 'E2E setup fee', line_type: 'add_on', quantity: 1, unit_amount_cents: 4900 }],
+  })
+  await api('POST', `/invoices/${draft.id}/finalize`)
+  const invoice = await api<{ invoice: Invoice }>('GET', `/invoices/${draft.id}`)
+  return { customer, invoice: invoice.invoice }
+}
+
 // Everything the page smoke test needs so that no page renders empty: a billed
 // customer on a plan again, a meter, a webhook endpoint, and a credit
 // grant to another customer. The billed customer holds no credit, so its open

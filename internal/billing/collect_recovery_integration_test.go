@@ -92,7 +92,7 @@ func newCollectHarness(t *testing.T) collectHarness {
 	newEng := func(ps billing.PaymentReadiness, ch billing.InvoiceCharger) *billing.Engine {
 		e := billing.NewEngine(
 			&subStoreAdapter{subStore}, &usageStoreAdapter{usage.NewPostgresStore(db)},
-			&pricingStoreAdapter{pricing.NewPostgresStore(db)}, &invoiceStoreAdapter{invoiceStore},
+			&pricingStoreAdapter{store: pricing.NewPostgresStore(db)}, &invoiceStoreAdapter{invoiceStore},
 			nil, tenant.NewSettingsStore(db), ps, ch, clk,
 		)
 		e.SetTaxProviderResolver(tax.NewResolver(nil))

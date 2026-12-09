@@ -39,7 +39,7 @@ import { useGetInvoice, useListInvoiceStripeRefunds } from '@/lib/gen/queries.ge
 import type { Invoice } from '@/lib/gen/schemas/invoice'
 import type { InvoiceLineItem as LineItem } from '@/lib/gen/schemas/invoiceLineItem'
 import { applyApiError, showApiError } from '@/lib/formErrors'
-import { taxReasonLabel } from '@/lib/taxReasons'
+import { ownReasonLegends, taxReasonLabel } from '@/lib/taxReasons'
 import { DueBadge } from '@/components/DueBadge'
 import { invoiceStatus } from '@/lib/statusLabels'
 import { StatusBadge } from '@/components/StatusBadge'
@@ -585,12 +585,17 @@ export default function InvoiceDetailPage() {
   // Void and Record payment are the exits of a card charge Stripe has not
   // answered; their confirms say that a payment Stripe takes after all is
   // flagged to refund (UnclearChargeWarning).
+  const ownLegends = ownReasonLegends(lineItems.map(l => l.tax_reason))
   const unclearCharge = hasUnclearCharge(invoice)
   // Record payment also serves an invoice written off on v0.12.0 or earlier
-  // (ADR-110: money that already arrived is recorded).
-  const showRecordOffline = invoiceCanCollect(invoice) || invoice.status === 'uncollectible' ||
-    (unclearCharge && invoice.status === 'finalized')
-  const showRetryTax = invoice.status === 'draft' && !!invoice.tax_calculation_id && !invoice.tax_transaction_id
+  // (ADR-110: money that already arrived is recorded). Never on a usage
+  // invoice still being collected: credit is the only thing that pays it, so
+  // the server refuses (money the customer sent goes on a top-up).
+  const showRecordOffline = invoice.status === 'uncollectible' ||
+    (!paidFromCredit(invoice) && (invoiceCanCollect(invoice) || (unclearCharge && invoice.status === 'finalized')))
+  // Never on a top-up: its tax is set when it is created (the server refuses).
+  const showRetryTax = invoice.status === 'draft' && invoice.billing_reason !== 'topup' &&
+    !!invoice.tax_calculation_id && !invoice.tax_transaction_id
   // Hidden on a draft (not issued yet) and a voided invoice (cancelled), and
   // while the payment is unresolved: the server refuses all three, because
   // the email asks the customer to pay (and while the payment is unresolved
@@ -1479,7 +1484,7 @@ export default function InvoiceDetailPage() {
           )}
 
           {/* Tax treatment legend — shown when invoice carries a non-standard tax disposition */}
-          {(invoice.tax_reverse_charge || invoice.tax_exempt_reason) && (
+          {(invoice.tax_reverse_charge || invoice.tax_exempt_reason || ownLegends.length > 0) && (
             <div className="mt-6 pt-4 border-t border-dashed border-border space-y-1.5 text-xs text-muted-foreground">
               {invoice.tax_reverse_charge && (
                 <p><span className="font-medium text-foreground">Reverse charge</span> — no tax on this invoice; the business customer pays the VAT/GST themselves.</p>
@@ -1487,6 +1492,7 @@ export default function InvoiceDetailPage() {
               {invoice.tax_exempt_reason && !invoice.tax_reverse_charge && (
                 <p><span className="font-medium text-foreground">Tax-exempt</span> — {invoice.tax_exempt_reason}</p>
               )}
+              {ownLegends.map(legend => <p key={legend}>{legend}</p>)}
             </div>
           )}
 

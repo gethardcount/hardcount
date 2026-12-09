@@ -37,7 +37,7 @@ type DispatcherConfig struct {
 // the Sender resolve against the correct tenant_settings row.
 type EmailDeliverer interface {
 	SendInvoice(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber string, totalCents int64, currency string, pdfBytes []byte, publicToken string, writtenOff, paidFromCredit, belowMinimum bool) error
-	SendTopupOffer(ctx context.Context, tenantID, to string, cc []string, customerName string, payCents int64, credit domain.TopupCredit, currency, publicToken string) error
+	SendTopupOffer(ctx context.Context, tenantID, to string, cc []string, customerName string, pay domain.TopupPay, credit domain.TopupCredit, currency, publicToken string) error
 	SendPaymentReceipt(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber string, amountCents int64, currency, publicToken string, credit *domain.TopupCredit) error
 	SendPaymentFailed(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber, reason, publicToken string, ask domain.DeclineAsk) error
 	SendCreditNote(ctx context.Context, tenantID, to string, cc []string, customerName, creditNoteNumber, invoiceNumber string, amountCents, creditTakenBackCents int64, returnedByBank bool, currency string, pdfBytes []byte) error
@@ -195,8 +195,8 @@ func (d *Dispatcher) handle(ctx context.Context, row OutboxRow) error {
 		return d.sender.SendInvoice(ctx, row.TenantID, msg.To, msg.Cc, msg.CustomerName, msg.InvoiceNumber,
 			msg.AmountCents, msg.Currency, msg.PDF, msg.PublicToken, msg.InvoiceWrittenOff, msg.InvoicePaidFromCredit, msg.InvoiceBelowMinimum)
 	case TypeTopupOffer:
-		return d.sender.SendTopupOffer(ctx, row.TenantID, msg.To, msg.Cc, msg.CustomerName, msg.AmountCents,
-			domain.TopupCredit{CreditCents: msg.CreditCents, ValidDays: msg.CreditValidDays}, msg.Currency, msg.PublicToken)
+		return d.sender.SendTopupOffer(ctx, row.TenantID, msg.To, msg.Cc, msg.CustomerName,
+			domain.TopupPay{TotalCents: msg.AmountCents, TaxCents: msg.TaxCents, TaxName: msg.TaxName}, domain.TopupCredit{CreditCents: msg.CreditCents, ValidDays: msg.CreditValidDays}, msg.Currency, msg.PublicToken)
 	case TypePaymentReceipt:
 		return d.sender.SendPaymentReceipt(ctx, row.TenantID, msg.To, msg.Cc, msg.CustomerName, msg.InvoiceNumber,
 			msg.AmountCents, msg.Currency, msg.PublicToken, msg.topupCredit())

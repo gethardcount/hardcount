@@ -38,12 +38,12 @@ function readAmount(text: string): number | string {
   return cents
 }
 
-// discountLine says, in one line, when the credit differs from the price:
-// the discount case, or the rarer one where the customer pays more than they
-// get. Null when the two are equal.
+// discountLine says, in one line, when the credit differs from the price
+// before tax: the discount case, or the rarer one where the price is more
+// than the credit. Null when the two are equal.
 export function discountLine(payCents: number, creditCents: number, money: (cents: number) => string): string | null {
-  if (creditCents > payCents) return `They get ${money(creditCents - payCents)} more credit than they pay.`
-  if (creditCents < payCents) return `They pay ${money(payCents - creditCents)} more than the credit they get.`
+  if (creditCents > payCents) return `They get ${money(creditCents - payCents)} more credit than the price.`
+  if (creditCents < payCents) return `The price is ${money(payCents - creditCents)} more than the credit they get.`
   return null
 }
 

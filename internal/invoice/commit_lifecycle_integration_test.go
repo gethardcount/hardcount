@@ -51,6 +51,7 @@ func newCommitHarness(t *testing.T, name string) (*commitHarness, context.Contex
 	invStore.SetCommitFunder(creditSvc)
 	invStore.SetInvoiceNumberer(settings)
 	invSvc := invoice.NewService(invStore, nil, settings)
+	invSvc.SetTopupTaxer(testutil.UntaxedTopups{})
 	invSvc.SetCreditReverser(creditSvc)
 
 	return &commitHarness{

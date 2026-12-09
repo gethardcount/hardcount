@@ -737,8 +737,9 @@ func classifyChargeHeld() *domain.Attention {
 // classifyPaidFromCredit is the notice on a usage invoice that credit does not
 // cover yet (PaidFromCreditOnly). Info, with no action: nothing is failing and
 // nothing waits on the operator. Each billing run applies the customer's
-// credit, so their next credit purchase settles it. Record a payment and
-// Void stay in the page's menu for one settled another way.
+// credit, so their next credit purchase settles it. Credit is the only thing
+// that pays it: money the customer sent is recorded on a top-up, whose credit
+// then pays it. Void stays in the page's menu.
 func classifyPaidFromCredit(inv domain.Invoice) *domain.Attention {
 	since := inv.UpdatedAt
 	return &domain.Attention{
@@ -747,7 +748,7 @@ func classifyPaidFromCredit(inv domain.Invoice) *domain.Attention {
 		Code:     "payment." + domain.PaidFromCreditCode,
 		Message:  "Paid from the customer's prepaid credit: the amount due is taken from their next credit purchase.",
 		Detail: "No card is charged for a usage invoice. Each billing run applies the customer's credit to it, and it is marked paid once credit covers it. " +
-			"Until then, the amount due counts against their credit. If they paid another way, record the payment from the ⋯ menu.",
+			"Until then, the amount due counts against their credit. If they sent money for it, sell them a top-up whose credit is the amount due, priced so its total with tax is what they sent, and record the payment there: its credit pays this invoice.",
 		DocURL: docURL(domain.PaidFromCreditCode),
 		Since:  &since,
 		DueBy:  inv.DueAt,
@@ -1006,6 +1007,27 @@ func classifyDisputeLost(inv domain.Invoice, d domain.InvoiceDispute, atc attent
 	}
 }
 
+// lossTaxNotReversed says how much of the tax a lost top-up's payment
+// carried stays charged: the loss's credit note (lossID) has no tax, as with
+// Stripe's own disputes. Tax an earlier issued note reversed is left out.
+// Empty when none is left, as on an untaxed top-up.
+func lossTaxNotReversed(inv domain.Invoice, notes []domain.CreditNote, lossID string) string {
+	left := inv.TaxAmountCents
+	for _, n := range notes {
+		if n.ID != lossID {
+			left -= n.TaxAmountCents
+		}
+	}
+	if left <= 0 {
+		return ""
+	}
+	name := inv.TaxName
+	if name == "" {
+		name = "tax"
+	}
+	return " The note has no tax, so the " + domain.FormatMoneyMinor(left, inv.Currency) + " " + name + " on that payment was not reversed."
+}
+
 // classifyTopupDisputeLost is the lost notice on a top-up's own payment,
 // whose loss Hardcount records as a credit note that takes the credit back
 // (domain.InvoiceDispute.LossTakesCredit). The loss is recorded when the
@@ -1055,7 +1077,7 @@ func classifyTopupDisputeLost(inv domain.Invoice, d domain.InvoiceDispute, atc a
 		}
 		att.Message = took + ".\n" + taken + twice(d.AmountCents-loss.TotalCents)
 		att.Detail = detail + " Credit note " + loss.CreditNoteNumber + " records " + money(loss.TotalCents) +
-			" as returned by the customer's bank. " + lateDisputeWin
+			" as returned by the customer's bank." + lossTaxNotReversed(inv, atc.TopupNotes, loss.ID) + " " + lateDisputeWin
 	case atc.LossRoomCents != nil && *atc.LossRoomCents <= 0:
 		att.Message = took + ".\nThe payment had nothing left to record." + twice(d.AmountCents)
 		att.Detail = detail + " The payment's credit notes and refunds already returned all of it, so Hardcount wrote no note for the loss."

@@ -1374,34 +1374,35 @@ func TestRunCycle_OneSubFailsOthersContinue(t *testing.T) {
 	}
 }
 
-// TestRunCycle_TaxProviderErrorDefersInvoice asserts end-to-end that a tax
-// provider failure during RunCycle produces a draft invoice with
-// tax_status=pending rather than a finalized invoice with wrong tax.
-// Finalize is guarded downstream; the retry worker is responsible for
-// completing the calculation and transitioning draft → finalized.
-func TestRunCycle_TaxProviderErrorDefersInvoice(t *testing.T) {
-	engine, _, _, _, invoices := setupEngine()
-	engine.SetTaxProviderResolver(stubResolver(&stubProvider{err: fmt.Errorf("stripe down")}))
+// manualTaxSettings is mockSettings on an account that charges tax.
+type manualTaxSettings struct{ mockSettings }
 
-	count, runErrs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil)
-	if len(runErrs) > 0 {
-		t.Fatalf("unexpected errors: %v", runErrs)
+func (*manualTaxSettings) Get(_ context.Context, _ string) (domain.TenantSettings, error) {
+	return domain.TenantSettings{NetPaymentTerms: 30, Timezone: "UTC", TaxProvider: "manual", TaxRate: 20}, nil
+}
+
+// A usage invoice carries no tax and asks no provider, even on an account
+// that charges tax: the credit that pays it was taxed when it was bought.
+// Each line says why, for the PDF's legend.
+func TestRunCycle_UsageInvoiceCarriesNoTax(t *testing.T) {
+	engine, _, _, _, invoices := setupEngine()
+	engine.settings = &manualTaxSettings{}
+	engine.SetTaxProviderResolver(stubResolver(&stubProvider{err: fmt.Errorf("the provider must not be asked")}))
+
+	if _, runErrs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil); len(runErrs) > 0 {
+		t.Fatalf("RunCycle: %v", runErrs)
 	}
-	if count != 1 {
-		t.Fatalf("got %d invoices, want 1", count)
+	if len(invoices.invoices) != 1 {
+		t.Fatalf("invoices: got %d, want 1", len(invoices.invoices))
 	}
 	inv := invoices.invoices[0]
-	if inv.TaxAmountCents != 0 {
-		t.Errorf("got tax %d, want 0 when calculation deferred", inv.TaxAmountCents)
+	if inv.Status != domain.InvoiceFinalized || inv.TaxStatus != domain.InvoiceTaxOK || inv.TaxAmountCents != 0 || inv.TotalAmountCents != inv.SubtotalCents {
+		t.Errorf("status/tax status/tax/total = %s/%s/%d/%d, want finalized/ok/0/%d", inv.Status, inv.TaxStatus, inv.TaxAmountCents, inv.TotalAmountCents, inv.SubtotalCents)
 	}
-	if inv.Status != domain.InvoiceDraft {
-		t.Errorf("deferred invoice must stay in draft, got status %q", inv.Status)
-	}
-	if inv.TaxStatus != domain.InvoiceTaxPending {
-		t.Errorf("tax_status = %q, want pending", inv.TaxStatus)
-	}
-	if inv.TaxPendingReason == "" {
-		t.Error("tax_pending_reason should capture the provider error")
+	for _, li := range invoices.lineItems {
+		if li.TaxAmountCents != 0 || li.TotalAmountCents != li.AmountCents || li.TaxabilityReason != domain.TaxReasonPaidFromCredit {
+			t.Errorf("line %q tax/total/reason = %d/%d/%q, want 0/%d/%q", li.Description, li.TaxAmountCents, li.TotalAmountCents, li.TaxabilityReason, li.AmountCents, domain.TaxReasonPaidFromCredit)
+		}
 	}
 }
 

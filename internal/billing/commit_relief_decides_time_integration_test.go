@@ -38,6 +38,7 @@ func reliefThroughTheRoute(t *testing.T, name string, at time.Time) domain.Credi
 	invStore.SetCommitFunder(creditSvc)
 	invStore.SetInvoiceNumberer(settings)
 	invSvc := invoice.NewService(invStore, clock.Real(), settings)
+	invSvc.SetTopupTaxer(testutil.UntaxedTopups{})
 	topup := buyTopup(t, ctx, invSvc, tenantID, cust.ID, 10000, 10000)
 	svc := newReliefService(db, invStore, creditSvc, settings)
 	body := `{"invoice_id":"` + topup.ID + `","reason":"Lost card dispute","commit_relief":{"retire_all":true}}`

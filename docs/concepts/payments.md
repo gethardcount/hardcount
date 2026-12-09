@@ -37,8 +37,11 @@ due, and the invoice stays open:
 - Once email is set up, the customer is emailed the invoice once, saying the
   amount due is taken from their next credit purchase.
 
-You can record a payment made another way, or void it. **Collect payment**
-applies the credit and answers `409` `paid_from_credit` when some is left.
+Credit is the only thing that pays it. **Collect payment** applies the
+credit and answers `409` `paid_from_credit` when some is left, and so does
+recording a payment on it. For money the customer sent, sell them a top-up
+whose credit is the amount due, priced so its total with tax is what they
+sent, and record the payment on the top-up: its credit pays the invoice. Or void it.
 
 ## The flow
 

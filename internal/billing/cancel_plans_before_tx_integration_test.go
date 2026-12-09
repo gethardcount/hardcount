@@ -34,8 +34,7 @@ import (
 )
 
 // P1-23 (ADR-139), on real Postgres: an immediate cancel prices its final
-// invoice (usage reads and the tax call, a network call for a Stripe Tax
-// tenant) BEFORE its transaction. The transaction's first statement is
+// invoice (its plan, price and usage reads) BEFORE its transaction. The transaction's first statement is
 // a compare-and-set on the period the plan was priced from; then the
 // billing-interval rows are compared with the ones planned. Anything that
 // moved answers
@@ -44,52 +43,41 @@ import (
 // Before, the pricing ran after the cancel's UPDATE: a slow tax call held the
 // subscription row and a pool connection for its whole length, and about 20
 // cancels at once (DB_MAX_OPEN_CONNS) held every connection while each waited
-// for a second one.
+// for a second one. A cancel's final invoice no longer calls a tax provider,
+// but its planning still reads outside the transaction, so these tests act at
+// the plan's price read (planProbe).
 
-// calcProbe serves the tenant's real tax provider, wrapped so that each
-// Calculate first runs probe with the call's context and its call number
+// planProbe runs probe each time a cancel, or a period close, is planned
+// (pricingStoreAdapter.onPlan), with the call's context and its call number
 // (1-based).
-type calcProbe struct {
-	inner *tax.Resolver
+type planProbe struct {
 	probe func(ctx context.Context, call int)
 
 	mu    sync.Mutex
 	calls int
 }
 
-func newCalcProbe(probe func(ctx context.Context, call int)) *calcProbe {
-	return &calcProbe{inner: tax.NewResolver(nil), probe: probe}
+// probePlans installs a planProbe on the rig's pricing reader.
+func probePlans(prices *pricingStoreAdapter, probe func(ctx context.Context, call int)) *planProbe {
+	p := &planProbe{probe: probe}
+	prices.onPlan = p.run
+	return p
 }
 
-func (p *calcProbe) Resolve(ctx context.Context, ts domain.TenantSettings) (tax.Provider, error) {
-	prov, err := p.inner.Resolve(ctx, ts)
-	if err != nil {
-		return nil, err
+func (p *planProbe) run(ctx context.Context) {
+	p.mu.Lock()
+	p.calls++
+	n := p.calls
+	p.mu.Unlock()
+	if p.probe != nil {
+		p.probe(ctx, n)
 	}
-	return calcProbeProvider{Provider: prov, p: p}, nil
 }
 
-func (p *calcProbe) count() int {
+func (p *planProbe) count() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.calls
-}
-
-type calcProbeProvider struct {
-	tax.Provider
-	p *calcProbe
-}
-
-func (c calcProbeProvider) Calculate(ctx context.Context, req tax.Request) (*tax.Result, error) {
-	c.p.mu.Lock()
-	c.p.calls++
-	n := c.p.calls
-	probe := c.p.probe
-	c.p.mu.Unlock()
-	if probe != nil {
-		probe(ctx, n)
-	}
-	return c.Provider.Calculate(ctx, req)
 }
 
 // raceTimeout bounds every change a probe makes. A change that waits on the
@@ -161,14 +149,13 @@ func requireOneCancel(t *testing.T, ctx context.Context, db *postgres.DB, tenant
 	}
 }
 
-// The tax call holds nothing: while it runs, the subscription row is free
-// (another writer could lock it at once) and no session of the app role is
-// idle in a transaction.
+// Planning holds nothing: while the cancel is planned, the subscription row is
+// free (another writer could lock it at once) and no session of the app role
+// is idle in a transaction.
 //
-// Mutations: in Service.cancel, plan inside the store's callback; in
-// PlanCancelBill, leave the tax call to the writer → the row is held during
-// the call and a session is idle in transaction.
-func TestCancel_TaxCallHoldsNoLockAndNoTransaction(t *testing.T) {
+// Mutation: in Service.cancel, plan inside the store's callback → the row is
+// held while planning and a session is idle in transaction.
+func TestCancel_PlanningHoldsNoLockAndNoTransaction(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	admin := testutil.AdminPool(t)
 
@@ -179,13 +166,13 @@ func TestCancel_TaxCallHoldsNoLockAndNoTransaction(t *testing.T) {
 		{"immediate cancel", (*usageCancelRig).cancelImmediately},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			r := newUsageCancelRig(t, db, "P1-23 tax call holds nothing "+c.name, cancelRigOpts{usageUnits: 3000})
+			r := newUsageCancelRig(t, db, "P1-23 planning holds nothing "+c.name, cancelRigOpts{usageUnits: 3000})
 			type seen struct {
 				rowErr   error
 				idleInTx int
 			}
 			var got []seen
-			probe := newCalcProbe(func(context.Context, int) {
+			probePlans(r.pricing, func(context.Context, int) {
 				var s seen
 				tx, err := admin.BeginTx(r.ctx, nil)
 				if err != nil {
@@ -202,18 +189,17 @@ func TestCancel_TaxCallHoldsNoLockAndNoTransaction(t *testing.T) {
 				}
 				got = append(got, s)
 			})
-			r.engine.SetTaxProviderResolver(probe)
 
 			c.run(r, t)
 
 			if len(got) != 1 {
-				t.Fatalf("tax calculations during the cancel = %d, want 1 (the final invoice's)", len(got))
+				t.Fatalf("plannings during the cancel = %d, want 1 (the final invoice's)", len(got))
 			}
 			if got[0].rowErr != nil {
-				t.Errorf("during the tax call the subscription row was held: %v", got[0].rowErr)
+				t.Errorf("while planning, the subscription row was held: %v", got[0].rowErr)
 			}
 			if got[0].idleInTx != 0 {
-				t.Errorf("during the tax call %d app sessions were idle in a transaction, want 0", got[0].idleInTx)
+				t.Errorf("while planning, %d app sessions were idle in a transaction, want 0", got[0].idleInTx)
 			}
 			if r.finalInvoice(t).TotalAmountCents != 3000 {
 				t.Error("the final invoice is not the 3000c of usage")
@@ -311,6 +297,7 @@ type manySubsCancelRig struct {
 	custIDs  []string
 	invStore *invoice.PostgresStore
 	engine   *billing.Engine
+	pricing  *pricingStoreAdapter
 	subSvc   *subscription.Service
 }
 
@@ -351,9 +338,10 @@ func newManySubsCancelRig(t *testing.T, db *postgres.DB, name string, n int, tax
 		t.Fatalf("create plan: %v", err)
 	}
 
+	prices := &pricingStoreAdapter{store: pricingStore}
 	e := billing.NewEngine(
 		&subStoreAdapter{subStore}, &usageStoreAdapter{usageStore},
-		&pricingStoreAdapter{pricingStore}, &invoiceStoreAdapter{invStore},
+		prices, &invoiceStoreAdapter{invStore},
 		nil, settings, testPaymentSetupsNoPM{}, testChargerSentinel{}, clock.NewFake(rigCancelAt),
 	)
 	e.SetIntervalReader(subStore)
@@ -361,7 +349,7 @@ func newManySubsCancelRig(t *testing.T, db *postgres.DB, name string, n int, tax
 	e.SetStripeReadiness(testStripeConnected{})
 	e.SetInvoiceEmailer(&testInvoiceEmailer{})
 
-	r := &manySubsCancelRig{ctx: ctx, db: db, tenantID: tenantID, invStore: invStore, engine: e}
+	r := &manySubsCancelRig{ctx: ctx, db: db, tenantID: tenantID, invStore: invStore, engine: e, pricing: prices}
 	periodStart, periodEnd := rigPeriodStart, rigPeriodEnd
 	usageAt := rigPeriodStart.AddDate(0, 0, 2)
 	custStore := customer.NewPostgresStore(db)
@@ -421,9 +409,9 @@ func (r *manySubsCancelRig) finalInvoices(t *testing.T) map[string]domain.Invoic
 	return out
 }
 
-// 25 cancels at once against a pool of 20 connections, each waiting in its
-// tax call until all 25 are in theirs. The tax call holds no connection, so
-// all 25 get there, and all 25 finish.
+// 25 cancels at once against a pool of 20 connections, each waiting while it
+// is planned until all 25 are planning. Planning holds no connection, so all
+// 25 get there, and all 25 finish.
 //
 // Before, each cancel held a connection in its transaction from its UPDATE
 // and asked for a second one to price: 20 held every connection, none could
@@ -441,7 +429,7 @@ func TestCancel_25ConcurrentAgainstPoolOf20_AllFinish(t *testing.T) {
 	release := make(chan struct{})
 	var once sync.Once
 	var barrierMissed atomic.Bool
-	r.engine.SetTaxProviderResolver(newCalcProbe(func(context.Context, int) {
+	probePlans(r.pricing, func(context.Context, int) {
 		if entered.Add(1) == cancels {
 			once.Do(func() { close(release) })
 		}
@@ -451,7 +439,7 @@ func TestCancel_25ConcurrentAgainstPoolOf20_AllFinish(t *testing.T) {
 			barrierMissed.Store(true)
 			once.Do(func() { close(release) })
 		}
-	}))
+	})
 
 	errs := make([]error, cancels)
 	var wg sync.WaitGroup
@@ -467,7 +455,7 @@ func TestCancel_25ConcurrentAgainstPoolOf20_AllFinish(t *testing.T) {
 	wg.Wait()
 
 	if barrierMissed.Load() {
-		t.Errorf("only %d of %d cancels reached their tax call together: the others could not get a connection", entered.Load(), cancels)
+		t.Errorf("only %d of %d cancels were planning together: the others could not get a connection", entered.Load(), cancels)
 	}
 	for i, err := range errs {
 		if err != nil {
@@ -505,9 +493,9 @@ func TestCancel_25ConcurrentAgainstPoolOf20_AllFinish(t *testing.T) {
 	}
 }
 
-// A change that commits while the cancel is priced is seen on the cancel's
+// A change that commits while the cancel is planned is seen on the cancel's
 // transaction, and the cancel plans once more from the new row. Each case
-// changes the subscription inside the first tax call. On main each change
+// changes the subscription inside the first planning. On main each change
 // waited for the cancel's own row lock, which the cancel held across that
 // call: it timed out (raceTimeout) and the cancel committed what it had
 // priced.
@@ -520,20 +508,18 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 
 	// changeDuringFirstCall runs change, bounded by raceTimeout, inside the
-	// rig's first tax call.
-	changeDuringFirstCall := func(r *usageCancelRig, pe *probeErrs, what string, change func(ctx context.Context) error) *calcProbe {
-		p := newCalcProbe(func(ctx context.Context, call int) {
+	// rig's first planning.
+	changeDuringFirstCall := func(r *usageCancelRig, pe *probeErrs, what string, change func(ctx context.Context) error) *planProbe {
+		return probePlans(r.pricing, func(ctx context.Context, call int) {
 			if call != 1 {
 				return
 			}
 			cctx, cancel := context.WithTimeout(ctx, raceTimeout)
 			defer cancel()
 			if err := change(cctx); err != nil {
-				pe.add("%s while the cancel was priced: %v (it waited on the cancel's lock)", what, err)
+				pe.add("%s while the cancel was planned: %v (it waited on the cancel's lock)", what, err)
 			}
 		})
-		r.engine.SetTaxProviderResolver(p)
-		return p
 	}
 	planOf := func(t *testing.T, r *usageCancelRig) string {
 		t.Helper()
@@ -570,7 +556,7 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 		r.cancelImmediately(t)
 		pe.check(t)
 		if n := p.count(); n != 2 {
-			t.Errorf("tax calculations = %d, want 2: the cancel must plan again from the changed plan", n)
+			t.Errorf("plannings = %d, want 2: the cancel must plan again from the changed plan", n)
 		}
 		if got := planOf(t, r); got != plus.ID {
 			t.Errorf("plan = %s, want %s (the change committed)", got, plus.ID)
@@ -641,7 +627,7 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 		r.cancelImmediately(t)
 		pe.check(t)
 		if n := p.count(); n != 2 {
-			t.Errorf("tax calculations = %d, want 2: a plan changed and back changes the billing intervals", n)
+			t.Errorf("plannings = %d, want 2: a plan changed and back changes the billing intervals", n)
 		}
 		requireOneCancel(t, r.ctx, r.db, r.tenantID, r.subID)
 	})
@@ -664,7 +650,7 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 		r.cancelImmediately(t)
 		pe.check(t)
 		if n := p.count(); n != 1 {
-			t.Errorf("tax calculations = %d, want 1: a credit note moves nothing the cancel's snapshot holds", n)
+			t.Errorf("plannings = %d, want 1: a credit note moves nothing the cancel's snapshot holds", n)
 		}
 		if notes := creditNotesOn(t, r.ctx, r.db, r.tenantID, r.lastPaidID); len(notes) != 1 || notes[0].TotalCents != noteCents {
 			t.Errorf("credit notes on the paid invoice = %d, want only the operator's %dc note", len(notes), noteCents)
@@ -673,14 +659,12 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 	})
 }
 
-// An immediate cancel of a subscription on a tenant with a 10%
-// tax rate: the final invoice's total and amount due include the tax.
-//
-// Mutation: drop `+ taxApp.TaxAmountCents` from the final invoice's total in
-// writeFinalOnCancel → the total and amount due are the subtotal.
-func TestCancel_WithTax_FinalInvoiceTotalIncludesTax(t *testing.T) {
+// An immediate cancel on a tenant that charges 10% tax: the final invoice is
+// a usage invoice, so it carries no tax, its total and amount due are its
+// subtotal, and each line says why.
+func TestCancel_OnATaxedAccount_FinalInvoiceCarriesNoTax(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	r := newManySubsCancelRig(t, db, "P1-23 cancel total includes tax", 1, 10)
+	r := newManySubsCancelRig(t, db, "P1-23 cancel carries no tax", 1, 10)
 	if err := r.cancel(0); err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
@@ -688,12 +672,17 @@ func TestCancel_WithTax_FinalInvoiceTotalIncludesTax(t *testing.T) {
 	if !ok {
 		t.Fatal("the cancel wrote no final invoice")
 	}
-	const wantTax = manySubsFinalCents / 10
-	if final.SubtotalCents != manySubsFinalCents || final.TaxAmountCents != wantTax {
-		t.Fatalf("final invoice subtotal=%dc tax=%dc, want %dc and %dc (10%%)", final.SubtotalCents, final.TaxAmountCents, manySubsFinalCents, wantTax)
+	if final.SubtotalCents != manySubsFinalCents || final.TaxAmountCents != 0 || final.TotalAmountCents != manySubsFinalCents || final.AmountDueCents != manySubsFinalCents {
+		t.Fatalf("final invoice subtotal/tax/total/due = %d/%d/%d/%dc, want %d/0/%d/%dc",
+			final.SubtotalCents, final.TaxAmountCents, final.TotalAmountCents, final.AmountDueCents, manySubsFinalCents, manySubsFinalCents, manySubsFinalCents)
 	}
-	if final.TotalAmountCents != manySubsFinalCents+wantTax || final.AmountDueCents != manySubsFinalCents+wantTax {
-		t.Errorf("final invoice total=%dc amount_due=%dc, want both %dc: the subtotal plus its tax",
-			final.TotalAmountCents, final.AmountDueCents, manySubsFinalCents+wantTax)
+	lines, err := r.invStore.ListLineItems(r.ctx, r.tenantID, final.ID)
+	if err != nil || len(lines) == 0 {
+		t.Fatalf("final invoice lines: %v, %d", err, len(lines))
+	}
+	for _, li := range lines {
+		if li.TaxAmountCents != 0 || li.TaxabilityReason != domain.TaxReasonPaidFromCredit {
+			t.Errorf("line %q tax/reason = %d/%q, want 0/%q", li.Description, li.TaxAmountCents, li.TaxabilityReason, domain.TaxReasonPaidFromCredit)
+		}
 	}
 }

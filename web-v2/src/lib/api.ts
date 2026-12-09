@@ -801,10 +801,10 @@ export interface LineItem {
   tax_code?: string
   // tax_reason is the Stripe-canonical structured taxability_reason
   // (e.g. "standard_rated", "reverse_charge", "not_collecting",
-  // "customer_exempt"), or Hardcount's own "prepaid_credit_purchase" on a
-  // prepaid commit purchase line. Otherwise empty for non-Stripe providers. The dashboard
-  // surfaces a small badge for non-trivial values; see taxReasonLabel
-  // in lib/taxReasons.ts for the rendering contract.
+  // "customer_exempt"), or one of Hardcount's own: "paid_from_prepaid_credit"
+  // on a usage line, "prepaid_credit_purchase" on a credit purchase line made
+  // by v0.12.0 or earlier. Otherwise empty. The dashboard shows a small badge
+  // for non-trivial values; see taxReasonLabel in lib/taxReasons.ts.
   tax_reason?: string
   currency: string
   pricing_mode?: string

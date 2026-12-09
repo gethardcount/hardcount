@@ -156,7 +156,7 @@ func newFailoverEngine(db *postgres.DB, now time.Time) *billing.Engine {
 
 	e := billing.NewEngine(
 		&subStoreAdapter{subStore}, &usageStoreAdapter{usageStore},
-		&pricingStoreAdapter{pricingStore}, &invoiceStoreAdapter{invoiceStore},
+		&pricingStoreAdapter{store: pricingStore}, &invoiceStoreAdapter{invoiceStore},
 		credit.NewService(creditStore), settingsStore,
 		testPaymentSetupsNoPM{}, testChargerSentinel{},
 		clock.NewFake(now),

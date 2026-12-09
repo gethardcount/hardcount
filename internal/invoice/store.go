@@ -27,6 +27,10 @@ type Store interface {
 	// invoice number. A create that fails gives the number back, so the
 	// tenant's numbers keep no gap.
 	CreateNumberedAudited(ctx context.Context, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem, number func(tx *sql.Tx) (string, error), emit func(tx *sql.Tx, out domain.Invoice) error) (domain.Invoice, error)
+	// LinkTaxCalculationTx links the tax_calculations row recordID, written
+	// before the invoice existed, to invoiceID on tx. A no-op when recordID
+	// is empty.
+	LinkTaxCalculationTx(ctx context.Context, tx *sql.Tx, invoiceID, recordID string) error
 	Get(ctx context.Context, tenantID, id string) (domain.Invoice, error)
 	List(ctx context.Context, filter ListFilter) ([]domain.Invoice, int, error)
 	// UpdateStatusWithReversalPrior flips the status AND runs fn on the SAME

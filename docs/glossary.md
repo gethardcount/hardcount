@@ -206,8 +206,9 @@ follows.
 - **prepaid commit**: Usage credit the customer pays for up front, sold on
   a top-up (a one-off invoice with that one line). When the top-up is paid,
   Hardcount adds a credit block to the customer's balance. The credit can be more than the
-  price (pay $9k, get $10k). The purchase is not taxed; the usage the
-  credit pays for is. [More](concepts/credits.md#prepaid-commits)
+  price (pay $9k, get $10k). The purchase carries the tax, on the price
+  paid; the usage invoices the credit pays carry none.
+  [More](concepts/credits.md#prepaid-commits)
 - **top-up**: The one-off invoice a prepaid commit is sold on
   (`billing_reason` `topup`). It is a draft with no number until it is
   paid; its payment numbers it, issues it and adds the credit. Void it to

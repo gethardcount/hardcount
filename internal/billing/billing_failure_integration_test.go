@@ -108,7 +108,7 @@ func newBillFailureEnv(t *testing.T, name string) *billFailureEnv {
 		*dst = p
 		env.meterOf[p.ID] = m.ID
 	}
-	env.pricing = &faultyPricing{pricingStoreAdapter: &pricingStoreAdapter{pricingStore}, badPlanID: env.planBad.ID}
+	env.pricing = &faultyPricing{pricingStoreAdapter: &pricingStoreAdapter{store: pricingStore}, badPlanID: env.planBad.ID}
 	env.pricing.failing.Store(true)
 	env.invs = &hookedInvoices{invoiceStoreAdapter: &invoiceStoreAdapter{env.invoices}}
 	// T0: two seconds past the period end, so a subscription due at the end
@@ -661,7 +661,7 @@ func TestBillingFailure_LateFailureCannotLandOnABilledPeriod(t *testing.T) {
 
 	watched := &observedSubs{subStoreAdapter: &subStoreAdapter{env.subs}}
 	loser := env.newEngine(watched, env.pricing)
-	winner := env.newEngine(&subStoreAdapter{env.subs}, &pricingStoreAdapter{pricing.NewPostgresStore(env.db)})
+	winner := env.newEngine(&subStoreAdapter{env.subs}, &pricingStoreAdapter{store: pricing.NewPostgresStore(env.db)})
 	var once sync.Once
 	env.pricing.onBad = func() {
 		once.Do(func() {
@@ -1004,16 +1004,16 @@ func TestBillingFailure_SavedTextIsCuratedOrGeneric(t *testing.T) {
 	t.Run("a deterministic refusal is saved as its sentence", func(t *testing.T) {
 		env := newBillFailureEnv(t, "Billing Failure Text Refusal")
 		a := env.dueSub(t, "sub-a", env.planOK, env.periodEnd)
-		// stripe_tax with no Stripe client wired: the resolver refuses.
-		settings := tenant.NewSettingsStore(env.db)
-		if _, err := settings.Update(env.ctx, env.tenantID, func(ts *domain.TenantSettings) error {
-			ts.TaxProvider = "stripe_tax"
-			return nil
-		}); err != nil {
+		// A time zone this host cannot load: the close refuses. Written by SQL
+		// on the row the settings store makes, since the store checks the name.
+		if _, err := tenant.NewSettingsStore(env.db).Update(env.ctx, env.tenantID, func(*domain.TenantSettings) error { return nil }); err != nil {
+			t.Fatalf("settings row: %v", err)
+		}
+		if _, err := env.admin.ExecContext(env.ctx, `UPDATE tenant_settings SET timezone = 'Mars/Olympus_Mons' WHERE tenant_id = $1`, env.tenantID); err != nil {
 			t.Fatalf("settings update: %v", err)
 		}
 		env.mustFail(t, a.ID)
-		want := "The tax provider in settings cannot be used. Choose a tax provider that is configured, then retry billing."
+		want := "The billing timezone in settings cannot be loaded. Set a valid timezone, then retry billing."
 		if got := env.get(t, a.ID).BillingFailure.LastError; got != want {
 			t.Fatalf("last_error = %q, want %q", got, want)
 		}

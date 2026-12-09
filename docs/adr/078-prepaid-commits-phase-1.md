@@ -1,6 +1,6 @@
 # ADR-078: Prepaid commits + drawdown, phase 1
 
-**Status:** Accepted (2026-07-05; amended 2026-08-04, 2026-10-19, 2026-11-23 and 2026-11-24; supplemented by [ADR-080](080-paid-commit-cn-relief.md) on 2026-07-06)
+**Status:** Accepted (2026-07-05; amended 2026-08-04, 2026-10-19, 2026-11-23, 2026-11-24 and 2026-12-09; supplemented by [ADR-080](080-paid-commit-cn-relief.md) on 2026-07-06)
 **Context:** `docs/dev/design/prepaid-commits.md` (the locked design — peer-swept
 across Metronome/Lago/Stripe/AI-infra with adversarial quote-verification,
 then a 6-lens adversarial design panel; this ADR records the decisions, the
@@ -23,7 +23,9 @@ stays deferred until a self-serve or auto-top-up build exists. Amended
 2026-10-19: the purchase of a commit is not taxed; the usage the credit pays
 for is taxed when it is invoiced, so tax is charged once. Amended
 2026-11-24: the credit is granted when a top-up is paid, so finalize and void
-no longer touch a grant.
+no longer touch a grant. Amended 2026-12-09, replacing 2026-10-19: the
+purchase carries the tax and the usage carries none
+([amendment](#amendment-2026-12-09--the-purchase-carries-the-tax-the-usage-carries-none)).
 
 ## Decision
 
@@ -216,6 +218,10 @@ corroborates that rather than being asked to carry it.
 
 ## Amendment 2026-10-19 — the purchase is not taxed; the usage it pays for is
 
+*Superseded 2026-12-09: the purchase carries the tax and the usage carries
+none ([amendment](#amendment-2026-12-09--the-purchase-carries-the-tax-the-usage-carries-none)).
+The text below is kept as the record of what was decided.*
+
 Issue [#1271](https://github.com/gethardcount/hardcount/issues/1271). With a tax
 provider on, a prepaid commit was taxed twice. The commit line was taxed on
 the purchase invoice like any other line. Later usage invoices were taxed
@@ -349,3 +355,67 @@ decision. Trigger: a partner uses promotional credit with tax on.
   credit never expires".
 - **A refund or a lost dispute is handled by commit relief today**
   ([ADR-080](080-paid-commit-cn-relief.md)).
+
+## Amendment 2026-12-09 — the purchase carries the tax; the usage carries none
+
+This replaces the 2026-10-19 amendment. With a tax provider on, a top-up is
+taxed when it is created, on its price, with the tax on top. A usage
+invoice carries no tax: its lines carry `tax_reason =
+'paid_from_prepaid_credit'` (none under the `none` provider), and its PDF
+says the tax was charged when the credit was bought. An invoice the
+operator makes is taxed at finalize, as before. At 20% tax, a customer pays
+$120 for $100 of credit, and each $100 of usage takes $100 of it. Sold at
+$90 for $100 of credit, the tax is on the $90.
+
+**Why.** Since [ADR-088's 2026-12-09
+amendment](088-credit-balance-applies-to-all-invoices.md#amendment-2026-12-09-credit-pays-usage-invoices-only),
+credit pays usage invoices only, so it buys one service at a price known
+when it is bought. Taxing the purchase taxes what the customer paid. Taxing
+the usage taxed a discounted top-up's usage at list price, above what the
+customer paid, and left the credit covering less usage than its face value.
+The reviews behind this change (9 December 2026) found the purchase taxed by
+Anthropic, by Stripe's own Checkout example for credit and by Metronome, and
+read EU Articles 30a, 30b and 65 and HMRC's guidance as taxing a prepayment
+for one service when it is paid. Lago and some US states tax at use
+instead; the docs send such an account to its adviser.
+
+**How.**
+
+- `Engine.TaxTopup` prices the top-up's one line at create, never
+  tax-inclusive, through the same `applyTax` core as every other path. It
+  refuses when the provider cannot answer, and nothing is stored: `422` for
+  the customer's details (`tax_customer_data_invalid`,
+  `tax_jurisdiction_unsupported`), `503` otherwise. The calculation row is
+  linked to the top-up in the create transaction.
+- There is one tax source: Checkout's `automatic_tax` stays off, and its
+  line names the tax in the amount.
+- The commit line goes to the provider like any line, under the account's
+  default product tax code.
+- The period close and the cancel price usage with `untaxedUsage`: no
+  provider call, tax 0, status `ok`.
+- A payment recorded on a usage invoice still being collected is refused
+  (`409` `paid_from_credit`): credit is the only thing that pays it. A
+  written-off one still takes a payment.
+- Migration 00294 stops the upgrade of a live account that charges tax
+  while it holds credit with no tax that can still pay usage (sold
+  untaxed, or given back by a credit note or a void), an unpaid top-up with
+  no tax, a usage invoice with tax that credit can still pay, or a usage
+  draft whose tax is pending or charged.
+
+**Consequences.**
+
+- Credit sold on v0.12.0 or earlier carried no tax. On a live account that
+  charges tax, the upgrade waits until it is spent, refunded or deducted. Credit an
+  account sold before it started charging tax was sold without tax.
+- Refunding unused credit gives back its share of the purchase's tax. A
+  lost dispute gives back none, and its notice says so.
+- Promotional credit carries no tax: nobody paid for it.
+- Tax-inclusive prices apply only to invoices the operator makes. A usage
+  price that included tax is now charged in full from taxed credit; the
+  upgrade notes give the step to lower it.
+- The tax code is one per account. Credit spent on services taxed at
+  different rates, or sold where use is taxed rather than purchase, needs
+  the account's tax adviser.
+- The tax machinery that served usage invoices (deferred tax at the close,
+  the commit after the close) stays until it is removed with tax-inclusive
+  prices.

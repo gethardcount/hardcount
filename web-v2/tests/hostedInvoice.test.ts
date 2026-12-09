@@ -94,6 +94,8 @@ test('a top-up page in each state: offer, paid (an invoice), withdrawn', () => {
     assert.equal(hostedHasPdf(subject), pdf, status)
   }
   assert.equal(offerSentence('$90.00', '$100.00'), 'You pay $90.00. You get $100.00 of credit, added to your account as soon as your payment goes through.')
+  assert.equal(offerSentence('$108.00', '$100.00', { net: '$90.00', amount: '$18.00', name: 'VAT' }),
+    'You pay $108.00 ($90.00 plus $18.00 VAT). You get $100.00 of credit, added to your account as soon as your payment goes through.')
   assert.equal(withdrawnSentence('Acme'), 'This offer was withdrawn by Acme.')
   assert.equal(withdrawnSentence(''), 'This offer was withdrawn by the seller.')
   // An invoice keeps its words.

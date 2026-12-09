@@ -6,6 +6,12 @@ hand: keep your own record of what you ran, when and why. Back to the [runbook i
 
 ## Mark an invoice paid (offline payment received)
 
+This is for an invoice you made, a top-up, or one written off. A usage
+invoice still being collected refuses a recorded payment (`409`
+`paid_from_credit`): sell the customer a top-up whose credit is the amount
+due, priced so its total with tax is what they sent, and record the payment
+on the top-up. Its credit pays the usage invoice.
+
 1. **Check that Stripe has no payment for the invoice.** Every payment
    Hardcount starts carries the invoice's ID as `hardcount_invoice_id`
    metadata. Use the secret key of the Stripe account connected in the

@@ -573,6 +573,8 @@ func (m *memStore) CreateWithLineItems(_ context.Context, tenantID string, inv d
 	return inv, nil
 }
 
+func (m *memStore) LinkTaxCalculationTx(context.Context, *sql.Tx, string, string) error { return nil }
+
 // CreateNumberedAudited mirrors the store contract (ADR-090): number runs
 // first and names the invoice, emit runs after the rows exist and before
 // "commit"; an emit error rolls the write back and surfaces. The fake has no
@@ -1253,6 +1255,45 @@ func TestRecordOfflinePayment(t *testing.T) {
 		})
 		if _, err := svc.RecordOfflinePayment(ctx, "t1", inv.ID, ""); err == nil {
 			t.Error("expected error on draft invoice")
+		}
+	})
+
+	// A usage invoice is paid from prepaid credit only, so a recorded payment
+	// is refused with paid_from_credit and the invoice stays due.
+	// Mutation: drop the refusal in RecordOfflinePayment → it is paid.
+	t.Run("rejects a finalized usage invoice", func(t *testing.T) {
+		store := newMemStore()
+		svc := NewService(store, nil, newMemNumberer())
+		inv, err := store.CreateWithLineItems(ctx, "t1", domain.Invoice{
+			CustomerID: "c", SubscriptionID: "s", Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
+			BillingReason: domain.BillingReasonSubscriptionCycle, Currency: "USD", TotalAmountCents: 1000, AmountDueCents: 1000,
+		}, nil)
+		if err != nil {
+			t.Fatalf("store the usage invoice: %v", err)
+		}
+		if _, err := svc.RecordOfflinePayment(ctx, "t1", inv.ID, "Wire"); errs.Code(err) != domain.PaidFromCreditCode {
+			t.Fatalf("RecordOfflinePayment: %v (code %q), want code %q", err, errs.Code(err), domain.PaidFromCreditCode)
+		}
+		if got, _ := store.Get(ctx, "t1", inv.ID); got.Status != domain.InvoiceFinalized || got.AmountDueCents != 1000 {
+			t.Errorf("after the refusal: %s with %dc due, want finalized with 1000c", got.Status, got.AmountDueCents)
+		}
+	})
+
+	// A written-off usage invoice is no longer collected from credit, so it
+	// still takes a payment.
+	t.Run("takes a payment on a written-off usage invoice", func(t *testing.T) {
+		store := newMemStore()
+		svc := NewService(store, nil, newMemNumberer())
+		inv, err := store.CreateWithLineItems(ctx, "t1", domain.Invoice{
+			CustomerID: "c", SubscriptionID: "s", Status: domain.InvoiceUncollectible, PaymentStatus: domain.PaymentFailed,
+			BillingReason: domain.BillingReasonSubscriptionCycle, Currency: "USD", TotalAmountCents: 1000, AmountDueCents: 1000,
+		}, nil)
+		if err != nil {
+			t.Fatalf("store the usage invoice: %v", err)
+		}
+		got, err := svc.RecordOfflinePayment(ctx, "t1", inv.ID, "Wire")
+		if err != nil || got.Status != domain.InvoicePaid {
+			t.Fatalf("RecordOfflinePayment: %s, %v; want paid", got.Status, err)
 		}
 	})
 

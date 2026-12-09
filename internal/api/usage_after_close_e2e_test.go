@@ -376,7 +376,11 @@ func TestUsageAfterClose_StoredThresholdInvoiceLeavesThePeriodOpen(t *testing.T)
 	r.postEvent("/v1/usage-events", "tokens", "tokens-apr10", lagP0.AddDate(0, 0, 9), lagP0.AddDate(0, 0, 9), 100, http.StatusCreated)
 	thrEnd := lagP0.AddDate(0, 0, 19)
 	thr := r.storedThresholdInvoice(lagP0, thrEnd, 100)
-	r.must(http.MethodPost, "/v1/invoices/"+thr+"/record-payment", thrEnd.Add(30*time.Minute), map[string]any{"note": "wire"}, http.StatusOK)
+	// Marked paid through the store, as the earlier release left it:
+	// record-payment refuses a usage invoice.
+	if _, err := invoice.NewPostgresStore(r.db).MarkPaid(postgres.WithLivemode(context.Background(), true), r.tenantID, thr, "", thrEnd.Add(30*time.Minute)); err != nil {
+		t.Fatalf("mark the threshold invoice paid: %v", err)
+	}
 
 	out := r.postEvent("/v1/usage-events", "tokens", "tokens-apr15", lagP0.AddDate(0, 0, 14), thrEnd.Add(time.Hour), 30, http.StatusCreated)
 	wantStatus(t, "event before the paid threshold invoice's end", out, "")

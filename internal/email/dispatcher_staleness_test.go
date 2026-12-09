@@ -16,7 +16,7 @@ func (r *recordingDeliverer) SendInvoice(_ context.Context, _, _ string, _ []str
 	r.sent = append(r.sent, TypeInvoice)
 	return nil
 }
-func (r *recordingDeliverer) SendTopupOffer(_ context.Context, _, _ string, _ []string, _ string, _ int64, _ domain.TopupCredit, _, _ string) error {
+func (r *recordingDeliverer) SendTopupOffer(_ context.Context, _, _ string, _ []string, _ string, _ domain.TopupPay, _ domain.TopupCredit, _, _ string) error {
 	r.sent = append(r.sent, TypeTopupOffer)
 	return nil
 }

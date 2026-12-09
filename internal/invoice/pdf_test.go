@@ -526,16 +526,17 @@ func TestExemptionLegend_Both(t *testing.T) {
 	}
 }
 
-// TestExemptionLegend_PrepaidCreditPurchase: a prepaid-commit purchase line
-// is untaxed on purpose (ADR-078, issue #1271). The PDF says why, so the
-// missing tax does not read as a mistake.
-func TestExemptionLegend_PrepaidCreditPurchase(t *testing.T) {
-	got := exemptionLegend([]domain.InvoiceLineItem{
-		{TaxabilityReason: "prepaid_credit_purchase"},
-	})
-	want := "Prepaid credit is not taxed when bought; any tax is charged on the usage it pays for."
-	if got != want {
-		t.Errorf("exemptionLegend = %q, want %q", got, want)
+// A line Hardcount left untaxed on purpose says why on the PDF, so the
+// missing tax does not read as a mistake (ADR-078): a usage line paid from
+// credit, and a top-up line stored before top-ups carried the tax.
+func TestExemptionLegend_OwnReasons(t *testing.T) {
+	for reason, want := range map[string]string{
+		domain.TaxReasonPaidFromCredit:        "Paid from prepaid credit. Any tax was charged when the credit was bought.",
+		domain.TaxReasonPrepaidCreditPurchase: "Prepaid credit is not taxed when bought; any tax is charged on the usage it pays for.",
+	} {
+		if got := exemptionLegend([]domain.InvoiceLineItem{{TaxabilityReason: reason}}); got != want {
+			t.Errorf("exemptionLegend(%s) = %q, want %q", reason, got, want)
+		}
 	}
 }
 

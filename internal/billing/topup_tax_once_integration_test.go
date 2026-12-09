@@ -2,6 +2,7 @@ package billing_test
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
 
@@ -11,14 +12,13 @@ import (
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/tax"
 	"github.com/gethardcount/hardcount/internal/tenant"
 )
 
-// Issue #1271: with a tax provider on, a prepaid commit used to be taxed
-// twice: once on its purchase invoice, and again on the usage invoices the
-// credit paid (credit pays amount_due, which includes tax). Hardcount follows
-// Lago (ADR-078 amendment 2026-10-19): the purchase is an advance payment
-// and is not taxed; the usage is taxed when it is invoiced.
+// With a tax provider on, prepaid credit is taxed once: when it is bought,
+// on the top-up, and never on the usage invoices it pays (ADR-078's
+// 2026-12-09 amendment).
 
 // setManualTax turns on the manual provider at a flat rate for the tenant.
 func setManualTax(t *testing.T, ctx context.Context, settings *tenant.SettingsStore, tenantID string, rate float64) {
@@ -73,38 +73,48 @@ func (noUnbilledUsage) UnbilledUsage(context.Context, string, string) (map[strin
 	return nil, nil
 }
 
-// TestCommitTax_PurchaseUntaxed_UsageTaxedOnce_E2E: manual tax at 10%. The
-// customer buys $100 of credit for $100 on a top-up, then uses $20 of metered
-// calls (billed by the real cycle close). Tax across the two invoices is $2:
-// 10% of the usage, once.
-func TestCommitTax_PurchaseUntaxed_UsageTaxedOnce_E2E(t *testing.T) {
+// TestCommitTax_PurchaseTaxed_UsageUntaxed_E2E: manual tax at 10%. The
+// customer pays $90 plus $9 of tax for $100 of credit, then uses $20 of
+// metered calls (billed by the real cycle close). The only tax is the $9 on
+// the price paid. Refunding the unused $80 of credit gives back 80% of the
+// payment, tax included.
+func TestCommitTax_PurchaseTaxed_UsageUntaxed_E2E(t *testing.T) {
 	lf := newLiveFixture(t, "Commit Tax Once", 0)
 	ctx := lf.ctx
 	setManualTax(t, ctx, lf.settings, lf.tenantID, 10)
+	lf.engine.SetTaxCalculationStore(tax.NewPostgresStore(lf.db))
 
-	// Wired as the router wires it: the top-up's payment numbers it and
-	// grants the credit in its transaction.
+	// Wired as the router wires it: the engine taxes a top-up at its create,
+	// and its payment numbers it and grants the credit in its transaction.
 	lf.invStore.SetCommitFunder(lf.creditSvc)
 	lf.invStore.SetInvoiceNumberer(lf.settings)
 	invSvc := invoice.NewService(lf.invStore, clock.Real(), lf.settings)
+	invSvc.SetTopupTaxer(lf.engine)
 
-	// 1. The purchase: a top-up carries no tax.
-	purchase := buyTopup(t, ctx, invSvc, lf.tenantID, lf.customerID, 10000, 10000)
-	if purchase.TaxStatus != domain.InvoiceTaxOK || purchase.TaxAmountCents != 0 || purchase.TotalAmountCents != 10000 {
-		t.Fatalf("top-up tax_status/tax/total = %s/%d/%d, want ok/0/10000", purchase.TaxStatus, purchase.TaxAmountCents, purchase.TotalAmountCents)
+	// 1. The purchase carries the tax, on the price paid.
+	purchase := buyTopup(t, ctx, invSvc, lf.tenantID, lf.customerID, 9000, 10000)
+	if purchase.TaxStatus != domain.InvoiceTaxOK || purchase.SubtotalCents != 9000 || purchase.TaxAmountCents != 900 || purchase.TotalAmountCents != 9900 || purchase.AmountPaidCents != 9900 {
+		t.Fatalf("top-up status/subtotal/tax/total/paid = %s/%d/%d/%d/%d, want ok/9000/900/9900/9900",
+			purchase.TaxStatus, purchase.SubtotalCents, purchase.TaxAmountCents, purchase.TotalAmountCents, purchase.AmountPaidCents)
 	}
 	lines, err := lf.invStore.ListLineItems(ctx, lf.tenantID, purchase.ID)
 	if err != nil || len(lines) != 1 {
 		t.Fatalf("commit lines: %v, %+v", err, lines)
 	}
-	if lines[0].TaxAmountCents != 0 || lines[0].TaxRate != 0 || lines[0].TaxabilityReason != "prepaid_credit_purchase" {
-		t.Errorf("commit line tax/rate/reason = %d/%g/%q, want 0/0/prepaid_credit_purchase", lines[0].TaxAmountCents, lines[0].TaxRate, lines[0].TaxabilityReason)
+	if lines[0].TaxAmountCents != 900 || lines[0].TotalAmountCents != 9900 || *lines[0].CommitGrantedCents != 10000 {
+		t.Errorf("commit line tax/total/credit = %d/%d/%d, want 900/9900/10000", lines[0].TaxAmountCents, lines[0].TotalAmountCents, *lines[0].CommitGrantedCents)
+	}
+	var linked int
+	if err := lf.db.WithTenantTx(ctx, lf.tenantID, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `SELECT count(*) FROM tax_calculations WHERE invoice_id = $1`, purchase.ID).Scan(&linked)
+	}); err != nil || linked != 1 {
+		t.Errorf("tax calculations linked to the top-up = %d (%v), want 1", linked, err)
 	}
 	if bal := lf.balance(t); bal != 10000 {
 		t.Fatalf("credit after the purchase = %d, want 10000", bal)
 	}
 
-	// 2. The usage: taxed when invoiced, and the credit pays it in full.
+	// 2. The usage carries no tax, and the credit pays it in full.
 	lf.insertUsage(t, lf.meterID, 2000, lf.cycleStart.Add(time.Hour)) // 2000 calls × 1¢
 	if n := lf.closeEveryPeriod(t); n != 1 {
 		t.Fatalf("cycle close made %d invoices, want 1", n)
@@ -118,29 +128,25 @@ func TestCommitTax_PurchaseUntaxed_UsageTaxedOnce_E2E(t *testing.T) {
 	if usageInv.ID == "" {
 		t.Fatal("no usage invoice after the cycle close")
 	}
-	if usageInv.SubtotalCents != 2000 || usageInv.TaxAmountCents != 200 || usageInv.TotalAmountCents != 2200 {
-		t.Fatalf("usage invoice subtotal/tax/total = %d/%d/%d, want 2000/200/2200", usageInv.SubtotalCents, usageInv.TaxAmountCents, usageInv.TotalAmountCents)
+	if usageInv.SubtotalCents != 2000 || usageInv.TaxAmountCents != 0 || usageInv.TotalAmountCents != 2000 {
+		t.Fatalf("usage invoice subtotal/tax/total = %d/%d/%d, want 2000/0/2000", usageInv.SubtotalCents, usageInv.TaxAmountCents, usageInv.TotalAmountCents)
 	}
-	if usageInv.CreditsAppliedCents != 2200 || usageInv.AmountDueCents != 0 {
-		t.Errorf("usage invoice credits applied/due = %d/%d, want 2200/0 (the commit credit pays it, tax included)", usageInv.CreditsAppliedCents, usageInv.AmountDueCents)
+	if usageInv.CreditsAppliedCents != 2000 || usageInv.AmountDueCents != 0 {
+		t.Errorf("usage invoice credits applied/due = %d/%d, want 2000/0", usageInv.CreditsAppliedCents, usageInv.AmountDueCents)
 	}
-	if bal := lf.balance(t); bal != 7800 {
-		t.Errorf("credit after the usage invoice = %d, want 7800", bal)
-	}
-
-	// 3. Taxed once: the only tax is 10% of the usage.
-	if got := purchase.TaxAmountCents + usageInv.TaxAmountCents; got != 200 {
-		t.Errorf("tax across the purchase and the usage = %d, want 200 (10%% of $20 of usage, once)", got)
+	if bal := lf.balance(t); bal != 8000 {
+		t.Errorf("credit after the usage invoice = %d, want 8000", bal)
 	}
 
-	// 4. Refunding the unused credit reverses no tax: the purchase carried none.
+	// 3. Refunding the unused credit gives back its share of the payment,
+	// tax included: 8000 of 10000 credit is 80% of 9900.
 	cn, err := newReliefService(lf.db, lf.invStore, lf.creditSvc, lf.settings).CreateAndIssueCommitRelief(ctx, lf.tenantID, creditnote.CommitReliefInput{
 		InvoiceID: purchase.ID, RetireAll: true, Reason: "unused credit",
 	})
 	if err != nil {
 		t.Fatalf("commit relief: %v", err)
 	}
-	if cn.TotalCents != 7800 || cn.TaxAmountCents != 0 || cn.SubtotalCents != 7800 {
-		t.Errorf("relief total/tax/subtotal = %d/%d/%d, want 7800/0/7800", cn.TotalCents, cn.TaxAmountCents, cn.SubtotalCents)
+	if cn.TotalCents != 7920 || cn.TaxAmountCents != 720 || cn.SubtotalCents != 7200 {
+		t.Errorf("relief total/tax/subtotal = %d/%d/%d, want 7920/720/7200", cn.TotalCents, cn.TaxAmountCents, cn.SubtotalCents)
 	}
 }

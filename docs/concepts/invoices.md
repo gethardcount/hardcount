@@ -60,7 +60,7 @@ Each route is under `/v1/invoices/{id}`.
 | `draft` | `POST …/finalize` | `finalized` | `invoice.finalized` |
 | `draft`, a top-up | Its payment: `POST …/collect`, the customer paying on its page, or `POST …/record-payment` | `paid` | `invoice.paid` when the payment settles |
 | `finalized` | Hardcount collects it: a usage invoice from credit only, an invoice you made from the card | `paid` | `invoice.paid`; `payment.succeeded` for a card payment |
-| `finalized`, `uncollectible` | `POST …/record-payment`, for a payment made outside Hardcount | `paid` | `invoice.payment_recorded` and `invoice.paid` |
+| `finalized`, `uncollectible` | `POST …/record-payment`, for a payment made outside Hardcount; refused on a usage invoice still `finalized` (`409` `paid_from_credit`) | `paid` | `invoice.payment_recorded` and `invoice.paid` |
 | `draft`, `finalized`, `uncollectible` | `POST …/void` | `voided` | `invoice.voided` |
 
 - A `paid` invoice cannot be voided. Refund it in Stripe, which Hardcount
@@ -86,14 +86,16 @@ Hardcount works out an invoice in this order:
 2. **Lines.** Each price with usage becomes a line. Each line is rounded to whole cents once, half to the
    even cent. A price with no usage makes no line.
 3. **Subtotal.** The lines added together, in `subtotal_cents`.
-4. **Tax.** Worked out on the subtotal by your tax setup, in
-   `tax_amount_cents` ([Tax](../ops/tax-calculation.md)).
+4. **Tax.** A usage invoice carries none: the credit that pays it was
+   taxed when it was bought. An invoice you make is taxed on its subtotal
+   by your tax setup when you finalize it, in `tax_amount_cents`
+   ([Tax](../ops/tax-calculation.md)).
 5. **Total.** Subtotal plus tax, in `total_amount_cents`. At first,
    `amount_due_cents` is the same.
 
-With tax-inclusive pricing (**Settings → Tax**), your prices already hold
-the tax. Hardcount then takes the tax out of each line instead of adding
-it on top. So the subtotal is lower than the sum of the line prices, and
+With tax-inclusive pricing (**Settings → Tax**), the prices on an invoice
+you make already hold the tax. Hardcount then takes the tax out of each
+line instead of adding it on top. So the subtotal is lower than the sum of the line prices, and
 the total equals that sum.
 
 Then, right after the invoice is finalized, Hardcount collects it:
@@ -101,9 +103,9 @@ Then, right after the invoice is finalized, Hardcount collects it:
 6. **Credit, on a usage invoice.** A usage invoice, one a subscription's
    billing made, is paid from credit only. Any credit the customer holds in
    the invoice's currency lowers `amount_due_cents`, and
-   `credits_applied_cents` shows by how much. The total does not change, and
-   credit pays the tax too. What is still due waits, and the customer's next
-   credit purchase pays it.
+   `credits_applied_cents` shows by how much. The total does not change.
+   What is still due waits, and the customer's next credit purchase pays
+   it.
 7. **The card, on an invoice you make.** It is paid in money, never from
    credit: it is charged to the customer's saved card
    ([Payments](payments.md#usage-invoices)).
