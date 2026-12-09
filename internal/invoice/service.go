@@ -1973,7 +1973,8 @@ const recordOnUsageInvoice = "A usage invoice is paid from the customer's prepai
 // Allowed source states: finalized, and uncollectible (an invoice written
 // off before write-offs were removed, whose customer paid after all).
 // Rejects paid (nothing to do), voided (terminal), a processing payment,
-// and a charge that holds the invoice. It also rejects a finalized usage
+// a charge that holds the invoice, and a top-up past its pay window
+// (TopupPayRefusal). It also rejects a finalized usage
 // invoice: credit is the only thing that pays a usage invoice still being
 // collected, because the tax was charged when the credit was bought (ADR-078's
 // 2026-12-09 amendment), so money recorded on it would carry no tax. Money
@@ -2010,6 +2011,13 @@ func (s *Service) RecordOfflinePayment(ctx context.Context, tenantID, id, note s
 	}
 	if b := domain.PaymentBlocksAction(inv, domain.ActionRecordOfflinePayment); b.Blocked {
 		return domain.Invoice{}, errs.InvalidState(b.Message).WithCode(b.Code)
+	}
+	// Refuse a top-up past its pay window. It is the one payment this method
+	// refuses to record though the money came, against the rule below: its
+	// tax calculation may end before the tax is reported. The operator
+	// withdraws it and records the money on a top-up sold in its place.
+	if err := s.TopupPayRefusal(ctx, inv); err != nil {
+		return domain.Invoice{}, err
 	}
 	// BAD-DEBT RECOVERY WARNINGS. Deliberately WARN, never refuse — the money
 	// already arrived. The governing rule for this whole area: refuse to CREATE

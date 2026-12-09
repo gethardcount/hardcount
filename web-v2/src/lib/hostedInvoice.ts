@@ -148,7 +148,7 @@ export function payErrorCopy(code: string | undefined, seller: string, status = 
   const it = thing(subject)
   const who = seller || `the sender of this ${it}`
   const inFlight = `A payment for this ${it} is already being processed, so you can\u2019t pay twice. Refresh the page in a minute.`
-  if (status === 409 && code !== 'not_payable' && code !== 'online_payment_unavailable' && code !== 'amount_below_minimum') {
+  if (status === 409 && code !== 'not_payable' && code !== 'online_payment_unavailable' && code !== 'amount_below_minimum' && code !== 'topup_too_old') {
     return inFlight
   }
   switch (code) {
@@ -161,6 +161,9 @@ export function payErrorCopy(code: string | undefined, seller: string, status = 
     // it, so "try again" would be false.
     case 'amount_below_minimum':
       return belowMinimumCopy(who)
+    // A page opened before the offer's 60 days were up.
+    case 'topup_too_old':
+      return expiredCopy(who)
     case 'invalid_state':
       return inFlight
     default:
@@ -171,16 +174,21 @@ export function payErrorCopy(code: string | undefined, seller: string, status = 
 // payUnavailableCopy is the line shown in place of the Pay button when the
 // invoice is owed but can't be paid online: a usage invoice, which the
 // customer's prepaid credit pays (the invoice email says the same); the
-// amount is below Stripe's minimum charge; or (any other reason) the seller
-// has no payment provider connected or the server has no address for Stripe
-// to send the customer back to. The copy names no setting: the customer
-// can't change one.
+// amount is below Stripe's minimum charge; an offer is past its 60 days to
+// be paid; or (any other reason) the seller has no payment provider
+// connected or the server has no address for Stripe to send the customer
+// back to. The copy names no setting: the customer can't change one.
 export function payUnavailableCopy(seller: string, reason?: string, subject: HostedSubject = 'invoice'): string {
   const it = thing(subject)
   const who = seller || `the sender of this ${it}`
   if (reason === 'paid_from_credit') return 'The amount due is paid from your prepaid credit, and is taken from your next credit purchase.'
   if (reason === 'amount_below_minimum') return belowMinimumCopy(who)
+  if (reason === 'topup_too_old') return expiredCopy(who)
   return `Online payment isn't set up for this ${it}. Contact ${who} to arrange payment.`
+}
+
+function expiredCopy(who: string): string {
+  return `This offer has expired, so it can\u2019t be paid. Contact ${who} for a new one.`
 }
 
 function belowMinimumCopy(who: string): string {

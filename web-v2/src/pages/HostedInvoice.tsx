@@ -749,7 +749,9 @@ export default function HostedInvoicePage() {
                 prepaid credit pays; the seller has no payment provider
                 connected; or the amount is below the card minimum. Say so
                 instead of offering a Pay button that can only fail. */}
-            {data.pay_unavailable_reason && (
+            {/* Not while a payment the customer just made settles: an offer
+                paid on its last day must not read as expired. */}
+            {data.pay_unavailable_reason && !isPaymentSettling(data) && (
               <div role="status" className="rounded-lg bg-muted px-4 py-3 text-sm text-foreground">
                 {payUnavailableCopy(seller, data.pay_unavailable_reason, subject)}
               </div>

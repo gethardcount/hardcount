@@ -9,6 +9,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
+	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
@@ -40,6 +41,11 @@ type CheckoutClaim struct {
 // see the row. errs.InvalidState-kinded so peer-import-free handlers map it
 // to an honest 409 via the standard taxonomy.
 var ErrInvoiceNotPayable = errs.InvalidState("invoice is not in a payable state").WithCode("not_payable")
+
+// ErrTopupExpired is returned by ClaimOpen for an unpaid top-up past its pay
+// window (domain.Invoice.TopupTooOld). Its message is for the customer on the
+// hosted page.
+var ErrTopupExpired = errs.InvalidState("this offer has expired, so it can't be paid").WithCode(domain.TopupTooOldCode)
 
 // ErrChargeInFlight is the in-flight guard: a PaymentIntent is processing
 // (the auto-charge sweep or Collect racing the customer's Pay click), or a
@@ -81,15 +87,15 @@ func (s *CheckoutSessionStore) ClaimOpenAudited(ctx context.Context, tenantID, i
 	// UPDATE paid-flip. A session minted after expire-on-settle already ran
 	// would otherwise survive on a paid invoice with no remaining expire
 	// trigger.
-	var openForPayment bool
+	var openForPayment, topupPayable bool
 	var paymentStatus string
 	var amountDue int64
 	var charging bool
 	err = tx.QueryRowContext(ctx, `
-		SELECT `+domain.OpenForPaymentSQL("invoices")+`, payment_status, amount_due_cents,
-		       auto_charge_claimed_until IS NOT NULL
+		SELECT `+domain.OpenForPaymentSQL("invoices")+`, `+domain.TopupPayableSQL("invoices", "$2")+`,
+		       payment_status, amount_due_cents, auto_charge_claimed_until IS NOT NULL
 		FROM invoices WHERE id = $1 FOR SHARE
-	`, invoiceID).Scan(&openForPayment, &paymentStatus, &amountDue, &charging)
+	`, invoiceID, clock.Now(ctx)).Scan(&openForPayment, &topupPayable, &paymentStatus, &amountDue, &charging)
 	if err != nil {
 		return CheckoutClaim{}, false, fmt.Errorf("payable re-check: %w", err)
 	}
@@ -129,6 +135,12 @@ func (s *CheckoutSessionStore) ClaimOpenAudited(ctx context.Context, tenantID, i
 	}
 	if paidUnrecorded {
 		return CheckoutClaim{}, false, ErrChargeInFlight
+	}
+	// Refuse a top-up past its pay window, at the request's instant. It comes
+	// after the in-flight checks: a payment started before the window closed
+	// is answered as in progress, not as expired.
+	if !topupPayable {
+		return CheckoutClaim{}, false, ErrTopupExpired
 	}
 	if amountCents != amountDue {
 		// The caller minted its intent from a stale read; re-anchor on the

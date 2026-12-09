@@ -147,12 +147,17 @@ func TestCollect_EachRefusalHasItsOwnCode(t *testing.T) {
 	voided := with(func(i *domain.Invoice) { i.Status = domain.InvoiceVoided })
 	unknown := with(func(i *domain.Invoice) { i.PaymentStatus, i.StripePaymentIntentID = domain.PaymentUnknown, "pi_1" })
 	nothingDue := with(func(i *domain.Invoice) { i.AmountDueCents = 0 })
+	tooOld := with(func(i *domain.Invoice) {
+		i.Status, i.BillingReason, i.InvoiceNumber, i.TaxStatus = domain.InvoiceDraft, domain.BillingReasonTopup, "", domain.InvoiceTaxOK
+		i.CreatedAt = time.Now().Add(-61 * 24 * time.Hour)
+	})
 	for _, tc := range []struct {
 		name      string
 		inv       domain.Invoice
 		changedTo *domain.Invoice
 		refuse    bool // the claim is refused
 		noCard    bool
+		pageLive  bool // the customer may be paying on the hosted page
 		wantCode  string
 	}{
 		{name: "voided", inv: voided, wantCode: "not_payable"},
@@ -167,6 +172,8 @@ func TestCollect_EachRefusalHasItsOwnCode(t *testing.T) {
 		{name: "claim refused, now nothing due", inv: openInvoice(), refuse: true, changedTo: &nothingDue, wantCode: "no_amount_due"},
 		{name: "nothing due, voided before the settle", inv: nothingDue, changedTo: &voided, wantCode: "not_payable"},
 		{name: "nothing due, the settle refuses", inv: with(func(i *domain.Invoice) { i.AmountDueCents, i.PaymentStatus = 0, domain.PaymentProcessing }), wantCode: "no_amount_due"},
+		{name: "a top-up past its pay window, which the claim refuses", inv: tooOld, refuse: true, wantCode: domain.TopupTooOldCode},
+		{name: "a top-up past its pay window, paid on its page meanwhile", inv: tooOld, refuse: true, pageLive: true, wantCode: "payment_in_progress"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mem := newMemStore()
@@ -174,13 +181,21 @@ func TestCollect_EachRefusalHasItsOwnCode(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if !tc.inv.CreatedAt.IsZero() { // a top-up's age; Create stamps now
+				inv.CreatedAt = tc.inv.CreatedAt
+				mem.invoices[inv.ID] = inv
+			}
 			setup := readyCard
 			if tc.noCard {
 				setup = domain.CustomerPaymentSetup{SetupStatus: domain.PaymentSetupMissing}
 			}
 			store := &answersStore{memStore: mem, refuseClaim: tc.refuse, changedTo: tc.changedTo}
 			charger := &fakeCharger{}
-			h := &Handler{svc: NewService(store, nil, newMemNumberer()), charger: charger, paymentSetups: &fakePaymentSetups{setup: setup}}
+			svc := NewService(store, nil, newMemNumberer())
+			if tc.pageLive {
+				svc.SetPaymentPageReader(&countingPages{live: map[string]bool{inv.ID: true}})
+			}
+			h := &Handler{svc: svc, charger: charger, paymentSetups: &fakePaymentSetups{setup: setup}}
 			rr := collectOnce(t, h, inv.ID)
 			if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), `"code":"`+tc.wantCode+`"`) {
 				t.Errorf("%d %s, want 409 %s", rr.Code, rr.Body.String(), tc.wantCode)

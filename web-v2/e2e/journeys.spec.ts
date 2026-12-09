@@ -59,6 +59,29 @@ test.describe('signed out', () => {
     await expect(page.getByText('Processing your payment…')).toBeVisible()
   })
 
+  // An offer past its 60 days to be paid: no Pay button, and the page says
+  // it expired. The server decides that from the top-up's age, which this
+  // suite cannot move, so the page's answer is stubbed; the Go tests cover
+  // the server.
+  test('an expired offer says so in place of Pay', async ({ page }) => {
+    const customer = await createCustomer()
+    const topup = await api<Invoice>('POST', '/invoices', {
+      customer_id: customer.id,
+      currency: 'USD',
+      line_items: [{ description: 'Prepaid credit', line_type: 'add_on', quantity: 1, unit_amount_cents: 9000, commit_granted_cents: 10000 }],
+    })
+    await page.route(`**/v1/public/invoices/${topup.public_token}`, async route => {
+      const answer = await route.fetch()
+      const body = await answer.json()
+      Object.assign(body, { pay_enabled: false, pay_unavailable_reason: 'topup_too_old' })
+      body.branding = { ...body.branding, company_name: 'Northwind Labs' }
+      await route.fulfill({ response: answer, json: body })
+    })
+    await page.goto(`/invoice/${topup.public_token}`)
+    await expect(page.getByText('This offer has expired, so it can\u2019t be paid. Contact Northwind Labs for a new one.')).toBeVisible()
+    await expect(page.getByRole('button', { name: /^Pay/ })).toHaveCount(0)
+  })
+
   test('a bad hosted invoice link reads as an invalid link', async ({ page }) => {
     await page.goto('/invoice/hc_pinv_does_not_exist')
     await expect(page.getByRole('heading', { level: 1, name: 'This link isn’t valid' })).toBeVisible()

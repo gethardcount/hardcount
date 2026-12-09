@@ -8188,12 +8188,14 @@ components:
             minimum charge, and it is not a usage invoice.
         pay_unavailable_reason:
           type: string
-          enum: [online_payment_unavailable, amount_below_minimum, paid_from_credit]
+          enum: [online_payment_unavailable, amount_below_minimum, paid_from_credit, topup_too_old]
           description: |
             Sent only when money is owed but can't be paid online:
             `paid_from_credit` for a usage invoice (one a subscription's
             billing made), which the customer's prepaid credit pays: what is
-            due is taken from their next credit purchase;
+            due is taken from their next credit purchase; `topup_too_old`
+            for a top-up made more than 60 days ago, which can no longer be
+            paid;
             `online_payment_unavailable` when the seller has no payment
             provider connected for this mode, or the server has no
             `HOSTED_INVOICE_BASE_URL` for Stripe to send the customer back
@@ -11236,6 +11238,8 @@ paths:
             to. `amount_below_minimum` when Stripe's
             latest answer for the amount was that it is below Stripe's
             minimum charge, so no payment page is made for it.
+            `topup_too_old` when the invoice is a top-up made more than 60
+            days ago: it can no longer be paid.
           content:
             application/json:
               schema:
@@ -17257,7 +17261,9 @@ paths:
             The payment cannot be recorded. Codes: `invalid_state` (draft,
             voided or already paid), `paid_from_credit` (a usage invoice
             still being collected), `payment_in_flight` (a payment is
-            processing, or a charge still holds the invoice), and
+            processing, or a charge still holds the invoice),
+            `topup_too_old` (a top-up made more than 60 days ago: withdraw it
+            and sell the credit again), and
             `concurrent_change` (Postgres stopped the request because of
             another change to the same records: it broke a deadlock, or ended a
             wait for a lock; send the same request again, with the same
@@ -17564,7 +17570,8 @@ paths:
             The invoice, or the customer's card, cannot be charged now.
             Code `invoice_already_paid`: the invoice is paid. Code
             `not_payable`: it is a draft (not a top-up), voided or written
-            off. Code `no_payment_method`: the customer has no card set up.
+            off. Code `topup_too_old`: it is a top-up made more than 60 days
+            ago; withdraw it and sell the credit again. Code `no_payment_method`: the customer has no card set up.
             Code `payment_in_progress`: another payment is under way, on the
             hosted page for example. Code `no_amount_due`: the invoice has
             nothing due and was not marked paid: credit covered it while the
