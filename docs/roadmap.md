@@ -11,17 +11,36 @@ Making the billing path simpler to read and harder to get wrong, one part at
 a time. A part is finished when each thing is done one way, nothing falls
 back silently, and what nobody uses is gone.
 
-- **Done:** API keys, the path a request travels, and time: one piece of
-  work reads one time. In subscriptions: trials, pausing collection, seat
-  counts, changes in the middle of a period and spend thresholds are
-  removed, and a subscription holds one plan.
-- **After that:** the rest of subscriptions, then invoices, payments
-  and signing in.
+- **Done:** API keys, the path a request travels, and time: each piece of
+  work uses one instant. Subscriptions: a customer has one plan, which bills
+  only its usage at the end of each calendar month. Invoices and payments:
+  a usage invoice is paid from credit only, and the tax is on the credit
+  purchase.
+- **Removed on the way,** because only a general subscription product needs
+  them. In subscriptions: trials, pausing collection, seat counts, item
+  changes in the middle of a period, spend thresholds, base fees, yearly
+  plans, scheduled plan changes and cancels. In prices: customer price
+  overrides, graduated and package prices. In invoices and payments:
+  automatic payment retries, writing off an invoice, and hand-made credit
+  notes.
+- **After that:** signing in.
 
 The first items under [Next](#next) are built beside this work, one at a
-time. A release goes out when a part is finished. Where a part holds
-something only a general subscription product needs, it may be removed; the
-[changelog](../CHANGELOG.md) says so when it is.
+time. Since v0.12.0, these are built and wait for the next release
+([changelog](../CHANGELOG.md)):
+
+- **Customers buy credit from their cost link,** on a credit page that
+  shows what they have left ([how](guides/sell-prepaid-credit.md#let-customers-buy-from-their-cost-link)).
+- **A gate your gateway asks before each call,** and a LiteLLM plugin that
+  asks it and refuses a customer whose credit has run out
+  ([how](stop-usage-when-credit-runs-out.md)).
+- **Prices at your markup over the Anthropic and OpenAI price lists,**
+  updated from the list on the plan's page
+  ([how](ai-pricing.md#ready-made-recipes)).
+- **The low-credit warning counts usage not yet invoiced**
+  ([events](api/webhook-events.md)).
+- **Usage that no price bills,** listed on Home and reported by the
+  `usage.unpriced` webhook.
 
 ## Next
 
@@ -34,44 +53,33 @@ works only with LiteLLM. The usage API stays the contract.
 
 In this order:
 
-1. **A top-up your customer starts.** A link where your customer buys credit
-   with a card, through your Stripe account. The credit arrives when the
-   payment does. Today you create each top-up, and the customer pays it by
-   card on its page ([how](guides/sell-prepaid-credit.md)).
-2. **Stop a customer whose prepaid credit has run out, at the gateway.**
-   Hardcount tells your gateway, and the gateway refuses the calls. A LiteLLM
-   proxy does it with a plugin, another gateway with its own code
-   ([how](stop-usage-when-credit-runs-out.md)). Hardcount itself still never
-   refuses usage.
-3. **A usage and balance page your customers can open,** with a way to top
-   up. Today's public cost page gives the figures to your app; this is a
-   page a customer can use on their own.
-4. **Automatic top-ups.** When the balance falls below a level, the
+1. **Usage on the customer's credit page.** Today the page shows the credit
+   left and, once you turn it on, **Buy credit**. The period's usage is in
+   the cost link's JSON, for your app to show.
+2. **Automatic top-ups.** When the balance falls below a level, the
    customer's card is charged for more credit. Today this is your own code,
    from the recipe in the guide
    ([how](guides/sell-prepaid-credit.md#automatic-top-up-with-your-own-code)).
-5. **A check against the gateway's own log.** Today you compare Hardcount's
+3. **A check against the gateway's own log.** Today you compare Hardcount's
    usage with the gateway's spend log with SQL
    ([how](ops/runbook/litellm-spend-gap.md)).
-6. **A price set as your provider's cost plus a markup,** so your prices
-   follow the provider's.
-7. **Billed or not, on each usage event.** The Usage page shows whether an
+4. **A price that follows your own provider cost, for any model.** Today a
+   markup counts only when a price list writes the prices, for Anthropic's
+   and OpenAI's models ([how](ai-pricing.md#ready-made-recipes)).
+5. **Billed or not, on each usage event.** The Usage page shows whether an
    invoice billed each event and, if not, why, with a filter. Hardcount records
    it when it invoices the period, so it says what the invoice did. Today
-   only the answer to the event says what Hardcount found when it arrived.
-8. **Generated SDKs for Go and TypeScript,** built from
+   each event keeps what Hardcount found when it arrived, and Home lists the
+   usage that no price bills.
+6. **Generated SDKs for Go and TypeScript,** built from
    [`api/openapi.yaml`](../api/openapi.yaml).
 
 ## Later
 
 Each item waits until someone using Hardcount needs it:
 
-- Several subscriptions for one customer on one meter, such as one per
-  project.
-- Spend alerts for usage billed after the period: an alert level on a
-  subscription, with a webhook and an email when usage crosses it. Prepaid
-  credit already sends low and used-up events
-  ([events](api/webhook-events.md)).
+- More than one plan for one customer, such as one per project. Today a
+  customer has one plan.
 - An allowance for each user inside one paying account, with a pool the
   account shares.
 - Payment methods beyond cards, such as SEPA or ACH debits, on the hosted
@@ -80,20 +88,20 @@ Each item waits until someone using Hardcount needs it:
 - Splitting the usage table by month, a retention window for old events,
   and a read replica: when an install passes about 50 million events, or
   expects more than 5 million a day ([scale](scale.md#if-you-need-more)).
-- Quarterly billing, volume tiers, a start date on subscriptions, and
-  currencies with no minor unit, such as JPY.
+- A start date on a customer's plan, and currencies with no minor unit,
+  such as JPY.
 - Billing late usage on the next invoice.
 - After a restore, turning a payment whose invoice the restore lost into
   credit for its customer. Today the catch-up lists such a payment, and the
   operator grants the credit or refunds it by hand
   ([restore](ops/restore.md#payments-whose-invoice-the-restore-lost)).
-- Importing LLM prices from a public price list.
+- Importing LLM prices from a public price list. Today the Anthropic and
+  OpenAI lists come with each release of Hardcount.
 - Two-factor sign-in.
 - Data deletion, compliance documents (SOC 2, audit-log retention), and
   roles that limit what a team member can do. Every team member has full
   access today.
-- Bulk actions, moving many subscriptions to a new plan at once, and a tool
-  to move from Stripe Billing.
+- Bulk actions, such as moving many customers to a new plan at once.
 - A Helm chart and a Terraform module. Docker Compose is the supported
   install.
 
@@ -105,9 +113,11 @@ Each item waits until someone using Hardcount needs it:
 - Stripe Billing or Stripe Invoicing as a second record of each invoice.
 - A licence key or an enterprise edition. Hardcount stays MIT, with one
   edition.
-- Entitlements (feature gating) and hard usage caps inside Hardcount. Your app
-  enforces limits. This is looked at again if two or more teams using
-  Hardcount ask for feature gating.
+- Entitlements (feature gating), and usage caps other than the stop at zero.
+  Hardcount never refuses usage: the gate tells your gateway when a
+  customer's credit has run out, and the gateway refuses the call. This is
+  looked at again if two or more teams using Hardcount ask for feature
+  gating.
 - A plugin system.
 - Plan phases, plan versions, an XML catalog, several API versions side by
   side, or GraphQL beside REST. Because prices are set per plan, keeping
@@ -126,6 +136,8 @@ Each item waits until someone using Hardcount needs it:
   built from this repo's `docs/`.
 
 ## Shipped recently
+
+Some of these were removed later: [Now](#now) lists what.
 
 November 2026, v0.12.0 (see the [changelog](../CHANGELOG.md)):
 

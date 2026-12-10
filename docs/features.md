@@ -16,7 +16,7 @@ labels on a usage event, such as `model` or `token_type`.
 | Prepaid commits | Sell "pay $9k, get $10k of usage" on a top-up, a one-off invoice with that one line. The credit is added when the top-up is paid, in the same step, valid for as many days as you set or for good. Each later usage invoice uses it up when Hardcount collects it, free (promotional) credit first. | [AI pricing](ai-pricing.md#sell-prepaid-credit-a-prepaid-commit) |
 | Margin per customer | Enter what each AI provider charges you per token, once. Hardcount then shows each customer's usage revenue next to what it cost you. Covers usage only: credits and taxes are left out. | [AI pricing](ai-pricing.md#see-your-margin) |
 | Exact decimals | Quantities can be fractions, such as part of a GPU-hour, with up to 12 decimal places. Prices are kept exactly as written, such as $3.00 per 1M tokens. Each invoice line is rounded to whole cents. | [AI pricing](ai-pricing.md#price-a-model-a-recipe-does-not-cover) |
-| Usage your customers can see | A usage and cost breakdown per customer in the dashboard, and a JSON link your app can show the customer ("$4.31 of GPT-4 this billing period"). | [Stop usage when credit runs out](stop-usage-when-credit-runs-out.md#the-same-figure-on-the-public-cost-page) |
+| Usage your customers can see | A usage and cost breakdown per customer in the dashboard, and a JSON link your app can show the customer ("$4.31 of GPT-4 this billing period"). With the same token, a credit page (`/credit/{token}`) shows the customer the credit left and, once you turn it on, lets them buy more. | [Stop usage when credit runs out](stop-usage-when-credit-runs-out.md#the-same-figure-on-the-public-cost-page) · [Sell prepaid credit](guides/sell-prepaid-credit.md#let-customers-buy-from-their-cost-link) |
 
 ## Runs on your own servers
 
@@ -60,7 +60,7 @@ full access ([Roadmap](roadmap.md#later)).
 | Careful card charges | When Hardcount cannot tell whether a charge went through, it asks Stripe instead of charging again. Only one charge runs on an invoice at a time, and a second payment that gets through is flagged for you to refund. | [Card payment failure handling](payments.md) |
 | Webhooks kept in the database | Every webhook is saved in the same transaction as the change that caused it, then delivered and retried from the database. | [Webhooks](webhooks.md#three-rules-for-your-receiver) |
 | Signed webhooks | Every webhook is signed. When you rotate the secret, both the old and the new secret sign each message for 72 hours. | [Webhooks](webhooks.md#verifying-signatures) |
-| Live webhook log | Watch webhooks as they go out, with every delivery attempt. | [Webhooks](webhooks.md#retries) |
+| Webhook log | Every event, newest first, with each delivery and its attempts, and a way to send one again. The dashboard's first page of the list refreshes every 10 seconds. | [Webhooks](webhooks.md#managing-endpoints) |
 | Emails kept in a queue | Customer emails wait in a queue in the database, and a send that fails is retried. Payment receipts and failed-payment emails are saved with the change. Others, such as the invoice email, are queued just after it, so a crash at that moment can drop one. | [Email setup](ops/email-setup.md) |
 
 Everything shipped, by date: [CHANGELOG](../CHANGELOG.md).
