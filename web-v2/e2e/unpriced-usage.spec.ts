@@ -29,10 +29,17 @@ test('Add price on a Home line opens the dialog filled in; saved from now, the l
   })
   const customer = await createCustomer()
   await putOnPlan(customer.id, plan.id)
-  const send = (meter: Meter, quantity: string, dimensions?: Record<string, string>) =>
-    api('POST', '/usage-events', { external_customer_id: customer.external_id, event_name: meter.event_name, quantity, dimensions, idempotency_key: `e2e_${uniq()}` })
-  await send(priced, '500', { model: 'b' })
-  await send(other, '7')
+  // Sends the event again until its answer carries the status. Ingest flags
+  // nothing while the plan's start is still ahead of the database's clock
+  // (usage.PriceSet.Ahead), and a container's clock can lag the host's by
+  // more than the moment since putOnPlan. An event with no status is stored
+  // and not listed, so the line counts only the flagged one.
+  const send = (meter: Meter, quantity: string, status: string, dimensions?: Record<string, string>) =>
+    expect.poll(async () => (await api<{ billing_status?: string }>('POST', '/usage-events', {
+      external_customer_id: customer.external_id, event_name: meter.event_name, quantity, dimensions, idempotency_key: `e2e_${uniq()}`,
+    })).billing_status).toBe(status)
+  await send(priced, '500', 'no_price', { model: 'b' })
+  await send(other, '7', 'not_on_plan')
 
   // No price of the plan takes model b.
   let line = (await homeList(page))(plan, priced)
