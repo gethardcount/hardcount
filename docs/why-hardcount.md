@@ -25,11 +25,9 @@ Hardcount does, and the source. Where another project is ahead,
    grants but
    [no commits](https://docs.stripe.com/billing/subscriptions/usage-based/use-cases/credits-based-pricing-model).
    Orb and Metronome (now part of Stripe) offer commits as hosted services.
-   **Hardcount instead:** prepaid credit, at a discount if you like ("pay
-   $9k, get $10k of usage"), is sold on a top-up the customer pays up
-   front, and later usage draws it down
-   ([how](guides/sell-prepaid-credit.md)). There is no minimum spend or
-   contract term.
+   **Hardcount instead:** a prepaid commit ("pay $9k, get $10k of usage")
+   is sold on a top-up the customer pays up front, and later usage draws it
+   down ([how](guides/sell-prepaid-credit.md)).
 
 3. **Some businesses must keep billing records on servers they control.**
    Stripe Billing is a hosted service, so usage and invoice data are stored

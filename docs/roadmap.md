@@ -11,8 +11,8 @@ Making the billing path simpler to read and harder to get wrong, one part at
 a time. A part is finished when each thing is done one way, nothing falls
 back silently, and what nobody uses is gone.
 
-- **Done:** API keys, the path a request travels, and time: one piece of
-  work reads one time. Subscriptions: a customer has one plan, which bills
+- **Done:** API keys, the path a request travels, and time: each piece of
+  work uses one instant. Subscriptions: a customer has one plan, which bills
   only its usage at the end of each calendar month. Invoices and payments:
   a usage invoice is paid from credit only, and the tax is on the credit
   purchase.
@@ -26,8 +26,8 @@ back silently, and what nobody uses is gone.
 - **After that:** signing in.
 
 The first items under [Next](#next) are built beside this work, one at a
-time. A release goes out when a part is finished. Since v0.12.0, these are
-built and wait for the next release ([changelog](../CHANGELOG.md)):
+time. Since v0.12.0, these are built and wait for the next release
+([changelog](../CHANGELOG.md)):
 
 - **Customers buy credit from their cost link,** on a credit page that
   shows what they have left ([how](guides/sell-prepaid-credit.md#let-customers-buy-from-their-cost-link)).
@@ -37,9 +37,9 @@ built and wait for the next release ([changelog](../CHANGELOG.md)):
 - **Prices at your markup over the Anthropic and OpenAI price lists,**
   updated from the list on the plan's page
   ([how](ai-pricing.md#ready-made-recipes)).
-- **The low-credit warning follows what the customer can still spend,**
-  with usage not invoiced yet ([events](api/webhook-events.md)).
-- **Usage no price bills,** listed on Home and reported by the
+- **The low-credit warning counts usage not yet invoiced**
+  ([events](api/webhook-events.md)).
+- **Usage that no price bills,** listed on Home and reported by the
   `usage.unpriced` webhook.
 
 ## Next
@@ -63,12 +63,15 @@ In this order:
 3. **A check against the gateway's own log.** Today you compare Hardcount's
    usage with the gateway's spend log with SQL
    ([how](ops/runbook/litellm-spend-gap.md)).
-4. **Billed or not, on each usage event.** The Usage page shows whether an
+4. **A price that follows your own provider cost, for any model.** Today a
+   markup counts only when a price list writes the prices, for Anthropic's
+   and OpenAI's models ([how](ai-pricing.md#ready-made-recipes)).
+5. **Billed or not, on each usage event.** The Usage page shows whether an
    invoice billed each event and, if not, why, with a filter. Hardcount records
    it when it invoices the period, so it says what the invoice did. Today
    each event keeps what Hardcount found when it arrived, and Home lists the
-   usage no price bills.
-5. **Generated SDKs for Go and TypeScript,** built from
+   usage that no price bills.
+6. **Generated SDKs for Go and TypeScript,** built from
    [`api/openapi.yaml`](../api/openapi.yaml).
 
 ## Later
@@ -104,11 +107,6 @@ Each item waits until someone using Hardcount needs it:
 
 ## Not building
 
-- Monthly or per-seat fees, usage charged to a card after the period,
-  automatic payment retries, tiered or volume prices, and billing periods
-  other than a calendar month. Hardcount sells prepaid credit that usage
-  draws down; these were removed after v0.12.0
-  ([changelog](../CHANGELOG.md)).
 - Kafka, ClickHouse, Temporal or a fleet of workers. Hardcount stays one server
   program on Postgres, plus Redis in production. Past one table's limits,
   the plan is to split the Postgres table by month.
@@ -138,6 +136,8 @@ Each item waits until someone using Hardcount needs it:
   built from this repo's `docs/`.
 
 ## Shipped recently
+
+Some of these were removed later: [Now](#now) lists what.
 
 November 2026, v0.12.0 (see the [changelog](../CHANGELOG.md)):
 
