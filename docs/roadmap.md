@@ -26,21 +26,7 @@ back silently, and what nobody uses is gone.
 - **After that:** signing in.
 
 The first items under [Next](#next) are built beside this work, one at a
-time. Since v0.12.0, these are built and wait for the next release
-([changelog](../CHANGELOG.md)):
-
-- **Customers buy credit from their cost link,** on a credit page that
-  shows what they have left ([how](guides/sell-prepaid-credit.md#let-customers-buy-from-their-cost-link)).
-- **A gate your gateway asks before each call,** and a LiteLLM plugin that
-  asks it and refuses a customer whose credit has run out
-  ([how](stop-usage-when-credit-runs-out.md)).
-- **Prices at your markup over the Anthropic and OpenAI price lists,**
-  updated from the list on the plan's page
-  ([how](ai-pricing.md#ready-made-recipes)).
-- **The low-credit warning counts usage not yet invoiced**
-  ([events](api/webhook-events.md)).
-- **Usage that no price bills,** listed on Home and reported by the
-  `usage.unpriced` webhook.
+time.
 
 ## Next
 
@@ -142,7 +128,17 @@ Each item waits until someone using Hardcount needs it:
 
 Some of these were removed later: [Now](#now) lists what.
 
-November 2026, v0.12.0 (see the [changelog](../CHANGELOG.md)):
+December 2026, v0.13.0 (see the [changelog](../CHANGELOG.md)):
+
+- **Usage invoices are paid from prepaid credit only, and the tax is on the credit purchase** ([upgrade notes](upgrades.md#upgrade-to-v0130)).
+- **Customers buy credit from their cost link,** on a credit page that shows what they have left ([how](guides/sell-prepaid-credit.md#let-customers-buy-from-their-cost-link)).
+- **A gate your gateway asks before each call,** and a LiteLLM plugin that asks it and refuses a customer whose credit has run out ([how](stop-usage-when-credit-runs-out.md)).
+- **Prices at your markup over the Anthropic and OpenAI price lists,** updated from the list on the plan's page ([how](ai-pricing.md#ready-made-recipes)).
+- **The low-credit warning counts usage not yet invoiced** ([events](api/webhook-events.md)).
+- **Usage that no price bills,** listed on Home and reported by the `usage.unpriced` webhook.
+- **A customer has one plan, which bills its usage at the end of each calendar month.** What only a general subscription product needs is removed: base fees, yearly plans, scheduled plan changes and cancels, customer price overrides, graduated and package prices, automatic payment retries, write-offs and hand-made credit notes.
+
+November 2026, v0.12.0:
 
 - **A subscription holds one plan** ([upgrade notes](upgrades.md#upgrade-to-v0120)).
 - **A plan's terms hold still once it is used:** its base fee and billing timing are fixed, and a customer has at most one active subscription on a plan.
