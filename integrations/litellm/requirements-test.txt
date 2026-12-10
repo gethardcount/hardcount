@@ -1,4 +1,4 @@
-litellm[proxy]==1.83.9
+litellm[proxy]==1.109.0
 # LiteLLM's database client. The tests set up no database, but without the
 # client LiteLLM 1.109.1 and later answer a refused batch or fine-tuning call
 # with 500, not 402 or 403.
