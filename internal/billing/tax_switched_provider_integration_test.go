@@ -93,7 +93,7 @@ func switchedTenant(t *testing.T, name, now string) (f *meteredFixture, ctx cont
 	if err != nil {
 		t.Fatalf("create invoice: %v", err)
 	}
-	if err := f.invStore.SetTaxTransaction(ctx, f.tenantID, inv.ID, "tax_upstream_switched"); err != nil {
+	if err := f.invStore.SetTaxTransaction(ctx, f.tenantID, inv.ID, "tax_upstream_switched", nil); err != nil {
 		t.Fatalf("record the tax transaction: %v", err)
 	}
 	svc = invoice.NewService(f.invStore, clock.Real(), f.settings)

@@ -29,7 +29,7 @@ func (c *committingTaxCommitter) CommitTax(ctx context.Context, tenantID, invoic
 		return err
 	}
 	c.committed = inv
-	return c.store.SetTaxTransaction(ctx, tenantID, invoiceID, "tx_"+calculationID)
+	return c.store.SetTaxTransaction(ctx, tenantID, invoiceID, "tx_"+calculationID, nil)
 }
 
 // TestFinalize_UnderStripeTax_EventIsTheFinalizedRow: invoice.finalized

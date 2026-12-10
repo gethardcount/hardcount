@@ -52,7 +52,7 @@ const cnReadCols = `id, tenant_id, invoice_id, customer_id, credit_note_number,
 	COALESCE(tax_transaction_id,''),
 	tax_reversal_pending, commit_retired_cents, returned_another_way_at,
 	metadata, created_at, updated_at, recorded_at,
-	bill_to_snapshot, supplier_snapshot,
+	bill_to_snapshot, supplier_snapshot, tax_lines,
 	EXISTS (SELECT 1 FROM invoice_disputes d WHERE d.credit_note_id = credit_notes.id)`
 
 // cnScanDest returns Scan destinations in cnReadCols order. metaJSON is the
@@ -71,8 +71,35 @@ func (s *PostgresStore) cnScanDest(cn *domain.CreditNote, metaJSON *[]byte) []an
 			return b.Open(s.enc)
 		}},
 		domain.SnapshotScanner[domain.DocumentSupplier]{Dst: &cn.SupplierSnapshot},
+		taxLinesScanner{&cn.TaxLines},
 		&cn.ReturnedByBank,
 	}
+}
+
+// taxLinesScanner reads credit_notes.tax_lines into a note's split; NULL,
+// a note with no split, reads as nil.
+type taxLinesScanner struct{ dst *[]domain.CreditNoteTaxLine }
+
+func (s taxLinesScanner) Scan(src any) error {
+	*s.dst = nil
+	if src == nil {
+		return nil
+	}
+	switch v := src.(type) {
+	case []byte:
+		return json.Unmarshal(v, s.dst)
+	case string:
+		return json.Unmarshal([]byte(v), s.dst)
+	}
+	return fmt.Errorf("credit_notes.tax_lines: unexpected type %T", src)
+}
+
+// taxLinesValue is the column value of a note's split: NULL when it has none.
+func taxLinesValue(lines []domain.CreditNoteTaxLine) ([]byte, error) {
+	if lines == nil {
+		return nil, nil
+	}
+	return json.Marshal(lines)
 }
 
 // CreateUnderInvoiceLockTxAudited creates a credit note and its lines on the
@@ -108,6 +135,31 @@ func lockInvoiceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string) 
 		return fmt.Errorf("acquire credit-note invoice lock: %w", err)
 	}
 	return nil
+}
+
+// InvoiceTaxRecordTx reads the invoice's Stripe Tax record on the caller's
+// transaction: what the issue statement tests to mark a note as owing a
+// reversal (TransitionStatusTx), and the lines a note's split is worked out
+// from.
+func (s *PostgresStore) InvoiceTaxRecordTx(ctx context.Context, tx *sql.Tx, invoiceID string) (domain.InvoiceTaxRecord, error) {
+	var rec domain.InvoiceTaxRecord
+	var lines []byte
+	err := tx.QueryRowContext(ctx, `
+		SELECT COALESCE(tax_provider, ''), COALESCE(tax_calculation_id, ''), COALESCE(tax_transaction_id, ''), tax_transaction_lines
+		FROM invoices WHERE id = $1`, invoiceID,
+	).Scan(&rec.Provider, &rec.CalculationID, &rec.TransactionID, &lines)
+	if errors.Is(err, sql.ErrNoRows) {
+		return rec, errs.ErrNotFound
+	}
+	if err != nil {
+		return rec, err
+	}
+	if lines != nil {
+		if err := json.Unmarshal(lines, &rec.Lines); err != nil {
+			return rec, fmt.Errorf("invoices.tax_transaction_lines: %w", err)
+		}
+	}
+	return rec, nil
 }
 
 // LockInvoiceTx takes the per-invoice credit-note lock on the caller's
@@ -223,20 +275,24 @@ func (s *PostgresStore) insertCreditNoteTx(ctx context.Context, tx *sql.Tx, tena
 	if cn.Metadata == nil {
 		metaJSON = []byte("{}")
 	}
+	taxLines, err := taxLinesValue(cn.TaxLines)
+	if err != nil {
+		return domain.CreditNote{}, fmt.Errorf("encode the credit note's tax lines: %w", err)
+	}
 
-	err := tx.QueryRowContext(ctx, `
+	err = tx.QueryRowContext(ctx, `
 		INSERT INTO credit_notes (id, tenant_id, invoice_id, customer_id, credit_note_number,
 			status, reason, subtotal_cents, tax_amount_cents, total_cents,
 			refund_amount_cents, credit_amount_cents, out_of_band_amount_cents,
 			currency, refund_status, commit_retired_cents, metadata, created_at, updated_at, recorded_at,
-			stripe_refund_id, recorded_from_stripe)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$18,now(),NULLIF($19,''),$20)
+			stripe_refund_id, recorded_from_stripe, tax_lines)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$18,now(),NULLIF($19,''),$20,$21)
 		RETURNING `+cnReadCols,
 		id, tenantID, cn.InvoiceID, cn.CustomerID, cn.CreditNoteNumber,
 		cn.Status, cn.Reason, cn.SubtotalCents, cn.TaxAmountCents, cn.TotalCents,
 		cn.RefundAmountCents, cn.CreditAmountCents, cn.OutOfBandAmountCents,
 		cn.Currency, cn.RefundStatus, cn.CommitRetiredCents, metaJSON, now,
-		cn.StripeRefundID, cn.RecordedFromStripe,
+		cn.StripeRefundID, cn.RecordedFromStripe, taxLines,
 	).Scan(s.cnScanDest(&cn, &metaJSON)...)
 	if err != nil {
 		return domain.CreditNote{}, err

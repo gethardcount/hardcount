@@ -19,6 +19,10 @@ original text.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A refund's tax at Stripe Tax is the credit note's own.** Stripe Tax split it itself, so its figure could be a few cents above or below the note's. It now goes line by line, and `tax_reversal_mode` says how. Running two or more copies? Stop the old ones before any new one starts. [Upgrade notes](docs/upgrades.md#migration-00306-a-refunds-tax-goes-to-stripe-tax-line-by-line)
+
 ## [0.13.0] - 2026-12-10
 
 Hardcount now does one job. Your customers buy prepaid credit, your gateway asks Hardcount before it serves each one, and their usage invoices are paid from that credit, never charged to a card. A top-up carries the tax, and a usage invoice carries none. Customers can buy credit on their own credit page, a LiteLLM plugin refuses a customer whose credit has run out, and Home lists usage that no price bills. A customer has one plan. What that job does not need is removed. That is scheduled plan changes and cancels, base fees, yearly plans, customer price overrides, and graduated and package prices. It is also meters that do not sum, automatic payment retries, write-offs, hand-made credit notes, the card-update link and bounce tracking.

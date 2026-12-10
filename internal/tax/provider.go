@@ -36,12 +36,12 @@ type Provider interface {
 	// Commit finalizes the calculation referenced by calcRef against the
 	// named invoice (for providers that have a durable state — Stripe Tax
 	// records a tax_transaction; none/manual are no-ops). Called from the
-	// invoice finalize path. The returned transactionID is the upstream
+	// invoice finalize path. The result's TransactionID is the upstream
 	// provider's durable reference (e.g. Stripe Tax tx_xxx) which the
 	// caller persists onto the invoice so a later credit note can reverse
 	// the tax against the same transaction. Empty for providers without
 	// durable state.
-	Commit(ctx context.Context, calcRef, invoiceID string) (transactionID string, err error)
+	Commit(ctx context.Context, calcRef, invoiceID string) (CommitResult, error)
 
 	// Reverse issues a reversal against a previously committed tax
 	// transaction. Called for a credit note and for an invoice void. Providers
@@ -49,6 +49,15 @@ type Provider interface {
 	// ReversalResult with no error so the credit note flow can ignore
 	// the outcome without branching on provider name.
 	Reverse(ctx context.Context, req ReversalRequest) (*ReversalResult, error)
+}
+
+// CommitResult is what Commit recorded: the transaction's id and its lines,
+// which the caller stores on the invoice for a credit note's split
+// (domain.TaxTransactionLine). Lines is nil when the provider could not read
+// them; the invoice's notes are then reversed as flat amounts.
+type CommitResult struct {
+	TransactionID string
+	Lines         []domain.TaxTransactionLine
 }
 
 // ReversalMode selects full-vs-partial reversal semantics. Full reverses
@@ -92,6 +101,22 @@ type ReversalRequest struct {
 	// smallest-currency units. The provider handles sign conversion when
 	// calling upstream. Only meaningful when Mode == ReversalModePartial.
 	GrossAmountCents int64
+
+	// Lines, when set, is the reversal line by line: a partial reversal
+	// that names each original line and the amount and tax it gives back,
+	// in place of GrossAmountCents (a credit note's split, ADR-143).
+	Lines []ReversalLine
+}
+
+// ReversalLine is the amount and tax a reversal gives back on one line of
+// the original transaction, in positive smallest-currency units. AmountCents
+// is Stripe's amount: the net on a tax-exclusive line, the gross on a
+// tax-inclusive one.
+type ReversalLine struct {
+	OriginalLineID string
+	Reference      string
+	AmountCents    int64
+	TaxCents       int64
 }
 
 // ReversalResult is the output of Provider.Reverse. TransactionID is the

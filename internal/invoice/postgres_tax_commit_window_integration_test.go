@@ -160,7 +160,7 @@ func TestListPendingTaxCommit_AFailedCommitGivesWay(t *testing.T) {
 		t.Fatalf("after its wait a deferred invoice is listed behind one never deferred, got %v", ids)
 	}
 
-	if err := store.SetTaxTransaction(ctx, tenantOf(failing), failing, "tx_recorded"); err != nil {
+	if err := store.SetTaxTransaction(ctx, tenantOf(failing), failing, "tx_recorded", nil); err != nil {
 		t.Fatalf("SetTaxTransaction: %v", err)
 	}
 	inv, err := store.Get(ctx, tenantOf(failing), failing)
@@ -292,7 +292,7 @@ func TestDeferTaxWork_OnlyWhileTheWorkIsOwed(t *testing.T) {
 
 	t.Run("the commit landed first: no wait is written", func(t *testing.T) {
 		id := pendingCommit(t, ctx, db, "Defer After Commit", "calc_defer_committed", time.Hour, 89*day)
-		if err := store.SetTaxTransaction(ctx, tenantOf(id), id, "tx_landed"); err != nil {
+		if err := store.SetTaxTransaction(ctx, tenantOf(id), id, "tx_landed", nil); err != nil {
 			t.Fatalf("SetTaxTransaction: %v", err)
 		}
 		if err := store.DeferTaxWork(ctx, tenantOf(id), id, next); err != nil {

@@ -11,6 +11,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/run"
 	"github.com/gethardcount/hardcount/internal/subscription"
+	"github.com/gethardcount/hardcount/internal/tax"
 )
 
 // These tests run in virtual time: a wait takes its real length at once.
@@ -103,20 +104,20 @@ func TestBillSubscription_ASkippedPeriodEndsTheLoop(t *testing.T) {
 // lateCommit answers a tax commit when the row's time is used up.
 type lateCommit struct{ recordingProvider }
 
-func (*lateCommit) Commit(ctx context.Context, _, _ string) (string, error) {
+func (*lateCommit) Commit(ctx context.Context, _, _ string) (tax.CommitResult, error) {
 	<-ctx.Done()
-	return "tx_late", nil
+	return tax.CommitResult{TransactionID: "tx_late"}, nil
 }
 
 // liveTaxStore fails the save of a transaction id on an ended context, as the
 // store does.
 type liveTaxStore struct{ *mockInvoices }
 
-func (s liveTaxStore) SetTaxTransaction(ctx context.Context, tenantID, id, txID string) error {
+func (s liveTaxStore) SetTaxTransaction(ctx context.Context, tenantID, id, txID string, lines []domain.TaxTransactionLine) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	return s.mockInvoices.SetTaxTransaction(ctx, tenantID, id, txID)
+	return s.mockInvoices.SetTaxTransaction(ctx, tenantID, id, txID, lines)
 }
 
 // A commit that Stripe makes as the row's time ends still has its id saved.

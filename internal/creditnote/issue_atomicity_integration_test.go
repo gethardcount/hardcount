@@ -84,7 +84,7 @@ func (f *reversalFixture) invoiceWith(num, provider string, taxCents int64, calc
 	inv.StripePaymentIntentID = "pi_" + num
 	execBypassCN(f.t, f.db, `UPDATE invoices SET stripe_payment_intent_id = $1 WHERE id = $2`, inv.StripePaymentIntentID, inv.ID)
 	if taxTx != "" {
-		if err := f.invoices.SetTaxTransaction(f.ctx, f.tenantID, inv.ID, taxTx); err != nil {
+		if err := f.invoices.SetTaxTransaction(f.ctx, f.tenantID, inv.ID, taxTx, nil); err != nil {
 			f.t.Fatalf("stamp tax tx %s: %v", num, err)
 		}
 	}
@@ -186,7 +186,7 @@ func TestIssue_MarksTheTaxReversalOwed_InTheIssueStatement(t *testing.T) {
 		if f.listed(cn.ID) {
 			t.Fatal("with no transaction to reverse against, the note must wait unlisted")
 		}
-		if err := f.invoices.SetTaxTransaction(f.ctx, f.tenantID, inv.ID, "tx_upstream_late"); err != nil {
+		if err := f.invoices.SetTaxTransaction(f.ctx, f.tenantID, inv.ID, "tx_upstream_late", nil); err != nil {
 			t.Fatalf("stamp the late tax transaction: %v", err)
 		}
 		if !f.listed(cn.ID) {

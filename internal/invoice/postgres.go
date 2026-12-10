@@ -3078,10 +3078,18 @@ func (s *PostgresStore) SetAutoChargePending(ctx context.Context, tenantID, id s
 }
 
 // SetTaxTransaction persists the upstream tax_transaction reference
-// (Stripe: tx_xxx) after a successful CommitTax. Required by the credit
-// note reversal path, which keys the reversal on the original
-// transaction id.
-func (s *PostgresStore) SetTaxTransaction(ctx context.Context, tenantID, id string, taxTransactionID string) error {
+// (Stripe: tx_xxx) after a successful CommitTax, with the transaction's lines.
+// The credit note reversal path keys the reversal on the transaction id, and
+// splits a note's tax over the lines (ADR-143). Lines are stored as NULL when
+// nil: the invoice's notes are then reversed as flat amounts.
+func (s *PostgresStore) SetTaxTransaction(ctx context.Context, tenantID, id, taxTransactionID string, lines []domain.TaxTransactionLine) error {
+	var linesJSON []byte
+	if lines != nil {
+		var err error
+		if linesJSON, err = json.Marshal(lines); err != nil {
+			return fmt.Errorf("encode tax transaction lines: %w", err)
+		}
+	}
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return err
@@ -3090,8 +3098,8 @@ func (s *PostgresStore) SetTaxTransaction(ctx context.Context, tenantID, id stri
 
 	// tax_next_retry_at is cleared with it: the commit sweep's back-off for
 	// this invoice is over (DeferTaxWork).
-	_, err = tx.ExecContext(ctx, `UPDATE invoices SET tax_transaction_id = $1, tax_next_retry_at = NULL, updated_at = $2 WHERE id = $3`,
-		taxTransactionID, clock.Now(ctx), id)
+	_, err = tx.ExecContext(ctx, `UPDATE invoices SET tax_transaction_id = $1, tax_transaction_lines = $2, tax_next_retry_at = NULL, updated_at = $3 WHERE id = $4`,
+		taxTransactionID, linesJSON, clock.Now(ctx), id)
 	if err != nil {
 		return err
 	}

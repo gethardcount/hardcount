@@ -85,7 +85,7 @@ func TestChargeKey_StableUntilAnOutcomeIsRecorded(t *testing.T) {
 	// Unrelated writers on the same row — the drift that used to mint a second
 	// PaymentIntent. tax_commit's stamp runs immediately before the auto-charge
 	// sweep in the same tick.
-	if err := store.SetTaxTransaction(ctx, tenantID, inv.ID, "tax_txn_drift"); err != nil {
+	if err := store.SetTaxTransaction(ctx, tenantID, inv.ID, "tax_txn_drift", nil); err != nil {
 		t.Fatalf("set tax transaction: %v", err)
 	}
 	assertKeyUnchanged("tax_commit stamping tax_transaction_id")

@@ -143,8 +143,8 @@ func (a *invoiceStoreAdapter) ListAutoChargePending(ctx context.Context, after w
 	return a.store.ListAutoChargePending(ctx, after, limit)
 }
 
-func (a *invoiceStoreAdapter) SetTaxTransaction(ctx context.Context, tenantID, id string, taxTransactionID string) error {
-	return a.store.SetTaxTransaction(ctx, tenantID, id, taxTransactionID)
+func (a *invoiceStoreAdapter) SetTaxTransaction(ctx context.Context, tenantID, id, taxTransactionID string, lines []domain.TaxTransactionLine) error {
+	return a.store.SetTaxTransaction(ctx, tenantID, id, taxTransactionID, lines)
 }
 
 func (a *invoiceStoreAdapter) ListLineItems(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceLineItem, error) {

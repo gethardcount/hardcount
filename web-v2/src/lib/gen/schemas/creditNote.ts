@@ -14,6 +14,7 @@
 import type { CreditNoteMetadata } from './creditNoteMetadata';
 import type { CreditNoteRefundStatus } from './creditNoteRefundStatus';
 import type { CreditNoteStatus } from './creditNoteStatus';
+import type { CreditNoteTaxReversalMode } from './creditNoteTaxReversalMode';
 import type { DocumentBillTo } from './documentBillTo';
 import type { DocumentSupplier } from './documentSupplier';
 
@@ -64,8 +65,12 @@ export interface CreditNote {
   subtotal_cents: number;
   /**
      * The tax part of the credited amount, in the currency's minor
-     * unit (cents for USD). It is the invoice's own tax share of the
-     * note, so crediting half of an invoice reverses half of its tax.
+     * unit (cents for USD). When `tax_reversal_mode` is `lines`, it is
+     * the tax Stripe Tax records for the note: the note is shared over
+     * the invoice's lines in proportion to what is left on each, and
+     * each line's tax is within a cent of its share. Otherwise it is
+     * the invoice's tax rate of the note, rounded down, and the note
+     * that returns the rest of the invoice takes the tax left.
      */
   tax_amount_cents: number;
   /**
@@ -141,6 +146,19 @@ export interface CreditNote {
   tax_transaction_id?: string;
   /** True while the credit note's tax reversal at Stripe Tax is still owed. Set when a note with an amount is issued on an invoice Stripe Tax taxed, except a note for a dispute the customer's bank won, which reverses no tax. Cleared when the reversal is recorded, normally within the same request. It stays true while a failed reversal is retried, and while the invoice's own tax is not yet recorded at Stripe. If the invoice's tax is never recorded at Stripe, the flag stays true and no reversal is made. */
   tax_reversal_pending: boolean;
+  /**
+     * How the note's tax reaches Stripe Tax. `lines`: the reversal
+     * names each invoice line with the amount and tax the note gives
+     * back on it, so Stripe records the note's own tax. `flat`: the
+     * reversal sends the note's total and Stripe works out its own
+     * split, which can differ from `tax_amount_cents` by a few cents.
+     * A note goes flat when Hardcount has no lines from Stripe for its
+     * invoice (its tax was recorded before Hardcount kept them, was
+     * not recorded yet when the note was made, or Stripe's lines could
+     * not be read), or when the invoice has an earlier note that went
+     * flat. `none`: no reversal is owed.
+     */
+  tax_reversal_mode: CreditNoteTaxReversalMode;
   /** Extra key-value data stored with the note. No API request sets it; it is absent when empty. */
   metadata?: CreditNoteMetadata;
   /** When the note was created. */

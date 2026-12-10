@@ -1220,6 +1220,11 @@ export interface CreditNote {
   out_of_band_amount_cents: number
   tax_amount_cents?: number
   tax_transaction_id?: string
+  // True while the note's tax reversal at Stripe Tax is owed.
+  tax_reversal_pending: boolean
+  // How the note's tax reaches Stripe Tax: line by line (Stripe records the
+  // note's own tax), flat (Stripe splits the total itself), or not at all.
+  tax_reversal_mode: 'lines' | 'flat' | 'none'
   refund_status: string
   // The card refund at Stripe, once there is one.
   stripe_refund_id?: string

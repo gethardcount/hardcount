@@ -118,6 +118,18 @@ func (m *memStore) CreateUnderInvoiceLockDynamicTx(ctx context.Context, _ *sql.T
 	return created, nil
 }
 
+// InvoiceTaxRecordTx reads the record from the invoice reader, as the real
+// store reads the invoice's row. The double stores no Stripe Tax lines, so
+// its notes go flat; line mode is tested on Postgres.
+func (m *memStore) InvoiceTaxRecordTx(_ context.Context, _ *sql.Tx, invoiceID string) (domain.InvoiceTaxRecord, error) {
+	var rec domain.InvoiceTaxRecord
+	if m.invoices != nil {
+		inv := m.invoices.invoices[invoiceID]
+		rec.Provider, rec.CalculationID, rec.TransactionID = inv.TaxProvider, inv.TaxCalculationID, inv.TaxTransactionID
+	}
+	return rec, nil
+}
+
 // CardRefundsTx sums the in-memory notes' card refunds by the one
 // definition's first column; the double records no refunds made in Stripe.
 func (m *memStore) CardRefundsTx(_ context.Context, _ *sql.Tx, invoiceID, _ string) (CardRefunds, error) {

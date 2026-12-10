@@ -15,6 +15,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stripe/stripe-go/v82"
 
+	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
@@ -235,13 +236,13 @@ func (p *StripeTaxProvider) handleFailure(ctx context.Context, live bool, reason
 // The commit sweep waits at most 12 hours between tries, under the key's 24,
 // so a commit whose answer was lost is normally retried while Stripe still
 // replays it, and the read above covers a retry that comes later.
-func (p *StripeTaxProvider) Commit(ctx context.Context, calcRef, invoiceID string) (string, error) {
+func (p *StripeTaxProvider) Commit(ctx context.Context, calcRef, invoiceID string) (CommitResult, error) {
 	if calcRef == "" {
-		return "", nil
+		return CommitResult{}, nil
 	}
 	client, err := p.clientForCtx(ctx)
 	if err != nil {
-		return "", fmt.Errorf("stripe tax: commit calculation %s for invoice %s: read Stripe credentials: %w", calcRef, invoiceID, err)
+		return CommitResult{}, fmt.Errorf("stripe tax: commit calculation %s for invoice %s: read Stripe credentials: %w", calcRef, invoiceID, err)
 	}
 	if client == nil {
 		// A calculation exists, so Stripe WAS configured when it was made:
@@ -249,7 +250,7 @@ func (p *StripeTaxProvider) Commit(ctx context.Context, calcRef, invoiceID strin
 		// committed — returning ("", nil) read as success and the
 		// commit-retry sweep counted it as recovered while the tax was
 		// never reported to Stripe.
-		return "", fmt.Errorf("stripe tax: commit calculation %s for invoice %s: no Stripe credentials connected for this mode", calcRef, invoiceID)
+		return CommitResult{}, fmt.Errorf("stripe tax: commit calculation %s for invoice %s: no Stripe credentials connected for this mode", calcRef, invoiceID)
 	}
 	params := &stripe.TaxTransactionCreateFromCalculationParams{
 		Calculation: stripe.String(calcRef),
@@ -259,11 +260,37 @@ func (p *StripeTaxProvider) Commit(ctx context.Context, calcRef, invoiceID strin
 	txn, err := client.V1TaxTransactions.CreateFromCalculation(ctx, params)
 	if err != nil {
 		if id := existingTransaction(ctx, client, err, calcRef, invoiceID); id != "" {
-			return id, nil
+			return CommitResult{TransactionID: id, Lines: transactionLines(ctx, client, id, invoiceID)}, nil
 		}
-		return "", fmt.Errorf("stripe tax: commit calculation %s for invoice %s: %w", calcRef, invoiceID, err)
+		return CommitResult{}, fmt.Errorf("stripe tax: commit calculation %s for invoice %s: %w", calcRef, invoiceID, err)
 	}
-	return txn.ID, nil
+	return CommitResult{TransactionID: txn.ID, Lines: transactionLines(ctx, client, txn.ID, invoiceID)}, nil
+}
+
+// transactionLines reads every line of a committed transaction, for a credit
+// note's split. It is a read after the commit, not an expand on it, so the
+// commit request stays the one its idempotency key was first sent with. It
+// returns nil when the read fails: the invoice's credit notes are then
+// reversed as flat amounts.
+func transactionLines(ctx context.Context, client *stripe.Client, txnID, invoiceID string) []domain.TaxTransactionLine {
+	params := &stripe.TaxTransactionListLineItemsParams{Transaction: stripe.String(txnID)}
+	params.Limit = stripe.Int64(100)
+	var lines []domain.TaxTransactionLine
+	for li, err := range client.V1TaxTransactions.ListLineItems(ctx, params) {
+		if err != nil {
+			slog.WarnContext(ctx, "stripe tax: the committed transaction's lines could not be read; its credit notes will be reversed as flat amounts",
+				"invoice_id", invoiceID, "tax_transaction_id", txnID, "error", err)
+			return nil
+		}
+		lines = append(lines, domain.TaxTransactionLine{
+			ID:          li.ID,
+			Ref:         li.Reference,
+			AmountCents: li.Amount,
+			TaxCents:    li.AmountTax,
+			Inclusive:   li.TaxBehavior == stripe.TaxTransactionLineItemTaxBehaviorInclusive,
+		})
+	}
+	return lines
 }
 
 // alreadyCommitted finds the transaction id in Stripe's refusal of a second
@@ -333,7 +360,21 @@ func (p *StripeTaxProvider) Reverse(ctx context.Context, req ReversalRequest) (*
 		Reference:           stripe.String(ref),
 		Mode:                stripe.String(string(mode)),
 	}
-	if mode == ReversalModePartial {
+	switch {
+	case len(req.Lines) > 0 && mode != ReversalModePartial:
+		return nil, fmt.Errorf("stripe tax: reverse: lines need partial mode")
+	case len(req.Lines) > 0:
+		// Each line names the original line and gives back its amount and
+		// tax, negative, as Stripe requires.
+		for _, l := range req.Lines {
+			params.LineItems = append(params.LineItems, &stripe.TaxTransactionCreateReversalLineItemParams{
+				OriginalLineItem: stripe.String(l.OriginalLineID),
+				Reference:        stripe.String(l.Reference),
+				Amount:           stripe.Int64(-l.AmountCents),
+				AmountTax:        stripe.Int64(-l.TaxCents),
+			})
+		}
+	case mode == ReversalModePartial:
 		if req.GrossAmountCents <= 0 {
 			return nil, fmt.Errorf("stripe tax: reverse: partial mode requires positive gross amount")
 		}

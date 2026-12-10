@@ -11,6 +11,7 @@ import { toast } from 'sonner'
 import { invalidateMoneySurfaces } from '@/lib/invalidateMoney'
 import { invoiceLineRate } from '@/lib/priceDisplay'
 import { api, downloadPDF, formatCents, formatRate, formatLineQuantity, formatDateTime, formatTaxRate, getCurrencySymbol, type Invoice as ApiInvoice, type CreditNote } from '@/lib/api'
+import { taxReversalText } from '@/lib/creditNoteTax'
 import { formatCivilPeriod, formatInvoiceDate, formatYMDInTZ, usageFilterEndYMD } from '@/lib/dates'
 import { canRefundUnusedCredit } from '@/lib/topupRelief'
 import { RefundUnusedCreditDialog } from '@/components/RefundUnusedCreditDialog'
@@ -100,22 +101,18 @@ function showTaxTerms(inv: {
   return inv.status === 'draft' || showsTaxRow
 }
 
-// TaxReversedLine renders the "↳ Tax reversed $X (Stripe Tax)" sub-fact for a
-// credit note, shared by the pre-payment and post-payment settlement blocks so
-// the disclosure can't drift (pre-fix it lived only in the post-payment block,
-// so unpaid-invoice adjustment CNs reversed tax with no on-screen disclosure).
-function TaxReversedLine({ cn, currency }: { cn: CreditNote; currency: string }) {
-  const taxReversed = cn.tax_amount_cents ?? 0
-  if (taxReversed <= 0) return null
+// TaxReversedLine renders taxReversalText, shared by the pre-payment and
+// post-payment settlement blocks so the disclosure can't drift.
+function TaxReversedLine({ cn, currency, invoiceTaxed }: { cn: CreditNote; currency: string; invoiceTaxed: boolean }) {
+  const text = taxReversalText(cn, currency, invoiceTaxed)
+  if (!text) return null
   const taxTxID = cn.tax_transaction_id
   return (
     <div
       className="text-[11px] mt-0.5 leading-snug pl-3 text-muted-foreground"
       title={taxTxID ? `Stripe Tax reversal: ${taxTxID}` : undefined}
     >
-      {taxTxID
-        ? `↳ Tax reversed ${formatCents(taxReversed, currency)} (Stripe Tax)`
-        : `↳ Tax: ${formatCents(taxReversed, currency)} (no upstream provider)`}
+      {text}
     </div>
   )
 }
@@ -1371,7 +1368,7 @@ export default function InvoiceDetailPage() {
                           </span>
                           <span className="font-mono tabular-nums shrink-0">-{formatCents(cn.total_cents, invoice.currency)}</span>
                         </div>
-                        <TaxReversedLine cn={cn} currency={invoice.currency} />
+                        <TaxReversedLine cn={cn} currency={invoice.currency} invoiceTaxed={invoice.tax_amount_cents > 0} />
                       </div>
                     ))}
 
@@ -1437,7 +1434,7 @@ export default function InvoiceDetailPage() {
                                     <StripeRefundLine refundId={cn.stripe_refund_id} paymentIntentId={invoice.stripe_payment_intent_id} />
                                   </div>
                                 )}
-                                <TaxReversedLine cn={cn} currency={invoice.currency} />
+                                <TaxReversedLine cn={cn} currency={invoice.currency} invoiceTaxed={invoice.tax_amount_cents > 0} />
                                 {returnedAnotherWayBadge(cn) && (
                                   <Badge variant="info" className="mt-1">{returnedAnotherWayBadge(cn)}</Badge>
                                 )}

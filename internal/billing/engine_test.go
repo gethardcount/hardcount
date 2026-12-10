@@ -589,7 +589,9 @@ type mockInvoices struct {
 	holds         int      // tokens handed out so far
 	released      []string // invoice ids released, in order
 	invoices      []domain.Invoice
-	lineItems     []domain.InvoiceLineItem
+	// taxLines is the Stripe Tax lines SetTaxTransaction stored, by invoice.
+	taxLines  map[string][]domain.TaxTransactionLine
+	lineItems []domain.InvoiceLineItem
 	// createErr, when set, is returned by CreateInvoiceWithLineItems[Tx] instead
 	// of inserting: it drives the insert-failure tests.
 	createErr error
@@ -805,10 +807,14 @@ func (m *mockInvoices) ListAutoChargePending(_ context.Context, after walk.Key, 
 	return keysetPage(result, after, limit), nil
 }
 
-func (m *mockInvoices) SetTaxTransaction(_ context.Context, _, id string, taxTransactionID string) error {
+func (m *mockInvoices) SetTaxTransaction(_ context.Context, _, id, taxTransactionID string, lines []domain.TaxTransactionLine) error {
 	for i, inv := range m.invoices {
 		if inv.ID == id {
 			m.invoices[i].TaxTransactionID = taxTransactionID
+			if m.taxLines == nil {
+				m.taxLines = map[string][]domain.TaxTransactionLine{}
+			}
+			m.taxLines[id] = lines
 			return nil
 		}
 	}

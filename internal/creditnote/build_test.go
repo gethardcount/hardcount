@@ -134,7 +134,7 @@ func TestBuildCreditNote_SplitsTheTotalAndCapsTheCard(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cn, err := buildCreditNote(CreateInput{InvoiceID: inv.ID, Reason: " refund ", RefundAmountCents: tc.refund, OutOfBandAmountCents: tc.oob},
-				inv, 5000, nil, room)
+				inv, 5000, noteTax{net: 5000}, room)
 			if tc.field != "" {
 				if errs.Field(err) != tc.field || !strings.Contains(err.Error(), tc.messageContains) {
 					t.Fatalf("err = %v, want refused on %s naming %q", err, tc.field, tc.messageContains)
@@ -152,13 +152,13 @@ func TestBuildCreditNote_SplitsTheTotalAndCapsTheCard(t *testing.T) {
 	}
 }
 
-// A note's tax is the invoice's tax ratio of its total, rounded down, and
-// the note that returns the last of the invoice takes the rest of the tax,
-// so the notes together reverse exactly the tax the invoice collected. After
-// a bank's return, which reverses no tax, the last note takes only its share:
-// the rest would reverse the bank's share too. An invoice with no tax gives
-// notes with none.
-func TestSplitNoteTax(t *testing.T) {
+// A note that does not go line by line (no Stripe Tax lines stored) takes the
+// invoice's tax ratio of its total, rounded down, and the note that returns
+// the last of the invoice takes the rest of the tax, so the notes together
+// reverse exactly the tax the invoice collected. After a bank's return, which
+// reverses no tax, the last note takes only its share: the rest would reverse
+// the bank's share too. An invoice with no tax gives notes with none.
+func TestSplitNote_Flat(t *testing.T) {
 	// 82.60 = 70.00 net + 12.60 IGST (18%).
 	taxed := cardInvoice()
 	taxed.Currency, taxed.TotalAmountCents, taxed.AmountPaidCents, taxed.TaxAmountCents = "INR", 8260, 8260, 1260
@@ -180,12 +180,12 @@ func TestSplitNoteTax(t *testing.T) {
 		{name: "no tax on the invoice", inv: untaxed, total: 3000, wantTax: 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			net, tax, err := splitNoteTax(tc.inv, tc.total, tc.existing)
+			got, err := splitNote(tc.inv, domain.InvoiceTaxRecord{}, tc.total, tc.existing)
 			if err != nil {
-				t.Fatalf("splitNoteTax: %v", err)
+				t.Fatalf("splitNote: %v", err)
 			}
-			if tax != tc.wantTax || net != tc.total-tc.wantTax {
-				t.Errorf("net %d, tax %d; want tax %d of %d", net, tax, tc.wantTax, tc.total)
+			if got.tax != tc.wantTax || got.net != tc.total-tc.wantTax || got.lines != nil {
+				t.Errorf("got %+v; want tax %d of %d and no lines", got, tc.wantTax, tc.total)
 			}
 		})
 	}

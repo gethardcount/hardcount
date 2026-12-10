@@ -3,9 +3,16 @@ package tax
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/stripe/stripe-go/v82"
+	"github.com/stripe/stripe-go/v82/form"
+
+	"github.com/gethardcount/hardcount/internal/domain"
 )
 
 // capturingBackend implements stripe.Backend and records the params + path of
@@ -50,13 +57,14 @@ func (r staticClientResolver) ResolveCtx(context.Context) (*stripe.Client, error
 // every API call into the returned capturingBackend.
 func newCapturingProvider() (*StripeTaxProvider, *capturingBackend) {
 	be := &capturingBackend{}
-	client := stripe.NewClient("sk_test_fake", stripe.WithBackends(&stripe.Backends{
-		API:         be,
-		Connect:     be,
-		Uploads:     be,
-		MeterEvents: be,
-	}))
-	return NewStripeTaxProvider(staticClientResolver{c: client}), be
+	return providerOn(be), be
+}
+
+// providerOn wires a StripeTaxProvider whose Stripe client sends every call
+// to be.
+func providerOn(be stripe.Backend) *StripeTaxProvider {
+	client := stripe.NewClient("sk_test_fake", stripe.WithBackends(&stripe.Backends{API: be, Connect: be, Uploads: be, MeterEvents: be}))
+	return NewStripeTaxProvider(staticClientResolver{c: client})
 }
 
 // TestReverse_RequestShape pins the money-correctness ACI property for the
@@ -67,10 +75,9 @@ func newCapturingProvider() (*StripeTaxProvider, *capturingBackend) {
 //   - Reference            = ref            (Stripe enforces account-wide uniqueness)
 //   - IdempotencyKey header = "hardcount_tax_rev_" + ref
 //
-// plus, for partial reversals, a NEGATIVE FlatAmount (Stripe requires the
-// reversal amount in negative smallest-currency units). If a refactor silently
-// drops the idempotency key, changes its prefix, sends the wrong reference, or
-// flips the partial amount sign, this test fails — closing the G1-class
+// (TestReverse_FlatRequestIsUnchanged pins the partial body, its negative
+// flat_amount included). If a refactor silently drops the idempotency key,
+// changes its prefix or sends the wrong reference, this test fails — closing the G1-class
 // regression window where double tax-reversal could ship with CI green.
 func TestReverse_RequestShape(t *testing.T) {
 	t.Run("full reversal", func(t *testing.T) {
@@ -106,35 +113,6 @@ func TestReverse_RequestShape(t *testing.T) {
 		// original transaction. A stray FlatAmount would under/over-reverse tax.
 		if params.FlatAmount != nil {
 			t.Errorf("FlatAmount = %d, want nil for full reversal", *params.FlatAmount)
-		}
-	})
-
-	t.Run("partial reversal sends negative FlatAmount", func(t *testing.T) {
-		p, be := newCapturingProvider()
-		_, err := p.Reverse(context.Background(), ReversalRequest{
-			OriginalTransactionID: "tax_txn_orig",
-			Reference:             "cn_partial",
-			Mode:                  ReversalModePartial,
-			GrossAmountCents:      4499,
-		})
-		if err != nil {
-			t.Fatalf("Reverse(partial): unexpected error: %v", err)
-		}
-		params, ok := be.params.(*stripe.TaxTransactionCreateReversalParams)
-		if !ok {
-			t.Fatalf("captured params type = %T, want *stripe.TaxTransactionCreateReversalParams", be.params)
-		}
-		if got := stripe.StringValue(params.Mode); got != string(ReversalModePartial) {
-			t.Errorf("Mode = %q, want partial", got)
-		}
-		if params.FlatAmount == nil {
-			t.Fatalf("FlatAmount = nil, want -4499 (partial reversal must send a negative amount)")
-		}
-		if *params.FlatAmount != -4499 {
-			t.Errorf("FlatAmount = %d, want -4499 (Stripe requires negative smallest-currency units; sign must not flip)", *params.FlatAmount)
-		}
-		if got := idemKey(params); got != "hardcount_tax_rev_cn_partial" {
-			t.Errorf("IdempotencyKey = %q, want hardcount_tax_rev_cn_partial", got)
 		}
 	})
 
@@ -174,12 +152,12 @@ func TestReverse_RequestShape(t *testing.T) {
 // green. This test fails before that ships.
 func TestCommit_RequestShape(t *testing.T) {
 	p, be := newCapturingProvider()
-	id, err := p.Commit(context.Background(), "taxcalc_ref", "hc_inv_123")
+	committed, err := p.Commit(context.Background(), "taxcalc_ref", "hc_inv_123")
 	if err != nil {
 		t.Fatalf("Commit: unexpected error: %v", err)
 	}
-	if id != "tax_txn_fake" {
-		t.Errorf("Commit returned id = %q, want tax_txn_fake", id)
+	if committed.TransactionID != "tax_txn_fake" {
+		t.Errorf("Commit returned id = %q, want tax_txn_fake", committed.TransactionID)
 	}
 	if be.path != "/v1/tax/transactions/create_from_calculation" {
 		t.Errorf("path = %q, want /v1/tax/transactions/create_from_calculation", be.path)
@@ -233,11 +211,6 @@ func (b *scriptedBackend) Call(method, path, _ string, _ stripe.ParamsContainer,
 	return nil
 }
 
-func newScriptedProvider(be *scriptedBackend) *StripeTaxProvider {
-	client := stripe.NewClient("sk_test_fake", stripe.WithBackends(&stripe.Backends{API: be, Connect: be, Uploads: be, MeterEvents: be}))
-	return NewStripeTaxProvider(staticClientResolver{c: client})
-}
-
 // A commit whose answer was lost is retried. Once Stripe has dropped the
 // idempotency key (24 hours), the retry is refused: the transaction exists and
 // Stripe never makes a second one for a calculation. The refusal names it
@@ -263,8 +236,8 @@ func TestCommit_AdoptsTheTransactionAnEarlierCommitMade(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			be := &scriptedBackend{refusal: tc.refusal, reference: tc.reference, readErr: tc.readErr}
-			id, err := newScriptedProvider(be).Commit(context.Background(), "taxcalc_ref", "hc_inv_123")
-			if id != tc.wantID || (tc.wantID == "") != (err != nil) {
+			committed, err := providerOn(be).Commit(context.Background(), "taxcalc_ref", "hc_inv_123")
+			if id := committed.TransactionID; id != tc.wantID || (tc.wantID == "") != (err != nil) {
 				t.Fatalf("Commit = (%q, %v), want id %q", id, err, tc.wantID)
 			}
 			if len(be.reads) != tc.wantReads {
@@ -274,5 +247,119 @@ func TestCommit_AdoptsTheTransactionAnEarlierCommitMade(t *testing.T) {
 				t.Errorf("read path = %q, want the transaction the refusal names", be.reads[0])
 			}
 		})
+	}
+}
+
+// reversalBody is the form body the SDK sends for a reversal. The
+// idempotency key is a header, so it is not in it.
+func reversalBody(t *testing.T, be *capturingBackend) string {
+	t.Helper()
+	params, ok := be.params.(*stripe.TaxTransactionCreateReversalParams)
+	if !ok {
+		t.Fatalf("captured params type = %T, want *stripe.TaxTransactionCreateReversalParams", be.params)
+	}
+	v := &form.Values{}
+	form.AppendTo(v, params)
+	return v.Encode()
+}
+
+// A note the mode rule sends flat, and a void's full reversal, send the
+// request v0.13.0 sent, field for field (bodies read off its code).
+func TestReverse_FlatRequestIsUnchanged(t *testing.T) {
+	for _, tc := range []struct {
+		req  ReversalRequest
+		want string
+	}{
+		{ReversalRequest{OriginalTransactionID: "tax_txn_orig", Reference: "cn_1", CreditNoteID: "cn_1", Mode: ReversalModePartial, GrossAmountCents: 4499},
+			"flat_amount=-4499&mode=partial&original_transaction=tax_txn_orig&reference=cn_1"},
+		{ReversalRequest{OriginalTransactionID: "tax_txn_orig", Reference: "cn_1", CreditNoteID: "cn_1", Mode: ReversalModeFull},
+			"mode=full&original_transaction=tax_txn_orig&reference=cn_1"},
+	} {
+		p, be := newCapturingProvider()
+		if _, err := p.Reverse(context.Background(), tc.req); err != nil {
+			t.Fatalf("Reverse(%s): %v", tc.req.Mode, err)
+		}
+		if got := reversalBody(t, be); got != tc.want {
+			t.Errorf("%s body = %s, want %s", tc.req.Mode, got, tc.want)
+		}
+	}
+}
+
+// A note with a split is reversed line by line: each line names the
+// original line and gives back its amount and tax, negative.
+func TestReverse_LinesRequest(t *testing.T) {
+	req := ReversalRequest{
+		OriginalTransactionID: "tax_txn_orig", Reference: "cn_1", Mode: ReversalModePartial,
+		Lines: []ReversalLine{
+			{OriginalLineID: "tax_li_a", Reference: "line_0", AmountCents: 1000, TaxCents: 89},
+			{OriginalLineID: "tax_li_c", Reference: "line_2", AmountCents: 250, TaxCents: 0},
+		},
+	}
+	p, be := newCapturingProvider()
+	if _, err := p.Reverse(context.Background(), req); err != nil {
+		t.Fatalf("Reverse: %v", err)
+	}
+	want := "line_items[0][amount]=-1000&line_items[0][amount_tax]=-89&line_items[0][original_line_item]=tax_li_a&line_items[0][reference]=line_0" +
+		"&line_items[1][amount]=-250&line_items[1][amount_tax]=0&line_items[1][original_line_item]=tax_li_c&line_items[1][reference]=line_2" +
+		"&mode=partial&original_transaction=tax_txn_orig&reference=cn_1"
+	if got := reversalBody(t, be); got != want {
+		t.Errorf("body = %s\nwant %s", got, want)
+	}
+	if got := idemKey(be.params); got != "hardcount_tax_rev_cn_1" {
+		t.Errorf("IdempotencyKey = %q, want hardcount_tax_rev_cn_1", got)
+	}
+
+	req.Mode = ReversalModeFull
+	if _, err := p.Reverse(context.Background(), req); err == nil {
+		t.Error("Reverse(full, lines) = nil error, want a refusal: Stripe takes lines only on a partial reversal")
+	}
+}
+
+// linesBackend answers the commit, then each read of the transaction's lines
+// with the next page.
+type linesBackend struct {
+	capturingBackend
+	pages   []string
+	readErr error
+	reads   []string
+}
+
+func (b *linesBackend) CallRaw(_, path, _ string, body []byte, _ *stripe.Params, v stripe.LastResponseSetter) error {
+	b.reads = append(b.reads, path+"?"+string(body))
+	if b.readErr != nil {
+		return b.readErr
+	}
+	page := b.pages[0]
+	b.pages = b.pages[1:]
+	return json.Unmarshal([]byte(page), v)
+}
+
+// Commit returns the committed transaction's lines, every page of them, for
+// a credit note's split. When they cannot be read the commit still succeeds,
+// with no lines, and the invoice's notes are reversed as flat amounts.
+func TestCommit_ReadsTheTransactionLines(t *testing.T) {
+	be := &linesBackend{pages: []string{
+		`{"data":[{"id":"tax_li_a","reference":"line_0","amount":1000,"amount_tax":89,"tax_behavior":"exclusive"}],"has_more":true}`,
+		`{"data":[{"id":"tax_li_b","reference":"line_1","amount":1200,"amount_tax":100,"tax_behavior":"inclusive"}],"has_more":false}`,
+	}}
+	committed, err := providerOn(be).Commit(context.Background(), "taxcalc_ref", "hc_inv_123")
+	if err != nil {
+		t.Fatalf("Commit: %v", err)
+	}
+	want := []domain.TaxTransactionLine{
+		{ID: "tax_li_a", Ref: "line_0", AmountCents: 1000, TaxCents: 89},
+		{ID: "tax_li_b", Ref: "line_1", AmountCents: 1200, TaxCents: 100, Inclusive: true},
+	}
+	if committed.TransactionID != "tax_txn_fake" || !reflect.DeepEqual(committed.Lines, want) {
+		t.Errorf("Commit = %+v, want tax_txn_fake with %+v", committed, want)
+	}
+	if len(be.reads) != 2 || !strings.HasPrefix(be.reads[0], "/v1/tax/transactions/tax_txn_fake/line_items?") || !strings.Contains(be.reads[1], "starting_after=tax_li_a") {
+		t.Errorf("reads = %q, want two pages of tax_txn_fake's lines", be.reads)
+	}
+
+	be = &linesBackend{readErr: errors.New("connection reset")}
+	committed, err = providerOn(be).Commit(context.Background(), "taxcalc_ref", "hc_inv_123")
+	if err != nil || committed.TransactionID != "tax_txn_fake" || committed.Lines != nil {
+		t.Errorf("Commit with a failed read = (%+v, %v), want tax_txn_fake with no lines", committed, err)
 	}
 }
