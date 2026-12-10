@@ -3,6 +3,7 @@ package creditnote
 import (
 	"context"
 	"database/sql"
+	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
 )
@@ -23,8 +24,8 @@ type Store interface {
 	// The store numbers the note after build returns, then inserts it.
 	CreateUnderInvoiceLockDynamicTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, numbers NumberGenerator, build func(existing []domain.CreditNote) (domain.CreditNote, []domain.CreditNoteLineItem, error)) (domain.CreditNote, error)
 	// ListPendingCreditNoteTaxReversal returns issued credit notes that still
-	// owe their upstream tax reversal (tax_reversal_pending) and whose invoice
-	// has a tax transaction to reverse against,
+	// owe their upstream tax reversal (tax_reversal_pending), whose invoice
+	// has a tax transaction to reverse against and whose next try has come,
 	// cross-tenant + scoped by livemode, for RetryPendingCreditNoteTaxReversal.
 	ListPendingCreditNoteTaxReversal(ctx context.Context, batch int, livemode bool) ([]domain.CreditNote, error)
 	// InvoiceTaxRecordTx reads the invoice's Stripe Tax record on the
@@ -97,6 +98,9 @@ type Store interface {
 	// sets it and SetTaxTransaction clears it; this is for the sweep to clear
 	// a marker on a note with nothing to reverse.
 	SetTaxReversalPending(ctx context.Context, tenantID, id string, pending bool) error
+	// RecordTaxReversalFailure keeps a failed reversal try's message and the
+	// time of the next try, while the reversal is still owed.
+	RecordTaxReversalFailure(ctx context.Context, tenantID, id, message string, next time.Time) error
 	ListLineItems(ctx context.Context, tenantID, creditNoteID string) ([]domain.CreditNoteLineItem, error)
 }
 

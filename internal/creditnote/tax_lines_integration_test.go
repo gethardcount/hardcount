@@ -43,12 +43,16 @@ func (f *reversalFixture) recordRefundAs(svc *creditnote.Service, inv domain.Inv
 }
 
 // The lines a commit stores with the transaction id are what a note's tax is
-// split over. The split is stored with the note, and its reversal sends it
-// line by line against the invoice's transaction: on the first try, and the
-// same request again from the sweep when that try fails.
+// split over. A second commit of the same transaction whose read of the
+// lines failed keeps them. The split is stored with the note, and its
+// reversal sends it line by line against the invoice's transaction: on the
+// first try, and the same request again from the sweep when that try fails.
 func TestTaxLines_TheCommitsLinesSplitTheNote(t *testing.T) {
 	f := newReversalFixture(t, "CN Tax Lines")
 	inv, _ := f.linesInvoice("INV-LINES-1")
+	if err := f.invoices.SetTaxTransaction(f.ctx, f.tenantID, inv.ID, "tx_INV-LINES-1", nil); err != nil {
+		t.Fatalf("second commit with no lines: %v", err)
+	}
 	rev := &firstTryFails{id: "tx_rev_lines"}
 	svc := f.recorder(rev)
 	cn := f.recordRefund(svc, inv, 4000)
@@ -63,9 +67,10 @@ func TestTaxLines_TheCommitsLinesSplitTheNote(t *testing.T) {
 	if cn.TaxAmountCents != 248 || cn.TaxReversalMode() != domain.TaxReversalLines || !reflect.DeepEqual(cn.TaxLines, want) {
 		t.Fatalf("stored note: tax %d, mode %s, lines %+v; want 248, lines, %+v", cn.TaxAmountCents, cn.TaxReversalMode(), cn.TaxLines, want)
 	}
-	if !cn.TaxReversalPending || cn.TaxTransactionID != "" {
-		t.Fatalf("after the failed first try: pending %v, reversal %q; want pending and none", cn.TaxReversalPending, cn.TaxTransactionID)
+	if !cn.TaxReversalPending || cn.TaxTransactionID != "" || cn.TaxReversalError == "" {
+		t.Fatalf("after the failed first try: pending %v, reversal %q, error %q; want pending, none and the failure", cn.TaxReversalPending, cn.TaxTransactionID, cn.TaxReversalError)
 	}
+	f.dueNow(cn.ID)
 	svc.RetryPendingCreditNoteTaxReversal(f.ctx, 50)
 	if got := f.note(cn.ID).TaxTransactionID; got != "tx_rev_lines" {
 		t.Errorf("reversal id after the sweep %q, want tx_rev_lines", got)

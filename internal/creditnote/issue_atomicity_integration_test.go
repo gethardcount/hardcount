@@ -3,6 +3,7 @@ package creditnote_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -158,6 +159,22 @@ func (f *reversalFixture) listed(id string) bool {
 	return false
 }
 
+// dueNow makes note id's next reversal try due, as time passing would.
+func (f *reversalFixture) dueNow(id string) {
+	f.t.Helper()
+	tx, err := f.db.BeginTx(f.ctx, postgres.TxBypass, "")
+	if err != nil {
+		f.t.Fatalf("begin: %v", err)
+	}
+	defer postgres.Rollback(tx)
+	if _, err := tx.ExecContext(f.ctx, `UPDATE credit_notes SET tax_reversal_next_try_at = now() - interval '1 minute' WHERE id = $1`, id); err != nil {
+		f.t.Fatalf("make %s due: %v", id, err)
+	}
+	if err := tx.Commit(); err != nil {
+		f.t.Fatalf("commit: %v", err)
+	}
+}
+
 // Issuing a credit note records, in the issue statement itself, that its tax
 // reversal is owed. So a process that stops between the issue commit and the
 // reversal call leaves a note the sweep lists. Before, the marker was written
@@ -245,8 +262,8 @@ func TestIssue_MarksTheTaxReversalOwed_InTheIssueStatement(t *testing.T) {
 
 // The recovery through a service issue path, on real Postgres. Recording a
 // refund made in Stripe commits its note with the marker; the reversal call
-// after the commit fails; the sweep, once the provider answers, stores the
-// reversal and clears the marker.
+// after the commit fails, and the note waits for its next try; the sweep,
+// once the provider answers, stores the reversal and clears the marker.
 func TestIssue_ReversalFails_TheSweepMakesIt(t *testing.T) {
 	f := newReversalFixture(t, "CN Reversal Through Issue")
 	inv := f.invoice("INV-ISSUE-REV", "stripe_tax", 1000, "tx_upstream_issue")
@@ -255,8 +272,12 @@ func TestIssue_ReversalFails_TheSweepMakesIt(t *testing.T) {
 	if got := draft; got.Status != domain.CreditNoteIssued || got.TaxAmountCents != 500 || !got.TaxReversalPending || got.TaxTransactionID != "" {
 		t.Fatalf("after the issue with the provider down: status=%s tax=%d pending=%v tx=%q, want issued, 500 of tax, marked, no reversal", got.Status, got.TaxAmountCents, got.TaxReversalPending, got.TaxTransactionID)
 	}
+	if f.listed(draft.ID) {
+		t.Fatal("after a failed first try the note must wait for its next try")
+	}
+	f.dueNow(draft.ID)
 	if !f.listed(draft.ID) {
-		t.Fatal("the issued note must be listed for the reversal sweep")
+		t.Fatal("the issued note must be listed for the reversal sweep at its next try")
 	}
 
 	rev := &recordingReverser{id: "tx_reversal_by_sweep"}
@@ -291,6 +312,7 @@ func TestIssue_ZeroTaxInvoice_ReversalFails_TheSweepMakesIt(t *testing.T) {
 	if got := f.note(draft.ID); !got.TaxReversalPending || got.TaxTransactionID != "" {
 		t.Fatalf("after the issue with the provider down: pending=%v tx=%q, want marked and no reversal", got.TaxReversalPending, got.TaxTransactionID)
 	}
+	f.dueNow(draft.ID)
 	if !f.listed(draft.ID) {
 		t.Fatal("the note must be listed for the reversal sweep")
 	}
@@ -379,10 +401,11 @@ func (failingReverser) ReverseTax(_ context.Context, _ string, _ tax.ReversalReq
 	return nil, errors.New("stripe: 503 service unavailable")
 }
 
-// An owed reversal stays listed until it is made: there is no age limit on the
-// list. The provider is down for a month, every re-drive fails, and the note
-// is still listed; the write that stores the reversal then clears the marker.
-func TestCreditNoteTaxReversal_OwedReversalStaysListedUntilItIsMade(t *testing.T) {
+// An owed reversal is tried until it is made: there is no age limit on the
+// list. Each failed try keeps its message and waits longer, up to 12 hours,
+// and the note is listed again when its next try comes. The provider is down
+// for a month; the write that stores the reversal then clears it all.
+func TestCreditNoteTaxReversal_OwedReversalIsTriedUntilItIsMade(t *testing.T) {
 	f := newReversalFixture(t, "CN Reversal Unbounded")
 	cn := f.issue("CN-UNBOUNDED", f.invoice("INV-UNBOUNDED", "stripe_tax", 1000, "tx_upstream_unbounded"), 5500)
 
@@ -402,26 +425,110 @@ func TestCreditNoteTaxReversal_OwedReversalStaysListedUntilItIsMade(t *testing.T
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("commit: %v", err)
 	}
+	if got := f.note(cn.ID); got.TaxReversalError != "stripe: 503 service unavailable" || f.listed(cn.ID) {
+		t.Fatalf("after a failed try: error=%q listed=%v, want the provider's words and the note waiting", got.TaxReversalError, f.listed(cn.ID))
+	}
+	f.dueNow(cn.ID)
 	if !f.listed(cn.ID) {
 		t.Fatal("a reversal still owed after 30 days fell out of the list")
 	}
 
-	// A failed re-drive writes nothing to the note: it stays marked, and its
-	// updated_at, which other rules read as the note's age, does not move.
+	// A failed re-drive moves only the next try: the note stays marked, and
+	// its updated_at, which other rules read as the note's age, does not move.
 	if n, sweepErrs := svc.RetryPendingCreditNoteTaxReversal(f.ctx, 50); n != 0 || len(sweepErrs) != 1 {
 		t.Fatalf("second sweep with the provider down: reversed=%d errs=%v", n, sweepErrs)
 	}
-	if got := f.note(cn.ID); !got.TaxReversalPending || got.UpdatedAt.After(time.Now().Add(-29*24*time.Hour)) {
+	got := f.note(cn.ID)
+	if !got.TaxReversalPending || got.UpdatedAt.After(time.Now().Add(-29*24*time.Hour)) {
 		t.Fatalf("after a failed re-drive: pending=%v updated_at=%v, want still marked and still 30 days old", got.TaxReversalPending, got.UpdatedAt)
+	}
+	if got.TaxReversalNextTryAt == nil || time.Until(*got.TaxReversalNextTryAt) < 11*time.Hour {
+		t.Fatalf("next try after a month of failures: %v, want about 12 hours away", got.TaxReversalNextTryAt)
 	}
 
 	if err := f.notes.SetTaxTransaction(f.ctx, f.tenantID, cn.ID, "tx_reversal_made"); err != nil {
 		t.Fatalf("store the reversal: %v", err)
 	}
-	if got := f.note(cn.ID); got.TaxReversalPending || got.TaxTransactionID != "tx_reversal_made" {
-		t.Fatalf("after the reversal is stored: pending=%v tx=%q, want the marker cleared by the same write", got.TaxReversalPending, got.TaxTransactionID)
+	if got := f.note(cn.ID); got.TaxReversalPending || got.TaxTransactionID != "tx_reversal_made" || got.TaxReversalError != "" || got.TaxReversalNextTryAt != nil {
+		t.Fatalf("after the reversal is stored: pending=%v tx=%q error=%q next=%v, want all cleared by the same write",
+			got.TaxReversalPending, got.TaxTransactionID, got.TaxReversalError, got.TaxReversalNextTryAt)
 	}
 	if f.listed(cn.ID) {
 		t.Fatal("a note whose reversal is stored must leave the list")
+	}
+}
+
+// The first try and the sweep can run on one note at once. When the sweep
+// stores the reversal while the first try is failing, the failure written
+// after it changes nothing: a recorded note never shows a stale failure, and
+// is not tried again.
+func TestCreditNoteTaxReversal_AFailureAfterTheReversalIsStoredChangesNothing(t *testing.T) {
+	f := newReversalFixture(t, "CN Reversal Race")
+	cn := f.issue("CN-RACE", f.invoice("INV-RACE", "stripe_tax", 1000, "tx_upstream_race"), 5500)
+
+	svc := creditnote.NewService(f.notes, f.invoices, nil, nil)
+	svc.SetTaxReverser(storedMeanwhile{f: f, reversal: "tx_by_the_other_copy"})
+	if _, sweepErrs := svc.RetryPendingCreditNoteTaxReversal(f.ctx, 50); len(sweepErrs) != 1 {
+		t.Fatalf("errs=%v, want the failed try's error", sweepErrs)
+	}
+	got := f.note(cn.ID)
+	if got.TaxTransactionID != "tx_by_the_other_copy" || got.TaxReversalPending || got.TaxReversalError != "" || got.TaxReversalNextTryAt != nil {
+		t.Fatalf("tx=%q pending=%v error=%q next=%v, want the stored reversal and no failure", got.TaxTransactionID, got.TaxReversalPending, got.TaxReversalError, got.TaxReversalNextTryAt)
+	}
+}
+
+// storedMeanwhile fails its try after another copy stored the reversal.
+type storedMeanwhile struct {
+	f        *reversalFixture
+	reversal string
+}
+
+func (r storedMeanwhile) ReverseTax(_ context.Context, _ string, req tax.ReversalRequest) (*tax.ReversalResult, error) {
+	if err := r.f.notes.SetTaxTransaction(r.f.ctx, r.f.tenantID, req.CreditNoteID, r.reversal); err != nil {
+		r.f.t.Fatalf("store the other copy's reversal: %v", err)
+	}
+	return nil, errors.New("stripe: 503 service unavailable")
+}
+
+// The sweep takes a fixed number of notes across every tenant. Notes that
+// keep failing must not hold the front of the list: a note waiting for its
+// next try is not listed, and a note never tried comes before one tried
+// again.
+func TestCreditNoteTaxReversal_DueNotesComeFirst(t *testing.T) {
+	f := newReversalFixture(t, "CN Reversal Order")
+	inv := f.invoice("INV-ORDER", "stripe_tax", 1000, "tx_upstream_order")
+	// Issued before fresh, so the order by updated_at alone would put it first.
+	retried := f.issue("CN-RETRIED", inv, 100)
+	fresh := f.issue("CN-FRESH", inv, 100)
+	waiting := []domain.CreditNote{f.issue("CN-WAIT-1", inv, 100), f.issue("CN-WAIT-2", inv, 100)}
+
+	fail := func(id string, next time.Time) {
+		t.Helper()
+		if err := f.notes.RecordTaxReversalFailure(f.ctx, f.tenantID, id, "stripe: 503 service unavailable", next); err != nil {
+			t.Fatalf("record a failure on %s: %v", id, err)
+		}
+	}
+	fail(retried.ID, time.Now().Add(-time.Minute))
+	for _, cn := range waiting {
+		fail(cn.ID, time.Now().Add(time.Hour))
+	}
+
+	ids := func(batch int) []string {
+		t.Helper()
+		pending, err := f.notes.ListPendingCreditNoteTaxReversal(f.ctx, batch, false)
+		if err != nil {
+			t.Fatalf("list: %v", err)
+		}
+		var out []string
+		for _, cn := range pending {
+			out = append(out, cn.ID)
+		}
+		return out
+	}
+	if got, want := ids(50), []string{fresh.ID, retried.ID}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("listed %v, want the due notes only, the one never tried first: %v", got, want)
+	}
+	if got := ids(1); !reflect.DeepEqual(got, []string{fresh.ID}) {
+		t.Fatalf("one note listed: %v, want the one never tried", got)
 	}
 }

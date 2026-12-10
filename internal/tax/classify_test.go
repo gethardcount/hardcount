@@ -3,8 +3,11 @@ package tax
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/stripe/stripe-go/v82"
 )
 
 func TestClassify_TableDriven(t *testing.T) {
@@ -106,5 +109,17 @@ func TestCleanMessage_TruncatesLongRaw(t *testing.T) {
 	}
 	if !strings.HasSuffix(got, "…") {
 		t.Errorf("expected trailing ellipsis, got %q", got[len(got)-10:])
+	}
+}
+
+// The dashboard shows a failed reversal in Stripe's own words, not the JSON
+// the SDK's error prints; an error from elsewhere shows its own text.
+func TestFailureText(t *testing.T) {
+	refused := &stripe.Error{Type: stripe.ErrorTypeInvalidRequest, Msg: "You've already created 30 partial reversals of transaction 'tax_1'."}
+	if got := FailureText(fmt.Errorf("stripe tax: reverse transaction tax_1 for credit note cn_1: %w", refused)); got != refused.Msg {
+		t.Errorf("Stripe's refusal: %q, want %q", got, refused.Msg)
+	}
+	if got, want := FailureText(errors.New("stripe tax: reverse: no Stripe credentials connected for this mode")), "reverse: no Stripe credentials connected for this mode"; got != want {
+		t.Errorf("another error: %q, want %q", got, want)
 	}
 }

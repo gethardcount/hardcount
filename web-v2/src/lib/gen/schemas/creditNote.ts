@@ -144,7 +144,7 @@ export interface CreditNote {
      * Absent otherwise.
      */
   tax_transaction_id?: string;
-  /** True while the credit note's tax reversal at Stripe Tax is still owed. Set when a note with an amount is issued on an invoice Stripe Tax taxed, except a note for a dispute the customer's bank won, which reverses no tax. Cleared when the reversal is recorded, normally within the same request. It stays true while a failed reversal is retried, and while the invoice's own tax is not yet recorded at Stripe. If the invoice's tax is never recorded at Stripe, the flag stays true and no reversal is made. */
+  /** True while the credit note's tax reversal at Stripe Tax is still owed. Set when a note with an amount is issued on an invoice Stripe Tax taxed, except a note for a dispute the customer's bank won, which reverses no tax. Cleared when the reversal is recorded, normally within the same request. It stays true while a failed reversal is retried (`tax_reversal_error` says why the last try failed), and while the invoice's own tax is not yet recorded at Stripe. If the invoice's tax is never recorded at Stripe, the flag stays true and no reversal is made. */
   tax_reversal_pending: boolean;
   /**
      * How the note's tax reaches Stripe Tax. `lines`: the reversal
@@ -159,6 +159,15 @@ export interface CreditNote {
      * flat. `none`: no reversal is owed.
      */
   tax_reversal_mode: CreditNoteTaxReversalMode;
+  /**
+     * Why the last try of the note's tax reversal failed, in Stripe's
+     * words when Stripe answered. Present only while
+     * `tax_reversal_pending` is true after a failed try; cleared when the
+     * reversal is recorded. A failed try is retried after a wait that
+     * grows with how long it has been failing: at least an hour, at most
+     * twelve.
+     */
+  readonly tax_reversal_error?: string;
   /** Extra key-value data stored with the note. No API request sets it; it is absent when empty. */
   metadata?: CreditNoteMetadata;
   /** When the note was created. */

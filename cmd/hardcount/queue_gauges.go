@@ -172,7 +172,7 @@ func registerQueueDepthGauges(reg prometheus.Registerer, invoiceGrace time.Durat
 		}
 	}
 	gauge("hardcount_creditnote_pending_tax_reversals",
-		"Issued credit notes whose upstream tax reversal is owed and can be made now (tax_reversal_pending, and the invoice's tax transaction is recorded). Presence is normal for a tick or two; a row here for >24h means the provider keeps rejecting it — runbook tier-2. A marked note whose invoice has no tax transaction yet waits on the invoice's tax commit and is not counted. -1 = metric query failed.",
+		"Issued credit notes whose upstream tax reversal is owed against the invoice's recorded tax transaction (tax_reversal_pending), including notes waiting for their next try after a failed one. A note stays counted for an hour or more after a failed try; a count above zero for 24h is one the provider keeps refusing, or a steady stream of new ones: see the runbook page \"A credit note's tax reversal keeps failing\". A marked note whose invoice has no tax transaction yet waits on the invoice's tax commit and is not counted. -1 = metric query failed.",
 		`SELECT COUNT(*) FROM credit_notes cn WHERE cn.tax_reversal_pending AND cn.status = 'issued' AND EXISTS (SELECT 1 FROM invoices i WHERE i.id = cn.invoice_id AND i.tenant_id = cn.tenant_id AND COALESCE(i.tax_transaction_id, '') <> '')`)
 	gauge("hardcount_invoice_pending_tax_reversals",
 		"Voided stripe_tax invoices with a committed upstream tax transaction and no confirmed reversal (tax_reversed_at IS NULL) — the invoice-side owed reversals the #310 sweep re-drives. Alert on age, not presence. -1 = metric query failed.",
