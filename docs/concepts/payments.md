@@ -6,8 +6,8 @@ usually paid on its hosted page, or charged to their saved card
 ([Sell prepaid credit](../guides/sell-prepaid-credit.md)). An invoice for a
 subscription's usage is paid from that credit, and no card is charged for it
 ([Usage invoices](#usage-invoices)). An invoice you make by hand is charged
-to the saved card right after it is issued, and credit does not pay it. When a charge
-fails, Hardcount emails the customer, and the invoice waits for you
+to the saved card right after it is issued, and credit does not pay it. When the bank
+declines that charge, Hardcount emails the customer, and the invoice waits for you
 ([After a failed payment](#after-a-failed-payment)). This page explains that
 flow, the payment statuses, and the webhooks your app gets.
 
@@ -60,8 +60,8 @@ This flow is for an invoice you make by hand.
    exact card. The charge is a Stripe PaymentIntent: Stripe's record of one
    attempt to take money.
 4. **The charge succeeds or fails.** Success marks the invoice `paid`. A
-   failure sends `payment.failed` and, once email is set up, emails the
-   customer.
+   decline by the bank sends `payment.failed` and, once email is set up,
+   emails the customer. A request Stripe refuses itself sends neither.
 5. **A failed payment waits for you.** Nothing charges the invoice again on
    its own. See [After a failed payment](#after-a-failed-payment).
 

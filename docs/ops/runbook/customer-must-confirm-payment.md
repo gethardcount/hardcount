@@ -24,12 +24,12 @@ One of these:
   the customer the bank's check. A charge made without them can't pass it.
 - **The invoice is a failed payment.** `payment_status` is `failed`, and
   the invoice stays open as for any failed payment.
-- **The customer is asked to confirm.** The payment-failed email says "Your bank asked you to confirm the payment" with a link to
+- **The customer is asked to confirm, on an invoice you made.** The payment-failed email says "Your bank asked you to confirm the payment" with a link to
   the hosted invoice page, where they pay; their bank may ask them to
   confirm. It says nothing about a decline. Emails need SMTP set up and an
   email address on the customer, and the link needs
   `HOSTED_INVOICE_BASE_URL`. Without it the email asks the customer to
-  contact you to pay.
+  contact you to pay. A top-up gets no email: send its payment link.
 - **A different card ends it.** A card the customer saves through a setup
   link becomes the default, and **Collect payment** charges it.
 - **Paying on the hosted page with the same card ends it too.** That
@@ -88,8 +88,8 @@ The codes in the list are Stripe's hard declines (`internal/domain/hard_decline.
   **Collect payment** charges it.
 
 Don't use **Collect payment** for this invoice with the same card. It
-charges without the customer, Stripe asks for the confirmation again, and
-the customer gets another email.
+charges without the customer, and Stripe asks for the confirmation again.
+On an invoice you made, the customer gets another email.
 
 ## Verify
 
