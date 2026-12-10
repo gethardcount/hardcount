@@ -421,6 +421,8 @@ var routeTable = map[routeKey]routeDecl{
 	{"GET", "/v1/usage-events"}:               needs(usageRead).withPaging().withQuery("customer_id", "dimensions", "from", "meter_id", "to"),
 	{"GET", "/v1/usage-events/aggregate"}:     needs(usageRead).withQuery("customer_id", "dimensions", "from", "meter_id", "to", "tz"),
 	{"GET", "/v1/usage-events/held"}:          needs(usageRead),
+	// Home's list of usage no price bills (usage/unpriced.go).
+	{"GET", "/v1/usage/unpriced"}: needs(usageRead),
 
 	// --- invoices -----------------------------------------------------------
 	{"GET", "/v1/invoices"}:                                                 needs(invoiceRead).withPaging().withQuery("attention", "customer_id", "dir", "from", "ids", "overdue", "payment_status", "search", "sort", "status", "subscription_id", "to"),

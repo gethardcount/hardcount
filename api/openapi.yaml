@@ -1219,14 +1219,57 @@ components:
         provider_cost_cents: "0.3"
         provider_cost_source: table
 
+    UnpricedUsageLine:
+      type: object
+      description: One plan, meter and labels whose usage of the last 30 days no price bills.
+      required: [plan_id, meter_id, reason, labels, quantity, events, customers, first_at, provider_cost_cents, events_without_cost]
+      properties:
+        plan_id:
+          type: string
+          description: The plan whose time held the usage, the one to add a price to.
+        meter_id:
+          type: string
+          description: The meter whose usage no price bills.
+        reason:
+          type: string
+          enum: [no_price, not_on_plan]
+          description: |
+            `no_price`: the plan has prices on the meter, but none takes
+            these labels. `not_on_plan`: the plan has no price on the meter.
+            Both read the plan's prices as they stand now.
+        labels:
+          type: object
+          additionalProperties: true
+          description: The labels the line is keyed by, with the values the events sent. Empty when no price of the meter names a label.
+        quantity:
+          type: string
+          description: The usage summed, as a decimal string.
+        events:
+          type: integer
+          description: How many events the usage came in.
+        customers:
+          type: integer
+          description: How many customers sent the usage.
+        first_at:
+          type: string
+          format: date-time
+          description: The time of the line's first event in the 30 days.
+        provider_cost_cents:
+          type: string
+          description: What the usage cost you at your providers, in US cents, as on each event (`provider_cost_cents`).
+        events_without_cost:
+          type: integer
+          description: Events that carried no provider cost, left out of `provider_cost_cents`.
+
     UsageBillingStatus:
       type: string
       enum: [after_close, no_price, not_on_plan, outside_subscription]
       description: |
         What Hardcount found when the event arrived. It checked the event
         against the customer's subscriptions, the plans and prices in force,
-        and the invoices already built at that moment. Sent only on the
-        answer that wrote the event; the event is stored all the same.
+        and the invoices already built at that moment. Sent on the answer
+        that wrote the event, and on a replay of its key with the status
+        stored then; the event is stored all the same.
 
         A status that is present was true at that moment:
 
@@ -1255,7 +1298,7 @@ components:
         Two cases can make a present status wrong: a price change whose
         save began before a billing period started and finished after the
         request read the prices, and a subscription change saved while the
-        request is in flight. Absent on a replay and on a read.
+        request is in flight. Absent on a read.
 
     UsageEventBatchResult:
       type: object
@@ -15358,9 +15401,10 @@ paths:
                 provider_cost_source: table
         "200":
           description: |
-            Idempotency replay — the original event is returned unchanged
-            with an `Idempotent-Replayed: true` header. No duplicate row
-            is written. The new body is not compared with the original.
+            Idempotency replay — the original event is returned unchanged,
+            with the `billing_status` its write found, and an
+            `Idempotent-Replayed: true` header. No duplicate row is
+            written. The new body is not compared with the original.
           content:
             application/json:
               schema:
@@ -15866,7 +15910,7 @@ paths:
                 provider_cost_source: table
                 billing_status: outside_subscription
         "200":
-          description: Idempotency replay. The original event, unchanged, with an `Idempotent-Replayed` header.
+          description: Idempotency replay. The original event, unchanged, with the `billing_status` its write found and an `Idempotent-Replayed` header.
           headers:
             Idempotent-Replayed:
               schema:
@@ -16239,6 +16283,65 @@ paths:
                   code: validation_error
                   message: "tz: unknown time zone \"Europe/Berln\" (use an IANA name such as Europe/Berlin)"
                   request_id: req_dbjg652q3gpgqfoq5cd0
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /v1/usage/unpriced:
+    get:
+      tags: [Usage]
+      summary: List usage no price bills
+      operationId: listUnpricedUsage
+      description: |
+        The usage of the last 30 days that Hardcount answered
+        `billing_status` `no_price` or `not_on_plan` when it arrived, in
+        this account and mode. Home shows it. The 30 days count back from
+        the request by each event's `timestamp`, across every customer.
+
+        A line is keyed by plan, meter and the labels the meter's prices
+        name: the plan's own prices on the meter, or any plan's when the
+        plan has none on it. A line leaves the list once a price of the
+        plan takes its labels, whether the price counts from now or from
+        the next billing period. The usage before that stays unbilled.
+
+        Events stored before this release carry no status and are not
+        listed. Lines with the most events come first. Needs a secret key;
+        a usage-only key cannot call it.
+      responses:
+        "200":
+          description: The lines
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [since, data]
+                properties:
+                  since:
+                    type: string
+                    format: date-time
+                    description: The start of the 30 days.
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/UnpricedUsageLine"
+              example:
+                since: "2026-11-10T09:00:00Z"
+                data:
+                  - plan_id: hc_pln_dajr122q3gpgqfoq5c20
+                    meter_id: hc_mtr_dajr122q3gpgqfoq5c10
+                    reason: no_price
+                    labels:
+                      model: gpt-5-mini
+                      token_type: input
+                    quantity: "1840000"
+                    events: 412
+                    customers: 3
+                    first_at: "2026-12-02T14:03:07Z"
+                    provider_cost_cents: "46"
+                    events_without_cost: 0
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "429":
           $ref: "#/components/responses/RateLimited"
 

@@ -568,6 +568,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	s.subH = subH
 	s.usageSvc = usageSvc
 	s.usageH = usageH
+	s.unpricedUsage = usage.NewUnpriced(usageStore, pricingStore, clk)
 	s.customerUsageH = customerUsageH
 	s.providerCostH = providerCostH
 	s.creditH = creditH

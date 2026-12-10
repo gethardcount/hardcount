@@ -61,6 +61,7 @@ var responseTypes = map[string][]any{
 	"CustomerBillingProfile":      {domain.CustomerBillingProfile{}},
 	"CustomerUsage":               {usage.CustomerUsageResult{}},
 	"HeldUsageGroup":              {usage.HeldUsageGroup{}},
+	"UnpricedUsageLine":           {usage.UnpricedLine{}},
 	"HeldUsageReleaseResult":      {usage.ReleaseResult{}},
 	"HostedInvoice":               {hostedinvoice.HostedInvoicePayload{}},
 	"Invoice":                     {domain.Invoice{}},
@@ -166,6 +167,7 @@ var inlineResponseTypes = map[string]any{
 	"GET /v1/webhook_events/{id}/deliveries 200":                            webhook.DeliveriesResponse{},
 	"POST /v1/auth/login 200":                                               user.LoginResponse{},
 	"GET /v1/settings/email 200":                                            emailSettingsStatus{},
+	"GET /v1/usage/unpriced 200":                                            usage.UnpricedList{},
 }
 
 // inlineNotChecked lists the other inline 2xx object schemas, each with the
