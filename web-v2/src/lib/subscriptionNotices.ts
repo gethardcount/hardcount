@@ -18,9 +18,3 @@ export function billingFailureNextLine(f: { parked: boolean; attempts: number },
   if (nextAttemptLabel) return `Next automatic try after ${nextAttemptLabel}.`
   return null
 }
-
-// The no-card notice. It used to promise the next invoice "will need manual
-// follow-up", which is false: the invoice is emailed when it is finalized,
-// and it is charged once a card is added.
-export const NO_CARD_TITLE = 'No payment method'
-export const NO_CARD_SENTENCE = "Renewals can't be charged until the customer adds a card."

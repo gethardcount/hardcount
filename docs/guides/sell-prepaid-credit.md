@@ -147,7 +147,7 @@ curl -s -X POST "$HARDCOUNT/v1/invoices/$TOPUP_ID/send" \
   -d '{"email": "ap@globex.test"}'
 ```
 
-**You see:** the email queued. The send is refused with `409` when the link
+**You see:** `{"status":"sent"}`: the email is queued. The send is refused with `409` when the link
 could not work, and the message says why. Without Stripe connected in this
 mode, it begins "This top-up's email is a link to pay it by card, and Stripe
 isn't connected in this mode".
