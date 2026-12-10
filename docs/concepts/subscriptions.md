@@ -91,9 +91,9 @@ Usage stamped before a move, an end or an archive that arrives after it is
 recorded and billed on no invoice: the final invoice was written at the
 change, and a new plan bills a meter from where the old one ended. Its
 answer says `outside_subscription`, or `not_on_plan` when the new plan
-does not price the meter. A gateway that reports every few seconds, as the
-LiteLLM plugin does, can leave the last seconds of calls this way. Bill
-them with a one-off invoice if they should be charged.
+does not price the meter. A gateway that reports every few seconds, as
+LiteLLM does, can leave the last seconds of calls this way. To charge
+for them, see [late usage](usage-events.md#late-usage).
 
 ## End a plan
 

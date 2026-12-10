@@ -67,13 +67,15 @@ Each plan has its own prices, so two plans can charge different rates for
 one meter. A customer has one plan at a time, so no usage is billed twice:
 putting them on another plan moves them off the first.
 
-A price change takes effect at a period boundary, so a period is never
-billed at two rates:
+When a price change takes effect:
 
 - On a plan no subscription has used, the change applies at once
   (`effective: now`).
 - On a used plan, it applies from each subscriber's next billing period
-  (`effective: next_period`).
+  (`effective: next_period`), unless you send `effective: from_now`. Then
+  it applies at once, in the periods already open too: usage before the
+  change keeps the old rate, and the invoice shows each rate on its own
+  line.
 - A subscriber who joins the plan after the change pays the new rate from
   the moment they join.
 
@@ -111,7 +113,7 @@ cache-read events. The invoice lines are:
 | Price B | 175,000 × 0.0015 = 262.5 cents, rounded to the even cent | $2.62 |
 | Price C | 200,000 × 0.0003 = 60 cents | $0.60 |
 
-The subtotal is $3.00 + $2.62 + $0.60 = $6.22, before any tax.
+The subtotal is $3.00 + $2.62 + $0.60 = $6.22. A usage invoice carries no tax, so that is its total too.
 
 **Next:** how a subscription puts a customer on a plan:
 [Subscriptions](subscriptions.md).

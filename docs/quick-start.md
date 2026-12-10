@@ -260,8 +260,9 @@ At the end, the demo prints two links:
 
 2. Open the **Customer** link.
 
-   **You see:** ACME Corp, with its ended plan under **Plan**, its two invoices
-   (the top-up and the usage invoice) and $44.27 of credit.
+   **You see:** ACME Corp, with its ended plan under **Plan** behind "1 past
+   plan", its two invoices (the top-up and the usage invoice) and $44.27 of
+   credit.
 
 3. Look around in the left menu.
 

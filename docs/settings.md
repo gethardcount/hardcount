@@ -51,7 +51,7 @@ Hardcount reads `DATABASE_URL` and `APP_DATABASE_URL` the way `psql` does. In th
 | `CORS_ALLOWED_ORIGINS` | Browser origins allowed to call the API, comma-separated. Each is a scheme and a host with an optional port, such as `https://app.example.com`, with no path, query or trailing `/`. A listed origin may send the sign-in cookie. `*` alone allows any site, without the cookie. | `http://localhost:3000,http://localhost:5173,http://localhost:5174`, in every environment. A value with no origin in it (only spaces or commas), an entry that is not an origin or has a `*` inside it, or `*` beside other origins stops start-up. |
 | `HARDCOUNT_COOKIE_DOMAIN` | The `Domain` of the sign-in cookie, such as `.example.com` when the API and dashboard are on sibling subdomains. | Unset: the cookie is for the API's host only. |
 | `HARDCOUNT_API_BASE_URL` | The public address of the API, so a copied cost-dashboard link is a full address. | Unset: the link is a path, and start-up logs a warning. A set value that is not a full `http://` or `https://` address with a host stops start-up. |
-| `REDIS_URL` | Redis, used for rate limiting only. | Production: required, and an unreachable Redis stops start-up. Elsewhere: unset logs nothing, and unreachable logs a warning. Either way rate limits are then off, except sign-in's, which each copy counts on its own. |
+| `REDIS_URL` | Redis, used for rate limiting only. | Production: required, and an unreachable Redis stops start-up. Elsewhere: unset logs nothing, and unreachable logs a warning. Either way rate limits are then off, except sign-in's and the gate's, which each copy counts on its own. |
 | `HARDCOUNT_RATE_LIMIT_GENERAL_PER_MIN` | API and dashboard requests a minute for each API key, or for each account's dashboard users together in each mode (test or live). One dashboard page sends about 10 requests. | `1000`. A value that is not a whole number of 1 or more stops start-up. |
 | `HARDCOUNT_RATE_LIMIT_AUTH_PER_MIN` | Requests a minute from each client address to sign-in, password reset, invites (`/v1/auth`) and `POST /v1/bootstrap`. It slows password guessing. | `100`. A value that is not a whole number of 1 or more stops start-up. |
 | `HARDCOUNT_RATE_LIMIT_INGEST_PER_SEC` | Requests a second to the usage routes (`/v1/usage-events…` and `/v1/integrations/litellm…`), for each API key. A request counts once, whatever it holds: one event, a batch of up to 1,000 events, or one LiteLLM send. | `1000`. A value that is not a whole number of 1 or more stops start-up. |
@@ -60,7 +60,7 @@ Hardcount reads `DATABASE_URL` and `APP_DATABASE_URL` the way `psql` does. In th
 
 Public addresses (`DASHBOARD_BASE_URL`, `CUSTOMER_PORTAL_URL`, `HOSTED_INVOICE_BASE_URL`, `HARDCOUNT_API_BASE_URL`): in staging and production, one that starts with `http://` logs a warning, because the sign-in cookie there needs HTTPS.
 
-If Redis goes down after start-up in production, API and dashboard requests answer 429 until it is back. Usage keeps being accepted, and each copy counts sign-ins on its own. More: [Redis going down after boot](ops/runbook/replica-will-not-start.md#redis-going-down-after-boot).
+If Redis goes down after start-up in production, API and dashboard requests answer 429 until it is back. Usage keeps being accepted, and each copy counts sign-ins and gate asks on its own. More: [Redis going down after boot](ops/runbook/replica-will-not-start.md#redis-going-down-after-boot).
 
 ### Why `TRUST_PROXY` matters
 
@@ -86,7 +86,7 @@ Without `SMTP_HOST`, Hardcount sends no email: every send fails with "SMTP not c
 | `SMTP_TLS` | `starttls` (port 587), `implicit` (port 465) or `none`. | `starttls`. Any other value stops start-up. In production, `none` makes every send fail. |
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | Login for the email server. | Unset: Hardcount sends without logging in. |
 | `SMTP_FROM` | The sender address on every email. | `billing@hardcount.local` |
-| `HOSTED_INVOICE_BASE_URL` | Address of the hosted invoice page: the "View & pay invoice" link in emails, and where Stripe Checkout returns a customer who paid there. | Unset: emails have no invoice link, the page shows no **Pay** button, with a warning, and customers cannot buy credit from their cost link. A set value that is not a full `http://` or `https://` address with a host stops start-up. |
+| `HOSTED_INVOICE_BASE_URL` | Address of the hosted invoice page: the invoice link in emails, and where Stripe Checkout returns a customer who paid there. | Unset: emails have no invoice link, the page shows no **Pay** button, with a warning, and customers cannot buy credit from their cost link. A set value that is not a full `http://` or `https://` address with a host stops start-up. |
 | `DASHBOARD_BASE_URL` | The dashboard's address, for password-reset and team-invite links. | Unset: password-reset emails are not sent and invites are refused, with a warning. A set value that is not a full `http://` or `https://` address with a host stops start-up. |
 
 ## Stripe and payments

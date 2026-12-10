@@ -28,13 +28,13 @@ Everything below is in your Postgres database. Besides it, Hardcount keeps only 
 | Issued invoice's buyer details | `invoices.bill_to_snapshot`, `credit_notes.bill_to_snapshot` | Name, email and tax ID encrypted; address plain | Invoice and credit note PDFs |
 | Card details | `payment_methods`: brand, last 4 digits, expiry month and year, Stripe fingerprint and ID; `invoices.payment_card_brand`, `.payment_card_last4` | Plain | Dashboard, API |
 | Invoice contents | `invoices`, `invoice_line_items`, `credit_notes` | Plain | Invoice CSV export, PDFs, emails, outbound webhooks |
-| Usage events | `usage_events`, with your `properties` JSON | Plain | Usage CSV export |
+| Usage events | `usage_events`, with the `dimensions` you send (in its `properties` column) | Plain | Usage CSV export |
 | IP addresses | `audit_log.ip_address`, `dashboard_sessions.ip` | Plain | The access log (one line per request), sign-in log lines, traces (with the user agent), the Compose stack's nginx log (with the user agent) |
 | Dashboard users' emails | `users.email`, `member_invitations.email` | Plain | Audit log display (joined when read, not stored there), email queue (plain), server log |
 | Passwords | `users.password_hash` | bcrypt, cost 12 | Nowhere |
 | Sign-in cookie | `dashboard_sessions.id_hash` | SHA-256 | The browser holds the raw value in an `HttpOnly`, `SameSite=Lax` cookie, `Secure` in staging and production |
 | API keys | `api_keys.key_hash`, `.key_prefix` | SHA-256 ([ADR-141](../adr/141-api-key-storage-and-rotation.md)) | Shown once, when created |
-| Link tokens: password reset, invite, payment update | `token_hash` in each table | SHA-256 | The email queue holds the link until the email is sent or skipped, and keeps it if the email fails for good |
+| Link tokens: password reset, invite | `token_hash` in each table | SHA-256 | The email queue holds the link until the email is sent or skipped, and keeps it if the email fails for good |
 | Hosted invoice link | `invoices.public_token_encrypted`, `.public_token_hash` | Encrypted, plus SHA-256 for lookup | Emails; the email queue, as for link tokens |
 | Cost dashboard link | `customers.cost_dashboard_token_hash` | SHA-256 | Shown once, when made |
 | Outbound webhook signing secrets | `webhook_endpoints.secret_encrypted`, `.secondary_secret_encrypted` | Encrypted; last 4 characters plain | Shown once |
@@ -56,10 +56,10 @@ The database holds no SMTP password, database password or encryption key. Those 
 | Destination | When | What is sent |
 |---|---|---|
 | **Stripe: customers**, with the account's own keys | Off until the account connects Stripe in Settings → Payments | Email, name (the legal name if set), phone, address, tax-exempt status, tax ID, and Hardcount's account and customer IDs |
-| **Stripe: payments** | The same | Amount, currency, "Invoice" and its number, and Hardcount's invoice number and invoice, account and customer IDs. A hosted Checkout page gets this as one line, "Invoice" and its number, for the amount due. A refund sends the amount and the credit note ID. A card setup page sends Hardcount's account and customer IDs. No invoice lines and no PDF. |
+| **Stripe: payments** | The same | Amount, currency, "Invoice" and its number ("Prepaid credit" for a top-up), and Hardcount's invoice number and invoice, account and customer IDs. A hosted Checkout page gets this as one line for the amount due: "Invoice" and its number, or "Prepaid credit" for a top-up, with its price and tax when it is taxed. A refund sends the amount and the credit note ID. A card setup page sends Hardcount's account and customer IDs. No invoice lines and no PDF. |
 | **Stripe Tax** | Off. On when the account picks Stripe Tax as its tax provider (the default is manual rates) | The customer's address, tax ID and its type, the currency, each line's amount, quantity and tax code, and Hardcount's invoice ID (or credit note reference) on the recorded transaction |
 | **Your email server** | Off until `SMTP_HOST` is set | Recipient and CC addresses, the customer's name, invoice number and amount, links, and the invoice PDF, which shows the buyer's name, address and tax ID. Invites and password resets go to dashboard users' addresses; an invite names the inviter's email. |
-| **Webhook endpoints** | Off until an account adds an endpoint | Each event, signed, with the resource as the API returns it. A customer event carries the customer's name and email. Only `https://` addresses, except `localhost` outside production. Private, reserved, link-local and cloud metadata addresses are refused, and loopback addresses in production, when the endpoint is saved and on every connection. |
+| **Webhook endpoints** | Off until an account adds an endpoint | Each event, signed, with the resource as the API returns it. An invoice or payment event carries the issued invoice's buyer details: name, email, address and tax ID. Only `https://` addresses, except `localhost` outside production. Private, reserved, link-local and cloud metadata addresses are refused, and loopback addresses in production, when the endpoint is saved and on every connection. |
 | **Your OpenTelemetry collector** | Off until `OTEL_EXPORTER_OTLP_ENDPOINT` is set | Request spans: method, route, path with link tokens removed, status, client IP, the address of the proxy in front, the browser's user agent, host name, body sizes and timings. Billing-run spans carry account, subscription and customer IDs. No query strings, other headers, bodies or database queries. |
 
 Hardcount sends nothing to its maintainers: no usage statistics and no update check. The dashboard loads no scripts or fonts from other sites. The one thing loaded from elsewhere is your logo, from the Logo URL you set in Settings: the dashboard shows it in Settings, and your customers' browsers and mail clients load it on the payment pages and in emails.
@@ -101,8 +101,8 @@ Protect the whole database, its backups and its logs as personal data: encrypt t
 - **The buyer's tax ID on each invoice** (`invoices.tax_id`), and the address and tax ID in each tax record (`tax_calculations.request`).
 - **Customer names in the audit log.** A customer's display name or legal name is written into `audit_log` when it is created or changed. The audit log cannot be edited, so Hardcount cannot remove it.
 - **Recipient addresses and customer names in the email queue** (`email_outbox.payload`), and recipient addresses in the server log. The queue also holds each email's links and PDF until it is sent or skipped, and for good if it fails for good.
-- **Customer names and emails in outbound webhook events** (`webhook_events`, `webhook_outbox`).
+- **Buyer names, emails, addresses and tax IDs in outbound webhook events** (`webhook_events`, `webhook_outbox`), in each invoice an invoice or payment event carries.
 - **Whole Stripe event bodies** (`stripe_webhook_events.payload`), which can include the payer's billing details as Stripe sent them.
 - **API answers kept for idempotency** (`idempotency_keys.response_body`), for 24 hours.
 
-Your own fields are stored as you send them. A customer's `external_id` is also written into the audit log, so do not use an email address or a name as `external_id`. The same goes for usage event `properties`.
+Your own fields are stored as you send them. A customer's `external_id` is also written into the audit log, so do not use an email address or a name as `external_id`. The same goes for usage event `dimensions`.

@@ -22,8 +22,11 @@ Each customer has a switch, **Stop when credit runs out**: on their page under
 **Edit**, `stop_when_credit_runs_out` in the API. The gate refuses a customer
 whose switch is on once their credit is used up.
 
-- **A new customer has it on.** Turn it off for one you bill by invoice. They
-  hold no credit, so the gate would refuse every call of theirs.
+- **A new customer has it on.** Turn it off for one you let use more than
+  their credit. The gate then serves them past zero, and no card is charged
+  for that usage. Their usage invoice stays due until they next buy credit
+  or you grant them some, which pays it first, or until you record a payment
+  on a top-up for money they sent another way.
 - **A customer from before the release that added it has it off.** Turn it on
   for your prepaid ones.
 
@@ -104,8 +107,8 @@ the longest: 5 + 0.2 + 5 seconds, and 5 more if your gateway sends usage every 5
 calls a second of $0.01 each, that is about 15 seconds and $0.30. With 1,000,000
 events, whose read takes 1.7 seconds, it is about 29 seconds and $0.58.
 
-While a customer's read fails, such as when a price is missing, Hardcount gives
-their last answer until it is 5 minutes old, also when it says serve.
+While a customer's read fails, Hardcount gives their last answer until it is
+5 minutes old, also when it says serve.
 
 Usage past the balance is invoiced when the period closes. No card is charged for
 it: the invoice stays due, the gate counts its amount due against the credit, and
@@ -145,8 +148,8 @@ code `authentication_unavailable`: Hardcount cannot check your key.
 To hold a figure of your own instead, read the live balance in the background
 and decide from it yourself. Gate on the entry in the currency you bill the
 customer in: credit pays only invoices in its own currency. Hardcount writes
-currencies in capitals, such as `USD`. A customer billed at the end of each
-period has no credit, so their figure is always 0.
+currencies in capitals, such as `USD`. A customer with no credit has a
+figure of 0, and `past_zero_cents` says how far their usage has gone past it.
 
 ```
 GET /v1/credits/balance/{customer_id}/live
@@ -257,10 +260,10 @@ for each API key. A poller that reads 1,000 customers a minute uses all of
 it. Every limit, its headers and the `429` answer:
 [Rate limits](api/rate-limits.md).
 
-- **The reads never slow the gateway's usage.** A key has one count for the
-  usage routes and another for every other route, the live balance
-  included, so polling with the gateway's usage-only key never uses up what
-  it needs to send usage.
+- **The reads never slow the gateway's usage or its asks.** A key has one
+  count for the usage routes, one for the gate, and one for every other
+  route, the live balance included. Polling never uses up what the
+  gateway needs to send usage or to ask.
 - **On a `429`, wait the number of seconds in `Retry-After`**, then read
   that customer again. That is when the next request passes.
 - **More than about 1,000 customers to poll each minute?** Poll less often,
@@ -371,8 +374,9 @@ figure. A read over the rate limit answers `429`.
 - Keep the last figure you stored for that customer. Do not clear it. Once
   it is older than `STALE_AFTER`, treat the customer as unknown.
 - Go on to the next customer. One failed read must not stop the loop.
-- Alert yourself. If a customer's pricing is set up wrongly, the read fails
-  for that customer every time until the pricing is fixed.
+- Alert yourself. A read that fails for the same customer every time does
+  not right itself. It answers `500`; the cause is in Hardcount's log line
+  `get live credit balance` for that `customer_id`.
 
 ### A top-up shows at once
 
@@ -406,9 +410,6 @@ Until then, `balance_cents` here is lower than the balance
 The figure is an estimate. It can read higher than what the customer really
 has left, because these are not subtracted:
 
-- **Tax.** The invoice adds tax; the estimate does not. Credit pays the
-  tax too, so with 10% tax, $30.00 of credit pays for about $27.27 of
-  usage.
 - **Usage sent after a period has ended and before Hardcount has closed it.**
   Hardcount closes a period on the first billing run after
   `INVOICE_GRACE_PERIOD` has passed, so this gap lasts 1 to 2 hours by
@@ -435,7 +436,11 @@ It can read lower than the truth in two cases:
   subtracted, and the expired credit it draws on is not counted.
 
 Usage sent for a customer who has no active subscription is recorded but not
-priced, so it does not lower the figure.
+priced, so it does not lower the figure. Nor does usage that no price of
+the plan takes, such as a model with no price: it is recorded and not
+billed (`billing_status: "no_price"`), and the gate keeps serving it.
+Home's **Usage no price bills** card lists it
+([price it](ai-pricing.md#price-a-model-a-recipe-does-not-cover)).
 
 If these gaps matter for your product, stop serving a little above zero
 rather than at zero.

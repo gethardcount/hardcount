@@ -26,27 +26,27 @@ the invoice of a cancel. To limit what a customer can owe before then, sell
 prepaid credit and
 [stop usage when credit runs out](../stop-usage-when-credit-runs-out.md).
 
-You make one-off invoices yourself, for example to bill late usage:
-`POST /v1/invoices`, then add lines and finalize it. A top-up, the invoice
+You make one-off invoices yourself, for a customer who pays in money:
+`POST /v1/invoices`, then add lines and finalize it. Late usage of a
+prepaid customer can instead come off their credit
+([late usage](usage-events.md#late-usage)). A top-up, the invoice
 that sells prepaid credit, is made with the same call and one credit line.
 Its payment issues it, so you never finalize it
 ([Sell prepaid credit](../guides/sell-prepaid-credit.md)).
-
-More: [Usage events: late usage](usage-events.md#late-usage).
 
 ## Statuses
 
 | Status | What it means |
 |---|---|
-| `draft` | Not issued. Nothing is charged or emailed. You can add lines to a one-off draft. A subscription's draft keeps the lines and the tax that the billing run gave it. |
+| `draft` | Not issued. Nothing is charged or emailed. You can add lines to a one-off draft. |
 | `finalized` | Issued and owed. The dashboard shows it as **Open** while money is due. |
 | `paid` | Settled, by card, by credit, or by a payment you recorded. Before migration 00281, also by a credit note that left nothing due. |
 | `voided` | Canceled, as if it never existed. |
 | `uncollectible` | Written off on v0.12.0 or earlier: Hardcount stops collecting it, but keeps it in your records. Nothing moves an invoice here now. |
 
-A period's invoice is made already `finalized`. It stays a `draft` only
-while its tax cannot be worked out yet. A one-off invoice starts as a
-`draft`. A top-up stays a `draft`, with no number, until it is paid.
+A period's invoice is made already `finalized`. A usage draft left from a
+release before v0.13.0 stays a `draft` until you finalize it. A one-off
+invoice starts as a `draft`. A top-up stays a `draft`, with no number, until it is paid.
 
 Beside its status, an invoice has a `payment_status`: where its card
 payment stands. See [Payments](payments.md#payment-statuses).
@@ -86,8 +86,8 @@ Hardcount works out an invoice in this order:
 2. **Lines.** Each price with usage becomes a line. Each line is rounded to whole cents once, half to the
    even cent. A price with no usage makes no line.
 3. **Subtotal.** The lines added together, in `subtotal_cents`.
-4. **Tax.** A usage invoice carries none: the credit that pays it was
-   taxed when it was bought. An invoice you make is taxed on its subtotal
+4. **Tax.** A usage invoice carries none: any tax was charged when the
+   credit was bought. An invoice you make is taxed on its subtotal
    by your tax setup when you finalize it, in `tax_amount_cents`
    ([Tax](../ops/tax-calculation.md)).
 5. **Total.** Subtotal plus tax, in `total_amount_cents`. At first,
@@ -107,29 +107,28 @@ Then, right after the invoice is finalized, Hardcount collects it:
    What is still due waits, and the customer's next credit purchase pays
    it.
 7. **The card, on an invoice you make.** It is paid in money, never from
-   credit: it is charged to the customer's saved card
-   ([Payments](payments.md#usage-invoices)).
+   credit: it is charged to the customer's saved card, or emailed to them
+   when there is no card or no Stripe ([Payments](payments.md#the-flow)).
 
 Because credit comes after finalizing, the `invoice.finalized` webhook
 shows the amount due before credit. `invoice.paid` shows the final split.
 
 ### Worked example
 
-A June invoice has three usage lines of $3.00, $2.62 and $0.60. The account
-uses a fixed 10% tax rate. The customer holds $5.00 of prepaid credit in
-USD.
+A June usage invoice has three lines of $3.00, $2.62 and $0.60. The
+customer holds $5.00 of prepaid credit in USD.
 
 | Field | Sum | Value |
 |---|---|---|
 | `subtotal_cents` | 300 + 262 + 60 | 622 |
-| `tax_amount_cents` | 10% of 622 = 62.2, rounded | 62 |
-| `total_amount_cents` | 622 + 62 | 684 |
+| `tax_amount_cents` | none on a usage invoice | 0 |
+| `total_amount_cents` | 622 + 0 | 622 |
 | `credits_applied_cents` | the $5.00 of credit | 500 |
-| `amount_due_cents` | 684 − 500 | 184 |
+| `amount_due_cents` | 622 − 500 | 122 |
 
-$1.84 is still due. When the customer next buys $10.00 of credit, the next
-billing run applies $1.84 of it: `credits_applied_cents` is 684,
-`amount_due_cents` is 0, and the invoice is paid. The total stays $6.84.
+$1.22 is still due. When the customer next buys $10.00 of credit, the next
+billing run applies $1.22 of it: `credits_applied_cents` is 622,
+`amount_due_cents` is 0, and the invoice is paid. The total stays $6.22.
 
 ## Due date and number
 
@@ -152,7 +151,8 @@ billing run applies $1.84 of it: `credits_applied_cents` is 684,
   A draft has no page, except a top-up: its page is where the customer pays
   it. Invoice emails link to the page. The page has a **Pay**
   button, which opens Stripe Checkout, when all of these hold:
-  - the invoice is `finalized`, so not paid, voided or written off;
+  - the invoice is `finalized` or an unpaid top-up, so not paid, voided or
+    written off;
   - it is an invoice you made, or a top-up: a usage invoice is paid from
     credit, and its page says so instead;
   - money is due;

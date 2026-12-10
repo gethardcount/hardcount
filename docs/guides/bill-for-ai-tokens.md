@@ -160,8 +160,8 @@ recipe's Claude Sonnet 4.5 prices and no markup:
 | cache_write_5m | 10,000,000 | $3.75 | 10,000,000 × 0.000375 cents = $37.50 |
 | output | 1,500,000 | $15.00 | 1,500,000 × 0.0015 cents = $22.50 |
 
-The invoice total is $6.00 + $15.00 + $37.50 + $22.50 = $81.00, before tax
-and credit. Until the period ends, the preview shows it, as in [first
+The invoice total is $6.00 + $15.00 + $37.50 + $22.50 = $81.00, with no
+tax, before credit. Until the period ends, the preview shows it, as in [first
 invoice](../first-invoice.md#steps) step 5; for a test customer, steps 6
 and 7 issue it now.
 
@@ -171,7 +171,8 @@ Usage of a model with no price is stored and not billed: the event's answer
 carries `billing_status: "no_price"`, and Home's **Usage no price bills**
 card lists it. Add a price for it to the plan with
 `POST /v1/plans/{id}/prices`, one for each kind of token. It applies from
-each subscriber's next billing period.
+each subscriber's next billing period, or from now with
+`"effective": "from_now"`.
 
 Every call: [Price a model a recipe does not
 cover](../ai-pricing.md#price-a-model-a-recipe-does-not-cover).

@@ -113,7 +113,17 @@ ends.
 Once the invoice is made, it does not change. An event for that period
 that arrives later is late usage: it is stored, answered with
 `billing_status: "after_close"`, and billed on no invoice, now or later.
-To charge for it, make a one-off invoice with the amount.
+To charge for it, pick one of two ways:
+
+- **Take it from their credit:** `POST /v1/credits/adjust` with the
+  `customer_id`, the `currency`, a negative `amount_cents` and a
+  `description`. It appears on no invoice. It takes
+  no more than the credit they hold: a larger amount is refused with
+  `422`.
+- **Make an invoice:** `POST /v1/invoices` with a line for the amount.
+  Your tax setup taxes it when you finalize it, and it is charged to the
+  customer's saved card or emailed for them to pay. Credit never pays it,
+  so it is for a customer who pays in money.
 
 A few actions close an ended period at once, without waiting for the grace
 period. To close a period is to make its invoice. These actions are:
@@ -152,8 +162,9 @@ The June invoice has one line for these events:
 - quantity: 400,000 + 350,000 = 750,000 tokens;
 - amount: 750,000 × 0.0003 cents = 225 cents, so $2.25.
 
-Event 4 would have added 250,000 × 0.0003 = 75 cents. To charge it, add a
-$0.75 line to a one-off invoice.
+Event 4 would have added 250,000 × 0.0003 = 75 cents. To charge it, take
+$0.75 from the customer's credit, or put it on an invoice you make
+([late usage](#late-usage)).
 
 **Next:** how a meter adds events up and a price turns the total into
 money: [Meters and prices](meters-and-prices.md).

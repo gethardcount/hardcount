@@ -67,14 +67,17 @@ follows.
   every event). Its rate is a price per unit, `unit_amount_cents`. It takes
   the plan's currency. When an event fits more than one price of the
   plan, the price with the most labels takes it, so nothing counts twice. A
-  billing period is priced as the plan's prices were when it started. A new
-  subscription's first period is priced as the plan was when it started.
+  billing period is priced as the plan's prices were when it started,
+  apart from a change sent with `effective: from_now`, which counts from
+  the change. A new subscription's first period is priced as the plan was
+  when it started.
   [More](concepts/meters-and-prices.md#prices), and
   [the decision](adr/130-usage-prices-belong-to-the-plan.md)
 - **used plan**: A plan that a subscription is on or was on (canceled ones
   included). A price change on a used plan applies from each subscriber's next
-  billing period. A subscriber who first joins the plan in a period after
-  the change pays it from the join. On a plan that is not used, a price
+  billing period, or from now when it is sent with `effective: from_now`. A
+  subscriber who first joins the plan in a period after the change pays it
+  from the join. On a plan that is not used, a price
   change applies at once.
   [More](concepts/meters-and-prices.md#prices-belong-to-the-plan)
 - **no_price**: Usage of a meter that the customer's plan prices, but that
@@ -101,8 +104,9 @@ follows.
   [the decision](adr/120-invoice-grace-period-for-late-usage.md)
 - **late usage**: A usage event that arrives after the invoice of the
   period its `timestamp` falls in was made. Hardcount stores it, answers
-  `billing_status: "after_close"`, and bills it on no invoice. Bill it with
-  a one-off invoice. [More](concepts/usage-events.md#late-usage)
+  `billing_status: "after_close"`, and bills it on no invoice. Take it from
+  the customer's credit with an adjustment, or bill it on an invoice you
+  make. [More](concepts/usage-events.md#late-usage)
 - **backfill**: Sending usage that happened in the past, with
   `POST /v1/usage-events/backfill`, for example from an old billing system.
   The `timestamp` is required and may not be in the future. A backfilled
@@ -145,7 +149,7 @@ follows.
   [the decision](adr/012-day-grade-calendar-billing.md)
 - **billing timezone**: The one timezone for your whole account (an
   account setting, UTC by default). Hardcount puts period starts and ends at midnight in
-  it, and counts days for proration in it. Each invoice also keeps the zone
+  it. Each invoice also keeps the zone
   it was issued under, so its dates never shift later.
   [More](concepts/subscriptions.md#billing-periods), and
   [the decision](adr/077-org-level-billing-timezone.md)
@@ -221,10 +225,9 @@ follows.
 - **gate**: The read your gateway makes before a call: whether to serve this
   customer, and why (`GET /v1/gate`).
   [More](stop-usage-when-credit-runs-out.md#ask-the-gate)
-- **drawdown**: Using a customer's credit balance to pay part of an invoice
-  right after it is issued, so less is charged. A usage invoice is paid by
-  drawdown only: each billing run draws on the customer's credit again until
-  it is paid. Free promotional credit is
+- **drawdown**: Paying a usage invoice from the customer's credit balance,
+  the only way one is paid: right after it is issued, and again at each
+  billing run until it is paid. Free promotional credit is
   used before other credit. Within each, the credit that expires soonest
   goes first. A commit's own purchase invoice can never be paid with credit.
   [More](concepts/credits.md#the-order-credit-is-spent)

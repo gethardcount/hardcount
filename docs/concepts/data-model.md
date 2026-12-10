@@ -54,7 +54,7 @@ stores the IDs they point to.
 | Meter | Adds up one kind of usage, such as tokens. Its `event_name` is the name usage events send. | You, or a recipe (a ready-made pricing setup that one API call applies) | `hc_mtr_` |
 | Plan | What you sell: a currency and prices, billed each month. | You, or a recipe | `hc_pln_` |
 | Price | One usage rate of a plan: a meter, the labels an event must carry, and the rate. | You, or a recipe | `hc_prc_` |
-| Subscription | Puts a customer on one plan. A customer can have several, on plans that share no meter. | You | `hc_sub_` |
+| Subscription | Puts a customer on a plan, one plan at a time. | You | `hc_sub_` |
 | Usage event | One "this customer used this much" record, sent by your app or a LiteLLM proxy. | You | `hc_evt_` |
 | Invoice | A bill for one customer. Its lines say what each part costs. | Hardcount, at each period end and at a cancel. You, for a one-off invoice. | `hc_inv_` |
 | Credit note | A document that records money given back on a paid invoice. | Hardcount, for a refund made in Stripe or a dispute lost on a top-up. You, for a top-up's unused credit refunded or a refund made in Stripe that Hardcount flagged. | `hc_cn_` |
