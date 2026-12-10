@@ -137,7 +137,7 @@ only, and no card is charged for it
 - **An unclear charge stays `unknown` while Stripe cannot show its
   PaymentIntent**: the key revoked, Stripe disconnected, or the account
   switched to another Stripe account. Nothing charges the invoice until then.
-  Fix the connection, or write the invoice off
+  Fix the connection, or record a payment or void the invoice
   ([runbook](ops/runbook/unclear-charge.md#unconfirmed-with-a-paymentintent)).
 - **A PaymentIntent that a charge created and never put on an invoice can
   stay in the Stripe dashboard as incomplete.** It takes no money: Hardcount
