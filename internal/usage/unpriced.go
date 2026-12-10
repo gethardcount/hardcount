@@ -10,8 +10,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/shopspring/decimal"
-
 	"github.com/gethardcount/hardcount/internal/api/respond"
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -47,51 +45,30 @@ type MeterPrices interface {
 // UnpricedStore reads the flagged rows (PostgresStore implements it).
 type UnpricedStore interface {
 	// UnpricedPairs returns each plan and meter that has a row flagged
-	// no_price or not_on_plan at or after since.
-	UnpricedPairs(ctx context.Context, tenantID string, since time.Time) ([]PlanMeter, error)
+	// no_price or not_on_plan in r.
+	UnpricedPairs(ctx context.Context, tenantID string, r UnpricedRange) ([]PlanMeter, error)
 	// UnpricedLines sums those rows into one line per plan, meter and the
 	// labels of keys[plan and meter] that the row carries.
-	UnpricedLines(ctx context.Context, tenantID string, since time.Time, keys map[PlanMeter][]string) ([]UnpricedLine, error)
+	UnpricedLines(ctx context.Context, tenantID string, r UnpricedRange, keys map[PlanMeter][]string) ([]domain.UnpricedUsageLine, error)
+}
+
+// UnpricedRange is the flagged rows a read takes: those whose event time,
+// or arrival time (ingested_at) when ByArrival, is at or after Since and
+// before Before. A zero Before is no end. Home's list reads by event time;
+// the hourly report by arrival.
+type UnpricedRange struct {
+	Since, Before time.Time
+	ByArrival     bool
 }
 
 // PlanMeter is a plan and a meter.
 type PlanMeter struct{ PlanID, MeterID string }
 
-// The reasons a line gives.
-const (
-	// UnpricedNoPrice: the plan has prices on the meter, but none takes
-	// the line's labels.
-	UnpricedNoPrice = "no_price"
-	// UnpricedNotOnPlan: the plan has no price on the meter.
-	UnpricedNotOnPlan = "not_on_plan"
-)
-
-// UnpricedLine is one line of the list.
-type UnpricedLine struct {
-	PlanID  string `json:"plan_id"`
-	MeterID string `json:"meter_id"`
-	// Reason is UnpricedNoPrice or UnpricedNotOnPlan, by the plan's prices
-	// from now on.
-	Reason string `json:"reason"`
-	// Labels are the line's labels, as the events carried them.
-	Labels    map[string]any  `json:"labels"`
-	Quantity  decimal.Decimal `json:"quantity"`
-	Events    int64           `json:"events"`
-	Customers int64           `json:"customers"`
-	// FirstAt is the time of the line's first event in the window.
-	FirstAt time.Time `json:"first_at"`
-	// ProviderCostCents is the provider cost the events carried, in US
-	// cents, as on each event (provider_cost_cents). EventsWithoutCost
-	// counts the events that carried none.
-	ProviderCostCents decimal.Decimal `json:"provider_cost_cents"`
-	EventsWithoutCost int64           `json:"events_without_cost"`
-}
-
 // UnpricedList is the list: its lines, most events first, and Since, the
 // start of the window.
 type UnpricedList struct {
-	Since time.Time      `json:"since"`
-	Data  []UnpricedLine `json:"data"`
+	Since time.Time                  `json:"since"`
+	Data  []domain.UnpricedUsageLine `json:"data"`
 }
 
 // Unpriced reads the list.
@@ -107,13 +84,23 @@ func NewUnpriced(store UnpricedStore, prices MeterPrices, clk clock.Clock) *Unpr
 	return &Unpriced{store: store, prices: prices, clock: clk}
 }
 
-// List reads the account's list in the request's mode. It reads the plans
-// and meters with flagged rows, then every price on those meters, then
-// sums the rows by the keys those prices name.
+// List reads the account's list in the request's mode.
 func (u *Unpriced) List(ctx context.Context, tenantID string) (UnpricedList, error) {
 	since := u.clock.Now(ctx).Add(-UnpricedWindow)
-	out := UnpricedList{Since: since, Data: []UnpricedLine{}}
-	pairs, err := u.store.UnpricedPairs(ctx, tenantID, since)
+	lines, err := u.lines(ctx, tenantID, UnpricedRange{Since: since})
+	if err != nil {
+		return UnpricedList{}, err
+	}
+	return UnpricedList{Since: since, Data: lines}, nil
+}
+
+// lines sums the account's rows in r into lines, in the ctx's mode, most
+// events first, leaving out those a price now takes. It reads the plans and
+// meters with flagged rows, then every price on those meters, then sums the
+// rows by the keys those prices name.
+func (u *Unpriced) lines(ctx context.Context, tenantID string, r UnpricedRange) ([]domain.UnpricedUsageLine, error) {
+	out := []domain.UnpricedUsageLine{}
+	pairs, err := u.store.UnpricedPairs(ctx, tenantID, r)
 	if err != nil || len(pairs) == 0 {
 		return out, err
 	}
@@ -123,28 +110,28 @@ func (u *Unpriced) List(ctx context.Context, tenantID string) (UnpricedList, err
 	}
 	prices, err := u.prices.PricesOnMeters(ctx, tenantID, slices.Sorted(maps.Keys(meters)))
 	if err != nil {
-		return UnpricedList{}, err
+		return nil, err
 	}
 	keys := make(map[PlanMeter][]string, len(pairs))
 	for _, pm := range pairs {
 		keys[pm] = lineKeys(pm, prices)
 	}
-	lines, err := u.store.UnpricedLines(ctx, tenantID, since, keys)
+	lines, err := u.store.UnpricedLines(ctx, tenantID, r, keys)
 	if err != nil {
-		return UnpricedList{}, err
+		return nil, err
 	}
 	for _, l := range lines {
 		pm := PlanMeter{l.PlanID, l.MeterID}
 		if takenFromNow(pm, l.Labels, prices) {
 			continue
 		}
-		l.Reason = UnpricedNotOnPlan
+		l.Reason = domain.UnpricedNotOnPlan
 		if len(pricesOf(pm, prices)) > 0 {
-			l.Reason = UnpricedNoPrice
+			l.Reason = domain.UnpricedNoPrice
 		}
-		out.Data = append(out.Data, l)
+		out = append(out, l)
 	}
-	slices.SortFunc(out.Data, func(a, b UnpricedLine) int {
+	slices.SortFunc(out, func(a, b domain.UnpricedUsageLine) int {
 		return cmp.Or(cmp.Compare(b.Events, a.Events), a.FirstAt.Compare(b.FirstAt),
 			cmp.Compare(a.PlanID, b.PlanID), cmp.Compare(a.MeterID, b.MeterID), cmp.Compare(labelsText(a.Labels), labelsText(b.Labels)))
 	})

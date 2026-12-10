@@ -306,7 +306,7 @@ not changed.
 
 **Usage that no price takes is not billed.** The usual cause is a new model
 name. Hardcount makes and sends the invoice without that usage. You see it in
-six places:
+seven places:
 
 - the answer that sent the event: `billing_status: "no_price"` on its 201,
   or a `no_price` count on a batch or a LiteLLM delivery, counted in
@@ -321,6 +321,9 @@ six places:
   when the plan has none on it. Its **Add price** opens the plan's price
   dialog filled in. A line leaves once a price of the plan takes that usage
   from now on;
+- the `usage.unpriced` webhook: once an hour, the same lines for the usage
+  that arrived since the last event, while it keeps coming
+  ([event](api/webhook-events.md#usageunpriced));
 - the "not billed" row of the customer's usage, on the customer page and
   in `GET /v1/customers/{id}/usage` (the current billing period, unless
   you pass `from` and `to`), marked `no_price`;

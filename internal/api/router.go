@@ -113,6 +113,7 @@ type Server struct {
 	CreditNoteSvc       *creditnote.Service
 	SubscriptionSvc     *subscription.Service
 	PaymentReconciler   *payment.Reconciler
+	UnpricedReporter    *usage.UnpricedReporter // the hourly usage.unpriced webhook
 	LoginThrottle       *user.LoginThrottle
 	// RestoreCatchUp applies Stripe's events to a restored database through
 	// the webhook handlers (ADR-135); only `hardcount restore catch-up` runs

@@ -10,6 +10,7 @@ Back to the [runbook index](index.md).
 |---|---|
 | The event arrives | `billing_status: "no_price"` in the API's answer, and `hardcount_usage_unbilled_total{reason="no_price"}` rises |
 | Any time after | Home's **Usage no price bills** card lists it, by plan, meter and labels, for the last 30 days |
+| Within about two hours | The `usage.unpriced` webhook carries it, and again in each hour that more of it arrives ([event](../../api/webhook-events.md#usageunpriced)) |
 | The invoice is built | `hardcount_usage_unpriced_quantity_total{mode}` rises, and the server logs a WARN `cycle: usage matched no price of its plan — not billed` |
 
 - The answer is the API's response to the request that sent the event. A

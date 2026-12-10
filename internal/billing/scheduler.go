@@ -63,6 +63,12 @@ type TopupWithdrawer interface {
 	WithdrawAbandonedTopups(ctx context.Context, batch int) (int, []error)
 }
 
+// UnpricedReporter queues the hourly usage.unpriced webhook. Implemented by
+// *usage.UnpricedReporter.
+type UnpricedReporter interface {
+	ReportUnpricedUsage(ctx context.Context) (int, []error)
+}
+
 // IdempotencyCleaner cleans up expired idempotency keys.
 type IdempotencyCleaner interface {
 	Cleanup(ctx context.Context) (int, error)
@@ -90,6 +96,7 @@ type Scheduler struct {
 	cnTaxReversals    CreditNoteTaxReversalRetrier
 	paymentReconciler PaymentReconciler
 	topupWithdrawer   TopupWithdrawer
+	unpricedReporter  UnpricedReporter
 	gate              leader.Gate
 	interval          time.Duration
 	batch             int
@@ -160,6 +167,12 @@ func (s *Scheduler) SetPaymentReconciler(r PaymentReconciler) {
 // started. Without it each one stays an unpaid draft for good.
 func (s *Scheduler) SetTopupWithdrawer(w TopupWithdrawer) {
 	s.topupWithdrawer = w
+}
+
+// SetUnpricedReporter wires the hourly usage.unpriced webhook. Without it
+// the event is never sent.
+func (s *Scheduler) SetUnpricedReporter(r UnpricedReporter) {
+	s.unpricedReporter = r
 }
 
 // SetGate wires the leader gate (ADR-114). Start refuses to run without one:
@@ -239,7 +252,7 @@ func (s *Scheduler) runBillingTick(ctx context.Context) {
 
 // runBillingCycleForMode runs a single mode's half-cycle, in the step order
 // below: reconcile → auto-charge retry → bill → expire credits → withdraw
-// abandoned top-ups.
+// abandoned top-ups → report unpriced usage.
 // Called twice per tick — once with ctx livemode=true, once with
 // livemode=false. Logs are tagged with the mode so operators can distinguish
 // partitions.
@@ -341,6 +354,21 @@ func (s *Scheduler) runBillingCycleForMode(ctx context.Context, live bool, panic
 			}
 			if withdrawn > 0 {
 				slog.Info("abandoned top-ups withdrawn", "mode", mode, "count", withdrawn)
+			}
+		}()
+	}
+
+	// 4. Report the usage no price bills that arrived in the hours since
+	// each account's last report (usage.unpriced).
+	if s.unpricedReporter != nil {
+		func() {
+			defer panics.Guard("step", "unpriced_usage_report", "mode", mode)
+			queued, uErrs := s.unpricedReporter.ReportUnpricedUsage(ctx)
+			for _, e := range uErrs {
+				slog.Error("unpriced usage report error", "mode", mode, "error", e)
+			}
+			if queued > 0 {
+				slog.Info("unpriced usage reported", "mode", mode, "events", queued)
 			}
 		}()
 	}

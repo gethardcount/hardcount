@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/shopspring/decimal"
 )
 
 // go test ./internal/domain -run TestWebhookPayloadGolden -update rewrites
@@ -159,6 +161,14 @@ func goldenWebhookData(t *testing.T, eventType string) map[string]any {
 			"grant_id": "hc_ccl_golden", "funding_invoice_id": "hc_inv_commit", "credit_note_id": "hc_cn_golden",
 			"retired_cents": int64(500), "refunded_gross_cents": int64(500), "remaining_after_cents": int64(0),
 		})
+	case EventUsageUnpriced:
+		return UnpricedUsageWebhookData(NewUnpricedUsageReport(goldenAt.Add(-time.Hour), goldenAt, []UnpricedUsageLine{{
+			PlanID: "hc_pln_golden", MeterID: "hc_mtr_golden", Reason: UnpricedNoPrice,
+			Labels:   map[string]any{"model": "gpt-5", "token_type": "input"},
+			Quantity: decimal.RequireFromString("125000"), Events: 40, Customers: 3,
+			FirstAt:           goldenAt.Add(-50 * time.Minute),
+			ProviderCostCents: decimal.RequireFromString("15.625"), EventsWithoutCost: 2,
+		}}))
 	}
 	t.Fatalf("no golden fixture for %s: add one", eventType)
 	return nil

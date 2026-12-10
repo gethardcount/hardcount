@@ -1,0 +1,26 @@
+{
+  "unpriced_usage": {
+    "events_total": 40,
+    "from": "2026-10-01T11:00:00Z",
+    "lines": [
+      {
+        "customers": 3,
+        "events": 40,
+        "events_without_cost": 2,
+        "first_at": "2026-10-01T11:10:00Z",
+        "labels": {
+          "model": "gpt-5",
+          "token_type": "input"
+        },
+        "meter_id": "hc_mtr_golden",
+        "plan_id": "hc_pln_golden",
+        "provider_cost_cents": "15.625",
+        "quantity": "125000",
+        "reason": "no_price"
+      }
+    ],
+    "lines_total": 1,
+    "to": "2026-10-01T12:00:00Z",
+    "truncated": false
+  }
+}

@@ -30,6 +30,7 @@ const (
 	WebhookResourcePaymentMethod = "payment_method"
 	WebhookResourceDunningRun    = "dunning_run"
 	WebhookResourceCreditBalance = "credit_balance"
+	WebhookResourceUnpricedUsage = "unpriced_usage"
 )
 
 // webhookFamilyResource maps an event family (the event type before its
@@ -46,6 +47,7 @@ var webhookFamilyResource = map[string]string{
 	"customer":       WebhookResourceCustomer,
 	"dunning":        WebhookResourceDunningRun,
 	"credit":         WebhookResourceCreditBalance,
+	"usage":          WebhookResourceUnpricedUsage,
 }
 
 // webhookEventFamily returns an event type's family: the part before the
@@ -104,6 +106,8 @@ var webhookEventExtras = map[string][]string{
 		"grant_id", "funding_invoice_id", "credit_note_id",
 		"retired_cents", "refunded_gross_cents", "remaining_after_cents",
 	},
+
+	EventUsageUnpriced: {},
 }
 
 // InvoiceWebhookData is the data of an invoice.* or payment.* event: the

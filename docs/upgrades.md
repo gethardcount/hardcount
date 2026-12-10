@@ -172,6 +172,16 @@ be paid.** **Collect payment** and **Record a payment** answer `409`
 started on it still goes through. Withdraw it and sell the credit again
 ([tax on prepaid credit](ai-pricing.md#tax-on-prepaid-credit)).
 
+### Migrations 00303 to 00305: usage keeps when it arrived
+
+**The `usage.unpriced` webhook reports usage sent after the upgrade.**
+Each usage event now keeps when it reached Hardcount (`ingested_at`), and
+the webhook reports by it. Events stored before carry none, so no event
+reports them; Home's list still shows them. The upgrade adds the column,
+which does not rewrite `usage_events`, and builds an index on the rows no
+price bills. The index does not block writes, but it reads the whole table:
+about 6 seconds for 5 million rows.
+
 ### Migrations 00300 to 00302: usage keeps what Hardcount found
 
 **Home's list of usage no price bills starts empty.** Each usage event now

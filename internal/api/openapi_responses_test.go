@@ -61,7 +61,7 @@ var responseTypes = map[string][]any{
 	"CustomerBillingProfile":      {domain.CustomerBillingProfile{}},
 	"CustomerUsage":               {usage.CustomerUsageResult{}},
 	"HeldUsageGroup":              {usage.HeldUsageGroup{}},
-	"UnpricedUsageLine":           {usage.UnpricedLine{}},
+	"UnpricedUsageLine":           {domain.UnpricedUsageLine{}},
 	"HeldUsageReleaseResult":      {usage.ReleaseResult{}},
 	"HostedInvoice":               {hostedinvoice.HostedInvoicePayload{}},
 	"Invoice":                     {domain.Invoice{}},
