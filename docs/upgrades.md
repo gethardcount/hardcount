@@ -692,7 +692,10 @@ WHERE status = 'finalized'
 
 **You see:** a `count` column with one number. Above 0, leave v0.12.0
 running and count again later: a card payment is answered within about an
-hour, and a bank debit can take days. At 0, upgrade.
+hour, and a bank debit can take days. At 0, upgrade. If Stripe cannot be
+asked at all, because the key was revoked or the PaymentIntent is gone from
+the account, the count does not fall: on v0.12.0, **Mark uncollectible** on
+that invoice. After the upgrade you can void it or record a payment on it.
 
 **If the upgrade stopped here,** with `migration 00279 stops charging cards
 for usage invoices, and these wait for a card payment's answer`, it changed
