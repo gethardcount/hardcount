@@ -153,7 +153,9 @@ var errDuplicateKey = errs.AlreadyExists("", "duplicate key")
 // inserts atomically. Returns errDuplicateKey (no row written) when
 // the event's idempotency key already exists — via ON CONFLICT DO NOTHING
 // rather than a unique-violation error, because a violation would poison
-// the surrounding batch transaction.
+// the surrounding batch transaction. It stores BillingStatus and PlanID as
+// given: the caller sets them (Service.flag), and the table's CHECK refuses
+// a PlanID on any status but no_price or not_on_plan.
 func ingestOneTx(ctx context.Context, tx *sql.Tx, tenantID string, event domain.UsageEvent) (domain.UsageEvent, error) {
 	id := postgres.NewID("hc_evt")
 

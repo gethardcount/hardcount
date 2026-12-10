@@ -179,9 +179,10 @@ keeps the `billing_status` Hardcount answered when it arrived, and the list
 (Home's **Usage no price bills** card and `GET /v1/usage/unpriced`) reads
 it. Events stored before the upgrade carry none, so the list shows usage
 sent after it, and a replay of an older event still answers no
-`billing_status`. The upgrade adds two columns to `usage_events` and builds
-an index on it without blocking writes; on a large table the index takes a
-while.
+`billing_status`. The upgrade adds two columns to `usage_events`, checks
+every row against a new constraint and builds an index. Neither the check
+nor the index blocks writes, but each reads the whole table, so on a large
+one they take a while.
 
 ### Migration 00299: usage drafts waiting for tax
 

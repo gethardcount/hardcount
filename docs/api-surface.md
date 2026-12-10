@@ -99,6 +99,7 @@ header with the seconds to wait. Every limit and header:
 | `GET` | `/v1/usage-events/held` | LiteLLM usage held because its customer or meter did not exist yet |
 | `POST` | `/v1/usage-events/held/release` | Record held usage for a customer, once per idempotency key |
 | `POST` | `/v1/usage-events/held/discard` | Mark held usage as never to be billed |
+| `GET` | `/v1/usage/unpriced` | Usage of the last 30 days that no price bills, one line per plan, meter and labels |
 | `GET` | `/v1/customers/{id}/usage` | A customer's usage for the period, grouped by dimension |
 
 One usage event:

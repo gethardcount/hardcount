@@ -85,8 +85,8 @@ type ReleaseHeldInput struct {
 	NotAfter time.Time
 	// Limit caps the rows claimed by one call.
 	Limit int
-	// Flag, when set, sets on each row before its insert the billing_status
-	// and plan the insert stores (Service.flag).
+	// Flag, when set, runs on each row just before its insert. It sets the
+	// row's billing_status and plan, which the insert stores (Service.flag).
 	Flag func(ev *domain.UsageEvent)
 }
 
@@ -210,8 +210,9 @@ func (s *PostgresStore) HeldFor(ctx context.Context, tenantID, externalCustomerI
 //     status='held' and skip what this one claimed: disjoint sets.
 //  2. Insert each claimed row through ingestOneTx, the same INSERT every
 //     ingest path uses, under its ORIGINAL idempotency key and event time,
-//     with origin 'backfill' and what in.Flag sets. ON CONFLICT there means usage_events already
-//     has the key (LiteLLM resent the call after the customer existed): the
+//     with origin 'backfill' and the status in.Flag sets. ON CONFLICT
+//     there means usage_events already has the key (LiteLLM resent the
+//     call after the customer existed): the
 //     held row is still marked released, with no event id, and nothing is
 //     billed twice. A LiteLLM cache-write row is treated the same way when
 //     usage_events already bills its call the pre-split way, writes inside

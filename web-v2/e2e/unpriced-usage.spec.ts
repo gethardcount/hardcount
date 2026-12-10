@@ -36,7 +36,7 @@ test('Add price on a Home line opens the dialog filled in; saved from now, the l
 
   // No price of the plan takes model b.
   let line = (await homeList(page))(plan, priced)
-  await expect(line).toContainText('No price of the plan takes these labels')
+  await expect(line).toContainText('The plan prices this meter, but no price of it takes these events')
   await expect(line).toContainText('500 token · 1 customer')
   await expect(line).toContainText('No provider cost recorded')
   await line.getByRole('button', { name: 'Add price' }).click()
@@ -64,6 +64,7 @@ test('Add price on a Home line opens the dialog filled in; saved from now, the l
   await expect(lineOf(plan, priced)).toHaveCount(0)
   line = lineOf(plan, other)
   await expect(line).toContainText('The plan has no price for this meter')
+  await expect(line).toContainText('No labels')
   await line.getByRole('button', { name: 'Add price' }).click()
   dialog = await openedDialog(page, 'Add price')
   await expect(dialog.getByText(`${other.name} (${other.event_name})`, { exact: true })).toBeVisible()

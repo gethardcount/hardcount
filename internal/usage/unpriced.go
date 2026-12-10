@@ -34,8 +34,9 @@ import (
 // sentence.
 const UnpricedWindow = 30 * 24 * time.Hour
 
-// MeterPrices reads the prices the list keys and removes its lines by.
-// Implemented by the pricing store.
+// MeterPrices reads the prices on the listed meters: they give each line
+// its labels, and say which lines a price now takes. Implemented by the
+// pricing store.
 type MeterPrices interface {
 	// PricesOnMeters returns every price of any plan on the meters, each as
 	// it stands from now on: its latest version, in force now or from the
@@ -175,8 +176,10 @@ func lineKeys(pm PlanMeter, prices []domain.PlanPrice) []string {
 }
 
 // takenFromNow reports whether a price of pm's plan on its meter, as it
-// stands from now on, takes events with labels (takes, the close's rule).
-// The labels are the line's: every key such a price names is one of them.
+// stands from now on, takes the line's events (takes, the close's rule).
+// The line is keyed by every label the plan's prices name, so a label
+// missing from labels was missing from the events too: takes answers for
+// labels as it would for each event.
 func takenFromNow(pm PlanMeter, labels map[string]any, prices []domain.PlanPrice) bool {
 	for _, p := range pricesOf(pm, prices) {
 		if takes(p.DimensionMatch, labels) {

@@ -1240,7 +1240,7 @@ components:
         labels:
           type: object
           additionalProperties: true
-          description: The labels the line is keyed by, with the values the events sent. Empty when no price of the meter names a label.
+          description: The labels the line is keyed by, with the values as the events sent them (a number stays a number). Empty when the events carried none of the label names the meter's prices use, or no price names one.
         quantity:
           type: string
           description: The usage summed, as a decimal string.
@@ -1268,8 +1268,9 @@ components:
         What Hardcount found when the event arrived. It checked the event
         against the customer's subscriptions, the plans and prices in force,
         and the invoices already built at that moment. Sent on the answer
-        that wrote the event, and on a replay of its key with the status
-        stored then; the event is stored all the same.
+        that wrote the event, and on a replay of a single or backfill call
+        with the status stored then; a deduplicated batch row carries none.
+        The event is stored all the same.
 
         A status that is present was true at that moment:
 

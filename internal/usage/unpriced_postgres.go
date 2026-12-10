@@ -14,7 +14,7 @@ import (
 // unpricedRows is the rows Home's list reads: flagged no_price or
 // not_on_plan with a plan, at or after $2. The billing_status test is the
 // predicate of idx_usage_events_unpriced, written the same way so the
-// planner uses it; RLS adds the mode.
+// planner uses it. RLS filters the mode, after the index bounds the time.
 const unpricedRows = `
 	e.tenant_id = $1
 	AND e.billing_status IN ('no_price', 'not_on_plan')
@@ -46,9 +46,9 @@ func (s *PostgresStore) UnpricedPairs(ctx context.Context, tenantID string, sinc
 	return out, rows.Err()
 }
 
-// UnpricedLines implements UnpricedStore. A row's labels are the keys of its
-// plan and meter that its properties carry, with the values as sent. A row
-// whose plan and meter keys has no entry for is left out.
+// UnpricedLines implements UnpricedStore. A row's labels are those of its
+// plan and meter's keys that its properties carry, with the values as
+// sent. Rows of a plan and meter missing from keys are left out.
 func (s *PostgresStore) UnpricedLines(ctx context.Context, tenantID string, since time.Time, keys map[PlanMeter][]string) ([]UnpricedLine, error) {
 	var plans, meters, names []string
 	for pm, ks := range keys {

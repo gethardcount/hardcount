@@ -51,8 +51,8 @@ func (r *lagRig) storedFlags() map[string]storedFlag {
 // LiteLLM call and the held release write tokens rows.
 //
 // Mutation: drop the flag before the insert at any door → its rows are
-// stored with ''. Store the plan for every status → the after_close and
-// outside_subscription rows carry one.
+// stored with an empty status. Store the plan for every status → the
+// after_close and outside_subscription rows carry one.
 func TestBillingStatus_StoredWithTheRow(t *testing.T) {
 	r := newLagRigBare(t, 0, WithInvoiceGrace(e2eGrace))
 	r.newMeter("tokens")

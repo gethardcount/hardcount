@@ -2,17 +2,27 @@
 // filled in with the line's meter and labels.
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
-import { addPriceLink, costText, readAddPrice, withoutAddPrice } from '../src/lib/unpricedList.ts'
+import { addPriceLink, costText, notTextNote, readAddPrice, withoutAddPrice } from '../src/lib/unpricedList.ts'
 
 test('the Add price link carries the meter and labels, and reads back as label rows', () => {
-  const link = addPriceLink({ plan_id: 'hc_pln_1', meter_id: 'hc_mtr_1', labels: { model: 'gpt-5', tier: 2 } })
+  const link = addPriceLink({ plan_id: 'hc_pln_1', meter_id: 'hc_mtr_1', labels: { model: 'gpt-5', token_type: 'input' } })
   const q = new URL(link, 'http://x').searchParams
   assert.ok(link.startsWith('/plans/hc_pln_1?'))
   assert.deepEqual(readAddPrice(q), {
     meterId: 'hc_mtr_1',
-    labels: [{ key: 'model', value: 'gpt-5' }, { key: 'tier', value: '2' }],
+    labels: [{ key: 'model', value: 'gpt-5' }, { key: 'token_type', value: 'input' }],
   })
   assert.equal(withoutAddPrice(q).toString(), '')
+})
+
+// A price's labels are text: "7" would never take events that sent the
+// number 7, so the dialog leaves such a label out and the line says why.
+test('a label not sent as text is left out of Add price and named on the line', () => {
+  const labels = { model: 7, tier: null, token_type: 'input' }
+  const q = new URL(addPriceLink({ plan_id: 'p', meter_id: 'm', labels }), 'http://x').searchParams
+  assert.deepEqual(readAddPrice(q)?.labels, [{ key: 'token_type', value: 'input' }])
+  assert.equal(notTextNote(labels), "Not sent as text: model (a number), tier (null). A price's labels are text, so no price naming them takes these events. Send them as text; Add price leaves them out.")
+  assert.equal(notTextNote({ model: 'a' }), null)
 })
 
 test('no link, no dialog; labels edited by hand open it with the meter only', () => {

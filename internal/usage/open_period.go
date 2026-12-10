@@ -394,8 +394,8 @@ func periodCacheFrom(ctx context.Context) *periodCache {
 }
 
 // openPeriodFor reads the customer's open period before the write. With no
-// reader wired it reads nothing, and every row is Outside, answered with no
-// billing_status (markWritten). A failed read is returned as
+// reader wired it reads nothing, and every row is Outside, answered and
+// stored with no billing_status (statusOf). A failed read is returned as
 // storeUnavailable: the doors answer 503 and nothing is written, the same
 // contract as a failed customer or meter lookup.
 func (s *Service) openPeriodFor(ctx context.Context, tenantID, customerID string, cache *periodCache) (*OpenPeriod, error) {
@@ -464,8 +464,9 @@ func (u UnbilledCounts) Plus(o UnbilledCounts) UnbilledCounts {
 	}
 }
 
-// statusOf is the billing_status of a row the write classified as class.
-// With no open-period reader wired nothing was read, so nothing is claimed.
+// statusOf is the billing_status for a row classify put in class, set
+// before the insert (flag). With no open-period reader wired nothing was
+// read, so nothing is claimed.
 func (s *Service) statusOf(class Class) string {
 	if s.periods == nil {
 		return ""

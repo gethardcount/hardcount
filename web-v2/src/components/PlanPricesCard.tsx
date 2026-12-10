@@ -273,7 +273,8 @@ function AddPriceDialog({ plan, meters, from, onClose, onSaved }: { plan: PlanDe
   const setLabels: typeof setLabelsRaw = (v) => { setLabelErrors({}); setClash(null); setLabelsRaw(v) }
   const shape = usePriceShape()
   const [saving, setSaving] = useState(false)
-  // From Home the point is to stop the giveaway, so "from now" is chosen.
+  // Opened from Home, the dialog chooses "from now": that usage goes
+  // unbilled until a price takes it.
   const [effective, setEffective] = useState<PriceEffective>(from ? 'from_now' : 'next_period')
 
   const submit = async (e: React.FormEvent) => {
