@@ -83,23 +83,21 @@ Notes on three rows:
   credit purchase pays on the next visit, and an invoice you made whose
   customer has no card, which adding a card charges on the next visit. So a
   steady baseline is normal.
-- **Pending tax reversals (credit notes).** The sweep tries each one again
-  every tick, until the provider accepts it.
-  A row for a tick or two is normal. A count that stays above zero for a
-  day can be one reversal the provider keeps rejecting, or a steady stream
-  of new ones. The oldest tells which (in `psql`, see
-  [Before you start](index.md#before-you-start)):
-  `SET app.bypass_rls = 'on'; SELECT cn.tenant_id, cn.id, cn.issued_at FROM credit_notes cn WHERE cn.tax_reversal_pending AND cn.status = 'issued' AND EXISTS (SELECT 1 FROM invoices i WHERE i.id = cn.invoice_id AND i.tenant_id = cn.tenant_id AND COALESCE(i.tax_transaction_id, '') <> '') ORDER BY cn.issued_at LIMIT 5;`.
-  One more than a day old: handle as SEV-2 (see [Escalation](escalation.md)).
+- **Pending tax reversals (credit notes).** The sweep tries each one again.
+  It waits after a failed try, as the invoice sweep below does, and the note keeps
+  the failure's message in `tax_reversal_error`. The invoice page shows it
+  under the note. A count that stays above zero for a day can be one
+  reversal Stripe keeps refusing, or a steady stream of new ones.
+  [A credit note's tax reversal keeps failing](credit-note-tax-reversal-failing.md)
+  lists them, oldest first, and says what to do for each message.
 - **Pending tax reversals (invoices).** The invoice tax-reversal sweep
-  tries each one again. Unlike the credit-note sweep, it waits after a
-  failed try: an eighth of the time since the invoice was last written, at
-  least 1 hour and at most 12 hours. The invoice's `tax_next_retry_at` is
+  tries each one again. It waits after a failed try: an eighth of the time
+  since the invoice was last written, at least 1 hour and at most 12 hours. The invoice's `tax_next_retry_at` is
   the next try. The reversal goes to Stripe Tax even after the account
   switched to another tax provider, so it fails while Stripe is
   disconnected. The oldest:
   `SET app.bypass_rls = 'on'; SELECT tenant_id, id, voided_at FROM invoices WHERE status = 'voided' AND tax_provider = 'stripe_tax' AND COALESCE(tax_transaction_id, '') <> '' AND tax_reversed_at IS NULL ORDER BY voided_at LIMIT 5;`.
-  As for credit notes: one more than a day old is SEV-2. A common cause
+  One more than a day old is SEV-2 (see [Escalation](escalation.md)). A common cause
   after a switch away from Stripe Tax: Stripe was disconnected while
   invoices it taxed were still open. Their reversals go to Stripe and fail
   until it is connected again.

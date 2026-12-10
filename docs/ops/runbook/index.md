@@ -35,6 +35,7 @@ Stripe troubleshooting is out of scope.
 | An invoice notice reads "Below Stripe's minimum charge", or a customer's hosted page has no Pay button for a small amount | [An invoice is below Stripe's minimum charge](below-stripe-minimum.md) |
 | `hardcount_stale_charge_hold_resolutions_total{result="failed"}` rising, or an invoice that refuses **Collect payment** with "A charge on this invoice is being confirmed with Stripe" for more than two hours | [A charge's result is unclear: a charge hold that does not clear](unclear-charge.md#a-charge-hold-that-does-not-clear) |
 | An invoice says "after a lost dispute", a `payment.dispute_opened` or `payment.dispute_closed` webhook, or Stripe emails about a dispute | [Card disputes](card-disputes.md) |
+| `hardcount_creditnote_pending_tax_reversals` above zero for a day, or "The last try failed" under a credit note | [A credit note's tax reversal keeps failing](credit-note-tax-reversal-failing.md) |
 | An invoice says "A refund of … was made in Stripe and not recorded here", a `payment.refunded_in_stripe` webhook, or a refund made in the Stripe dashboard | [A refund made in Stripe](refund-made-in-stripe.md) |
 | `hardcount_audit_write_errors_total` rising | [Audit log gaps](audit-log-gaps.md#audit-write-errors) |
 | `hardcount_audit_uncovered_mutation_total` rising | [Audit log gaps](audit-log-gaps.md#a-change-with-no-audit-row) |

@@ -3080,8 +3080,12 @@ func (s *PostgresStore) SetAutoChargePending(ctx context.Context, tenantID, id s
 // SetTaxTransaction persists the upstream tax_transaction reference
 // (Stripe: tx_xxx) after a successful CommitTax, with the transaction's lines.
 // The credit note reversal path keys the reversal on the transaction id, and
-// splits a note's tax over the lines (ADR-143). Lines are stored as NULL when
-// nil: the invoice's notes are then reversed as flat amounts.
+// splits a note's tax over the lines (ADR-143). Nil lines mean the read of
+// the lines failed. Lines already stored for this same transaction are then
+// kept: Stripe never changes a transaction's lines, and a second commit (the
+// finalize-time commit and the commit sweep at once) must not drop them.
+// Otherwise the column is NULL, and the invoice's notes are reversed as flat
+// amounts.
 func (s *PostgresStore) SetTaxTransaction(ctx context.Context, tenantID, id, taxTransactionID string, lines []domain.TaxTransactionLine) error {
 	var linesJSON []byte
 	if lines != nil {
@@ -3098,7 +3102,10 @@ func (s *PostgresStore) SetTaxTransaction(ctx context.Context, tenantID, id, tax
 
 	// tax_next_retry_at is cleared with it: the commit sweep's back-off for
 	// this invoice is over (DeferTaxWork).
-	_, err = tx.ExecContext(ctx, `UPDATE invoices SET tax_transaction_id = $1, tax_transaction_lines = $2, tax_next_retry_at = NULL, updated_at = $3 WHERE id = $4`,
+	_, err = tx.ExecContext(ctx, `UPDATE invoices SET tax_transaction_id = $1,
+			tax_transaction_lines = COALESCE($2::jsonb, CASE WHEN tax_transaction_id = $1 THEN tax_transaction_lines END),
+			tax_next_retry_at = NULL, updated_at = $3
+		WHERE id = $4`,
 		taxTransactionID, linesJSON, clock.Now(ctx), id)
 	if err != nil {
 		return err
@@ -3638,7 +3645,7 @@ func (s *PostgresStore) ListPendingTaxReversal(ctx context.Context, batch int, l
 // then and take other invoices first. It writes nothing when that work is no
 // longer owed. It deliberately leaves updated_at alone:
 // the wait grows with the time since the invoice's last write (see
-// nextTaxWorkAttempt). The write that completes the work clears the column
+// tax.NextTry). The write that completes the work clears the column
 // (SetTaxTransaction, MarkTaxReversed).
 func (s *PostgresStore) DeferTaxWork(ctx context.Context, tenantID, id string, next time.Time) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)

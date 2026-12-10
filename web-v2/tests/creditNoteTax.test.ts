@@ -37,3 +37,13 @@ test('a note with no tax on a Stripe Tax invoice still says where its reversal s
   assert.equal(taxReversalText(note({ tax_amount_cents: 0, tax_reversal_mode: 'lines' }), 'USD', true),
     '↳ No tax on this note, not yet recorded in Stripe Tax.')
 })
+
+// Only while the reversal is still owed: the write that records it clears
+// the message, and a recorded note never shows an old one.
+test('a note still waiting after a failed try says why the last try failed', () => {
+  const failed = 'You have already created 30 partial reversals of transaction tax_1.'
+  assert.equal(taxReversalText(note({ tax_reversal_mode: 'lines', tax_reversal_error: failed }), 'USD', true),
+    `↳ Tax $4.07, not yet recorded in Stripe Tax. The last try failed: ${failed}`)
+  assert.equal(taxReversalText(note({ tax_reversal_mode: 'lines', tax_transaction_id: 'tx_rev', tax_reversal_error: failed }), 'USD', true),
+    '↳ Tax $4.07, recorded in Stripe Tax.')
+})

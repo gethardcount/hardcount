@@ -1,7 +1,7 @@
 # ADR-143: A credit note's tax goes to Stripe Tax line by line
 
 **Date:** 2026-12-10
-**Status:** Accepted
+**Status:** Accepted. Amended 2026-12-11: a failed reversal waits for its next try ([amendment](#amendment-2026-12-11-a-failed-reversal-waits-for-its-next-try)).
 
 ## Summary
 
@@ -134,3 +134,24 @@ apply to it.
 - [ADR-080](080-paid-commit-cn-relief.md): its amendment of 2026-12-09, no rest after a lost dispute.
 - Migration 00306.
 - [Stripe API: create a reversal](https://docs.stripe.com/api/tax/transactions/create_reversal)
+
+## Amendment 2026-12-11: a failed reversal waits for its next try
+
+The risk item "A failed reversal behaves as before" is done (migration
+00307).
+
+- **A failed try is recorded.** The note keeps Stripe's message
+  (`tax_reversal_error`) and its next try, at the invoice sweep's spacing
+  (`tax.NextTry`). The write only lands while the note is pending and has
+  no reversal, so it never undoes a reversal stored meanwhile, and it does
+  not move `updated_at`, which other rules read as the note's age.
+- **The sweep lists due notes only,** never-tried notes first. Notes that
+  keep failing no longer fill its fixed batch.
+- **A refused reference names the reversal to take up.** Stripe refuses a
+  second transaction with a used reference and names the one that holds
+  it (seen in Stripe test mode). Hardcount reads that transaction and
+  stores it if it is a reversal of the same invoice transaction under
+  that reference. This covers a reversal whose answer was lost, retried
+  after Stripe dropped the idempotency key.
+- **What an operator does** when a reversal keeps failing:
+  [the runbook](../ops/runbook/credit-note-tax-reversal-failing.md).

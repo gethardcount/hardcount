@@ -108,9 +108,16 @@ type CreditNote struct {
 	// fixed when the note is built and sent as its reversal. It is nil on a
 	// note that is not reversed line by line (TaxReversalMode). The API does
 	// not show it.
-	TaxLines  []CreditNoteTaxLine `json:"-"`
-	Metadata  map[string]any      `json:"metadata,omitempty"`
-	CreatedAt time.Time           `json:"created_at"`
+	TaxLines []CreditNoteTaxLine `json:"-"`
+	// TaxReversalError is the message of the last failed try of the note's
+	// reversal, kept while the reversal is still owed. The write that stores
+	// the reversal clears it, with TaxReversalNextTryAt.
+	TaxReversalError string `json:"tax_reversal_error,omitempty"`
+	// TaxReversalNextTryAt is when the reversal sweep takes the note again
+	// after a failed try. Nil: on its next run.
+	TaxReversalNextTryAt *time.Time     `json:"-"`
+	Metadata             map[string]any `json:"metadata,omitempty"`
+	CreatedAt            time.Time      `json:"created_at"`
 	// RecordedAt is the real-world instant this row was inserted (ADR-104,
 	// Invariant A); CreatedAt is the action's instant. It is nil on rows
 	// created before migration 0164, which were never backfilled.

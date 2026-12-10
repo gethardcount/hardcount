@@ -391,10 +391,48 @@ func (p *StripeTaxProvider) Reverse(ctx context.Context, req ReversalRequest) (*
 	params.IdempotencyKey = stripe.String("hardcount_tax_rev_" + ref)
 	txn, err := client.V1TaxTransactions.CreateReversal(ctx, params)
 	if err != nil {
+		if id := existingReversal(ctx, client, err, req.OriginalTransactionID, ref); id != "" {
+			return &ReversalResult{TransactionID: id}, nil
+		}
 		return nil, fmt.Errorf("stripe tax: reverse transaction %s for credit note %s: %w",
 			req.OriginalTransactionID, req.CreditNoteID, err)
 	}
 	return &ReversalResult{TransactionID: txn.ID}, nil
+}
+
+// referenceTaken finds the transaction id in Stripe's refusal of a second
+// transaction with one reference.
+var referenceTaken = regexp.MustCompile(`already created a tax transaction (tax_[A-Za-z0-9]+) with the reference`)
+
+// existingReversal returns the id of the transaction a refused reversal says
+// already holds its reference, when Stripe confirms on a read that it is a
+// reversal of originalTxnID under ref. It answers "" for any other error, when
+// the message names no transaction, when the read fails, or when the
+// transaction is not that reversal: the reversal then fails as before.
+//
+// This is a reversal whose answer was lost, retried after Stripe dropped the
+// idempotency key, or one made by hand under the note's reference, when
+// Stripe answers the note's own try with this refusal. Stripe will never
+// record a second one, and without its id the note stays owed.
+func existingReversal(ctx context.Context, client *stripe.Client, createErr error, originalTxnID, ref string) string {
+	var se *stripe.Error
+	if !errors.As(createErr, &se) || se.Type != stripe.ErrorTypeInvalidRequest {
+		return ""
+	}
+	m := referenceTaken.FindStringSubmatch(se.Msg)
+	if m == nil {
+		return ""
+	}
+	txn, err := client.V1TaxTransactions.Retrieve(ctx, m[1], nil)
+	if err != nil || txn == nil || txn.Type != stripe.TaxTransactionTypeReversal || txn.Reference != ref ||
+		txn.Reversal == nil || txn.Reversal.OriginalTransaction != originalTxnID {
+		slog.WarnContext(ctx, "stripe tax: a refused reversal named an existing transaction that could not be confirmed as this reversal",
+			"reference", ref, "original_transaction", originalTxnID, "named_transaction", m[1], "error", err)
+		return ""
+	}
+	slog.InfoContext(ctx, "stripe tax: adopted the reversal that already holds this reference",
+		"reference", ref, "tax_transaction_id", txn.ID)
+	return txn.ID
 }
 
 func (p *StripeTaxProvider) buildParams(req Request) *stripe.TaxCalculationCreateParams {

@@ -190,8 +190,9 @@ var _ stripe.Backend = (*capturingBackend)(nil)
 // with that transaction.
 type scriptedBackend struct {
 	capturingBackend
-	refusal   string // the commit's error message
+	refusal   string // the commit's or reversal's error message
 	reference string // the reference of the transaction a read returns
+	reversal  string // with it, the read returns a reversal of this transaction
 	readErr   error
 	reads     []string
 }
@@ -207,6 +208,11 @@ func (b *scriptedBackend) Call(method, path, _ string, _ stripe.ParamsContainer,
 	if txn, ok := v.(*stripe.TaxTransaction); ok {
 		txn.ID = "tax_first"
 		txn.Reference = b.reference
+		txn.Type = stripe.TaxTransactionTypeTransaction
+		if b.reversal != "" {
+			txn.Type = stripe.TaxTransactionTypeReversal
+			txn.Reversal = &stripe.TaxTransactionReversal{OriginalTransaction: b.reversal}
+		}
 	}
 	return nil
 }
@@ -245,6 +251,48 @@ func TestCommit_AdoptsTheTransactionAnEarlierCommitMade(t *testing.T) {
 			}
 			if tc.wantReads == 1 && be.reads[0] != "/v1/tax/transactions/tax_first" {
 				t.Errorf("read path = %q, want the transaction the refusal names", be.reads[0])
+			}
+		})
+	}
+}
+
+// A reversal whose reference is already taken is refused, and the refusal
+// names the transaction that holds it (message seen in Stripe test mode,
+// 2026-12-10). That is a reversal whose answer was lost and whose retry came
+// after Stripe dropped the key, or one made by hand under the note's
+// reference. Reverse reads it and adopts it only when it reverses the same
+// transaction under the same reference. Before, the note failed on every try
+// for good.
+func TestReverse_AdoptsTheReversalThatHoldsItsReference(t *testing.T) {
+	const refusal = "You have already created a tax transaction tax_first with the reference 'cn_1'. `reference` must be unique across all tax transactions."
+	for _, tc := range []struct {
+		name      string
+		refusal   string
+		reference string
+		reversal  string
+		wantID    string
+		wantReads int
+	}{
+		{"a reversal of this transaction under this reference: adopted", refusal, "cn_1", "tax_txn_orig", "tax_first", 1},
+		{"under another reference: not adopted", refusal, "cn_2", "tax_txn_orig", "", 1},
+		{"a reversal of another transaction: not adopted", refusal, "cn_1", "tax_txn_other", "", 1},
+		{"a sale, not a reversal: not adopted", refusal, "cn_1", "", "", 1},
+		{"another refusal: no read", "The refund `amount_tax` ('363') is greater than the remaining unrefunded amount ('362') on line item 'tax_li_b'", "cn_1", "tax_txn_orig", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			be := &scriptedBackend{refusal: tc.refusal, reference: tc.reference, reversal: tc.reversal}
+			res, err := providerOn(be).Reverse(context.Background(), ReversalRequest{
+				OriginalTransactionID: "tax_txn_orig", Reference: "cn_1", CreditNoteID: "cn_1", Mode: ReversalModePartial, GrossAmountCents: 4499,
+			})
+			var got string
+			if res != nil {
+				got = res.TransactionID
+			}
+			if got != tc.wantID || (tc.wantID == "") != (err != nil) {
+				t.Fatalf("Reverse = (%q, %v), want id %q", got, err, tc.wantID)
+			}
+			if len(be.reads) != tc.wantReads {
+				t.Fatalf("reads = %v, want %d", be.reads, tc.wantReads)
 			}
 		})
 	}

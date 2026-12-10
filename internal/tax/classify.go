@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/stripe/stripe-go/v82"
+
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
@@ -85,6 +87,17 @@ func CleanMessage(raw string) string {
 		return errs.Clip(stripped, 200) + "…"
 	}
 	return stripped
+}
+
+// FailureText is a failed provider call in words, for the dashboard: Stripe's
+// own message when Stripe answered, otherwise the error's text, at most 500
+// bytes.
+func FailureText(err error) string {
+	var se *stripe.Error
+	if errors.As(err, &se) && se.Msg != "" {
+		return errs.Clip(se.Msg, 500)
+	}
+	return errs.Clip(CleanMessage(err.Error()), 500)
 }
 
 // Classify maps a provider error (as returned by Provider.Calculate)

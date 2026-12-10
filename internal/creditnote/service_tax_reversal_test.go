@@ -239,6 +239,9 @@ func TestIssue_ReversalFailureStillIssuesCN(t *testing.T) {
 	if !cn.TaxReversalPending {
 		t.Error("TaxReversalPending: got false, want true — issuing marks the reversal as owed, so a failed reversal needs no second write for the sweep to re-drive it")
 	}
+	if cn.TaxReversalError != "stripe: api error" || cn.TaxReversalNextTryAt == nil {
+		t.Errorf("after the failed first try: error=%q next=%v, want the provider's words and a next try", cn.TaxReversalError, cn.TaxReversalNextTryAt)
+	}
 	if len(rev.calls) != 1 {
 		t.Errorf("reverse calls: got %d, want 1", len(rev.calls))
 	}
@@ -275,9 +278,11 @@ func TestRetryPendingCreditNoteTaxReversal_ReDrivesAndClears(t *testing.T) {
 		t.Fatal("precondition: CN must be marked tax_reversal_pending after the failed inline reversal")
 	}
 
-	// Stripe recovers; the sweep must re-drive and clear the marker.
+	// Stripe recovers; at the note's next try the sweep must re-drive and
+	// clear the marker.
 	rev.failWith = nil
 	rev.returnID = "tx_reversal_recovered"
+	store.timePasses()
 	n, sweepErrs := svc.RetryPendingCreditNoteTaxReversal(postgres.WithLivemode(context.Background(), true), 10)
 	if len(sweepErrs) != 0 {
 		t.Fatalf("sweep errors: %v", sweepErrs)
@@ -324,6 +329,7 @@ func TestRetryPendingCreditNoteTaxReversal_EachNoteOnItsOwnInstant(t *testing.T)
 	}
 
 	rev.failWith, rev.returnID, rev.at, rev.server = nil, "tx_reversal", nil, server
+	store.timePasses()
 	if _, errs := svc.RetryPendingCreditNoteTaxReversal(postgres.WithLivemode(context.Background(), true), 10); len(errs) != 0 {
 		t.Fatalf("sweep errors: %v", errs)
 	}
@@ -521,11 +527,11 @@ func taxInvoiceReader() *memInvoiceReader {
 	}}
 }
 
-// A re-drive that fails writes nothing to the note. Any write stamps
-// updated_at, which the refunds-needing-attention rule reads as the note's
-// age: a note re-driven every hour would never be old enough to be listed
-// there, and a stuck refund would stay hidden.
-func TestRetryPendingCreditNoteTaxReversal_AFailedReDriveWritesNothing(t *testing.T) {
+// A re-drive that fails records its message and its next try, and writes
+// nothing else. The marker write is not used: it stamps updated_at, which
+// the refunds-needing-attention rule reads as the note's age. The note then
+// waits for its next try, so the next run does not take it again.
+func TestRetryPendingCreditNoteTaxReversal_AFailedReDriveRecordsWhyAndWhen(t *testing.T) {
 	t.Parallel()
 	store := newMemStore()
 	rev := &fakeTaxReverser{failWith: errors.New("stripe 503")}
@@ -539,10 +545,17 @@ func TestRetryPendingCreditNoteTaxReversal_AFailedReDriveWritesNothing(t *testin
 		t.Fatalf("errs=%v, want exactly the re-drive error", sweepErrs)
 	}
 	if store.setPendingCalls != 0 {
-		t.Fatalf("marker writes: %d, want 0 — a failed re-drive must not write the note", store.setPendingCalls)
+		t.Fatalf("marker writes: %d, want 0 — a failed re-drive must not write the marker", store.setPendingCalls)
 	}
-	if got, _ := store.Get(context.Background(), "t1", cn.ID); !got.TaxReversalPending {
+	got, _ := store.Get(context.Background(), "t1", cn.ID)
+	if !got.TaxReversalPending {
 		t.Fatal("the marker must stay set after a failed re-drive")
+	}
+	if got.TaxReversalError != "stripe 503" || got.TaxReversalNextTryAt == nil || time.Until(*got.TaxReversalNextTryAt) < 59*time.Minute {
+		t.Fatalf("error=%q next=%v, want the provider's words and a next try at least an hour away", got.TaxReversalError, got.TaxReversalNextTryAt)
+	}
+	if _, sweepErrs := svc.RetryPendingCreditNoteTaxReversal(postgres.WithLivemode(context.Background(), true), 10); len(sweepErrs) != 0 || len(rev.calls) != 1 {
+		t.Fatalf("the next run: errs=%v calls=%d, want the note left to wait", sweepErrs, len(rev.calls))
 	}
 }
 
