@@ -14,6 +14,7 @@ import {
 import { waitingRemovalOf } from '@/lib/priceClash'
 import { labelRowsToMatch, type LabelRow, type LabelRowError } from '@/lib/dimensionLabels'
 import { buildPriceShape } from '@/lib/priceShapeForm'
+import type { AddPriceFrom } from '@/lib/unpricedList'
 import { PriceShapeFields, usePriceShape } from '@/components/PriceShapeFields'
 import { Combobox } from '@/components/Combobox'
 import { ClashCallout } from '@/components/ClashCallout'
@@ -37,6 +38,11 @@ import {
 // plan's 125 prices are one row per model with a column per token type,
 // about 30 rows instead of 125 blocks. Other prices keep one row each. A
 // search box appears once there are more prices than a glance takes in.
+//
+// addFrom, from Home's list of usage no price bills, opens the Add price
+// dialog at once, filled in with its meter and labels and "from now"
+// chosen; the operator can change any of it. onAddClosed runs when that
+// dialog closes.
 
 export function Labels({ match }: { match: Record<string, string> }) {
   const entries = Object.entries(match ?? {})
@@ -67,9 +73,9 @@ async function refused(err: unknown, plan: PlanDetail, e: PriceEffective, setCla
   else showApiError(err, title)
 }
 
-export function PlanPricesCard({ plan, meters }: { plan: PlanDetail; meters: Meter[] }) {
+export function PlanPricesCard({ plan, meters, addFrom, onAddClosed }: { plan: PlanDetail; meters: Meter[]; addFrom?: AddPriceFrom | null; onAddClosed?: () => void }) {
   const queryClient = useQueryClient()
-  const [adding, setAdding] = useState(false)
+  const [adding, setAdding] = useState(!!addFrom)
   const [editing, setEditing] = useState<PlanPrice | null>(null)
   const [removing, setRemoving] = useState<PlanPrice | null>(null)
   const [query, setQuery] = useState('')
@@ -90,6 +96,7 @@ export function PlanPricesCard({ plan, meters }: { plan: PlanDetail; meters: Met
   const saved = (w: PriceWrite) => {
     queryClient.invalidateQueries({ queryKey: ['plan', plan.id] })
     queryClient.invalidateQueries({ queryKey: ['plans'] })
+    queryClient.invalidateQueries({ queryKey: ['unpriced-usage'] })
     toast.success(priceWriteToast(w))
   }
 
@@ -167,7 +174,9 @@ export function PlanPricesCard({ plan, meters }: { plan: PlanDetail; meters: Met
       </CardContent>
 
       {adding && (
-        <AddPriceDialog plan={plan} meters={meters} onClose={() => setAdding(false)} onSaved={(w) => { setAdding(false); saved(w) }} />
+        <AddPriceDialog plan={plan} meters={meters} from={addFrom}
+          onClose={() => { setAdding(false); onAddClosed?.() }}
+          onSaved={(w) => { setAdding(false); onAddClosed?.(); saved(w) }} />
       )}
       {editing && (
         <EditPriceDialog plan={plan} price={editing} meter={meterOf(editing.meter_id)} onClose={() => setEditing(null)} onSaved={(w) => { setEditing(null); saved(w) }}
@@ -254,9 +263,9 @@ function RateCardTable({ card, meter, meterId, currency, query, onEdit }: {
   )
 }
 
-function AddPriceDialog({ plan, meters, onClose, onSaved }: { plan: PlanDetail; meters: Meter[]; onClose: () => void; onSaved: (w: PriceWrite) => void }) {
-  const [meterId, setMeterId] = useState('')
-  const [labels, setLabelsRaw] = useState<LabelRow[]>([])
+function AddPriceDialog({ plan, meters, from, onClose, onSaved }: { plan: PlanDetail; meters: Meter[]; from?: AddPriceFrom | null; onClose: () => void; onSaved: (w: PriceWrite) => void }) {
+  const [meterId, setMeterId] = useState(from?.meterId ?? '')
+  const [labels, setLabelsRaw] = useState<LabelRow[]>(from?.labels ?? [])
   const [labelErrors, setLabelErrors] = useState<Record<number, LabelRowError>>({})
   // Any edit to the labels clears their refusals.
   // The price a from-now add clashed with; any new input clears it.
@@ -264,7 +273,8 @@ function AddPriceDialog({ plan, meters, onClose, onSaved }: { plan: PlanDetail; 
   const setLabels: typeof setLabelsRaw = (v) => { setLabelErrors({}); setClash(null); setLabelsRaw(v) }
   const shape = usePriceShape()
   const [saving, setSaving] = useState(false)
-  const [effective, setEffective] = useState<PriceEffective>('next_period')
+  // From Home the point is to stop the giveaway, so "from now" is chosen.
+  const [effective, setEffective] = useState<PriceEffective>(from ? 'from_now' : 'next_period')
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()

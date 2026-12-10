@@ -9,6 +9,7 @@ Back to the [runbook index](index.md).
 | When | What you see |
 |---|---|
 | The event arrives | `billing_status: "no_price"` in the API's answer, and `hardcount_usage_unbilled_total{reason="no_price"}` rises |
+| Any time after | Home's **Usage no price bills** card lists it, by plan, meter and labels, for the last 30 days |
 | The invoice is built | `hardcount_usage_unpriced_quantity_total{mode}` rises, and the server logs a WARN `cycle: usage matched no price of its plan — not billed` |
 
 - The answer is the API's response to the request that sent the event. A
@@ -17,7 +18,7 @@ Back to the [runbook index](index.md).
   carry a `no_price` count instead.
 - Usage of a meter the plan has no price for at all is `not_on_plan`. The
   invoice-time WARN and counter leave it out, and so does the customer
-  usage call. The Fix below applies to it too: find its events with the
+  usage call. Home's card lists it. The Fix below applies to it too: find its events with the
   usage-events call in [Check](#check).
 - `mode` is `live` or `test`.
 - The metric has no meter label. The WARN names the meter: it carries
@@ -43,6 +44,11 @@ older models only.
 - The counter resets when the process restarts.
 
 ## Check
+
+Home's card, or `GET /v1/usage/unpriced`, gives each plan, meter and labels
+with usage no price took in the last 30 days: the quantity, how many
+customers sent it, and since when. It holds only events sent after the
+upgrade that added it. For one invoice's usage, start from its WARN:
 
 Take `meter_id`, `subscription_id` and `plan_id` from the WARN. The
 subscription names the customer:
@@ -72,13 +78,14 @@ curl -sS "$API/v1/usage-events?customer_id=$CUSTOMER&meter_id=$METER" -H "Author
 
 ## Fix
 
-1. **Add a price so later periods bill it:** `POST /v1/plans/{id}/prices`
-   with the meter and the labels of the usage, or with no labels to take
-   every event of the meter that no other price takes. On a plan no one
-   has subscribed to, the price applies at once. On a used plan, it applies
-   from each subscriber's next billing period. The period already open
-   keeps the prices it started with, so its usage with no price is still
-   not billed.
+1. **Add a price so usage from now on is billed:** **Add price** on the
+   Home line opens the plan's dialog with the meter and labels filled in,
+   or `POST /v1/plans/{id}/prices` with the meter and the labels of the
+   usage, or with no labels to take every event of the meter that no other
+   price takes. On a plan no one has subscribed to, the price applies at
+   once. On a used plan, you choose: from now (`effective: from_now`),
+   which takes events from the moment you save, or from each subscriber's
+   next billing period. Usage before that is still not billed.
 2. **Bill the usage that was left out.** Each WARN line gives the
    quantity one invoice left out: `quantity`, with its `subscription_id`
    and `meter`. For the period that is open now, wait until its invoice is

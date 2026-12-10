@@ -19,6 +19,7 @@ import { AlertTriangle, Info, ListChecks } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useOnboardingSteps } from '@/hooks/useOnboardingSteps'
 import { SetupChecklistCard } from '@/components/OnboardingLauncher'
+import { UnpricedUsageCard } from '@/components/UnpricedUsageCard'
 import {
   Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts'
@@ -163,6 +164,7 @@ export default function DashboardPage() {
               ))}
             </div>
           )}
+          <UnpricedUsageCard />
 
           {/* KPI row */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mt-6">

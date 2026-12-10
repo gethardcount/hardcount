@@ -168,7 +168,8 @@ and 7 issue it now.
 ## 5. Price a model the recipe does not cover
 
 Usage of a model with no price is stored and not billed: the event's answer
-carries `billing_status: "no_price"`. Add a price for it to the plan with
+carries `billing_status: "no_price"`, and Home's **Usage no price bills**
+card lists it. Add a price for it to the plan with
 `POST /v1/plans/{id}/prices`, one for each kind of token. It applies from
 each subscriber's next billing period.
 

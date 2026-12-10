@@ -306,7 +306,10 @@ Where it is sent:
 - The LiteLLM answer counts each status, and the held-usage release counts
   `no_price` and `not_on_plan`. These counts follow the same rules as
   `billing_status`.
-- A replay and a read never carry `billing_status`.
+- A replay of the single or backfill call answers the `billing_status`
+  stored when the event was first written. An event stored by a release
+  before this one has none. A deduplicated batch row and a read never
+  carry it.
 
 ### Late usage
 
@@ -321,7 +324,8 @@ An event counts toward the billing period its `timestamp` falls in.
   stored, but it is not added to that invoice or to any later one. The
   answer says so: `billing_status: "after_close"` on the event's 201
   (single and backfill), and an `after_close` count on a batch or a
-  LiteLLM delivery. A replay never carries it. What no `billing_status`
+  LiteLLM delivery. A replay of the single or backfill call carries it too.
+  What no `billing_status`
   means is [above](#what-hardcount-found-when-the-event-arrived).
 - To bill it, make a one-off invoice: `POST /v1/invoices`, then
   `POST /v1/invoices/{id}/line-items`, then
