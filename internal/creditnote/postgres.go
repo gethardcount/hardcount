@@ -53,6 +53,7 @@ const cnReadCols = `id, tenant_id, invoice_id, customer_id, credit_note_number,
 	tax_reversal_pending, commit_retired_cents, returned_another_way_at,
 	metadata, created_at, updated_at, recorded_at,
 	bill_to_snapshot, supplier_snapshot, tax_lines,
+	COALESCE(tax_reversal_error,''), tax_reversal_next_try_at,
 	EXISTS (SELECT 1 FROM invoice_disputes d WHERE d.credit_note_id = credit_notes.id)`
 
 // cnScanDest returns Scan destinations in cnReadCols order. metaJSON is the
@@ -72,6 +73,7 @@ func (s *PostgresStore) cnScanDest(cn *domain.CreditNote, metaJSON *[]byte) []an
 		}},
 		domain.SnapshotScanner[domain.DocumentSupplier]{Dst: &cn.SupplierSnapshot},
 		taxLinesScanner{&cn.TaxLines},
+		&cn.TaxReversalError, &cn.TaxReversalNextTryAt,
 		&cn.ReturnedByBank,
 	}
 }
@@ -675,7 +677,8 @@ func (s *PostgresStore) stampIssuedPartiesTx(ctx context.Context, tx *sql.Tx, id
 
 // SetTaxTransaction persists the upstream reversal transaction id (Stripe:
 // tx_xxx) returned by the tax provider, and clears tax_reversal_pending in the
-// same write: the reversal is recorded and no longer owed. Idempotency guard:
+// same write: the reversal is recorded and no longer owed. It clears the last
+// failure's message and next try with it. Idempotency guard:
 // the credit note service checks for a non-empty value before calling
 // Provider.Reverse so a retried reversal does not create duplicate reversals.
 func (s *PostgresStore) SetTaxTransaction(ctx context.Context, tenantID, id string, taxTransactionID string) error {
@@ -686,8 +689,34 @@ func (s *PostgresStore) SetTaxTransaction(ctx context.Context, tenantID, id stri
 	defer postgres.Rollback(tx)
 
 	_, err = tx.ExecContext(ctx, `
-		UPDATE credit_notes SET tax_transaction_id = $1, tax_reversal_pending = false, updated_at = $2 WHERE id = $3`,
+		UPDATE credit_notes SET tax_transaction_id = $1, tax_reversal_pending = false,
+			tax_reversal_error = NULL, tax_reversal_next_try_at = NULL, updated_at = $2
+		WHERE id = $3`,
 		taxTransactionID, clock.Now(ctx), id)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// RecordTaxReversalFailure keeps the message of a failed reversal try and
+// the time of the next one. It writes only while the reversal is owed and
+// not stored: the first try and the sweep can run on one note at once, and a
+// failure that lands after the other stored the reversal must change
+// nothing. It leaves updated_at alone, because the refunds-needing-attention
+// rule reads it as the note's age, and the wait before the next try grows
+// with it (tax.NextTry).
+func (s *PostgresStore) RecordTaxReversalFailure(ctx context.Context, tenantID, id, message string, next time.Time) error {
+	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
+	if err != nil {
+		return err
+	}
+	defer postgres.Rollback(tx)
+
+	_, err = tx.ExecContext(ctx, `
+		UPDATE credit_notes SET tax_reversal_error = $1, tax_reversal_next_try_at = $2
+		WHERE id = $3 AND tax_reversal_pending AND COALESCE(tax_transaction_id, '') = ''`,
+		message, next, id)
 	if err != nil {
 		return err
 	}
@@ -981,14 +1010,19 @@ func (s *PostgresStore) SetTaxReversalPending(ctx context.Context, tenantID, id 
 // issues the note (TransitionStatusTx) and cleared by the write that stores
 // the reversal (SetTaxTransaction), so there is no issued note that owes a
 // reversal and carries no marker, and the list needs no second arm and no age
-// limit: an owed reversal stays listed until it is made. A marked note whose
-// invoice has no tax transaction yet waits, unlisted, for the invoice's own
-// tax commit. A re-drive sends the per-note key and reference
+// limit: an owed reversal is listed at each next try until it is made. A
+// marked note whose invoice has no tax transaction yet waits, unlisted, for
+// the invoice's own tax commit. A re-drive sends the per-note key and reference
 // hardcount_tax_rev_<cn.ID>: within the 24 hours Stripe keeps an idempotency
 // key it replays the first answer, so a reversal made at Stripe whose id was
 // not stored is recovered. Later than that, Stripe refuses a second
-// transaction with the same reference; the note then fails on every run and
-// stays listed until the reversal's id is stored by hand.
+// transaction with the same reference and names the first, which the
+// provider adopts (tax.StripeTaxProvider.Reverse).
+//
+// Only due notes are listed: those with no failure recorded first, then
+// those whose next try (RecordTaxReversalFailure) has come, the longest
+// waiting first. The list is cut at batch across tenants, so notes that keep
+// failing must give way to the others.
 func (s *PostgresStore) ListPendingCreditNoteTaxReversal(ctx context.Context, batch int, livemode bool) ([]domain.CreditNote, error) {
 	if batch <= 0 {
 		batch = 50
@@ -1004,13 +1038,14 @@ func (s *PostgresStore) ListPendingCreditNoteTaxReversal(ctx context.Context, ba
 		WHERE livemode = $1
 		  AND status = 'issued'
 		  AND tax_reversal_pending
+		  AND (tax_reversal_next_try_at IS NULL OR tax_reversal_next_try_at <= now())
 		  AND EXISTS (
 		        SELECT 1 FROM invoices i
 		        WHERE i.id = credit_notes.invoice_id
 		          AND i.tenant_id = credit_notes.tenant_id
 		          AND COALESCE(i.tax_transaction_id, '') <> ''
 		      )
-		ORDER BY updated_at ASC
+		ORDER BY tax_reversal_next_try_at ASC NULLS FIRST, updated_at ASC
 		LIMIT $2`, livemode, batch)
 	if err != nil {
 		return nil, err

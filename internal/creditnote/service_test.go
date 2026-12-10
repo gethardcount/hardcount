@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
@@ -361,7 +362,30 @@ func (m *memStore) SetTaxTransaction(_ context.Context, tenantID, id, taxTransac
 	}
 	cn.TaxTransactionID = taxTransactionID
 	cn.TaxReversalPending = false // one write, as in the real store
+	cn.TaxReversalError, cn.TaxReversalNextTryAt = "", nil
 	m.notes[id] = cn
+	return nil
+}
+
+// timePasses makes every note's next reversal try due.
+func (m *memStore) timePasses() {
+	past := time.Now().Add(-time.Minute)
+	for id, cn := range m.notes {
+		if cn.TaxReversalNextTryAt != nil {
+			cn.TaxReversalNextTryAt = &past
+			m.notes[id] = cn
+		}
+	}
+}
+
+// RecordTaxReversalFailure writes only while the reversal is owed and not
+// stored, as the real store's WHERE does.
+func (m *memStore) RecordTaxReversalFailure(_ context.Context, tenantID, id, message string, next time.Time) error {
+	cn, ok := m.notes[id]
+	if ok && cn.TenantID == tenantID && cn.TaxReversalPending && cn.TaxTransactionID == "" {
+		cn.TaxReversalError, cn.TaxReversalNextTryAt = message, &next
+		m.notes[id] = cn
+	}
 	return nil
 }
 
@@ -428,6 +452,9 @@ func (m *memStore) ListPendingCreditNoteTaxReversal(_ context.Context, _ int, _ 
 		// Tests that list hand the store their invoices (m.invoices).
 		if !cn.TaxReversalPending || m.invoices == nil {
 			continue
+		}
+		if cn.TaxReversalNextTryAt != nil && cn.TaxReversalNextTryAt.After(time.Now()) {
+			continue // not due yet
 		}
 		if inv, ok := m.invoices.invoices[cn.InvoiceID]; ok && inv.TaxTransactionID != "" {
 			out = append(out, cn)

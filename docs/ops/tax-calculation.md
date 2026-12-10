@@ -211,6 +211,10 @@ tax on what the bank took back stays at Stripe. To compare a note with Stripe, o
 `tax_transaction_id`, in the Stripe dashboard. For a note that went line by
 line, the reversal's lines add up to the note's tax.
 
+When a reversal fails, the invoice page says why under the note, and
+Hardcount tries again after a wait. What to do when it keeps failing:
+[A credit note's tax reversal keeps failing](runbook/credit-note-tax-reversal-failing.md).
+
 ## What to watch
 
 Hardcount counts every tax calculation that fails on the metric `hardcount_tax_outcome_total`, with `outcome="deferred"` and a `reason`. It counts attempts, not invoices: an invoice whose tax keeps failing adds one for each automatic retry. Successful calculations are not counted, so any increase means something needs a look: alert when its rate is above zero.

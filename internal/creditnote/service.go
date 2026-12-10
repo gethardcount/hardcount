@@ -624,11 +624,9 @@ func (s *Service) reversePendingTax(ctx context.Context, cn domain.CreditNote) e
 	// reports, and Stripe returns a reversal for it.
 	res, err := s.taxRev.ReverseTax(ctx, cn.TenantID, reversalFor(cn, inv.TaxTransactionID))
 	if err != nil {
-		// A failed re-drive writes nothing. The marker is already set, and
-		// any write to the note stamps updated_at, which the refunds-
-		// needing-attention rule reads as the note's age
-		// (domain.CreditNoteRefundNeedsAttentionSQL): a note re-driven
-		// every hour would never grow old enough to be listed there.
+		// The marker is already set. recordTaxReversalFailure keeps the
+		// message and the next try, and leaves updated_at alone.
+		s.recordTaxReversalFailure(ctx, cn, err)
 		return fmt.Errorf("re-drive tax reversal for credit note %s: %w", cn.ID, err)
 	}
 	if res == nil || res.TransactionID == "" {
@@ -637,7 +635,9 @@ func (s *Service) reversePendingTax(ctx context.Context, cn domain.CreditNote) e
 		// with a reversal or an error, so this comes only from a reverser
 		// that is not wired to a provider. Treat it as a failure: the
 		// marker stays, and the note is not counted (HA-13, 2026-08-30).
-		return fmt.Errorf("re-drive tax reversal for credit note %s: provider returned no reversal transaction", cn.ID)
+		err := fmt.Errorf("re-drive tax reversal for credit note %s: provider returned no reversal transaction", cn.ID)
+		s.recordTaxReversalFailure(ctx, cn, err)
+		return err
 	}
 	// One write stores the reversal and clears the marker. Stripe has made it, so
 	// it is written also when the row's time is used up.
@@ -647,6 +647,25 @@ func (s *Service) reversePendingTax(ctx context.Context, cn domain.CreditNote) e
 		return fmt.Errorf("persist reversal tx for %s: %w", cn.ID, err)
 	}
 	return nil
+}
+
+// recordTaxReversalFailure keeps the message of a failed reversal try of cn
+// and the time of its next try (tax.NextTry from the note's last write). The
+// time is on the wall clock, because the sweep's list compares it with the
+// database's now(). Nothing is recorded once ctx has ended: the try was
+// stopped, not refused. A failed write is only logged; the note is then
+// tried on the sweep's next run.
+func (s *Service) recordTaxReversalFailure(ctx context.Context, cn domain.CreditNote, failure error) {
+	if ctx.Err() != nil {
+		return
+	}
+	ctx, cancel := run.Record(ctx)
+	defer cancel()
+	now := time.Now().UTC() //nolint:forbidigo // wall-clock: the sweep's list compares with now()
+	if err := s.store.RecordTaxReversalFailure(ctx, cn.TenantID, cn.ID, tax.FailureText(failure), tax.NextTry(now, cn.UpdatedAt)); err != nil {
+		slog.WarnContext(ctx, "could not record the failed tax reversal try; the sweep tries the note again on its next run",
+			"credit_note_id", cn.ID, "error", err)
+	}
 }
 
 // noteTaxTx is the tax of a note of total on inv (splitNote), with the
@@ -1559,8 +1578,9 @@ func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID, id str
 	// flat (reversalFor).
 	//
 	// The note already carries tax_reversal_pending: the issue statement set
-	// it in the issue transaction. So a failure here, or a stop before this
-	// call, needs no write: RetryPendingCreditNoteTaxReversal re-drives with
+	// it in the issue transaction. A failure here keeps its message and the
+	// next try (recordTaxReversalFailure); after a stop before this call
+	// nothing is written. RetryPendingCreditNoteTaxReversal re-drives with
 	// the same per-CN key until the reversal is stored, which clears the
 	// marker. The ERROR is the alertable signal (as on the #310 void path).
 	// #310 itself cannot recover this — it scans voided/uncollectible invoices,
@@ -1575,6 +1595,7 @@ func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID, id str
 				"invoice_id", cn.InvoiceID,
 				"tax_transaction_id", inv.TaxTransactionID,
 				"error", err)
+			s.recordTaxReversalFailure(ctx, cn, err)
 		} else if res != nil && res.TransactionID != "" {
 			if err := s.store.SetTaxTransaction(ctx, tenantID, id, res.TransactionID); err != nil {
 				slog.Warn("tax reversal succeeded upstream but local persist failed",

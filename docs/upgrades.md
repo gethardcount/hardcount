@@ -79,12 +79,19 @@ release.
 If you run two or more copies, stop every old copy before the first new
 one starts ([Upgrade two or more copies](#upgrade-two-or-more-copies)). An
 old copy can send a credit note's tax reversal the old way, and Stripe can
-then refuse a later note for the same invoice.
+then refuse a later note for the same invoice
+([what to do](ops/runbook/credit-note-tax-reversal-failing.md)).
 
 Credit notes on invoices whose tax Stripe Tax recorded before the upgrade
 still reverse it as a flat refund, so Stripe's figure can differ from the
 note's by a few cents
 ([why](ops/tax-calculation.md#a-refunds-tax-at-stripe-tax)).
+
+### Migration 00307: a failed tax reversal waits for its next try
+
+Two empty columns on `credit_notes`. A note whose tax reversal already
+fails is tried at the first sweep after the upgrade, then waits before each
+next try, up to 12 hours.
 
 ## Upgrade to v0.13.0
 

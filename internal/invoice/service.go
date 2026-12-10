@@ -2499,34 +2499,6 @@ func (s *Service) rowContext(ctx context.Context) (context.Context, context.Canc
 	return run.Limit(clock.EnsureEffectiveNow(ctx, s.clock), rowBudget)
 }
 
-// Bounds of the wait after a tax commit or reversal fails in its sweep. The
-// longest wait stays under the 24 hours Stripe keeps an idempotency key: a
-// commit whose answer was lost (it was recorded at Stripe, Hardcount saw a
-// timeout) is then normally retried while Stripe still replays the original
-// transaction. A retry that comes later is refused by Stripe, which names
-// the existing transaction; the provider reads it and adopts its id
-// (tax.StripeTaxProvider.Commit).
-const (
-	taxWorkMinWait = time.Hour
-	taxWorkMaxWait = 12 * time.Hour
-)
-
-// nextTaxWorkAttempt is when a tax commit or reversal that just failed is
-// tried again: after an eighth of the time since the invoice's last write, no
-// less than an hour and no more than twelve. A fault a few hours old is
-// retried about hourly; one that has lasted four days or more, twice a day.
-// The pending lists hold invoices of every tenant and take a fixed number per
-// run, so a failing invoice has to give way to the others.
-//
-// The invoice's last write stands in for "how long this has been failing":
-// there is no attempt count for this work. Any other write to the invoice (a
-// payment, a credit) resets it, and the wait starts short again.
-func nextTaxWorkAttempt(now, lastWrite time.Time) time.Time {
-	wait := now.Sub(lastWrite) / 8
-	wait = max(taxWorkMinWait, min(wait, taxWorkMaxWait))
-	return now.Add(wait)
-}
-
 // deferTaxWork records the wait after a failed commit or reversal. On the
 // real clock: the sweeps run on it, and the lists compare with now(). A failed
 // write is only logged; the invoice is then retried on the next run. Nothing
@@ -2539,7 +2511,7 @@ func (s *Service) deferTaxWork(ctx context.Context, inv domain.Invoice) {
 	ctx, cancel := run.Record(ctx)
 	defer cancel()
 	now := time.Now().UTC() //nolint:forbidigo // wall-clock: the tax sweeps' lists compare with now()
-	if err := s.store.DeferTaxWork(ctx, inv.TenantID, inv.ID, nextTaxWorkAttempt(now, inv.UpdatedAt)); err != nil {
+	if err := s.store.DeferTaxWork(ctx, inv.TenantID, inv.ID, tax.NextTry(now, inv.UpdatedAt)); err != nil {
 		slog.WarnContext(ctx, "could not record the wait before the next tax commit or reversal attempt; it is retried on the next run",
 			"invoice_id", inv.ID, "error", err)
 	}

@@ -1225,6 +1225,8 @@ export interface CreditNote {
   // How the note's tax reaches Stripe Tax: line by line (Stripe records the
   // note's own tax), flat (Stripe splits the total itself), or not at all.
   tax_reversal_mode: 'lines' | 'flat' | 'none'
+  // Stripe's words for the last failed try, while the reversal is owed.
+  tax_reversal_error?: string
   refund_status: string
   // The card refund at Stripe, once there is one.
   stripe_refund_id?: string
