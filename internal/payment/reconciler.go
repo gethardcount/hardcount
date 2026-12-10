@@ -39,9 +39,10 @@ type ReconcileInvoiceStore interface {
 	// (migration 0167).
 	RecordProviderSync(ctx context.Context, tenantID, id, providerStatus string) error
 	// EndAttemptWithoutPayment puts an invoice left unknown on a PaymentIntent
-	// that took no payment (never confirmed and canceled, or refunded in
-	// full) back where a charge picks it up, with no customer email; reason
-	// goes on the attempt's row (ADR-137).
+	// that took no payment (no bank answered, and it is canceled at Stripe)
+	// back where a charge picks it up, with no customer email; reason goes on
+	// the attempt's row (ADR-137). A payment refunded in full at Stripe never
+	// comes here: it succeeded, so it is recorded as paid.
 	EndAttemptWithoutPayment(ctx context.Context, tenantID, id, paymentIntentID, reason string) (domain.InvoicePaymentStatus, bool, error)
 	// EndAttemptAfterOfflinePayment closes the open attempt of an invoice paid
 	// out of band with Stripe's final answer, leaving the invoice as it is.
