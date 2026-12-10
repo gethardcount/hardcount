@@ -150,7 +150,7 @@ Stripe still charges its normal card fee, and Stripe Tax's fee if you use it. Ev
 - **Pricing:** a price per token for each model and token type, on one meter, and ready-made price lists for Anthropic and OpenAI at your markup. [AI pricing](docs/ai-pricing.md)
 - **Selling credit:** top-ups paid by card, and a credit page where customers see what they have left and buy more. Your gateway asks Hardcount's gate (`GET /v1/gate`) before each call; a LiteLLM plugin does it for you. [Sell prepaid credit](docs/guides/sell-prepaid-credit.md) · [Stop usage when credit runs out](docs/stop-usage-when-credit-runs-out.md)
 - **Billing you can trust:** Hardcount never bills the same period twice, because the database refuses a second invoice for it. Every usage line on an invoice links to the events behind it. [How Hardcount keeps a bill right](docs/ENGINEERING.md)
-- **Getting paid:** cards through Stripe. When the bank declines a charge to the saved card for an invoice you made, the customer gets an email. For money a customer sends another way, such as a bank transfer, you record the payment on a top-up.
+- **Getting paid:** cards through Stripe. When the bank declines a charge to the saved card for an invoice you made, the customer gets an email, once email is set up. For money a customer sends another way, such as a bank transfer, you record the payment on a top-up.
 - **Running it:** one Go program with its background jobs inside, Postgres and Redis. No telemetry and no licence check. [Self-host](docs/self-host.md)
 
 Every feature: [What Hardcount does](docs/features.md).

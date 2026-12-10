@@ -60,8 +60,8 @@ This flow is for an invoice you make by hand.
    exact card. The charge is a Stripe PaymentIntent: Stripe's record of one
    attempt to take money.
 4. **The charge succeeds or fails.** Success marks the invoice `paid`. A
-   failure sends `payment.failed` and, once email is set up, emails the
-   customer.
+   decline by the bank sends `payment.failed` and, once email is set up,
+   emails the customer. A request Stripe refuses itself sends neither.
 5. **A failed payment waits for you.** Nothing charges the invoice again on
    its own. See [After a failed payment](#after-a-failed-payment).
 
