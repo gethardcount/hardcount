@@ -98,9 +98,8 @@ The status tells you where the dispute is:
    returns the money.
 3. **If it is lost, record the loss in your own books.** The bank already
    gave the money back to the customer. Hardcount leaves the invoice paid
-   and writes no credit note for it, and it cannot mark a paid invoice
-   uncollectible. If the customer still owes the money, bill them again on
-   a new invoice.
+   and writes no credit note for it. If the customer still owes the money,
+   bill them again on a new invoice.
 
    **On a top-up, Hardcount records the loss itself,** in the same step that
    records the dispute as lost, once per dispute:
@@ -120,7 +119,7 @@ The status tells you where the dispute is:
      and the credit taken back. When the bank returned more than the
      payment had left, an earlier refund already gave the rest back, and
      the notice says how much the customer has been paid twice: bill them
-     again or write it off. It is critical while the note is not written
+     again or record the loss in your own books. It is critical while the note is not written
      yet. That happens when Hardcount could not read the customer's usage
      not invoiced yet as the loss arrived (the log line `lost dispute on a
      top-up recorded without its credit note`). Until it is written, commit
