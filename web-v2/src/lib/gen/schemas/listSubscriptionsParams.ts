@@ -24,7 +24,7 @@ export type ListSubscriptionsParams = {
  */
 customer_id?: string;
 /**
- * Only the subscriptions on this plan now (`plan_id`; a scheduled change does not count).
+ * Only the subscriptions on this plan now (`plan_id`).
  */
 plan_id?: string;
 /**

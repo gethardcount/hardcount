@@ -19,8 +19,8 @@ not; see [Late usage](../api-surface.md#late-usage).
 The next billing run starts one interval after the previous run ended, so
 the start time drifts by the length of each run.
 
-An immediate cancel, or `retry-billing`, builds the invoice at once, with no
-grace period.
+A move or end of a customer's plan, an archive, or `retry-billing` builds
+the invoice of an ended period at once, with no grace period.
 
 ## When billing or a payment fails
 
@@ -31,7 +31,7 @@ attempts, until someone retries it.
 |---|---|
 | Waits after a failed billing attempt for a subscription | 15 minutes, 1 hour, 4 hours, 12 hours, then 24 hours |
 | Failed billing attempts before the subscription is parked | 8. `POST /v1/subscriptions/{id}/retry-billing` brings it back. |
-| A card charge whose answer from Stripe was unclear | Hardcount looks the payment up at Stripe on the first billing run at least 5 minutes after the charge began. A payment Stripe took is recorded. If it took none, the invoice is charged again as before. When the unclear answer came before Stripe was asked to take the money, Hardcount looks nothing up: the invoice is charged again from the first billing run at least 15 minutes after the charge began. |
+| A card charge whose answer from Stripe was unclear | Hardcount looks the payment up at Stripe on the first billing run at least 5 minutes after the charge began. A payment Stripe took is recorded. If it took none, the automatic charge takes the invoice again while it is still queued and no bank declined it; otherwise it is marked failed, and only you charge it again (**Collect**). When the unclear answer came before Stripe was asked to take the money, Hardcount looks nothing up: the invoice is charged again from the first billing run at least 15 minutes after the charge began. |
 
 Hardcount acts on these waits only during a billing run. So each wait ends
 at the first billing run after its time is up.

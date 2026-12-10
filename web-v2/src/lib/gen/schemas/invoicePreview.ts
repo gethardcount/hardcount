@@ -17,15 +17,15 @@ import type { InvoicePreviewTotal } from './invoicePreviewTotal';
 /**
  * A dry-run invoice built from the usage recorded so far, from
  * `POST /v1/invoices/create_preview`. Nothing is saved. Amounts are
- * whole numbers in the currency's minor unit (cents for USD), and
- * tax is not included.
+ * whole numbers in the currency's minor unit (cents for USD). A usage
+ * invoice carries no tax, so neither does the preview.
  */
 export interface InvoicePreview {
   /** The customer the preview is for. */
   customer_id: string;
   /** The subscription the preview bills. */
   subscription_id: string;
-  /** The names of the subscription's plans, comma-separated. */
+  /** The name of the subscription's plan. */
   plan_name: string;
   /**
      * Start of the period the invoice would bill (included): the

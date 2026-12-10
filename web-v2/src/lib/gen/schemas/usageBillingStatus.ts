@@ -44,10 +44,14 @@
  * added. The invoice is the final
  * answer.
  *
- * Two cases can make a present status wrong: a price change whose
+ * Four cases can make a present status wrong: a price change whose
  * save began before a billing period started and finished after the
- * request read the prices, and a subscription change saved while the
- * request is in flight. Absent on a read.
+ * request read the prices; a subscription change saved while the
+ * request is in flight; a price change from now whose save began
+ * before the request read the prices and finished after it; and a
+ * price change from now saved after the request read the prices. The
+ * last two apply when the event's time is after the change; an event
+ * can be timed at most 5 minutes ahead. Absent on a read.
  */
 export type UsageBillingStatus = typeof UsageBillingStatus[keyof typeof UsageBillingStatus];
 

@@ -87,7 +87,11 @@ export interface TenantSettingsInput {
   tax_rate?: number;
   /** Label for the tax line, such as `VAT`. */
   tax_name?: string;
-  /** Whether prices already include tax. */
+  /**
+     * Whether the prices of invoices you make already include tax. A
+     * top-up's price is always before tax, and a usage invoice carries
+     * no tax.
+     */
   tax_inclusive?: boolean;
   /**
      * The Stripe product tax code Stripe Tax calculates every invoice

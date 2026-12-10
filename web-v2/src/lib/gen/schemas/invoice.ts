@@ -24,13 +24,12 @@ import type { RecoveryWarning } from './recoveryWarning';
 /**
  * A bill for one customer, in one currency. The billing engine creates
  * one at the end of each subscription period, and one when a plan ends
- * or moves; you can also
- * create one-off invoices with
- * `POST /v1/invoices`. The engine creates its invoices already
- * `finalized`, or as a `draft` while their tax is pending. An invoice
- * you create starts as a
- * `draft` until you finalize it. A finalized invoice ends `paid`,
- * `voided` or `uncollectible`. Every amount is a whole number in the
+ * or moves: a usage invoice, created `finalized` with no tax, which
+ * only the customer's credit pays. With `POST /v1/invoices` you create
+ * an invoice you make, a `draft` until you finalize it, or a top-up,
+ * which sells prepaid credit and is numbered when it is paid. A
+ * finalized invoice ends `paid` or `voided`; one written off on
+ * v0.12.0 or earlier stays `uncollectible`. Every amount is a whole number in the
  * currency's minor unit (cents for USD). The invoice routes and the
  * `invoice.*` and `payment.*` webhook events return it.
  */
@@ -77,19 +76,20 @@ export interface Invoice {
   discount_cents: number;
   /**
      * Tax on the invoice, in the currency's minor unit (cents for USD).
-     * On an invoice you create with `POST /v1/invoices`, it is 0 until
-     * finalize calculates the tax.
+     * A usage invoice carries none. On an invoice you make, it is 0
+     * until finalize calculates the tax; a top-up's is worked out when
+     * it is created.
      */
   tax_amount_cents: number;
   /** Tax rate as a percent, up to four decimal places (18.5 means 18.5%). */
   tax_rate: number;
   /**
      * Whether the invoice's prices include tax, fixed when the invoice is
-     * created: a subscription invoice takes the account's tax-inclusive
-     * setting at the time its lines were priced, a one-off invoice the
-     * setting when it was created. The invoice's tax is always worked out
-     * in these terms, so a later change to the setting does not change
-     * it. Invoices from before this field take the account's setting at
+     * created: an invoice you make takes the account's tax-inclusive
+     * setting when it was created. A top-up's price is always before
+     * tax, and a usage invoice carries no tax. The invoice's tax is
+     * always worked out in these terms, so a later change to the
+     * setting does not change it. Invoices from before this field take the account's setting at
      * the upgrade.
      */
   readonly tax_inclusive: boolean;
@@ -116,9 +116,9 @@ export interface Invoice {
   tax_calculation_id?: string;
   /**
      * The tax provider's committed transaction (Stripe Tax only). On an
-     * invoice the billing engine creates, it is recorded when the
-     * invoice is built; on one you create, at finalize. When that first
-     * commit fails, a background retry records it later. Hardcount
+     * invoice you make, it is recorded at finalize; on a top-up, by a
+     * background job once its payment issues it. When a commit fails,
+     * that job records it later. Hardcount
      * reverses it when the invoice is voided or a credit note is
      * issued. Absent until committed, and for providers that keep no
      * record.
@@ -228,8 +228,7 @@ export interface Invoice {
      * the currency's minor unit (cents for USD). Credit pays only a
      * usage invoice, and is applied when it is collected (after
      * finalize, each billing run, or `POST /v1/invoices/{id}/collect`). A void gives it back to the
-     * customer's balance, and a credit note issued before payment can
-     * give part of it back, lowering this figure.
+     * customer's balance.
      */
   credits_applied_cents: number;
   /**

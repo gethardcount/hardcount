@@ -22,9 +22,12 @@ retries.
 2. **Events can arrive out of order.** Do not work out the current state
    from the order they arrive. Read the event's data, or fetch the
    invoice or subscription from the API.
-3. **A crash cannot drop an event.** Each event is saved in the same
-   database transaction as the change that caused it: if the change is
-   saved, so is the event. Saved does not mean delivered:
+3. **A change is never saved without its event.** Each event is saved in
+   the same database transaction as the change that caused it: if the
+   change is saved, so is the event. Two events come from background jobs
+   instead of a change: `credit.balance_low`, from a check that runs once a
+   minute, and `usage.unpriced`, from an hourly report. Saved does not mean
+   delivered:
    - To an endpoint that keeps failing, a delivery is marked failed after 6
      attempts over about 26 hours 36 minutes ([Retries](#retries)). Send it
      again from the dashboard or the API ([Send a delivery again](#send-a-delivery-again)).
@@ -58,6 +61,8 @@ it on one line, and its key order may differ):
 - `data` holds the resource the event is about, under the resource's name:
   `data.invoice`, `data.subscription` and so on. It is the same object the
   API returns for that resource, as it was when Hardcount created the event.
+  The one exception is `usage.unpriced`: its `data.unpriced_usage` is a
+  report that no route returns.
   Every event of a family carries the same resource. To act on the newest
   state, read the resource from the API.
 - A few events also carry facts the resource does not hold, such as who

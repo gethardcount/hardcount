@@ -128,7 +128,7 @@ To charge for it, pick one of two ways:
 A few actions close an ended period at once, without waiting for the grace
 period. To close a period is to make its invoice. These actions are:
 
-- a cancel;
+- a move or end of the customer's plan, and an archive;
 - a call to `POST /v1/subscriptions/{id}/retry-billing`, which retries a
   subscription whose billing failed.
 

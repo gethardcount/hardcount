@@ -1296,10 +1296,14 @@ components:
         added. The invoice is the final
         answer.
 
-        Two cases can make a present status wrong: a price change whose
+        Four cases can make a present status wrong: a price change whose
         save began before a billing period started and finished after the
-        request read the prices, and a subscription change saved while the
-        request is in flight. Absent on a read.
+        request read the prices; a subscription change saved while the
+        request is in flight; a price change from now whose save began
+        before the request read the prices and finished after it; and a
+        price change from now saved after the request read the prices. The
+        last two apply when the event's time is after the change; an event
+        can be timed at most 5 minutes ahead. Absent on a read.
 
     UsageEventBatchResult:
       type: object
@@ -1651,8 +1655,9 @@ components:
         - `paid_from_credit`: a usage invoice (one a subscription's billing
           made) that the customer's credit does not cover yet. No card is
           charged for it: each billing run applies the customer's credit, and
-          what is left is taken from their next credit purchase. Record a
-          payment made another way, or void it.
+          what is left is taken from their next credit purchase. Money the
+          customer sent another way is recorded as a payment on a top-up,
+          whose credit then pays this invoice. Or void it.
 
     RecoveryWarning:
       type: object
@@ -1912,13 +1917,12 @@ components:
       description: |
         A bill for one customer, in one currency. The billing engine creates
         one at the end of each subscription period, and one when a plan ends
-        or moves; you can also
-        create one-off invoices with
-        `POST /v1/invoices`. The engine creates its invoices already
-        `finalized`, or as a `draft` while their tax is pending. An invoice
-        you create starts as a
-        `draft` until you finalize it. A finalized invoice ends `paid`,
-        `voided` or `uncollectible`. Every amount is a whole number in the
+        or moves: a usage invoice, created `finalized` with no tax, which
+        only the customer's credit pays. With `POST /v1/invoices` you create
+        an invoice you make, a `draft` until you finalize it, or a top-up,
+        which sells prepaid credit and is numbered when it is paid. A
+        finalized invoice ends `paid` or `voided`; one written off on
+        v0.12.0 or earlier stays `uncollectible`. Every amount is a whole number in the
         currency's minor unit (cents for USD). The invoice routes and the
         `invoice.*` and `payment.*` webhook events return it.
       required:
@@ -2000,8 +2004,9 @@ components:
           format: int64
           description: |
             Tax on the invoice, in the currency's minor unit (cents for USD).
-            On an invoice you create with `POST /v1/invoices`, it is 0 until
-            finalize calculates the tax.
+            A usage invoice carries none. On an invoice you make, it is 0
+            until finalize calculates the tax; a top-up's is worked out when
+            it is created.
         tax_rate:
           type: number
           format: double
@@ -2011,11 +2016,11 @@ components:
           readOnly: true
           description: |
             Whether the invoice's prices include tax, fixed when the invoice is
-            created: a subscription invoice takes the account's tax-inclusive
-            setting at the time its lines were priced, a one-off invoice the
-            setting when it was created. The invoice's tax is always worked out
-            in these terms, so a later change to the setting does not change
-            it. Invoices from before this field take the account's setting at
+            created: an invoice you make takes the account's tax-inclusive
+            setting when it was created. A top-up's price is always before
+            tax, and a usage invoice carries no tax. The invoice's tax is
+            always worked out in these terms, so a later change to the
+            setting does not change it. Invoices from before this field take the account's setting at
             the upgrade.
         tax_name:
           type: string
@@ -2045,9 +2050,9 @@ components:
           type: string
           description: |
             The tax provider's committed transaction (Stripe Tax only). On an
-            invoice the billing engine creates, it is recorded when the
-            invoice is built; on one you create, at finalize. When that first
-            commit fails, a background retry records it later. Hardcount
+            invoice you make, it is recorded at finalize; on a top-up, by a
+            background job once its payment issues it. When a commit fails,
+            that job records it later. Hardcount
             reverses it when the invoice is voided or a credit note is
             issued. Absent until committed, and for providers that keep no
             record.
@@ -2180,8 +2185,7 @@ components:
             the currency's minor unit (cents for USD). Credit pays only a
             usage invoice, and is applied when it is collected (after
             finalize, each billing run, or `POST /v1/invoices/{id}/collect`). A void gives it back to the
-            customer's balance, and a credit note issued before payment can
-            give part of it back, lowering this figure.
+            customer's balance.
         billing_period_start:
           type: string
           format: date-time
@@ -2373,15 +2377,12 @@ components:
         discount_cents: 0
         tax_amount_cents: 0
         tax_rate: 0
-        tax_provider: manual
         tax_status: ok
         tax_inclusive: false
-        payment_card_brand: visa
-        payment_card_last4: "4242"
         total_amount_cents: 8650
         amount_due_cents: 0
-        amount_paid_cents: 8650
-        credits_applied_cents: 0
+        amount_paid_cents: 0
+        credits_applied_cents: 8650
         billing_period_start: "2026-10-01T00:00:00Z"
         billing_period_end: "2026-11-01T00:00:00Z"
         billing_period_display: Oct 1, 2026 – Oct 31, 2026
@@ -2406,7 +2407,6 @@ components:
         issued_at: "2026-11-01T00:05:00Z"
         due_at: "2026-12-01T00:05:00Z"
         paid_at: "2026-11-01T00:05:03Z"
-        stripe_payment_intent_id: pi_3QHk2fLkdIwHu7ix0a1b2c3d
         paid_out_of_band: false
         public_token: hc_pinv_9f2c4e1a7b3d5f6081a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f701
         net_payment_term_days: 30
@@ -2884,15 +2884,12 @@ components:
           discount_cents: 0
           tax_amount_cents: 0
           tax_rate: 0
-          tax_provider: manual
           tax_status: ok
           tax_inclusive: false
-          payment_card_brand: visa
-          payment_card_last4: "4242"
           total_amount_cents: 8650
           amount_due_cents: 0
-          amount_paid_cents: 8650
-          credits_applied_cents: 0
+          amount_paid_cents: 0
+          credits_applied_cents: 8650
           billing_period_start: "2026-10-01T00:00:00Z"
           billing_period_end: "2026-11-01T00:00:00Z"
           billing_period_display: Oct 1, 2026 – Oct 31, 2026
@@ -2917,7 +2914,6 @@ components:
           issued_at: "2026-11-01T00:05:00Z"
           due_at: "2026-12-01T00:05:00Z"
           paid_at: "2026-11-01T00:05:03Z"
-          stripe_payment_intent_id: pi_3QHk2fLkdIwHu7ix0a1b2c3d
           paid_out_of_band: false
           customer_started: false
           public_token: hc_pinv_9f2c4e1a7b3d5f6081a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f701
@@ -4377,10 +4373,11 @@ components:
           description: The email's ID, `hc_emob_` and 20 characters.
         email_type:
           type: string
-          enum: [invoice, payment_receipt, payment_failed, payment_setup_request, dunning_warning, dunning_escalation, credit_note]
+          enum: [invoice, payment_receipt, payment_failed, payment_setup_request, dunning_warning, dunning_escalation, credit_note, topup_offer]
           description: |
             Which email it is: the invoice, a payment receipt, a failed
-            payment notice, or a credit note. Three are no longer sent, and
+            payment notice, a credit note, or the link to buy credit on an
+            unpaid top-up (`topup_offer`). Three are no longer sent, and
             older emails keep them: a request to add a payment method
             (`payment_setup_request`), and the payment reminder
             (`dunning_warning`) and final notice (`dunning_escalation`) of
@@ -4399,10 +4396,9 @@ components:
             it. `failed`: it could not be sent, and Hardcount stopped
             trying.
             `skipped`: Hardcount did not send it because its invoice was
-            paid, voided or `uncollectible` by then. Only the
-            payment requests are skipped (failed payment notice, payment
-            setup request); a payment setup request still goes out for an
-            uncollectible invoice.
+            paid, voided or `uncollectible` by then. Only two kinds are
+            skipped: the failed payment notice, and a top-up's link to buy
+            credit once the top-up is paid or withdrawn.
         invoice_number:
           type: string
           description: The number of the invoice the email is about.
@@ -5946,18 +5942,13 @@ components:
         event_type: invoice.paid
         status: succeeded
         description: Invoice paid
-        detail: Visa •••• 4242
-        amount_cents: 8650
-        currency: USD
+        detail: Paid with credits
         line:
           id: lifecycle:paid:hc_inv_dbj84b2q3gpgqfoq5c40
           kind: invoice.paid
           title: Invoice paid
-          amount:
-            cents: 8650
-            currency: USD
           detail:
-            - - text: Visa •••• 4242
+            - - text: Paid with credits
           tone: success
           occurred_at: "2026-11-01T00:05:03Z"
 
@@ -6075,7 +6066,7 @@ components:
         stripe_payment_intent_id: pi_3QHk2fLkdIwHu7ix0a1b2c3d
         status: needs_response
         reason: fraudulent
-        amount_cents: 8650
+        amount_cents: 5412
         currency: USD
         evidence_due_by: "2026-11-25T23:59:59Z"
         opened_at: "2026-11-10T08:30:00Z"
@@ -6104,7 +6095,7 @@ components:
             stripe_payment_intent_id: pi_3QHk2fLkdIwHu7ix0a1b2c3d
             status: needs_response
             reason: fraudulent
-            amount_cents: 8650
+            amount_cents: 5412
             currency: USD
             evidence_due_by: "2026-11-25T23:59:59Z"
             opened_at: "2026-11-10T08:30:00Z"
@@ -6303,26 +6294,27 @@ components:
           id: hc_inv_dbj84b2q3gpgqfoq5c40
           tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
           customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-          subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
+          subscription_id: ""
           invoice_number: HC-000042
           status: paid
           payment_status: succeeded
           currency: USD
-          subtotal_cents: 8650
+          subtotal_cents: 5000
           discount_cents: 0
-          tax_amount_cents: 0
-          tax_rate: 0
+          tax_amount_cents: 412
+          tax_rate: 8.25
+          tax_name: Sales tax
           tax_provider: manual
           tax_status: ok
           tax_inclusive: false
           payment_card_brand: visa
           payment_card_last4: "4242"
-          total_amount_cents: 8650
+          total_amount_cents: 5412
           amount_due_cents: 0
-          amount_paid_cents: 8650
+          amount_paid_cents: 5412
           credits_applied_cents: 0
-          billing_period_start: "2026-10-01T00:00:00Z"
-          billing_period_end: "2026-11-01T00:00:00Z"
+          billing_period_start: "2026-11-01T00:05:00Z"
+          billing_period_end: "2026-11-01T00:05:00Z"
           billing_timezone: UTC
           bill_to_snapshot:
             display_name: Acme Inc
@@ -6342,16 +6334,15 @@ components:
             postal_code: "78701"
             country: US
           issued_at: "2026-11-01T00:05:00Z"
-          due_at: "2026-12-01T00:05:00Z"
           paid_at: "2026-11-01T00:05:03Z"
           stripe_payment_intent_id: pi_3QHk2fLkdIwHu7ix0a1b2c3d
           paid_out_of_band: false
           customer_started: false
           public_token: hc_pinv_9f2c4e1a7b3d5f6081a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f701
-          net_payment_term_days: 30
+          net_payment_term_days: 0
           created_at: "2026-11-01T00:05:00Z"
           updated_at: "2026-11-01T00:05:03Z"
-          billing_reason: subscription_cycle
+          billing_reason: topup
         refund:
           id: hc_srf_6f1c0a7e9b2d4c8e1a3b5d7f
           invoice_id: hc_inv_dbj84b2q3gpgqfoq5c40
@@ -6398,26 +6389,27 @@ components:
           id: hc_inv_dbj84b2q3gpgqfoq5c40
           tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
           customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-          subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
+          subscription_id: ""
           invoice_number: HC-000042
           status: paid
           payment_status: succeeded
           currency: USD
-          subtotal_cents: 8650
+          subtotal_cents: 5000
           discount_cents: 0
-          tax_amount_cents: 0
-          tax_rate: 0
+          tax_amount_cents: 412
+          tax_rate: 8.25
+          tax_name: Sales tax
           tax_provider: manual
           tax_status: ok
           tax_inclusive: false
           payment_card_brand: visa
           payment_card_last4: "4242"
-          total_amount_cents: 8650
+          total_amount_cents: 5412
           amount_due_cents: 0
-          amount_paid_cents: 8650
+          amount_paid_cents: 5412
           credits_applied_cents: 0
-          billing_period_start: "2026-10-01T00:00:00Z"
-          billing_period_end: "2026-11-01T00:00:00Z"
+          billing_period_start: "2026-11-01T00:05:00Z"
+          billing_period_end: "2026-11-01T00:05:00Z"
           billing_timezone: UTC
           bill_to_snapshot:
             display_name: Acme Inc
@@ -6437,16 +6429,15 @@ components:
             postal_code: "78701"
             country: US
           issued_at: "2026-11-01T00:05:00Z"
-          due_at: "2026-12-01T00:05:00Z"
           paid_at: "2026-11-01T00:05:03Z"
           stripe_payment_intent_id: pi_3QHk2fLkdIwHu7ix0a1b2c3d
           paid_out_of_band: false
           customer_started: false
           public_token: hc_pinv_9f2c4e1a7b3d5f6081a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f701
-          net_payment_term_days: 30
+          net_payment_term_days: 0
           created_at: "2026-11-01T00:05:00Z"
           updated_at: "2026-11-01T00:05:03Z"
-          billing_reason: subscription_cycle
+          billing_reason: topup
         dispute:
           id: hc_dsp_6f1c0a7e9b2d4c8e1a3b5d7f
           invoice_id: hc_inv_dbj84b2q3gpgqfoq5c40
@@ -6455,7 +6446,7 @@ components:
           stripe_payment_intent_id: pi_3QHk2fLkdIwHu7ix0a1b2c3d
           status: needs_response
           reason: fraudulent
-          amount_cents: 8650
+          amount_cents: 5412
           currency: USD
           evidence_due_by: "2026-11-25T23:59:59Z"
           opened_at: "2026-11-10T08:30:00Z"
@@ -6532,18 +6523,13 @@ components:
             event_type: invoice.paid
             status: succeeded
             description: Invoice paid
-            detail: Visa •••• 4242
-            amount_cents: 8650
-            currency: USD
+            detail: Paid with credits
             line:
               id: lifecycle:paid:hc_inv_dbj84b2q3gpgqfoq5c40
               kind: invoice.paid
               title: Invoice paid
-              amount:
-                cents: 8650
-                currency: USD
               detail:
-                - - text: Visa •••• 4242
+                - - text: Paid with credits
               tone: success
               occurred_at: "2026-11-01T00:05:03Z"
         degraded: []
@@ -7270,7 +7256,10 @@ components:
           description: Label for the tax line, such as `VAT`.
         tax_inclusive:
           type: boolean
-          description: Whether prices already include tax.
+          description: |
+            Whether the prices of invoices you make already include tax. A
+            top-up's price is always before tax, and a usage invoice carries
+            no tax.
         default_product_tax_code:
           type: string
           pattern: "^(txcd_[0-9]{8})?$"
@@ -8367,7 +8356,8 @@ components:
           brand_color: "#4F46E5"
           support_url: https://examplelabs.example/support
         credit_notes: []
-        pay_enabled: true
+        pay_enabled: false
+        pay_unavailable_reason: paid_from_credit
         livemode: false
 
     ReadinessReport:
@@ -8610,10 +8600,11 @@ components:
           additionalProperties: true
           description: |
             The event's data: the resource the event is about, under the
-            resource's name (`invoice`, `subscription`, `payment_method` or
-            `credit_balance`; `customer` or `dunning_run` on an event stored
-            before Hardcount stopped sending those), as the API returns it,
-            and the few keys the event adds beside it.
+            resource's name (`invoice`, `subscription`, `payment_method`,
+            `credit_balance` or `unpriced_usage`; `customer` or `dunning_run`
+            on an event stored before Hardcount stopped sending those), as
+            the API returns it (`unpriced_usage` is a report no route
+            returns), and the few keys the event adds beside it.
             [Webhook events](https://gethardcount.com/docs/api/webhook-events/) lists what each
             event carries;
             `payment.dispute_opened` and `payment.dispute_closed` carry a
@@ -8668,8 +8659,8 @@ components:
       description: |
         A dry-run invoice built from the usage recorded so far, from
         `POST /v1/invoices/create_preview`. Nothing is saved. Amounts are
-        whole numbers in the currency's minor unit (cents for USD), and
-        tax is not included.
+        whole numbers in the currency's minor unit (cents for USD). A usage
+        invoice carries no tax, so neither does the preview.
       required: [customer_id, subscription_id, plan_name, billing_period_start, billing_period_end, lines, totals, warnings, generated_at]
       properties:
         customer_id:
@@ -8680,7 +8671,7 @@ components:
           description: The subscription the preview bills.
         plan_name:
           type: string
-          description: The names of the subscription's plans, comma-separated.
+          description: The name of the subscription's plan.
         billing_period_start:
           type: string
           format: date-time
@@ -8814,7 +8805,7 @@ components:
         amount_cents:
           type: integer
           format: int64
-          description: The sum of the lines in this currency, in its minor unit (cents for USD), before tax.
+          description: The sum of the lines in this currency, in its minor unit (cents for USD).
       example:
         currency: USD
         amount_cents: 8650
@@ -9951,9 +9942,9 @@ paths:
       summary: List emails sent to the customer
       description: |
         Billing emails tied to this customer's invoices from the last 30 days,
-        newest first: invoice, payment receipt, payment failed and credit
-        note emails, and older payment setup request, payment reminder and
-        final notice emails.
+        newest first: invoice, payment receipt, payment failed, credit note
+        and top-up offer emails, and older payment setup request, payment
+        reminder and final notice emails.
         Emails not tied to an invoice (such as a link sent with
         `POST /v1/customers/{customer_id}/payment-methods/send-setup-email`)
         are not listed.
@@ -10364,7 +10355,7 @@ paths:
                     Optional text shown at the top of the email. At most
                     2000 characters after trimming whitespace.
             example:
-              note: Your card on file expired. Please add a new one so we can bill October usage.
+              note: Your card on file expired. Please add a new one so we can charge your next top-up.
       responses:
         "202":
           description: Email queued.
@@ -10998,7 +10989,7 @@ paths:
                       less those two: above zero `estimated_remaining_cents`,
                       below zero `past_zero_cents`. These five are the same
                       figures `GET /v1/credits/balance/{customer_id}/live`
-                      returns. It is an estimate: tax is not subtracted.
+                      returns.
                     items:
                       type: object
                       required: [currency, balance_cents, waiting_for_credit_cents, unbilled_usage_cents, commit_remaining_cents, promotional_remaining_cents, estimated_remaining_cents, past_zero_cents]
@@ -11365,7 +11356,8 @@ paths:
                   brand_color: "#4F46E5"
                   support_url: https://examplelabs.example/support
                 credit_notes: []
-                pay_enabled: true
+                pay_enabled: false
+                pay_unavailable_reason: paid_from_credit
                 livemode: false
         "404":
           description: Unknown token, or the invoice is a draft.
@@ -14916,7 +14908,7 @@ paths:
             type: string
         - name: plan_id
           in: query
-          description: Only the subscriptions on this plan now (`plan_id`; a scheduled change does not count).
+          description: Only the subscriptions on this plan now (`plan_id`).
           schema:
             type: string
         - name: status
@@ -15002,8 +14994,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "422":
           description: |
-            Code `validation_error`. A `status`, `billing` or `collection`
-            filter the API does not know, `limit` or `offset` out of range
+            Code `validation_error`. A `status` or `billing` filter value
+            the API does not know, `limit` or `offset` out of range
             or not a whole number, the removed `after` cursor, or a `sort` or
             `dir` that is not one of its values. `param` names it, and for
             the filters, `sort` and `dir` the message lists the allowed
@@ -15170,7 +15162,7 @@ paths:
       tags: [Subscriptions]
       summary: Get a subscription
       operationId: getSubscription
-      description: Returns one subscription, with its plan and any scheduled plan change.
+      description: Returns one subscription, with its plan.
       parameters:
         - name: id
           in: path
@@ -15624,9 +15616,7 @@ paths:
         can call it.
 
         Events sent with no `timestamp` share the request's time: they are
-        all dated when Hardcount receives the batch. A `last` meter bills
-        the event with the latest `timestamp`, so if the events of one
-        request must have an order, send each one's `timestamp`.
+        all dated when Hardcount receives the batch.
       requestBody:
         required: true
         content:
@@ -16520,15 +16510,12 @@ paths:
                     discount_cents: 0
                     tax_amount_cents: 0
                     tax_rate: 0
-                    tax_provider: manual
                     tax_status: ok
                     tax_inclusive: false
-                    payment_card_brand: visa
-                    payment_card_last4: "4242"
                     total_amount_cents: 8650
                     amount_due_cents: 0
-                    amount_paid_cents: 8650
-                    credits_applied_cents: 0
+                    amount_paid_cents: 0
+                    credits_applied_cents: 8650
                     billing_period_start: "2026-10-01T00:00:00Z"
                     billing_period_end: "2026-11-01T00:00:00Z"
                     billing_period_display: Oct 1, 2026 – Oct 31, 2026
@@ -16553,7 +16540,6 @@ paths:
                     issued_at: "2026-11-01T00:05:00Z"
                     due_at: "2026-12-01T00:05:00Z"
                     paid_at: "2026-11-01T00:05:03Z"
-                    stripe_payment_intent_id: pi_3QHk2fLkdIwHu7ix0a1b2c3d
                     paid_out_of_band: false
                     customer_started: false
                     public_token: hc_pinv_9f2c4e1a7b3d5f6081a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f701
@@ -16777,8 +16763,8 @@ paths:
       operationId: createInvoicePreview
       description: |
         Answers "what is my next bill going to look like?" from the usage
-        recorded so far. Nothing is saved, charged or sent, and tax is not
-        included.
+        recorded so far. Nothing is saved, charged or sent. A usage invoice
+        carries no tax, so neither does the preview.
 
         Without `period`, the preview mirrors the invoice the subscription's
         current period will close with: each meter's usage counts only while
@@ -16946,15 +16932,12 @@ paths:
                   discount_cents: 0
                   tax_amount_cents: 0
                   tax_rate: 0
-                  tax_provider: manual
                   tax_status: ok
                   tax_inclusive: false
-                  payment_card_brand: visa
-                  payment_card_last4: "4242"
                   total_amount_cents: 8650
                   amount_due_cents: 0
-                  amount_paid_cents: 8650
-                  credits_applied_cents: 0
+                  amount_paid_cents: 0
+                  credits_applied_cents: 8650
                   billing_period_start: "2026-10-01T00:00:00Z"
                   billing_period_end: "2026-11-01T00:00:00Z"
                   billing_period_display: Oct 1, 2026 – Oct 31, 2026
@@ -16979,7 +16962,6 @@ paths:
                   issued_at: "2026-11-01T00:05:00Z"
                   due_at: "2026-12-01T00:05:00Z"
                   paid_at: "2026-11-01T00:05:03Z"
-                  stripe_payment_intent_id: pi_3QHk2fLkdIwHu7ix0a1b2c3d
                   paid_out_of_band: false
                   customer_started: false
                   public_token: hc_pinv_9f2c4e1a7b3d5f6081a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f701
@@ -17240,11 +17222,9 @@ paths:
         total and amount due. `amount_cents` is `quantity` ×
         `unit_amount_cents`, and the line takes the invoice's currency. Only
         draft invoices you created (`billing_reason` `manual`) accept new
-        lines; their tax is calculated at finalize. A draft the billing
-        engine made for a subscription, such as one whose tax is pending,
-        keeps the lines and tax it was built with:
-        a line added to it answers 409 `invoice_not_manual`. Bill a one-off
-        charge on its own invoice (`POST /v1/invoices`).
+        lines; their tax is calculated at finalize. A top-up is created
+        whole: a line added to it answers 409 `invoice_not_manual`. Bill a
+        one-off charge on its own invoice (`POST /v1/invoices`).
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
         - name: id
@@ -17701,15 +17681,12 @@ paths:
                 discount_cents: 0
                 tax_amount_cents: 0
                 tax_rate: 0
-                tax_provider: manual
                 tax_status: ok
                 tax_inclusive: false
-                payment_card_brand: visa
-                payment_card_last4: "4242"
                 total_amount_cents: 8650
                 amount_due_cents: 0
-                amount_paid_cents: 8650
-                credits_applied_cents: 0
+                amount_paid_cents: 0
+                credits_applied_cents: 8650
                 billing_period_start: "2026-10-01T00:00:00Z"
                 billing_period_end: "2026-11-01T00:00:00Z"
                 billing_period_display: Oct 1, 2026 – Oct 31, 2026
@@ -17734,7 +17711,6 @@ paths:
                 issued_at: "2026-11-01T00:05:00Z"
                 due_at: "2026-12-01T00:05:00Z"
                 paid_at: "2026-11-01T00:05:03Z"
-                stripe_payment_intent_id: pi_3QHk2fLkdIwHu7ix0a1b2c3d
                 paid_out_of_band: false
                 customer_started: false
                 public_token: hc_pinv_c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7019f2c4e1a7b3d5f6081a2b3
@@ -18137,18 +18113,13 @@ paths:
                     event_type: invoice.paid
                     status: succeeded
                     description: Invoice paid
-                    detail: Visa •••• 4242
-                    amount_cents: 8650
-                    currency: USD
+                    detail: Paid with credits
                     line:
                       id: lifecycle:paid:hc_inv_dbj84b2q3gpgqfoq5c40
                       kind: invoice.paid
                       title: Invoice paid
-                      amount:
-                        cents: 8650
-                        currency: USD
                       detail:
-                        - - text: Visa •••• 4242
+                        - - text: Paid with credits
                       tone: success
                       occurred_at: "2026-11-01T00:05:03Z"
                 degraded: []
@@ -18269,8 +18240,8 @@ paths:
         webhook events, which must be turned on for the Stripe webhook
         endpoint. Hardcount never changes the invoice because of a dispute:
         respond to it in Stripe. A loss on a top-up's own payment is
-        recorded as a credit note by itself (`credit_note_id`); record any
-        other loss with a credit note or a write-off in your books.
+        recorded as a credit note by itself (`credit_note_id`). Any other
+        loss is not recorded in Hardcount: write it off in your books.
       parameters:
         - name: id
           in: path
@@ -18296,7 +18267,7 @@ paths:
                     stripe_payment_intent_id: pi_3QHk2fLkdIwHu7ix0a1b2c3d
                     status: needs_response
                     reason: fraudulent
-                    amount_cents: 8650
+                    amount_cents: 5412
                     currency: USD
                     evidence_due_by: "2026-11-25T23:59:59Z"
                     opened_at: "2026-11-10T08:30:00Z"
@@ -21502,8 +21473,7 @@ paths:
         `GET /v1/gate`, which holds its answers. A top-up shows on the next
         read.
 
-        Not included, so the figure can read high: tax. A usage-only key
-        (`hc_ingest_…`) or a secret key can call it.
+        A usage-only key (`hc_ingest_…`) or a secret key can call it.
       parameters:
         - name: customer_id
           in: path
@@ -23241,8 +23211,9 @@ paths:
       description: |
         Creates a key in the caller's mode. The full key (`raw_key`) appears
         in this answer only; Hardcount keeps its SHA-256 hash. An `ingest` key
-        can only send usage events and read a customer's live credit
-        balance: give it to LiteLLM or another gateway.
+        can only send usage events, ask whether to serve a customer
+        (`GET /v1/gate`) and read a customer's live credit balance: give it
+        to LiteLLM or another gateway.
         Writes an audit row.
       requestBody:
         required: true
@@ -23260,7 +23231,7 @@ paths:
                   type: string
                   enum: [secret, ingest]
                   default: secret
-                  description: "`secret` for full access, or `ingest` for a key that can only send usage events and read a customer's live credit balance."
+                  description: "`secret` for full access, or `ingest` for a key that can only send usage events, ask the gate and read a customer's live credit balance."
                 expires_at:
                   type: string
                   format: date-time

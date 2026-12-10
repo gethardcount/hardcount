@@ -1434,9 +1434,9 @@ export const getListCustomerSentEmailsUrl = (id: string,
 
 /**
  * Billing emails tied to this customer's invoices from the last 30 days,
- * newest first: invoice, payment receipt, payment failed and credit
- * note emails, and older payment setup request, payment reminder and
- * final notice emails.
+ * newest first: invoice, payment receipt, payment failed, credit note
+ * and top-up offer emails, and older payment setup request, payment
+ * reminder and final notice emails.
  * Emails not tied to an invoice (such as a link sent with
  * `POST /v1/customers/{customer_id}/payment-methods/send-setup-email`)
  * are not listed.
@@ -6130,7 +6130,7 @@ export const getGetSubscriptionUrl = (id: string,) => {
 }
 
 /**
- * Returns one subscription, with its plan and any scheduled plan change.
+ * Returns one subscription, with its plan.
  * @summary Get a subscription
  */
 export const getSubscription = async (id: string, options?: RequestInit): Promise<Subscription> => {
@@ -6551,9 +6551,7 @@ export const getCreateUsageEventBatchUrl = () => {
  * can call it.
  *
  * Events sent with no `timestamp` share the request's time: they are
- * all dated when Hardcount receives the batch. A `last` meter bills
- * the event with the latest `timestamp`, so if the events of one
- * request must have an order, send each one's `timestamp`.
+ * all dated when Hardcount receives the batch.
  * @summary Send a batch of usage events
  */
 export const createUsageEventBatch = async (createUsageEventBatchBodyItem: CreateUsageEventBatchBodyItem[], options?: RequestInit): Promise<UsageEventBatchResult> => {
@@ -7439,8 +7437,8 @@ export const getCreateInvoicePreviewUrl = () => {
 
 /**
  * Answers "what is my next bill going to look like?" from the usage
- * recorded so far. Nothing is saved, charged or sent, and tax is not
- * included.
+ * recorded so far. Nothing is saved, charged or sent. A usage invoice
+ * carries no tax, so neither does the preview.
  *
  * Without `period`, the preview mirrors the invoice the subscription's
  * current period will close with: each meter's usage counts only while
@@ -7828,11 +7826,9 @@ export const getAddInvoiceLineItemUrl = (id: string,) => {
  * total and amount due. `amount_cents` is `quantity` ×
  * `unit_amount_cents`, and the line takes the invoice's currency. Only
  * draft invoices you created (`billing_reason` `manual`) accept new
- * lines; their tax is calculated at finalize. A draft the billing
- * engine made for a subscription, such as one whose tax is pending,
- * keeps the lines and tax it was built with:
- * a line added to it answers 409 `invoice_not_manual`. Bill a one-off
- * charge on its own invoice (`POST /v1/invoices`).
+ * lines; their tax is calculated at finalize. A top-up is created
+ * whole: a line added to it answers 409 `invoice_not_manual`. Bill a
+ * one-off charge on its own invoice (`POST /v1/invoices`).
  * @summary Add a line item to a draft invoice
  */
 export const addInvoiceLineItem = async (id: string,
@@ -8556,8 +8552,8 @@ export const getListInvoiceDisputesUrl = (id: string,
  * webhook events, which must be turned on for the Stripe webhook
  * endpoint. Hardcount never changes the invoice because of a dispute:
  * respond to it in Stripe. A loss on a top-up's own payment is
- * recorded as a credit note by itself (`credit_note_id`); record any
- * other loss with a credit note or a write-off in your books.
+ * recorded as a credit note by itself (`credit_note_id`). Any other
+ * loss is not recorded in Hardcount: write it off in your books.
  * @summary List the card disputes on an invoice
  */
 export const listInvoiceDisputes = async (id: string,
@@ -11666,8 +11662,7 @@ export const getGetLiveCreditBalanceUrl = (customerId: string,) => {
  * `GET /v1/gate`, which holds its answers. A top-up shows on the next
  * read.
  *
- * Not included, so the figure can read high: tax. A usage-only key
- * (`hc_ingest_…`) or a secret key can call it.
+ * A usage-only key (`hc_ingest_…`) or a secret key can call it.
  * @summary Get a customer's live credit balance
  */
 export const getLiveCreditBalance = async (customerId: string, options?: RequestInit): Promise<CreditLiveBalance> => {
@@ -13549,8 +13544,9 @@ export const getCreateApiKeyUrl = () => {
 /**
  * Creates a key in the caller's mode. The full key (`raw_key`) appears
  * in this answer only; Hardcount keeps its SHA-256 hash. An `ingest` key
- * can only send usage events and read a customer's live credit
- * balance: give it to LiteLLM or another gateway.
+ * can only send usage events, ask whether to serve a customer
+ * (`GET /v1/gate`) and read a customer's live credit balance: give it
+ * to LiteLLM or another gateway.
  * Writes an audit row.
  * @summary Create an API key
  */
