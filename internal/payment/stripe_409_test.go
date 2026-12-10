@@ -38,7 +38,8 @@ import (
 // error type is not, so the release checklist's "Key in use" step reads it from
 // test mode. Observed 2026-10-28 (v0.9.0 walk, two concurrent
 // POST /v1/payment_intents with one key): HTTP 409, code
-// idempotency_key_in_use, type invalid_request_error. That is the type the old
+// idempotency_key_in_use, type invalid_request_error; the same again on
+// 2026-12-10 (v0.13.0 release checks). That is the type the old
 // classifier read as "no charge occurred", and the other request under the key
 // went on to charge the card. The classifier now keys on the status, so the
 // type cannot change the result. Stripe's live message differs from the one

@@ -274,7 +274,11 @@ The safe default: leave the rows `pending`, and accept a few duplicates. Webhook
 
 ## Redo the changes made after the backup
 
-The restore removed every change made after the backup time. Make them again while billing is paused, in this order:
+The restore removed every change made after the backup time.
+
+**Numbers given out after the backup are given out again.** The invoices and credit notes made after the backup are gone, and the counters that number them went back with the backup. So the next invoice takes the number after the backup's last one, also a top-up the catch-up issues: a number a customer already received can be issued again on a different invoice. Stripe keeps the payments of the lost invoices, and the catch-up lists them ([Payments whose invoice the restore lost](#payments-whose-invoice-the-restore-lost)). To keep new numbers apart from the ones sent, change **Invoice prefix** and **Credit note prefix** under **Settings → Invoicing** before you make anything again.
+
+Make the changes again while billing is paused, in this order:
 
 1. **First, what stops a payment:** an invoice voided or marked paid outside Stripe after the backup. Until you redo it, its payment link takes payment again. If you kept the old database, the audit log query in step 5 finds them.
 2. **What the catch-up listed:** handle each line you copied, as [Handle what the catch-up listed](#handle-what-the-catch-up-listed) says. Creating a subscription or an invoice again bills it, so a listed payment's credit must exist before your app or your team repeats anything for its customer.

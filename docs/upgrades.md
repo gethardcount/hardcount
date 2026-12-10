@@ -69,10 +69,9 @@ Then go on one of two ways:
 2. **Restore the backup** taken before the upgrade, start the previous
    release, do the steps the section gives, and upgrade again.
 
-## Upgrade from v0.12.0
+## Upgrade to v0.13.0
 
-These sections apply to an install on v0.12.0 that upgrades to a later
-release.
+These sections apply on the way to v0.13.0, to an install on v0.12.0.
 
 ### Your API keys stop working
 
@@ -2449,13 +2448,13 @@ that keeps running fails on every subscription it reads: the migration drops
 
 These steps follow [Production on one VM](production-one-vm.md), with
 Hardcount in `/opt/hardcount`. Database changes run by themselves as the new
-release starts. This example moves to `v0.12.0`.
+release starts. This example moves to `v0.13.0`.
 
 1. Do the three steps in [Before you upgrade](#before-you-upgrade).
 2. Get the new release's files and point `.env` at its images.
 
    ```bash
-   HARDCOUNT_VERSION=v0.12.0
+   HARDCOUNT_VERSION=v0.13.0
    cd /opt/hardcount
    git fetch --tags
    git checkout "$HARDCOUNT_VERSION"
@@ -2490,7 +2489,7 @@ release starts. This example moves to `v0.12.0`.
    docker compose exec hardcount-api /usr/local/bin/hardcount version
    ```
 
-   **You see:** `hardcount v0.12.0`, and
+   **You see:** `hardcount v0.13.0`, and
    `curl -fsS http://localhost:8080/health/ready` answers `"status":"ok"`
    again.
 
@@ -2601,10 +2600,10 @@ On one VM:
    billing and dunning, so the old release will not start until the
    catch-up has run.
    - Put back the old release's files and images, and see its plan. This
-     example goes back to `v0.11.0`.
+     example goes back to `v0.12.0`.
 
      ```bash
-     HARDCOUNT_VERSION=v0.11.0
+     HARDCOUNT_VERSION=v0.12.0
      cd /opt/hardcount
      git checkout "$HARDCOUNT_VERSION"
      cd deploy/compose
@@ -2641,7 +2640,7 @@ On one VM:
      docker compose exec hardcount-api /usr/local/bin/hardcount version
      ```
 
-     **You see:** `hardcount v0.11.0`, and
+     **You see:** `hardcount v0.12.0`, and
      `curl -fsS http://localhost:8080/health/ready` answers
      `"status":"ok"`.
 
