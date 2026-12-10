@@ -126,9 +126,12 @@ Each item waits until someone using Hardcount needs it:
 - Duplicate checks that are optional or that expire.
 - Money in floating-point numbers.
 - Charging a card again, with a new Stripe idempotency key, while Stripe may
-  still finish a first charge whose result was unclear. A new key is used
-  only once Stripe has shown no payment for that charge for 24 hours
-  ([why](adr/127-a-lost-charge-result-is-resolved-by-asking-stripe.md)).
+  still finish a first charge whose result was unclear. Hardcount asks
+  Stripe to take the money only after the invoice names the payment, and
+  then reads that payment at Stripe by its ID. A new key is used only when
+  the first payment cannot take money: Stripe says it failed, Hardcount has
+  canceled it at Stripe, or Stripe was never asked to take it
+  ([why](adr/137-charge-stamps-invoice-before-confirming.md)).
 - Coupons, a portal where customers manage their own subscription, quotes,
   contracts and minimum spend.
 - Telemetry of any kind.

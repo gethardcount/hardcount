@@ -6,8 +6,8 @@ usually paid on its hosted page, or charged to their saved card
 ([Sell prepaid credit](../guides/sell-prepaid-credit.md)). An invoice for a
 subscription's usage is paid from that credit, and no card is charged for it
 ([Usage invoices](#usage-invoices)). An invoice you make by hand is charged
-to the saved card right after it is issued, and credit does not pay it. When a charge
-fails, Hardcount emails the customer, and the invoice waits for you
+to the saved card right after it is issued, and credit does not pay it. When the bank
+declines that charge, Hardcount emails the customer, and the invoice waits for you
 ([After a failed payment](#after-a-failed-payment)). This page explains that
 flow, the payment statuses, and the webhooks your app gets.
 

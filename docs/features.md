@@ -39,7 +39,7 @@ full access ([Roadmap](roadmap.md#later)).
 | Discounts | Credit, or a plan of the customer's own with lower prices. There are no coupons or per-customer prices: credit and plans do the job. | [The Hardcount API](api-surface.md#credits-and-refunds) |
 | Invoices | PDF invoices, a hosted invoice page the customer opens from a secure link, and emails with your branding. | [How Hardcount works](how-hardcount-works.md) |
 | Invoice preview | See the next invoice before it is made. The preview shows the subtotal only, without tax or credits. | [The Hardcount API](api-surface.md#invoices-and-billing) |
-| Failed payments | When a card payment for a top-up or an invoice you made fails, Hardcount sends `payment.failed` and, once email is set up, emails the customer. The invoice stays open until you collect it again, record a payment or void it; Home lists the ones with a failed payment. | [How Hardcount works](how-hardcount-works.md) |
+| Failed payments | When the bank declines Hardcount's charge to the saved card, Hardcount sends `payment.failed`. For an invoice you made, it also emails the customer, once email is set up; a top-up gets no email. A decline on the hosted page sends neither. The invoice stays open until you collect it again, record a payment or void it; Home lists the ones with a failed payment. | [How Hardcount works](how-hardcount-works.md) |
 
 ## Credits and refunds
 

@@ -128,7 +128,8 @@ curl -s -X POST "$HARDCOUNT/v1/invoices/$TOPUP_ID/collect" \
 - **No saved card:** `409` `no_payment_method`, "customer has no payment
   method set up". Nothing was charged. Send the link instead.
 - **The card is declined:** `402` `card_declined`, with the reason. The
-  top-up stays an unpaid draft, and the customer gets no email. A retry with
+  top-up stays an unpaid draft. Hardcount sends `payment.failed`, and the
+  customer gets no email: a top-up owes nothing until it is paid. A retry with
   the same key answers the same `402`; to charge again, use a new key. If
   the bank wants the customer to confirm the payment, the code is
   `authentication_required`: send the link.
