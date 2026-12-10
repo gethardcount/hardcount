@@ -85,6 +85,9 @@ type ReleaseHeldInput struct {
 	NotAfter time.Time
 	// Limit caps the rows claimed by one call.
 	Limit int
+	// Flag, when set, sets on each row before its insert the billing_status
+	// and plan the insert stores (Service.flag).
+	Flag func(ev *domain.UsageEvent)
 }
 
 // ReleasedRow is one held row the release wrote, or found already written.
@@ -96,6 +99,9 @@ type ReleasedRow struct {
 	Dimensions map[string]any `json:"-"`
 	// Deduplicated: usage_events already had the row; it was not written.
 	Deduplicated bool `json:"-"`
+	// BillingStatus is the billing_status the release stored on a row it
+	// wrote.
+	BillingStatus string `json:"-"`
 }
 
 // ReleaseHeldResult reports what one release did.
@@ -204,7 +210,7 @@ func (s *PostgresStore) HeldFor(ctx context.Context, tenantID, externalCustomerI
 //     status='held' and skip what this one claimed: disjoint sets.
 //  2. Insert each claimed row through ingestOneTx, the same INSERT every
 //     ingest path uses, under its ORIGINAL idempotency key and event time,
-//     with origin 'backfill'. ON CONFLICT there means usage_events already
+//     with origin 'backfill' and what in.Flag sets. ON CONFLICT there means usage_events already
 //     has the key (LiteLLM resent the call after the customer existed): the
 //     held row is still marked released, with no event id, and nothing is
 //     billed twice. A LiteLLM cache-write row is treated the same way when
@@ -282,7 +288,7 @@ func (s *PostgresStore) ReleaseHeld(ctx context.Context, tenantID string, in Rel
 				continue
 			}
 		}
-		out, err := ingestOneTx(ctx, tx, tenantID, domain.UsageEvent{
+		ev := domain.UsageEvent{
 			CustomerID:         in.CustomerID,
 			MeterID:            in.MeterIDs[h.EventName],
 			Quantity:           h.Quantity,
@@ -291,7 +297,11 @@ func (s *PostgresStore) ReleaseHeld(ctx context.Context, tenantID string, in Rel
 			Timestamp:          h.EventAt,
 			Origin:             domain.UsageOriginBackfill,
 			ProviderCostMicros: h.ObservedCostMicros,
-		})
+		}
+		if in.Flag != nil {
+			in.Flag(&ev)
+		}
+		out, err := ingestOneTx(ctx, tx, tenantID, ev)
 		switch {
 		case errors.Is(err, errDuplicateKey):
 			row.Deduplicated = true
@@ -299,6 +309,7 @@ func (s *PostgresStore) ReleaseHeld(ctx context.Context, tenantID string, in Rel
 			return ReleaseHeldResult{}, fmt.Errorf("release held %s: %w", h.ID, err)
 		default:
 			row.EventID = out.ID
+			row.BillingStatus = out.BillingStatus
 			if _, err := tx.ExecContext(ctx,
 				`UPDATE usage_held_events SET released_event_id = $1 WHERE id = $2`, out.ID, h.ID); err != nil {
 				return ReleaseHeldResult{}, err

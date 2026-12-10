@@ -213,6 +213,7 @@ func (s *Service) Release(ctx context.Context, tenantID string, in ReleaseInput)
 		CustomerID:         in.CustomerID,
 		MeterIDs:           in.MeterIDs,
 		NotAfter:           now,
+		Flag:               func(ev *domain.UsageEvent) { s.flag(ev, period) },
 	}, s.releaseEmission(ctx, in))
 	if err != nil {
 		return ReleaseResult{}, err
@@ -225,16 +226,16 @@ func (s *Service) Release(ctx context.Context, tenantID string, in ReleaseInput)
 			continue
 		}
 		out.Released++
-		written = append(written, ReleasedUsage{At: r.EventAt, MeterID: in.MeterIDs[r.EventName], Labels: r.Dimensions})
-	}
-	classes := countReleased(&out, written, period)
-	// The release has committed: count each written row answered with a
-	// billing_status, as every ingest door does (origin backfill, as written).
-	for i, row := range written {
+		row := ReleasedUsage{At: r.EventAt, MeterID: in.MeterIDs[r.EventName], Labels: r.Dimensions}
+		written = append(written, row)
+		// The release has committed: count each written row stored with a
+		// billing_status, as every ingest door does (origin backfill, as
+		// written).
 		recordUnbilled(ctx, domain.UsageEvent{
 			CustomerID: in.CustomerID, MeterID: row.MeterID, Timestamp: row.At, Origin: domain.UsageOriginBackfill,
-		}, s.statusOf(classes[i]))
+		}, r.BillingStatus)
 	}
+	countReleased(&out, written, period)
 	return out, nil
 }
 
@@ -342,13 +343,9 @@ func (s *Service) releasePeriod(ctx context.Context, tenantID string, in Release
 //     time in a period whose invoice is already built (Hardcount never re-opens
 //     a built invoice, ADR-120), and after the end of a subscription that
 //     ends there.
-//
-// It returns each row's class, in the order of rows.
-func countReleased(out *ReleaseResult, rows []ReleasedUsage, period *OpenPeriod) []Class {
-	classes := make([]Class, 0, len(rows))
+func countReleased(out *ReleaseResult, rows []ReleasedUsage, period *OpenPeriod) {
 	for _, row := range rows {
-		c := classify(row.At, row.MeterID, row.Labels, period)
-		classes = append(classes, c)
+		c, _ := classify(row.At, row.MeterID, row.Labels, period)
 		switch c {
 		case InOpen, Later:
 			out.InOpenPeriod++
@@ -360,5 +357,4 @@ func countReleased(out *ReleaseResult, rows []ReleasedUsage, period *OpenPeriod)
 			out.OutsideOpenPeriod++
 		}
 	}
-	return classes
 }

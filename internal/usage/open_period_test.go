@@ -121,10 +121,21 @@ func TestClassify(t *testing.T) {
 		{"first day, before the start instant", opMay.Add(9 * time.Hour), "m", nil, &firstDay, InOpen},
 		{"no subscription", opApr.AddDate(0, 0, 20), "m", nil, nil, Outside},
 	}
+	// The plan a flagged row names: the window's, else the stretch's
+	// holding its time. Every other case names none.
+	planOf := map[string]string{
+		"open period, meter not priced":                                "pln",
+		"open period, no price takes the labels":                       "pln",
+		"open period, no labels":                                       "pln",
+		"swapped away: after the swap":                                 "Q",
+		"swapped onto: before the swap":                                "P",
+		"before another subscription's coverage end, meter not priced": "pln",
+	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := classify(c.at, c.meter, c.labels, c.period); got != c.want {
-				t.Errorf("classify = %v; want %v", got, c.want)
+			got, plan := classify(c.at, c.meter, c.labels, c.period)
+			if got != c.want || plan != planOf[c.name] {
+				t.Errorf("classify = %v, plan %q; want %v, plan %q", got, plan, c.want, planOf[c.name])
 			}
 		})
 	}
@@ -150,7 +161,7 @@ func TestClassify_AfterThePeriodEndIsNotChecked(t *testing.T) {
 		{"a later period, a price of the period takes the labels", opJun.AddDate(0, 1, 9), "m", map[string]any{"model": "a"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := classify(c.at, c.meter, c.labels, &labelled); got.BillingStatus() != "" || got != Later {
+			if got, _ := classify(c.at, c.meter, c.labels, &labelled); got.BillingStatus() != "" || got != Later {
 				t.Errorf("classify = %v (%q); want Later, no status", got, got.BillingStatus())
 			}
 		})
@@ -197,7 +208,7 @@ func TestClassify_ByThePricesAtTheEventsTime(t *testing.T) {
 		{"c", nil, d10.Add(-time.Microsecond), NotOnPlan},
 		{"c", nil, d10, InOpen},
 	} {
-		if got := classify(c.at, c.meter, c.labels, &p); got != c.want {
+		if got, _ := classify(c.at, c.meter, c.labels, &p); got != c.want {
 			t.Errorf("%s %v at %s: %v, want %v", c.meter, c.labels, c.at.Format(time.RFC3339Nano), got, c.want)
 		}
 	}

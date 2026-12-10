@@ -285,6 +285,7 @@ func (s *Service) ingestAudited(ctx context.Context, tenantID string, input Inge
 	if err != nil {
 		return domain.UsageEvent{}, err
 	}
+	s.flag(&prepared, period)
 	event, err := s.store.IngestAudited(ctx, tenantID, prepared, emit)
 	if err == nil {
 		// Count only rows that actually landed. An idempotency-replay errors
@@ -293,17 +294,9 @@ func (s *Service) ingestAudited(ctx context.Context, tenantID string, input Inge
 		// count here; batch and the LiteLLM doors count their own written
 		// rows.
 		recordUsageIngested(1)
-		s.markWritten(ctx, &event, classify(prepared.Timestamp, prepared.MeterID, prepared.Dimensions, period))
+		recordUnbilled(ctx, event, event.BillingStatus)
 	}
 	return event, storeFailure(err)
-}
-
-// markWritten sets billing_status on a row the write just inserted and
-// records it, when the row has one (open_period.go). A replay never reaches
-// here: it is an error out of the store.
-func (s *Service) markWritten(ctx context.Context, event *domain.UsageEvent, class Class) {
-	event.BillingStatus = s.statusOf(class)
-	recordUnbilled(ctx, *event, event.BillingStatus)
 }
 
 // lateUsageEvents counts events, other than backfills, whose timestamp is
@@ -484,10 +477,12 @@ func (s *Service) BatchIngest(ctx context.Context, tenantID string, events []Ing
 	// already invoiced was invoiced before this event existed, so no invoice
 	// counted it: that is what makes after_close true (open_period.go).
 	cache := periodCacheFrom(ctx)
-	for _, ev := range prepared {
-		if _, err := s.openPeriodFor(ctx, tenantID, ev.CustomerID, cache); err != nil {
+	for i := range prepared {
+		period, err := s.openPeriodFor(ctx, tenantID, prepared[i].CustomerID, cache)
+		if err != nil {
 			return BatchResult{}, []error{err}
 		}
+		s.flag(&prepared[i], period)
 	}
 	inserted, deduped, err := s.store.IngestBatch(ctx, tenantID, prepared)
 	if err != nil {
@@ -504,10 +499,9 @@ func (s *Service) BatchIngest(ctx context.Context, tenantID string, events []Ing
 	// write was flagged, or not, when that write happened.
 	for _, i := range inserted {
 		ev := prepared[i]
-		status := s.statusOf(classify(ev.Timestamp, ev.MeterID, ev.Dimensions, cache.periods[ev.CustomerID]))
-		res.Results[i] = BatchEventResult{Status: BatchIngested, BillingStatus: status}
-		res.Unbilled.Add(status)
-		recordUnbilled(ctx, ev, status)
+		res.Results[i] = BatchEventResult{Status: BatchIngested, BillingStatus: ev.BillingStatus}
+		res.Unbilled.Add(ev.BillingStatus)
+		recordUnbilled(ctx, ev, ev.BillingStatus)
 	}
 	return res, nil
 }
