@@ -92,9 +92,9 @@ Hardcount does not retry a declined charge on a schedule. Home shows a line
 for the open invoices with a failed payment, which opens the list. On each
 invoice you can:
 
-- **Collect payment** (`POST /v1/invoices/{id}/collect`): it charges their
-  default card again.
-- **Email payment link**: the customer pays on the hosted invoice page.
+- **Collect payment** (`POST /v1/invoices/{id}/collect`), or **Retry
+  payment** on the decline notice: it charges their default card again.
+- **Email invoice**: the customer pays on the hosted invoice page.
 - Record a payment made another way, or void it.
 
 Two declines need something from the customer first:

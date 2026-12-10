@@ -425,7 +425,7 @@ Which customers are refused, and how far past zero one can go:
 | `HARDCOUNT_ON_ERROR` | `serve` | What a call gets when Hardcount cannot answer (`429`, `5xx`, no connection) and no recent answer is held: `serve` or `refuse`. Serving can cost you usage on credit the customer does not have. |
 | `HARDCOUNT_UNKNOWN_CUSTOMER` | `refuse` | A call with no customer, or one Hardcount does not know: `serve` or `refuse`. Such usage is held or lost, not billed. |
 | `HARDCOUNT_LAST_ANSWER_SECONDS` | `300` | Whole seconds, 0 to 3600. How old the last answer for a customer may be when Hardcount cannot answer. A customer last refused stays refused until then. |
-| `HARDCOUNT_TOP_UP_URL` | none | An `https://` address in ASCII, with no spaces: your billing page, or the page where your app gives each customer their credit page. The `402` then reads `Top up at <address>.` Not one customer's credit page: every refused customer would see it. |
+| `HARDCOUNT_TOP_UP_URL` | none | An `http://` or `https://` address in ASCII, with no spaces: your billing page, or the page where your app gives each customer their credit page. The `402` then reads `Top up at <address>.` Not one customer's credit page: every refused customer would see it. |
 
 **How far past zero while Hardcount cannot answer,** with the defaults:
 
@@ -445,7 +445,7 @@ What a caller gets:
 |---|---|
 | `402` | The credit is used up |
 | `403` | No active subscription, an unknown customer, one archived with `PATCH /v1/customers/{id}` (`"status": "archived"`), or no customer named |
-| `503`, or `424` on the native `generateContent` routes | Hardcount cannot answer and `HARDCOUNT_ON_ERROR` is `refuse`. Or the answer is not the gate's (the key was revoked, something else answers), or the plugin fails: these never serve. |
+| `503`, or `424` on the routes gated through LiteLLM's deployment hook (below; a LiteLLM later than 1.83.9 gates `generateContent` earlier and answers `503`) | Hardcount cannot answer and `HARDCOUNT_ON_ERROR` is `refuse`. Or the answer is not the gate's (the key was revoked, something else answers), or the plugin fails: these never serve. |
 
 The text is in `error.message`, or in `detail` on `generateContent`, RAG and speech.
 
@@ -457,7 +457,8 @@ How it works:
   not made again for a second. A worker holds the last 50,000 customers' answers.
 - **The routes that make new work are gated:** chat, completions, messages,
   responses, embeddings, images, speech, batches and the pass-through routes. The
-  native `generateContent` routes and `/v1/rag` are gated through LiteLLM's
+  native `generateContent` routes, `/v1/rag`, and the Azure and vLLM
+  pass-through of a model in your config are gated through LiteLLM's
   deployment hook; with a fallback configured the check runs once per deployment
   tried.
 - **A refused customer can still read what they have:** batches, files, stored
@@ -754,8 +755,8 @@ Hardcount customer yet, both of its events are held:
 | `held` | Events Hardcount kept but did not bill, because the customer or the `tokens` meter does not exist yet. See the next section. |
 | `skipped` | Calls that bill nothing: a kind of call Hardcount does not bill (see [Which LiteLLM calls bill](#which-litellm-calls-bill)), a call with zero tokens, a failed call, or a LiteLLM response-cache hit. |
 | `cache_hits` | The LiteLLM response-cache hits among `skipped`. LiteLLM's own spend counts them as $0. |
-| `after_close` | Of `accepted`, events whose time was already invoiced, such as a replay after the invoice was built. Bill them with a one-off invoice if they should be charged. A resent event counted in `deduplicated` is never counted here. |
-| `no_price` | Of `accepted`, events no price of the customer's plan takes: usually a model the plan has no price for. To bill later calls, add a price for the model; it applies from the next billing period. |
+| `after_close` | Of `accepted`, events whose time was already invoiced, such as a replay after the invoice was built. To charge them, see [late usage](../concepts/usage-events.md#late-usage). A resent event counted in `deduplicated` is never counted here. |
+| `no_price` | Of `accepted`, events no price of the customer's plan takes: usually a model the plan has no price for. To bill later calls, add a price for the model: from each subscriber's next billing period, or from now with `effective: from_now`. |
 | `not_on_plan` | Of `accepted`, events in a billing period not invoiced yet, of a meter the customer's plan has no price for. |
 | `outside_subscription` | Of `accepted`, events whose time no subscription of the customer bills. For example, there is none yet, or the call was before the day it started, or after it ended. |
 | `errors` | Rows Hardcount refused and did not keep: a call with no `user` or no `id`, or a record that is not valid. |
@@ -850,7 +851,7 @@ way as the counts above:
   charged.
 - `outside_open_period`: before the day the subscription started, after it
   ended, or in a period whose invoice is already built. For a customer created after the calls, this is the usual case.
-  Bill it with a one-off invoice if it should be charged.
+  To charge for it, see [late usage](../concepts/usage-events.md#late-usage).
 
 The invoice is the final answer. Events whose meter still does not exist
 stay held, counted in `still_held`.

@@ -16,7 +16,7 @@ dashboard's live mode or with a live key.
   ([first invoice](../first-invoice.md#before-you-start)).
 - A test customer, with its Hardcount ID (`hc_cus_…`) in `CUSTOMER_ID`
   for step 3. The [first invoice page](../first-invoice.md#steps) creates
-  one in its step 3.
+  one in its step 2.
 - A Stripe account, in test mode.
 - An address Stripe can reach. Stripe sends its webhooks (messages about
   payments) to Hardcount over the internet. It cannot reach your own

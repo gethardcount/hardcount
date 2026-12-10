@@ -8,6 +8,13 @@
 <p align="center"><strong>Prepaid credit for AI usage, checked by your gateway, on your own servers.</strong></p>
 
 <p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="https://gethardcount.com/docs/">Docs</a> ·
+  <a href="docs/comparison.md">How it compares</a> ·
+  <a href="https://github.com/gethardcount/hardcount/discussions">Discussions</a>
+</p>
+
+<p align="center">
   <a href="https://github.com/gethardcount/hardcount/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/gethardcount/hardcount/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://go.dev"><img alt="Go" src="https://img.shields.io/badge/Go-1.27-00ADD8?logo=go"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-MIT-green"></a>
@@ -28,7 +35,7 @@ From the [demo](#quick-start), in test mode: a customer bought $50.00 of credit 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-invoice-dark.png">
-  <img alt="Invoice HC-000002 in the dashboard, from Example AI Ltd to ACME Corp: input, output and cache_read lines for claude-sonnet-4.5 and input and output lines for claude-haiku-4.5, priced per 1M tokens. Subtotal $5.73, credits applied $5.73, amount due $0.00." src="docs/assets/readme-invoice-light.png" width="100%">
+  <img alt="The lines of the demo invoice in the dashboard: input, output and cache_read tokens for claude-sonnet-4.5, and input and output tokens for claude-haiku-4.5, each priced per 1M tokens, marked canceled mid-period and paid from prepaid credit. Subtotal $5.73, credits applied -$5.73, amount due $0.00. Under them: Paid from prepaid credit. Any tax was charged when the credit was bought." src="docs/assets/readme-invoice-light.png" width="100%">
 </picture>
 
 ---
@@ -47,7 +54,7 @@ cd hardcount/deploy/compose
 ./quickstart.sh
 ```
 
-**You see:** "Hardcount is running.", then your dashboard address, email, password and a test API key. The password is shown only once; the script also saves all four in `deploy/compose/quickstart-credentials.json`.
+**You see:** "Hardcount is running.", then your dashboard address, email, password and a test API key. The password is shown only once; the script also saves the email, password and test key, and a live key, in `deploy/compose/quickstart-credentials.json`.
 
 Open `http://localhost:8080` and sign in. Hardcount opens in test mode, and it is empty.
 
@@ -57,7 +64,7 @@ Open `http://localhost:8080` and sign in. Hardcount opens in test mode, and it i
 ./quickstart.sh demo
 ```
 
-The demo sets up AI token prices, creates a customer and sells them $50.00 of prepaid credit. It sends token usage the way a LiteLLM proxy would, and shows the credit left as your gateway reads it, the invoice so far and the margin report shown above. Then it ends the test customer's plan, so Hardcount issues the invoice now and pays it from the credit.
+The demo sets up AI token prices, creates a customer and sells them $50.00 of prepaid credit. It sends token usage the way a LiteLLM proxy would, and shows the credit left as your gateway reads it, the invoice so far and the margin report. Then it ends the test customer's plan, so Hardcount issues the invoice now and pays it from the credit.
 
 **You see:** ten steps, each ending in a green ✓, then links to the invoice and the customer. [Each demo step, and where to click](docs/quick-start.md)
 
@@ -72,21 +79,57 @@ The demo sets up AI token prices, creates a customer and sells them $50.00 of pr
 ## How it works
 
 ```mermaid
-flowchart LR
-    T["Top-up<br/>the customer pays by card"] -->|"credit"| B["Hardcount<br/>prices usage,<br/>keeps the balance"]
-    A["Your gateway<br/>or LiteLLM"] -->|"usage events"| B
-    B -->|"what is left"| A
-    B -->|"period ends"| C["Invoice + PDF<br/>paid from credit"]
-    C -.->|"credit does not cover it"| D["Taken from the<br/>next top-up"]
+%%{init: {"sequence": {"mirrorActors": false}}}%%
+sequenceDiagram
+    participant C as Your customer
+    participant H as Hardcount
+    participant G as Your gateway<br/>or LiteLLM
+    C->>H: Buys credit by card
+    Note over H: Credit: $50.00
+    G->>H: Credit left?
+    H-->>G: Yes: serve the call
+    G->>H: Tokens used
+    Note over H: Prices the tokens:<br/>the credit left goes down
+    G->>H: Credit left?
+    H-->>G: No: refuse the call
+    C->>H: Buys more credit
+    Note over H: Each month: an invoice and PDF,<br/>paid from the credit
 ```
+
+A customer can go a little past zero: usually a few seconds of usage before the gateway refuses them ([how far](docs/stop-usage-when-credit-runs-out.md#how-far-past-zero-a-customer-can-go)). They go further when their **Stop when credit runs out** switch is off, or when your gateway does not ask. No card is charged for that usage. Their next credit purchase pays it first.
 
 You sell a customer credit with a top-up: an invoice for credit that they pay by card on its page, or that you charge to their saved card. Customers can also buy credit on their own credit page, once you turn that on. The credit arrives with the payment. [Sell prepaid credit, step by step](docs/guides/sell-prepaid-credit.md)
 
-Your gateway tells Hardcount what each customer used. Once the customer and its prices exist, one usage event looks like this:
+**With LiteLLM, you write no code.** LiteLLM's own callback sends each call's usage to Hardcount, and one plugin file asks Hardcount before each call and refuses a customer whose credit has run out. Each call names the customer in its `user` field. [Connect LiteLLM, step by step](docs/integrations/litellm.md)
+
+**With any other gateway, make two calls,** with a usage-only key. Before a call, ask whether to serve the customer:
+
+```bash
+curl -s -G http://localhost:8080/v1/gate --data-urlencode "external_customer_id=acme" \
+  -H "Authorization: Bearer $HARDCOUNT_INGEST_KEY"
+```
+
+```json
+{
+  "serve": true,
+  "reason": "credit_left",
+  "external_customer_id": "acme",
+  "currency": "USD",
+  "estimated_remaining_cents": 5000,
+  "past_zero_cents": 0,
+  "computed_at": "2026-12-10T20:26:40.132635837Z",
+  "age_seconds": 0,
+  "ask_again_seconds": 4
+}
+```
+
+Serve the call when `serve` is true, and keep the answer for `ask_again_seconds`. [Stop usage when credit runs out](docs/stop-usage-when-credit-runs-out.md)
+
+After the call, send what it used. Once the customer and its prices exist, one usage event looks like this:
 
 ```bash
 curl -X POST http://localhost:8080/v1/usage-events \
-  -H "Authorization: Bearer $HARDCOUNT_KEY" \
+  -H "Authorization: Bearer $HARDCOUNT_INGEST_KEY" \
   -H "Content-Type: application/json" \
   -d '{"event_name": "tokens",
        "external_customer_id": "acme",
@@ -95,7 +138,7 @@ curl -X POST http://localhost:8080/v1/usage-events \
        "idempotency_key": "req-42:input"}'
 ```
 
-`external_customer_id` is your own ID for the customer. The `dimensions` pick the price: here, Sonnet 4.5 input tokens. If you send the same `idempotency_key` again, Hardcount counts the event once. Already run a [LiteLLM](docs/integrations/litellm.md) proxy? It sends these events for you, and a plugin refuses a customer whose credit has run out. [Your first invoice, step by step](docs/first-invoice.md)
+`external_customer_id` is your own ID for the customer. The `dimensions` pick the price: here, Sonnet 4.5 input tokens. If you send the same `idempotency_key` again, Hardcount counts the event once. [Your first invoice, step by step](docs/first-invoice.md)
 
 ---
 
@@ -150,7 +193,7 @@ Stripe still charges its normal card fee, and Stripe Tax's fee if you use it. Ev
 - **Pricing:** a price per token for each model and token type, on one meter, and ready-made price lists for Anthropic and OpenAI at your markup. [AI pricing](docs/ai-pricing.md)
 - **Selling credit:** top-ups paid by card, and a credit page where customers see what they have left and buy more. Your gateway asks Hardcount's gate (`GET /v1/gate`) before each call; a LiteLLM plugin does it for you. [Sell prepaid credit](docs/guides/sell-prepaid-credit.md) · [Stop usage when credit runs out](docs/stop-usage-when-credit-runs-out.md)
 - **Billing you can trust:** Hardcount never bills the same period twice, because the database refuses a second invoice for it. Every usage line on an invoice links to the events behind it. [How Hardcount keeps a bill right](docs/ENGINEERING.md)
-- **Getting paid:** cards through Stripe. When the bank declines a charge to the saved card for an invoice you made, the customer gets an email, once email is set up. For money a customer sends another way, such as a bank transfer, you record the payment on a top-up.
+- **Getting paid:** cards through Stripe. When the bank declines a charge to the saved card for an invoice you made, the customer gets an email, once email is set up. For money a customer sends another way, such as a bank transfer, you record the payment on a top-up or on an invoice you made.
 - **Running it:** one Go program with its background jobs inside, Postgres and Redis. No telemetry and no licence check. [Self-host](docs/self-host.md)
 
 Every feature: [What Hardcount does](docs/features.md).

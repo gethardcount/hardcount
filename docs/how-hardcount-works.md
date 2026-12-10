@@ -62,9 +62,9 @@ usage and never refuses it
    happens 1 to 2 hours after the period ends. Hardcount waits an hour so that
    usage arriving a little late is still billed, and its billing run is
    hourly (every 5 minutes when `APP_ENV` is `local` or not set). The
-   invoice has a line for each price that has usage; tax is added to the
-   total. A period with no usage makes no invoice. It is finalized at once: issued, and no longer a
-   draft. It stays a draft only while tax cannot be worked out yet.
+   invoice has a line for each price that has usage, and no tax: any tax
+   was charged when the credit was bought. A period with no usage makes
+   no invoice. It is finalized at once: issued, and no longer a draft.
    Hardcount tells your app with an `invoice.finalized`
    [webhook](webhooks.md).
 

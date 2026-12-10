@@ -141,7 +141,7 @@ variable into the JSON for you.
 
    Send usage only for a customer Hardcount knows, such as the one from
    step 2. For a customer it does not know, 4a answers with an error, and
-   4b holds the events until the customer exists.
+   4b holds the events until you create the customer and release them.
 
    **4a. Send the events yourself.** `event_name` says which meter
    the event is for: the Tokens meter adds up `tokens`. `dimensions` are labels: the
