@@ -21,7 +21,7 @@ original text.
 
 ### Changed
 
-- **Hardcount builds with Go 1.27.5 (2026-12-08) and golang.org/x/net v0.64.0.** They fix six security advisories in `net/http`, `mime/multipart` and `encoding/json`. To build from source, you need Go 1.27.5 or newer. The go command downloads it, unless `GOTOOLCHAIN=local` is set, as in the `golang` images. Published images get the fixes in the next release.
+- **Hardcount builds with Go 1.27.5 (2026-12-08) and golang.org/x/net v0.64.0.** They fix six security advisories in `net/http`, `mime/multipart` and `encoding/json`. To build from source, you need Go 1.27.5 or newer. The go command downloads it, unless `GOTOOLCHAIN=local` is set, as in the `golang` images. Published images get the fixes in the next release. ([#2063](https://github.com/gethardcount/hardcount/pull/2063))
 
 ### Fixed
 
