@@ -35,7 +35,8 @@ second or so that a charge takes, the invoice shows "Confirming payment"
 
 While the invoice is `unknown`, Hardcount refuses a credit note, a second
 charge and **Pay** on the hosted invoice page. A void or an offline payment
-is refused while a charge holds the invoice, and allowed once none does.
+is refused while a charge holds the invoice, and allowed once none does,
+except on an unpaid top-up, which waits for Stripe's answer.
 
 Where a charge stops decides what it leaves:
 
@@ -174,6 +175,7 @@ it again. Hardcount refuses to charge an invoice whose payment is `unknown`
    - Both are allowed once no charge holds the invoice, 5 minutes after the
      charge began. Until then they are refused with "A charge on this
      invoice is being confirmed with Stripe"; try again a few minutes later.
+   - An unpaid top-up allows neither: it waits for Stripe's answer.
    - Neither moves money. If Stripe took the payment after all, it does not
      pay the invoice: it is flagged for you to refund in Stripe,
      `payment.received_on_voided_invoice` after a void,

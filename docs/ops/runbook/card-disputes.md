@@ -119,7 +119,7 @@ The status tells you where the dispute is:
      and the credit taken back. When the bank returned more than the
      payment had left, an earlier refund already gave the rest back, and
      the notice says how much the customer has been paid twice: bill them
-     again or accept the loss. It is critical while the note is not written
+     again or record the loss in your own books. It is critical while the note is not written
      yet. That happens when Hardcount could not read the customer's usage
      not invoiced yet as the loss arrived (the log line `lost dispute on a
      top-up recorded without its credit note`). Until it is written, commit
