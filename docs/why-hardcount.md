@@ -10,8 +10,8 @@ Hardcount does, and the source. Where another project is ahead,
 1. **Stripe Billing takes a cut, and can't price by model on one meter.**
    Its pay-as-you-go plan charges 0.7% of billing volume
    ([Stripe pricing](https://stripe.com/billing/pricing), checked
-   2026-12-10). Its basic usage billing has no dimensional pricing, so a
-   different rate per model and token type needs a meter for each. For
+   2026-12-10). Its basic usage billing has no dimensional pricing: one
+   meter cannot apply a different rate to each model and token type. For
    that, Stripe points you to Metronome, its main usage-billing product
    ([Stripe's comparison](https://docs.stripe.com/billing/subscriptions/usage-based/compare-metronome)).
    **Hardcount instead:** does the billing itself and asks Stripe only to charge
@@ -49,7 +49,7 @@ Hardcount does, and the source. Where another project is ahead,
 5. **They are heavy to run yourself.** Flexprice's default setup runs nine
    services, including Kafka and ClickHouse
    ([docker-compose.yml](https://github.com/flexprice/flexprice/blob/772958f48365ec9b78c48903fc38d6bbfab69614/docker-compose.yml#L1-L253)).
-   OpenMeter's runs twelve ([service counts](comparison.md)).
+   OpenMeter's runs eleven ([service counts](comparison.md)).
    Both were checked 2026-12-10.
    **Hardcount instead:** one server program plus Postgres and Redis, with a web
    dashboard.
