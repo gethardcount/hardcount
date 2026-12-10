@@ -1,113 +1,129 @@
 # How Hardcount compares
 
-This page compares Hardcount with four open-source billing engines: Lago, OpenMeter, Flexprice and Kill Bill. Each cell comes from that project's own source or docs, linked under the table. Cells marked ¹ and "None found" are our reading, not the project's own words.
+This page is for you if you run LiteLLM and want to sell your customers prepaid credit for AI usage. It compares six ways to do that: Hardcount, LiteLLM on its own, three open-source billing engines (Flexprice, Lago and OpenMeter), and Stripe's token billing, which runs through Metronome, Stripe's usage-billing product.
 
-**Checked on 2026-10-12.** Projects change. Re-check any cell you plan to rely on.
+Hardcount is pre-1.0 and has no production users yet. Weigh everything below with that in mind. Of the others, OpenMeter calls its releases beta, though its metering engine "has run in production for years". Stripe's token billing is in public preview.
 
-**Re-checked on 2026-10-23:** the licence, prepaid-credit, webhook, tenant-isolation and payment-provider cells changed that day. They were read in OpenMeter [`f04b561f`](https://github.com/openmeterio/openmeter/tree/f04b561f8dd2dafd1e77a02fb4258fab0edbef8f), Flexprice [`1c23b81`](https://github.com/flexprice/flexprice/tree/1c23b81dabe900e86c0694da10598ecd6f8d3521) and lago-api [`2e52dfc`](https://github.com/getlago/lago-api/tree/2e52dfc13ad00a2d108a6ab964263dbe24b6bb77), all from 2026-10-22. Other cells are from the commits linked under [Sources](#sources).
+**Checked on 2026-12-10.** Each cell comes from the vendor's own page or repository file, read that day and linked under [Sources](#sources). Repository links are pinned to the commit we read. A cell marked ¹ is our reading, not the vendor's own words. Products change: check again any cell you plan to rely on.
 
-Hardcount is pre-1.0 and has no production users yet. The other four are in production use at other companies. Weigh everything below with that in mind.
+## Which to pick
 
-## In short
-
-**Where Hardcount differs in your favour**
-
-- One MIT licence, and every feature is in it.
-- On most API requests, Postgres row-level security keeps accounts apart, on top of application code. The rest, such as background jobs, sign-in and reading an account's Stripe keys, filter by account in application code ([full list](architecture.md#design-rules)).
-- Webhooks are signed, with a timestamp, without running another service.
-- The throughput figure comes with its hardware and method.
-
-**Where another project is ahead**
-
-- Payment providers: Hardcount supports Stripe cards only. Through Stripe, Lago also takes bank debits such as SEPA, ACH and BACS. OpenMeter's Stripe invoices offer the methods turned on in the Stripe account.
-- SDKs: Hardcount has none.
-- Invoice preview: Hardcount's leaves out tax and credits.
-- Fewest services to run: Kill Bill's Compose file has three.
-- Previewing a plan change: Flexprice and Kill Bill both do it, and Lago does with a premium licence.
+- **Your customers buy credit by card through Stripe, see it on a page, and are refused at zero, on your own servers without a paid licence:** Hardcount. It is the youngest here, and a customer can go a few seconds past zero.
+- **You take payment some other way and need only a spending cap per customer:** LiteLLM alone. Its budgets refuse a request over the cap.
+- **You need automatic top-up:** Flexprice, Stripe's token billing, Autumn or Credyt, or Lago with a premium licence. For Flexprice, read its Licence row first.
+- **You need a monthly fee, tiered prices or more than one plan per customer:** see [who does what Hardcount does not](#what-hardcount-does-not-do-and-who-does).
+- **You want nothing new to run beside LiteLLM:** a hosted service. That is Stripe's token billing, Autumn, Credyt, or a paid cloud plan of Flexprice, Lago or OpenMeter. With Stripe's token billing, your code sends the usage and cuts customers off.
+- **You already run Kong Gateway:** OpenMeter. Kong sells a hosted OpenMeter, and plugins that meter and block requests.
+- **You would replace LiteLLM to get credit, top-up and the stop in one program:** new-api ([below](#if-you-would-rather-change-gateway)).
 
 ## The comparison
 
-| | Hardcount | Lago | OpenMeter | Flexprice | Kill Bill |
-|---|---|---|---|---|---|
-| **Licence** | MIT, one edition | AGPL-3.0. A licence key unlocks premium features. | Apache-2.0. No operator UI in the open-source distribution. | AGPL-3.0 at the root. Every service, from event ingest to invoices and wallets, is in `internal/ee`. That code's licence allows production use only with a Flexprice Enterprise licence. The README calls 99% of the code AGPL. | Apache-2.0. A commercial plugin, Aviate, adds raw-event metering (aggregation), wallets and coupons. The open-source core bills usage you have already added up. |
-| **Services in the Compose file** | 5, including a front proxy that the others' files do not have | 8, one of them a one-off migration step | 11, described as "not a production topology" | 9 by default, plus a separate dashboard | 3 |
-| **Price by model × token type on one meter** | Yes: a plan's prices match on event dimensions | Yes: charge filters on a billable metric | One filtered feature per combination¹ | A meter filters events by property, and a price references one meter. No per-dimension rate found. | No dimensions on usage; one unit per combination¹ |
-| **Prepaid credits** | Yes. A prepaid commit is sold on a top-up, and its credit is added when the top-up is paid. | Wallets are free. Recurring top-ups and real-time balance need a premium licence. | Usage grants on entitlements. Monetary credits sit behind a config flag that defaults to off; the quickstart config turns it on. | Wallets with prepaid and promotional credits, auto top-up, expiry and a real-time balance. The wallet service is in `internal/ee` (enterprise licence). | Account credits. Wallets are in Aviate. |
-| **Outbound webhooks** | HMAC over timestamp and body; 6 attempts over about 26 hours 36 minutes | JWT (default) or HMAC, no timestamp signed; 3 attempts | Delivered through Svix, a separate service | Self-hosted default: unsigned, sent to one endpoint per tenant set in `config.yaml`, with no API to add one. Retries: up to 3 with backoff, a job every 2 minutes for stale deliveries (up to 5 attempts), and a manual retry route. With Svix enabled: signed. | Unsigned; retries at 15m, 30m, 2h, 12h, 1d |
-| **Tenant isolation** | Postgres row-level security on most API requests, plus application code. Background jobs, sign-in, public links and a few other paths: application code ([list](architecture.md#design-rules)). | Application code | Application code; one static namespace in the open-source server | Application code | Application code |
-| **Payment providers** | Stripe, cards only | Stripe, GoCardless, Cashfree, Adyen, Flutterwave, Moneyhash. Through Stripe: card, SEPA, ACH and BACS debit, Link, Boleto, crypto and bank transfer. | Stripe, through Stripe Invoicing, with the methods turned on in the Stripe account; or your own invoicing integration | Stripe, Razorpay, Nomod, Moyasar, Paddle, Whop, Chargebee | Plugins for Adyen, Braintree, Qualpay, Stripe, Hyperswitch |
-| **SDKs** | None | 8 listed; the Java and C# repos are archived | JavaScript, Python, Go, all pre-release | Go, Python, TypeScript | Java, PHP, Python, Ruby, Node, Go |
-| **Published throughput** | An ingest benchmark, published with its hardware and method | 10K events/s on one Postgres, 1 to 3M with ClickHouse and Kafka; configuration named, no hardware sizing or method | "Meter millions of events per second"; no hardware or method | "40k+ events processed per second"; no hardware or method | None found |
-| **Invoice preview** | Free. Subtotal only: no tax or credits. | Needs a premium licence. Covers tax, credits and plan changes. | An invoice-simulate endpoint | Preview routes, including subscription changes | Dry run, including subscription changes |
+| | Hardcount | LiteLLM alone | Flexprice | Lago | OpenMeter | Stripe's token billing, through Metronome |
+|---|---|---|---|---|---|---|
+| **Your price per model and token type, as a markup over provider cost** | Each model and token type has its own price: the provider's list price plus your markup. You can change any price by hand. | A cost per token for each model, which you can override. You can add a margin, as a percentage or a fixed amount, for one provider or for all. | Override the base rates "per provider, model, or customer, and apply markup when you resell". | Charge filters give each model and token type its own price. Lago's Agent SDK prices by markup: 1.2 is +20%. | Its LLM cost database gives per-token costs. A unit conversion can multiply by a factor ("Cost + 20% margin": 1.2). Used together, a price follows cost plus margin¹. | Rates per model and token type at your markup. |
+| **Ready-made price lists** | Anthropic and OpenAI, built in. Newer lists come with Hardcount upgrades. | A model cost map with pricing for 100+ models. | A public model pricing repository, "refreshed daily". | Lago's Agent SDK reads OpenRouter's public model list and the AWS Bedrock Price List API. | An LLM cost database, synced from several sources, with your own overrides. | Stripe syncs prices for OpenAI, Anthropic and Google models. |
+| **When credit bought by card lands** | When the top-up is paid. | LiteLLM sells no credit: "Your product sets the prices, the credit balances, and the plans. Your billing system collects the payment." | "Credits become available only after the invoice is paid." | When the payment's status is `succeeded`. | As soon as the credit is granted, which can be before payment¹. `on_creation` is the only availability its API allows. | "…credits are only granted once payment is confirmed successful." |
+| **A page where the customer buys credit and sees the balance** | Yes: the credit page, once you set a minimum purchase. | No. | A hosted customer portal shows balances and takes top-ups. Their pricing page puts it outside the free Open Source edition. | The customer portal shows the balance and takes top-ups. | None found¹. | An embeddable dashboard shows credit balances. The purchase starts "in your system". |
+| **Tax on the purchase** | Yes, with your own rates or Stripe Tax. Usage paid from the credit is not taxed again. | No. | Every invoice takes your tax rate, and an invoiced purchase raises an invoice. No page says whether that invoice carries tax¹. Stripe Tax is not in Open Source. | No: "Taxes do not apply to credit purchases, which are considered as advance payments." | Stripe Tax on its invoices, through its Stripe app. A grant funded by an invoice would carry it¹. | Stripe Tax on the invoices Metronome creates in Stripe, once Metronome support turns it on. A credit purchase is such an invoice¹. |
+| **What reads the usage** | Usage events from your gateway. The LiteLLM plugin sends one per call. | LiteLLM itself: it records the cost of each request. | Events sent to its API, from an SDK or from a collector program you run. | Events sent to its API or SDKs. | Events sent to its API. On Kong Gateway, Kong's plugin meters each request. | Usage events you send to Metronome. |
+| **The stop at zero** | Before each call, your gateway asks Hardcount's gate (`GET /v1/gate`) and refuses the customer when told to. Hardcount records all usage. Only the gateway refuses calls. | A budget per key, team, user or customer refuses requests over it. It is a cap you set, not credit the customer bought. | Their docs describe Flexprice blocking a LiteLLM key, or zeroing its budget, through LiteLLM's management API. It acts on alerts, which are not in Open Source. | Yours to build: they say to use balance alerts "and your application's access controls". | Your app asks whether the customer still has access (`hasAccess`). Kong's Enterprise plugin blocks at a usage limit. Their pages disagree on whether it blocks at zero credit. | Yours to build: "your system should cut them off". |
+| **Whether the balance is live** | Nearly: in 40 tries, a customer was refused 1 to 7 seconds after their credit ran out. With 1,000,000 usage events in a billing period, it can take about 29 seconds. | Yes: budget checks read a live counter in Redis, and set aside a request's estimated cost before sending it. The database copy is written every 60 seconds in the production setup it recommends. | Yes, with the real-time balance, which their pricing page puts outside Open Source. | Typically under a second after an event is counted, with a premium licence. Without one, the balance changes when an invoice is finalized. | For entitlements, "…the current values are always real time." | Yes: customers "watch their credit balance decrease in real time". |
+| **A LiteLLM integration** | A plugin in Hardcount's repository: it sends usage and asks the gate. | It is LiteLLM. | Their docs describe three setups: an SDK callback, a proxy callback and a custom logger. We found none of them as code, in their repositories or LiteLLM's¹. | LiteLLM ships a Lago callback. | LiteLLM ships an OpenMeter callback. | None found¹. |
+| **Services in the Compose file** | 5: Postgres, Redis, the API, the dashboard and a front proxy. | 2 by default, LiteLLM and Postgres. Prometheus is optional. | 9 by default, 11 in all. | 8, one of them a one-off migration step. | 11. Their README: "not a production topology". | Hosted only. |
+| **Stores** | Postgres and Redis. | Postgres. Redis once you run more than one proxy. | Postgres, Kafka, ClickHouse and Redis, with Temporal for jobs. | Postgres and Redis. | Postgres, Kafka, ClickHouse and Redis, with Svix for webhooks. | Hosted only. |
+| **Licence** | MIT. | MIT, except `litellm/enterprise/`, which has its own licence. | AGPLv3 for 99% of the code, says the README. Yet the code that does the billing (events, wallets, invoices, subscriptions, the customer portal) is in `internal/ee`, whose licence allows production use only with an Enterprise licence. Their pages disagree. | AGPL-3.0. | Apache-2.0. | A hosted service. |
+| **Behind a paid edition** | Nothing: there is no paid edition. | Enterprise: budgets per model, and more than 5 customer organizations. Customer budgets set by `user` are marked legacy, and are free. | Outside Open Source, per their pricing page: the customer portal, the real-time balance, alerts and budgets, price overrides, commitments, entitlements, Stripe Tax and payment retries. | Premium, on Lago Cloud or Self-Hosted Premium: the live balance, automatic top-ups, balance alerts and invoice previews. | Nothing in its repository. Kong's metering and blocking plugins are Enterprise only, and Metering & Billing is a separate purchase. | Not applicable. |
+| **Fee** | None. Stripe charges its card fee, and Stripe Tax its own fee if you use it. | Open source: free. Enterprise: "Talk to sales". | Open Source: free, but see Licence. Paid plans: Launch, $99/month. Growth, from $500/month plus 0.40% of billing. Scale, custom. | Self-hosted: free. Lago Cloud Launch: 0.7% of billings after the first $100,000, and $20 per million events after the first 5 million. Scale: $12,000 a year at least. | Self-hosted: free. For Kong's hosted form, their pages disagree: "Contact Sales", or $20 per million events and 0.4% of billing volume. | Metronome's Starter plan: 0.8% of billing volume and $0.04 per 1,000 events. Stripe's card fee applies too¹. |
 
-¹ Our reading of the project's schema or API spec. No sentence in its docs states it.
+¹ Our reading of the vendor's pages or repository: none of them says it. "None found" means our search of the vendor's pages and repository found nothing.
 
-"None found" means a search of the project's source and docs found nothing. The project has not said so itself.
+## Not in the table
 
-**Lago on scale.** Lago's docs send everything under 10,000 events a second to its REST API, and recommend Kafka only above that ([source](https://getlago.com/docs/guide/events/ingesting-usage), checked 2026-10-14).
+Two more options, both hosted only. The table leaves them out to stay short.
 
-**Fresh installs.** Users of these projects have reported a fresh install failing before the first invoice, often at sign-up, for example [lago#514](https://github.com/getlago/lago/issues/514), [lago#368](https://github.com/getlago/lago/issues/368) and [flexprice#819](https://github.com/flexprice/flexprice/issues/819) (open on 2026-10-23).
+- **Autumn** "sits between your app and Stripe". We found no self-hosted edition¹, and its GitHub repository answers 404. It is free up to 25K of monthly billing volume, then from $375/month, and "Stripe fees (0.7% and 2.9% + 30¢) still apply". It has automatic top-up.
+- **Credyt** is "cloud-hosted and fully managed". It charges $1 per wallet that records a transaction in the month, with the first 10 free, and $2 per million events after the first million. It has automatic top-up through Stripe. By default a wallet can go negative. Wallet controls you turn on block usage at zero.
+
+## If you would rather change gateway
+
+These replace LiteLLM rather than sit next to it.
+
+- **new-api** (AGPLv3, with an added term to keep its attribution notice) is a gateway with its own wallet. Customers top up by the methods its admin turns on, such as Stripe, Alipay or WeChat Pay. The balance rises once the payment provider confirms. In "Wallet Only" mode, "a request fails if the balance is insufficient".
+- **LLM Gateway** (AGPLv3, with an `ee/` directory under a commercial licence) is free to host yourself. Its hosted service adds 5% to credit purchases, plus 1.5% for cards from outside the US. Its Payments SDK, which gives each of your customers a wallet and charges your markup, is in a preview you must ask for.
+- **OpenRouter** is hosted. Its terms forbid using it "for purposes of reselling API access to Models". Elsewhere they cover "your customers", "to the extent you incorporate the Service into your own products and services". Read them before you resell through it. It adds 5.5% to credit purchases on its Standard plan.
+
+## What Hardcount does not do, and who does
+
+**Automatic top-up** is the gap most likely to matter. Flexprice, Stripe's token billing, Autumn and Credyt all have it. Lago has it with a premium licence. With Hardcount, your own code tops up when its low-credit webhook arrives ([how](guides/sell-prepaid-credit.md#automatic-top-up-with-your-own-code)).
+
+| Hardcount does not do | Who does |
+|---|---|
+| A recurring fee, such as a monthly plan price | Flexprice, Lago, OpenMeter, Stripe's token billing |
+| Usage charged to a card after the period | Lago; OpenMeter, through its Stripe app; Stripe's token billing |
+| Retries of a failed payment | Stripe's token billing; Lago, as a premium add-on; Flexprice, in its paid plans |
+| Tiered or volume prices | Lago, OpenMeter, Stripe's token billing |
+| More than one plan per customer | Lago |
+| Payment methods other than cards through Stripe | Lago, which also connects Adyen and GoCardless; OpenMeter, through Stripe; new-api |
+| Automatic top-up | Flexprice, Stripe's token billing, Autumn, Credyt; Lago, with a premium licence |
+| SDKs | Flexprice, Lago, OpenMeter |
 
 ## Sources
 
-Links to other projects are pinned to the commit that was read.
+All checked on 2026-12-10.
 
 **Hardcount**
 
-- Licence: [`LICENSE`](../LICENSE). Services: [`deploy/compose/docker-compose.yml`](../deploy/compose/docker-compose.yml).
-- Pricing by dimension: [AI pricing](ai-pricing.md#how-hardcount-picks-the-price-for-an-event). Prepaid commits: [ADR-078](adr/078-prepaid-commits-phase-1.md).
-- Webhooks: [`webhooks.md`](webhooks.md). Throughput: [`benchmarks/sustained-throughput.md`](benchmarks/sustained-throughput.md).
-- Invoice preview: [The Hardcount API](api-surface.md#invoices-and-billing). Card-only checkout: [`internal/paymentmethods/stripe_adapter.go`](../internal/paymentmethods/stripe_adapter.go).
-- Tenant isolation, and what runs outside row-level security: [Architecture](architecture.md#design-rules).
+- Prices and price lists: [Ready-made recipes](ai-pricing.md#ready-made-recipes). Tax: [Tax on prepaid credit](ai-pricing.md#tax-on-prepaid-credit).
+- Credit and its page: [Sell prepaid credit](guides/sell-prepaid-credit.md#let-customers-buy-from-their-cost-link).
+- The gate and how live it is: [Stop usage when credit runs out](stop-usage-when-credit-runs-out.md#how-far-past-zero-a-customer-can-go). Plugin: [LiteLLM integration](integrations/litellm.md).
+- Services: [`deploy/compose/docker-compose.yml`](../deploy/compose/docker-compose.yml). Licence: [`LICENSE`](../LICENSE).
 
-**Lago**
+**LiteLLM** (repository at [`ef04722`](https://github.com/BerriAI/litellm/tree/ef04722c608c9bd9f29af827d4fec77608bd251d))
 
-- Licence and premium list: [`LICENSE`](https://github.com/getlago/lago/blob/052739102beaf9cb81288b4136060fe463ce398d/LICENSE), [`organization.rb`](https://github.com/getlago/lago-api/blob/4c4f02df9a6dba69fb28e22c67f70338656af0b9/app/models/organization.rb#L141-L172), [`license.rb`](https://github.com/getlago/lago-api/blob/4c4f02df9a6dba69fb28e22c67f70338656af0b9/lib/lago_utils/lago_utils/license.rb#L10-L21).
-- Services: [`docker-compose.yml`](https://github.com/getlago/lago/blob/052739102beaf9cb81288b4136060fe463ce398d/docker-compose.yml#L89-L347).
-- Charge filters: [docs](https://getlago.com/docs/guide/plans/charges/charges-with-filters).
-- Wallets: [docs](https://getlago.com/docs/guide/wallet-and-prepaid-credits/overview), [top-up rule gate](https://github.com/getlago/lago-api/blob/4c4f02df9a6dba69fb28e22c67f70338656af0b9/app/services/wallets/recurring_transaction_rules/create_service.rb#L16).
-- Webhooks: [signing](https://github.com/getlago/lago-api/blob/4c4f02df9a6dba69fb28e22c67f70338656af0b9/app/models/webhook.rb#L57-L86), [attempts](https://github.com/getlago/lago-api/blob/4c4f02df9a6dba69fb28e22c67f70338656af0b9/app/services/webhooks/send_http_service.rb#L61-L63).
-- Tenant scoping: [`base_controller.rb`](https://github.com/getlago/lago-api/blob/4c4f02df9a6dba69fb28e22c67f70338656af0b9/app/controllers/api/base_controller.rb#L32-L40).
-- Providers: [`customer.rb`](https://github.com/getlago/lago-api/blob/4c4f02df9a6dba69fb28e22c67f70338656af0b9/app/models/customer.rb#L137). SDKs: [docs](https://getlago.com/docs/developers#sdks-and-clients).
-- Stripe payment methods (2026-10-23): [`stripe_customer.rb`](https://github.com/getlago/lago-api/blob/2e52dfc13ad00a2d108a6ab964263dbe24b6bb77/app/models/payment_provider_customers/stripe_customer.rb#L5-L7).
-- Throughput: [docs](https://getlago.com/docs/guide/events/usage-performances). Preview: [gate](https://github.com/getlago/lago-api/blob/4c4f02df9a6dba69fb28e22c67f70338656af0b9/app/services/invoices/preview_service.rb#L19-L22), [tax and credits](https://github.com/getlago/lago-api/blob/4c4f02df9a6dba69fb28e22c67f70338656af0b9/app/services/invoices/preview_service.rb#L291-L321), [plan change](https://github.com/getlago/lago-api/blob/4c4f02df9a6dba69fb28e22c67f70338656af0b9/app/services/invoices/preview/subscription_plan_change_service.rb).
+- Prices: [custom pricing](https://docs.litellm.ai/docs/proxy/custom_pricing), [margins](https://docs.litellm.ai/docs/proxy/provider_margins).
+- No credit sold, and what reads usage: [monetizing AI agents](https://docs.litellm.ai/blog/monetize-ai-agents).
+- Budgets, the live counter, and per-model budgets in Enterprise: [budgets](https://docs.litellm.ai/docs/proxy/users). Customer organizations: [customers](https://docs.litellm.ai/docs/proxy/customers).
+- Spend writes, Postgres and Redis: [production](https://docs.litellm.ai/docs/proxy/prod). Services: [`docker-compose.yml`](https://github.com/BerriAI/litellm/blob/ef04722c608c9bd9f29af827d4fec77608bd251d/litellm/deploy/compose/docker-compose.yml#L19-L90).
+- Licence: [`LICENSE`](https://github.com/BerriAI/litellm/blob/ef04722c608c9bd9f29af827d4fec77608bd251d/LICENSE#L1-L6). Fee: [pricing](https://litellm.ai/pricing).
+- Callbacks: [`lago.py`](https://github.com/BerriAI/litellm/blob/ef04722c608c9bd9f29af827d4fec77608bd251d/litellm/integrations/lago.py), [`openmeter.py`](https://github.com/BerriAI/litellm/blob/ef04722c608c9bd9f29af827d4fec77608bd251d/litellm/integrations/openmeter.py), [billing](https://docs.litellm.ai/docs/proxy/billing), [OpenMeter](https://docs.litellm.ai/docs/observability/openmeter). No Flexprice or Metronome path in its tree.
 
-**OpenMeter**
+**Flexprice** (repository at [`772958f`](https://github.com/flexprice/flexprice/tree/772958f48365ec9b78c48903fc38d6bbfab69614))
 
-- Licence: [`README.md`](https://github.com/openmeterio/openmeter/blob/e00163c4b8a0726198c95a9ccb158d38ea8c05b8/README.md#L233). UI: [`README.md`](https://github.com/openmeterio/openmeter/blob/e00163c4b8a0726198c95a9ccb158d38ea8c05b8/README.md#L40). Services, and "not a production topology": [`README.md`](https://github.com/openmeterio/openmeter/blob/e00163c4b8a0726198c95a9ccb158d38ea8c05b8/README.md#L193-L196), [`quickstart/docker-compose.yaml`](https://github.com/openmeterio/openmeter/blob/e00163c4b8a0726198c95a9ccb158d38ea8c05b8/quickstart/docker-compose.yaml#L8-L147).
-- Features and prices: [`features.tsp`](https://github.com/openmeterio/openmeter/blob/e00163c4b8a0726198c95a9ccb158d38ea8c05b8/api/spec/packages/legacy/src/productcatalog/features.tsp#L52-L73), [`price.tsp`](https://github.com/openmeterio/openmeter/blob/e00163c4b8a0726198c95a9ccb158d38ea8c05b8/api/spec/packages/aip/src/productcatalog/price.tsp#L17-L47).
-- Credits flag: [`credits.go`](https://github.com/openmeterio/openmeter/blob/e00163c4b8a0726198c95a9ccb158d38ea8c05b8/app/config/credits.go#L25-L26), [quickstart config](https://github.com/openmeterio/openmeter/blob/e00163c4b8a0726198c95a9ccb158d38ea8c05b8/quickstart/config.yaml#L33-L35). Entitlement grants: [`openapi.yaml`](https://github.com/openmeterio/openmeter/blob/e00163c4b8a0726198c95a9ccb158d38ea8c05b8/api/openapi.yaml#L4679).
-- Invoice simulate: [`openapi.yaml`](https://github.com/openmeterio/openmeter/blob/e00163c4b8a0726198c95a9ccb158d38ea8c05b8/api/openapi.yaml#L1606-L1615).
-- Collection: [docs](https://openmeter.io/docs/integrations/stripe/invoicing), [`invoice.go`](https://github.com/openmeterio/openmeter/blob/e00163c4b8a0726198c95a9ccb158d38ea8c05b8/openmeter/app/stripe/client/invoice.go#L19-L55).
-- Payment methods through the Stripe app (2026-10-23): [`appinvoice.go`](https://github.com/openmeterio/openmeter/blob/f04b561f8dd2dafd1e77a02fb4258fab0edbef8f/openmeter/app/stripe/appinvoice.go#L96-L104), [`invoice.go`](https://github.com/openmeterio/openmeter/blob/f04b561f8dd2dafd1e77a02fb4258fab0edbef8f/openmeter/app/stripe/client/invoice.go#L24-L52).
-- Webhooks: [`notification.go`](https://github.com/openmeterio/openmeter/blob/e00163c4b8a0726198c95a9ccb158d38ea8c05b8/app/common/notification.go#L125-L131), [docs](https://openmeter.io/docs/integrations/notifications/webhooks).
-- Namespace: [`main.go`](https://github.com/openmeterio/openmeter/blob/e00163c4b8a0726198c95a9ccb158d38ea8c05b8/cmd/server/main.go#L159). Apps: [`appbase.go`](https://github.com/openmeterio/openmeter/blob/e00163c4b8a0726198c95a9ccb158d38ea8c05b8/openmeter/app/appbase.go#L14-L16).
-- SDKs: [`README.md`](https://github.com/openmeterio/openmeter/blob/e00163c4b8a0726198c95a9ccb158d38ea8c05b8/README.md#L51). Throughput: [homepage](https://openmeter.io/).
+- Prices, price list, LiteLLM and the cutoff: [AI cost tracking](https://docs.flexprice.io/docs/ai-cost-tracking/overview), [ingesting AI usage](https://docs.flexprice.io/docs/ai-cost-tracking/ingesting-ai-usage).
+- Credit: [top-up](https://docs.flexprice.io/docs/wallet/top-up), [automatic top-up](https://docs.flexprice.io/docs/wallet/auto-top-up), [customer portal](https://docs.flexprice.io/docs/customers/customer-portal). Tax: [taxes](https://docs.flexprice.io/docs/product-catalogue/taxes/overview).
+- Editions, subscription plans and fees: [pricing](https://flexprice.io/pricing).
+- Services: [`docker-compose.yml`](https://github.com/flexprice/flexprice/blob/772958f48365ec9b78c48903fc38d6bbfab69614/docker-compose.yml#L1-L253).
+- Licence: [`README.md`](https://github.com/flexprice/flexprice/blob/772958f48365ec9b78c48903fc38d6bbfab69614/README.md#L195), [`internal/ee/LICENSE`](https://github.com/flexprice/flexprice/blob/772958f48365ec9b78c48903fc38d6bbfab69614/internal/ee/LICENSE#L1-L12), [`internal/ee/service`](https://github.com/flexprice/flexprice/tree/772958f48365ec9b78c48903fc38d6bbfab69614/internal/ee/service), [`internal/service`](https://github.com/flexprice/flexprice/tree/772958f48365ec9b78c48903fc38d6bbfab69614/internal/service).
+- No LiteLLM code, searched by path in [`python-sdk`](https://github.com/flexprice/python-sdk/tree/662f2470eb8d5695162adc3bbf4595aa9fb117cd), [`flexprice-adapters`](https://github.com/flexprice/flexprice-adapters/tree/613dccdcb2eafc3e32ca930f784525e0fa8a79df), [`bento-collector`](https://github.com/flexprice/bento-collector/tree/376845d7e98a2b2ad14b24df7d1161cfcce1756c) and the repository above.
 
-**Flexprice**
+**Lago** (repository at [`cc96a92`](https://github.com/getlago/lago/tree/cc96a929896db84f2a577868a1e83e874337c5c8))
 
-- Licences: [`LICENSE`](https://github.com/flexprice/flexprice/blob/15d780cc425989a045086f668cc8051f2d107e5a/LICENSE#L1-L4), [`internal/ee/LICENSE`](https://github.com/flexprice/flexprice/blob/15d780cc425989a045086f668cc8051f2d107e5a/internal/ee/LICENSE#L6-L20), [`internal/ee/service`](https://github.com/flexprice/flexprice/blob/15d780cc425989a045086f668cc8051f2d107e5a/internal/ee/service), [`README.md`](https://github.com/flexprice/flexprice/blob/15d780cc425989a045086f668cc8051f2d107e5a/README.md#L191).
-- Licence scope (2026-10-23): [`internal/ee/LICENSE`](https://github.com/flexprice/flexprice/blob/1c23b81dabe900e86c0694da10598ecd6f8d3521/internal/ee/LICENSE#L5-L9), [`internal/ee/service`](https://github.com/flexprice/flexprice/tree/1c23b81dabe900e86c0694da10598ecd6f8d3521/internal/ee/service), [`README.md`](https://github.com/flexprice/flexprice/blob/1c23b81dabe900e86c0694da10598ecd6f8d3521/README.md#L189-L191).
-- Services: [`docker-compose.yml`](https://github.com/flexprice/flexprice/blob/15d780cc425989a045086f668cc8051f2d107e5a/docker-compose.yml#L1-L241).
-- Meter and price: [`meter/model.go`](https://github.com/flexprice/flexprice/blob/15d780cc425989a045086f668cc8051f2d107e5a/internal/domain/meter/model.go#L19-L31), [`price/model.go`](https://github.com/flexprice/flexprice/blob/15d780cc425989a045086f668cc8051f2d107e5a/internal/domain/price/model.go#L107-L108).
-- Wallets: [docs](https://docs.flexprice.io/docs/wallet/prepaid-and-promotional), [auto top-up](https://github.com/flexprice/flexprice/blob/15d780cc425989a045086f668cc8051f2d107e5a/internal/domain/wallet/model.go#L24), [expiry](https://github.com/flexprice/flexprice/blob/15d780cc425989a045086f668cc8051f2d107e5a/internal/domain/wallet/transaction.go#L28), [real-time balance](https://github.com/flexprice/flexprice/blob/15d780cc425989a045086f668cc8051f2d107e5a/internal/api/router.go#L415). Preview of subscription changes: [`router.go`](https://github.com/flexprice/flexprice/blob/15d780cc425989a045086f668cc8051f2d107e5a/internal/api/router.go#L373-L380).
-- Unpaid invoices: [docs](https://docs.flexprice.io/docs/settings/settings), [manual attempt](https://github.com/flexprice/flexprice/blob/15d780cc425989a045086f668cc8051f2d107e5a/internal/api/router.go#L446).
-- Webhooks: [signing](https://docs.flexprice.io/developers/webhooks/signature-verification). Endpoints and retries (2026-10-23): [`config.yaml`](https://github.com/flexprice/flexprice/blob/1c23b81dabe900e86c0694da10598ecd6f8d3521/internal/config/config.yaml#L336-L366), [`schedules.go`](https://github.com/flexprice/flexprice/blob/1c23b81dabe900e86c0694da10598ecd6f8d3521/internal/temporal/service/schedules.go#L84-L89), [`router.go`](https://github.com/flexprice/flexprice/blob/1c23b81dabe900e86c0694da10598ecd6f8d3521/internal/api/router.go#L715-L718).
-- Tenant scoping: [`invoice.go`](https://github.com/flexprice/flexprice/blob/15d780cc425989a045086f668cc8051f2d107e5a/internal/repository/ent/invoice.go#L345).
-- Gateways: [`payment_gateway.go`](https://github.com/flexprice/flexprice/blob/15d780cc425989a045086f668cc8051f2d107e5a/internal/types/payment_gateway.go#L11-L17). SDKs: [docs](https://docs.flexprice.io/developers/sdks/overview).
-- Throughput: [homepage](https://flexprice.io/). Preview: [`router.go`](https://github.com/flexprice/flexprice/blob/15d780cc425989a045086f668cc8051f2d107e5a/internal/api/router.go#L443).
+- Prices: [charge filters](https://getlago.com/docs/guide/plans/charges/charges-with-filters), [Agent SDK billing](https://getlago.com/docs/guide/ai-agents/agent-sdk/billing), [graduated](https://getlago.com/docs/guide/plans/charges/charge-models/graduated).
+- Credit: [wallets](https://getlago.com/docs/guide/wallet-and-prepaid-credits/overview), [top-up](https://getlago.com/docs/guide/wallet-and-prepaid-credits/wallet-top-up-and-void), [customer portal](https://getlago.com/docs/guide/customers/customer-portal), [alerts](https://getlago.com/docs/guide/alerts/credits-consumption-alerts).
+- Premium: [previews](https://getlago.com/docs/guide/invoicing/previews), [automatic dunning](https://getlago.com/docs/guide/dunning/automatic-dunning). Several plans: [assign a plan](https://getlago.com/docs/guide/subscriptions/assign-plan#multiple-plans).
+- Services: [`docker-compose.yml`](https://github.com/getlago/lago/blob/cc96a929896db84f2a577868a1e83e874337c5c8/docker-compose.yml#L91-L383). Licence: [`LICENSE`](https://github.com/getlago/lago/blob/cc96a929896db84f2a577868a1e83e874337c5c8/LICENSE#L1-L2).
+- Subscriptions, providers and SDKs: [`README.md`](https://github.com/getlago/lago/blob/cc96a929896db84f2a577868a1e83e874337c5c8/README.md#L61), [L125](https://github.com/getlago/lago/blob/cc96a929896db84f2a577868a1e83e874337c5c8/README.md#L125), [L136](https://github.com/getlago/lago/blob/cc96a929896db84f2a577868a1e83e874337c5c8/README.md#L136). Fees: [pricing](https://getlago.com/pricing).
 
-**Kill Bill**
+**OpenMeter** (repository at [`5af1766`](https://github.com/openmeterio/openmeter/tree/5af1766dfd23786213bb48c5e2d6ec60a2c8a9e5))
 
-- Licence and Aviate: [`LICENSE`](https://github.com/killbill/killbill/blob/3868a5b2339c3b86531904d6738a36e1e82933bf/LICENSE#L1-L3), [`README.md`](https://github.com/killbill/killbill/blob/3868a5b2339c3b86531904d6738a36e1e82933bf/README.md#L38-L40), [premium features](https://github.com/killbill/killbill-docs/blob/d8dade1b7c8eaba715a94a909fd1232361fbb738/userguide/getting-started/premium_features.adoc#L15).
-- Services: [`docker-compose.kb.yml`](https://github.com/killbill/killbill-cloud/blob/e05d07c0ec6a0555abbb1e6ab848eb7818831890/docker/compose/docker-compose.kb.yml#L5-L39).
-- Usage records: [`UsageRecord.java`](https://github.com/killbill/killbill-api/blob/13d8d448ccc1228202f13ac53aebc44c7b22d898/src/main/java/org/killbill/billing/usage/api/UsageRecord.java#L25-L29), [metering](https://github.com/killbill/killbill-docs/blob/d8dade1b7c8eaba715a94a909fd1232361fbb738/userguide/aviate/aviate-metering.adoc#L13).
-- Credits and wallets: [credits](https://github.com/killbill/slate/blob/4ad3bbf6c2fd4a02bc8f052bd26ae5b1c2174843/source/includes/_credit.md#L5-L7), [wallets](https://github.com/killbill/killbill-docs/blob/d8dade1b7c8eaba715a94a909fd1232361fbb738/userguide/aviate/aviate-wallet.adoc#L11).
-- Notifications: [`PushNotificationListener.java`](https://github.com/killbill/killbill/blob/3868a5b2339c3b86531904d6738a36e1e82933bf/profiles/killbill/src/main/java/org/killbill/billing/server/notifications/PushNotificationListener.java#L132-L154), [`NotificationConfig.java`](https://github.com/killbill/killbill/blob/3868a5b2339c3b86531904d6738a36e1e82933bf/util/src/main/java/org/killbill/billing/util/config/definition/NotificationConfig.java#L31-L34).
-- Tenant scoping: [`EntitySqlDao.sql.stg`](https://github.com/killbill/killbill/blob/3868a5b2339c3b86531904d6738a36e1e82933bf/util/src/main/resources/org/killbill/billing/util/entity/dao/EntitySqlDao.sql.stg#L133-L135).
-- Plugins: [docs](https://github.com/killbill/killbill-docs/blob/d8dade1b7c8eaba715a94a909fd1232361fbb738/userguide/tutorials/plugin_introduction.adoc#L152-L161). Clients: [API docs](https://github.com/killbill/slate/blob/4ad3bbf6c2fd4a02bc8f052bd26ae5b1c2174843/source/includes/_index.md#L10-L12).
-- Dry run: [modes](https://github.com/killbill/killbill-docs/blob/d8dade1b7c8eaba715a94a909fd1232361fbb738/userguide/subscription/includes/invoicing-dry-run.adoc#L3-L9), [`InvoiceResource.java`](https://github.com/killbill/killbill/blob/3868a5b2339c3b86531904d6738a36e1e82933bf/jaxrs/src/main/java/org/killbill/billing/jaxrs/resources/InvoiceResource.java#L442-L452).
+- Prices and price list: [`openapi.yaml`](https://github.com/openmeterio/openmeter/blob/5af1766dfd23786213bb48c5e2d6ec60a2c8a9e5/api/v3/openapi.yaml#L36), [unit conversion](https://github.com/openmeterio/openmeter/blob/5af1766dfd23786213bb48c5e2d6ec60a2c8a9e5/api/v3/openapi.yaml#L18697-L18711).
+- Credit: [availability](https://github.com/openmeterio/openmeter/blob/5af1766dfd23786213bb48c5e2d6ec60a2c8a9e5/api/v3/openapi.yaml#L8249-L8259), [funding](https://github.com/openmeterio/openmeter/blob/5af1766dfd23786213bb48c5e2d6ec60a2c8a9e5/api/v3/openapi.yaml#L8280-L8292), [credits flag](https://github.com/openmeterio/openmeter/blob/5af1766dfd23786213bb48c5e2d6ec60a2c8a9e5/config.example.yaml#L119-L121).
+- Tax, collection and payment methods: [Stripe app](https://openmeter.io/docs/integrations/stripe/overview).
+- Access and live values: [entitlements](https://openmeter.io/docs/billing/entitlements/entitlement).
+- Kong: [Entitlement Enforcement](https://developer.konghq.com/plugins/entitlement-enforcement/), [Metering & Billing plugin](https://developer.konghq.com/plugins/metering-and-billing/), [pricing](https://konghq.com/pricing).
+- Maturity, services, prices, SDKs and licence: [`README.md`](https://github.com/openmeterio/openmeter/blob/5af1766dfd23786213bb48c5e2d6ec60a2c8a9e5/README.md#L41-L52), [L194-L197](https://github.com/openmeterio/openmeter/blob/5af1766dfd23786213bb48c5e2d6ec60a2c8a9e5/README.md#L194-L197), [L232-L234](https://github.com/openmeterio/openmeter/blob/5af1766dfd23786213bb48c5e2d6ec60a2c8a9e5/README.md#L232-L234), [`quickstart/docker-compose.yaml`](https://github.com/openmeterio/openmeter/blob/5af1766dfd23786213bb48c5e2d6ec60a2c8a9e5/quickstart/docker-compose.yaml#L9-L148).
 
-## Not compared here
+**Stripe's token billing, through Metronome**
 
-Stripe Billing, Orb and Metronome are hosted products with no source to read. For where Hardcount sits against them, see [Why Hardcount exists](why-hardcount.md).
+- Prices and preview: [Stripe's token billing](https://docs.stripe.com/billing/token-billing), [Metronome's token billing](https://docs.metronome.com/guides/pricing-packaging/billing-model-guides/token-billing).
+- Credit and the stop: [prepaid credits](https://docs.metronome.com/guides/pricing-packaging/billing-model-guides/prepaid-credits), [dashboard](https://docs.metronome.com/api-reference/customers/get-an-embeddable-customer-dashboard), [Stripe Tax](https://docs.metronome.com/integrations/tax-integrations/stripe-tax).
+- Auto-recharge, retries, recurring fees and tiers: [how Metronome works with Stripe](https://docs.stripe.com/billing/how-metronome-works-with-stripe), [Stripe's comparison](https://docs.stripe.com/billing/subscriptions/usage-based/compare-metronome).
+- Fee: [Metronome pricing](https://metronome.com/pricing). No LiteLLM page in [Metronome's docs index](https://docs.metronome.com/llms.txt).
+
+**Below the table**
+
+- Autumn: [welcome](https://docs.useautumn.com/welcome), [pricing](https://useautumn.com/pricing), [automatic top-up](https://docs.useautumn.com/documentation/modelling-pricing/auto-top-ups), [repository](https://github.com/useautumn/autumn).
+- Credyt: [pricing](https://credyt.ai/pricing), [overview](https://credyt.ai/llms.txt), [automatic top-up](https://docs.credyt.ai/features/auto-topup).
+- new-api: [wallet](https://docs.newapi.ai/en/docs/guide/feature-guide/user/wallet), [`README.en.md`](https://github.com/QuantumNous/new-api/blob/bdad0460966bd8f20c3931d6d2b04f7f602b450a/README.en.md#L327-L331).
+- LLM Gateway: [pricing](https://llmgateway.io/pricing), [Payments SDK](https://docs.llmgateway.io/features/embeddable-payments), [`LICENSE`](https://github.com/theopenco/llmgateway/blob/4d5a6ee46c82e30636429acb45b0b20e1b851e54/LICENSE#L5-L7), [`README.md`](https://github.com/theopenco/llmgateway/blob/4d5a6ee46c82e30636429acb45b0b20e1b851e54/README.md#L116-L117).
+- OpenRouter: [terms](https://openrouter.ai/terms), [pricing](https://openrouter.ai/pricing).

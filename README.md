@@ -106,7 +106,7 @@ The gaps Hardcount is built for:
 | The gap | What Hardcount does |
 |---|---|
 | **Stripe Billing takes a cut:** 0.7% of billing volume on its pay-as-you-go plan, and its basic usage billing can't price each model and token type on one meter. | **No Stripe Billing fee.** Stripe still charges the card. One meter prices every model and token type. |
-| **Key parts sit behind a paid licence,** such as invoice previews in Lago. | **One free edition.** MIT, with no paid edition. |
+| **Key parts sit behind a paid licence,** such as Lago's live credit balance. | **One free edition.** MIT, with no paid edition. |
 | **Some are heavy to run:** Flexprice's default setup runs nine services, including Kafka and ClickHouse. | **One Go program, Postgres and Redis.** The ready-made Compose setup runs five small containers. |
 | **A customer can cost you more than they pay,** because AI costs move with usage. | **Margin per customer and per model,** from the provider cost Hardcount records on each usage event as it arrives. OpenMeter and Flexprice report cost too. |
 
@@ -162,7 +162,7 @@ Every feature: [What Hardcount does](docs/features.md).
 [`docs/README.md`](docs/README.md) lists every doc by what you want to do: decide if Hardcount fits, try it, connect your product, run it in production, or contribute. Good places to start:
 
 - [How Hardcount works](docs/how-hardcount-works.md): from a usage event to a paid invoice, step by step
-- [How it compares](docs/comparison.md) with Lago, OpenMeter, Flexprice and Kill Bill
+- [How it compares](docs/comparison.md) with LiteLLM alone, Flexprice, Lago, OpenMeter and Stripe's token billing
 - [Roadmap](docs/roadmap.md) · [Changelog](CHANGELOG.md)
 
 ---

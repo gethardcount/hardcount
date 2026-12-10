@@ -146,6 +146,4 @@ These steps come before Hardcount needs any new dependency:
 
 **Already run Kafka? Keep it.** Point a consumer at the batch ingest endpoint.
 
-How Lago's guidance on scale compares: [How Hardcount compares](comparison.md).
-
 **Next:** [Run Hardcount in production on one VM](production-one-vm.md).
