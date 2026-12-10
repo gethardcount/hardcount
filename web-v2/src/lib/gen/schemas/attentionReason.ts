@@ -118,8 +118,9 @@
  * - `paid_from_credit`: a usage invoice (one a subscription's billing
  *   made) that the customer's credit does not cover yet. No card is
  *   charged for it: each billing run applies the customer's credit, and
- *   what is left is taken from their next credit purchase. Record a
- *   payment made another way, or void it.
+ *   what is left is taken from their next credit purchase. Money the
+ *   customer sent another way is recorded as a payment on a top-up,
+ *   whose credit then pays this invoice. Or void it.
  */
 export type AttentionReason = typeof AttentionReason[keyof typeof AttentionReason];
 

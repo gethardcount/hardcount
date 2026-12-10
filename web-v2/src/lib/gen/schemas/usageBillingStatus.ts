@@ -22,8 +22,8 @@
  *
  * A status that is present was true at that moment:
  *
- * - `after_close`: the event's time is already invoiced. Bill the
- *   event with a one-off invoice if it should be charged.
+ * - `after_close`: the event's time is already invoiced. To charge
+ *   for it, take it from the customer's credit (`POST /v1/credits/adjust`) or put it on an invoice you make.
  * - `not_on_plan`: a billing period not invoiced yet holds the event's
  *   time, but its plan has no price for this meter.
  * - `outside_subscription`: no active subscription of the customer
@@ -44,10 +44,18 @@
  * added. The invoice is the final
  * answer.
  *
- * Two cases can make a present status wrong: a price change whose
- * save began before a billing period started and finished after the
- * request read the prices, and a subscription change saved while the
- * request is in flight. Absent on a read.
+ * A present status can be wrong in four cases:
+ * - A price change began saving before a billing period started, and
+ *   finished after this request read the prices.
+ * - A subscription change was saved while this request was running.
+ * - A price change from now began saving before this request read the
+ *   prices, finished after it, and the event's time is after the
+ *   change.
+ * - A price change from now was saved after this request read the
+ *   prices, and the event's time is after the change. An event can be
+ *   timed at most 5 minutes ahead.
+ *
+ * Absent on a read.
  */
 export type UsageBillingStatus = typeof UsageBillingStatus[keyof typeof UsageBillingStatus];
 

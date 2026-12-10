@@ -199,7 +199,7 @@ with code `unbilled_period`. None changes an invoice that already exists.
 | `GET` | `/v1/invoices/{id}/pdf` | Download an invoice as a PDF |
 | `POST` | `/v1/invoices` | Create a one-off invoice as a draft. One line with `commit_granted_cents` makes it a top-up, the invoice that sells prepaid credit ([guide](guides/sell-prepaid-credit.md)) |
 | `POST` | `/v1/invoices/{id}/collect` | Collect now: a usage invoice from the customer's credit, an invoice you made or a top-up from their saved card |
-| `POST` | `/v1/invoices/{id}/send` | Email it to the customer, with the link to the page where they pay |
+| `POST` | `/v1/invoices/{id}/send` | Email it to the customer, with a link to the invoice's page. On an invoice you make, they can pay there; a usage invoice's page has no Pay button, because credit pays it |
 | `POST` | `/v1/invoices/{id}/record-payment` | Record a payment made outside Hardcount |
 | `POST` | `/v1/invoices/{id}/void` | Void it |
 | `POST` | `/v1/billing/run` | Bill this account's subscriptions that are due now |
@@ -218,7 +218,7 @@ could not be billed.
 | Method | Path | What it does |
 |---|---|---|
 | `POST` | `/v1/credit-notes` | Record a refund made in Stripe as a credit note (`stripe_refund_id`), or refund a top-up's unused credit (`commit_relief`). The note is issued at once |
-| `POST` | `/v1/credits/grant` | Give a customer prepaid credit in one currency. It pays only invoices in that currency |
+| `POST` | `/v1/credits/grant` | Give a customer prepaid credit in one currency. It pays only usage invoices in that currency |
 | `GET` | `/v1/credits/balance/{customer_id}` | The settled balance, one per currency: changes when an invoice, grant, adjustment or expiry is written |
 | `GET` | `/v1/gate` | Whether to serve a customer, by your own ID: the read a gateway makes before a call |
 | `GET` | `/v1/credits/balance/{customer_id}/live` | The balance you can spend now, per currency: settled, without expired grants, minus what usage invoices still have to draw and usage not yet invoiced. The gate's figure, with its parts. Poll it and cache it. |
@@ -269,7 +269,7 @@ present was true at that moment:
 
 | `billing_status` | What Hardcount found | What to do |
 |---|---|---|
-| `after_close` | The event's time is already invoiced (see Late usage below). | Bill it with a one-off invoice if it should be charged. A price added to a plan does not bill it. |
+| `after_close` | The event's time is already invoiced (see Late usage below). | To charge for it, take it from the customer's credit or put it on an invoice you make ([late usage](concepts/usage-events.md#late-usage)). A price added to a plan does not bill it. |
 | `not_on_plan` | A billing period not invoiced yet holds the event's time, but its plan has no price for the meter. | To bill later usage, add a price for the meter to the plan, or move the customer to a plan that has one. Check the invoice before you bill this event by hand. |
 | `outside_subscription` | No active subscription of the customer bills the event's time. For example, there is none, or the time is before one starts, or after one ends. | Check the event's customer and timestamp. |
 | `no_price` | The plan that bills the event's time prices the meter, but no price of it takes the event's `dimensions`. A price takes an event whose dimensions include all of the price's `dimension_match` labels. A price's labels are text, so a number or a true/false value in the event never matches: the number `1` does not match `"1"`. Send dimension values as strings. | Add a price for those dimensions to bill later usage. Check the invoice before you bill this event by hand. |
@@ -328,9 +328,12 @@ An event counts toward the billing period its `timestamp` falls in.
   LiteLLM delivery. A replay of the single or backfill call carries it too.
   What no `billing_status`
   means is [above](#what-hardcount-found-when-the-event-arrived).
-- To bill it, make a one-off invoice: `POST /v1/invoices`, then
-  `POST /v1/invoices/{id}/line-items`, then
-  `POST /v1/invoices/{id}/finalize`.
+- To charge for it, take it from the customer's credit:
+  `POST /v1/credits/adjust` with a negative `amount_cents`, which appears
+  on no invoice. Or make an invoice: `POST /v1/invoices` with a line, then
+  `POST /v1/invoices/{id}/finalize`. It is taxed and charged to the saved
+  card or emailed, and credit never pays it
+  ([which to use](concepts/usage-events.md#late-usage)).
 - These actions build the invoice of an ended period at once, with no grace
   period, whether they come through the API or the dashboard (**End plan**,
   **Move**, **Retry billing** on the customer's page):

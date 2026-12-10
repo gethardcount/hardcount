@@ -18,6 +18,6 @@
 export interface InvoicePreviewTotal {
   /** The currency, uppercase. */
   currency: string;
-  /** The sum of the lines in this currency, in its minor unit (cents for USD), before tax. */
+  /** The sum of the lines in this currency, in its minor unit (cents for USD). */
   amount_cents: number;
 }

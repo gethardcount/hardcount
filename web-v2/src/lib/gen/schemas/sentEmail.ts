@@ -25,7 +25,8 @@ export interface SentEmail {
   id: string;
   /**
      * Which email it is: the invoice, a payment receipt, a failed
-     * payment notice, or a credit note. Three are no longer sent, and
+     * payment notice, a credit note, or the link to buy credit on an
+     * unpaid top-up (`topup_offer`). Three are no longer sent, and
      * older emails keep them: a request to add a payment method
      * (`payment_setup_request`), and the payment reminder
      * (`dunning_warning`) and final notice (`dunning_escalation`) of
@@ -43,10 +44,9 @@ export interface SentEmail {
      * it. `failed`: it could not be sent, and Hardcount stopped
      * trying.
      * `skipped`: Hardcount did not send it because its invoice was
-     * paid, voided or `uncollectible` by then. Only the
-     * payment requests are skipped (failed payment notice, payment
-     * setup request); a payment setup request still goes out for an
-     * uncollectible invoice.
+     * paid, voided or `uncollectible` by then. Only two kinds are
+     * skipped: the failed payment notice, and a top-up's link to buy
+     * credit once the top-up is paid or withdrawn.
      */
   status: SentEmailStatus;
   /** The number of the invoice the email is about. */

@@ -52,7 +52,7 @@ export type GetPublicCostDashboard200 = {
      * less those two: above zero `estimated_remaining_cents`,
      * below zero `past_zero_cents`. These five are the same
      * figures `GET /v1/credits/balance/{customer_id}/live`
-     * returns. It is an estimate: tax is not subtracted.
+     * returns.
      */
   credits: GetPublicCostDashboard200CreditsItem[];
   /**

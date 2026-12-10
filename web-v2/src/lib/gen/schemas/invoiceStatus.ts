@@ -14,8 +14,9 @@
 
 /**
  * Where the invoice is in its life.
- * - `draft`: not issued yet. Lines can still be added, and nothing is
- *   charged.
+ * - `draft`: not issued yet. Lines can still be added to an invoice
+ *   you make, and nothing is charged. A top-up stays a draft until it
+ *   is paid.
  * - `finalized`: issued and owed. Hardcount collects it.
  * - `paid`: settled, by card, credit, an offline payment or a credit
  *   note that left nothing due.

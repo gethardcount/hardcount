@@ -13,7 +13,7 @@
  */
 
 /**
- * `secret` for full access, or `ingest` for a key that can only send usage events and read a customer's live credit balance.
+ * `secret` for full access, or `ingest` for a key that can only send usage events, ask the gate and read a customer's live credit balance.
  */
 export type CreateApiKeyBodyKeyType = typeof CreateApiKeyBodyKeyType[keyof typeof CreateApiKeyBodyKeyType];
 

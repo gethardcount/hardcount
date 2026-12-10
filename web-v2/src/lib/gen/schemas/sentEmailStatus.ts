@@ -18,10 +18,9 @@
  * it. `failed`: it could not be sent, and Hardcount stopped
  * trying.
  * `skipped`: Hardcount did not send it because its invoice was
- * paid, voided or `uncollectible` by then. Only the
- * payment requests are skipped (failed payment notice, payment
- * setup request); a payment setup request still goes out for an
- * uncollectible invoice.
+ * paid, voided or `uncollectible` by then. Only two kinds are
+ * skipped: the failed payment notice, and a top-up's link to buy
+ * credit once the top-up is paid or withdrawn.
  */
 export type SentEmailStatus = typeof SentEmailStatus[keyof typeof SentEmailStatus];
 

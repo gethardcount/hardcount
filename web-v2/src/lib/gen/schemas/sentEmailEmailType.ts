@@ -14,7 +14,8 @@
 
 /**
  * Which email it is: the invoice, a payment receipt, a failed
- * payment notice, or a credit note. Three are no longer sent, and
+ * payment notice, a credit note, or the link to buy credit on an
+ * unpaid top-up (`topup_offer`). Three are no longer sent, and
  * older emails keep them: a request to add a payment method
  * (`payment_setup_request`), and the payment reminder
  * (`dunning_warning`) and final notice (`dunning_escalation`) of
@@ -31,4 +32,5 @@ export const SentEmailEmailType = {
   dunning_warning: 'dunning_warning',
   dunning_escalation: 'dunning_escalation',
   credit_note: 'credit_note',
+  topup_offer: 'topup_offer',
 } as const;
