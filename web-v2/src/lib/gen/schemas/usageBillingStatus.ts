@@ -15,8 +15,10 @@
 /**
  * What Hardcount found when the event arrived. It checked the event
  * against the customer's subscriptions, the plans and prices in force,
- * and the invoices already built at that moment. Sent only on the
- * answer that wrote the event; the event is stored all the same.
+ * and the invoices already built at that moment. Sent on the answer
+ * that wrote the event, and on a replay of a single or backfill call
+ * with the status stored then; a deduplicated batch row carries none.
+ * The event is stored all the same.
  *
  * A status that is present was true at that moment:
  *
@@ -45,7 +47,7 @@
  * Two cases can make a present status wrong: a price change whose
  * save began before a billing period started and finished after the
  * request read the prices, and a subscription change saved while the
- * request is in flight. Absent on a replay and on a read.
+ * request is in flight. Absent on a read.
  */
 export type UsageBillingStatus = typeof UsageBillingStatus[keyof typeof UsageBillingStatus];
 

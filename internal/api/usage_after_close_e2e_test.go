@@ -119,11 +119,12 @@ func (r *lagRig) planWith(code string, meters ...string) string {
 // and counted, and the May invoice really leaves it out. Events in the open
 // period carry no billing_status. A backfill into April is flagged the same
 // way, counted under origin backfill. A replay of a flagged event answers
-// 200 with the original row and no billing_status, and is not counted again.
+// 200 with the original row and the billing_status its write stored, and is
+// not counted again.
 //
 // Mutation checks: compare ts <= period end instead of ts < period start →
 // the May event is flagged; count before the write → the replay is counted;
-// recompute billing_status on the replay → the 200 carries it.
+// store no billing_status → the 200 carries none.
 func TestUsageAfterClose_SingleIngestAndBackfillAreFlagged(t *testing.T) {
 	r := newLagRigWith(t, WithInvoiceGrace(e2eGrace))
 	api0, bf0 := afterCloseCount(t, "api"), afterCloseCount(t, "backfill")
@@ -150,7 +151,8 @@ func TestUsageAfterClose_SingleIngestAndBackfillAreFlagged(t *testing.T) {
 	out = r.postEvent("/v1/usage-events", "calls", "open-may", lagB.AddDate(0, 0, 9), lagB.AddDate(0, 0, 9), 4, http.StatusCreated)
 	wantStatus(t, "May event while May is open", out, "")
 
-	// The replay: the original row, no billing_status, not counted again.
+	// The replay: the original row with its stored status, not counted
+	// again.
 	code, body, hdr := r.doH(http.MethodPost, "/v1/usage-events", lagB.AddDate(0, 0, 10), map[string]any{
 		"external_customer_id": r.custExt, "event_name": "calls", "quantity": 25,
 		"timestamp": lagB.Add(-5 * time.Minute).Format(time.RFC3339), "idempotency_key": "late-apr",
@@ -158,7 +160,7 @@ func TestUsageAfterClose_SingleIngestAndBackfillAreFlagged(t *testing.T) {
 	if code != http.StatusOK || hdr.Get("Idempotent-Replayed") != "true" {
 		t.Fatalf("replay: %d %v Idempotent-Replayed=%q, want 200 and the header", code, body, hdr.Get("Idempotent-Replayed"))
 	}
-	wantStatus(t, "replay of a flagged event", body, "")
+	wantStatus(t, "replay of a flagged event", body, "after_close")
 	if got := afterCloseCount(t, "api") - api0; got != 1 {
 		t.Errorf("%s{origin=api} moved by %v after the replay, want still 1", afterCloseMetric, got)
 	}

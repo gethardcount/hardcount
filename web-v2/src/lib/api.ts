@@ -27,6 +27,7 @@ import type { ActivityLine } from './gen/schemas/activityLine'
 import type { CreditNoteStats } from './gen/schemas/creditNoteStats'
 import type { ProviderCostRate } from './gen/schemas/providerCostRate'
 import type { SubscriptionStatus } from './gen/schemas/subscriptionStatus'
+import type { ListUnpricedUsage200 } from './gen/schemas/listUnpricedUsage200'
 
 const API_BASE = '/v1'
 
@@ -547,6 +548,8 @@ export const api = {
 
   getUsageAnalytics: (period: string) =>
     apiRequest<UsageAnalyticsResponse>('GET', `/analytics/usage?period=${period}`),
+  // Home's list of usage no price bills, the last 30 days.
+  listUnpricedUsage: () => apiRequest<ListUnpricedUsage200>('GET', '/usage/unpriced'),
 
   // API Keys
   listApiKeys: () => listAll<APIKey>('/api-keys'),

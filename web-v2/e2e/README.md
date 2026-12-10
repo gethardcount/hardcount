@@ -42,6 +42,11 @@ the screen, and that the main things an operator does work end to end.
   price from now that ties with a price removed from the next period is
   refused, and the dialog names that price and the API call that removes it
   from now. The upcoming invoice shows what the API previews.
+- `unpriced-usage.spec.ts` sends usage no price of the plan takes. Home
+  lists it, and the line's Add price opens the plan's dialog with the meter
+  and labels filled in and "From now" chosen. Once saved, the line leaves
+  the list. A line for a meter the plan has no price for opens the dialog
+  with the meter and no labels.
 - `invoices.spec.ts` takes invoices through their life on screen: a one-off
   invoice from draft to finalized, through the Finalize confirmation (and
   Save & send), the Finalize confirmation's email line with Stripe connected

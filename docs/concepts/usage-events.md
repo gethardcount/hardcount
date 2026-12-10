@@ -94,6 +94,10 @@ Hardcount found when the event arrived.
 No `billing_status` means Hardcount found no problem then. It is not a
 promise: the invoice is the final answer.
 
+The event keeps its status. A replay with the same idempotency key answers
+it, and Home's **Usage no price bills** card lists the `no_price` and
+`not_on_plan` usage of the last 30 days, by plan, meter and labels.
+
 ## Late usage
 
 Usage often reaches Hardcount a little after it happened. So Hardcount

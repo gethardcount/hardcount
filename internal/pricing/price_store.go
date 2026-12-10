@@ -296,6 +296,39 @@ func (s *PostgresStore) ListPrices(ctx context.Context, tenantID string, planIDs
 	return out, nil
 }
 
+// PricesOnMeters returns every price of any plan on the meters, each with
+// its latest version: its content from now on. A price whose latest version
+// removes it is left out. Home's list of usage no price bills reads it
+// (usage.MeterPrices).
+func (s *PostgresStore) PricesOnMeters(ctx context.Context, tenantID string, meterIDs []string) ([]domain.PlanPrice, error) {
+	if len(meterIDs) == 0 {
+		return nil, nil
+	}
+	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer postgres.Rollback(tx)
+	rows, err := tx.QueryContext(ctx, `
+		SELECT `+priceIdentityColumns+`, `+versionColumns+`
+		FROM plan_prices p
+		CROSS JOIN LATERAL (`+latestVersion+`) v
+		WHERE p.tenant_id = $1 AND p.meter_id = ANY($2::text[]) AND NOT v.removed
+		ORDER BY p.plan_id, p.created_at, p.id`, tenantID, meterIDs)
+	if err != nil {
+		return nil, fmt.Errorf("prices on meters: %w", err)
+	}
+	found, err := scanPriceRows(rows)
+	if err != nil {
+		return nil, fmt.Errorf("prices on meters: %w", err)
+	}
+	out := make([]domain.PlanPrice, len(found))
+	for i, r := range found {
+		out[i] = r.price
+	}
+	return out, nil
+}
+
 // LatestPricesTx returns every price of the plan, removed ones included,
 // each with its latest version, in the order they were added.
 func (s *PostgresStore) LatestPricesTx(ctx context.Context, tx *sql.Tx, planID string) ([]domain.PlanPriceLatest, error) {

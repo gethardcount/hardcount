@@ -306,7 +306,7 @@ not changed.
 
 **Usage that no price takes is not billed.** The usual cause is a new model
 name. Hardcount makes and sends the invoice without that usage. You see it in
-five places:
+six places:
 
 - the answer that sent the event: `billing_status: "no_price"` on its 201,
   or a `no_price` count on a batch or a LiteLLM delivery, counted in
@@ -314,6 +314,13 @@ five places:
   when the event arrived. An event with no `billing_status` is not
   promised to be billed
   ([what Hardcount found when the event arrived](api-surface.md#what-hardcount-found-when-the-event-arrived));
+- the **Usage no price bills** card on Home, and `GET /v1/usage/unpriced`:
+  the last 30 days, one line per plan, meter and labels, `no_price` and
+  `not_on_plan` both. A line is keyed by plan, meter and the labels the
+  meter's prices name: the plan's own prices on the meter, or any plan's
+  when the plan has none on it. Its **Add price** opens the plan's price
+  dialog filled in. A line leaves once a price of the plan takes that usage
+  from now on;
 - the "not billed" row of the customer's usage, on the customer page and
   in `GET /v1/customers/{id}/usage` (the current billing period, unless
   you pass `from` and `to`), marked `no_price`;
@@ -321,7 +328,8 @@ five places:
 - the `hardcount_usage_unpriced_quantity_total{mode}` metric;
 - a server log line when the invoice is made.
 
-To bill it from the next period, add a price. For usage already left out,
+To bill it from now on, add a price: from now, or from each customer's
+next billing period. For usage already left out,
 bill it with a one-off invoice
 ([runbook](ops/runbook/usage-with-no-price.md)).
 

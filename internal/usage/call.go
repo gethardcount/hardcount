@@ -93,10 +93,10 @@ func CallInputKey(key string) (string, bool) {
 // IngestCall writes one call's events in one transaction. Each event gets
 // Ingest's checks and timestamp rules; a key held and then discarded is not
 // written, and a key still held is written and its held row released (see
-// PostgresStore.IngestCallResolvingHeld). The customer's open periods are
-// read before the write, and the rows the store newly wrote, in the mapping
-// it wrote, are classified on its transaction after the inserts
-// (open_period.go); only they are counted by billing_status.
+// PostgresStore.IngestCallResolvingHeld). The customer's open period is
+// read before the write, and every row of both mappings is flagged from it
+// before the store writes one mapping (open_period.go); only the rows the
+// store newly wrote are counted by billing_status.
 func (s *Service) IngestCall(ctx context.Context, tenantID string, in CallInput) (CallResult, error) {
 	if s.held == nil {
 		return CallResult{}, ErrHoldUnavailable
@@ -167,6 +167,11 @@ func (s *Service) IngestCall(ctx context.Context, tenantID string, in CallInput)
 	if err != nil {
 		return CallResult{}, err
 	}
+	for _, evs := range [][]domain.UsageEvent{events, legacy} {
+		for i := range evs {
+			s.flag(&evs[i], period)
+		}
+	}
 	res, err := s.held.IngestCallResolvingHeld(ctx, tenantID, StoreCall{Events: events, Legacy: legacy, LegacyKey: in.LegacyKey})
 	if err != nil {
 		return res, err
@@ -185,9 +190,8 @@ func (s *Service) IngestCall(ctx context.Context, tenantID string, in CallInput)
 	// was flagged, or not, when that write happened.
 	for _, i := range res.Written {
 		ev := written[i]
-		status := s.statusOf(classify(ev.Timestamp, ev.MeterID, ev.Dimensions, period))
-		res.Unbilled.Add(status)
-		recordUnbilled(ctx, ev, status)
+		res.Unbilled.Add(ev.BillingStatus)
+		recordUnbilled(ctx, ev, ev.BillingStatus)
 	}
 	return res, nil
 }

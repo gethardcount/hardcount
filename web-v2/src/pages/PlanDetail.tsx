@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react'
 import { StaleNotice } from '@/components/StaleNotice'
 import { usePageTitle } from '@/hooks/usePageTitle'
-import { useParams, Link, useNavigate } from 'react-router-dom'
+import { useParams, Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -33,6 +33,7 @@ import {
 
 import { Loader2, Pencil } from 'lucide-react'
 import { PlanPricesCard } from '@/components/PlanPricesCard'
+import { readAddPrice, withoutAddPrice } from '@/lib/unpricedList'
 import { PriceListCard } from '@/components/UpdatePricesDialog'
 import { CopyButton } from '@/components/CopyButton'
 import { DetailBreadcrumb } from '@/components/DetailBreadcrumb'
@@ -62,6 +63,8 @@ export default function PlanDetailPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [showEdit, setShowEdit] = useState(false)
+  // Home's "Add price" opens this page with the dialog's meter and labels.
+  const [search, setSearch] = useSearchParams()
   // The setup list: once a plan has a usage price, a customer is next.
   const { stepLeft } = useOnboardingSteps()
 
@@ -178,7 +181,8 @@ export default function PlanDetailPage() {
       <NewCustomersCard plan={plan} />
       {plan.price_list && <PriceListCard plan={plan} list={plan.price_list} meters={allMeters} />}
 
-      <PlanPricesCard plan={plan} meters={allMeters} />
+      <PlanPricesCard plan={plan} meters={allMeters} addFrom={readAddPrice(search)}
+        onAddClosed={() => setSearch(withoutAddPrice(search), { replace: true })} />
       {plan.prices.length > 0 && stepLeft('subscription') && (
         <NextStep to="/customers" className="mt-3">add a customer</NextStep>
       )}

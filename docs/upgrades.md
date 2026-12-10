@@ -172,6 +172,18 @@ be paid.** **Collect payment** and **Record a payment** answer `409`
 started on it still goes through. Withdraw it and sell the credit again
 ([tax on prepaid credit](ai-pricing.md#tax-on-prepaid-credit)).
 
+### Migrations 00300 to 00302: usage keeps what Hardcount found
+
+**Home's list of usage no price bills starts empty.** Each usage event now
+keeps the `billing_status` Hardcount answered when it arrived, and the list
+(Home's **Usage no price bills** card and `GET /v1/usage/unpriced`) reads
+it. Events stored before the upgrade carry none, so the list shows usage
+sent after it, and a replay of an older event still answers no
+`billing_status`. The upgrade adds two columns to `usage_events`, checks
+every row against a new constraint and builds an index. Neither the check
+nor the index blocks writes, but each reads the whole table, so on a large
+one they take a while.
+
 ### Migration 00299: usage drafts waiting for tax
 
 **A usage invoice still a draft because its tax is pending becomes untaxed

@@ -102,7 +102,8 @@ func (s *PostgresStore) IngestBatch(ctx context.Context, tenantID string, events
 
 // GetByIdempotencyKey fetches the event a replayed key originally wrote.
 // Backs replay-as-success on the public ingest door: instead of a bare
-// 409, the handler returns the original row (Stripe idempotency shape).
+// 409, the handler returns the original row (Stripe idempotency shape),
+// with the billing_status its write stored.
 // Livemode scoping rides the RLS session like every other reader.
 func (s *PostgresStore) GetByIdempotencyKey(ctx context.Context, tenantID, key string) (domain.UsageEvent, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
@@ -113,14 +114,9 @@ func (s *PostgresStore) GetByIdempotencyKey(ctx context.Context, tenantID, key s
 
 	var event domain.UsageEvent
 	err = tx.QueryRowContext(ctx, `
-		SELECT id, tenant_id, customer_id, meter_id,
-			quantity, properties, COALESCE(idempotency_key,''), timestamp, origin,
-			provider_cost_micros, COALESCE(provider_cost_source,'')
+		SELECT `+eventColumns+`
 		FROM usage_events WHERE idempotency_key = $1`, key,
-	).Scan(&event.ID, &event.TenantID, &event.CustomerID, &event.MeterID,
-		&event.Quantity, propertiesScanner{&event.Dimensions},
-		&event.IdempotencyKey, &event.Timestamp, &event.Origin,
-		&event.ProviderCostMicros, &event.ProviderCostSource)
+	).Scan(eventDest(&event)...)
 	if err == sql.ErrNoRows {
 		return domain.UsageEvent{}, errs.ErrNotFound
 	}
@@ -128,6 +124,22 @@ func (s *PostgresStore) GetByIdempotencyKey(ctx context.Context, tenantID, key s
 		return domain.UsageEvent{}, err
 	}
 	return event, nil
+}
+
+// eventColumns are the usage_events columns a written or replayed event is
+// answered with, scanned by eventDest.
+const eventColumns = `id, tenant_id, customer_id, meter_id,
+	quantity, properties, COALESCE(idempotency_key,''), timestamp, origin,
+	billing_status, COALESCE(plan_id,''),
+	provider_cost_micros, COALESCE(provider_cost_source,'')`
+
+// eventDest is where eventColumns scan into ev.
+func eventDest(ev *domain.UsageEvent) []any {
+	return []any{&ev.ID, &ev.TenantID, &ev.CustomerID, &ev.MeterID,
+		&ev.Quantity, propertiesScanner{&ev.Dimensions},
+		&ev.IdempotencyKey, &ev.Timestamp, &ev.Origin,
+		&ev.BillingStatus, &ev.PlanID,
+		&ev.ProviderCostMicros, &ev.ProviderCostSource}
 }
 
 // errDuplicateKey says an event with this idempotency key is already stored,
@@ -141,7 +153,9 @@ var errDuplicateKey = errs.AlreadyExists("", "duplicate key")
 // inserts atomically. Returns errDuplicateKey (no row written) when
 // the event's idempotency key already exists — via ON CONFLICT DO NOTHING
 // rather than a unique-violation error, because a violation would poison
-// the surrounding batch transaction.
+// the surrounding batch transaction. It stores BillingStatus and PlanID as
+// given: the caller sets them (Service.flag), and the table's CHECK refuses
+// a PlanID on any status but no_price or not_on_plan.
 func ingestOneTx(ctx context.Context, tx *sql.Tx, tenantID string, event domain.UsageEvent) (domain.UsageEvent, error) {
 	id := postgres.NewID("hc_evt")
 
@@ -198,8 +212,9 @@ func ingestOneTx(ctx context.Context, tx *sql.Tx, tenantID string, event domain.
 		)
 		INSERT INTO usage_events (id, tenant_id, customer_id, meter_id,
 			quantity, properties, idempotency_key, timestamp, origin,
+			billing_status, plan_id,
 			provider_cost_micros, provider_cost_source)
-		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9,
+		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $11, $12,
 			CASE
 				WHEN $10::BIGINT IS NOT NULL THEN $10::BIGINT
 				WHEN (SELECT COUNT(*) FROM stamp) = 1
@@ -214,9 +229,7 @@ func ingestOneTx(ctx context.Context, tx *sql.Tx, tenantID string, event domain.
 				WHEN (SELECT COUNT(*) FROM stamp) = 1 THEN 'table'
 			END
 		ON CONFLICT (tenant_id, livemode, idempotency_key) DO NOTHING
-		RETURNING id, tenant_id, customer_id, meter_id,
-			quantity, properties, COALESCE(idempotency_key,''), timestamp, origin,
-			provider_cost_micros, COALESCE(provider_cost_source,'')
+		RETURNING `+eventColumns+`
 	`, id, tenantID, event.CustomerID, event.MeterID,
 		event.Quantity,
 		props, postgres.NullableString(event.IdempotencyKey),
@@ -225,10 +238,9 @@ func ingestOneTx(ctx context.Context, tx *sql.Tx, tenantID string, event domain.
 		// one (ADR-079 D4). NULL keeps the rate-table path exactly as it
 		// was; non-NULL short-circuits both CASEs above.
 		event.ProviderCostMicros,
-	).Scan(&event.ID, &event.TenantID, &event.CustomerID, &event.MeterID,
-		&event.Quantity, propertiesScanner{&event.Dimensions},
-		&event.IdempotencyKey, &event.Timestamp, &event.Origin,
-		&event.ProviderCostMicros, &event.ProviderCostSource)
+		// $11, $12 — what the door found before the write (Service.flag).
+		event.BillingStatus, postgres.NullableString(event.PlanID),
+	).Scan(eventDest(&event)...)
 
 	// ON CONFLICT DO NOTHING returns no row on an idempotency replay —
 	// surfaced as errDuplicateKey to keep this store's contract identical

@@ -19,9 +19,12 @@ import (
 // not a promise that the row will be billed, and a later change can change
 // the outcome either way. The invoice is the final answer.
 //
-// Hardcount stores such an event and answers 2xx. The event answer carries the
-// status, the batch answer carries it per event and counts each, the LiteLLM
-// answer and the held-usage release count them, and
+// Hardcount stores such an event and answers 2xx. Each door works the status
+// out before the insert, and the insert stores it in usage_events.billing_status,
+// with usage_events.plan_id for no_price and not_on_plan (flag); Home's list
+// of usage no price bills reads those two (unpriced.go). The event answer
+// carries the status, the batch answer carries it per event and counts each,
+// the LiteLLM answer and the held-usage release count them, and
 // hardcount_usage_unbilled_total{reason, origin} counts every written row by
 // status. The statuses:
 //
@@ -302,50 +305,59 @@ func OpenPeriodOf(sub domain.Subscription, stretches []Stretch, windows map[stri
 //     invoiced; what the current plans price does not change that.
 //   - else Outside.
 //
-// A price set whose pin is ahead answers InOpen (classOf).
-func classify(at time.Time, meterID string, labels map[string]any, p *OpenPeriod) Class {
+// A price set whose pin is ahead answers InOpen (classOf). planID is set
+// only for NoPrice and NotOnPlan (inPeriod).
+func classify(at time.Time, meterID string, labels map[string]any, p *OpenPeriod) (c Class, planID string) {
 	switch {
 	case p == nil:
-		return Outside
+		return Outside, ""
 	case !at.Before(p.End):
-		return Later
+		return Later, ""
 	case !at.Before(p.Start):
 		return p.inPeriod(at, meterID, labels)
 	case p.Floor != nil && !at.Before(*p.Floor):
-		return AfterClose
+		return AfterClose, ""
 	}
-	return Outside
+	return Outside, ""
 }
 
-// inPeriod places a row Start <= at < End as the close bills the period:
+// inPeriod places a row Start <= at < End as the close bills the period,
+// with the plan a NoPrice or NotOnPlan row names:
 //   - a stretch holding at whose plan's pin is ahead: InOpen.
 //   - in a window of the meter: by that window's plan's prices at at,
 //     InOpen if a price takes the labels, NoPrice if none does, NotOnPlan if
-//     the plan did not price the meter then. One window holds an instant.
+//     the plan did not price the meter then. One window holds an instant,
+//     and its plan is the one named.
 //   - else Outside when a stretch holding at prices the meter: the window
 //     starts later, at another subscription's coverage end, so that time
-//     is not this subscription's. Else NotOnPlan.
-func (p OpenPeriod) inPeriod(at time.Time, meterID string, labels map[string]any) Class {
-	held := false
+//     is not this subscription's. Else NotOnPlan, naming the plan of the
+//     stretch holding at, or none when no stretch holds it.
+func (p OpenPeriod) inPeriod(at time.Time, meterID string, labels map[string]any) (Class, string) {
+	held, holder := false, ""
 	for _, st := range p.Stretches {
 		if !st.holds(at) {
 			continue
 		}
 		ps := p.Plans[st.PlanID]
 		if ps.Ahead {
-			return InOpen
+			return InOpen, ""
 		}
 		held = held || ps.prices(meterID)
+		holder = st.PlanID
 	}
 	for _, w := range p.Windows[meterID] {
-		if w.holds(at) {
-			return p.Plans[w.PlanID].classOf(meterID, labels, at)
+		if !w.holds(at) {
+			continue
 		}
+		if c := p.Plans[w.PlanID].classOf(meterID, labels, at); c != InOpen {
+			return c, w.PlanID
+		}
+		return InOpen, ""
 	}
 	if held {
-		return Outside
+		return Outside, ""
 	}
-	return NotOnPlan
+	return NotOnPlan, holder
 }
 
 // OpenPeriodReader reads what ingest and the held-usage release classify
@@ -382,8 +394,8 @@ func periodCacheFrom(ctx context.Context) *periodCache {
 }
 
 // openPeriodFor reads the customer's open period before the write. With no
-// reader wired it reads nothing, and every row is Outside, answered with no
-// billing_status (markWritten). A failed read is returned as
+// reader wired it reads nothing, and every row is Outside, answered and
+// stored with no billing_status (statusOf). A failed read is returned as
 // storeUnavailable: the doors answer 503 and nothing is written, the same
 // contract as a failed customer or meter lookup.
 func (s *Service) openPeriodFor(ctx context.Context, tenantID, customerID string, cache *periodCache) (*OpenPeriod, error) {
@@ -452,13 +464,25 @@ func (u UnbilledCounts) Plus(o UnbilledCounts) UnbilledCounts {
 	}
 }
 
-// statusOf is the billing_status of a row the write classified as class.
-// With no open-period reader wired nothing was read, so nothing is claimed.
+// statusOf is the billing_status for a row classify put in class, set
+// before the insert (flag). With no open-period reader wired nothing was
+// read, so nothing is claimed.
 func (s *Service) statusOf(class Class) string {
 	if s.periods == nil {
 		return ""
 	}
 	return class.BillingStatus()
+}
+
+// flag sets on ev, before the write, what the write stores with it: its
+// billing_status against period, the open period read before the write, and
+// for no_price and not_on_plan the plan classify names.
+func (s *Service) flag(ev *domain.UsageEvent, period *OpenPeriod) {
+	class, planID := classify(ev.Timestamp, ev.MeterID, ev.Dimensions, period)
+	ev.BillingStatus = s.statusOf(class)
+	if ev.BillingStatus != "" {
+		ev.PlanID = planID
+	}
 }
 
 // recordUnbilled counts one written row answered with a billing_status, and logs

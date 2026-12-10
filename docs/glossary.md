@@ -89,8 +89,9 @@ follows.
   meter), `outside_subscription` (no subscription bills its time) or
   `no_price`. A status in the answer was true when the event arrived. No
   status means Hardcount found no problem then; it does not promise that the
-  event will be billed. The invoice is the final answer. Only the answer to
-  the request that stored the event carries a status.
+  event will be billed. The invoice is the final answer. The answer to the
+  request that stored the event carries the status, and so does a replay of
+  a single or backfill call with its idempotency key.
   [More](concepts/usage-events.md#which-period-an-event-counts-in)
 - **invoice grace period**: How long Hardcount waits after a billing period
   ends before it makes the period's invoice, so usage that arrives a little

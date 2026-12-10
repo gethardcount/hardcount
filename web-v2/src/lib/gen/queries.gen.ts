@@ -166,6 +166,7 @@ import type {
   ListStripeConnections200,
   ListSubscriptions200,
   ListSubscriptionsParams,
+  ListUnpricedUsage200,
   ListUsageEvents200,
   ListUsageEventsParams,
   ListWebhookEndpointDeliveries200,
@@ -7075,6 +7076,121 @@ export function useAggregateUsageEvents<TData = Awaited<ReturnType<typeof aggreg
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getAggregateUsageEventsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getListUnpricedUsageUrl = () => {
+
+
+
+
+  return `/v1/usage/unpriced`
+}
+
+/**
+ * The usage of the last 30 days that Hardcount answered
+ * `billing_status` `no_price` or `not_on_plan` when it arrived, in
+ * this account and mode. Home shows it. The 30 days count back from
+ * the request by each event's `timestamp`, across every customer.
+ *
+ * A line is keyed by plan, meter and the labels the meter's prices
+ * name: the plan's own prices on the meter, or any plan's when the
+ * plan has none on it. A line leaves the list once a price of the
+ * plan takes its labels, whether the price counts from now or from
+ * the next billing period. The usage before that stays unbilled.
+ *
+ * Events stored before this release carry no status and are not
+ * listed. Lines with the most events come first. Needs a secret key;
+ * a usage-only key cannot call it.
+ * @summary List usage no price bills
+ */
+export const listUnpricedUsage = async ( options?: RequestInit): Promise<ListUnpricedUsage200> => {
+
+  return orvalClient<ListUnpricedUsage200>(getListUnpricedUsageUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListUnpricedUsageQueryKey = () => {
+    return [
+    `/v1/usage/unpriced`
+    ] as const;
+    }
+
+
+export const getListUnpricedUsageQueryOptions = <TData = Awaited<ReturnType<typeof listUnpricedUsage>>, TError = UnauthorizedResponse | ForbiddenResponse | RateLimitedResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listUnpricedUsage>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListUnpricedUsageQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listUnpricedUsage>>> = () => listUnpricedUsage(requestOptions);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listUnpricedUsage>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListUnpricedUsageQueryResult = NonNullable<Awaited<ReturnType<typeof listUnpricedUsage>>>
+export type ListUnpricedUsageQueryError = UnauthorizedResponse | ForbiddenResponse | RateLimitedResponse
+
+
+export function useListUnpricedUsage<TData = Awaited<ReturnType<typeof listUnpricedUsage>>, TError = UnauthorizedResponse | ForbiddenResponse | RateLimitedResponse>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listUnpricedUsage>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listUnpricedUsage>>,
+          TError,
+          Awaited<ReturnType<typeof listUnpricedUsage>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalClient>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListUnpricedUsage<TData = Awaited<ReturnType<typeof listUnpricedUsage>>, TError = UnauthorizedResponse | ForbiddenResponse | RateLimitedResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listUnpricedUsage>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listUnpricedUsage>>,
+          TError,
+          Awaited<ReturnType<typeof listUnpricedUsage>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalClient>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListUnpricedUsage<TData = Awaited<ReturnType<typeof listUnpricedUsage>>, TError = UnauthorizedResponse | ForbiddenResponse | RateLimitedResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listUnpricedUsage>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary List usage no price bills
+ */
+
+export function useListUnpricedUsage<TData = Awaited<ReturnType<typeof listUnpricedUsage>>, TError = UnauthorizedResponse | ForbiddenResponse | RateLimitedResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listUnpricedUsage>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListUnpricedUsageQueryOptions(options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

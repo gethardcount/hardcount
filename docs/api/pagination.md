@@ -92,5 +92,6 @@ they take no `limit` or `offset`: a request that sends one is refused with
   `GET /v1/invoices/{id}/payment-timeline` can leave rows out. They then
   answer `truncated: true`.
 - `GET /v1/webhook_events/{id}/deliveries`, `GET /v1/members`,
-  `GET /v1/credits/balance/{customer_id}` and
-  `GET /v1/credits/grants/{customer_id}` answer every row.
+  `GET /v1/credits/balance/{customer_id}`,
+  `GET /v1/credits/grants/{customer_id}` and `GET /v1/usage/unpriced`
+  answer every row.

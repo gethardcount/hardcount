@@ -58,6 +58,7 @@ var notListRoutes = map[string]string{
 	"/v1/audit-log/filters":                  "the values for the audit page's filter menus",
 	"/v1/usage-events/aggregate":             "totals over the filtered events",
 	"/v1/usage-events/held":                  "a summary: the first customers' held groups, plus totals that count them all",
+	"/v1/usage/unpriced":                     "every line of the last 30 days, in one piece",
 	"/v1/credits/balance/{customer_id}":      "one customer's balance, one row per currency",
 	"/v1/credits/balance/{customer_id}/live": "one object: the customer's balance now",
 	"/v1/gate":                               "one object: whether to serve a customer",
@@ -98,6 +99,7 @@ var listRoutesNotSeeded = map[string]string{
 // one expecting a 422 or a next page.
 var unpagedSets = []string{
 	"/v1/usage-events/held",
+	"/v1/usage/unpriced",
 	"/v1/subscriptions/{id}/timeline",
 	"/v1/invoices/{id}/payment-timeline",
 	"/v1/webhook_events/{id}/deliveries",
@@ -389,6 +391,7 @@ func TestListRoutes_OnePagingStyle(t *testing.T) {
 	// is refused, as docs/api/pagination.md says.
 	unpagedPaths := map[string]string{
 		"/v1/usage-events/held":              "/v1/usage-events/held",
+		"/v1/usage/unpriced":                 "/v1/usage/unpriced",
 		"/v1/subscriptions/{id}/timeline":    "/v1/subscriptions/" + subA + "/timeline",
 		"/v1/invoices/{id}/payment-timeline": "/v1/invoices/" + finalInvoice + "/payment-timeline",
 		"/v1/webhook_events/{id}/deliveries": "/v1/webhook_events/" + webhookEvent + "/deliveries",

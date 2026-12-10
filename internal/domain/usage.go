@@ -56,13 +56,16 @@ type UsageEvent struct {
 	// from before the feature.
 	ProviderCostSource string `json:"provider_cost_source,omitempty"`
 
-	// BillingStatus is "after_close" on the answer to a write whose event
-	// falls in a period already invoiced: the event is stored but billed on
-	// no invoice (ADR-120). It is set only on the write's own 201. It is
-	// never stored, nor set on a replay or a read, because a later
-	// recomputation could call a row the close did bill "after_close".
-	// Otherwise it is absent, which promises nothing.
+	// BillingStatus is the reason Hardcount found, when the event arrived,
+	// that no invoice bills it (usage/open_period.go): after_close,
+	// no_price, not_on_plan or outside_subscription. The write stores it with
+	// the row, so a replay of the event's key answers it too. Absent, it
+	// promises nothing.
 	BillingStatus string `json:"billing_status,omitempty"`
+	// PlanID is set only on a no_price or not_on_plan row: the plan whose
+	// time holds the row, the one a price would have to be added to. Home's
+	// list of usage no price bills reads it.
+	PlanID string `json:"-"`
 }
 
 // MarshalJSON sends the provider cost as provider_cost_cents, a decimal
