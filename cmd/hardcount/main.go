@@ -218,6 +218,7 @@ func serve() {
 	scheduler.SetCreditNoteTaxReversalRetrier(server.CreditNoteSvc)
 	scheduler.SetPaymentReconciler(server.PaymentReconciler)
 	scheduler.SetTopupWithdrawer(server.InvoiceSvc)
+	scheduler.SetUnpricedReporter(server.UnpricedReporter)
 	scheduler.SetGate(gate)
 
 	// Track scheduler runs so /health/ready can report a stalled scheduler in

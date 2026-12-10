@@ -1346,3 +1346,75 @@ customer paid for up front.
 ```
 
 </details>
+
+## Usage: `data.unpriced_usage`
+
+`data.unpriced_usage` is the usage no price bills that arrived from `from`
+up to `to`, for one account in one mode. No route returns this object, but
+each of its `lines` is a line as
+[`GET /v1/usage/unpriced`](../ai-pricing.md#how-hardcount-picks-the-price-for-an-event)
+gives it: one plan, one meter and the labels the meter's prices name, with
+the quantity, events, customers, first event and provider cost of that
+span.
+
+### `usage.unpriced`
+
+Usage arrived that no price of the customer's plan bills: `no_price` or
+`not_on_plan`. Hardcount checks once an hour and sends one event per account
+and mode, for the hours that ended at least 5 minutes earlier, with the
+lines of that usage. An hour with none sends nothing. After a pause, one
+event covers every hour since the last. An account's first event starts at
+the hour its first such usage arrived.
+
+- **It repeats each hour while the usage keeps coming,** and stops once a
+  price of the plan takes it, from now or from the next period, as the line
+  leaves Home's list. Usage that arrived before the price stays unbilled.
+- **Each line carries its key,** `plan_id`, `meter_id` and `labels`. To act
+  once per line, remember the keys you have seen.
+- **At most 100 lines,** most events first, and fewer when they would pass
+  256 KiB, as a label can be long. `lines_total` and `events_total` count
+  them all, and `truncated` says some were left out.
+- **To stop it for a model you mean to give away,** add a price of 0 for
+  it. Its usage then shows as a $0 line on the customer's invoice. Or do
+  not subscribe the endpoint to this event.
+
+**Also in `data`:** nothing.
+
+<details>
+<summary>Example message</summary>
+
+```json
+{
+  "created_at": "2026-10-01T12:00:00Z",
+  "data": {
+    "unpriced_usage": {
+      "events_total": 40,
+      "from": "2026-10-01T11:00:00Z",
+      "lines": [
+        {
+          "customers": 3,
+          "events": 40,
+          "events_without_cost": 2,
+          "first_at": "2026-10-01T11:10:00Z",
+          "labels": {
+            "model": "gpt-5",
+            "token_type": "input"
+          },
+          "meter_id": "hc_mtr_golden",
+          "plan_id": "hc_pln_golden",
+          "provider_cost_cents": "15.625",
+          "quantity": "125000",
+          "reason": "no_price"
+        }
+      ],
+      "lines_total": 1,
+      "to": "2026-10-01T12:00:00Z",
+      "truncated": false
+    }
+  },
+  "event_type": "usage.unpriced",
+  "id": "hc_whevt_golden"
+}
+```
+
+</details>

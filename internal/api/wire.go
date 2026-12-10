@@ -403,7 +403,9 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	audit.MustWired(creditSvc, subSvc, invoiceSvc, creditNoteSvc,
 		stripeAdapter, paymentMethodsSvc, engine, hostedInvoiceStripe,
 		customerSvc, pricingSvc, recipeSvc, providerCostH, usageSvc)
-	webhook.MustWiredOutbox(invoiceStore, creditStore, subStore, paymentMethodsStore, creditNoteSvc, creditWarner)
+	unpricedUsage := usage.NewUnpriced(usageStore, pricingStore, clk)
+	unpricedReporter := usage.NewUnpricedReporter(unpricedUsage, usageStore, outboxStore, clk)
+	webhook.MustWiredOutbox(invoiceStore, creditStore, subStore, paymentMethodsStore, creditNoteSvc, creditWarner, unpricedReporter)
 	stripeAdapter.MustHaveAnomalyRecorder()
 	// Money returned outside Hardcount on a top-up is a credit note that
 	// takes its credit back; the dispute notices on a top-up read its figures.
@@ -512,6 +514,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 		CreditNoteSvc:       creditNoteSvc,
 		SubscriptionSvc:     subSvc,
 		PaymentReconciler:   paymentReconciler,
+		UnpricedReporter:    unpricedReporter,
 		LoginThrottle:       loginThrottle,
 		RestoreCatchUp:      payment.NewCatchUp(stripeAdapter, stripeClients, tenantStripeSvc, customerStore, creditNoteStore),
 	}
@@ -568,7 +571,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	s.subH = subH
 	s.usageSvc = usageSvc
 	s.usageH = usageH
-	s.unpricedUsage = usage.NewUnpriced(usageStore, pricingStore, clk)
+	s.unpricedUsage = unpricedUsage
 	s.customerUsageH = customerUsageH
 	s.providerCostH = providerCostH
 	s.creditH = creditH

@@ -510,8 +510,10 @@ code acting on it was too late to keep the customer served.
 - These are read at the customer's next usage or ledger entry:
   - a figure that moves with no usage and no ledger entry (a voided usage
     invoice, a from-now price cut, a changed level);
-  - usage dated more than five minutes before it arrives, since
-    `usage_events` keeps only the time the caller gives;
+  - usage dated more than five minutes before it arrives, since the job
+    searches by the time the caller gives. Since migration 00303
+    `usage_events` also keeps when each event arrived (`ingested_at`), so
+    the job could search by that; it does not yet;
   - changes from before the last hour, after no process ran the job for that
     long. Keeping the window's start in the database would close this one.
 - Home's low count and `GET /v1/credits/balances?balance=low` still follow

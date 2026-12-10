@@ -72,6 +72,7 @@ var txBypassUsers = map[string]string{
 	"internal/invoice/postgres.go PostgresStore.listInflightPayments":                        "background",
 	"internal/payment/checkout_sessions_store.go CheckoutSessionStore.ListHostedToReconcile": "background",
 	"internal/subscription/postgres.go PostgresStore.GetDueBilling":                          "background",
+	"internal/usage/unpriced_postgres.go PostgresStore.UnpricedReportsDue":                   "background",
 	"internal/webhook/outbox.go OutboxStore.ProcessBatch":                                    "background",
 	"internal/webhook/outbox.go OutboxStore.attemptRow":                                      "background",
 	"internal/webhook/postgres.go PostgresStore.ListPendingDeliveries":                       "background",

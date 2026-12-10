@@ -390,6 +390,12 @@ const EVENT_GROUPS: { label: string; events: { type: string; description: string
       { type: 'credit.commit_retired', description: 'A credit note took back bought credit from a paid top-up: a refund, or a dispute the customer\u2019s bank won' },
     ],
   },
+  {
+    label: 'Usage',
+    events: [
+      { type: 'usage.unpriced', description: 'Usage arrived that no price bills: sent once an hour while it keeps coming' },
+    ],
+  },
 ]
 
 const ALL_EVENT_TYPES = EVENT_GROUPS.flatMap(g => g.events.map(e => e.type))

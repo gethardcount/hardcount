@@ -197,6 +197,11 @@ const (
 	// credit-note coordinator's transaction, so the event is stored exactly
 	// once, and only if the retire commits.
 	EventCreditCommitRetired = "credit.commit_retired"
+	// EventUsageUnpriced reports, once an hour per account and mode, the
+	// usage no price bills that arrived in the hours since the last report
+	// (usage.UnpricedReporter). It carries domain.UnpricedUsageReport. It
+	// repeats while that usage keeps coming and stops when a price takes it.
+	EventUsageUnpriced = "usage.unpriced"
 )
 
 // KnownWebhookEventTypes is the emit catalog: every event type the engine
@@ -230,6 +235,7 @@ var KnownWebhookEventTypes = map[string]bool{
 	EventCreditBalanceDepleted:          true,
 	EventCreditBalanceRecovered:         true,
 	EventCreditCommitRetired:            true,
+	EventUsageUnpriced:                  true,
 }
 
 // CreditBalanceReason says why a credit balance fell, on credit.balance_low
