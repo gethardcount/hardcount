@@ -116,6 +116,7 @@ original text.
 
 ### Fixed
 
+- **A top-up's lost-dispute notice no longer says to write the loss off,** which Hardcount no longer offers. When the customer was paid twice, it says to bill them again or record the loss in your own books.
 - **Moving a customer to a plan answers `500` when the plan cannot be read.** It answered `422` "plan not found" for a plan that exists, and logged nothing.
 - **`PATCH /v1/plans/{id}` refuses a new `name` over 255 characters,** as create does. A plan that already has a longer one keeps it.
 - **Rotating the signing secret of a deleted webhook endpoint answers `404`.** It answered `200` with a new secret for an endpoint that sends nothing.
