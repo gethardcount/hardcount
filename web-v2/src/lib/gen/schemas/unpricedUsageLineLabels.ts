@@ -13,6 +13,6 @@
  */
 
 /**
- * The labels the line is keyed by, with the values the events sent. Empty when no price of the meter names a label.
+ * The labels the line is keyed by, with the values as the events sent them (a number stays a number). Empty when the events carried none of the label names the meter's prices use, or no price names one.
  */
 export type UnpricedUsageLineLabels = { [key: string]: unknown };
