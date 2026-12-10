@@ -20,7 +20,7 @@ Settings, from the environment:
                                    customer to top up at, such as your billing
                                    page (default none)
 
-Tested with LiteLLM 1.83.9 and 1.109.1. How it behaves, and what it does not see:
+Tested with LiteLLM 1.83.9 and 1.111.0. How it behaves, and what it does not see:
 https://gethardcount.com/docs/integrations/litellm/
 """
 import asyncio

@@ -1369,6 +1369,9 @@ the hour its first such usage arrived.
 - **It repeats each hour while the usage keeps coming,** and stops once a
   price of the plan takes it, from now or from the next period, as the line
   leaves Home's list. Usage that arrived before the price stays unbilled.
+  If the price came before that usage's hour was reported, the usage is in
+  no event: the event is a prompt to add a price, not a record of all usage
+  no price bills.
 - **Each line carries its key,** `plan_id`, `meter_id` and `labels`. To act
   once per line, remember the keys you have seen.
 - **At most 100 lines,** most events first, and fewer when they would pass

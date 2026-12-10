@@ -21,22 +21,32 @@ your first invoice](../first-invoice.md).
    The proxy gets a different key, a usage-only one (step 3).
 
 2. **A LiteLLM proxy that can reach Hardcount.** This page was tested with
-   LiteLLM 1.83.9, installed with `pip install 'litellm[proxy]==1.83.9'` on
-   Python 3.13.
+   LiteLLM 1.83.9 on Python 3.13. Install LiteLLM's database client in the
+   same Python environment:
+
+   ```bash
+   pip install 'litellm[proxy]==1.83.9' prisma==0.11.0
+   ```
+
+   Install the client even with no database. Without it, LiteLLM 1.109.1
+   and later answer a batch or fine-tuning call that Hardcount refuses with
+   `500`, not `402` or `403`; the call is still not sent. LiteLLM's Docker
+   image `ghcr.io/berriai/litellm:1.111.0` has the client already.
+
    The proxy needs your provider's API key and a `model_list` entry for each
    model (step 3 shows one). If the proxy runs in Docker, it reaches a
    Hardcount on the same computer at `http://host.docker.internal:8080`,
    not `localhost` (step 3).
 
-   Every step on this page works without a database. Before you bill real
-   customers, give the proxy one, so that it keeps a spend log: comparing
+   Every step on this page works without a database: the client is
+   installed, and no database is set up. Before you bill real
+   customers, give the proxy one, so that it keeps a spend log. Comparing
    Hardcount's usage with that log is how lost calls are found
    ([What LiteLLM can lose, and what to do](#what-litellm-can-lose-and-what-to-do)).
-   It needs LiteLLM's database client, made once in the Python environment of the
+   The database needs the client generated once in the Python environment of the
    proxy (tested with Node.js installed):
 
    ```bash
-   pip install prisma==0.11.0
    prisma generate --schema "$(python -c 'import litellm, os; print(os.path.join(os.path.dirname(litellm.__file__), "proxy", "schema.prisma"))')"
    ```
 
@@ -473,7 +483,7 @@ Not tested:
 - A proxy with several workers.
 - Python below 3.13.
 
-Tested with LiteLLM 1.83.9, on each change, and with 1.109.1, both on Python 3.13.
+Tested with LiteLLM 1.83.9, on each change, and with 1.111.0, both on Python 3.13.
 
 ## What lands in Hardcount
 

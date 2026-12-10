@@ -28,8 +28,7 @@ import { Callout } from '@/components/Callout'
 import { CustomerPlanDialog } from '@/components/CustomerPlanDialog'
 import { TypedConfirmDialog } from '@/components/TypedConfirmDialog'
 import { endCustomerPlan } from '@/lib/gen/queries.gen'
-import { customerNeedsPaymentMethod } from '@/lib/paymentReadiness'
-import { NO_CARD_SENTENCE, NO_CARD_TITLE, billingFailureNextLine, billingFailureTitle } from '@/lib/subscriptionNotices'
+import { billingFailureNextLine, billingFailureTitle } from '@/lib/subscriptionNotices'
 import { methodDetail, methodLabel, removeMethodSentence, unchargeableNotice } from '@/lib/paymentMethodCopy'
 import { invalidateMoneySurfaces } from '@/lib/invalidateMoney'
 import { NO_ANSWER_TITLE, outcomeUnknown, firstTryUnanswered } from '@/lib/errorCopy'
@@ -252,9 +251,6 @@ export default function CustomerDetailPage() {
   const paymentMethods: CustomerPaymentMethod[] = paymentMethodsList?.data ?? []
   const unchargeable = unchargeableNotice(paymentMethods)
   const chargeableCount = paymentMethods.filter(pm => pm.chargeable).length
-  // Shift-left warning: this customer bills automatically but has no card
-  // (2026-07-22 audit, P1-5). Derived from data already loaded above.
-  const needsCard = customerNeedsPaymentMethod(activeSubs, paymentMethods)
   const [pmActionLoading, setPmActionLoading] = useState<string | null>(null)
   const [setupLinkDialogOpen, setSetupLinkDialogOpen] = useState(false)
 
@@ -546,7 +542,7 @@ export default function CustomerDetailPage() {
 
       {/* Two columns on a wide screen (L-02): what the customer pays for and
           owes on the left, their account on the right with the payment method
-          first, since a missing card stops renewals. One column on a phone, in
+          first, since an invoice you make is charged to it. One column on a phone, in
           the same order: payment method, then the main column, then the rest.
           The page was 14 cards in one 3,460 px column, the card ninth. */}
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3 lg:grid-rows-[auto_1fr] lg:items-start">
@@ -575,23 +571,13 @@ export default function CustomerDetailPage() {
                   ? <LoadError what="the payment methods" error={paymentMethodsError} onRetry={() => refetchPMs()} className="py-6" />
                   : <p className="px-6 py-6 text-sm text-muted-foreground text-center">Loading…</p>
               ) : paymentMethods.length === 0 ? (
-                needsCard ? (
-                  <Callout
-                    tone="amber"
-                    className="mx-6 my-4"
-                    title={NO_CARD_TITLE}
-                  >
-                    {NO_CARD_SENTENCE}
-                  </Callout>
-                ) : (
-                  <div className="px-6 py-8 text-center">
-                    <CreditCard size={28} className="text-muted-foreground mx-auto mb-2" />
-                    <p className="text-sm text-foreground">No payment methods</p>
-                    <p className="text-xs text-muted-foreground mt-1">
-                      Use Add payment method to email or copy a secure setup link for the customer.
-                    </p>
-                  </div>
-                )
+                <div className="px-6 py-8 text-center">
+                  <CreditCard size={28} className="text-muted-foreground mx-auto mb-2" />
+                  <p className="text-sm text-foreground">No payment methods</p>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Use Add payment method to email or copy a secure setup link for the customer.
+                  </p>
+                </div>
               ) : (
                 <>
                 {unchargeable && <Callout tone="amber" className="mx-6 my-4">{unchargeable}</Callout>}
