@@ -199,7 +199,7 @@ with code `unbilled_period`. None changes an invoice that already exists.
 | `GET` | `/v1/invoices/{id}/pdf` | Download an invoice as a PDF |
 | `POST` | `/v1/invoices` | Create a one-off invoice as a draft. One line with `commit_granted_cents` makes it a top-up, the invoice that sells prepaid credit ([guide](guides/sell-prepaid-credit.md)) |
 | `POST` | `/v1/invoices/{id}/collect` | Collect now: a usage invoice from the customer's credit, an invoice you made or a top-up from their saved card |
-| `POST` | `/v1/invoices/{id}/send` | Email it to the customer. An invoice paid in money carries the link to the page where they pay; a usage invoice's email has none, because credit pays it |
+| `POST` | `/v1/invoices/{id}/send` | Email it to the customer, with a link to the invoice's page. On an invoice you make, they can pay there; a usage invoice's page has no Pay button, because credit pays it |
 | `POST` | `/v1/invoices/{id}/record-payment` | Record a payment made outside Hardcount |
 | `POST` | `/v1/invoices/{id}/void` | Void it |
 | `POST` | `/v1/billing/run` | Bill this account's subscriptions that are due now |

@@ -48,7 +48,7 @@ A few answers add fields beside `error`; see
 | `429` | `rate_limit_error` | Too many requests | Yes, after `Retry-After` seconds |
 | `500` | `api_error` | Something went wrong on the server | See [Retry after an error](#retry-after-an-error) |
 | `502` | `api_error` | Stripe or the email server refused or did not answer | See the code |
-| `503` | `api_error` | A part of Hardcount was not available for a moment | Yes |
+| `503` | `api_error` | A part of Hardcount was not available for a moment | Mostly; see the code |
 | `504` | `api_error` | The request ran past its time limit before any answer was written | See [Retry after an error](#retry-after-an-error) |
 
 ## Every code
@@ -191,15 +191,15 @@ first:
 | `amount_below_minimum` | The amount is below Stripe's smallest card charge | Void it, record an offline payment, or bill it later |
 | `paid_from_credit` | Collect on a usage invoice that credit does not cover, or a payment recorded on one. Credit is the only thing that pays it: the credit applied stays applied, and what is left is taken from the customer's next credit purchase | Wait for that purchase, or void it. For money the customer sent, sell them a top-up whose credit is the amount due, priced so its total with tax is what they sent, and record the payment there |
 | `card_refused` | The bank refused the saved card for good | Ask the customer for a new card |
-| `invoice_not_sendable` | You asked to email a draft or voided invoice | Finalize it first, or do not send it |
+| `invoice_not_sendable` | You asked to email a voided invoice, or a draft that is not a top-up | Finalize the draft first, or do not send it |
 | `invoice_lines_changed` | The invoice changed while the request ran | Read it again, then retry |
-| `invoice_not_manual` | You tried to add a line to a top-up, which is created whole | Bill the charge on its own invoice |
+| `invoice_not_manual` | You tried to add a line to a top-up, which is created whole, or to a usage invoice still a draft from v0.12.0 or earlier | Bill the charge on its own invoice |
 | `customer_currency_conflict` | A one-off invoice's currency is not the customer's billing currency | Use the customer's currency |
 | `stripe_refund_unresolved` | Retrying a credit note's refund, refunding a top-up's unused credit (commit relief), or marking a refund as returned another way, while a refund made in Stripe for this invoice is not recorded yet, or is still in progress at Stripe | If it is not recorded: record it, attach it or dismiss it on the invoice. If it is in progress: wait for Stripe to settle it. Then send the request again. |
 | `dispute_loss_unrecorded` | Refunding a top-up's unused credit (commit relief) while a dispute the customer's bank won on its payment has no credit note yet | Write it with `POST /v1/invoices/{id}/disputes/{dispute_id}/record-loss`, then refund what is left |
 | `credit_block_changed` | The customer's credit changed while it was being returned | Retry |
-| `payment_disputed` | Refunding a top-up's unused credit (commit relief), or marking a credit note's refund returned another way, while the customer's bank disputes the payment | Answer the dispute in Stripe. If you win, refund the unused credit or retry the refund; if you lose, mark the refund returned another way |
-| `stripe_customer_already_set` | A first card action for the customer met another that linked a different Stripe customer at the same moment | Retry: it uses the Stripe customer recorded |
+| `payment_disputed` | Refunding a top-up's unused credit (commit relief), or marking a credit note's refund returned another way, while the customer's bank disputes the payment | Answer the dispute in Stripe and wait for its outcome. For unused credit: refund it if you win. For a credit note's refund: retry it if you win, or mark it returned another way if you lose. |
+| `stripe_customer_already_set` | Two first card actions for the same customer ran at once, and each made a Stripe customer. The other one's was recorded, and Hardcount could not read it back. | Retry: it uses the Stripe customer recorded |
 
 **Setup on this server**
 
@@ -286,10 +286,8 @@ Each sends a `Retry-After` header with the seconds to wait.
 | `tax_provider_outage` | A top-up, or a purchase from a cost link: the tax provider did not answer. Nothing was made. | Retry the same request: it goes through once the provider answers |
 | `tax_provider_auth` | A top-up, or a purchase from a cost link: the tax provider refused the account's key. Nothing was made. | Fix the Stripe key under **Settings**, then retry. A retry alone answers the same. |
 | `tax_provider_not_configured` | A top-up, or a purchase from a cost link: the tax provider in **Settings** is not set up for this mode. Nothing was made. | Connect Stripe for this mode, or choose another tax provider, then retry. A retry alone answers the same. |
-| `tax_unknown` | A top-up, or a purchase from a cost link: the tax provider failed for a reason Hardcount could not tell. The message has the provider's words. Nothing was made. | Retry once. If it answers the same, act on the message. |
+| `tax_unknown` | A top-up, or a purchase from a cost link: the tax provider failed for a reason Hardcount could not tell. On `POST /v1/invoices`, the message has the provider's words. Nothing was made. | Retry once. If it answers the same, act on the message, or check the tax setup in **Settings**. |
 | `tax_unavailable` | A top-up: Hardcount could not read the account's tax settings, or could not work out the tax. Nothing was made. | Retry the same request |
-| `stripe_unavailable` | The hosted invoice page's Pay, on a server built without Stripe (a development setup) | The person who runs your server sets up Stripe |
-| `email_unavailable` | `send-setup-email` on a server built without email sending (a development setup) | The person who runs your server sets up email |
 | `unbilled_usage_unavailable` | Record-loss, or a credit note with `stripe_refund_id` on a top-up, could not read the customer's usage not invoiced yet, which the note counts as credit already used. Nothing was written. | Retry the same request after `Retry-After` (1 second), with the same `Idempotency-Key` if you sent one |
 
 ### 504 Gateway Timeout
@@ -321,6 +319,10 @@ Each sends a `Retry-After` header with the seconds to wait.
 - **`503` `currency_unavailable`, `settings_unavailable` and
   `unbilled_usage_unavailable`:** the change was not made, and a `503` is never
   stored. Send the same request with the same key.
+- **`503` `tax_provider_outage`, `tax_unknown` and `tax_unavailable`:** no
+  top-up was made. Send the same request. For `tax_provider_auth` and
+  `tax_provider_not_configured`, fix the tax setup first: a retry alone gets
+  the same answer.
 - **`500`, `502` and `504` on a usage route:** send the same events with
   the same keys. A key is never counted twice.
 - **`500`, `502` and `504` on another write sent with an `Idempotency-Key`:**

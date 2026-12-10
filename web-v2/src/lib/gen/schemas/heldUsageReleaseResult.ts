@@ -62,8 +62,9 @@ export interface HeldUsageReleaseResult {
      * Released rows outside every subscription's time (before it
      * started, after it ended, or in
      * another, ended subscription's time), and rows in a period whose
-     * invoice is already built. Bill them with a one-off invoice if
-     * they should be charged.
+     * invoice is already built. To charge for them, take it from the
+     * customer's credit (`POST /v1/credits/adjust`) or put it on an
+     * invoice you make.
      */
   outside_open_period: number;
 }

@@ -1067,8 +1067,7 @@ export const getMoveCustomerPlanUrl = (id: string,) => {
  * plan prices is billed from 00:00 today. Usage stamped before the
  * move that arrives after it is not billed: it is answered
  * `outside_subscription`, or `not_on_plan` when the new plan does not
- * price its meter. Bill it with a one-off invoice if it should be
- * charged.
+ * price its meter. To charge for it, take it from the customer's credit (`POST /v1/credits/adjust`) or put it on an invoice you make.
  *
  * Sends `subscription.canceled` for the old plan, then
  * `subscription.created` for the new one.
@@ -1152,8 +1151,8 @@ export const getEndCustomerPlanUrl = (id: string,) => {
  * Sends `subscription.canceled`. The customer's usage after this is
  * recorded and not billed, unless they get a plan again the same day:
  * that plan bills it from this end. So is usage stamped before the end
- * that arrives after it, answered `outside_subscription`: bill it with
- * a one-off invoice if it should be charged. With
+ * that arrives after it, answered `outside_subscription`: to charge
+ * for it, take it from the customer's credit (`POST /v1/credits/adjust`) or put it on an invoice you make. With
  * `stop_when_credit_runs_out` on, the gate refuses them.
  * @summary End a customer's plan
  */
@@ -6631,7 +6630,7 @@ export const getBackfillUsageEventUrl = () => {
  * The event counts toward the billing period its timestamp falls in
  * only if that period's invoice has not been built yet. An event for
  * an already-invoiced period is stored, but that invoice does not
- * bill it; bill it with a one-off invoice if needed. Its 201 carries
+ * bill it; to charge for it, take it from the customer's credit (`POST /v1/credits/adjust`) or put it on an invoice you make. Its 201 carries
  * the `billing_status` Hardcount found (see the `billing_status`
  * field): `after_close` while the subscription that invoiced the
  * period is active, and `outside_subscription` once it has ended. If
@@ -7730,7 +7729,9 @@ export const getSendInvoiceUrl = (id: string,) => {
 
 /**
  * Queues the invoice email: the invoice PDF attached, the amount due
- * and a link to the hosted invoice page, where the customer can pay.
+ * and a link to the hosted invoice page. On an invoice you make, the
+ * customer can pay there; a usage invoice's page has no Pay button,
+ * because credit pays it.
  * The invoice must be issued: `finalized`, `paid` or `uncollectible`.
  * A draft or voided invoice is refused with 409, and so is an invoice
  * whose charge is still unresolved.
@@ -7827,8 +7828,9 @@ export const getAddInvoiceLineItemUrl = (id: string,) => {
  * `unit_amount_cents`, and the line takes the invoice's currency. Only
  * draft invoices you created (`billing_reason` `manual`) accept new
  * lines; their tax is calculated at finalize. A top-up is created
- * whole: a line added to it answers 409 `invoice_not_manual`. Bill a
- * one-off charge on its own invoice (`POST /v1/invoices`).
+ * whole: a line added to it answers 409 `invoice_not_manual`, as does
+ * one added to a usage invoice still a draft from v0.12.0 or earlier.
+ * Bill a one-off charge on its own invoice (`POST /v1/invoices`).
  * @summary Add a line item to a draft invoice
  */
 export const addInvoiceLineItem = async (id: string,

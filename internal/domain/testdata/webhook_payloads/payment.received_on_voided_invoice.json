@@ -14,12 +14,12 @@
     "customer_id": "hc_cus_golden",
     "customer_started": false,
     "discount_cents": 0,
-    "id": "hc_inv_golden",
+    "id": "hc_inv_golden_topup",
     "invoice_number": "",
     "net_payment_term_days": 0,
     "paid_out_of_band": false,
     "payment_status": "pending",
-    "public_token": "hc_pinv_golden",
+    "public_token": "hc_pinv_golden_topup",
     "status": "voided",
     "subscription_id": "",
     "subtotal_cents": 5000,
@@ -31,7 +31,7 @@
     "tax_status": "ok",
     "tenant_id": "hc_ten_golden",
     "total_amount_cents": 5412,
-    "updated_at": "2026-10-01T12:00:00Z",
+    "updated_at": "2026-10-01T12:01:00Z",
     "voided_at": "2026-10-01T12:01:00Z"
   }
 }

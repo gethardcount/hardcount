@@ -17,8 +17,8 @@ an example message. How messages are delivered, signed and retried:
   body on one line, with its keys in this order; it is indented here. Tests
   check every example against the code that builds the message
   ([test files](../../internal/domain/testdata/webhook_payloads/)). Each
-  shows the invoice as that event finds it: a usage invoice paid from
-  credit for `invoice.finalized` and `invoice.paid`, and a top-up with its
+  shows the invoice as that event finds it: a usage invoice, which credit
+  pays, for `invoice.finalized` and `invoice.paid`, and a top-up with its
   tax for the other invoice and payment events.
 - **`operator`** in `canceled_by` means a dashboard user or an API key.
 
@@ -33,8 +33,9 @@ are not included; `GET /v1/invoices/{id}` returns them.
 
 ### `invoice.finalized`
 
-An invoice is final and ready to pay. It is sent once per invoice. A draft
-sends it when it is finalized. A top-up (`billing_reason` `topup`) sends it
+An invoice is final and owed. It is sent once per invoice. A usage invoice
+sends it when billing makes it. An invoice you make sends it when it is
+finalized. A top-up (`billing_reason` `topup`) sends it
 when it is paid, just before `invoice.paid`, with its new `invoice_number`.
 
 Its `amount_due_cents` is the amount before credit, and
@@ -191,14 +192,14 @@ earlier; or `draft` for a top-up, which the payment numbered and issued.
       "customer_id": "hc_cus_golden",
       "customer_started": false,
       "discount_cents": 0,
-      "id": "hc_inv_golden",
-      "invoice_number": "HC-000041",
+      "id": "hc_inv_golden_topup",
+      "invoice_number": "HC-000043",
       "issued_at": "2026-10-01T12:01:00Z",
       "net_payment_term_days": 0,
       "paid_at": "2026-10-01T12:01:00Z",
       "paid_out_of_band": true,
       "payment_status": "succeeded",
-      "public_token": "hc_pinv_golden",
+      "public_token": "hc_pinv_golden_topup",
       "status": "paid",
       "subscription_id": "",
       "subtotal_cents": 5000,
@@ -254,12 +255,12 @@ its invoice has `customer_started: true`.
       "customer_id": "hc_cus_golden",
       "customer_started": false,
       "discount_cents": 0,
-      "id": "hc_inv_golden",
+      "id": "hc_inv_golden_topup",
       "invoice_number": "",
       "net_payment_term_days": 0,
       "paid_out_of_band": false,
       "payment_status": "pending",
-      "public_token": "hc_pinv_golden",
+      "public_token": "hc_pinv_golden_topup",
       "status": "voided",
       "subscription_id": "",
       "subtotal_cents": 5000,
@@ -271,7 +272,7 @@ its invoice has `customer_started: true`.
       "tax_status": "ok",
       "tenant_id": "hc_ten_golden",
       "total_amount_cents": 5412,
-      "updated_at": "2026-10-01T12:00:00Z",
+      "updated_at": "2026-10-01T12:01:00Z",
       "voided_at": "2026-10-01T12:01:00Z"
     }
   },
@@ -335,14 +336,14 @@ and its `invoice.paid`; `GET /v1/invoices/{id}` shows them.
       "customer_id": "hc_cus_golden",
       "customer_started": false,
       "discount_cents": 0,
-      "id": "hc_inv_golden",
-      "invoice_number": "HC-000041",
+      "id": "hc_inv_golden_topup",
+      "invoice_number": "HC-000043",
       "issued_at": "2026-10-01T12:01:00Z",
       "net_payment_term_days": 0,
       "paid_at": "2026-10-01T12:01:00Z",
       "paid_out_of_band": false,
       "payment_status": "succeeded",
-      "public_token": "hc_pinv_golden",
+      "public_token": "hc_pinv_golden_topup",
       "status": "paid",
       "stripe_payment_intent_id": "pi_golden",
       "subscription_id": "",
@@ -393,13 +394,13 @@ it, because the customer saw it there and can try again.
       "customer_id": "hc_cus_golden",
       "customer_started": false,
       "discount_cents": 0,
-      "id": "hc_inv_golden",
+      "id": "hc_inv_golden_topup",
       "invoice_number": "",
       "last_payment_error": "Your card was declined.",
       "net_payment_term_days": 0,
       "paid_out_of_band": false,
       "payment_status": "failed",
-      "public_token": "hc_pinv_golden",
+      "public_token": "hc_pinv_golden_topup",
       "status": "draft",
       "stripe_payment_intent_id": "pi_golden",
       "subscription_id": "",
@@ -412,7 +413,7 @@ it, because the customer saw it there and can try again.
       "tax_status": "ok",
       "tenant_id": "hc_ten_golden",
       "total_amount_cents": 5412,
-      "updated_at": "2026-10-01T12:00:00Z"
+      "updated_at": "2026-10-01T12:01:00Z"
     }
   },
   "event_type": "payment.failed",
@@ -430,8 +431,8 @@ recorded a payment made outside Hardcount.
 
 The invoice's `stripe_payment_intent_id` is the other charge, the one
 Hardcount recorded on the paid invoice. It is left out when Hardcount
-recorded none, such as when credit paid the invoice or it was paid outside
-Hardcount (`paid_out_of_band` is true).
+recorded none, such as when the invoice was paid outside Hardcount
+(`paid_out_of_band` is true).
 
 **Also in `data`:** `incoming_payment_intent_id`, `captured_cents`.
 
@@ -461,8 +462,8 @@ Hardcount (`paid_out_of_band` is true).
       "customer_id": "hc_cus_golden",
       "customer_started": false,
       "discount_cents": 0,
-      "id": "hc_inv_golden",
-      "invoice_number": "HC-000041",
+      "id": "hc_inv_golden_topup",
+      "invoice_number": "HC-000043",
       "issued_at": "2026-10-01T12:01:00Z",
       "net_payment_term_days": 0,
       "paid_at": "2026-10-01T12:01:00Z",
@@ -470,7 +471,7 @@ Hardcount (`paid_out_of_band` is true).
       "payment_card_brand": "visa",
       "payment_card_last4": "4242",
       "payment_status": "succeeded",
-      "public_token": "hc_pinv_golden",
+      "public_token": "hc_pinv_golden_topup",
       "status": "paid",
       "stripe_payment_intent_id": "pi_golden",
       "subscription_id": "",
@@ -530,8 +531,8 @@ saved with the payment, so this invoice, and the invoice in that payment's
       "customer_id": "hc_cus_golden",
       "customer_started": false,
       "discount_cents": 0,
-      "id": "hc_inv_golden",
-      "invoice_number": "HC-000041",
+      "id": "hc_inv_golden_topup",
+      "invoice_number": "HC-000043",
       "issued_at": "2026-10-01T12:01:00Z",
       "net_payment_term_days": 0,
       "paid_at": "2026-10-01T12:01:00Z",
@@ -540,7 +541,7 @@ saved with the payment, so this invoice, and the invoice in that payment's
       "payment_anomaly_kind": "payment.amount_mismatch",
       "payment_anomaly_payment_intent_id": "pi_golden",
       "payment_status": "succeeded",
-      "public_token": "hc_pinv_golden",
+      "public_token": "hc_pinv_golden_topup",
       "status": "paid",
       "stripe_payment_intent_id": "pi_golden",
       "subscription_id": "",
@@ -598,12 +599,12 @@ or none.
       "customer_id": "hc_cus_golden",
       "customer_started": false,
       "discount_cents": 0,
-      "id": "hc_inv_golden",
+      "id": "hc_inv_golden_topup",
       "invoice_number": "",
       "net_payment_term_days": 0,
       "paid_out_of_band": false,
       "payment_status": "pending",
-      "public_token": "hc_pinv_golden",
+      "public_token": "hc_pinv_golden_topup",
       "status": "draft",
       "subscription_id": "",
       "subtotal_cents": 5000,
@@ -656,12 +657,12 @@ charge, an earlier one, or none.
       "customer_id": "hc_cus_golden",
       "customer_started": false,
       "discount_cents": 0,
-      "id": "hc_inv_golden",
+      "id": "hc_inv_golden_topup",
       "invoice_number": "",
       "net_payment_term_days": 0,
       "paid_out_of_band": false,
       "payment_status": "pending",
-      "public_token": "hc_pinv_golden",
+      "public_token": "hc_pinv_golden_topup",
       "status": "voided",
       "subscription_id": "",
       "subtotal_cents": 5000,
@@ -673,7 +674,7 @@ charge, an earlier one, or none.
       "tax_status": "ok",
       "tenant_id": "hc_ten_golden",
       "total_amount_cents": 5412,
-      "updated_at": "2026-10-01T12:00:00Z",
+      "updated_at": "2026-10-01T12:01:00Z",
       "voided_at": "2026-10-01T12:01:00Z"
     }
   },
@@ -711,7 +712,7 @@ and how to turn on Stripe's dispute events:
       "currency": "USD",
       "evidence_due_by": "2026-10-08T12:00:00Z",
       "id": "hc_dsp_golden",
-      "invoice_id": "hc_inv_golden",
+      "invoice_id": "hc_inv_golden_topup",
       "livemode": false,
       "opened_at": "2026-10-01T12:00:00Z",
       "reason": "fraudulent",
@@ -738,8 +739,8 @@ and how to turn on Stripe's dispute events:
       "customer_id": "hc_cus_golden",
       "customer_started": false,
       "discount_cents": 0,
-      "id": "hc_inv_golden",
-      "invoice_number": "HC-000041",
+      "id": "hc_inv_golden_topup",
+      "invoice_number": "HC-000043",
       "issued_at": "2026-10-01T12:01:00Z",
       "net_payment_term_days": 0,
       "paid_at": "2026-10-01T12:01:00Z",
@@ -747,7 +748,7 @@ and how to turn on Stripe's dispute events:
       "payment_card_brand": "visa",
       "payment_card_last4": "4242",
       "payment_status": "succeeded",
-      "public_token": "hc_pinv_golden",
+      "public_token": "hc_pinv_golden_topup",
       "status": "paid",
       "stripe_payment_intent_id": "pi_golden",
       "subscription_id": "",
@@ -802,7 +803,7 @@ and no second event is sent.
       "currency": "USD",
       "evidence_due_by": "2026-10-08T12:00:00Z",
       "id": "hc_dsp_golden",
-      "invoice_id": "hc_inv_golden",
+      "invoice_id": "hc_inv_golden_topup",
       "livemode": false,
       "opened_at": "2026-10-01T12:00:00Z",
       "reason": "fraudulent",
@@ -829,8 +830,8 @@ and no second event is sent.
       "customer_id": "hc_cus_golden",
       "customer_started": false,
       "discount_cents": 0,
-      "id": "hc_inv_golden",
-      "invoice_number": "HC-000041",
+      "id": "hc_inv_golden_topup",
+      "invoice_number": "HC-000043",
       "issued_at": "2026-10-01T12:01:00Z",
       "net_payment_term_days": 0,
       "paid_at": "2026-10-01T12:01:00Z",
@@ -838,7 +839,7 @@ and no second event is sent.
       "payment_card_brand": "visa",
       "payment_card_last4": "4242",
       "payment_status": "succeeded",
-      "public_token": "hc_pinv_golden",
+      "public_token": "hc_pinv_golden_topup",
       "status": "paid",
       "stripe_payment_intent_id": "pi_golden",
       "subscription_id": "",
@@ -918,8 +919,8 @@ send no event. Hardcount hears of a refund made in Stripe only with
       "customer_id": "hc_cus_golden",
       "customer_started": false,
       "discount_cents": 0,
-      "id": "hc_inv_golden",
-      "invoice_number": "HC-000041",
+      "id": "hc_inv_golden_topup",
+      "invoice_number": "HC-000043",
       "issued_at": "2026-10-01T12:01:00Z",
       "net_payment_term_days": 0,
       "paid_at": "2026-10-01T12:01:00Z",
@@ -927,7 +928,7 @@ send no event. Hardcount hears of a refund made in Stripe only with
       "payment_card_brand": "visa",
       "payment_card_last4": "4242",
       "payment_status": "succeeded",
-      "public_token": "hc_pinv_golden",
+      "public_token": "hc_pinv_golden_topup",
       "status": "paid",
       "stripe_payment_intent_id": "pi_golden",
       "subscription_id": "",
@@ -948,7 +949,7 @@ send no event. Hardcount hears of a refund made in Stripe only with
       "credit_note_id": "hc_cn_golden",
       "currency": "USD",
       "id": "hc_srf_golden",
-      "invoice_id": "hc_inv_golden",
+      "invoice_id": "hc_inv_golden_topup",
       "livemode": false,
       "outcome": "credit_note",
       "reason": "requested_by_customer",

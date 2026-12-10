@@ -25,11 +25,12 @@ import type { RecoveryWarning } from './recoveryWarning';
  * A bill for one customer, in one currency. The billing engine creates
  * one at the end of each subscription period, and one when a plan ends
  * or moves: a usage invoice, created `finalized` with no tax, which
- * only the customer's credit pays. With `POST /v1/invoices` you create
- * an invoice you make, a `draft` until you finalize it, or a top-up,
- * which sells prepaid credit and is numbered when it is paid. A
- * finalized invoice ends `paid` or `voided`; one written off on
- * v0.12.0 or earlier stays `uncollectible`. Every amount is a whole number in the
+ * only the customer's credit pays. `POST /v1/invoices` creates an
+ * invoice you make, a `draft` until you finalize it, or a top-up,
+ * which sells prepaid credit: a `draft` with no number until it is
+ * paid. A finalized invoice ends `paid` or `voided`; one written off
+ * on v0.12.0 or earlier stays `uncollectible` until it is paid or
+ * voided. Every amount is a whole number in the
  * currency's minor unit (cents for USD). The invoice routes and the
  * `invoice.*` and `payment.*` webhook events return it.
  */

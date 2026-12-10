@@ -24,11 +24,12 @@ func at(d time.Duration) *time.Time {
 	return &t
 }
 
-// The fixed resources every golden is rendered from, modeled on the
-// payloads real flows queue: a usage invoice paid from credit at a period
-// close, and a top-up with its tax, paid by card or another way. Read-time
-// fields are set on purpose (attention, billing_period_display) so the
-// goldens show they are left out.
+// The fixed resources every golden is rendered from. They match what the
+// code queues: a usage invoice that credit pays at a period close, and a
+// top-up with its tax, paid by card or another way. Some set fields the API
+// works out at read time (an invoice's attention, recovery_warning and
+// billing_period_display, a subscription's current_billing_period_display)
+// so the goldens show those are left out.
 
 // goldenUsageInvoice is a period's usage invoice as the close finalizes it:
 // untaxed, never charged to a card, and queued until credit pays it.
@@ -78,7 +79,7 @@ func goldenUsageInvoicePaid() Invoice {
 // buyer details yet, its tax worked out when it was made.
 func goldenTopup() Invoice {
 	return Invoice{
-		ID:            "hc_inv_golden",
+		ID:            "hc_inv_golden_topup",
 		TenantID:      "hc_ten_golden",
 		CustomerID:    "hc_cus_golden",
 		Status:        InvoiceDraft,
@@ -95,16 +96,24 @@ func goldenTopup() Invoice {
 		BillingPeriodEnd:   goldenAt,
 		BillingTimezone:    "UTC",
 		BillingReason:      BillingReasonTopup,
-		PublicToken:        "hc_pinv_golden",
+		PublicToken:        "hc_pinv_golden_topup",
 		CreatedAt:          goldenAt,
 		UpdatedAt:          goldenAt,
 	}
 }
 
+// goldenTopupVoided is the top-up withdrawn a minute after it was made.
+func goldenTopupVoided() Invoice {
+	inv := goldenTopup()
+	inv.Status, inv.VoidedAt = InvoiceVoided, at(time.Minute)
+	inv.UpdatedAt = goldenAt.Add(time.Minute)
+	return inv
+}
+
 // goldenTopupPaid is the top-up once a payment numbered and paid it.
 func goldenTopupPaid() Invoice {
 	inv := goldenTopup()
-	inv.InvoiceNumber = "HC-000041"
+	inv.InvoiceNumber = "HC-000043"
 	inv.BillToSnapshot = &DocumentBillTo{DisplayName: "ACME Corp", Email: "billing@acme.com"}
 	inv.Status, inv.PaymentStatus = InvoicePaid, PaymentSucceeded
 	inv.AmountDueCents, inv.AmountPaidCents = 0, 5412
@@ -113,9 +122,10 @@ func goldenTopupPaid() Invoice {
 	return inv
 }
 
-// goldenTopupPaidByCard is the top-up paid by card. The card is stamped on
-// it after the payment commits, so payment.succeeded and invoice.paid do not
-// carry it yet; later events do.
+// goldenTopupPaidByCard is the top-up paid by card. With stamped, it also
+// carries the card's brand and last 4 digits. Those are written after the
+// payment commits: payment.succeeded and invoice.paid are queued before
+// that, so they lack them, and later events have them.
 func goldenTopupPaidByCard(stamped bool) Invoice {
 	inv := goldenTopupPaid()
 	inv.StripePaymentIntentID = "pi_golden"
@@ -161,7 +171,7 @@ func goldenCreditBalance() CreditBalance {
 
 func goldenDispute() InvoiceDispute {
 	return InvoiceDispute{
-		ID: "hc_dsp_golden", InvoiceID: "hc_inv_golden", StripeDisputeID: "du_golden",
+		ID: "hc_dsp_golden", InvoiceID: "hc_inv_golden_topup", StripeDisputeID: "du_golden",
 		StripeChargeID: "ch_golden", StripePaymentIntentID: "pi_golden", Status: DisputeStatus("needs_response"),
 		Reason: "fraudulent", AmountCents: 5412, Currency: "USD", EvidenceDueBy: at(7 * 24 * time.Hour),
 		OpenedAt: goldenAt, Livemode: false, CreatedAt: goldenAt, UpdatedAt: goldenAt,
@@ -170,7 +180,7 @@ func goldenDispute() InvoiceDispute {
 
 func goldenStripeRefund() InvoiceStripeRefund {
 	return InvoiceStripeRefund{
-		ID: "hc_srf_golden", InvoiceID: "hc_inv_golden", StripeRefundID: "re_golden",
+		ID: "hc_srf_golden", InvoiceID: "hc_inv_golden_topup", StripeRefundID: "re_golden",
 		StripePaymentIntentID: "pi_golden", StripeChargeID: "ch_golden", AmountCents: 4000, Currency: "USD",
 		Status: StripeRefundSucceeded, Reason: "requested_by_customer", Outcome: StripeRefundRecordedAsCreditNote,
 		CreditNoteID: "hc_cn_golden", RefundCreatedAt: goldenAt, LastEventAt: goldenAt, LastStripeEventID: "evt_golden",
@@ -194,11 +204,10 @@ func goldenWebhookData(t *testing.T, eventType string) map[string]any {
 	case EventPaymentFailed:
 		inv := goldenTopup()
 		inv.PaymentStatus, inv.StripePaymentIntentID, inv.LastPaymentError = PaymentFailed, "pi_golden", "Your card was declined."
+		inv.UpdatedAt = goldenAt.Add(time.Minute)
 		return InvoiceWebhookData(inv, nil)
 	case EventInvoiceVoided:
-		inv := goldenTopup()
-		inv.Status, inv.VoidedAt = InvoiceVoided, at(time.Minute)
-		return InvoiceWebhookData(inv, nil)
+		return InvoiceWebhookData(goldenTopupVoided(), nil)
 	case EventInvoicePaymentRecorded:
 		inv := goldenTopupPaid()
 		inv.PaidOutOfBand = true
@@ -206,18 +215,16 @@ func goldenWebhookData(t *testing.T, eventType string) map[string]any {
 	case EventPaymentDuplicateCharge:
 		return InvoiceWebhookData(card, anomaly)
 	case EventPaymentAmountMismatch:
-		// The charge was short; the invoice is paid by it and names it, in
-		// the payment's own transaction.
+		// The charge was short. It still pays the invoice, and the same
+		// write marks the shortfall on it, so the event carries the mark.
 		inv := goldenTopupPaidByCard(false)
 		inv.PaymentAnomalyKind, inv.PaymentAnomalyPaymentIntentID, inv.PaymentAnomalyCapturedCents = EventPaymentAmountMismatch, "pi_golden", 4412
 		return InvoiceWebhookData(inv, map[string]any{"incoming_payment_intent_id": "pi_golden", "captured_cents": int64(4412)})
 	case EventPaymentReceivedOnVoidedInvoice:
-		inv := goldenTopup()
-		inv.Status, inv.VoidedAt = InvoiceVoided, at(time.Minute)
-		return InvoiceWebhookData(inv, anomaly)
+		return InvoiceWebhookData(goldenTopupVoided(), anomaly)
 	case EventPaymentCurrencyMismatch:
-		// The top-up as it was before the charge: Hardcount records no
-		// charge in another currency.
+		// The top-up as the charge finds it: the event is saved before the
+		// payment is recorded, so the invoice is not paid yet.
 		anomaly["charge_currency"] = "EUR"
 		return InvoiceWebhookData(goldenTopup(), anomaly)
 	case EventPaymentDisputeOpened:
