@@ -10,7 +10,7 @@ Hardcount does, and the source. Where another project is ahead,
 1. **Stripe Billing takes a cut, and can't price by model on one meter.**
    Its pay-as-you-go plan charges 0.7% of billing volume
    ([Stripe pricing](https://stripe.com/billing/pricing), checked
-   2026-10-17). Its basic usage billing has no dimensional pricing, so a
+   2026-12-10). Its basic usage billing has no dimensional pricing, so a
    different rate per model and token type needs a meter for each. For
    that, Stripe points you to Metronome, its main usage-billing product
    ([Stripe's comparison](https://docs.stripe.com/billing/subscriptions/usage-based/compare-metronome)).
@@ -24,7 +24,8 @@ Hardcount does, and the source. Where another project is ahead,
    has no commits.** Stripe's basic usage-based billing has prepaid credit
    grants but
    [no commits](https://docs.stripe.com/billing/subscriptions/usage-based/use-cases/credits-based-pricing-model).
-   Orb and Metronome (now part of Stripe) offer commits as hosted services.
+   Metronome, Stripe's main usage-billing product, offers them as a hosted
+   service.
    **Hardcount instead:** a prepaid commit ("pay $9k, get $10k of usage")
    is sold on a top-up the customer pays up front, and later usage draws it
    down ([how](guides/sell-prepaid-credit.md)).
@@ -39,15 +40,17 @@ Hardcount does, and the source. Where another project is ahead,
    usage telemetry, no vendor endpoint.
 
 4. **Open-source engines hold back key parts behind a paid licence.** Some
-   keep previews or wallets in a paid edition ([which ones](comparison.md)).
+   keep the live credit balance, the customer portal or recurring top-ups in
+   a paid edition ([which ones](comparison.md)).
    **Hardcount instead:** one MIT licence with nothing held back. The gate,
    the LiteLLM plugin, the customer's credit page, refunds of unused credit,
    invoice previews and the audit log are all in it.
 
 5. **They are heavy to run yourself.** Flexprice's default setup runs nine
    services, including Kafka and ClickHouse
-   ([docker-compose.yml](https://github.com/flexprice/flexprice/blob/1ede2d98c81e9e565c087cc373aaf18bfd6d8d4f/docker-compose.yml)).
-   OpenMeter's runs eleven ([service counts](comparison.md)).
+   ([docker-compose.yml](https://github.com/flexprice/flexprice/blob/772958f48365ec9b78c48903fc38d6bbfab69614/docker-compose.yml#L1-L253)).
+   OpenMeter's runs twelve ([service counts](comparison.md)).
+   Both were checked 2026-12-10.
    **Hardcount instead:** one server program plus Postgres and Redis, with a web
    dashboard.
 
@@ -57,8 +60,11 @@ Hardcount does, and the source. Where another project is ahead,
    event cost you when it arrives, from your provider price table or
    LiteLLM's reported cost. It sets that against the price of the same
    usage ([how](ai-pricing.md#see-your-margin)). Other engines report cost
-   too: OpenMeter keeps an LLM price table with cost per feature, and
-   Flexprice's cost sheets report margin (checked 2026-10-23).
+   too: OpenMeter has an LLM cost database
+   ([API spec](https://github.com/openmeterio/openmeter/blob/5af1766dfd23786213bb48c5e2d6ec60a2c8a9e5/api/v3/openapi.yaml#L36)),
+   and Flexprice reports cost and margin per customer
+   ([AI cost tracking](https://docs.flexprice.io/docs/ai-cost-tracking/overview)).
+   Both were checked 2026-12-10.
 
 7. **Every bill gets questioned, and the answer is the raw events.** One
    engineer who has built usage billing put it this way
