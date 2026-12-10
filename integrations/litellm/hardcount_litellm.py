@@ -16,6 +16,9 @@ Settings, from the environment:
                                    customer, or one Hardcount does not know
     HARDCOUNT_LAST_ANSWER_SECONDS  how old the last answer may be when
                                    Hardcount cannot answer (default 300)
+    HARDCOUNT_TOP_UP_URL           the page the refusal at zero credit tells the
+                                   customer to top up at, such as your billing
+                                   page (default none)
 
 Tested with LiteLLM 1.83.9 and 1.109.1. How it behaves, and what it does not see:
 https://gethardcount.com/docs/integrations/litellm/
@@ -25,6 +28,7 @@ import collections
 import contextlib
 import logging
 import os
+import re
 import time
 
 import httpx
@@ -51,6 +55,10 @@ REFUSED = {
     "unknown_customer": (403, "This customer is not known."),
     "no_customer": (403, "This call names no customer."),
 }
+# The refusal at zero credit when HARDCOUNT_TOP_UP_URL is set.
+CREDIT_USED_UP_AT = "Your prepaid credit is used up. Top up at %s."
+# An http or https address: a host, then any path, query or fragment, in the characters a URL holds.
+TOP_UP_URL = re.compile(r"https?://[A-Za-z0-9.-]+(:[0-9]+)?([/?#][A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]*)?")
 UNAVAILABLE = (503, "The customer's credit could not be checked. Try again.")
 MISCONFIGURED = (503, "The credit check is not set up correctly.")
 FAILED = (503, "The credit check failed.")
@@ -133,7 +141,7 @@ def possible(customer):
 
 
 class Gate(CustomLogger):
-    def __init__(self, url, key, on_error="serve", unknown="refuse", last_answer_seconds="300", transport=None, clock=time.monotonic, held=HELD):
+    def __init__(self, url, key, on_error="serve", unknown="refuse", last_answer_seconds="300", top_up_url="", transport=None, clock=time.monotonic, held=HELD):
         super().__init__()
         for name, value in (("HARDCOUNT_URL", url), ("HARDCOUNT_INGEST_KEY", key)):
             if not value:
@@ -145,10 +153,15 @@ class Gate(CustomLogger):
             raise Misconfigured("HARDCOUNT_INGEST_KEY holds a space, a newline, or a character no key has")
         if not (str(last_answer_seconds).isdecimal() and int(last_answer_seconds) <= 3600):
             raise Misconfigured("HARDCOUNT_LAST_ANSWER_SECONDS is %r; set it to whole seconds, 0 to 3600" % (last_answer_seconds,))
+        if top_up_url and not TOP_UP_URL.fullmatch(top_up_url):
+            raise Misconfigured("HARDCOUNT_TOP_UP_URL is %r; set it to an https:// address in ASCII, with no spaces: percent-encode other characters" % (top_up_url,))
         self.url = url.rstrip("/") + "/v1/gate"
         self.headers = {"Authorization": "Bearer " + key}
         self.on_error, self.unknown = on_error, unknown
         self.last_answer_seconds = int(last_answer_seconds)
+        self.refused = dict(REFUSED)
+        if top_up_url:
+            self.refused["credit_used_up"] = (402, CREDIT_USED_UP_AT % top_up_url)
         self.transport, self.clock, self.held = transport, clock, held
         self.answers = collections.OrderedDict()  # customer: (serve, reason, seconds to keep it, when it came)
         self.failed = collections.OrderedDict()  # customer: (the last ask's error, when)
@@ -228,7 +241,7 @@ class Gate(CustomLogger):
         """Returns when the customer may be served, and raises the refusal otherwise."""
         customer = str(customer or "")
         if not possible(customer):
-            raise refusal(REFUSED["unknown_customer"])
+            raise refusal(self.refused["unknown_customer"])
         try:
             answer = await self.answer(customer)
         except Exception as err:
@@ -241,7 +254,7 @@ class Gate(CustomLogger):
         serve, reason = answer[:2]
         if serve or (self.unknown == "serve" and reason in ("unknown_customer", "no_customer")):
             return
-        raise refusal(REFUSED.get(reason, (403, "This customer is not served.")))
+        raise refusal(self.refused.get(reason, (403, "This customer is not served.")))
 
     # LiteLLM looks for this on the class itself, so it is never inherited.
     async def async_pre_call_hook(self, user_api_key_dict, cache, data, call_type):
@@ -280,6 +293,7 @@ def from_environment():
         os.environ.get("HARDCOUNT_ON_ERROR", "serve"),
         os.environ.get("HARDCOUNT_UNKNOWN_CUSTOMER", "refuse"),
         os.environ.get("HARDCOUNT_LAST_ANSWER_SECONDS", "300"),
+        top_up_url=os.environ.get("HARDCOUNT_TOP_UP_URL", ""),
     )
     gate.check()
     return gate

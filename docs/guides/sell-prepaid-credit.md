@@ -218,10 +218,24 @@ start a purchase of credit. It is off until you set the smallest purchase:
 good start, and 0.50 is the least it takes. It also needs Stripe connected
 in the customer's mode, and `HOSTED_INVOICE_BASE_URL` on the server.
 
-The simplest way is to send the customer their credit page.
-**Generate URL** on the customer's page shows its address,
-`<HOSTED_INVOICE_BASE_URL>/credit/<token>` (`page_url` in the answer of
-`POST /v1/customers/{id}/rotate-cost-dashboard-token`). The page shows their
+The simplest way is to send the customer their credit page,
+`<HOSTED_INVOICE_BASE_URL>/credit/<token>`. **Generate URL** on the
+customer's page shows it. Your app can get it with no dashboard, in one call
+at any time after it creates the customer:
+
+```bash
+curl -s -X POST "$HARDCOUNT/v1/customers/$CUSTOMER_ID/rotate-cost-dashboard-token" \
+  -H "Authorization: Bearer $HARDCOUNT_KEY" | jq '{token, page_url, public_url}'
+```
+
+**You see:** the token, the credit page's address in `page_url`, and the
+cost link's JSON in `public_url`. Without `HOSTED_INVOICE_BASE_URL` and
+`HARDCOUNT_API_BASE_URL` on the server, each address is the path alone.
+Hardcount keeps only a hash of the token, so this answer is the only time you
+see them: save them or send them now. Each call makes a new token and ends the
+old one at once.
+
+The credit page shows their
 credit left in each currency, an amount box that starts at the smallest
 purchase, and **Buy credit**, which opens the top-up's payment page. A
 refusal shows the customer the message in the table below. When one of the
@@ -230,7 +244,7 @@ the page shows the credit only, and the link's JSON has `"purchase": null`;
 otherwise `purchase` holds the `currency` and the `min_amount_cents`.
 
 To start a purchase from your own app instead, your server sends the amount, in minor units of the customer's currency,
-with the customer's token in `COST_TOKEN`. No API key is sent: the token is
+with the customer's token in `COST_TOKEN` (`token` in the answer above). No API key is sent: the token is
 the credential. A browser on your own site can send it only if the site is
 in `CORS_ALLOWED_ORIGINS`, which also trusts the site for dashboard
 sign-in, so send it from your server.

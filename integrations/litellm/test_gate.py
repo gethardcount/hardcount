@@ -104,6 +104,13 @@ def test_no_refusal_is_one_litellm_sends_again():
     assert {status for status, _ in hardcount_litellm.REFUSED.values()} == {402, 403}
 
 
+def test_the_refusal_at_zero_names_the_top_up_address():
+    gate = make(Hardcount(ZERO), top_up_url="https://acme.example:8443/billing?tab=credit#top-up")
+    with pytest.raises(HTTPException) as err:
+        asyncio.run(gate.decide("acme"))
+    assert (err.value.status_code, err.value.detail) == (402, "Your prepaid credit is used up. Top up at https://acme.example:8443/billing?tab=credit#top-up.")
+
+
 def test_it_asks_about_the_customer_litellm_bills():
     hardcount = Hardcount(SERVE)
     key = types.SimpleNamespace(end_user_id="billed")
@@ -353,6 +360,9 @@ def test_a_name_is_asked_about_as_it_is():
     {"url": None}, {"key": ""}, {"on_error": "maybe"}, {"unknown": "yes"},
     {"last_answer_seconds": "abc"}, {"last_answer_seconds": "nan"}, {"last_answer_seconds": "inf"}, {"last_answer_seconds": "-1"}, {"last_answer_seconds": "3601"},
     {"last_answer_seconds": ""}, {"last_answer_seconds": "0.5"},
+    {"top_up_url": "acme.example/billing"}, {"top_up_url": "https://"}, {"top_up_url": "https:///"}, {"top_up_url": " "}, {"top_up_url": "javascript:alert(1)"},
+    {"top_up_url": "https://acme.example/a b"}, {"top_up_url": "https://acme.example/\n"}, {"top_up_url": "https://acmé.example"},
+    {"top_up_url": "https://acme.example/<script>"},
 ])
 def test_wrong_settings_stop_the_proxy(settings):
     with pytest.raises(Misconfigured):
@@ -468,11 +478,14 @@ def test_no_hardcount_at_start_is_not_a_reason_to_stop(server):
 
 def test_the_environment(server, monkeypatch):
     server.answer = (200, refused("no_customer"))
-    for name, value in {"URL": server.url + "/", "INGEST_KEY": "k", "ON_ERROR": "refuse", "UNKNOWN_CUSTOMER": "serve", "LAST_ANSWER_SECONDS": "60"}.items():
+    for name, value in {"URL": server.url + "/", "INGEST_KEY": "k", "ON_ERROR": "refuse", "UNKNOWN_CUSTOMER": "serve", "LAST_ANSWER_SECONDS": "60",
+                        "TOP_UP_URL": "https://acme.example/billing"}.items():
         monkeypatch.setenv("HARDCOUNT_" + name, value)
     gate = hardcount_litellm.from_environment()
     assert (gate.url, gate.on_error, gate.unknown, gate.last_answer_seconds) == (server.url + "/v1/gate", "refuse", "serve", 60)
-    for name in ("ON_ERROR", "UNKNOWN_CUSTOMER", "LAST_ANSWER_SECONDS"):
+    assert gate.refused["credit_used_up"][1].endswith("Top up at https://acme.example/billing.")
+    for name in ("ON_ERROR", "UNKNOWN_CUSTOMER", "LAST_ANSWER_SECONDS", "TOP_UP_URL"):
         monkeypatch.delenv("HARDCOUNT_" + name)
     gate = hardcount_litellm.from_environment()
     assert (gate.on_error, gate.unknown, gate.last_answer_seconds) == ("serve", "refuse", 300)
+    assert gate.refused == hardcount_litellm.REFUSED

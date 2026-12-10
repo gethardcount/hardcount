@@ -95,6 +95,20 @@ jq -n --arg ref "$CUSTOMER_REF" --arg plan "$PLAN_ID" \
 
 **You see:** the customer's ID, and `plan_id` set to the plan's ID.
 
+Your app can then hand the customer their credit page, with no dashboard, in
+one more call with the `id` from that answer:
+
+```bash
+CUSTOMER_ID=hc_cus_…   # the id above
+curl -s -X POST "$HARDCOUNT/v1/customers/$CUSTOMER_ID/rotate-cost-dashboard-token" \
+  -H "Authorization: Bearer $HARDCOUNT_KEY" | jq '{page_url, public_url}'
+```
+
+**You see:** `page_url`, the customer's credit page, and `public_url`, the
+JSON of their usage and cost. This answer is the only time you see them, and
+calling it again ends them
+([the credit page](../guides/sell-prepaid-credit.md#let-customers-buy-from-their-cost-link)).
+
 ## 3. Add Hardcount to the proxy config
 
 First create a usage-only key for the proxy. It can send usage, read a
@@ -401,6 +415,7 @@ Which customers are refused, and how far past zero one can go:
 | `HARDCOUNT_ON_ERROR` | `serve` | What a call gets when Hardcount cannot answer (`429`, `5xx`, no connection) and no recent answer is held: `serve` or `refuse`. Serving can cost you usage on credit the customer does not have. |
 | `HARDCOUNT_UNKNOWN_CUSTOMER` | `refuse` | A call with no customer, or one Hardcount does not know: `serve` or `refuse`. Such usage is held or lost, not billed. |
 | `HARDCOUNT_LAST_ANSWER_SECONDS` | `300` | Whole seconds, 0 to 3600. How old the last answer for a customer may be when Hardcount cannot answer. A customer last refused stays refused until then. |
+| `HARDCOUNT_TOP_UP_URL` | none | An `https://` address in ASCII, with no spaces: your billing page, or the page where your app gives each customer their credit page. The `402` then reads `Top up at <address>.` Not one customer's credit page: every refused customer would see it. |
 
 **How far past zero while Hardcount cannot answer,** with the defaults:
 
