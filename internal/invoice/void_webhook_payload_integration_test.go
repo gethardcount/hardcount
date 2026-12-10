@@ -35,7 +35,7 @@ func TestVoid_UnderStripeTax_EventIsTheVoidedRow(t *testing.T) {
 		InvoiceNumber: "HC-VOID-TAX-1", Status: domain.InvoiceFinalized,
 		SubtotalCents: 10800, TotalAmountCents: 10800, AmountDueCents: 10800,
 	})
-	if err := store.SetTaxTransaction(ctx, tenantID, inv.ID, "tx_void_tax"); err != nil {
+	if err := store.SetTaxTransaction(ctx, tenantID, inv.ID, "tx_void_tax", nil); err != nil {
 		t.Fatalf("set tax transaction: %v", err)
 	}
 

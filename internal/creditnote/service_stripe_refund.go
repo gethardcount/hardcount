@@ -394,7 +394,7 @@ func stripeRefundCreditNoteReason(stripeReason string) string {
 
 // recordRefundCreditNoteTx inserts and issues, on tx, the credit note that
 // records a refund made in Stripe: one gross line for the refund, its tax
-// split by splitNoteTax, all of it
+// split by splitNote, all of it
 // allocated to the card refund, which is this refund (its id and Stripe's
 // status set, recorded_from_stripe). The note is issued in the transaction
 // that inserts it, like commit relief, so no draft is ever visible. On a
@@ -420,7 +420,11 @@ func (s *Service) recordRefundCreditNoteTx(ctx context.Context, tx *sql.Tx, tena
 		if err != nil {
 			return domain.CreditNote{}, nil, err
 		}
-		cn, err := buildCreditNote(input, inv, amount, existing, card)
+		split, err := s.noteTaxTx(ctx, tx, inv, amount, existing)
+		if err != nil {
+			return domain.CreditNote{}, nil, err
+		}
+		cn, err := buildCreditNote(input, inv, amount, split, card)
 		if err != nil {
 			return domain.CreditNote{}, nil, err
 		}

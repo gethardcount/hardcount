@@ -11,8 +11,8 @@
 #   2. Install it as Compose does, on an empty Postgres: the server starts
 #      with RUN_MIGRATIONS_ON_BOOT=true, then its hardcount-bootstrap makes a
 #      tenant, then its scripts/demo.sh bills, through the public API. It
-#      also bills a customer on no clock through its API: a subscription,
-#      one usage event, then a cancel, which issues the final invoice.
+#      also bills a customer on no clock through its API: a plan, one usage
+#      event, then the plan ended, which issues the final invoice.
 #   3. Snapshot every invoice not on a clock, and its lines, through the API,
 #      in both modes, and note the invoices on a clock.
 #   4. Stop it, start HEAD on the same database (its migrations run as it
@@ -161,13 +161,16 @@ stop_api() {
 
 # post KEY PATH [BODY]: a POST with the key, and the JSON body if one is
 # given; non-2xx fails with the body.
-post() {
-  local out status args=(-sS -X POST "$BASE$2" -H "Authorization: Bearer $1" -w '\n%{http_code}')
-  [ -n "${3:-}" ] && args+=(-H "Content-Type: application/json" -d "$3")
+post() { send POST "$@"; }
+
+# send METHOD KEY PATH [BODY]: post's request with another method.
+send() {
+  local out status args=(-sS -X "$1" "$BASE$3" -H "Authorization: Bearer $2" -w '\n%{http_code}')
+  [ -n "${4:-}" ] && args+=(-H "Content-Type: application/json" -d "$4")
   out=$(curl "${args[@]}")
   status=${out##*$'\n'}
   out=${out%$'\n'*}
-  [ "${status:0:1}" = 2 ] || { echo "$out" >&2; fail "POST $2 answered HTTP $status"; }
+  [ "${status:0:1}" = 2 ] || { echo "$out" >&2; fail "$1 $3 answered HTTP $status"; }
   printf '%s\n' "$out"
 }
 
@@ -276,12 +279,14 @@ HARDCOUNT_BASE="$BASE" "$PREV_SRC/scripts/demo.sh" "$TEST_KEY" > "$OUT/prev-demo
   || { cat "$OUT/prev-demo.txt"; fail "$PREV_TAG's scripts/demo.sh failed"; }
 echo "$PREV_TAG's demo billed"
 # A customer on no clock, billed by the previous release on the demo's plan:
-# one usage event, then a cancel, which issues the final invoice at once.
+# one usage event, then the plan ended, which issues the final invoice at
+# once. v0.13.0 removed the subscription create and cancel routes; the
+# customer's plan routes do the same.
 PLAN_ID=$(api "$TEST_KEY" "/v1/plans" | jq -r '.data[0].id')
 CUST_ID=$(post "$TEST_KEY" "/v1/customers" '{"external_id": "upgrade-real", "display_name": "Upgrade Real", "email": "billing@upgrade.test"}' | jq -r .id)
-SUB_ID=$(post "$TEST_KEY" "/v1/subscriptions" "{\"code\": \"upgrade-real\", \"display_name\": \"Upgrade Real\", \"customer_id\": \"$CUST_ID\", \"plan_id\": \"$PLAN_ID\", \"billing_time\": \"anniversary\"}" | jq -r .id)
+post "$TEST_KEY" "/v1/customers/$CUST_ID/plan" "{\"plan_id\": \"$PLAN_ID\"}" > /dev/null
 post "$TEST_KEY" "/v1/usage-events" '{"event_name": "tokens", "external_customer_id": "upgrade-real", "quantity": "1000000", "idempotency_key": "upgrade-real-1", "dimensions": {"provider": "anthropic", "model": "claude-sonnet-4.5", "token_type": "input"}}' > /dev/null
-post "$TEST_KEY" "/v1/subscriptions/$SUB_ID/cancel" > /dev/null
+send DELETE "$TEST_KEY" "/v1/customers/$CUST_ID/plan" > /dev/null
 echo "$PREV_TAG billed a customer on no clock"
 # The demo's recipe plan, with one price changed through the previous
 # release's API. The plan's record, made by the upgrade (00288) or by a
@@ -327,33 +332,13 @@ grep 'migration' "$OUT/head-server.log" | head -20 || true
 DATABASE_URL="$ADMIN_URL" "$WORK/head/hardcount" migrate status | tee "$OUT/status-after-upgrade.txt"
 grep -q 'up to date, nothing to apply' "$OUT/status-after-upgrade.txt" || fail "HEAD started, but the database is not up to date"
 
-say "new keys: a key made since v0.9.3 stops working at this upgrade"
-code=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE/v1/invoices?limit=1" -H "Authorization: Bearer $TEST_KEY")
-[ "$code" = 401 ] || fail "$PREV_TAG's test key answers HTTP $code after the upgrade, want 401: it was stored with a salt"
-OLD_TEST_PREFIX=${TEST_KEY:0:27}
-# The owner signs in and makes the keys again, as docs/upgrades.md tells an
-# operator to. The previous tag's hardcount-bootstrap printed the owner's
-# email and generated password.
-OWNER_EMAIL=$(awk '/^ *Email:/ {print $2; exit}' "$WORK/bootstrap.out")
-OWNER_PASSWORD=$(awk '/^ *Password:/ {print $2; exit}' "$WORK/bootstrap.out")
-[ -n "$OWNER_EMAIL" ] && [ -n "$OWNER_PASSWORD" ] || fail "$PREV_TAG's hardcount-bootstrap printed no owner email and password"
-JAR="$WORK/session.cookies"
-curl -sSf -c "$JAR" -X POST "$BASE/v1/auth/login" -H 'Content-Type: application/json' \
-  -d "$(jq -n --arg e "$OWNER_EMAIL" --arg p "$OWNER_PASSWORD" '{email: $e, password: $p}')" > /dev/null \
-  || fail "the owner could not sign in after the upgrade"
-# new_key LIVEMODE: a secret key made with the owner's session in that mode.
-new_key() {
-  curl -sSf -b "$JAR" -c "$JAR" -X POST "$BASE/v1/auth/mode" -H 'Content-Type: application/json' \
-    -d "{\"livemode\": $1}" > /dev/null || fail "the session could not switch to livemode $1"
-  curl -sSf -b "$JAR" -X POST "$BASE/v1/api-keys" -H 'Content-Type: application/json' \
-    -d '{"name": "After the upgrade", "key_type": "secret"}' | jq -r .raw_key
-}
-TEST_KEY=$(new_key false)
-LIVE_KEY=$(new_key true)
-[[ $TEST_KEY == hc_secret_test_* && $LIVE_KEY == hc_secret_live_* ]] || fail "the new keys are not a test and a live secret key"
-# The migration marked the old key revoked, so the key list says so.
-old_status=$(api "$TEST_KEY" "/v1/api-keys?limit=100" | jq -r --arg p "$OLD_TEST_PREFIX" '.data[] | select(.key_prefix == $p) | .status')
-[ "$old_status" = revoked ] || fail "$PREV_TAG's test key is \"$old_status\" in the key list after the upgrade, want revoked"
+say "keys: $PREV_TAG's keys keep working"
+# v0.13.0 stored keys by their hash and revoked older ones; from v0.13.0 on,
+# an upgrade keeps every key.
+for k in "$TEST_KEY" "$LIVE_KEY"; do
+  code=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE/v1/invoices?limit=1" -H "Authorization: Bearer $k")
+  [ "$code" = 200 ] || fail "a key $PREV_TAG made answers HTTP $code after the upgrade, want 200"
+done
 
 say "snapshot after the upgrade"
 snapshot after

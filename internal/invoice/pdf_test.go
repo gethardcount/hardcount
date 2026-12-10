@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/testutil/pdftest"
 )
 
 // TestFormatTaxRate guards the fixed-decimal formatter that replaced %g on the
@@ -114,8 +115,10 @@ func TestRenderPDF(t *testing.T) {
 
 // TestRenderPDF_ThreeChannelCN_WithTaxReversal renders a paid invoice with
 // a CN that splits across all three channels (PM refund, credit balance,
-// out of band) and reverses tax via Stripe Tax. Asserts the render path
-// doesn't panic on the new fields and produces a reasonable-size PDF.
+// out of band) and carries tax. Asserts the render path doesn't panic on
+// the new fields and produces a reasonable-size PDF. The note's tax prints
+// as "Tax" and its amount, naming no tax provider: which provider records
+// the tax is not the customer's business.
 // Catches regressions where future changes to CreditNoteInfo break the
 // render loop (e.g., dropping OutOfBandAmountCents from the post-payment
 // filter would make this CN render as pre-payment and reduce the
@@ -169,7 +172,6 @@ func TestRenderPDF_ThreeChannelCN_WithTaxReversal(t *testing.T) {
 		CreditAmountCents:    3000,
 		OutOfBandAmountCents: 1260,
 		TaxAmountCents:       1260,
-		TaxTransactionID:     "tx_reversal_from_stripe_tax",
 		RefundStatus:         string(domain.RefundSucceeded),
 	}
 
@@ -182,6 +184,10 @@ func TestRenderPDF_ThreeChannelCN_WithTaxReversal(t *testing.T) {
 	}
 	if len(pdfBytes) < 1024 {
 		t.Errorf("PDF too small: %d bytes", len(pdfBytes))
+	}
+	pages := pdftest.Read(t, pdfBytes)
+	if !onAnyPage(pages, "Tax ₹12.60") || onAnyPage(pages, "Stripe Tax") || onAnyPage(pages, "upstream") {
+		t.Error(`the note's tax must print as "Tax ₹12.60", naming no tax provider`)
 	}
 }
 

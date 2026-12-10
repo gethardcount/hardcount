@@ -30,7 +30,7 @@ One of these:
 
   The note's card refund is that refund, so
   Hardcount calls nothing at Stripe for it, and it reverses its share of the
-  tax. The note carries `recorded_from_stripe: true` and names the refund in
+  tax ([how](../tax-calculation.md#a-refunds-tax-at-stripe-tax)). The note carries `recorded_from_stripe: true` and names the refund in
   `stripe_refund_id`; its row on the invoice's Activity list reads "Refunded
   in Stripe".
 - **On a top-up, the note also takes back credit:** the unused credit the

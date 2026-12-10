@@ -29,7 +29,9 @@ func (p *recordingProvider) Calculate(ctx context.Context, req tax.Request) (*ta
 	p.reqs = append(p.reqs, req)
 	return p.inner.Calculate(ctx, req)
 }
-func (*recordingProvider) Commit(_ context.Context, _, _ string) (string, error) { return "", nil }
+func (*recordingProvider) Commit(_ context.Context, _, _ string) (tax.CommitResult, error) {
+	return tax.CommitResult{}, nil
+}
 func (*recordingProvider) Reverse(_ context.Context, _ tax.ReversalRequest) (*tax.ReversalResult, error) {
 	return &tax.ReversalResult{}, nil
 }

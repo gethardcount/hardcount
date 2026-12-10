@@ -34,7 +34,9 @@ func (*NoneProvider) Calculate(_ context.Context, req Request) (*Result, error) 
 	return &Result{Provider: "none", Lines: lines}, nil
 }
 
-func (*NoneProvider) Commit(_ context.Context, _, _ string) (string, error) { return "", nil }
+func (*NoneProvider) Commit(_ context.Context, _, _ string) (CommitResult, error) {
+	return CommitResult{}, nil
+}
 
 // Reverse is a no-op — the none provider has no tax liability to reverse.
 // Returns an empty ReversalResult so the credit note flow treats it as

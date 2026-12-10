@@ -105,6 +105,7 @@ export * from './creditNoteRefundStatus';
 export * from './creditNoteStats';
 export * from './creditNoteStatsByCurrencyItem';
 export * from './creditNoteStatus';
+export * from './creditNoteTaxReversalMode';
 export * from './customer';
 export * from './customerBillingProfile';
 export * from './customerBillingProfileInput';

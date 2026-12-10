@@ -93,7 +93,9 @@ func (*stubProvider) Name() string { return "stub" }
 func (s *stubProvider) Calculate(_ context.Context, _ tax.Request) (*tax.Result, error) {
 	return s.result, s.err
 }
-func (*stubProvider) Commit(_ context.Context, _, _ string) (string, error) { return "", nil }
+func (*stubProvider) Commit(_ context.Context, _, _ string) (tax.CommitResult, error) {
+	return tax.CommitResult{}, nil
+}
 func (*stubProvider) Reverse(_ context.Context, _ tax.ReversalRequest) (*tax.ReversalResult, error) {
 	return &tax.ReversalResult{}, nil
 }

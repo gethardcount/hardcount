@@ -69,6 +69,23 @@ Then go on one of two ways:
 2. **Restore the backup** taken before the upgrade, start the previous
    release, do the steps the section gives, and upgrade again.
 
+## Upgrade from v0.13.0
+
+These sections apply to an install on v0.13.0 that upgrades to a later
+release.
+
+### Migration 00306: a refund's tax goes to Stripe Tax line by line
+
+If you run two or more copies, stop every old copy before the first new
+one starts ([Upgrade two or more copies](#upgrade-two-or-more-copies)). An
+old copy can send a credit note's tax reversal the old way, and Stripe can
+then refuse a later note for the same invoice.
+
+Credit notes on invoices whose tax Stripe Tax recorded before the upgrade
+still reverse it as a flat refund, so Stripe's figure can differ from the
+note's by a few cents
+([why](ops/tax-calculation.md#a-refunds-tax-at-stripe-tax)).
+
 ## Upgrade to v0.13.0
 
 These sections apply on the way to v0.13.0, to an install on v0.12.0.

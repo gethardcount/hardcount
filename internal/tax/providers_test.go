@@ -42,12 +42,12 @@ func TestNoneProvider(t *testing.T) {
 			t.Errorf("line %d tax = %d, want 0", i, l.TaxAmountCents)
 		}
 	}
-	txID, err := p.Commit(context.Background(), "calc_1", "inv_1")
+	committed, err := p.Commit(context.Background(), "calc_1", "inv_1")
 	if err != nil {
 		t.Errorf("Commit: unexpected error: %v", err)
 	}
-	if txID != "" {
-		t.Errorf("NoneProvider.Commit should return empty transaction id, got %q", txID)
+	if committed.TransactionID != "" || committed.Lines != nil {
+		t.Errorf("NoneProvider.Commit should return no transaction, got %+v", committed)
 	}
 
 	// Reverse must also be a no-op that returns an empty ReversalResult so

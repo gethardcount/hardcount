@@ -92,7 +92,6 @@ func BuildPDFContext(
 					CreditAmountCents:    cn.CreditAmountCents,
 					OutOfBandAmountCents: cn.OutOfBandAmountCents,
 					TaxAmountCents:       cn.TaxAmountCents,
-					TaxTransactionID:     cn.TaxTransactionID,
 					RefundStatus:         string(cn.RefundStatus),
 				})
 			}

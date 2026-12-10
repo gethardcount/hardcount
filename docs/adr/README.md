@@ -181,6 +181,7 @@ Each row links to the full record. Browse by Topic, or search this page for a te
 | [140](140-test-clock-catchup-is-a-leader-role.md) | 2026-11-11 | Accepted | Test clocks & simulated time | The test-clock catch-up is a leader-leased role (`testclock_catchup`): Advance only marks the clock, one replica runs every advancing clock on a 2s tick, and its writes to the clock row prove the lease, so a deploy no longer strands or doubles an advance |
 | [141](141-api-key-storage-and-rotation.md) | 2026-11-14 | Accepted | Auth & security | An API key is a shape the database states, stored as its hash and changed in one transaction with its audit row |
 | [142](142-the-server-decides-the-gate.md) | 2026-12-01 | Accepted | Credits | A gateway asks `GET /v1/gate` whether to serve a customer; the rule is the server's, each customer has a switch, and a held figure is given while one read per ask shows that nothing it depends on changed |
+| [143](143-a-credit-notes-tax-goes-to-stripe-line-by-line.md) | 2026-12-10 | Accepted | Tax | A credit note's reversal names each line Stripe Tax recorded for the invoice, with the note's share; invoices without stored lines stay flat |
 
 > ℹ️ **ADR-084 was never used.** No file has ever carried that number (verified
 > across every ref). It is a skipped number, not a lost decision.

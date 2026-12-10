@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"encoding/json"
 	"time"
 )
 
@@ -102,14 +103,66 @@ type CreditNote struct {
 	// hardcount_tax_rev_<cn.ID> key (ADR-061, ADR-062). A note whose invoice
 	// never gets a tax transaction (its tax commit never succeeds) stays
 	// marked: nothing was reported, so nothing is reversed.
-	TaxReversalPending bool           `json:"tax_reversal_pending"`
-	Metadata           map[string]any `json:"metadata,omitempty"`
-	CreatedAt          time.Time      `json:"created_at"`
+	TaxReversalPending bool `json:"tax_reversal_pending"`
+	// TaxLines is the note's split over the invoice's Stripe Tax lines,
+	// fixed when the note is built and sent as its reversal. It is nil on a
+	// note that is not reversed line by line (TaxReversalMode). The API does
+	// not show it.
+	TaxLines  []CreditNoteTaxLine `json:"-"`
+	Metadata  map[string]any      `json:"metadata,omitempty"`
+	CreatedAt time.Time           `json:"created_at"`
 	// RecordedAt is the real-world instant this row was inserted (ADR-104,
 	// Invariant A); CreatedAt is the action's instant. It is nil on rows
 	// created before migration 0164, which were never backfilled.
 	RecordedAt *time.Time `json:"recorded_at,omitempty"`
 	UpdatedAt  time.Time  `json:"updated_at"`
+}
+
+// CreditNoteTaxLine is the part of one invoice tax line a credit note gives
+// back (domain.TaxTransactionLine), in Stripe's terms.
+type CreditNoteTaxLine struct {
+	// LineID is the invoice tax line's Stripe id (tax_li_…).
+	LineID  string `json:"line_id"`
+	LineRef string `json:"line_ref"`
+	// AmountCents is Stripe's amount: the net on a tax-exclusive line, the
+	// gross on a tax-inclusive one.
+	AmountCents int64 `json:"amount_cents"`
+	TaxCents    int64 `json:"tax_cents"`
+}
+
+// How a credit note's tax reaches Stripe Tax (CreditNote.TaxReversalMode).
+const (
+	// TaxReversalLines: the note's own split, line by line (TaxLines).
+	TaxReversalLines = "lines"
+	// TaxReversalFlat: the note's total; Stripe splits it itself, so its
+	// tax can differ from the note's by a few cents.
+	TaxReversalFlat = "flat"
+	// TaxReversalNone: nothing is reported to a tax provider.
+	TaxReversalNone = "none"
+)
+
+// TaxReversalMode says how the note's tax reaches Stripe Tax. A note with a
+// split goes line by line. A note that owes or made a reversal without one
+// goes as a flat amount; the creditnote package's linesApply says which
+// notes get a split.
+func (cn CreditNote) TaxReversalMode() string {
+	switch {
+	case len(cn.TaxLines) > 0:
+		return TaxReversalLines
+	case cn.TaxReversalPending || cn.TaxTransactionID != "":
+		return TaxReversalFlat
+	}
+	return TaxReversalNone
+}
+
+// MarshalJSON adds tax_reversal_mode, which the dashboard reads to say how
+// the note's tax was reported.
+func (cn CreditNote) MarshalJSON() ([]byte, error) {
+	type fields CreditNote // no MarshalJSON, so no recursion
+	return json.Marshal(struct {
+		fields
+		TaxReversalMode string `json:"tax_reversal_mode"`
+	}{fields(cn), cn.TaxReversalMode()})
 }
 
 // CreditNoteLineItem is one line of a credit note.

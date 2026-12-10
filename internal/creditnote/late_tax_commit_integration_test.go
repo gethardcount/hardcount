@@ -20,7 +20,7 @@ type storingCommitter struct {
 
 func (c *storingCommitter) CommitTax(ctx context.Context, tenantID, invoiceID, _ string) error {
 	c.commits++
-	return c.invoices.SetTaxTransaction(ctx, tenantID, invoiceID, c.txID)
+	return c.invoices.SetTaxTransaction(ctx, tenantID, invoiceID, c.txID, nil)
 }
 
 // An invoice's tax commit fails for days (a Stripe key that cannot write tax

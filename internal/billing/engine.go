@@ -354,9 +354,10 @@ type InvoiceWriter interface {
 	ListAutoChargePending(ctx context.Context, after walk.Key, limit int) ([]domain.Invoice, error)
 	SetAutoChargePending(ctx context.Context, tenantID, id string, pending bool) error
 	// SetTaxTransaction persists the upstream provider's tax_transaction
-	// reference (Stripe: tx_xxx) after CommitTax succeeds. Required for
+	// reference (Stripe: tx_xxx) after CommitTax succeeds, with the
+	// transaction's lines (nil when they could not be read). Required for
 	// later reversal when a credit note is issued against the invoice.
-	SetTaxTransaction(ctx context.Context, tenantID, id string, taxTransactionID string) error
+	SetTaxTransaction(ctx context.Context, tenantID, id, taxTransactionID string, lines []domain.TaxTransactionLine) error
 	// UpdateTaxAtomic re-stamps a draft's tax decision. Used by
 	// computeAndPersistInvoiceTax (retry and finalize-time tax) to persist
 	// the recomputed line amounts, per-line and invoice-level tax fields
@@ -518,18 +519,18 @@ func (e *Engine) CommitTax(ctx context.Context, tenantID, invoiceID, calculation
 	if err := e.CheckTaxCalculationUsable(ctx, tenantID, invoiceID, calculationID); err != nil {
 		return err
 	}
-	txID, err := provider.Commit(ctx, calculationID, invoiceID)
+	committed, err := provider.Commit(ctx, calculationID, invoiceID)
 	if err != nil {
 		return err
 	}
-	if txID != "" {
+	if committed.TransactionID != "" {
 		// Stripe has committed: save its id also when the row's time is used up.
 		saveCtx, cancel := run.Record(ctx)
 		defer cancel()
-		if err := e.invoices.SetTaxTransaction(saveCtx, tenantID, invoiceID, txID); err != nil {
+		if err := e.invoices.SetTaxTransaction(saveCtx, tenantID, invoiceID, committed.TransactionID, committed.Lines); err != nil {
 			slog.Warn("tax: commit succeeded but persisting tax_transaction_id failed",
 				"error", err, "tenant_id", tenantID, "invoice_id", invoiceID,
-				"tax_transaction_id", txID)
+				"tax_transaction_id", committed.TransactionID)
 		}
 	}
 	return nil

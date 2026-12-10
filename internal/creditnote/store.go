@@ -27,6 +27,10 @@ type Store interface {
 	// has a tax transaction to reverse against,
 	// cross-tenant + scoped by livemode, for RetryPendingCreditNoteTaxReversal.
 	ListPendingCreditNoteTaxReversal(ctx context.Context, batch int, livemode bool) ([]domain.CreditNote, error)
+	// InvoiceTaxRecordTx reads the invoice's Stripe Tax record on the
+	// caller's tx, under its credit-note lock: a note's split is worked out
+	// from it (splitNote).
+	InvoiceTaxRecordTx(ctx context.Context, tx *sql.Tx, invoiceID string) (domain.InvoiceTaxRecord, error)
 	// LockInvoiceTx takes the invoice's credit-note lock on the caller's tx,
 	// held to commit.
 	LockInvoiceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string) error

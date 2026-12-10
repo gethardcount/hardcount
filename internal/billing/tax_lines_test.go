@@ -25,8 +25,8 @@ func (p *negativeRejectingProvider) Calculate(ctx context.Context, req tax.Reque
 	}
 	return p.inner.Calculate(ctx, req)
 }
-func (*negativeRejectingProvider) Commit(_ context.Context, _, _ string) (string, error) {
-	return "", nil
+func (*negativeRejectingProvider) Commit(_ context.Context, _, _ string) (tax.CommitResult, error) {
+	return tax.CommitResult{}, nil
 }
 func (*negativeRejectingProvider) Reverse(_ context.Context, _ tax.ReversalRequest) (*tax.ReversalResult, error) {
 	return &tax.ReversalResult{}, nil

@@ -263,7 +263,9 @@ func distributeLargestRemainder(total int64, bases []int64, mul, den int64) ([]i
 	return out, true
 }
 
-func (*ManualProvider) Commit(_ context.Context, _, _ string) (string, error) { return "", nil }
+func (*ManualProvider) Commit(_ context.Context, _, _ string) (CommitResult, error) {
+	return CommitResult{}, nil
+}
 
 // Reverse is a no-op — manual providers have no upstream tax_transaction
 // to reverse. The credit note flow treats an empty ReversalResult.

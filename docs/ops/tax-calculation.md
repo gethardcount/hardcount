@@ -183,6 +183,34 @@ SET app.bypass_rls = 'on';
 UPDATE invoices SET tax_inclusive = false WHERE id IN ('hc_inv_…', 'hc_inv_…');
 ```
 
+## A refund's tax at Stripe Tax
+
+A credit note records money given back on a paid invoice. When Stripe Tax
+taxed the invoice, Hardcount reverses the note's tax at Stripe, so Stripe's
+tax reports show the refund. The reversal goes one of two ways. The note's
+`tax_reversal_mode` says which, and the invoice page says it under the note.
+
+- **Line by line** (`lines`). When Hardcount records an invoice's tax at
+  Stripe, it keeps the lines Stripe recorded. A note's total is shared over
+  those lines in proportion to what is left on each, and each line's tax is
+  within a cent of its share. The reversal names each line with its amount
+  and tax, so Stripe records the note's own tax: the note, its PDF and
+  Stripe's report show the same figure.
+- **Flat** (`flat`). The reversal sends the note's total, and Stripe works
+  out its own split. Its tax can differ from the note's by a few cents. A
+  note goes flat when:
+  - Stripe recorded the invoice's tax before the upgrade that added line by
+    line. Such an invoice stays flat for good.
+  - The invoice has an earlier note that went flat.
+  - The invoice's tax was not recorded at Stripe yet when the note was made,
+    or Stripe's lines could not be read when it was.
+
+Either way, the note that returns the rest of an invoice takes the tax left
+on it. A lost dispute's note is the exception: it reverses no tax, so the
+tax on what the bank took back stays at Stripe. To compare a note with Stripe, open its reversal, named by the note's
+`tax_transaction_id`, in the Stripe dashboard. For a note that went line by
+line, the reversal's lines add up to the note's tax.
+
 ## What to watch
 
 Hardcount counts every tax calculation that fails on the metric `hardcount_tax_outcome_total`, with `outcome="deferred"` and a `reason`. It counts attempts, not invoices: an invoice whose tax keeps failing adds one for each automatic retry. Successful calculations are not counted, so any increase means something needs a look: alert when its rate is above zero.

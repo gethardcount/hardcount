@@ -20,9 +20,9 @@ type taggedProvider struct {
 	calls   *[]string
 }
 
-func (p *taggedProvider) Commit(context.Context, string, string) (string, error) {
+func (p *taggedProvider) Commit(context.Context, string, string) (tax.CommitResult, error) {
 	*p.calls = append(*p.calls, "commit at "+p.setting)
-	return "", nil
+	return tax.CommitResult{}, nil
 }
 
 func (p *taggedProvider) Reverse(context.Context, tax.ReversalRequest) (*tax.ReversalResult, error) {

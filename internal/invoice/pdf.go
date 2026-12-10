@@ -185,16 +185,10 @@ type CreditNoteInfo struct {
 	RefundAmountCents    int64
 	CreditAmountCents    int64
 	OutOfBandAmountCents int64
-	// TaxAmountCents is the proportional tax portion of this CN
-	// (back-solved from the invoice's tax ratio at CN create time).
-	// Rendered as a sub-fact under the CN row when > 0.
+	// TaxAmountCents is the note's tax, fixed when it was issued. Rendered
+	// as a sub-fact under the CN row when > 0.
 	TaxAmountCents int64
-	// TaxTransactionID is the upstream reversal transaction id (Stripe
-	// Tax: tx_xxx). Non-empty when the CN issued an upstream reversal;
-	// empty for manual/none providers and legacy CNs. Drives the
-	// "(Stripe Tax)" vs "(no upstream provider)" suffix.
-	TaxTransactionID string
-	RefundStatus     string
+	RefundStatus   string
 }
 
 // cnChannelDescription builds the per-channel breakdown line for a
@@ -895,18 +889,13 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 					setColor(140, 140, 140)
 					textAt(margin+8, y, channelDesc)
 					y += 10
-					// Tax reversal sub-fact — same content as the dashboard
-					// row but ASCII-safe (no ↳ — Noto Sans subset doesn't
-					// cover the Arrows block).
+					// The note's tax, and only that: how the operator
+					// reported it to a tax provider is not the customer's
+					// business. ASCII-safe, with no ↳: the Noto Sans subset
+					// does not cover the Arrows block.
 					if cn.TaxAmountCents > 0 {
-						var taxLine string
-						if cn.TaxTransactionID != "" {
-							taxLine = fmt.Sprintf("Tax reversed %s (Stripe Tax)", formatCents(cn.TaxAmountCents))
-						} else {
-							taxLine = fmt.Sprintf("Tax: %s (no upstream provider)", formatCents(cn.TaxAmountCents))
-						}
 						setColor(160, 160, 160)
-						textAt(margin+12, y, taxLine)
+						textAt(margin+12, y, "Tax "+formatCents(cn.TaxAmountCents))
 						y += 10
 					}
 					y += 2
