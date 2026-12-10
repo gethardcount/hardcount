@@ -3,4 +3,4 @@ litellm[proxy]==1.83.9
 # client LiteLLM 1.109.1 and later answer a refused batch or fine-tuning call
 # with 500, not 402 or 403.
 prisma==0.11.0
-pytest==8.4.2
+pytest==9.0.3
