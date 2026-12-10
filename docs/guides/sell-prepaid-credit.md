@@ -220,8 +220,8 @@ in the customer's mode, and `HOSTED_INVOICE_BASE_URL` on the server.
 
 The simplest way is to send the customer their credit page,
 `<HOSTED_INVOICE_BASE_URL>/credit/<token>`. **Generate URL** on the
-customer's page shows it. Your app can get it with no dashboard, in the call
-after the one that creates the customer:
+customer's page shows it. Your app can get it with no dashboard, in one call
+at any time after it creates the customer:
 
 ```bash
 curl -s -X POST "$HARDCOUNT/v1/customers/$CUSTOMER_ID/rotate-cost-dashboard-token" \
@@ -229,11 +229,13 @@ curl -s -X POST "$HARDCOUNT/v1/customers/$CUSTOMER_ID/rotate-cost-dashboard-toke
 ```
 
 **You see:** the token, the credit page's address in `page_url`, and the
-address of the link's JSON in `public_url`. Hardcount keeps only a hash of
-the token, so this answer is the only time you see them: save them or send
-them now. Each call makes a new token and ends the old one at once.
+cost link's JSON in `public_url`. Without `HOSTED_INVOICE_BASE_URL` and
+`HARDCOUNT_API_BASE_URL` on the server, each address is the path alone.
+Hardcount keeps only a hash of the token, so this answer is the only time you
+see them: save them or send them now. Each call makes a new token and ends the
+old one at once.
 
-The page shows their
+The credit page shows their
 credit left in each currency, an amount box that starts at the smallest
 purchase, and **Buy credit**, which opens the top-up's payment page. A
 refusal shows the customer the message in the table below. When one of the

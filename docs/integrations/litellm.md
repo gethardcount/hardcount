@@ -84,43 +84,30 @@ so that its usage lands on an invoice:
 
 ```bash
 CUSTOMER_REF=acme-proxy
-CUSTOMER_ID=$(jq -n --arg ref "$CUSTOMER_REF" --arg plan "$PLAN_ID" \
+jq -n --arg ref "$CUSTOMER_REF" --arg plan "$PLAN_ID" \
     '{external_id: $ref, display_name: "ACME Corp", email: "billing@acme.com",
       plan_id: $plan}' \
   | curl -s -X POST "$HARDCOUNT/v1/customers" \
     -H "Authorization: Bearer $HARDCOUNT_KEY" \
     -H "Content-Type: application/json" \
-    -d @- | jq -r .id)
-echo "$CUSTOMER_ID"
+    -d @- | jq '{id, plan_id}'
 ```
 
-**You see:** the customer's ID, `hc_cus_…`.
+**You see:** the customer's ID, and `plan_id` set to the plan's ID.
 
-Your app can hand the customer their link in the next call, with no
-dashboard. The link is two addresses. One is their credit page: it shows the
-credit left and, when purchases are on, sells them more
-([Let customers buy from their cost link](../guides/sell-prepaid-credit.md#let-customers-buy-from-their-cost-link)).
-The other is the JSON of their usage and cost:
+Your app can then hand the customer their credit page, with no dashboard, in
+one more call with the `id` from that answer:
 
 ```bash
+CUSTOMER_ID=hc_cus_…   # the id above
 curl -s -X POST "$HARDCOUNT/v1/customers/$CUSTOMER_ID/rotate-cost-dashboard-token" \
   -H "Authorization: Bearer $HARDCOUNT_KEY" | jq '{page_url, public_url}'
 ```
 
-**You see:**
-
-```json
-{
-  "page_url": "https://billing.example.com/credit/hc_pcd_…",
-  "public_url": "https://api.example.com/v1/public/cost-dashboard/hc_pcd_…"
-}
-```
-
-The addresses start with your server's `HOSTED_INVOICE_BASE_URL` and
-`HARDCOUNT_API_BASE_URL`; without them, each is the path alone. Hardcount
-keeps only a hash of the token, so this answer is the only time you see the
-link: save it or send it now. Each call makes a new link and ends the old one
-at once.
+**You see:** `page_url`, the customer's credit page, and `public_url`, the
+JSON of their usage and cost. This answer is the only time you see them, and
+calling it again ends them
+([the credit page](../guides/sell-prepaid-credit.md#let-customers-buy-from-their-cost-link)).
 
 ## 3. Add Hardcount to the proxy config
 
@@ -428,7 +415,7 @@ Which customers are refused, and how far past zero one can go:
 | `HARDCOUNT_ON_ERROR` | `serve` | What a call gets when Hardcount cannot answer (`429`, `5xx`, no connection) and no recent answer is held: `serve` or `refuse`. Serving can cost you usage on credit the customer does not have. |
 | `HARDCOUNT_UNKNOWN_CUSTOMER` | `refuse` | A call with no customer, or one Hardcount does not know: `serve` or `refuse`. Such usage is held or lost, not billed. |
 | `HARDCOUNT_LAST_ANSWER_SECONDS` | `300` | Whole seconds, 0 to 3600. How old the last answer for a customer may be when Hardcount cannot answer. A customer last refused stays refused until then. |
-| `HARDCOUNT_TOP_UP_URL` | none | An `https://` or `http://` address, with no spaces, which the `402` names: `Your prepaid credit is used up. Top up at <address>.` Use your own billing page, or the page of your app that gives each customer their credit page link. Not one customer's credit page: every customer refused at zero would see it. Unset, the `402` reads `Top up to continue.` |
+| `HARDCOUNT_TOP_UP_URL` | none | An `https://` address in ASCII, with no spaces: your billing page, or the page where your app gives each customer their credit page. The `402` then reads `Top up at <address>.` Not one customer's credit page: every refused customer would see it. |
 
 **How far past zero while Hardcount cannot answer,** with the defaults:
 

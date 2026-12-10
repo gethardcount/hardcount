@@ -104,15 +104,11 @@ def test_no_refusal_is_one_litellm_sends_again():
     assert {status for status, _ in hardcount_litellm.REFUSED.values()} == {402, 403}
 
 
-@pytest.mark.parametrize("top_up_url, text", [
-    ("", "Your prepaid credit is used up. Top up to continue."),
-    ("https://acme.example/billing?tab=credit", "Your prepaid credit is used up. Top up at https://acme.example/billing?tab=credit."),
-])
-def test_the_refusal_at_zero_names_the_top_up_address(top_up_url, text):
-    gate = make(Hardcount(ZERO), top_up_url=top_up_url)
+def test_the_refusal_at_zero_names_the_top_up_address():
+    gate = make(Hardcount(ZERO), top_up_url="https://acme.example:8443/billing?tab=credit#top-up")
     with pytest.raises(HTTPException) as err:
         asyncio.run(gate.decide("acme"))
-    assert (err.value.status_code, err.value.detail) == (402, text)
+    assert (err.value.status_code, err.value.detail) == (402, "Your prepaid credit is used up. Top up at https://acme.example:8443/billing?tab=credit#top-up.")
 
 
 def test_it_asks_about_the_customer_litellm_bills():
@@ -364,8 +360,9 @@ def test_a_name_is_asked_about_as_it_is():
     {"url": None}, {"key": ""}, {"on_error": "maybe"}, {"unknown": "yes"},
     {"last_answer_seconds": "abc"}, {"last_answer_seconds": "nan"}, {"last_answer_seconds": "inf"}, {"last_answer_seconds": "-1"}, {"last_answer_seconds": "3601"},
     {"last_answer_seconds": ""}, {"last_answer_seconds": "0.5"},
-    {"top_up_url": "acme.example/billing"}, {"top_up_url": "https://"}, {"top_up_url": " "}, {"top_up_url": "javascript:alert(1)"},
+    {"top_up_url": "acme.example/billing"}, {"top_up_url": "https://"}, {"top_up_url": "https:///"}, {"top_up_url": " "}, {"top_up_url": "javascript:alert(1)"},
     {"top_up_url": "https://acme.example/a b"}, {"top_up_url": "https://acme.example/\n"}, {"top_up_url": "https://acmé.example"},
+    {"top_up_url": "https://acme.example/<script>"},
 ])
 def test_wrong_settings_stop_the_proxy(settings):
     with pytest.raises(Misconfigured):

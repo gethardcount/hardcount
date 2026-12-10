@@ -16,8 +16,9 @@ Settings, from the environment:
                                    customer, or one Hardcount does not know
     HARDCOUNT_LAST_ANSWER_SECONDS  how old the last answer may be when
                                    Hardcount cannot answer (default 300)
-    HARDCOUNT_TOP_UP_URL           the address the refusal at zero credit names,
-                                   such as your billing page (default none)
+    HARDCOUNT_TOP_UP_URL           the page the refusal at zero credit tells the
+                                   customer to top up at, such as your billing
+                                   page (default none)
 
 Tested with LiteLLM 1.83.9 and 1.109.1. How it behaves, and what it does not see:
 https://gethardcount.com/docs/integrations/litellm/
@@ -56,6 +57,8 @@ REFUSED = {
 }
 # The refusal at zero credit when HARDCOUNT_TOP_UP_URL is set.
 CREDIT_USED_UP_AT = "Your prepaid credit is used up. Top up at %s."
+# An http or https address: a host, then any path, query or fragment, in the characters a URL holds.
+TOP_UP_URL = re.compile(r"https?://[A-Za-z0-9.-]+(:[0-9]+)?([/?#][A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]*)?")
 UNAVAILABLE = (503, "The customer's credit could not be checked. Try again.")
 MISCONFIGURED = (503, "The credit check is not set up correctly.")
 FAILED = (503, "The credit check failed.")
@@ -150,13 +153,12 @@ class Gate(CustomLogger):
             raise Misconfigured("HARDCOUNT_INGEST_KEY holds a space, a newline, or a character no key has")
         if not (str(last_answer_seconds).isdecimal() and int(last_answer_seconds) <= 3600):
             raise Misconfigured("HARDCOUNT_LAST_ANSWER_SECONDS is %r; set it to whole seconds, 0 to 3600" % (last_answer_seconds,))
-        if top_up_url and not re.fullmatch(r"https?://[!-~]+", top_up_url):
-            raise Misconfigured("HARDCOUNT_TOP_UP_URL is %r; set it to an address that starts with https:// or http://, with no spaces" % (top_up_url,))
+        if top_up_url and not TOP_UP_URL.fullmatch(top_up_url):
+            raise Misconfigured("HARDCOUNT_TOP_UP_URL is %r; set it to an https:// address in ASCII, with no spaces: percent-encode other characters" % (top_up_url,))
         self.url = url.rstrip("/") + "/v1/gate"
         self.headers = {"Authorization": "Bearer " + key}
         self.on_error, self.unknown = on_error, unknown
         self.last_answer_seconds = int(last_answer_seconds)
-        # The refusals this gate gives: REFUSED, with the top-up address in the one at zero credit.
         self.refused = dict(REFUSED)
         if top_up_url:
             self.refused["credit_used_up"] = (402, CREDIT_USED_UP_AT % top_up_url)
