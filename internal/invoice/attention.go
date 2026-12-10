@@ -1050,7 +1050,7 @@ func classifyTopupDisputeLost(inv domain.Invoice, d domain.InvoiceDispute, atc a
 		if cents <= 0 {
 			return ""
 		}
-		return "\nThe customer has been paid " + money(cents) + " twice, by an earlier refund and by the bank, so bill them again or write it off."
+		return "\nThe customer was paid " + money(cents) + " twice, by an earlier refund and the bank: bill them again or record the loss in your own books."
 	}
 	att := &domain.Attention{
 		Severity: domain.AttentionSeverityWarning,

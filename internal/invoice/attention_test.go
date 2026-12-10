@@ -1531,7 +1531,7 @@ func TestClassifyDisputeLost_OnATopup(t *testing.T) {
 		{"recorded, taxed, after a refund", lost(9000, "USD", "cn_l"), []domain.CreditNote{taxedRefund, lossNote(4000, 3750)}, nil, domain.AttentionSeverityWarning,
 			nil, []string{"The note has no tax, so the " + domain.FormatMoneyMinor(1000, "USD") + " VAT on that payment was not reversed."}, nil, 1500},
 		{"recorded, after a refund", lost(9000, "USD", "cn_l"), []domain.CreditNote{refundNote, lossNote(4000, 4445)}, nil, domain.AttentionSeverityWarning,
-			[]string{domain.FormatMoneyMinor(4445, "USD"), twice(5000), "bill them again or write it off"}, []string{"CN-2"}, []string{"Earlier refunds"}, 0},
+			[]string{domain.FormatMoneyMinor(4445, "USD"), twice(5000), "bill them again or record the loss in your own books"}, []string{"CN-2"}, []string{"Earlier refunds"}, 0},
 		{"recorded, its note not read", lost(9000, "USD", "cn_l"), nil, nil, domain.AttentionSeverityWarning,
 			[]string{"recorded it"}, nil, []string{"not recorded"}, 0},
 		{"nothing left to record", lost(9000, "USD", ""), nil, room(0), domain.AttentionSeverityWarning,
