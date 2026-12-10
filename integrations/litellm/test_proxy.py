@@ -28,6 +28,7 @@ MESSAGES = [{"role": "user", "content": "hi"}]
 # Model names that make LiteLLM put the customer of a generateContent call elsewhere.
 ELSEWHERE = ["support-assistant", "my-thread", "my-responses", "my-files", "my-batches"]
 CONTENTS = {"contents": [{"role": "user", "parts": [{"text": "hi"}]}]}
+TOP_UP_URL = "https://acme.example/billing"
 
 
 def serve(handler):
@@ -216,7 +217,7 @@ class Proxy:
 @pytest.fixture(scope="module")
 def proxy(tmp_path_factory):
     Hardcount.status = 200
-    with Proxy(tmp_path_factory.mktemp("proxy"), {}) as running:
+    with Proxy(tmp_path_factory.mktemp("proxy"), {"HARDCOUNT_TOP_UP_URL": TOP_UP_URL}) as running:
         assert running.up(), (running.directory / "proxy.log").read_text()[-3000:]
         yield running
 
@@ -259,7 +260,7 @@ def test_a_customer_at_zero_is_refused_and_nothing_is_sent(proxy, route):
     assert status == 200 and len(Provider.calls) > before, text
     before = len(Provider.calls)
     status, text = proxy.call(path, body, "zero")
-    assert status == 402 and "prepaid credit is used up" in text, text
+    assert status == 402 and "prepaid credit is used up. Top up at " + TOP_UP_URL in text, text
     assert Provider.calls[before:] == []
 
 
