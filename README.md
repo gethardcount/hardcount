@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center"><strong>Prepaid usage billing for AI products, on your own servers.</strong></p>
+<p align="center"><strong>Prepaid credit for AI usage, checked by your gateway, on your own servers.</strong></p>
 
 <p align="center">
   <a href="https://github.com/gethardcount/hardcount/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/gethardcount/hardcount/actions/workflows/ci.yml/badge.svg"></a>
@@ -14,7 +14,9 @@
   <a href="CHANGELOG.md"><img alt="Release" src="https://img.shields.io/github/v/tag/gethardcount/hardcount?label=release"></a>
 </p>
 
-For teams that resell model access to their own customers through an LLM gateway such as LiteLLM. You sell a customer credit, and they pay for it by card on a hosted page. Your gateway sends each call's tokens, Hardcount prices them per model, and your gateway reads what the customer has left. Each usage invoice is paid from the credit, and you see what each customer costs you. Your billing data stays in your own Postgres.
+For teams that resell model access to their own customers through an LLM gateway such as LiteLLM. Your customers buy credit by card, from you or on their own credit page. Your gateway sends each call's tokens, Hardcount prices them per model, and your gateway asks Hardcount whether the customer still has credit. Each usage invoice is paid from the credit, and you see what each customer costs you. Your billing data stays in your own Postgres.
+
+Hardcount does that one job. It is not a general subscription billing system: it has no monthly fees, and a usage invoice is paid from credit, never charged to a card. [What it does not do →](#is-hardcount-right-for-you)
 
 Free and open source (MIT): no paid edition, no fee on what you bill, and light enough to run yourself. Stripe charges the card at its normal fee. [Why Hardcount →](#why-hardcount)
 
@@ -78,7 +80,7 @@ flowchart LR
     C -.->|"credit does not cover it"| D["Taken from the<br/>next top-up"]
 ```
 
-You sell a customer credit with a top-up: an invoice for credit that they pay by card on its page, or that you charge to their saved card. The credit arrives with the payment. [Sell prepaid credit, step by step](docs/guides/sell-prepaid-credit.md)
+You sell a customer credit with a top-up: an invoice for credit that they pay by card on its page, or that you charge to their saved card. Customers can also buy credit on their own credit page, once you turn that on. The credit arrives with the payment. [Sell prepaid credit, step by step](docs/guides/sell-prepaid-credit.md)
 
 Your gateway tells Hardcount what each customer used. Once the customer and its prices exist, one usage event looks like this:
 
@@ -93,7 +95,7 @@ curl -X POST http://localhost:8080/v1/usage-events \
        "idempotency_key": "req-42:input"}'
 ```
 
-`external_customer_id` is your own ID for the customer. The `dimensions` pick the price: here, Sonnet 4.5 input tokens. If you send the same `idempotency_key` again, Hardcount counts the event once. Already run a [LiteLLM](docs/integrations/litellm.md) proxy? It sends these events for you. [Your first invoice, step by step](docs/first-invoice.md)
+`external_customer_id` is your own ID for the customer. The `dimensions` pick the price: here, Sonnet 4.5 input tokens. If you send the same `idempotency_key` again, Hardcount counts the event once. Already run a [LiteLLM](docs/integrations/litellm.md) proxy? It sends these events for you, and a plugin refuses a customer whose credit has run out. [Your first invoice, step by step](docs/first-invoice.md)
 
 ---
 
@@ -118,27 +120,37 @@ Stripe still charges its normal card fee, and Stripe Tax's fee if you use it. Ev
 
 **A good fit if:**
 
-- **You resell model access through your own LLM gateway,** such as LiteLLM, and charge per token, by model and token type. Any product that charges by usage can send its usage the same way.
-- **You want billing on your own servers.** Usage and invoice records stay in your own Postgres. Stripe sees each charge, and the invoice lines too if you use Stripe Tax.
+- **You resell model access through your own LLM gateway,** such as LiteLLM, and sell your customers prepaid credit that their usage draws down, priced per token by model and token type.
+- **You want billing on your own servers.** Usage and invoice records stay in your own Postgres. Stripe sees each card payment. With Stripe Tax it also sees the lines it taxes: credit purchases and invoices you make, never usage.
 - **You are a small or mid-size team.** One engineer can run it, on one server or several.
 - **Your volume is up to about a million usage events a day.** A €6.49-a-month server took that rate for 20 minutes with no errors (measured on v0.8.0). Plan 15 to 18 GB of database disk a month at that volume. [How we measured](docs/scale.md)
 
 **Not a fit if you need:**
 
-- **Simple per-seat pricing paid by card.** Stripe Billing already does that well.
-- **Automatic charging through a processor other than Stripe.** Stripe is the only one built in today. [Tell us which one you need](https://github.com/gethardcount/hardcount/issues).
+- **A monthly or per-seat fee, or usage charged to a card after the month,** with retries when the card fails. A plan bills only usage, and credit pays it. Stripe Billing does subscriptions well.
+- **Tiered or volume prices, or more than one plan for a customer.** Each price is a rate per unit. For a lower rate, give the customer a plan of their own.
+- **A processor other than Stripe, or a way to pay online other than a card.** Stripe is the only one built in today. [Tell us which one you need](https://github.com/gethardcount/hardcount/issues).
 - **A marketplace that splits payouts** between sellers (Stripe Connect). Hardcount bills your own customers.
 - **Revenue recognition or accounting reports.** Export the data to your own warehouse.
 - **Quotes or multi-phase contracts** for sales-led deals.
-- **Customers who start a credit purchase themselves, or are stopped at zero without your code.** You create each top-up, and the customer pays it by card on its page. Hardcount records usage and never refuses it: [your gateway stops a customer whose credit has run out](docs/stop-usage-when-credit-runs-out.md).
+
+**Know before you start:**
+
+- **Ready-made price lists cover Anthropic and OpenAI only.** For other models, you set each price yourself ([how](docs/ai-pricing.md#price-a-model-a-recipe-does-not-cover)).
+- **A new price list comes with an upgrade of Hardcount.** Then **Update prices** on the plan's page takes it ([how](docs/ai-pricing.md#update-a-plan-from-the-list)).
+- **A plan in EUR or GBP takes the list's numbers as they are:** a $3.00 list price is €3.00. It shows no margin, because provider costs are in USD ([ready-made recipes](docs/ai-pricing.md#ready-made-recipes)).
+- **There is no automatic top-up.** Your code can sell a customer more credit when theirs runs low ([recipe](docs/guides/sell-prepaid-credit.md#automatic-top-up-with-your-own-code)).
+- **The low-credit warning goes to your webhook, not to the customer.** Hardcount sends `credit.balance_low` to your endpoint and emails the customer nothing.
+- **The customer gets no monthly document unless you send one.** A usage invoice the credit pays in full is not emailed: send it with **Email invoice** on its page. One the credit does not cover is emailed once ([Payments](docs/concepts/payments.md#usage-invoices)).
 
 ---
 
 ## What's inside
 
-- **Pricing:** a rate per unit, per model and token type on one meter; prepaid credit that later usage draws down. [AI pricing](docs/ai-pricing.md)
+- **Pricing:** a price per token for each model and token type, on one meter, and ready-made price lists for Anthropic and OpenAI at your markup. [AI pricing](docs/ai-pricing.md)
+- **Selling credit:** top-ups paid by card, and a credit page where customers see what they have left and buy more. Your gateway asks the gate before each call; a LiteLLM plugin does it for you. [Sell prepaid credit](docs/guides/sell-prepaid-credit.md) · [Stop usage when credit runs out](docs/stop-usage-when-credit-runs-out.md)
 - **Billing you can trust:** Hardcount never bills the same period twice, because the database refuses a second invoice for it. Every usage line on an invoice links to the events behind it. [How Hardcount keeps a bill right](docs/ENGINEERING.md)
-- **Getting paid:** cards through Stripe, with emails when a payment fails. Customers can also pay another way, such as a bank transfer, and you mark the invoice paid.
+- **Getting paid:** cards through Stripe, with an email when a card payment fails. For money a customer sends another way, such as a bank transfer, you record the payment on a top-up.
 - **Running it:** one Go program with its background jobs inside, Postgres and Redis. No telemetry and no licence check. [Self-host](docs/self-host.md)
 
 Every feature: [What Hardcount does](docs/features.md).

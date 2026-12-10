@@ -1,11 +1,11 @@
 # Why Hardcount exists
 
 Hardcount is for teams that resell model access through their own LLM
-gateway and sell their customers prepaid credit. Any product that charges
-by usage can use it the same way. Small AI teams kept falling into the gaps
-below. Each
-one names the problem, what Hardcount does, and the source. Where another
-project is ahead, [How Hardcount compares](comparison.md) says so.
+gateway and sell their customers prepaid credit. It does that one job
+([what it does not do](../README.md#is-hardcount-right-for-you)). Small AI
+teams kept falling into the gaps below. Each one names the problem, what
+Hardcount does, and the source. Where another project is ahead,
+[How Hardcount compares](comparison.md) says so.
 
 1. **Stripe Billing takes a cut, and can't price by model on one meter.**
    Its pay-as-you-go plan charges 0.7% of billing volume
@@ -25,9 +25,11 @@ project is ahead, [How Hardcount compares](comparison.md) says so.
    grants but
    [no commits](https://docs.stripe.com/billing/subscriptions/usage-based/use-cases/credits-based-pricing-model).
    Orb and Metronome (now part of Stripe) offer commits as hosted services.
-   **Hardcount instead:** a commit ("pay $9k, get $10k of usage") is sold on
-   a top-up the customer pays by card, and later usage draws it down
-   ([how](guides/sell-prepaid-credit.md)).
+   **Hardcount instead:** prepaid credit, at a discount if you like ("pay
+   $9k, get $10k of usage"), is sold on a top-up the customer pays up
+   front, and later usage draws it down
+   ([how](guides/sell-prepaid-credit.md)). There is no minimum spend or
+   contract term.
 
 3. **Some businesses must keep billing records on servers they control.**
    Stripe Billing is a hosted service, so usage and invoice data are stored
@@ -40,8 +42,9 @@ project is ahead, [How Hardcount compares](comparison.md) says so.
 
 4. **Open-source engines hold back key parts behind a paid licence.** Some
    keep previews or wallets in a paid edition ([which ones](comparison.md)).
-   **Hardcount instead:** one MIT licence with nothing held back. Credit
-   notes, refunds, invoice previews and the audit log are all in it.
+   **Hardcount instead:** one MIT licence with nothing held back. The gate,
+   the LiteLLM plugin, the customer's credit page, refunds of unused credit,
+   invoice previews and the audit log are all in it.
 
 5. **They are heavy to run yourself.** Flexprice's default setup runs nine
    services, including Kafka and ClickHouse
