@@ -19,6 +19,10 @@ original text.
 
 ## [Unreleased]
 
+### Changed
+
+- **Hardcount builds with Go 1.27.5 (2026-12-08) and golang.org/x/net v0.64.0.** They fix six security advisories in `net/http`, `mime/multipart` and `encoding/json`. To build from source, you need Go 1.27.5 or newer. The go command downloads it, unless `GOTOOLCHAIN=local` is set, as in the `golang` images. Published images get the fixes in the next release.
+
 ### Fixed
 
 - **A refund's tax at Stripe Tax is the credit note's own.** Stripe Tax split it itself, so its figure could be a few cents above or below the note's. It now goes line by line, and `tax_reversal_mode` says how. Running two or more copies? Stop the old ones before any new one starts. [Upgrade notes](docs/upgrades.md#migration-00306-a-refunds-tax-goes-to-stripe-tax-line-by-line)
