@@ -95,7 +95,7 @@ invoice you can:
 - **Collect payment** (`POST /v1/invoices/{id}/collect`): it charges their
   default card again.
 - **Email payment link**: the customer pays on the hosted invoice page.
-- Record a payment made another way, write the invoice off, or void it.
+- Record a payment made another way, or void it.
 
 Two declines need something from the customer first:
 

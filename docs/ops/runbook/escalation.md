@@ -24,7 +24,9 @@ A subset of customers affected, with bounded financial impact.
 1. Find the affected scope with a database query.
 2. Page the on-call engineer. Do not wait for the next business day on
    billing issues.
-3. Patch, then correct past records (credit notes, manual reconciliation).
+3. Patch, then correct past records: grant credit, void and remake an
+   unpaid invoice, refund a paid one in Stripe, or reconcile in your own
+   books.
 4. Postmortem.
 
 ## SEV-3

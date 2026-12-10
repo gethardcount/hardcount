@@ -276,8 +276,8 @@ follows.
   [More](concepts/payments.md#when-the-answer-is-unclear), and
   [the decision](adr/107-unknown-is-terminal-until-a-human.md)
 - **charge hold**: A 5-minute claim Hardcount puts on an invoice while it
-  charges it, so only one charge runs at a time. Automatic charges, payment
-  retries and **Collect payment** all share it. A charge with a clear answer
+  charges it, so only one charge runs at a time. Automatic charges and
+  **Collect payment** share it. A charge with a clear answer
   lifts it at once. After an unclear answer (a crash, a shutdown, a timeout)
   it stays for the rest of the 5 minutes, and the reconciler reads the
   payment once it has ended. A result recorded sooner (the payment's webhook)
