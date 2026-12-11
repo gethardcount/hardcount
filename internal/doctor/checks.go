@@ -7,8 +7,9 @@
 // database constraint already makes impossible was dropped on purpose, so
 // the same rule is not guarded twice.
 //
-// Three checks wait a grace interval before they count a row, because a
-// stamp written after commit lags its transaction. Keep those intervals.
+// A check that compares a time with now() - interval leaves that long for
+// the work it waits on: a worker's next claim, a scheduled retry, a stamp
+// written after commit. Keep each interval.
 
 package doctor
 
