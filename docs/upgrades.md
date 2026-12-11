@@ -118,9 +118,8 @@ working ([why](adr/141-api-key-storage-and-rotation.md#amendment-2026-12-06-no-s
    - your own code and scripts;
    - on a quick start install, `deploy/compose/quickstart-credentials.json`.
 
-Until step 2 is done, usage that LiteLLM sends is refused, and a gateway
-gets no answer from the gate: it serves or refuses as you set it to when
-Hardcount cannot answer.
+Until step 2 is done, usage that LiteLLM sends is refused, and the gate
+answers `401` to a gateway that asks with an old key.
 
 ### The subscription create and cancel routes are removed
 
@@ -1063,9 +1062,10 @@ ORDER BY tenant_id, livemode, external_id;
 
 Hardcount no longer emails a customer with no card a link to add one. It
 emails them the invoice, once, as it already did without Stripe. With Stripe
-connected and `HOSTED_INVOICE_BASE_URL` set, the email's **View & pay
-invoice** button opens the hosted invoice page, where paying saves their
-card. Without `HOSTED_INVOICE_BASE_URL` the email has no payment link. To
+connected and `HOSTED_INVOICE_BASE_URL` set, the email of an invoice you
+make has a **View & pay invoice** button that opens the hosted invoice
+page, where paying saves their card. A usage invoice's email links its
+page with no Pay button: credit pays it. Without `HOSTED_INVOICE_BASE_URL` the email has no payment link. To
 send a link that only adds a card, use **Add payment method** on the
 customer's page.
 
@@ -1095,7 +1095,7 @@ ORDER BY tenant_id, livemode, expires_at;
 `CUSTOMER_PORTAL_URL`, which the customer page's links need. If
 `HOSTED_INVOICE_BASE_URL` is not set, set it to your hosted invoice page's
 address ([Email setup](ops/email-setup.md#what-breaks-when-a-setting-is-missing)),
-so the invoice email can be paid online.
+so the email of an invoice you make can be paid online.
 
 ### Migration 00272: yearly plans and anniversary billing are removed
 
@@ -2617,7 +2617,8 @@ On one VM:
    ```
 
    **You see:** `All critical tables present.`, a "Restore Summary" block
-   whose `Migration:` line is the old release's version, and
+   whose `Migration:` line is the backup's newest migration, such as `263`
+   for v0.12.0, and
    `Restore complete.` The limited database user keeps its access. The backup
    carries its access rights, including the rights to tables that a later
    upgrade creates.

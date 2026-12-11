@@ -189,11 +189,10 @@ reused.
 
 ## Trade-offs and known sharp edges
 
-- **Generated hooks cannot send `Idempotency-Key` yet.** The spec declares
-  the header, but orval leaves header parameters out of the hooks it
-  generates, and `orvalClient` passes only the method, path and body to
-  `apiRequest`. A dashboard call that must send the header stays on
-  `apiRequest` until the mutator forwards headers.
+- **`Idempotency-Key` goes in the call's headers.** orval leaves header
+  parameters out of the hooks it generates. `orvalClient` passes on the
+  one header a money call needs, `Idempotency-Key`, when the call's
+  `init.headers` holds it.
 - **Hooks return the bare body.**
   `output.override.fetch.includeHttpResponseReturnType: false` keeps the
   orval hook return types as the body (`Promise<InvoiceWithLineItems>`),

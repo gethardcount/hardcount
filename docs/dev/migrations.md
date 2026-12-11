@@ -39,8 +39,8 @@ Step 3 needs the local Postgres from
    **You see:**
 
    ```text
-   Wrote internal/platform/migrate/sql/00260_add_invoice_purchase_order.sql
-   The highest number before it was 00259, in the baseline.
+   Wrote internal/platform/migrate/sql/00308_add_invoice_purchase_order.sql
+   The highest number before it was 00307, in worktree /home/you/hardcount.
    ```
 
    The number is one above the highest file in any worktree of your clone
@@ -74,7 +74,7 @@ Step 3 needs the local Postgres from
    replace the `TODO` lines, for example:
 
    ```text
-   lint_test.go:30: sql/00260_add_invoice_purchase_order.sql: the Up section has no statement
+   lint_test.go:30: sql/00308_add_invoice_purchase_order.sql: the Up section has no statement
    ```
 
 3. **Apply it to your local database, roll it back, and apply it again.**
@@ -88,7 +88,9 @@ Step 3 needs the local Postgres from
    go run ./cmd/hardcount migrate
    ```
 
-   **You see** (on an empty database, so the baseline runs first):
+   **You see**, here from an empty database when the baseline was the only
+   file before the new one. On yours, every merged migration runs before it,
+   and the numbers are higher:
 
    ```text
    $ go run ./cmd/hardcount migrate status
@@ -254,7 +256,7 @@ while Hardcount keeps serving: installs upgrade with their data in place.
   table or column again, empty. The rows are not kept. Hardcount has no
   known production install yet, so a removal has no step that copies its
   data elsewhere, no release that still accepts the removed field and no
-  check that stops the upgrade, but for `00266`, `00270`, `00271` and `00272`, which stop while
+  check that stops the upgrade, but for the eleven of v0.13.0 (`00266`, `00270`, `00271`, `00272`, `00276`, `00277`, `00279`, `00281`, `00282`, `00294` and `00299`), which stop while
   a removed thing could still change what a customer is billed
   ([what an operator does then](../upgrades.md#if-the-upgrade-stops-with-a-refusal)). The `CHANGELOG.md` entry names what was
   removed. This changes with the first production install.

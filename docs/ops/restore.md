@@ -252,7 +252,7 @@ DELETE FROM stripe_provider_credentials WHERE tenant_id = 'hc_ten_…' AND livem
 2. **Decide on the [queued emails and webhooks](#queued-emails-and-webhooks)** before you start: they go out when Hardcount starts.
 3. **Hold what can charge a card,** until step 3 of [Redo the changes made after the backup](#redo-the-changes-made-after-the-backup) ends the holds. Hardcount takes payments as soon as it starts, and the restored invoices do not yet show the voids and payments made after the backup, or the credit for a listed payment. A customer who paid by bank transfer after the backup could pay the same invoice again by card.
    - **Block the payment pages,** the paths that start with `/v1/public/`, at your proxy. The pay links in queued emails lead there too. With the one-VM Caddy, add `respond /v1/public/* 503` inside the site block of `/etc/caddy/Caddyfile`, above `reverse_proxy`, and run `sudo systemctl reload caddy`.
-   - **Hold your app's calls that charge or refund.** These are creating or changing a subscription, a billing run (`POST /v1/billing/run`), finalizing an invoice or collecting its payment (`POST /v1/invoices/{id}/collect`), and credit notes. Usage events can go on.
+   - **Hold your app's calls that charge or refund.** These are a billing run (`POST /v1/billing/run`), finalizing an invoice or collecting its payment (`POST /v1/invoices/{id}/collect`), and credit notes. Usage events can go on.
    - **Keep your team out of the dashboard.** Only the person doing this restore uses it, for the steps of this page. Its buttons, such as **Charge now**, **Collect payment** and **Finalize**, charge cards.
 4. **Start it.** On one VM:
 
@@ -303,7 +303,7 @@ Each line names a payment Stripe took after the backup whose invoice the restore
 A top-up (an invoice that sells prepaid credit) is different. One the restore kept is not listed: the catch-up applies its payment, which issues it and grants its credit. Its payment is listed only when the restore lost the top-up itself, made after the backup. Billing never builds a top-up again, so nothing charges that customer a second time.
 
 1. **Find what is left of the payment.** Open it in the Stripe Dashboard (search for its `pi_…`). What is left is its amount less its refunds. Nothing is left while a dispute on it is open, or after you lost one.
-2. **Make sure the customer exists.** The line names the Hardcount customer, `hc_cus_…`. If the restore lost the customer too, create it again first, as your app or team did after the backup. Its saved card stays on the old Stripe customer: send it a new card link with **Send setup link**.
+2. **Make sure the customer exists.** The line names the Hardcount customer, `hc_cus_…`. If the restore lost the customer too, create it again first, as your app or team did after the backup. Its saved card stays on the old Stripe customer: send it a new card link (**Add payment method** on its page, then **Send email**).
 3. **Keep the money as credit,** if you did not refund it before you acknowledged it. Grant the customer credit for what is left, in the payment's currency, with the payment's `pi_…` in the description: **Grant credit** on the customer's page, or `POST /v1/credits/grant` ([Adding credit](../concepts/credits.md#adding-credit)). The subscription invoice billing builds again is paid from it. An invoice you make again is charged to the card, not paid from credit: for a lost invoice you made, keep the credit for the customer's usage and do not make the invoice again, or refund the payment first. If you refunded it, that invoice is collected as usual.
 
    For a lost top-up (its payment's description in Stripe reads `Prepaid credit`), grant the credit the top-up sold, as your app or team made it, which can be more than the amount paid, and with the expiry it sold. If part of the payment was refunded, grant the same share less.
@@ -318,10 +318,10 @@ Each line names a refund made after the backup, of a payment the restored databa
 
 ### Events not applied
 
-- **`customer hc_cus_… is not in the database`:** a card saved after the backup by a customer the restore lost, with no listed payment to hold it. Once you have created the customer again, send it **Send setup link**.
+- **`customer hc_cus_… is not in the database`:** a card saved after the backup by a customer the restore lost, with no listed payment to hold it. Once you have created the customer again, send it a card link: **Add payment method** on its page, then **Send email**.
 - **`failed: …`:** the error says why. An event acknowledged after it failed again was recorded without being applied. Do by hand what it would have done, by its type:
   - `payment_intent.payment_failed`: nothing. No money moved.
-  - `checkout.session.completed`, `setup_intent.succeeded`: a card was saved. Send the customer **Send setup link**.
+  - `checkout.session.completed`, `setup_intent.succeeded`: a card was saved. Send the customer a card link: **Add payment method** on its page, then **Send email**.
   - `refund.created`, `refund.updated`, `refund.failed`, `charge.refund.updated`: if the refund's metadata has `hardcount_cn_id`, follow [Refunds a restore's catch-up did not apply](runbook/restore-listed-refunds.md#fix). Otherwise follow [A refund made in Stripe](runbook/refund-made-in-stripe.md).
   - `charge.dispute.created`, `charge.dispute.updated`, `charge.dispute.closed`: see [Card disputes](runbook/card-disputes.md).
 

@@ -15,8 +15,8 @@ Set it in the dashboard under **Settings → Tax → Tax calculation → Tax pro
 | Choice | What it does | Pick it when |
 |---|---|---|
 | **None** | Invoices have no tax. | You do not collect tax, for example early business-to-business sales where you are not registered. |
-| **Manual (flat rate)** | One rate on every line of every invoice, with a name you choose, such as "VAT" or "Sales Tax". | You sell in one place with one legal rate, or you have not set up Stripe Tax. |
-| **Stripe Tax** | Stripe works out the rate for each customer's location, and records each invoice in Stripe's tax reports. | You sell in several countries or US states, or you need Stripe's tax reports to include Hardcount's invoices. Needs Stripe connected under **Settings → Payments**. |
+| **Manual (flat rate)** | One rate on every line of a taxed invoice (a top-up, or an invoice you make), with a name you choose, such as "VAT" or "Sales Tax". | You sell in one place with one legal rate, or you have not set up Stripe Tax. |
+| **Stripe Tax** | Stripe works out the rate for each customer's location, and records each taxed invoice (a top-up, or an invoice you make) in Stripe's tax reports. | You sell in several countries or US states, or you need Stripe's tax reports to include Hardcount's taxed invoices. Needs Stripe connected under **Settings → Payments**. |
 
 Tax is charged when credit is bought, not when it is used. A top-up is taxed when you create it, on its price, with the tax on top; if the provider cannot answer, it is not created. A usage invoice carries no tax under any provider, because the customer's credit pays it, and is not sent to Stripe Tax. An invoice you make is taxed when you finalize it ([why](../ai-pricing.md#tax-on-prepaid-credit)).
 
@@ -31,7 +31,7 @@ If Stripe Tax fails, the invoice waits; Hardcount never falls back to a guessed 
 3. Enter the **Tax rate**: a percent from 0 to 100, with up to 4 decimal places, such as `8.8750`. `0` turns tax off.
 4. Save.
 
-   **You see:** the next invoice has a tax line with your name and rate.
+   **You see:** the next top-up or invoice you make has a tax line with your name and rate. A usage invoice has none.
 
 ### Stripe Tax
 
@@ -40,7 +40,7 @@ If Stripe Tax fails, the invoice waits; Hardcount never falls back to a guessed 
 3. Choose **Stripe Tax** and save. You can also set a **Default product tax code**. Stripe uses it for every line, a top-up's too. Left empty, Hardcount saves `txcd_10103001`, Stripe's code for software as a service bought by a business. If you sell credit to people for their personal use, set `txcd_10103000`.
 4. Make sure each customer has a full address, at least the country. Stripe Tax cannot work out tax without it.
 
-   **You see:** the next invoice has a tax line that matches Stripe's calculation.
+   **You see:** the next top-up or invoice you make has a tax line that matches Stripe's calculation. A usage invoice has none.
 
 ## Options that work with every provider
 

@@ -124,6 +124,7 @@ function sentEmailLabel(emailType: string): string {
     case 'dunning_warning': return 'Payment retry — action required'
     case 'dunning_escalation': return 'Retries exhausted'
     case 'credit_note': return 'Credit note'
+    case 'topup_offer': return 'Top-up link'
     default: return emailType
   }
 }

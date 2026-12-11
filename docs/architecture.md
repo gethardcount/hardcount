@@ -9,7 +9,7 @@ CI and `docker compose` run PostgreSQL 16. Versions 15 to 18 are expected to wor
 1. **`usage`** stores each event from `POST /v1/usage-events` and answers `201`.
 2. **The billing scheduler** closes a billing period on its first run after the period's end plus `INVOICE_GRACE_PERIOD` (1 hour by default).
 3. **`billing`** gets the period's usage totals from `usage` and the prices from `pricing`, and builds the invoice through `invoice`.
-4. **`invoice`** finalizes it with tax from the tenant's [tax provider](#tax-providers). If tax cannot be worked out yet, the invoice stays a draft until a retry succeeds ([details](ops/tax-calculation.md#when-tax-cannot-be-worked-out)).
+4. **`invoice`** stores it finalized, with no tax: the customer's credit pays it, and the credit was taxed when it was bought. The tenant's [tax provider](#tax-providers) taxes a top-up when it is made, and an invoice an operator makes when it is finalized.
 5. **`billing`** applies the customer's credit to it. A usage invoice is paid from credit only: what is left waits for the customer's next credit purchase. Credit does not pay an invoice an operator makes: **`payment`** charges its amount due with a Stripe PaymentIntent on the saved card.
 
 Each step queues its webhook events and emails for the [background jobs](#background-work). Every invoice status is in [Invoices](concepts/invoices.md#statuses).
@@ -183,19 +183,19 @@ Under `internal/`:
 
 - **Accounts and sign-in:** `tenant` (accounts and settings), `user`, `session`, `dashmembers`, `auth` (API keys of two types, `secret` and `ingest`, and per-route permissions).
 - **What is sold:** `customer`, `pricing` (meters, plans, prices), `recipe` (ready-made pricing setups), `subscription`.
-- **Usage:** `usage`, `integrations/litellm` (turns LiteLLM logs into usage events).
+- **Usage:** `usage`, `gate` (whether a customer may be served, and the low-credit warning job), `integrations/litellm` (turns LiteLLM logs into usage events).
 - **Billing:** `billing` (engine, scheduler, invoice preview), `invoice`, `tax`, `credit` (one ledger of grants, usage, expiry and adjustments; append-only, except a grant's `consumed_cents` and `cn_retired_cents`), `creditnote` (credit notes and refunds).
 - **Getting paid:** `payment` (Stripe charges and Stripe's webhooks), `paymentmethods` (saved cards), `tenantstripe`, `hostedinvoice` (the public invoice page).
 - **Telling people:** `webhook` (outbound, HMAC-signed), `email`, `audit`, `analytics` (dashboard numbers).
 - **Checking:** `doctor`, `arch` (tests for the rules on this page), `testutil`.
 - **Shared:** `api` (builds every store, service and handler, and mounts the routes), `domain` (shared data types, in the package `internal/domain`; it imports no store, service or other business package), `errs`, `config`, `pdffonts`, `version`.
-- **`platform/`:** `postgres` (transactions and RLS), `migrate`, `leader`, `scheduler` (the loop for leased jobs), `clock` (the current time, real or fake), `money` (integer-cents math), `crypto`, `telemetry`, `logging`, `request` (one request's record: [The record](#the-record)), `listorder`, `activity`, `timeline`.
+- **`platform/`:** `postgres` (transactions and RLS), `migrate`, `leader`, `scheduler` (the loop for leased jobs), `clock` (the current time, real or fake), `money` (integer-cents math), `crypto`, `telemetry`, `logging`, `request` (one request's record: [The record](#the-record)), `listorder`, `activity`, `timeline`, `run` (bounds work a request does not bound), `walk` (reads a list to its end, a page at a time), `weblink` (builds the links Hardcount sends people to).
 
 ## Background work
 
 Five jobs take a [leader lease](#design-rules):
 
-- **`billing`**, every hour (5 minutes when `APP_ENV=local`). Runs for live mode, then test mode. Retries stuck charges and tax. Charges invoices waiting for payment. Closes billing periods into invoices. Expires credits.
+- **`billing`**, every hour (5 minutes when `APP_ENV=local`). Runs for live mode, then test mode. Retries stuck charges and tax. Charges invoices waiting for payment. Closes billing periods into invoices. Expires credits. Withdraws the top-ups customers started from their cost link and left unpaid. Sends the hourly `usage.unpriced` report.
 - **`webhook_outbox`**, every 2 seconds. Sends queued webhook events.
 - **`email_outbox`**, every 5 seconds. Sends queued emails.
 - **`webhook_delivery`**, every 30 seconds. Retries failed deliveries.

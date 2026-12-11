@@ -94,7 +94,7 @@ To start over, or if `hardcount_test` is missing, `docker compose down -v` delet
 
 `docker compose up -d postgres redis mailpit` starts everything the API can use.
 
-- **Redis**, on port 6379, is optional outside production: without it, only sign-in (`/v1/auth`) is rate-limited.
+- **Redis**, on port 6379, is optional outside production: without it, only sign-in (`/v1/auth`) and the gate (`GET /v1/gate`) are rate-limited, each counted in its own server process.
 - **Mailpit** catches every email, on SMTP port 1025 (set in `.env.example`). Read them at `http://localhost:8025`.
 
 For a second account, run `make bootstrap` again with another `HARDCOUNT_BOOTSTRAP_EMAIL` ([Settings](docs/settings.md#first-account)). To run your change as a one-VM install does, see [Build from source](deploy/compose/README.md#build-from-source-instead).

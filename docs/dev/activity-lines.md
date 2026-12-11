@@ -78,8 +78,8 @@ A row has up to three lines, and its time sits on the right:
 6. **One time rule.**
    - A row is dated at the instant the event happened. The dashboard shows
      it in the account's time zone.
-   - An automatic event happened at the instant it was due (a renewal, a
-     retry slot).
+   - An automatic event happened at the instant it was due (a renewal, or
+     a period's close).
 7. **Four tones, one meaning each.** The words carry the meaning; the dot only
    repeats it.
 

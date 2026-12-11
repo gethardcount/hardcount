@@ -224,19 +224,22 @@ Send one invoice email and follow it.
    ```bash
    curl -X POST -H "Authorization: Bearer $KEY" \
      -H "Content-Type: application/json" \
-     -d '{"email":"you@yourdomain.com"}' \
+     -d '{"email":"you@yourdomain.com","additional_emails":[]}' \
      "$API/v1/invoices/$INV_ID/send"
    ```
+
+   `"additional_emails": []` keeps the customer's CC addresses off this
+   test. Without it, they get a copy too.
 
    **You see:** a 2xx answer, and soon after, the email in your inbox.
 
 3. Open the customer's page in the dashboard and find **Sent emails**.
 
-   **You see:** the email with status `dispatched`, which means your provider accepted it.
+   **You see:** the email marked **Sent** (`dispatched` in the API), which means your provider accepted it.
 
-If the email stays `pending`, Hardcount is retrying it. The server log shows the provider's error; fix the cause it names. Hardcount retries for about 52 hours, then marks the email failed.
+If the email stays **Queued** (`pending`), Hardcount is retrying it. The server log shows the provider's error; fix the cause it names. Hardcount retries for about 52 hours, then marks the email **Failed**.
 
-If the email is `failed` at once with `email: recipient is not a single valid email address`, the customer's email or a CC entry is not one bare address, such as `Bob <bob@example.com>`. Hardcount checks every address when it is entered, so only an address written another way, such as by hand in SQL, can have this form. Hardcount does not retry this email. Change the address to the bare form (`bob@example.com`) and send again.
+If the email is **Failed** (`failed`) at once with `email: recipient is not a single valid email address`, the customer's email or a CC entry is not one bare address, such as `Bob <bob@example.com>`. Hardcount checks every address when it is entered, so only an address written another way, such as by hand in SQL, can have this form. Hardcount does not retry this email. Change the address to the bare form (`bob@example.com`) and send again.
 
 ## Bounces and spam complaints
 

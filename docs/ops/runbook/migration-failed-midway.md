@@ -6,8 +6,8 @@ page is for when `hardcount migrate`, or Hardcount starting with
 start because of the migration state. Back to the [runbook index](index.md).
 
 From v0.9.0, a failed migration leaves nothing to repair by hand: fix the
-cause and run the upgrade again. The rest of this page says how to find the
-cause for each kind of error.
+cause and run the upgrade again. The migrations before it stay applied. The
+rest of this page says how to find the cause for each kind of error.
 
 ## Before anything else
 
@@ -52,8 +52,33 @@ database is still at the version before.
 permission, or rows the migration did not expect. Fix that, then run
 `hardcount migrate` again (or start Hardcount).
 
-If the error is about rows the migration did not expect, the migration
-itself may need a fix: report it with the error text.
+If the error is about rows the migration did not expect, and its hint
+names no section of the upgrade notes, the migration itself may need a fix:
+report it with the error text. A hint that names one is
+[A migration stopped on your data](#a-migration-stopped-on-your-data).
+
+## A migration stopped on your data
+
+**Symptom:** the error names rows the migration found, and its hint names a
+section of the upgrade notes:
+
+```
+migration 00279_usage_invoices_paid_from_credit.sql failed: ERROR: migration 00279 stops charging cards for usage invoices, and these wait for a card payment's answer: ... (SQLSTATE P0001); hint: This migration changed nothing; the ones before it are applied, and v0.12.0 does not run on this database. What to do: docs/upgrades.md#migration-00279-usage-invoices-are-paid-from-credit-only. ...
+```
+
+**Why:** eleven migrations of v0.13.0 stop while the database holds
+something the release removes and that could still change a bill: 00266, 00270, 00271, 00272, 00276, 00277, 00279, 00281, 00282, 00294 and 00299.
+The migrations before the one that stopped stay applied; only its own file
+changed nothing. Once 00266 is applied, v0.12.0 no longer runs on the
+database. The hint says which case you are in.
+
+**Fix:** open the section of the
+[upgrade notes](../../upgrades.md#if-the-upgrade-stops-with-a-refusal)
+the hint names, and follow it. For 00270, 00271, 00272, 00276 and 00277 it
+gives a statement that lets the upgrade go on. For the others, restore the
+backup taken before the upgrade, start v0.12.0, do the steps it gives, and
+upgrade again. If 00266 stopped, v0.12.0 still runs on the database: start
+it, do the steps, and upgrade again.
 
 If it says `waited 5s for a table lock`, see
 [It waited 5s for a table lock](#it-waited-5s-for-a-table-lock).

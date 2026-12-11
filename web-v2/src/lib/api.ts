@@ -583,7 +583,7 @@ export const api = {
 // SentEmail mirrors a single email_outbox row surfaced on the customer
 // detail page's "Sent emails" section (Stripe shape). 30-day window,
 // newest first, invoice-scoped customer-facing email types only
-// (invoice / payment_receipt / payment_failed / credit_note, and the
+// (invoice / payment_receipt / payment_failed / credit_note / topup_offer, and the
 // older payment_setup_request / dunning_warning / dunning_escalation).
 export interface SentEmail {
   id: string

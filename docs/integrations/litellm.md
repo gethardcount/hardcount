@@ -863,6 +863,13 @@ of them.
 
 ## Things to know
 
+- **Put a new usage key in place before you revoke the old one.** Hardcount
+  answers `401` to a key that no longer works: revoked, expired or
+  mistyped. LiteLLM then drops its usage sends, which are lost. The plugin
+  refuses every call with `503`, "The credit check is not set up
+  correctly.", whatever `HARDCOUNT_ON_ERROR` says, and a proxy that
+  restarts with that key stops at start-up. Set `HARDCOUNT_INGEST_KEY` to
+  the new key, restart the proxy, then revoke the old key.
 - **A call's cost is LiteLLM's figure where Hardcount can use it, and it
   never sets the bill.**
   - What the customer pays comes from your prices in Hardcount.
