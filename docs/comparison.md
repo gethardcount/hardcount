@@ -74,7 +74,7 @@ All checked on 2026-12-10.
 **Hardcount**
 
 - Prices and price lists: [Ready-made recipes](ai-pricing.md#ready-made-recipes). Tax: [Tax on prepaid credit](ai-pricing.md#tax-on-prepaid-credit).
-- Credit and its page: [Sell prepaid credit](guides/sell-prepaid-credit.md#let-customers-buy-from-their-cost-link).
+- Credit and its page: [Sell prepaid credit](guides/sell-prepaid-credit.md#let-customers-buy-from-their-credit-page).
 - The gate and how live it is: [Stop usage when credit runs out](stop-usage-when-credit-runs-out.md#how-far-past-zero-a-customer-can-go). Plugin: [LiteLLM integration](integrations/litellm.md).
 - Services: [`deploy/compose/docker-compose.yml`](../deploy/compose/docker-compose.yml). Licence: [`LICENSE`](../LICENSE).
 

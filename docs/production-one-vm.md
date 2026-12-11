@@ -352,7 +352,7 @@ Keep these paths reachable from the internet. The dashboard shares its address w
 | Path | Who uses it |
 |---|---|
 | `/v1/webhooks/` | Stripe, to tell Hardcount about payments |
-| `/invoice/…`, `/credit/…`, `/payment-method-added` | Your customers: the invoice page, the credit page their cost link opens, and the page Stripe sends them back to after they add a card |
+| `/invoice/…`, `/credit/…`, `/payment-method-added` | Your customers: the invoice page, the credit page, and the page Stripe sends them back to after they add a card |
 | `/v1/public/` | The customer pages above, and shared cost dashboards |
 | `/assets/`, `/favicon.svg` | The page files. The customer pages and the dashboard load the same ones. |
 | The rest of `/v1/` | Your app, which sends an API key with each call |

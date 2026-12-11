@@ -41,4 +41,4 @@ export const TOPUP_VALIDITY_HINT =
 // in each customer's own currency. Stripe refuses a card payment under about
 // 0.50 in most currencies, so the server takes nothing smaller.
 export const CUSTOMER_TOPUP_MIN_HINT =
-  "The smallest amount a customer can buy from their cost link, in their own currency. 5.00 is a good start. Blank means they can't buy credit there."
+  "The smallest amount a customer can buy from their credit page, or in a purchase your app starts with their token, in their own currency. 5.00 is a good start. Blank means they can't buy credit either way."

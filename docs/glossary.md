@@ -324,14 +324,20 @@ follows.
   customer.
   [More](concepts/margin.md), and
   [the decision](adr/079-provider-cost-tables.md)
+- **credit page**: The page a customer opens to see their credit left and
+  how far past zero they are, and to buy more credit once you turn that on.
+  Its address is `page_url` when you make the customer's token, and
+  **Generate URL** on the customer's page shows it. The same token opens a
+  second address, `public_url`: the same figures as JSON, for your own app
+  (`GET /v1/public/cost-dashboard/{token}`, the cost dashboard below).
+  [More](guides/sell-prepaid-credit.md#let-customers-buy-from-their-credit-page)
 - **cost dashboard**: A view of one customer's usage, charges and expected
   bill for the current period. It never shows your provider cost. It comes
-  in two forms: a card on the customer page in the dashboard, and a public
-  JSON address that a partner can embed. That address opens with a secret
-  token that is shown once. It changes nothing, except that it can start a
-  purchase of credit, once you turn that on. The same token opens the
-  customer's credit page, which shows their credit left and lets them buy
-  more.
+  in two forms: a card on the customer page in the dashboard, and a JSON
+  address for your own app, opened with the token of the customer's
+  **credit page** (above), which is shown once. That address changes
+  nothing, except that it can start a purchase of credit, once you turn
+  that on.
   [More](adr/032-public-cost-dashboard-projection.md)
 
 **Next:** see these words in action in the [quick start](quick-start.md).

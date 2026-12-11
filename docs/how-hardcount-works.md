@@ -25,12 +25,9 @@ an invoice for credit. The customer pays it by card on its page, and the
 credit is added when the payment arrives
 ([Sell prepaid credit](guides/sell-prepaid-credit.md)).
 
-Usage then arrives and is priced as in the steps below, and each period's
-invoice is paid from the credit (step 5). Between invoices, your gateway
-reads what the customer has left: the credit, less the usage no invoice has
-billed yet. It stops serving a customer who has run out. Hardcount records
-usage and never refuses it
-([Stop usage when credit runs out](stop-usage-when-credit-runs-out.md)).
+Usage then arrives and is priced as in the steps below, your gateway stops
+a customer whose credit runs out (step 4), and each period's invoice is paid
+from the credit (step 6).
 
 ## The six steps
 
@@ -58,7 +55,13 @@ usage and never refuses it
    **You see:** the plan under **Pricing**, and on the customer page the
    plan under **Plan** and the bill so far under "Upcoming invoices".
 
-4. **The period ends, and Hardcount makes the invoice.** By default this
+4. **Your gateway stops a customer who has run out.** Before each call, it
+   asks Hardcount's gate whether the customer has credit left: the credit,
+   less the usage no invoice has billed yet. When the answer is no, the
+   gateway refuses the call, because Hardcount records usage and never
+   refuses it ([Stop usage when credit runs out](stop-usage-when-credit-runs-out.md)).
+
+5. **The period ends, and Hardcount makes the invoice.** By default this
    happens 1 to 2 hours after the period ends. Hardcount waits an hour so that
    usage arriving a little late is still billed, and its billing run is
    hourly (every 5 minutes when `APP_ENV` is `local` or not set). The
@@ -71,29 +74,36 @@ usage and never refuses it
    **You see:** the invoice under **Invoices**. Its page shows each line,
    and its **⋯** menu has the PDF.
 
-5. **Credit pays the invoice.** Right after the invoice is finalized,
+6. **Credit pays the invoice.** Right after the invoice is finalized,
    Hardcount uses the credit the customer paid for in advance (a top-up) to
    lower the amount due. So the `invoice.finalized` webhook shows the amount
    before credit. If credit covers it all, the invoice is marked paid. No card
    is charged for it: what credit does not cover stays due, each billing run
    applies the customer's credit again, and their next credit purchase pays
-   it. Once email is set up, Hardcount emails the customer the invoice once,
-   saying so.
+   it. An invoice the credit pays in full is not emailed to the customer.
+   Once email is set up, one it does not cover is emailed once, and the
+   email says the amount due is taken from their next credit purchase.
 
    **You see:** the invoice reads **Paid**, with a "Credits applied" line.
-   One that credit does not cover yet stays open, with the notice **Paid from
+   One that credit does not cover yet stays open, with the notice **Awaiting
    credit**. Until it is paid, Hardcount's gate counts its amount due against
    the customer's credit.
 
-6. **A failed card payment waits for you.** An invoice you make by hand is
-   charged to the customer's saved card; credit does not pay it. When the
-   bank declines that charge, Hardcount sends a `payment.failed` webhook
-   and, once email is set up, emails the customer. Nothing charges the invoice again on its own.
-   **Collect payment** on the invoice's page charges the card again; you can
-   also record a payment made another way, or void the invoice.
+## An invoice you make by hand
 
-   **You see:** a line on **Home** for the open invoices with a failed
-   payment. The invoice's page says what failed and what to do.
+You can bill a customer for something that is not usage, such as a one-time
+setup fee, with an invoice you make yourself. Credit does not pay it: it is
+charged to the customer's saved card. With no card saved, or no Stripe
+connected, it is emailed to them, once email is set up. Besides a purchase of credit, it is the only
+invoice a card is charged for.
+
+When the bank declines that charge, Hardcount sends a `payment.failed` webhook
+and, once email is set up, emails the customer. Nothing charges the invoice
+again on its own. **Collect payment** on the invoice's page charges the card
+again; you can also record a payment made another way, or void the invoice.
+
+**You see:** a line on **Home** for the open invoices with a failed payment.
+The invoice's page says what failed and what to do.
 
 ## See it without waiting a month
 

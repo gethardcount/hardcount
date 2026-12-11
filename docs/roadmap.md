@@ -41,7 +41,7 @@ In this order:
 
 1. **Usage on the customer's credit page.** Today the page shows the credit
    left and, once you turn it on, **Buy credit**. The period's usage is in
-   the cost link's JSON, for your app to show.
+   the JSON at the same token, for your app to show.
 2. **Automatic top-ups.** When the balance falls below a level, the
    customer's card is charged for more credit. Today this is your own code,
    from the recipe in the guide
@@ -131,7 +131,7 @@ Some of these were removed later: [Now](#now) lists what.
 December 2026, v0.13.0 (see the [changelog](../CHANGELOG.md)):
 
 - **Usage invoices are paid from prepaid credit only, and the tax is on the credit purchase** ([upgrade notes](upgrades.md#upgrade-to-v0130)).
-- **Customers buy credit from their cost link,** on a credit page that shows what they have left ([how](guides/sell-prepaid-credit.md#let-customers-buy-from-their-cost-link)).
+- **Customers buy credit on their credit page,** which shows what they have left ([how](guides/sell-prepaid-credit.md#let-customers-buy-from-their-credit-page)).
 - **A gate your gateway asks before each call,** and a LiteLLM plugin that asks it and refuses a customer whose credit has run out ([how](stop-usage-when-credit-runs-out.md)).
 - **Prices at your markup over the Anthropic and OpenAI price lists,** updated from the list on the plan's page ([how](ai-pricing.md#ready-made-recipes)).
 - **The low-credit warning counts usage not yet invoiced** ([events](api/webhook-events.md)).

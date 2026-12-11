@@ -332,7 +332,7 @@ variable into the JSON for you.
 
    Open it, and you see the invoice for ACME Corp, with the two token lines
    and $6.00 due. The dashboard marks an invoice that is finalized and not
-   paid as **Open**. A **Paid from credit** notice says the amount due is
+   paid as **Open**. An **Awaiting credit** notice says the amount due is
    taken from the customer's next credit purchase: no card is charged for an
    invoice for usage. Hardcount emails the customer the invoice once, with a
    link to view it, but the quick start sets up no email server, so nothing

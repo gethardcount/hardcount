@@ -283,7 +283,7 @@ test('a Settings save sends only what changed, then shows a tax rate saved after
 // The smallest purchase is typed in the currency's units and saved in minor
 // units. Blank turns customers' purchases off. The browser answers the saves,
 // as the test above does, so the account stays as it was.
-test('the smallest purchase from the cost link saves in minor units, and blank turns it off', async ({ page }) => {
+test('the smallest purchase from the credit page saves in minor units, and blank turns it off', async ({ page }) => {
   type MinSettings = Settings & { customer_topup_min_cents?: number | null }
   let current = await api<MinSettings>('GET', '/settings')
   await page.route(url => url.pathname === '/v1/settings', async route => {
@@ -291,7 +291,7 @@ test('the smallest purchase from the cost link saves in minor units, and blank t
     return route.fulfill({ json: current })
   })
   await page.goto('/settings?tab=invoicing')
-  const smallest = page.getByLabel('Smallest purchase from the cost link', { exact: true })
+  const smallest = page.getByLabel('Smallest purchase from the credit page', { exact: true })
   const save = async (typed: string, sent: number | null, shown: string) => {
     await smallest.fill(typed)
     const saving = page.waitForRequest(r => r.method() === 'PUT' && new URL(r.url()).pathname === '/v1/settings')

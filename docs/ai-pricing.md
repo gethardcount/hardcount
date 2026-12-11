@@ -305,8 +305,11 @@ not changed.
   label to one of them, or give a shared label another value.
 
 **Usage that no price takes is not billed.** The usual cause is a new model
-name. Hardcount makes and sends the invoice without that usage. You see it in
-seven places:
+name. Hardcount makes and sends the invoice without that usage. It takes
+nothing from the customer's credit either, so the gate keeps serving a
+customer with credit left, however much of it they send. The gate asks about
+the customer, not the model: one whose credit is used up is refused for every
+model. You see it in seven places:
 
 - the answer that sent the event: `billing_status: "no_price"` on its 201,
   or a `no_price` count on a batch or a LiteLLM delivery, counted in
@@ -332,7 +335,7 @@ seven places:
 - a server log line when the invoice is made.
 
 To bill it from now on, add a price: from now, or from each customer's
-next billing period. For usage already left out,
+next billing period. Usage from before the price stays unbilled unless you
 bill it with a one-off invoice
 ([runbook](ops/runbook/usage-with-no-price.md)).
 

@@ -22,7 +22,7 @@ One of these:
   settlement currency ([Stripe's list](https://docs.stripe.com/currencies#minimum-and-maximum-charge-amounts)).
   An invoice you make by hand for a small amount can come out below it. A
   usage invoice cannot: it is paid from credit, and no card is charged for
-  it. It shows the notice "Paid from credit" instead.
+  it. It shows the notice "Awaiting credit" instead.
 - **Hardcount does not treat it as a failed payment.** The invoice stays
   finalized with `payment_status` `pending`. Hardcount does not charge it again
   automatically, and does not email the customer about it.

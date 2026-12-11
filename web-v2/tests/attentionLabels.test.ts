@@ -22,7 +22,7 @@ test('the dispute notices have labels', () => {
 })
 
 test('a usage invoice credit does not cover yet has a label', () => {
-  assert.equal(attentionReasonLabel('paid_from_credit', 'payment.paid_from_credit'), 'Paid from credit')
+  assert.equal(attentionReasonLabel('paid_from_credit', 'payment.paid_from_credit'), 'Awaiting credit')
 })
 
 test('a charge being confirmed has a label', () => {

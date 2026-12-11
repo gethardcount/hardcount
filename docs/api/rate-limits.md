@@ -17,7 +17,7 @@ the first four (see [Change a limit](#change-a-limit)).
 | Sign-in, password reset and invites (`/v1/auth…`), and `/v1/bootstrap` | 100 a minute | Client IP address |
 | The hosted invoice page and the public cost dashboard (`/v1/public/…`) | 60 a minute | Client IP address |
 | `POST /v1/customers/{customer_id}/payment-methods/send-setup-email` | 1 a minute, only on a server with Redis | Customer |
-| A purchase from a cost link: `POST /v1/public/cost-dashboard/{token}/topups` | 10 an hour, only on a server with Redis, on top of the public-page limit | Customer |
+| A purchase from a credit page: `POST /v1/public/cost-dashboard/{token}/topups` | 10 an hour, only on a server with Redis, on top of the public-page limit | Customer |
 
 - Each API key has its own counts. A usage-only key on a gateway and a
   secret key on your server never use up each other's limit.
@@ -76,7 +76,7 @@ the checks on the body, the customer, its email and SMTP, even one that then
 failed. A request refused by those checks, for example because the customer
 has no email, does not count.
 
-A purchase from a cost link counts once its token and body are good, even
+A purchase from a credit page counts once its token and body are good, even
 if it is then refused, for example because the amount is under the smallest
 purchase.
 

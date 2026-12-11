@@ -5,6 +5,11 @@ sells one test customer prepaid credit, bills a month of their AI token
 usage, and pays the invoice from the credit, so you can see the whole flow:
 credit sold, usage in, credit left, invoice paid.
 
+From the clone to the end of the demo takes about two minutes the first time,
+most of it downloading the images, and seconds after that. Connecting
+[LiteLLM](integrations/litellm.md) and [Stripe](guides/connect-stripe.md),
+for a card payment, are not in that time.
+
 ## Before you start
 
 You need:
@@ -276,6 +281,57 @@ Home shows the credit: **Credit sold** $50.00, **Credit held** $44.27 and
 **Paid** $50.00, the top-up's payment. The usage invoice adds nothing to
 Paid: the credit paid it, and that money was counted when the top-up was
 paid.
+
+## Part 4 (optional): See the gate refuse a customer
+
+Before each call, your gateway asks Hardcount's gate whether to serve the
+customer. This part asks it about a customer with no credit. It needs `curl`.
+Run it in `deploy/compose`, after the demo. If Hardcount runs on another port,
+put that port in place of 8080.
+
+1. Read the test key from the file the quick start saved:
+
+   ```bash
+   KEY=$(grep -o 'hc_secret_test_[^"]*' quickstart-credentials.json)
+   ```
+
+   A gateway asks with its usage-only key. The test key can do everything,
+   so it can ask too.
+
+2. Create a customer on the demo's plan. Put the plan's ID that the demo
+   printed in step 3 in place of `hc_pln_…`:
+
+   ```bash
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST http://localhost:8080/v1/customers \
+     -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+     -d '{"external_id": "no-credit", "display_name": "No Credit Ltd", "plan_id": "hc_pln_…"}'
+   ```
+
+   **You see:** `201`. A `409` means the customer is already there, from an
+   earlier run: go on.
+
+3. Ask the gate about it:
+
+   ```bash
+   curl -s -G http://localhost:8080/v1/gate --data-urlencode "external_customer_id=no-credit" \
+     -H "Authorization: Bearer $KEY"
+   ```
+
+   **You see:**
+
+   ```json
+   {"serve":false,"reason":"credit_used_up","external_customer_id":"no-credit","currency":"USD","estimated_remaining_cents":0,"past_zero_cents":0,"computed_at":"2026-12-11T04:31:54.003189046Z","age_seconds":0,"ask_again_seconds":4}
+   ```
+
+   No Credit Ltd is on a plan and has bought no credit, and a new customer is
+   set to stop when its credit runs out. So the gate says not to serve it,
+   and your gateway refuses the call. A customer on a plan with credit left,
+   as ACME Corp was at step 7, gets `"serve":true` and `credit_left`. ACME
+   Corp itself now gets `no_plan`, because step 10 ended its plan.
+
+A top-up serves No Credit Ltd again: once it is paid, the next ask answers
+`"serve":true`. Without Stripe, record the top-up's payment, as the demo did
+at step 5 ([how](guides/sell-prepaid-credit.md#record-a-payment-you-received)).
 
 ## Run it again, stop it, or remove it
 

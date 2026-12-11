@@ -183,7 +183,7 @@ first:
 | `payment_in_flight` | A card charge for the invoice is running, or its result is not known yet. Every charge takes a second or so. A void, offline payment, refund of unused credit, collection or email would run at the same time as that charge. | Wait a few minutes, then retry. After an unclear answer from Stripe, Hardcount can take about an hour to settle the charge. On an unclear charge (`unknown`), a void or an offline payment goes through once 5 minutes have passed since the charge began. |
 | `payment_in_progress` | A payment for this invoice is already in progress, on the hosted page for example | Wait, then read the invoice |
 | `not_payable` | The invoice cannot be paid now, for example it is voided. Collect answers it for a draft that is not a top-up, a voided invoice and a written-off one; the hosted page answers it for a paid one too. | Do not retry. For a written-off debt, record an offline payment or issue a new invoice. |
-| `customer_topup_off` | A customer's purchase from their cost link, when the account has no smallest purchase set (`customer_topup_min_cents`), or the customer is archived | Set the smallest purchase in **Settings** to let customers buy. An archived customer cannot buy. |
+| `customer_topup_off` | A customer's purchase from their credit page, when the account has no smallest purchase set (`customer_topup_min_cents`), or the customer is archived | Set the smallest purchase in **Settings** to let customers buy. An archived customer cannot buy. |
 | `topup_too_old` | The top-up was made more than 60 days ago and is still unpaid, so no payment starts on it and none is recorded. Collect, Record a payment and the hosted page's Pay answer it. A payment that started earlier still settles. | Do not retry. Withdraw the top-up and sell the credit again. |
 | `invoice_already_paid` | Collect on a paid invoice | Nothing to do |
 | `no_payment_method` | Collect when the customer has no card set up | Send the customer a setup link |
@@ -208,7 +208,7 @@ first:
 | `email_not_configured` | An action that sends email, on a server with no email set up (`SMTP_HOST`). Nothing was sent. | The person who runs your server sets up email: [Email setup](../ops/email-setup.md) |
 | `stripe_not_connected` | An action that needs Stripe, in a mode with no Stripe keys | Connect Stripe under **Settings** |
 | `return_address_not_set` | A setup link (`send-setup-email`, or `setup-session` with no `return_url`) on a server with no `CUSTOMER_PORTAL_URL`, so Stripe would have no page to send the customer back to. Nothing was created at Stripe. | The person who runs your server sets `CUSTOMER_PORTAL_URL`: [Settings](../settings.md) |
-| `online_payment_unavailable` | The hosted invoice page cannot take a card, or a customer's purchase from their cost link cannot start: the seller has not connected Stripe for this mode, or the server has no address for Stripe to send the customer back to (`HOSTED_INVOICE_BASE_URL`) | The customer pays another way. For a purchase: connect Stripe, or set `HOSTED_INVOICE_BASE_URL` |
+| `online_payment_unavailable` | The hosted invoice page cannot take a card, or a customer's purchase from their credit page cannot start: the seller has not connected Stripe for this mode, or the server has no address for Stripe to send the customer back to (`HOSTED_INVOICE_BASE_URL`) | The customer pays another way. For a purchase: connect Stripe, or set `HOSTED_INVOICE_BASE_URL` |
 
 **Rare: a record that must be unique already exists**
 
@@ -241,8 +241,8 @@ the credit ledger, and report it if the state looks wrong:
 | `missing_email` | You asked to email a payment-method link to a customer with no email | Add an email |
 | `note_too_long` | That email's note is over 2,000 characters | Shorten it |
 | `invalid_state` | You asked to rotate the public link of a draft invoice | Finalize the invoice first |
-| `tax_customer_data_invalid` | A top-up, or a customer's purchase from their cost link: the tax provider refused the customer's billing details. Nothing was made. | Fix the customer's billing details, then retry. The same request unchanged answers the same. |
-| `tax_jurisdiction_unsupported` | A top-up, or a purchase from a cost link: the tax provider cannot tax the customer's location. Nothing was made. | Add a tax registration for that place in Stripe, or fix the customer's address, then retry. The same request unchanged answers the same. |
+| `tax_customer_data_invalid` | A top-up, or a customer's purchase from their credit page: the tax provider refused the customer's billing details. Nothing was made. | Fix the customer's billing details, then retry. The same request unchanged answers the same. |
+| `tax_jurisdiction_unsupported` | A top-up, or a purchase from a credit page: the tax provider cannot tax the customer's location. Nothing was made. | Add a tax registration for that place in Stripe, or fix the customer's address, then retry. The same request unchanged answers the same. |
 | `invalid_or_expired` | The dashboard's check of a password-reset link (`GET /v1/auth/password-reset/check`) found it unknown, expired or used. Setting the password, or accepting an invite, with a bad token answers `validation_error` with `param: token` instead. | Ask for a new link |
 
 ### 429 Too Many Requests
@@ -251,7 +251,7 @@ Each sends a `Retry-After` header with the seconds to wait.
 
 | `code` | When | What to do |
 |---|---|---|
-| `rate_limited` | Over a [rate limit](rate-limits.md), such as a cost link's purchases | Wait `Retry-After` seconds, then retry |
+| `rate_limited` | Over a [rate limit](rate-limits.md), such as a credit page's purchases | Wait `Retry-After` seconds, then retry |
 | `login_throttled` | Too many failed sign-ins for an email | Wait, then sign in again |
 | `cooldown_active` | Someone asked to email this customer a payment-method link less than a minute ago, and that request passed the checks on the body, the customer, its email and SMTP, even if it then failed. Counted only on a server with Redis. | Wait a minute, then send it with a new `Idempotency-Key`: this answer is stored like any other |
 
@@ -281,12 +281,12 @@ Each sends a `Retry-After` header with the seconds to wait.
 | `ingest_unavailable` | The usage store did not answer, or could not write the events. | Send the same events, with the same keys, after `Retry-After` (1 second): each is recorded once |
 | `collect_unavailable` | `POST /v1/invoices/{id}/collect` was stopped before its first request to Stripe, by a database fault, unreadable Stripe credentials or too many recent Stripe failures. No card was charged. Credit it applied stays applied, and is not applied twice. | Retry the same request after `Retry-After` (1 second), with the same `Idempotency-Key` if you sent one. If that answers `409` `payment_in_flight`, wait as that code says. |
 | `gate_unavailable` | `GET /v1/gate` holds no answer younger than 5 minutes for the customer, and the read failed or took over 2 seconds | Use the last answer you kept, and ask again after `Retry-After` (1 second) |
-| `currency_unavailable` | `POST /v1/invoices`, or a purchase from a cost link, could not read the customer's currency. No invoice was made. | Retry the same request, with the same `Idempotency-Key` if you sent one |
+| `currency_unavailable` | `POST /v1/invoices`, or a purchase from a credit page, could not read the customer's currency. No invoice was made. | Retry the same request, with the same `Idempotency-Key` if you sent one |
 | `settings_unavailable` | `POST /v1/invoices/{id}/finalize` could not read the account's time zone, which sets the due date of a draft created before invoices carried their own zone. The invoice was not finalized. | Retry the same request after `Retry-After` (1 second), with the same `Idempotency-Key` if you sent one |
-| `tax_provider_outage` | A top-up, or a purchase from a cost link: the tax provider did not answer. Nothing was made. | Retry the same request: it goes through once the provider answers |
-| `tax_provider_auth` | A top-up, or a purchase from a cost link: the tax provider refused the account's key. Nothing was made. | Fix the Stripe key under **Settings**, then retry. A retry alone answers the same. |
-| `tax_provider_not_configured` | A top-up, or a purchase from a cost link: the tax provider in **Settings** is not set up for this mode. Nothing was made. | Connect Stripe for this mode, or choose another tax provider, then retry. A retry alone answers the same. |
-| `tax_unknown` | A top-up, or a purchase from a cost link: the tax provider failed for a reason Hardcount could not tell. On `POST /v1/invoices`, the message has the provider's words. Nothing was made. | Retry once. If it answers the same, act on the message, or check the tax setup in **Settings**. |
+| `tax_provider_outage` | A top-up, or a purchase from a credit page: the tax provider did not answer. Nothing was made. | Retry the same request: it goes through once the provider answers |
+| `tax_provider_auth` | A top-up, or a purchase from a credit page: the tax provider refused the account's key. Nothing was made. | Fix the Stripe key under **Settings**, then retry. A retry alone answers the same. |
+| `tax_provider_not_configured` | A top-up, or a purchase from a credit page: the tax provider in **Settings** is not set up for this mode. Nothing was made. | Connect Stripe for this mode, or choose another tax provider, then retry. A retry alone answers the same. |
+| `tax_unknown` | A top-up, or a purchase from a credit page: the tax provider failed for a reason Hardcount could not tell. On `POST /v1/invoices`, the message has the provider's words. Nothing was made. | Retry once. If it answers the same, act on the message, or check the tax setup in **Settings**. |
 | `tax_unavailable` | A top-up: Hardcount could not read the account's tax settings, or could not work out the tax. Nothing was made. | Retry the same request |
 | `unbilled_usage_unavailable` | Record-loss, or a credit note with `stripe_refund_id` on a top-up, could not read the customer's usage not invoiced yet, which the note counts as credit already used. Nothing was written. | Retry the same request after `Retry-After` (1 second), with the same `Idempotency-Key` if you sent one |
 

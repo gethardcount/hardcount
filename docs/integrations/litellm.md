@@ -7,15 +7,44 @@ pass each customer's external ID as `user` on every call (step 4). Not
 using LiteLLM? Send usage with the API instead: see [Send usage and get
 your first invoice](../first-invoice.md).
 
+LiteLLM's delivery to Hardcount can lose calls, in every version, so compare
+Hardcount's usage with LiteLLM's spend log
+([what to do](#what-litellm-can-lose-and-what-to-do)).
+
+## What you will do
+
+1. Load prices for your models, in one call.
+2. Create a customer on the plan.
+3. Make a usage-only key, and add Hardcount's callback to the proxy's config,
+   so each call's usage reaches Hardcount.
+4. Set `user` on every call to the customer's ID.
+5. Check that a call became usage.
+6. Add the plugin, so the proxy refuses a customer whose credit has run out.
+
+Steps 1 to 5 send usage, and Hardcount bills it. The stop at zero is step 6,
+and it needs steps 1 to 4 too: the credit goes down only as usage arrives.
+After step 6 the page is reference, and you can stop there.
+
+**LiteLLM versions:** tested with 1.83.9 on each change, and with 1.111.0.
+From 1.84.0 the callback's retry settings take effect (step 3). From 1.109.1,
+install LiteLLM's database client too, or a refused batch call answers `500`
+([below](#before-you-start)).
+
+**The plugin serves when Hardcount cannot answer,** by default
+(`HARDCOUNT_ON_ERROR` is `serve`): a customer with no recent answer is served,
+also past zero, until Hardcount answers. Decide whether that suits you before
+you bill real customers ([step 6](#6-stop-a-customer-whose-credit-has-run-out)).
+
 ## Before you start
 
-1. **Hardcount running, and a secret API key.** The commands below use
-   the variables from [the first invoice
-   page](../first-invoice.md#before-you-start):
+1. **Hardcount running, and a secret API key.** From the `hardcount` folder
+   of the [quick start](../quick-start.md), save its address and the test
+   secret key it saved, as [the first invoice
+   page](../first-invoice.md#before-you-start) does:
 
    ```bash
    export HARDCOUNT=http://localhost:8080
-   export HARDCOUNT_KEY=hc_secret_test_…   # your test secret key
+   export HARDCOUNT_KEY=$(jq -r .secret_key_test deploy/compose/quickstart-credentials.json)
    ```
 
    The proxy gets a different key, a usage-only one (step 3).
@@ -115,9 +144,9 @@ curl -s -X POST "$HARDCOUNT/v1/customers/$CUSTOMER_ID/rotate-cost-dashboard-toke
 ```
 
 **You see:** `page_url`, the customer's credit page, and `public_url`, the
-JSON of their usage and cost. This answer is the only time you see them, and
+same figures as JSON, with their usage and cost, for your own app. This answer is the only time you see them, and
 calling it again ends them
-([the credit page](../guides/sell-prepaid-credit.md#let-customers-buy-from-their-cost-link)).
+([the credit page](../guides/sell-prepaid-credit.md#let-customers-buy-from-their-credit-page)).
 
 ## 3. Add Hardcount to the proxy config
 
@@ -125,7 +154,8 @@ First create a usage-only key for the proxy. It can send usage, read a
 customer's live credit balance and ask whether to serve one, and nothing
 else, so the key in the proxy's
 config cannot refund, void, or read your customers or invoices ([key types](../api/authentication.md#key-types)). In the dashboard, open **API
-keys**, click **Create API key** and pick **Usage only**. After an upgrade
+keys**, click **Create API key** and pick **Usage only**; the API calls a
+usage-only key `ingest`. After an upgrade
 from v0.12.0 or earlier, make this key again and put it in the proxy's
 config: a key made before it stops working ([why](../upgrades.md#your-api-keys-stop-working)). Or:
 
@@ -485,6 +515,11 @@ Not tested:
 - Python below 3.13.
 
 Tested with LiteLLM 1.83.9, on each change, and with 1.111.0, both on Python 3.13.
+
+---
+
+The steps end here. The rest of the page is reference: what lands in
+Hardcount, what LiteLLM can lose, and the answers it gets.
 
 ## What lands in Hardcount
 
