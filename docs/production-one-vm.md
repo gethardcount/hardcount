@@ -138,7 +138,7 @@ Caddy is a web server that gets a free HTTPS certificate from Let's Encrypt and 
 Hardcount reads each visitor's real address from the headers that Caddy and the stack's nginx forward. nginx is the web server container in front of the Hardcount API. Caddy's requests reach Hardcount through Docker's private network, which the Compose stack's default `TRUST_PROXY` already trusts, so leave that setting as it is.
 
 **A limit per address, ready to switch on.** The stack's nginx (`deploy/compose/nginx.conf`) carries two limits, switched off. Each counts per client address:
-- 2,000 requests a second, in bursts of up to 4,000, on usage ingest and the Stripe webhook. That is twice Hardcount's own ingest limit for one key, so one key sending from one address at the default rate meets Hardcount's limit first.
+- 2,000 requests a second, in bursts of up to 4,000, on usage ingest, the gate (`GET /v1/gate`) and the Stripe webhook. That is twice Hardcount's own ingest limit for one key and ten times its gate limit, so one key sending from one address at the default rates meets Hardcount's limit first.
 - 100 a second, in bursts of up to 1,000, on the rest of the API, `/health` included.
 
 They bound requests Hardcount refuses before counting them, such as ones with bad keys ([rate limits](api/rate-limits.md)).
@@ -191,7 +191,7 @@ Each container keeps at most five compressed 10 MB log files (Docker's `local` l
 |---|---|---|
 | `SMTP NOT CONFIGURED` | No email is sent. | Yes. [Step 5](#5-connect-email) fixes it. |
 | `METRICS_TOKEN not set` | `/metrics` answers 401 to everyone. | Only if you collect metrics with Prometheus. See [What to watch](self-host.md#what-to-watch). |
-| `HARDCOUNT_API_BASE_URL NOT SET` | The link you copy to share a customer's cost dashboard (a page of their usage and charges) is a path, not a full address. | Only if you share cost dashboards. Set it in `.env` to your HTTPS address. |
+| `HARDCOUNT_API_BASE_URL NOT SET` | The JSON URL of a customer's cost dashboard (their usage and charges, for your own code) is a path, not a full address. The page link customers open comes from `HOSTED_INVOICE_BASE_URL`. | Only if your code reads that JSON URL. Set it in `.env` to your HTTPS address. |
 | `DASHBOARD_BASE_URL is an http:// address`, or the same for another address setting | That setting starts with `http://`, so Hardcount is served without HTTPS there. Sign-in needs HTTPS, and links to that address are not encrypted. | Yes. Change it to your `https://` address, as in [step 4](#4-set-the-web-addresses). |
 
 ## 5. Connect email
@@ -224,7 +224,7 @@ Settings for each provider, sender-domain setup (SPF and DKIM) and what happens 
 
 ## 6. Connect Stripe
 
-Hardcount works out each bill and makes the invoice. Stripe charges the card. You connect your own Stripe account in the dashboard, so the money goes straight to you. There is no Stripe setting in `.env`.
+Hardcount works out each bill and makes the invoice. Stripe takes the card payments: a customer's purchase of credit, and an invoice you make. Usage is paid from credit. You connect your own Stripe account in the dashboard, so the money goes straight to you. There is no Stripe setting in `.env`.
 
 Start in test mode. Connect live mode the same way when you are ready to take real money.
 
@@ -352,7 +352,7 @@ Keep these paths reachable from the internet. The dashboard shares its address w
 | Path | Who uses it |
 |---|---|
 | `/v1/webhooks/` | Stripe, to tell Hardcount about payments |
-| `/invoice/…`, `/payment-method-added` | Your customers: the invoice page, and the page Stripe sends them back to after they add a card |
+| `/invoice/…`, `/credit/…`, `/payment-method-added` | Your customers: the invoice page, the credit page their cost link opens, and the page Stripe sends them back to after they add a card |
 | `/v1/public/` | The customer pages above, and shared cost dashboards |
 | `/assets/`, `/favicon.svg` | The page files. The customer pages and the dashboard load the same ones. |
 | The rest of `/v1/` | Your app, which sends an API key with each call |

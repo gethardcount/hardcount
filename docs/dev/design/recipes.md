@@ -22,7 +22,8 @@
 > 12. A plan has no base fee: a recipe's plan has no `base_amount_cents` or `base_bill_timing`, and the parser refuses both (2026-12-06). The built-ins were then at 13.0.0 (anthropic) and 11.0.0 (openai).
 > 13. A plan bills calendar months: a recipe's plan has no `billing_interval`, and the parser refuses one (2026-12-06). The built-ins were then at 14.0.0 (anthropic) and 12.0.0 (openai).
 > 14. Every recipe takes `markup_percent`, from 0 to 1000 (2026-12-06). Each price it writes is the list price × (1 + markup ÷ 100), exact; a result a price cannot hold is refused, naming the price. The choice is built in, so a recipe file does not declare it, and the `int` choice type is replaced by `decimal`. The built-ins were then at 14.1.0 (anthropic) and 12.1.0 (openai).
-> 15. A price bills one rate per unit: it has no `mode`, `tiers`, `package_size` or `package_amount_cents`, and the parser refuses each (2026-12-07, [ADR-130 amendment](../../adr/130-usage-prices-belong-to-the-plan.md#amendment-2026-12-07-graduated-and-package-prices-are-removed)). The built-ins are now at 15.0.0 (anthropic) and 13.0.0 (openai), not the `1.0.0` shown.
+> 15. A price bills one rate per unit: it has no `mode`, `tiers`, `package_size` or `package_amount_cents`, and the parser refuses each (2026-12-07, [ADR-130 amendment](../../adr/130-usage-prices-belong-to-the-plan.md#amendment-2026-12-07-graduated-and-package-prices-are-removed)). The built-ins were then at 15.0.0 (anthropic) and 13.0.0 (openai).
+> 16. One built-in, `ai_models` at 1.0.0, replaced the two (2026-12-08, [migration 00288](../../upgrades.md#migration-00288-one-recipe-for-anthropic-and-openai)).
 
 ## Motivation
 

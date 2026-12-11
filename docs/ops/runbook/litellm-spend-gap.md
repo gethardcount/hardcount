@@ -145,8 +145,8 @@ does.
    `AND end_user NOT IN ('<external id>', ...)` to the `WHERE` of
    `replay.sql` in step 2. Bill their lost calls by hand:
    [find them](#find-the-calls-hardcount-does-not-count) in LiteLLM's
-   spend log, and price only those rows at the plan's prices. Bill the
-   total on a one-off invoice, as in steps 4 and 5 of
+   spend log, and price only those rows at the plan's prices. Charge the
+   total as in steps 4 and 5 of
    [Usage is missing from a built invoice](invoice-timing-late-usage.md#usage-is-missing-from-a-built-invoice).
    Give it its own memo and idempotency key there:
    `MEMO="LiteLLM calls not replayed, $FROM to $TO"` and
@@ -342,12 +342,12 @@ such customer:
 
 1. Send the window's calls again with the [Fix](#fix), then
    [find the calls Hardcount does not count](#find-the-calls-hardcount-does-not-count)
-   in the window: they are the calls dated in another period. Bill only
-   those on a one-off invoice for their own period, priced as that period
-   priced them, as in steps 4 and 5 of
+   in the window: they are the calls dated in another period. Charge only
+   those, for their own period and priced as that period priced them, as
+   in steps 4 and 5 of
    [Usage is missing from a built invoice](invoice-timing-late-usage.md#usage-is-missing-from-a-built-invoice).
    Give it its own memo and idempotency key there, with `N` counting only
-   such invoices: `MEMO="Replayed calls that belong to $NUMBER ($N)"` and
+   such charges: `MEMO="Replayed calls that belong to $NUMBER ($N)"` and
    `IDEMPOTENCY_KEY="replayed-$INVOICE-$N"`.
 2. Once the invoice of the replay's period is built, give the customer what
    those calls added on it as credit (`POST /v1/credits/grant`, in the

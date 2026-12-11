@@ -27,6 +27,7 @@ original text.
 
 - **A refund's tax at Stripe Tax is the credit note's own.** Stripe Tax split it itself, so its figure could be a few cents above or below the note's. It now goes line by line, and `tax_reversal_mode` says how. Running two or more copies? Stop the old ones before any new one starts. [Upgrade notes](docs/upgrades.md#migration-00306-a-refunds-tax-goes-to-stripe-tax-line-by-line)
 - **A credit note whose tax reversal keeps failing no longer delays the others.** After a failed try the note waits 1 to 12 hours, and the invoice page and `tax_reversal_error` say why it failed. [What to do](docs/ops/runbook/credit-note-tax-reversal-failing.md)
+- **The product's words match v0.13.0.** The tax-inclusive setting says it covers invoices you make, the sent-email list names a top-up offer, and the LiteLLM plugin's help link works. With nginx's optional per-address limit on, the gate now shares usage ingest's 2,000 a second ([one VM](docs/production-one-vm.md)).
 
 ## [0.13.0] - 2026-12-10
 

@@ -106,10 +106,9 @@ Notes on three rows:
 
 - `hardcount_billing_cycles_total`: billing passes run (a cycle runs two: live, then test)
 - `hardcount_invoices_generated_total`: invoices built by the scheduled
-  billing run's period closes, both modes, including a close that ends a
-  subscription canceled at its period end. Not counted: cancels that take
-  effect at once, `POST /v1/billing/run` and invoices created through the
-  API
+  billing run's period closes, both modes. Not counted: a period closed at
+  once (a plan moved or ended, an archive, `retry-billing`),
+  `POST /v1/billing/run` and invoices created through the API
 - `hardcount_http_requests_in_flight`: requests this replica is answering now
 - `hardcount_leader_held{role}`: 1 while a replica holds the role's lease (a
   tick is running), else 0. Roles: `billing`, `webhook_outbox`,

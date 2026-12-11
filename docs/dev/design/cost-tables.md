@@ -150,14 +150,17 @@ ingest.
 
 ## Limits to know today
 
-- **Provider must match.** A cost rate matches an event on `provider`, `model`
-  and `token_type`. LiteLLM sets `provider` from `custom_llm_provider`, so
+- **Provider must match.** LiteLLM's own figure for each kind of token is used
+  first, and a cost rate only where it cannot be
+  ([LiteLLM](../../integrations/litellm.md#things-to-know)). A cost rate matches
+  an event on `provider`, `model` and `token_type`. LiteLLM sets `provider` from `custom_llm_provider`, so
   Claude called through AWS Bedrock arrives with provider `bedrock`, and through
   Google Vertex with provider `vertex_ai`, not `anthropic`. Add rates for those
   providers too, or those events get no cost and count as unresolved.
-- **Unknown customers are not kept.** LiteLLM usage for a customer that does not
-  exist in Hardcount comes back in the response's `errors[]` with a 200. It is not
-  stored for a later retry, so it never reaches the margin report.
+- **Unknown customers are held.** LiteLLM usage for a customer that does not
+  exist in Hardcount yet is held, and reaches the margin report once you create
+  the customer and release it
+  ([held usage](../../integrations/litellm.md#usage-for-a-customer-hardcount-does-not-know-yet)).
 - **Usage margin only.** Revenue is rated usage. Credits and tax are
   left out.
 

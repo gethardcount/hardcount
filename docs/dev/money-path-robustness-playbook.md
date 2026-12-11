@@ -27,7 +27,7 @@ The **site-set** is every place in the code that touches one state:
 Put the list in the pull request, ticked against search output:
 
 ```bash
-grep -rnE "MarkPaid|resolveRunAt|Enqueue|\.Send" internal/<domain>/
+grep -rnE "MarkPaid|Enqueue|\.Send" internal/<domain>/
 ```
 
 ## The checklist
@@ -91,14 +91,14 @@ An invoice with no card was retried for auto-charge forever.
 
 A draft invoice's due date was counted in UTC, an hour off across a daylight-saving change.
 
-14. **Does every time come from the right clock?** A billing period's month or year step goes through `domain.NextBillingPeriodEnd`, and the length a proration divides by through `domain.CyclePeriod.CycleDays`, with the tenant's time zone, never the host's ([ADR-058](../adr/058-billing-date-math-tenant-timezone.md)). A compare has the same clock on both sides: never the app's clock against the database's `now()`, or either against a Stripe timestamp. One piece of work reads one time: the instant its request or record binds ([code standard](code-standard.md#money-tenants-and-the-api)). A charge's result is the exception, dated when Stripe's answer arrives.
+14. **Does every time come from the right clock?** A billing period's month step goes through `domain.NextBillingPeriodEnd`, with the tenant's time zone, never the host's ([ADR-058](../adr/058-billing-date-math-tenant-timezone.md)). A compare has the same clock on both sides: never the app's clock against the database's `now()`, or either against a Stripe timestamp. One piece of work reads one time: the instant its request or record binds ([code standard](code-standard.md#money-tenants-and-the-api)). A charge's result is the exception, dated when Stripe's answer arrives.
 15. **Is the money math exact?** Whole cents, no floats ([code standard](code-standard.md)), and currency codes in upper case.
 
 ### J. Stamped late
 
 An invoice paid from credits as it was finalized got a `paid_at` a moment after its `issued_at`.
 
-16. **Does work that runs late stamp the time it was due?** That is any field for when a billing event happened: `resolved_at`, `paid_at`, a timeline row. Pass the due time in, as `resolveRunAt`'s `at` parameter does. A bookkeeping field (`updated_at`, `issued_at`, audit time) carries the current time.
+16. **Does work that runs late stamp the time it was due?** That is any field for when a billing event happened: `resolved_at`, `paid_at`, a timeline row. Pass the due time in as a parameter. A bookkeeping field (`updated_at`, `issued_at`, audit time) carries the current time.
 
 ## The tests a money change needs
 

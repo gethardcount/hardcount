@@ -21,7 +21,7 @@ Settings, from the environment:
                                    page (default none)
 
 Tested with LiteLLM 1.83.9 and 1.111.0. How it behaves, and what it does not see:
-https://gethardcount.com/docs/integrations/litellm/
+https://gethardcount.com/docs/guides/litellm/
 """
 import asyncio
 import collections
@@ -154,7 +154,7 @@ class Gate(CustomLogger):
         if not (str(last_answer_seconds).isdecimal() and int(last_answer_seconds) <= 3600):
             raise Misconfigured("HARDCOUNT_LAST_ANSWER_SECONDS is %r; set it to whole seconds, 0 to 3600" % (last_answer_seconds,))
         if top_up_url and not TOP_UP_URL.fullmatch(top_up_url):
-            raise Misconfigured("HARDCOUNT_TOP_UP_URL is %r; set it to an https:// address in ASCII, with no spaces: percent-encode other characters" % (top_up_url,))
+            raise Misconfigured("HARDCOUNT_TOP_UP_URL is %r; set it to an http:// or https:// address in ASCII, with no spaces: percent-encode other characters" % (top_up_url,))
         self.url = url.rstrip("/") + "/v1/gate"
         self.headers = {"Authorization": "Bearer " + key}
         self.on_error, self.unknown = on_error, unknown

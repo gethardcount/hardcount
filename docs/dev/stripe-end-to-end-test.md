@@ -6,8 +6,8 @@ Stripe's webhooks, collect a declined invoice again, refund, and disconnect.
 
 Run it:
 
-- before each [design-partner](../glossary.md) cutover, which brings an early
-  pilot customer live on Hardcount;
+- before each design partner's cutover, which brings an early pilot
+  customer live on Hardcount;
 - after any change touching `internal/payment/` or `internal/tenantstripe/`.
 
 **Audience:** Hardcount maintainer, design-partner technical contact during
@@ -29,8 +29,8 @@ sandbox cutover.
   `$STRIPE_SK` set to your Stripe test secret key. Step 1b uses them.
 - **`jq`**, to read the JSON responses.
 - **The operator dashboard on `http://localhost:5173`**, for step 2b. Step 0
-  starts only the API; start the dashboard as in the README
-  [Quick start](../../README.md#quick-start).
+  starts only the API; start the dashboard with `cd web-v2 && npm install && npm run dev`
+  ([CONTRIBUTING](../../CONTRIBUTING.md)).
 
 To test a published release instead, start the Compose stack from
 [`deploy/compose`](../../deploy/compose/README.md) with `HARDCOUNT_IMAGE` and
@@ -278,12 +278,12 @@ constraint, so a replayed event cannot be stored twice. There is no
 > **Code note:** the per-request lookup is `LookupEndpoint` in
 > `internal/payment/handler.go`.
 
-**You see:** every Stripe event for steps 2–4 (`payment_method.attached`,
-`payment_intent.created`, `payment_intent.succeeded`, `charge.succeeded`)
-answered 200 in the `stripe listen` window, and stored as a row in
+**You see:** every Stripe event the `--events` list forwards for steps 2–4,
+such as `setup_intent.succeeded` and `payment_intent.succeeded`, answered 200
+in the `stripe listen` window, and stored as a row in
 `stripe_webhook_events` (one per `stripe_event_id` per mode).
 
-The dashboard's `/webhook_events` page does not show this inbound
+The dashboard's `/webhooks/events` page does not show this inbound
 Stripe-ingestion table. It shows **outbound** webhook deliveries: events
 Hardcount sends to your configured endpoints.
 

@@ -23783,7 +23783,7 @@ paths:
                 links:
                   - env: HOSTED_INVOICE_BASE_URL
                     set: true
-                    effect: Invoice, receipt and reminder emails go out without a link to view and pay the invoice, and the invoice page has no Pay button.
+                    effect: Invoice and receipt emails go out without a link to the invoice page, the page has no Pay button, and customers can't buy credit from their cost link.
                   - env: CUSTOMER_PORTAL_URL
                     set: true
                     effect: The customer page can't email or copy a link for a customer to add a payment method.

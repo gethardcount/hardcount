@@ -164,9 +164,8 @@ The same steps through the API follow. Act on a `needs_review` refund by its
    **You see:** `200` with the note, its `stripe_refund_id` the refund and
    `refund_status` `succeeded`. No new note, and no second tax reversal.
 
-**Never record a refund made in Stripe by hand** with an ordinary credit note.
-One with a card refund refunds the customer again; one without leaves the
-refund unlinked, and Hardcount may record it a second time. Use step 1 or 3.
+A credit note is only ever made for a refund made in Stripe, and names it
+(`stripe_refund_id`). Record each one with step 1 or 3.
 
 **If the refund of a recorded credit note fails later** (Stripe can fail a
 card refund up to 30 days on, and you can cancel a card refund in the Stripe

@@ -923,7 +923,7 @@ export default function SettingsPage() {
                       <div>
                         <Label className="font-medium text-foreground">Tax-inclusive pricing</Label>
                         <p className="text-xs text-muted-foreground mt-1">
-                          When on, your plan and usage prices already include tax, and Hardcount shows the tax part inside them.
+                          When on, the prices of invoices you make already include tax, and Hardcount shows the tax part inside them. A top-up's price is always before tax, and a usage invoice has no tax.
                           When off (default), tax is added on top of the subtotal.
                         </p>
                       </div>
@@ -983,7 +983,7 @@ export default function SettingsPage() {
                       <div>
                         <Label className="font-medium text-foreground">Tax-inclusive pricing</Label>
                         <p className="text-xs text-muted-foreground mt-1">
-                          When on, your plan prices already include tax, and Stripe Tax works out the tax part inside them.
+                          When on, the prices of invoices you make already include tax, and Stripe Tax works out the tax part inside them. A top-up's price is always before tax, and a usage invoice has no tax.
                         </p>
                       </div>
                       <Switch

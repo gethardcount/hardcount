@@ -106,10 +106,10 @@ curl -sS "$API/v1/usage-events?customer_id=$CUSTOMER&meter_id=$METER" -H "Author
      the prices of the subscription's current period: once the price from
      step 1 applies there, this usage shows on that price's row instead.
 
-   Bill it with a one-off invoice, as in steps 4 and 5 of
+   Charge it as in steps 4 and 5 of
    [Usage is missing from a built invoice](invoice-timing-late-usage.md#usage-is-missing-from-a-built-invoice).
    `INVOICE` and `NUMBER` are the invoice that left the usage out. Use this
-   memo and idempotency key there, with `N` counting only such invoices
+   memo and idempotency key there, with `N` counting only such charges
    for that invoice, so the late-usage steps never count this one as
    theirs:
 

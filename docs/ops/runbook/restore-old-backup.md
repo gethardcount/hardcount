@@ -61,7 +61,7 @@ A payment page already open at Stripe stays open: blocking `/v1/public/` does no
    ```
 
    - **A dispute of a Hardcount payment:** follow the Fix of [Card disputes](card-disputes.md#fix), and respond in Stripe before its deadline. A dispute of a payment you handle as a listed payment also lowers what is left of it.
-   - **A SetupIntent with `status` `succeeded` and a `hardcount_customer_id` in its metadata:** a card saved since the backup. Send that customer **Send setup link**. A payment from step 2 made on a payment page can save the card too: send its customer the link as well.
+   - **A SetupIntent with `status` `succeeded` and a `hardcount_customer_id` in its metadata:** a card saved since the backup. Send that customer a card link: **Add payment method** on its page, then **Send email**. A payment from step 2 made on a payment page can save the card too: send its customer the link as well.
 6. **Go on with step 7 of the restore,** [Redo the changes made after the backup](../restore.md#redo-the-changes-made-after-the-backup). Do its step 1 first. Its step 2 is what steps 3 to 5 here did. Then its step 3 removes the `respond` line and ends the holds.
 
 ## Verify

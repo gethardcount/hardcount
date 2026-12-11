@@ -15,17 +15,13 @@ invoices that are due. Its first run after the grace period ends builds the
 invoice ([how long that takes](../../api/timing-and-limits.md#when-invoices-are-made)).
 
 - The same wait applies to `POST /v1/billing/run`, a billing run you start
-  by hand, and to the last invoice of a subscription scheduled to cancel at
-  the end of its period.
-- These build the invoice at once, with no grace: an immediate cancel, and
+  by hand.
+- These build the invoice at once, with no grace: a move or end of the
+  customer's plan, an archive, and
   `POST /v1/subscriptions/{id}/retry-billing` on a subscription whose
-  billing is failing.
-- A cancel you schedule or clear on a subscription whose period has ended
-  builds that period's invoice at once too. Usage still on its way then
-  misses it.
-- The invoice is still dated at the period end. Its webhook, tax record,
-  use of prepaid credit and card charge come when it is built, and payment
-  retries count from then.
+  billing is failing. Usage still on its way then misses it.
+- The invoice is still dated at the period end. Its webhook and its use of
+  prepaid credit come when it is built.
 
 **Check:**
 
@@ -58,8 +54,8 @@ the invoice exists, dated at the period end.
 ## Usage is missing from a built invoice
 
 **Why:** a built invoice never changes. An event stamped inside its period
-that arrives later is stored, and only a one-off invoice, one you make by
-hand, can bill it.
+that arrives later is stored, and Hardcount never bills it. To charge for
+it, take it from the customer's credit or put it on an invoice you make.
 
 - Hardcount flags such an event. The API's answer to the request that sent
   it carries `billing_status: "after_close"`, and the answer to a batch or
@@ -69,7 +65,7 @@ hand, can bill it.
   customer, meter and time. There is no list of such events yet.
 - The flag says only that the period was invoiced. It does not check that
   the plan priced the event's meter.
-- Usage on a canceled subscription is not flagged `after_close`, even for
+- Usage on an ended subscription is not flagged `after_close`, even for
   a period that was invoiced: it counts as `outside_subscription`. The
   steps below find it too.
 
@@ -84,18 +80,28 @@ curl -sS "$API/metrics" -H "Authorization: Bearer $METRICS_TOKEN" | grep '^hardc
 #   {"level":"WARN","msg":"usage event arrived after its period was invoiced — stored, billed on no invoice","customer_id":...,"meter_id":...,"timestamp":...}
 ```
 
-**Fix:** bill the difference once, on a one-off invoice. These steps are
-for a customer with one subscription. With more, step 3 compares only the
-rows of `PLAN`, this subscription's plan.
+**Fix:** work out the difference once, then charge it one of two ways
+(step 4):
 
-1. **List the customer's invoices,** and keep the ones that are not voided:
+- **From their credit,** for a customer who pays from prepaid credit, as
+  every usage invoice is paid. It appears on no invoice and carries no tax:
+  the credit was taxed when it was bought.
+- **On an invoice you make,** for a customer who pays in money. It is taxed
+  when you finalize it, and charged to the saved card or emailed for them
+  to pay. Credit never pays it.
+
+`PLAN` in step 3 is the plan of the subscription the period belongs to.
+
+1. **List the customer's invoices and credit adjustments,** and keep the
+   invoices that are not voided:
    - the period's own invoice: the one built when the period ended. On a
      plan billed in advance before the upgrade from v0.12.0, it carries the
      next period's dates;
-   - any one-off invoice (`billing_reason` `manual`) that step 4 made for
-     this period: its memo starts `Late usage for` and the period's invoice
-     number. Keep also one you know billed this usage. Never keep one made
-     on another page, such as for
+   - any charge step 4 made for this period: an invoice you made
+     (`billing_reason` `manual`) whose memo starts `Late usage for` and the
+     period's invoice number, or an adjustment whose description starts the
+     same. Keep also one you know charged this usage. Never keep one made on
+     another page, such as for
      [usage with no price](usage-with-no-price.md): that usage is not part
      of the step 3 total.
 
@@ -108,7 +114,10 @@ rows of `PLAN`, this subscription's plan.
    CUSTOMER=<customer id>
    # With more than 100 invoices, add &offset=100, 200, ...
    curl -sS "$API/v1/invoices?customer_id=$CUSTOMER&limit=100" -H "Authorization: Bearer $KEY" \
-     | jq -c '.data[] | {id, invoice_number, status, billing_reason, billing_period_start, billing_period_end, currency, memo, subtotal_cents, total_amount_cents, created_at, voided_at}'
+     | jq -c '.data[] | {id, invoice_number, status, billing_reason, billing_period_start, billing_period_end, currency, memo, tax_inclusive, subtotal_cents, total_amount_cents, created_at, voided_at}'
+   # Adjustments step 4 made. With more than 100, add &offset=100, 200, ...
+   curl -sS "$API/v1/credits/ledger/$CUSTOMER?entry_type=adjustment&limit=100" -H "Authorization: Bearer $KEY" \
+     | jq -c '.data[] | select(.description | startswith("Late usage for")) | {id, currency, amount_cents, description, created_at}'
    ```
 
    If the period's own invoice is not there, read the subscription with the
@@ -120,13 +129,17 @@ rows of `PLAN`, this subscription's plan.
      period's start and end, and step 4 takes the subscription ID as
      `INVOICE`, the period's start as `NUMBER` and the plan's currency.
 
-2. **Save the usage lines of the period's own invoice:**
+2. **Save the usage lines of the period's own invoice.** `billed` is what
+   a line charged, without tax added on top: its `total_amount_cents` when
+   the invoice's prices include tax (`tax_inclusive`), else its
+   `amount_cents`. A usage invoice from v0.13.0 carries no tax, so the two
+   are equal there.
 
    ```bash
    for INV in <its id>; do
      curl -sS "$API/v1/invoices/$INV" -H "Authorization: Bearer $KEY" \
-       | jq -c '.line_items[] | select(.line_type == "usage")
-           | {price_id, quantity, amount_cents, total_amount_cents, billing_period_start, billing_period_end}'
+       | jq -c '.invoice.tax_inclusive as $inc | .line_items[] | select(.line_type == "usage")
+           | {price_id, quantity, billed: (if $inc then .total_amount_cents else .amount_cents end), billing_period_start, billing_period_end}'
    done | tee lines.ndjson
    ```
 
@@ -164,23 +177,19 @@ rows of `PLAN`, this subscription's plan.
    if you can work out its amount at those prices; otherwise leave it
    unbilled.
 
-   Then compare. `INCLUSIVE` is `true` when your prices include tax
-   (tax-inclusive pricing, in **Settings → Tax**). An invoice line then
-   holds the price less its tax in `amount_cents`, and the whole price in
-   `total_amount_cents`:
+   Then compare:
 
    ```bash
-   INCLUSIVE=$(curl -sS "$API/v1/settings" -H "Authorization: Bearer $KEY" | jq .tax_inclusive)
    curl -sS -G "$API/v1/customers/$CUSTOMER/usage" -H "Authorization: Bearer $KEY" \
      --data-urlencode "from=$FROM" --data-urlencode "to=$TO" > window.json
-   jq -r --slurpfile lines lines.ndjson --arg plan "$PLAN" --argjson inc "$INCLUSIVE" '
+   jq -r --slurpfile lines lines.ndjson --arg plan "$PLAN" '
      (.warnings[] | select(test("below zero")) | "warning: " + .),
      (.meters[] | .event_name as $meter | .prices[]
        | select(.plan_id == $plan and (.no_price | not)) | . as $row
        | [$lines[] | select(.price_id == $row.price_id)] as $billed
        | [$meter, .price_id,
           (.quantity | tonumber) - ($billed | map(.quantity | tonumber) | add // 0),
-          .amount_cents - ($billed | map(if $inc then .total_amount_cents else .amount_cents end) | add // 0)]
+          .amount_cents - ($billed | map(.billed) | add // 0)]
        | @tsv)' window.json
    ```
 
@@ -197,12 +206,12 @@ rows of `PLAN`, this subscription's plan.
    - Usage that no price took is left out:
      [Usage with no price](usage-with-no-price.md).
 
-   Add up the cents to bill, and subtract the one-off invoices step 1
-   kept: their `subtotal_cents`, or their `total_amount_cents` when
-   `INCLUSIVE` is `true`. The rest is the total to bill. Hardcount works
-   out its tax when you finalize.
+   Add up the cents to charge, and subtract the charges step 1 kept: an
+   invoice's `subtotal_cents`, or its `total_amount_cents` when its
+   `tax_inclusive` is `true`, and an adjustment's `amount_cents` without its
+   minus. The rest is the total to charge.
 
-   **A canceled subscription:** the usage call prices only active
+   **An ended subscription:** the usage call prices only active
    subscriptions, so it answers `meters: []`. Read each price's
    quantity instead: `total_units` from
    `GET /v1/usage-events/aggregate?customer_id=$CUSTOMER&meter_id=<meter id>&from=$FROM&to=$TO&dimensions=<key>=<value>,...`,
@@ -213,33 +222,51 @@ rows of `PLAN`, this subscription's plan.
    priced its quantity: for a price per unit, the extra quantity times
    the line's `unit_amount_decimal` cents.
 
-4. **Create one one-off invoice for the total.** `N` goes into the memo
-   (`MEMO`) and the idempotency key (`IDEMPOTENCY_KEY`), so each one-off
-   invoice for this period gets its own. If the command gets no answer,
-   send it again within 24 hours: the `Idempotency-Key` returns the same
-   draft. After that, start again from step 1.
+4. **Charge the total, one of two ways.** `N` goes into the memo
+   (`MEMO`) and the idempotency key (`IDEMPOTENCY_KEY`), so each charge for
+   this period gets its own. If the command gets no answer, send it again
+   within 24 hours: the `Idempotency-Key` returns the same answer. After
+   that, start again from step 1.
 
    ```bash
    INVOICE=<the period's invoice id>; NUMBER=<its invoice_number>; CURRENCY=<its currency>
-   N=<one-off invoices that step 1 kept, plus 1>; CENTS=<the total>
+   N=<charges that step 1 kept, plus 1>; CENTS=<the total>
    MEMO="Late usage for $NUMBER ($N)"
    IDEMPOTENCY_KEY="late-usage-$INVOICE-$N"
-   jq -n --arg c "$CUSTOMER" --arg cur "$CURRENCY" --arg m "$MEMO" \
-     --argjson cents "$CENTS" '{customer_id: $c, currency: $cur, memo: $m, line_items: [{description: $m,
-       line_type: "usage", quantity: 1, unit_amount_cents: $cents}]}' > late.json
-   curl -sS -X POST "$API/v1/invoices" -H "Authorization: Bearer $KEY" \
-     -H "Content-Type: application/json" -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
-     -d @late.json | jq '{id, status, currency, total_amount_cents}'
    ```
 
-   **You see:** a `draft` (`hc_inv_…`) in `CURRENCY`, whose
-   `total_amount_cents` is `CENTS`.
+   - **From their credit:** an adjustment down. Then you are done; skip
+     step 5.
 
-5. **Check the draft's amount, then finalize it.** Finalizing charges the
-   customer's saved card at once. Credit does not pay an invoice you make:
-   for a customer who pays from prepaid credit, take the amount from their
-   credit with an adjustment (`POST /v1/credits/adjust`), then record a
-   payment on the invoice.
+     ```bash
+     jq -n --arg c "$CUSTOMER" --arg cur "$CURRENCY" --arg m "$MEMO" --argjson cents "$CENTS" \
+       '{customer_id: $c, currency: $cur, amount_cents: (0 - $cents), description: $m}' > late.json
+     curl -sS -X POST "$API/v1/credits/adjust" -H "Authorization: Bearer $KEY" \
+       -H "Content-Type: application/json" -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
+       -d @late.json | jq '{id, amount_cents, balance_after}'
+     ```
+
+     **You see:** an entry whose `amount_cents` is minus `CENTS`. A `422`
+     naming `amount_cents` means the customer holds less credit than that:
+     nothing was taken. Charge less, or wait until they buy more.
+
+   - **On an invoice you make:** a draft for the total, then step 5.
+
+     ```bash
+     jq -n --arg c "$CUSTOMER" --arg cur "$CURRENCY" --arg m "$MEMO" \
+       --argjson cents "$CENTS" '{customer_id: $c, currency: $cur, memo: $m, line_items: [{description: $m,
+         line_type: "usage", quantity: 1, unit_amount_cents: $cents}]}' > late.json
+     curl -sS -X POST "$API/v1/invoices" -H "Authorization: Bearer $KEY" \
+       -H "Content-Type: application/json" -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
+       -d @late.json | jq '{id, status, currency, total_amount_cents}'
+     ```
+
+     **You see:** a `draft` (`hc_inv_…`) in `CURRENCY`, whose
+     `total_amount_cents` is `CENTS`.
+
+5. **On an invoice you make: check the draft's amount, then finalize
+   it.** Finalizing works out its tax and charges the customer's saved card
+   at once. With no card, the invoice is emailed for them to pay.
 
    ```bash
    curl -sS -X POST "$API/v1/invoices/<draft id>/finalize" -H "Authorization: Bearer $KEY" \
@@ -254,8 +281,8 @@ the grace, raise `INVOICE_GRACE_PERIOD` above its worst delay (a duration
 such as `3h`, at most `72h`) and restart. Every period-end invoice then
 comes that much later.
 
-**Verify:** step 1's list shows the one-off invoice, `finalized` or `paid`,
-with its memo.
+**Verify:** step 1's lists show the charge with its memo: the adjustment,
+or the invoice, `finalized` or `paid`.
 
 ### A period with a `threshold` invoice
 
@@ -278,8 +305,8 @@ billed:
     billed nowhere. In step 3, set `FROM` to its `billing_period_start`,
     the period start: its usage is then part of the difference. If you
     voided it to forgive that usage, also subtract its usage lines from the
-    total: their `amount_cents`, or their `total_amount_cents` when
-    `INCLUSIVE` is `true`. Read them with `GET /v1/invoices/<its id>`, not
+    total: their `amount_cents`, or their `total_amount_cents` when that
+    invoice's `tax_inclusive` is `true`. Read them with `GET /v1/invoices/<its id>`, not
     with the step 2 loop, which would replace `lines.ndjson`.
 
 ## Other things the grace delays

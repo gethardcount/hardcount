@@ -6,8 +6,9 @@ for the period is below zero. Back to the [runbook index](index.md).
 
 ## Symptom
 
-- The subscription's activity timeline shows **Usage below zero billed as
-  zero**, with each meter and its amount, for example `api_calls -50`.
+- The **Audit log** page shows **Usage below zero billed as zero**. The
+  subscription's timeline (`GET /v1/subscriptions/{id}/timeline`) has the
+  same line, with each meter and its amount, for example `api_calls -50`.
 - Or the server logs a WARN `cycle: usage below zero after corrections —
   billed as 0` with `meter`, `quantity` and `subscription_id`. The prefix is
   `cycle` or `cancel`.
@@ -99,7 +100,7 @@ event, they would bill it wrong by the amount of this fix.
   it cancelled out this period's real usage for that price.
   1. [Send an event](#send-the-matching-event) that reverses it: the
      correction's quantity, without the minus.
-  2. Bill the usage the correction cancelled with
+  2. Charge the usage the correction cancelled with
      [the late-usage steps](invoice-timing-late-usage.md#usage-is-missing-from-a-built-invoice).
   3. Fix the sender so it does not repeat.
 

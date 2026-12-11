@@ -18,7 +18,7 @@ Come here for the reasoning behind a feature. The user docs start at
 | [Pricing recipes](recipes.md) | Ready-made pricing set up in one call. | v0.1.0, [#23](https://github.com/gethardcount/hardcount/pull/23) | [AI pricing](../../ai-pricing.md#ready-made-recipes); ADR-085 |
 | [Provider cost tables](cost-tables.md) | Record what each AI provider charges you, to show your margin. | v0.1.0, [#373](https://github.com/gethardcount/hardcount/pull/373) | [AI pricing](../../ai-pricing.md#see-your-margin); ADR-079 |
 | [Prepaid commits](prepaid-commits.md) | Credit a customer pays for up front, then uses up. | v0.1.0, [#371](https://github.com/gethardcount/hardcount/pull/371) | [AI pricing](../../ai-pricing.md#sell-prepaid-credit-a-prepaid-commit); ADR-078 |
-| [Paid-commit credit-note relief](commit-cn-relief.md) | Refund the unused part of a paid prepaid commit, at the purchase rate. | v0.2.0, [#391](https://github.com/gethardcount/hardcount/pull/391) | No guide yet: [ADR-080](../../adr/080-paid-commit-cn-relief.md), [API reference](../../../api/openapi.yaml) |
+| [Paid-commit credit-note relief](commit-cn-relief.md) | Refund the unused part of a paid prepaid commit, at the purchase rate. | v0.2.0, [#391](https://github.com/gethardcount/hardcount/pull/391) | [Refund unused credit](../../guides/sell-prepaid-credit.md#refund-unused-credit), [ADR-080](../../adr/080-paid-commit-cn-relief.md), [API reference](../../../api/openapi.yaml) |
 
 The decision records (ADRs) are in [docs/adr/](../../adr/README.md). Failure
 modes found while benchmarking are in the
