@@ -69,10 +69,9 @@ Then go on one of two ways:
 2. **Restore the backup** taken before the upgrade, start the previous
    release, do the steps the section gives, and upgrade again.
 
-## Upgrade from v0.13.0
+## Upgrade to v0.13.1
 
-These sections apply to an install on v0.13.0 that upgrades to a later
-release.
+These sections apply on the way to v0.13.1, to an install on v0.13.0.
 
 ### Migration 00306: a refund's tax goes to Stripe Tax line by line
 
@@ -2475,13 +2474,13 @@ that keeps running fails on every subscription it reads: the migration drops
 
 These steps follow [Production on one VM](production-one-vm.md), with
 Hardcount in `/opt/hardcount`. Database changes run by themselves as the new
-release starts. This example moves to `v0.13.0`.
+release starts. This example moves to `v0.13.1`.
 
 1. Do the three steps in [Before you upgrade](#before-you-upgrade).
 2. Get the new release's files and point `.env` at its images.
 
    ```bash
-   HARDCOUNT_VERSION=v0.13.0
+   HARDCOUNT_VERSION=v0.13.1
    cd /opt/hardcount
    git fetch --tags
    git checkout "$HARDCOUNT_VERSION"
@@ -2516,7 +2515,7 @@ release starts. This example moves to `v0.13.0`.
    docker compose exec hardcount-api /usr/local/bin/hardcount version
    ```
 
-   **You see:** `hardcount v0.13.0`, and
+   **You see:** `hardcount v0.13.1`, and
    `curl -fsS http://localhost:8080/health/ready` answers `"status":"ok"`
    again.
 
@@ -2617,21 +2616,20 @@ On one VM:
    ```
 
    **You see:** `All critical tables present.`, a "Restore Summary" block
-   whose `Migration:` line is the backup's newest migration, such as `263`
-   for v0.12.0, and
+   whose `Migration:` line is the backup's newest migration, such as `305`
+   for v0.13.0, and
    `Restore complete.` The limited database user keeps its access. The backup
    carries its access rights, including the rights to tables that a later
    upgrade creates.
 
 4. Put back the old release, catch the database up with Stripe, and start
    the release. The restore marked the database as restored and paused
-   billing and dunning, so the old release will not start until the
-   catch-up has run.
+   billing, so the old release will not start until the catch-up has run.
    - Put back the old release's files and images, and see its plan. This
-     example goes back to `v0.12.0`.
+     example goes back to `v0.13.0`.
 
      ```bash
-     HARDCOUNT_VERSION=v0.12.0
+     HARDCOUNT_VERSION=v0.13.0
      cd /opt/hardcount
      git checkout "$HARDCOUNT_VERSION"
      cd deploy/compose
@@ -2648,7 +2646,9 @@ On one VM:
      [Run the catch-up](ops/restore.md#run-the-catch-up), which also lists
      its exit codes:
      `docker compose run --rm hardcount-api restore catch-up`.
-     **You see:** `catch-up complete; billing and dunning are still paused`.
+     **You see:** `catch-up complete; billing is still paused`. A release
+     before v0.13.0, which still retries failed payments (dunning), says
+     `billing and dunning are still paused`.
 
      A release from before the catch-up answers `unknown command: restore`,
      and it does not wait for the marker. For it, remove the marker table in
@@ -2668,16 +2668,14 @@ On one VM:
      docker compose exec hardcount-api /usr/local/bin/hardcount version
      ```
 
-     **You see:** `hardcount v0.12.0`, and
+     **You see:** `hardcount v0.13.0`, and
      `curl -fsS http://localhost:8080/health/ready` answers
      `"status":"ok"`.
 
-5. Put back what the restore removed, and resume billing, then dunning.
-   Follow
+5. Put back what the restore removed, and resume billing. Follow
    [Redo the changes made after the backup](ops/restore.md#redo-the-changes-made-after-the-backup)
-   and the sections after it, to the end of that page. Then resume dunning,
-   the old release's automatic payment retries, which the restore paused
-   too:
+   and the sections after it, to the end of that page. Going back to a
+   release before v0.13.0, then resume dunning:
 
    ```sql
    SELECT leader_unpause('dunning');

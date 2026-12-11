@@ -19,9 +19,22 @@ original text.
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-11
+
+A security release: v0.13.1 builds with Go 1.27.5, which fixes six advisories in the standard library's `net/http`, `mime/multipart` and `encoding/json`. The v0.13.0 images were built with Go 1.27.4 and lack the fixes. A credit note's tax now goes to Stripe Tax line by line, so Stripe records the note's own tax, and a note whose tax reversal keeps failing no longer holds up the others.
+
+**Before upgrading:**
+
+- **Two migrations, 00306 and 00307, only add columns.** Neither stops on your data. They run as v0.13.1 starts with `RUN_MIGRATIONS_ON_BOOT=true`, as on Compose; elsewhere, run `hardcount migrate` first ([upgrade notes](docs/upgrades.md#upgrade-to-v0131)).
+- **Running two or more copies? Stop every copy of v0.13.0 before the first copy of v0.13.1 starts.** An old copy can send a credit note's tax reversal the old way, and Stripe can then refuse a later note for the same invoice ([why](docs/upgrades.md#migration-00306-a-refunds-tax-goes-to-stripe-tax-line-by-line)).
+- **No setting changes, and there is nothing to add in Stripe.** The webhook endpoint keeps its events.
+- **API answers: a credit note has two new fields.** `tax_reversal_mode` says how its tax goes to Stripe Tax: `lines`, `flat` or `none`. `tax_reversal_error` says why its last reversal failed, while that reversal waits for its next try ([API](api/openapi.yaml)).
+- **To build from source, you need Go 1.27.5 or newer.** The go command downloads it, unless `GOTOOLCHAIN=local` is set.
+- **On the Compose install,** follow [Upgrade on one VM](docs/upgrades.md#upgrade-on-one-vm). `docker compose run --rm hardcount-api migrate status` lists the two migrations. If you switched nginx's per-address limit on, `git checkout` refuses, because the release changes `nginx.conf`. Undo your edit with `git -C /opt/hardcount checkout -- deploy/compose/nginx.conf` and check out the tag. Then uncomment the `opt-in limit` lines again and run `docker compose restart nginx`. The new file gives the gate usage ingest's 2,000 a second. In a copy of your own, change its two `map` blocks as the release's do.
+
 ### Changed
 
-- **Hardcount builds with Go 1.27.5 (2026-12-08) and golang.org/x/net v0.64.0.** They fix six security advisories in `net/http`, `mime/multipart` and `encoding/json`. To build from source, you need Go 1.27.5 or newer. The go command downloads it, unless `GOTOOLCHAIN=local` is set, as in the `golang` images. Versioned images get the fixes in the next release. ([#2063](https://github.com/gethardcount/hardcount/pull/2063))
+- **Hardcount builds with Go 1.27.5 (2026-12-08) and golang.org/x/net v0.64.0.** They fix six security advisories in `net/http`, `mime/multipart` and `encoding/json`. To build from source, you need Go 1.27.5 or newer. The go command downloads it, unless `GOTOOLCHAIN=local` is set, as in the `golang` images. The v0.13.1 images carry the fixes. ([#2063](https://github.com/gethardcount/hardcount/pull/2063))
 - **nginx's optional per-address limit gives the gate usage ingest's 2,000 a second.** If you switched the limit on, copy its two `map` blocks from the new `deploy/compose/nginx.conf` ([one VM](docs/production-one-vm.md)). ([#2064](https://github.com/gethardcount/hardcount/pull/2064))
 
 ### Fixed
@@ -6162,7 +6175,8 @@ Documentation only: the README heading "Fewer dependencies" uses typographic quo
 
 ---
 
-[Unreleased]: https://github.com/gethardcount/hardcount/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/gethardcount/hardcount/compare/v0.13.1...HEAD
+[0.13.1]: https://github.com/gethardcount/hardcount/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/gethardcount/hardcount/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/gethardcount/hardcount/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/gethardcount/hardcount/compare/v0.10.0...v0.11.0
