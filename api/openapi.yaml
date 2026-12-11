@@ -2366,8 +2366,8 @@ components:
         customer_started:
           type: boolean
           description: |
-            True for a top-up started with the customer's credit page token,
-            on their credit page or by your app
+            True for a top-up bought with the customer's `hc_pcd_` token, on
+            their credit page or by your app
             (`POST /v1/public/cost-dashboard/{token}/topups`). If it is still
             unpaid 2 hours after it was made, and no payment page is open,
             Hardcount withdraws it. False for every other invoice.
@@ -7253,10 +7253,10 @@ components:
           minimum: 50
           maximum: 100000000
           description: |
-            The smallest purchase of credit a customer can start from their
-            credit page, or your app with their token
-            (`POST /v1/public/cost-dashboard/{token}/topups`), in
-            minor units of the customer's currency. Setting it turns those
+            The smallest purchase of credit, in minor units of the customer's
+            currency, that a customer can start from their credit page or
+            your app can start with their token
+            (`POST /v1/public/cost-dashboard/{token}/topups`). Setting it turns those
             purchases on. Send null to turn them off (the default); answers
             leave it out then.
         tax_provider:

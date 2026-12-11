@@ -43,7 +43,7 @@ test('no Stripe keys: the page names who to contact', () => {
 })
 
 test('a usage invoice: the line in place of Pay says the next credit purchase pays it', () => {
-  assert.equal(payUnavailableCopy('Acme', 'paid_from_credit'), 'Your prepaid credit does not cover this invoice yet. Your next credit purchase pays the amount due.')
+  assert.equal(payUnavailableCopy('Acme', 'paid_from_credit'), 'Your prepaid credit does not cover this invoice yet. Your next credit purchase pays it first.')
 })
 
 test('below the card minimum: the line in place of Pay says so, and who to contact', () => {
