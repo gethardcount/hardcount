@@ -22,7 +22,7 @@ const REASON_LABELS: Record<string, string> = {
   amount_below_minimum: 'Below Stripe\u2019s minimum charge',
   // A usage invoice credit does not cover yet: no card is charged for it,
   // and the customer's next credit purchase pays it.
-  paid_from_credit: 'Paid from credit',
+  paid_from_credit: 'Awaiting credit',
   // A refund made in the Stripe dashboard that Hardcount did not record
   // (ADR-134): the operator records it, attaches it or dismisses it.
   refunded_in_stripe: 'Refunded in Stripe',

@@ -42,7 +42,7 @@ From the [demo](#quick-start), in test mode: a customer bought $50.00 of credit 
 
 ## Quick start
 
-Try Hardcount on your own computer. It runs in test mode, where no real money moves, and needs no Stripe account.
+Try Hardcount on your own computer. It runs in test mode, where no real money moves, and needs no Stripe account. From the clone to the end of the demo takes about two minutes the first time, most of it downloading the images, and seconds after that. Connecting [LiteLLM](docs/integrations/litellm.md) and [Stripe](docs/guides/connect-stripe.md), for a card payment, are not in that time.
 
 You need git and Docker 24 or newer with the Compose plugin. On Windows, run it inside WSL.
 
@@ -96,13 +96,13 @@ sequenceDiagram
     Note over H: Each month: an invoice and PDF,<br/>paid from the credit
 ```
 
-A customer can go a little past zero: usually a few seconds of usage before the gateway refuses them ([how far](docs/stop-usage-when-credit-runs-out.md#how-far-past-zero-a-customer-can-go)). They go further when their **Stop when credit runs out** switch is off, or when your gateway does not ask. No card is charged for that usage. Their next credit purchase pays it first.
+A customer can go a little past zero: what they spend in the seconds before the gateway refuses them, usually a few ([how far](docs/stop-usage-when-credit-runs-out.md#how-far-past-zero-a-customer-can-go)). They go further when their **Stop when credit runs out** switch is off, or when your gateway does not ask. No card is charged for that usage. Their next credit purchase pays it first.
 
 You sell a customer credit with a top-up: an invoice for credit that they pay by card on its page, or that you charge to their saved card. Customers can also buy credit on their own credit page, once you turn that on. The credit arrives with the payment. [Sell prepaid credit, step by step](docs/guides/sell-prepaid-credit.md)
 
 **With LiteLLM, you write no code.** LiteLLM's own callback sends each call's usage to Hardcount, and one plugin file asks Hardcount before each call and refuses a customer whose credit has run out. Each call names the customer in its `user` field. [Connect LiteLLM, step by step](docs/integrations/litellm.md)
 
-**With any other gateway, make two calls,** with a usage-only key. Before a call, ask whether to serve the customer:
+**With any other gateway, make two calls,** with a usage-only key (`ingest` in the API). Before a call, ask whether to serve the customer:
 
 ```bash
 curl -s -G http://localhost:8080/v1/gate --data-urlencode "external_customer_id=acme" \
@@ -123,7 +123,23 @@ curl -s -G http://localhost:8080/v1/gate --data-urlencode "external_customer_id=
 }
 ```
 
-Serve the call when `serve` is true, and keep the answer for `ask_again_seconds`. [Stop usage when credit runs out](docs/stop-usage-when-credit-runs-out.md)
+A customer whose credit is used up gets this, with how far past zero they went:
+
+```json
+{
+  "serve": false,
+  "reason": "credit_used_up",
+  "external_customer_id": "acme",
+  "currency": "USD",
+  "estimated_remaining_cents": 0,
+  "past_zero_cents": 80,
+  "computed_at": "2026-12-11T04:32:07.560136636Z",
+  "age_seconds": 0,
+  "ask_again_seconds": 4
+}
+```
+
+Serve the call when `serve` is true, and refuse it when it is false, with a message that tells the customer to buy credit. Keep the answer for `ask_again_seconds`. [Stop usage when credit runs out](docs/stop-usage-when-credit-runs-out.md)
 
 After the call, send what it used. Once the customer and its prices exist, one usage event looks like this:
 
@@ -182,6 +198,7 @@ Stripe still charges its normal card fee, and Stripe Tax's fee if you use it. Ev
 - **Ready-made price lists cover Anthropic and OpenAI only.** For other models, you set each price yourself ([how](docs/ai-pricing.md#price-a-model-a-recipe-does-not-cover)).
 - **A new price list comes with an upgrade of Hardcount.** Then **Update prices** on the plan's page takes it ([how](docs/ai-pricing.md#update-a-plan-from-the-list)).
 - **A plan in EUR or GBP takes the list's numbers as they are:** a $3.00 list price is €3.00. The margin report shows no margin for it, because provider costs are in USD ([ready-made recipes](docs/ai-pricing.md#ready-made-recipes)).
+- **Usage with no price is recorded, not billed and not taken from the credit,** such as a new model's. Home lists it, and a price you add bills it from then on ([how](docs/ai-pricing.md#how-hardcount-picks-the-price-for-an-event)).
 - **There is no automatic top-up.** Your code can sell a customer more credit when theirs runs low ([recipe](docs/guides/sell-prepaid-credit.md#automatic-top-up-with-your-own-code)).
 - **The low-credit warning goes to your webhook, not to the customer.** Once you set a level under **Settings → Invoicing**, Hardcount sends `credit.balance_low` to your endpoint and emails the customer nothing.
 - **A usage invoice the credit pays in full is not emailed to the customer.** Send it with **Email invoice** on its page if they want one. One the credit does not cover is emailed once ([Payments](docs/concepts/payments.md#usage-invoices)).

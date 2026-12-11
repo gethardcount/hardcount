@@ -6,6 +6,18 @@ version: before a call, ask the gate, and refuse the customer when it says so. F
 LiteLLM, a plugin does this
 ([how](integrations/litellm.md#6-stop-a-customer-whose-credit-has-run-out)).
 
+**How far past zero a customer goes** is what they spend in a second, times the
+seconds until your gateway hears "no". That is a few seconds for most customers,
+and about half a minute for one with a million usage events in the period. Two cases make
+it longer. While Hardcount cannot read a customer's figure, it gives their last
+answer for up to 5 minutes, also when that answer says serve. And when Hardcount
+does not answer at all, your gateway serves or refuses, as you choose
+([how far](#how-far-past-zero-a-customer-can-go),
+[when Hardcount is down](#when-hardcount-postgres-or-redis-is-down)).
+
+What the customer sees from the cut-off to paying again:
+[Sell prepaid credit](guides/sell-prepaid-credit.md#what-the-customer-sees-when-their-credit-runs-out).
+
 ## Hardcount records usage. It never refuses it.
 
 Hardcount accepts every usage event you send, including for a customer who has
@@ -35,8 +47,8 @@ grant (credit you add to their balance).
 
 ## Ask the gate
 
-With the usage-only key your gateway sends usage with
-([make one](api-keys.md#key-types)):
+With the usage-only key your gateway sends usage with (`ingest` in the API,
+[make one](api-keys.md#key-types)):
 
 ```bash
 export HARDCOUNT=http://localhost:8080
@@ -105,7 +117,9 @@ Half were refused within 4.
 For a customer with 100,000 events in the period, whose read takes 0.2 seconds, at
 the longest: 5 + 0.2 + 5 seconds, and 5 more if your gateway sends usage every 5 seconds. At 2
 calls a second of $0.01 each, that is about 15 seconds and $0.30. With 1,000,000
-events, whose read takes 1.7 seconds, it is about 29 seconds and $0.58.
+events, whose read takes 1.7 seconds, it is about 29 seconds and $0.58. A
+customer with as many events who spends $1.00 a second, such as 2 calls a second
+of $0.50 each, goes about $29 past zero in those 29 seconds.
 
 While a customer's read fails, Hardcount gives their last answer until it is
 5 minutes old, also when it says serve.
@@ -132,6 +146,24 @@ minutes with no ask about them. The read goes on, and a later ask gets its
 answer. A read is cut off at 30 seconds, so a customer whose read takes longer
 always meets it. When Hardcount's database is down, every ask answers `503` with
 code `authentication_unavailable`: Hardcount cannot check your key.
+
+### When Hardcount, Postgres or Redis is down
+
+| What is down | The gate | The LiteLLM plugin, by default | Usage sent meanwhile |
+|---|---|---|---|
+| Hardcount: stopped, restarting or out of reach | No answer. After a restart it holds no figures, so a customer with much usage can get `503` `gate_unavailable` on the first ask ([above](#when-there-is-no-answer)). | Uses the customer's last answer while it is under 5 minutes old (`HARDCOUNT_LAST_ANSWER_SECONDS`). With none, it serves (`HARDCOUNT_ON_ERROR=serve`). | Refused at the connection. LiteLLM 1.83.9 tries once more at once, then drops it; 1.84.0 and later try again for up to 75 seconds ([by version](integrations/litellm.md#what-litellm-sends-again-and-what-is-lost)). |
+| Postgres | `503` `authentication_unavailable` on every ask: Hardcount cannot check the key. | The same as no answer. | `503` `authentication_unavailable`. LiteLLM drops or retries it as above. |
+| Redis, in production | Answers. Each server copy counts the gate's limit on its own. | Not affected. | Accepted, with no limit. The rest of the API, the dashboard included, and the customer's credit page and invoice pages answer `429` until Redis is back: the customer cannot buy credit then ([runbook](ops/runbook/replica-will-not-start.md#redis-going-down-after-boot)). |
+
+- **To refuse while Hardcount cannot answer,** set `HARDCOUNT_ON_ERROR=refuse`
+  in the plugin: a customer with no recent answer then gets `503`. Serving
+  costs you their usage past zero; refusing stops customers who still have
+  credit. Your own gateway makes the same choice ([above](#when-there-is-no-answer)).
+- **Usage your own app sends:** send it again with the same idempotency key
+  until Hardcount accepts it. It is counted once.
+- **Usage LiteLLM dropped** is found by comparing Hardcount's usage with
+  LiteLLM's spend log, and sent again from it
+  ([LiteLLM spend gap after an outage](ops/runbook/litellm-spend-gap.md)).
 
 ### How many customers
 
@@ -438,7 +470,9 @@ It can read lower than the truth in two cases:
 Usage sent for a customer who has no active subscription is recorded but not
 priced, so it does not lower the figure. Nor does usage that no price of
 the plan takes, such as a model with no price: it is recorded and not
-billed (`billing_status: "no_price"`), and the gate keeps serving it.
+billed (`billing_status: "no_price"`). So a customer with credit left is
+served however much of it they send. The gate asks about the customer, not
+the model: one whose credit is used up is refused for every model.
 Home's **Usage no price bills** card lists it
 ([price it](ai-pricing.md#price-a-model-a-recipe-does-not-cover)).
 
@@ -454,10 +488,14 @@ written, not when usage arrives, so they can fire weeks after the credit ran
 out. Use them for top-up reminders, and the gate to decide whether to serve
 ([which balance each follows](webhooks.md#which-balance-each-credit-event-follows)).
 
-## The same figure on the public cost page
+<a id="the-same-figure-on-the-public-cost-page"></a>
 
-The public cost dashboard, `GET /v1/public/cost-dashboard/{token}`, returns
-the live balance's five numbers for each currency in its `credits` array.
+## The same figure on the credit page
+
+The customer's credit page shows their credit left from this figure, and how
+far past zero they are. For your own app, the same figures are at
+`GET /v1/public/cost-dashboard/{token}`: the live balance's five numbers for
+each currency, in its `credits` array.
 
 **Next:** how credit is granted, used and expired: [Credits](concepts/credits.md).
 Remind customers to top up with the [credit webhooks](webhooks.md#credit-datacredit_balance).

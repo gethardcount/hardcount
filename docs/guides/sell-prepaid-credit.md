@@ -5,10 +5,10 @@ and later usage invoices in the same currency draw the credit down. It walks
 through the calls: create the top-up (`POST /v1/invoices`), then take the
 payment by charging the saved card (`collect`), sending the payment link
 (`send`) or recording a payment (`record-payment`), or withdraw it (`void`).
-Then what the customer sees, the top-up's history, how to refund the credit
-the customer has not used, how to let customers buy credit from their cost
-link, and how to top up a customer's credit automatically from your own
-code.
+Then it shows what the customer sees, also when their credit runs out, and
+the top-up's history. Last come refunds of credit the customer has not used,
+purchases from the customer's credit page, and automatic top-ups from your
+own code.
 
 Think of a gift card: the customer buys it once, and each purchase after
 that spends from it.
@@ -29,7 +29,7 @@ Three settings are set in the dashboard, not with an API key, under
 3650 days ([below](#how-long-the-credit-lasts)). Another is the
 low-balance alert that [automatic top-up](#automatic-top-up-with-your-own-code)
 starts from. The last is the smallest purchase a customer can make from
-their [cost link](#let-customers-buy-from-their-cost-link). The
+their [credit page](#let-customers-buy-from-their-credit-page). The
 seller name in the customer's email and on their payment page is the
 business name in **Settings → General**.
 
@@ -211,11 +211,13 @@ arrives is recorded as a payment on a voided invoice, which raises the
 `payment.received_on_voided_invoice` event and grants no credit. Refund that
 payment in Stripe: the customer paid for an offer you withdrew.
 
-## Let customers buy from their cost link
+<a id="let-customers-buy-from-their-cost-link"></a>
 
-A customer's cost link (`GET /v1/public/cost-dashboard/{token}`) can also
-start a purchase of credit. It is off until you set the smallest purchase:
-**Settings → Invoicing → Smallest purchase from the cost link**. 5.00 is a
+## Let customers buy from their credit page
+
+A customer's credit page shows their credit left, and can also sell them
+credit. Selling is off until you set the smallest purchase:
+**Settings → Invoicing → Smallest purchase from the credit page**. 5.00 is a
 good start, and 0.50 is the least it takes. It also needs Stripe connected
 in the customer's mode, and `HOSTED_INVOICE_BASE_URL` on the server.
 
@@ -229,8 +231,9 @@ curl -s -X POST "$HARDCOUNT/v1/customers/$CUSTOMER_ID/rotate-cost-dashboard-toke
   -H "Authorization: Bearer $HARDCOUNT_KEY" | jq '{token, page_url, public_url}'
 ```
 
-**You see:** the token, the credit page's address in `page_url`, and the
-cost link's JSON in `public_url`. Without `HOSTED_INVOICE_BASE_URL` and
+**You see:** the token, the credit page's address in `page_url`, and in
+`public_url` the same figures as JSON, for your own app
+(`GET /v1/public/cost-dashboard/{token}`). Without `HOSTED_INVOICE_BASE_URL` and
 `HARDCOUNT_API_BASE_URL` on the server, each address is the path alone.
 Hardcount keeps only a hash of the token, so this answer is the only time you
 see them: save them or send them now. Each call makes a new token and ends the
@@ -259,7 +262,7 @@ curl -s -X POST "$HARDCOUNT/v1/public/cost-dashboard/$COST_TOKEN/topups" \
 **You see:** `{"url":"https://billing.example.com/invoice/hc_pinv_…"}`.
 Send the customer there to pay. The top-up sells credit equal to the amount,
 at that price, and its tax is worked out as on any top-up. Until it is
-paid, the page shows none of the customer's details, as the cost link shows
+paid, the page shows none of the customer's details, as the credit page shows
 none; Stripe's checkout page shows their email. In your invoice list it has
 `customer_started: true` and no notice while it waits, and its audit row
 names the customer.
@@ -319,6 +322,26 @@ no tax, the first sentence ends "for USD 90.00.". The validity sentence is
 of the payment page, answer `409` `invalid_state`, "A top-up has no document
 until it is paid.", for an unpaid or withdrawn top-up. A paid top-up's PDF is
 its invoice.
+
+## What the customer sees when their credit runs out
+
+Hardcount sends the customer nothing when their credit runs low or runs out.
+What they see comes from your gateway, then from their credit page:
+
+| When | What the customer sees |
+|---|---|
+| Their credit runs low | Nothing from Hardcount. Once you set a level under **Settings → Invoicing**, `credit.balance_low` goes to your webhook, and telling the customer is up to you. |
+| Their credit is used up | Their calls are refused. Through the [LiteLLM plugin](../integrations/litellm.md#6-stop-a-customer-whose-credit-has-run-out), a call answers `402` with `{"error":{"message":"Your prepaid credit is used up. Top up to continue.","type":"None","param":"None","code":"402"}}`. With `HARDCOUNT_TOP_UP_URL` set, the message ends "Top up at <your address>." |
+| Their month's invoice, if credit did not cover it | Once email is set up, the invoice by email, once, saying the amount due is taken from their next credit purchase. Its page has no **Pay** button. |
+| They buy credit | Their credit page, or a top-up you send them. The credit page shows how far past zero they are, such as "$0.80 past zero. Your next credit purchase pays it first." |
+| Their payment goes through | The credit first covers what they used past zero. Your gateway serves them at its next ask: a credit change shows on the next ask, and a gateway keeps an answer for at most 5 seconds. |
+
+**Put the customer's credit page in the refusal your own gateway shows,** so
+the customer knows where to buy. `page_url` from
+[the call above](#let-customers-buy-from-their-credit-page) is that address.
+It is shown only once, so store it for each customer when you make it. The
+LiteLLM plugin's `HARDCOUNT_TOP_UP_URL` is one address for every customer,
+such as your own billing page that sends each customer to theirs.
 
 ## Its history
 

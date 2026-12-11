@@ -195,7 +195,7 @@ Under `internal/`:
 
 Five jobs take a [leader lease](#design-rules):
 
-- **`billing`**, every hour (5 minutes when `APP_ENV=local`). Runs for live mode, then test mode. Retries stuck charges and tax. Charges invoices waiting for payment. Closes billing periods into invoices. Expires credits. Withdraws the top-ups customers started from their cost link and left unpaid. Sends the hourly `usage.unpriced` report.
+- **`billing`**, every hour (5 minutes when `APP_ENV=local`). Runs for live mode, then test mode. Retries stuck charges and tax. Charges invoices waiting for payment. Closes billing periods into invoices. Expires credits. Withdraws the top-ups customers started from their credit page and left unpaid. Sends the hourly `usage.unpriced` report.
 - **`webhook_outbox`**, every 2 seconds. Sends queued webhook events.
 - **`email_outbox`**, every 5 seconds. Sends queued emails.
 - **`webhook_delivery`**, every 30 seconds. Retries failed deliveries.

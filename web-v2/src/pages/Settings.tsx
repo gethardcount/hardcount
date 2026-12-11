@@ -117,7 +117,7 @@ const settingsSchema = z.object({
   // the server's to refuse, with its own sentence at the field.
   topup_credit_valid_days: z.string().regex(/^\s*-?\d*\s*$/, 'Enter a whole number of days, or leave it blank'),
   // Amount in the customer's currency; '' = customers can't buy from their
-  // cost link. The server takes 50 to 100,000,000 minor units.
+  // credit page. The server takes 50 to 100,000,000 minor units.
   customer_topup_min: z.string()
     .regex(/^\d*(\.\d{1,2})?$/, 'Amount like 5 or 5.00')
     .refine(v => { const c = dollarsToWholeCents(v) ?? 0; return c >= 50 && c <= 100_000_000 },
@@ -741,7 +741,7 @@ export default function SettingsPage() {
                       : <p className="text-xs text-muted-foreground mt-1.5">{TOPUP_VALIDITY_HINT}</p>}
                   </div>
                   <div>
-                    <Label htmlFor="settings-customer-topup-min">Smallest purchase from the cost link</Label>
+                    <Label htmlFor="settings-customer-topup-min">Smallest purchase from the credit page</Label>
                     <div className="mt-1 max-w-[200px]">
                       <Input id="settings-customer-topup-min" inputMode="decimal"
                         {...register('customer_topup_min')}

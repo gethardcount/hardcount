@@ -19,6 +19,10 @@ original text.
 
 ## [Unreleased]
 
+### Changed
+
+- **An open usage invoice that credit does not cover yet carries the notice Awaiting credit,** not Paid from credit, which read as paid. The customer's next credit purchase pays it, as before. The setting **Smallest purchase from the cost link** is now **Smallest purchase from the credit page**.
+
 ## [0.13.1] - 2026-12-11
 
 A security release: v0.13.1 builds with Go 1.27.5 and golang.org/x/net v0.64.0, which fix six advisories in `net/http`, `mime/multipart` and `encoding/json`. The v0.13.0 images were built with Go 1.27.4 and lack the fixes. On invoices Stripe Tax records after the upgrade, a credit note's tax goes to Stripe line by line, so Stripe records the note's own tax. A note whose tax reversal keeps failing no longer holds up the others.

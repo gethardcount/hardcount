@@ -104,7 +104,7 @@ the screen, and that the main things an operator does work end to end.
   to the other mode, and Home must read its figures again. A save must send
   only the fields changed on the page, then show the saved settings,
   including a tax rate someone else saved after the page loaded. The
-  smallest purchase from the cost link must save 5 as 500 minor units, blank
+  smallest purchase from the credit page must save 5 as 500 minor units, blank
   as null, and refuse 0.40 on the field. The browser answers the settings
   reads, the save and the mode switch, so the account's real settings and
   the shared session's mode never change.
