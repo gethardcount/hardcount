@@ -369,7 +369,8 @@ export interface Invoice {
   updated_at: string;
   billing_reason?: InvoiceBillingReason;
   /**
-     * True for a top-up the customer started from their cost link
+     * True for a top-up bought with the customer's `hc_pcd_` token, on
+     * their credit page or by your app
      * (`POST /v1/public/cost-dashboard/{token}/topups`). If it is still
      * unpaid 2 hours after it was made, and no payment page is open,
      * Hardcount withdraws it. False for every other invoice.

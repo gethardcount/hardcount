@@ -2366,7 +2366,7 @@ export const getCreatePublicCostDashboardTopupUrl = (token: string,) => {
  * minutes, whoever holds the link. The route also counts toward the 60
  * requests a minute per IP address it shares with the other public
  * routes. The audit log names the customer as the actor.
- * @summary Buy credit from the customer's cost link
+ * @summary Buy credit from the customer's credit page
  */
 export const createPublicCostDashboardTopup = async (token: string,
     createPublicCostDashboardTopupBody: CreatePublicCostDashboardTopupBody, options?: RequestInit): Promise<CreatePublicCostDashboardTopup201> => {
@@ -2416,7 +2416,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type CreatePublicCostDashboardTopupMutationError = InvalidBodyResponse | Error | PayloadTooLargeResponse
 
     /**
- * @summary Buy credit from the customer's cost link
+ * @summary Buy credit from the customer's credit page
  */
 export const useCreatePublicCostDashboardTopup = <TError = InvalidBodyResponse | Error | PayloadTooLargeResponse,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createPublicCostDashboardTopup>>, TError,{token: string;data: CreatePublicCostDashboardTopupBody}, TContext>, request?: SecondParameter<typeof orvalClient>}

@@ -22,6 +22,7 @@ original text.
 ### Changed
 
 - **An open usage invoice that credit does not cover yet carries the notice Awaiting credit,** not Paid from credit, which read as paid. The customer's next credit purchase pays it, as before. The setting **Smallest purchase from the cost link** is now **Smallest purchase from the credit page**. ([#2067](https://github.com/gethardcount/hardcount/pull/2067))
+- **An open usage invoice's email, its page and the line under its notice say the customer's credit does not cover it yet,** and that their next credit purchase pays it first. ([#2068](https://github.com/gethardcount/hardcount/pull/2068))
 
 ## [0.13.1] - 2026-12-11
 

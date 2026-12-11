@@ -543,7 +543,7 @@ test('Collect payment asks first, naming the amount and the card, and is not off
   await stubCard(usage.customer.id)
   await page.goto(`/invoices/${usage.invoice.id}`)
   await expect(page.getByRole('heading', { level: 1, name: usage.invoice.invoice_number, exact: true })).toBeVisible()
-  await expect(page.getByText("Paid from the customer's prepaid credit: the amount due is taken from their next credit purchase.")).toBeVisible()
+  await expect(page.getByText("The customer's credit does not cover this invoice yet: the amount due is taken from their next credit purchase.")).toBeVisible()
   await expect(page.getByRole('button', { name: 'Collect payment' })).toHaveCount(0)
 
   const { customer, invoice } = await finalizedOneOff()

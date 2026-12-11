@@ -672,9 +672,8 @@ against Bolt's credit, and refuses Bolt until a purchase leaves more than
 $30.00.
 
 That first run also emails the invoice once to the customer of each one
-that credit does not pay in full and that was never emailed: "The amount due
-is paid from your prepaid credit, and is taken from your next credit
-purchase." An invoice credit pays in full is marked paid, with no email.
+that credit does not pay in full and that was never emailed, saying their
+next credit purchase pays it. An invoice credit pays in full is marked paid, with no email.
 
 **Before you upgrade, run this query,** on v0.12.0 and as the database
 owner. It lists each invoice the upgrade puts back in line, with its

@@ -181,7 +181,7 @@ export function payErrorCopy(code: string | undefined, seller: string, status = 
 export function payUnavailableCopy(seller: string, reason?: string, subject: HostedSubject = 'invoice'): string {
   const it = thing(subject)
   const who = seller || `the sender of this ${it}`
-  if (reason === 'paid_from_credit') return 'The amount due is paid from your prepaid credit, and is taken from your next credit purchase.'
+  if (reason === 'paid_from_credit') return 'Your prepaid credit does not cover this invoice yet. Your next credit purchase pays it first.'
   if (reason === 'amount_below_minimum') return belowMinimumCopy(who)
   if (reason === 'topup_too_old') return expiredCopy(who)
   return `Online payment isn't set up for this ${it}. Contact ${who} to arrange payment.`
