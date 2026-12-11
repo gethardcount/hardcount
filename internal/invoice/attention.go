@@ -751,7 +751,7 @@ func classifyPaidFromCredit(inv domain.Invoice) *domain.Attention {
 		Severity: domain.AttentionSeverityInfo,
 		Reason:   domain.AttentionReasonPaidFromCredit,
 		Code:     "payment." + domain.PaidFromCreditCode,
-		Message:  "Paid from the customer's prepaid credit: the amount due is taken from their next credit purchase.",
+		Message:  "The customer's credit does not cover this invoice yet: the amount due is taken from their next credit purchase.",
 		Detail: "No card is charged for a usage invoice. Each billing run applies the customer's credit to it, and it is marked paid once credit covers it. " +
 			"Until then, the amount due counts against their credit. If they sent money for it, sell them a top-up whose credit is the amount due, priced so its total with tax is what they sent, and record the payment there: its credit pays this invoice.",
 		DocURL: docURL(domain.PaidFromCreditCode),

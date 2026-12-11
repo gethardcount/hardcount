@@ -324,7 +324,7 @@ const closedForOnlinePayment = "This invoice is closed for online payment. Pleas
 // paidFromCreditCopy tells the customer how a usage invoice is paid: no card
 // is charged for it, and what their credit did not cover comes out of their
 // next credit purchase. The hosted page says the same.
-const paidFromCreditCopy = "The amount due is paid from your prepaid credit, and is taken from your next credit purchase."
+const paidFromCreditCopy = "Your prepaid credit does not cover this invoice yet. Your next credit purchase pays the amount due."
 
 // payAsArranged asks the customer to pay an owed invoice that can't be paid
 // online: the seller has no Stripe connected for the invoice's mode, or the

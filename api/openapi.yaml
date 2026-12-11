@@ -2366,7 +2366,8 @@ components:
         customer_started:
           type: boolean
           description: |
-            True for a top-up the customer started from their cost link
+            True for a top-up started with the customer's credit page token,
+            on their credit page or by your app
             (`POST /v1/public/cost-dashboard/{token}/topups`). If it is still
             unpaid 2 hours after it was made, and no payment page is open,
             Hardcount withdraws it. False for every other invoice.
@@ -7253,7 +7254,8 @@ components:
           maximum: 100000000
           description: |
             The smallest purchase of credit a customer can start from their
-            cost link (`POST /v1/public/cost-dashboard/{token}/topups`), in
+            credit page, or your app with their token
+            (`POST /v1/public/cost-dashboard/{token}/topups`), in
             minor units of the customer's currency. Setting it turns those
             purchases on. Send null to turn them off (the default); answers
             leave it out then.
@@ -11143,7 +11145,7 @@ paths:
     post:
       tags: [Public]
       security: []
-      summary: Buy credit from the customer's cost link
+      summary: Buy credit from the customer's credit page
       operationId: createPublicCostDashboardTopup
       description: |
         Public: no API key. The customer behind the `hc_pcd_` token buys
@@ -23783,7 +23785,7 @@ paths:
                 links:
                   - env: HOSTED_INVOICE_BASE_URL
                     set: true
-                    effect: Invoice, receipt and payment-failed emails go out without a link to the invoice page, the page has no Pay button, and customers can't buy credit from their cost link.
+                    effect: Invoice, receipt and payment-failed emails go out without a link to the invoice page, the page has no Pay button, and customers can't buy credit from their credit page.
                   - env: CUSTOMER_PORTAL_URL
                     set: true
                     effect: The customer page can't email or copy a link for a customer to add a payment method.

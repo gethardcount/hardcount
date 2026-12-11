@@ -837,7 +837,7 @@ func TestPaymentStateCopy_EveryBranch(t *testing.T) {
 			i.BillingReason = domain.BillingReasonSubscriptionCycle
 			return i
 		}(), withCard, domain.AttentionReasonPaidFromCredit, domain.AttentionSeverityInfo,
-			"Paid from the customer's prepaid credit: the amount due is taken from their next credit purchase.",
+			"The customer's credit does not cover this invoice yet: the amount due is taken from their next credit purchase.",
 			"No card is charged for a usage invoice", nil},
 		{"awaiting (not queued)", func() domain.Invoice { i := queued(); i.AutoChargePending = false; return i }(), withCard,
 			domain.AttentionReasonAwaitingPayment, domain.AttentionSeverityInfo,

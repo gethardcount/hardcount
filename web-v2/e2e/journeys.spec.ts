@@ -37,7 +37,7 @@ test.describe('signed out', () => {
     // No tax, discount, credit or payment: one amount line, not three equal ones.
     await expect(page.getByRole('term').filter({ hasText: /^(Subtotal|Total)$/ })).toHaveCount(0)
     // A usage invoice: no Pay button, and the page says credit pays it.
-    await expect(page.getByText('The amount due is paid from your prepaid credit, and is taken from your next credit purchase.')).toBeVisible()
+    await expect(page.getByText('Your prepaid credit does not cover this invoice yet. Your next credit purchase pays the amount due.')).toBeVisible()
     await expect(page.getByRole('button', { name: /^Pay/ })).toHaveCount(0)
   })
 

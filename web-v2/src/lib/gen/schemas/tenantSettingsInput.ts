@@ -67,7 +67,8 @@ export interface TenantSettingsInput {
   topup_credit_valid_days?: number | null;
   /**
      * The smallest purchase of credit a customer can start from their
-     * cost link (`POST /v1/public/cost-dashboard/{token}/topups`), in
+     * credit page, or your app with their token
+     * (`POST /v1/public/cost-dashboard/{token}/topups`), in
      * minor units of the customer's currency. Setting it turns those
      * purchases on. Send null to turn them off (the default); answers
      * leave it out then.
