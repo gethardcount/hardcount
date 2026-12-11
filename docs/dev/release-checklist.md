@@ -119,7 +119,7 @@ One pull request, merged before the tag, names the new release everywhere a read
 - `docs/production-one-vm.md`, `deploy/compose/README.md`, `docs/ops/high-availability.md` and `docs/versioning.md`;
 - `docs/upgrades.md`: the upgrade example moves to the new release, and the going-back example to the previous one.
 
-Then `grep -rn` for the previous release in `docs/` and `deploy/` finds only history (the CHANGELOG, records and decisions). The same pull request turns the CHANGELOG's Unreleased section into the release's, with a **Before upgrading** block: migrations and what can stop them, settings that now refuse a value, anything to add in Stripe, API answers that changed, and the Compose steps.
+Then `grep -rn` for the previous release in `docs/` and `deploy/` finds only history (the CHANGELOG, records and decisions) and the going-back example. The same pull request turns the CHANGELOG's Unreleased section into the release's, with a **Before upgrading** block: migrations and what can stop them, settings that now refuse a value, anything to add in Stripe, API answers that changed, and the Compose steps.
 
 The migration baseline, the starting schema, is renewed only at a released version, as the first change merged after that release, never in the release commit. A database from an earlier release then upgrades to that release first. Renewing it is a choice, not a step of this checklist ([Writing a database migration](migrations.md)).
 

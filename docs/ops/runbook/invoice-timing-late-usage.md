@@ -131,7 +131,7 @@ curl -sS "$API/metrics" -H "Authorization: Bearer $METRICS_TOKEN" | grep '^hardc
 2. **Save the usage lines of the period's own invoice.** `billed` is what
    a line charged, without tax added on top: its `total_amount_cents` when
    the invoice's prices include tax (`tax_inclusive`), else its
-   `amount_cents`. A usage invoice from v0.13.0 carries no tax, so the two
+   `amount_cents`. A usage invoice from v0.13.0 on carries no tax, so the two
    are equal there.
 
    ```bash

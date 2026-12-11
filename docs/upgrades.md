@@ -88,9 +88,9 @@ note's by a few cents
 
 ### Migration 00307: a failed tax reversal waits for its next try
 
-Two empty columns on `credit_notes`. A note whose tax reversal already
-fails is tried at the first sweep after the upgrade, then waits before each
-next try, up to 12 hours.
+It adds two empty columns. A note whose tax reversal already fails is
+tried at the first sweep after the upgrade, then waits before each next
+try, up to 12 hours.
 
 ## Upgrade to v0.13.0
 
@@ -2637,7 +2637,10 @@ On one VM:
      docker compose run --rm hardcount-api migrate status
      ```
 
-     **You see:** `state:        up to date, nothing to apply`.
+     **You see:** `state:        up to date, nothing to apply`. If git
+     refuses with `Your local changes … would be overwritten`, set your
+     edits aside as step 2 of [Upgrade on one VM](#upgrade-on-one-vm) says,
+     and run these again.
    - Run the checks of
      [Check the restored database](ops/restore.md#check-the-restored-database)
      before the catch-up: they catch a wrong backup before anything writes
@@ -2674,8 +2677,8 @@ On one VM:
 
 5. Put back what the restore removed, and resume billing. Follow
    [Redo the changes made after the backup](ops/restore.md#redo-the-changes-made-after-the-backup)
-   and the sections after it, to the end of that page. Going back to a
-   release before v0.13.0, then resume dunning:
+   and the sections after it, to the end of that page. If you went back to
+   a release before v0.13.0, also resume dunning:
 
    ```sql
    SELECT leader_unpause('dunning');
