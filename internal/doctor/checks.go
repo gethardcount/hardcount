@@ -7,14 +7,8 @@
 // database constraint already makes impossible was dropped on purpose, so
 // the same rule is not guarded twice.
 //
-// Some exclusions below look removable. Do not simplify them away:
-//
-//   - id NOT LIKE 'hc_inv_safe%': rows from the old
-//     hardcount-migrate-safety seeder.
-//   - created_at >= '2026-07-05': subscriptions grandfathered from before
-//     #365 and #347.
-//   - grace intervals on sweeps: stamps written after commit lag their
-//     transaction.
+// Three checks wait a grace interval before they count a row, because a
+// stamp written after commit lags its transaction. Keep those intervals.
 
 package doctor
 
@@ -33,7 +27,7 @@ var Checks = []Check{
 		Name:   "invoice_due_conservation",
 		Domain: "invoices",
 		Why:    "an invoice's total is accounted for exactly once: amount_due = total - paid - credits_applied - the part of issued credit notes that reduced it (a note's total minus its refund/credit/out-of-band channels), and those three never exceed the total. Drift means money owed and money booked disagree. A row that is over its total was relieved twice (before 2026-10-12 a credit note issued after customer credits were applied clamped amount_due at zero and kept the credits); the customer is owed the excess as a manual credit grant",
-		SQL:    `SELECT i.id, i.tenant_id, i.status, i.payment_status, i.total_amount_cents, i.amount_paid_cents, i.credits_applied_cents, COALESCE(cn.reduced, 0) AS credit_notes_reduced_cents, i.amount_due_cents FROM invoices i LEFT JOIN LATERAL (SELECT SUM(total_cents - refund_amount_cents - credit_amount_cents - out_of_band_amount_cents) AS reduced FROM credit_notes WHERE invoice_id = i.id AND status = 'issued') cn ON true WHERE i.id NOT LIKE 'hc_inv_safe%' AND (i.amount_due_cents <> GREATEST(i.total_amount_cents - i.amount_paid_cents - i.credits_applied_cents - COALESCE(cn.reduced, 0), 0) OR i.amount_paid_cents + i.credits_applied_cents + COALESCE(cn.reduced, 0) > i.total_amount_cents)`,
+		SQL:    `SELECT i.id, i.tenant_id, i.status, i.payment_status, i.total_amount_cents, i.amount_paid_cents, i.credits_applied_cents, COALESCE(cn.reduced, 0) AS credit_notes_reduced_cents, i.amount_due_cents FROM invoices i LEFT JOIN LATERAL (SELECT SUM(total_cents - refund_amount_cents - credit_amount_cents - out_of_band_amount_cents) AS reduced FROM credit_notes WHERE invoice_id = i.id AND status = 'issued') cn ON true WHERE i.amount_due_cents <> GREATEST(i.total_amount_cents - i.amount_paid_cents - i.credits_applied_cents - COALESCE(cn.reduced, 0), 0) OR i.amount_paid_cents + i.credits_applied_cents + COALESCE(cn.reduced, 0) > i.total_amount_cents`,
 	},
 	{
 		Name:   "invoice_paid_settled_coherence",
@@ -51,7 +45,7 @@ var Checks = []Check{
 		Name:   "invoice_terminal_timestamp_coherence",
 		Domain: "invoices",
 		Why:    "voided=>voided_at, finalized=>issued_at, and uncollectible_at never on draft/finalized — the status machine stamps these in the same UPDATE",
-		SQL:    `SELECT id, tenant_id, status, issued_at, voided_at, uncollectible_at FROM invoices WHERE id NOT LIKE 'hc_inv_safe%' AND ((status = 'voided' AND voided_at IS NULL) OR (status = 'finalized' AND issued_at IS NULL) OR (uncollectible_at IS NOT NULL AND status IN ('draft','finalized')))`,
+		SQL:    `SELECT id, tenant_id, status, issued_at, voided_at, uncollectible_at FROM invoices WHERE (status = 'voided' AND voided_at IS NULL) OR (status = 'finalized' AND issued_at IS NULL) OR (uncollectible_at IS NOT NULL AND status IN ('draft','finalized'))`,
 	},
 	{
 		Name:   "ledger_row_structural_bounds",
@@ -94,7 +88,7 @@ HAVING SUM(amount_cents) > SUM(CASE WHEN amount_cents > 0 THEN amount_cents - co
 	{
 		Name:   "ledger_currency_matches_invoice",
 		Domain: "credit-ledger",
-		Why:    "a ledger row tied to an invoice (usage, a credit-note grant or a void reversal by invoice_id; a commit grant by source_invoice_id) carries that invoice's currency (ADR-129). A mismatch is credit that moved across currencies. Dev data the 00199 backfill relabeled shows up here too",
+		Why:    "a ledger row tied to an invoice (usage, a credit-note grant or a void reversal by invoice_id; a commit grant by source_invoice_id) carries that invoice's currency (ADR-129). A mismatch is credit that moved across currencies",
 		SQL: `SELECT l.id, l.tenant_id, l.customer_id, l.entry_type, l.currency, i.id AS invoice_id, i.currency AS invoice_currency
 FROM customer_credit_ledger l
 JOIN invoices i ON i.id = COALESCE(l.invoice_id, l.source_invoice_id) AND i.tenant_id = l.tenant_id
@@ -220,8 +214,8 @@ WHERE g.entry_type = 'grant' AND g.consumed_cents < g.amount_cents;`,
 	{
 		Name:   "live_sub_cycle_stamps_complete_and_watermark_aligned",
 		Domain: "subscriptions",
-		Why:    "live subscriptions (post-2026-07-05) must carry complete cycle stamps with next_billing_at == period end",
-		SQL:    `SELECT id, tenant_id, code, status, created_at, started_at, current_billing_period_start, current_billing_period_end, next_billing_at FROM subscriptions WHERE status = 'active' AND created_at >= TIMESTAMPTZ '2026-07-05' AND (current_billing_period_start IS NULL OR current_billing_period_end IS NULL OR next_billing_at IS NULL OR started_at IS NULL OR next_billing_at IS DISTINCT FROM current_billing_period_end);`,
+		Why:    "live subscriptions must carry complete cycle stamps with next_billing_at == period end",
+		SQL:    `SELECT id, tenant_id, code, status, created_at, started_at, current_billing_period_start, current_billing_period_end, next_billing_at FROM subscriptions WHERE status = 'active' AND (current_billing_period_start IS NULL OR current_billing_period_end IS NULL OR next_billing_at IS NULL OR started_at IS NULL OR next_billing_at IS DISTINCT FROM current_billing_period_end);`,
 	},
 	{
 		Name:   "transport_outbox_dispatched_iff_dispatched_at",
@@ -267,8 +261,7 @@ WHERE g.entry_type = 'grant' AND g.consumed_cents < g.amount_cents;`,
 		Why:    "an issued stripe_tax invoice with a calculation but no committed transaction has not reported the sale to Stripe Tax, with or without tax on it — its tax commit keeps failing, and Hardcount stops retrying it when the Stripe Tax calculation expires (90 days after it was made)",
 		SQL: `SELECT id, tenant_id, invoice_number, status, tax_amount_cents, tax_calculation_id, issued_at
 		FROM invoices
-		WHERE id NOT LIKE 'hc_inv_safe%'
-		  AND tax_provider = 'stripe_tax'
+		WHERE tax_provider = 'stripe_tax'
 		  AND tax_status = 'ok'
 		  AND COALESCE(tax_calculation_id, '') <> ''
 		  AND COALESCE(tax_transaction_id, '') = ''
