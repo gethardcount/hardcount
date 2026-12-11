@@ -19,14 +19,35 @@ original text.
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-11
+
+A security release: v0.13.1 builds with Go 1.27.5 and golang.org/x/net v0.64.0, which fix six advisories in `net/http`, `mime/multipart` and `encoding/json`. The v0.13.0 images were built with Go 1.27.4 and lack the fixes. On invoices Stripe Tax records after the upgrade, a credit note's tax goes to Stripe line by line, so Stripe records the note's own tax. A note whose tax reversal keeps failing no longer holds up the others.
+
+Checked live in Stripe test mode before this release: a top-up paid by card with its webhook, and a partial refund's tax at Stripe Tax line by line, then the rest of it. The other live checks stand from v0.13.0, whose notes say what was not checked.
+
+**Before upgrading:**
+
+- **Two migrations, 00306 and 00307, only add columns.** Neither stops on your data. They run as v0.13.1 starts with `RUN_MIGRATIONS_ON_BOOT=true`, as on Compose; elsewhere, run `hardcount migrate` first ([upgrade notes](docs/upgrades.md#upgrade-to-v0131)).
+- **Running two or more copies? Stop every copy of v0.13.0 before the first copy of v0.13.1 starts.** An old copy can send a credit note's tax reversal the old way, and Stripe can then refuse a later note for the same invoice ([why](docs/upgrades.md#migration-00306-a-refunds-tax-goes-to-stripe-tax-line-by-line)).
+- **No setting changes, and there is nothing to add in Stripe.** The webhook endpoint keeps its events.
+- **API answers: a credit note has two new fields.** `tax_reversal_mode` says how its tax goes to Stripe Tax: `lines`, `flat` or `none`. `tax_reversal_error` says why its last reversal failed, while that reversal waits for its next try ([API](api/openapi.yaml)).
+- **With Stripe Tax, a new credit note's tax can differ by a few cents from v0.13.0's figure.** It is worked out from what is left on each of the invoice's lines. On an invoice of several lines a note can move by −1 to +3 cents, and later partial notes on a one-line invoice can carry a few cents more. The notes of one invoice still give back exactly its tax. Notes on invoices taxed before the upgrade are worked out as before.
+- **The invoice PDF prints each credit note's tax as `Tax $1.20`.** It printed `Tax reversed $1.20 (Stripe Tax)` or `Tax: $1.20 (no upstream provider)`.
+- **To build from source, you need Go 1.27.5 or newer.**
+- **On the Compose install,** follow [Upgrade on one VM](docs/upgrades.md#upgrade-on-one-vm), or [Build from source instead](deploy/compose/README.md#build-from-source-instead) for a stack you build. `docker compose run --rm hardcount-api migrate status` lists the two migrations.
+- **If you switched nginx's per-address limit on, `git checkout` refuses,** because the release changes `nginx.conf`. Copy your `nginx.conf` aside, undo it with `git checkout -- deploy/compose/nginx.conf` in your checkout, and check out the tag. Put your copy back, with every edit you made, and add `|gate$` to the pattern in both `map` blocks, as the release's file does. Then run `docker compose restart nginx`. `GET /v1/gate` now gets 2,000 requests a second per address, as usage ingest does.
+
+### Security
+
+- **Hardcount builds with Go 1.27.5 (2026-12-08) and golang.org/x/net v0.64.0.** They fix six security advisories in `net/http`, `mime/multipart` and `encoding/json`. To build from source, you need Go 1.27.5 or newer. The go command downloads it, unless `GOTOOLCHAIN=local` is set, as in the `golang` images. The v0.13.1 images carry the fixes. ([#2063](https://github.com/gethardcount/hardcount/pull/2063))
+
 ### Changed
 
-- **Hardcount builds with Go 1.27.5 (2026-12-08) and golang.org/x/net v0.64.0.** They fix six security advisories in `net/http`, `mime/multipart` and `encoding/json`. To build from source, you need Go 1.27.5 or newer. The go command downloads it, unless `GOTOOLCHAIN=local` is set, as in the `golang` images. Versioned images get the fixes in the next release. ([#2063](https://github.com/gethardcount/hardcount/pull/2063))
-- **nginx's optional per-address limit gives the gate usage ingest's 2,000 a second.** If you switched the limit on, copy its two `map` blocks from the new `deploy/compose/nginx.conf` ([one VM](docs/production-one-vm.md)). ([#2064](https://github.com/gethardcount/hardcount/pull/2064))
+- **nginx's optional per-address limit lets `GET /v1/gate` take 2,000 requests a second, as usage ingest does.** If you switched the limit on, add `|gate$` to the pattern in both `map` blocks, as the new `deploy/compose/nginx.conf` does ([one VM](docs/production-one-vm.md)). ([#2064](https://github.com/gethardcount/hardcount/pull/2064))
 
 ### Fixed
 
-- **A refund's tax at Stripe Tax is the credit note's own.** Stripe Tax split it itself, so its figure could be a few cents above or below the note's. It now goes line by line, and `tax_reversal_mode` says how. Running two or more copies? Stop the old ones before any new one starts. [Upgrade notes](docs/upgrades.md#migration-00306-a-refunds-tax-goes-to-stripe-tax-line-by-line)
+- **A refund's tax at Stripe Tax is the credit note's own.** Stripe Tax split it itself, so its figure could be a few cents above or below the note's. It now goes line by line on invoices Stripe Tax records after the upgrade, and `tax_reversal_mode` says how. [Upgrade notes](docs/upgrades.md#migration-00306-a-refunds-tax-goes-to-stripe-tax-line-by-line)
 - **A credit note whose tax reversal keeps failing no longer delays the others.** After a failed try the note waits 1 to 12 hours, and the invoice page and `tax_reversal_error` say why it failed. [What to do](docs/ops/runbook/credit-note-tax-reversal-failing.md)
 - **The product's words match v0.13.0.** The tax-inclusive setting says it covers invoices you make, the sent-email list names a top-up link, and the LiteLLM plugin's help link works. ([#2064](https://github.com/gethardcount/hardcount/pull/2064))
 
@@ -6162,7 +6183,8 @@ Documentation only: the README heading "Fewer dependencies" uses typographic quo
 
 ---
 
-[Unreleased]: https://github.com/gethardcount/hardcount/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/gethardcount/hardcount/compare/v0.13.1...HEAD
+[0.13.1]: https://github.com/gethardcount/hardcount/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/gethardcount/hardcount/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/gethardcount/hardcount/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/gethardcount/hardcount/compare/v0.10.0...v0.11.0
