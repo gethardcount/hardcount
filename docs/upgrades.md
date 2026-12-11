@@ -73,8 +73,7 @@ Then go on one of two ways:
 
 v0.13.2 has no migration and no setting change: from v0.13.1 it is a change
 of images ([Upgrade on one VM](#upgrade-on-one-vm)). From v0.13.0, the
-v0.13.1 section below applies first. Going back to v0.13.1 needs no restore:
-start v0.13.1's images again.
+v0.13.1 section below applies first.
 
 ## Upgrade to v0.13.1
 

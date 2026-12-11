@@ -21,17 +21,17 @@ original text.
 
 ## [0.13.2] - 2026-12-11
 
-A wording release. An open usage invoice that credit does not cover yet no longer reads as paid, in the dashboard, on the customer's invoice page or in its email. The pages a newcomer reads first now show the gate refusing a customer, what happens when Hardcount is down, and what the customer sees at zero credit. Nothing about money, billing or the API's behaviour changed.
+A wording release. An open usage invoice that credit does not cover yet no longer reads as paid, in the dashboard, on the customer's invoice page or in its email. The pages a newcomer reads first now show the gate refusing a customer, what happens when Hardcount is down, and what the customer sees at zero credit. Nothing about money, billing or the API's behavior changed.
 
-Since v0.13.1 only words, labels and docs changed, so v0.13.1's live checks stand, and its notes say what was not checked.
+Since v0.13.1 only words, labels and docs changed, so the live checks behind v0.13.1 stand. Its notes and v0.13.0's say what was not checked.
 
 **Before upgrading:**
 
-- **No migration and no setting change.** From v0.13.1 it is a change of images. From v0.13.0, the v0.13.1 notes apply first ([upgrade notes](docs/upgrades.md#upgrade-to-v0132)).
+- **No migration and no setting change, and nothing to add in Stripe.** From v0.13.1 it is a change of images. From v0.13.0, the v0.13.1 notes apply first ([upgrade notes](docs/upgrades.md#upgrade-to-v0132)).
 - **Two dashboard labels change.** The notice on an open usage invoice that credit does not cover yet reads **Awaiting credit**, not **Paid from credit**. The setting **Smallest purchase from the cost link** is now **Smallest purchase from the credit page**. A script or browser test that looks for the old words needs the new ones.
 - **The customer's invoice page and email say something new on such an invoice:** "Your prepaid credit does not cover this invoice yet. Your next credit purchase pays it first." They said "The amount due is paid from your prepaid credit, and is taken from your next credit purchase."
-- **API answers: two texts change.** An invoice's attention `message` for `paid_from_credit` reads "The customer's credit does not cover this invoice yet: the amount due is taken from their next credit purchase." In `GET /v1/settings/email`, the `effect` of an unset `HOSTED_INVOICE_BASE_URL` says "credit page" where it said "cost link".
-- **On the Compose install,** follow [Upgrade on one VM](docs/upgrades.md#upgrade-on-one-vm). `docker compose run --rm hardcount-api migrate status` says `up to date, nothing to apply`.
+- **API answers: two texts change.** An invoice's attention `message` for `paid_from_credit` reads "The customer's credit does not cover this invoice yet: the amount due is taken from their next credit purchase." In `GET /v1/settings/email`, the `effect` for `HOSTED_INVOICE_BASE_URL` says "credit page" where it said "cost link".
+- **On the Compose install,** follow [Upgrade on one VM](docs/upgrades.md#upgrade-on-one-vm), or [Build from source instead](deploy/compose/README.md#build-from-source-instead) for a stack you build. From v0.13.1, `docker compose run --rm hardcount-api migrate status` says `up to date, nothing to apply`; from v0.13.0 it lists 00306 and 00307.
 
 ### Changed
 
@@ -40,7 +40,7 @@ Since v0.13.1 only words, labels and docs changed, so v0.13.1's live checks stan
 
 ### Documentation
 
-- **The front-door pages answer what two first-time readers asked.** They show a customer refused at zero and how long trying Hardcount takes. They say how far past zero a customer goes in money, what happens when Hardcount, Postgres or Redis is down, and what the customer sees from the cut-off to paying again. ([#2067](https://github.com/gethardcount/hardcount/pull/2067))
+- **The pages a newcomer reads first show a customer refused at zero, and how long trying Hardcount takes.** They say how far past zero a customer goes in money, what happens when Hardcount, Postgres or Redis is down, and what the customer sees from the cut-off to paying again. ([#2067](https://github.com/gethardcount/hardcount/pull/2067))
 
 ## [0.13.1] - 2026-12-11
 
