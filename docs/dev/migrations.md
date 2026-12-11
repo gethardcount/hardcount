@@ -74,7 +74,7 @@ Step 3 needs the local Postgres from
    replace the `TODO` lines, for example:
 
    ```text
-   lint_test.go:30: sql/00260_add_invoice_purchase_order.sql: the Up section has no statement
+   lint_test.go:30: sql/00308_add_invoice_purchase_order.sql: the Up section has no statement
    ```
 
 3. **Apply it to your local database, roll it back, and apply it again.**

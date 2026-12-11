@@ -16,7 +16,7 @@ Set it in the dashboard under **Settings → Tax → Tax calculation → Tax pro
 |---|---|---|
 | **None** | Invoices have no tax. | You do not collect tax, for example early business-to-business sales where you are not registered. |
 | **Manual (flat rate)** | One rate on every line of a taxed invoice (a top-up, or an invoice you make), with a name you choose, such as "VAT" or "Sales Tax". | You sell in one place with one legal rate, or you have not set up Stripe Tax. |
-| **Stripe Tax** | Stripe works out the rate for each customer's location, and records each invoice in Stripe's tax reports. | You sell in several countries or US states, or you need Stripe's tax reports to include Hardcount's invoices. Needs Stripe connected under **Settings → Payments**. |
+| **Stripe Tax** | Stripe works out the rate for each customer's location, and records each taxed invoice (a top-up, or an invoice you make) in Stripe's tax reports. | You sell in several countries or US states, or you need Stripe's tax reports to include Hardcount's taxed invoices. Needs Stripe connected under **Settings → Payments**. |
 
 Tax is charged when credit is bought, not when it is used. A top-up is taxed when you create it, on its price, with the tax on top; if the provider cannot answer, it is not created. A usage invoice carries no tax under any provider, because the customer's credit pays it, and is not sent to Stripe Tax. An invoice you make is taxed when you finalize it ([why](../ai-pricing.md#tax-on-prepaid-credit)).
 

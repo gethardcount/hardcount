@@ -83,12 +83,11 @@ curl -sS "$API/metrics" -H "Authorization: Bearer $METRICS_TOKEN" | grep '^hardc
 **Fix:** work out the difference once, then charge it one of two ways
 (step 4):
 
-- **From their credit,** for a customer who pays from prepaid credit, as
-  every usage invoice is paid. It appears on no invoice and carries no tax:
-  the credit was taxed when it was bought.
-- **On an invoice you make,** for a customer who pays in money. It is taxed
-  when you finalize it, and charged to the saved card or emailed for them
-  to pay. Credit never pays it.
+- **From their credit,** when they hold enough. It appears on no invoice
+  and carries no tax: the credit was taxed when it was bought.
+- **On an invoice you make,** when their credit is short or you want an
+  invoice for it. It is taxed when you finalize it, and charged to the saved
+  card or emailed for them to pay. Credit never pays it.
 
 `PLAN` in step 3 is the plan of the subscription the period belongs to.
 
@@ -195,7 +194,9 @@ curl -sS "$API/metrics" -H "Authorization: Bearer $METRICS_TOKEN" | grep '^hardc
 
    **You see:** a line for each price of the plan with usage: its meter,
    its `price_id`, the quantity the step 2 lines did not bill, and the
-   cents it adds.
+   cents it adds. If `.subscriptions` in `window.json` does not list the
+   subscription the period belongs to, it prints nothing for it: see
+   **A subscription that ended** below.
    - **Quantity 0:** nothing of that price is late. Leave its cents out:
      each invoice line was rounded on its own.
    - **Quantity above 0:** usage that missed the invoices. Its cents are
@@ -206,18 +207,22 @@ curl -sS "$API/metrics" -H "Authorization: Bearer $METRICS_TOKEN" | grep '^hardc
    - Usage that no price took is left out:
      [Usage with no price](usage-with-no-price.md).
 
-   Add up the cents to charge, and subtract the charges step 1 kept: an
-   invoice's `subtotal_cents`, or its `total_amount_cents` when its
-   `tax_inclusive` is `true`, and an adjustment's `amount_cents` without its
-   minus. The rest is the total to charge.
+   Add up the cents to charge. Subtract the earlier charges for this usage
+   that step 1 kept, but not the period's own invoice or a `threshold`
+   invoice. Count an invoice at its `subtotal_cents`, or its
+   `total_amount_cents` when its `tax_inclusive` is `true`, and an
+   adjustment at its `amount_cents` without its minus. The rest is the
+   total to charge.
 
-   **An ended subscription:** the usage call prices only active
-   subscriptions, so it answers `meters: []`. Read each price's
+   **A subscription that ended,** by an end, a move to another plan or an
+   archive: the usage call prices only the customer's active subscription,
+   so it shows no row of `PLAN` for this period. Read each price's
    quantity instead: `total_units` from
    `GET /v1/usage-events/aggregate?customer_id=$CUSTOMER&meter_id=<meter id>&from=$FROM&to=$TO&dimensions=<key>=<value>,...`,
    with the labels of the price's `dimension_match`
    (`GET /v1/plans/$PLAN/prices` lists them). Where one price's labels
-   include all of another's, take the other's quantity off. Compare it
+   include all of another's and more, it takes those events first: take its
+   quantity off the other's. Compare it
    with the price's step 2 lines, and price what is higher as the line
    priced its quantity: for a price per unit, the extra quantity times
    the line's `unit_amount_decimal` cents.
@@ -230,7 +235,7 @@ curl -sS "$API/metrics" -H "Authorization: Bearer $METRICS_TOKEN" | grep '^hardc
 
    ```bash
    INVOICE=<the period's invoice id>; NUMBER=<its invoice_number>; CURRENCY=<its currency>
-   N=<charges that step 1 kept, plus 1>; CENTS=<the total>
+   N=<earlier charges for this usage, voided ones included, plus 1>; CENTS=<the total>
    MEMO="Late usage for $NUMBER ($N)"
    IDEMPOTENCY_KEY="late-usage-$INVOICE-$N"
    ```
@@ -250,7 +255,11 @@ curl -sS "$API/metrics" -H "Authorization: Bearer $METRICS_TOKEN" | grep '^hardc
      naming `amount_cents` means the customer holds less credit than that:
      nothing was taken. Charge less, or wait until they buy more.
 
-   - **On an invoice you make:** a draft for the total, then step 5.
+   - **On an invoice you make:** a draft for the total, then step 5. If
+     the prices of invoices you make include tax (**Settings**), finalize
+     takes the tax out of `CENTS`, so the customer pays less than the same
+     usage costs from credit. To match it, set `CENTS` to the total times
+     one plus their tax rate.
 
      ```bash
      jq -n --arg c "$CUSTOMER" --arg cur "$CURRENCY" --arg m "$MEMO" \

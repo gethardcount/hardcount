@@ -164,8 +164,8 @@ The same steps through the API follow. Act on a `needs_review` refund by its
    **You see:** `200` with the note, its `stripe_refund_id` the refund and
    `refund_status` `succeeded`. No new note, and no second tax reversal.
 
-A credit note is only ever made for a refund made in Stripe, and names it
-(`stripe_refund_id`). Record each one with step 1 or 3.
+The API records a refund made in Stripe only as a credit note that names it
+(`stripe_refund_id`): use step 1 or 3.
 
 **If the refund of a recorded credit note fails later** (Stripe can fail a
 card refund up to 30 days on, and you can cancel a card refund in the Stripe
