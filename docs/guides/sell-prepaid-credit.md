@@ -5,10 +5,10 @@ and later usage invoices in the same currency draw the credit down. It walks
 through the calls: create the top-up (`POST /v1/invoices`), then take the
 payment by charging the saved card (`collect`), sending the payment link
 (`send`) or recording a payment (`record-payment`), or withdraw it (`void`).
-Then it shows what the customer sees, also when their credit runs out, and
-the top-up's history. Last come refunds of credit the customer has not used,
-purchases from the customer's credit page, and automatic top-ups from your
-own code.
+Then it shows how customers buy credit from their credit page, what the
+customer sees, also when their credit runs out, and the top-up's history.
+Last come refunds of credit the customer has not used, and automatic top-ups
+from your own code.
 
 Think of a gift card: the customer buys it once, and each purchase after
 that spends from it.

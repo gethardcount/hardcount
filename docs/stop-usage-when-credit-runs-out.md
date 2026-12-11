@@ -151,12 +151,13 @@ code `authentication_unavailable`: Hardcount cannot check your key.
 
 | What is down | The gate | The LiteLLM plugin, by default | Usage sent meanwhile |
 |---|---|---|---|
-| Hardcount: stopped, restarting or out of reach | No answer. After a restart it holds no figures, so a customer with much usage can get `503` `gate_unavailable` on the first ask ([above](#when-there-is-no-answer)). | Uses the customer's last answer while it is under 5 minutes old (`HARDCOUNT_LAST_ANSWER_SECONDS`). With none, it serves (`HARDCOUNT_ON_ERROR=serve`). | Refused at the connection. LiteLLM 1.83.9 tries once more at once, then drops it; 1.84.0 and later try again for up to 75 seconds ([by version](integrations/litellm.md#what-litellm-sends-again-and-what-is-lost)). |
+| Hardcount: stopped, restarting or out of reach | No answer, or a `502` from a proxy in front of it. After a restart it holds no figures, so a customer with much usage can get `503` `gate_unavailable` on the first ask ([above](#when-there-is-no-answer)). | Uses the customer's last answer while it is under 5 minutes old (`HARDCOUNT_LAST_ANSWER_SECONDS`). With none, it serves (`HARDCOUNT_ON_ERROR=serve`). | Not taken. LiteLLM 1.83.9 drops it. 1.84.0 and later, with the retry settings of [step 3](integrations/litellm.md#3-add-hardcount-to-the-proxy-config), try again for up to 75 seconds, or about 20 when its queue is full ([by version](integrations/litellm.md#what-litellm-sends-again-and-what-is-lost)). |
 | Postgres | `503` `authentication_unavailable` on every ask: Hardcount cannot check the key. | The same as no answer. | `503` `authentication_unavailable`. LiteLLM drops or retries it as above. |
 | Redis, in production | Answers. Each server copy counts the gate's limit on its own. | Not affected. | Accepted, with no limit. The rest of the API, the dashboard included, and the customer's credit page and invoice pages answer `429` until Redis is back: the customer cannot buy credit then ([runbook](ops/runbook/replica-will-not-start.md#redis-going-down-after-boot)). |
 
 - **To refuse while Hardcount cannot answer,** set `HARDCOUNT_ON_ERROR=refuse`
-  in the plugin: a customer with no recent answer then gets `503`. Serving
+  in the plugin: a customer with no recent answer then gets `503`, or `424` on
+the routes LiteLLM gates through its deployment hook. Serving
   costs you their usage past zero; refusing stops customers who still have
   credit. Your own gateway makes the same choice ([above](#when-there-is-no-answer)).
 - **Usage your own app sends:** send it again with the same idempotency key

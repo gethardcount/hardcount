@@ -93,8 +93,8 @@ from the credit (step 6).
 
 You can bill a customer for something that is not usage, such as a one-time
 setup fee, with an invoice you make yourself. Credit does not pay it: it is
-charged to the customer's saved card. With no card saved, it is emailed to
-them, once email is set up. Besides a purchase of credit, it is the only
+charged to the customer's saved card. With no card saved, or no Stripe
+connected, it is emailed to them, once email is set up. Besides a purchase of credit, it is the only
 invoice a card is charged for.
 
 When the bank declines that charge, Hardcount sends a `payment.failed` webhook
