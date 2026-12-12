@@ -5,7 +5,8 @@
   </picture>
 </p>
 
-<p align="center"><strong>Prepaid credit for AI usage, checked by your gateway, on your own servers.</strong></p>
+<p align="center"><strong>Billing for AI usage, kept simple.</strong><br>
+Your customers buy credit first, and your gateway stops them when it runs out.</p>
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
@@ -21,7 +22,7 @@
   <a href="CHANGELOG.md"><img alt="Release" src="https://img.shields.io/github/v/tag/gethardcount/hardcount?label=release"></a>
 </p>
 
-For teams that resell model access to their own customers through an LLM gateway such as LiteLLM. Your customers buy credit by card: on a top-up from you, or on their own credit page. Your gateway sends each call's tokens, Hardcount prices them per model, and your gateway asks Hardcount whether the customer still has credit. Each month Hardcount invoices the usage and pays the invoice from the credit, and you see what each customer costs you. Your billing data stays in your own Postgres.
+For teams that resell model access to their own customers through an LLM gateway such as LiteLLM. Your customers buy credit by card: on a top-up from you, or on their own credit page. Your gateway sends each call's tokens, Hardcount prices them per model, and your gateway asks Hardcount whether the customer still has credit. Each month Hardcount invoices the usage and pays the invoice from the credit, and you see what each customer costs you. It runs on your own servers, and your billing data stays in your own Postgres.
 
 Hardcount does that one job. It is not a general subscription billing system: a plan has no fixed fee, and usage is never charged to a card. [What it does not do →](#is-hardcount-right-for-you)
 
