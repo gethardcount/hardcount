@@ -128,6 +128,10 @@ Each item waits until someone using Hardcount needs it:
 
 Some of these were removed later: [Now](#now) lists what.
 
+December 2026, v0.14.0:
+
+- **OpenAI usage bills as OpenAI charges it:** a prompt over 272,000 tokens at the long-context rates, cache writes on GPT-5.6 and later, and the GPT-6 models in the price list. A model's name is priced only as that model ([upgrade notes](upgrades.md#upgrade-to-v0140)).
+
 December 2026, v0.13.0 (see the [changelog](../CHANGELOG.md)):
 
 - **Usage invoices are paid from prepaid credit only, and the tax is on the credit purchase** ([upgrade notes](upgrades.md#upgrade-to-v0130)).
