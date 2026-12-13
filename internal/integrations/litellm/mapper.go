@@ -157,8 +157,10 @@ const (
 	// SkipNotTokenBearing: a call type on the skip list (nonTokenCallTypes),
 	// or a Vertex AI Live record. Image generation, moderation, audio, ...
 	SkipNotTokenBearing SkipReason = "not_token_bearing"
-	// SkipFailure: LiteLLM reports the call failed (status "failure"). The
-	// provider charged nothing, whatever token counts the record carries.
+	// SkipFailure: LiteLLM reports the call failed (status "failure").
+	// Hardcount bills no failed call. Most carry no tokens; one that carries
+	// tokens or a cost, such as a stream cut off part-way, is counted and
+	// logged as skipped with tokens.
 	SkipFailure SkipReason = "failure"
 	// SkipCacheHit: LiteLLM answered from its own response cache. The
 	// provider charged nothing; LiteLLM's response_cost is 0.
@@ -472,8 +474,10 @@ func lookupFamily(raw string) (modelFamily, bool) {
 //	completion_tokens → output
 //
 // The checks run in this order, each before the next:
-//   - status is "failure": skipped. A failed call bills nothing whatever
-//     token counts it carries. Proxy-only errors carry the URL path as their
+//   - status is "failure": skipped. A failed call bills nothing. If it
+//     carries tokens or a cost, as a stream cut off part-way does, a WARN
+//     and hardcount_litellm_skipped_with_tokens_total{call_type="failure"}
+//     show it. Proxy-only errors carry the URL path as their
 //     call type; they are failures, so this check must stay first.
 //   - cache_hit is true (LiteLLM's response cache answered): skipped. Its
 //     cost_breakdown holds what the call would have cost; the provider
@@ -495,21 +499,20 @@ func lookupFamily(raw string) (modelFamily, bool) {
 // ExternalIngest.ExternalCustomerID carries the EXTERNAL id; the handler
 // resolves it to the internal customer_id once per call.
 func MapPayload(p StandardLoggingPayload) (Mapping, error) {
+	u := p.tokenUsage()
+	hasTokens := u != nil && (u.PromptTokens > 0 || u.CompletionTokens > 0)
 	if strings.EqualFold(strings.TrimSpace(p.Status), "failure") {
+		if hasTokens || p.ResponseCost > 0 {
+			p.countSkippedWithTokens(skipLabelFailure, u, "Hardcount does not bill a failed call, such as a stream cut off part-way")
+		}
 		return Mapping{Skip: SkipFailure}, nil
 	}
 	if p.CacheHit != nil && *p.CacheHit {
 		return Mapping{Skip: SkipCacheHit}, nil
 	}
-	u := p.tokenUsage()
-	hasTokens := u != nil && (u.PromptTokens > 0 || u.CompletionTokens > 0)
 	if label, skip := p.skipLabel(); skip {
 		if hasTokens {
-			// label is a skip-list key or the Live label: a bounded set.
-			skippedWithTokens.WithLabelValues(label).Inc()
-			slog.Warn("litellm: skipped a record that carries tokens; Hardcount does not bill this call type (hardcount_litellm_skipped_with_tokens_total)",
-				"call_type", p.CallType, "route", p.route(), "model", p.Model,
-				"prompt_tokens", u.PromptTokens, "completion_tokens", u.CompletionTokens, "litellm_id", p.ID)
+			p.countSkippedWithTokens(label, u, "Hardcount does not bill this call type")
 		}
 		return Mapping{Skip: SkipNotTokenBearing}, nil
 	}
@@ -686,6 +689,25 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 		Legacy:    mapping(uncached, nil, costs.legacyInput),
 		LegacyKey: prefix + ":" + TokenTypeInput,
 	}, nil
+}
+
+// skipLabelFailure is the call_type label under which a failed call that
+// carries tokens or a cost is counted in skippedWithTokens.
+const skipLabelFailure = "failure"
+
+// countSkippedWithTokens counts a skipped record that carries tokens or a
+// cost in hardcount_litellm_skipped_with_tokens_total and logs a WARN, so
+// usage Hardcount does not bill is seen. label must come from a bounded set:
+// a skip-list key, the Live label or skipLabelFailure.
+func (p *StandardLoggingPayload) countSkippedWithTokens(label string, u *Usage, why string) {
+	skippedWithTokens.WithLabelValues(label).Inc()
+	var prompt, completion int64
+	if u != nil {
+		prompt, completion = u.PromptTokens, u.CompletionTokens
+	}
+	slog.Warn("litellm: skipped a record that carries tokens; "+why+" (hardcount_litellm_skipped_with_tokens_total)",
+		"call_type", p.CallType, "route", p.route(), "model", p.Model,
+		"prompt_tokens", prompt, "completion_tokens", completion, "response_cost", p.ResponseCost, "litellm_id", p.ID)
 }
 
 // keyPrefix is what every event key of the record starts with, before

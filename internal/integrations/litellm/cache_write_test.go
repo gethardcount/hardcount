@@ -285,25 +285,38 @@ func TestMapPayload_CacheHitSkipped(t *testing.T) {
 
 // A failed call is skipped because LiteLLM says it failed, not because its
 // token counts happen to be zero, and before the user check, so a failed
-// call with no user is skipped, not refused.
+// call with no user is skipped, not refused. One that carries tokens or a
+// cost, as a stream cut off part-way does, is counted under
+// skipped_with_tokens{call_type="failure"}; one with neither is not.
 // Mutation-verify: remove the status check → the token-carrying failure
-// bills 2 events; move it after the user check → ErrMissingUser.
+// bills 2 events; move it after the user check → ErrMissingUser; drop the
+// count → the counter does not move.
 func TestMapPayload_FailureSkipped(t *testing.T) {
+	counter := func() float64 { return promtest.ToFloat64(skippedWithTokens.WithLabelValues(skipLabelFailure)) }
 	p := mockAnthropicRecord(t, "failure")
 	if p.Status != "failure" {
 		t.Fatalf("fixture status = %q", p.Status)
 	}
+	before := counter()
 	m, err := MapPayload(p)
-	if err != nil || len(m.Events) != 0 || m.Skip != SkipFailure {
-		t.Fatalf("failure record: %d events, skip %q, err %v; want none and SkipFailure", len(m.Events), m.Skip, err)
+	if err != nil || len(m.Events) != 0 || m.Skip != SkipFailure || counter() != before {
+		t.Fatalf("failure record: %d events, skip %q, err %v, counter moved %v; want none, SkipFailure, no move", len(m.Events), m.Skip, err, counter()-before)
 	}
 
 	withTokens := p
 	withTokens.Status = "FAILURE"
 	withTokens.PromptTokens, withTokens.CompletionTokens = 1000, 500
 	withTokens.Metadata = nil
-	if m, err := MapPayload(withTokens); err != nil || len(m.Events) != 0 || m.Skip != SkipFailure {
-		t.Fatalf("failure carrying 1000/500 tokens: %d events, skip %q, err %v; want none", len(m.Events), m.Skip, err)
+	before = counter()
+	if m, err := MapPayload(withTokens); err != nil || len(m.Events) != 0 || m.Skip != SkipFailure || counter()-before != 1 {
+		t.Fatalf("failure carrying 1000/500 tokens: %d events, skip %q, err %v, counter moved %v; want none and 1", len(m.Events), m.Skip, err, counter()-before)
+	}
+
+	withCost := p
+	withCost.ResponseCost = 0.000006
+	before = counter()
+	if m, err := MapPayload(withCost); err != nil || m.Skip != SkipFailure || counter()-before != 1 {
+		t.Fatalf("failure with a cost and no tokens: skip %q, err %v, counter moved %v; want SkipFailure and 1", m.Skip, err, counter()-before)
 	}
 
 	anon := withTokens
