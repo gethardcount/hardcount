@@ -21,7 +21,7 @@ original text.
 
 **Before upgrading:**
 
-- **Migration 00308 stops the upgrade while an active subscription's `next_billing_at` is not its period end.** Only a row changed by hand can be one. On v0.14.0, run the [upgrade notes' query](docs/upgrades.md#migration-00308-a-subscription-is-due-at-its-period-end) and do its step for each row. (PRLINK)
+- **Migration 00308 stops the upgrade while an active subscription's `next_billing_at` is not its period end.** Only a row changed by hand can be one. On v0.14.0, run the [upgrade notes' query](docs/upgrades.md#migration-00308-a-subscription-is-due-at-its-period-end) and do its step for each row. ([#2082](https://github.com/gethardcount/hardcount/pull/2082))
 
 ### Changed
 
@@ -31,7 +31,7 @@ original text.
 
 - **Breaking for API callers: `GET /v1/subscriptions/{id}/timeline` is removed.** No integration-API route replaces it. The same rows, without worded lines and newest first, are on the dashboard's `GET /v1/audit-log` with `resource_type=subscription` and `resource_id`. ([#2081](https://github.com/gethardcount/hardcount/pull/2081))
 
-- **Breaking for API callers: `next_billing_at` leaves the subscription API, the `subscription.created` and `subscription.canceled` payloads, the subscriptions CSV export and the list's `sort` keys; `current_billing_period_end`, already in each, is the same instant.** Sort with `sort=current_billing_period_end`; `sort=next_billing_at` is a `422`. (PRLINK)
+- **Breaking for API callers: `next_billing_at` leaves the subscription API, the `subscription.created` and `subscription.canceled` payloads, the subscriptions CSV export and the list's `sort` keys; `current_billing_period_end`, already in each, is the same instant.** Sort with `sort=current_billing_period_end`; `sort=next_billing_at` is a `422`. ([#2082](https://github.com/gethardcount/hardcount/pull/2082))
 - **Breaking for API callers: a draft credit note in the API.** None has existed since v0.13.0 (migration 00281), which made every note issued when it is made. `GET /v1/credit-notes/stats` no longer returns `draft_count`, `status=draft` on `GET /v1/credit-notes` answers `422`, and a credit note's `status` is `issued` or `voided`. ([#2076](https://github.com/gethardcount/hardcount/pull/2076))
 
 ### Fixed
