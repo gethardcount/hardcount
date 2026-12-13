@@ -25,6 +25,7 @@ original text.
 
 ### Changed
 
+- **Recording usage, starting or moving a plan, each period close and the usage view no longer read every subscription to find one customer's.** The upgrade builds an index on `customer_id` (migration 00310) without blocking writes; nothing to do. ([#2087](https://github.com/gethardcount/hardcount/pull/2087))
 - **The Audit log page labels a subscription row only an earlier release wrote "Recorded in an earlier release",** such as a scheduled cancel, a spend threshold or a failed proration. Opening the row shows its facts. ([#2078](https://github.com/gethardcount/hardcount/pull/2078))
 
 ### Removed
