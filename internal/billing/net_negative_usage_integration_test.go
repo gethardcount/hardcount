@@ -7,7 +7,7 @@ package billing_test
 // made at all. Now the bucket bills 0, the rest of the invoice is built, and
 // one subscription.net_negative_usage audit row on the decision's own
 // transaction names each meter and its amount below zero. The rows are read
-// the way the subscription's activity timeline reads them.
+// through the audit query, as the Audit log page reads them.
 
 import (
 	"context"
@@ -24,7 +24,7 @@ import (
 )
 
 // netNegativeNotes returns the subscription.net_negative_usage rows of one
-// subscription, through the audit query its activity timeline uses.
+// subscription, through the audit query.
 func netNegativeNotes(t *testing.T, ctx context.Context, logger *audit.Logger, tenantID, subID string) []domain.AuditEntry {
 	t.Helper()
 	entries, _, err := logger.Query(ctx, tenantID, audit.QueryFilter{

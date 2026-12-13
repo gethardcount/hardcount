@@ -824,9 +824,8 @@ export interface TimelineEvent {
   // timestamp keys collided once same-instant rows existed (ADR-104).
   id?: string
   timestamp: string
-  // 'audit' is emitted by the subscription timeline (T0-18); the invoice
-  // timeline names its own sources. Kept as a string so the renderer can
-  // default-case unknown sources rather than hiding them.
+  // The invoice timeline names its sources. Kept as a string so the
+  // renderer can default-case unknown sources rather than hiding them.
   source: string
   event_type: string
   status: string

@@ -38,8 +38,8 @@ import (
 //
 // The live balance counts the bucket as 0 without a warning.
 //
-// The row shows on the subscription's activity timeline with each meter, its
-// amount below zero and the window it was priced over. A correction larger
+// The row shows on the Audit log page; its facts name each meter, its amount
+// below zero and the window it was priced over. A correction larger
 // than the window's usage usually means an earlier invoice billed the usage
 // it corrects, so that invoice may need a credit note.
 //
@@ -115,8 +115,8 @@ func (e *Engine) noteNetNegativeTx(ctx context.Context, tx *sql.Tx, sub domain.S
 			"to":         n[id].to.UTC().Format(time.RFC3339Nano),
 		}
 		if n[id].name != "" {
-			// Store the meter's name as it is now: the activity timeline
-			// shows a meter by its name, never its key (ADR-128 rule 5).
+			// Store the meter's name as it is now: a reader of the row sees
+			// the meter by its name, never its key (ADR-128 rule 5).
 			m["meter_name"] = n[id].name
 		}
 		meters = append(meters, m)

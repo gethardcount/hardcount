@@ -88,9 +88,8 @@ they take no `limit` or `offset`: a request that sends one is refused with
 - `GET /v1/usage-events/held` lists the 200 external customers whose held
   usage arrived last. `total_customers` and `total_rows` count all of it.
   Release or discard held usage to see the rest.
-- `GET /v1/subscriptions/{id}/timeline` and
-  `GET /v1/invoices/{id}/payment-timeline` can leave rows out. They then
-  answer `truncated: true`.
+- `GET /v1/invoices/{id}/payment-timeline` can leave rows out. It then
+  answers `truncated: true`.
 - `GET /v1/webhook_events/{id}/deliveries`, `GET /v1/members`,
   `GET /v1/credits/balance/{customer_id}`,
   `GET /v1/credits/grants/{customer_id}` and `GET /v1/usage/unpriced`

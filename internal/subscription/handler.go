@@ -5,19 +5,15 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/gethardcount/hardcount/internal/api/respond"
-	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
-	"github.com/gethardcount/hardcount/internal/platform/activity"
-	"github.com/gethardcount/hardcount/internal/platform/timeline"
 )
 
 // PlanReader reads a plan: a move checks its status and currency.
@@ -34,24 +30,14 @@ type TenantLocator interface {
 	TenantLocation(ctx context.Context, tenantID string) (*time.Location, error)
 }
 
-// auditRecorder reads a subscription's audit rows for its timeline.
-// *audit.Logger satisfies it.
-type auditRecorder interface {
-	Query(ctx context.Context, tenantID string, filter audit.QueryFilter) ([]domain.AuditEntry, int, error)
-}
-
 type Handler struct {
-	svc         *Service
-	tzLocator   TenantLocator
-	auditLogger auditRecorder
+	svc       *Service
+	tzLocator TenantLocator
 }
 
 func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
 }
-
-// SetAuditLogger wires the audit reader the timeline reads.
-func (h *Handler) SetAuditLogger(l auditRecorder) { h.auditLogger = l }
 
 // SetTenantLocator wires the tenant-billing-timezone resolver (the billing
 // engine), the zone a subscription's period is shown in. When unset, UTC.
@@ -101,7 +87,6 @@ func (h *Handler) Routes() chi.Router {
 	r.Get("/{id}", h.get)
 	r.Post("/{id}/retry-billing", h.retryBilling)
 
-	r.Get("/{id}/timeline", h.activityTimeline)
 	return r
 }
 
@@ -268,151 +253,5 @@ func (h *Handler) retryBilling(w http.ResponseWriter, r *http.Request) {
 		"subscription":       res.Subscription,
 		"invoices_generated": res.InvoicesGenerated,
 		"still_due":          res.StillDue,
-	})
-}
-
-// --- Activity timeline ---
-//
-// GET /{id}/timeline lists everything that happened to one subscription,
-// earliest first, so a support person can answer "why was this canceled?".
-// It reads the subscription's audit_log rows: every lifecycle change
-// (create, cancel, plan changes) is already recorded there, with its actor,
-// time and metadata. audit.Logger.Query reads them in a tenant-scoped
-// transaction, so row-level security applies.
-
-// TimelineEvent is the wire shape the SPA's timeline component consumes.
-// Kept structurally compatible with the invoice payment-timeline event
-// so the React renderer can handle both without branching logic.
-type TimelineEvent struct {
-	Timestamp   string `json:"timestamp"`
-	Source      string `json:"source"`
-	EventType   string `json:"event_type"`
-	Status      string `json:"status"`
-	Description string `json:"description"`
-	// sortAt is the row's created_at at full precision, the ordering axis,
-	// never serialized. The serialized Timestamp truncates to seconds, so
-	// sorting it could invert a same-second pair.
-	sortAt time.Time
-	// Detail renders as a sub-line beneath the description (mirrors
-	// invoice timeline's same-named field): the line's meta, such as
-	// "Scheduled cancellation" or "After 2 failed tries".
-	Detail string `json:"detail,omitempty"`
-	// DetailTimestamp ships the RFC3339 timestamp that the detail
-	// prefix refers to (e.g. "On" → the cancel's date). When set,
-	// the frontend formats it in tenant TZ via formatDateTime so the
-	// sub-line stays consistent with the main row timestamp. Pre-fix
-	// the backend formatted the timestamp inline in UTC, producing
-	// rows that mixed the operator's TZ (main row) with UTC (sub-line)
-	// — confusing on first read.
-	DetailTimestamp string `json:"detail_timestamp,omitempty"`
-	ActorType       string `json:"actor_type,omitempty"`
-	ActorName       string `json:"actor_name,omitempty"`
-	ActorID         string `json:"actor_id,omitempty"`
-	// Error is the activity line's Problem: what went wrong on a failure
-	// row, what it means on a warning row.
-	Error string `json:"error,omitempty"`
-	// Line is the row's activity line: the title, problem, meta line and
-	// tone the backend words for it (ADR-128). Its id is the audit row's, and
-	// its actor comes from that row. fillFromLine fills Description, Detail,
-	// DetailTimestamp, Error and Status from it, so a client that reads only
-	// those older fields shows the same words.
-	Line activity.Line `json:"line"`
-}
-
-// fillFromLine sets the line's id, actor and time, then copies its words
-// into the older fields:
-//   - Title into Description;
-//   - Detail, the meta line before the actor, into Detail and
-//     DetailTimestamp (legacyDetail). The dashboard shows the actor from
-//     actor_name;
-//   - Problem into Error;
-//   - Tone into Status (legacyStatus).
-func (e *TimelineEvent) fillFromLine(id string, actor *activity.Actor) {
-	e.Line.ID = id
-	e.Line.Actor = actor
-	e.Line = activity.Stamp(e.Line, e.sortAt)
-	e.Description = e.Line.Title
-	e.Detail, e.DetailTimestamp = legacyDetail(e.Line)
-	e.Error = e.Line.Problem
-	e.Status = legacyStatus(e.Line.Tone)
-}
-
-func (h *Handler) activityTimeline(w http.ResponseWriter, r *http.Request) {
-	tenantID := auth.TenantID(r.Context())
-	id := chi.URLParam(r, "id")
-
-	// Verify the subscription exists + belongs to this tenant before
-	// leaking a 200 with empty events — otherwise a bad id returns the
-	// same shape as a real sub that just has no audit yet.
-	if _, err := h.svc.Get(r.Context(), tenantID, id); err != nil {
-		if errors.Is(err, errs.ErrNotFound) {
-			respond.NotFound(w, r, "subscription")
-			return
-		}
-		respond.InternalError(w, r)
-		return
-	}
-	events := []TimelineEvent{}
-	truncated := false
-
-	if h.auditLogger != nil {
-		// Read the newest 100 audit rows of this subscription. A subscription
-		// rarely has more than a few dozen. Query also returns the total
-		// count, so truncated is set when there are more. The query is newest
-		// first, so a longer history loses its earliest rows, the create
-		// first, and the response says so.
-		//
-		// The filter is pinned to this one subscription (ResourceType and
-		// ResourceID). The timeline is a view of one subscription under
-		// PermSubscriptionRead, not a general audit reader. Reading across
-		// resources stays behind the audit-log route's stricter permission.
-		// The TestActivityTimeline_ tests pin this scope and the error and
-		// truncation behavior.
-		entries, total, err := h.auditLogger.Query(r.Context(), tenantID, audit.QueryFilter{
-			ResourceType: "subscription",
-			ResourceID:   id,
-			Limit:        100,
-		})
-		if err == nil {
-			truncated = total > len(entries)
-			for _, e := range entries {
-				line := describeSubscriptionAction(e.Action, e.Metadata)
-				ev := TimelineEvent{
-					Timestamp: e.CreatedAt.UTC().Format(time.RFC3339),
-					Source:    "audit",
-					EventType: e.Action,
-					ActorType: e.ActorType,
-					ActorName: e.ActorName,
-					ActorID:   e.ActorID,
-					sortAt:    e.CreatedAt,
-					Line:      line,
-				}
-				ev.fillFromLine(e.ID, activity.ActorFromAudit(e.ActorType, e.ActorName))
-				events = append(events, ev)
-			}
-		} else {
-			// Answer 500 when the audit query fails. Audit rows are the
-			// timeline's only source, so an empty 200 would look like a
-			// subscription with no history.
-			slog.ErrorContext(r.Context(), "subscription timeline: audit query",
-				"subscription_id", id, "error", err)
-			respond.InternalError(w, r)
-			return
-		}
-	}
-
-	// Ascending order: CS reps read a timeline top-down, earliest first.
-	// Rows at one instant keep write order: the audit query is newest
-	// first, so the list is reversed before the stable sort.
-	slices.Reverse(events)
-	timeline.SortStable(events,
-		func(e TimelineEvent) time.Time { return e.sortAt },
-		func(a, b TimelineEvent) bool { return false })
-
-	respond.JSON(w, r, http.StatusOK, map[string]any{
-		"events": events,
-		// True when the sub has more audit rows than the 100 fetched —
-		// the timeline then starts mid-history (earliest events dropped).
-		"truncated": truncated,
 	})
 }

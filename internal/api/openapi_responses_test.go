@@ -92,7 +92,6 @@ var responseTypes = map[string][]any{
 	"StripeConnection":            {domain.StripeProviderCredentials{}},
 	"Subscription":                {domain.Subscription{}},
 	"CustomerPlanChange":          {subscription.PlanChange{}},
-	"SubscriptionTimelineEvent":   {subscription.TimelineEvent{}},
 	"Tenant":                      {domain.Tenant{}},
 	"TenantSettings":              {tenant.SettingsResponse{}},
 	"TopupRefundPreview":          {domain.TopupRefundPreview{}},
@@ -144,7 +143,6 @@ var literalFieldTypes = map[string]any{
 	"GET /v1/members 200.members":                                dashmembers.MemberView{},
 	"GET /v1/members 200.invitations":                            dashmembers.InvitationView{},
 	"GET /v1/settings/stripe 200.data":                           domain.StripeProviderCredentials{},
-	"GET /v1/subscriptions/{id}/timeline 200.events":             subscription.TimelineEvent{},
 	"GET /v1/usage-events/held 200.data":                         usage.HeldUsageGroup{},
 	"POST /v1/subscriptions/{id}/retry-billing 200.subscription": domain.Subscription{},
 }
@@ -178,7 +176,6 @@ var inlineNotChecked = map[string]string{
 	"DELETE /v1/webhook-endpoints/endpoints/{id} 200":         mapLiteral,
 	"POST /v1/webhooks/stripe/{endpoint_id} 200":              mapLiteral,
 	"POST /v1/subscriptions/{id}/retry-billing 200":           mapLiteral,
-	"GET /v1/subscriptions/{id}/timeline 200":                 mapLiteral,
 	"GET /v1/usage-events/held 200":                           mapLiteral,
 	"POST /v1/usage-events/held/discard 200":                  mapLiteral,
 	"POST /v1/invoices/{id}/send 200":                         mapLiteral,

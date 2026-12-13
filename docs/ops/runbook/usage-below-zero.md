@@ -6,9 +6,10 @@ for the period is below zero. Back to the [runbook index](index.md).
 
 ## Symptom
 
-- The **Audit log** page shows **Usage below zero billed as zero**. The
-  subscription's timeline (`GET /v1/subscriptions/{id}/timeline`) has the
-  same line, with each meter and its amount, for example `api_calls -50`.
+- The **Audit log** page shows **Usage below zero billed as zero**. Opening
+  the row shows its **Meters**: each meter's event name, its quantity below
+  zero and its window, for example `"event_name":"api_calls"` with
+  `"quantity":"-50"`.
 - Or the server logs a WARN `cycle: usage below zero after corrections —
   billed as 0` with `meter`, `quantity` and `subscription_id`. The prefix is
   `cycle` or `cancel`.

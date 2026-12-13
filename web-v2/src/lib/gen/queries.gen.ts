@@ -106,7 +106,6 @@ import type {
   GetInvitation200,
   GetInvoiceUnusedCreditParams,
   GetPublicCostDashboard200,
-  GetSubscriptionTimeline200,
   GetWebhookEndpointStats200,
   GetWebhookEndpointStatsParams,
   GetWhoami200,
@@ -6210,110 +6209,6 @@ export function useGetSubscription<TData = Awaited<ReturnType<typeof getSubscrip
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetSubscriptionQueryOptions(id,options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-
-export const getGetSubscriptionTimelineUrl = (id: string,) => {
-
-
-
-
-  return `/v1/subscriptions/${id}/timeline`
-}
-
-/**
- * Returns the subscription's history from the audit log as
- * display-ready rows, oldest first by `timestamp`. It holds at most
- * the 100 most recent entries. `truncated` is true when older entries were left out.
- * @summary Get a subscription's activity timeline
- */
-export const getSubscriptionTimeline = async (id: string, options?: RequestInit): Promise<GetSubscriptionTimeline200> => {
-
-  return orvalClient<GetSubscriptionTimeline200>(getGetSubscriptionTimelineUrl(id),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getGetSubscriptionTimelineQueryKey = (id: string,) => {
-    return [
-    `/v1/subscriptions/${id}/timeline`
-    ] as const;
-    }
-
-
-export const getGetSubscriptionTimelineQueryOptions = <TData = Awaited<ReturnType<typeof getSubscriptionTimeline>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubscriptionTimeline>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getGetSubscriptionTimelineQueryKey(id);
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getSubscriptionTimeline>>> = () => getSubscriptionTimeline(id, requestOptions);
-
-
-
-
-
-   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getSubscriptionTimeline>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type GetSubscriptionTimelineQueryResult = NonNullable<Awaited<ReturnType<typeof getSubscriptionTimeline>>>
-export type GetSubscriptionTimelineQueryError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse
-
-
-export function useGetSubscriptionTimeline<TData = Awaited<ReturnType<typeof getSubscriptionTimeline>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(
- id: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubscriptionTimeline>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getSubscriptionTimeline>>,
-          TError,
-          Awaited<ReturnType<typeof getSubscriptionTimeline>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetSubscriptionTimeline<TData = Awaited<ReturnType<typeof getSubscriptionTimeline>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(
- id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubscriptionTimeline>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getSubscriptionTimeline>>,
-          TError,
-          Awaited<ReturnType<typeof getSubscriptionTimeline>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetSubscriptionTimeline<TData = Awaited<ReturnType<typeof getSubscriptionTimeline>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(
- id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubscriptionTimeline>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary Get a subscription's activity timeline
- */
-
-export function useGetSubscriptionTimeline<TData = Awaited<ReturnType<typeof getSubscriptionTimeline>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(
- id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubscriptionTimeline>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getGetSubscriptionTimelineQueryOptions(id,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
