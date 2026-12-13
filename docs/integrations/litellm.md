@@ -523,8 +523,9 @@ Hardcount, what LiteLLM can lose, and the answers it gets.
 
 ## What lands in Hardcount
 
-Each AI call becomes up to five usage events on the `tokens` meter. The
-`token_type` label tells them apart, and no token is counted twice.
+Each AI call becomes one usage event for each kind of token it has, on the
+`tokens` meter. The `token_type` label tells them apart, and no token is
+counted twice.
 LiteLLM's `prompt_tokens` already includes the tokens read from and written
 to the cache, so Hardcount takes those out of `input`.
 
@@ -534,6 +535,8 @@ to the cache, so Hardcount takes those out of `input`.
 | `cache_read` | `prompt_tokens_details.cached_tokens` or `cache_read_input_tokens`, if any | `<call>:cache_read` |
 | `cache_write_5m` | cache writes with the 5-minute lifetime, if any | `<call>:cache_write_5m` |
 | `cache_write_1h` | cache writes with the 1-hour lifetime, if any | `<call>:cache_write_1h` |
+| `cache_write_30m` | OpenAI cache writes with the 30-minute lifetime, if any | `<call>:write_30m` |
+| `cache_write_12h` | OpenAI cache writes with the 12-hour lifetime, if any | `<call>:write_12h` |
 | `output` | `usage.completion_tokens` | `<call>:output` |
 
 The idempotency key is a unique ID for each event. If LiteLLM sends the same
@@ -565,12 +568,15 @@ Each event also carries these labels (dimensions):
   prefix included. It has no price until you add one, and is logged as a
   warning
   ([how to price it](../ai-pricing.md#price-a-claude-model-hardcount-does-not-know)).
-  An OpenAI or embedding name matches the longest known model it starts
-  with, followed by a dash. So `gpt-4o-audio-preview` and
-  `gpt-4o-2024-05-13` are priced as `gpt-4o`, although OpenAI lists other
-  prices for them (audio tokens, an older snapshot). To charge such a name
-  its own rate, add a price that names its `model_raw`
+  An OpenAI or embedding name matches the same way: the model's id, or the
+  id with a date or version ending (`-2025-08-07`, `-0125`, `-v2`). So
+  `gpt-4o-2024-05-13` is priced as `gpt-4o`, although OpenAI lists another
+  price for that older snapshot; to charge it its own rate, add a price
+  that names its `model_raw`
   ([how](../ai-pricing.md#price-one-platforms-model-name-differently)).
+  Any other OpenAI name, such as `gpt-5-pro`, `gpt-5.5-cyber` or an
+  Azure deployment named `gpt-4o-eu`, keeps its own name and has no price
+  until you add one.
 - `model_raw`: the model name exactly as LiteLLM sent it. The name
   depends on the route. On the proxy's own routes, such as
   `/v1/chat/completions`, `/v1/messages` and `/v1/responses`, it is the
@@ -579,11 +585,14 @@ Each event also carries these labels (dimensions):
   `/anthropic/v1/messages`, it is the name the client sent, with no
   prefix, such as `claude-sonnet-4-5-20250929`. A price on `model_raw` must name each form
   your traffic shows.
-- `context_tier`, on Claude Haiku 5.5 events only: `prompt_up_to_100k` or
-  `prompt_over_100k`. Haiku 5.5 has a higher price when the prompt (input,
-  cache reads and cache writes) is over 100,000 tokens. Provider costs have
-  no `context_tier`, so one Haiku 5.5 cost covers both prices
-  ([see your margin](../ai-pricing.md#see-your-margin)).
+- `context_tier`, on the events of a model with a higher price for long
+  prompts: `prompt_up_to_100k` or `prompt_over_100k` on Claude Haiku 5.5,
+  `prompt_up_to_272k` or `prompt_over_272k` on the OpenAI models with
+  long-context prices (the GPT-6 and GPT-5.6 models, GPT-5.5, GPT-5.4 and
+  their Pro models). The prompt counts input, cache reads and cache writes.
+  For OpenAI it is `prompt_tokens`, the count LiteLLM's own cost compares
+  with 272,000. Provider costs have no `context_tier`, so one cost covers
+  both prices ([see your margin](../ai-pricing.md#see-your-margin)).
 - `provider`: the provider, from LiteLLM's `custom_llm_provider`.
 - `team_id`, when the call has one in `metadata`.
 - `request_tags`, when the call has them in `metadata`: the tags, sorted
@@ -593,23 +602,27 @@ Hardcount keeps the call ID only in the idempotency keys (`<call>`, above).
 LiteLLM's `response_cost` and the call's other metadata
 are not stored ([what cost is saved](#things-to-know)).
 
-**Cache writes** (Anthropic prompt caching) cost more than input: 1.25
-times for the 5-minute lifetime and 2 times for the 1-hour one. LiteLLM
-1.83.9 reports how many write tokens used each lifetime, under
+**Cache writes** cost more than input. On Anthropic: 1.25 times for the
+5-minute lifetime and 2 times for the 1-hour one. On OpenAI's GPT-5.6 and
+later: 1.25 times for the 30-minute lifetime and 2.5 times for the
+12-hour one. LiteLLM reports how many write tokens used each lifetime,
+under
 `metadata.usage_object.prompt_tokens_details.cache_creation_token_details`,
 and Hardcount bills each lifetime as its own `token_type`. The
-`ai_models` recipe prices both. If you set your own prices, add a
-`cache_write_5m` and a `cache_write_1h` price for each model, or those
-tokens are billed at $0 and show as usage with no price.
+`ai_models` recipe prices them. If you set your own prices, add a price
+for each lifetime of each model, or those tokens are billed at $0 and show
+as usage with no price.
 
 If a record has cache writes but no usable split, Hardcount bills them as
 `input`, below what the provider charges, and counts the call in
 `hardcount_litellm_cache_write_unsplit_total`.
 
-For the cost side (your margin), a call with only 5-minute writes takes
-LiteLLM's own cost figures. A call with 1-hour writes takes its input and
-write costs from your [provider cost rates](../ai-pricing.md#see-your-margin) instead:
-LiteLLM 1.83.9's figures do not price the 1-hour writes correctly.
+For the cost side (your margin), a call with writes of one lifetime takes
+LiteLLM's own cost figures. A call with 1-hour writes, or with writes of
+two lifetimes, takes its input and write costs from your
+[provider cost rates](../ai-pricing.md#see-your-margin) instead:
+LiteLLM 1.83.9's figures do not price the 1-hour writes correctly, and
+LiteLLM gives one figure for all of a call's writes.
 
 Hardcount builds from before this split saved a call's cache writes inside
 one `input` event. If LiteLLM sends again a call that such a build saved
@@ -624,6 +637,11 @@ which carries no split. Its cache writes bill as `input` and count in
 `/v1/responses` call to a Claude model when the proxy has a `post_call`
 guardrail. LiteLLM's record then has a cache-write cost but no cache-write
 count, and the call counts under `reason="no_count"`.
+
+OpenAI's split arrives only from LiteLLM 1.111.0, on a `/v1/responses`
+call. With LiteLLM 1.83.9, or on a `/v1/chat/completions` call, OpenAI's
+cache writes have no split: they bill as `input`, and count in
+`hardcount_litellm_cache_write_unsplit_total` when the record counts them.
 
 **Calls that bill nothing.** A call LiteLLM answered from its own response
 cache (`cache_hit` `true`) is skipped: the provider charged nothing for it.

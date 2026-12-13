@@ -209,8 +209,8 @@ func TestPreview_ListsTheCatalog(t *testing.T) {
 	if err := json.Unmarshal(raw.Objects["plans"], &plans); err != nil {
 		t.Fatal(err)
 	}
-	if len(plans) != 1 || len(plans[0].Prices) != 216 || plans[0].Prices[0].Meter != "tokens" {
-		t.Errorf("preview plans = %.200s, want one plan with the 216 token prices", raw.Objects["plans"])
+	if len(plans) != 1 || len(plans[0].Prices) != 359 || plans[0].Prices[0].Meter != "tokens" {
+		t.Errorf("preview plans = %.200s, want one plan with the 359 token prices", raw.Objects["plans"])
 	}
 }
 

@@ -134,8 +134,9 @@ type StandardLoggingPayload struct {
 // Usage is LiteLLM's token-count subset (OpenAI-compatible shape).
 //
 // Prompt-cache fields (ADR-044 cache roles): LiteLLM normalizes every
-// provider's cache accounting into this OpenAI-compatible shape. Two facts the
-// mapper relies on, checked against LiteLLM 1.83.9:
+// provider's cache accounting into this OpenAI-compatible shape. What the
+// mapper relies on, checked against LiteLLM 1.83.9 and, for OpenAI's
+// writes, 1.111.0:
 //   - prompt_tokens INCLUDES cached (read) tokens, so the uncached input is
 //     prompt_tokens − prompt_tokens_details.cached_tokens (additive-disjoint).
 //   - cache_creation (write) tokens are ALSO in prompt_tokens for Anthropic
@@ -144,13 +145,20 @@ type StandardLoggingPayload struct {
 //     split (ephemeral_5m_input_tokens, ephemeral_1h_input_tokens), copied
 //     from Anthropic's usage.cache_creation. The mapper splits them off the
 //     input into cache_write_5m and cache_write_1h (see cacheWriteSplit).
+//   - OpenAI counts its cache writes inside prompt_tokens too. From LiteLLM
+//     1.111.0 a Responses API record carries them as cache_write_tokens,
+//     split into ephemeral_30m_input_tokens and ephemeral_12h_input_tokens
+//     (responses/utils.py, from OpenAI's ttl_30m_tokens and ttl_12h_tokens).
+//     They become cache_write_30m and cache_write_12h. LiteLLM 1.83.9 and a
+//     Chat Completions record have no split.
 type Usage struct {
 	PromptTokens     int64 `json:"prompt_tokens"`
 	CompletionTokens int64 `json:"completion_tokens"`
 	TotalTokens      int64 `json:"total_tokens"`
 
-	// PromptTokensDetails carries the OpenAI-shape cache-read count, and for
-	// Anthropic the cache-write count and its 5m/1h split.
+	// PromptTokensDetails carries the cache-read count, the cache-write count
+	// and its split by lifetime: 5m and 1h for Anthropic, 30m and 12h for
+	// OpenAI.
 	PromptTokensDetails *PromptTokensDetails `json:"prompt_tokens_details,omitempty"`
 
 	// CacheReadInputTokens / CacheCreationInputTokens are Anthropic's top-level
@@ -206,25 +214,49 @@ type PromptTokensDetails struct {
 	// hit / read). prompt_tokens already includes these.
 	CachedTokens int64 `json:"cached_tokens,omitempty"`
 	// CacheCreationTokens is the subset of prompt_tokens written to the
-	// provider's prompt cache (Anthropic). Mirrors cache_creation_input_tokens.
+	// provider's prompt cache. Mirrors cache_creation_input_tokens.
 	CacheCreationTokens int64 `json:"cache_creation_tokens,omitempty"`
+	// CacheWriteTokens is the same count under OpenAI's name, which LiteLLM
+	// 1.111.0 keeps in step with cache_creation_tokens.
+	CacheWriteTokens int64 `json:"cache_write_tokens,omitempty"`
 	// CacheCreationTokenDetails splits CacheCreationTokens by cache lifetime.
 	CacheCreationTokenDetails *CacheCreationTokenDetails `json:"cache_creation_token_details,omitempty"`
 }
 
-// CacheCreationTokenDetails is LiteLLM's copy of Anthropic's
-// usage.cache_creation: the cache-write tokens by lifetime. Each is null
-// when Anthropic did not send it.
+// CacheCreationTokenDetails is the cache-write tokens by lifetime:
+// Anthropic's 5m and 1h, OpenAI's 30m and 12h. Each is null when the
+// provider did not send it.
 type CacheCreationTokenDetails struct {
-	Ephemeral5mInputTokens *int64 `json:"ephemeral_5m_input_tokens,omitempty"`
-	Ephemeral1hInputTokens *int64 `json:"ephemeral_1h_input_tokens,omitempty"`
+	Ephemeral5mInputTokens  *int64 `json:"ephemeral_5m_input_tokens,omitempty"`
+	Ephemeral1hInputTokens  *int64 `json:"ephemeral_1h_input_tokens,omitempty"`
+	Ephemeral30mInputTokens *int64 `json:"ephemeral_30m_input_tokens,omitempty"`
+	Ephemeral12hInputTokens *int64 `json:"ephemeral_12h_input_tokens,omitempty"`
+}
+
+// lifetimeCount is one lifetime's write count and the token type its
+// writes become.
+type lifetimeCount struct {
+	tokenType string
+	n         *int64
+}
+
+// lifetimes returns each lifetime's count, in the order the mapper emits
+// the writes.
+func (d *CacheCreationTokenDetails) lifetimes() []lifetimeCount {
+	return []lifetimeCount{
+		{TokenTypeCacheWrite5m, d.Ephemeral5mInputTokens},
+		{TokenTypeCacheWrite1h, d.Ephemeral1hInputTokens},
+		{TokenTypeCacheWrite30m, d.Ephemeral30mInputTokens},
+		{TokenTypeCacheWrite12h, d.Ephemeral12hInputTokens},
+	}
 }
 
 // Reasons a call's cache writes could not be split by lifetime. The mapper
 // then bills them as input, as before the split existed, and counts the
 // reason on hardcount_litellm_cache_write_unsplit_total.
 const (
-	// UnsplitNoSplit: the record has cache-write tokens but no 5m/1h split.
+	// UnsplitNoSplit: the record has cache-write tokens but no split by
+	// lifetime.
 	UnsplitNoSplit = "no_split"
 	// UnsplitSumMismatch: the split does not add up to the cache-write count.
 	UnsplitSumMismatch = "sum_mismatch"
@@ -238,12 +270,12 @@ const (
 	UnsplitNoCount = "no_count"
 )
 
-// cacheWriteTokens is the cache-write count: the larger of the two places
+// cacheWriteTokens is the cache-write count: the largest of the places
 // LiteLLM reports it.
 func (u *Usage) cacheWriteTokens() int64 {
 	w := u.CacheCreationInputTokens
-	if u.PromptTokensDetails != nil && u.PromptTokensDetails.CacheCreationTokens > w {
-		w = u.PromptTokensDetails.CacheCreationTokens
+	if d := u.PromptTokensDetails; d != nil {
+		w = max(w, d.CacheCreationTokens, d.CacheWriteTokens)
 	}
 	if w < 0 {
 		return 0
@@ -251,39 +283,58 @@ func (u *Usage) cacheWriteTokens() int64 {
 	return w
 }
 
-// cacheWriteSplit returns the call's 5-minute and 1-hour cache-write tokens,
-// or a reason they cannot be split off the input. uncached is prompt_tokens
-// minus the cache reads, which LiteLLM 1.83.9 makes include the writes.
+// cacheWrite is the cache writes of one lifetime: its token type and count.
+type cacheWrite struct {
+	tokenType string
+	tokens    int64
+}
+
+// cacheWriteSplit returns the call's cache writes by lifetime, each above
+// zero, or a reason they cannot be split off the input. uncached is
+// prompt_tokens minus the cache reads, which LiteLLM makes include the
+// writes.
 //
-// It succeeds only when the split is present, neither part is negative, and
-// the parts add up to the cache-write count: a split that does not account
-// for every write token would bill some of them at the wrong price. A call
-// with no cache writes returns 0, 0 and no reason.
-func (u *Usage) cacheWriteSplit(uncached int64) (w5m, w1h int64, reason string) {
+// It succeeds only when a split is present, no part is negative, and the
+// parts add up to the cache-write count: a split that does not account for
+// every write token would bill some of them at the wrong price. A call with
+// no cache writes returns no writes and no reason.
+func (u *Usage) cacheWriteSplit(uncached int64) (writes []cacheWrite, reason string) {
 	total := u.cacheWriteTokens()
 	var d *CacheCreationTokenDetails
 	if u.PromptTokensDetails != nil {
 		d = u.PromptTokensDetails.CacheCreationTokenDetails
 	}
+	var sum int64
+	present, bad := false, false
 	if d != nil {
-		if d.Ephemeral5mInputTokens != nil {
-			w5m = *d.Ephemeral5mInputTokens
-		}
-		if d.Ephemeral1hInputTokens != nil {
-			w1h = *d.Ephemeral1hInputTokens
+		for _, l := range d.lifetimes() {
+			if l.n == nil {
+				continue
+			}
+			present = true
+			// A part below 0 or above what the total leaves is a bad split.
+			// Checking before adding keeps the sum from overflowing.
+			if *l.n < 0 || *l.n > total-sum {
+				bad = true
+				continue
+			}
+			sum += *l.n
+			if *l.n > 0 {
+				writes = append(writes, cacheWrite{l.tokenType, *l.n})
+			}
 		}
 	}
 	switch {
-	case total == 0 && w5m == 0 && w1h == 0:
-		return 0, 0, ""
-	case d == nil || (d.Ephemeral5mInputTokens == nil && d.Ephemeral1hInputTokens == nil):
-		return 0, 0, UnsplitNoSplit
-	case w5m < 0 || w1h < 0 || w5m+w1h != total:
-		return 0, 0, UnsplitSumMismatch
-	case w5m+w1h > uncached:
-		return 0, 0, UnsplitNotInPrompt
+	case total == 0 && sum == 0 && !bad:
+		return nil, ""
+	case !present:
+		return nil, UnsplitNoSplit
+	case bad || sum != total:
+		return nil, UnsplitSumMismatch
+	case sum > uncached:
+		return nil, UnsplitNotInPrompt
 	}
-	return w5m, w1h, ""
+	return writes, ""
 }
 
 // cachedReadTokens returns the cache-read token count, taking the max of the

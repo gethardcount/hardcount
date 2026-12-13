@@ -2,6 +2,7 @@ package litellm
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -160,6 +161,7 @@ func TestMapPayload_CacheWriteFallback(t *testing.T) {
 		usage  Usage
 		reason string
 		want   map[string]int64
+		openai bool // a GPT-5.6 Sol call, not a Claude one
 	}{
 		{
 			name:   "no split",
@@ -186,6 +188,26 @@ func TestMapPayload_CacheWriteFallback(t *testing.T) {
 			want:   map[string]int64{TokenTypeInput: 101000, TokenTypeOutput: 500},
 		},
 		{
+			// Parts that overflow int64 and wrap to the total. Mutation-verify:
+			// add each part unchecked in cacheWriteSplit → two rows of
+			// 9.2e18 tokens.
+			name: "parts that overflow",
+			usage: Usage{PromptTokens: 10, CompletionTokens: 5, CacheCreationInputTokens: 1,
+				PromptTokensDetails: &PromptTokensDetails{CacheCreationTokens: 1, CacheCreationTokenDetails: &CacheCreationTokenDetails{
+					Ephemeral5mInputTokens: i64(math.MaxInt64), Ephemeral1hInputTokens: i64(math.MaxInt64), Ephemeral30mInputTokens: i64(3)}}},
+			reason: UnsplitSumMismatch,
+			want:   map[string]int64{TokenTypeInput: 10, TokenTypeOutput: 5},
+		},
+		{
+			// LiteLLM 1.83.9 and Chat Completions count OpenAI's writes with
+			// no lifetime.
+			name:   "OpenAI writes with no lifetime",
+			usage:  Usage{PromptTokens: 12_000, CompletionTokens: 500, PromptTokensDetails: &PromptTokensDetails{CachedTokens: 4_000, CacheWriteTokens: 7_000}},
+			reason: UnsplitNoSplit,
+			want:   map[string]int64{TokenTypeInput: 8_000, TokenTypeCacheRead: 4_000, TokenTypeOutput: 500},
+			openai: true,
+		},
+		{
 			name: "writes not inside prompt_tokens",
 			usage: Usage{PromptTokens: 19, CompletionTokens: 400, CacheCreationInputTokens: 7277,
 				PromptTokensDetails: &PromptTokensDetails{CacheCreationTokenDetails: &CacheCreationTokenDetails{Ephemeral5mInputTokens: i64(7277), Ephemeral1hInputTokens: i64(0)}}},
@@ -198,7 +220,10 @@ func TestMapPayload_CacheWriteFallback(t *testing.T) {
 			u := tc.usage
 			p := StandardLoggingPayload{ID: "fb-" + strings.ReplaceAll(tc.name, " ", "-"), CallType: "completion", User: "cus_x",
 				Model: "claude-3-5-sonnet-20241022", CustomLLMProvider: "anthropic", Usage: &u}
-			before := promtest.ToFloat64(cacheWriteUnsplit.WithLabelValues("anthropic", tc.reason))
+			if tc.openai {
+				p.Model, p.CustomLLMProvider = "gpt-5.6-sol", "openai"
+			}
+			before := promtest.ToFloat64(cacheWriteUnsplit.WithLabelValues(p.CustomLLMProvider, tc.reason))
 			m, err := MapPayload(p)
 			if err != nil {
 				t.Fatalf("map: %v", err)
@@ -209,8 +234,8 @@ func TestMapPayload_CacheWriteFallback(t *testing.T) {
 			if m.Legacy != nil {
 				t.Fatalf("legacy = %v, want nil: the fallback IS the old mapping", m.Legacy)
 			}
-			if d := promtest.ToFloat64(cacheWriteUnsplit.WithLabelValues("anthropic", tc.reason)) - before; d != 1 {
-				t.Fatalf("hardcount_litellm_cache_write_unsplit_total{anthropic,%s} moved by %v, want 1", tc.reason, d)
+			if d := promtest.ToFloat64(cacheWriteUnsplit.WithLabelValues(p.CustomLLMProvider, tc.reason)) - before; d != 1 {
+				t.Fatalf("hardcount_litellm_cache_write_unsplit_total{%s,%s} moved by %v, want 1", p.CustomLLMProvider, tc.reason, d)
 			}
 		})
 	}
@@ -292,17 +317,23 @@ func TestMapPayload_FailureSkipped(t *testing.T) {
 // (usage.CallInputKey), so it must agree with the keys this mapper writes:
 // every write row maps to the call's input key, no other row does.
 func TestCallInputKey_MatchesMapperKeys(t *testing.T) {
-	m, err := MapPayload(mockAnthropicRecord(t, "cache-write-5m-1h"))
-	if err != nil {
-		t.Fatalf("map: %v", err)
-	}
-	roles := byRole(t, m.Events)
-	inputKey := roles[TokenTypeInput].IdempotencyKey
-	for tt, e := range roles {
-		got, ok := usage.CallInputKey(e.IdempotencyKey)
-		isWrite := tt == TokenTypeCacheWrite5m || tt == TokenTypeCacheWrite1h
-		if ok != isWrite || (isWrite && got != inputKey) {
-			t.Errorf("CallInputKey(%q) = %q, %v; want %q, %v", e.IdempotencyKey, got, ok, inputKey, isWrite)
+	for _, p := range []StandardLoggingPayload{
+		mockAnthropicRecord(t, "cache-write-5m-1h"),
+		openaiCall("resp_1", 12_000, 4_000, ptr(3_000), ptr(4_000), 500),
+	} {
+		m, err := MapPayload(p)
+		if err != nil {
+			t.Fatalf("map: %v", err)
+		}
+		roles := byRole(t, m.Events)
+		inputKey := roles[TokenTypeInput].IdempotencyKey
+		for tt, e := range roles {
+			got, ok := usage.CallInputKey(e.IdempotencyKey)
+			isWrite := tt == TokenTypeCacheWrite5m || tt == TokenTypeCacheWrite1h ||
+				tt == TokenTypeCacheWrite30m || tt == TokenTypeCacheWrite12h
+			if ok != isWrite || (isWrite && got != inputKey) {
+				t.Errorf("CallInputKey(%q) = %q, %v; want %q, %v", e.IdempotencyKey, got, ok, inputKey, isWrite)
+			}
 		}
 	}
 }

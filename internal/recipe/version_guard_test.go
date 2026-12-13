@@ -61,8 +61,13 @@ import (
 // ai_models 1.0.0 on 2026-12-08 replaces anthropic_style 15.0.0 and
 // openai_style 13.0.0: one plan with a block of each provider's prices,
 // their rates unchanged.
+// ai_models 2.0.0 on 2026-12-13: OpenAI's pricing page of that day: the
+// GPT-6 models, long-prompt prices over 272,000 tokens, cache writes on
+// GPT-5.6 and later, two GPT-5.6 rates corrected, and seven models priced
+// as gpt-5 or gpt-5.1 before. A MAJOR bump because an install of 1.0.0 does
+// not get them on re-apply.
 var pinnedCatalog = map[string]string{
-	"ai_models@1.0.0": "347af0314e413ef0cc7847947589c9408dbe2f285a6bb95b18ee5022cca8c219",
+	"ai_models@2.0.0": "aa0291d65d9092df1010c6cb79b66db30ac0c21b41cb8d4152c1bd35670de8b2",
 }
 
 // TestRecipeCatalog_VersionMovesWithContent asserts every embedded recipe's

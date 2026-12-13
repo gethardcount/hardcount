@@ -31,8 +31,9 @@ import (
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
-// recipeTenant is one tenant with the ai_models list's anthropic prices and
-// one customer subscribed to its plan over April 2026, an elapsed period.
+// recipeTenant is one tenant with the ai_models list's prices of some
+// providers and one customer subscribed to its plan over April 2026, an
+// elapsed period.
 type recipeTenant struct {
 	t            *testing.T
 	db           *postgres.DB
@@ -53,6 +54,11 @@ type recipeTenant struct {
 
 func newRecipeTenant(t *testing.T, db *postgres.DB, name string) *recipeTenant {
 	t.Helper()
+	return newRecipeTenantFor(t, db, name, []string{"anthropic"})
+}
+
+func newRecipeTenantFor(t *testing.T, db *postgres.DB, name string, providers []string) *recipeTenant {
+	t.Helper()
 	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleBilling)
 	customerStore := customer.NewPostgresStore(db)
 	pricingStore := pricing.NewPostgresStore(db)
@@ -66,7 +72,7 @@ func newRecipeTenant(t *testing.T, db *postgres.DB, name string) *recipeTenant {
 		t.Fatalf("load recipes: %v", err)
 	}
 	recipeSvc := recipe.NewService(db, recipe.NewPostgresStore(db), registry, pricingSvc, usageStore)
-	if _, err := recipeSvc.Instantiate(ctx, tenantID, "ai_models", nil, recipe.InstantiateOptions{Providers: []string{"anthropic"}}); err != nil {
+	if _, err := recipeSvc.Instantiate(ctx, tenantID, "ai_models", nil, recipe.InstantiateOptions{Providers: providers}); err != nil {
 		t.Fatalf("instantiate ai_models: %v", err)
 	}
 	plans, _, err := pricingStore.ListPlansPage(ctx, tenantID, 100, 0)

@@ -2,6 +2,7 @@ package recipe
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/shopspring/decimal"
@@ -116,8 +117,8 @@ func TestCostUpdates_SortsEachCost(t *testing.T) {
 }
 
 // The ai_models list gives one cost per provider, model and token type,
-// under anthropic and openai only. Claude Haiku 5.5's is its price for
-// prompts up to 100,000 tokens, and an embedding model's is an input cost.
+// under anthropic and openai only. A model priced by prompt length costs
+// its price for short prompts, and an embedding model's is an input cost.
 func TestListCosts_AIModels(t *testing.T) {
 	list, _ := loadRegistry(t).Get("ai_models")
 	prices := list.Plans[0].Prices
@@ -132,11 +133,23 @@ func TestListCosts_AIModels(t *testing.T) {
 		if c.model == "claude-haiku-5.5" && c.tokenType == "input" && !c.rate.Equal(decimal.RequireFromString("0.00001")) {
 			t.Errorf("Haiku 5.5 input cost %s, want 0.00001 (prompts up to 100,000 tokens)", c.rate)
 		}
+		if c.model == "gpt-5.6-sol" && c.tokenType == "input" && !c.rate.Equal(decimal.RequireFromString("0.0005")) {
+			t.Errorf("gpt-5.6-sol input cost %s, want 0.0005 (prompts up to 272,000 tokens)", c.rate)
+		}
 		if c.model == "text-embedding-3-small" && c.tokenType != "input" {
 			t.Errorf("embedding cost under token type %q, want input", c.tokenType)
 		}
 	}
-	if want := len(prices) - 5; len(costs) != want {
-		t.Errorf("%d costs, want %d: every price but Haiku 5.5's five over 100,000 tokens", len(costs), want)
+	long := 0
+	for _, p := range prices {
+		if strings.HasPrefix(p.DimensionMatch["context_tier"], "prompt_over_") {
+			long++
+		}
+	}
+	if long != 70 {
+		t.Errorf("%d prices for long prompts, want 70: Haiku 5.5's 5 and OpenAI's 65", long)
+	}
+	if want := len(prices) - long; len(costs) != want {
+		t.Errorf("%d costs, want %d: every price but those for long prompts", len(costs), want)
 	}
 }

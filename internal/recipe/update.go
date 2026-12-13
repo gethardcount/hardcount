@@ -70,13 +70,13 @@ const (
 	kindFollowsList = "follows_list"
 )
 
-// The cost of a price that names context_tier is the price for prompts up
-// to 100,000 tokens: a provider cost has no context_tier, so one of Claude
-// Haiku 5.5's two prices stands for both, and this is the one most calls
-// pay.
+// listCosts skips a price whose context_tier starts with longTierPrefix: a
+// provider cost has no context_tier, so the price for short prompts, which
+// most calls pay, stands for it. (OpenAI's short prices name no
+// context_tier; Claude Haiku 5.5's name prompt_up_to_100k.)
 const (
 	contextTierLabel = "context_tier"
-	costContextTier  = "prompt_up_to_100k"
+	longTierPrefix   = "prompt_over_"
 )
 
 // UpdatePreview is the answer of POST /v1/plans/{id}/update-prices/preview:
@@ -381,15 +381,14 @@ type listCost struct {
 // listCosts returns the costs the prices stand for, in their order: the
 // provider block, the model and token_type labels, and the list's rate
 // without the markup.
-//   - A price that names context_tier stands for the cost only for prompts
-//     up to 100,000 tokens.
+//   - A price for long prompts stands for no cost (longTierPrefix).
 //   - A price with no token_type (an embedding model's) stands for the
 //     input cost: the LiteLLM mapper sends an embedding call's tokens as
 //     input.
 func listCosts(prices []domain.RecipePrice) []listCost {
 	var out []listCost
 	for _, p := range prices {
-		if tier, named := p.DimensionMatch[contextTierLabel]; named && tier != costContextTier {
+		if strings.HasPrefix(p.DimensionMatch[contextTierLabel], longTierPrefix) {
 			continue
 		}
 		tokenType := p.DimensionMatch["token_type"]

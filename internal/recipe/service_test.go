@@ -127,8 +127,8 @@ func TestService_Preview_RendersTemplates(t *testing.T) {
 		t.Errorf("plan.currency: got %q, want EUR", got)
 	}
 	// A price carries no currency: it takes its plan's (ADR-130 §11).
-	if len(rendered.Objects.Plans[0].Prices) != 216 {
-		t.Errorf("plan prices: got %d, want the list's 216", len(rendered.Objects.Plans[0].Prices))
+	if len(rendered.Objects.Plans[0].Prices) != 359 {
+		t.Errorf("plan prices: got %d, want the list's 359", len(rendered.Objects.Plans[0].Prices))
 	}
 	if rendered.Warnings == nil {
 		t.Error("Warnings must be non-nil so JSON serializes as [] not null")
@@ -226,7 +226,7 @@ func TestService_ChoosesProviders(t *testing.T) {
 		providers []string
 		prices    int
 	}{
-		{nil, 216}, {[]string{"anthropic"}, 135}, {[]string{"openai"}, 81}, {[]string{"openai", "anthropic"}, 216},
+		{nil, 359}, {[]string{"anthropic"}, 135}, {[]string{"openai"}, 224}, {[]string{"openai", "anthropic"}, 359},
 	} {
 		out, err := svc.Preview(context.Background(), "ai_models", c.providers, nil)
 		if err != nil {

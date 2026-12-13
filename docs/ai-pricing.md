@@ -33,7 +33,7 @@ creates nothing else: set webhook endpoints under **Webhooks**.
 | Provider (`providers`) | Models it prices | Kinds of token (`token_type`) |
 |---|---|---|
 | `anthropic` | `claude-fable-5.2`, `claude-mythos-5.2`, `claude-fable-5.1`, `claude-mythos-5.1`, `claude-opus-5.5`, `claude-sonnet-5.5`, `claude-haiku-5.5` (two prices, by `context_tier`), `claude-fable-5`, `claude-mythos-5`, `claude-opus-5`, `claude-sonnet-5`, `claude-opus-4.8`, `claude-opus-4.7`, `claude-opus-4.6`, `claude-opus-4.5`, `claude-opus-4.1`, `claude-opus-4`, `claude-sonnet-4.6`, `claude-sonnet-4.5`, `claude-sonnet-4`, `claude-haiku-4.5`, `claude-3.5-sonnet`, `claude-3.5-haiku`, `claude-3-opus`, `claude-3-sonnet`, `claude-3-haiku` | `input`, `output`, `cache_read`, `cache_write_5m`, `cache_write_1h` |
-| `openai` | `gpt-5.6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.5`, `gpt-5.5-pro`, `gpt-5.4`, `gpt-5.4-pro`, `gpt-5.4-mini`, `gpt-5.4-nano`, `gpt-5.3-codex`, `gpt-5.1`, `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `gpt-4.1`, `gpt-4.1-mini`, `gpt-4.1-nano`, `gpt-4o`, `gpt-4o-mini`, `gpt-4-turbo`, `gpt-3.5-turbo`, `o1`, `o1-pro`, `o1-mini`, `o3`, `o3-pro`, `o3-mini`, `o4-mini`, `text-embedding-3-large`, `text-embedding-3-small`, `text-embedding-ada-002` | `input`, `output`, and `cache_read` where the model has it |
+| `openai` | `gpt-6.3-astra`, `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`, `gpt-5.5`, `gpt-5.5-pro`, `gpt-5.4`, `gpt-5.4-pro` (each of these with two prices, by `context_tier`), `gpt-5.4-mini`, `gpt-5.4-nano`, `gpt-5.3-codex`, `gpt-5.2`, `gpt-5.2-pro`, `chat-latest`, `gpt-5.1`, `gpt-5.1-codex`, `gpt-5.1-codex-max`, `gpt-5.1-codex-mini`, `gpt-5.1-chat`, `gpt-5.1-chat-latest`, `gpt-5`, `gpt-5-codex`, `gpt-5-chat`, `gpt-5-chat-latest`, `gpt-5-mini`, `gpt-5-nano`, `gpt-4.1`, `gpt-4.1-mini`, `gpt-4.1-nano`, `gpt-4o`, `gpt-4o-mini`, `gpt-4-turbo`, `gpt-3.5-turbo`, `o1`, `o1-pro`, `o1-mini`, `o3`, `o3-pro`, `o3-mini`, `o4-mini`, `text-embedding-3-large`, `text-embedding-3-small`, `text-embedding-ada-002` | `input`, `output`, `cache_read` where the model has it, and `cache_write_30m` and `cache_write_12h` on the GPT-6 and GPT-5.6 models |
 
 Send the model name exactly as the table shows it, in the `model`
 dimension. A LiteLLM proxy does this for you: Hardcount turns a name such as
@@ -53,38 +53,54 @@ dimension. A LiteLLM proxy does this for you: Hardcount turns a name such as
   `/anthropic/v1/messages`, it is the name the client sent, with no
   prefix, such as `claude-sonnet-4-5-20250929`. Both become `claude-sonnet-4.5` in `model`;
   `model_raw` keeps each as sent.
-- **An OpenAI name matches the longest model in the table it starts with,
-  followed by a dash.** So `gpt-4o-audio-preview` and `gpt-4o-2024-05-13`
-  are priced as `gpt-4o`, although OpenAI lists other prices for them.
-  Give such a name its own price with `model_raw`
-  ([how](#price-one-platforms-model-name-differently)).
-- **Claude Haiku 5.5 has two prices.** A call whose prompt is over 100,000
-  tokens pays the higher one, for every token of the call, output included.
-  The prompt counts input, cache reads and cache writes. Its events carry
-  `context_tier`: `prompt_up_to_100k` or `prompt_over_100k`. The recipe has
-  a price for each. If you price Haiku 5.5 yourself, put `context_tier` in
-  every price: a price without it prices both at one rate. A provider cost
-  has no `context_tier`, so the recipe saves the price for prompts up to
-  100,000 tokens as the cost. Where Hardcount uses that cost, your margin on
-  longer prompts reads too high ([see your margin](#see-your-margin)).
+- **An OpenAI name matches a model the same way: the model's id, or the id
+  with a date or version ending,** such as `-2025-08-07`, `-0125` or
+  `-v2`. So `gpt-4o-2024-05-13` is priced as `gpt-4o`, although OpenAI
+  lists another price for that snapshot. Any other name, such as
+  `gpt-5-pro`, `gpt-5.5-cyber` or `gpt-6.1-sol-healthcare`, keeps its
+  own name and has no price until you add one. On Azure, LiteLLM sends
+  your deployment's name: a deployment named `gpt-4o-eu` has no price
+  until you add one for that name.
+- **Some models have two prices, by the prompt's length:** Claude Haiku 5.5
+  over 100,000 tokens, and the OpenAI models marked in the table over
+  272,000. A call whose prompt is longer pays the higher prices, for every
+  token of the call, output included. The prompt counts input, cache reads
+  and cache writes, and exactly 100,000 or 272,000 is short. Their events
+  carry `context_tier`: `prompt_up_to_100k` or `prompt_over_100k` for
+  Haiku 5.5, `prompt_up_to_272k` or `prompt_over_272k` for OpenAI.
+  - Haiku 5.5's prices both name `context_tier`. If you price it
+    yourself, put `context_tier` in every price: a price without it prices
+    both at one rate.
+  - An OpenAI model's price for short prompts names no `context_tier`, as
+    before, and its price for long prompts names `prompt_over_272k`. On a
+    long prompt both match, and the one with the extra label wins
+    ([how a price is picked](#how-hardcount-picks-the-price-for-an-event)).
+    A plan without the long prices bills a long prompt at the short rate.
+  - A provider cost has no `context_tier`, so the recipe saves the price
+    for short prompts as the cost. Where Hardcount uses that cost, your
+    margin on longer prompts reads too high
+    ([see your margin](#see-your-margin)).
 - **The prices are Anthropic's list prices, plus your markup.** On Bedrock and Google Cloud,
   a regional endpoint costs you 10% more than global for Claude 4.5 and
   later models; the recipe charges the same for both. Fast mode, US-only
   inference and batch prices are not applied.
-- **On OpenAI, the list bills some calls below what OpenAI charges you:**
-  - **A prompt over 272,000 input tokens** costs more on `gpt-5.4`,
-    `gpt-5.4-pro`, `gpt-5.5`, `gpt-5.5-pro` and the GPT-5.6 models. The
-    list bills it at the rate for shorter prompts.
-  - **Cache writes on GPT-5.6 and later** cost 1.25x input, or 2.5x for
-    the 12-hour lifetime. The list has no cache-write price for OpenAI
-    models. LiteLLM passes the writes on inside the prompt's tokens, so
-    they bill as `input`, at 1x.
+- **OpenAI's prices are from its pricing page on 2026-12-13, plus your
+  markup.** Models the page no longer lists keep their last published
+  price. The list bills some calls below what OpenAI charges you:
+  - **Cache writes on GPT-5.6 and later** cost 1.25x input for the
+    30-minute lifetime, or 2.5x for the 12-hour one. The list prices both,
+    as `cache_write_30m` and `cache_write_12h`. LiteLLM 1.111.0 and later
+    report them on a `/v1/responses` call. LiteLLM 1.83.9, and a
+    `/v1/chat/completions` call, give no split by lifetime: those writes
+    bill as `input`, at 1x
+    ([how](integrations/litellm.md#what-lands-in-hardcount)).
   - **Fast mode and regional processing** cost more than the standard
     rate: regional processing adds 10% for models released on or after
     March 5, 2026. The list bills both at the standard rate.
-  - **The newest models the list prices are the GPT-5.6 models:**
-    `gpt-5.6-luna`, `gpt-5.6-sol` and `gpt-5.6-terra`. A newer model has
-    no price, so its usage is not billed until you add one.
+  - **The newest models the list prices are the GPT-6 models.** A newer
+    model has no price, so its usage is not billed until you add one. Nor
+    do OpenAI's specialized models (such as the `-cyber`, `-healthcare` and
+    `-law` ones) or its search models, such as `gpt-5-search-api`.
 - **Per-call tool fees are not billed,** for any provider: web search, at
   $10 per 1,000 searches on both Anthropic and OpenAI, or OpenAI's file
   search. Hardcount bills tokens only, so these fees are not in your
@@ -152,7 +168,7 @@ plan.
 A release can bring a new version of `ai_models`, with new models or new
 prices. A plan the recipe made keeps its prices until you update it. Its
 page says which list made it, such as "Made from the price list “AI models
-token pricing”, version 1.0.0, at a 30% markup, for Anthropic."
+token pricing”, version 2.0.0, at a 30% markup, for Anthropic."
 
 1. On the plan's page, click **Update prices**. The dialog shows what the
    list in this release changes on the plan, at its markup and providers.
@@ -218,8 +234,8 @@ jq '{markup_percent, providers, fingerprint}' preview.json \
 you edited:
 
 ```text
-{"to":{"key":"ai_models","version":"1.0.0"},"markup_percent":"30","up_to_date":false,"changes":134,"left_alone":["edited"]}
-{"to":{"key":"ai_models","version":"1.0.0"},"markup_percent":"30"}
+{"to":{"key":"ai_models","version":"2.0.0"},"markup_percent":"30","up_to_date":false,"changes":134,"left_alone":["edited"]}
+{"to":{"key":"ai_models","version":"2.0.0"},"markup_percent":"30"}
 ```
 
 If anything the preview shows changed after it, such as a price or cost it
@@ -238,7 +254,7 @@ agreed to 20%:
    untick **OpenAI**. New customers get the plan only if you tick **New
    customers get this plan**.
 2. Click **Create plan**. The new plan's page says "Made from the price list
-   “AI models token pricing”, version 1.0.0, at a 20% markup, for
+   “AI models token pricing”, version 2.0.0, at a 20% markup, for
    Anthropic." It updates from the list as the first plan does.
 3. On Bob's page, click **Move** and pick the new plan. His usage so far is
    billed at the old plan's prices, and the new plan bills from now.
@@ -261,7 +277,7 @@ curl -s -X POST "$HARDCOUNT/v1/recipes/ai_models/plans" \
 **You see:**
 
 ```text
-{"code":"ai_api_20","used":false,"price_list":{"key":"ai_models","version":"1.0.0","markup_percent":"20","providers":["anthropic"]}}
+{"code":"ai_api_20","used":false,"price_list":{"key":"ai_models","version":"2.0.0","markup_percent":"20","providers":["anthropic"]}}
 ```
 
 ## Price a model a recipe does not cover
@@ -472,14 +488,17 @@ jq -n --arg meter "$METER_ID" \
 - Keep `model` in the price. `{model_raw, token_type}` beside the recipe's
   `{model, token_type}` has as many labels, and both could take one event,
   so it is refused with 409 `price_conflict`.
-- Claude Haiku 5.5's recipe prices also carry `context_tier`, so a price
-  for one of its names needs four labels: `model`, `model_raw`,
-  `context_tier` and `token_type`.
+- A model with two prices by prompt length has a recipe price that names
+  `context_tier`, so a price for one of its names needs four labels:
+  `model`, `model_raw`, `context_tier` and `token_type`, one price for each
+  tier. For an OpenAI model, name `prompt_up_to_272k` in the price for
+  short prompts.
 - **To charge a whole platform another rate,** name `provider` instead of
   `model_raw`: `{"model": "claude-opus-4.6", "provider": "bedrock",
   "token_type": "input"}` bills every Bedrock call whose name Hardcount
   turns into `claude-opus-4.6`, by any route. `provider` is LiteLLM's
-  `custom_llm_provider`. For Claude Haiku 5.5, add `context_tier` too.
+  `custom_llm_provider`. For a model with two prices by prompt length, add
+  `context_tier` too, in a price for each tier.
 - **A `model_raw` price and a `provider` price for the same model and kind
   of token tie.** Both have three labels and could take one event, so the
   second is refused with 409 `price_conflict`. To keep both, give one all
@@ -585,11 +604,13 @@ LiteLLM calls
    `model_raw`. A cost on `claude-opus-5` does not cover
    `claude-opus-5.5`.
 
-   A cost has no `context_tier`. So one Claude Haiku 5.5 cost covers both
-   of its prices, and the margin is wrong for one of them. At Anthropic's
-   list prices, a prompt over 100,000 tokens costs 5 times as much: if you
+   A cost has no `context_tier`. So one cost covers both prices of a model
+   priced by prompt length, and the margin is wrong for one of them. At
+   list prices, a Claude Haiku 5.5 prompt over 100,000 tokens costs 5 times
+   as much, and an OpenAI prompt over 272,000 up to twice as much: if you
    save the cost of shorter prompts, the margin on longer ones reads too
-   high.
+   high. A call that arrives with LiteLLM's cost takes that cost instead,
+   which prices the long prompt.
 
    A cost is `unit_cost_cents`, US cents per token, like every `*_cents`
    field: `0.00012` cents per token is $1.20 per million tokens.

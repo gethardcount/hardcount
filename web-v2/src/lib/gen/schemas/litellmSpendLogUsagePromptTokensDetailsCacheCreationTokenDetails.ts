@@ -13,11 +13,13 @@
  */
 
 /**
- * Anthropic's cache writes by cache lifetime. They become
- * `cache_write_5m` and `cache_write_1h` events, taken out
- * of `input`. Without this split, when it does not add up
- * to the cache-write count, or when the writes do not fit
- * in `prompt_tokens` less the cache reads, the writes stay
+ * The cache writes by cache lifetime: Anthropic's 5-minute
+ * and 1-hour, or OpenAI's 30-minute and 12-hour (LiteLLM
+ * 1.111.0 and later, on a Responses API call). Each
+ * lifetime becomes its own event, taken out of `input`.
+ * Without this split, when it does not add up to the
+ * cache-write count, or when the writes do not fit in
+ * `prompt_tokens` less the cache reads, the writes stay
  * in `input`.
  */
 export type LitellmSpendLogUsagePromptTokensDetailsCacheCreationTokenDetails = {
@@ -31,4 +33,14 @@ export type LitellmSpendLogUsagePromptTokensDetailsCacheCreationTokenDetails = {
      * @nullable
      */
   ephemeral_1h_input_tokens?: number | null;
+  /**
+     * Cache writes with a 30-minute lifetime. They become the `cache_write_30m` event.
+     * @nullable
+     */
+  ephemeral_30m_input_tokens?: number | null;
+  /**
+     * Cache writes with a 12-hour lifetime. They become the `cache_write_12h` event.
+     * @nullable
+     */
+  ephemeral_12h_input_tokens?: number | null;
 };

@@ -19,8 +19,21 @@ original text.
 
 ## [Unreleased]
 
+**Before upgrading:**
+
+- **Press Update prices on each plan made from the AI price list right after upgrading.** Until then, two kinds of OpenAI usage that billed before are not billed: GPT-5.6 cache writes that LiteLLM 1.111.0 reports by lifetime, and eight names billed as `gpt-5` or `gpt-5.1`, such as `gpt-5-codex`. Home lists them under **Usage no price bills**. Prices you set yourself need them added by hand ([upgrade notes](docs/upgrades.md#openai-billed-right-press-update-prices)).
+- **Some OpenAI names lose their price: they are no longer priced as the model their name starts with.** Most had the wrong rate, such as `gpt-5-pro` billed as `gpt-5`, `gpt-5.5-cyber`, and the audio, search and deep-research names. `gpt-5-search-api`, `gpt-4-turbo-preview` and `o1-preview` had their own token rates. Azure deployments named after a model, such as `gpt-4o-eu`, lose their price too.
+
+### Added
+
+- **The AI price list has OpenAI's current prices:** from its pricing page of 2026-12-13, the eight GPT-6 models, `gpt-5.2`, `gpt-5.2-pro` and `chat-latest`, prices for prompts over 272,000 tokens, and cache-write prices on GPT-5.6 and later; and eight names such as `gpt-5-codex` at their own prices. Update prices adds them to a plan made from the list. ([#2072](https://github.com/gethardcount/hardcount/pull/2072))
+
 ### Fixed
 
+- **An OpenAI prompt over 272,000 tokens bills every token of the call at the long-context rates,** on a plan with those prices, as OpenAI charges. It billed at the rates for shorter prompts. ([#2072](https://github.com/gethardcount/hardcount/pull/2072))
+- **OpenAI cache writes on GPT-5.6 and later bill at 1.25 times input for 30 minutes and 2.5 times for 12 hours,** as `cache_write_30m` and `cache_write_12h`, when LiteLLM reports them by lifetime. They billed as input. Writes with no lifetime, as from LiteLLM 1.83.9, still bill as input, and so do writes on earlier models, which OpenAI charges as input. ([#2072](https://github.com/gethardcount/hardcount/pull/2072))
+- **An OpenAI name is priced as a model only if it is that model's id, or the id with a date or version ending.** `gpt-5-pro` was billed as `gpt-5`, at a twelfth of OpenAI's price. `gpt-5.1-codex-mini` was billed as `gpt-5.1`, at five times its price; it has its own price now. ([#2072](https://github.com/gethardcount/hardcount/pull/2072))
+- **The list's `gpt-5.6-terra` and `gpt-5.6-luna` prices are OpenAI's:** $2 / $12 and $0.20 / $1.20 per 1M input / output tokens. The list had $2.50 / $15 and $1 / $6. Update prices shows the change. ([#2072](https://github.com/gethardcount/hardcount/pull/2072))
 - **On a tokens meter, the dashboard's price box takes the rate per 1M tokens,** as the plan's rate card shows it. It took the rate per token, so typing the card's 3.00 saved $3.00 a token. On any other meter it still takes the rate per unit, and names the meter's unit. Check the token prices you saved in that box: one that reads millions per 1M tokens on the rate card was typed per 1M. Change it there. ([#2071](https://github.com/gethardcount/hardcount/pull/2071))
 
 ## [0.13.2] - 2026-12-11

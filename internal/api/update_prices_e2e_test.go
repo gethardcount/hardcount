@@ -26,12 +26,16 @@ func TestUpdatePricesPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	list, _ := registry.Get("ai_models")
-	anthropicPrices, openaiPrices := 0, 0
+	anthropicPrices, openaiPrices, openaiCosts := 0, 0, 0
 	for _, p := range list.Plans[0].Prices {
 		if p.Provider == "anthropic" {
 			anthropicPrices++
-		} else {
-			openaiPrices++
+			continue
+		}
+		openaiPrices++
+		// A price for prompts over 272,000 tokens stands for no cost.
+		if p.DimensionMatch["context_tier"] != "prompt_over_272k" {
+			openaiCosts++
 		}
 	}
 
@@ -157,8 +161,8 @@ func TestUpdatePricesPreview(t *testing.T) {
 	if got, want := kinds(both.Prices.Changes), map[string]int{"add": openaiPrices}; !maps.Equal(got, want) {
 		t.Errorf("changes with OpenAI = %v, want %v", got, want)
 	}
-	if len(both.Costs.Changes) != openaiPrices || !slices.Equal(both.Providers, []string{"anthropic", "openai"}) {
-		t.Errorf("%d cost changes for providers %v, want %d adds for both", len(both.Costs.Changes), both.Providers, openaiPrices)
+	if len(both.Costs.Changes) != openaiCosts || !slices.Equal(both.Providers, []string{"anthropic", "openai"}) {
+		t.Errorf("%d cost changes for providers %v, want %d adds for both", len(both.Costs.Changes), both.Providers, openaiCosts)
 	}
 
 	// A plan anthropic_style made names that list in its record (the 00288
