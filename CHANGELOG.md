@@ -21,7 +21,7 @@ original text.
 
 ### Fixed
 
-- **A failed LiteLLM call that carries tokens or a cost is counted, no longer dropped unseen,** such as a stream cut off part-way. Hardcount still does not bill it. It counts in `hardcount_litellm_skipped_with_tokens_total{call_type="failure"}` with a WARN; to alert only on new call types, exclude `call_type="failure"`. ([Which LiteLLM calls bill](docs/integrations/litellm.md#which-litellm-calls-bill))
+- **A failed LiteLLM call that carries tokens or a cost is counted, no longer dropped unseen,** such as a stream cut off part-way. Hardcount still does not bill it. It counts in `hardcount_litellm_skipped_with_tokens_total{call_type="failure"}` with a WARN; to alert only on new call types, exclude `call_type="failure"`. ([#2074](https://github.com/gethardcount/hardcount/pull/2074))
 
 ## [0.14.0] - 2026-12-13
 
