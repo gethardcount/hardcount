@@ -660,7 +660,7 @@ function MeterRow({ meter }: { meter: CustomerUsageMeter }) {
           type="button"
           className={cn(
             'w-full px-5 py-4 flex items-center gap-4 text-left transition-colors',
-            hasMultipleRules ? 'cursor-pointer hover:bg-muted/30' : 'cursor-default',
+            hasMultipleRules && 'hover:bg-muted/30',
           )}
           onClick={() => hasMultipleRules && setExpanded(e => !e)}
           disabled={!hasMultipleRules}

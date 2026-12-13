@@ -89,6 +89,9 @@ the screen, and that the main things an operator does work end to end.
 - `rate-limit.spec.ts` stubs a 429 (Too many requests) with `Retry-After`
   on a customer page's first load. The page must show "Too many requests.
   Trying again in a moment." at once, then load the customer by itself.
+- `cursor.spec.ts` checks that a control you cannot click shows no hand: a
+  meter row on a customer's page that cannot open reads the default cursor,
+  and one that can reads the hand.
 - `layout.spec.ts` checks the shell around every signed-in page: the
   sidebar, the mode band and the phone top bar. The sidebar stays the same
   element when the page changes, and a page whose code is still downloading

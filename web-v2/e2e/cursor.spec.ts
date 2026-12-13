@@ -3,9 +3,9 @@ import { api, uniq } from './fixtures/api'
 import { createCustomer, putOnPlan, type Meter, type Plan } from './fixtures/seed'
 
 // A row you cannot click shows no hand. On a customer's page, a meter's row
-// in the usage card opens only when the meter has more than one price; with
-// one price it is a disabled button. The hand cursor in index.css skips
-// disabled controls, and a cursor utility wins over it.
+// in the usage card opens only when more than one price took the meter's
+// usage; with one, it is a disabled button. Neither row sets a cursor of its
+// own: the hand comes from index.css, which skips disabled controls.
 test('a meter row you cannot open shows no hand; one you can does', async ({ page }) => {
   const id = uniq()
   const one = await api<Meter>('POST', '/meters', { event_name: `e2e_cursor_one_${id}`, name: `E2E Cursor one price ${id}`, unit: 'call' })
