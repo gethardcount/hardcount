@@ -323,7 +323,10 @@ export function DatePicker({ value, onChange, timeZone, now, min, placeholder = 
               .hardcount-cal .rdp-dropdown_root::after { content:''; position:absolute; right:8px; top:50%; transform:translateY(-25%); width:0; height:0; border-left:4px solid transparent; border-right:4px solid transparent; border-top:4px solid var(--muted-foreground); pointer-events:none; }
               .hardcount-cal .rdp-caption_label[aria-hidden='true'] { display:none; }
               .hardcount-cal .rdp-button_previous, .hardcount-cal .rdp-button_next { position:absolute; top:12px; padding:6px; border-radius:6px; color:var(--muted-foreground); cursor:pointer; border:none; background:none; display:flex; }
-              .hardcount-cal .rdp-button_previous:hover, .hardcount-cal .rdp-button_next:hover { background:var(--accent); color:var(--primary-foreground); }
+              /* No hand or hover on an end arrow: at the first or last month
+                 the library marks it aria-disabled but keeps it in place. */
+              .hardcount-cal .rdp-button_previous[aria-disabled='true'], .hardcount-cal .rdp-button_next[aria-disabled='true'] { cursor:default; }
+              .hardcount-cal .rdp-button_previous:not([aria-disabled='true']):hover, .hardcount-cal .rdp-button_next:not([aria-disabled='true']):hover { background:var(--accent); color:var(--primary-foreground); }
               .hardcount-cal .rdp-button_previous { left:12px; }
               .hardcount-cal .rdp-button_next { right:12px; }
               .hardcount-cal .rdp-weekday { width:36px; text-align:center; font-size:11px; font-weight:600; color:var(--muted-foreground); padding:4px 0; text-transform:uppercase; letter-spacing:0.05em; }

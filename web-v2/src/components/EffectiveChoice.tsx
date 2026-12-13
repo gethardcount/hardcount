@@ -24,10 +24,10 @@ export function EffectiveChoice({ name, question = EFFECTIVE_QUESTION, value, on
             checked={value === e}
             onChange={() => onChange(e)}
             aria-describedby={hint ? `${name}-${e}-hint` : undefined}
-            className="mt-0.5 h-4 w-4 shrink-0 accent-primary cursor-pointer"
+            className="mt-0.5 h-4 w-4 shrink-0 accent-primary cursor-pointer disabled:cursor-default"
           />
           <div className="space-y-0.5">
-            <label htmlFor={`${name}-${e}`} className="block text-sm text-foreground cursor-pointer">{EFFECTIVE_LABELS[e]}</label>
+            <label htmlFor={`${name}-${e}`} className="block text-sm text-foreground cursor-pointer in-disabled:cursor-default">{EFFECTIVE_LABELS[e]}</label>
             {hint && <p id={`${name}-${e}-hint`} className="text-xs text-muted-foreground">{hint(e)}</p>}
           </div>
         </div>

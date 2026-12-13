@@ -352,7 +352,7 @@ function RecipeDialog({ recipe, mode, onClose }: { recipe: RecipeListItem; mode:
 
         {editable && (
           <div>
-            <label className="flex items-center gap-2 cursor-pointer">
+            <label className="flex items-center gap-2 cursor-pointer has-data-disabled:cursor-default">
               <Checkbox checked={giveNewCustomers} disabled={!plans} onCheckedChange={(v) => setNewCustomersTick(v === true)} />
               <span className="text-sm">New customers get this plan</span>
             </label>
