@@ -38,7 +38,7 @@ before that time. A window can be at most one year.
 
 | Field | What it is |
 |---|---|
-| `revenue_cents` | What the window's usage earns at the customer's current prices. |
+| `revenue_cents` | What the window's usage earns at each plan's prices. 0 when it is in two currencies: `revenue_currencies` names them. |
 | `cost_cents` | The recorded cost of the window's events, as a decimal string in US cents. |
 | `margin_bps` | (revenue − cost) ÷ revenue, in hundredths of a percent: 5,000 is 50%. |
 | `by_model` | The same three figures for each model. |
@@ -79,7 +79,9 @@ rounded: billed $5.73, cost $2.76, margin 51.9%.
 The report leaves `margin_bps` out, rather than show a wrong figure, when:
 
 - **the revenue is not in USD.** Costs are in USD, so a plan priced in EUR
-  or GBP shows no margin. Revenue in two currencies shows none either.
+  or GBP shows no margin. Revenue in two currencies shows none either, and
+  no revenue figure: amounts in two currencies are never added. A customer
+  with no billing profile currency can move to a plan in another currency.
 - **an event in the window has no cost.** `unresolved_events` counts them.
   Save the missing cost, for example for a provider such as `bedrock`.
 - **no event in the window has a cost.** Save your costs first.
@@ -91,9 +93,10 @@ recorded cost.
 ## What margin leaves out
 
 - **Credit and tax.** Margin covers usage only.
-- **What was billed.** Revenue is worked out again at each subscription's
-  current prices, over active subscriptions. After a price
-  change, or for a canceled subscription, it differs from the invoices.
+- **What was billed.** Revenue is worked out again for every subscription
+  whose plan covered part of the window, a canceled one up to its cancel.
+  Each is priced at its current prices, a canceled one at its last period's.
+  After a price change, it differs from the invoices.
 - **Events with no cost labels.** Their price still counts in
   `revenue_cents`, so `margin_bps` reads higher than your real margin.
 - **Claude Haiku 5.5's two prices.** Haiku 5.5 has a higher price when the

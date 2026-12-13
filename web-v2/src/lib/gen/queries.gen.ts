@@ -1554,15 +1554,16 @@ export const getGetCustomerUsageUrl = (id: string,
 }
 
 /**
- * Usage per meter on the customer's active subscription, priced the
- * same way the invoice prices it. Send both `from` and `to`,
- * or neither.
+ * Usage per meter on the customer's subscriptions, priced the same
+ * way the invoice prices it. Send both `from` and `to`, or neither.
  *
- * With neither, the subscription is rated over its current billing
- * period, and `period` is that period.
+ * With neither, the active subscription is rated over its current
+ * billing period, and `period` is that period.
  *
- * With both, the window is `[from, to)`, at most one year long, and the
- * amounts are an estimate at the subscription's current prices.
+ * With both, the window is `[from, to)`, at most one year long. Every
+ * subscription whose plan covered part of it is rated, a canceled one
+ * up to its cancel, and the amounts are an estimate at each one's
+ * current prices, a canceled one's at those of its last period.
  *
  * Decimal quantities are returned as strings. If the daily series fails
  * to load, `buckets` is empty and `warnings` says so.

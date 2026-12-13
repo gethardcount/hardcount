@@ -19,8 +19,8 @@ import type { CustomerUsageTotalsItem } from './customerUsageTotalsItem';
 
 /**
  * A customer's usage and its cost over a window, priced the way the
- * invoice prices it: `GET /v1/customers/{id}/usage`. Only active
- * subscriptions are counted. Quantities are decimal strings.
+ * invoice prices it: `GET /v1/customers/{id}/usage`. Quantities are
+ * decimal strings.
  */
 export interface CustomerUsage {
   /** The customer the usage belongs to. */
@@ -31,9 +31,13 @@ export interface CustomerUsage {
      * the customer's active subscription.
      */
   period: CustomerUsagePeriod;
-  /** One entry per active subscription, with its plan. */
+  /**
+     * One entry per subscription counted, with its plan: the active
+     * one, and with `from` and `to`, every other one whose plan
+     * covered part of the window.
+     */
   subscriptions: CustomerUsageSubscriptionsItem[];
-  /** One entry per meter the customer's plans price, with or without usage. */
+  /** One entry per meter the customer's plans price, with or without usage, and per currency when plans in two currencies price it. */
   meters: CustomerUsageMeter[];
   /** One entry per currency. */
   totals: CustomerUsageTotalsItem[];

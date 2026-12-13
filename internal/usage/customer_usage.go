@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,10 +21,13 @@ type CustomerLookup interface {
 	Get(ctx context.Context, tenantID, id string) (domain.Customer, error)
 }
 
-// SubscriptionLister reads a customer's active subscription; found is false
-// when they have none.
+// SubscriptionLister reads a customer's subscriptions: the active one (found
+// is false when they have none), and those a window's usage is rated on.
 type SubscriptionLister interface {
 	ActiveByCustomer(ctx context.Context, tenantID, customerID string) (sub domain.Subscription, found bool, err error)
+	// ListCustomerRecordsInWindow is the active subscription and every other
+	// one whose plan covered part of [from, to).
+	ListCustomerRecordsInWindow(ctx context.Context, tenantID, customerID string, from, to time.Time) ([]domain.Subscription, error)
 }
 
 // PricingReader reads the plans and meters the response names.
@@ -187,15 +191,18 @@ type CustomerUsageBucket struct {
 
 // Get composes the customer-usage view (ADR-130 §10). Order:
 //  1. Customer existence (RLS makes cross-tenant IDs return ErrNotFound).
-//  2. The customer's active subscription. A canceled one is not part of
-//     what the customer uses now; its events are under /v1/usage-events.
+//  2. The customer's active subscription.
 //  3. Period resolution (its current cycle, or explicit ?from=&to=
 //     validated for partial bounds, ordering, 1-year cap).
-//  4. The subscription through billing's rater: with no window, its
-//     current period as its close would bill it now (windows, floors);
-//     with an explicit window, an estimate at its current-period prices.
+//  4. The subscriptions through billing's rater:
+//     - with no window, the active one's current period as its close
+//     would bill it now (windows, floors);
+//     - with an explicit window, an estimate of every subscription whose
+//     plan covered part of it, an ended one included, each at its
+//     latest period's prices. RateWindow's floors split a day between an
+//     ended subscription and the next, so no event is rated twice.
 //  5. Per-currency totals roll-up, warnings collection, subscription
-//     summary, and each meter's daily buckets over the period.
+//     summaries, and each meter's daily buckets over the period.
 func (s *CustomerUsageService) Get(ctx context.Context, tenantID, customerID string, period CustomerUsagePeriod) (CustomerUsageResult, error) {
 	customerID = strings.TrimSpace(customerID)
 	if customerID == "" {
@@ -222,20 +229,32 @@ func (s *CustomerUsageService) Get(ctx context.Context, tenantID, customerID str
 		return CustomerUsageResult{}, err
 	}
 
+	var subs []domain.Subscription
+	switch {
+	case source == "explicit":
+		if subs, err = s.subscriptions.ListCustomerRecordsInWindow(ctx, tenantID, customerID, from, to); err != nil {
+			return CustomerUsageResult{}, fmt.Errorf("read the subscriptions in the window: %w", err)
+		}
+	case active != nil:
+		subs = []domain.Subscription{sub}
+	}
+
 	var (
 		warnings     []string
-		rated        domain.RatedSubscription
+		rows         []domain.RatedUsage
+		meterIDs     []string
 		subSummaries = []CustomerUsageSubscription{}
-		// rowPlans are the plans the rated rows name: the subscription's
+		// rowPlans are the plans the rated rows name: each subscription's
 		// plan and every plan the rater read, such as one it changed away
 		// from this period, whose usage the close still bills.
 		rowPlans = map[string]domain.Plan{}
 	)
-	if active != nil {
+	for _, sub := range subs {
 		plan, err := s.pricing.GetPlan(ctx, tenantID, sub.PlanID)
 		if err != nil {
 			return CustomerUsageResult{}, fmt.Errorf("get plan %q: %w", sub.PlanID, err)
 		}
+		var rated domain.RatedSubscription
 		if source == "explicit" {
 			rated, err = s.rater.RateWindow(ctx, sub, from, to)
 		} else {
@@ -244,12 +263,17 @@ func (s *CustomerUsageService) Get(ctx context.Context, tenantID, customerID str
 		if err != nil {
 			return CustomerUsageResult{}, fmt.Errorf("rate subscription %s: %w", sub.ID, err)
 		}
+		rows = append(rows, rated.Usage...)
+		for _, id := range rated.MeterIDs {
+			if !slices.Contains(meterIDs, id) {
+				meterIDs = append(meterIDs, id)
+			}
+		}
 		rowPlans[plan.ID] = plan
 		maps.Copy(rowPlans, rated.Plans)
 		subSummaries = append(subSummaries, summaryOf(sub, plan))
 	}
-	meterIDs := rated.MeterIDs
-	meters, w, err := s.composeMeters(ctx, tenantID, meterIDs, rated.Usage, rowPlans)
+	meters, w, err := s.composeMeters(ctx, tenantID, meterIDs, rows, rowPlans)
 	if err != nil {
 		return CustomerUsageResult{}, err
 	}
@@ -355,10 +379,12 @@ func resolvePeriod(period CustomerUsagePeriod, sub *domain.Subscription) (time.T
 }
 
 // composeMeters groups the rated rows by meter, in meterIDs order, one row
-// per (plan, price) with the windows of a price added together. A bucket
+// per (plan, price) with the windows of a price added together. A meter
+// whose rows are on plans of two currencies is one entry per currency, in
+// the order they come: amounts of two currencies are never added. A bucket
 // below zero counts as 0, as on the invoice, with a warning; usage no price
 // took is a no_price row outside the totals, with a warning. plans holds
-// every plan a row names; the meter takes the currency of its rows' plan.
+// every plan a row names.
 func (s *CustomerUsageService) composeMeters(ctx context.Context, tenantID string, meterIDs []string, rows []domain.RatedUsage, plans map[string]domain.Plan) ([]CustomerUsageMeter, []string, error) {
 	var warnings []string
 	byMeter := map[string][]domain.RatedUsage{}
@@ -371,13 +397,18 @@ func (s *CustomerUsageService) composeMeters(ctx context.Context, tenantID strin
 		if err != nil {
 			return nil, nil, fmt.Errorf("get meter %q: %w", meterID, err)
 		}
-		m := CustomerUsageMeter{
-			MeterID:   meter.ID,
-			EventName: meter.EventName,
-			MeterName: meter.Name,
-			Unit:      meter.Unit,
-			Prices:    []CustomerUsagePrice{},
+		newEntry := func(currency string) CustomerUsageMeter {
+			return CustomerUsageMeter{
+				MeterID:   meter.ID,
+				EventName: meter.EventName,
+				MeterName: meter.Name,
+				Unit:      meter.Unit,
+				Currency:  currency,
+				Prices:    []CustomerUsagePrice{},
+			}
 		}
+		first := len(out)
+		entryOf := map[string]int{} // currency → index in out
 		type key struct{ plan, price string }
 		index := map[key]int{}
 		for _, r := range byMeter[meterID] {
@@ -389,9 +420,13 @@ func (s *CustomerUsageService) composeMeters(ctx context.Context, tenantID strin
 			if !ok {
 				return nil, nil, fmt.Errorf("meter %q: rated usage names plan %q, which the rater did not return", meter.EventName, r.PlanID)
 			}
-			if m.Currency == "" {
-				m.Currency = plan.Currency
+			e, ok := entryOf[plan.Currency]
+			if !ok {
+				e = len(out)
+				entryOf[plan.Currency] = e
+				out = append(out, newEntry(plan.Currency))
 			}
+			m := &out[e]
 			k := key{plan: r.PlanID, price: r.PriceID}
 			i, ok := index[k]
 			if !ok {
@@ -414,16 +449,20 @@ func (s *CustomerUsageService) composeMeters(ctx context.Context, tenantID strin
 				return nil, nil, fmt.Errorf("meter %q total: %w", meter.EventName, err)
 			}
 		}
-		for i := range m.Prices {
-			p := &m.Prices[i]
-			if p.NoPrice {
-				warnings = append(warnings, fmt.Sprintf("meter %q has usage that matches no price of plan %q — not billed (see the no_price row)", meter.EventName, plans[p.PlanID].Name))
-				continue
-			}
-			unit := unitAmountOf(byMeter[meterID], p.PlanID, p.PriceID, p.AmountCents, p.Quantity)
-			p.UnitAmountDecimal = &unit
+		if len(out) == first {
+			out = append(out, newEntry(""))
 		}
-		out = append(out, m)
+		for _, m := range out[first:] {
+			for i := range m.Prices {
+				p := &m.Prices[i]
+				if p.NoPrice {
+					warnings = append(warnings, fmt.Sprintf("meter %q has usage that matches no price of plan %q — not billed (see the no_price row)", meter.EventName, plans[p.PlanID].Name))
+					continue
+				}
+				unit := unitAmountOf(byMeter[meterID], p.PlanID, p.PriceID, p.AmountCents, p.Quantity)
+				p.UnitAmountDecimal = &unit
+			}
+		}
 	}
 	return out, warnings, nil
 }

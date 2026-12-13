@@ -580,10 +580,11 @@ check with your tax adviser:
 
 Your margin on a customer is what their usage in the window earns at your
 current prices, against what that usage cost you. It is an estimate:
-revenue is rated at each subscription's current-period prices, over active
-subscriptions only, invoiced or not. After a price change, or
-for a canceled subscription, it differs from what you billed. Only you see
-it, never the customer.
+revenue is rated for every subscription whose plan covered part of the
+window, a canceled one up to its cancel, invoiced or not. Each is priced at
+its current-period prices, a canceled one at its last period's. After a
+price change, it differs from what you billed. Only you see it, never the
+customer.
 
 A call from LiteLLM brings LiteLLM's cost for it, and Hardcount uses that
 cost. To change it, set the model's price or a provider discount in

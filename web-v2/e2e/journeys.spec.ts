@@ -10,7 +10,8 @@ import {
   type Customer, type Invoice, type Plan, type Seed, type Subscription,
 } from './fixtures/seed'
 
-const USAGE_ESTIMATE = "Estimate at the plan's current prices. Usage on an ended plan is not counted. Past invoices may differ."
+const USAGE_ESTIMATE = "Estimate of each plan's usage in this window, including a plan that ended in it, at its latest period's prices. Past invoices may differ."
+const USAGE_CYCLE = 'What the current plan bills for this period so far.'
 
 // The few things an operator does most. Each test seeds what it needs through
 // the API, does one job through the screen, and checks that the screen shows
@@ -736,8 +737,8 @@ test("Margin shows no margin without a provider cost, and each model's margin wi
   await expect(card.getByRole('link', { name: 'Set up provider costs' })).toHaveAttribute('href', '/pricing?tab=provider-costs')
   await expect(card.getByText('Provider cost', { exact: true }).locator('..')).toContainText('—')
   await expect(card.getByText('Margin', { exact: true }).locator('..').last()).not.toContainText('%')
-  // The report prices the window at current prices, so the card says it is
-  // an estimate (ADR-130 §10).
+  // The report counts every plan in the window, at each plan's latest
+  // prices, so the card says it is an estimate (ADR-130 §10).
   await expect(card.getByText(USAGE_ESTIMATE)).toBeVisible()
 
   // With a provider cost for the model, its row shows its own margin: the
@@ -801,15 +802,17 @@ test("Margin shows no margin without a provider cost, and each model's margin wi
   await expect(pricedCard.getByRole('columnheader', { name: 'Margin' })).toBeVisible()
 })
 
-// The Activity card's Cycle view is the billing period, priced as its
-// invoice will be. A 7, 30 or 90-day view is priced at the plan's
-// current prices, so it says it is an estimate. That is not a problem: it
-// used to show "Usage may be incomplete" for every such view.
+// The Activity card's Cycle view is the current plan's billing period,
+// priced as its invoice will be, and says so. A 7, 30 or 90-day view counts
+// every plan in it at each plan's latest prices, so it says it is an
+// estimate. That is not a problem: it used to show "Usage may be
+// incomplete" for every such view.
 test("the customer's Activity card says a chosen window is an estimate, not a problem", async ({ page }) => {
   const { customer } = await subscribedCustomer()
   await page.goto(`/customers/${customer.id}`)
   const activity = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Activity', exact: true }) })
   await expect(activity.getByText('Usage this period', { exact: true })).toBeVisible()
+  await expect(activity.getByText(USAGE_CYCLE)).toBeVisible()
   await expect(activity.getByText(USAGE_ESTIMATE)).toHaveCount(0)
 
   await activity.getByRole('tab', { name: '30d' }).click()

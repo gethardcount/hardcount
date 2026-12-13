@@ -24,7 +24,8 @@ export type MarginReportByModelItem = {
   /**
      * The revenue of the prices that name this model, in the
      * minor unit of `revenue_currency`. Absent when the row is
-     * not attributed or the revenue is 0.
+     * not attributed, the revenue is 0, or the window's revenue
+     * is in more than one currency.
      */
   revenue_cents?: number;
   /**

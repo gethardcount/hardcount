@@ -17,7 +17,11 @@ export function unpricedMeters(
   const out: UnpricedMeter[] = []
   for (const m of meters) {
     const quantity = m.prices.filter(r => r.no_price).reduce((sum, r) => sum + Number(r.quantity), 0)
-    if (quantity > 0) out.push({ meterId: m.meter_id, meterName: m.meter_name || m.event_name, unit: m.unit, quantity })
+    if (quantity <= 0) continue
+    // One line per meter: a meter billed in two currencies comes once per currency.
+    const seen = out.find(u => u.meterId === m.meter_id)
+    if (seen) seen.quantity += quantity
+    else out.push({ meterId: m.meter_id, meterName: m.meter_name || m.event_name, unit: m.unit, quantity })
   }
   return out
 }

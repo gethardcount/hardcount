@@ -18,6 +18,14 @@ test('only meters with usage no price took are listed, with the exact unbilled q
   assert.equal(unpricedLine(got[0]), '1,250.5 tokens on Meter a not billed.')
 })
 
+test('a meter that comes once per currency is one line', () => {
+  const got = unpricedMeters([
+    meter('a', [{ no_price: true, quantity: '100' }]),
+    meter('a', [{ no_price: true, quantity: '25' }]),
+  ])
+  assert.deepEqual(got, [{ meterId: 'a', meterName: 'Meter a', unit: 'tokens', quantity: 125 }])
+})
+
 test('no no_price rows means no notice', () => {
   assert.deepEqual(unpricedMeters([meter('a', [{ quantity: '5' }])]), [])
 })

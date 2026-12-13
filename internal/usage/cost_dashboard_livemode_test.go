@@ -3,6 +3,7 @@ package usage
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/testutil"
@@ -30,6 +31,10 @@ func (r *recordingLister) ActiveByCustomer(ctx context.Context, _, _ string) (do
 	r.called = true
 	r.gotLivemode = testutil.MustLivemode(ctx)
 	return domain.Subscription{}, false, nil
+}
+
+func (r *recordingLister) ListCustomerRecordsInWindow(context.Context, string, string, time.Time, time.Time) ([]domain.Subscription, error) {
+	return nil, nil
 }
 
 // TestCostDashboard_PinsCustomerLivemode is the regression test for the

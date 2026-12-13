@@ -149,9 +149,17 @@ curl -sS "$API/metrics" -H "Authorization: Bearer $METRICS_TOKEN" | grep '^hardc
      invoice. For a period billed in advance before the upgrade from
      v0.12.0, use those of the invoice built one period earlier instead:
      they are this period's.
+   - If another subscription of the customer on the same plan ended after
+     `FROM` and before `TO`, start `FROM` at its end. The usage call counts
+     that subscription's usage in the same rows, and its own invoices
+     billed it. Its end is the earlier of its `canceled_at` and its
+     `current_billing_period_end`, from
+     `GET /v1/subscriptions?customer_id=$CUSTOMER&plan_id=<the plan>&status=canceled`.
+     With several, take the latest end.
 
-   The usage call prices the window at the plan's prices as they are now,
-   not as they were then, and with no customer price override: overrides
+   The usage call prices the window at the subscription's prices as they
+   are now (an ended one's as they were in its last period), not as they
+   were then, and with no customer price override: overrides
    were removed in the upgrade from v0.12.0, and a period before it may
    have billed one. So first list the plan's price changes since `FROM`,
    and every override the customer had:
@@ -194,9 +202,9 @@ curl -sS "$API/metrics" -H "Authorization: Bearer $METRICS_TOKEN" | grep '^hardc
 
    **You see:** a line for each price of the plan with usage: its meter,
    its `price_id`, the quantity the step 2 lines did not bill, and the
-   cents it adds. If `.subscriptions` in `window.json` does not list the
-   subscription the period belongs to, it prints nothing for it: see
-   **A subscription that ended** below.
+   cents it adds. A subscription that ended, by an end, a move to another
+   plan or an archive, is priced too, up to its end, at the prices of its
+   last period.
    - **Quantity 0:** nothing of that price is late. Leave its cents out:
      each invoice line was rounded on its own.
    - **Quantity above 0:** usage that missed the invoices. Its cents are
@@ -213,19 +221,6 @@ curl -sS "$API/metrics" -H "Authorization: Bearer $METRICS_TOKEN" | grep '^hardc
    `total_amount_cents` when its `tax_inclusive` is `true`, and an
    adjustment at its `amount_cents` without its minus. The rest is the
    total to charge.
-
-   **A subscription that ended,** by an end, a move to another plan or an
-   archive: the usage call prices only the customer's active subscription,
-   so it shows no row of `PLAN` for this period. Read each price's
-   quantity instead: `total_units` from
-   `GET /v1/usage-events/aggregate?customer_id=$CUSTOMER&meter_id=<meter id>&from=$FROM&to=$TO&dimensions=<key>=<value>,...`,
-   with the labels of the price's `dimension_match`
-   (`GET /v1/plans/$PLAN/prices` lists them). Where one price's labels
-   include all of another's and more, it takes those events first: take its
-   quantity off the other's. Compare it
-   with the price's step 2 lines, and price what is higher as the line
-   priced its quantity: for a price per unit, the extra quantity times
-   the line's `unit_amount_decimal` cents.
 
 4. **Charge the total, one of two ways.** `N` goes into the memo
    (`MEMO`) and the idempotency key (`IDEMPOTENCY_KEY`), so each charge for

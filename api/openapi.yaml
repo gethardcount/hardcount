@@ -2657,7 +2657,7 @@ components:
         Revenue is shown per model only where the price that billed the
         usage names the model in its `dimension_match`; other revenue is
         reported as unattributed, never split by a guess.
-      required: [customer_id, from, to, revenue_cents, cost_cents, cost_currency, by_model, unattributed_revenue_cents, unresolved_events, costed_events, cost_rates_configured]
+      required: [customer_id, from, to, revenue_cents, revenue_currencies, cost_cents, cost_currency, by_model, unattributed_revenue_cents, unresolved_events, costed_events, cost_rates_configured]
       properties:
         customer_id:
           type: string
@@ -2676,14 +2676,27 @@ components:
           description: |
             Total rated usage revenue in the window, in the minor unit of
             `revenue_currency` (cents for USD). It is an estimate at each
-            subscription's current prices. Only active subscriptions are
-            counted.
+            subscription's current prices, a canceled one's at those of its
+            last period. Every subscription whose plan covered part of the
+            window is counted, a canceled one up to its cancel. 0 when
+            `revenue_currencies` names more than one: amounts of two
+            currencies are never added.
         revenue_currency:
           type: string
           description: |
             Currency of `revenue_cents` (the currency of the customer's
             prices). Absent when the window's revenue spans more than one
             currency, or the customer has no priced meter.
+        revenue_currencies:
+          type: array
+          items:
+            type: string
+          description: |
+            The currencies the window's revenue is in, such as `["USD"]`;
+            empty when there is none. A customer with no billing profile
+            currency can move to a plan in another currency. With more than
+            one, `revenue_cents` and `unattributed_revenue_cents` are 0, no
+            row has a `revenue_cents`, and there is no margin.
         cost_cents:
           type: string
           description: Total stamped provider cost in US cents, as a decimal string (e.g. "275.75").
@@ -2723,7 +2736,8 @@ components:
                 description: |
                   The revenue of the prices that name this model, in the
                   minor unit of `revenue_currency`. Absent when the row is
-                  not attributed or the revenue is 0.
+                  not attributed, the revenue is 0, or the window's revenue
+                  is in more than one currency.
               attributed:
                 type: boolean
                 description: |
@@ -2743,7 +2757,8 @@ components:
           format: int64
           description: |
             The revenue of prices that name no model, in the minor unit of
-            `revenue_currency` (cents for USD).
+            `revenue_currency` (cents for USD). 0 when `revenue_currencies`
+            names more than one.
         unresolved_events:
           type: integer
           format: int64
@@ -2770,6 +2785,7 @@ components:
         to: "2026-11-01T00:00:00Z"
         revenue_cents: 3750
         revenue_currency: USD
+        revenue_currencies: [USD]
         cost_cents: "2500"
         cost_currency: USD
         margin_bps: 3333
@@ -4451,8 +4467,8 @@ components:
       type: object
       description: |
         A customer's usage and its cost over a window, priced the way the
-        invoice prices it: `GET /v1/customers/{id}/usage`. Only active
-        subscriptions are counted. Quantities are decimal strings.
+        invoice prices it: `GET /v1/customers/{id}/usage`. Quantities are
+        decimal strings.
       required: [customer_id, period, subscriptions, meters, totals, warnings, buckets]
       properties:
         customer_id:
@@ -4482,14 +4498,17 @@ components:
                 the amounts are what the period's invoices bill.
                 `explicit`: the window you sent. Its amounts are an
                 estimate, so a past window can differ from its invoices.
-                Only active subscriptions are counted: the usage of a
-                canceled subscription is left out. Each
+                Every subscription whose plan covered part of the window
+                is counted, a canceled one up to its cancel. Each
                 subscription's usage in the window is priced at the
-                prices of its current billing period.
+                prices of its current billing period, a canceled one's
+                at those of its last.
         subscriptions:
           type: array
           description: |
-            One entry per active subscription, with its plan.
+            One entry per subscription counted, with its plan: the active
+            one, and with `from` and `to`, every other one whose plan
+            covered part of the window.
           items:
             type: object
             required: [id, plan_id, plan_name, currency, current_period_start, current_period_end]
@@ -4516,7 +4535,7 @@ components:
                 description: End of the subscription's current billing period, exclusive.
         meters:
           type: array
-          description: One entry per meter the customer's plans price, with or without usage.
+          description: One entry per meter the customer's plans price, with or without usage, and per currency when plans in two currencies price it.
           items:
             $ref: "#/components/schemas/CustomerUsageMeter"
         totals:
@@ -4608,7 +4627,9 @@ components:
       type: object
       description: |
         One meter in a customer's usage report: its usage over the window
-        and what that usage costs, split by the price that took it.
+        and what that usage costs, split by the price that took it. A
+        meter priced by plans in two currencies comes once per currency, so
+        amounts of two currencies are never added.
       required: [meter_id, event_name, meter_name, unit, currency, total_quantity, total_amount_cents, prices]
       properties:
         meter_id:
@@ -4626,8 +4647,8 @@ components:
         currency:
           type: string
           description: |
-            The currency of the plan whose rows `prices` shows. Empty (`""`)
-            when `prices` is empty.
+            The currency of the plans whose rows `prices` shows. Empty
+            (`""`) when `prices` is empty.
         total_quantity:
           type: string
           description: |
@@ -9968,15 +9989,16 @@ paths:
       tags: [Customers]
       summary: Get the customer's usage and cost for a period
       description: |
-        Usage per meter on the customer's active subscription, priced the
-        same way the invoice prices it. Send both `from` and `to`,
-        or neither.
+        Usage per meter on the customer's subscriptions, priced the same
+        way the invoice prices it. Send both `from` and `to`, or neither.
 
-        With neither, the subscription is rated over its current billing
-        period, and `period` is that period.
+        With neither, the active subscription is rated over its current
+        billing period, and `period` is that period.
 
-        With both, the window is `[from, to)`, at most one year long, and the
-        amounts are an estimate at the subscription's current prices.
+        With both, the window is `[from, to)`, at most one year long. Every
+        subscription whose plan covered part of it is rated, a canceled one
+        up to its cancel, and the amounts are an estimate at each one's
+        current prices, a canceled one's at those of its last period.
 
         Decimal quantities are returned as strings. If the daily series fails
         to load, `buckets` is empty and `warnings` says so.
@@ -10839,7 +10861,7 @@ paths:
                           description: End of the subscription's current billing period, exclusive.
                   usage:
                     type: array
-                    description: One entry per meter the customer's plans price.
+                    description: One entry per meter the customer's plans price, and per currency when plans in two currencies price it.
                     items:
                       type: object
                       required: [event_name, meter_name, unit, currency, total_quantity, total_amount_cents, prices]
@@ -21061,6 +21083,7 @@ paths:
                 to: "2026-11-01T00:00:00Z"
                 revenue_cents: 3750
                 revenue_currency: USD
+                revenue_currencies: [USD]
                 cost_cents: "2500"
                 cost_currency: USD
                 margin_bps: 3333

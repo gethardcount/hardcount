@@ -31,8 +31,11 @@ export interface MarginReport {
   /**
      * Total rated usage revenue in the window, in the minor unit of
      * `revenue_currency` (cents for USD). It is an estimate at each
-     * subscription's current prices. Only active subscriptions are
-     * counted.
+     * subscription's current prices, a canceled one's at those of its
+     * last period. Every subscription whose plan covered part of the
+     * window is counted, a canceled one up to its cancel. 0 when
+     * `revenue_currencies` names more than one: amounts of two
+     * currencies are never added.
      */
   revenue_cents: number;
   /**
@@ -41,6 +44,14 @@ export interface MarginReport {
      * currency, or the customer has no priced meter.
      */
   revenue_currency?: string;
+  /**
+     * The currencies the window's revenue is in, such as `["USD"]`;
+     * empty when there is none. A customer with no billing profile
+     * currency can move to a plan in another currency. With more than
+     * one, `revenue_cents` and `unattributed_revenue_cents` are 0, no
+     * row has a `revenue_cents`, and there is no margin.
+     */
+  revenue_currencies: string[];
   /** Total stamped provider cost in US cents, as a decimal string (e.g. "275.75"). */
   cost_cents: string;
   /** Currency of `cost_cents`. Always USD. */
@@ -60,7 +71,8 @@ export interface MarginReport {
   by_model: MarginReportByModelItem[];
   /**
      * The revenue of prices that name no model, in the minor unit of
-     * `revenue_currency` (cents for USD).
+     * `revenue_currency` (cents for USD). 0 when `revenue_currencies`
+     * names more than one.
      */
   unattributed_revenue_cents: number;
   /**
