@@ -50,10 +50,9 @@ func (p *countingProvider) Calculate(ctx context.Context, req tax.Request) (*tax
 
 // TestApplyTax_LineBelowZeroRefusedBeforeTheProvider: a line below zero is a
 // 409 naming it, with what the operator can do, and no provider is asked.
-// Both providers refuse such a line, with an error the operator cannot act
-// on. The lines are a proration pair as releases before v0.11.0 stored it.
+// The lines are a proration pair as old proration drafts store it.
 func TestApplyTax_LineBelowZeroRefusedBeforeTheProvider(t *testing.T) {
-	provider := &countingProvider{}
+	provider := &countingProvider{stubProvider: stubProvider{result: &tax.Result{Provider: "stub"}}}
 	e := &Engine{
 		settings:     &taxSettings{provider: "stripe_tax", rateBP: 1000, name: "Sales Tax"},
 		taxProviders: stubResolver(provider),
@@ -69,5 +68,35 @@ func TestApplyTax_LineBelowZeroRefusedBeforeTheProvider(t *testing.T) {
 	}
 	if provider.calls != 0 {
 		t.Errorf("the provider was asked %d times, want none", provider.calls)
+	}
+}
+
+// TestApplyTax_LineWithNoResultLeftUntouched: result lines map back by
+// position, and a line the provider returned no result for, or one with an
+// empty Ref, keeps its amounts.
+func TestApplyTax_LineWithNoResultLeftUntouched(t *testing.T) {
+	e := &Engine{
+		settings: &taxSettings{provider: "stripe_tax", rateBP: 1000, name: "Sales Tax"},
+		taxProviders: stubResolver(&stubProvider{result: &tax.Result{
+			Provider: "stub", TotalTaxCents: 100,
+			Lines: []tax.ResultLine{{Ref: "line_0", NetAmountCents: 1000, TaxAmountCents: 100}, {}},
+		}}),
+	}
+	lines := []domain.InvoiceLineItem{
+		{AmountCents: 1000, Quantity: 1, TotalAmountCents: 1000},
+		{AmountCents: 2000, Quantity: 1, TotalAmountCents: 2000},
+		{AmountCents: 3000, Quantity: 1, TotalAmountCents: 3000},
+	}
+
+	if _, err := e.taxLines(context.Background(), "t1", "cus_1", "USD", 6000, lines); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if lines[0].TaxAmountCents != 100 || lines[0].TotalAmountCents != 1100 {
+		t.Errorf("line 0: tax=%d total=%d, want 100 and 1100", lines[0].TaxAmountCents, lines[0].TotalAmountCents)
+	}
+	for i, want := range []int64{2000, 3000} {
+		if li := lines[i+1]; li.AmountCents != want || li.TaxAmountCents != 0 || li.TotalAmountCents != want {
+			t.Errorf("line %d: amount=%d tax=%d total=%d, want it untouched at %d", i+1, li.AmountCents, li.TaxAmountCents, li.TotalAmountCents, want)
+		}
 	}
 }

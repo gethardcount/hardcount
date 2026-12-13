@@ -79,8 +79,9 @@ func TestApplyTax_TotalWithTaxTooLarge(t *testing.T) {
 		t.Errorf("stub provider: err = %v, want ErrAmountOverflow", err)
 	}
 
-	// A line's own total is checked even when the invoice's fits: a split
-	// group gives its credit line a negative tax and its absorber the rest.
+	// A line's own total is checked even when the invoice's fits: a
+	// provider's line taxes can cancel out in the total and still overflow
+	// one line.
 	stub = &stubProvider{result: &tax.Result{
 		Provider: "stub", TotalTaxCents: 0,
 		Lines: []tax.ResultLine{

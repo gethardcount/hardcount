@@ -14,22 +14,20 @@ import (
 // taxRequestLines builds the tax provider request from an invoice's lines:
 // one request line per line, in the same order, so the provider's result
 // lines map back by position. A line below zero is refused before any
-// provider is asked, with a sentence that names it and says what to do. Both
-// providers refuse such a line too (Stripe Tax answers 400 on
-// line_items[].amount, and tax.ManualProvider refuses it), which would leave
-// the invoice waiting for tax behind an error the operator cannot act on.
+// provider is asked, with a sentence that names it and says what to do.
+// Stripe Tax and tax.ManualProvider refuse such a line for a customer they
+// tax, and tax.NoneProvider passes it through, so the refusal is here, the
+// same for every provider and customer.
 //
 // No invoice that reaches the tax step has such a line: a top-up has one
-// positive line, a usage invoice is not taxed, and a line added to an
-// invoice you make is above zero (invoice.buildLineItem, in every release
-// since v0.1.0). Releases before v0.11.0 stored proration invoices with a
-// negative credit line, and migration 00299 took every usage draft off
-// waiting for tax.
+// positive line, a usage invoice is not taxed, invoice.buildLineItem keeps
+// every line of an invoice an operator makes above zero, and no usage draft
+// waits for tax (migration 00299).
 func taxRequestLines(lineItems []domain.InvoiceLineItem) ([]tax.RequestLine, error) {
 	reqLines := make([]tax.RequestLine, len(lineItems))
 	for i, li := range lineItems {
 		if li.AmountCents < 0 {
-			return nil, errs.InvalidState(fmt.Sprintf("Line %d of this invoice (%q) is below zero, and a tax provider cannot tax a line below zero. Void the invoice and make it again with lines above zero.", i+1, li.Description))
+			return nil, errs.InvalidState(fmt.Sprintf("Line %d of this invoice (%q) is below zero, so its tax cannot be worked out. Void the invoice and make a new one with every line at zero or above, taking any credit off the line it reduces.", i+1, li.Description))
 		}
 		reqLines[i] = tax.RequestLine{
 			Ref:         fmt.Sprintf("line_%d", i),
