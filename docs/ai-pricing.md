@@ -71,6 +71,25 @@ dimension. A LiteLLM proxy does this for you: Hardcount turns a name such as
   a regional endpoint costs you 10% more than global for Claude 4.5 and
   later models; the recipe charges the same for both. Fast mode, US-only
   inference and batch prices are not applied.
+- **On OpenAI, the list bills some calls below what OpenAI charges you:**
+  - **A prompt over 272,000 input tokens** costs more on `gpt-5.4`,
+    `gpt-5.4-pro`, `gpt-5.5`, `gpt-5.5-pro` and the GPT-5.6 models. The
+    list bills it at the rate for shorter prompts.
+  - **Cache writes on GPT-5.6 and later** cost 1.25x input, or 2.5x for
+    the 12-hour lifetime. The list has no cache-write price for OpenAI
+    models. LiteLLM passes the writes on inside the prompt's tokens, so
+    they bill as `input`, at 1x.
+  - **Fast mode and regional processing** cost more than the standard
+    rate: regional processing adds 10% for models released on or after
+    March 5, 2026. The list bills both at the standard rate.
+  - **The newest models the list prices are the GPT-5.6 models:**
+    `gpt-5.6-luna`, `gpt-5.6-sol` and `gpt-5.6-terra`. A newer model has
+    no price, so its usage is not billed until you add one.
+- **Per-call tool fees are not billed,** for any provider: web search, at
+  $10 per 1,000 searches on both Anthropic and OpenAI, or OpenAI's file
+  search. Hardcount bills tokens only, so these fees are not in your
+  margin either. The search results count in the call's input tokens, so
+  they bill as `input`.
 
 The plan gets every provider's prices unless you name the ones you want
 in `providers`: `["anthropic"]`, `["openai"]`, or both. With both, one
@@ -148,8 +167,8 @@ token pricing”, version 1.0.0, at a 30% markup, for Anthropic."
 3. Read what stays as it is, with the reason:
    - **Edited by you:** you changed the rate the list wrote. The line shows
      the list's rate beside yours.
-   - **Set by you:** you added the price, or no rate the list wrote is on
-     record for it.
+   - **Set by you:** the list has this price too, but no rate the list wrote
+     is on record for it, such as a price you added before the list did.
    - **Removed by you.**
    - **No longer in the list.**
    - **Provider not taken:** the plan has these prices, but you did not tick
@@ -158,11 +177,14 @@ token pricing”, version 1.0.0, at a 30% markup, for Anthropic."
    - **Would clash with another price:** the plan has another price for the
      same events.
 
-   A provider cost you changed stays as it is too.
+   A provider cost you changed stays as it is too. A price the list never
+   had, such as one for your own model or for one route, is never touched,
+   and the dialog does not list it.
 4. Click **Update prices**. It writes exactly what the dialog shows. If a
-   price, a cost or the list changed after the dialog showed it, nothing is
-   written: the dialog shows the new changes under "The preview changed".
-   Check them, then click again.
+   price or cost the dialog lists, or the list itself, changed after the
+   dialog showed it, nothing is written: the dialog shows the new changes
+   under "The preview changed". Check them, then click again. Changing the
+   rate of a price the list never had does not stop the update.
 
 - **A price at exactly the list's rate at your markup counts as the
   list's,** whether the list wrote it or you typed it, and the next list
@@ -200,8 +222,10 @@ you edited:
 {"to":{"key":"ai_models","version":"1.0.0"},"markup_percent":"30"}
 ```
 
-If anything changed after the preview, the update answers `409`
-`price_list_changed` and writes nothing: preview again.
+If anything the preview shows changed after it, such as a price or cost it
+lists, or the list itself, the update answers `409` `price_list_changed`
+and writes nothing: preview again. Changing the rate of a price the list
+never had leaves the preview valid.
 
 ### Another plan from the same list
 
@@ -322,8 +346,11 @@ model. You see it in seven places:
   `not_on_plan` both. A line is keyed by plan, meter and the labels the
   meter's prices name: the plan's own prices on the meter, or any plan's
   when the plan has none on it. Its **Add price** opens the plan's price
-  dialog filled in. A line leaves once a price of the plan takes that usage
-  from now on;
+  dialog filled in. On a tokens meter, type the rate per 1M tokens, as the
+  plan's rate card shows it. A line leaves as soon as the plan has a price
+  for that usage, from now or from the next period. With a price from the
+  next period, usage keeps arriving unbilled until each customer's period
+  ends, and the list no longer shows it;
 - the `usage.unpriced` webhook: once an hour, the same lines for the usage
   that arrived since the last event, while it keeps coming
   ([event](api/webhook-events.md#usageunpriced));
@@ -448,6 +475,15 @@ jq -n --arg meter "$METER_ID" \
 - Claude Haiku 5.5's recipe prices also carry `context_tier`, so a price
   for one of its names needs four labels: `model`, `model_raw`,
   `context_tier` and `token_type`.
+- **To charge a whole platform another rate,** name `provider` instead of
+  `model_raw`: `{"model": "claude-opus-4.6", "provider": "bedrock",
+  "token_type": "input"}` bills every Bedrock call whose name Hardcount
+  turns into `claude-opus-4.6`, by any route. `provider` is LiteLLM's
+  `custom_llm_provider`. For Claude Haiku 5.5, add `context_tier` too.
+- **A `model_raw` price and a `provider` price for the same model and kind
+  of token tie.** Both have three labels and could take one event, so the
+  second is refused with 409 `price_conflict`. To keep both, give one all
+  four labels: `model`, `provider`, `model_raw` and `token_type`.
 
 ## Sell prepaid credit (a prepaid commit)
 

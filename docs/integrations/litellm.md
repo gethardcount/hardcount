@@ -625,9 +625,12 @@ which carries no split. Its cache writes bill as `input` and count in
 guardrail. LiteLLM's record then has a cache-write cost but no cache-write
 count, and the call counts under `reason="no_count"`.
 
-**Calls that bill nothing.** A call LiteLLM reports as failed (`status`
-`failure`) and a call LiteLLM answered from its own response cache
-(`cache_hit` `true`) are skipped: the provider charged nothing for them.
+**Calls that bill nothing.** A call LiteLLM answered from its own response
+cache (`cache_hit` `true`) is skipped: the provider charged nothing for it.
+A call LiteLLM reports as failed (`status` `failure`) is skipped too. Most
+cost nothing, but a provider can bill a call that timed out or was
+cancelled after it reached the provider. LiteLLM reports that call as
+failed, so Hardcount bills nothing for it.
 Prompt-cache reads (`cache_read`) are a different thing, and are billed.
 
 ### Which LiteLLM calls bill

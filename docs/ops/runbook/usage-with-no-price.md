@@ -80,8 +80,9 @@ curl -sS "$API/v1/usage-events?customer_id=$CUSTOMER&meter_id=$METER" -H "Author
 ## Fix
 
 1. **Add a price so usage from now on is billed:** **Add price** on the
-   Home line opens the plan's dialog with the meter and labels filled in,
-   or `POST /v1/plans/{id}/prices` with the meter and the labels of the
+   Home line opens the plan's dialog with the meter and labels filled in
+   (on a tokens meter, type the rate per 1M tokens, as the plan's rate card
+   shows it), or `POST /v1/plans/{id}/prices` with the meter and the labels of the
    usage, or with no labels to take every event of the meter that no other
    price takes. On a plan no one has subscribed to, the price applies at
    once. On a used plan, you choose: from now (`effective: from_now`),
