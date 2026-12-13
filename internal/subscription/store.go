@@ -109,7 +109,7 @@ type Store interface {
 	// period (ADR-115). The period close runs it as the first statement of
 	// its tx, so nothing planned from a stale snapshot can commit.
 	// No row matched: ErrPeriodMoved, or ErrNotFound if the row is gone.
-	ClosePeriodTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected PeriodSnapshot, periodStart, periodEnd, nextBillingAt time.Time) error
+	ClosePeriodTx(ctx context.Context, tx *sql.Tx, id string, expected PeriodSnapshot, periodStart, periodEnd, nextBillingAt time.Time) error
 
 	// CancelTx cancels the subscription at `at` on tx, which it does not
 	// commit, and runs billFn on it. A plan's end and a move run it under the

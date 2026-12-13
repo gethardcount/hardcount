@@ -56,10 +56,10 @@ type Biller interface {
 	// unbilled_period) a cancel at or after current_period_end: that period
 	// ended unbilled, and no billing run bills a canceled subscription.
 	PlanCancelBill(ctx context.Context, sub domain.Subscription, at time.Time) (BillWriter, error)
-	// FinalizeCancelInvoice runs the post-commit external steps (tax
-	// commit, auto-charge) for the invoice a cancel's writer inserted.
-	// Called after the transaction commits, never inside it. The invoice's audit
-	// row and invoice.finalized committed with the insert.
+	// FinalizeCancelInvoice collects the invoice a cancel's writer inserted:
+	// credits, then, if anything is left, the invoice email. Called after the transaction commits,
+	// never inside it. The invoice's audit row and invoice.finalized
+	// committed with the insert.
 	FinalizeCancelInvoice(ctx context.Context, sub domain.Subscription, inv domain.Invoice)
 }
 
@@ -288,19 +288,17 @@ func sameIntervals(a, b []domain.PlanInterval) bool {
 	})
 }
 
-// stepsBudget bounds the steps after a cancel: its final invoice's tax commit
-// (92s at its limit) and its collection.
+// stepsBudget bounds the step after a cancel: its final invoice's collection.
 const stepsBudget = 5 * time.Minute
 
-// collectFinalInvoice runs the after-commit steps of a committed cancel's
-// final invoice: FinalizeCancelInvoice commits its tax and collects it from
-// the customer's credit. It is a usage invoice, so no card is charged for it:
-// what credit does not cover is taken from their next credit purchase
-// (ADR-088, amended 2026-12-07). inv is empty when the cancel billed nothing.
+// collectFinalInvoice collects a committed cancel's final invoice from the
+// customer's credit (FinalizeCancelInvoice). It is a usage invoice, so no
+// card is charged for it: what credit does not cover is taken from their next
+// credit purchase (ADR-088, amended 2026-12-07). inv is empty when the cancel
+// billed nothing.
 //
-// If a step fails here, its own sweep picks it up: RetryPendingTaxCommit for
-// the tax commit, the auto-charge sweep for the collection (the invoice was
-// queued for collection when it was created). The invoice's
+// If collection fails here, the auto-charge sweep picks it up: the invoice
+// was queued for collection when it was created. The invoice's
 // invoice.finalized event needs no sweep: it committed with the cancel.
 func (s *Service) collectFinalInvoice(ctx context.Context, sub domain.Subscription, inv domain.Invoice) {
 	if s.biller == nil || inv.ID == "" {

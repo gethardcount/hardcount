@@ -193,8 +193,6 @@ on the feature's hottest flow. Fix, in scope:
   usage invoice is refused instead) — then advisory lock, then ledger rows,
   drain against the re-read amount (kills the stale-amount_due race:
   settle-vs-reapply silently burning credits into a paid invoice).
-  NOTE: draft stays allowed — billOnePeriod applies credits to
-  tax-pending drafts.
 - `AdjustAtomic`: advisory lock before its row locks.
 - Grant path (advisory only) and expiry (advisory → ledger rows) are
   consistent suffixes; expiry takes no invoice locks.

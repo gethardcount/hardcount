@@ -244,15 +244,17 @@ type currentPeriod struct {
 // same as the close. A customer has one active subscription (migration
 // 00283), so no other subscription bills the same events now.
 func (e *Engine) rateCurrentPeriod(ctx context.Context, sub domain.Subscription) (currentPeriod, error) {
-	if sub.CurrentBillingPeriodStart == nil || sub.CurrentBillingPeriodEnd == nil {
-		return currentPeriod{}, nil
-	}
-	periodStart, periodEnd := *sub.CurrentBillingPeriodStart, *sub.CurrentBillingPeriodEnd
-
 	plans, err := e.subscriptionPlan(ctx, sub)
 	if err != nil {
 		return currentPeriod{}, err
 	}
+	// No period (old data, which a doctor check flags): no usage to rate, but
+	// the plan still names the currency the live credit figure is in.
+	if sub.CurrentBillingPeriodStart == nil || sub.CurrentBillingPeriodEnd == nil {
+		return currentPeriod{planCurrency: plans[sub.PlanID].Currency}, nil
+	}
+	periodStart, periodEnd := *sub.CurrentBillingPeriodStart, *sub.CurrentBillingPeriodEnd
+
 	stretches, err := e.periodStretches(ctx, sub, periodStart, periodEnd)
 	if err != nil {
 		return currentPeriod{}, fmt.Errorf("resolve segments: %w", err)

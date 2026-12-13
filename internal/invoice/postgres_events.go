@@ -32,8 +32,8 @@ func (s *PostgresStore) enqueueInvoiceEventTx(ctx context.Context, tx *sql.Tx, t
 
 // bornFinalizedTx is the last step of every invoice insert. It refuses a
 // finalized, paid or uncollectible invoice whose tax is not ok (requireTaxOK),
-// and queues invoice.finalized for a finalized one: a cycle close, a first
-// invoice, a cancel's final invoice. A draft queues it when it is finalized
+// and queues invoice.finalized for a finalized one: a cycle close or a
+// cancel's final invoice. A draft queues it when it is finalized
 // (finalizedTx).
 func (s *PostgresStore) bornFinalizedTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice) error {
 	switch inv.Status {

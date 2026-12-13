@@ -162,7 +162,7 @@ func TestDueInstantWriters_VoidOrKeepTheRecord(t *testing.T) {
 	closeTo := func(id string, start, end time.Time) error {
 		sub := s.get(id)
 		return s.store.WithTenantTx(s.ctx, s.tenantID, func(tx *sql.Tx) error {
-			return s.store.ClosePeriodTx(s.ctx, tx, s.tenantID, id, subscription.SnapshotOf(sub), start, end, end)
+			return s.store.ClosePeriodTx(s.ctx, tx, id, subscription.SnapshotOf(sub), start, end, end)
 		})
 	}
 

@@ -306,7 +306,7 @@ func sameInstant(a, b *time.Time) bool {
 // ClosePeriodTx is a FAITHFUL concurrent-resolver fake of the store's period
 // CAS: the row must still match `expected` or nothing changes and
 // ErrPeriodMoved is returned.
-func (m *mockSubs) ClosePeriodTx(_ context.Context, _ *sql.Tx, _, id string, expected subscription.PeriodSnapshot, start, end, next time.Time) error {
+func (m *mockSubs) ClosePeriodTx(_ context.Context, _ *sql.Tx, id string, expected subscription.PeriodSnapshot, start, end, next time.Time) error {
 	m.closePeriodCalls++
 	if m.closePeriodErr != nil {
 		return m.closePeriodErr

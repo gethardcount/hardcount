@@ -2268,7 +2268,7 @@ func (s *PostgresStore) CreateNumberedAudited(
 }
 
 // CreateWithLineItemsTx is the in-transaction variant the engine's
-// coordinator transactions use (a create, a period close, a cancel), so a
+// coordinator transactions use (a period close, a cancel), so a
 // failure here rolls back the caller's change too. An invoice born
 // finalized queues invoice.finalized on the caller's tx, so the event
 // commits or rolls back with the caller's change.

@@ -171,14 +171,13 @@ func TestUntaxedUsage_NamesWhyOnlyWhenTheAccountTaxes(t *testing.T) {
 	for provider, want := range map[string]string{"manual": domain.TaxReasonPaidFromCredit, "stripe_tax": domain.TaxReasonPaidFromCredit, "none": ""} {
 		e := &Engine{settings: &taxSettings{provider: provider, rateBP: 2000}}
 		lines := []domain.InvoiceLineItem{{Quantity: 1, AmountCents: 1000, TaxRate: 20, TaxAmountCents: 200}}
-		app, err := e.untaxedUsage(context.Background(), "t1", 1000, lines)
-		if err != nil {
+		if err := e.untaxedUsage(context.Background(), "t1", lines); err != nil {
 			t.Fatalf("%s: %v", provider, err)
 		}
 		li := lines[0]
-		if li.TaxabilityReason != want || li.TaxAmountCents != 0 || li.TaxRate != 0 || li.TotalAmountCents != 1000 || app.TaxAmountCents != 0 || app.TaxStatus != domain.InvoiceTaxOK {
-			t.Errorf("%s: line reason/tax/rate/total = %q/%d/%v/%d, invoice tax/status = %d/%s; want %q/0/0/1000, 0/ok",
-				provider, li.TaxabilityReason, li.TaxAmountCents, li.TaxRate, li.TotalAmountCents, app.TaxAmountCents, app.TaxStatus, want)
+		if li.TaxabilityReason != want || li.TaxAmountCents != 0 || li.TaxRate != 0 || li.TotalAmountCents != 1000 {
+			t.Errorf("%s: line reason/tax/rate/total = %q/%d/%v/%d, want %q/0/0/1000",
+				provider, li.TaxabilityReason, li.TaxAmountCents, li.TaxRate, li.TotalAmountCents, want)
 		}
 	}
 }

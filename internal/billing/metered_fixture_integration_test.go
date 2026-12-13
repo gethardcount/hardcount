@@ -253,11 +253,11 @@ func (a *failableSubAdapter) WithTenantTx(ctx context.Context, tenantID string, 
 	return err
 }
 
-func (a *failableSubAdapter) ClosePeriodTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected subscription.PeriodSnapshot, start, end, next time.Time) error {
+func (a *failableSubAdapter) ClosePeriodTx(ctx context.Context, tx *sql.Tx, id string, expected subscription.PeriodSnapshot, start, end, next time.Time) error {
 	if a.closePeriodTxErr != nil {
 		return a.closePeriodTxErr
 	}
-	err := a.subStoreAdapter.ClosePeriodTx(ctx, tx, tenantID, id, expected, start, end, next)
+	err := a.subStoreAdapter.ClosePeriodTx(ctx, tx, id, expected, start, end, next)
 	if errors.Is(err, subscription.ErrPeriodMoved) {
 		a.moved.Add(1)
 	}

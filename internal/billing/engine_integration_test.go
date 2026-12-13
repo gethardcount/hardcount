@@ -49,8 +49,8 @@ func (a *subStoreAdapter) WithTenantTx(ctx context.Context, tenantID string, fn 
 	return a.store.WithTenantTx(ctx, tenantID, fn)
 }
 
-func (a *subStoreAdapter) ClosePeriodTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected subscription.PeriodSnapshot, start, end, next time.Time) error {
-	return a.store.ClosePeriodTx(ctx, tx, tenantID, id, expected, start, end, next)
+func (a *subStoreAdapter) ClosePeriodTx(ctx context.Context, tx *sql.Tx, id string, expected subscription.PeriodSnapshot, start, end, next time.Time) error {
+	return a.store.ClosePeriodTx(ctx, tx, id, expected, start, end, next)
 }
 
 // pricingStoreAdapter wraps pricing.PostgresStore to implement billing.PricingReader.

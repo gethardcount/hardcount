@@ -307,9 +307,8 @@ func (s *PostgresStore) ActiveByCustomerTx(ctx context.Context, tx *sql.Tx, cust
 
 // CancelTx: see the Store interface. billFn gets the row as the cancel
 // UPDATE left it, which is also the row returned and the one
-// subscription.canceled carries. The external finalize (tax commit,
-// auto-charge) runs after the commit, in the caller's FinalizeCancelInvoice
-// (ADR-056).
+// subscription.canceled carries. The final invoice's collection runs after
+// the commit, in the caller's FinalizeCancelInvoice (ADR-056).
 func (s *PostgresStore) CancelTx(ctx context.Context, tx *sql.Tx, id string, expected PeriodSnapshot, at time.Time, billFn func(tx *sql.Tx, canceled domain.Subscription) error) (domain.Subscription, error) {
 	var canceled domain.Subscription
 	err := scanSubRow(tx.QueryRowContext(ctx, `
@@ -533,9 +532,8 @@ func (s *PostgresStore) GetDueBillingForTenant(ctx context.Context, tenantID str
 // committed. It matches no row and writes nothing, and the engine rolls back
 // its transaction before any invoice exists.
 //
-// tenantID is unused; it keeps the signature of the store's other *Tx
-// methods, and the tx carries the RLS scope.
-func (s *PostgresStore) ClosePeriodTx(ctx context.Context, tx *sql.Tx, tenantID, id string, expected PeriodSnapshot, periodStart, periodEnd, nextBillingAt time.Time) error {
+// The tx carries the tenant's RLS scope.
+func (s *PostgresStore) ClosePeriodTx(ctx context.Context, tx *sql.Tx, id string, expected PeriodSnapshot, periodStart, periodEnd, nextBillingAt time.Time) error {
 	res, err := tx.ExecContext(ctx, `
 		UPDATE subscriptions
 		   SET current_billing_period_start = $1,

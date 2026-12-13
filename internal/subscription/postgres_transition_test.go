@@ -249,7 +249,7 @@ func TestClosePeriodTx_CASOneWinner(t *testing.T) {
 				<-begin
 				target := p1.AddDate(0, i+1, 0)
 				err := store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
-					return store.ClosePeriodTx(ctx, tx, tenantID, subID, expected, start(i), target, target)
+					return store.ClosePeriodTx(ctx, tx, subID, expected, start(i), target, target)
 				})
 				results <- outcome{i: i, err: err}
 			})
@@ -307,13 +307,13 @@ func TestClosePeriodTx_CASOneWinner(t *testing.T) {
 		fresh := subscription.SnapshotOf(after)
 		truncated := p1.Add(24 * time.Hour)
 		if err := store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
-			return store.ClosePeriodTx(ctx, tx, tenantID, subID, fresh, p1, truncated, truncated)
+			return store.ClosePeriodTx(ctx, tx, subID, fresh, p1, truncated, truncated)
 		}); err != nil {
 			t.Fatalf("backward re-stamp from a fresh snapshot must succeed: %v", err)
 		}
 		// ...and the snapshot the racers held is still refused.
 		err = store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
-			return store.ClosePeriodTx(ctx, tx, tenantID, subID, stale, p1, truncated, truncated)
+			return store.ClosePeriodTx(ctx, tx, subID, stale, p1, truncated, truncated)
 		})
 		if !errors.Is(err, subscription.ErrPeriodMoved) {
 			t.Fatalf("stale snapshot after the race: got %v, want ErrPeriodMoved", err)
@@ -333,7 +333,7 @@ func TestClosePeriodTx_CASOneWinner(t *testing.T) {
 		}
 		for i := range 3 {
 			err := store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
-				return store.ClosePeriodTx(ctx, tx, tenantID, cancelSubID, snap, p1, p1.AddDate(0, 1, 0), p1.AddDate(0, 1, 0))
+				return store.ClosePeriodTx(ctx, tx, cancelSubID, snap, p1, p1.AddDate(0, 1, 0), p1.AddDate(0, 1, 0))
 			})
 			if !errors.Is(err, subscription.ErrPeriodMoved) {
 				t.Fatalf("closer %d on a canceled sub: got %v, want ErrPeriodMoved", i, err)
