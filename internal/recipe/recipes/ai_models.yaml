@@ -13,7 +13,7 @@ description: |
 
     • A usage meter that counts tokens
     • Per-token prices for every Claude model on Anthropic's pricing page
-      on 2026-11-23: the current lineup (Fable 5.2, Mythos 5.2, Opus 5.5,
+      on 2026-12-13: the current lineup (Fable 5.2, Mythos 5.2, Opus 5.5,
       Sonnet 5.5, Haiku 5.5), Fable 5.1 and Mythos 5.1, the earlier 5 and 4.x
       models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their
       last published prices

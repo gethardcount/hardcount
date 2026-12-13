@@ -19,10 +19,16 @@ original text.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-13
+
 **Before upgrading:**
 
 - **Press Update prices on each plan made from the AI price list right after upgrading.** Until then, two kinds of OpenAI usage that billed before are not billed: GPT-5.6 cache writes that LiteLLM 1.111.0 reports by lifetime, and eight names billed as `gpt-5` or `gpt-5.1`, such as `gpt-5-codex`. Home lists them under **Usage no price bills**. Prices you set yourself need them added by hand ([upgrade notes](docs/upgrades.md#openai-billed-right-press-update-prices)).
 - **Some OpenAI names lose their price: they are no longer priced as the model their name starts with.** Most had the wrong rate, such as `gpt-5-pro` billed as `gpt-5`, `gpt-5.5-cyber`, and the audio, search and deep-research names. `gpt-5-search-api`, `gpt-4-turbo-preview` and `o1-preview` had their own token rates. Azure deployments named after a model, such as `gpt-4o-eu`, lose their price too.
+- **No migration and no setting change, and nothing to add in Stripe.** From v0.13.2 or v0.13.1 it is a change of images. From v0.13.0, the v0.13.1 notes apply first ([upgrade notes](docs/upgrades.md#upgrade-to-v0140)).
+- **Usage events from LiteLLM carry new labels.** OpenAI events of the 15 models with long-context prices carry `context_tier`, `prompt_up_to_272k` or `prompt_over_272k`. GPT-5.6 cache writes that LiteLLM reports by lifetime arrive as `token_type` `cache_write_30m` and `cache_write_12h`. A name no longer matched to a model keeps its own name on `model`. A report that groups by these labels sees the new values.
+- **One dashboard label changes.** The price box reads **Price per 1M tokens ($)** on a tokens meter, and names the meter's unit on others; it read **Price per unit ($)**. A browser test that looks for the old words, or types a rate per token on a tokens meter, needs the new ones.
+- **On the Compose install,** follow [Upgrade on one VM](docs/upgrades.md#upgrade-on-one-vm), or [Build from source instead](deploy/compose/README.md#build-from-source-instead) for a stack you build. From v0.13.2 or v0.13.1, `docker compose run --rm hardcount-api migrate status` says `up to date, nothing to apply`; from v0.13.0 it lists 00306 and 00307.
 
 ### Added
 
@@ -6223,7 +6229,8 @@ Documentation only: the README heading "Fewer dependencies" uses typographic quo
 
 ---
 
-[Unreleased]: https://github.com/gethardcount/hardcount/compare/v0.13.2...HEAD
+[Unreleased]: https://github.com/gethardcount/hardcount/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/gethardcount/hardcount/compare/v0.13.2...v0.14.0
 [0.13.2]: https://github.com/gethardcount/hardcount/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/gethardcount/hardcount/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/gethardcount/hardcount/compare/v0.12.0...v0.13.0
