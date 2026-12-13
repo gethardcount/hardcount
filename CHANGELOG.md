@@ -21,7 +21,7 @@ original text.
 
 ### Changed
 
-- **API callers: a row only an earlier release wrote on `GET /v1/subscriptions/{id}/timeline` reads as one line, "Recorded in an earlier release",** with `line.kind` `subscription.earlier_release` and status `neutral`. Such rows record, for example, a scheduled cancel, a spend threshold or a failed proration. The Audit log page labels them the same way.
+- **API callers: a row only an earlier release wrote on `GET /v1/subscriptions/{id}/timeline` reads as one line, "Recorded in an earlier release",** with `line.kind` `subscription.earlier_release` and status `neutral`. Such rows record, for example, a scheduled cancel, a spend threshold or a failed proration. The Audit log page labels them the same way. ([#2078](https://github.com/gethardcount/hardcount/pull/2078))
 
 ### Removed
 
