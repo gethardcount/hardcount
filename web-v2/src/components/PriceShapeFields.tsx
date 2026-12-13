@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { getCurrencySymbol, type PriceShape } from '@/lib/api'
-import { shiftDecimal, unitScale } from '@/lib/priceDisplay'
-import { rateExample, type PriceShapeInput, type ShapeError } from '@/lib/priceShapeForm'
+import { unitScale } from '@/lib/priceDisplay'
+import { rateExample, rateInBox, type PriceShapeInput, type ShapeError } from '@/lib/priceShapeForm'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
@@ -21,13 +21,23 @@ export interface PriceShapeState extends PriceShapeInput {
 }
 
 // usePriceShape holds the form's state, seeded from an existing price when
-// one is given: its rate in currency units per the meter's `unit`, exactly,
-// as the rate card shows it. A new price starts blank: an example in a box
-// is saved as a price if nobody changes it, so examples go in placeholders
-// only.
+// one is given: its rate per the meter's `unit`, as the rate card shows it.
+// A new price starts blank: an example in a box is saved as a price if
+// nobody changes it, so examples go in placeholders only.
 export function usePriceShape(prefill?: PriceShape, unit = ''): PriceShapeState {
-  const [unitAmount, setUnitAmountRaw] = useState(prefill?.unit_amount_cents ? shiftDecimal(prefill.unit_amount_cents, unitScale(unit).scale - 2) : '')
+  const seed = () => (prefill?.unit_amount_cents ? rateInBox(prefill.unit_amount_cents, unit) : '')
+  const [unitAmount, setUnitAmountRaw] = useState(seed)
   const [error, setError] = useState<ShapeError | null>(null)
+  // When the unit changes scale (another meter is picked, or the meters
+  // load after the dialog opened), the box is seeded again: a number typed
+  // per unit must not be saved as a rate per 1M tokens, or the other way.
+  const scale = unitScale(unit).scale
+  const [seededScale, setSeededScale] = useState(scale)
+  if (scale !== seededScale) {
+    setSeededScale(scale)
+    setUnitAmountRaw(seed())
+    setError(null)
+  }
   return {
     unitAmount,
     // Any edit clears the last refusal.

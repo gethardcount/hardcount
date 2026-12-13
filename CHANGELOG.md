@@ -21,7 +21,7 @@ original text.
 
 ### Fixed
 
-- **On a tokens meter, the dashboard's price box takes the rate per 1M tokens,** as the plan's rate card shows it. It took the rate per token, so typing the card's 3.00 saved $3.00 a token. On any other meter it still takes the rate per unit, and names the meter's unit. ([#2071](https://github.com/gethardcount/hardcount/pull/2071))
+- **On a tokens meter, the dashboard's price box takes the rate per 1M tokens,** as the plan's rate card shows it. It took the rate per token, so typing the card's 3.00 saved $3.00 a token. On any other meter it still takes the rate per unit, and names the meter's unit. Check the token prices you saved in that box: one that reads millions per 1M tokens on the rate card was typed per 1M. Change it there. ([#2071](https://github.com/gethardcount/hardcount/pull/2071))
 
 ## [0.13.2] - 2026-12-11
 

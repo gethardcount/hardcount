@@ -71,6 +71,25 @@ dimension. A LiteLLM proxy does this for you: Hardcount turns a name such as
   a regional endpoint costs you 10% more than global for Claude 4.5 and
   later models; the recipe charges the same for both. Fast mode, US-only
   inference and batch prices are not applied.
+- **On OpenAI, the list bills some calls below what OpenAI charges you:**
+  - **A prompt over 272,000 input tokens** costs more on `gpt-5.4`,
+    `gpt-5.4-pro`, `gpt-5.5`, `gpt-5.5-pro` and the GPT-5.6 models. The
+    list bills it at the rate for shorter prompts.
+  - **Cache writes on GPT-5.6 and later** cost 1.25x input, or 2.5x for
+    the 12-hour lifetime. The list has no cache-write price for OpenAI
+    models. LiteLLM passes the writes on inside the prompt's tokens, so
+    they bill as `input`, at 1x.
+  - **Fast mode and regional processing** cost more than the standard
+    rate: regional processing adds 10% for models released on or after
+    March 5, 2026. The list bills both at the standard rate.
+  - **The newest models the list prices are the GPT-5.6 models:**
+    `gpt-5.6-luna`, `gpt-5.6-sol` and `gpt-5.6-terra`. A newer model has
+    no price, so its usage is not billed until you add one.
+- **Per-call tool fees are not billed,** for any provider: web search, at
+  $10 per 1,000 searches on both Anthropic and OpenAI, or OpenAI's file
+  search. Hardcount bills tokens only, so these fees are not in your
+  margin either. The search results count in the call's input tokens, so
+  they bill as `input`.
 
 The plan gets every provider's prices unless you name the ones you want
 in `providers`: `["anthropic"]`, `["openai"]`, or both. With both, one
@@ -158,14 +177,14 @@ token pricing”, version 1.0.0, at a 30% markup, for Anthropic."
    - **Would clash with another price:** the plan has another price for the
      same events.
 
-   A provider cost you changed stays as it is too. A price the list does
-   not have, such as one for your own model or for one route, is never
-   touched, and the dialog does not list it.
+   A provider cost you changed stays as it is too. A price the list never
+   had, such as one for your own model or for one route, is never touched,
+   and the dialog does not list it.
 4. Click **Update prices**. It writes exactly what the dialog shows. If a
    price or cost the dialog lists, or the list itself, changed after the
    dialog showed it, nothing is written: the dialog shows the new changes
-   under "The preview changed". Check them, then click again. A change to
-   a price the list does not have does not stop the update.
+   under "The preview changed". Check them, then click again. Changing the
+   rate of a price the list never had does not stop the update.
 
 - **A price at exactly the list's rate at your markup counts as the
   list's,** whether the list wrote it or you typed it, and the next list
@@ -203,10 +222,10 @@ you edited:
 {"to":{"key":"ai_models","version":"1.0.0"},"markup_percent":"30"}
 ```
 
-If anything the preview shows changed after it, such as a price the list
-has, a provider cost or the list itself, the update answers `409`
-`price_list_changed` and writes nothing: preview again. A change to a price
-the list does not have leaves the preview valid.
+If anything the preview shows changed after it, such as a price or cost it
+lists, or the list itself, the update answers `409` `price_list_changed`
+and writes nothing: preview again. Changing the rate of a price the list
+never had leaves the preview valid.
 
 ### Another plan from the same list
 
@@ -458,9 +477,9 @@ jq -n --arg meter "$METER_ID" \
   `context_tier` and `token_type`.
 - **To charge a whole platform another rate,** name `provider` instead of
   `model_raw`: `{"model": "claude-opus-4.6", "provider": "bedrock",
-  "token_type": "input"}` bills every Bedrock call of that model and kind of
-  token, whatever name its route sent. `provider` is LiteLLM's
-  `custom_llm_provider`.
+  "token_type": "input"}` bills every Bedrock call whose name Hardcount
+  turns into `claude-opus-4.6`, by any route. `provider` is LiteLLM's
+  `custom_llm_provider`. For Claude Haiku 5.5, add `context_tier` too.
 - **A `model_raw` price and a `provider` price for the same model and kind
   of token tie.** Both have three labels and could take one event, so the
   second is refused with 409 `price_conflict`. To keep both, give one all

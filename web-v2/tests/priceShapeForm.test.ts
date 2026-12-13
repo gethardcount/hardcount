@@ -4,15 +4,22 @@
 // filled in.
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
-import { buildPriceShape } from '../src/lib/priceShapeForm.ts'
+import { buildPriceShape, rateInBox } from '../src/lib/priceShapeForm.ts'
 import { priceRate } from '../src/lib/priceDisplay.ts'
 
 test('on a tokens meter the rate is typed per 1M tokens, and the card shows what was typed', () => {
-  // The card read "$3.00 / 1M tokens" while the box took $3 a token.
   const built = buildPriceShape({ unitAmount: '3' }, 'tokens')
   assert.deepEqual(built, { shape: { unit_amount_cents: '0.0003' } })
   assert.equal(priceRate({ ...('shape' in built ? built.shape : {}) }, 'tokens'), '3.00 / 1M tokens')
   assert.deepEqual(buildPriceShape({ unitAmount: '0.15' }, 'token'), { shape: { unit_amount_cents: '0.000015' } })
+})
+
+test('a price opened for a change shows its rate as the card does, and saves back unchanged', () => {
+  assert.equal(rateInBox('0.0005', 'tokens'), '5')
+  assert.equal(rateInBox('0.2', 'call'), '0.002')
+  for (const [cents, unit] of [['0.0005', 'tokens'], ['0.000000000001', 'tokens'], ['0.2', 'call'], ['0', 'tokens']]) {
+    assert.deepEqual(buildPriceShape({ unitAmount: rateInBox(cents, unit) }, unit), { shape: { unit_amount_cents: cents } })
+  }
 })
 
 test('on any other meter the rate is typed per unit', () => {

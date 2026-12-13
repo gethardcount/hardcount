@@ -17,6 +17,13 @@ export interface ShapeError { field: ShapeField; message: string }
 // The server keeps at most 12 decimal places of cents per unit.
 const MAX_CENT_DECIMALS = 12
 
+// rateInBox is a price's rate as the box shows it: currency units per the
+// meter's unit, exactly, as the rate card shows it. buildPriceShape reads it
+// back to the same cents.
+export function rateInBox(cents: string, unit: string): string {
+  return shiftDecimal(cents, unitScale(unit).scale - 2)
+}
+
 // rateExample is a valid rate for the box: the placeholder and the example
 // in its refusals.
 export function rateExample(unit: string): string {
