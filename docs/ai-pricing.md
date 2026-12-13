@@ -414,8 +414,12 @@ So:
   earlier, and does not bill a price removed earlier.
 
 On the dashboard, open the plan under **Pricing**. Its **Usage prices**
-card shows the prices as a rate card, one row per model with a column per
-token type, priced per 1M tokens. Select a price to change or remove it. On
+card shows the prices per 1M tokens. When every price has a token type, as
+on a plan of Anthropic's models only, the card is a rate card: one row per
+model, with a column per token type. A plan with OpenAI's models lists its
+prices one per row instead, because the three embedding prices have no
+token type. Type a model's name in the search box to find its prices.
+Select a price to change or remove it. On
 a plan no customer has used, the change applies at once. On a used plan,
 the add, change and remove dialogs ask when the change counts. Pick **From
 each customer's next billing period** (the default) or **From now**. The

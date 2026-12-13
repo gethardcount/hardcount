@@ -8,16 +8,17 @@ import "github.com/prometheus/client_golang/prometheus"
 // price, below what the provider charges.
 var cacheWriteUnsplit *prometheus.CounterVec
 
-// skippedWithTokens counts records Hardcount does not bill because of their call
-// type although they carry token counts (images, audio, realtime, batch
-// results, A2A, ...). The label is a skip-list key or the Vertex AI Live
-// label, never a free string from the payload, so it is bounded.
+// skippedWithTokens counts records Hardcount skips although they carry
+// tokens: calls of a type it does not bill (images, audio, realtime, batch
+// results, A2A, ...), and failed calls that carry tokens or a cost, under
+// call_type "failure". The label is a skip-list key, the Vertex AI Live label
+// or "failure", never a free string from the payload, so it is bounded.
 var skippedWithTokens *prometheus.CounterVec
 
 func init() {
 	skippedWithTokens = register(prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "hardcount_litellm_skipped_with_tokens_total",
-		Help: "LiteLLM records skipped because Hardcount does not bill their call type, although they carry token counts. call_type is LiteLLM's.",
+		Help: "LiteLLM records Hardcount skipped that carry tokens: a call type it does not bill (call_type is LiteLLM's), or a failed call with tokens or a cost (call_type failure).",
 	}, []string{"call_type"}))
 
 	c := prometheus.NewCounterVec(prometheus.CounterOpts{

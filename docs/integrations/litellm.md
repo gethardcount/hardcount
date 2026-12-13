@@ -648,7 +648,11 @@ cache (`cache_hit` `true`) is skipped: the provider charged nothing for it.
 A call LiteLLM reports as failed (`status` `failure`) is skipped too. Most
 cost nothing, but a provider can bill a call that timed out or was
 cancelled after it reached the provider. LiteLLM reports that call as
-failed, so Hardcount bills nothing for it.
+failed, so Hardcount bills nothing for it. On LiteLLM 1.111.0, a stream
+cut off part-way arrives as failed with its tokens and a cost. Hardcount
+bills nothing for it either, and counts it in
+`hardcount_litellm_skipped_with_tokens_total{call_type="failure"}` with a
+WARN. A failed call with no tokens and no cost is not counted.
 Prompt-cache reads (`cache_read`) are a different thing, and are billed.
 
 ### Which LiteLLM calls bill
@@ -671,7 +675,9 @@ A skipped call that carries tokens is logged as a WARN with its
 `call_type`, and counted in
 `hardcount_litellm_skipped_with_tokens_total{call_type}`. Image calls on
 `gpt-image-*` models do this every time; a call type that is new to you
-there means LiteLLM sent usage that Hardcount does not bill.
+there means LiteLLM sent usage that Hardcount does not bill. A failed call
+that carries tokens or a cost counts under `call_type="failure"`, with the
+WARN "skipped a failed call".
 
 A model you have no price for is not charged: its usage shows as usage
 with no price. Gemini models have no ready-made prices, so Gemini usage
