@@ -513,11 +513,10 @@ func (s *PostgresStore) Stats(ctx context.Context, tenantID string) (Stats, erro
 	var st Stats
 	if err := tx.QueryRowContext(ctx, `
 		SELECT
-		    COUNT(*) FILTER (WHERE status = 'draft'),
 		    COUNT(*) FILTER (WHERE status = 'issued'),
 		    COUNT(*) FILTER (WHERE status = 'voided')
 		FROM credit_notes
-	`).Scan(&st.DraftCount, &st.IssuedCount, &st.VoidedCount); err != nil {
+	`).Scan(&st.IssuedCount, &st.VoidedCount); err != nil {
 		return Stats{}, err
 	}
 

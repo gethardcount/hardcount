@@ -5427,11 +5427,8 @@ components:
         What `GET /v1/credit-notes/stats` returns: how many credit notes
         there are in each status, and the money on the issued ones, per
         currency. It covers every note in this mode.
-      required: [draft_count, issued_count, voided_count, by_currency]
+      required: [issued_count, voided_count, by_currency]
       properties:
-        draft_count:
-          type: integer
-          description: Credit notes in `draft`, 0 since migration 00281 (every note is issued when it is made).
         issued_count:
           type: integer
           description: Credit notes in `issued`.
@@ -5477,7 +5474,6 @@ components:
                 format: int64
                 description: Recorded as returned another way (outside Stripe).
       example:
-        draft_count: 0
         issued_count: 3
         voided_count: 0
         by_currency:
@@ -5542,15 +5538,14 @@ components:
             The number printed on the note: the account's credit note prefix
             (default `CN`), a hyphen and a sequence padded to six digits, for
             example `CN-000003`. Test mode and live mode count separately.
-            Set when the note is created, drafts included.
+            Set when the note is created.
         status:
           type: string
-          enum: [draft, issued, voided]
+          enum: [issued, voided]
           description: |
             `issued`: final. Every note is issued when it is made.
             `voided`: a note an earlier release cancelled before it was
-            issued. `draft` no longer occurs: the upgrade to migration 00281
-            needs every draft issued or voided first.
+            issued.
         reason:
           type: string
           description: |
@@ -5619,7 +5614,7 @@ components:
         issued_at:
           type: string
           format: date-time
-          description: When the note was issued. Absent until it is issued.
+          description: When the note was issued. Absent on a note an earlier release voided before issuing it.
         voided_at:
           type: string
           format: date-time
@@ -5629,7 +5624,7 @@ components:
           enum: [none, pending, succeeded, failed, unknown]
           description: |
             The refund part's state at Stripe. `none`: no refund was sent
-            (no refund part, or the note is not issued yet); an issued note
+            (no refund part, or a note voided before it was issued); an issued note
             with a refund part stays `none` only when its refund's result
             was not recorded. `pending`: Stripe has not finished it.
             `succeeded` and `failed`: Stripe's answer. `unknown`: Stripe gave
@@ -12242,7 +12237,7 @@ paths:
             `param: status`.
           schema:
             type: string
-            enum: [draft, issued, voided]
+            enum: [issued, voided]
         - name: refund_status
           in: query
           schema:
@@ -18641,7 +18636,7 @@ paths:
       description: |
         Counts of every credit note by status, and the money on issued
         notes, one entry per currency. Covers every note in this mode, not a
-        page of them. Draft and voided notes are counted but move no money.
+        page of them. Voided notes are counted but move no money.
       responses:
         "200":
           description: Credit note totals.
@@ -18650,7 +18645,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/CreditNoteStats"
               example:
-                draft_count: 0
                 issued_count: 3
                 voided_count: 0
                 by_currency:
@@ -18675,7 +18669,7 @@ paths:
       operationId: sendCreditNote
       description: |
         Queues an email with the credit note's PDF attached. Only issued
-        credit notes can be sent: a draft or voided note answers 422. The
+        credit notes can be sent: a voided note answers 422. The
         recipients work as for `POST /v1/invoices/{id}/send`: `email` is the
         recipient, and `additional_emails` absent copies the customer's
         stored list, `[]` copies nobody, and a list copies exactly those
@@ -19279,8 +19273,8 @@ paths:
       description: |
         Returns the credit note as a PDF, shown inline and named after the
         credit note number (`CN-000003.pdf`). An issued note prints the
-        customer and company details it was issued with; a draft prints the
-        current ones.
+        customer and company details it was issued with. A note from an
+        earlier release that stored none prints the current ones.
       parameters:
         - name: id
           in: path

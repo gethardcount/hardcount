@@ -154,12 +154,10 @@ export function marginCardView(s: { hasWindow: boolean; isError: boolean; hasDat
 }
 
 // recordStripeRefundOutcome reads the credit note that "Record as credit
-// note" returns (ADR-134). Its card refund is the refund already made in
-// Stripe, so the message says no second refund went out.
-export function recordStripeRefundOutcome(cn: { credit_note_number: string; status: string }): Outcome {
-  if (cn.status !== 'issued') {
-    return { tone: 'warning', title: `${cn.credit_note_number} not issued yet`, description: 'Refresh to check it before trying again.' }
-  }
+// note" returns (ADR-134), which is issued when it is made. Its card refund
+// is the refund already made in Stripe, so the message says no second refund
+// went out.
+export function recordStripeRefundOutcome(cn: { credit_note_number: string }): Outcome {
   return {
     tone: 'success',
     title: `Recorded as ${cn.credit_note_number}`,

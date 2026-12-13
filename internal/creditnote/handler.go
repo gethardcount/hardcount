@@ -225,7 +225,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "credit_note")
 		return
 	}
-	status, ok := respond.ParseFilter(w, r, "status", domain.CreditNoteDraft, domain.CreditNoteIssued, domain.CreditNoteVoided)
+	status, ok := respond.ParseFilter(w, r, "status", domain.CreditNoteIssued, domain.CreditNoteVoided)
 	if !ok {
 		return
 	}
@@ -334,7 +334,8 @@ func (h *Handler) retryRefund(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) assemblePDFContext(ctx context.Context, tenantID string, cn domain.CreditNote) (BillToInfo, CompanyInfo, OriginalInvoiceInfo) {
 	// Bill-To and company blocks: an issued credit note prints the details it
 	// was issued with (cn.BillToSnapshot / cn.SupplierSnapshot, ADR-109). A
-	// draft, or a credit note issued before migration 0177, reads live rows:
+	// note voided before it was issued, or one issued before migration 0177,
+	// reads live rows:
 	// billing profile first (legal name and full address for tax compliance),
 	// then the customer record.
 	billTo := cn.BillToSnapshot
@@ -460,8 +461,7 @@ type SendEmailRequest struct {
 
 // sendEmail emails the credit-note document with PDF attached (ADR-082
 // rider: a note that moves money sends the customer its document).
-// Issued-only: drafts aren't final documents and voided CNs are retracted
-// ones.
+// Issued-only: a voided note was retracted before it was issued.
 func (h *Handler) sendEmail(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 	id := chi.URLParam(r, "id")

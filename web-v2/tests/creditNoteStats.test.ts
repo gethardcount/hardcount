@@ -23,13 +23,13 @@ const usd = (over: Partial<CreditNoteStats['by_currency'][number]> = {}) => ({
 })
 
 test('counts come from the server, so every tab keeps its count', () => {
-  const f = creditNoteStatFigures({ draft_count: 3, issued_count: 140, voided_count: 2, by_currency: [] })
-  assert.deepEqual(f.counts, { all: 145, draft: 3, issued: 140, voided: 2 })
+  const f = creditNoteStatFigures({ issued_count: 140, voided_count: 2, by_currency: [] })
+  assert.deepEqual(f.counts, { all: 142, issued: 140, voided: 2 })
 })
 
 test('amounts in two currencies are shown side by side, never added together', () => {
   const f = creditNoteStatFigures({
-    draft_count: 0, issued_count: 2, voided_count: 0,
+    issued_count: 2, voided_count: 0,
     by_currency: [
       usd({ total_cents: 1000, refunded_cents: 1000 }),
       usd({ currency: 'EUR', total_cents: 700, out_of_band_cents: 500, credited_cents: 200 }),
@@ -44,7 +44,7 @@ test('amounts in two currencies are shown side by side, never added together', (
 // A zero has no currency of its own, so it is shown bare, never in a guessed
 // currency.
 test('with no issued notes the money figures read a bare zero', () => {
-  const f = creditNoteStatFigures({ draft_count: 1, issued_count: 0, voided_count: 0, by_currency: [] })
+  const f = creditNoteStatFigures({ issued_count: 0, voided_count: 1, by_currency: [] })
   assert.equal(f.total, '0.00')
   assert.equal(f.refunded, '0.00')
   assert.equal(f.returnedAnotherWay, '0.00')
@@ -55,7 +55,7 @@ test('with no issued notes the money figures read a bare zero', () => {
 
 test('pending and failed refund legs are named apart from money refunded', () => {
   const f = creditNoteStatFigures({
-    draft_count: 0, issued_count: 3, voided_count: 0,
+    issued_count: 3, voided_count: 0,
     by_currency: [usd({ total_cents: 3500, refunded_cents: 1000, refund_pending_cents: 500, refund_failed_cents: 2000 })],
   })
   assert.equal(f.refunded, '$10.00')
@@ -67,7 +67,7 @@ test('pending and failed refund legs are named apart from money refunded', () =>
 // server counts notes by status only, so under that filter the tab counts
 // described notes the list did not show ("Issued 200" over 3 rows), and an
 // empty list said "No credit notes yet" under "250 total".
-const counts = { all: 250, draft: 10, issued: 200, voided: 40 }
+const counts = { all: 240, issued: 200, voided: 40 }
 
 test('under the refund filter the tabs show no counts and the empty list names the filter', () => {
   const v = creditNotesListView(counts, '', 'needs_attention')
@@ -80,10 +80,10 @@ test('under the refund filter the tabs show no counts and the empty list names t
 })
 
 test('under a status tab the counts stay and the empty list names the status', () => {
-  const v = creditNotesListView(counts, 'draft', '')
+  const v = creditNotesListView(counts, 'voided', '')
   assert.deepEqual(v.tabCounts, counts)
   assert.deepEqual(v.empty, {
-    title: 'No draft credit notes',
+    title: 'No voided credit notes',
     description: 'Try a different filter to see more results.',
     clear: 'status',
   })

@@ -14,7 +14,7 @@
 
 /**
  * The refund part's state at Stripe. `none`: no refund was sent
- * (no refund part, or the note is not issued yet); an issued note
+ * (no refund part, or a note voided before it was issued); an issued note
  * with a refund part stays `none` only when its refund's result
  * was not recorded. `pending`: Stripe has not finished it.
  * `succeeded` and `failed`: Stripe's answer. `unknown`: Stripe gave

@@ -22,7 +22,7 @@ export type { CreditNoteStats }
 type MoneyField = Exclude<keyof CreditNoteStatsByCurrencyItem, 'currency'>
 
 export interface CreditNoteStatFigures {
-  counts: { all: number; draft: number; issued: number; voided: number }
+  counts: { all: number; issued: number; voided: number }
   total: string
   /** Succeeded refund legs only: cash that went back. */
   refunded: string
@@ -48,8 +48,7 @@ export function creditNoteStatFigures(stats: CreditNoteStats): CreditNoteStatFig
   const money = (field: MoneyField) => text(field) ?? formatCentsBare(0)
   return {
     counts: {
-      all: stats.draft_count + stats.issued_count + stats.voided_count,
-      draft: stats.draft_count,
+      all: stats.issued_count + stats.voided_count,
       issued: stats.issued_count,
       voided: stats.voided_count,
     },

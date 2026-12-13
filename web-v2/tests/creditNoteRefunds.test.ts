@@ -29,7 +29,7 @@ test('Retry refund shows for a failed, pending, unknown or unconfirmed card refu
   assert.equal(retryRefundShown(note({ refund_status: 'none', issued_at: '2026-11-29T10:00:00Z' }), NOW), true, 'unconfirmed after an hour')
   assert.equal(retryRefundShown(note({ refund_status: 'none' }), NOW), false, 'under an hour old')
   assert.equal(retryRefundShown(note({ refund_status: 'succeeded' }), NOW), false)
-  assert.equal(retryRefundShown(note({ status: 'draft' }), NOW), false)
+  assert.equal(retryRefundShown(note({ status: 'voided' }), NOW), false)
 })
 
 test('only a failed card refund can be marked as returned another way', () => {
