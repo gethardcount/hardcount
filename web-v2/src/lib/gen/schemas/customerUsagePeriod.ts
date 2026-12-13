@@ -28,10 +28,11 @@ export type CustomerUsagePeriod = {
      * the amounts are what the period's invoices bill.
      * `explicit`: the window you sent. Its amounts are an
      * estimate, so a past window can differ from its invoices.
-     * Only active subscriptions are counted: the usage of a
-     * canceled subscription is left out. Each
+     * Every subscription whose plan covered part of the window
+     * is counted, a canceled one up to its cancel. Each
      * subscription's usage in the window is priced at the
-     * prices of its current billing period.
+     * prices of its current billing period, a canceled one's
+     * at those of its last.
      */
   source: CustomerUsagePeriodSource;
 };

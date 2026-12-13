@@ -23,21 +23,24 @@ export function activityCyclePeriodLabel(
   return formatCivilPeriod(period.from, period.to, timezone) || null
 }
 
-// A window the operator chose (source "explicit": the Activity card's 7d,
-// 30d and 90d, and every Margin card window) is priced at the plan's
-// current prices, not at the prices each past period had (ADR-130 §10).
-// Only the active plan is rated, so an ended plan's usage is not counted.
-// The page says both under the figure. The current billing cycle is exact, so
-// it says nothing.
-export const USAGE_ESTIMATE_NOTE = "Estimate at the plan's current prices. Usage on an ended plan is not counted. Past invoices may differ."
+// The line under a usage figure says what the figure counts (ADR-130 §10):
+//   - a window the operator chose (source "explicit": the Activity card's
+//     7d, 30d and 90d, and every Margin card window, Current period
+//     included) counts every plan of the customer in it, one that ended
+//     included, each at the prices of its latest period, not at the prices
+//     each past period had;
+//   - the Activity card's Cycle (no window) is the current plan's period as
+//     its invoices bill it, so a plan that ended this period is not in it.
+export const USAGE_ESTIMATE_NOTE = "Estimate of each plan's usage in this window, including a plan that ended in it, at its latest period's prices. Past invoices may differ."
+export const USAGE_CYCLE_NOTE = 'What the current plan bills for this period so far.'
 
 // activityTotalLabel heads the Activity card's total. The Cycle total is this
 // period's usage, which no invoice has billed yet, so it is never called
-// billed; a chosen window (7d, 30d, 90d) is usage priced at today's prices.
+// billed; a chosen window (7d, 30d, 90d) is an estimate over every plan in it.
 export function activityTotalLabel(period: { source: string }): string {
   return period.source === 'current_billing_cycle' ? 'Usage this period' : 'Usage in this window'
 }
 
-export function usageEstimateNote(period: { source: string }): string | null {
-  return period.source === 'explicit' ? USAGE_ESTIMATE_NOTE : null
+export function usageNote(period: { source: string }): string {
+  return period.source === 'explicit' ? USAGE_ESTIMATE_NOTE : USAGE_CYCLE_NOTE
 }

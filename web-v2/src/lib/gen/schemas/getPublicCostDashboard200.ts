@@ -29,7 +29,7 @@ export type GetPublicCostDashboard200 = {
   billing_period: GetPublicCostDashboard200BillingPeriod;
   /** The customer's active subscription, one entry. */
   subscriptions: GetPublicCostDashboard200SubscriptionsItem[];
-  /** One entry per meter the customer's plans price. */
+  /** One entry per meter the customer's plans price, and per currency when plans in two currencies price it. */
   usage: GetPublicCostDashboard200UsageItem[];
   /** One entry per currency present in `usage`. */
   totals: GetPublicCostDashboard200TotalsItem[];

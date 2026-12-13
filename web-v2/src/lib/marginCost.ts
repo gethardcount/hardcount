@@ -14,13 +14,15 @@ export type MarginCostState =
 
 export function marginCostState(rep: {
   revenue_cents: number
+  // Two or more: revenue_cents is 0, though the window has usage.
+  revenue_currencies: string[]
   costed_events?: number
   cost_rates_configured?: boolean
   unresolved_events: number
 }): MarginCostState {
   if ((rep.costed_events ?? 0) > 0) return 'measured'
   if (rep.cost_rates_configured === false) return 'no-rates'
-  if (rep.revenue_cents === 0 && rep.unresolved_events === 0) return 'no-usage'
+  if (rep.revenue_cents === 0 && rep.revenue_currencies.length === 0 && rep.unresolved_events === 0) return 'no-usage'
   return 'no-match'
 }
 

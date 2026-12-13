@@ -15,7 +15,9 @@ import type { CustomerUsageMeterPricesItem } from './customerUsageMeterPricesIte
 
 /**
  * One meter in a customer's usage report: its usage over the window
- * and what that usage costs, split by the price that took it.
+ * and what that usage costs, split by the price that took it. A
+ * meter priced by plans in two currencies comes once per currency, so
+ * amounts of two currencies are never added.
  */
 export interface CustomerUsageMeter {
   /** The meter's ID. */
@@ -27,8 +29,8 @@ export interface CustomerUsageMeter {
   /** The meter's unit, such as `tokens`. */
   unit: string;
   /**
-     * The currency of the plan whose rows `prices` shows. Empty (`""`)
-     * when `prices` is empty.
+     * The currency of the plans whose rows `prices` shows. Empty
+     * (`""`) when `prices` is empty.
      */
   currency: string;
   /**

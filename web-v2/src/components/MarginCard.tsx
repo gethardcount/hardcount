@@ -91,10 +91,11 @@ export function MarginCard({ customer, currency }: { customer: Customer; currenc
 
   // Revenue is in the currency of the customer's prices; provider cost is in
   // the report's cost currency (USD). The API gives no margin when they
-  // differ, and no revenue currency when the window mixes currencies.
+  // differ, and no revenue figure when the window's revenue is in two
+  // currencies.
   const revenueCurrency = rep?.revenue_currency
   const costCurrency = rep?.cost_currency || 'USD'
-  const mixedRevenue = !!rep && !revenueCurrency && rep.revenue_cents > 0
+  const mixedRevenue = !!rep && rep.revenue_currencies.length > 1
   const currencyMismatch = !!rep && !!revenueCurrency && revenueCurrency !== costCurrency && rep.revenue_cents > 0
   const shownCurrency = revenueCurrency || currency
   const billed = (cents: number) => (mixedRevenue || !shownCurrency ? '—' : formatCents(cents, shownCurrency))
@@ -125,9 +126,9 @@ export function MarginCard({ customer, currency }: { customer: Customer; currenc
                 {formatCivilPeriod(marginWindow.from, marginWindow.to, tz)}
               </p>
             )}
-            {/* The report always prices a window the card sends, so its
-                "Usage billed" is an estimate at current prices, without
-                canceled subscriptions (ADR-130 §10). */}
+            {/* The card always sends a window, Current period included, so
+                its "Usage billed" is an estimate of every plan in it, one
+                that ended included (ADR-130 §10). */}
             <p className="text-xs text-muted-foreground mt-1">{USAGE_ESTIMATE_NOTE}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">

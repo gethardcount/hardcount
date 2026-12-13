@@ -36,7 +36,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { LoadError } from '@/components/LoadError'
 import { Callout } from '@/components/Callout'
 import { Button } from '@/components/ui/button'
-import { activityCyclePeriodLabel, activityTotalLabel, usageEstimateNote } from '@/lib/activityPeriod'
+import { activityCyclePeriodLabel, activityTotalLabel, usageNote } from '@/lib/activityPeriod'
 import { UNPRICED_SENTENCE, UNPRICED_TITLE, meterQuantityLine, unpricedLine, unpricedMeters } from '@/lib/unpricedUsage'
 import { previewView } from '@/lib/invoicePreview'
 import { invoicePreviewNotes } from '@/lib/invoicePreviewNotes'
@@ -385,7 +385,7 @@ function ActivitySection({ customer, currency }: { customer: Customer; currency?
   // below show each quantity with its unit.
   const zeroCurrency = data?.totals[0]?.currency ?? currency
   const totalText = data ? (amountsByCurrencyText(data.totals) ?? (zeroCurrency ? formatCents(0, zeroCurrency) : '—')) : ''
-  const estimateNote = data ? usageEstimateNote(data.period) : null
+  const note = data ? usageNote(data.period) : null
 
   return (
     <section>
@@ -442,9 +442,7 @@ function ActivitySection({ customer, currency }: { customer: Customer; currency?
             <CardContent className="px-5 py-4">
               <p className="text-xs uppercase tracking-wide text-muted-foreground">{activityTotalLabel(data.period)}</p>
               <p className="text-2xl font-semibold tabular-nums mt-1">{totalText}</p>
-              {estimateNote && (
-                <p className="text-xs text-muted-foreground mt-1">{estimateNote}</p>
-              )}
+              {note && <p className="text-xs text-muted-foreground mt-1">{note}</p>}
               {latestAt && latestHref && (
                 <p className="text-xs text-muted-foreground mt-2">
                   No usage in this window. Latest usage: {formatDate(latestAt)}.{' '}
@@ -512,7 +510,7 @@ function ActivitySection({ customer, currency }: { customer: Customer; currency?
           ) : (
             <div className="space-y-2">
               {data.meters.map(m => (
-                <MeterRow key={m.meter_id} meter={m} />
+                <MeterRow key={`${m.meter_id}:${m.currency}`} meter={m} />
               ))}
             </div>
           )}
@@ -527,7 +525,12 @@ function ActivitySection({ customer, currency }: { customer: Customer; currency?
 // ============================================================================
 
 function UsageChart({ usage }: { usage: CustomerUsage }) {
-  const meters = usage.meters
+  // One series per meter: a meter billed in two currencies comes once per
+  // currency, with one daily quantity.
+  const meters = useMemo(
+    () => usage.meters.filter((m, i, all) => all.findIndex(x => x.meter_id === m.meter_id) === i),
+    [usage.meters],
+  )
   const data = useMemo(
     () =>
       usage.buckets.map(b => {

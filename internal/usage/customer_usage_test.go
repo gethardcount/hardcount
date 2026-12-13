@@ -41,6 +41,18 @@ func (f *fakeSubLister) ActiveByCustomer(_ context.Context, tenantID, customerID
 	return domain.Subscription{}, false, nil
 }
 
+// ListCustomerRecordsInWindow is the customer's subscriptions: the fake has
+// no coverage to filter by.
+func (f *fakeSubLister) ListCustomerRecordsInWindow(_ context.Context, tenantID, customerID string, _, _ time.Time) ([]domain.Subscription, error) {
+	var out []domain.Subscription
+	for _, s := range f.subs {
+		if s.TenantID == tenantID && s.CustomerID == customerID {
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+
 type fakePricingReader struct {
 	plans  map[string]domain.Plan
 	meters map[string]domain.Meter

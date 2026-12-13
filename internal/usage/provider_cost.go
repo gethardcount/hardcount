@@ -11,8 +11,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -419,6 +421,11 @@ type MarginReport struct {
 	// currency). Empty when the window's revenue spans more than one
 	// currency, or when the customer has no priced meter.
 	RevenueCurrency string `json:"revenue_currency,omitempty"`
+	// RevenueCurrencies are the currencies the window's revenue is in. With
+	// more than one (a customer with no billing profile currency can move to
+	// a plan in another), every revenue figure is 0: amounts of two
+	// currencies are never added.
+	RevenueCurrencies []string `json:"revenue_currencies"`
 	// CostCents is the window's stamped provider cost in cents, exactly the
 	// stored micro-dollars ÷ 10^4 (ADR-130 §3).
 	CostCents decimal.Decimal `json:"cost_cents"`
@@ -511,6 +518,18 @@ func (a *MarginAssembler) Get(ctx context.Context, tenantID, customerID string, 
 				return MarginReport{}, fmt.Errorf("margin revenue: %w", err)
 			}
 		}
+	}
+
+	// Revenue in two currencies has no total, nor has a model's.
+	rep.RevenueCurrencies = slices.Sorted(maps.Keys(earned))
+	if len(earned) > 1 {
+		rep.RevenueCents, rep.UnattributedRevenueCents = 0, 0
+		for model := range revenueByModel {
+			revenueByModel[model] = 0
+		}
+	}
+	if rep.RevenueCurrencies == nil {
+		rep.RevenueCurrencies = []string{}
 	}
 
 	currencies := earned

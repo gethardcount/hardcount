@@ -583,7 +583,10 @@ lock with the rule tables.
   version written after the current period's pin splits the window there.
   Usage before the period start takes the pin's version, and usage inside
   it the version of its part;
-  [amendment](#amendment-2026-12-08-a-price-version-can-count-from-now).)
+  [amendment](#amendment-2026-12-08-a-price-version-can-count-from-now).
+  Amended 2026-12-14: every subscription whose plan covered part of the
+  window is rated, a canceled one included;
+  [amendment](#amendment-2026-12-14-a-window-counts-every-plan-in-it).)
 - Margin reads the explicit-window estimate and attributes revenue by the
   winning price's `dimension_match.model`.
 - The public cost dashboard reads the current period: exact.
@@ -1252,3 +1255,27 @@ period bills such a version, and how a write marks one.
   succeeds. A
   plan made never-used again (section 5) loses the instant with its
   `from_now` marks.
+
+## Amendment 2026-12-14: a window counts every plan in it
+
+An explicit window rated the customer's active subscription only, while the
+margin's cost side counted every event of the customer in it. So on the day
+of a move, the margin set the ended plan's cost against no revenue.
+
+- **Every subscription whose plan covered part of the window is rated,** the
+  active one and each canceled one, by `RateWindow`. A canceled one's prices
+  are those of its last period. It is rated up to its `canceled_at`, which
+  guards against an interval left open: every cancel closes it, but the
+  schema does not require it.
+- **No event is rated twice.** The usage floors (ADR-012) split a day
+  between an ended subscription and the next. `RateWindow` builds a
+  subscription's windows past the window's end, to its current period's
+  end, and cuts them after the floors moved their starts. So a window that
+  ends at an earlier subscription's end, such as its final invoice's, gives
+  the later subscription nothing before that end.
+- **A meter priced by plans in two currencies is one entry per currency,**
+  as the totals are, so the margin sees two currencies and gives no margin.
+  A customer with no billing profile currency can move between plans of two
+  currencies.
+- **The current period (no window) is unchanged:** the active subscription,
+  as its invoices bill it. The dashboard says what each view counts.
