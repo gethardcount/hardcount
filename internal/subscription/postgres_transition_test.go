@@ -204,17 +204,17 @@ func seedActiveSubscription(t *testing.T, db *postgres.DB, tenantID, custExt, pl
 
 // TestClosePeriodTx_CASOneWinner locks ADR-115's one period guard on real
 // Postgres: ClosePeriodTx proves the caller's PeriodSnapshot (status, period
-// start, next_billing_at) in the WHERE of the UPDATE that takes the row lock,
-// so of N closers planning from the same snapshot exactly one commits and the
+// start, period end) in the WHERE of the UPDATE that takes the row lock, so
+// of N closers planning from the same snapshot exactly one commits and the
 // rest write nothing. Two racing shapes: the TRUNCATION shape (the period
-// start kept and next_billing_at moved — only next_billing_at distinguishes
-// the winner) and the CLOSE shape (start and next_billing_at both move). A backward
+// start kept and the period end moved — only the period end distinguishes
+// the winner) and the CLOSE shape (start and period end both move). A backward
 // re-stamp from a FRESH snapshot succeeds (the guard refuses a stale
 // snapshot, not a direction), and a concurrent immediate cancel defeats every
 // closer through the status predicate.
 //
-// Mutation-verify: drop `next_billing_at IS NOT DISTINCT FROM $8` → the
-// truncation race has 20 winners; drop `status = $6` → the cancel subcase
+// Mutation-verify: drop `current_billing_period_end IS NOT DISTINCT FROM $7`
+// → the truncation race has 20 winners; drop `status = $5` → the cancel subcase
 // re-anchors a canceled sub.
 func TestClosePeriodTx_CASOneWinner(t *testing.T) {
 	db := testutil.SetupTestDB(t)
@@ -249,7 +249,7 @@ func TestClosePeriodTx_CASOneWinner(t *testing.T) {
 				<-begin
 				target := p1.AddDate(0, i+1, 0)
 				err := store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
-					return store.ClosePeriodTx(ctx, tx, subID, expected, start(i), target, target)
+					return store.ClosePeriodTx(ctx, tx, subID, expected, start(i), target)
 				})
 				results <- outcome{i: i, err: err}
 			})
@@ -279,41 +279,41 @@ func TestClosePeriodTx_CASOneWinner(t *testing.T) {
 		if err != nil {
 			t.Fatalf("get after race: %v", err)
 		}
-		wantNext := p1.AddDate(0, winner+1, 0)
-		if after.NextBillingAt == nil || !after.NextBillingAt.Equal(wantNext) || !after.CurrentBillingPeriodStart.Equal(start(winner)) {
-			t.Fatalf("row after race = [%v, next %v), want the winner's [%v, next %v)", after.CurrentBillingPeriodStart, after.NextBillingAt, start(winner), wantNext)
+		wantEnd := p1.AddDate(0, winner+1, 0)
+		if after.CurrentBillingPeriodEnd == nil || !after.CurrentBillingPeriodEnd.Equal(wantEnd) || !after.CurrentBillingPeriodStart.Equal(start(winner)) {
+			t.Fatalf("row after race = [%v, %v), want the winner's [%v, %v)", after.CurrentBillingPeriodStart, after.CurrentBillingPeriodEnd, start(winner), wantEnd)
 		}
 		return winner
 	}
 
-	t.Run("truncation shape: start kept, next_billing_at decides", func(t *testing.T) {
+	t.Run("truncation shape: start kept, the period end decides", func(t *testing.T) {
 		subID := seedActiveSubscription(t, db, tenantID, "cus_cas_tr", "plan_cas_tr", "sub-cas-tr")
-		subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, subID, p0, p1, p1)
+		subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, subID, p0, p1)
 		race(t, subID, func(int) time.Time { return p0 })
 	})
 
-	t.Run("close shape: start and next_billing_at move", func(t *testing.T) {
+	t.Run("close shape: start and period end move", func(t *testing.T) {
 		subID := seedActiveSubscription(t, db, tenantID, "cus_cas_cl", "plan_cas_cl", "sub-cas-cl")
-		subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, subID, p0, p1, p1)
+		subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, subID, p0, p1)
 		race(t, subID, func(int) time.Time { return p1 })
 
 		after, err := store.Get(ctx, tenantID, subID)
 		if err != nil {
 			t.Fatalf("get: %v", err)
 		}
-		stale := subscription.PeriodSnapshot{Start: &p0, Next: &p1, Status: domain.SubscriptionActive}
+		stale := subscription.PeriodSnapshot{Start: &p0, End: &p1, Status: domain.SubscriptionActive}
 
 		// Backward is legal from a FRESH snapshot.
 		fresh := subscription.SnapshotOf(after)
 		truncated := p1.Add(24 * time.Hour)
 		if err := store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
-			return store.ClosePeriodTx(ctx, tx, subID, fresh, p1, truncated, truncated)
+			return store.ClosePeriodTx(ctx, tx, subID, fresh, p1, truncated)
 		}); err != nil {
 			t.Fatalf("backward re-stamp from a fresh snapshot must succeed: %v", err)
 		}
 		// ...and the snapshot the racers held is still refused.
 		err = store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
-			return store.ClosePeriodTx(ctx, tx, subID, stale, p1, truncated, truncated)
+			return store.ClosePeriodTx(ctx, tx, subID, stale, p1, truncated)
 		})
 		if !errors.Is(err, subscription.ErrPeriodMoved) {
 			t.Fatalf("stale snapshot after the race: got %v, want ErrPeriodMoved", err)
@@ -322,7 +322,7 @@ func TestClosePeriodTx_CASOneWinner(t *testing.T) {
 
 	t.Run("immediate cancel first defeats every closer", func(t *testing.T) {
 		cancelSubID := seedActiveSubscription(t, db, tenantID, "cus_cas_cxl", "plan_cas_cxl", "sub-cas-cxl")
-		subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, cancelSubID, p0, p1, p1)
+		subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, cancelSubID, p0, p1)
 		read, err := store.Get(ctx, tenantID, cancelSubID)
 		if err != nil {
 			t.Fatalf("get: %v", err)
@@ -333,7 +333,7 @@ func TestClosePeriodTx_CASOneWinner(t *testing.T) {
 		}
 		for i := range 3 {
 			err := store.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
-				return store.ClosePeriodTx(ctx, tx, cancelSubID, snap, p1, p1.AddDate(0, 1, 0), p1.AddDate(0, 1, 0))
+				return store.ClosePeriodTx(ctx, tx, cancelSubID, snap, p1, p1.AddDate(0, 1, 0))
 			})
 			if !errors.Is(err, subscription.ErrPeriodMoved) {
 				t.Fatalf("closer %d on a canceled sub: got %v, want ErrPeriodMoved", i, err)
@@ -343,8 +343,8 @@ func TestClosePeriodTx_CASOneWinner(t *testing.T) {
 		if err != nil {
 			t.Fatalf("get canceled: %v", err)
 		}
-		if canceled.Status != domain.SubscriptionCanceled || !canceled.CurrentBillingPeriodStart.Equal(p0) || canceled.NextBillingAt == nil || !canceled.NextBillingAt.Equal(p1) {
-			t.Fatalf("canceled sub's period must be untouched: status=%s period=[%v, next %v)", canceled.Status, canceled.CurrentBillingPeriodStart, canceled.NextBillingAt)
+		if canceled.Status != domain.SubscriptionCanceled || !canceled.CurrentBillingPeriodStart.Equal(p0) || canceled.CurrentBillingPeriodEnd == nil || !canceled.CurrentBillingPeriodEnd.Equal(p1) {
+			t.Fatalf("canceled sub's period must be untouched: status=%s period=[%v, %v)", canceled.Status, canceled.CurrentBillingPeriodStart, canceled.CurrentBillingPeriodEnd)
 		}
 	})
 }

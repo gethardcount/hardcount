@@ -16,7 +16,6 @@ import (
 func setupMeteredEngine(usageQty int64) (*Engine, *mockSubs, *mockInvoices) {
 	periodStart := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
 	periodEnd := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
-	nextBilling := periodEnd
 
 	sub := domain.Subscription{
 		ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
@@ -24,7 +23,6 @@ func setupMeteredEngine(usageQty int64) (*Engine, *mockSubs, *mockInvoices) {
 		Status:                    domain.SubscriptionActive,
 		CurrentBillingPeriodStart: &periodStart,
 		CurrentBillingPeriodEnd:   &periodEnd,
-		NextBillingAt:             &nextBilling,
 	}
 
 	subs := &mockSubs{

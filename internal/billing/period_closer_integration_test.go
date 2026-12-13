@@ -122,19 +122,19 @@ func (r *s1Rig) sub(t *testing.T) domain.Subscription {
 	return sub
 }
 
-// assertPeriod checks the sub's period start and that next_billing_at ==
-// current_billing_period_end (the live-sub invariant the doctor also holds).
-func (r *s1Rig) assertPeriod(t *testing.T, wantStart time.Time, wantNext *time.Time) domain.Subscription {
+// assertPeriod checks the sub's period start, and its period end when wantEnd
+// is set.
+func (r *s1Rig) assertPeriod(t *testing.T, wantStart time.Time, wantEnd *time.Time) domain.Subscription {
 	t.Helper()
 	sub := r.sub(t)
 	if sub.CurrentBillingPeriodStart == nil || !sub.CurrentBillingPeriodStart.Equal(wantStart) {
 		t.Fatalf("period start = %v, want %v", sub.CurrentBillingPeriodStart, wantStart)
 	}
-	if sub.NextBillingAt == nil || sub.CurrentBillingPeriodEnd == nil || !sub.NextBillingAt.Equal(*sub.CurrentBillingPeriodEnd) {
-		t.Fatalf("next_billing_at %v != period end %v", sub.NextBillingAt, sub.CurrentBillingPeriodEnd)
+	if sub.CurrentBillingPeriodEnd == nil {
+		t.Fatal("period end is unset")
 	}
-	if wantNext != nil && !sub.NextBillingAt.Equal(*wantNext) {
-		t.Fatalf("next_billing_at = %v, want %v", sub.NextBillingAt, *wantNext)
+	if wantEnd != nil && !sub.CurrentBillingPeriodEnd.Equal(*wantEnd) {
+		t.Fatalf("period end = %v, want %v", sub.CurrentBillingPeriodEnd, *wantEnd)
 	}
 	return sub
 }

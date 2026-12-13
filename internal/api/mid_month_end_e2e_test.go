@@ -52,7 +52,7 @@ func TestE2E_MidMonthEnd_RealignsToTheFirst(t *testing.T) {
 
 	day := func(y int, m time.Month, d int) time.Time { return time.Date(y, m, d, 0, 0, 0, 0, time.UTC) }
 	// This release opened Jan 15 to Feb 1; the earlier release's end replaces it.
-	if _, err := admin.Exec(`UPDATE subscriptions SET current_billing_period_end = $1, next_billing_at = $1 WHERE id = $2`,
+	if _, err := admin.Exec(`UPDATE subscriptions SET current_billing_period_end = $1 WHERE id = $2`,
 		day(2026, 2, 15), subID); err != nil {
 		t.Fatal(err)
 	}

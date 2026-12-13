@@ -139,16 +139,16 @@ func TestBillingGauges_DueAndFailingPartition(t *testing.T) {
 	mustExec(`INSERT INTO tenants (id, name, status) VALUES ($1, 'BillingGauges', 'active')`, tenantID)
 	mustExec(`INSERT INTO plans (id, tenant_id, code, name, livemode) VALUES ('pln_bfgauge', $1, 'g', 'BillingGauges', false)`, tenantID)
 	// Each subscription has its own customer: a customer has one plan.
-	seed := func(id, status string, nextBilling time.Time, failedFor, nextAttempt *time.Time) {
+	seed := func(id, status string, periodEnd time.Time, failedFor, nextAttempt *time.Time) {
 		mustExec(`INSERT INTO customers (id, tenant_id, external_id, display_name, email, created_at, updated_at)
 			VALUES ('cus_' || $1, $2, $1, $1, '', $3, $3)`, id, tenantID, now)
 		mustExec(`INSERT INTO subscriptions (
 			id, tenant_id, code, display_name, customer_id, plan_id, status,
-			current_billing_period_start, current_billing_period_end, next_billing_at,
+			current_billing_period_start, current_billing_period_end,
 			livemode, billing_failed_for, billing_failure_count, billing_next_attempt_at,
 			created_at, updated_at
-		) VALUES ($1, $2, $1, $1, 'cus_' || $1, 'pln_bfgauge', $3, $4, $5, $5, false, $6, $7, $8, $4, $4)`,
-			id, tenantID, status, nextBilling.Add(-30*24*time.Hour), nextBilling,
+		) VALUES ($1, $2, $1, $1, 'cus_' || $1, 'pln_bfgauge', $3, $4, $5, false, $6, $7, $8, $4, $4)`,
+			id, tenantID, status, periodEnd.Add(-30*24*time.Hour), periodEnd,
 			postgres.NullableTime(failedFor), map[bool]int{true: 3, false: 0}[failedFor != nil], postgres.NullableTime(nextAttempt))
 	}
 	later, stale, notDue := now.Add(time.Hour), due.Add(-30*24*time.Hour), now.Add(72*time.Hour)
@@ -182,7 +182,7 @@ func TestBillingGauges_DueAndFailingPartition(t *testing.T) {
 	retrying := gaugeValue(t, "hardcount_billing_failing_subscriptions", test("state", "retrying"))
 	parked := gaugeValue(t, "hardcount_billing_failing_subscriptions", test("state", "parked"))
 	if retrying != 1 || parked != 1 {
-		t.Errorf("failing: retrying=%v parked=%v, want 1 and 1 (one of each keyed to next_billing_at)", retrying, parked)
+		t.Errorf("failing: retrying=%v parked=%v, want 1 and 1 (one of each keyed to the period end)", retrying, parked)
 	}
 	if got := gaugeValue(t, "hardcount_billing_failing_subscriptions", map[string]string{"mode": "live", "state": "parked"}); got != 0 {
 		t.Errorf("live-mode parked = %v, want 0: the test-mode rows leaked across the livemode partition", got)

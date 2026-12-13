@@ -257,7 +257,6 @@ func (s *Service) NewCustomerPlan(ctx context.Context, tenantID string) (start f
 			StartedAt:                 &now,
 			CurrentBillingPeriodStart: &periodStart,
 			CurrentBillingPeriodEnd:   &periodEnd,
-			NextBillingAt:             &periodEnd,
 		})
 		if err != nil || !found {
 			return "", err

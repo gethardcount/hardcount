@@ -123,7 +123,7 @@ func (f *fakePaymentSetups) ResolveForCharge(_ context.Context, _, _ string) (st
 
 // TestBillSubscription_LoopsUntilCaughtUp asserts the per-sub
 // period loop from ADR-028: one billSubscription call generates
-// every due invoice for that sub until next_billing_at is after the run's instant.
+// every due invoice for that sub until its period end is after the run's instant.
 // Pre-ADR-028 the function generated exactly one invoice per call.
 func TestBillSubscription_LoopsUntilCaughtUp(t *testing.T) {
 	// Sub created 4 months ago; clock is at "now" (5 months past first
@@ -131,7 +131,6 @@ func TestBillSubscription_LoopsUntilCaughtUp(t *testing.T) {
 	// call: April, May, June, July, August.
 	periodStart := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
 	periodEnd := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
-	nextBilling := periodEnd
 
 	subs := &mockSubs{
 		subs: map[string]domain.Subscription{
@@ -140,7 +139,6 @@ func TestBillSubscription_LoopsUntilCaughtUp(t *testing.T) {
 				PlanID:                    "pln_1",
 				Status:                    domain.SubscriptionActive,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
-				NextBillingAt: &nextBilling,
 			},
 		},
 		cycleUpdated: make(map[string]bool),
@@ -160,10 +158,10 @@ func TestBillSubscription_LoopsUntilCaughtUp(t *testing.T) {
 	if len(invoices.invoices) != 5 {
 		t.Fatalf("expected 5 invoices from per-sub period loop, got %d", len(invoices.invoices))
 	}
-	// Sub's next_billing_at must be past clock now after all 5 cycles.
+	// Sub's period end must be past clock now after all 5 cycles.
 	updated := subs.subs["sub_1"]
-	if updated.NextBillingAt == nil || !updated.NextBillingAt.After(clk.Now(postgres.WithLivemode(context.Background(), true))) {
-		t.Errorf("sub should be caught up: got next_billing_at=%v, clock=%v", updated.NextBillingAt, clk.Now(postgres.WithLivemode(context.Background(), true)))
+	if updated.CurrentBillingPeriodEnd == nil || !updated.CurrentBillingPeriodEnd.After(clk.Now(postgres.WithLivemode(context.Background(), true))) {
+		t.Errorf("sub should be caught up: got period end %v, clock=%v", updated.CurrentBillingPeriodEnd, clk.Now(postgres.WithLivemode(context.Background(), true)))
 	}
 }
 
@@ -292,7 +290,7 @@ func (m *mockSubs) WithTenantTx(ctx context.Context, tenantID string, fn func(tx
 
 // mockSnapshotMatches is the mock's copy of the store's ADR-115 CAS predicate.
 func mockSnapshotMatches(s domain.Subscription, expected subscription.PeriodSnapshot) bool {
-	return s.Status == expected.Status && sameInstant(s.CurrentBillingPeriodStart, expected.Start) && sameInstant(s.NextBillingAt, expected.Next)
+	return s.Status == expected.Status && sameInstant(s.CurrentBillingPeriodStart, expected.Start) && sameInstant(s.CurrentBillingPeriodEnd, expected.End)
 }
 
 // sameInstant compares two optional instants (nil == nil; otherwise Equal).
@@ -306,7 +304,7 @@ func sameInstant(a, b *time.Time) bool {
 // ClosePeriodTx is a FAITHFUL concurrent-resolver fake of the store's period
 // CAS: the row must still match `expected` or nothing changes and
 // ErrPeriodMoved is returned.
-func (m *mockSubs) ClosePeriodTx(_ context.Context, _ *sql.Tx, id string, expected subscription.PeriodSnapshot, start, end, next time.Time) error {
+func (m *mockSubs) ClosePeriodTx(_ context.Context, _ *sql.Tx, id string, expected subscription.PeriodSnapshot, start, end time.Time) error {
 	m.closePeriodCalls++
 	if m.closePeriodErr != nil {
 		return m.closePeriodErr
@@ -320,7 +318,6 @@ func (m *mockSubs) ClosePeriodTx(_ context.Context, _ *sql.Tx, id string, expect
 	}
 	s.CurrentBillingPeriodStart = &start
 	s.CurrentBillingPeriodEnd = &end
-	s.NextBillingAt = &next
 	m.subs[id] = s
 	if m.cycleUpdated == nil {
 		m.cycleUpdated = map[string]bool{}
@@ -336,7 +333,7 @@ func (m *mockSubs) GetDueBilling(_ context.Context, _, dueBy time.Time, exclude 
 			continue
 		}
 		eligible := s.Status == domain.SubscriptionActive
-		due := s.NextBillingAt != nil && !s.NextBillingAt.After(dueBy)
+		due := s.CurrentBillingPeriodEnd != nil && !s.CurrentBillingPeriodEnd.After(dueBy)
 		if eligible && due {
 			result = append(result, s)
 		}
@@ -903,7 +900,6 @@ func (m *mockInvoices) UpdateTaxAtomic(_ context.Context, tenantID, invoiceID st
 func setupEngine() (*Engine, *mockSubs, *mockUsage, *mockPricing, *mockInvoices) {
 	periodStart := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	periodEnd := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
-	nextBilling := periodEnd
 
 	subs := &mockSubs{
 		subs: map[string]domain.Subscription{
@@ -912,7 +908,6 @@ func setupEngine() (*Engine, *mockSubs, *mockUsage, *mockPricing, *mockInvoices)
 				PlanID:                    "pln_1",
 				Status:                    domain.SubscriptionActive,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
-				NextBillingAt: &nextBilling,
 			},
 		},
 		cycleUpdated: make(map[string]bool),
@@ -1036,23 +1031,6 @@ func TestRunCycle_GeneratesInvoice(t *testing.T) {
 	}
 }
 
-// A period's close runs at its next_billing_at. A subscription with no
-// next_billing_at, which the one caller never passes, is an error.
-func TestBillOnePeriod_NeedsNextBillingAt(t *testing.T) {
-	engine, subs, _, _, invoices := setupEngine()
-	sub := subs.subs["sub_1"]
-	ctx := clock.WithEffectiveNow(postgres.WithLivemode(context.Background(), false), time.Date(2026, 4, 2, 0, 0, 0, 0, time.UTC))
-
-	if invoiced, err := engine.billOnePeriod(ctx, sub); err != nil || !invoiced || len(invoices.invoices) != 1 {
-		t.Fatalf("invoiced %v, error %v, %d invoices; want the period billed", invoiced, err, len(invoices.invoices))
-	}
-
-	sub.NextBillingAt = nil
-	if _, err := engine.billOnePeriod(ctx, sub); err == nil || !strings.Contains(err.Error(), "no next_billing_at") {
-		t.Errorf("no next_billing_at: got %v, want the error that names it", err)
-	}
-}
-
 // A cancel's final invoice is issued, created and due from the instant the
 // cancel runs at, which its caller bound, whatever its cancel instant (at). A
 // cancel instant earlier than the bound instant still dates the invoice at
@@ -1095,7 +1073,7 @@ func TestPlanCancelBill_TheFinalInvoiceIsDatedAtTheBoundInstant(t *testing.T) {
 // before the next renewal, nothing is due; bound after it, the period is
 // billed.
 func TestBillDue_DueAtTheCallersInstant(t *testing.T) {
-	renewal := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC) // sub_1's next_billing_at
+	renewal := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC) // sub_1's period end
 	for _, c := range []struct {
 		name   string
 		bound  time.Time
@@ -1119,10 +1097,10 @@ func TestBillDue_DueAtTheCallersInstant(t *testing.T) {
 func TestRunCycle_NoDueSubscriptions(t *testing.T) {
 	engine, subs, _, _, _ := setupEngine()
 
-	// Move next_billing_at to the future
+	// Move the period end to the future
 	s := subs.subs["sub_1"]
 	future := time.Now().UTC().AddDate(0, 1, 0)
-	s.NextBillingAt = &future
+	s.CurrentBillingPeriodEnd = &future
 	subs.subs["sub_1"] = s
 
 	count, errs := engine.RunCycle(context.Background(), 50, nil)
@@ -1235,7 +1213,6 @@ func TestRunCycle_UnitAmountRoundsBankers(t *testing.T) {
 				PlanID:                    "pln_1",
 				Status:                    domain.SubscriptionActive,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
-				NextBillingAt: &periodEnd,
 			},
 		},
 		cycleUpdated: make(map[string]bool),
@@ -1304,14 +1281,12 @@ func TestRunCycle_OneSubFailsOthersContinue(t *testing.T) {
 				PlanID:                    "pln_ok",
 				Status:                    domain.SubscriptionActive,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
-				NextBillingAt: &periodEnd,
 			},
 			"sub_bad": {
 				ID: "sub_bad", TenantID: "t1", CustomerID: "cus_bad",
 				PlanID:                    "pln_bad",
 				Status:                    domain.SubscriptionActive,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
-				NextBillingAt: &periodEnd,
 			},
 		},
 		cycleUpdated: make(map[string]bool),
@@ -1403,7 +1378,6 @@ func TestRunCycle_SkipEmptyCycleInvoice_NoChargeAttempt(t *testing.T) {
 				PlanID:                    "pln_free",
 				Status:                    domain.SubscriptionActive,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
-				NextBillingAt: &periodEnd,
 			},
 		},
 		cycleUpdated: make(map[string]bool),
@@ -1458,7 +1432,6 @@ func TestRunCycle_SegmentAware_UsageMetersDifferPerSegment(t *testing.T) {
 				PlanID:                    "pln_b",
 				Status:                    domain.SubscriptionActive,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
-				NextBillingAt: &periodEnd,
 			},
 		},
 		cycleUpdated: make(map[string]bool),
@@ -1573,7 +1546,6 @@ func TestRunCycle_PlanChangedAfterPeriodEnd_BillsTheOldPlansUsage(t *testing.T) 
 			PlanID:                    "pln_cur",
 			Status:                    domain.SubscriptionActive,
 			CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
-			NextBillingAt: &periodEnd,
 		}},
 		cycleUpdated: make(map[string]bool),
 		intervals: []domain.PlanInterval{
@@ -1634,7 +1606,6 @@ func TestBillSubscription_PeriodMoved_RetriesOnce(t *testing.T) {
 				// rightly bill two periods.
 				CurrentBillingPeriodStart: &periodStart,
 				CurrentBillingPeriodEnd:   &periodEnd,
-				NextBillingAt:             &periodEnd,
 			},
 		}, cycleUpdated: map[string]bool{}}
 		invoices := &mockInvoices{}
@@ -1649,7 +1620,6 @@ func TestBillSubscription_PeriodMoved_RetriesOnce(t *testing.T) {
 			m.beforeCloserTx = nil // fire once
 			s := m.subs["sub_1"]
 			s.CurrentBillingPeriodEnd = &truncated
-			s.NextBillingAt = &truncated
 			m.subs["sub_1"] = s
 		}
 		n, err := engine.billSubscription(postgres.WithLivemode(context.Background(), true), subs.subs["sub_1"], 0, rowBudget, nil)
@@ -1671,8 +1641,7 @@ func TestBillSubscription_PeriodMoved_RetriesOnce(t *testing.T) {
 		engine, subs, invoices := mk()
 		subs.beforeCloserTx = func(m *mockSubs) {
 			s := m.subs["sub_1"]
-			moved := s.NextBillingAt.Add(-time.Hour) // still due, still moving
-			s.NextBillingAt = &moved
+			moved := s.CurrentBillingPeriodEnd.Add(-time.Hour) // still due, still moving
 			s.CurrentBillingPeriodEnd = &moved
 			m.subs["sub_1"] = s
 		}
@@ -1690,20 +1659,20 @@ func TestBillSubscription_PeriodMoved_RetriesOnce(t *testing.T) {
 }
 
 // sortDueLikeSQL orders a fake due page like the real scans: ORDER BY
-// next_billing_at ASC (NULLs last, as Postgres sorts them), with
+// the period end ASC (NULLs last, as Postgres sorts them), with
 // id as a tiebreak so a page is deterministic. Head-of-line tests depend
 // on the order: the oldest due subs come first, so failing ones lead every
 // page unless the drain excludes them.
 func sortDueLikeSQL(result []domain.Subscription) {
 	slices.SortFunc(result, func(a, b domain.Subscription) int {
 		switch {
-		case a.NextBillingAt == nil && b.NextBillingAt == nil:
-		case a.NextBillingAt == nil:
+		case a.CurrentBillingPeriodEnd == nil && b.CurrentBillingPeriodEnd == nil:
+		case a.CurrentBillingPeriodEnd == nil:
 			return 1
-		case b.NextBillingAt == nil:
+		case b.CurrentBillingPeriodEnd == nil:
 			return -1
 		default:
-			if c := a.NextBillingAt.Compare(*b.NextBillingAt); c != 0 {
+			if c := a.CurrentBillingPeriodEnd.Compare(*b.CurrentBillingPeriodEnd); c != 0 {
 				return c
 			}
 		}

@@ -17,7 +17,7 @@ import (
 func TestListSort_RefusesOutsideTheSet(t *testing.T) {
 	h := &Handler{}
 	for _, c := range []struct{ query, param, names string }{
-		{"sort=nope", "sort", "created_at, next_billing_at, status"},
+		{"sort=nope", "sort", "created_at, current_billing_period_end, status"},
 		{"dir=up", "dir", "asc or desc"},
 		{"sort=created_at&dir=ASC", "dir", "asc or desc"},
 	} {
@@ -34,7 +34,7 @@ func TestListSort_RefusesOutsideTheSet(t *testing.T) {
 			t.Errorf("GET ?%s = %d param %q %q, want 422 on %s naming %s", c.query, rec.Code, env.Error.Param, env.Error.Message, c.param, c.names)
 		}
 	}
-	for _, key := range []string{"created_at", "display_name", "status", "next_billing_at"} {
+	for _, key := range []string{"created_at", "display_name", "status", "current_billing_period_end"} {
 		if err := subscriptionSort.Validate(key, "asc"); err != nil {
 			t.Errorf("the dashboard's sort key %q is refused: %v", key, err)
 		}

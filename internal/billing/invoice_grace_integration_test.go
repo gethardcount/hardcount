@@ -90,15 +90,15 @@ func TestInvoiceGrace_CatchUpBillsOlderPeriodsAtOnceAndTheNewestAfterItsGrace(t 
 	env.engine.SetInvoiceGrace(testGrace)
 	feb := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
 	mar, apr := feb.AddDate(0, 1, 0), feb.AddDate(0, 2, 0)
-	a := env.subWith(t, domain.Subscription{Code: "sub-grace-catchup", Status: domain.SubscriptionActive}, env.planOK, feb, mar, mar)
+	a := env.subWith(t, domain.Subscription{Code: "sub-grace-catchup", Status: domain.SubscriptionActive}, env.planOK, feb, mar)
 
 	env.clock.Set(apr.Add(30 * time.Minute))
 	if gen, errs := env.engine.RunCycle(env.ctx, 50, nil); gen != 1 || len(errs) != 0 {
 		t.Fatalf("run at Apr 1 + 30m: generated=%d errors=%v, want February's period only", gen, errs)
 	}
 	sub := env.get(t, a.ID)
-	if sub.NextBillingAt == nil || !sub.NextBillingAt.Equal(apr) {
-		t.Fatalf("next_billing_at = %v, want %v: March is inside its grace", sub.NextBillingAt, apr)
+	if sub.CurrentBillingPeriodEnd == nil || !sub.CurrentBillingPeriodEnd.Equal(apr) {
+		t.Fatalf("period end = %v, want %v: March is inside its grace", sub.CurrentBillingPeriodEnd, apr)
 	}
 	if cols := env.billingColumns(t, a.ID); cols != blankBillingColumns {
 		t.Fatalf("the catch-up saved a billing failure: %s", cols)

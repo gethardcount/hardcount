@@ -642,7 +642,6 @@ export interface Subscription {
   // in the one org timezone (= the live tenant setting), so auxiliary date
   // labels can pass undefined to formatCivil* and fall back to the tenant TZ.
   current_billing_period_display?: string
-  next_billing_at?: string
   // started_at is when the customer went onto the plan.
   started_at?: string
   canceled_at?: string

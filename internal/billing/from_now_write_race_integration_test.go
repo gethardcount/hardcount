@@ -70,7 +70,7 @@ func TestFromNowWrite_BesideACloseAndACancel(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer postgres.Rollback(tx)
-				if _, err := tx.ExecContext(ctx, `UPDATE subscriptions SET current_billing_period_end = $1, next_billing_at = $1 WHERE id = $2`, end, f.subID); err != nil {
+				if _, err := tx.ExecContext(ctx, `UPDATE subscriptions SET current_billing_period_end = $1 WHERE id = $2`, end, f.subID); err != nil {
 					t.Fatal(err)
 				}
 				if err := tx.Commit(); err != nil {

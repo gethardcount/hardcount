@@ -80,7 +80,7 @@ func TestListCustomerEndedCoverage(t *testing.T) {
 		_, err := tx.ExecContext(ctx, `
 			UPDATE subscriptions
 			SET status = 'canceled', canceled_at = $1, started_at = NULL,
-			    current_billing_period_start = NULL, current_billing_period_end = NULL, next_billing_at = NULL
+			    current_billing_period_start = NULL, current_billing_period_end = NULL
 			WHERE id = $2`, day(12), draft.ID)
 		return err
 	}); err != nil {

@@ -73,11 +73,14 @@ export interface Subscription {
   /**
      * End of the current period (exclusive): the start of the next
      * one, at 00:00 on the first of a month in your account's billing
-     * time zone. A subscription's first period runs from the day it
-     * is created to the next first, and every period after it is a
+     * time zone. A subscription's first period runs from the day it is
+     * created to the next first, and every period after it is a
      * calendar month. A period an earlier release opened may end on
-     * another day; the one after it runs to the next first. On a
-     * canceled subscription it keeps its last value.
+     * another day; the one after it runs to the next first. The billing
+     * run builds the period's invoice once the invoice grace after this
+     * time has passed: one hour by default, set by
+     * `INVOICE_GRACE_PERIOD` on the server. On a canceled subscription
+     * it keeps its last value, and nothing is billed at that time.
      */
   current_billing_period_end?: string;
   /**
@@ -87,14 +90,6 @@ export interface Subscription {
      * the time zone could not be read.
      */
   current_billing_period_display?: string;
-  /**
-     * When the current period's invoice is due to be built: the end
-     * of the current period. The billing run builds it once the
-     * invoice grace after that time has passed. A canceled
-     * subscription keeps its last value, and nothing is billed at
-     * that time.
-     */
-  next_billing_at?: string;
   billing_failure?: BillingFailure;
   /** When the subscription was created. */
   created_at: string;

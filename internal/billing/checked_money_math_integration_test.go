@@ -20,7 +20,7 @@ import (
 func closeNow(t *testing.T, lf *liveFixture) (int, []billing.SubBillError) {
 	t.Helper()
 	newEnd := time.Now().UTC().Add(time.Second).Truncate(time.Microsecond)
-	lf.exec(t, `UPDATE subscriptions SET current_billing_period_end = $1, next_billing_at = $1 WHERE tenant_id = $2`, newEnd, lf.tenantID)
+	lf.exec(t, `UPDATE subscriptions SET current_billing_period_end = $1 WHERE tenant_id = $2`, newEnd, lf.tenantID)
 	time.Sleep(time.Until(newEnd.Add(500 * time.Millisecond)))
 	return lf.engine.RunCycleForTenant(lf.ctx, lf.tenantID, 50)
 }

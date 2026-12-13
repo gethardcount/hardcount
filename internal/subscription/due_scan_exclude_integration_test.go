@@ -44,15 +44,15 @@ func TestDueScans_ExcludeAppliesBeforeLimit(t *testing.T) {
 	mustExec(`INSERT INTO tenants (id, name, status) VALUES ($1, 'DueExclude', 'active')`, tenantID)
 	mustExec(`INSERT INTO plans (id, tenant_id, code, name, livemode) VALUES ('pln_de', $1, 'de', 'DueExclude', false)`, tenantID)
 	// Each subscription has its own customer: a customer has one plan.
-	seedSub := func(id string, nextBillingAt time.Time) {
+	seedSub := func(id string, periodEnd time.Time) {
 		mustExec(`INSERT INTO customers (id, tenant_id, external_id, display_name, email, created_at, updated_at)
 			VALUES ('cus_' || $1, $2, $1, $1, '', $3, $3)`, id, tenantID, wallNow)
 		mustExec(`INSERT INTO subscriptions (
 			id, tenant_id, code, display_name, customer_id, plan_id, status,
-			current_billing_period_start, current_billing_period_end, next_billing_at,
+			current_billing_period_start, current_billing_period_end,
 			livemode, created_at, updated_at
-		) VALUES ($1, $2, $1, $1, 'cus_' || $1, 'pln_de', 'active', $3, $4, $4, false, $3, $3)`,
-			id, tenantID, nextBillingAt.Add(-30*24*time.Hour), nextBillingAt)
+		) VALUES ($1, $2, $1, $1, 'cus_' || $1, 'pln_de', 'active', $3, $4, false, $3, $3)`,
+			id, tenantID, periodEnd.Add(-30*24*time.Hour), periodEnd)
 	}
 	// Wall subs, oldest first. Ages far past any other test's seed, so these
 	// two are the oldest due wall subs in the test-mode partition.

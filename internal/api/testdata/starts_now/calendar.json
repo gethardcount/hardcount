@@ -9,7 +9,6 @@
     "customer_id": "<id 2>",
     "display_name": "plan_a",
     "id": "<id 1>",
-    "next_billing_at": "2026-05-01T00:00:00Z",
     "plan_id": "<id 3>",
     "started_at": "2026-04-10T14:30:00Z",
     "status": "active",

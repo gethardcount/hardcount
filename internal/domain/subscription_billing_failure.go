@@ -31,18 +31,18 @@ type BillingFailure struct {
 	Parked bool `json:"parked"`
 }
 
-// DueInstant is the instant the billing run next owes work for sub: the close
-// of its period at next_billing_at. It is the Go form of
+// DueInstant is the instant the billing run next owes work for sub: its
+// period end. It is the Go form of
 // SubscriptionDueInstantSQL. Nil means no work can come due.
 //
 // A billing-failure record is keyed to this value. Any statement that makes
 // the failing work stop being due moves the due instant in that same
 // statement, which voids the record with no clear.
 func DueInstant(sub Subscription) *time.Time {
-	if sub.NextBillingAt == nil {
+	if sub.CurrentBillingPeriodEnd == nil {
 		return nil
 	}
-	t := *sub.NextBillingAt
+	t := *sub.CurrentBillingPeriodEnd
 	return &t
 }
 
@@ -60,7 +60,7 @@ func BillingDueAt(sub Subscription, now time.Time) bool {
 // SubscriptionDueInstantSQL is the SQL form of DueInstant for the
 // subscriptions row aliased as alias.
 func SubscriptionDueInstantSQL(alias string) string {
-	return alias + ".next_billing_at"
+	return alias + ".current_billing_period_end"
 }
 
 // SubscriptionBillingFailingSQL is the one predicate that says a

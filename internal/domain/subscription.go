@@ -175,8 +175,7 @@ type Subscription struct {
 	// half-open Current*Period*Start/End above are unchanged (SDK/wire contract
 	// stays half-open). Empty when the sub has no current period. Backend-authored
 	// so the inclusive end can't drift across the Go and TS runtimes.
-	CurrentBillingPeriodDisplay string     `json:"current_billing_period_display,omitempty"`
-	NextBillingAt               *time.Time `json:"next_billing_at,omitempty"`
+	CurrentBillingPeriodDisplay string `json:"current_billing_period_display,omitempty"`
 	// BillingFailure is set while the billing run is failing on the work
 	// this subscription has due now, and nil otherwise (ADR-119). Composed at
 	// the store's row scan; never written through this struct.

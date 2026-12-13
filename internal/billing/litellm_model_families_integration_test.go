@@ -107,7 +107,7 @@ func newRecipeTenantFor(t *testing.T, db *postgres.DB, name string, providers []
 	if err != nil {
 		t.Fatalf("create sub: %v", err)
 	}
-	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd)
+	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd)
 
 	return &recipeTenant{
 		t: t, db: db, ctx: ctx, authCtx: auth.WithTenantID(ctx, tenantID),

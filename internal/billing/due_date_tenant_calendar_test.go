@@ -41,7 +41,6 @@ func TestRunCycle_NetTermsDueDate_UsesTenantCalendarAcrossDST(t *testing.T) {
 				PlanID:                    "pln_1",
 				Status:                    domain.SubscriptionActive,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
-				NextBillingAt: &periodEnd,
 			},
 		},
 		cycleUpdated: make(map[string]bool),

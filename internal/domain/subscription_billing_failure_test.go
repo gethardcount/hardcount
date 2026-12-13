@@ -6,9 +6,8 @@ import (
 )
 
 // TestDueInstant pins the Go form of the due-instant key against the SQL
-// form, next_billing_at: a subscription scheduled to cancel owes its work at
-// the same instant, the close of its period, and a missing next_billing_at
-// means nothing is due.
+// form, the period end: a canceled subscription keeps the same instant, and a
+// missing period end means nothing is due.
 func TestDueInstant(t *testing.T) {
 	nb := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
 	cases := []struct {
@@ -16,8 +15,8 @@ func TestDueInstant(t *testing.T) {
 		sub  Subscription
 		want *time.Time
 	}{
-		{"close", Subscription{Status: SubscriptionActive, NextBillingAt: &nb}, &nb},
-		{"canceled", Subscription{Status: SubscriptionCanceled, NextBillingAt: &nb}, &nb},
+		{"close", Subscription{Status: SubscriptionActive, CurrentBillingPeriodEnd: &nb}, &nb},
+		{"canceled", Subscription{Status: SubscriptionCanceled, CurrentBillingPeriodEnd: &nb}, &nb},
 		{"nothing due", Subscription{Status: SubscriptionActive}, nil},
 	}
 	for _, c := range cases {

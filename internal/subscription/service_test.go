@@ -160,8 +160,8 @@ func (m *memStore) Update(ctx context.Context, tenantID string, s domain.Subscri
 }
 
 // ClosePeriodTx mirrors the store's ADR-115 CAS exactly: the row must still
-// match `expected` (status, period start, next_billing_at) or nothing changes.
-func (m *memStore) ClosePeriodTx(_ context.Context, _ *sql.Tx, id string, expected PeriodSnapshot, periodStart, periodEnd, nextBillingAt time.Time) error {
+// match `expected` (status, period start, period end) or nothing changes.
+func (m *memStore) ClosePeriodTx(_ context.Context, _ *sql.Tx, id string, expected PeriodSnapshot, periodStart, periodEnd time.Time) error {
 	s, ok := m.subs[id]
 	if !ok {
 		return errs.ErrNotFound
@@ -171,7 +171,6 @@ func (m *memStore) ClosePeriodTx(_ context.Context, _ *sql.Tx, id string, expect
 	}
 	s.CurrentBillingPeriodStart = &periodStart
 	s.CurrentBillingPeriodEnd = &periodEnd
-	s.NextBillingAt = &nextBillingAt
 	m.subs[id] = s
 	return nil
 }
@@ -183,7 +182,7 @@ func snapshotMatches(s domain.Subscription, expected PeriodSnapshot) bool {
 		}
 		return a.Equal(*b)
 	}
-	return s.Status == expected.Status && sameTime(s.CurrentBillingPeriodStart, expected.Start) && sameTime(s.NextBillingAt, expected.Next)
+	return s.Status == expected.Status && sameTime(s.CurrentBillingPeriodStart, expected.Start) && sameTime(s.CurrentBillingPeriodEnd, expected.End)
 }
 
 // The memory store keeps no billing intervals: both reads find none, so a
@@ -219,7 +218,7 @@ func seedActiveSub(t *testing.T, svc *Service) string {
 	ps, pe := firstPeriodFromStart(now, time.UTC)
 	sub, err := svc.store.(*memStore).create(context.Background(), "t1", domain.Subscription{
 		Code: "sub-end", DisplayName: "End", CustomerID: "cus_1", Status: domain.SubscriptionActive,
-		StartedAt: &ps, CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: &pe, NextBillingAt: &pe,
+		StartedAt: &ps, CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: &pe,
 		PlanID: "pln_1",
 	})
 	if err != nil {

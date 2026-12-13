@@ -131,8 +131,8 @@ function sentEmailLabel(emailType: string): string {
 
 // subMeta is the date a subscription's row shows: its renewal or its cancel.
 function subMeta(sub: Subscription): string {
-  if (sub.status === 'active' && sub.next_billing_at) {
-    return `Renews ${formatDate(sub.next_billing_at)}`
+  if (sub.status === 'active' && sub.current_billing_period_end) {
+    return `Renews ${formatDate(sub.current_billing_period_end)}`
   }
   if (sub.status === 'canceled' && sub.canceled_at) {
     return `Ended ${formatDate(sub.canceled_at)}`

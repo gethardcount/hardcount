@@ -101,7 +101,6 @@ func newSubRig(t *testing.T, db *postgres.DB, name string) *subRig {
 		StartedAt:                 &proPeriodStart,
 		CurrentBillingPeriodStart: &proPeriodStart,
 		CurrentBillingPeriodEnd:   &proPeriodEnd,
-		NextBillingAt:             &proPeriodEnd,
 		PlanID:                    plan.ID,
 	})
 	if err != nil {

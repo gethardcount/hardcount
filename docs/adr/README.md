@@ -68,7 +68,7 @@ Each row links to the full record. Browse by Topic, or search this page for a te
 | [025](025-attention-detail-vs-provider-response.md) | 2026-05-05 | Accepted | Invoices | Attention keeps Hardcount's own explanation apart from the raw text a provider returned |
 | [026](026-error-boundary-sanitization.md) | 2026-05-05 | Accepted (amended) | Platform & ops | One function turns errors into HTTP responses; only typed, safe messages pass through |
 | [027](027-customer-level-test-clock.md) | 2026-05-05 | Accepted | Test clocks & simulated time | Test clocks attach to the customer; subscriptions inherit the customer's clock |
-| [028](028-billing-engine-period-loop-and-disjoint-flows.md) | 2026-05-05 | Accepted | Billing | Bill every due period in one call; cron and test-clock catch-up bill separate subscriptions |
+| [028](028-billing-engine-period-loop-and-disjoint-flows.md) | 2026-05-05 | Accepted (amended) | Billing | Bill every due period in one call; cron and test-clock catch-up bill separate subscriptions |
 | [029](029-fully-disjoint-test-clock-flows.md) | 2026-05-08 | Accepted | Test clocks & simulated time | Every time-driven job has separate wall-clock and per-test-clock flows |
 | [030](030-simulated-time-everywhere-on-clock-pinned-entities.md) | 2026-05-08 | Accepted | Test clocks & simulated time | Every action on a clock-pinned entity runs on the clock's simulated time |
 | [031](031-per-plan-base-bill-timing.md) | 2026-05-14 | Deprecated (2026-12-06) | Pricing & usage | Each plan bills its base fee in advance or arrears; usage always bills in arrears; a cancel keeps a fee billed in advance |
@@ -158,7 +158,7 @@ Each row links to the full record. Browse by Topic, or search this page for a te
 | [116](116-collection-intent-at-finalize-one-collector.md) | 2026-10-08 | Accepted (amended) | Payments | Finalize queues the invoice in the same write; one collector charges every queued invoice |
 | [117](117-one-payment-intent-per-invoice-deferred.md) | 2026-10-11 | Proposed | Payments | One PaymentIntent per invoice considered and deferred; Hardcount keeps one per charge attempt |
 | [118](118-cancel-and-swap-relief-in-the-change-transaction.md) | 2026-10-12 | Deprecated (2026-11-29) | Credits | Credit for unused time on cancel or plan swap is written in the same transaction |
-| [119](119-billing-failure-record-keyed-to-the-due-instant.md) | 2026-10-12 | Accepted | Billing | Billing failures are saved on the subscription; retries back off and park after eight |
+| [119](119-billing-failure-record-keyed-to-the-due-instant.md) | 2026-10-12 | Accepted (amended) | Billing | Billing failures are saved on the subscription; retries back off and park after eight |
 | [120](120-invoice-grace-period-for-late-usage.md) | 2026-10-14 | Accepted (amended); ADR-130 changed the after_close rule and counter (built in PR-2 and PR-6) | Billing | Invoices are built after a grace period (default 1h); later usage is not billed automatically |
 | [121](121-customer-usage-cards-open-on-the-billing-period.md) | 2026-10-16 | Accepted | Pricing & usage | The customer page's Activity and Margin cards open on the current billing period |
 | [122](122-hold-and-release-usage-for-unknown-customers.md) | 2026-10-17 | Accepted (amended 2026-10-27, 2026-11-30) | Pricing & usage | LiteLLM usage for an unknown customer or meter is held until an operator releases it |

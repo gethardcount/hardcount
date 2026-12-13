@@ -65,7 +65,7 @@ const subCols = `id, tenant_id, code, display_name, customer_id,
 	COALESCE(plan_id,''),
 	status,
 	started_at, canceled_at,
-	current_billing_period_start, current_billing_period_end, next_billing_at,
+	current_billing_period_start, current_billing_period_end,
 	billing_failed_for, billing_failure_count, billing_failed_at,
 	billing_next_attempt_at, COALESCE(billing_last_error,''),
 	created_at, updated_at`
@@ -170,15 +170,14 @@ func (s *PostgresStore) createInTx(ctx context.Context, tx *sql.Tx, tenantID str
 	err = scanSubRow(tx.QueryRowContext(ctx, `
 		INSERT INTO subscriptions (id, tenant_id, code, display_name, customer_id, plan_id, status,
 			started_at,
-			current_billing_period_start, current_billing_period_end, next_billing_at,
+			current_billing_period_start, current_billing_period_end,
 			created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11)
 		RETURNING `+subCols,
 		id, tenantID, sub.Code, sub.DisplayName, sub.CustomerID, sub.PlanID,
 		sub.Status, postgres.NullableTime(sub.StartedAt),
 		postgres.NullableTime(sub.CurrentBillingPeriodStart),
 		postgres.NullableTime(sub.CurrentBillingPeriodEnd),
-		postgres.NullableTime(sub.NextBillingAt),
 		now,
 	), &sub)
 
@@ -318,9 +317,9 @@ func (s *PostgresStore) CancelTx(ctx context.Context, tx *sql.Tx, id string, exp
 		  AND status = 'active'
 		  AND status = $3
 		  AND current_billing_period_start IS NOT DISTINCT FROM $4
-		  AND next_billing_at              IS NOT DISTINCT FROM $5
+		  AND current_billing_period_end   IS NOT DISTINCT FROM $5
 		RETURNING `+subCols,
-		at, id, string(expected.Status), expected.Start, expected.Next,
+		at, id, string(expected.Status), expected.Start, expected.End,
 	), &canceled)
 	if err == sql.ErrNoRows {
 		var current string
@@ -384,7 +383,7 @@ func (s *PostgresStore) WithTenantTx(ctx context.Context, tenantID string, fn fu
 
 // GetDueBilling returns up to limit active subscriptions, across every
 // tenant in ctx's livemode, that are due by dueBy and not in exclude, oldest
-// next_billing_at first. Only the replica holding the billing lease
+// period end first. Only the replica holding the billing lease
 // (leader.RoleBilling) may call it. It takes two instants:
 //   - now is the clock time the run read once at its start. The
 //     billing-failure check (ADR-119) compares a failing subscription's next
@@ -440,7 +439,7 @@ func (s *PostgresStore) GetDueBilling(ctx context.Context, now, dueBy time.Time,
 		  AND `+domain.SubscriptionBillingGateSQL("s", "$2")+`
 		  AND leader_fence($4, $5)
 		  AND NOT (s.id = ANY(COALESCE($6::text[], '{}')))
-		ORDER BY s.next_billing_at ASC LIMIT $3
+		ORDER BY `+domain.SubscriptionDueInstantSQL("s")+` ASC LIMIT $3
 		FOR UPDATE OF s SKIP LOCKED
 	`, live, now, limit, string(leader.RoleBilling), token, exclude, dueBy)
 	if err != nil {
@@ -499,7 +498,7 @@ func (s *PostgresStore) GetDueBillingForTenant(ctx context.Context, tenantID str
 		  AND `+domain.SubscriptionDueInstantSQL("s")+` <= $4
 		  AND `+domain.SubscriptionBillingGateSQL("s", "$1")+`
 		  AND NOT (s.id = ANY(COALESCE($3::text[], '{}')))
-		ORDER BY s.next_billing_at ASC LIMIT $2
+		ORDER BY `+domain.SubscriptionDueInstantSQL("s")+` ASC LIMIT $2
 		FOR UPDATE OF s SKIP LOCKED
 	`, now, limit, exclude, dueBy)
 	if err != nil {
@@ -519,11 +518,10 @@ func (s *PostgresStore) GetDueBillingForTenant(ctx context.Context, tenantID str
 }
 
 // ClosePeriodTx moves the subscription to its next period. It sets the
-// period start, period end and next_billing_at only while status, period
-// start and next_billing_at still equal expected, the PeriodSnapshot the
-// caller read. It is the one statement that moves a subscription's period
-// (ADR-115). No row matched: ErrPeriodMoved, or ErrNotFound when the row is
-// gone.
+// period start and period end only while status, period start and period
+// end still equal expected, the PeriodSnapshot the caller read. It is the
+// one statement that moves a subscription's period (ADR-115). No row
+// matched: ErrPeriodMoved, or ErrNotFound when the row is gone.
 //
 // The UPDATE locks the row FOR NO KEY UPDATE, as an UPDATE does when no
 // column it sets is in a unique index (the key from migration 0020 is
@@ -533,19 +531,18 @@ func (s *PostgresStore) GetDueBillingForTenant(ctx context.Context, tenantID str
 // its transaction before any invoice exists.
 //
 // The tx carries the tenant's RLS scope.
-func (s *PostgresStore) ClosePeriodTx(ctx context.Context, tx *sql.Tx, id string, expected PeriodSnapshot, periodStart, periodEnd, nextBillingAt time.Time) error {
+func (s *PostgresStore) ClosePeriodTx(ctx context.Context, tx *sql.Tx, id string, expected PeriodSnapshot, periodStart, periodEnd time.Time) error {
 	res, err := tx.ExecContext(ctx, `
 		UPDATE subscriptions
 		   SET current_billing_period_start = $1,
 		       current_billing_period_end   = $2,
-		       next_billing_at              = $3,
-		       updated_at                   = $4
-		 WHERE id = $5
-		   AND status = $6
-		   AND current_billing_period_start IS NOT DISTINCT FROM $7
-		   AND next_billing_at              IS NOT DISTINCT FROM $8
-	`, periodStart, periodEnd, nextBillingAt, clock.Now(ctx), id,
-		string(expected.Status), expected.Start, expected.Next)
+		       updated_at                   = $3
+		 WHERE id = $4
+		   AND status = $5
+		   AND current_billing_period_start IS NOT DISTINCT FROM $6
+		   AND current_billing_period_end   IS NOT DISTINCT FROM $7
+	`, periodStart, periodEnd, clock.Now(ctx), id,
+		string(expected.Status), expected.Start, expected.End)
 	if err != nil {
 		return err
 	}
@@ -564,7 +561,7 @@ func (s *PostgresStore) ClosePeriodTx(ctx context.Context, tx *sql.Tx, id string
 
 // RecordBillingFailure saves one counted billing failure on a subscription
 // (ADR-119) and reports whether a row was written. It writes only the five
-// billing_* columns: never status, the period or next_billing_at,
+// billing_* columns: never status or the period,
 // and not updated_at, so it cannot make any period closer's CAS pass or miss.
 //
 // The WHERE carries the guards; zero rows is a normal outcome, not an error:
@@ -776,7 +773,7 @@ func scanSubRow(row rowScanner, sub *domain.Subscription) error {
 		&sub.PlanID,
 		&sub.Status, &sub.StartedAt, &sub.CanceledAt,
 		&sub.CurrentBillingPeriodStart,
-		&sub.CurrentBillingPeriodEnd, &sub.NextBillingAt,
+		&sub.CurrentBillingPeriodEnd,
 		&failedFor, &failureCount, &failedAt, &nextAttemptAt, &lastError,
 		&sub.CreatedAt, &sub.UpdatedAt,
 	}
@@ -836,7 +833,7 @@ func newBillingFailure(count int, lastError string, failedAt, nextAttemptAt sql.
 // a 422 (listorder).
 var subscriptionSort = listorder.New(
 	listorder.Key{Name: "created_at", Column: "s.created_at"},
-	listorder.Key{Name: "next_billing_at", Column: "s.next_billing_at"},
+	listorder.Key{Name: "current_billing_period_end", Column: "s.current_billing_period_end"},
 	listorder.Key{Name: "status", Column: "s.status"},
 	listorder.Key{Name: "display_name", Column: "s.display_name"},
 	listorder.Key{Name: "name", Column: "s.display_name"},

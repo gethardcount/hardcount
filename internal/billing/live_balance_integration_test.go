@@ -221,7 +221,7 @@ func (lf *liveFixture) closeEveryPeriod(t *testing.T) int {
 func (lf *liveFixture) endEveryPeriod(t *testing.T) {
 	t.Helper()
 	newEnd := time.Now().UTC().Add(time.Second).Truncate(time.Microsecond)
-	lf.exec(t, `UPDATE subscriptions SET current_billing_period_end = $1, next_billing_at = $1 WHERE tenant_id = $2`, newEnd, lf.tenantID)
+	lf.exec(t, `UPDATE subscriptions SET current_billing_period_end = $1 WHERE tenant_id = $2`, newEnd, lf.tenantID)
 	if wait := time.Until(newEnd.Add(500 * time.Millisecond)); wait > 0 {
 		time.Sleep(wait)
 	}
@@ -399,7 +399,7 @@ func TestInvoicedCredit(t *testing.T) {
 	}
 	expect("invoiced in USD, with less EUR", "USD", 10000, true)
 
-	lf.exec(t, `UPDATE subscriptions SET current_billing_period_start = NULL, current_billing_period_end = NULL, next_billing_at = NULL WHERE id = $1`, lf.subID)
+	lf.exec(t, `UPDATE subscriptions SET current_billing_period_start = NULL, current_billing_period_end = NULL WHERE id = $1`, lf.subID)
 	expect("no current period", "USD", 10000, true)
 
 	lf.exec(t, `UPDATE subscriptions SET status = 'canceled', canceled_at = now() WHERE customer_id = $1`, lf.customerID)

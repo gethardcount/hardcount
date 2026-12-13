@@ -67,7 +67,7 @@ func TestFirstPeriod_CreatedMidDay_BillsFromTheDaysStart_E2E(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create subscription: %v", err)
 	}
-	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd)
+	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd)
 	if _, err := usage.NewPostgresStore(db).Ingest(ctx, tenantID, domain.UsageEvent{
 		CustomerID: cust.ID, MeterID: meter.ID, Quantity: decimal.NewFromInt(2900), Timestamp: periodStart,
 	}); err != nil {

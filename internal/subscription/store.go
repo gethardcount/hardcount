@@ -18,19 +18,19 @@ type SubPlanCurrency struct {
 }
 
 // PeriodSnapshot is the period state a writer derived its inputs from — the
-// status, period start and next_billing_at it read before building an
-// invoice or computing a new period. Every period-closing write proves it in
+// status, period start and period end it read before building an invoice or
+// computing a new period. Every period-closing write proves it in
 // the WHERE of its FIRST statement (ADR-115), so two writers planning from
 // the same period can never both commit.
 type PeriodSnapshot struct {
 	Start  *time.Time // current_billing_period_start
-	Next   *time.Time // next_billing_at
+	End    *time.Time // current_billing_period_end
 	Status domain.SubscriptionStatus
 }
 
 // SnapshotOf captures the period snapshot of the row a caller read.
 func SnapshotOf(sub domain.Subscription) PeriodSnapshot {
-	return PeriodSnapshot{Start: sub.CurrentBillingPeriodStart, Next: sub.NextBillingAt, Status: sub.Status}
+	return PeriodSnapshot{Start: sub.CurrentBillingPeriodStart, End: sub.CurrentBillingPeriodEnd, Status: sub.Status}
 }
 
 // ErrPeriodMoved says the subscription changed after the caller read it, so
@@ -103,13 +103,13 @@ type Store interface {
 	List(ctx context.Context, filter ListFilter) ([]domain.Subscription, int, error)
 
 	// ClosePeriodTx moves the subscription to its next period. One UPDATE
-	// locks the row and sets the period boundaries and next_billing_at, only
-	// while the row still holds `expected` (status, period start,
-	// next_billing_at). It is the one statement that moves a subscription's
-	// period (ADR-115). The period close runs it as the first statement of
-	// its tx, so nothing planned from a stale snapshot can commit.
+	// locks the row and sets the period boundaries, only while the row still
+	// holds `expected` (status, period start, period end). It is the one
+	// statement that moves a subscription's period (ADR-115). The period
+	// close runs it as the first statement of its tx, so nothing planned
+	// from a stale snapshot can commit.
 	// No row matched: ErrPeriodMoved, or ErrNotFound if the row is gone.
-	ClosePeriodTx(ctx context.Context, tx *sql.Tx, id string, expected PeriodSnapshot, periodStart, periodEnd, nextBillingAt time.Time) error
+	ClosePeriodTx(ctx context.Context, tx *sql.Tx, id string, expected PeriodSnapshot, periodStart, periodEnd time.Time) error
 
 	// CancelTx cancels the subscription at `at` on tx, which it does not
 	// commit, and runs billFn on it. A plan's end and a move run it under the
@@ -120,7 +120,7 @@ type Store interface {
 	// later.
 	//
 	// Its first statement is an UPDATE that matches only an active row that
-	// still holds `expected` (status, period start, next_billing_at), the
+	// still holds `expected` (status, period start, period end), the
 	// row the caller planned the bill from (ADR-115, ADR-139). When it
 	// matches no row:
 	//   - the row is gone: ErrNotFound;

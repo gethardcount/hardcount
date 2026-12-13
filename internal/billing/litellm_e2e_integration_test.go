@@ -111,7 +111,7 @@ func TestLiteLLM_WedgeE2E(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create sub: %v", err)
 	}
-	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd)
+	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd)
 
 	// 3. POST a realistic LiteLLM spend payload through the REAL /spend handler.
 	//    Quantities are scaled to whole-cent amounts at the recipe's

@@ -17,7 +17,7 @@ export type ListSubscriptionsSort = typeof ListSubscriptionsSort[keyof typeof Li
 
 export const ListSubscriptionsSort = {
   created_at: 'created_at',
-  next_billing_at: 'next_billing_at',
+  current_billing_period_end: 'current_billing_period_end',
   status: 'status',
   display_name: 'display_name',
   name: 'name',

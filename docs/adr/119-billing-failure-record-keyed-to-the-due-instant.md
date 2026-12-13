@@ -1,7 +1,7 @@
 # ADR-119: A billing failure is saved on the subscription, keyed to the due instant
 
 **Date:** 2026-10-12
-**Status:** Accepted
+**Status:** Accepted (amended 2026-11-25: the due instant is `next_billing_at`, see the [amendment](#amendment-2026-11-25-the-due-instant-is-next_billing_at); amended 2026-12-01: a period's close has five minutes, see the [amendment](#amendment-2026-12-01-a-periods-close-has-five-minutes); amended 2026-12-13: the due instant is the period end, see the [amendment](#amendment-2026-12-13-the-due-instant-is-the-period-end))
 
 ## Summary
 
@@ -345,3 +345,11 @@ on with the next subscription.
 - **The failure write has 10 seconds** (`run.Record`). When the lock is on the
   subscription's own row, that write waits too and is not saved: the
   subscription is attempted again on the next run.
+
+## Amendment 2026-12-13: the due instant is the period end
+
+`next_billing_at` is removed (migration 00308), so the due instant is
+`current_billing_period_end`: `domain.DueInstant`,
+`domain.SubscriptionDueInstantSQL`, both due scans, the gauges and the
+`billing_failed_for` column comment. On an active row the two always held
+the same instant, so a record saved before the upgrade still matches.

@@ -19,9 +19,9 @@ import (
 // by raw SQL so a test can put the row in any shape, including shapes no
 // writer produces (a stale record).
 type bfRow struct {
-	id          string
-	status      string // default active
-	nextBilling time.Time
+	id        string
+	status    string // default active
+	periodEnd time.Time
 
 	// The saved record. failedFor nil = no record.
 	failedFor   *time.Time
@@ -93,14 +93,14 @@ func (s *bfSeed) sub(r bfRow) string {
 		VALUES ('cus_' || $1, $2, $1, $1, '', $3, $3)`, r.id, s.tenantID, s.now)
 	s.exec(`INSERT INTO subscriptions (
 			id, tenant_id, code, display_name, customer_id, plan_id, status,
-			current_billing_period_start, current_billing_period_end, next_billing_at,
+			current_billing_period_start, current_billing_period_end,
 			livemode,
 			billing_failed_for, billing_failure_count, billing_failed_at, billing_next_attempt_at, billing_last_error,
 			created_at, updated_at
 		) VALUES ($1, $2, $1, $1, 'cus_' || $1,
 		          (SELECT id FROM plans WHERE tenant_id = $2 LIMIT 1), $3,
-		          $4, $5, $5, false, $6, $7, $8, $9, $10, $4, $4)`,
-		r.id, s.tenantID, r.status, r.nextBilling.Add(-30*24*time.Hour), r.nextBilling,
+		          $4, $5, false, $6, $7, $8, $9, $10, $4, $4)`,
+		r.id, s.tenantID, r.status, r.periodEnd.Add(-30*24*time.Hour), r.periodEnd,
 		postgres.NullableTime(r.failedFor), r.count, failedAt, postgres.NullableTime(r.nextAttempt), lastErr)
 	return r.id
 }
@@ -158,9 +158,9 @@ func TestDueScans_WaitingAndParkedAreSkippedBeforeLimit(t *testing.T) {
 	s := newBFSeed(t, "gate")
 	old := func(days int) time.Time { return s.now.Add(-time.Duration(days) * 24 * time.Hour) }
 
-	s.sub(bfRow{id: "sub_bf_waiting", nextBilling: old(3000), failedFor: ptr(old(3000)), count: 2, nextAttempt: ptr(s.now.Add(time.Hour))})
-	s.sub(bfRow{id: "sub_bf_parked", nextBilling: old(2999), failedFor: ptr(old(2999)), count: 8})
-	s.sub(bfRow{id: "sub_bf_healthy", nextBilling: old(2998)})
+	s.sub(bfRow{id: "sub_bf_waiting", periodEnd: old(3000), failedFor: ptr(old(3000)), count: 2, nextAttempt: ptr(s.now.Add(time.Hour))})
+	s.sub(bfRow{id: "sub_bf_parked", periodEnd: old(2999), failedFor: ptr(old(2999)), count: 8})
+	s.sub(bfRow{id: "sub_bf_healthy", periodEnd: old(2998)})
 
 	scans := []struct {
 		name string
@@ -223,10 +223,10 @@ func TestDueScans_RecordForAnotherDueInstantDoesNotGate(t *testing.T) {
 	old := func(days int) time.Time { return s.now.Add(-time.Duration(days) * 24 * time.Hour) }
 
 	// The record is for the previous close, a month before the one now due.
-	s.sub(bfRow{id: "sub_bf_moved", nextBilling: old(10), failedFor: ptr(old(40)), count: 8})
+	s.sub(bfRow{id: "sub_bf_moved", periodEnd: old(10), failedFor: ptr(old(40)), count: 8})
 	// The record is for a mid-period cancel at -45d, which only an earlier
 	// release could schedule; the close at -5d is other work.
-	s.sub(bfRow{id: "sub_bf_uncancel", nextBilling: old(5), failedFor: ptr(old(45)), count: 8})
+	s.sub(bfRow{id: "sub_bf_uncancel", periodEnd: old(5), failedFor: ptr(old(45)), count: 8})
 
 	for _, id := range []string{"sub_bf_moved", "sub_bf_uncancel"} {
 		if bf := s.get(id).BillingFailure; bf != nil {
@@ -255,20 +255,20 @@ func TestDueScans_RecordForAnotherDueInstantDoesNotGate(t *testing.T) {
 	})
 }
 
-// TestDueScans_AdmitAtNextBillingAtOnly: the due instant is next_billing_at.
-// Each scan admits an active subscription once next_billing_at is at or
-// before dueBy (the run's instant less the invoice grace), and no earlier. A
+// TestDueScans_AdmitAtPeriodEndOnly: the due instant is the period end. Each
+// scan admits an active subscription once its period end is at or before
+// dueBy (the run's instant less the invoice grace), and no earlier. A
 // canceled subscription is never due.
 //
 // Mutation seams: make either scan's comparison strict (<) and its first
-// step fails; admit a row before its next_billing_at and an earlier step
-// lists too many.
-func TestDueScans_AdmitAtNextBillingAtOnly(t *testing.T) {
-	s := newBFSeed(t, "nba")
-	s.sub(bfRow{id: "sub_nba_due", nextBilling: s.now.Add(-time.Hour)})
-	s.sub(bfRow{id: "sub_nba_grace", nextBilling: s.now.Add(-30 * time.Minute)})
-	s.sub(bfRow{id: "sub_nba_later", nextBilling: s.now.Add(time.Hour)})
-	s.sub(bfRow{id: "sub_nba_canceled", status: "canceled", nextBilling: s.now.Add(-48 * time.Hour)})
+// step fails; admit a row before its period end and an earlier step lists
+// too many.
+func TestDueScans_AdmitAtPeriodEndOnly(t *testing.T) {
+	s := newBFSeed(t, "pe")
+	s.sub(bfRow{id: "sub_pe_due", periodEnd: s.now.Add(-time.Hour)})
+	s.sub(bfRow{id: "sub_pe_grace", periodEnd: s.now.Add(-30 * time.Minute)})
+	s.sub(bfRow{id: "sub_pe_later", periodEnd: s.now.Add(time.Hour)})
+	s.sub(bfRow{id: "sub_pe_canceled", status: "canceled", periodEnd: s.now.Add(-48 * time.Hour)})
 
 	scans := []struct {
 		name string
@@ -288,9 +288,9 @@ func TestDueScans_AdmitAtNextBillingAtOnly(t *testing.T) {
 				dueBy time.Time
 				want  []string
 			}{
-				{"dueBy exactly the oldest next_billing_at", s.now.Add(-time.Hour), []string{"sub_nba_due"}},
-				{"dueBy now", s.now, []string{"sub_nba_due", "sub_nba_grace"}},
-				{"dueBy the later period's end", s.now.Add(time.Hour), []string{"sub_nba_due", "sub_nba_grace", "sub_nba_later"}},
+				{"dueBy exactly the oldest period end", s.now.Add(-time.Hour), []string{"sub_pe_due"}},
+				{"dueBy now", s.now, []string{"sub_pe_due", "sub_pe_grace"}},
+				{"dueBy the later period's end", s.now.Add(time.Hour), []string{"sub_pe_due", "sub_pe_grace", "sub_pe_later"}},
 			} {
 				got, err := c.scan(step.dueBy)
 				if err != nil {

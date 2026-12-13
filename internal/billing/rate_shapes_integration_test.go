@@ -158,7 +158,7 @@ func TestRateShapes_PreviewEqualsTheInvoice(t *testing.T) {
 					t.Errorf("the cancel billed %d for usage, the preview said %d", got, previewed)
 				}
 			} else {
-				bypassExec(t, lf, `UPDATE subscriptions SET current_billing_period_end = $1, next_billing_at = $1 WHERE id = $2`, periodEnd, lf.subID)
+				bypassExec(t, lf, `UPDATE subscriptions SET current_billing_period_end = $1 WHERE id = $2`, periodEnd, lf.subID)
 				if generated, failures := lf.engine.RunCycleForTenant(ctx, lf.tenantID, 50); len(failures) > 0 || generated != 1 {
 					t.Fatalf("period close: generated=%d failures=%v, want 1", generated, failures)
 				}

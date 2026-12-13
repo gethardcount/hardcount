@@ -33,8 +33,8 @@ func TestGetDueBillingForTenant_ScopesToTenant(t *testing.T) {
 	past := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
 	now := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
 
-	// seedDue creates a due (active, next_billing_at in the past) subscription
-	// for one tenant and returns its id.
+	// seedDue creates a due (active, its period ended) subscription for one
+	// tenant and returns its id.
 	seedDue := func(t *testing.T, tenantID, suffix string) string {
 		t.Helper()
 		cust, err := customer.NewPostgresStore(db).Create(ctx, tenantID, domain.Customer{
@@ -52,8 +52,8 @@ func TestGetDueBillingForTenant_ScopesToTenant(t *testing.T) {
 		}
 		sub, err := store.Create(ctx, tenantID, domain.Subscription{
 			Code: "sub-" + suffix, DisplayName: suffix, CustomerID: cust.ID,
-			Status:    domain.SubscriptionActive,
-			StartedAt: &past, NextBillingAt: &past,
+			Status:                    domain.SubscriptionActive,
+			StartedAt:                 &past,
 			CurrentBillingPeriodStart: &past, CurrentBillingPeriodEnd: bivPE(past),
 			PlanID: plan.ID,
 		})
@@ -115,7 +115,8 @@ func TestGetDueBillingForTenant_ExcludesNotDue(t *testing.T) {
 	}
 
 	// Each subscription has its own customer: a customer has one plan.
-	mk := func(code string, next time.Time) string {
+	mk := func(code string, end time.Time) string {
+		start := end.AddDate(0, -1, 0)
 		cust, err := customer.NewPostgresStore(db).Create(ctx, tenantID, domain.Customer{
 			ExternalID: "cus-" + code, DisplayName: code,
 		})
@@ -124,9 +125,9 @@ func TestGetDueBillingForTenant_ExcludesNotDue(t *testing.T) {
 		}
 		s, err := store.Create(ctx, tenantID, domain.Subscription{
 			Code: code, DisplayName: code, CustomerID: cust.ID,
-			Status:    domain.SubscriptionActive,
-			StartedAt: &past, NextBillingAt: &next,
-			CurrentBillingPeriodStart: &past, CurrentBillingPeriodEnd: bivPE(past),
+			Status:                    domain.SubscriptionActive,
+			StartedAt:                 &start,
+			CurrentBillingPeriodStart: &start, CurrentBillingPeriodEnd: &end,
 			PlanID: plan.ID,
 		})
 		if err != nil {

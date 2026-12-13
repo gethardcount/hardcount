@@ -244,7 +244,6 @@ func (s *Service) MovePlan(ctx context.Context, tenantID, customerID, planID str
 			StartedAt:                 &e.at,
 			CurrentBillingPeriodStart: &periodStart,
 			CurrentBillingPeriodEnd:   &periodEnd,
-			NextBillingAt:             &periodEnd,
 		})
 		if err != nil {
 			return err

@@ -23,7 +23,6 @@ func dueSubFixture(id string) domain.Subscription {
 		PlanID:                    "pln_1",
 		Status:                    domain.SubscriptionActive,
 		CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
-		NextBillingAt: &periodEnd,
 	}
 }
 
@@ -55,7 +54,7 @@ func TestRunCycleForTenant_BillsDueSubs(t *testing.T) {
 }
 
 // TestRunCycleForTenant_FailingSubDoesNotLoopForever locks the no-progress
-// guard: a sub that fails to bill never advances next_billing_at and stays
+// guard: a sub that fails to bill never advances its period end and stays
 // "due", so a naive re-fetch loop would spin forever. RunCycleForTenant must
 // attempt it at most once and return exactly one SubBillError carrying the
 // sub id (the id the handler surfaces; the raw cause is server-logged only).
