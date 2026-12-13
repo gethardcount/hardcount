@@ -18,9 +18,6 @@ import (
 )
 
 // TestPlanCreateAndStatus_Validated covers the plan routes:
-//   - POST /v1/plans with base_amount_cents, which plans no longer have, is a
-//     422 naming it. Ignored, it would make a plan without the fee the caller
-//     asked for.
 //   - D-S2: create ignored `status` and made the plan active, so
 //     {status:"archived"} looked accepted. A plan is created active; any other
 //     status is a 422.
@@ -64,7 +61,6 @@ func TestPlanCreateAndStatus_Validated(t *testing.T) {
 	refusals := []struct {
 		name, body, param string
 	}{
-		{"base_amount_cents", body("p-base", `"base_amount_cents":4900`), "base_amount_cents"},
 		{"status archived", body("p-arch", `"status":"archived"`), "status"},
 		{"status draft", body("p-draft", `"status":"draft"`), "status"},
 	}

@@ -1,8 +1,8 @@
 # web-v2 — the Hardcount dashboard
 
 React + TypeScript + Vite single-page app: the operator dashboard (customers,
-invoices, subscriptions, pricing, webhooks) plus the customer-facing
-public pages (hosted invoice, payment update, shared cost dashboard).
+invoices, pricing, webhooks) plus the customer-facing public pages
+(hosted invoice, shared cost dashboard).
 
 ## Setup
 

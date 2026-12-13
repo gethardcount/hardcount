@@ -91,7 +91,7 @@ docker compose logs --no-log-prefix hardcount-api | grep '"bill subscription fai
 ```
 
 Many subscriptions failing with the same error means one shared cause.
-Check the tax provider setting and the last deploy first.
+Check the last deploy, and any setting the error names, first.
 
 ## Fix
 

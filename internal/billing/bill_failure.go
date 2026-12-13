@@ -114,12 +114,11 @@ func (r *billRefusal) Unwrap() error { return r.err }
 func refuse(msg string, err error) error { return &billRefusal{msg: msg, err: err} }
 
 const (
-	refusalNoPeriod    = "This subscription has no billing period, so it cannot be billed."
-	refusalNetTerms    = "The net payment terms in settings are negative. Set them to zero or more, then retry billing."
-	refusalTimezone    = "The billing timezone in settings cannot be loaded. Set a valid timezone, then retry billing."
-	refusalTaxProvider = "The tax provider in settings cannot be used. Choose a tax provider that is configured, then retry billing."
-	refusalOutOfTime   = "Billing this period ran out of its 5 minutes, usually while another database session held a lock it needs. Hardcount tries again. If it keeps failing, look for long transactions on the database, then retry billing."
-	refusalNoProgress  = "Billing didn't finish, and the subscription is still due. Retry billing, or wait for the next automatic try."
+	refusalNoPeriod   = "This subscription has no billing period, so it cannot be billed."
+	refusalNetTerms   = "The net payment terms in settings are negative. Set them to zero or more, then retry billing."
+	refusalTimezone   = "The billing timezone in settings cannot be loaded. Set a valid timezone, then retry billing."
+	refusalOutOfTime  = "Billing this period ran out of its 5 minutes, usually while another database session held a lock it needs. Hardcount tries again. If it keeps failing, look for long transactions on the database, then retry billing."
+	refusalNoProgress = "Billing didn't finish, and the subscription is still due. Retry billing, or wait for the next automatic try."
 )
 
 // errBillingGated is returned by billSubscription when its check of the

@@ -227,10 +227,10 @@ func TestPostgresStore_Record_TenantIsolation(t *testing.T) {
 	}
 }
 
-// A calculation reused by a retried billing step (its idempotency key) is
-// recorded twice. With no expiry in its response, its life — what the finalize
-// expiry guard checks — runs from the FIRST record; reading the newest made an
-// expired calculation look fresh. Then the response names Stripe's own
+// Earlier releases recorded a calculation twice when a retried billing step
+// reused it (its idempotency key). With no expiry in its response, its life —
+// what the CommitTax expiry guard checks — runs from the FIRST record; reading
+// the newest made an expired calculation look fresh. Then the response names Stripe's own
 // expires_at, and that instant is the answer whatever the record's age.
 func TestPostgresStore_LookupCalculationUsableUntil(t *testing.T) {
 	db := testutil.SetupTestDB(t)
@@ -263,7 +263,7 @@ func TestPostgresStore_LookupCalculationUsableUntil(t *testing.T) {
 	store := tax.NewPostgresStore(db)
 	req := tax.Request{LineItems: []tax.RequestLine{{Ref: "line_0", AmountCents: 10000}}}
 	res := &tax.Result{Provider: "stripe_tax", CalculationID: "calc_reused"}
-	for i := 0; i < 2; i++ { // the failed close, then its retry reusing the calculation
+	for i := 0; i < 2; i++ { // an earlier release's failed close, then its retry reusing the calculation
 		if _, err := store.Record(ctx, tenantID, "", req, res); err != nil {
 			t.Fatalf("Record %d: %v", i, err)
 		}

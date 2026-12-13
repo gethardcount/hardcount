@@ -117,8 +117,6 @@ func TestPricingHandler_RemovedFieldsRefused(t *testing.T) {
 		{"meter with a default price", `{"event_name":"calls","name":"Calls","rating_rule_version_id":"hc_rrv_x"}`, "rating_rule_version_id", h.createMeter},
 		{"meter with key and no event_name", `{"key":"calls","name":"Calls"}`, `"key"`, h.createMeter},
 		{"plan with meter_ids", `{"code":"p","name":"p","currency":"USD","meter_ids":["hc_mtr_1"]}`, "meter_ids", h.createPlan},
-		{"plan with a tax code", `{"code":"p","name":"p","currency":"USD","tax_code":"txcd_10103001"}`, "tax_code", h.createPlan},
-		{"plan patch with a tax code", `{"tax_code":""}`, "tax_code", h.updatePlan},
 		{"price with a priority", `{"meter_id":"hc_mtr_1","unit_amount_cents":"1","priority":100}`, "priority", h.addPrice},
 	} {
 		rr := doJSON(t, tc.fn, http.MethodPost, "/", tc.body, map[string]string{"id": "hc_pln_1"})

@@ -2,6 +2,8 @@
 
 > - **Decided:** a customer can have up to 10 more addresses (`additional_emails`), stored with the same encryption as the primary email. Invoice, receipt, failed-payment, payment-retry and credit-note emails copy them in a visible `Cc:` header; password, invite and payment-setup emails never do. A new `POST /v1/credit-notes/{id}/send` emails a credit note.
 > - **Payment-retry emails** (`dunning_warning`, `dunning_escalation`) went with automatic payment retries on 2026-12-07 (migration `00278`).
+> - **Bounce tracking** was removed in v0.13.0 (migration `00275`): Hardcount no longer records a bounce or spam complaint, or skips such an address. The suppression and bounce reporting in the body are out of date.
+> - **The card-update email** (`payment_setup_request`) was removed with the card-update link in v0.13.0 (migration `00274`).
 > - **Shipped:** v0.2.0, in [#393](https://github.com/gethardcount/hardcount/pull/393) (migration `0140_customer_additional_emails`). Design written 2026-07-06.
 > - **Current docs:** no guide covers it yet. The current rules are [ADR-082](../../adr/082-email-recipient-semantics.md) and `additional_emails` on the customer and send routes in [`api/openapi.yaml`](../../../api/openapi.yaml). Where this page and the code disagree, the code wins.
 

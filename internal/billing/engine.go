@@ -1232,7 +1232,7 @@ func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusi
 			return TaxApplication{}, errs.Unavailable("tax_provider_not_configured",
 				"The tax provider in settings can't be used. Choose one that is set up, then try again.", err)
 		}
-		return TaxApplication{}, refuse(refusalTaxProvider, fmt.Errorf("resolve tax provider: %w", err))
+		return TaxApplication{}, fmt.Errorf("resolve tax provider: %w", err)
 	}
 	app.TaxProvider = provider.Name()
 

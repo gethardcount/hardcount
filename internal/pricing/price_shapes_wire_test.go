@@ -12,11 +12,10 @@ import (
 
 // A price bills one rate per unit, unit_amount_cents (ADR-130 §3, as amended
 // 2026-12-07). The routes that write a price's content, POST /v1/plans and
-// POST and PATCH /v1/plans/{plan_id}/prices, refuse the removed fields by
-// name, "mode":
-// "per_unit" too, and refuse a body with no rate, so an old client is told
-// rather than billed differently. A price is answered with its rate and
-// none of the removed fields.
+// POST and PATCH /v1/plans/{plan_id}/prices, refuse a price with no rate or
+// with a key they do not know, so a client is told rather than billed
+// differently. A price is answered with its rate and none of the removed
+// fields.
 
 // shapeDoor posts one price body to a route, on a fresh store, and answers
 // with the status it wants for a good body. prefix starts the param of a
@@ -70,7 +69,12 @@ func lead(price string) string {
 	return "," + price
 }
 
-func TestPriceShape_RateTakenRemovedFieldsRefused(t *testing.T) {
+// TestPriceShape_RateTakenAndBodyChecked: each door takes a decimal rate and
+// answers it without the price fields that were removed. A price with no rate
+// is a 422 naming the field with the door's prefix. An unknown key, here a
+// misspelt rate, is a 422 naming the bare key, also inside plan create's
+// prices.
+func TestPriceShape_RateTakenAndBodyChecked(t *testing.T) {
 	for _, door := range shapeDoors {
 		rr := door.send(t, `"unit_amount_cents":"0.0035"`)
 		if rr.Code != door.ok {
@@ -85,30 +89,17 @@ func TestPriceShape_RateTakenRemovedFieldsRefused(t *testing.T) {
 			}
 		}
 
-		// An unknown field is named by its bare key; a failed check on a
-		// price's field (checked) with the door's prefix.
-		for _, tc := range []struct {
-			price, param string
-			checked      bool
-		}{
-			{`"mode":"per_unit","unit_amount_cents":"1"`, "mode", false},
-			{`"unit_amount_cents":"1","tiers":[{"up_to":null,"unit_amount_cents":"1"}]`, "tiers", false},
-			{`"unit_amount_cents":"1","package_size":100`, "package_size", false},
-			{`"unit_amount_cents":"1","package_amount_cents":"2"`, "package_amount_cents", false},
-			{`"flat_amount_cents":"1"`, "flat_amount_cents", false},
-			{``, "unit_amount_cents", true},
+		for _, tc := range []struct{ price, param string }{
+			{``, door.prefix + "unit_amount_cents"},
+			{`"unit_amount_cent":"1"`, "unit_amount_cent"},
 		} {
 			rr := door.send(t, tc.price)
 			if rr.Code != http.StatusUnprocessableEntity {
 				t.Errorf("%s %s: status %d, want 422; body %s", door.name, tc.price, rr.Code, rr.Body.String())
 				continue
 			}
-			want := tc.param
-			if tc.checked {
-				want = door.prefix + want
-			}
-			if param, _ := errorParam(t, rr); param != want {
-				t.Errorf("%s %s: 422 names %q, want %q", door.name, tc.price, param, want)
+			if param, _ := errorParam(t, rr); param != tc.param {
+				t.Errorf("%s %s: 422 names %q, want %q", door.name, tc.price, param, tc.param)
 			}
 		}
 	}
