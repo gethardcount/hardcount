@@ -19,6 +19,10 @@ original text.
 
 ## [Unreleased]
 
+### Fixed
+
+- **On a tokens meter, the dashboard's price box takes the rate per 1M tokens,** as the plan's rate card shows it. It took the rate per token, so typing the card's 3.00 saved $3.00 a token. On any other meter it still takes the rate per unit, and names the meter's unit.
+
 ## [0.13.2] - 2026-12-11
 
 A wording release. An open usage invoice that credit does not cover yet no longer reads as paid, in the dashboard, on the customer's invoice page or in its email. The pages a newcomer reads first now show the gate refusing a customer, what happens when Hardcount is down, and what the customer sees at zero credit. Nothing about money, billing or the API's behavior changed.

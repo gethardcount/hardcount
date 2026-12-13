@@ -172,7 +172,7 @@ test('create a meter and a plan, then price the meter on the plan; the change ap
   const prices = card(page, 'Usage prices (0)')
   await expect(prices.getByTestId('plan-prices-notice')).toHaveText('No one has subscribed to this plan yet, so price changes apply at once.')
   const written = await addPriceOnPage(page, meterName, [], async dialog => {
-    await dialog.getByLabel(/^Price per unit/).fill('0.002')
+    await dialog.getByLabel(/^Price per call/).fill('0.002')
   })
   // The dialog sends the rate in cents, exactly: $0.002 is 0.2 cents.
   expect([written.meter_id, written.dimension_match, written.unit_amount_cents, written.effective]).toEqual([meter.id, {}, '0.2', 'now'])
@@ -302,7 +302,7 @@ test('on a used plan a price counts from the next period unless from now is pick
   const change = await openedDialog(page, 'Change price')
   await expect(change.getByRole('radio', { name: "From each customer's next billing period" })).toBeChecked()
   await change.getByRole('radio', { name: 'From now' }).check()
-  await change.getByLabel(/^Price per unit/).fill('4')
+  await change.getByLabel(/^Price per call/).fill('4')
   const changing = apiCall(page, 'PATCH', /\/plans\/[^/]+\/prices\/[^/]+$/)
   await change.getByRole('button', { name: 'Save' }).click()
   const changed = await changing
@@ -319,7 +319,7 @@ test('on a used plan a price counts from the next period unless from now is pick
   await add.getByRole('button', { name: 'Add label' }).click()
   await add.getByLabel('Label 1 key').fill('token_type')
   await add.getByLabel('Label 1 value').fill('input')
-  await add.getByLabel(/^Price per unit/).fill('5')
+  await add.getByLabel(/^Price per call/).fill('5')
   await add.getByRole('radio', { name: 'From now' }).check()
   const refused = apiCall(page, 'POST', /\/plans\/[^/]+\/prices$/)
   await add.getByRole('button', { name: 'Add price' }).click()
@@ -701,6 +701,8 @@ test('a plan priced per model and token type reads as a rate card, with search',
   await expect(prices.getByLabel('Search prices')).toHaveCount(0)
   await rateCard.getByRole('button', { name: 'Change price: model=beta, token_type=output' }).click()
   const dialog = page.getByRole('dialog', { name: 'Change price' })
+  // The box reads the rate as the card does: $5.00 per 1M tokens.
+  await expect(dialog.getByLabel('Price per 1M tokens ($)')).toHaveValue('5')
   await expect(dialog.getByRole('button', { name: 'Remove price' })).toBeVisible()
   await dialog.getByRole('button', { name: 'Cancel' }).click()
 

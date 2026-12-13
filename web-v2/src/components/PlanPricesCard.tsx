@@ -272,6 +272,7 @@ function AddPriceDialog({ plan, meters, from, onClose, onSaved }: { plan: PlanDe
   const [clash, setClash] = useState<string | null>(null)
   const setLabels: typeof setLabelsRaw = (v) => { setLabelErrors({}); setClash(null); setLabelsRaw(v) }
   const shape = usePriceShape()
+  const unit = meters.find(m => m.id === meterId)?.unit ?? ''
   const [saving, setSaving] = useState(false)
   // Opened from Home, the dialog chooses "from now": that usage goes
   // unbilled until a price takes it.
@@ -282,7 +283,7 @@ function AddPriceDialog({ plan, meters, from, onClose, onSaved }: { plan: PlanDe
     setClash(null)
     // Both checks run, so every refusal shows at once.
     const read = labelRowsToMatch(labels)
-    const built = buildPriceShape(shape)
+    const built = buildPriceShape(shape, unit)
     setLabelErrors('errors' in read ? read.errors : {})
     shape.setError('error' in built ? built.error : null)
     if ('errors' in read || 'error' in built) return
@@ -349,7 +350,7 @@ function AddPriceDialog({ plan, meters, from, onClose, onSaved }: { plan: PlanDe
             </p>
           </div>
 
-          <PriceShapeFields f={shape} currency={plan.currency} idPrefix="add-price" />
+          <PriceShapeFields f={shape} currency={plan.currency} unit={unit} idPrefix="add-price" />
 
           {plan.used && (
             <EffectiveChoice name="add-price-effective" value={effective} onChange={setEffective} hint={(v) => effectiveHint('add', v)} disabled={saving} />
@@ -369,7 +370,9 @@ function AddPriceDialog({ plan, meters, from, onClose, onSaved }: { plan: PlanDe
 }
 
 function EditPriceDialog({ plan, price, meter, onClose, onSaved, onRemove }: { plan: PlanDetail; price: PlanPrice; meter?: Meter; onClose: () => void; onSaved: (w: PriceWrite) => void; onRemove: () => void }) {
-  const shape = usePriceShape(price)
+  // The rate card's unit for this price: the box reads the same.
+  const unit = meter?.unit ?? ''
+  const shape = usePriceShape(price, unit)
   const [saving, setSaving] = useState(false)
   const [effective, setEffective] = useState<PriceEffective>('next_period')
   // The price a from-now change clashed with; any new input clears it.
@@ -378,7 +381,7 @@ function EditPriceDialog({ plan, price, meter, onClose, onSaved, onRemove }: { p
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     setClash(null)
-    const built = buildPriceShape(shape)
+    const built = buildPriceShape(shape, unit)
     shape.setError('error' in built ? built.error : null)
     if ('error' in built) return
     setSaving(true)
@@ -404,7 +407,7 @@ function EditPriceDialog({ plan, price, meter, onClose, onSaved, onRemove }: { p
             <Labels match={price.dimension_match} />
             <p className="text-xs text-muted-foreground">The meter and labels can't change. For other events, add another price.</p>
           </div>
-          <PriceShapeFields f={shape} currency={plan.currency} idPrefix="edit-price" />
+          <PriceShapeFields f={shape} currency={plan.currency} unit={unit} idPrefix="edit-price" />
           {plan.used && (
             <EffectiveChoice name="edit-price-effective" value={effective} onChange={setEffective} hint={(v) => effectiveHint('price', v)} disabled={saving} />
           )}
