@@ -24,16 +24,20 @@ export type LitellmSpendLogUsagePromptTokensDetails = {
   cached_tokens?: number;
   /**
      * Prompt tokens written to the provider's cache. Hardcount
-     * takes the larger of this and
+     * takes the largest of this, `cache_write_tokens` and
      * `cache_creation_input_tokens`.
      */
   cache_creation_tokens?: number;
+  /** The same count under OpenAI's name. */
+  cache_write_tokens?: number;
   /**
-     * Anthropic's cache writes by cache lifetime. They become
-     * `cache_write_5m` and `cache_write_1h` events, taken out
-     * of `input`. Without this split, when it does not add up
-     * to the cache-write count, or when the writes do not fit
-     * in `prompt_tokens` less the cache reads, the writes stay
+     * The cache writes by cache lifetime: Anthropic's 5-minute
+     * and 1-hour, or OpenAI's 30-minute and 12-hour (LiteLLM
+     * 1.111.0 and later, on a Responses API call). Each
+     * lifetime becomes its own event, taken out of `input`.
+     * Without this split, when it does not add up to the
+     * cache-write count, or when the writes do not fit in
+     * `prompt_tokens` less the cache reads, the writes stay
      * in `input`.
      */
   cache_creation_token_details?: LitellmSpendLogUsagePromptTokensDetailsCacheCreationTokenDetails;

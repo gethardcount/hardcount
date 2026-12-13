@@ -27,14 +27,33 @@ const EventNameTokens = "tokens"
 
 // Canonical token-role values for the `token_type` dimension (ADR-044). The
 // vocabulary is shared by the recipes and every provider mapper. The LiteLLM
-// mapper emits input, cache_read, cache_write_5m, cache_write_1h and output.
+// mapper emits input, cache_read, output, and a cache_write_* type per
+// cache lifetime: 5m and 1h for Anthropic, 30m and 12h for OpenAI.
 const (
-	TokenTypeInput        = "input"
-	TokenTypeOutput       = "output"
-	TokenTypeCacheRead    = "cache_read"
-	TokenTypeCacheWrite5m = "cache_write_5m"
-	TokenTypeCacheWrite1h = "cache_write_1h"
+	TokenTypeInput         = "input"
+	TokenTypeOutput        = "output"
+	TokenTypeCacheRead     = "cache_read"
+	TokenTypeCacheWrite5m  = "cache_write_5m"
+	TokenTypeCacheWrite1h  = "cache_write_1h"
+	TokenTypeCacheWrite30m = "cache_write_30m"
+	TokenTypeCacheWrite12h = "cache_write_12h"
 )
+
+// keyRole is the ending of an event's key after the call id: its token
+// type, except for OpenAI's writes, which end in write_30m and write_12h.
+// Their token types are one character longer than cache_write_5m, so an id
+// kept whole by keyPrefix could no longer fit; moving keyPrefix's limit
+// instead would change the keys of calls already stored, and a resend of
+// one would bill twice.
+func keyRole(tokenType string) string {
+	switch tokenType {
+	case TokenTypeCacheWrite30m:
+		return "write_30m"
+	case TokenTypeCacheWrite12h:
+		return "write_12h"
+	}
+	return tokenType
+}
 
 // nonTokenCallTypes are the LiteLLM call types Hardcount never bills as tokens:
 // images, audio, realtime, moderation, rerank, search, OCR, video, batches,
@@ -162,12 +181,13 @@ type Mapping struct {
 	// (usage.PostgresStore.IngestCallResolvingHeld).
 	//
 	// This is not only the shape the mapper wrote before the cache-write
-	// split (2026-10-22). MapPayload still writes it today for any record
-	// whose cache writes it cannot split into 5m and 1h (the w5m+w1h == 0
-	// return below: Events is then this same mapping). One call can arrive
-	// both ways: a record with flat cache counts, such as one rebuilt by
-	// hand for a replay, and the full record with the split. So the pair
-	// must stay even though no supported database predates the split.
+	// split (2026-10-22, and 2026-12-13 for OpenAI's writes). MapPayload
+	// still writes it today for any record whose cache writes it cannot
+	// split by lifetime (the len(writes) == 0 return below: Events is then
+	// this same mapping). One call can arrive both ways: a record with flat
+	// cache counts, such as one rebuilt by hand for a replay, and the full
+	// record with the split. So the pair must stay even though no supported
+	// database predates the split.
 	// Removing it bills the writes twice on such a resend (checked
 	// 2026-11-10: the hand-built record maps to [input, output], the full
 	// one to [input, cache_write_5m, cache_write_1h, output], and Legacy of
@@ -185,7 +205,7 @@ type Mapping struct {
 // stripped) to the canonical FAMILY token that the pricing recipes key their
 // rules on (ADR-044: model normalization lives in the provider mapper, never
 // the matcher). LiteLLM forwards the model string verbatim — a dated snapshot
-// (claude-3-5-sonnet-20241022), a provider-prefixed string (azure/gpt-4o-eu),
+// (claude-3-5-sonnet-20241022), a provider-prefixed string (azure/gpt-4o-mini),
 // or a friendly alias — and the matcher does exact `properties @> dimension_match`
 // (the industry-standard primitive: Orb/Lago/OpenMeter/Metronome all match
 // exact strings, none family-match). So we canonicalize HERE: match the
@@ -197,11 +217,11 @@ type Mapping struct {
 // keys "claude-3.5-sonnet" with a DOT). Keep in sync with the ai_models
 // list's `dimension_match.model` values.
 //
-// A Claude id matches only exactly, or with a date or version ending
-// (claudeSnapshot). An unknown version, such as claude-opus-4-9, keeps its
-// raw name and is not priced: it is never priced as an older model
-// (decision of 2026-10-22). So every Claude model with a price needs its
-// own entry here, and order does not matter for Claude.
+// An id matches only exactly, or with a date or version ending
+// (claudeSnapshot, openaiSnapshot). An unknown name, such as claude-opus-4-9
+// or gpt-6.1-sol-healthcare, keeps its raw name and is not priced: it is
+// never priced as another model. So every model with a price needs its own
+// entry here, and order does not matter.
 var modelFamilies = []modelFamily{
 	// Current Anthropic lineup (pricing page checked 2026-11-23).
 	{"claude-fable-5-2", "claude-fable-5.2"},
@@ -243,10 +263,18 @@ var modelFamilies = []modelFamily{
 	{"claude-3-opus", "claude-3-opus"},
 	{"claude-3-sonnet", "claude-3-sonnet"},
 	{"claude-3-haiku", "claude-3-haiku"},
-	// Current OpenAI lineup. The match rule is equality-or-prefix+"-",
-	// so the DOTTED ids (gpt-5.6, gpt-4.1) never collide with the bare
-	// gpt-5 entry and need their own rows; -mini/-nano/-pro and the 5.6
-	// tier names still win over their base family via longest-prefix.
+	// OpenAI: models on OpenAI's pricing page, read 2026-12-13, then models
+	// no longer on it. An OpenAI id matches only
+	// exactly or with a date or version ending (openaiSnapshot), as a Claude
+	// id does, so every model with a price needs its own entry.
+	{"gpt-6.3-astra", "gpt-6.3-astra"},
+	{"gpt-6.2-astra", "gpt-6.2-astra"},
+	{"gpt-6.2-sol", "gpt-6.2-sol"},
+	{"gpt-6.1-sol", "gpt-6.1-sol"},
+	{"gpt-6.1-terra", "gpt-6.1-terra"},
+	{"gpt-6-astra", "gpt-6-astra"},
+	{"gpt-6-sol", "gpt-6-sol"},
+	{"gpt-6-luna", "gpt-6-luna"},
 	{"gpt-5.6-sol", "gpt-5.6-sol"},
 	{"gpt-5.6-terra", "gpt-5.6-terra"},
 	{"gpt-5.6-luna", "gpt-5.6-luna"},
@@ -257,6 +285,9 @@ var modelFamilies = []modelFamily{
 	{"gpt-5.4-pro", "gpt-5.4-pro"},
 	{"gpt-5.4", "gpt-5.4"},
 	{"gpt-5.3-codex", "gpt-5.3-codex"},
+	{"gpt-5.2-pro", "gpt-5.2-pro"},
+	{"gpt-5.2", "gpt-5.2"},
+	{"chat-latest", "chat-latest"},
 	// o-series reasoning models (legacy; per-model page prices).
 	{"o1-mini", "o1-mini"},
 	{"o1-pro", "o1-pro"},
@@ -268,12 +299,20 @@ var modelFamilies = []modelFamily{
 	{"gpt-5-mini", "gpt-5-mini"},
 	{"gpt-5-nano", "gpt-5-nano"},
 	{"gpt-5.1", "gpt-5.1"},
+	// Models at gpt-5's or gpt-5.1's rates, each priced under its own name.
+	{"gpt-5-chat", "gpt-5-chat"},
+	{"gpt-5-chat-latest", "gpt-5-chat-latest"},
+	{"gpt-5-codex", "gpt-5-codex"},
+	{"gpt-5.1-chat", "gpt-5.1-chat"},
+	{"gpt-5.1-chat-latest", "gpt-5.1-chat-latest"},
+	{"gpt-5.1-codex", "gpt-5.1-codex"},
+	{"gpt-5.1-codex-max", "gpt-5.1-codex-max"},
 	{"gpt-5", "gpt-5"},
 	{"gpt-4.1-mini", "gpt-4.1-mini"},
 	{"gpt-4.1-nano", "gpt-4.1-nano"},
 	{"gpt-4.1", "gpt-4.1"},
 	// Legacy OpenAI families.
-	{"gpt-4o-mini", "gpt-4o-mini"}, // before gpt-4o (longest-prefix wins)
+	{"gpt-4o-mini", "gpt-4o-mini"},
 	{"gpt-4o", "gpt-4o"},
 	{"gpt-4-turbo", "gpt-4-turbo"},
 	{"gpt-3.5-turbo", "gpt-3.5-turbo"},
@@ -294,11 +333,40 @@ type modelFamily struct {
 var promptTiers = map[string]promptTier{
 	// Claude Haiku 5.5: prompts up to 100,000 tokens, and over.
 	"claude-haiku-5.5": {over: 100_000, upTo: ContextTierUpTo100k, above: ContextTierOver100k},
+	// OpenAI's models with long-context prices: prompts up to 272,000
+	// tokens, and over (pricing page, 2026-12-13: "Short context: ≤272K
+	// input tokens. Long context: >272K input tokens").
+	"gpt-6.3-astra": openaiLong, "gpt-6.2-astra": openaiLong, "gpt-6.2-sol": openaiLong,
+	"gpt-6.1-sol": openaiLong, "gpt-6.1-terra": openaiLong, "gpt-6-astra": openaiLong,
+	"gpt-6-sol": openaiLong, "gpt-6-luna": openaiLong, "gpt-5.6-sol": openaiLong,
+	"gpt-5.6-terra": openaiLong, "gpt-5.6-luna": openaiLong, "gpt-5.5": openaiLong,
+	"gpt-5.5-pro": openaiLong, "gpt-5.4": openaiLong, "gpt-5.4-pro": openaiLong,
+}
+
+var openaiLong = promptTier{over: 272_000, upTo: ContextTierUpTo272k, above: ContextTierOver272k}
+
+// openaiWriteFee lists, by recipe token, the OpenAI models that charge for
+// cache writes: GPT-5.6 and later (prompt-caching guide, 2026-12-13).
+// OpenAI bills the writes of its other models as input, so the mapper
+// leaves them in the input event (writesAreInput).
+var openaiWriteFee = map[string]bool{
+	"gpt-6.3-astra": true, "gpt-6.2-astra": true, "gpt-6.2-sol": true, "gpt-6.1-sol": true,
+	"gpt-6.1-terra": true, "gpt-6-astra": true, "gpt-6-sol": true, "gpt-6-luna": true,
+	"gpt-5.6-sol": true, "gpt-5.6-terra": true, "gpt-5.6-luna": true,
+}
+
+// writesAreInput reports whether a known family's cache writes bill as
+// input: an OpenAI model without a cache-write fee. Claude models and
+// unknown names split their writes.
+func writesAreInput(f modelFamily, known bool) bool {
+	return known && !strings.HasPrefix(f.id, "claude-") && !openaiWriteFee[f.recipeToken]
 }
 
 // promptTier is a model's two prices by prompt length. A prompt counts
 // input, cache reads and cache writes (Anthropic's pricing page, "Long
-// context pricing").
+// context pricing"; LiteLLM compares OpenAI's prompt_tokens, which holds
+// all three). A long prompt puts every token of the call, output too, at
+// the higher price, as both providers bill it.
 type promptTier struct {
 	// over: a prompt of more tokens than this takes the higher price.
 	over int64
@@ -312,6 +380,8 @@ const (
 	DimContextTier      = "context_tier"
 	ContextTierUpTo100k = "prompt_up_to_100k"
 	ContextTierOver100k = "prompt_over_100k"
+	ContextTierUpTo272k = "prompt_up_to_272k"
+	ContextTierOver272k = "prompt_over_272k"
 )
 
 // providerPrefixes are stripped before family matching, repeatedly and in
@@ -330,6 +400,12 @@ var providerPrefixes = []string{
 // ":51k" of anthropic.claude-3-5-sonnet-20241022-v2:0:51k. LiteLLM drops it
 // the same way.
 var bedrockThroughput = regexp.MustCompile(`(:\d+):\d+k$`)
+
+// openaiSnapshot is the ending an OpenAI id may carry and still be that
+// model: none, a date (-2025-08-07, or -0125 on older models), or a version
+// (-v2, as in text-embedding-ada-002-v2). Any other ending names another
+// model, such as gpt-5-pro or gpt-4o-transcribe.
+var openaiSnapshot = regexp.MustCompile(`^(?:-\d{4}-\d{2}-\d{2}|-\d{4}|-v\d+)?$`)
 
 // claudeSnapshot is the ending a Claude id may carry and still be that model:
 // none, a date (-20250929), a Bedrock version (-v1, -v1:0, -20250929-v1:0), a
@@ -353,29 +429,31 @@ func normalizeModel(raw string) string {
 	return bedrockThroughput.ReplaceAllString(s, "$1")
 }
 
-// matchesFamily reports whether the normalized id s belongs to family f. A
-// Claude family takes its exact id plus a snapshot ending only. Other
-// families keep the earlier rule: the id, or the id plus "-" and anything.
+// matchesFamily reports whether the normalized id s belongs to family f:
+// the family's id plus nothing or a snapshot ending (claudeSnapshot for a
+// Claude family, openaiSnapshot for the others, all OpenAI's).
+// So gpt-5-pro, a model with its own rates, is not priced as gpt-5.
 func matchesFamily(f modelFamily, s string) bool {
-	if strings.HasPrefix(f.id, "claude-") {
-		return strings.HasPrefix(s, f.id) && claudeSnapshot.MatchString(s[len(f.id):])
+	if !strings.HasPrefix(s, f.id) {
+		return false
 	}
-	return s == f.id || strings.HasPrefix(s, f.id+"-")
+	if strings.HasPrefix(f.id, "claude-") {
+		return claudeSnapshot.MatchString(s[len(f.id):])
+	}
+	return openaiSnapshot.MatchString(s[len(f.id):])
 }
 
 // lookupFamily resolves a raw LiteLLM model string to its family, or false
-// if no known family matches. Match is longest-prefix so gpt-4o-mini-* beats
-// gpt-4o-*. At most one Claude family can match a name.
+// if no known family matches. At most one family can match a name, so the
+// order of modelFamilies does not matter (TestLookupFamily_OneFamilyPerName).
 func lookupFamily(raw string) (modelFamily, bool) {
 	s := normalizeModel(raw)
-	var best modelFamily
-	found := false
 	for _, f := range modelFamilies {
-		if matchesFamily(f, s) && len(f.id) > len(best.id) {
-			best, found = f, true
+		if matchesFamily(f, s) {
+			return f, true
 		}
 	}
-	return best, found
+	return modelFamily{}, false
 }
 
 // MapPayload converts a single LiteLLM StandardLoggingPayload into the
@@ -388,6 +466,8 @@ func lookupFamily(raw string) (modelFamily, bool) {
 //	prompt_tokens_details.cached_tokens → cache_read
 //	cache_creation_token_details.ephemeral_5m_input_tokens → cache_write_5m
 //	cache_creation_token_details.ephemeral_1h_input_tokens → cache_write_1h
+//	cache_creation_token_details.ephemeral_30m_input_tokens → cache_write_30m
+//	cache_creation_token_details.ephemeral_12h_input_tokens → cache_write_12h
 //	completion_tokens → output
 //
 // The checks run in this order, each before the next:
@@ -527,12 +607,22 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 		cacheRead = 0
 	}
 
-	// Cache writes: each lifetime is its own role, priced by the recipes at
-	// 1.25x (5m) and 2x (1h) input. When the split cannot be trusted the
-	// writes stay inside input (1.0x), the pre-split mapping, and the
-	// fallback is counted where an operator can see it.
-	w5m, w1h, reason := u.cacheWriteSplit(uncached)
-	if reason == "" && w5m+w1h == 0 && p.hasHiddenCacheWrites() {
+	// Cache writes: each lifetime is its own role, priced by the list at
+	// 1.25x (5m, 30m), 2x (1h) or 2.5x (12h) input. When the split cannot
+	// be trusted the writes stay inside input (1.0x), the pre-split
+	// mapping, and the fallback is counted where an operator can see it.
+	// A model whose writes bill as input keeps them there, uncounted.
+	split := !writesAreInput(fam, known)
+	var writes []cacheWrite
+	var reason string
+	if split {
+		writes, reason = u.cacheWriteSplit(uncached)
+	}
+	var written int64
+	for _, w := range writes {
+		written += w.tokens
+	}
+	if split && reason == "" && written == 0 && p.hasHiddenCacheWrites() {
 		// LiteLLM priced cache writes the usage does not count: the bridged
 		// /v1/responses record a post_call guardrail makes the proxy log
 		// (open decision D3). The writes are inside input, as before; this
@@ -541,7 +631,7 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 	}
 	if reason != "" {
 		cacheWriteUnsplit.WithLabelValues(metricProvider(p.CustomLLMProvider), reason).Inc()
-		slog.Warn("litellm: cache-write tokens have no usable 5m/1h split — billed as input tokens, below the provider's cache-write price (hardcount_litellm_cache_write_unsplit_total)",
+		slog.Warn("litellm: cache-write tokens have no usable split by lifetime — billed as input tokens, below the provider's cache-write price (hardcount_litellm_cache_write_unsplit_total)",
 			"reason", reason, "cache_creation_tokens", u.cacheWriteTokens(),
 			"model", modelDim, "litellm_id", p.ID)
 	}
@@ -553,13 +643,13 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 			EventName:          EventNameTokens,
 			Quantity:           decimal.NewFromInt(qty),
 			Dimensions:         dimsWithTokenType(dims, tokenType),
-			IdempotencyKey:     prefix + ":" + tokenType,
+			IdempotencyKey:     prefix + ":" + keyRole(tokenType),
 			Timestamp:          ts,
 			Metadata:           buildEventMetadata(p, tokenType),
 			ObservedCostMicros: cost,
 		}
 	}
-	costs := roleCosts(p, cacheRead, w5m, w1h)
+	costs := roleCosts(p, cacheRead, writes)
 	if reason == UnsplitNoCount {
 		// LiteLLM's input_cost covers writes Hardcount cannot see or split, so
 		// it is not the input event's cost; the rate table prices it.
@@ -568,21 +658,18 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 
 	// mapping is the call's events with uncached input `input` and the
 	// given writes.
-	mapping := func(input, w5m, w1h int64, inputCost *int64) []ExternalIngest {
-		out := make([]ExternalIngest, 0, 5)
+	mapping := func(input int64, writes []cacheWrite, inputCost *int64) []ExternalIngest {
+		out := make([]ExternalIngest, 0, 3+len(writes))
 		// With writes split off, the input event is emitted even at 0: its
 		// key is the claim that a replay of a pre-split record collides with.
-		if input > 0 || w5m+w1h > 0 {
+		if input > 0 || len(writes) > 0 {
 			out = append(out, ev(TokenTypeInput, input, inputCost))
 		}
 		if cacheRead > 0 {
 			out = append(out, ev(TokenTypeCacheRead, cacheRead, costs.cacheRead))
 		}
-		if w5m > 0 {
-			out = append(out, ev(TokenTypeCacheWrite5m, w5m, costs.write5m))
-		}
-		if w1h > 0 {
-			out = append(out, ev(TokenTypeCacheWrite1h, w1h, costs.write1h))
+		for _, w := range writes {
+			out = append(out, ev(w.tokenType, w.tokens, costs.write[w.tokenType]))
 		}
 		if u.CompletionTokens > 0 {
 			out = append(out, ev(TokenTypeOutput, u.CompletionTokens, costs.output))
@@ -590,12 +677,12 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 		return out
 	}
 
-	if w5m+w1h == 0 {
-		return Mapping{Events: mapping(uncached, 0, 0, costs.legacyInput)}, nil
+	if len(writes) == 0 {
+		return Mapping{Events: mapping(uncached, nil, costs.legacyInput)}, nil
 	}
 	return Mapping{
-		Events:    mapping(uncached-w5m-w1h, w5m, w1h, costs.input),
-		Legacy:    mapping(uncached, 0, 0, costs.legacyInput),
+		Events:    mapping(uncached-written, writes, costs.input),
+		Legacy:    mapping(uncached, nil, costs.legacyInput),
 		LegacyKey: prefix + ":" + TokenTypeInput,
 	}, nil
 }
@@ -636,7 +723,9 @@ func (p *StandardLoggingPayload) keyPrefix() string {
 // value is the smallest prompt the record allows, so a call is never put in
 // the higher tier on a guess, and a long prompt is never billed at the lower
 // price because of how the record counted it. Exactly `over` tokens is the
-// lower tier ("up to 100,000").
+// lower tier ("up to 100,000"). LiteLLM puts an OpenAI call in the long
+// tier on prompt_tokens > 272,000 (llm_cost_calc/utils.py, 1.83.9 and
+// 1.111.0), the same line, so its cost and the price agree.
 func (t promptTier) of(u *Usage) string {
 	prompt := u.PromptTokens
 	if c := u.cachedReadTokens() + u.cacheWriteTokens(); c > prompt {
@@ -739,12 +828,13 @@ type callCosts struct {
 	// mapping, and the fallback when the writes could not be split).
 	input, legacyInput *int64
 	cacheRead, output  *int64
-	write5m, write1h   *int64
+	// write is the cost of the writes of each cache_write_* token type.
+	write map[string]*int64
 }
 
 // roleCosts returns LiteLLM's own cost for the tokens of each event of one
-// call, from cost_breakdown. cacheRead, w5m and w1h are the quantities the
-// mapper split off the prompt (0 when it did not split).
+// call, from cost_breakdown. cacheRead and writes are what the mapper split
+// off the prompt (none when it did not split).
 //
 // It encodes ADR-079 D4, and every clause is load-bearing:
 //
@@ -756,20 +846,25 @@ type callCosts struct {
 //   - input_cost covers the whole prompt, cache reads and cache writes
 //     included (LiteLLM's logging spec: cache_read_cost and
 //     cache_creation_cost are "reported as a subset of input_cost"). So the
-//     cache_read event gets cache_read_cost, a split-off 5m write event gets
-//     cache_creation_cost, and the input event gets input_cost minus both.
+//     cache_read event gets cache_read_cost, the write event of a call that
+//     wrote one lifetime other than 1h gets cache_creation_cost, and the
+//     input event gets input_cost minus both.
 //     Before 2026-10-14 the input event took all of input_cost while the
 //     cache_read event was costed again from the rate table, which counted
 //     cache reads twice.
 //   - When cache reads happened but cache_read_cost is absent, input_cost
 //     cannot be split, so both input-side events fall to the rate table. The
-//     same holds for split-off writes without cache_creation_cost.
+//     same holds for split-off writes without cache_creation_cost, and for
+//     writes of two lifetimes, which cache_creation_cost adds together.
 //   - With 1-hour writes, LiteLLM 1.83.9's figures are not the provider's
 //     cost: cache_creation_cost prices every write at the 5-minute rate
 //     (cost_calculator.py), and input_cost leaves the 1-hour writes out
 //     (observed: 0.153 for 1,000 fresh + 40,000 5m + 60,000 1h tokens on
 //     claude-sonnet-4-5, against 0.513). The input and write events then
 //     fall to the rate table; a stamped figure would be a made-up COGS.
+//     OpenAI's 30m and 12h writes come only from LiteLLM 1.111.0 or later,
+//     which prices each lifetime at its own rate (calculate_cache_writing_cost),
+//     so a call with writes of one of them is stamped.
 //   - Non-finite or negative values are rejected rather than clamped. A NaN
 //     would otherwise become a garbage int64 and silently corrupt margin;
 //     falling back to the rate table is the honest answer.
@@ -786,7 +881,7 @@ type callCosts struct {
 // the boundary. The input share is the difference of the rounded figures,
 // so the events of one call add up to the rounded input_cost (times the
 // factor).
-func roleCosts(p StandardLoggingPayload, cacheRead, w5m, w1h int64) callCosts {
+func roleCosts(p StandardLoggingPayload, cacheRead int64, writes []cacheWrite) callCosts {
 	b := p.CostBreakdown
 	if b == nil {
 		return callCosts{}
@@ -809,13 +904,13 @@ func roleCosts(p StandardLoggingPayload, cacheRead, w5m, w1h int64) callCosts {
 		c.legacyInput = minus(c.legacyInput, c.cacheRead)
 	}
 
-	if w5m+w1h == 0 || w1h > 0 || b.CacheCreationCost == nil {
+	if len(writes) != 1 || writes[0].tokenType == TokenTypeCacheWrite1h || b.CacheCreationCost == nil {
 		return c
 	}
-	c.write5m = micros(*b.CacheCreationCost)
-	c.input = minus(c.legacyInput, c.write5m)
-	if c.input == nil {
-		c.write5m = nil
+	w := micros(*b.CacheCreationCost)
+	c.input = minus(c.legacyInput, w)
+	if c.input != nil {
+		c.write = map[string]*int64{writes[0].tokenType: w}
 	}
 	return c
 }

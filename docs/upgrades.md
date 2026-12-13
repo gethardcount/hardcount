@@ -69,6 +69,65 @@ Then go on one of two ways:
 2. **Restore the backup** taken before the upgrade, start the previous
    release, do the steps the section gives, and upgrade again.
 
+## Upgrade to the next release
+
+These sections apply on the way to the release after v0.13.2. It has no
+migration.
+
+### OpenAI billed right: press Update prices
+
+The AI price list moves to version 2.0.0, with OpenAI's prices of
+2026-12-13. A plan made from the list keeps its prices until you press
+**Update prices** on its page
+([how](ai-pricing.md#update-a-plan-from-the-list)). Press it on each such
+plan right after upgrading. Until then:
+
+- **OpenAI cache writes reported by lifetime are not billed.** From
+  LiteLLM 1.111.0, a `/v1/responses` call to GPT-5.6 or later carries its
+  cache writes as `cache_write_30m` and `cache_write_12h`. Before this
+  release they billed as `input`. Until the plan has their prices, they
+  show on **Home** as usage no price bills, and the hourly webhook names
+  them.
+- **Seven OpenAI names are not billed:** `gpt-5-codex`, `gpt-5-chat`,
+  `gpt-5-chat-latest`, `gpt-5.1-codex`, `gpt-5.1-codex-max`,
+  `gpt-5.1-chat` and `gpt-5.1-chat-latest`. They were billed as `gpt-5` or
+  `gpt-5.1`, at the same rates. Each has its own price in the list now.
+- **A prompt over 272,000 tokens bills at the short rate,** as before. The
+  long-context prices come with the update.
+
+The usage above that arrives before the update stays unbilled: the new
+prices count from the update, or from each customer's next billing period.
+On a plan customers use, pick **From now** in the dialog. To bill what came
+before, send a one-off invoice
+([runbook](ops/runbook/usage-with-no-price.md)).
+
+Update prices changes only the list's own prices. Two cases need a step by
+hand:
+
+- **OpenAI prices you set yourself.** On a plan you made by hand, or for a
+  price the update marks **Set by you**, **Removed by you** or **Provider
+  not taken**, add the prices yourself: `cache_write_30m` and
+  `cache_write_12h` for each GPT-5.6 model, and a price for each of the
+  seven names.
+- **A price you added with `model_raw` or `provider`** on one of the
+  models with long-context prices. Update prices leaves that model's
+  long-context price out as **Would clash with another price**, so long
+  prompts stay at the short rate. Before you press it, add
+  `context_tier: prompt_up_to_272k` to your price.
+
+Some OpenAI names are no longer priced as the model their name starts
+with. They have no price in the list, and none until you add one
+([how](ai-pricing.md#price-a-model-a-recipe-does-not-cover)):
+
+- **Names that were billed at the wrong rate,** such as `gpt-5-pro`
+  (billed as `gpt-5`), `gpt-5.5-cyber`, `gpt-5.1-codex-mini`, and the
+  `-audio-preview`, `-search-preview` and `-deep-research` names.
+- **Names that were billed at their own token rates:** `gpt-5-search-api`,
+  which the list leaves out with the other search models, and
+  `gpt-4-turbo-preview` and `o1-preview`, which neither OpenAI's pricing
+  page nor LiteLLM's price map lists any more.
+- **An Azure deployment named after a model,** such as `gpt-4o-eu`.
+
 ## Upgrade to v0.13.2
 
 v0.13.2 has no migration and no setting change: from v0.13.1 it is a change

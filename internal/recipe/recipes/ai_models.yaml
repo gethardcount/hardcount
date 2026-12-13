@@ -1,5 +1,5 @@
 key: ai_models
-version: 1.0.0
+version: 2.0.0
 name: AI models token pricing
 # The lists this one took over. An install of one of them counts as an
 # install of this list.
@@ -17,18 +17,23 @@ description: |
       Sonnet 5.5, Haiku 5.5), Fable 5.1 and Mythos 5.1, the earlier 5 and 4.x
       models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their
       last published prices
-    • Per-token prices for OpenAI's current GPT-5.x models, the o-series
-      reasoning models, the older GPT-4 / 3.5 models, and its embedding
-      models
-    • Separate rates for input, output, cache reads and, for Claude, cache
-      writes. Claude cache writes cost 1.25x input (5-minute) or 2x input
-      (1-hour). Claude cache reads cost 0.1x input on most models, 0.05x on
+    • Per-token prices from OpenAI's pricing page on 2026-12-13 for the
+      GPT-6 and GPT-5.x models, chat-latest, GPT-4.1, GPT-4o and the
+      embedding models; the o-series reasoning models and older GPT-5,
+      GPT-4 and 3.5 models at their last published prices. Specialized and
+      search models are not priced
+    • Separate rates for input, output, cache reads and cache writes. Claude
+      cache writes cost 1.25x input (5-minute) or 2x input (1-hour); OpenAI
+      cache writes, on GPT-5.6 and later, 1.25x (30-minute) or 2.5x
+      (12-hour). Claude cache reads cost 0.1x input on most models, 0.05x on
       Opus 5.5 and Sonnet 5.5, and 0.025x on Fable 5.2, Mythos 5.2, Fable
       5.1 and Mythos 5.1. OpenAI's cached input is discounted as OpenAI
-      prices it, and OpenAI has no cache-write fee
-    • Two sets of Haiku 5.5 prices: one for prompts up to 100,000 tokens,
-      and a higher one above that (a prompt counts input, cache reads and
-      cache writes)
+      prices it
+    • A second, higher set of prices for long prompts: Haiku 5.5's above
+      100,000 tokens, and above 272,000 tokens for the OpenAI models that
+      have them (GPT-6, GPT-5.6, GPT-5.5 and GPT-5.4). A prompt counts
+      input, cache reads and cache writes, and a long prompt puts every
+      token of the call at the higher price
     • A monthly plan your customers subscribe to
 
   Choose the providers whose models the plan prices: Anthropic, OpenAI or
@@ -551,6 +556,277 @@ plans:
             unit_amount_cents: '0.0001'
       - name: openai
         prices:
+          # ---- OpenAI's pricing page, read 2026-12-13. A model
+          # ---- with long-context prices has its prices for prompts up to 272,000
+          # ---- tokens with no context_tier, and its prices for longer prompts
+          # ---- with context_tier: prompt_over_272k, which take a long prompt's
+          # ---- events because they name one label more. Cache writes are total
+          # ---- write rates: 1.25x input for 30 minutes, 2.5x for 12 hours. ----
+
+          # GPT-6.3 Astra (pricing page, 2026-12-13): input $8 / output $40 per million; cache read $0.4; cache write $10 (30-minute) / $20 (12-hour).
+          - meter: tokens
+            dimension_match: { model: gpt-6.3-astra, token_type: input }
+            unit_amount_cents: '0.0008'
+          - meter: tokens
+            dimension_match: { model: gpt-6.3-astra, token_type: cache_read }
+            unit_amount_cents: '0.00004'
+          - meter: tokens
+            dimension_match: { model: gpt-6.3-astra, token_type: cache_write_30m }
+            unit_amount_cents: '0.001'
+          - meter: tokens
+            dimension_match: { model: gpt-6.3-astra, token_type: cache_write_12h }
+            unit_amount_cents: '0.002'
+          - meter: tokens
+            dimension_match: { model: gpt-6.3-astra, token_type: output }
+            unit_amount_cents: '0.004'
+          # GPT-6.3 Astra, prompts over 272,000 tokens: input $16 / output $60 per million; cache read $0.8; cache write $20 (30-minute) / $40 (12-hour).
+          - meter: tokens
+            dimension_match: { model: gpt-6.3-astra, context_tier: prompt_over_272k, token_type: input }
+            unit_amount_cents: '0.0016'
+          - meter: tokens
+            dimension_match: { model: gpt-6.3-astra, context_tier: prompt_over_272k, token_type: cache_read }
+            unit_amount_cents: '0.00008'
+          - meter: tokens
+            dimension_match: { model: gpt-6.3-astra, context_tier: prompt_over_272k, token_type: cache_write_30m }
+            unit_amount_cents: '0.002'
+          - meter: tokens
+            dimension_match: { model: gpt-6.3-astra, context_tier: prompt_over_272k, token_type: cache_write_12h }
+            unit_amount_cents: '0.004'
+          - meter: tokens
+            dimension_match: { model: gpt-6.3-astra, context_tier: prompt_over_272k, token_type: output }
+            unit_amount_cents: '0.006'
+
+          # GPT-6.2 Astra (pricing page, 2026-12-13): input $8 / output $40 per million; cache read $0.4; cache write $10 (30-minute) / $20 (12-hour).
+          - meter: tokens
+            dimension_match: { model: gpt-6.2-astra, token_type: input }
+            unit_amount_cents: '0.0008'
+          - meter: tokens
+            dimension_match: { model: gpt-6.2-astra, token_type: cache_read }
+            unit_amount_cents: '0.00004'
+          - meter: tokens
+            dimension_match: { model: gpt-6.2-astra, token_type: cache_write_30m }
+            unit_amount_cents: '0.001'
+          - meter: tokens
+            dimension_match: { model: gpt-6.2-astra, token_type: cache_write_12h }
+            unit_amount_cents: '0.002'
+          - meter: tokens
+            dimension_match: { model: gpt-6.2-astra, token_type: output }
+            unit_amount_cents: '0.004'
+          # GPT-6.2 Astra, prompts over 272,000 tokens: input $16 / output $60 per million; cache read $0.8; cache write $20 (30-minute) / $40 (12-hour).
+          - meter: tokens
+            dimension_match: { model: gpt-6.2-astra, context_tier: prompt_over_272k, token_type: input }
+            unit_amount_cents: '0.0016'
+          - meter: tokens
+            dimension_match: { model: gpt-6.2-astra, context_tier: prompt_over_272k, token_type: cache_read }
+            unit_amount_cents: '0.00008'
+          - meter: tokens
+            dimension_match: { model: gpt-6.2-astra, context_tier: prompt_over_272k, token_type: cache_write_30m }
+            unit_amount_cents: '0.002'
+          - meter: tokens
+            dimension_match: { model: gpt-6.2-astra, context_tier: prompt_over_272k, token_type: cache_write_12h }
+            unit_amount_cents: '0.004'
+          - meter: tokens
+            dimension_match: { model: gpt-6.2-astra, context_tier: prompt_over_272k, token_type: output }
+            unit_amount_cents: '0.006'
+
+          # GPT-6.2 Sol (pricing page, 2026-12-13): input $2 / output $10 per million; cache read $0.1; cache write $2.5 (30-minute) / $5 (12-hour).
+          - meter: tokens
+            dimension_match: { model: gpt-6.2-sol, token_type: input }
+            unit_amount_cents: '0.0002'
+          - meter: tokens
+            dimension_match: { model: gpt-6.2-sol, token_type: cache_read }
+            unit_amount_cents: '0.00001'
+          - meter: tokens
+            dimension_match: { model: gpt-6.2-sol, token_type: cache_write_30m }
+            unit_amount_cents: '0.00025'
+          - meter: tokens
+            dimension_match: { model: gpt-6.2-sol, token_type: cache_write_12h }
+            unit_amount_cents: '0.0005'
+          - meter: tokens
+            dimension_match: { model: gpt-6.2-sol, token_type: output }
+            unit_amount_cents: '0.001'
+          # GPT-6.2 Sol, prompts over 272,000 tokens: input $4 / output $15 per million; cache read $0.2; cache write $5 (30-minute) / $10 (12-hour).
+          - meter: tokens
+            dimension_match: { model: gpt-6.2-sol, context_tier: prompt_over_272k, token_type: input }
+            unit_amount_cents: '0.0004'
+          - meter: tokens
+            dimension_match: { model: gpt-6.2-sol, context_tier: prompt_over_272k, token_type: cache_read }
+            unit_amount_cents: '0.00002'
+          - meter: tokens
+            dimension_match: { model: gpt-6.2-sol, context_tier: prompt_over_272k, token_type: cache_write_30m }
+            unit_amount_cents: '0.0005'
+          - meter: tokens
+            dimension_match: { model: gpt-6.2-sol, context_tier: prompt_over_272k, token_type: cache_write_12h }
+            unit_amount_cents: '0.001'
+          - meter: tokens
+            dimension_match: { model: gpt-6.2-sol, context_tier: prompt_over_272k, token_type: output }
+            unit_amount_cents: '0.0015'
+
+          # GPT-6.1 Sol (pricing page, 2026-12-13): input $2 / output $10 per million; cache read $0.1; cache write $2.5 (30-minute) / $5 (12-hour).
+          - meter: tokens
+            dimension_match: { model: gpt-6.1-sol, token_type: input }
+            unit_amount_cents: '0.0002'
+          - meter: tokens
+            dimension_match: { model: gpt-6.1-sol, token_type: cache_read }
+            unit_amount_cents: '0.00001'
+          - meter: tokens
+            dimension_match: { model: gpt-6.1-sol, token_type: cache_write_30m }
+            unit_amount_cents: '0.00025'
+          - meter: tokens
+            dimension_match: { model: gpt-6.1-sol, token_type: cache_write_12h }
+            unit_amount_cents: '0.0005'
+          - meter: tokens
+            dimension_match: { model: gpt-6.1-sol, token_type: output }
+            unit_amount_cents: '0.001'
+          # GPT-6.1 Sol, prompts over 272,000 tokens: input $4 / output $15 per million; cache read $0.2; cache write $5 (30-minute) / $10 (12-hour).
+          - meter: tokens
+            dimension_match: { model: gpt-6.1-sol, context_tier: prompt_over_272k, token_type: input }
+            unit_amount_cents: '0.0004'
+          - meter: tokens
+            dimension_match: { model: gpt-6.1-sol, context_tier: prompt_over_272k, token_type: cache_read }
+            unit_amount_cents: '0.00002'
+          - meter: tokens
+            dimension_match: { model: gpt-6.1-sol, context_tier: prompt_over_272k, token_type: cache_write_30m }
+            unit_amount_cents: '0.0005'
+          - meter: tokens
+            dimension_match: { model: gpt-6.1-sol, context_tier: prompt_over_272k, token_type: cache_write_12h }
+            unit_amount_cents: '0.001'
+          - meter: tokens
+            dimension_match: { model: gpt-6.1-sol, context_tier: prompt_over_272k, token_type: output }
+            unit_amount_cents: '0.0015'
+
+          # GPT-6.1 Terra (pricing page, 2026-12-13): input $1 / output $5 per million; cache read $0.05; cache write $1.25 (30-minute) / $2.5 (12-hour).
+          - meter: tokens
+            dimension_match: { model: gpt-6.1-terra, token_type: input }
+            unit_amount_cents: '0.0001'
+          - meter: tokens
+            dimension_match: { model: gpt-6.1-terra, token_type: cache_read }
+            unit_amount_cents: '0.000005'
+          - meter: tokens
+            dimension_match: { model: gpt-6.1-terra, token_type: cache_write_30m }
+            unit_amount_cents: '0.000125'
+          - meter: tokens
+            dimension_match: { model: gpt-6.1-terra, token_type: cache_write_12h }
+            unit_amount_cents: '0.00025'
+          - meter: tokens
+            dimension_match: { model: gpt-6.1-terra, token_type: output }
+            unit_amount_cents: '0.0005'
+          # GPT-6.1 Terra, prompts over 272,000 tokens: input $2 / output $7.5 per million; cache read $0.1; cache write $2.5 (30-minute) / $5 (12-hour).
+          - meter: tokens
+            dimension_match: { model: gpt-6.1-terra, context_tier: prompt_over_272k, token_type: input }
+            unit_amount_cents: '0.0002'
+          - meter: tokens
+            dimension_match: { model: gpt-6.1-terra, context_tier: prompt_over_272k, token_type: cache_read }
+            unit_amount_cents: '0.00001'
+          - meter: tokens
+            dimension_match: { model: gpt-6.1-terra, context_tier: prompt_over_272k, token_type: cache_write_30m }
+            unit_amount_cents: '0.00025'
+          - meter: tokens
+            dimension_match: { model: gpt-6.1-terra, context_tier: prompt_over_272k, token_type: cache_write_12h }
+            unit_amount_cents: '0.0005'
+          - meter: tokens
+            dimension_match: { model: gpt-6.1-terra, context_tier: prompt_over_272k, token_type: output }
+            unit_amount_cents: '0.00075'
+
+          # GPT-6 Astra (pricing page, 2026-12-13): input $10 / output $50 per million; cache read $1; cache write $12.5 (30-minute) / $25 (12-hour).
+          - meter: tokens
+            dimension_match: { model: gpt-6-astra, token_type: input }
+            unit_amount_cents: '0.001'
+          - meter: tokens
+            dimension_match: { model: gpt-6-astra, token_type: cache_read }
+            unit_amount_cents: '0.0001'
+          - meter: tokens
+            dimension_match: { model: gpt-6-astra, token_type: cache_write_30m }
+            unit_amount_cents: '0.00125'
+          - meter: tokens
+            dimension_match: { model: gpt-6-astra, token_type: cache_write_12h }
+            unit_amount_cents: '0.0025'
+          - meter: tokens
+            dimension_match: { model: gpt-6-astra, token_type: output }
+            unit_amount_cents: '0.005'
+          # GPT-6 Astra, prompts over 272,000 tokens: input $20 / output $75 per million; cache read $2; cache write $25 (30-minute) / $50 (12-hour).
+          - meter: tokens
+            dimension_match: { model: gpt-6-astra, context_tier: prompt_over_272k, token_type: input }
+            unit_amount_cents: '0.002'
+          - meter: tokens
+            dimension_match: { model: gpt-6-astra, context_tier: prompt_over_272k, token_type: cache_read }
+            unit_amount_cents: '0.0002'
+          - meter: tokens
+            dimension_match: { model: gpt-6-astra, context_tier: prompt_over_272k, token_type: cache_write_30m }
+            unit_amount_cents: '0.0025'
+          - meter: tokens
+            dimension_match: { model: gpt-6-astra, context_tier: prompt_over_272k, token_type: cache_write_12h }
+            unit_amount_cents: '0.005'
+          - meter: tokens
+            dimension_match: { model: gpt-6-astra, context_tier: prompt_over_272k, token_type: output }
+            unit_amount_cents: '0.0075'
+
+          # GPT-6 Sol (pricing page, 2026-12-13): input $2 / output $10 per million; cache read $0.2; cache write $2.5 (30-minute) / $5 (12-hour).
+          - meter: tokens
+            dimension_match: { model: gpt-6-sol, token_type: input }
+            unit_amount_cents: '0.0002'
+          - meter: tokens
+            dimension_match: { model: gpt-6-sol, token_type: cache_read }
+            unit_amount_cents: '0.00002'
+          - meter: tokens
+            dimension_match: { model: gpt-6-sol, token_type: cache_write_30m }
+            unit_amount_cents: '0.00025'
+          - meter: tokens
+            dimension_match: { model: gpt-6-sol, token_type: cache_write_12h }
+            unit_amount_cents: '0.0005'
+          - meter: tokens
+            dimension_match: { model: gpt-6-sol, token_type: output }
+            unit_amount_cents: '0.001'
+          # GPT-6 Sol, prompts over 272,000 tokens: input $4 / output $15 per million; cache read $0.4; cache write $5 (30-minute) / $10 (12-hour).
+          - meter: tokens
+            dimension_match: { model: gpt-6-sol, context_tier: prompt_over_272k, token_type: input }
+            unit_amount_cents: '0.0004'
+          - meter: tokens
+            dimension_match: { model: gpt-6-sol, context_tier: prompt_over_272k, token_type: cache_read }
+            unit_amount_cents: '0.00004'
+          - meter: tokens
+            dimension_match: { model: gpt-6-sol, context_tier: prompt_over_272k, token_type: cache_write_30m }
+            unit_amount_cents: '0.0005'
+          - meter: tokens
+            dimension_match: { model: gpt-6-sol, context_tier: prompt_over_272k, token_type: cache_write_12h }
+            unit_amount_cents: '0.001'
+          - meter: tokens
+            dimension_match: { model: gpt-6-sol, context_tier: prompt_over_272k, token_type: output }
+            unit_amount_cents: '0.0015'
+
+          # GPT-6 Luna (pricing page, 2026-12-13): input $0.1 / output $0.5 per million; cache read $0.01; cache write $0.125 (30-minute) / $0.25 (12-hour).
+          - meter: tokens
+            dimension_match: { model: gpt-6-luna, token_type: input }
+            unit_amount_cents: '0.00001'
+          - meter: tokens
+            dimension_match: { model: gpt-6-luna, token_type: cache_read }
+            unit_amount_cents: '0.000001'
+          - meter: tokens
+            dimension_match: { model: gpt-6-luna, token_type: cache_write_30m }
+            unit_amount_cents: '0.0000125'
+          - meter: tokens
+            dimension_match: { model: gpt-6-luna, token_type: cache_write_12h }
+            unit_amount_cents: '0.000025'
+          - meter: tokens
+            dimension_match: { model: gpt-6-luna, token_type: output }
+            unit_amount_cents: '0.00005'
+          # GPT-6 Luna, prompts over 272,000 tokens: input $0.2 / output $0.75 per million; cache read $0.02; cache write $0.25 (30-minute) / $0.5 (12-hour).
+          - meter: tokens
+            dimension_match: { model: gpt-6-luna, context_tier: prompt_over_272k, token_type: input }
+            unit_amount_cents: '0.00002'
+          - meter: tokens
+            dimension_match: { model: gpt-6-luna, context_tier: prompt_over_272k, token_type: cache_read }
+            unit_amount_cents: '0.000002'
+          - meter: tokens
+            dimension_match: { model: gpt-6-luna, context_tier: prompt_over_272k, token_type: cache_write_30m }
+            unit_amount_cents: '0.000025'
+          - meter: tokens
+            dimension_match: { model: gpt-6-luna, context_tier: prompt_over_272k, token_type: cache_write_12h }
+            unit_amount_cents: '0.00005'
+          - meter: tokens
+            dimension_match: { model: gpt-6-luna, context_tier: prompt_over_272k, token_type: output }
+            unit_amount_cents: '0.000075'
+
           # gpt-5.1 — input $1.25 / output $10 per million; cache read $0.125 (per-token)
           - meter: tokens
             dimension_match: { model: gpt-5.1, token_type: input }
@@ -691,7 +967,7 @@ plans:
           # ---- o-series reasoning models (per-model page prices). Pro models
           # ---- have no cached-input price by OpenAI's pattern. ----
 
-          # GPT-5.6 Sol — input $5 / output $30 per million; cache read $0.5 (current; page-verified 2026-07-26).
+          # GPT-5.6 Sol (pricing page, 2026-12-13): input $5 / output $30 per million; cache read $0.5; cache write $6.25 (30-minute) / $12.5 (12-hour).
           - meter: tokens
             dimension_match: { model: gpt-5.6-sol, token_type: input }
             unit_amount_cents: '0.0005'
@@ -699,32 +975,98 @@ plans:
             dimension_match: { model: gpt-5.6-sol, token_type: cache_read }
             unit_amount_cents: '0.00005'
           - meter: tokens
+            dimension_match: { model: gpt-5.6-sol, token_type: cache_write_30m }
+            unit_amount_cents: '0.000625'
+          - meter: tokens
+            dimension_match: { model: gpt-5.6-sol, token_type: cache_write_12h }
+            unit_amount_cents: '0.00125'
+          - meter: tokens
             dimension_match: { model: gpt-5.6-sol, token_type: output }
             unit_amount_cents: '0.003'
-
-          # GPT-5.6 Terra — input $2.5 / output $15 per million; cache read $0.25 (current; page-verified 2026-07-26).
+          # GPT-5.6 Sol, prompts over 272,000 tokens: input $10 / output $45 per million; cache read $1; cache write $12.5 (30-minute) / $25 (12-hour).
           - meter: tokens
-            dimension_match: { model: gpt-5.6-terra, token_type: input }
-            unit_amount_cents: '0.00025'
+            dimension_match: { model: gpt-5.6-sol, context_tier: prompt_over_272k, token_type: input }
+            unit_amount_cents: '0.001'
           - meter: tokens
-            dimension_match: { model: gpt-5.6-terra, token_type: cache_read }
-            unit_amount_cents: '0.000025'
-          - meter: tokens
-            dimension_match: { model: gpt-5.6-terra, token_type: output }
-            unit_amount_cents: '0.0015'
-
-          # GPT-5.6 Luna — input $1 / output $6 per million; cache read $0.1 (current; page-verified 2026-07-26).
-          - meter: tokens
-            dimension_match: { model: gpt-5.6-luna, token_type: input }
+            dimension_match: { model: gpt-5.6-sol, context_tier: prompt_over_272k, token_type: cache_read }
             unit_amount_cents: '0.0001'
           - meter: tokens
+            dimension_match: { model: gpt-5.6-sol, context_tier: prompt_over_272k, token_type: cache_write_30m }
+            unit_amount_cents: '0.00125'
+          - meter: tokens
+            dimension_match: { model: gpt-5.6-sol, context_tier: prompt_over_272k, token_type: cache_write_12h }
+            unit_amount_cents: '0.0025'
+          - meter: tokens
+            dimension_match: { model: gpt-5.6-sol, context_tier: prompt_over_272k, token_type: output }
+            unit_amount_cents: '0.0045'
+
+          # GPT-5.6 Terra (pricing page, 2026-12-13): input $2 / output $12 per million; cache read $0.2; cache write $2.5 (30-minute) / $5 (12-hour).
+          - meter: tokens
+            dimension_match: { model: gpt-5.6-terra, token_type: input }
+            unit_amount_cents: '0.0002'
+          - meter: tokens
+            dimension_match: { model: gpt-5.6-terra, token_type: cache_read }
+            unit_amount_cents: '0.00002'
+          - meter: tokens
+            dimension_match: { model: gpt-5.6-terra, token_type: cache_write_30m }
+            unit_amount_cents: '0.00025'
+          - meter: tokens
+            dimension_match: { model: gpt-5.6-terra, token_type: cache_write_12h }
+            unit_amount_cents: '0.0005'
+          - meter: tokens
+            dimension_match: { model: gpt-5.6-terra, token_type: output }
+            unit_amount_cents: '0.0012'
+          # GPT-5.6 Terra, prompts over 272,000 tokens: input $4 / output $18 per million; cache read $0.4; cache write $5 (30-minute) / $10 (12-hour).
+          - meter: tokens
+            dimension_match: { model: gpt-5.6-terra, context_tier: prompt_over_272k, token_type: input }
+            unit_amount_cents: '0.0004'
+          - meter: tokens
+            dimension_match: { model: gpt-5.6-terra, context_tier: prompt_over_272k, token_type: cache_read }
+            unit_amount_cents: '0.00004'
+          - meter: tokens
+            dimension_match: { model: gpt-5.6-terra, context_tier: prompt_over_272k, token_type: cache_write_30m }
+            unit_amount_cents: '0.0005'
+          - meter: tokens
+            dimension_match: { model: gpt-5.6-terra, context_tier: prompt_over_272k, token_type: cache_write_12h }
+            unit_amount_cents: '0.001'
+          - meter: tokens
+            dimension_match: { model: gpt-5.6-terra, context_tier: prompt_over_272k, token_type: output }
+            unit_amount_cents: '0.0018'
+
+          # GPT-5.6 Luna (pricing page, 2026-12-13): input $0.2 / output $1.2 per million; cache read $0.02; cache write $0.25 (30-minute) / $0.5 (12-hour).
+          - meter: tokens
+            dimension_match: { model: gpt-5.6-luna, token_type: input }
+            unit_amount_cents: '0.00002'
+          - meter: tokens
             dimension_match: { model: gpt-5.6-luna, token_type: cache_read }
-            unit_amount_cents: '0.00001'
+            unit_amount_cents: '0.000002'
+          - meter: tokens
+            dimension_match: { model: gpt-5.6-luna, token_type: cache_write_30m }
+            unit_amount_cents: '0.000025'
+          - meter: tokens
+            dimension_match: { model: gpt-5.6-luna, token_type: cache_write_12h }
+            unit_amount_cents: '0.00005'
           - meter: tokens
             dimension_match: { model: gpt-5.6-luna, token_type: output }
-            unit_amount_cents: '0.0006'
+            unit_amount_cents: '0.00012'
+          # GPT-5.6 Luna, prompts over 272,000 tokens: input $0.4 / output $1.8 per million; cache read $0.04; cache write $0.5 (30-minute) / $1 (12-hour).
+          - meter: tokens
+            dimension_match: { model: gpt-5.6-luna, context_tier: prompt_over_272k, token_type: input }
+            unit_amount_cents: '0.00004'
+          - meter: tokens
+            dimension_match: { model: gpt-5.6-luna, context_tier: prompt_over_272k, token_type: cache_read }
+            unit_amount_cents: '0.000004'
+          - meter: tokens
+            dimension_match: { model: gpt-5.6-luna, context_tier: prompt_over_272k, token_type: cache_write_30m }
+            unit_amount_cents: '0.00005'
+          - meter: tokens
+            dimension_match: { model: gpt-5.6-luna, context_tier: prompt_over_272k, token_type: cache_write_12h }
+            unit_amount_cents: '0.0001'
+          - meter: tokens
+            dimension_match: { model: gpt-5.6-luna, context_tier: prompt_over_272k, token_type: output }
+            unit_amount_cents: '0.00018'
 
-          # GPT-5.5 — input $5 / output $30 per million; cache read $0.5 (current; page-verified 2026-07-26).
+          # GPT-5.5 (pricing page, 2026-12-13): input $5 / output $30 per million; cache read $0.5.
           - meter: tokens
             dimension_match: { model: gpt-5.5, token_type: input }
             unit_amount_cents: '0.0005'
@@ -734,16 +1076,33 @@ plans:
           - meter: tokens
             dimension_match: { model: gpt-5.5, token_type: output }
             unit_amount_cents: '0.003'
+          # GPT-5.5, prompts over 272,000 tokens: input $10 / output $45 per million; cache read $1.
+          - meter: tokens
+            dimension_match: { model: gpt-5.5, context_tier: prompt_over_272k, token_type: input }
+            unit_amount_cents: '0.001'
+          - meter: tokens
+            dimension_match: { model: gpt-5.5, context_tier: prompt_over_272k, token_type: cache_read }
+            unit_amount_cents: '0.0001'
+          - meter: tokens
+            dimension_match: { model: gpt-5.5, context_tier: prompt_over_272k, token_type: output }
+            unit_amount_cents: '0.0045'
 
-          # GPT-5.5 Pro — input $30 / output $180 per million (no cached-input price) (current; OpenAI publishes no cached-input price for pro models; page-verified 2026-07-26).
+          # GPT-5.5 Pro (pricing page, 2026-12-13): input $30 / output $180 per million.
           - meter: tokens
             dimension_match: { model: gpt-5.5-pro, token_type: input }
             unit_amount_cents: '0.003'
           - meter: tokens
             dimension_match: { model: gpt-5.5-pro, token_type: output }
             unit_amount_cents: '0.018'
+          # GPT-5.5 Pro, prompts over 272,000 tokens: input $60 / output $270 per million.
+          - meter: tokens
+            dimension_match: { model: gpt-5.5-pro, context_tier: prompt_over_272k, token_type: input }
+            unit_amount_cents: '0.006'
+          - meter: tokens
+            dimension_match: { model: gpt-5.5-pro, context_tier: prompt_over_272k, token_type: output }
+            unit_amount_cents: '0.027'
 
-          # GPT-5.4 — input $2.5 / output $15 per million; cache read $0.25 (current; page-verified 2026-07-26).
+          # GPT-5.4 (pricing page, 2026-12-13): input $2.5 / output $15 per million; cache read $0.25.
           - meter: tokens
             dimension_match: { model: gpt-5.4, token_type: input }
             unit_amount_cents: '0.00025'
@@ -753,6 +1112,16 @@ plans:
           - meter: tokens
             dimension_match: { model: gpt-5.4, token_type: output }
             unit_amount_cents: '0.0015'
+          # GPT-5.4, prompts over 272,000 tokens: input $5 / output $22.5 per million; cache read $0.5.
+          - meter: tokens
+            dimension_match: { model: gpt-5.4, context_tier: prompt_over_272k, token_type: input }
+            unit_amount_cents: '0.0005'
+          - meter: tokens
+            dimension_match: { model: gpt-5.4, context_tier: prompt_over_272k, token_type: cache_read }
+            unit_amount_cents: '0.00005'
+          - meter: tokens
+            dimension_match: { model: gpt-5.4, context_tier: prompt_over_272k, token_type: output }
+            unit_amount_cents: '0.00225'
 
           # GPT-5.4 mini — input $0.75 / output $4.5 per million; cache read $0.075 (current; page-verified 2026-07-26).
           - meter: tokens
@@ -776,13 +1145,20 @@ plans:
             dimension_match: { model: gpt-5.4-nano, token_type: output }
             unit_amount_cents: '0.000125'
 
-          # GPT-5.4 Pro — input $30 / output $180 per million (no cached-input price) (current; no cached-input price; page-verified 2026-07-26).
+          # GPT-5.4 Pro (pricing page, 2026-12-13): input $30 / output $180 per million.
           - meter: tokens
             dimension_match: { model: gpt-5.4-pro, token_type: input }
             unit_amount_cents: '0.003'
           - meter: tokens
             dimension_match: { model: gpt-5.4-pro, token_type: output }
             unit_amount_cents: '0.018'
+          # GPT-5.4 Pro, prompts over 272,000 tokens: input $60 / output $270 per million.
+          - meter: tokens
+            dimension_match: { model: gpt-5.4-pro, context_tier: prompt_over_272k, token_type: input }
+            unit_amount_cents: '0.006'
+          - meter: tokens
+            dimension_match: { model: gpt-5.4-pro, context_tier: prompt_over_272k, token_type: output }
+            unit_amount_cents: '0.027'
 
           # GPT-5.3 Codex — input $1.75 / output $14 per million; cache read $0.175 (current; page-verified 2026-07-26).
           - meter: tokens
@@ -794,6 +1170,117 @@ plans:
           - meter: tokens
             dimension_match: { model: gpt-5.3-codex, token_type: output }
             unit_amount_cents: '0.0014'
+
+          # GPT-5.2 (pricing page, 2026-12-13): input $1.75 / output $14 per million; cache read $0.175.
+          - meter: tokens
+            dimension_match: { model: gpt-5.2, token_type: input }
+            unit_amount_cents: '0.000175'
+          - meter: tokens
+            dimension_match: { model: gpt-5.2, token_type: cache_read }
+            unit_amount_cents: '0.0000175'
+          - meter: tokens
+            dimension_match: { model: gpt-5.2, token_type: output }
+            unit_amount_cents: '0.0014'
+
+          # GPT-5.2 Pro (pricing page, 2026-12-13): input $21 / output $168 per million.
+          - meter: tokens
+            dimension_match: { model: gpt-5.2-pro, token_type: input }
+            unit_amount_cents: '0.0021'
+          - meter: tokens
+            dimension_match: { model: gpt-5.2-pro, token_type: output }
+            unit_amount_cents: '0.0168'
+
+          # ChatGPT chat-latest (pricing page, 2026-12-13): input $5 / output $30 per million; cache read $0.5.
+          - meter: tokens
+            dimension_match: { model: chat-latest, token_type: input }
+            unit_amount_cents: '0.0005'
+          - meter: tokens
+            dimension_match: { model: chat-latest, token_type: cache_read }
+            unit_amount_cents: '0.00005'
+          - meter: tokens
+            dimension_match: { model: chat-latest, token_type: output }
+            unit_amount_cents: '0.003'
+
+          # ---- Models Hardcount priced as gpt-5 or gpt-5.1 before 2026-12-13,
+          # ---- at the same rates: LiteLLM's price map (model_prices_and_context_window.json),
+          # ---- read 2026-12-13. OpenAI's pricing page no longer lists them. ----
+
+          # GPT-5 Chat (Azure) (LiteLLM's price map, 2026-12-13): input $1.25 / output $10 per million; cache read $0.125.
+          - meter: tokens
+            dimension_match: { model: gpt-5-chat, token_type: input }
+            unit_amount_cents: '0.000125'
+          - meter: tokens
+            dimension_match: { model: gpt-5-chat, token_type: cache_read }
+            unit_amount_cents: '0.0000125'
+          - meter: tokens
+            dimension_match: { model: gpt-5-chat, token_type: output }
+            unit_amount_cents: '0.001'
+
+          # GPT-5 Chat (LiteLLM's price map, 2026-12-13): input $1.25 / output $10 per million; cache read $0.125.
+          - meter: tokens
+            dimension_match: { model: gpt-5-chat-latest, token_type: input }
+            unit_amount_cents: '0.000125'
+          - meter: tokens
+            dimension_match: { model: gpt-5-chat-latest, token_type: cache_read }
+            unit_amount_cents: '0.0000125'
+          - meter: tokens
+            dimension_match: { model: gpt-5-chat-latest, token_type: output }
+            unit_amount_cents: '0.001'
+
+          # GPT-5 Codex (LiteLLM's price map, 2026-12-13): input $1.25 / output $10 per million; cache read $0.125.
+          - meter: tokens
+            dimension_match: { model: gpt-5-codex, token_type: input }
+            unit_amount_cents: '0.000125'
+          - meter: tokens
+            dimension_match: { model: gpt-5-codex, token_type: cache_read }
+            unit_amount_cents: '0.0000125'
+          - meter: tokens
+            dimension_match: { model: gpt-5-codex, token_type: output }
+            unit_amount_cents: '0.001'
+
+          # GPT-5.1 Chat (Azure) (LiteLLM's price map, 2026-12-13): input $1.25 / output $10 per million; cache read $0.125.
+          - meter: tokens
+            dimension_match: { model: gpt-5.1-chat, token_type: input }
+            unit_amount_cents: '0.000125'
+          - meter: tokens
+            dimension_match: { model: gpt-5.1-chat, token_type: cache_read }
+            unit_amount_cents: '0.0000125'
+          - meter: tokens
+            dimension_match: { model: gpt-5.1-chat, token_type: output }
+            unit_amount_cents: '0.001'
+
+          # GPT-5.1 Chat (LiteLLM's price map, 2026-12-13): input $1.25 / output $10 per million; cache read $0.125.
+          - meter: tokens
+            dimension_match: { model: gpt-5.1-chat-latest, token_type: input }
+            unit_amount_cents: '0.000125'
+          - meter: tokens
+            dimension_match: { model: gpt-5.1-chat-latest, token_type: cache_read }
+            unit_amount_cents: '0.0000125'
+          - meter: tokens
+            dimension_match: { model: gpt-5.1-chat-latest, token_type: output }
+            unit_amount_cents: '0.001'
+
+          # GPT-5.1 Codex (LiteLLM's price map, 2026-12-13): input $1.25 / output $10 per million; cache read $0.125.
+          - meter: tokens
+            dimension_match: { model: gpt-5.1-codex, token_type: input }
+            unit_amount_cents: '0.000125'
+          - meter: tokens
+            dimension_match: { model: gpt-5.1-codex, token_type: cache_read }
+            unit_amount_cents: '0.0000125'
+          - meter: tokens
+            dimension_match: { model: gpt-5.1-codex, token_type: output }
+            unit_amount_cents: '0.001'
+
+          # GPT-5.1 Codex Max (LiteLLM's price map, 2026-12-13): input $1.25 / output $10 per million; cache read $0.125.
+          - meter: tokens
+            dimension_match: { model: gpt-5.1-codex-max, token_type: input }
+            unit_amount_cents: '0.000125'
+          - meter: tokens
+            dimension_match: { model: gpt-5.1-codex-max, token_type: cache_read }
+            unit_amount_cents: '0.0000125'
+          - meter: tokens
+            dimension_match: { model: gpt-5.1-codex-max, token_type: output }
+            unit_amount_cents: '0.001'
 
           # o1 — input $15 / output $60 per million; cache read $7.5 (legacy reasoning; per-model page price; page-verified 2026-07-26).
           - meter: tokens

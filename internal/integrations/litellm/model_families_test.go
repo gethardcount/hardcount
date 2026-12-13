@@ -56,6 +56,26 @@ func readGolden(t *testing.T) []goldenRow {
 	return rows
 }
 
+// TestLookupFamily_OneFamilyPerName checks that each family's id, bare or
+// with each kind of ending, matches that family alone, so the order of
+// modelFamilies cannot change a match.
+func TestLookupFamily_OneFamilyPerName(t *testing.T) {
+	endings := []string{"", "-2025-08-07", "-0125", "-v2", "-20250929", "-v1:0", "-20250929-v1:0", "@20250805", "@default", "-latest"}
+	for _, f := range modelFamilies {
+		for _, e := range endings {
+			var hits []string
+			for _, g := range modelFamilies {
+				if matchesFamily(g, f.id+e) {
+					hits = append(hits, g.id)
+				}
+			}
+			if len(hits) > 1 {
+				t.Errorf("%q matches %d families: %v", f.id+e, len(hits), hits)
+			}
+		}
+	}
+}
+
 // TestLookupFamily_ClaudeIDs runs every Claude model name a LiteLLM 1.83.9
 // spend log can carry, the pricing page's ids in each platform's form, and
 // probes, against the expected family in the golden list. The list is

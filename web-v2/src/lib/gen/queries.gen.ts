@@ -13442,14 +13442,16 @@ export const getIngestLitellmSpendUrl = () => {
  * sends every format with `Content-Type: application/json`; the route
  * reads the body the same way whatever the `Content-Type`. The body is
  * read one record at a time, up to 32 MB. Each record with token
- * counts becomes up to
- * five usage events on the `tokens` meter, one per `token_type`
- * dimension: `input` (prompt tokens not
- * read from or written to the cache), `cache_read`, `cache_write_5m`,
- * `cache_write_1h` and `output`. A record's events are recorded in
+ * counts becomes usage events on the `tokens` meter, one per
+ * `token_type` dimension: `input` (prompt tokens not
+ * read from or written to the cache), `cache_read`, the cache writes
+ * of each lifetime (`cache_write_5m` and `cache_write_1h` for
+ * Anthropic, `cache_write_30m` and `cache_write_12h` for OpenAI) and
+ * `output`. A record's events are recorded in
  * one transaction. Each event also carries `model` (a model family
- * name when recognised), `model_raw` and `provider`, plus `team_id`
- * and `request_tags` from `metadata` when present. Every call type
+ * name when recognized), `model_raw` and `provider`, `context_tier`
+ * for a model priced by the prompt's length, and `team_id` and
+ * `request_tags` from `metadata` when present. Every call type
  * bills on its token counts (chat, text completions, embeddings,
  * `/v1/messages`, `/v1/responses`, Gemini `generateContent`, and any
  * type LiteLLM adds later) except those Hardcount does not price:
@@ -13461,8 +13463,9 @@ export const getIngestLitellmSpendUrl = () => {
  * The customer is the record's `user` or `end_user` (or
  * `metadata.user_api_key_end_user_id`), matched against the
  * customer's `external_id`. Event idempotency keys are the record
- * `id` plus the token type, so a resent record is counted as
- * `deduplicated`, not billed twice.
+ * `id` plus the token type (`write_30m` and `write_12h` for OpenAI's
+ * cache writes), so a resent record is counted as `deduplicated`, not
+ * billed twice.
  *
  * A token row whose customer or meter does not exist yet is held,
  * not billed and not lost: it is counted in `held` and listed by

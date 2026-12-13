@@ -19,7 +19,7 @@ import type { LitellmSpendLogUsagePromptTokensDetails } from './litellmSpendLogU
  * `completion_tokens`.
  */
 export type LitellmSpendLogUsage = {
-  /** Includes cache-read tokens. */
+  /** Includes cache-read and cache-write tokens. */
   prompt_tokens?: number;
   /** Output tokens. They become the `output` event. */
   completion_tokens?: number;
@@ -34,6 +34,6 @@ export type LitellmSpendLogUsage = {
      * event.
      */
   cache_read_input_tokens?: number;
-  /** Cache-write tokens, included in prompt_tokens. Split into `cache_write_5m` and `cache_write_1h` by `prompt_tokens_details.cache_creation_token_details`. */
+  /** Cache-write tokens, included in prompt_tokens. Split by lifetime by `prompt_tokens_details.cache_creation_token_details`. */
   cache_creation_input_tokens?: number;
 };

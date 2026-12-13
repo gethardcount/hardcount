@@ -18,6 +18,7 @@ var noCachePublished = map[string]bool{
 	"gpt-3.5-turbo": true,
 	"o1-pro":        true,
 	"o3-pro":        true,
+	"gpt-5.2-pro":   true,
 	"gpt-5.4-pro":   true,
 	"gpt-5.5-pro":   true,
 }
@@ -25,8 +26,9 @@ var noCachePublished = map[string]bool{
 // TestModelFamilies_EveryTokenPricedByARecipe pins mapper↔recipe coherence
 // on BOTH axes: every recipe token the mapper can emit on the `model`
 // dimension must have a price for every token_type the mapper can
-// emit for it (input, output, cache_read, and for Anthropic families
-// cache_write_5m and cache_write_1h) — or traffic on that (family, role)
+// emit for it (input, output, cache_read, and the cache writes: 5m and 1h
+// for Anthropic, 30m and 12h for OpenAI's GPT-5.6 and later) — or traffic
+// on that (family, role)
 // ingests fine and then silently doesn't bill at cycle close. The original version of this test checked
 // only the model axis, which let a family with an input price but no output
 // price pass while half its revenue leaked.
@@ -36,9 +38,7 @@ var noCachePublished = map[string]bool{
 //
 // Direction matters: mapper tokens ⊆ recipe prices. The reverse (recipe
 // prices a family the mapper doesn't detect, or a role it doesn't emit) is
-// harmless — direct API ingest can still use it. The write roles are
-// required for Anthropic families only: an OpenAI record carries no
-// cache_creation split, so the mapper never emits them for OpenAI traffic.
+// harmless — direct API ingest can still use it.
 func TestModelFamilies_EveryTokenPricedByARecipe(t *testing.T) {
 	// recipeRoles reads a provider's prices into model → set of priced
 	// "context_tier|token_type" pairs, with an empty part standing for a
@@ -66,6 +66,7 @@ func TestModelFamilies_EveryTokenPricedByARecipe(t *testing.T) {
 	// constants and the emission sites in mapper.go.
 	mapperRoles := []string{TokenTypeInput, TokenTypeOutput, TokenTypeCacheRead}
 	anthropicWriteRoles := []string{TokenTypeCacheWrite5m, TokenTypeCacheWrite1h}
+	openaiWriteRoles := []string{TokenTypeCacheWrite30m, TokenTypeCacheWrite12h}
 
 	for _, f := range modelFamilies {
 		var roles map[string]map[string]bool
@@ -79,8 +80,12 @@ func TestModelFamilies_EveryTokenPricedByARecipe(t *testing.T) {
 			strings.HasPrefix(f.recipeToken, "o1"),
 			strings.HasPrefix(f.recipeToken, "o3"),
 			strings.HasPrefix(f.recipeToken, "o4"),
-			strings.HasPrefix(f.recipeToken, "text-embedding-"):
+			strings.HasPrefix(f.recipeToken, "text-embedding-"),
+			f.recipeToken == "chat-latest":
 			roles, where = openai, "ai_models.yaml's openai block"
+			if openaiWriteFee[f.recipeToken] {
+				familyRoles = append(append([]string{}, mapperRoles...), openaiWriteRoles...)
+			}
 		default:
 			t.Errorf("model family %q has no recipe mapping in this test — extend the switch when adding a provider", f.recipeToken)
 			continue
@@ -90,34 +95,39 @@ func TestModelFamilies_EveryTokenPricedByARecipe(t *testing.T) {
 			t.Errorf("mapper emits model=%q (id %q) but %s has NO price for it — that traffic ingests and then silently doesn't bill at cycle close", f.recipeToken, f.id, where)
 			continue
 		}
-		// A model priced by prompt length needs a price for every (tier,
-		// role), and no price without context_tier: such a price would price
-		// both tiers at one rate. Every other model's prices name no tier.
+		// A model priced by prompt length needs, for every role, a price
+		// naming its higher tier, which takes a long prompt's events by
+		// naming one label more, and a price for short prompts: one naming
+		// the lower tier (Claude Haiku 5.5) or no tier (OpenAI's, kept as
+		// they were before the tiers). Every other model's prices name no
+		// tier.
 		tier, tiered := promptTiers[f.recipeToken]
-		tiers := []string{""}
-		if tiered {
-			tiers = []string{tier.upTo, tier.above}
-		}
 		for key := range priced {
-			tier := strings.SplitN(key, "|", 2)[0]
-			if tiered && tier == "" {
-				t.Errorf("%s prices model=%q with a price that names no %s (%q): it would price both prompt tiers at one rate", where, f.recipeToken, DimContextTier, key)
-			}
-			if !tiered && tier != "" {
-				t.Errorf("%s prices model=%q by %s=%q, but the mapper never sets %s for it, so that price never matches", where, f.recipeToken, DimContextTier, tier, DimContextTier)
+			if named := strings.SplitN(key, "|", 2)[0]; !tiered && named != "" {
+				t.Errorf("%s prices model=%q by %s=%q, but the mapper never sets %s for it, so that price never matches", where, f.recipeToken, DimContextTier, named, DimContextTier)
 			}
 		}
-		for _, tier := range tiers {
-			if priced[tier+"|"] {
-				continue // wildcard price (no token_type) covers every role
+		if priced["|"] {
+			continue // wildcard price (no token_type) covers every role
+		}
+		for _, role := range familyRoles {
+			if role == TokenTypeCacheRead && noCachePublished[f.recipeToken] {
+				continue
 			}
-			for _, role := range familyRoles {
-				if role == TokenTypeCacheRead && noCachePublished[f.recipeToken] {
-					continue
+			missing := func(tier string) {
+				t.Errorf("mapper can emit (model=%q, %s=%q, token_type=%q) but %s has no price for it — that role's traffic silently doesn't bill at cycle close", f.recipeToken, DimContextTier, tier, role, where)
+			}
+			if !tiered {
+				if !priced["|"+role] {
+					missing("")
 				}
-				if !priced[tier+"|"+role] {
-					t.Errorf("mapper can emit (model=%q, %s=%q, token_type=%q) but %s has no price for it — that role's traffic silently doesn't bill at cycle close", f.recipeToken, DimContextTier, tier, role, where)
-				}
+				continue
+			}
+			if !priced[tier.upTo+"|"+role] && !priced["|"+role] {
+				missing(tier.upTo)
+			}
+			if !priced[tier.above+"|"+role] {
+				missing(tier.above)
 			}
 		}
 	}

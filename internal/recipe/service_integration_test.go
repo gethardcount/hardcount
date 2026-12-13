@@ -96,8 +96,8 @@ func TestService_Instantiate_BuildsFullGraph(t *testing.T) {
 	// v2/v3 catalog, 12 added by the 2026-07-26 refresh, 6 added on
 	// 2026-10-22 (Fable 5.1, Mythos 5.1, Opus 5.5, Sonnet 5.5, and Haiku
 	// 5.5's two prompt tiers), and 2 on 2026-11-23 (Fable 5.2, Mythos 5.2)),
-	// then OpenAI's 81 prices.
-	if got, want := len(inst.CreatedObjects.PriceIDs), 216; got != want {
+	// then OpenAI's 221 prices.
+	if got, want := len(inst.CreatedObjects.PriceIDs), 356; got != want {
 		t.Errorf("CreatedObjects.PriceIDs: got %d, want %d", got, want)
 	}
 	if got, want := len(inst.CreatedObjects.PlanIDs), 1; got != want {
@@ -108,11 +108,11 @@ func TestService_Instantiate_BuildsFullGraph(t *testing.T) {
 	if n := countRows(t, f.db, tenantID, "meters"); n != 1 {
 		t.Errorf("meters row count: got %d, want 1", n)
 	}
-	if n := countRows(t, f.db, tenantID, "plan_prices"); n != 216 {
-		t.Errorf("plan_prices row count: got %d, want 216", n)
+	if n := countRows(t, f.db, tenantID, "plan_prices"); n != 356 {
+		t.Errorf("plan_prices row count: got %d, want 356", n)
 	}
-	if n := countRows(t, f.db, tenantID, "plan_price_versions"); n != 216 {
-		t.Errorf("plan_price_versions row count: got %d, want 216 (one each: the plan is new)", n)
+	if n := countRows(t, f.db, tenantID, "plan_price_versions"); n != 356 {
+		t.Errorf("plan_price_versions row count: got %d, want 356 (one each: the plan is new)", n)
 	}
 	if n := countRows(t, f.db, tenantID, "plans"); n != 1 {
 		t.Errorf("plans row count: got %d, want 1", n)

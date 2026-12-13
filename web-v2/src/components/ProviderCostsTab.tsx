@@ -152,7 +152,8 @@ export function ProviderCostsTab() {
           </div>
           <p className="text-xs text-muted-foreground mt-2">
             Token type is the <code>token_type</code> value your usage events carry:
-            input, output, cache_read, cache_write_5m, or cache_write_1h.
+            input, output, cache_read, or a cache write: cache_write_5m and
+            cache_write_1h on Claude, cache_write_30m and cache_write_12h on OpenAI.
           </p>
         </CardContent>
       </Card>

@@ -12,8 +12,8 @@ import (
 
 // A LiteLLM call is written whole (#1044 held semantics per key, one
 // transaction per call). The mapper turns one call into up to five events
-// that share a customer and a meter: input, cache_read, cache_write_5m,
-// cache_write_1h and output. Writing them in one transaction means a crash
+// that share a customer and a meter: input, cache_read, the cache writes of
+// each lifetime, and output. Writing them in one transaction means a crash
 // or a store failure leaves all of the call or none of it, which the replay
 // guard below depends on.
 
@@ -82,7 +82,7 @@ type CallResult struct {
 // mapper writes, <call id>:<role> (pinned by a test there); ReleaseHeld uses
 // it to find a held cache-write row's input row.
 func CallInputKey(key string) (string, bool) {
-	for _, suf := range []string{":cache_write_5m", ":cache_write_1h"} {
+	for _, suf := range []string{":cache_write_5m", ":cache_write_1h", ":write_30m", ":write_12h"} {
 		if strings.HasSuffix(key, suf) {
 			return strings.TrimSuffix(key, suf) + ":input", true
 		}

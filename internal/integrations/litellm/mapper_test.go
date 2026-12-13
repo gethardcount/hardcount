@@ -99,12 +99,12 @@ func TestLookupFamily(t *testing.T) {
 		"claude-3-opus-20240229":             "claude-3-opus",
 		"claude-3-haiku-20240307":            "claude-3-haiku",
 		"gpt-4o-2024-08-06":                  "gpt-4o",
-		"gpt-4o-mini-2024-07-18":             "gpt-4o-mini", // longest-prefix: not gpt-4o
+		"gpt-4o-mini-2024-07-18":             "gpt-4o-mini",
 		"gpt-4o-mini":                        "gpt-4o-mini",
 		"gpt-4o":                             "gpt-4o",
 		"gpt-4-turbo-2024-04-09":             "gpt-4-turbo",
 		"gpt-3.5-turbo-0125":                 "gpt-3.5-turbo",
-		"azure/gpt-4o-eu":                    "gpt-4o", // provider prefix stripped
+		"azure/gpt-4o-mini":                  "gpt-4o-mini", // provider prefix stripped
 		"bedrock/claude-3-5-sonnet-20241022": "claude-3.5-sonnet",
 		"anthropic.claude-3-haiku-20240307":  "claude-3-haiku",
 		"text-embedding-3-small":             "text-embedding-3-small",
@@ -116,12 +116,26 @@ func TestLookupFamily(t *testing.T) {
 		"claude-haiku-4-5-20251001":            "claude-haiku-4.5",
 		"anthropic/claude-sonnet-4-5-20250929": "claude-sonnet-4.5",
 		"gpt-5-2025-08-07":                     "gpt-5",
-		"gpt-5-mini-2025-08-07":                "gpt-5-mini", // longest-prefix: not gpt-5
-		"gpt-5.1":                              "gpt-5.1",    // dotted id ≠ the bare gpt-5 entry
+		"gpt-5-mini-2025-08-07":                "gpt-5-mini",
+		"gpt-5.1":                              "gpt-5.1", // dotted id ≠ the bare gpt-5 entry
 		"gpt-4.1-mini":                         "gpt-4.1-mini",
 		"gpt-4.1-2025-04-14":                   "gpt-4.1",
 		"gpt-9-experimental":                   "",       // unknown FUTURE model still falls through
 		"azure_ai/gpt-4o":                      "gpt-4o", // Foundry prefix stripped (2026-10-22)
+		// An OpenAI name takes only a date or version ending (2026-12-13).
+		// Any other ending is another model, which keeps its raw name.
+		"gpt-6.2-sol":                    "gpt-6.2-sol",
+		"gpt-6.1-sol-healthcare":         "",
+		"gpt-5-pro":                      "",
+		"gpt-4o-transcribe":              "",
+		"o3-deep-research-2025-06-26":    "",
+		"azure/gpt-4o-eu":                "", // an Azure deployment's own name
+		"ft:gpt-4o-mini-2024-07-18:acme": "",
+		"gpt-5-codex":                    "gpt-5-codex",
+		"azure/gpt-5.1-codex-2025-11-13": "gpt-5.1-codex",
+		"gpt-5-chat-latest":              "gpt-5-chat-latest",
+		"chat-latest":                    "chat-latest",
+		"text-embedding-ada-002-v2":      "text-embedding-ada-002",
 	}
 	for raw, want := range cases {
 		if got, _ := lookupFamily(raw); got.recipeToken != want {

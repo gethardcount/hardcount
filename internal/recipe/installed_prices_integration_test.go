@@ -158,8 +158,8 @@ func TestService_Instantiate_WritesTheRecipesPrices(t *testing.T) {
 						t.Errorf("%s: stored as %q, file says %q", key, text[g.ID], w.UnitAmountCents)
 					}
 				}
-				if in.providers == nil && tiers != 10 {
-					t.Errorf("checked %d Haiku 5.5 prices, want both tiers' 5 each", tiers)
+				if in.providers == nil && tiers != 75 {
+					t.Errorf("checked %d prices that name context_tier, want 75: Haiku 5.5's 10 and OpenAI's 65 for long prompts", tiers)
 				}
 			})
 		}
