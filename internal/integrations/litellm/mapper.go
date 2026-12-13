@@ -299,7 +299,7 @@ var modelFamilies = []modelFamily{
 	{"gpt-5-mini", "gpt-5-mini"},
 	{"gpt-5-nano", "gpt-5-nano"},
 	{"gpt-5.1", "gpt-5.1"},
-	// Models at gpt-5's or gpt-5.1's rates, each priced under its own name.
+	// Variants of gpt-5 and gpt-5.1, each priced under its own name.
 	{"gpt-5-chat", "gpt-5-chat"},
 	{"gpt-5-chat-latest", "gpt-5-chat-latest"},
 	{"gpt-5-codex", "gpt-5-codex"},
@@ -307,6 +307,7 @@ var modelFamilies = []modelFamily{
 	{"gpt-5.1-chat-latest", "gpt-5.1-chat-latest"},
 	{"gpt-5.1-codex", "gpt-5.1-codex"},
 	{"gpt-5.1-codex-max", "gpt-5.1-codex-max"},
+	{"gpt-5.1-codex-mini", "gpt-5.1-codex-mini"},
 	{"gpt-5", "gpt-5"},
 	{"gpt-4.1-mini", "gpt-4.1-mini"},
 	{"gpt-4.1-nano", "gpt-4.1-nano"},

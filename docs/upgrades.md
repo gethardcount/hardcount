@@ -88,10 +88,12 @@ plan right after upgrading. Until then:
   release they billed as `input`. Until the plan has their prices, they
   show on **Home** as usage no price bills, and the hourly webhook names
   them.
-- **Seven OpenAI names are not billed:** `gpt-5-codex`, `gpt-5-chat`,
+- **Eight OpenAI names are not billed:** `gpt-5-codex`, `gpt-5-chat`,
   `gpt-5-chat-latest`, `gpt-5.1-codex`, `gpt-5.1-codex-max`,
-  `gpt-5.1-chat` and `gpt-5.1-chat-latest`. They were billed as `gpt-5` or
-  `gpt-5.1`, at the same rates. Each has its own price in the list now.
+  `gpt-5.1-codex-mini`, `gpt-5.1-chat` and `gpt-5.1-chat-latest`. They were
+  billed as `gpt-5` or `gpt-5.1`: seven at their own rates, and
+  `gpt-5.1-codex-mini` at five times its rate. Each has its own price in
+  the list now.
 - **A prompt over 272,000 tokens bills at the short rate,** as before. The
   long-context prices come with the update.
 
@@ -108,7 +110,7 @@ hand:
   price the update marks **Set by you**, **Removed by you** or **Provider
   not taken**, add the prices yourself: `cache_write_30m` and
   `cache_write_12h` for each GPT-5.6 model, and a price for each of the
-  seven names.
+  eight names.
 - **A price you added with `model_raw` or `provider`** on one of the
   models with long-context prices. Update prices leaves that model's
   long-context price out as **Would clash with another price**, so long
@@ -120,7 +122,7 @@ with. They have no price in the list, and none until you add one
 ([how](ai-pricing.md#price-a-model-a-recipe-does-not-cover)):
 
 - **Names that were billed at the wrong rate,** such as `gpt-5-pro`
-  (billed as `gpt-5`), `gpt-5.5-cyber`, `gpt-5.1-codex-mini`, and the
+  (billed as `gpt-5`), `gpt-5.5-cyber`, and the
   `-audio-preview`, `-search-preview` and `-deep-research` names.
 - **Names that were billed at their own token rates:** `gpt-5-search-api`,
   which the list leaves out with the other search models, and

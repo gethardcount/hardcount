@@ -64,16 +64,16 @@ func TestApplyUpdate_OpenAIFromList1_0_0(t *testing.T) {
 		"gpt-5.6-luna cache_read 0.0000026", "gpt-5.6-luna input 0.000026", "gpt-5.6-luna output 0.000156",
 		"gpt-5.6-terra cache_read 0.000026", "gpt-5.6-terra input 0.00026", "gpt-5.6-terra output 0.00156",
 	}
-	if adds != 140 || long != 65 || !slices.Equal(rates, wantRates) {
-		t.Errorf("adds %d (%d for long prompts), rates %q; want 140 (65), %q", adds, long, rates, wantRates)
+	if adds != 143 || long != 65 || !slices.Equal(rates, wantRates) {
+		t.Errorf("adds %d (%d for long prompts), rates %q; want 143 (65), %q", adds, long, rates, wantRates)
 	}
 	if len(p.Prices.LeftAlone) != 0 {
 		t.Errorf("left alone: %v, want none", priceKinds(p.Prices.LeftAlone))
 	}
 	// A price for long prompts stands for no cost: the new costs are the
-	// 75 other added prices', at the short rate, without the markup.
-	if n := len(p.Costs.Changes); n != 81 {
-		t.Errorf("%d cost changes, want 81: 75 new costs and 6 rates", n)
+	// 78 other added prices', at the short rate, without the markup.
+	if n := len(p.Costs.Changes); n != 84 {
+		t.Errorf("%d cost changes, want 84: 78 new costs and 6 rates", n)
 	}
 	i := slices.IndexFunc(p.Costs.Changes, func(c CostLine) bool { return c.Model == "gpt-6-luna" && c.TokenType == "cache_write_12h" })
 	if i < 0 || !p.Costs.Changes[i].ListUnitCostCents.Equal(decimal.RequireFromString("0.000025")) {
@@ -87,8 +87,8 @@ func TestApplyUpdate_OpenAIFromList1_0_0(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(prices) != 221 {
-		t.Errorf("%d prices after the update, want the list's 221", len(prices))
+	if len(prices) != 224 {
+		t.Errorf("%d prices after the update, want the list's 224", len(prices))
 	}
 	if again, err := svc.PreviewUpdate(ctx, tenantID, planID, UpdateOptions{}); err != nil || !again.UpToDate {
 		t.Errorf("preview after the update: up to date %v, %v; want up to date", again.UpToDate, err)

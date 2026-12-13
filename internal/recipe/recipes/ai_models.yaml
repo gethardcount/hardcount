@@ -1202,7 +1202,7 @@ plans:
             unit_amount_cents: '0.003'
 
           # ---- Models Hardcount priced as gpt-5 or gpt-5.1 before 2026-12-13,
-          # ---- at the same rates: LiteLLM's price map (model_prices_and_context_window.json),
+          # ---- each at its own rate now: LiteLLM's price map (model_prices_and_context_window.json),
           # ---- read 2026-12-13. OpenAI's pricing page no longer lists them. ----
 
           # GPT-5 Chat (Azure) (LiteLLM's price map, 2026-12-13): input $1.25 / output $10 per million; cache read $0.125.
@@ -1281,6 +1281,17 @@ plans:
           - meter: tokens
             dimension_match: { model: gpt-5.1-codex-max, token_type: output }
             unit_amount_cents: '0.001'
+
+          # GPT-5.1 Codex Mini (LiteLLM's price map, 2026-12-13): input $0.25 / output $2 per million; cache read $0.025.
+          - meter: tokens
+            dimension_match: { model: gpt-5.1-codex-mini, token_type: input }
+            unit_amount_cents: '0.000025'
+          - meter: tokens
+            dimension_match: { model: gpt-5.1-codex-mini, token_type: cache_read }
+            unit_amount_cents: '0.0000025'
+          - meter: tokens
+            dimension_match: { model: gpt-5.1-codex-mini, token_type: output }
+            unit_amount_cents: '0.0002'
 
           # o1 — input $15 / output $60 per million; cache read $7.5 (legacy reasoning; per-model page price; page-verified 2026-07-26).
           - meter: tokens

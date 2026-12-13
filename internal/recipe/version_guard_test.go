@@ -67,7 +67,7 @@ import (
 // as gpt-5 or gpt-5.1 before. A MAJOR bump because an install of 1.0.0 does
 // not get them on re-apply.
 var pinnedCatalog = map[string]string{
-	"ai_models@2.0.0": "b64aeb0740b0a59ca6c2b200f5a3c2004b67f10b8320e992b7142e844397db15",
+	"ai_models@2.0.0": "aa0291d65d9092df1010c6cb79b66db30ac0c21b41cb8d4152c1bd35670de8b2",
 }
 
 // TestRecipeCatalog_VersionMovesWithContent asserts every embedded recipe's
