@@ -191,7 +191,7 @@ func newUsageCancelRig(t *testing.T, db *postgres.DB, name string, o cancelRigOp
 	if err != nil {
 		t.Fatalf("create subscription: %v", err)
 	}
-	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, lastStart, periodStart, periodStart)
+	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, lastStart, periodStart)
 	ingest := func(units int64, at time.Time) {
 		t.Helper()
 		if _, err := usage.NewService(usageStore).Ingest(ctx, tenantID, usage.IngestInput{
@@ -354,7 +354,7 @@ func newUnpaidRig(t *testing.T, name string) *unpaidRig {
 	if err != nil {
 		t.Fatalf("create subscription: %v", err)
 	}
-	subscriptiontest.SetBillingCycle(t, ctx, db, r.tenantID, r.sub.ID, lastStart, periodStart, periodStart)
+	subscriptiontest.SetBillingCycle(t, ctx, db, r.tenantID, r.sub.ID, lastStart, periodStart)
 	if _, err := usage.NewService(usageStore).Ingest(ctx, r.tenantID, usage.IngestInput{
 		CustomerID: cust.ID, MeterID: meter.ID, Quantity: decimal.NewFromInt(lastPeriodCents), Timestamp: ptrTime(lastStart.AddDate(0, 0, 2)),
 	}); err != nil {

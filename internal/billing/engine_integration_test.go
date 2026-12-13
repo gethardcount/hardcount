@@ -49,8 +49,8 @@ func (a *subStoreAdapter) WithTenantTx(ctx context.Context, tenantID string, fn 
 	return a.store.WithTenantTx(ctx, tenantID, fn)
 }
 
-func (a *subStoreAdapter) ClosePeriodTx(ctx context.Context, tx *sql.Tx, id string, expected subscription.PeriodSnapshot, start, end, next time.Time) error {
-	return a.store.ClosePeriodTx(ctx, tx, id, expected, start, end, next)
+func (a *subStoreAdapter) ClosePeriodTx(ctx context.Context, tx *sql.Tx, id string, expected subscription.PeriodSnapshot, start, end time.Time) error {
+	return a.store.ClosePeriodTx(ctx, tx, id, expected, start, end)
 }
 
 // pricingStoreAdapter wraps pricing.PostgresStore to implement billing.PricingReader.
@@ -206,7 +206,6 @@ func TestFullBillingCycle_E2E(t *testing.T) {
 	// 6. Create subscription with billing period set
 	periodStart := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	periodEnd := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
-	nextBilling := periodEnd
 
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
 		Code: "sub-e2e-001", DisplayName: "Pro Monthly",
@@ -221,7 +220,7 @@ func TestFullBillingCycle_E2E(t *testing.T) {
 	}
 
 	// Set billing period
-	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, nextBilling)
+	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd)
 
 	// 7. Ingest usage events
 	for i := 0; i < 5; i++ {

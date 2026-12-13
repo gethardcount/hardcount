@@ -108,9 +108,9 @@ func TestWritePricesLockedTx_OneInstantPerCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := tx.ExecContext(f.ctx, `INSERT INTO subscriptions (id, tenant_id, code, display_name, customer_id, plan_id, status,
-			canceled_at, current_billing_period_start, current_billing_period_end, next_billing_at)
+			canceled_at, current_billing_period_start, current_billing_period_end)
 		VALUES ('hc_sub_oneinstant', $1, 'oneinstant', 'One', 'hc_cus_oneinstant', $2, 'canceled',
-			now(), now(), now() + interval '1 month', now() + interval '1 month')`, f.tenantID, plan.ID); err != nil {
+			now(), now(), now() + interval '1 month')`, f.tenantID, plan.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {

@@ -45,9 +45,9 @@ billing?: ListSubscriptionsBilling;
 search?: string;
 /**
  * The order of the list. `created_at` (the default),
- * `next_billing_at`, `status` or `display_name` (or `name`). Any
- * other value is a 422 with `param: sort`. Ties
- * are broken by `id` in the same direction.
+ * `current_billing_period_end`, `status` or `display_name` (or
+ * `name`). Any other value is a 422 with `param: sort`. Ties are
+ * broken by `id` in the same direction.
  */
 sort?: ListSubscriptionsSort;
 /**

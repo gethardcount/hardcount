@@ -58,7 +58,7 @@ func newCancelRig(t *testing.T, name string) *cancelRig {
 	// The shared fixture's period is 30 days; make it exactly one month, as
 	// a monthly plan's period is.
 	f.cycleEnd = f.cycleStart.AddDate(0, 1, 0)
-	r.exec(t, `UPDATE subscriptions SET current_billing_period_end = $1, next_billing_at = $1 WHERE id = $2`, f.cycleEnd, f.subID)
+	r.exec(t, `UPDATE subscriptions SET current_billing_period_end = $1 WHERE id = $2`, f.cycleEnd, f.subID)
 
 	f.ingestUsage(t, ctx, 100, 10)
 

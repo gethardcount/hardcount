@@ -107,7 +107,6 @@ func ivActiveSub(t *testing.T, store *PostgresStore, ctx context.Context, tenant
 		StartedAt:                 &ivPS,
 		CurrentBillingPeriodStart: &ivPS,
 		CurrentBillingPeriodEnd:   &ivPE,
-		NextBillingAt:             &ivPE,
 		PlanID:                    planID,
 	})
 	if err != nil {

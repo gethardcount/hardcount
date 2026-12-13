@@ -107,7 +107,6 @@ func (f *parityFixture) activeSub(t *testing.T, code string, at time.Time, planI
 		StartedAt:                 &parityPS,
 		CurrentBillingPeriodStart: &parityPS,
 		CurrentBillingPeriodEnd:   &parityPE,
-		NextBillingAt:             &parityPE,
 		PlanID:                    planID,
 	})
 	if err != nil {

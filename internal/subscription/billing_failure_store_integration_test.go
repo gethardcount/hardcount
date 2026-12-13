@@ -43,7 +43,7 @@ func TestRecordBillingFailure_Guards(t *testing.T) {
 	}
 
 	t.Run("first failure is saved and read back", func(t *testing.T) {
-		id := s.sub(bfRow{id: "sub_rec_first", nextBilling: due})
+		id := s.sub(bfRow{id: "sub_rec_first", periodEnd: due})
 		if !s.record(id, write(due, 0)) {
 			t.Fatal("a first failure on due work was not written")
 		}
@@ -60,7 +60,7 @@ func TestRecordBillingFailure_Guards(t *testing.T) {
 	})
 
 	t.Run("due instant moved", func(t *testing.T) {
-		id := s.sub(bfRow{id: "sub_rec_moved", nextBilling: due})
+		id := s.sub(bfRow{id: "sub_rec_moved", periodEnd: due})
 		before := s.rawRecord(id)
 		// The attempt read the previous close; another writer has billed it.
 		if s.record(id, write(due.Add(-30*24*time.Hour), 0)) {
@@ -72,7 +72,7 @@ func TestRecordBillingFailure_Guards(t *testing.T) {
 	})
 
 	t.Run("two writers, same attempt", func(t *testing.T) {
-		id := s.sub(bfRow{id: "sub_rec_race", nextBilling: due})
+		id := s.sub(bfRow{id: "sub_rec_race", periodEnd: due})
 		var wg sync.WaitGroup
 		start := make(chan struct{})
 		wrote := make([]bool, 2)
@@ -97,7 +97,7 @@ func TestRecordBillingFailure_Guards(t *testing.T) {
 	})
 
 	t.Run("observed count must match", func(t *testing.T) {
-		id := s.sub(bfRow{id: "sub_rec_count", nextBilling: due, failedFor: &due, count: 3, nextAttempt: &next})
+		id := s.sub(bfRow{id: "sub_rec_count", periodEnd: due, failedFor: &due, count: 3, nextAttempt: &next})
 		if s.record(id, write(due, 2)) {
 			t.Fatal("a write that observed 2 landed on a row holding 3")
 		}
@@ -110,7 +110,7 @@ func TestRecordBillingFailure_Guards(t *testing.T) {
 	})
 
 	t.Run("canceled", func(t *testing.T) {
-		id := s.sub(bfRow{id: "sub_rec_canceled", status: "canceled", nextBilling: due})
+		id := s.sub(bfRow{id: "sub_rec_canceled", status: "canceled", periodEnd: due})
 		if s.record(id, write(due, 0)) {
 			t.Fatal("a failure was written on a canceled subscription")
 		}
@@ -118,7 +118,7 @@ func TestRecordBillingFailure_Guards(t *testing.T) {
 
 	t.Run("stale columns under a new due instant restart at 1", func(t *testing.T) {
 		stale := due.Add(-30 * 24 * time.Hour)
-		id := s.sub(bfRow{id: "sub_rec_stale", nextBilling: due, failedFor: &stale, count: 5})
+		id := s.sub(bfRow{id: "sub_rec_stale", periodEnd: due, failedFor: &stale, count: 5})
 		if s.get(id).BillingFailure != nil {
 			t.Fatal("seed: the stale record reads as live")
 		}
@@ -131,7 +131,7 @@ func TestRecordBillingFailure_Guards(t *testing.T) {
 	})
 
 	t.Run("no next attempt parks", func(t *testing.T) {
-		id := s.sub(bfRow{id: "sub_rec_park", nextBilling: due, failedFor: &due, count: 7, nextAttempt: &next})
+		id := s.sub(bfRow{id: "sub_rec_park", periodEnd: due, failedFor: &due, count: 7, nextAttempt: &next})
 		w := write(due, 7)
 		w.NextAttemptAt = nil
 		if !s.record(id, w) {
@@ -162,7 +162,7 @@ func TestDueInstantWriters_VoidOrKeepTheRecord(t *testing.T) {
 	closeTo := func(id string, start, end time.Time) error {
 		sub := s.get(id)
 		return s.store.WithTenantTx(s.ctx, s.tenantID, func(tx *sql.Tx) error {
-			return s.store.ClosePeriodTx(s.ctx, tx, id, subscription.SnapshotOf(sub), start, end, end)
+			return s.store.ClosePeriodTx(s.ctx, tx, id, subscription.SnapshotOf(sub), start, end)
 		})
 	}
 
@@ -173,17 +173,17 @@ func TestDueInstantWriters_VoidOrKeepTheRecord(t *testing.T) {
 		wantLive bool
 	}{
 		// --- void: the due instant moves ---
-		{"ClosePeriodTx advancing the period", parked(bfRow{nextBilling: due}, due), func(id string) error {
+		{"ClosePeriodTx advancing the period", parked(bfRow{periodEnd: due}, due), func(id string) error {
 			return closeTo(id, due, due.Add(30*day))
 		}, false},
 		// --- void: the row leaves active; the columns stay as evidence ---
-		{"CancelTx", parked(bfRow{nextBilling: due}, due), func(id string) error {
+		{"CancelTx", parked(bfRow{periodEnd: due}, due), func(id string) error {
 			_, err := subscriptiontest.Cancel(s.ctx, s.store, s.tenantID, id)
 			return err
 		}, false},
 
 		// --- keep: the same work is still due ---
-		{"ClosePeriodTx re-stamping the same period", parked(bfRow{nextBilling: due}, due), func(id string) error {
+		{"ClosePeriodTx re-stamping the same period", parked(bfRow{periodEnd: due}, due), func(id string) error {
 			return closeTo(id, due.Add(-30*day), due)
 		}, true},
 	}
@@ -217,7 +217,7 @@ func TestClearBillingFailure(t *testing.T) {
 	const blank = "-|0|-|-|-"
 
 	t.Run("live parked record: cleared, hook sees it", func(t *testing.T) {
-		id := s.sub(bfRow{id: "sub_clr_live", nextBilling: due, failedFor: &due, count: 8})
+		id := s.sub(bfRow{id: "sub_clr_live", periodEnd: due, failedFor: &due, count: 8})
 		var seen domain.BillingFailure
 		cleared, err := s.store.ClearBillingFailure(s.ctx, s.tenantID, id, func(tx *sql.Tx, c domain.BillingFailure) error {
 			seen = c
@@ -243,7 +243,7 @@ func TestClearBillingFailure(t *testing.T) {
 	})
 
 	t.Run("hook fails: the record is not cleared", func(t *testing.T) {
-		id := s.sub(bfRow{id: "sub_clr_hook", nextBilling: due, failedFor: &due, count: 8})
+		id := s.sub(bfRow{id: "sub_clr_hook", periodEnd: due, failedFor: &due, count: 8})
 		before := s.rawRecord(id)
 		boom := errors.New("audit insert failed (test)")
 		_, err := s.store.ClearBillingFailure(s.ctx, s.tenantID, id, func(*sql.Tx, domain.BillingFailure) error { return boom })
@@ -256,9 +256,9 @@ func TestClearBillingFailure(t *testing.T) {
 	})
 
 	notFailing := []bfRow{
-		{id: "sub_clr_healthy", nextBilling: due},
-		{id: "sub_clr_stale", nextBilling: due, failedFor: ptr(due.Add(-30 * 24 * time.Hour)), count: 8},
-		{id: "sub_clr_canceled", status: "canceled", nextBilling: due, failedFor: &due, count: 8},
+		{id: "sub_clr_healthy", periodEnd: due},
+		{id: "sub_clr_stale", periodEnd: due, failedFor: ptr(due.Add(-30 * 24 * time.Hour)), count: 8},
+		{id: "sub_clr_canceled", status: "canceled", periodEnd: due, failedFor: &due, count: 8},
 	}
 	for _, r := range notFailing {
 		t.Run("no live record: "+r.id, func(t *testing.T) {
@@ -296,11 +296,11 @@ func TestList_BillingFailingFilter(t *testing.T) {
 	s := newBFSeed(t, "list")
 	due := s.now.Add(-48 * time.Hour)
 	next := s.now.Add(time.Hour)
-	s.sub(bfRow{id: "sub_ls_healthy", nextBilling: due})
-	s.sub(bfRow{id: "sub_ls_retrying", nextBilling: due, failedFor: &due, count: 2, nextAttempt: &next})
-	s.sub(bfRow{id: "sub_ls_parked", nextBilling: due, failedFor: &due, count: 8})
-	s.sub(bfRow{id: "sub_ls_stale", nextBilling: due, failedFor: ptr(due.Add(-30 * 24 * time.Hour)), count: 8})
-	s.sub(bfRow{id: "sub_ls_canceled", status: "canceled", nextBilling: due, failedFor: &due, count: 8})
+	s.sub(bfRow{id: "sub_ls_healthy", periodEnd: due})
+	s.sub(bfRow{id: "sub_ls_retrying", periodEnd: due, failedFor: &due, count: 2, nextAttempt: &next})
+	s.sub(bfRow{id: "sub_ls_parked", periodEnd: due, failedFor: &due, count: 8})
+	s.sub(bfRow{id: "sub_ls_stale", periodEnd: due, failedFor: ptr(due.Add(-30 * 24 * time.Hour)), count: 8})
+	s.sub(bfRow{id: "sub_ls_canceled", status: "canceled", periodEnd: due, failedFor: &due, count: 8})
 
 	subs, total, err := s.store.List(s.ctx, subscription.ListFilter{
 		TenantID: s.tenantID, Billing: subscription.ListBillingFailing, Sort: "display_name", SortDir: "asc",

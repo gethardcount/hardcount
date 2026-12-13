@@ -120,7 +120,7 @@ func (x *expiryEnv) subFor(t *testing.T, custID, code string, plan domain.Plan) 
 	if err != nil {
 		t.Fatalf("subscription %s: %v", code, err)
 	}
-	subscriptiontest.SetBillingCycle(t, x.ctx, x.db, x.tenantID, sub.ID, x.periodStart, x.periodEnd, x.periodEnd)
+	subscriptiontest.SetBillingCycle(t, x.ctx, x.db, x.tenantID, sub.ID, x.periodStart, x.periodEnd)
 	useEveryMonth(t, x.ctx, x.db, x.tenantID, custID, x.meterOf[plan.ID], start, envPeriodCents)
 	return sub
 }

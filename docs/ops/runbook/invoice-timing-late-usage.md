@@ -28,12 +28,12 @@ invoice ([how long that takes](../../api/timing-and-limits.md#when-invoices-are-
 ```bash
 SUB=<subscription id>
 curl -sS "$API/v1/subscriptions/$SUB" -H "Authorization: Bearer $KEY" \
-  | jq '{status, current_billing_period_end, next_billing_at, billing_failure}'
+  | jq '{status, current_billing_period_end, billing_failure}'
 # The setting in force is logged at boot, in nanoseconds (3600000000000 = 1 hour):
 #   {"msg":"invoice grace period","invoice_grace_period":3600000000000,...}
 ```
 
-The subscription is due once `next_billing_at` is at least
+The subscription is due once `current_billing_period_end` is at least
 `INVOICE_GRACE_PERIOD` in the past.
 `billing_failure` is set when an attempt to bill it failed.
 
@@ -48,8 +48,8 @@ The subscription is due once `next_billing_at` is at least
   subscription. `retry-billing` refuses a subscription whose billing is not
   failing, so it cannot close a healthy one early.
 
-**Verify:** the check above shows `next_billing_at` in the next period, and
-the invoice exists, dated at the period end.
+**Verify:** the check above shows `current_billing_period_end` in the next
+period, and the invoice exists, dated at the end of the period it bills.
 
 ## Usage is missing from a built invoice
 

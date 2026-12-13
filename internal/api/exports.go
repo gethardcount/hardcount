@@ -511,7 +511,6 @@ func (h *exportsHandler) exportSubscriptions(w http.ResponseWriter, r *http.Requ
 		"status",
 		"started_at", "canceled_at",
 		"current_billing_period_start", "current_billing_period_end",
-		"next_billing_at",
 		"plan_id",
 		"created_at",
 	}); err != nil {
@@ -526,7 +525,6 @@ func (h *exportsHandler) exportSubscriptions(w http.ResponseWriter, r *http.Requ
 			timePtrCSV(sub.StartedAt), timePtrCSV(sub.CanceledAt),
 			timePtrCSV(sub.CurrentBillingPeriodStart),
 			timePtrCSV(sub.CurrentBillingPeriodEnd),
-			timePtrCSV(sub.NextBillingAt),
 			sub.PlanID,
 			sub.CreatedAt.UTC().Format(time.RFC3339),
 		}); err != nil {

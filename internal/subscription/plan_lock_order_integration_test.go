@@ -152,7 +152,6 @@ func TestPlanLock_CreateWaitsForAPlanWriter(t *testing.T) {
 			StartedAt:                 &lockOrderPS,
 			CurrentBillingPeriodStart: &lockOrderPS,
 			CurrentBillingPeriodEnd:   &lockOrderPE,
-			NextBillingAt:             &lockOrderPE,
 			PlanID:                    hi.ID,
 		})
 		done <- err

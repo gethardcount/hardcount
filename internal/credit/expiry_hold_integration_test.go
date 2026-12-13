@@ -62,18 +62,18 @@ func seedSub(t *testing.T, db *postgres.DB, ctx context.Context, tenantID, custo
 		planID, tenantID)
 	bypassExec(t, db, ctx, `INSERT INTO subscriptions (
 			id, tenant_id, code, display_name, customer_id, plan_id, status,
-			current_billing_period_start, current_billing_period_end, next_billing_at,
+			current_billing_period_start, current_billing_period_end,
 			livemode)
-		VALUES ($1, $2, $1, $1, $3, $4, $5, $6, $7, $7, false)`,
+		VALUES ($1, $2, $1, $1, $3, $4, $5, $6, $7, false)`,
 		id, tenantID, customerID, planID, status, next.AddDate(0, -1, 0), next)
 	return id
 }
 
-// setNextBilling moves a subscription's due instant, as a successful close
+// setPeriodEnd moves a subscription's due instant, as a successful close
 // does when it advances the period.
-func setNextBilling(t *testing.T, db *postgres.DB, ctx context.Context, subID string, next time.Time) {
+func setPeriodEnd(t *testing.T, db *postgres.DB, ctx context.Context, subID string, end time.Time) {
 	t.Helper()
-	bypassExec(t, db, ctx, `UPDATE subscriptions SET current_billing_period_end = $1, next_billing_at = $1 WHERE id = $2`, next, subID)
+	bypassExec(t, db, ctx, `UPDATE subscriptions SET current_billing_period_end = $1 WHERE id = $2`, end, subID)
 }
 
 // recordFailure saves a counted billing failure on the close due at due, with
@@ -161,7 +161,7 @@ func TestExpireCredits_HoldsAGrantWhileAFailedCloseIsOwed(t *testing.T) {
 
 	// The retry succeeds: the close moves the due instant past the expiry,
 	// and no invoice is left owed.
-	setNextBilling(t, db, ctx, active, now.Add(30*24*time.Hour))
+	setPeriodEnd(t, db, ctx, active, now.Add(30*24*time.Hour))
 	expireAll(t, ctx, svc)
 	if sum, entries, total := customerLedgerFacts(t, db, ctx, cust.ID); sum != 0 || entries != 1 || total != 5000 {
 		t.Fatalf("active customer after the close: sum=%d expiry entries=%d total=%d, want 0/1/5000", sum, entries, total)
@@ -334,7 +334,7 @@ func TestExpireCredits_HoldsAGrantExpiringAtTheDueInstant(t *testing.T) {
 		t.Fatalf("grant consumed=%d after the sweep, want 0: the close due at its expires_at still draws on it", got)
 	}
 
-	setNextBilling(t, db, ctx, sub, now.Add(30*24*time.Hour))
+	setPeriodEnd(t, db, ctx, sub, now.Add(30*24*time.Hour))
 	expireAll(t, ctx, svc)
 	if sum, entries, total := customerLedgerFacts(t, db, ctx, cust.ID); sum != 0 || entries != 1 || total != 5000 {
 		t.Fatalf("after the close: sum=%d expiry entries=%d total=%d, want 0/1/5000", sum, entries, total)

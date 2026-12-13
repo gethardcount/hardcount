@@ -215,7 +215,6 @@ func TestCancel_OnlyNetNegativeUsage_NoInvoice_StillRecorded(t *testing.T) {
 		PlanID:                    "pln_neg",
 		CurrentBillingPeriodStart: &periodStart,
 		CurrentBillingPeriodEnd:   &periodEnd,
-		NextBillingAt:             &periodEnd,
 	}
 	pricing := &mockPricing{
 		plans: map[string]domain.Plan{

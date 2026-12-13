@@ -53,7 +53,7 @@ func timeLiveRead(t *testing.T, events int) {
 
 	periodStart := time.Now().UTC().Truncate(time.Hour).Add(-29 * 24 * time.Hour)
 	periodEnd := periodStart.Add(30 * 24 * time.Hour)
-	lf.exec(t, `UPDATE subscriptions SET current_billing_period_start = $1, current_billing_period_end = $2, next_billing_at = $2 WHERE id = $3`,
+	lf.exec(t, `UPDATE subscriptions SET current_billing_period_start = $1, current_billing_period_end = $2 WHERE id = $3`,
 		periodStart, periodEnd, lf.subID)
 	lf.exec(t, `UPDATE billing_intervals SET starts_at = $1 WHERE subscription_id = $2`, periodStart, lf.subID)
 

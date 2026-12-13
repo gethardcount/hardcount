@@ -539,7 +539,7 @@ func TestPeriodClose_PricesAgainAfterAFromNowWriteCommits(t *testing.T) {
 			}}
 			subs := &mockSubs{subs: map[string]domain.Subscription{"sub_1": {
 				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1", PlanID: "pln_1", Status: domain.SubscriptionActive,
-				CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: &pe, NextBillingAt: &pe,
+				CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: &pe,
 			}}, cycleUpdated: map[string]bool{}}
 			invoices := &mockInvoices{}
 			e := wireBaseTax(NewEngine(subs, usage, pricing, invoices, nil, &mockSettings{}, nil, nil, clock.NewFake(pe.Add(time.Second))))

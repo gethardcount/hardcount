@@ -156,9 +156,9 @@ func (f *meteredFixture) insertSubscription(t *testing.T, ctx context.Context, c
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO subscriptions (
 			id, tenant_id, code, display_name, customer_id, plan_id, status,
-			started_at, current_billing_period_start, current_billing_period_end, next_billing_at,
+			started_at, current_billing_period_start, current_billing_period_end,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $7, $8, $8, $9, $9)
+		) VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $7, $8, $9, $9)
 	`, subID, f.tenantID, code, "Metered Sub", customerID, f.planID, f.cycleStart, f.cycleEnd, now)
 	if err != nil {
 		t.Fatalf("insert sub: %v", err)
@@ -253,11 +253,11 @@ func (a *failableSubAdapter) WithTenantTx(ctx context.Context, tenantID string, 
 	return err
 }
 
-func (a *failableSubAdapter) ClosePeriodTx(ctx context.Context, tx *sql.Tx, id string, expected subscription.PeriodSnapshot, start, end, next time.Time) error {
+func (a *failableSubAdapter) ClosePeriodTx(ctx context.Context, tx *sql.Tx, id string, expected subscription.PeriodSnapshot, start, end time.Time) error {
 	if a.closePeriodTxErr != nil {
 		return a.closePeriodTxErr
 	}
-	err := a.subStoreAdapter.ClosePeriodTx(ctx, tx, id, expected, start, end, next)
+	err := a.subStoreAdapter.ClosePeriodTx(ctx, tx, id, expected, start, end)
 	if errors.Is(err, subscription.ErrPeriodMoved) {
 		a.moved.Add(1)
 	}

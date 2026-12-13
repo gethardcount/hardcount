@@ -90,7 +90,7 @@ func TestCollect_CreditInAnotherCurrencyIsNotApplied(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create sub: %v", err)
 	}
-	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd)
+	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd)
 	usageStore := usage.NewPostgresStore(db)
 	if _, err := usage.NewService(usageStore).Ingest(ctx, tenantID, usage.IngestInput{
 		CustomerID: cust.ID, MeterID: meter.ID, Quantity: decimal.NewFromInt(4900), Timestamp: ptrTime(periodStart.AddDate(0, 0, 2)),

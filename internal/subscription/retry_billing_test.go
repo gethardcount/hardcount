@@ -107,7 +107,7 @@ func TestRetryBilling_AttemptErrorIsNotTheOperatorsError(t *testing.T) {
 	subID := seedFailingSub(t, store, tenantID)
 	past := time.Now().Add(-time.Hour)
 	sub := store.subs[subID]
-	sub.Status, sub.NextBillingAt = domain.SubscriptionActive, &past
+	sub.Status, sub.CurrentBillingPeriodEnd = domain.SubscriptionActive, &past
 	store.subs[subID] = sub
 	spy, biller := &retryAuditSpy{}, &dueBillerSpy{store: store, err: errors.New("deadlock detected")}
 	svc := NewService(store, nil)
@@ -130,7 +130,7 @@ func TestRetryBilling_AttemptErrorIsNotTheOperatorsError(t *testing.T) {
 	store.subs[subID] = func() domain.Subscription {
 		s := store.subs[subID]
 		future := time.Now().Add(24 * time.Hour)
-		s.NextBillingAt = &future
+		s.CurrentBillingPeriodEnd = &future
 		s.BillingFailure = &domain.BillingFailure{Attempts: 1, MaxAttempts: domain.MaxBillingAttempts}
 		return s
 	}()

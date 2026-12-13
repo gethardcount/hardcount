@@ -1025,11 +1025,13 @@ components:
           description: |
             End of the current period (exclusive): the start of the next
             one, at 00:00 on the first of a month in your account's billing
-            time zone. A subscription's first period runs from the day it
-            is created to the next first, and every period after it is a
-            calendar month. A period an earlier release opened may end on
-            another day; the one after it runs to the next first. On a
-            canceled subscription it keeps its last value.
+            time zone. The billing run builds the period's invoice once the
+            invoice grace after this time has passed. A subscription's first
+            period runs from the day it is created to the next first, and
+            every period after it is a calendar month. A period an earlier
+            release opened may end on another day; the one after it runs to
+            the next first. On a canceled subscription it keeps its last
+            value, and nothing is billed at that time.
         current_billing_period_display:
           type: string
           description: |
@@ -1037,15 +1039,6 @@ components:
             account's billing time zone, for example "Oct 1, 2026 – Oct 31,
             2026". Absent when the subscription has no current period, or when
             the time zone could not be read.
-        next_billing_at:
-          type: string
-          format: date-time
-          description: |
-            When the current period's invoice is due to be built: the end
-            of the current period. The billing run builds it once the
-            invoice grace after that time has passed. A canceled
-            subscription keeps its last value, and nothing is billed at
-            that time.
         billing_failure:
           $ref: "#/components/schemas/BillingFailure"
         created_at:
@@ -1068,7 +1061,6 @@ components:
         current_billing_period_start: "2026-10-01T00:00:00Z"
         current_billing_period_end: "2026-11-01T00:00:00Z"
         current_billing_period_display: "Oct 1, 2026 – Oct 31, 2026"
-        next_billing_at: "2026-11-01T00:00:00Z"
         created_at: "2026-10-01T09:12:44Z"
         updated_at: "2026-10-01T09:12:44Z"
 
@@ -4772,7 +4764,6 @@ components:
             started_at: "2026-10-01T00:00:00Z"
             current_billing_period_start: "2026-11-01T00:00:00Z"
             current_billing_period_end: "2026-12-01T00:00:00Z"
-            next_billing_at: "2026-12-01T00:00:00Z"
             created_at: "2026-10-01T00:00:00Z"
             updated_at: "2026-11-01T00:05:00Z"
         recent_invoices:
@@ -10127,7 +10118,6 @@ paths:
                     started_at: "2026-10-01T00:00:00Z"
                     current_billing_period_start: "2026-11-01T00:00:00Z"
                     current_billing_period_end: "2026-12-01T00:00:00Z"
-                    next_billing_at: "2026-12-01T00:00:00Z"
                     created_at: "2026-10-01T00:00:00Z"
                     updated_at: "2026-11-01T00:05:00Z"
                 recent_invoices:
@@ -14893,12 +14883,12 @@ paths:
           in: query
           description: |
             The order of the list. `created_at` (the default),
-            `next_billing_at`, `status` or `display_name` (or `name`). Any
-            other value is a 422 with `param: sort`. Ties
-            are broken by `id` in the same direction.
+            `current_billing_period_end`, `status` or `display_name` (or
+            `name`). Any other value is a 422 with `param: sort`. Ties are
+            broken by `id` in the same direction.
           schema:
             type: string
-            enum: [created_at, next_billing_at, status, display_name, name]
+            enum: [created_at, current_billing_period_end, status, display_name, name]
             default: created_at
         - name: dir
           in: query
@@ -14939,7 +14929,6 @@ paths:
                     current_billing_period_start: "2026-10-01T00:00:00Z"
                     current_billing_period_end: "2026-11-01T00:00:00Z"
                     current_billing_period_display: "Oct 1, 2026 – Oct 31, 2026"
-                    next_billing_at: "2026-11-01T00:00:00Z"
                     created_at: "2026-10-01T09:12:44Z"
                     updated_at: "2026-10-01T09:12:44Z"
                 total: 1
@@ -15054,7 +15043,6 @@ paths:
                   current_billing_period_start: "2026-11-01T00:00:00Z"
                   current_billing_period_end: "2026-12-01T00:00:00Z"
                   current_billing_period_display: "Nov 1, 2026 – Nov 30, 2026"
-                  next_billing_at: "2026-12-01T00:00:00Z"
                   created_at: "2026-10-01T09:12:44Z"
                   updated_at: "2026-11-01T01:42:10Z"
                 invoices_generated: 1
@@ -15144,7 +15132,6 @@ paths:
                 current_billing_period_start: "2026-10-01T00:00:00Z"
                 current_billing_period_end: "2026-11-01T00:00:00Z"
                 current_billing_period_display: "Oct 1, 2026 – Oct 31, 2026"
-                next_billing_at: "2026-11-01T00:00:00Z"
                 created_at: "2026-10-01T09:12:44Z"
                 updated_at: "2026-10-01T09:12:44Z"
         "401":
@@ -22478,7 +22465,7 @@ paths:
         Streams every subscription in the caller's mode, newest first,
         from one consistent snapshot. Columns: id, code, display_name, customer_id, status,
         started_at, canceled_at, current_billing_period_start,
-        current_billing_period_end, next_billing_at, plan_id (the
+        current_billing_period_end, plan_id (the
         subscription's plan), created_at.
 
         Audit row, `EXPORT_INCOMPLETE` marker and formula escaping work

@@ -31,7 +31,7 @@ func closeCycle(t *testing.T, f *meteredFixture, ctx context.Context) {
 	}
 	defer postgres.Rollback(tx)
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE subscriptions SET current_billing_period_end = $1, next_billing_at = $1 WHERE id = $2
+		UPDATE subscriptions SET current_billing_period_end = $1 WHERE id = $2
 	`, pastEnd, f.subID); err != nil {
 		t.Fatalf("rewind period: %v", err)
 	}
@@ -111,7 +111,7 @@ func TestPriceChange_EditThenClose(t *testing.T) {
 	}
 	defer postgres.Rollback(tx)
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE subscriptions SET current_billing_period_end = $1, next_billing_at = $1 WHERE id = $2
+		UPDATE subscriptions SET current_billing_period_end = $1 WHERE id = $2
 	`, newEnd, f.subID); err != nil {
 		t.Fatalf("end the period just after the edit: %v", err)
 	}

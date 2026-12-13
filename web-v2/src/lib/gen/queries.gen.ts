@@ -12628,7 +12628,7 @@ export const getExportSubscriptionsCsvUrl = (params?: ExportSubscriptionsCsvPara
  * Streams every subscription in the caller's mode, newest first,
  * from one consistent snapshot. Columns: id, code, display_name, customer_id, status,
  * started_at, canceled_at, current_billing_period_start,
- * current_billing_period_end, next_billing_at, plan_id (the
+ * current_billing_period_end, plan_id (the
  * subscription's plan), created_at.
  *
  * Audit row, `EXPORT_INCOMPLETE` marker and formula escaping work

@@ -369,7 +369,7 @@ func newManySubsCancelRig(t *testing.T, db *postgres.DB, name string, n int, tax
 		if err != nil {
 			t.Fatalf("create subscription %d: %v", i, err)
 		}
-		subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd, periodEnd)
+		subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd)
 		if _, err := usage.NewService(usageStore).Ingest(ctx, tenantID, usage.IngestInput{
 			CustomerID: cust.ID, MeterID: meter.ID, Quantity: decimal.NewFromInt(manySubsFinalCents), Timestamp: &usageAt,
 		}); err != nil {

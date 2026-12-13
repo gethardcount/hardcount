@@ -49,7 +49,7 @@ func threePeriodsDue(wait func(read int) time.Duration) (*Engine, *slowReads, *m
 	e, subs, _, _, invoices := setupEngine()
 	sub := subs.subs["sub_1"]
 	start, end := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
-	sub.CurrentBillingPeriodStart, sub.CurrentBillingPeriodEnd, sub.NextBillingAt = &start, &end, &end
+	sub.CurrentBillingPeriodStart, sub.CurrentBillingPeriodEnd = &start, &end
 	subs.subs["sub_1"] = sub
 	slow := &slowReads{mockSubs: subs, wait: wait}
 	e.subs, e.clock = slow, clock.NewFake(time.Date(2026, 4, 2, 0, 0, 0, 0, time.UTC))

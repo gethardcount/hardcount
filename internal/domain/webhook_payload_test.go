@@ -148,7 +148,6 @@ func goldenSubscription() Subscription {
 		CurrentBillingPeriodStart:   at(0),
 		CurrentBillingPeriodEnd:     at(31 * 24 * time.Hour),
 		CurrentBillingPeriodDisplay: "read-time only",
-		NextBillingAt:               at(31 * 24 * time.Hour),
 		CreatedAt:                   goldenAt.Add(-30 * 24 * time.Hour),
 		UpdatedAt:                   goldenAt,
 	}

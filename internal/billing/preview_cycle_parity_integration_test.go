@@ -89,7 +89,6 @@ func previewParityScenarios() []previewParityScenario {
 					StartedAt:                 &start,
 					CurrentBillingPeriodStart: &start,
 					CurrentBillingPeriodEnd:   &parityPE,
-					NextBillingAt:             &parityPE,
 					PlanID:                    p.ID,
 				})
 				if err != nil {

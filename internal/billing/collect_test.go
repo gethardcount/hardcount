@@ -317,7 +317,6 @@ func (c *ctxProbeCharger) ChargeInvoice(ctx context.Context, _ string, inv domai
 func TestCycleClose_CollectsAtThePeriodBoundary(t *testing.T) {
 	periodStart := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
 	periodEnd := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
-	nextBilling := periodEnd
 	subs := &mockSubs{
 		subs: map[string]domain.Subscription{
 			"sub_1": {
@@ -325,7 +324,6 @@ func TestCycleClose_CollectsAtThePeriodBoundary(t *testing.T) {
 				PlanID:                    "pln_1",
 				Status:                    domain.SubscriptionActive,
 				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
-				NextBillingAt: &nextBilling,
 			},
 		},
 		cycleUpdated: make(map[string]bool),

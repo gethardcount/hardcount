@@ -233,8 +233,8 @@ type SubscriptionReader interface {
 	//     it is parked (out of attempts) or its next attempt is after now
 	//     (ADR-119);
 	//   - dueBy: now less the invoice grace (INVOICE_GRACE_PERIOD, ADR-120);
-	//     a subscription is due once its next_billing_at (its period end) is
-	//     at or before dueBy, the same instant billSubscription checks.
+	//     a subscription is due once its period end is at or before dueBy,
+	//     the same instant billSubscription checks.
 	GetDueBilling(ctx context.Context, now, dueBy time.Time, exclude []string, limit int) ([]domain.Subscription, error)
 	// GetDueBillingForTenant is GetDueBilling for one tenant, for the
 	// operator's run (POST /v1/billing/run). It runs under the tenant's RLS
@@ -257,10 +257,10 @@ type SubscriptionReader interface {
 	// back before any invoice exists.
 	WithTenantTx(ctx context.Context, tenantID string, fn func(tx *sql.Tx) error) error
 	// ClosePeriodTx is THE period writer: one UPDATE that row-locks the
-	// subscription and proves `expected` (status, period start,
-	// next_billing_at), then re-stamps the period. subscription.ErrPeriodMoved
+	// subscription and proves `expected` (status, period start, period end),
+	// then re-stamps the period. subscription.ErrPeriodMoved
 	// when the snapshot is stale — the caller wrote nothing.
-	ClosePeriodTx(ctx context.Context, tx *sql.Tx, id string, expected subscription.PeriodSnapshot, periodStart, periodEnd, nextBillingAt time.Time) error
+	ClosePeriodTx(ctx context.Context, tx *sql.Tx, id string, expected subscription.PeriodSnapshot, periodStart, periodEnd time.Time) error
 }
 
 // UsageAggregator reads a customer's usage over [from, to): a window of a
@@ -698,7 +698,7 @@ func (e *Engine) commitPeriodClose(ctx context.Context, sub domain.Subscription,
 	inv domain.Invoice, lines []domain.InvoiceLineItem, belowZero netNegativeUsage) (domain.Invoice, error) {
 	var out domain.Invoice
 	err := e.subs.WithTenantTx(ctx, sub.TenantID, func(tx *sql.Tx) error {
-		if err := e.subs.ClosePeriodTx(ctx, tx, sub.ID, expected, nextStart, nextEnd, nextEnd); err != nil {
+		if err := e.subs.ClosePeriodTx(ctx, tx, sub.ID, expected, nextStart, nextEnd); err != nil {
 			return err
 		}
 		if err := e.proveFromNowTx(ctx, tx, sub, fromNow); err != nil {
@@ -901,7 +901,7 @@ func (e *Engine) drainDue(ctx context.Context, batchSize int, fetch dueFetch, on
 			// Bind this row's one instant on rowCtx (see the clock package's
 			// doc). The run's ctx carries none, so each row reads the server's
 			// clock once, and every write of the row that reads ctx's instant
-			// uses it. The period close itself is dated at next_billing_at
+			// uses it. The period close itself is dated at the period end
 			// (billOnePeriod), and a charge's result when it arrives
 			// (clock.AtArrival).
 			rowCtx := clock.EnsureEffectiveNow(ctx, e.clock)
@@ -1057,17 +1057,17 @@ func (e *Engine) runCycle(ctx context.Context, batchSize int, onPage func(), lim
 // maxPeriodsPerSubPerCall caps how many periods billSubscription
 // will generate for a single sub in one call. The cap is a safety
 // guard against a billOnePeriod bug that fails to advance
-// next_billing_at — without it the period loop would spin forever.
+// the period — without it the period loop would spin forever.
 //
 // 10000 covers any realistic catch-up after downtime: 833 years of
 // monthly billing, 27 years of daily.
 const maxPeriodsPerSubPerCall = 10000
 
 // billSubscription bills sub's ended periods, one billOnePeriod call per
-// period, until next_billing_at is no longer due. A sub usually needs one
+// period, until its period end is no longer due. A sub usually needs one
 // call; after downtime it bills every missed period here.
 //
-// next_billing_at is due once grace has passed after it, at the instant
+// A period end is due once grace has passed after it, at the instant
 // bound on ctx (a run's row or a request). grace is
 // the run's invoice grace (ADR-120; 0 for the operator's one-subscription
 // close). So after downtime the older periods bill at once, and the newest
@@ -1155,10 +1155,10 @@ func (e *Engine) billNextPeriod(ctx context.Context, sub domain.Subscription, gr
 	}
 
 	// No-progress guard: the pass before returned cleanly and did not advance
-	// next_billing_at, as billOnePeriod does for a subscription it skips (not
+	// the period end, as billOnePeriod does for a subscription it skips (not
 	// active, or similar). The next one would do the same forever, so stop here
 	// instead of looping until the per-sub cap.
-	if closed != nil && (sub.NextBillingAt == nil || !sub.NextBillingAt.After(*closed)) {
+	if closed != nil && (sub.CurrentBillingPeriodEnd == nil || !sub.CurrentBillingPeriodEnd.After(*closed)) {
 		return periodPass{done: true}, nil
 	}
 
@@ -1171,12 +1171,12 @@ func (e *Engine) billNextPeriod(ctx context.Context, sub domain.Subscription, gr
 		return pass, errBillingGated
 	}
 
-	// Stop when sub is caught up: next_billing_at is unset, or later than the
+	// Stop when sub is caught up: its period end is unset, or later than the
 	// instant bound on ctx less the run's invoice grace (ADR-120). This decides
-	// only whether the period is due; the period close itself is dated at
-	// next_billing_at (billOnePeriod).
+	// only whether the period is due; the period close itself is dated at the
+	// period end (billOnePeriod).
 	dueBy := e.clock.Now(ctx).Add(-grace)
-	if sub.NextBillingAt == nil || sub.NextBillingAt.After(dueBy) {
+	if sub.CurrentBillingPeriodEnd == nil || sub.CurrentBillingPeriodEnd.After(dueBy) {
 		return periodPass{done: true}, nil
 	}
 
@@ -1190,7 +1190,7 @@ func (e *Engine) billNextPeriod(ctx context.Context, sub domain.Subscription, gr
 	if err != nil {
 		return pass, err
 	}
-	return periodPass{invoiced: invoiced, closed: sub.NextBillingAt}, nil
+	return periodPass{invoiced: invoiced, closed: sub.CurrentBillingPeriodEnd}, nil
 }
 
 // usageLineDescription labels a usage line "meter name (labels)", from the
@@ -1335,13 +1335,13 @@ func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, pe
 }
 
 // billOnePeriod generates an invoice for ONE billing period of a
-// subscription, advancing next_billing_at by one cycle. billSubscription
+// subscription, advancing its period by one cycle. billSubscription
 // loops it until the sub catches up to the instant its caller bound
 // (ADR-028).
 //
 // Returns (true, nil) if an invoice was created, (false, nil) if
 // skipped (e.g. status not active). The bool here means "invoice
-// generated", NOT "next_billing_at advanced". The wrapper distinguishes
+// generated", NOT "period advanced". The wrapper distinguishes
 // via fresh sub-state reads.
 func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bool, error) {
 	live, err := postgres.Livemode(ctx)
@@ -1367,11 +1367,9 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 		return false, refuse(refusalNoPeriod, fmt.Errorf("subscription has no billing period set"))
 	}
 
-	// Date this period close at now = sub.NextBillingAt, the period's
-	// boundary, however late it runs. The one caller, billSubscription,
-	// returns before calling this when it is nil, so a nil here is a fault.
+	// Date this period close at now = the period end, however late it runs.
 	//
-	// Dated at the boundary:
+	// Dated at the period end:
 	//   - IssuedAt, CreatedAt and DueAt, so a call that bills several ended
 	//     periods gives each invoice its own period's dates;
 	//   - the credits applied, and PaidAt of an invoice that owes nothing
@@ -1380,15 +1378,11 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	// A scheduled run comes at least the invoice grace after the boundary
 	// (ADR-120), and a catch-up after downtime can come periods later, so the
 	// run's own time would date invoices after their period's end.
-	if sub.NextBillingAt == nil {
-		return false, fmt.Errorf("bill a period of subscription %s: it has no next_billing_at", sub.ID)
-	}
-	now := *sub.NextBillingAt
-
 	periodStart := *sub.CurrentBillingPeriodStart
 	periodEnd := *sub.CurrentBillingPeriodEnd
+	now := periodEnd
 
-	// Take the PeriodSnapshot (period start, next_billing_at, status) that
+	// Take the PeriodSnapshot (period start, period end, status) that
 	// commitPeriodClose's first statement must still match (ADR-115). If a
 	// cancel or another period close commits after sub was read, that
 	// statement answers ErrPeriodMoved and nothing is written.

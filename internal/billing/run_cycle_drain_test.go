@@ -19,14 +19,13 @@ import (
 // from blocking healthy ones.
 
 // failingDueSub is due a month before dueSubFixture's subs, so it sorts first,
-// and has no billing period, so billOnePeriod refuses it on every attempt and
-// it stays due.
+// and has no period start, so billOnePeriod refuses it on every attempt and it
+// stays due.
 func failingDueSub(id string) domain.Subscription {
 	sub := dueSubFixture(id)
-	nba := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
-	sub.NextBillingAt = &nba
+	end := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	sub.CurrentBillingPeriodStart = nil
-	sub.CurrentBillingPeriodEnd = nil
+	sub.CurrentBillingPeriodEnd = &end
 	return sub
 }
 
