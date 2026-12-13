@@ -503,7 +503,7 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 	hasTokens := u != nil && (u.PromptTokens > 0 || u.CompletionTokens > 0)
 	if strings.EqualFold(strings.TrimSpace(p.Status), "failure") {
 		if hasTokens || p.ResponseCost > 0 {
-			p.countSkippedWithTokens(skipLabelFailure, u, "Hardcount does not bill a failed call, such as a stream cut off part-way")
+			p.countSkippedWithTokens(string(SkipFailure), u, "litellm: skipped a failed call that carries tokens or a cost; Hardcount bills no failed call (hardcount_litellm_skipped_with_tokens_total)")
 		}
 		return Mapping{Skip: SkipFailure}, nil
 	}
@@ -512,7 +512,7 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 	}
 	if label, skip := p.skipLabel(); skip {
 		if hasTokens {
-			p.countSkippedWithTokens(label, u, "Hardcount does not bill this call type")
+			p.countSkippedWithTokens(label, u, "litellm: skipped a record that carries tokens; Hardcount does not bill this call type (hardcount_litellm_skipped_with_tokens_total)")
 		}
 		return Mapping{Skip: SkipNotTokenBearing}, nil
 	}
@@ -691,21 +691,17 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 	}, nil
 }
 
-// skipLabelFailure is the call_type label under which a failed call that
-// carries tokens or a cost is counted in skippedWithTokens.
-const skipLabelFailure = "failure"
-
-// countSkippedWithTokens counts a skipped record that carries tokens or a
-// cost in hardcount_litellm_skipped_with_tokens_total and logs a WARN, so
+// countSkippedWithTokens adds one to hardcount_litellm_skipped_with_tokens_total
+// under label and logs msg as a WARN with the call's tokens and cost, so
 // usage Hardcount does not bill is seen. label must come from a bounded set:
-// a skip-list key, the Live label or skipLabelFailure.
-func (p *StandardLoggingPayload) countSkippedWithTokens(label string, u *Usage, why string) {
+// a skip-list key, the Vertex AI Live label from skipLabel, or "failure".
+func (p *StandardLoggingPayload) countSkippedWithTokens(label string, u *Usage, msg string) {
 	skippedWithTokens.WithLabelValues(label).Inc()
 	var prompt, completion int64
-	if u != nil {
+	if u != nil { // nil for a failed call that carries a cost and no tokens
 		prompt, completion = u.PromptTokens, u.CompletionTokens
 	}
-	slog.Warn("litellm: skipped a record that carries tokens; "+why+" (hardcount_litellm_skipped_with_tokens_total)",
+	slog.Warn(msg,
 		"call_type", p.CallType, "route", p.route(), "model", p.Model,
 		"prompt_tokens", prompt, "completion_tokens", completion, "response_cost", p.ResponseCost, "litellm_id", p.ID)
 }

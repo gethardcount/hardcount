@@ -81,8 +81,8 @@ type StandardLoggingPayload struct {
 	TotalTokens      int64 `json:"total_tokens,omitempty"`
 
 	// Status is "success" or "failure". LiteLLM sends a failed call (a 429,
-	// a 5xx, a timeout) to the same callback. MapPayload skips a failure
-	// whatever token counts it carries: the provider charged nothing.
+	// a 5xx, a timeout) to the same callback. MapPayload skips every failure;
+	// one that carries tokens or a cost is counted as skipped with tokens.
 	Status string `json:"status,omitempty"`
 
 	// CacheHit is true when LiteLLM answered from its own response cache

@@ -292,7 +292,7 @@ func TestMapPayload_CacheHitSkipped(t *testing.T) {
 // bills 2 events; move it after the user check → ErrMissingUser; drop the
 // count → the counter does not move.
 func TestMapPayload_FailureSkipped(t *testing.T) {
-	counter := func() float64 { return promtest.ToFloat64(skippedWithTokens.WithLabelValues(skipLabelFailure)) }
+	counter := func() float64 { return promtest.ToFloat64(skippedWithTokens.WithLabelValues(string(SkipFailure))) }
 	p := mockAnthropicRecord(t, "failure")
 	if p.Status != "failure" {
 		t.Fatalf("fixture status = %q", p.Status)
