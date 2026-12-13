@@ -526,18 +526,6 @@ type Invoice struct {
 // (invoice.Service.WithdrawAbandonedTopups).
 const CustomerTopupAbandonAfter = 2 * time.Hour
 
-// ItemChangeType names the kind of an item change an earlier release
-// recorded in a proration_failed audit row (change_type in its metadata).
-// A subscription's activity reads it to describe that row.
-type ItemChangeType string
-
-const (
-	ItemChangeTypePlan     ItemChangeType = "plan"
-	ItemChangeTypeQuantity ItemChangeType = "quantity"
-	ItemChangeTypeAdd      ItemChangeType = "add"
-	ItemChangeTypeRemove   ItemChangeType = "remove"
-)
-
 // InvoiceLineItemType is what a line bills: usage, an add-on, or a base fee.
 // The engine writes no base-fee line now: earlier releases' invoices carry
 // them, and an operator may add one to a one-off invoice.

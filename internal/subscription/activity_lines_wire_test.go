@@ -14,20 +14,17 @@ import (
 )
 
 // TestActivityLines_SubscriptionWire asserts the subscription timeline's rows
-// as the dashboard receives them (ADR-128, the activity line standard's PR 4):
-// a `line` on every row, keyed by its audit row, with the actor from that row;
-// and description / detail / detail_timestamp / error / status filled from it.
-// Each case is one line the standard words, or one fix it names: B5 (an
-// applied scheduled plan change has a status the dashboard does not know), B9
-// (raw cents on spend thresholds) and B10 (a raw Go error on a failed
-// proration).
+// as the dashboard receives them (ADR-128): a `line` on every row, keyed by
+// its audit row, with the actor from that row; and description / detail /
+// detail_timestamp / error / status filled from it. Rows only an earlier
+// release wrote read as one line, and the facts they carry, such as a raw Go
+// error or a time, stay in the audit entry.
 func TestActivityLines_SubscriptionWire(t *testing.T) {
 	tenantID := "t1"
 	store := newMemStore()
 	subID := seedSub(t, store, tenantID, "cus_1", "plan_a")
 
 	base := time.Date(2026, 10, 19, 5, 3, 0, 0, time.UTC)
-	periodEnd := time.Date(2026, 11, 19, 5, 3, 0, 0, time.UTC)
 
 	type row struct {
 		id, action, actorType, actorName string
@@ -37,38 +34,17 @@ func TestActivityLines_SubscriptionWire(t *testing.T) {
 	// and reversed below.
 	rows := []row{
 		{"aud_created", domain.AuditActionCreate, "api_key", "billing-sync", map[string]any{"customer_id": "cus_1"}},
-		{"aud_thresholds", domain.AuditActionUpdate, "api_key", "billing-sync", map[string]any{
-			"action": "billing_thresholds_set", "amount_gte": float64(50000), "item_threshold_count": float64(2), "currency": "USD"}},
+		{"aud_retried", domain.AuditActionUpdate, "user", "alice@example.com", map[string]any{
+			"action": domain.SubAuditBillingRetried, "attempts_before": float64(2)}},
 		{"aud_cancel_sched", domain.AuditActionUpdate, "user", "alice@example.com", map[string]any{
-			"action": "cancel_scheduled", "cancel_at_period_end": true,
-			"cancel_effective_at": periodEnd.Format(time.RFC3339)}},
-		// Only earlier releases, which could pause collection, wrote the
-		// next two rows.
-		{"aud_paused", domain.AuditActionUpdate, "system", "", map[string]any{
-			"action": "collection_paused", "triggered_by": "dunning", "behavior": "keep_as_draft"}},
-		{"aud_resumed", domain.AuditActionUpdate, "system", "", map[string]any{
-			"action": "collection_resumed", "triggered_by": "schedule"}},
-		{"aud_qty", "subscription.item_updated", "user", "alice@example.com", map[string]any{
-			"action": "item_quantity_changed", "plan_id": "plan_a", "old_quantity": float64(3), "quantity": float64(5)}},
-		{"aud_plan_scheduled", "subscription.item_updated", "user", "alice@example.com", map[string]any{
-			"action": "item_plan_changed", "immediate": false, "old_plan_id": "plan_a", "new_plan_id": "plan_b",
-			"effective_at": periodEnd.Format(time.RFC3339)}},
-		{"aud_plan_applied", "subscription.pending_change_applied", "system", "", map[string]any{
-			"old_plan_id": "plan_a", "new_plan_id": "plan_b"}},
+			"action": "cancel_scheduled", "cancel_at_period_end": true, "cancel_effective_at": "2026-11-19T05:03:00Z"}},
 		{"aud_proration_failed", "subscription.proration_failed", "user", "alice@example.com", map[string]any{
 			"change_type": "add", "plan_id": "plan_b", "error": "pq: deadlock detected in proration insert"}},
-		{"aud_crossed", "subscription.threshold_crossed", "system", "", map[string]any{
-			"invoice_id": "hc_inv_1", "invoice_number": "HC-000123", "amount_cents": float64(5000), "currency": "USD"}},
-		{"aud_below_zero", "subscription.net_negative_usage", "system", "", map[string]any{
+		{"aud_below_zero", domain.AuditActionSubscriptionNetNegativeUsage, "system", "", map[string]any{
 			"meters": []any{map[string]any{"meter_id": "mtr_1", "event_name": "api_calls", "meter_name": "API calls", "quantity": "-120"}}}},
 		{"aud_canceled", domain.AuditActionCancel, "system", "", map[string]any{
 			"canceled_by": "schedule"}},
-		{"aud_item_added", domain.AuditActionUpdate, "user", "alice@example.com", map[string]any{
-			"action": "item_added", "plan_id": "plan_b", "quantity": float64(3), "proration_type": "invoice",
-			"proration_amount_cents": float64(1800), "currency": "USD", "proration_invoice_id": "hc_inv_gone"}},
 		{"aud_unknown", "subscription.some_future_action", "system", "", map[string]any{}},
-		{"aud_cancel_cleared", domain.AuditActionUpdate, "user", "alice@example.com", map[string]any{
-			"action": "cancel_cleared"}},
 	}
 	entries := make([]domain.AuditEntry, 0, len(rows))
 	for i := len(rows) - 1; i >= 0; i-- {
@@ -110,27 +86,15 @@ func TestActivityLines_SubscriptionWire(t *testing.T) {
 		actor                                    string // kind/name
 	}
 	cases := map[string]want{
-		"aud_created":    {title: "Subscription created", status: "neutral", actor: "api_key/billing-sync"},
-		"aud_thresholds": {title: "Spend thresholds set", status: "neutral", detail: "$500.00 usage total · 2 item thresholds", actor: "api_key/billing-sync"},
-		"aud_cancel_sched": {title: "Cancellation scheduled", status: "neutral", detail: "At the end of its period",
-			detailTS: periodEnd.Format(time.RFC3339), actor: "person/alice@example.com"},
-		"aud_paused":  {title: "Collection paused", status: "neutral", actor: "automatic/"},
-		"aud_resumed": {title: "Collection resumed", status: "neutral", actor: "automatic/"},
-		"aud_qty":     {title: "Quantity changed", status: "neutral", actor: "person/alice@example.com"},
-		"aud_plan_scheduled": {title: "Plan change scheduled", status: "neutral", detail: "plan_a → plan_b at renewal on",
-			detailTS: periodEnd.Format(time.RFC3339), actor: "person/alice@example.com"},
-		"aud_plan_applied": {title: "Scheduled plan change applied", status: "neutral", detail: "plan_a → plan_b", actor: "automatic/"},
-		"aud_proration_failed": {title: "Proration not applied", status: "warning", detail: "plan_b",
-			problem: "The item was added, but its prorated charge was not billed. Hardcount will not retry it; bill it with a one-off invoice.",
-			actor:   "person/alice@example.com"},
-		"aud_crossed": {title: "Spend threshold crossed", status: "neutral", detail: "Invoice HC-000123 issued early · $50.00", actor: "automatic/"},
+		"aud_created":          {title: "Subscription created", status: "neutral", actor: "api_key/billing-sync"},
+		"aud_retried":          {title: "Billing retried", status: "neutral", detail: "After 2 failed tries", actor: "person/alice@example.com"},
+		"aud_cancel_sched":     {title: "Recorded in an earlier release", status: "neutral", actor: "person/alice@example.com"},
+		"aud_proration_failed": {title: "Recorded in an earlier release", status: "neutral", actor: "person/alice@example.com"},
 		"aud_below_zero": {title: "Usage below zero billed as zero", status: "warning", detail: "API calls -120",
 			problem: "Usage corrections were larger than the usage they offset. If an earlier invoice billed that usage, grant the customer that amount as credit.",
 			actor:   "automatic/"},
-		"aud_canceled":       {title: "Subscription canceled", status: "neutral", detail: "Scheduled cancellation", actor: "automatic/"},
-		"aud_item_added":     {title: "Item added", status: "neutral", actor: "person/alice@example.com"},
-		"aud_unknown":        {title: "Subscription changed", status: "neutral", actor: "automatic/"},
-		"aud_cancel_cleared": {title: "Scheduled cancellation cleared", status: "neutral", actor: "person/alice@example.com"},
+		"aud_canceled": {title: "Subscription canceled", status: "neutral", detail: "Scheduled cancellation", actor: "automatic/"},
+		"aud_unknown":  {title: "Subscription changed", status: "neutral", actor: "automatic/"},
 	}
 	for id, w := range cases {
 		e := byID[id]
@@ -166,21 +130,7 @@ func TestActivityLines_SubscriptionWire(t *testing.T) {
 		}
 	}
 
-	// The time parts travel inside the line, for the dashboard to format.
-	scheduled := byID["aud_cancel_sched"]["line"].(map[string]any)
-	if got := mustJSONString(t, scheduled["detail"]); got != `[[{"text":"At the end of its period ("},{"time":"`+periodEnd.Format(time.RFC3339)+`"},{"text":")"}]]` {
-		t.Errorf("cancellation scheduled at period end, detail parts: %s", got)
-	}
-	// A spend threshold crossing an earlier release logged names its invoice
-	// by the number on its own row, as text: nothing checks that the invoice
-	// still exists, so it is not linked (rule 8).
-	crossed := byID["aud_crossed"]["line"].(map[string]any)
-	if got := mustJSONString(t, crossed["detail"]); got != `[[{"text":"Invoice HC-000123 issued early"}],[{"money":{"cents":5000,"currency":"USD"}}]]` {
-		t.Errorf("threshold crossing detail parts: %s", got)
-	}
-
-	// B10: the raw Go error stays in the audit entry, never on the timeline.
-	// B9: no amount in cents.
+	// No raw Go error, amount in cents or event name reaches the timeline.
 	body := rr.Body.String()
 	for _, raw := range []string{"pq: deadlock", "¢", "api_calls"} {
 		if strings.Contains(body, raw) {
@@ -204,13 +154,4 @@ func TestActivityLines_SubscriptionWire(t *testing.T) {
 func str(v any) string {
 	s, _ := v.(string)
 	return s
-}
-
-func mustJSONString(t *testing.T, v any) string {
-	t.Helper()
-	b, err := json.Marshal(v)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
 }

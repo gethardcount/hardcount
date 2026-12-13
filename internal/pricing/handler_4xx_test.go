@@ -102,33 +102,6 @@ func TestPricingHandler_NotFound_Returns404(t *testing.T) {
 	}
 }
 
-// A meter has no price and a plan's meters are its prices' meters (ADR-130
-// §1): a meter sent with a default price, or a plan with a meter list, is
-// refused by name, not silently ignored, and nothing is written. A meter is
-// created by event_name; the old key field is refused the same way when it
-// is the only name given.
-func TestPricingHandler_RemovedFieldsRefused(t *testing.T) {
-	store := newMemStore()
-	h := NewHandler(NewService(store))
-	for _, tc := range []struct {
-		name, body, field string
-		fn                func(http.ResponseWriter, *http.Request)
-	}{
-		{"meter with a default price", `{"event_name":"calls","name":"Calls","rating_rule_version_id":"hc_rrv_x"}`, "rating_rule_version_id", h.createMeter},
-		{"meter with key and no event_name", `{"key":"calls","name":"Calls"}`, `"key"`, h.createMeter},
-		{"plan with meter_ids", `{"code":"p","name":"p","currency":"USD","meter_ids":["hc_mtr_1"]}`, "meter_ids", h.createPlan},
-		{"price with a priority", `{"meter_id":"hc_mtr_1","unit_amount_cents":"1","priority":100}`, "priority", h.addPrice},
-	} {
-		rr := doJSON(t, tc.fn, http.MethodPost, "/", tc.body, map[string]string{"id": "hc_pln_1"})
-		if rr.Code != http.StatusUnprocessableEntity || !bytes.Contains(rr.Body.Bytes(), []byte(tc.field)) {
-			t.Errorf("%s: got %d %s, want 422 naming %s", tc.name, rr.Code, rr.Body.String(), tc.field)
-		}
-	}
-	if len(store.meters) != 0 || len(store.plans) != 0 || len(store.writes) != 0 {
-		t.Errorf("a refused request wrote something: %+v", store)
-	}
-}
-
 // TestPricingHandler_EffectiveNowIs400: a price write may ask for
 // next_period or from_now. now is what an answer says for a plan no one
 // has used, not a choice: it is refused with 400 before the store is

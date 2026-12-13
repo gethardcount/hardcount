@@ -22,12 +22,9 @@ type AuditEntry struct {
 
 // Well-known audit actions.
 const (
-	AuditActionCreate = "create"
-	AuditActionUpdate = "update"
-	AuditActionDelete = "delete"
-	// AuditActionActivate has no writer: it is on rows written before draft
-	// subscriptions were removed.
-	AuditActionActivate = "activate"
+	AuditActionCreate   = "create"
+	AuditActionUpdate   = "update"
+	AuditActionDelete   = "delete"
 	AuditActionCancel   = "cancel"
 	AuditActionFinalize = "finalize"
 	AuditActionVoid     = "void"

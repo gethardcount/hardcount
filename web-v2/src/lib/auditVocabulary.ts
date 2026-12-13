@@ -36,12 +36,30 @@ function isTopupRow(entry: AuditEntry): boolean {
   return entry.resource_type === 'invoice' && entry.metadata?.billing_reason === 'topup'
 }
 
+// Rows only earlier releases wrote on a subscription: these actions, and
+// these metadata actions of its update rows. Each reads as one label, as on
+// the subscription's activity (earlierReleaseActions in
+// internal/subscription/activity_lines.go). Opening the row shows its facts.
+export const EARLIER_RELEASE_SUBSCRIPTION_ACTIONS = new Set([
+  'activate', 'subscription.item_updated', 'subscription.pending_change_applied',
+  'subscription.proration_failed', 'subscription.threshold_crossed', 'subscription.threshold_deferred',
+])
+export const EARLIER_RELEASE_SUBSCRIPTION_UPDATES = new Set([
+  'billing_thresholds_cleared', 'billing_thresholds_set', 'cancel_cleared',
+  'cancel_pending_item_plan_change', 'cancel_scheduled', 'collection_paused',
+  'collection_resumed', 'item_added', 'item_removed', 'trial_ended', 'trial_extended',
+])
+
 export function describeAction(entry: AuditEntry): string {
   const label = entry.resource_label || ''
   // Some audit rows carry the meaningful discriminator in metadata.action
-  // (a scheduled plan change's item_plan_changed) — surface it cleanly
-  // instead of dumping the raw dotted action.
+  // (an invoice's payment_recorded) — surface it cleanly instead of dumping
+  // the raw dotted action.
   const metaAction = (entry.metadata?.action as string) || ''
+  if (EARLIER_RELEASE_SUBSCRIPTION_ACTIONS.has(entry.action)
+    || (entry.action === 'update' && entry.resource_type === 'subscription' && EARLIER_RELEASE_SUBSCRIPTION_UPDATES.has(metaAction))) {
+    return `Recorded in an earlier release${label ? ` for ${label}` : ''}`
+  }
   switch (entry.action) {
     case 'export':
       return `Exported ${EXPORTED_RESOURCE_LABELS[entry.resource_type] ?? entry.resource_type} (CSV)`
@@ -73,12 +91,6 @@ export function describeAction(entry: AuditEntry): string {
           : `Sent a payment-method setup link${label ? ` to ${label}` : ''}`
       }
       if (entry.resource_type === 'payment_method' && metaAction === 'default_changed') return `Set ${label || 'card'} as default`
-      // Written only by earlier releases, which could schedule a cancel for
-      // the period's end and change a subscription's items at once. Kept so
-      // those rows still read.
-      if (entry.resource_type === 'subscription' && metaAction === 'cancel_cleared') return `Cleared scheduled cancellation${label ? ` on ${label}` : ''}`
-      if (entry.resource_type === 'subscription' && metaAction === 'item_added') return `Added item${label ? ` to ${label}` : ''}`
-      if (entry.resource_type === 'subscription' && metaAction === 'item_removed') return `Removed item${label ? ` from ${label}` : ''}`
       if (entry.resource_type === 'setting' && metaAction === 'settings_updated') {
         const n = entry.metadata?.changed ? Object.keys(entry.metadata.changed as Record<string, unknown>).length : 0
         return n > 0 ? `Updated settings (${n} field${n === 1 ? '' : 's'})` : 'Updated settings'
@@ -92,9 +104,6 @@ export function describeAction(entry: AuditEntry): string {
       if (entry.resource_type === 'webhook_endpoint') return `Deleted webhook endpoint`
       if (entry.resource_type === 'stripe_credentials') return `Disconnected Stripe (${(entry.metadata?.livemode as boolean) ? 'live' : 'test'})`
       return `Deleted ${label || entry.resource_type}`
-    // Written only by earlier releases, when a draft subscription was
-    // activated. Kept so those rows still read.
-    case 'activate': return `Activated ${label || 'subscription'}`
     case 'cancel': return `Canceled ${label || 'subscription'}`
     case 'finalize': return `Finalized ${label || 'invoice'}`
     // A top-up's row says so (metadata.billing_reason): it has no number, its
@@ -111,19 +120,6 @@ export function describeAction(entry: AuditEntry): string {
     case 'credit.adjustment': return `Adjusted credits${label ? ` for ${label}` : ''}`
     case 'credit.deduction': return `Deducted credit${label ? ` from ${label}` : ''}`
     case 'credit_note.issued': return `Issued credit note ${label}`
-    case 'subscription.item_updated':
-      // A plan change is scheduled for the period's end. A row with
-      // immediate, and a quantity change, were written only by earlier
-      // releases, which changed items at once; kept so those rows still
-      // read, without the plan or quantity they carry.
-      if (metaAction === 'item_plan_changed' && entry.metadata?.immediate === true) return `Changed plan${label ? ` for ${label}` : ''}`
-      if (metaAction === 'item_plan_changed') return `Scheduled plan change${label ? ` for ${label}` : ''}`
-      if (metaAction === 'item_quantity_changed') return `Changed quantity${label ? ` for ${label}` : ''}`
-      return `Updated item${label ? ` on ${label}` : ''}`
-    case 'subscription.proration_failed': return `Proration failed${label ? ` on ${label}` : ''}`
-    case 'subscription.pending_change_applied': return `Applied scheduled change${label ? ` to ${label}` : ''}`
-    case 'subscription.threshold_crossed': return `Billing threshold crossed${label ? ` on ${label}` : ''}`
-    case 'subscription.threshold_deferred': return `Billing threshold deferred${label ? ` on ${label}` : ''}`
     case 'subscription.net_negative_usage': return `Usage below zero billed as zero${label ? ` on ${label}` : ''}`
     case 'revoke': return `Revoked API key${label ? ` "${label}"` : ''}`
     case 'rotate':
@@ -164,8 +160,7 @@ export const HIGH_SEVERITY = new Set([
 
 // Money-moving or security-relevant, but not destructive.
 export const MEDIUM_SEVERITY = new Set([
-  'finalize', 'grant', 'issue', 'credit_note.issued', 'change_plan',
-  'subscription.item_updated', 'collect',
+  'finalize', 'grant', 'issue', 'credit_note.issued', 'change_plan', 'collect',
   'member.invite_revoked', 'password_reset_completed',
   // A bulk export copies an entire tenant's customer PII / invoices / usage out
   // of the system. It is the only READ Hardcount records at all (ADR-090 §7), and it
@@ -234,8 +229,7 @@ export const DEFAULT_ACTIONS = [
   // credit ledger, membership and auth.
   'refund', 'collect', 'send', 'retry_tax', 'rotate',
   'credit.adjustment', 'credit.deduction', 'credit_note.issued',
-  'subscription.item_updated', 'subscription.pending_change_applied',
-  'subscription.proration_failed', 'subscription.net_negative_usage',
+  'subscription.net_negative_usage',
   'member.invited', 'member.joined', 'member.invite_revoked', 'member.removed',
   'login', 'logout', 'mode_changed',
   'password_reset_requested', 'password_reset_completed',

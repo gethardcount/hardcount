@@ -19,6 +19,10 @@ original text.
 
 ## [Unreleased]
 
+### Changed
+
+- **A subscription row only an earlier release wrote reads as one line, "Recorded in an earlier release",** in the subscription's activity and on the Audit log page. Such rows record an activation, a scheduled cancel, a spend threshold, a plan change at the period's end or at once, an item, quantity or trial change, a failed proration, or a collection pause. Open the row on the Audit log page to see what it recorded.
+
 ### Removed
 
 - **Breaking for API callers: a draft credit note in the API.** None has existed since v0.13.0 (migration 00281), which made every note issued when it is made. `GET /v1/credit-notes/stats` no longer returns `draft_count`, `status=draft` on `GET /v1/credit-notes` answers `422`, and a credit note's `status` is `issued` or `voided`. ([#2076](https://github.com/gethardcount/hardcount/pull/2076))
