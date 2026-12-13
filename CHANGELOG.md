@@ -36,7 +36,7 @@ original text.
 
 ### Fixed
 
-- **A row you cannot click no longer shows a hand,** such as a meter in a customer's usage card that has only one price. Nor does the mode already chosen on the sidebar's Test/Live switch, or a disabled checkbox. (PRLINK)
+- **A row you cannot click no longer shows a hand,** such as a meter in a customer's usage card that has only one price. Nor does the mode already chosen on the sidebar's Test/Live switch, or a disabled checkbox. ([#2083](https://github.com/gethardcount/hardcount/pull/2083))
 - **A failed LiteLLM call that carries tokens or a cost is counted, no longer dropped unseen,** such as a stream cut off part-way. Hardcount still does not bill it. It counts in `hardcount_litellm_skipped_with_tokens_total{call_type="failure"}` with a WARN; to alert only on new call types, exclude `call_type="failure"`. ([#2074](https://github.com/gethardcount/hardcount/pull/2074))
 
 ## [0.14.0] - 2026-12-13
