@@ -343,7 +343,7 @@ still exists, and no code is kept to check for a removed feature's rows.
 
 ## Amendment 2026-12-13: no subscription timeline
 
-`GET /v1/subscriptions/{id}/timeline` and its lines are removed (PRLINK).
+`GET /v1/subscriptions/{id}/timeline` and its lines are removed ([#2081](https://github.com/gethardcount/hardcount/pull/2081)).
 The dashboard had stopped reading it in #2020, so the standard now covers
 two cards: the invoice's Activity card and the customer's Sent emails card.
 The Dunning page and its recovery timeline went earlier, with automatic
