@@ -104,9 +104,10 @@ type Store interface {
 
 	// ClosePeriodTx moves the subscription to its next period. One UPDATE
 	// locks the row and sets the period boundaries, only while the row still
-	// holds `expected` (status, period start, period end). It is the one statement that moves a subscription's
-	// period (ADR-115). The period close runs it as the first statement of
-	// its tx, so nothing planned from a stale snapshot can commit.
+	// holds `expected` (status, period start, period end). It is the one
+	// statement that moves a subscription's period (ADR-115). The period
+	// close runs it as the first statement of its tx, so nothing planned
+	// from a stale snapshot can commit.
 	// No row matched: ErrPeriodMoved, or ErrNotFound if the row is gone.
 	ClosePeriodTx(ctx context.Context, tx *sql.Tx, id string, expected PeriodSnapshot, periodStart, periodEnd time.Time) error
 

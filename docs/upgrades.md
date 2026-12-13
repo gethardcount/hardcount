@@ -77,19 +77,19 @@ These sections apply on the way to the release after v0.14.0.
 
 A subscription's `next_billing_at` is removed: from the API, the
 `subscription.created` and `subscription.canceled` payloads and the
-subscription CSV export. Read `current_billing_period_end` instead. It is
-the same instant, and it was already on each. The subscription list sorts
-with `sort=current_billing_period_end`; `sort=next_billing_at` is a `422`.
+subscription CSV export. Read `current_billing_period_end` instead: it is
+the same instant, and it is already in each of them. The subscription list
+sorts with `sort=current_billing_period_end`; `sort=next_billing_at` is a
+`422`.
 
-The billing run builds a period's invoice once the invoice grace after the
-period end has passed, as before. Every release from v0.10.0 on kept
-`next_billing_at` equal to the period end on an active subscription, so the
-migration stops only on a row changed by hand, or one an earlier release
-left. It names each row and changes nothing.
+**The upgrade stops while an active subscription's `next_billing_at` is not
+its period end.** Every release from v0.10.0 on kept the two equal, so only
+a row changed by hand, or one an earlier release left, stops it.
+`hardcount-doctor` on v0.14.0 reports each one too, under
+`live_sub_cycle_stamps_complete_and_watermark_aligned`.
 
 **Before you upgrade, run the query below,** on v0.14.0 and as the database
-owner. It lists the active subscriptions due at another time than their
-period end, and how far their invoices reach.
+owner. It lists those subscriptions, and how far their invoices reach:
 
 ```sql
 SET app.bypass_rls = 'on';
@@ -100,38 +100,50 @@ SELECT s.tenant_id, CASE WHEN s.livemode THEN 'live' ELSE 'test' END AS mode,
          WHERE i.subscription_id = s.id AND i.status <> 'voided') AS billed_to
 FROM subscriptions s
 WHERE s.status = 'active'
-  AND s.current_billing_period_end IS NOT NULL
   AND s.next_billing_at IS DISTINCT FROM s.current_billing_period_end
 ORDER BY s.tenant_id, mode, s.id;
 ```
 
-- **No row:** there is nothing to do.
-- **`next_billing_at` is set:** the period end is the right instant. A
-  period's invoice bills the usage from `period_start` to `period_end`, and
-  the next period starts at `period_end`; `next_billing_at` only decided
-  when that invoice was built and the date it carries. Check that
-  `billed_to` is empty or not after `period_start`: then no invoice covers
-  this period yet. Then give the row its period end, below. The period's
-  invoice is built at its period end, as after the upgrade.
+**You see:** no rows, or one row for each such subscription. `billed_to` is
+the latest period end an invoice bills, voided invoices aside. If it is
+after `period_start`, an invoice already bills time in this period, and
+closing the period would bill that time again, or fail on that invoice, on
+either release. Change nothing on that row, and ask in
+[GitHub Discussions](https://github.com/gethardcount/hardcount/discussions)
+with the query's row. For each other row:
+
+- **`next_billing_at` is another time:** the period end is the right
+  instant. A period's invoice bills the usage from `period_start` to
+  `period_end`, and the next period starts at `period_end`;
+  `next_billing_at` only decided when the invoice was built and the date it
+  carries. Give the row its period end, below. The first billing run once
+  the invoice grace after `period_end` has passed bills the period; if
+  `period_end` is past, the next run bills it and each period that ended
+  since.
 - **`next_billing_at` is empty:** no billing run picks this subscription up
-  today, so this period has never been billed. After the upgrade it is due
-  at `period_end`. Its first invoice bills the whole period, from
-  `period_start`. If `period_end` is months back, the same run bills each
-  ended period after it too, one invoice for each period with usage. Before
-  you let it bill, check:
+  on v0.14.0, so no run has billed this period. Once the row has its period
+  end, it is due at `period_end`, and its first invoice bills the whole
+  period, from `period_start`. If `period_end` is months back, the same run
+  bills each period that ended since, one invoice for each period with
+  usage. Before you let it bill, check:
   1. that the customer should still be on this plan, on their page in the
      dashboard;
   2. that their usage since `period_start` is usage they owe: the customer's
-     usage view shows it;
-  3. that `billed_to` is empty or not after `period_start`, so no invoice
-     bills that time twice.
+     usage view shows it.
 
-  Then give the row its period end, below: the next billing run bills its
-  ended periods, as after the upgrade. If the customer should no longer be
-  on the plan, end it after that run (**End plan** on their page, or
-  `DELETE /v1/customers/{id}/plan`): the final invoice bills the time since
-  the last period end. Until the row has its period end, End plan refuses
-  it with `unbilled_period` once `period_end` has passed.
+  Then give the row its period end, below. If a check fails, let the run
+  bill the ended periods all the same. Then end the plan if they should no
+  longer be on it (**End plan** on their page, or
+  `DELETE /v1/customers/{id}/plan`), and give back what they do not owe as
+  credit, with **Grant credit** on their page or `POST /v1/credits/grant`.
+- **`period_end` is empty:** the row has no period, so neither release
+  bills it: v0.14.0's billing run refuses it on each try. Give it its period
+  end, below, which empties `next_billing_at`. Then end its plan, which
+  bills nothing, and put the customer on a plan again if they should have
+  one.
+
+On v0.14.0, End plan refuses a listed row with `unbilled_period` once its
+`period_end` has passed. Give it its period end first.
 
 To give a row its period end, run as the database owner on v0.14.0, with
 the row's `id`:
@@ -142,9 +154,15 @@ UPDATE subscriptions SET next_billing_at = current_billing_period_end
 WHERE id = '<id>' AND status = 'active';
 ```
 
-**If the migration stopped,** nothing of it was changed: the database is at
-migration 00307, v0.14.0's own. Start v0.14.0 again on it, do the steps,
-then upgrade again. There is no backup to restore.
+**You see:** `UPDATE 1`. When the query shows no rows, stop every copy of
+v0.14.0 and upgrade.
+
+**If the upgrade stopped here,** with `migration 00308 bills a subscription
+at its period end, and these active subscriptions are due at another time`,
+it changed nothing, and the migrations before it stay applied: the database
+is at migration 00307, v0.14.0's own. Start v0.14.0 again on it, do the
+steps above for each subscription the error names, and upgrade again. There
+is no backup to restore.
 
 ## Upgrade to v0.14.0
 

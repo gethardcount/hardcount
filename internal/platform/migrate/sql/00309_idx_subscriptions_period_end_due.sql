@@ -1,6 +1,6 @@
--- The due scans read active subscriptions by their period end, oldest
--- first. It replaces the index on next_billing_at, which went with that
--- column in 00308.
+-- Index active subscriptions by period end, which the due scans read
+-- oldest first. It replaces the index on next_billing_at, which went with
+-- that column in 00308.
 -- +goose NO TRANSACTION
 -- +goose Up
 SET lock_timeout = 0;

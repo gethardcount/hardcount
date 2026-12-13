@@ -1,9 +1,11 @@
 # ADR-028: Billing engine — per-sub period loop + disjoint flows for catchup vs cron
 
-**Status:** Accepted
+**Status:** Accepted (amended 2026-12-13: the loop reads the period end, see the [amendment](#amendment-2026-12-13-the-loop-reads-the-period-end))
 **Date:** 2026-05-05
 
 ## Summary
+
+**Amended 2026-12-13:** `next_billing_at` is removed (migration 00308). The loop and both due scans read the period end where this record says `next_billing_at`: on an active subscription the two held the same instant ([amendment](#amendment-2026-12-13-the-loop-reads-the-period-end)). The rest is kept as the record of what was decided.
 
 Billing a subscription now bills every due period in one call: `billSubscription` repeats `billOnePeriod` until `next_billing_at` is after the subscription's effective now (wall-clock time, or the test clock's `frozen_time` for a subscription on a clock), with a safety cap of 10000 periods. It also stops early when a period does not move `next_billing_at` forward. The wall-clock scheduler and the test-clock Advance now bill separate sets of subscriptions. `GetDueBilling` returns only subscriptions with no `test_clock_id`, and `GetDueBillingForClock` returns only the subscriptions on one clock whose `next_billing_at` has reached its `frozen_time`. Before, a large Advance stopped after 120 passes, and the scheduler raced it and billed test-clock subscriptions one period per tick with no operator action. ADR-029 (2026-05-08) applied the same split to threshold scans, pending-charge retry, dunning, credit expiry, tax retry and invoice reminders, so test-clock time now moves only when the operator advances it. Amended 2026-05-04: one Advance may move `frozen_time` by at most 1 year.
 
@@ -298,3 +300,9 @@ catch-up pass, which the `testclock_catchup` leader runs
 ([ADR-140](140-test-clock-catchup-is-a-leader-role.md)). A pass that overruns
 it ends the advance in `internal_failure`; a pass whose leader stops is run
 again by the next leader.
+
+## Amendment 2026-12-13: the loop reads the period end
+
+`next_billing_at` is removed (migration 00308). On an active subscription
+it always held the period end, so the loop, its early stop and both due
+scans read `current_billing_period_end` instead, and bill the same periods.

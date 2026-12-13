@@ -519,9 +519,9 @@ func (s *PostgresStore) GetDueBillingForTenant(ctx context.Context, tenantID str
 
 // ClosePeriodTx moves the subscription to its next period. It sets the
 // period start and period end only while status, period start and period
-// end still equal expected, the PeriodSnapshot the caller read. It is the one statement that moves a subscription's period
-// (ADR-115). No row matched: ErrPeriodMoved, or ErrNotFound when the row is
-// gone.
+// end still equal expected, the PeriodSnapshot the caller read. It is the
+// one statement that moves a subscription's period (ADR-115). No row
+// matched: ErrPeriodMoved, or ErrNotFound when the row is gone.
 //
 // The UPDATE locks the row FOR NO KEY UPDATE, as an UPDATE does when no
 // column it sets is in a unique index (the key from migration 0020 is

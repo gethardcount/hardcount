@@ -215,7 +215,7 @@ WHERE g.entry_type = 'grant' AND g.consumed_cents < g.amount_cents;`,
 	{
 		Name:   "live_sub_cycle_stamps_complete",
 		Domain: "subscriptions",
-		Why:    "live subscriptions must carry complete cycle stamps: a start, and a period with both ends",
+		Why:    "an active subscription needs started_at and a period with both ends: the billing run never bills one without a period",
 		SQL:    `SELECT id, tenant_id, code, status, created_at, started_at, current_billing_period_start, current_billing_period_end FROM subscriptions WHERE status = 'active' AND (current_billing_period_start IS NULL OR current_billing_period_end IS NULL OR started_at IS NULL);`,
 	},
 	{

@@ -48,8 +48,8 @@ The subscription is due once `current_billing_period_end` is at least
   subscription. `retry-billing` refuses a subscription whose billing is not
   failing, so it cannot close a healthy one early.
 
-**Verify:** the check above shows `current_billing_period_end` in the next
-period, and the invoice exists, dated at the end of the period it bills.
+**Verify:** the check above shows `current_billing_period_end` has moved on
+one period, and the invoice exists, dated at the end of the period it bills.
 
 ## Usage is missing from a built invoice
 

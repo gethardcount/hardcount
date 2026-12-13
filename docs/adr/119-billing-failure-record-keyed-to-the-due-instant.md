@@ -1,7 +1,7 @@
 # ADR-119: A billing failure is saved on the subscription, keyed to the due instant
 
 **Date:** 2026-10-12
-**Status:** Accepted (amended 2026-12-13: the due instant is the period end, see the [amendment](#amendment-2026-12-13-the-due-instant-is-the-period-end))
+**Status:** Accepted (amended 2026-11-25: the due instant is `next_billing_at`, see the [amendment](#amendment-2026-11-25-the-due-instant-is-next_billing_at); amended 2026-12-01: a period's close has five minutes, see the [amendment](#amendment-2026-12-01-a-periods-close-has-five-minutes); amended 2026-12-13: the due instant is the period end, see the [amendment](#amendment-2026-12-13-the-due-instant-is-the-period-end))
 
 ## Summary
 

@@ -31,8 +31,8 @@ type BillingFailure struct {
 	Parked bool `json:"parked"`
 }
 
-// DueInstant is the instant the billing run next owes work for sub: the close
-// of its period at the period end. It is the Go form of
+// DueInstant is the instant the billing run next owes work for sub: its
+// period end. It is the Go form of
 // SubscriptionDueInstantSQL. Nil means no work can come due.
 //
 // A billing-failure record is keyed to this value. Any statement that makes

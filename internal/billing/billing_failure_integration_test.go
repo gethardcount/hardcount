@@ -134,8 +134,8 @@ func (env *billFailureEnv) newEngine(subs billing.SubscriptionReader, pr billing
 	return e
 }
 
-// dueSub creates an active subscription on plan whose March period has
-// ended, at end.
+// dueSub creates an active subscription on plan whose period runs from
+// March 1 to end.
 func (env *billFailureEnv) dueSub(t *testing.T, code string, plan domain.Plan, end time.Time) domain.Subscription {
 	t.Helper()
 	return env.subWith(t, domain.Subscription{Code: code, Status: domain.SubscriptionActive}, plan, env.periodStart, end)

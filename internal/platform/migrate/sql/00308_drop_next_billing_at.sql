@@ -1,14 +1,16 @@
 -- +goose Up
--- A subscription is due at its period end: next_billing_at goes. On an
--- active row it always held the period end, since every writer from
--- v0.10.0 on sets the two in one statement.
+-- Drop next_billing_at: a subscription is due at its period end. Every
+-- writer from v0.10.0 on sets the two in one statement, so on an active row
+-- they hold the same instant.
 --
--- It stops, and changes nothing, while an active subscription's
--- next_billing_at differs from its period end: after the upgrade that row
--- would be billed at another time, and one with no next_billing_at, which
--- no billing run picks up today, would start billing. Only a row changed by
--- hand, or one an earlier release left, can stop it. An active row with no
--- period end is billed neither before nor after, and does not stop it.
+-- It stops, and changes nothing, while an active row's next_billing_at is
+-- not its period end. After the upgrade, a row
+--   - due at another time would be billed at its period end;
+--   - with no next_billing_at, which no billing run picks up today, would
+--     start billing;
+--   - with no period end, which the run picks up today and refuses, would
+--     stop being due.
+-- Only a row changed by hand, or one an earlier release left, can stop it.
 -- subscriptions forces row-level security, so the bypass is turned on to
 -- reach every account's rows. 00309 builds the due scans' index on the
 -- period end.
@@ -21,12 +23,11 @@ DECLARE
 BEGIN
     SELECT string_agg(format(E'\n  account %s, %s mode: subscription %s, period end %s, next_billing_at %s',
                              tenant_id, CASE WHEN livemode THEN 'live' ELSE 'test' END, id,
-                             current_billing_period_end, COALESCE(next_billing_at::text, 'none')), ''
+                             COALESCE(current_billing_period_end::text, 'none'), COALESCE(next_billing_at::text, 'none')), ''
                       ORDER BY tenant_id, livemode, id)
       INTO found
       FROM subscriptions
      WHERE status = 'active'
-       AND current_billing_period_end IS NOT NULL
        AND next_billing_at IS DISTINCT FROM current_billing_period_end;
     IF found IS NOT NULL THEN
         RAISE EXCEPTION 'migration 00308 bills a subscription at its period end, and these active subscriptions are due at another time:%', found
@@ -38,7 +39,7 @@ $$;
 
 ALTER TABLE subscriptions DROP COLUMN next_billing_at;
 
-COMMENT ON COLUMN subscriptions.billing_failed_for IS 'The due instant the billing_* failure record is about. The record is live ONLY while this equals current_billing_period_end on an active row; otherwise the five billing_* columns are stale leftovers. Read them through domain.SubscriptionBillingFailingSQL, never bare.';
+COMMENT ON COLUMN subscriptions.billing_failed_for IS 'The due instant the billing_* failure record is about. The record is live only while this equals current_billing_period_end on an active row; otherwise the five billing_* columns are stale leftovers. Read them through domain.SubscriptionBillingFailingSQL, never bare.';
 
 -- +goose Down
 -- next_billing_at comes back as each row's period end, which every active

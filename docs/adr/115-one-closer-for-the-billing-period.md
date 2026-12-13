@@ -6,9 +6,11 @@
 
 ## Summary
 
+**Amended 2026-12-13:** `next_billing_at` is removed (migration 00308), so the compare-and-set checks `status`, `current_billing_period_start` and `current_billing_period_end` ([amendment](#amendment-2026-12-13-the-compare-and-set-checks-the-period-end)).
+
 **Amended 2026-11-30:** billing thresholds are removed (migration 00259). The threshold fire is no longer a period writer, and no closer reads or re-reads a threshold watermark on its transaction. A writer that lost the race gets `ErrPeriodMoved`, the new name of `ErrWatermarkMoved`. The rest is kept as the record of what was decided.
 
-Every invoice that bills a subscription's billing period, and every write that moves that period, commits in one transaction whose first statement is a compare-and-swap `UPDATE` (`subscription.ClosePeriodTx`, or `FireScheduledCancellationTx` when a scheduled cancellation fires at the close). That `UPDATE` locks the row and checks that `status`, `current_billing_period_start` and `current_billing_period_end` (`next_billing_at` until 2026-12-13, [amendment](#amendment-2026-12-13-the-compare-and-set-checks-the-period-end)) still match what the writer read; a writer that lost the race writes nothing and gets `ErrWatermarkMoved`. A threshold invoice that does not reset the period runs the same `UPDATE` with unchanged values, only to take the lock and check. The cycle close also re-reads the threshold watermark inside its transaction and rolls back if a threshold invoice billed part of the window since it built its lines. Before this, two such writers could plan from the same period and both commit, billing usage twice. A plan swap may now return 409 `subscription_period_moved`, and operators should set `idle_in_transaction_session_timeout = '30s'` on `hardcount_app`. Since 2026-10-18 every write to a subscription's items also locks the subscription row first, and an item change is priced from the state read under that lock ([amendment](#amendment-2026-10-18-item-writers-lock-the-subscription-row-first)). Since 2026-12-06 the close applies no scheduled plan change: there are none ([amendment](#amendment-2026-12-06-the-close-applies-no-plan-change)).
+Every invoice that bills a subscription's billing period, and every write that moves that period, commits in one transaction whose first statement is a compare-and-swap `UPDATE` (`subscription.ClosePeriodTx`, or `FireScheduledCancellationTx` when a scheduled cancellation fires at the close). That `UPDATE` locks the row and checks that `status`, `current_billing_period_start` and `next_billing_at` still match what the writer read; a writer that lost the race writes nothing and gets `ErrWatermarkMoved`. A threshold invoice that does not reset the period runs the same `UPDATE` with unchanged values, only to take the lock and check. The cycle close also re-reads the threshold watermark inside its transaction and rolls back if a threshold invoice billed part of the window since it built its lines. Before this, two such writers could plan from the same period and both commit, billing usage twice. A plan swap may now return 409 `subscription_period_moved`, and operators should set `idle_in_transaction_session_timeout = '30s'` on `hardcount_app`. Since 2026-10-18 every write to a subscription's items also locks the subscription row first, and an item change is priced from the state read under that lock ([amendment](#amendment-2026-10-18-item-writers-lock-the-subscription-row-first)). Since 2026-12-06 the close applies no scheduled plan change: there are none ([amendment](#amendment-2026-12-06-the-close-applies-no-plan-change)).
 
 ## Context
 
@@ -445,6 +447,5 @@ starts with the compare-and-set.
 held the period end, and every writer set the two in one statement. The
 snapshot is now `status`, `current_billing_period_start` and
 `current_billing_period_end`, which compares what the old one compared.
-The period start alone would not do: a close moves it to the old end, so it
-catches a close only when no period has zero length, and nothing enforces
-that.
+The period start alone would not do: a close of a zero-length period
+leaves it unchanged, and nothing forbids such a period.

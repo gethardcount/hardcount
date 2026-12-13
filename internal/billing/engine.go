@@ -1367,15 +1367,13 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 		return false, refuse(refusalNoPeriod, fmt.Errorf("subscription has no billing period set"))
 	}
 
-	// Date this period close at now = the period end, however late it runs.
-	//
-	// Dated at the period end:
+	// Date this close at its period end, however late it runs:
 	//   - IssuedAt, CreatedAt and DueAt, so a call that bills several ended
 	//     periods gives each invoice its own period's dates;
 	//   - the credits applied, and PaidAt of an invoice that owes nothing
 	//     after them (CollectInvoice is passed now).
 	//
-	// A scheduled run comes at least the invoice grace after the boundary
+	// A scheduled run comes at least the invoice grace after the period end
 	// (ADR-120), and a catch-up after downtime can come periods later, so the
 	// run's own time would date invoices after their period's end.
 	periodStart := *sub.CurrentBillingPeriodStart
