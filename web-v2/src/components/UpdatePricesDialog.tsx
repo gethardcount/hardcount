@@ -169,7 +169,7 @@ function UpdatePricesDialog({ plan, list, recipe, meters, onClose }: {
               <p id="update-providers" className="text-sm font-medium">Providers</p>
               <div className="flex flex-wrap gap-4 mt-2.5">
                 {allProviders.map(name => (
-                  <label key={name} className="flex items-center gap-2 cursor-pointer">
+                  <label key={name} className="flex items-center gap-2 cursor-pointer has-data-disabled:cursor-default">
                     <Checkbox checked={providers.includes(name)} disabled={writing} onCheckedChange={(v) => toggle(name, v === true)} />
                     <span className="text-sm">{providerName(name)}</span>
                   </label>
