@@ -20,8 +20,7 @@ import (
 // the rest of the codebase.
 //
 // A recipe is catalog only (ADR-130 §15): meters, and plans with their
-// prices. The removed sections are decoded only so parseRecipe can refuse
-// each by name and say what replaced it.
+// prices.
 type rawRecipe struct {
 	Key         string `yaml:"key"`
 	Version     string `yaml:"version"`

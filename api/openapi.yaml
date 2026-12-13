@@ -1117,7 +1117,7 @@ components:
       example:
         attempts: 2
         max_attempts: 8
-        last_error: The tax provider in settings cannot be used. Choose a tax provider that is configured, then retry billing.
+        last_error: The billing timezone in settings cannot be loaded. Set a valid timezone, then retry billing.
         failed_at: "2026-11-01T01:20:00Z"
         next_attempt_at: "2026-11-01T02:20:00Z"
         parked: false
