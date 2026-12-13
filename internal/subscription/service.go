@@ -158,7 +158,7 @@ func (s *Service) SetProfileReader(r ProfileCurrencyReader) {
 }
 
 // SetPlanReader wires the plan reader. A move reads the plan it is sent
-// with it, and refuses to run without it; the timeline names plans with it.
+// with it, and refuses to run without it.
 // Production wires the pricing store via wire.go.
 func (s *Service) SetPlanReader(r PlanReader) {
 	s.plans = r

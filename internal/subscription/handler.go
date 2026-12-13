@@ -20,7 +20,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/timeline"
 )
 
-// PlanReader reads a plan: its interval, timing, currency and name.
+// PlanReader reads a plan: a move checks its status and currency.
 type PlanReader interface {
 	GetPlan(ctx context.Context, tenantID, id string) (domain.Plan, error)
 }
@@ -294,10 +294,8 @@ type TimelineEvent struct {
 	// sorting it could invert a same-second pair.
 	sortAt time.Time
 	// Detail renders as a sub-line beneath the description (mirrors
-	// invoice timeline's same-named field). Used for the
-	// human-meaningful context that doesn't belong in the main line:
-	// "At end of current period", "Amount ≥ …",
-	// "Plan: … → …", "After next cycle close", etc.
+	// invoice timeline's same-named field): the line's meta, such as
+	// "Scheduled cancellation" or "After 2 failed tries".
 	Detail string `json:"detail,omitempty"`
 	// DetailTimestamp ships the RFC3339 timestamp that the detail
 	// prefix refers to (e.g. "On" → the cancel's date). When set,

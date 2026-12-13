@@ -56,7 +56,7 @@ const EMITTED_ACTIONS = [
 ]
 
 test('describeAction has a real case for every action the backend emits', () => {
-  for (const action of [...EMITTED_ACTIONS, ...EARLIER_RELEASE_SUBSCRIPTION_ACTIONS]) {
+  for (const action of EMITTED_ACTIONS) {
     const got = describeAction(entry({ action, resource_label: '' }))
     // The default arm echoes the wire string back. A dotted action surviving
     // into the UI is the exact regression this guards.

@@ -207,22 +207,6 @@ func TestActivityTimeline_EarliestFirst(t *testing.T) {
 	}
 }
 
-// TestDescribeSubscriptionAction_BillingRetried: the operator's retry-billing
-// audit row (ADR-119) reads as a sentence on the subscription timeline. The
-// metadata arrives as JSON, so the count is a float64.
-func TestDescribeSubscriptionAction_BillingRetried(t *testing.T) {
-	l := describeSubscriptionAction(domain.AuditActionUpdate,
-		map[string]any{"action": "billing_retried", "attempts_before": float64(8), "was_parked": true})
-	if l.Title != "Billing retried" || activity.MetaText(l) != "After 8 failed tries" || l.Tone != activity.ToneNeutral {
-		t.Fatalf("got %q / %q / %q", l.Title, activity.MetaText(l), l.Tone)
-	}
-	l = describeSubscriptionAction(domain.AuditActionUpdate,
-		map[string]any{"action": "billing_retried", "attempts_before": float64(1)})
-	if got := activity.MetaText(l); got != "After 1 failed try" {
-		t.Fatalf("singular: got %q", got)
-	}
-}
-
 // TestDescribeSubscriptionAction_NetNegativeUsage: the row an invoice decision
 // writes when a meter's usage was below zero after corrections (#1193) names
 // each meter by its name and its amount, says what to do, and is a warning.

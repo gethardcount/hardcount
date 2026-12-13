@@ -316,9 +316,17 @@ func goldenActionCases(t *testing.T) []actionCase {
 			}})
 		}
 	}
-	for _, n := range []float64{0, 1, 3} {
-		add("update/billing_retried/attempts_before="+strconv.Itoa(int(n)), domain.AuditActionUpdate,
-			map[string]any{"action": domain.SubAuditBillingRetried, "attempts_before": n, "was_parked": n > 2})
+	for _, sub := range subscriptionAuditSubActions() {
+		name := domain.AuditActionUpdate + "/" + sub
+		switch sub {
+		case domain.SubAuditBillingRetried:
+			for _, n := range []float64{0, 1, 3} {
+				add(name+"/attempts_before="+strconv.Itoa(int(n)), domain.AuditActionUpdate,
+					map[string]any{"action": sub, "attempts_before": n, "was_parked": n > 2})
+			}
+		default:
+			add(name, domain.AuditActionUpdate, map[string]any{"action": sub})
+		}
 	}
 	for _, a := range slices.Sorted(maps.Keys(earlierReleaseActions)) {
 		add("earlier release/"+a, a, map[string]any{})

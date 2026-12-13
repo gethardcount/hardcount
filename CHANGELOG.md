@@ -21,7 +21,7 @@ original text.
 
 ### Changed
 
-- **A subscription row only an earlier release wrote reads as one line, "Recorded in an earlier release",** in the subscription's activity and on the Audit log page. Such rows record an activation, a scheduled cancel, a spend threshold, a plan change at the period's end or at once, an item, quantity or trial change, a failed proration, or a collection pause. Open the row on the Audit log page to see what it recorded.
+- **API callers: a row only an earlier release wrote on `GET /v1/subscriptions/{id}/timeline` reads as one line, "Recorded in an earlier release",** with `line.kind` `subscription.earlier_release` and status `neutral`. Such rows record, for example, a scheduled cancel, a spend threshold or a failed proration. The Audit log page labels them the same way.
 
 ### Removed
 

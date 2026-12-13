@@ -34,8 +34,6 @@ func TestActivityLines_SubscriptionWire(t *testing.T) {
 	// and reversed below.
 	rows := []row{
 		{"aud_created", domain.AuditActionCreate, "api_key", "billing-sync", map[string]any{"customer_id": "cus_1"}},
-		{"aud_retried", domain.AuditActionUpdate, "user", "alice@example.com", map[string]any{
-			"action": domain.SubAuditBillingRetried, "attempts_before": float64(2)}},
 		{"aud_cancel_sched", domain.AuditActionUpdate, "user", "alice@example.com", map[string]any{
 			"action": "cancel_scheduled", "cancel_at_period_end": true, "cancel_effective_at": "2026-11-19T05:03:00Z"}},
 		{"aud_proration_failed", "subscription.proration_failed", "user", "alice@example.com", map[string]any{
@@ -87,7 +85,6 @@ func TestActivityLines_SubscriptionWire(t *testing.T) {
 	}
 	cases := map[string]want{
 		"aud_created":          {title: "Subscription created", status: "neutral", actor: "api_key/billing-sync"},
-		"aud_retried":          {title: "Billing retried", status: "neutral", detail: "After 2 failed tries", actor: "person/alice@example.com"},
 		"aud_cancel_sched":     {title: "Recorded in an earlier release", status: "neutral", actor: "person/alice@example.com"},
 		"aud_proration_failed": {title: "Recorded in an earlier release", status: "neutral", actor: "person/alice@example.com"},
 		"aud_below_zero": {title: "Usage below zero billed as zero", status: "warning", detail: "API calls -120",
