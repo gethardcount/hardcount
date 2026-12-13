@@ -1636,7 +1636,7 @@ func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID, id str
 // `none`, it resends the first request (hardcount_cn_<id>).
 //
 // Rejects when:
-//   - CN status != issued (a draft or a voided note has no refund to send)
+//   - CN status != issued (a voided note has no refund to send)
 //   - refund_status not in (failed, unknown, pending, none) — succeeded is final
 //   - refund_amount_cents == 0 (credit-only CN; no Stripe leg exists)
 //   - refunder not wired (Stripe not connected)

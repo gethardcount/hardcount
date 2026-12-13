@@ -79,14 +79,15 @@ type CreditNote struct {
 	// BillToSnapshot and SupplierSnapshot are the buyer and seller details
 	// this credit note was issued with (ADR-109). They are taken from the
 	// live customer and company rows in the transaction that issued it. They
-	// are nil on drafts and on credit notes issued before migration 0177, and
-	// both of those render from the live rows.
+	// are nil on a note voided before it was issued and on credit notes
+	// issued before migration 0177, and both of those render from the live
+	// rows.
 	BillToSnapshot   *DocumentBillTo   `json:"bill_to_snapshot,omitempty"`
 	SupplierSnapshot *DocumentSupplier `json:"supplier_snapshot,omitempty"`
 	// TaxTransactionID is the id of the reversal transaction that the tax
 	// provider returns when Issue succeeds (for Stripe, tx_xxx for the
-	// negative tax_transaction). It is empty while the credit note is a
-	// draft. It is also empty when the invoice has no upstream tax state to
+	// negative tax_transaction). It is empty until the reversal is stored
+	// (SetTaxTransaction). It is also empty when the invoice has no upstream tax state to
 	// reverse: the provider is manual or none, or the invoice is a legacy one
 	// from before invoice.tax_transaction_id.
 	TaxTransactionID string `json:"tax_transaction_id,omitempty"`

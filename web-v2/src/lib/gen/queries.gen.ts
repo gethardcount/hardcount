@@ -8950,7 +8950,7 @@ export const getGetCreditNoteStatsUrl = () => {
 /**
  * Counts of every credit note by status, and the money on issued
  * notes, one entry per currency. Covers every note in this mode, not a
- * page of them. Draft and voided notes are counted but move no money.
+ * page of them. Voided notes are counted but move no money.
  * @summary Get credit note totals
  */
 export const getCreditNoteStats = async ( options?: RequestInit): Promise<CreditNoteStats> => {
@@ -9053,7 +9053,7 @@ export const getSendCreditNoteUrl = (id: string,) => {
 
 /**
  * Queues an email with the credit note's PDF attached. Only issued
- * credit notes can be sent: a draft or voided note answers 422. The
+ * credit notes can be sent: a voided note answers 422. The
  * recipients work as for `POST /v1/invoices/{id}/send`: `email` is the
  * recipient, and `additional_emails` absent copies the customer's
  * stored list, `[]` copies nobody, and a list copies exactly those
@@ -9484,8 +9484,8 @@ export const getGetCreditNotePdfUrl = (id: string,) => {
 /**
  * Returns the credit note as a PDF, shown inline and named after the
  * credit note number (`CN-000003.pdf`). An issued note prints the
- * customer and company details it was issued with; a draft prints the
- * current ones.
+ * customer and company details it was issued with. A note from an
+ * earlier release that stored none prints the current ones.
  * @summary Download credit note PDF
  */
 export const getCreditNotePdf = async (id: string, options?: RequestInit): Promise<Blob> => {

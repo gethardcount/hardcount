@@ -154,16 +154,10 @@ test('Save & send: an invoice the finalize already emailed is not sent again', (
 })
 
 test('record a refund made in Stripe: an issued note says nothing was refunded again', () => {
-  const o = recordStripeRefundOutcome({ credit_note_number: 'CN-0003', status: 'issued' })
+  const o = recordStripeRefundOutcome({ credit_note_number: 'CN-0003' })
   assert.equal(o.tone, 'success')
   assert.equal(o.title, 'Recorded as CN-0003')
   assert.match(o.description ?? '', /Nothing was refunded again/)
-})
-
-test('record a refund made in Stripe: a note that is not issued is not called recorded', () => {
-  const o = recordStripeRefundOutcome({ credit_note_number: 'CN-0003', status: 'draft' })
-  assert.equal(o.tone, 'warning')
-  assert.doesNotMatch(o.title, /Recorded/)
 })
 
 test('attach a refund made in Stripe: success only when the note now shows the refund succeeded', () => {

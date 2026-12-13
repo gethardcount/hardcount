@@ -44,7 +44,7 @@ export interface CreditNote {
      * The number printed on the note: the account's credit note prefix
      * (default `CN`), a hyphen and a sequence padded to six digits, for
      * example `CN-000003`. Test mode and live mode count separately.
-     * Set when the note is created, drafts included.
+     * Set when the note is created.
      */
   credit_note_number: string;
   /**
@@ -107,13 +107,13 @@ export interface CreditNote {
   commit_retired_cents?: number;
   /** The invoice's currency, uppercase. */
   currency: string;
-  /** When the note was issued. Absent until it is issued. */
+  /** When the note was issued. Absent on a note an earlier release voided before issuing it. */
   issued_at?: string;
   /** When the note was voided. Absent unless it is voided. */
   voided_at?: string;
   /**
      * The refund part's state at Stripe. `none`: no refund was sent
-     * (no refund part, or the note is not issued yet); an issued note
+     * (no refund part, or a note voided before it was issued); an issued note
      * with a refund part stays `none` only when its refund's result
      * was not recorded. `pending`: Stripe has not finished it.
      * `succeeded` and `failed`: Stripe's answer. `unknown`: Stripe gave

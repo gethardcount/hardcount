@@ -28,8 +28,9 @@ import (
 // "Pending" counts every refund that has neither succeeded nor failed, so no
 // refund money is left out of all three refund figures.
 //
-// Mutation-verify: add LIMIT 100 to the count query — voided_count reads 100;
-// drop the currency GROUP BY — the EUR figures land in USD.
+// Mutation-verify: count only the first 100 rows (FROM a subquery with
+// LIMIT 100) — the counts fall short of 110; drop the currency GROUP BY — the
+// EUR figures land in USD.
 func TestStats_CountsEveryNoteAndKeepsCurrenciesApart(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
