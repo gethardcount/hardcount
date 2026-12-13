@@ -193,6 +193,9 @@ func TestCollectInvoice(t *testing.T) {
 		cancel() // the HTTP client is already gone
 
 		e.CollectInvoice(callerCtx, "t1", inv.ID, nil)
+		if !charger.called {
+			t.Fatal("nothing was charged: the collect read the invoice on the caller's ended context, before its detach")
+		}
 		if charger.ctxErrAtCall != nil {
 			t.Errorf("charge ctx must be detached from the caller's cancellation, got err=%v", charger.ctxErrAtCall)
 		}
@@ -298,11 +301,13 @@ func TestCollect_ZeroDueSettles(t *testing.T) {
 
 // ctxProbeCharger records ctx liveness + deadline at charge time.
 type ctxProbeCharger struct {
+	called       bool
 	ctxErrAtCall error
 	hadDeadline  bool
 }
 
 func (c *ctxProbeCharger) ChargeInvoice(ctx context.Context, _ string, inv domain.Invoice, _ domain.ChargeHold, _, _ string) (domain.Invoice, error) {
+	c.called = true
 	c.ctxErrAtCall = ctx.Err()
 	_, c.hadDeadline = ctx.Deadline()
 	return inv, nil

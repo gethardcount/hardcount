@@ -630,7 +630,11 @@ func (m *mockInvoices) ApplyCreditAmount(_ context.Context, _, id string, amount
 	return domain.Invoice{}, fmt.Errorf("not found")
 }
 
-func (m *mockInvoices) GetInvoice(_ context.Context, _, id string) (domain.Invoice, error) {
+// GetInvoice fails on an ended context, as the Postgres store does.
+func (m *mockInvoices) GetInvoice(ctx context.Context, _, id string) (domain.Invoice, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.Invoice{}, err
+	}
 	if m.getErr != nil {
 		return domain.Invoice{}, m.getErr
 	}

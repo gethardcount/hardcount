@@ -49,8 +49,8 @@ func TestEndPlan_SnapshotMovedTwice_ReturnsErrPeriodMoved(t *testing.T) {
 	if _, err := svc.EndPlan(context.Background(), "t1", "cus_1"); !errors.Is(err, ErrPeriodMoved) {
 		t.Fatalf("EndPlan: %v, want ErrPeriodMoved", err)
 	}
-	if fb.finalCalls != 2 || fb.writeCalls != 0 || fb.finalizeCalls != 0 || fb.afterCommitCalls != 0 {
-		t.Errorf("plans=%d writes=%d collected=%d after-commit=%d, want 2 plans and nothing written", fb.finalCalls, fb.writeCalls, fb.finalizeCalls, fb.afterCommitCalls)
+	if fb.finalCalls != 2 || fb.writeCalls != 0 || fb.collectCalls != 0 || fb.afterCommitCalls != 0 {
+		t.Errorf("plans=%d writes=%d collected=%d after-commit=%d, want 2 plans and nothing written", fb.finalCalls, fb.writeCalls, fb.collectCalls, fb.afterCommitCalls)
 	}
 	if sub, err := store.Get(context.Background(), "t1", id); err != nil || sub.Status != domain.SubscriptionActive {
 		t.Errorf("subscription: %v status=%s, want active", err, sub.Status)
