@@ -6,117 +6,37 @@ import (
 	"slices"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/money"
 	"github.com/gethardcount/hardcount/internal/tax"
 )
 
-// collapseTaxRequestLines builds the tax provider request from an invoice's
-// lines so that no request line is negative. Each negative line is absorbed
-// into the largest positive line with the same tax code, so the provider
-// taxes the net. groups[k] lists the
-// original line indexes behind request line k, absorber first; a group of
-// one is a line passed through unchanged. Every tax calculation goes through
-// it (applyTax).
+// taxRequestLines builds the tax provider request from an invoice's lines:
+// one request line per line, in the same order, so the provider's result
+// lines map back by position. A line below zero is refused before any
+// provider is asked, with a sentence that names it and says what to do.
+// Stripe Tax and tax.ManualProvider refuse such a line for a customer they
+// tax, and tax.NoneProvider passes it through, so the refusal is here, the
+// same for every provider and customer.
 //
-// A provider must never see a negative line:
-//   - Stripe Tax's calculation API refuses it (400 on line_items[].amount);
-//   - the manual provider clamps a negative base to zero, which changes the
-//     split between lines without an error.
-//
-// Releases before v0.11.0 created a proration invoice by taxing one net line
-// and splitting it into a credit and charge pair afterwards (ADR-048 Phase
-// C). No code creates one now (#1943), but such an invoice stored as a draft
-// with tax pending still holds the negative credit line, and a tax retry (the
-// operator's retry-tax, the tax_retry reconciler, the retry after a
-// customer's billing profile is saved) rebuilds the request from those stored
-// lines.
-//
-// A commit line (one that buys prepaid credit) is taxed like any other: the
-// purchase carries the tax (ADR-078's 2026-12-09 amendment). It never absorbs
-// a negative line, which no invoice with a commit line has.
-func collapseTaxRequestLines(lineItems []domain.InvoiceLineItem, defaultTaxCode string) (reqLines []tax.RequestLine, groups [][]int, err error) {
-	negatives := []int{}
-	for i := range lineItems {
-		if lineItems[i].AmountCents < 0 {
-			negatives = append(negatives, i)
-		}
-	}
-
-	// Fast path, with no negative line (every invoice except a stored ADR-048
-	// proration pair): one request line per item, in the same order.
-	if len(negatives) == 0 {
-		reqLines = make([]tax.RequestLine, len(lineItems))
-		groups = make([][]int, len(lineItems))
-		for i, li := range lineItems {
-			reqLines[i] = tax.RequestLine{
-				Ref:         fmt.Sprintf("line_%d", i),
-				AmountCents: li.AmountCents,
-				Quantity:    li.Quantity,
-				TaxCode:     li.TaxCode,
-			}
-			groups[i] = []int{i}
-		}
-		return reqLines, groups, nil
-	}
-
-	lineCode := func(i int) string {
-		if lineItems[i].TaxCode != "" {
-			return lineItems[i].TaxCode
-		}
-		return defaultTaxCode
-	}
-
-	// Pick the absorber of each negative line: the largest positive line
-	// with the same effective tax code. Rate rules follow the code, so
-	// absorbing across codes would tax the net at the wrong rate. No code
-	// that writes invoices leaves a negative line with no absorber, or a
-	// group that nets negative. If one appears, return an error rather than
-	// send the provider a request it will misprice.
-	absorberOf := make(map[int][]int) // absorber index -> absorbed negative indexes
-	for _, n := range negatives {
-		best := -1
-		for i := range lineItems {
-			if lineItems[i].AmountCents <= 0 || lineItems[i].IsCommitLine() || lineCode(i) != lineCode(n) {
-				continue
-			}
-			if best == -1 || lineItems[i].AmountCents > lineItems[best].AmountCents {
-				best = i
-			}
-		}
-		if best == -1 {
-			return nil, nil, fmt.Errorf("tax: negative line %d (%q, %d¢) has no positive line with tax code %q to absorb it for the provider calculation", n, lineItems[n].Description, lineItems[n].AmountCents, lineCode(n))
-		}
-		absorberOf[best] = append(absorberOf[best], n)
-	}
-
-	absorbed := make(map[int]bool, len(negatives))
-	for _, n := range negatives {
-		absorbed[n] = true
-	}
-
+// No invoice that reaches the tax step has such a line: a top-up has one
+// positive line, a usage invoice is not taxed, invoice.buildLineItem keeps
+// every line of an invoice an operator makes above zero, and no usage draft
+// waits for tax (migration 00299).
+func taxRequestLines(lineItems []domain.InvoiceLineItem) ([]tax.RequestLine, error) {
+	reqLines := make([]tax.RequestLine, len(lineItems))
 	for i, li := range lineItems {
-		if absorbed[i] {
-			continue
+		if li.AmountCents < 0 {
+			return nil, errs.InvalidState(fmt.Sprintf("Line %d of this invoice (%q) is below zero, so its tax cannot be worked out. Void the invoice and make a new one with every line at zero or above, taking any credit off the line it reduces.", i+1, li.Description))
 		}
-		group := append([]int{i}, absorberOf[i]...)
-		amount := int64(0)
-		for _, gi := range group {
-			if amount, err = addCents(amount, lineItems[gi].AmountCents); err != nil {
-				return nil, nil, fmt.Errorf("tax: line %d group amount: %w", i, err)
-			}
-		}
-		if amount < 0 {
-			return nil, nil, fmt.Errorf("tax: line %d (%q) nets negative (%d¢) after absorbing its credit lines — cannot build a provider-safe calculation", i, li.Description, amount)
-		}
-		reqLines = append(reqLines, tax.RequestLine{
-			Ref:         fmt.Sprintf("line_%d", len(reqLines)),
-			AmountCents: amount,
+		reqLines[i] = tax.RequestLine{
+			Ref:         fmt.Sprintf("line_%d", i),
+			AmountCents: li.AmountCents,
 			Quantity:    li.Quantity,
 			TaxCode:     li.TaxCode,
-		})
-		groups = append(groups, group)
+		}
 	}
-	return reqLines, groups, nil
+	return reqLines, nil
 }
 
 // checkLineAmountsFit returns ErrAmountOverflow when the absolute values of
@@ -235,89 +155,4 @@ func keepEnteredAmounts(inv domain.Invoice, computed, stored []domain.InvoiceLin
 	for i := range computed {
 		computed[i].AmountCents = stored[i].AmountCents
 	}
-}
-
-// expandTaxResultLines maps the provider's result for each request line back
-// onto the original line items, one ResultLine per original index. A group
-// of one line passes through. For a group with absorbed negative lines, the
-// group's tax (and, with tax included, its net) is split across the members
-// in proportion to their amounts, and the absorber (the group's first line)
-// takes the remainder. This is the split releases before v0.11.0 stored on a
-// proration invoice when they created it (creditTax = T × credit / net
-// rounded half to even, chargeTax = T − creditTax, where T is the tax on the
-// net), so a tax retry of such a stored draft keeps its per-line split to the
-// cent.
-//
-// Each member's share is worked in 128 bits, and a member's or the
-// absorber's share that does not fit int64 returns ErrAmountOverflow. A
-// share can be larger than the group's tax: a credit larger than the group's
-// net gets a share larger than the group's tax, and the absorber takes the
-// rest.
-func expandTaxResultLines(resLines []tax.ResultLine, groups [][]int, lineItems []domain.InvoiceLineItem) ([]tax.ResultLine, error) {
-	out := make([]tax.ResultLine, len(lineItems))
-	for k := range groups {
-		if k >= len(resLines) {
-			break
-		}
-		rl := resLines[k]
-		group := groups[k]
-		if len(group) == 1 {
-			out[group[0]] = rl
-			continue
-		}
-
-		groupNet := int64(0)
-		for _, gi := range group {
-			var err error
-			if groupNet, err = addCents(groupNet, lineItems[gi].AmountCents); err != nil {
-				return nil, fmt.Errorf("tax split of line %d: group net: %w", group[0], err)
-			}
-		}
-		// collapseTaxRequestLines refuses a group that nets negative.
-		if groupNet < 0 {
-			return nil, fmt.Errorf("tax split of line %d: group nets negative (%d¢)", group[0], groupNet)
-		}
-
-		var taxAssigned, netAssigned int64
-		for _, gi := range group[1:] { // absorbed (negative) members first
-			memberTax := int64(0)
-			memberNet := lineItems[gi].AmountCents
-			if groupNet != 0 {
-				var ok bool
-				if memberTax, ok = money.MulDivRoundHalfToEvenSigned(rl.TaxAmountCents, lineItems[gi].AmountCents, groupNet); !ok {
-					return nil, fmt.Errorf("tax split of line %d: tax share of line %d: %w", group[0], gi, domain.ErrAmountOverflow)
-				}
-				if rl.NetAmountCents != groupNet {
-					// Tax included: the provider took tax out of the group's
-					// net, so scale each member's net by its share.
-					if memberNet, ok = money.MulDivRoundHalfToEvenSigned(rl.NetAmountCents, lineItems[gi].AmountCents, groupNet); !ok {
-						return nil, fmt.Errorf("tax split of line %d: net share of line %d: %w", group[0], gi, domain.ErrAmountOverflow)
-					}
-				}
-			}
-			member := rl
-			member.NetAmountCents = memberNet
-			member.TaxAmountCents = memberTax
-			out[gi] = member
-			var err error
-			if taxAssigned, err = addCents(taxAssigned, memberTax); err != nil {
-				return nil, fmt.Errorf("tax split of line %d: %w", group[0], err)
-			}
-			if netAssigned, err = addCents(netAssigned, memberNet); err != nil {
-				return nil, fmt.Errorf("tax split of line %d: %w", group[0], err)
-			}
-		}
-		absorber := rl
-		var err error
-		if rl.NetAmountCents == groupNet { // exclusive: keep stored amounts exact
-			absorber.NetAmountCents = lineItems[group[0]].AmountCents
-		} else if absorber.NetAmountCents, err = subCents(rl.NetAmountCents, netAssigned); err != nil {
-			return nil, fmt.Errorf("tax split of line %d: absorber net: %w", group[0], err)
-		}
-		if absorber.TaxAmountCents, err = subCents(rl.TaxAmountCents, taxAssigned); err != nil {
-			return nil, fmt.Errorf("tax split of line %d: absorber tax: %w", group[0], err)
-		}
-		out[group[0]] = absorber
-	}
-	return out, nil
 }

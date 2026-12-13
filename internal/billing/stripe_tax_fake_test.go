@@ -123,12 +123,12 @@ func (f *stripeTaxFake) serve(w http.ResponseWriter, r *http.Request) {
 		if behavior == "inclusive" {
 			req.Inclusive = true
 			var net int64
-			if net, ok = money.MulDivRoundHalfToEvenSigned(amount, 10000, 10000+rate); ok {
+			if net, ok = money.MulDivRoundHalfToEven(amount, 10000, 10000+rate); ok {
 				lineTax = amount - net
 				taxInclusive += lineTax
 			}
 		} else {
-			if lineTax, ok = money.MulDivRoundHalfToEvenSigned(amount, rate, 10000); ok {
+			if lineTax, ok = money.MulDivRoundHalfToEven(amount, rate, 10000); ok {
 				taxExclusive += lineTax
 			}
 		}

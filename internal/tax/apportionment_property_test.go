@@ -243,9 +243,8 @@ func TestProperty_Calculate_RateIsMonotonic(t *testing.T) {
 // exceeded what the largest-remainder loop can move: +100.00 and −30.00 at 20%
 // produced a 14.00 total against line taxes of [19.99, −0.01].
 //
-// billing.collapseTaxRequestLines upholds the invariant upstream (issue #556);
-// this asserts the provider no longer answers silently when something reaches
-// it directly.
+// billing.taxRequestLines refuses such a line upstream; this asserts the
+// provider no longer answers silently when something reaches it directly.
 func TestProperty_Calculate_RejectsNegativeLineAmounts(t *testing.T) {
 	r := taxRand()
 	ctx := context.Background()

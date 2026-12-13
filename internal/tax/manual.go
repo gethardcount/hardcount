@@ -70,10 +70,9 @@ func (m *ManualProvider) Calculate(_ context.Context, req Request) (*Result, err
 	// +100.00 and −30.00 at 20% return a 14.00 total against line taxes of
 	// [19.99, −0.01].
 	//
-	// billing.collapseTaxRequestLines is the chokepoint that upholds the
-	// invariant (issue #556). This is not a second guard for the same failure:
-	// it converts the remaining silent-wrong-invoice mode into a loud one for
-	// any caller that reaches a provider directly.
+	// billing.taxRequestLines refuses such a line before any provider is
+	// asked. This guard is for any caller that reaches a provider directly:
+	// it turns the silent wrong invoice into an error.
 	for i, li := range req.LineItems {
 		if li.AmountCents < 0 {
 			return nil, fmt.Errorf("tax: line %d (%q) has a negative amount (%d) — tax providers must be given net non-negative lines", i, li.Ref, li.AmountCents)

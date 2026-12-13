@@ -1271,15 +1271,7 @@ func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusi
 			"customer_country", profile.Country, "registration_country", ts.CompanyCountry)
 	}
 
-	// Fold each negative line into a positive line before the provider call:
-	// Stripe Tax answers a negative line with a 400, and the manual provider
-	// clamps it to zero, which corrupts the per-line split. The tax retry
-	// paths pass the stored lines, and a split proration invoice (ADR-048)
-	// made before #1943 and left a draft with tax pending stores a negative
-	// credit line. Folding sends the same net lines the
-	// invoice's create path sent; lineGroups maps the results back. No-op
-	// when no line is negative.
-	reqLines, lineGroups, err := collapseTaxRequestLines(lineItems, ts.DefaultProductTaxCode)
+	reqLines, err := taxRequestLines(lineItems)
 	if err != nil {
 		return TaxApplication{}, err
 	}
@@ -1364,22 +1356,15 @@ func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusi
 	app.TaxReverseCharge = res.ReverseCharge
 	app.TaxExemptReason = res.ExemptReason
 
-	// Apply per-line results. expandTaxResultLines returns one entry per
-	// original line item (collapsed groups re-partitioned by the ADR-048
-	// split rule); with no negative lines it is the provider's positional
-	// result unchanged. An empty Ref marks a line the provider never
-	// produced — leave that line item untouched, as the positional loop
-	// always has.
-	expanded, err := expandTaxResultLines(res.Lines, lineGroups, lineItems)
-	if err != nil {
-		return TaxApplication{}, err
-	}
+	// Apply per-line results, by position (taxRequestLines). A line the
+	// provider returned no result for, or one with an empty Ref, is left
+	// untouched.
 	var netSubtotalSum int64
 	for i := range lineItems {
-		if i >= len(expanded) {
+		if i >= len(res.Lines) {
 			break
 		}
-		rl := expanded[i]
+		rl := res.Lines[i]
 		if rl.Ref == "" {
 			continue
 		}

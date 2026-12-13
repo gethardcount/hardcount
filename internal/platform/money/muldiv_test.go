@@ -71,64 +71,6 @@ func TestMulDiv_RefusesOutOfRangeArguments(t *testing.T) {
 	}
 }
 
-// MulDivRoundHalfToEvenSigned agrees with exact big-integer math, rounding
-// the magnitude half to even and putting the sign back.
-func TestMulDivSigned_MatchesExactMath(t *testing.T) {
-	maxI, minI := big.NewInt(math.MaxInt64), big.NewInt(-math.MaxInt64)
-	check := func(a, b, d int64) {
-		t.Helper()
-		p := new(big.Int).Mul(big.NewInt(a), big.NewInt(b))
-		neg := p.Sign() < 0
-		p.Abs(p)
-		q, r := new(big.Int).QuoRem(p, big.NewInt(d), new(big.Int))
-		twice := new(big.Int).Mul(r, big.NewInt(2))
-		if c := twice.Cmp(big.NewInt(d)); c > 0 || (c == 0 && q.Bit(0) == 1) {
-			q.Add(q, big.NewInt(1))
-		}
-		if neg {
-			q.Neg(q)
-		}
-		got, ok := MulDivRoundHalfToEvenSigned(a, b, d)
-		if fits := q.Cmp(maxI) <= 0 && q.Cmp(minI) >= 0; ok != fits {
-			t.Fatalf("MulDivRoundHalfToEvenSigned(%d, %d, %d) ok = %v, want %v (exact %s)", a, b, d, ok, fits, q)
-		}
-		if ok && got != q.Int64() {
-			t.Fatalf("MulDivRoundHalfToEvenSigned(%d, %d, %d) = %d, want %s", a, b, d, got, q)
-		}
-	}
-	const maxV, minV = math.MaxInt64, math.MinInt64
-	for _, c := range [][3]int64{
-		{0, 0, 1}, {-1, 1, 1}, {-25, 1, 10}, {-35, 1, 10}, {25, -1, 10}, {-15, -1, 10},
-		{maxV, -1, 1}, {minV, 1, 1}, {minV, 1, 2}, {minV, -1, 1}, {minV, -1, 2}, {minV, minV, maxV},
-		{maxV, maxV, maxV}, {-maxV, maxV, maxV}, {maxV, -2, 2}, {maxV, -2, 1},
-		{-3, 5, 2}, {-1, 3, 2}, {maxV, -3, 2}, {-maxV, 3, 6}, {-1_000_000_000_000, 4_000_000_000_000, 3},
-		// 65535 × 281479271743489 = 2^64 − 1: halved, MaxInt64 with a tie
-		// that rounds up past it.
-		{65535, 281479271743489, 2}, {-65535, 281479271743489, 2},
-		{-2, 2_325_000_000_000_000_000, 4_700_000_000_000_000_000}, {minV, 1, 4}, {minV, 1, maxV},
-	} {
-		check(c[0], c[1], c[2])
-	}
-	rng := rand.New(rand.NewSource(2))
-	for range 20000 {
-		a := rng.Int63() >> rng.Intn(63)
-		b := rng.Int63() >> rng.Intn(63)
-		if rng.Intn(2) == 0 {
-			a = -a
-		}
-		if rng.Intn(2) == 0 {
-			b = -b
-		}
-		d := rng.Int63()>>rng.Intn(63) + 1
-		check(a, b, d)
-	}
-	for _, d := range []int64{0, -1} {
-		if _, ok := MulDivRoundHalfToEvenSigned(1, 1, d); ok {
-			t.Errorf("MulDivRoundHalfToEvenSigned(1, 1, %d) ok, want refused", d)
-		}
-	}
-}
-
 func TestAdd_RefusesWrap(t *testing.T) {
 	const maxV, minV = math.MaxInt64, math.MinInt64
 	for _, c := range []struct {

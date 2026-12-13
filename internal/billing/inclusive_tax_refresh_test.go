@@ -232,30 +232,6 @@ func TestRecomputeTax_TaxInclusiveDraft_TaxesTheGross(t *testing.T) {
 	}
 }
 
-// A proration draft whose tax failed at the build stores the plan change as
-// two lines: a credit for the unused time on the old plan (negative) and a
-// charge for the new one. The provider never sees a negative line, so the
-// credit is folded into the charge for the calculation, and the result is
-// split back over the two lines by their amounts. The retry taxes the pair
-// and stores each at its new net.
-func TestRetryTax_TaxInclusiveProrationDraft_CreditLineKeepsTheTotal(t *testing.T) {
-	fake := newStripeTaxFake(t, 2000)
-	e := newStripeTaxEngine(fake, true)
-	credit := grossLine("li_credit", -4000)
-	credit.Description = "Unused time on Basic"
-	charge := grossLine("li_charge", 16000)
-	charge.Description = "Remaining time on Pro"
-	pendingDraft(domain.BillingReasonSubscriptionUpdate, credit, charge)(t, e, fake)
-	inv, err := e.RetryTaxForInvoice(postgres.WithLivemode(t.Context(), false), "t1", "inv_1")
-	if err != nil {
-		t.Fatalf("retry tax: %v", err)
-	}
-	if got := fake.Requests(); len(got) != 2 || !slices.Equal(got[1].Amounts, []int64{12000}) {
-		t.Fatalf("calculation requests = %+v, want the retry to tax the pair as one 12000 line", got)
-	}
-	assertTaxedDraft(t, e, inv, 10000, 2000, 12000, []lineWant{{-3333, -667, -4000}, {13333, 2667, 16000}})
-}
-
 // Who made a draft decides the amount its lines keep after a
 // recomputation. Billing builds its drafts with each line at its net, and
 // the recomputation stores the new net. An operator's lines keep the
