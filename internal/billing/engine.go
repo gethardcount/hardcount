@@ -439,9 +439,9 @@ type TaxCalculationWriter interface {
 const taxCalculationExpiryMargin = time.Hour
 
 // rowBudget bounds one row of a billing tick, with everything it starts: one
-// period's close and its collection, or one queued invoice's collection, which
-// sends a charge only with time left for it. The tick goes on with the next
-// row.
+// period's close and its collection, or one queued invoice's collection. A
+// card charge, which only an operator's invoice gets, is sent only with time
+// left for it. The tick goes on with the next row.
 const rowBudget = 5 * time.Minute
 
 // commitBudget bounds a tax retry's write: one transaction of local statements on a ctx its caller cannot cancel
@@ -903,11 +903,10 @@ var errPeriodMoved = errors.New("billing: period moved under this close — noth
 //
 // Steps 3 and 4 run only when lines != nil; a period with nothing to bill
 // advances without an invoice. No network call runs inside: the collection
-// runs after. The invoice store queues
-// the invoice's invoice.finalized event on this transaction. Errors:
-// subscription.ErrPeriodMoved is returned as errPeriodMoved; any other error,
-// a unique violation included, is returned as it is. Either way nothing is
-// written.
+// runs after. The invoice store queues the invoice's invoice.finalized event
+// on this transaction. Errors: subscription.ErrPeriodMoved is returned as
+// errPeriodMoved; any other error, a unique violation included, is returned
+// as it is. Either way nothing is written.
 func (e *Engine) commitPeriodClose(ctx context.Context, sub domain.Subscription, expected subscription.PeriodSnapshot,
 	periodStart, periodEnd, nextStart, nextEnd time.Time, fromNow fromNowRead,
 	inv domain.Invoice, lines []domain.InvoiceLineItem, belowZero netNegativeUsage) (domain.Invoice, error) {
@@ -1037,10 +1036,10 @@ type TaxApplication struct {
 // PDF's legend, except on an account on the none provider: it collects no
 // tax, so its invoices say nothing about tax.
 //
-// No provider is asked, so both writers of a usage invoice (billOnePeriod and
-// writeFinalOnCancel) write it finalized, with tax status ok, owing its
-// subtotal. Every usage invoice passes here, so its amounts are held to int64
-// cents here (checkLineAmountsFit), as applyTax does for a taxed one.
+// No provider is asked, so every usage invoice is written finalized, with tax
+// status ok, owing its subtotal. Every usage invoice passes here, so its
+// amounts are held to int64 cents here (checkLineAmountsFit), as applyTax
+// does for a taxed one.
 func (e *Engine) untaxedUsage(ctx context.Context, tenantID string, lineItems []domain.InvoiceLineItem) error {
 	if err := checkLineAmountsFit(lineItems); err != nil {
 		return err
@@ -1194,8 +1193,8 @@ func (e *Engine) loadTaxSettings(ctx context.Context, tenantID string) (context.
 // A zero subtotal is taxed like any other: the provider is called and each
 // line it returns is stamped.
 func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusive bool, onFailure taxOnFailure, tenantID, customerID, currency string, subtotal int64, lineItems []domain.InvoiceLineItem) (TaxApplication, error) {
-	// Every invoice with priced lines passes here, so this is where its
-	// amounts are held to int64 cents: when the lines' sizes sum inside
+	// Every taxed invoice passes here, so this is where its amounts are held
+	// to int64 cents: when the lines' sizes sum inside
 	// int64, no sum of them wraps, whatever the caller or the steps below
 	// add up. (The callers' own sums are checked too.)
 	if err := checkLineAmountsFit(lineItems); err != nil {
@@ -1883,11 +1882,11 @@ func usageLineDescription(meter domain.Meter, price domain.PlanPrice) string {
 }
 
 // invoiceCurrency resolves an invoice's currency in the ADR-100 order: the
-// customer's billing profile, else planCurrency. A plan always has a currency
-// (plans.currency is NOT NULL, and every plan create refuses an empty one).
-// No profile, or a profile with no currency, falls through to the plan; a
-// read error fails, because guessing could label the invoice in the wrong
-// currency.
+// customer's billing profile, else planCurrency, the plan's. A plan always
+// has a currency: every plan create refuses an empty one, and no update
+// changes it. No profile, or a profile with no currency, falls through to the
+// plan; a read error fails, because guessing could label the invoice in the
+// wrong currency.
 func (e *Engine) invoiceCurrency(ctx context.Context, sub domain.Subscription, planCurrency string) (string, error) {
 	if e.profiles != nil {
 		bp, err := e.profiles.GetBillingProfile(ctx, sub.TenantID, sub.CustomerID)
@@ -2042,7 +2041,6 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	//     periods gives each invoice its own period's dates;
 	//   - the credits applied, and PaidAt of an invoice that owes nothing
 	//     after them (CollectInvoice is passed now).
-	// The tax request carries no date: the provider prices it when called.
 	//
 	// A scheduled run comes at least the invoice grace after the boundary
 	// (ADR-120), and a catch-up after downtime can come periods later, so the
@@ -2198,10 +2196,10 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	// Collect the invoice now (processAutoCharge): apply credits, mark it
 	// paid if nothing is owed, else email the customer once and leave it
 	// queued for later credit: no card is charged for a period invoice
-	// (PaidFromCreditOnly). The finalize write
-	// already queued the invoice for the auto-charge sweep
-	// (RetryPendingCharges), so a crash here leaves it to the next sweep. Credits apply at now, the
-	// period's boundary: the credits valid then are the ones used.
+	// (PaidFromCreditOnly). The finalize write already queued the invoice for
+	// the auto-charge sweep (RetryPendingCharges), so a crash here leaves it
+	// to the next sweep. Credits apply at now, the period's boundary: the
+	// credits valid then are the ones used.
 	e.CollectInvoice(ctx, sub.TenantID, inv.ID, &now)
 
 	slog.Info("invoice generated",
@@ -2239,9 +2237,8 @@ func (e *Engine) FinalizeCancelInvoice(ctx context.Context, sub domain.Subscript
 
 // PlanCancelBill prices a cancel's final invoice, with no transaction open
 // (ADR-139). sub is the row the cancel read; at is the cancel instant, which
-// becomes canceled_at. It prices sub with status canceled and canceled_at
-// set to at. It reads the lines and their usage; the invoice carries no tax
-// (untaxedUsage).
+// becomes canceled_at. It prices sub with canceled_at set to at. It reads the
+// lines and their usage; the invoice carries no tax (untaxedUsage).
 //
 // It refuses (InvalidState, code unbilled_period) a cancel at or after
 // current_period_end: that period ended unbilled, and no billing run bills a
@@ -2274,7 +2271,6 @@ func (e *Engine) PlanCancelBill(ctx context.Context, sub domain.Subscription, at
 	defer span.End()
 
 	canceled := sub
-	canceled.Status = domain.SubscriptionCanceled
 	canceled.CanceledAt = &at
 	unpriced := unpricedUsage{}
 	final, err := e.priceFinalOnCancel(ctx, canceled, unpriced)
@@ -2413,16 +2409,16 @@ type finalOnCancel struct {
 }
 
 // priceFinalOnCancel runs the guards of a cancel's final invoice and prices
-// its lines; the invoice carries no tax (untaxedUsage). sub is the row as the
-// cancel will write it: PlanCancelBill sets status canceled and canceled_at.
+// its lines; the invoice carries no tax (untaxedUsage). sub is the row the
+// cancel read, with canceled_at set by PlanCancelBill.
 // It takes no lock and runs on no transaction: PlanCancelBill calls it before
 // the cancel opens one. It refuses (InvalidState, code unbilled_period) a
 // cancel at or after current_period_end.
 func (e *Engine) priceFinalOnCancel(ctx context.Context, sub domain.Subscription, unpriced unpricedUsage) (finalOnCancel, error) {
 	p := finalOnCancel{}
 
-	// No period: nothing to bill. Every subscription write sets one, but no
-	// constraint holds it, only a doctor check.
+	// No period: nothing to bill. Every subscription write sets one; only old
+	// data lacks one, which a doctor check flags.
 	if sub.CurrentBillingPeriodStart == nil || sub.CurrentBillingPeriodEnd == nil {
 		return p, nil
 	}
@@ -2465,8 +2461,8 @@ func (e *Engine) priceFinalOnCancel(ctx context.Context, sub domain.Subscription
 		return finalOnCancel{}, err
 	}
 
-	// Read the tenant's settings once, before the lines: the whole invoice
-	// uses one time zone.
+	// Read the net terms and the time zone before the lines: the whole
+	// invoice uses one time zone.
 	netDays, err := e.netPaymentTermDays(ctx, sub.TenantID)
 	if err != nil {
 		return finalOnCancel{}, err
@@ -2560,8 +2556,9 @@ func (e *Engine) writeFinalOnCancel(ctx context.Context, tx *sql.Tx, sub domain.
 		BillingReason:      domain.BillingReasonSubscriptionCancel,
 	}
 	// Insert the invoice on tx, the cancel's transaction
-	// (PostgresStore.CancelTx), so it commits with the cancel, with its
-	// finalize audit row and invoice.finalized (the invoice store). Every
+	// (PostgresStore.CancelTx), so it commits with the cancel. Its
+	// invoice.finalized event (queued by the invoice store) and its finalize
+	// audit row (emitFinalizeAuditTx, below) commit with it too. Every
 	// error is returned, a unique violation included: the failed
 	// statement aborts tx, so the cancel rolls back.
 	created, err := e.invoices.CreateInvoiceWithLineItemsTx(ctx, tx, sub.TenantID, invToCreate, p.lineItems)
@@ -3007,7 +3004,7 @@ func (e *Engine) RetryTaxForInvoice(ctx context.Context, tenantID, invoiceID str
 //
 // The invoice service calls it at finalize for an invoice an operator made
 // (domain.Invoice.OperatorComposed: BillingReason "" or manual). An invoice
-// billing builds carries its tax from the start. An operator's draft takes
+// billing builds carries no tax (untaxedUsage). An operator's draft takes
 // its lines one at a time and has no tax until it is finalized, as in
 // Stripe, which computes tax at finalize.
 //

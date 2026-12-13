@@ -33,9 +33,9 @@ const collectBudget = 5 * time.Minute
 // there. A nil at uses the instant bound on ctx (a request's, or a job's
 // row's).
 //
-// A draft (tax pending) is not collected: the per-invoice charge claim
-// (ClaimAutoCharge) requires status=finalized, so the call is a no-op until
-// it finalizes.
+// A draft (an operator's, or a usage draft an earlier release left) is not
+// collected: the per-invoice charge claim (ClaimAutoCharge) requires
+// status=finalized, so the call is a no-op until it finalizes.
 //
 // Collection is not abortable by the caller's cancellation. Request-time
 // callers would otherwise abort the Stripe call at its most ambiguous moment

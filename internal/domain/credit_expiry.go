@@ -45,8 +45,9 @@ func DrawsCreditAsOfIssue(reason InvoiceBillingReason) bool {
 // instant, and the close would leave the invoice owed in full.
 //
 // The hand-off between the two cases has no gap. The close moves the due
-// instant and inserts the invoice (a draft, or queued) in one transaction.
-// Finalize queues the invoice in the same write that finalizes it. So a sweep
+// instant and inserts the invoice queued for collection in one transaction.
+// Finalize, which issues a usage draft an earlier release left, queues the
+// invoice in the same write that finalizes it. So a sweep
 // that reads this expression once, with no lock, never retires a grant that
 // an owed draw still needs.
 //

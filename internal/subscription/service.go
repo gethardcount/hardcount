@@ -57,7 +57,7 @@ type Biller interface {
 	// ended unbilled, and no billing run bills a canceled subscription.
 	PlanCancelBill(ctx context.Context, sub domain.Subscription, at time.Time) (BillWriter, error)
 	// FinalizeCancelInvoice collects the invoice a cancel's writer inserted:
-	// credits, then the invoice email. Called after the transaction commits,
+	// credits, then, if anything is left, the invoice email. Called after the transaction commits,
 	// never inside it. The invoice's audit row and invoice.finalized
 	// committed with the insert.
 	FinalizeCancelInvoice(ctx context.Context, sub domain.Subscription, inv domain.Invoice)

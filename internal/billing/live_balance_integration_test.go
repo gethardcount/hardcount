@@ -383,7 +383,8 @@ func TestLiveBalance_NoActiveSubscription_EqualsSettled(t *testing.T) {
 }
 
 // The gate's figure is in the currency the customer is invoiced in, whatever
-// other credit they hold, and there is none without an active subscription.
+// other credit they hold and even with no current period (old data), and
+// there is none without an active subscription.
 func TestInvoicedCredit(t *testing.T) {
 	lf := newLiveFixture(t, "Invoiced Credit", 10000)
 	expect := func(when, currency string, cents int64, want bool) {
@@ -397,6 +398,9 @@ func TestInvoicedCredit(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect("invoiced in USD, with less EUR", "USD", 10000, true)
+
+	lf.exec(t, `UPDATE subscriptions SET current_billing_period_start = NULL, current_billing_period_end = NULL, next_billing_at = NULL WHERE id = $1`, lf.subID)
+	expect("no current period", "USD", 10000, true)
 
 	lf.exec(t, `UPDATE subscriptions SET status = 'canceled', canceled_at = now() WHERE customer_id = $1`, lf.customerID)
 	expect("no active subscription", "", 0, false)

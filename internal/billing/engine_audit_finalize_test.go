@@ -56,8 +56,8 @@ func (erroringEngineAudit) LogInTx(context.Context, *sql.Tx, audit.Entry) error 
 }
 
 // TestFinalizeAuditEmission pins the engine-side finalize-audit contract after
-// the ADR-090 migration: an engine-created FINALIZED invoice writes exactly one
-// finalize row, IN THE INVOICE'S TRANSACTION.
+// the ADR-090 migration: an engine invoice writes exactly one finalize row, in
+// the invoice's transaction.
 func TestFinalizeAuditEmission(t *testing.T) {
 	inv := domain.Invoice{
 		ID: "hc_inv_1", InvoiceNumber: "HC-000042", CustomerID: "cus_1",
