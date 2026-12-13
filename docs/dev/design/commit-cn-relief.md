@@ -10,6 +10,7 @@
 > 2. To retire all remaining credits, send `retire_all: true`. `retire_cents` takes a number only, not `"remaining"`.
 > 3. `refund_amount_cents` and `out_of_band_amount_cents` sit directly in `commit_relief`. There is no `allocation` object.
 > 4. Validation failures return `422 validation_error`, not 400. That includes a slice that rounds to zero cash, which the body answers with 409.
+> 5. No invoice is written off since v0.13.0 (migration `00280`). An `uncollectible` source, and the uncollectible → void sequence, exist only for an invoice written off before that release.
 
 Status: **panel-settled 2026-07-06** (a 3-lens divergent panel — independent designs argued from different lenses, then adversarially judged — workflow wf_bf1f8e30-0cf). This doc is the build spec; ADR-080 records the decisions. Implement exactly this — the cap formula was mechanically verified against `internal/platform/money/round.go`.
 

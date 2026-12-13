@@ -12,8 +12,8 @@ const (
 )
 
 // BeginningOfDayIn snaps `t` to 00:00:00 on its calendar date in `loc`,
-// returned as a UTC instant for storage. Day-grade billing requires
-// this to align UI-displayed dates with proration math.
+// returned as a UTC instant for storage. Day-grade billing needs it, so
+// the dates the dashboard shows are the dates billed.
 func BeginningOfDayIn(t time.Time, loc *time.Location) time.Time {
 	if loc == nil {
 		loc = time.UTC

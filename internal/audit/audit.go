@@ -286,8 +286,7 @@ func (l *Logger) LogInTx(ctx context.Context, tx *sql.Tx, e Entry) error {
 	// detector reads only 2xx answers. The public checkout routes write audit
 	// rows only through LogInTx, so nothing else marks them. One case looks
 	// covered but is not: a route that writes no row of its own but runs
-	// another flow's write, such as the proration-fallback grant inside a
-	// change-plan request. See the amendments in ADR-090, section 4.
+	// another flow's write. See the amendments in ADR-090, section 4.
 	markEmitted(ctx)
 	return nil
 }

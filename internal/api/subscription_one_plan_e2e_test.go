@@ -7,8 +7,7 @@ import (
 )
 
 // A subscription is on one plan. This test drives the routes that name it
-// through the real server (the close-lag rig): a read carries plan_id. The
-// 404s of the item routes it replaces are in TestRemovedRoutes.
+// through the real server (the close-lag rig): a read carries plan_id.
 
 // wantPlanFields fails unless sub (a subscription as the API sends it) is on
 // planID and carries no items.

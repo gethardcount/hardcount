@@ -172,14 +172,14 @@ var CalculationUsableUntilSQL = fmt.Sprintf(`COALESCE(
 
 // LookupCalculationUsableUntil returns the instant the calculation recorded
 // for (tenant, invoice, provider_ref) stops being usable for a commit
-// (CalculationUsableUntilSQL), read from the OLDEST matching row. One
-// upstream calculation can be recorded more than once — a retried billing
-// step reuses it through its idempotency key (WithCalculationScope) — and a
-// row with no expiry in its response ages from the first record: reading the
-// newest would make an expired calculation look fresh to the finalize expiry
-// guard. When the same invoice has been retried (RetryTaxForInvoice writes a
-// new row with a fresh provider_ref), the lookup still uniquely resolves
-// because each retry uses a different upstream calc id.
+// (CalculationUsableUntilSQL), read from the OLDEST matching row. Earlier
+// releases could record one upstream calculation more than once (a retried
+// billing step reused it through an idempotency key), and a row with no
+// expiry in its response ages from the first record: reading the newest
+// would make an expired calculation look fresh to the finalize expiry guard.
+// When the same invoice has been retried (RetryTaxForInvoice writes a new row
+// with a fresh provider_ref), the lookup still uniquely resolves because each
+// retry uses a different upstream calc id.
 // Returns errs.ErrNotFound when no row matches; CommitTax interprets
 // that as "no audit row, skip the guard" (manual/none provider rows
 // can have empty provider_ref, in which case the guard is meaningless

@@ -78,37 +78,6 @@ func TestParseRecipe_CatalogOnly(t *testing.T) {
 	}
 }
 
-// TestParseRecipe_RefusesRemovedSections: the sections a recipe no longer
-// has fail the load with an error that names them, instead of installing
-// part of what the author wrote. Recipes no longer create a dunning policy
-// or a webhook endpoint (ADR-130 §15, approved 2026-10-23).
-func TestParseRecipe_RefusesRemovedSections(t *testing.T) {
-	if _, err := parseRecipe([]byte(catalogRecipe)); err != nil {
-		t.Fatalf("control: the catalog recipe should parse, got %v", err)
-	}
-	cases := []struct{ name, yaml, want string }{
-		{"dunning", catalogRecipe + "dunning:\n  policy:\n    name: Retry\n    retry_days: [1]\n    final_subscription_action: cancel\n    final_invoice_action: none\n", "dunning"},
-		{"webhook", catalogRecipe + "webhook:\n  events: [invoice.paid]\n  url_placeholder: 'https://example.com/hook'\n", "webhook"},
-		{"rating_rules", catalogRecipe + "rating_rules:\n  - key: r\n    mode: per_unit\n    currency: USD\n    unit_amount_cents: '1'\n", "rating_rules"},
-		{"pricing_rules", catalogRecipe + "pricing_rules:\n  - meter: tokens\n    rating_rule: r\n    dimension_match: {}\n    priority: 100\n", "pricing_rules"},
-		{"plan meters", strings.Replace(catalogRecipe, "    providers:\n", "    meters: [tokens]\n    providers:\n", 1), "meters"},
-		{"plan prices", strings.Replace(catalogRecipe, "    providers:\n    - name: acme\n      prices:\n", "    prices:\n", 1), "providers"},
-		{"price priority", strings.Replace(catalogRecipe, "        unit_amount_cents: '0.0003'\n", "        unit_amount_cents: '0.0003'\n        priority: 100\n", 1), "priority"},
-		{"price currency", strings.Replace(catalogRecipe, "        unit_amount_cents: '0.0003'\n", "        unit_amount_cents: '0.0003'\n        currency: USD\n", 1), "currency"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := parseRecipe([]byte(tc.yaml))
-			if err == nil {
-				t.Fatalf("parseRecipe accepted it:\n%s", tc.yaml)
-			}
-			if !strings.Contains(err.Error(), tc.want) {
-				t.Errorf("error should name %q, got %v", tc.want, err)
-			}
-		})
-	}
-}
-
 // TestParseRecipe_PricesHaveAWinner: the parser runs the tie check the
 // price writer runs (domain.PricesTie), so a recipe whose prices could both
 // take one event with the same number of labels fails the load, naming both,

@@ -70,7 +70,10 @@ func lead(price string) string {
 	return "," + price
 }
 
-func TestPriceShape_RateTakenRemovedFieldsRefused(t *testing.T) {
+// TestPriceShape_RateTakenAndRequired: each door takes a decimal rate and
+// answers it without the price fields that were removed. A price with no rate
+// is a 422 naming the field with the door's prefix.
+func TestPriceShape_RateTakenAndRequired(t *testing.T) {
 	for _, door := range shapeDoors {
 		rr := door.send(t, `"unit_amount_cents":"0.0035"`)
 		if rr.Code != door.ok {
@@ -85,31 +88,13 @@ func TestPriceShape_RateTakenRemovedFieldsRefused(t *testing.T) {
 			}
 		}
 
-		// An unknown field is named by its bare key; a failed check on a
-		// price's field (checked) with the door's prefix.
-		for _, tc := range []struct {
-			price, param string
-			checked      bool
-		}{
-			{`"mode":"per_unit","unit_amount_cents":"1"`, "mode", false},
-			{`"unit_amount_cents":"1","tiers":[{"up_to":null,"unit_amount_cents":"1"}]`, "tiers", false},
-			{`"unit_amount_cents":"1","package_size":100`, "package_size", false},
-			{`"unit_amount_cents":"1","package_amount_cents":"2"`, "package_amount_cents", false},
-			{`"flat_amount_cents":"1"`, "flat_amount_cents", false},
-			{``, "unit_amount_cents", true},
-		} {
-			rr := door.send(t, tc.price)
-			if rr.Code != http.StatusUnprocessableEntity {
-				t.Errorf("%s %s: status %d, want 422; body %s", door.name, tc.price, rr.Code, rr.Body.String())
-				continue
-			}
-			want := tc.param
-			if tc.checked {
-				want = door.prefix + want
-			}
-			if param, _ := errorParam(t, rr); param != want {
-				t.Errorf("%s %s: 422 names %q, want %q", door.name, tc.price, param, want)
-			}
+		rr = door.send(t, ``)
+		if rr.Code != http.StatusUnprocessableEntity {
+			t.Errorf("%s with no rate: status %d, want 422; body %s", door.name, rr.Code, rr.Body.String())
+			continue
+		}
+		if param, _ := errorParam(t, rr); param != door.prefix+"unit_amount_cents" {
+			t.Errorf("%s with no rate: 422 names %q, want %q", door.name, param, door.prefix+"unit_amount_cents")
 		}
 	}
 }

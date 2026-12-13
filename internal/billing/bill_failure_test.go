@@ -120,11 +120,11 @@ func TestBillFailureText(t *testing.T) {
 	if got := billFailureText(id, errBillPanic); got != generic {
 		t.Fatalf("panic: got %q, want the generic reference", got)
 	}
-	wrapped := fmt.Errorf("apply tax: %w", refuse(refusalTaxProvider, errors.New("resolve tax provider: boom")))
-	if got := billFailureText(id, wrapped); got != refusalTaxProvider {
+	wrapped := fmt.Errorf("bill period: %w", refuse(refusalTimezone, errors.New("load tenant timezone \"Mars/Base\": unknown time zone")))
+	if got := billFailureText(id, wrapped); got != refusalTimezone {
 		t.Fatalf("refusal: got %q, want its sentence verbatim", got)
 	}
-	if wrapped.Error() != "apply tax: resolve tax provider: boom" {
+	if wrapped.Error() != `bill period: load tenant timezone "Mars/Base": unknown time zone` {
 		t.Fatalf("a refusal changed the error text: %q", wrapped.Error())
 	}
 	if got := billFailureText(id, errStillDue); got != refusalNoProgress {
@@ -137,7 +137,7 @@ func TestBillFailureText(t *testing.T) {
 	if !utf8.ValidString(hostile) || strings.ContainsRune(hostile, 0) || utf8.RuneCountInString(hostile) != maxBillingErrorRunes {
 		t.Fatalf("hostile text: valid=%v nul=%v runes=%d", utf8.ValidString(hostile), strings.ContainsRune(hostile, 0), utf8.RuneCountInString(hostile))
 	}
-	for _, s := range []string{refusalNoPeriod, refusalNetTerms, refusalTimezone, refusalTaxProvider, refusalNoProgress} {
+	for _, s := range []string{refusalNoPeriod, refusalNetTerms, refusalTimezone, refusalNoProgress} {
 		if utf8.RuneCountInString(s) > maxBillingErrorRunes {
 			t.Fatalf("curated sentence is longer than the column cap: %q", s)
 		}
