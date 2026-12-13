@@ -271,8 +271,8 @@ function AddPriceDialog({ plan, meters, from, onClose, onSaved }: { plan: PlanDe
   // The price a from-now add clashed with; any new input clears it.
   const [clash, setClash] = useState<string | null>(null)
   const setLabels: typeof setLabelsRaw = (v) => { setLabelErrors({}); setClash(null); setLabelsRaw(v) }
-  const shape = usePriceShape()
   const unit = meters.find(m => m.id === meterId)?.unit ?? ''
+  const shape = usePriceShape(undefined, unit)
   const [saving, setSaving] = useState(false)
   // Opened from Home, the dialog chooses "from now": that usage goes
   // unbilled until a price takes it.

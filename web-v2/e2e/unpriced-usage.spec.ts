@@ -55,6 +55,17 @@ test('Add price on a Home line opens the dialog filled in; saved from now, the l
   await expect(dialog.getByLabel('Label 2 key')).toHaveCount(0)
   await expect(dialog.getByRole('radio', { name: 'From now' })).toBeChecked()
   // A tokens meter's rate is typed per 1M tokens, as the rate card shows it.
+  // A rate typed for one unit does not carry to a meter of another unit.
+  const pickMeter = async (from: Meter, to: Meter) => {
+    await dialog.getByRole('button', { name: `${from.name} (${from.event_name})` }).click()
+    await page.getByPlaceholder('Search...', { exact: true }).fill(to.event_name)
+    await page.getByRole('option', { name: `${to.name} (${to.event_name})` }).click()
+  }
+  await dialog.getByLabel('Price per 1M tokens ($)').fill('3')
+  await pickMeter(priced, other)
+  await expect(dialog.getByLabel('Price per call ($)')).toHaveValue('')
+  await pickMeter(other, priced)
+  await expect(dialog.getByLabel('Price per 1M tokens ($)')).toHaveValue('')
   await dialog.getByLabel('Price per 1M tokens ($)').fill('3')
   const adding = page.waitForResponse(r => r.request().method() === 'POST' && /\/plans\/[^/]+\/prices$/.test(new URL(r.url()).pathname))
   await dialog.getByRole('button', { name: 'Add price' }).click()
