@@ -36,6 +36,7 @@ original text.
 
 ### Fixed
 
+- **A month's last day is no longer billed on two plans** when a move and an end of the customer's plan crossed at midnight on the 1st. The move now answers 409 `concurrent_change`; sent again, it starts after the end. `hardcount-doctor` names past cases (`usage_billed_once_per_customer_meter_window`): give the customer that day's amount as credit with **Grant credit**. ([#2085](https://github.com/gethardcount/hardcount/pull/2085))
 - **A row you cannot click no longer shows a hand,** such as a meter in a customer's usage card that has only one price. Nor does the mode already chosen on the sidebar's Test/Live switch, or a disabled checkbox. ([#2083](https://github.com/gethardcount/hardcount/pull/2083))
 - **A disabled checkbox now looks dimmed,** and the label around it no longer shows a hand. Nor do the "When does it count?" choice while it is disabled, or the date picker's arrows at its first and last month. ([#2084](https://github.com/gethardcount/hardcount/pull/2084))
 - **A failed LiteLLM call that carries tokens or a cost is counted, no longer dropped unseen,** such as a stream cut off part-way. Hardcount still does not bill it. It counts in `hardcount_litellm_skipped_with_tokens_total{call_type="failure"}` with a WARN; to alert only on new call types, exclude `call_type="failure"`. ([#2074](https://github.com/gethardcount/hardcount/pull/2074))
