@@ -292,23 +292,6 @@ const (
 	InvoiceTaxPending InvoiceTaxStatus = "pending"
 )
 
-// InvoiceFinalizationStatus returns the Status an invoice the engine makes
-// is stamped with at creation: a draft while its tax is pending, finalized
-// otherwise. Every engine invoice writer (the period close, the first-day
-// invoice and the cancel's final invoice) reads it, so the rule cannot drift
-// between them.
-//
-// A finalized invoice implies its amounts are correct. With tax deferred,
-// TotalAmountCents is the subtotal plus zero tax, which is wrong at
-// finalize. It stays a draft until the operator's Finalize, which works out
-// the tax again.
-func InvoiceFinalizationStatus(taxStatus InvoiceTaxStatus) InvoiceStatus {
-	if taxStatus == InvoiceTaxPending {
-		return InvoiceDraft
-	}
-	return InvoiceFinalized
-}
-
 // Invoice is one bill to a customer: its totals, its status, the state of
 // its payment and its tax.
 type Invoice struct {

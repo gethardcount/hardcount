@@ -121,22 +121,4 @@ func TestFinalizeAudit_SharedFate(t *testing.T) {
 			t.Errorf("finalize audit rows for %s = %d, want exactly 1 (the row that rode the create tx)", out.ID, got)
 		}
 	})
-
-	t.Run("draft → invoice persists, NO finalize row (the row is service.Finalize's job later)", func(t *testing.T) {
-		e := &Engine{}
-		e.SetAuditLogger(logger)
-
-		draft := finalized("INV-SF-DRAFT")
-		draft.Status = domain.InvoiceDraft
-		out, err := store.CreateWithLineItemsAudited(ctx, tenantID, draft, nil, e.finalizeAuditEmit(ctx))
-		if err != nil {
-			t.Fatalf("create draft: %v", err)
-		}
-		if !invoiceExists(t, "INV-SF-DRAFT") {
-			t.Fatal("draft invoice was not persisted — the emit no-op must not block the write")
-		}
-		if got := finalizeRowsFor(t, out.ID); got != 0 {
-			t.Errorf("draft wrote %d finalize rows, want 0 — a draft finalizes later via service.Finalize, which audits it there", got)
-		}
-	})
 }

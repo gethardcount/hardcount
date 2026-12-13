@@ -161,9 +161,9 @@ func (m *memStore) Update(ctx context.Context, tenantID string, s domain.Subscri
 
 // ClosePeriodTx mirrors the store's ADR-115 CAS exactly: the row must still
 // match `expected` (status, period start, next_billing_at) or nothing changes.
-func (m *memStore) ClosePeriodTx(_ context.Context, _ *sql.Tx, tenantID, id string, expected PeriodSnapshot, periodStart, periodEnd, nextBillingAt time.Time) error {
+func (m *memStore) ClosePeriodTx(_ context.Context, _ *sql.Tx, id string, expected PeriodSnapshot, periodStart, periodEnd, nextBillingAt time.Time) error {
 	s, ok := m.subs[id]
-	if !ok || s.TenantID != tenantID {
+	if !ok {
 		return errs.ErrNotFound
 	}
 	if !snapshotMatches(s, expected) {

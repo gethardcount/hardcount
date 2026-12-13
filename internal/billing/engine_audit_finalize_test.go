@@ -57,10 +57,7 @@ func (erroringEngineAudit) LogInTx(context.Context, *sql.Tx, audit.Entry) error 
 
 // TestFinalizeAuditEmission pins the engine-side finalize-audit contract after
 // the ADR-090 migration: an engine-created FINALIZED invoice writes exactly one
-// finalize row, IN THE INVOICE'S TRANSACTION;
-// drafts (tax pending) are skipped — they get their row from
-// service.Finalize when the operator finalizes them, and writing here too
-// would double-count.
+// finalize row, IN THE INVOICE'S TRANSACTION.
 func TestFinalizeAuditEmission(t *testing.T) {
 	inv := domain.Invoice{
 		ID: "hc_inv_1", InvoiceNumber: "HC-000042", CustomerID: "cus_1",
@@ -86,22 +83,6 @@ func TestFinalizeAuditEmission(t *testing.T) {
 		}
 		if r.entry.Metadata["triggered_by"] != string(domain.BillingReasonSubscriptionCycle) {
 			t.Errorf("triggered_by: got %v, want subscription_cycle", r.entry.Metadata["triggered_by"])
-		}
-	})
-
-	t.Run("draft invoice → no row (service.Finalize writes it later)", func(t *testing.T) {
-		e, aud := &Engine{}, &fakeEngineAudit{}
-		e.SetAuditLogger(aud)
-		draft := inv
-		draft.Status = domain.InvoiceDraft
-		if err := e.emitFinalizeAuditTx(context.Background(), nil, draft); err != nil {
-			t.Fatalf("emit: %v", err)
-		}
-		if len(aud.rows) != 0 {
-			t.Fatalf("rows: got %d, want 0 for a draft", len(aud.rows))
-		}
-		if _, ok := finalizeAuditEntry(draft); ok {
-			t.Error("finalizeAuditEntry returned ok=true for a draft — it must be skipped")
 		}
 	})
 
