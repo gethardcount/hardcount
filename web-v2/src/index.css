@@ -259,17 +259,18 @@
     -moz-appearance: textfield;
     appearance: textfield;
     }
-}
-
-/* Clickable elements: hand cursor + smooth transitions */
-a, button, [role="button"], [role="tab"], [role="option"], [role="menuitem"],
-[role="checkbox"], [role="switch"], [role="radio"],
-summary, label[for], select, [data-clickable], tr[onclick], tr[data-clickable] {
-  cursor: pointer;
-}
-
-a, button, [role="button"] {
-  transition: color 0.15s, background-color 0.15s, transform 0.15s;
+  /* A control you can click shows a hand. A disabled one does not, and a
+     cursor utility on any of them wins, as utilities come after this layer. */
+  :is(a, button, [role="button"], [role="tab"], [role="option"], [role="menuitem"],
+  [role="checkbox"], [role="switch"], [role="radio"],
+  summary, label[for], select):not(:disabled, [aria-disabled="true"]) {
+    cursor: pointer;
+    }
+  /* Links and buttons ease colour changes. A transition utility on one
+     wins. */
+  a, button, [role="button"] {
+    transition: color 0.15s, background-color 0.15s;
+    }
 }
 
 /* Skeleton shimmer */
