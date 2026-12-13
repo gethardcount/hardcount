@@ -19,6 +19,10 @@ original text.
 
 ## [Unreleased]
 
+### Removed
+
+- **Breaking for API callers: a draft credit note in the API.** None has existed since migration 00281, which made every note issued when it is made. `GET /v1/credit-notes/stats` no longer returns `draft_count`, `status=draft` on `GET /v1/credit-notes` answers `422`, and a credit note's `status` is `issued` or `voided`.
+
 ### Fixed
 
 - **A failed LiteLLM call that carries tokens or a cost is counted, no longer dropped unseen,** such as a stream cut off part-way. Hardcount still does not bill it. It counts in `hardcount_litellm_skipped_with_tokens_total{call_type="failure"}` with a WARN; to alert only on new call types, exclude `call_type="failure"`. ([#2074](https://github.com/gethardcount/hardcount/pull/2074))

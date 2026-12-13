@@ -5427,11 +5427,8 @@ components:
         What `GET /v1/credit-notes/stats` returns: how many credit notes
         there are in each status, and the money on the issued ones, per
         currency. It covers every note in this mode.
-      required: [draft_count, issued_count, voided_count, by_currency]
+      required: [issued_count, voided_count, by_currency]
       properties:
-        draft_count:
-          type: integer
-          description: Credit notes in `draft`, 0 since migration 00281 (every note is issued when it is made).
         issued_count:
           type: integer
           description: Credit notes in `issued`.
@@ -5477,7 +5474,6 @@ components:
                 format: int64
                 description: Recorded as returned another way (outside Stripe).
       example:
-        draft_count: 0
         issued_count: 3
         voided_count: 0
         by_currency:
@@ -5545,12 +5541,11 @@ components:
             Set when the note is created, drafts included.
         status:
           type: string
-          enum: [draft, issued, voided]
+          enum: [issued, voided]
           description: |
             `issued`: final. Every note is issued when it is made.
             `voided`: a note an earlier release cancelled before it was
-            issued. `draft` no longer occurs: the upgrade to migration 00281
-            needs every draft issued or voided first.
+            issued.
         reason:
           type: string
           description: |
@@ -12242,7 +12237,7 @@ paths:
             `param: status`.
           schema:
             type: string
-            enum: [draft, issued, voided]
+            enum: [issued, voided]
         - name: refund_status
           in: query
           schema:
@@ -18650,7 +18645,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/CreditNoteStats"
               example:
-                draft_count: 0
                 issued_count: 3
                 voided_count: 0
                 by_currency:

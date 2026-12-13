@@ -28,7 +28,7 @@ import (
 // "Pending" counts every refund that has neither succeeded nor failed, so no
 // refund money is left out of all three refund figures.
 //
-// Mutation-verify: add LIMIT 100 to the count query — draft_count reads 100;
+// Mutation-verify: add LIMIT 100 to the count query — voided_count reads 100;
 // drop the currency GROUP BY — the EUR figures land in USD.
 func TestStats_CountsEveryNoteAndKeepsCurrenciesApart(t *testing.T) {
 	db := testutil.SetupTestDB(t)
@@ -103,19 +103,19 @@ func TestStats_CountsEveryNoteAndKeepsCurrenciesApart(t *testing.T) {
 	// EUR, issued.
 	mkNote(eur, domain.CreditNoteIssued, domain.RefundSucceeded, 700, 0, 0)
 	mkNote(eur, domain.CreditNoteIssued, domain.RefundNone, 0, 90, 0)
-	// Voided and draft notes are counted, but they moved no money.
+	// Voided notes are counted, but they moved no money.
 	mkNote(usd, domain.CreditNoteVoided, domain.RefundNone, 0, 5000, 0)
-	for i := 0; i < 101; i++ {
-		mkNote(usd, domain.CreditNoteDraft, domain.RefundNone, 0, 10, 0)
+	for i := 0; i < 100; i++ {
+		mkNote(usd, domain.CreditNoteVoided, domain.RefundNone, 0, 10, 0)
 	}
 
 	got, err := cnStore.Stats(ctx, tenantID)
 	if err != nil {
 		t.Fatalf("stats: %v", err)
 	}
-	if got.DraftCount != 101 || got.IssuedCount != 9 || got.VoidedCount != 1 {
-		t.Errorf("counts = draft %d, issued %d, voided %d; want 101, 9, 1 (every note, not the first 100)",
-			got.DraftCount, got.IssuedCount, got.VoidedCount)
+	if got.IssuedCount != 9 || got.VoidedCount != 101 {
+		t.Errorf("counts = issued %d, voided %d; want 9, 101 (every note, not the first 100)",
+			got.IssuedCount, got.VoidedCount)
 	}
 
 	want := map[string]creditnote.CurrencyStats{
@@ -140,7 +140,7 @@ func TestStats_CountsEveryNoteAndKeepsCurrenciesApart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("live stats: %v", err)
 	}
-	if live.DraftCount+live.IssuedCount+live.VoidedCount != 0 || len(live.ByCurrency) != 0 {
+	if live.IssuedCount+live.VoidedCount != 0 || len(live.ByCurrency) != 0 {
 		t.Errorf("live-mode stats = %+v, want empty: test-mode notes leaked across modes", live)
 	}
 }

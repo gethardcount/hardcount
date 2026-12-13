@@ -21,7 +21,7 @@ func TestListFilters_UnknownValueIs422(t *testing.T) {
 	}{
 		{"/v1/invoices", "status", []string{"draft", "finalized", "paid", "voided", "uncollectible"}},
 		{"/v1/invoices", "payment_status", []string{"pending", "processing", "succeeded", "failed", "unknown"}},
-		{"/v1/credit-notes", "status", []string{"draft", "issued", "voided"}},
+		{"/v1/credit-notes", "status", []string{"issued", "voided"}},
 		{"/v1/credit-notes", "refund_status", []string{"none", "pending", "succeeded", "failed", "unknown", "needs_attention"}},
 		{"/v1/customers", "status", []string{"active", "archived"}},
 		{"/v1/credits/ledger/" + cus, "entry_type", []string{"grant", "usage", "expiry", "adjustment"}},

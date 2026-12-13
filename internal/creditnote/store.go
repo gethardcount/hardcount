@@ -108,7 +108,6 @@ type Store interface {
 // to compute them from the rows it had loaded, at most 100 and only the open
 // tab's status, so past 100 notes every figure was short (E12).
 type Stats struct {
-	DraftCount  int `json:"draft_count"`
 	IssuedCount int `json:"issued_count"`
 	VoidedCount int `json:"voided_count"`
 	// ByCurrency has one entry per currency with an issued note, the
@@ -117,8 +116,8 @@ type Stats struct {
 	ByCurrency []CurrencyStats `json:"by_currency"`
 }
 
-// CurrencyStats sums the issued credit notes in one currency. Draft and
-// voided notes moved no money and are left out.
+// CurrencyStats sums the issued credit notes in one currency. Voided notes
+// moved no money and are left out.
 type CurrencyStats struct {
 	Currency   string `json:"currency"`
 	TotalCents int64  `json:"total_cents"`

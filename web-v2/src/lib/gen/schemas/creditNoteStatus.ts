@@ -15,14 +15,12 @@
 /**
  * `issued`: final. Every note is issued when it is made.
  * `voided`: a note an earlier release cancelled before it was
- * issued. `draft` no longer occurs: the upgrade to migration 00281
- * needs every draft issued or voided first.
+ * issued.
  */
 export type CreditNoteStatus = typeof CreditNoteStatus[keyof typeof CreditNoteStatus];
 
 
 export const CreditNoteStatus = {
-  draft: 'draft',
   issued: 'issued',
   voided: 'voided',
 } as const;

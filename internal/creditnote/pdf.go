@@ -625,9 +625,6 @@ func RenderPDF(
 			}
 			setColor(200, 80, 80)
 			textAt(margin, y, fmt.Sprintf("This credit note was voided on %s.", voidDate))
-		case domain.CreditNoteDraft:
-			setColor(180, 120, 0)
-			textAt(margin, y, "DRAFT — not yet issued.")
 		default:
 			textAt(margin, y, "This credit note reduces the taxable supply originally invoiced above. Retain for your records.")
 		}

@@ -19,8 +19,6 @@ import type { CreditNoteStatsByCurrencyItem } from './creditNoteStatsByCurrencyI
  * currency. It covers every note in this mode.
  */
 export interface CreditNoteStats {
-  /** Credit notes in `draft`, 0 since migration 00281 (every note is issued when it is made). */
-  draft_count: number;
   /** Credit notes in `issued`. */
   issued_count: number;
   /** Credit notes in `voided`. */

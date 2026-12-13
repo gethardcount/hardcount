@@ -225,7 +225,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "credit_note")
 		return
 	}
-	status, ok := respond.ParseFilter(w, r, "status", domain.CreditNoteDraft, domain.CreditNoteIssued, domain.CreditNoteVoided)
+	status, ok := respond.ParseFilter(w, r, "status", domain.CreditNoteIssued, domain.CreditNoteVoided)
 	if !ok {
 		return
 	}

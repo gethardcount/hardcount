@@ -16,7 +16,6 @@ export type ListCreditNotesStatus = typeof ListCreditNotesStatus[keyof typeof Li
 
 
 export const ListCreditNotesStatus = {
-  draft: 'draft',
   issued: 'issued',
   voided: 'voided',
 } as const;
