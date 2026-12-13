@@ -1549,16 +1549,17 @@ func (e *Engine) nextInvoiceNumber(ctx context.Context, tx *sql.Tx, tenantID str
 	return e.settings.NextInvoiceNumberTx(ctx, tx, tenantID)
 }
 
-// FinalizeCancelInvoice collects the final invoice a cancel wrote
+// CollectFinalInvoice collects the final invoice a cancel wrote
 // (CollectInvoice): credits, then, if anything is left, the invoice email.
-// It is a usage invoice, so no card is charged for it.
+// It is a usage invoice, so no card is charged for it. CollectInvoice
+// ignores the caller's cancel, so the collect runs on when the caller leaves.
 //
 // Collection is best-effort and must run after the invoice has committed,
 // never inside a database transaction. The invoice was queued for collection
 // in its create transaction, so a crash before this leaves it for the next
 // sweep. Its finalize audit row and invoice.finalized were written on that
 // transaction too (ADR-090, ADR-040).
-func (e *Engine) FinalizeCancelInvoice(ctx context.Context, sub domain.Subscription, inv domain.Invoice) {
+func (e *Engine) CollectFinalInvoice(ctx context.Context, sub domain.Subscription, inv domain.Invoice) {
 	e.CollectInvoice(ctx, sub.TenantID, inv.ID, nil)
 }
 
@@ -1585,7 +1586,7 @@ func (e *Engine) FinalizeCancelInvoice(ctx context.Context, sub domain.Subscript
 // sequence row locked. inv is empty when there is nothing to bill.
 //
 // The write applies no credits. After commit the caller runs afterCommit,
-// then FinalizeCancelInvoice, which collects the invoice. afterCommit
+// then CollectFinalInvoice, which collects the invoice. afterCommit
 // adds the usage the invoice left unpriced to a metric
 // (unpricedUsage.record), which a cancel that rolls back and runs again must
 // not count twice (ADR-119).
@@ -1832,7 +1833,7 @@ func (e *Engine) priceFinalOnCancel(ctx context.Context, sub domain.Subscription
 //
 // Usage below zero is a meter's usage that came out under zero and was billed
 // 0. sub is the row the cancel's compare-and-set locked. Collection is left
-// to the caller, which runs FinalizeCancelInvoice after the commit.
+// to the caller, which runs CollectFinalInvoice after the commit.
 func (e *Engine) writeFinalOnCancel(ctx context.Context, tx *sql.Tx, sub domain.Subscription, p finalOnCancel) (domain.Invoice, error) {
 	// noteBelowZero writes the usage-below-zero audit row (noteNetNegativeTx)
 	// on tx, so it commits with the cancel.

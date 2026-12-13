@@ -105,7 +105,7 @@ func TestSubscriptionEntryPoints_RunOnTheDecidedTime(t *testing.T) {
 }
 
 // collectEntry is a subscription entry point whose final invoice is collected
-// after its commit, through the biller's FinalizeCancelInvoice.
+// after its commit, through the biller's CollectFinalInvoice.
 type collectEntry struct {
 	name string
 	run  func(t *testing.T, ctx context.Context, svc *Service, sub domain.Subscription)
@@ -133,8 +133,8 @@ func TestSubscriptionEndPlan_FinalInvoiceIsCollectedOnTheDecidedTime(t *testing.
 			fb := &fakeBiller{finalCancelInv: domain.Invoice{ID: "inv_final", Currency: "USD"}}
 			svc.SetBiller(fb)
 			e.run(t, subAtDecidedTime(), svc, sub)
-			if len(fb.finalizedAt) != 1 || !fb.finalizedAt[0].Equal(subDecidedAt) || server.reads != 0 {
-				t.Errorf("final invoice collected at %v; server clock reads %d; want once at %v, none", fb.finalizedAt, server.reads, subDecidedAt)
+			if len(fb.collectedAt) != 1 || !fb.collectedAt[0].Equal(subDecidedAt) || server.reads != 0 {
+				t.Errorf("final invoice collected at %v; server clock reads %d; want once at %v, none", fb.collectedAt, server.reads, subDecidedAt)
 			}
 		})
 	}

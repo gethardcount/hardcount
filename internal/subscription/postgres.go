@@ -310,7 +310,7 @@ func (s *PostgresStore) ActiveByCustomerTx(ctx context.Context, tx *sql.Tx, cust
 // CancelTx: see the Store interface. billFn gets the row as the cancel
 // UPDATE left it, which is also the row returned and the one
 // subscription.canceled carries. The final invoice's collection runs after
-// the commit, in the caller's FinalizeCancelInvoice (ADR-056).
+// the commit, in the caller's CollectFinalInvoice (ADR-056).
 func (s *PostgresStore) CancelTx(ctx context.Context, tx *sql.Tx, id string, expected PeriodSnapshot, at time.Time, billFn func(tx *sql.Tx, canceled domain.Subscription) error) (domain.Subscription, error) {
 	var canceled domain.Subscription
 	err := scanSubRow(tx.QueryRowContext(ctx, `

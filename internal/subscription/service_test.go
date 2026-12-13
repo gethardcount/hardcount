@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"fmt"
 	"maps"
-	"slices"
 	"testing"
 	"time"
 
@@ -13,7 +12,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
-	"github.com/gethardcount/hardcount/internal/platform/run"
 )
 
 // memStore is an in-memory Store implementation used across the subscription
@@ -270,7 +268,7 @@ func TestEndPlan(t *testing.T) {
 		fb := &fakeBiller{finalCancelErr: fmt.Errorf("invoice insert failed")}
 		svcWithBiller.SetBiller(fb)
 		id := seedActiveSub(t, svcWithBiller)
-		finalizedBefore := fb.finalizeCalls
+		collectedBefore := fb.collectCalls
 		if _, err := svcWithBiller.EndPlan(ctx, "t1", "cus_1"); err == nil {
 			t.Fatal("a final-on-cancel billing failure must fail EndPlan (atomic), not leave an uninvoiced canceled sub")
 		}
@@ -283,8 +281,8 @@ func TestEndPlan(t *testing.T) {
 			t.Errorf("cancel must roll back on a final-invoice failure; status=%q, want active", after.Status)
 		}
 		// The collection after commit must NOT run when the cancel didn't commit.
-		if fb.finalizeCalls != finalizedBefore {
-			t.Errorf("FinalizeCancelInvoice ran %d time(s) after a rolled-back cancel, want 0", fb.finalizeCalls-finalizedBefore)
+		if fb.collectCalls != collectedBefore {
+			t.Errorf("CollectFinalInvoice ran %d time(s) after a rolled-back cancel, want 0", fb.collectCalls-collectedBefore)
 		}
 	})
 
@@ -298,7 +296,7 @@ func TestEndPlan(t *testing.T) {
 		svcWithBiller.SetBiller(fb)
 		id := seedActiveSub(t, svcWithBiller)
 		fb.writeErr = fmt.Errorf("invoice insert failed")
-		finalizedBefore := fb.finalizeCalls
+		collectedBefore := fb.collectCalls
 		if _, err := svcWithBiller.EndPlan(ctx, "t1", "cus_1"); err == nil {
 			t.Fatal("a write error in the cancel tx must fail the cancel")
 		}
@@ -309,55 +307,11 @@ func TestEndPlan(t *testing.T) {
 		if after.Status != domain.SubscriptionActive {
 			t.Errorf("status %q after a failed write, want active (rolled back)", after.Status)
 		}
-		if fb.finalizeCalls != finalizedBefore || fb.afterCommitCalls != 0 {
+		if fb.collectCalls != collectedBefore || fb.afterCommitCalls != 0 {
 			t.Errorf("after a rolled-back cancel: collection ran %d time(s), unpriced count %d time(s); want 0 and 0 (#981)",
-				fb.finalizeCalls-finalizedBefore, fb.afterCommitCalls)
+				fb.collectCalls-collectedBefore, fb.afterCommitCalls)
 		}
 	})
-}
-
-// After a cancel commits, its final invoice is collected
-// (FinalizeCancelInvoice), and the caller's context ending right after the
-// commit does not stop that: the API request's timeout or a client
-// disconnect.
-//
-// Mutation: collect on the caller's ctx → the leg sees context.Canceled.
-func TestEndPlan_CollectsTheFinalInvoiceAfterCommit_EvenIfTheCallerStops(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	svc := newPlanSvc(newMemStore(), nil)
-	fb := &fakeBiller{}
-	svc.SetBiller(fb)
-	seedActiveSub(t, svc)
-	fb.finalCancelInv = domain.Invoice{ID: "inv_final", Currency: "USD"}
-	fb.onAfterCommit = cancel // the request ends as the cancel commits
-
-	if _, err := svc.EndPlan(ctx, "t1", "cus_1"); err != nil {
-		t.Fatalf("EndPlan: %v", err)
-	}
-	if !slices.Equal(fb.postCommit, []string{"finalize:inv_final"}) || !slices.Equal(fb.postCommitCtxErr, []error{nil}) {
-		t.Errorf("post-commit legs %v saw ctx.Err() = %v, want [finalize:inv_final] with no error: the final invoice must be collected whatever the caller does", fb.postCommit, fb.postCommitCtxErr)
-	}
-}
-
-// The collect of a cancel's final invoice ends with its run when it is stuck.
-// The cancel stands.
-func TestEndPlan_StuckCollect_EndsAtItsDeadline(t *testing.T) {
-	svc := newPlanSvc(newMemStore(), nil)
-	fb := &fakeBiller{finalCancelInv: domain.Invoice{ID: "inv_final", Currency: "USD"}}
-	svc.SetBiller(fb)
-	id := seedActiveSub(t, svc)
-	fb.stuck = true
-	ctx, cancel := run.Detach(context.Background(), 200*time.Millisecond)
-	defer cancel()
-
-	got, err := svc.EndPlan(ctx, "t1", "cus_1")
-	if sub, _ := svc.store.Get(ctx, "t1", id); err != nil || sub.Status != domain.SubscriptionCanceled || got.FinalInvoiceID != "inv_final" {
-		t.Fatalf("EndPlan: %s, final %q, %v; want canceled with its final invoice", sub.Status, got.FinalInvoiceID, err)
-	}
-	if !slices.Equal(fb.postCommitCtxErr, []error{context.DeadlineExceeded}) {
-		t.Errorf("the collect ended with %v, want its deadline", fb.postCommitCtxErr)
-	}
 }
 
 // fakeBiller captures the billing calls a subscription change makes, for the
@@ -366,51 +320,29 @@ type fakeBiller struct {
 	finalCalls     int
 	finalCancelErr error
 	finalCancelInv domain.Invoice
-	finalizedAt    []time.Time // the instant each FinalizeCancelInvoice ran on
-	finalizeCalls  int
+	collectedAt    []time.Time // the instant each CollectFinalInvoice ran on
+	collectCalls   int
 	// The cancel's writer (PlanCancelBill's): how often it ran in the cancel
 	// tx, and the error it fails with.
 	writeCalls int
 	writeErr   error
-	// planAts is the instant of each PlanCancelBill call and plannedFrom the
-	// row it priced; writeMoved is how many writer calls answer
-	// ErrPeriodMoved first. onPlan, when set, runs inside each
-	// PlanCancelBill call, as a change that commits while the cancel is
-	// priced.
-	planAts     []time.Time
-	plannedFrom []domain.Subscription
-	writeMoved  int
-	onPlan      func()
+	// planAts is the instant of each PlanCancelBill call; writeMoved is how
+	// many writer calls answer ErrPeriodMoved first.
+	planAts    []time.Time
+	writeMoved int
 	// afterCommitCalls counts runs of the cancel writer's
 	// afterCommit (the unpriced-usage count, #981): post-commit only.
 	afterCommitCalls int
-	// postCommit is the post-commit legs in order: "finalize:<invoice id>"
-	// per FinalizeCancelInvoice.
-	postCommit []string
-	// onAfterCommit runs inside the cancel writer's afterCommit,
-	// right after the cancel commits; a test ends the caller's context here.
-	onAfterCommit func()
-	// postCommitCtxErr is ctx.Err() as each post-commit leg saw it, in
-	// postCommit's order.
-	postCommitCtxErr []error
-	// stuck makes FinalizeCancelInvoice wait until its context ends, for
-	// ten seconds at most.
-	stuck bool
 }
 
-// PlanCancelBill counts the plan in finalCalls, records its instant in
-// planAts and its row in plannedFrom, and runs onPlan; it fails with
-// finalCancelErr. Its writer counts its writes in writeCalls and fails with
+// PlanCancelBill counts the plan in finalCalls and records its instant in
+// planAts; it fails with finalCancelErr. Its writer counts its writes in writeCalls and fails with
 // writeErr. While writeMoved is above zero, the writer answers
 // ErrPeriodMoved instead, once per call, as a change that committed while
 // the cancel was priced would.
-func (f *fakeBiller) PlanCancelBill(_ context.Context, sub domain.Subscription, at time.Time) (BillWriter, error) {
+func (f *fakeBiller) PlanCancelBill(_ context.Context, _ domain.Subscription, at time.Time) (BillWriter, error) {
 	f.finalCalls++
 	f.planAts = append(f.planAts, at)
-	f.plannedFrom = append(f.plannedFrom, sub)
-	if f.onPlan != nil {
-		f.onPlan()
-	}
 	if f.finalCancelErr != nil {
 		return nil, f.finalCancelErr
 	}
@@ -423,27 +355,14 @@ func (f *fakeBiller) PlanCancelBill(_ context.Context, sub domain.Subscription, 
 		if f.writeErr != nil {
 			return domain.Invoice{}, nil, f.writeErr
 		}
-		afterCommit := func() {
-			f.afterCommitCalls++
-			if f.onAfterCommit != nil {
-				f.onAfterCommit()
-			}
-		}
+		afterCommit := func() { f.afterCommitCalls++ }
 		return f.finalCancelInv, afterCommit, nil
 	}, nil
 }
 
-func (f *fakeBiller) FinalizeCancelInvoice(ctx context.Context, _ domain.Subscription, inv domain.Invoice) {
-	f.finalizeCalls++
-	f.finalizedAt = append(f.finalizedAt, clock.Now(ctx))
-	f.postCommit = append(f.postCommit, "finalize:"+inv.ID)
-	if f.stuck {
-		select {
-		case <-ctx.Done():
-		case <-time.After(10 * time.Second):
-		}
-	}
-	f.postCommitCtxErr = append(f.postCommitCtxErr, ctx.Err())
+func (f *fakeBiller) CollectFinalInvoice(ctx context.Context, _ domain.Subscription, inv domain.Invoice) {
+	f.collectCalls++
+	f.collectedAt = append(f.collectedAt, clock.Now(ctx))
 }
 
 // fakeCustomerReader answers every customer read with cust.

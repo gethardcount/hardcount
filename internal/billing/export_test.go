@@ -25,7 +25,7 @@ type StripeTaxFakeRequest = stripeTaxFakeRequest
 // the tests that check what that invoice bills. It prices with no transaction
 // open, then writes on one, the steps PlanCancelBill and its writer run.
 // After the commit it counts the usage the invoice left unpriced, then runs
-// FinalizeCancelInvoice. The invoice is empty when there is nothing to bill.
+// CollectFinalInvoice. The invoice is empty when there is nothing to bill.
 // Production code has no such method: a cancel bills through PlanCancelBill's
 // writer, on the transaction that cancels the subscription (ADR-056, ADR-139).
 func (e *Engine) BillFinalOnCancel(ctx context.Context, sub domain.Subscription) (domain.Invoice, error) {
@@ -47,7 +47,7 @@ func (e *Engine) BillFinalOnCancel(ctx context.Context, sub domain.Subscription)
 	}
 	unpriced.record(live)
 	if inv.ID != "" {
-		e.FinalizeCancelInvoice(ctx, sub, inv)
+		e.CollectFinalInvoice(ctx, sub, inv)
 	}
 	return inv, nil
 }

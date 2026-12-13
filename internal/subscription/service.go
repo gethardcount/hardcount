@@ -14,7 +14,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
-	"github.com/gethardcount/hardcount/internal/platform/run"
 )
 
 // SettingsReader is the narrow surface this service uses to resolve
@@ -38,7 +37,7 @@ type CustomerReader interface {
 //   - inv, empty when there is nothing to bill;
 //   - afterCommit, never nil on success. It counts the usage the invoice
 //     left unpriced. The caller runs it after commit, then
-//     FinalizeCancelInvoice, so a cancel that rolls back and is retried
+//     CollectFinalInvoice, so a cancel that rolls back and is retried
 //     does not count that usage twice;
 //   - err. ErrPeriodMoved means something the plan read changed before the
 //     transaction, and nothing was written: the caller rolls back and plans
@@ -56,11 +55,12 @@ type Biller interface {
 	// unbilled_period) a cancel at or after current_period_end: that period
 	// ended unbilled, and no billing run bills a canceled subscription.
 	PlanCancelBill(ctx context.Context, sub domain.Subscription, at time.Time) (BillWriter, error)
-	// FinalizeCancelInvoice collects the invoice a cancel's writer inserted:
-	// credits, then, if anything is left, the invoice email. Called after the transaction commits,
-	// never inside it. The invoice's audit row and invoice.finalized
-	// committed with the insert.
-	FinalizeCancelInvoice(ctx context.Context, sub domain.Subscription, inv domain.Invoice)
+	// CollectFinalInvoice collects the invoice a cancel's writer inserted:
+	// credits, then, if anything is left, the invoice email. Called after
+	// the transaction commits, never inside it. It detaches itself from
+	// ctx's cancel, so the collect runs on when the caller leaves. The
+	// invoice's audit row and invoice.finalized committed with the insert.
+	CollectFinalInvoice(ctx context.Context, sub domain.Subscription, inv domain.Invoice)
 }
 
 // DueBiller bills one subscription now, through the same attempt the billing
@@ -287,27 +287,21 @@ func sameIntervals(a, b []domain.PlanInterval) bool {
 	})
 }
 
-// stepsBudget bounds the step after a cancel: its final invoice's collection.
-const stepsBudget = 5 * time.Minute
-
 // collectFinalInvoice collects a committed cancel's final invoice from the
-// customer's credit (FinalizeCancelInvoice). It is a usage invoice, so no
+// customer's credit (CollectFinalInvoice). It is a usage invoice, so no
 // card is charged for it: what credit does not cover is taken from their next
 // credit purchase (ADR-088, amended 2026-12-07). inv is empty when the cancel
 // billed nothing.
 //
-// If collection fails here, the auto-charge sweep picks it up: the invoice
-// was queued for collection when it was created. The invoice's
+// CollectFinalInvoice detaches itself, so the collect runs on when the
+// caller leaves. If collection fails here, the auto-charge sweep picks it up: the invoice was
+// queued for collection when it was created. The invoice's
 // invoice.finalized event needs no sweep: it committed with the cancel.
 func (s *Service) collectFinalInvoice(ctx context.Context, sub domain.Subscription, inv domain.Invoice) {
 	if s.biller == nil || inv.ID == "" {
 		return
 	}
-	// The cancel has committed, so collection runs on when the caller's
-	// context ends: an API request's timeout or a client disconnect.
-	ctx, cancel := run.Detach(ctx, stepsBudget)
-	defer cancel()
-	s.biller.FinalizeCancelInvoice(ctx, sub, inv)
+	s.biller.CollectFinalInvoice(ctx, sub, inv)
 }
 
 // cancelActorLabel returns who canceled, the canceled_by fact of the cancel's
