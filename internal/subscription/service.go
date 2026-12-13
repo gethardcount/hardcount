@@ -311,8 +311,8 @@ func (s *Service) collectFinalInvoice(ctx context.Context, sub domain.Subscripti
 	s.biller.FinalizeCancelInvoice(ctx, sub, inv)
 }
 
-// cancelActorLabel returns who canceled, as the "canceled by" label the
-// timeline shows (ADR-090 D16):
+// cancelActorLabel returns who canceled, the canceled_by fact of the cancel's
+// audit row (ADR-090 D16):
 //   - "operator" for a dashboard session or an API key;
 //   - "customer" for a customer actor;
 //   - "system" otherwise, for a background cancel.

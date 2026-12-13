@@ -8,28 +8,25 @@ or an end customer sees.
 ## Activity lines
 
 An activity line is one row on an activity card: the invoice's Activity
-card and the customer's Sent emails card, and the rows of a subscription's
-timeline (`GET /v1/subscriptions/{id}/timeline`), which the dashboard no
-longer shows. The backend builds every word of a row. The
-dashboard formats money and times and lays the row out. Use these rules when
-you add or change a row. The decision behind them is
+card and the customer's Sent emails card. The backend builds every word of a
+row. The dashboard formats money and times and lays the row out. Use these
+rules when you add or change a row. The decision behind them is
 [ADR-128](../adr/128-activity-line-standard.md).
 
 **Where the code is:**
 
 - `internal/platform/activity` holds what every card shares: the `Line`
   type, the tones, the actor words and `FormatMoney`.
-- Each card's rows are worded in `internal/invoice/activity_lines.go`,
-  `internal/subscription/activity_lines.go` and `sentEmailLine` in
-  `internal/customer/handler.go`.
+- Each card's rows are worded in `internal/invoice/activity_lines.go` and
+  `sentEmailLine` in `internal/customer/handler.go`.
 - The dashboard's row component is `web-v2/src/components/ActivityList.tsx`,
   with its helpers in `web-v2/src/lib/activityLine.ts`. Its one money
   formatter is `formatCents` in `web-v2/src/lib/money.ts`.
   `activity.FormatMoney` prints the same text in the backend.
 - Golden files pin the wording: `TestActivityLinesGolden` in
-  `internal/invoice` and `internal/subscription`, and
-  `TestSentEmailLinesGolden` in `internal/customer`. After a wording change,
-  regenerate the file with `-update` and read its JSON diff, for example
+  `internal/invoice` and `TestSentEmailLinesGolden` in `internal/customer`.
+  After a wording change, regenerate the file with `-update` and read its
+  JSON diff, for example
   `go test ./internal/invoice -run TestActivityLinesGolden -update`.
 
 A row has up to three lines, and its time sits on the right:

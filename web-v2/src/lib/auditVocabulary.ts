@@ -37,9 +37,10 @@ function isTopupRow(entry: AuditEntry): boolean {
 }
 
 // Rows only earlier releases wrote on a subscription: these actions, and
-// these metadata actions of its update rows. Each reads as one label, as on
-// the subscription's activity (earlierReleaseActions in
-// internal/subscription/activity_lines.go). Opening the row shows its facts.
+// these metadata actions of its update rows. Each reads "Recorded in an
+// earlier release": no current writer emits them, so they have no words of
+// their own. Opening the row shows its facts. A Go test refuses a writer
+// that emits one (TestSubscriptionAuditWriters_UseDomainConstants).
 export const EARLIER_RELEASE_SUBSCRIPTION_ACTIONS = new Set([
   'activate', 'subscription.item_updated', 'subscription.pending_change_applied',
   'subscription.proration_failed', 'subscription.threshold_crossed', 'subscription.threshold_deferred',

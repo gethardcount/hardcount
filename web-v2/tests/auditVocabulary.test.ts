@@ -148,8 +148,8 @@ test("a top-up's send reads as its link and its void as withdrawing it; an invoi
 // EUR invoice's total read "$". A row that records its currency is shown in
 // it (credit rows record theirs since ADR-129); a row that records none is
 // shown without a symbol rather than with a guessed one.
-// A subscription row only an earlier release wrote reads as one label, as on
-// the subscription's activity. A current update row keeps its own.
+// A subscription row only an earlier release wrote reads as one label. A
+// current update row keeps its own.
 test('a subscription row only an earlier release wrote reads as one label', () => {
   const row = (action: string, metadata: Record<string, unknown>) =>
     describeAction(entry({ action, resource_type: 'subscription', resource_label: 'acme-pro', metadata }))

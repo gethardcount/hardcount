@@ -336,7 +336,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	invoiceH.SetAuditLogger(auditLogger)
 	invoiceH.SetAuditStamps(&invoiceAuditStampsAdapter{logger: auditLogger})
 	invoiceH.SetSubscriptionLabeler(&invoiceSubscriptionLabelAdapter{store: subStore})
-	subH.SetAuditLogger(auditLogger)
 	creditNoteH.SetAuditLogger(auditLogger)
 	creditNoteH.SetEmailSender(outboxSender)
 	creditNoteH.SetEmailConfigured(emailSender.IsConfigured())
@@ -494,7 +493,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	// The handlers, and what was built after the first check. Most handlers
 	// take their emitter as an interface, so a missing one compiles and boots.
 	audit.MustWired(
-		customerH, settingsH, invoiceH, subH, creditNoteH,
+		customerH, settingsH, invoiceH, creditNoteH,
 		pricingH, tenantStripeH, webhookOutH,
 		paymentMethodsH, dashboardAuthH, membersSvc,
 		emailSettingsH,

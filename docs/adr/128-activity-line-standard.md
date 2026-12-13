@@ -1,7 +1,7 @@
 # ADR-128: Activity line standard
 
 **Date:** 2026-10-19
-**Status:** Accepted (amended 2026-11-17: one date column for emails and charge attempts; amended 2026-11-30: the Check basis has no live example, see the [amendment](#amendment-2026-11-30-no-spend-threshold-crossing))
+**Status:** Accepted (amended 2026-11-17: one date column for emails and charge attempts; amended 2026-11-30: the Check basis has no live example, see the [amendment](#amendment-2026-11-30-no-spend-threshold-crossing); amended 2026-12-13: no subscription timeline, see the [amendment](#amendment-2026-12-13-no-subscription-timeline))
 **Amends:** [ADR-104](104-one-activity-lane-entity-calendar.md) for the Sent
 emails card, and [ADR-102](102-invoice-charge-attempts.md) for hosted-page
 payment attempts.
@@ -10,15 +10,15 @@ and ADR-104.
 
 ## Summary
 
-An activity line is one row on an activity card: the invoice and subscription
-Activity cards, the Dunning page's recovery timeline and the customer's Sent
-emails card. Every line is to follow one standard. An event has one wording on
-every page, the line names who did it from a fixed set, and a test-clock line
-is the real-clock line plus one "Recorded" part. The backend builds every
-word; the dashboard only formats money and times and lays the row out. The
-owner approved the standard's eight decisions on 2026-10-18. The code follows
-in a series of PRs (see [Consequences](#consequences)); until each one ships,
-its page shows what it shows today.
+An activity line is one row on an activity card: the invoice's Activity card
+and the customer's Sent emails card. Every line is to follow one standard. An
+event has one wording on every page, the line names who did it from a fixed
+set, and a test-clock line is the real-clock line plus one "Recorded" part.
+The backend builds every word; the dashboard only formats money and times and
+lays the row out. The owner approved the standard's eight decisions on
+2026-10-18. The code follows in a series of PRs (see
+[Consequences](#consequences)); until each one ships, its page shows what it
+shows today.
 
 ## Context
 
@@ -340,3 +340,13 @@ checking. Rows already stored keep their wording and their time. A stored
 crossing names its invoice by the number its row recorded, as text and
 without a link. Rule 8 links an invoice only when something checks that it
 still exists, and no code is kept to check for a removed feature's rows.
+
+## Amendment 2026-12-13: no subscription timeline
+
+`GET /v1/subscriptions/{id}/timeline` and its lines are removed ([#2081](https://github.com/gethardcount/hardcount/pull/2081)).
+The dashboard had stopped reading it in #2020, so the standard now covers
+two cards: the invoice's Activity card and the customer's Sent emails card.
+The Dunning page and its recovery timeline went earlier, with automatic
+payment retries (#2012). A subscription's audit rows stay on the Audit log
+page, which labels each by its token. Every subscription audit row is still
+written with a domain constant, and a test still holds that.

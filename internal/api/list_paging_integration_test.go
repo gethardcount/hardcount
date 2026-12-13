@@ -65,7 +65,6 @@ var notListRoutes = map[string]string{
 	"/v1/credits/grants/{customer_id}":       "one object: the customer's grants and their subtotals",
 	"/v1/invoices/{id}/payment-timeline":     "one invoice's timeline, with its own truncated flag",
 	"/v1/invoices/{id}/unused-credit":        "one object: what refunding a top-up's unused credit returns",
-	"/v1/subscriptions/{id}/timeline":        "one subscription's timeline, with its own truncated flag",
 	"/v1/webhook_events/{id}/deliveries":     "one event's delivery history; attempt numbers count across all of it",
 	"/v1/members":                            "the team page: members and pending invitations in one answer (dashboard session only)",
 	"/v1/analytics/overview":                 "one object of figures",
@@ -100,7 +99,6 @@ var listRoutesNotSeeded = map[string]string{
 var unpagedSets = []string{
 	"/v1/usage-events/held",
 	"/v1/usage/unpriced",
-	"/v1/subscriptions/{id}/timeline",
 	"/v1/invoices/{id}/payment-timeline",
 	"/v1/webhook_events/{id}/deliveries",
 	"/v1/members",
@@ -167,12 +165,11 @@ func TestListRoutes_OnePagingStyle(t *testing.T) {
 		body := map[string]any{"external_id": ext, "display_name": ext, "email": ext + "@paging.test"}
 		return id(call("POST", "/v1/customers", body).want(t, 201, "customer "+ext))
 	}
-	subscribe := func(customerID string) string {
+	subscribe := func(customerID string) {
 		call("POST", "/v1/customers/"+customerID+"/plan", map[string]any{"plan_id": flowStr(planA, "id")}).want(t, 200, "plan of "+customerID)
-		return flowStr(flowList(call("GET", "/v1/subscriptions?customer_id="+customerID+"&status=active", nil).want(t, 200, "subscriptions of "+customerID).body, "data")[0], "id")
 	}
 	cusA, cusB := customer("paging-a"), customer("paging-b")
-	subA := subscribe(cusA)
+	subscribe(cusA)
 	subscribe(cusB)
 	for i := range 2 {
 		call("POST", "/v1/usage-events", map[string]any{
@@ -392,7 +389,6 @@ func TestListRoutes_OnePagingStyle(t *testing.T) {
 	unpagedPaths := map[string]string{
 		"/v1/usage-events/held":              "/v1/usage-events/held",
 		"/v1/usage/unpriced":                 "/v1/usage/unpriced",
-		"/v1/subscriptions/{id}/timeline":    "/v1/subscriptions/" + subA + "/timeline",
 		"/v1/invoices/{id}/payment-timeline": "/v1/invoices/" + finalInvoice + "/payment-timeline",
 		"/v1/webhook_events/{id}/deliveries": "/v1/webhook_events/" + webhookEvent + "/deliveries",
 		"/v1/credits/balance/{customer_id}":  "/v1/credits/balance/" + cusA,

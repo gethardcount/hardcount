@@ -6,9 +6,10 @@ for the period is below zero. Back to the [runbook index](index.md).
 
 ## Symptom
 
-- The **Audit log** page shows **Usage below zero billed as zero**. The
-  subscription's timeline (`GET /v1/subscriptions/{id}/timeline`) has the
-  same line, with each meter and its amount, for example `api_calls -50`.
+- The **Audit log** page shows **Usage below zero billed as zero**. Opening
+  the row shows its **Meters** on one cut-off line: hover it to read each
+  meter's event name, its quantity below zero and its window, or read the
+  row as in [Check](#check) step 1.
 - Or the server logs a WARN `cycle: usage below zero after corrections —
   billed as 0` with `meter`, `quantity` and `subscription_id`. The prefix is
   `cycle` or `cancel`.
@@ -27,7 +28,7 @@ A negative quantity has no price, so Hardcount counts that meter as 0 for the
 period and builds the rest of the invoice: every other meter.
 It does not carry the negative amount into a later period.
 
-- Hardcount writes one activity row for each invoice built this way: the
+- Hardcount writes one audit log row for each invoice built this way: the
   invoice at the period's end, or a cancel's final invoice.
   A period end with nothing else to bill makes no invoice and still writes
   the row.
