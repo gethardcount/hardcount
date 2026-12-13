@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -65,7 +66,7 @@ func domainStringConsts(t *testing.T) map[string]string {
 type writerScan struct {
 	actions    map[string][]string // action value → writer positions
 	subActions map[string][]string // metadata "action" value → writer positions
-	literals   []string            // writers that use a string literal instead of a constant
+	literals   []string            // writers whose action is not a domain constant
 }
 
 // scanSubscriptionAuditWriters walks every non-test Go file under internal/
@@ -184,13 +185,46 @@ func scanSubscriptionAuditWriters(t *testing.T) writerScan {
 	return w
 }
 
+// earlierReleaseSet reads one set of tokens the Audit log page labels
+// "Recorded in an earlier release", EARLIER_RELEASE_SUBSCRIPTION_<name> in
+// web-v2/src/lib/auditVocabulary.ts.
+func earlierReleaseSet(t *testing.T, name string) map[string]bool {
+	t.Helper()
+	src, err := os.ReadFile(filepath.Join(repoRoot(t), "web-v2", "src", "lib", "auditVocabulary.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?s)export const EARLIER_RELEASE_SUBSCRIPTION_` + name + ` = new Set\(\[(.*?)\]\)`).FindSubmatch(src)
+	if m == nil {
+		t.Fatalf("auditVocabulary.ts has no EARLIER_RELEASE_SUBSCRIPTION_%s set", name)
+	}
+	out := map[string]bool{}
+	for _, tok := range regexp.MustCompile(`'([^']+)'`).FindAllSubmatch(m[1], -1) {
+		out[string(tok[1])] = true
+	}
+	if len(out) == 0 {
+		t.Fatalf("EARLIER_RELEASE_SUBSCRIPTION_%s in auditVocabulary.ts is empty", name)
+	}
+	return out
+}
+
 // TestSubscriptionAuditWriters_UseDomainConstants proves every subscription
-// audit row in the code is written with a domain constant, never a literal:
-// the rows' tokens are frozen once written, and the Audit log page labels
+// audit row in the code is written with a domain constant, never a literal,
+// and with no token the Audit log page labels "Recorded in an earlier
+// release": the rows' tokens are frozen once written, and the page labels
 // them by token.
 func TestSubscriptionAuditWriters_UseDomainConstants(t *testing.T) {
 	w := scanSubscriptionAuditWriters(t)
 	for _, l := range w.literals {
 		t.Errorf("a subscription audit writer does not use a domain constant: %s", l)
 	}
+	check := func(what string, written map[string][]string, old map[string]bool) {
+		for v, at := range written {
+			if old[v] {
+				t.Errorf("%s %q is written (%s), but the Audit log page labels it a row only an earlier release wrote", what, v, strings.Join(at, ", "))
+			}
+		}
+	}
+	check("audit action", w.actions, earlierReleaseSet(t, "ACTIONS"))
+	check("metadata action", w.subActions, earlierReleaseSet(t, "UPDATES"))
 }

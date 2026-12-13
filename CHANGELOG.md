@@ -19,9 +19,13 @@ original text.
 
 ## [Unreleased]
 
+### Changed
+
+- **The Audit log page labels a subscription row only an earlier release wrote "Recorded in an earlier release",** such as a scheduled cancel, a spend threshold or a failed proration. Opening the row shows its facts. ([#2078](https://github.com/gethardcount/hardcount/pull/2078))
+
 ### Removed
 
-- **Breaking for API callers: `GET /v1/subscriptions/{id}/timeline` is removed.** Its rows are the subscription's audit rows, still on `GET /v1/audit-log` with `resource_type=subscription` and `resource_id`, which the Audit log page reads. There, a row only an earlier release wrote, such as a scheduled cancel or a spend threshold, reads "Recorded in an earlier release". (PRLINK)
+- **Breaking for API callers: `GET /v1/subscriptions/{id}/timeline` is removed.** No integration-API route replaces it. The same rows, without worded lines and newest first, are on the dashboard's `GET /v1/audit-log` with `resource_type=subscription` and `resource_id`. (PRLINK)
 
 - **Breaking for API callers: a draft credit note in the API.** None has existed since v0.13.0 (migration 00281), which made every note issued when it is made. `GET /v1/credit-notes/stats` no longer returns `draft_count`, `status=draft` on `GET /v1/credit-notes` answers `422`, and a credit note's `status` is `issued` or `voided`. ([#2076](https://github.com/gethardcount/hardcount/pull/2076))
 

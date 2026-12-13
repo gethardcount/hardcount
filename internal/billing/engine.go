@@ -195,9 +195,8 @@ type CreditApplier interface {
 	ApplyToInvoiceAt(ctx context.Context, tenantID, customerID, invoiceID string, amountCents int64, at time.Time, invoiceNumber ...string) (int64, error)
 }
 
-// BillingProfileReader reads customer billing profiles: their currency for the
-// invoice currency (invoiceCurrency), and their country, tax id and tax
-// status for a taxed invoice (applyTax).
+// BillingProfileReader reads customer billing profiles: invoiceCurrency takes
+// their currency, and applyTax their address, tax ids and tax status.
 type BillingProfileReader interface {
 	GetBillingProfile(ctx context.Context, tenantID, customerID string) (domain.CustomerBillingProfile, error)
 }

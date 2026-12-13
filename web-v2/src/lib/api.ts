@@ -824,8 +824,9 @@ export interface TimelineEvent {
   // timestamp keys collided once same-instant rows existed (ADR-104).
   id?: string
   timestamp: string
-  // The invoice timeline names its sources. Kept as a string so the
-  // renderer can default-case unknown sources rather than hiding them.
+  // The row's source, such as `lifecycle`, `payment` or `email`. Kept as a
+  // string so the renderer can default-case unknown sources rather than
+  // hiding them.
   source: string
   event_type: string
   status: string
@@ -839,18 +840,6 @@ export interface TimelineEvent {
   // event types may add their own contextual detail later.
   // ADR-020.
   detail?: string
-  // RFC3339 timestamp the end of detail refers to (the subscription
-  // timeline's "On" cases). When set, the
-  // renderer formats it in tenant TZ via formatDateTime so the sub-
-  // line stays consistent with the main row timestamp instead of
-  // mixing the operator's TZ with backend-baked UTC.
-  detail_timestamp?: string
-  // Audit-sourced events carry the actor who performed the action. The
-  // invoice payment timeline never populates these (webhooks are
-  // system-driven) so they're strictly optional.
-  actor_type?: string
-  actor_name?: string
-  actor_id?: string
   // The row in the words of the activity line standard (ADR-128). The
   // invoice timeline always sends it; <ActivityList> renders it.
   line?: ActivityLine
