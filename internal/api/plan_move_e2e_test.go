@@ -380,6 +380,36 @@ func TestE2E_PlanChange_RecordNewerThanTheRequest(t *testing.T) {
 	wantUsageBilledOnce(t)
 }
 
+// A move that arrived just before the month's end, served after an end that
+// arrived just after it. The end bills the month, the last day included, and
+// ends the plan after the move's instant. A record the move made at its
+// instant would start before that end, with its first period the month's
+// last day: its close would bill that day again. So the move answers 409
+// concurrent_change and makes nothing; sent again, it goes through.
+//
+// Mutation-verify: drop refuseStartBeforeEndTx → the move answers 200 and
+// the doctor finds Apr 30's usage on both April invoices.
+func TestE2E_PlanMove_AfterAnEndThatArrivedLater(t *testing.T) {
+	r := newLagRig(t) // on plan A from Apr 1
+	r.ingest(lagB.Add(-12*time.Hour), 10)
+	moveAt, endAt := lagB.Add(-100*time.Millisecond), lagB.Add(100*time.Millisecond)
+	ended := r.subID
+	r.cancelNow(endAt)
+	code, raw := r.do(http.MethodPost, "/v1/customers/"+r.custID+"/plan", moveAt, map[string]any{"plan_id": r.planB})
+	if made := r.activeSubID(); made != "" {
+		r.run(lagB.Add(time.Hour)) // closes the made record's first period
+		r.logInvoices(r.invoicesOf(ended))
+		r.logInvoices(r.invoicesOf(made))
+	}
+	wantUsageBilledOnce(t)
+	wantAPIError(t, code, raw, http.StatusConflict, "concurrent_change", "ended at 2026-05-01T00:00:00.1Z, after this request arrived")
+
+	r.setPlan(endAt.Add(time.Second), r.planB)
+	if s := r.sub(); !s.CurrentBillingPeriodStart.Equal(lagB) {
+		t.Fatalf("the move sent again starts its period at %v, want %v", s.CurrentBillingPeriodStart, lagB)
+	}
+}
+
 // A plan set that commits between a move's pricing and its lock: the move
 // finds a record it did not price, prices again with it, then moves the
 // customer.

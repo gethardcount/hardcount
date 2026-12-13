@@ -135,6 +135,9 @@ func (s *PostgresStore) CreateOnPlanTx(ctx context.Context, tx *sql.Tx, tenantID
 		return domain.Subscription{}, false, errs.InvalidState(
 			"the plan's prices changed from now while this request ran; send the request again").WithCode("concurrent_change")
 	}
+	if err := refuseStartBeforeEndTx(ctx, tx, sub); err != nil {
+		return domain.Subscription{}, false, err
+	}
 	created, err := s.createInTx(ctx, tx, tenantID, sub)
 	return created, err == nil, err
 }
@@ -356,6 +359,35 @@ func (s *PostgresStore) CancelTx(ctx context.Context, tx *sql.Tx, id string, exp
 		return domain.Subscription{}, err
 	}
 	return canceled, nil
+}
+
+// refuseStartBeforeEndTx refuses sub with 409 concurrent_change when a
+// record of its customer ended after sub starts: an end that arrived after
+// this request committed first. Sent again, the request has a later instant
+// and goes through. The caller holds the customer-rules lock, so every end
+// that committed first is seen.
+//
+// Why: sub's first period starts at 00:00 on its start day, and a usage
+// window opens at an earlier record's end only when that end falls inside
+// it. So a start before an end just after 00:00 on the 1st billed the
+// month's last day on both records. The end a move writes has the new
+// record's start, and passes.
+func refuseStartBeforeEndTx(ctx context.Context, tx *sql.Tx, sub domain.Subscription) error {
+	if sub.StartedAt == nil {
+		return nil
+	}
+	var lastEnd sql.NullTime
+	if err := tx.QueryRowContext(ctx,
+		`SELECT max(canceled_at) FROM subscriptions WHERE customer_id = $1`, sub.CustomerID,
+	).Scan(&lastEnd); err != nil {
+		return fmt.Errorf("read the customer's last plan end: %w", err)
+	}
+	if lastEnd.Valid && lastEnd.Time.After(*sub.StartedAt) {
+		return errs.InvalidState(fmt.Sprintf(
+			"the customer's plan ended at %s, after this request arrived; send the request again",
+			lastEnd.Time.UTC().Format(time.RFC3339Nano))).WithCode("concurrent_change")
+	}
+	return nil
 }
 
 // WithCustomerRulesLock: see the Store interface.
