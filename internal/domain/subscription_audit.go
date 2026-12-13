@@ -9,55 +9,17 @@ package domain
 // that has no words fails a test instead of reaching the screen as
 // "Subscription changed".
 //
-// The wire strings are frozen: audit rows already written carry them.
+// The wire strings are frozen: audit rows already written carry them. The
+// tokens of rows only earlier releases wrote have no constant; the timeline
+// reads each such row as one line (earlierReleaseActions in
+// internal/subscription).
 
-// Audit actions of subscription rows, besides the generic AuditActionCreate,
-// AuditActionCancel and AuditActionUpdate. AuditActionActivate has no writer:
-// only rows written by earlier releases carry it.
-const (
-	// AuditActionSubscriptionPlanChange: a plan change was scheduled
-	// (metadata "action" SubAuditPlanChangeScheduled). Stored rows keep the
-	// wire string, and rows earlier releases wrote under it can also record a
-	// plan or quantity changed at once.
-	AuditActionSubscriptionPlanChange = "subscription.item_updated"
-	// AuditActionSubscriptionPendingChangeApplied: a scheduled plan change
-	// took effect at the period boundary.
-	AuditActionSubscriptionPendingChangeApplied = "subscription.pending_change_applied"
-	// AuditActionSubscriptionThresholdCrossed: an earlier release issued an
-	// invoice early because spend crossed the subscription's threshold.
-	// Nothing writes it now. Rows that earlier versions wrote still render.
-	AuditActionSubscriptionThresholdCrossed = "subscription.threshold_crossed"
-	// AuditActionSubscriptionThresholdDeferred: an earlier release found
-	// spend over the threshold, but the price billed on peak usage, so the
-	// usage was billed at the period's close. Nothing writes it now. Rows
-	// that earlier versions wrote still render.
-	AuditActionSubscriptionThresholdDeferred = "subscription.threshold_deferred"
-	// AuditActionSubscriptionProrationFailed: an item change was made, but
-	// its prorated charge or credit was not. Nothing writes it now. Rows
-	// that earlier versions wrote still render.
-	AuditActionSubscriptionProrationFailed = "subscription.proration_failed"
-	// AuditActionSubscriptionNetNegativeUsage: usage below zero after
-	// corrections was billed as zero (#1193).
-	AuditActionSubscriptionNetNegativeUsage = "subscription.net_negative_usage"
-)
+// AuditActionSubscriptionNetNegativeUsage is the action of the row billing
+// writes when usage below zero after corrections was billed as zero (#1193).
+// The other subscription rows use AuditActionCreate, AuditActionCancel and
+// AuditActionUpdate.
+const AuditActionSubscriptionNetNegativeUsage = "subscription.net_negative_usage"
 
-// Values of a subscription audit row's metadata "action", which says what an
-// AuditActionUpdate, AuditActionCancel or AuditActionSubscriptionPlanChange
-// row did.
-const (
-	SubAuditBillingRetried = "billing_retried"
-	// SubAuditCancelScheduled and SubAuditCancelCleared ride rows an earlier
-	// release wrote when a cancel at the period's end was scheduled or
-	// cleared. Nothing writes them now.
-	SubAuditCancelScheduled = "cancel_scheduled"
-	SubAuditCancelCleared   = "cancel_cleared"
-	// SubAuditThresholdsSet and SubAuditThresholdsCleared ride rows an
-	// earlier release wrote when a spend threshold was set or removed.
-	// Nothing writes them now.
-	SubAuditThresholdsSet             = "billing_thresholds_set"
-	SubAuditThresholdsCleared         = "billing_thresholds_cleared"
-	SubAuditPendingPlanChangeCanceled = "cancel_pending_item_plan_change"
-	// SubAuditPlanChangeScheduled rides an AuditActionSubscriptionPlanChange
-	// row.
-	SubAuditPlanChangeScheduled = "item_plan_changed"
-)
+// SubAuditBillingRetried is the metadata "action" of the AuditActionUpdate
+// row written when an operator retries a subscription's billing.
+const SubAuditBillingRetried = "billing_retried"

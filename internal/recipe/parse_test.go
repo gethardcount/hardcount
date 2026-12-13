@@ -11,24 +11,6 @@ func withPrice(shape string) string {
 	return strings.Replace(catalogRecipe, "        unit_amount_cents: '0.0003'\n", shape, 1)
 }
 
-// TestParseRecipe_RefusesRemovedMeterFields: a meter is named by event_name,
-// not key, and usage is summed, so neither a meter nor a price has an aggregation
-// (ADR-130 §2). A recipe that still uses one fails the load, so it is never
-// ignored.
-func TestParseRecipe_RefusesRemovedMeterFields(t *testing.T) {
-	for name, yaml := range map[string]string{
-		"meter key":         strings.Replace(catalogRecipe, "  - event_name: tokens", "  - key: tokens", 1),
-		"price aggregation": withPrice("        unit_amount_cents: '0.0003'\n        aggregation_mode: sum\n"),
-		"meter aggregation": strings.Replace(catalogRecipe, "    unit: tokens\n", "    unit: tokens\n    aggregation: sum\n", 1),
-	} {
-		t.Run(name, func(t *testing.T) {
-			if _, err := parseRecipe([]byte(yaml)); err == nil {
-				t.Fatalf("parseRecipe accepted it:\n%s", yaml)
-			}
-		})
-	}
-}
-
 // TestParseRecipe_RefusesABadChoice: a file that declares the built-in
 // markup_percent, or a default its own rules refuse, fails the load, not
 // every render.
@@ -60,6 +42,7 @@ func TestParseRecipe_RejectsUnknownKey(t *testing.T) {
 		name, from, to string
 	}{
 		{"top level", "name: Catalog check", "nmae: Catalog check"},
+		{"meter", "unit: tokens", "unti: tokens"},
 		{"plan", "currency: USD", "curency: USD"},
 		{"price", "unit_amount_cents: '0.0003'", "unit_amount_cent: '0.0003'"},
 	}
@@ -82,23 +65,13 @@ func TestParseRecipe_RejectsUnknownKey(t *testing.T) {
 }
 
 // TestParseRecipe_PriceShapes: a recipe's price bills one rate per unit,
-// unit_amount_cents, and must have one. A price that still has a mode, tiers
-// or a package, or an older word, fails the load, so it is never ignored.
+// unit_amount_cents, a decimal, and must have one.
 func TestParseRecipe_PriceShapes(t *testing.T) {
 	if _, err := parseRecipe([]byte(withPrice("        unit_amount_cents: '0.0035'\n"))); err != nil {
 		t.Errorf("a decimal rate: %v, want it to parse", err)
 	}
-	for name, shape := range map[string]string{
-		"no rate":              "",
-		"mode":                 "        mode: per_unit\n        unit_amount_cents: '1'\n",
-		"tiers":                "        unit_amount_cents: '1'\n        tiers:\n          - {up_to: null, unit_amount_cents: '1'}\n",
-		"package_size":         "        unit_amount_cents: '1'\n        package_size: 100\n",
-		"package_amount_cents": "        unit_amount_cents: '1'\n        package_amount_cents: '1'\n",
-		"flat_amount_cents":    "        flat_amount_cents: '1'\n",
-	} {
-		if _, err := parseRecipe([]byte(withPrice(shape))); err == nil {
-			t.Errorf("%s: parsed, want the load to fail", name)
-		}
+	if _, err := parseRecipe([]byte(withPrice(""))); err == nil {
+		t.Error("no rate: parsed, want the load to fail")
 	}
 }
 

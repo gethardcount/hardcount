@@ -163,10 +163,9 @@ func TestActivityTimeline_EarliestFirst(t *testing.T) {
 	wall := time.Date(2026, 7, 18, 19, 6, 37, 0, time.UTC)
 	// The audit query returns newest first; build it that way.
 	entries := []domain.AuditEntry{
-		{Action: domain.AuditActionUpdate, CreatedAt: wall.Add(840 * time.Millisecond),
-			Metadata: map[string]any{"action": domain.SubAuditCancelCleared}},
+		{Action: domain.AuditActionCancel, CreatedAt: wall.Add(840 * time.Millisecond)},
 		{Action: domain.AuditActionUpdate, CreatedAt: wall.Add(804 * time.Millisecond),
-			Metadata: map[string]any{"action": domain.SubAuditCancelScheduled}},
+			Metadata: map[string]any{"action": domain.SubAuditBillingRetried}},
 		{Action: "subscription.activated", CreatedAt: wall.Add(-10 * time.Second).Add(100 * time.Millisecond)},
 		{Action: "subscription.created", CreatedAt: wall.Add(-10 * time.Second)},
 		// Written in one transaction: an equal created_at.
@@ -196,7 +195,7 @@ func TestActivityTimeline_EarliestFirst(t *testing.T) {
 	}
 	want := []string{
 		"subscription.item_added", "subscription.item_removed", "subscription.created",
-		"subscription.activated", "update Cancellation scheduled", "update Scheduled cancellation cleared",
+		"subscription.activated", "update Billing retried", "cancel Subscription canceled",
 	}
 	if len(got) != len(want) {
 		t.Fatalf("events %q, want %d", got, len(want))
@@ -205,22 +204,6 @@ func TestActivityTimeline_EarliestFirst(t *testing.T) {
 		if !strings.HasPrefix(got[i], w) {
 			t.Errorf("position %d: %q, want %q (order %q)", i, got[i], w, got)
 		}
-	}
-}
-
-// TestDescribeSubscriptionAction_BillingRetried: the operator's retry-billing
-// audit row (ADR-119) reads as a sentence on the subscription timeline. The
-// metadata arrives as JSON, so the count is a float64.
-func TestDescribeSubscriptionAction_BillingRetried(t *testing.T) {
-	l := describeSubscriptionAction(domain.AuditActionUpdate,
-		map[string]any{"action": "billing_retried", "attempts_before": float64(8), "was_parked": true}, lineLabels{})
-	if l.Title != "Billing retried" || activity.MetaText(l) != "After 8 failed tries" || l.Tone != activity.ToneNeutral {
-		t.Fatalf("got %q / %q / %q", l.Title, activity.MetaText(l), l.Tone)
-	}
-	l = describeSubscriptionAction(domain.AuditActionUpdate,
-		map[string]any{"action": "billing_retried", "attempts_before": float64(1)}, lineLabels{})
-	if got := activity.MetaText(l); got != "After 1 failed try" {
-		t.Fatalf("singular: got %q", got)
 	}
 }
 
@@ -236,7 +219,7 @@ func TestDescribeSubscriptionAction_NetNegativeUsage(t *testing.T) {
 			map[string]any{"meter_id": "mtr_1", "event_name": "api_calls", "meter_name": "API calls", "quantity": "-50"},
 			map[string]any{"meter_id": "mtr_2", "event_name": "tokens", "quantity": "-12.5"},
 		},
-	}, lineLabels{})
+	})
 	if l.Title != "Usage below zero billed as zero" || l.Tone != activity.ToneWarning {
 		t.Fatalf("got %q / %q, want the net-negative title as a warning", l.Title, l.Tone)
 	}

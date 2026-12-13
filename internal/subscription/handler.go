@@ -20,7 +20,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/timeline"
 )
 
-// PlanReader reads a plan: its interval, timing, currency and name.
+// PlanReader reads a plan: a move checks its status and currency.
 type PlanReader interface {
 	GetPlan(ctx context.Context, tenantID, id string) (domain.Plan, error)
 }
@@ -294,10 +294,8 @@ type TimelineEvent struct {
 	// sorting it could invert a same-second pair.
 	sortAt time.Time
 	// Detail renders as a sub-line beneath the description (mirrors
-	// invoice timeline's same-named field). Used for the
-	// human-meaningful context that doesn't belong in the main line:
-	// "At end of current period", "Amount ≥ …",
-	// "Plan: … → …", "After next cycle close", etc.
+	// invoice timeline's same-named field): the line's meta, such as
+	// "Scheduled cancellation" or "After 2 failed tries".
 	Detail string `json:"detail,omitempty"`
 	// DetailTimestamp ships the RFC3339 timestamp that the detail
 	// prefix refers to (e.g. "On" → the cancel's date). When set,
@@ -339,26 +337,6 @@ func (e *TimelineEvent) fillFromLine(id string, actor *activity.Actor) {
 	e.Status = legacyStatus(e.Line.Tone)
 }
 
-// planLabel returns the plan's name from planNames, so a timeline row shows
-// "Pro Monthly" rather than a plan id. It returns planID itself when the map
-// has no name for it: a deleted plan, a failed read, or a caller that built
-// no map.
-func planLabel(planID string, planNames map[string]string) string {
-	if name, ok := planNames[planID]; ok && name != "" {
-		return name
-	}
-	return planID
-}
-
-// plural returns "s" for n != 1, else "", so a count reads "1 day" and
-// "2 days".
-func plural(n int) string {
-	if n == 1 {
-		return ""
-	}
-	return "s"
-}
-
 func (h *Handler) activityTimeline(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 	id := chi.URLParam(r, "id")
@@ -397,40 +375,8 @@ func (h *Handler) activityTimeline(w http.ResponseWriter, r *http.Request) {
 		})
 		if err == nil {
 			truncated = total > len(entries)
-			// Plan-name lookup so the timeline shows "Pro Monthly" instead
-			// of "hc_pln_d83g2obmajdtlif0mk00". Collect every plan_id
-			// referenced in metadata (plan_id, old_plan_id, new_plan_id)
-			// across all entries, batch-fetch via the wired PlanReader,
-			// hand the map to describeSubscriptionAction. Missing plans
-			// (deleted, RLS gap, unwired reader) fall back to the raw
-			// ID per planLabel's contract — operators still see
-			// something rather than a blank.
-			planNames := map[string]string{}
-			if h.svc.plans != nil {
-				wanted := map[string]struct{}{}
-				for _, e := range entries {
-					for _, key := range []string{"plan_id", "old_plan_id", "new_plan_id"} {
-						if v, ok := e.Metadata[key].(string); ok && v != "" {
-							wanted[v] = struct{}{}
-						}
-					}
-					if arr, ok := e.Metadata["plan_ids"].([]any); ok {
-						for _, v := range arr {
-							if s, ok := v.(string); ok && s != "" {
-								wanted[s] = struct{}{}
-							}
-						}
-					}
-				}
-				for pid := range wanted {
-					if p, err := h.svc.plans.GetPlan(r.Context(), tenantID, pid); err == nil {
-						planNames[pid] = p.Name
-					}
-				}
-			}
-			labels := lineLabels{plans: planNames}
 			for _, e := range entries {
-				line := describeSubscriptionAction(e.Action, e.Metadata, labels)
+				line := describeSubscriptionAction(e.Action, e.Metadata)
 				ev := TimelineEvent{
 					Timestamp: e.CreatedAt.UTC().Format(time.RFC3339),
 					Source:    "audit",

@@ -27,7 +27,7 @@ export interface SubscriptionTimelineEvent {
   timestamp: string;
   /** Where the row comes from. Always `audit`, the audit log. */
   source: SubscriptionTimelineEventSource;
-  /** The audit action, e.g. `create`, `cancel`, `subscription.item_updated`. */
+  /** The audit action, e.g. `create`, `cancel`, `update`. */
   event_type: string;
   /** The line's tone in older words, read by the dashboard's dot. */
   status: SubscriptionTimelineEventStatus;

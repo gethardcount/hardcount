@@ -5030,7 +5030,7 @@ components:
           description: Where the row comes from. Always `audit`, the audit log.
         event_type:
           type: string
-          description: The audit action, e.g. `create`, `cancel`, `subscription.item_updated`.
+          description: The audit action, e.g. `create`, `cancel`, `update`.
         status:
           type: string
           description: The line's tone in older words, read by the dashboard's dot.

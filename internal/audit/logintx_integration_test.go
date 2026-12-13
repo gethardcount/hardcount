@@ -30,7 +30,7 @@ func TestLogInTx_TotalityAndVocabulary(t *testing.T) {
 	// money tx (the enum+CHECK-constraint-sync bug class).
 	vocabulary := []string{
 		domain.AuditActionCreate, domain.AuditActionUpdate, domain.AuditActionDelete,
-		domain.AuditActionActivate, domain.AuditActionCancel,
+		domain.AuditActionCancel,
 		domain.AuditActionFinalize, domain.AuditActionVoid,
 		domain.AuditActionRevoke, domain.AuditActionGrant, domain.AuditActionRefund,
 		domain.AuditActionCollect, domain.AuditActionSend, domain.AuditActionRetryTax,
@@ -48,8 +48,7 @@ func TestLogInTx_TotalityAndVocabulary(t *testing.T) {
 		// ADR-081 membership: all four, not just member.joined — the list
 		// claimed to be a full sweep while three of them were missing.
 		"member.invited", "member.joined", "member.invite_revoked", "member.removed",
-		"subscription.item_updated", "subscription.pending_change_applied",
-		"subscription.proration_failed", "subscription.net_negative_usage",
+		domain.AuditActionSubscriptionNetNegativeUsage,
 		"login", "logout", "mode_changed",
 		"password_reset_requested", "password_reset_completed",
 	}

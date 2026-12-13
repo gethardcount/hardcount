@@ -15,21 +15,6 @@
     ]
   },
   {
-    "case": "activate",
-    "line": {
-      "id": "activate",
-      "kind": "subscription.activated",
-      "title": "Subscription activated",
-      "detail": [],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Subscription activated",
-      "tone: neutral"
-    ]
-  },
-  {
     "case": "cancel/canceled_by=operator",
     "line": {
       "id": "cancel/canceled_by=operator",
@@ -134,208 +119,6 @@
     ]
   },
   {
-    "case": "subscription.pending_change_applied",
-    "line": {
-      "id": "subscription.pending_change_applied",
-      "kind": "subscription.plan_change_applied",
-      "title": "Scheduled plan change applied",
-      "detail": [
-        [
-          {
-            "text": "Pro → Basic"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Scheduled plan change applied",
-      "meta: Pro → Basic",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "subscription.threshold_crossed/with number",
-    "line": {
-      "id": "subscription.threshold_crossed/with number",
-      "kind": "subscription.spend_threshold_crossed",
-      "title": "Spend threshold crossed",
-      "detail": [
-        [
-          {
-            "text": "Invoice HC-000123 issued early"
-          }
-        ],
-        [
-          {
-            "money": {
-              "cents": 5000,
-              "currency": "USD"
-            }
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Spend threshold crossed",
-      "meta: Invoice HC-000123 issued early · $50.00",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "subscription.threshold_crossed/no number",
-    "line": {
-      "id": "subscription.threshold_crossed/no number",
-      "kind": "subscription.spend_threshold_crossed",
-      "title": "Spend threshold crossed",
-      "detail": [
-        [
-          {
-            "text": "Invoice issued early"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Spend threshold crossed",
-      "meta: Invoice issued early",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "subscription.threshold_deferred",
-    "line": {
-      "id": "subscription.threshold_deferred",
-      "kind": "subscription.spend_threshold_crossed",
-      "title": "Spend threshold crossed",
-      "detail": [
-        [
-          {
-            "text": "Billed at the end of the cycle, because this price bills on peak usage"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Spend threshold crossed",
-      "meta: Billed at the end of the cycle, because this price bills on peak usage",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "subscription.proration_failed/change_type=add",
-    "line": {
-      "id": "subscription.proration_failed/change_type=add",
-      "kind": "subscription.proration_not_applied",
-      "title": "Proration not applied",
-      "problem": "The item was added, but its prorated charge was not billed. Hardcount will not retry it; bill it with a one-off invoice.",
-      "detail": [
-        [
-          {
-            "text": "Seat"
-          }
-        ]
-      ],
-      "tone": "warning",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Proration not applied",
-      "problem: The item was added, but its prorated charge was not billed. Hardcount will not retry it; bill it with a one-off invoice.",
-      "meta: Seat",
-      "tone: warning"
-    ]
-  },
-  {
-    "case": "subscription.proration_failed/change_type=plan",
-    "line": {
-      "id": "subscription.proration_failed/change_type=plan",
-      "kind": "subscription.proration_not_applied",
-      "title": "Proration not applied",
-      "problem": "The plan changed, but the prorated difference was not billed or credited.",
-      "detail": [
-        [
-          {
-            "text": "Starter → Pro"
-          }
-        ]
-      ],
-      "tone": "warning",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Proration not applied",
-      "problem: The plan changed, but the prorated difference was not billed or credited.",
-      "meta: Starter → Pro",
-      "tone: warning"
-    ]
-  },
-  {
-    "case": "subscription.proration_failed/change_type=quantity",
-    "line": {
-      "id": "subscription.proration_failed/change_type=quantity",
-      "kind": "subscription.proration_not_applied",
-      "title": "Proration not applied",
-      "problem": "The quantity changed, but the prorated difference was not billed or credited.",
-      "detail": [],
-      "tone": "warning",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Proration not applied",
-      "problem: The quantity changed, but the prorated difference was not billed or credited.",
-      "tone: warning"
-    ]
-  },
-  {
-    "case": "subscription.proration_failed/change_type=remove",
-    "line": {
-      "id": "subscription.proration_failed/change_type=remove",
-      "kind": "subscription.proration_not_applied",
-      "title": "Proration not applied",
-      "problem": "The item was removed, but its prorated credit was not issued. Grant it to the customer as credit by hand.",
-      "detail": [
-        [
-          {
-            "text": "Seat"
-          }
-        ]
-      ],
-      "tone": "warning",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Proration not applied",
-      "problem: The item was removed, but its prorated credit was not issued. Grant it to the customer as credit by hand.",
-      "meta: Seat",
-      "tone: warning"
-    ]
-  },
-  {
-    "case": "subscription.proration_failed/change_type=",
-    "line": {
-      "id": "subscription.proration_failed/change_type=",
-      "kind": "subscription.proration_not_applied",
-      "title": "Proration not applied",
-      "problem": "The change was made, but its prorated amount was not billed or credited.",
-      "detail": [],
-      "tone": "warning",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Proration not applied",
-      "problem: The change was made, but its prorated amount was not billed or credited.",
-      "tone: warning"
-    ]
-  },
-  {
     "case": "subscription.net_negative_usage/named",
     "line": {
       "id": "subscription.net_negative_usage/named",
@@ -437,111 +220,6 @@
     ]
   },
   {
-    "case": "update/cancel_scheduled/at period end",
-    "line": {
-      "id": "update/cancel_scheduled/at period end",
-      "kind": "subscription.cancel_scheduled",
-      "title": "Cancellation scheduled",
-      "detail": [
-        [
-          {
-            "text": "At the end of its period ("
-          },
-          {
-            "time": "2027-03-03T04:30:00Z"
-          },
-          {
-            "text": ")"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Cancellation scheduled",
-      "meta: At the end of its period (Mar 3, 2027 04:30 UTC)",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "update/cancel_scheduled/at period end legacy",
-    "line": {
-      "id": "update/cancel_scheduled/at period end legacy",
-      "kind": "subscription.cancel_scheduled",
-      "title": "Cancellation scheduled",
-      "detail": [
-        [
-          {
-            "text": "At the end of its period"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Cancellation scheduled",
-      "meta: At the end of its period",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "update/cancel_scheduled/on a date, from an earlier release",
-    "line": {
-      "id": "update/cancel_scheduled/on a date, from an earlier release",
-      "kind": "subscription.cancel_scheduled",
-      "title": "Cancellation scheduled",
-      "detail": [
-        [
-          {
-            "text": "On "
-          },
-          {
-            "time": "2027-03-18T04:30:00Z"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Cancellation scheduled",
-      "meta: On Mar 18, 2027 04:30 UTC",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "update/cancel_scheduled/no date",
-    "line": {
-      "id": "update/cancel_scheduled/no date",
-      "kind": "subscription.cancel_scheduled",
-      "title": "Cancellation scheduled",
-      "detail": [],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Cancellation scheduled",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "update/cancel_cleared",
-    "line": {
-      "id": "update/cancel_cleared",
-      "kind": "subscription.cancel_cleared",
-      "title": "Scheduled cancellation cleared",
-      "detail": [],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Scheduled cancellation cleared",
-      "tone: neutral"
-    ]
-  },
-  {
     "case": "update/billing_retried/attempts_before=0",
     "line": {
       "id": "update/billing_retried/attempts_before=0",
@@ -601,237 +279,257 @@
     ]
   },
   {
-    "case": "update/billing_thresholds_set/amount and items",
+    "case": "earlier release/activate",
     "line": {
-      "id": "update/billing_thresholds_set/amount and items",
-      "kind": "subscription.spend_thresholds_set",
-      "title": "Spend thresholds set",
-      "detail": [
-        [
-          {
-            "money": {
-              "cents": 5000,
-              "currency": "USD"
-            }
-          },
-          {
-            "text": " usage total"
-          }
-        ],
-        [
-          {
-            "text": "2 item thresholds"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Spend thresholds set",
-      "meta: $50.00 usage total · 2 item thresholds",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "update/billing_thresholds_set/large amount, other currency",
-    "line": {
-      "id": "update/billing_thresholds_set/large amount, other currency",
-      "kind": "subscription.spend_thresholds_set",
-      "title": "Spend thresholds set",
-      "detail": [
-        [
-          {
-            "money": {
-              "cents": 123456789,
-              "currency": "INR"
-            }
-          },
-          {
-            "text": " usage total"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Spend thresholds set",
-      "meta: ₹1,234,567.89 usage total",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "update/billing_thresholds_set/one item threshold",
-    "line": {
-      "id": "update/billing_thresholds_set/one item threshold",
-      "kind": "subscription.spend_thresholds_set",
-      "title": "Spend thresholds set",
-      "detail": [
-        [
-          {
-            "text": "1 item threshold"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Spend thresholds set",
-      "meta: 1 item threshold",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "update/billing_thresholds_set/legacy no currency",
-    "line": {
-      "id": "update/billing_thresholds_set/legacy no currency",
-      "kind": "subscription.spend_thresholds_set",
-      "title": "Spend thresholds set",
-      "detail": [
-        [
-          {
-            "money": {
-              "cents": 5000,
-              "currency": ""
-            }
-          },
-          {
-            "text": " usage total"
-          }
-        ]
-      ],
-      "tone": "neutral",
-      "occurred_at": "2027-02-01T04:30:00Z"
-    },
-    "text": [
-      "Spend thresholds set",
-      "meta: 50.00 usage total",
-      "tone: neutral"
-    ]
-  },
-  {
-    "case": "update/billing_thresholds_cleared",
-    "line": {
-      "id": "update/billing_thresholds_cleared",
-      "kind": "subscription.spend_thresholds_removed",
-      "title": "Spend thresholds removed",
+      "id": "earlier release/activate",
+      "kind": "subscription.earlier_release",
+      "title": "Recorded in an earlier release",
       "detail": [],
       "tone": "neutral",
       "occurred_at": "2027-02-01T04:30:00Z"
     },
     "text": [
-      "Spend thresholds removed",
+      "Recorded in an earlier release",
       "tone: neutral"
     ]
   },
   {
-    "case": "update/cancel_pending_item_plan_change",
+    "case": "earlier release/subscription.item_updated",
     "line": {
-      "id": "update/cancel_pending_item_plan_change",
-      "kind": "subscription.plan_change_canceled",
-      "title": "Scheduled plan change canceled",
+      "id": "earlier release/subscription.item_updated",
+      "kind": "subscription.earlier_release",
+      "title": "Recorded in an earlier release",
       "detail": [],
       "tone": "neutral",
       "occurred_at": "2027-02-01T04:30:00Z"
     },
     "text": [
-      "Scheduled plan change canceled",
+      "Recorded in an earlier release",
       "tone: neutral"
     ]
   },
   {
-    "case": "subscription.item_updated/item_plan_changed/at renewal",
+    "case": "earlier release/subscription.pending_change_applied",
     "line": {
-      "id": "subscription.item_updated/item_plan_changed/at renewal",
-      "kind": "subscription.plan_change_scheduled",
-      "title": "Plan change scheduled",
-      "detail": [
-        [
-          {
-            "text": "Pro → Basic at renewal on "
-          },
-          {
-            "time": "2027-03-01T04:30:00Z"
-          }
-        ]
-      ],
+      "id": "earlier release/subscription.pending_change_applied",
+      "kind": "subscription.earlier_release",
+      "title": "Recorded in an earlier release",
+      "detail": [],
       "tone": "neutral",
       "occurred_at": "2027-02-01T04:30:00Z"
     },
     "text": [
-      "Plan change scheduled",
-      "meta: Pro → Basic at renewal on Mar 1, 2027 04:30 UTC",
+      "Recorded in an earlier release",
       "tone: neutral"
     ]
   },
   {
-    "case": "subscription.item_updated/item_plan_changed/at renewal, immediate false",
+    "case": "earlier release/subscription.proration_failed",
     "line": {
-      "id": "subscription.item_updated/item_plan_changed/at renewal, immediate false",
-      "kind": "subscription.plan_change_scheduled",
-      "title": "Plan change scheduled",
-      "detail": [
-        [
-          {
-            "text": "Pro → Basic at renewal on "
-          },
-          {
-            "time": "2027-03-01T04:30:00Z"
-          }
-        ]
-      ],
+      "id": "earlier release/subscription.proration_failed",
+      "kind": "subscription.earlier_release",
+      "title": "Recorded in an earlier release",
+      "detail": [],
       "tone": "neutral",
       "occurred_at": "2027-02-01T04:30:00Z"
     },
     "text": [
-      "Plan change scheduled",
-      "meta: Pro → Basic at renewal on Mar 1, 2027 04:30 UTC",
+      "Recorded in an earlier release",
       "tone: neutral"
     ]
   },
   {
-    "case": "subscription.item_updated/item_plan_changed/at renewal legacy",
+    "case": "earlier release/subscription.threshold_crossed",
     "line": {
-      "id": "subscription.item_updated/item_plan_changed/at renewal legacy",
-      "kind": "subscription.plan_change_scheduled",
-      "title": "Plan change scheduled",
-      "detail": [
-        [
-          {
-            "text": "Pro → Basic at renewal"
-          }
-        ]
-      ],
+      "id": "earlier release/subscription.threshold_crossed",
+      "kind": "subscription.earlier_release",
+      "title": "Recorded in an earlier release",
+      "detail": [],
       "tone": "neutral",
       "occurred_at": "2027-02-01T04:30:00Z"
     },
     "text": [
-      "Plan change scheduled",
-      "meta: Pro → Basic at renewal",
+      "Recorded in an earlier release",
       "tone: neutral"
     ]
   },
   {
-    "case": "subscription.item_updated/item_plan_changed/at renewal legacy no old plan",
+    "case": "earlier release/subscription.threshold_deferred",
     "line": {
-      "id": "subscription.item_updated/item_plan_changed/at renewal legacy no old plan",
-      "kind": "subscription.plan_change_scheduled",
-      "title": "Plan change scheduled",
-      "detail": [
-        [
-          {
-            "text": "To Basic at renewal"
-          }
-        ]
-      ],
+      "id": "earlier release/subscription.threshold_deferred",
+      "kind": "subscription.earlier_release",
+      "title": "Recorded in an earlier release",
+      "detail": [],
       "tone": "neutral",
       "occurred_at": "2027-02-01T04:30:00Z"
     },
     "text": [
-      "Plan change scheduled",
-      "meta: To Basic at renewal",
+      "Recorded in an earlier release",
+      "tone: neutral"
+    ]
+  },
+  {
+    "case": "earlier release/update/billing_thresholds_cleared",
+    "line": {
+      "id": "earlier release/update/billing_thresholds_cleared",
+      "kind": "subscription.earlier_release",
+      "title": "Recorded in an earlier release",
+      "detail": [],
+      "tone": "neutral",
+      "occurred_at": "2027-02-01T04:30:00Z"
+    },
+    "text": [
+      "Recorded in an earlier release",
+      "tone: neutral"
+    ]
+  },
+  {
+    "case": "earlier release/update/billing_thresholds_set",
+    "line": {
+      "id": "earlier release/update/billing_thresholds_set",
+      "kind": "subscription.earlier_release",
+      "title": "Recorded in an earlier release",
+      "detail": [],
+      "tone": "neutral",
+      "occurred_at": "2027-02-01T04:30:00Z"
+    },
+    "text": [
+      "Recorded in an earlier release",
+      "tone: neutral"
+    ]
+  },
+  {
+    "case": "earlier release/update/cancel_cleared",
+    "line": {
+      "id": "earlier release/update/cancel_cleared",
+      "kind": "subscription.earlier_release",
+      "title": "Recorded in an earlier release",
+      "detail": [],
+      "tone": "neutral",
+      "occurred_at": "2027-02-01T04:30:00Z"
+    },
+    "text": [
+      "Recorded in an earlier release",
+      "tone: neutral"
+    ]
+  },
+  {
+    "case": "earlier release/update/cancel_pending_item_plan_change",
+    "line": {
+      "id": "earlier release/update/cancel_pending_item_plan_change",
+      "kind": "subscription.earlier_release",
+      "title": "Recorded in an earlier release",
+      "detail": [],
+      "tone": "neutral",
+      "occurred_at": "2027-02-01T04:30:00Z"
+    },
+    "text": [
+      "Recorded in an earlier release",
+      "tone: neutral"
+    ]
+  },
+  {
+    "case": "earlier release/update/cancel_scheduled",
+    "line": {
+      "id": "earlier release/update/cancel_scheduled",
+      "kind": "subscription.earlier_release",
+      "title": "Recorded in an earlier release",
+      "detail": [],
+      "tone": "neutral",
+      "occurred_at": "2027-02-01T04:30:00Z"
+    },
+    "text": [
+      "Recorded in an earlier release",
+      "tone: neutral"
+    ]
+  },
+  {
+    "case": "earlier release/update/collection_paused",
+    "line": {
+      "id": "earlier release/update/collection_paused",
+      "kind": "subscription.earlier_release",
+      "title": "Recorded in an earlier release",
+      "detail": [],
+      "tone": "neutral",
+      "occurred_at": "2027-02-01T04:30:00Z"
+    },
+    "text": [
+      "Recorded in an earlier release",
+      "tone: neutral"
+    ]
+  },
+  {
+    "case": "earlier release/update/collection_resumed",
+    "line": {
+      "id": "earlier release/update/collection_resumed",
+      "kind": "subscription.earlier_release",
+      "title": "Recorded in an earlier release",
+      "detail": [],
+      "tone": "neutral",
+      "occurred_at": "2027-02-01T04:30:00Z"
+    },
+    "text": [
+      "Recorded in an earlier release",
+      "tone: neutral"
+    ]
+  },
+  {
+    "case": "earlier release/update/item_added",
+    "line": {
+      "id": "earlier release/update/item_added",
+      "kind": "subscription.earlier_release",
+      "title": "Recorded in an earlier release",
+      "detail": [],
+      "tone": "neutral",
+      "occurred_at": "2027-02-01T04:30:00Z"
+    },
+    "text": [
+      "Recorded in an earlier release",
+      "tone: neutral"
+    ]
+  },
+  {
+    "case": "earlier release/update/item_removed",
+    "line": {
+      "id": "earlier release/update/item_removed",
+      "kind": "subscription.earlier_release",
+      "title": "Recorded in an earlier release",
+      "detail": [],
+      "tone": "neutral",
+      "occurred_at": "2027-02-01T04:30:00Z"
+    },
+    "text": [
+      "Recorded in an earlier release",
+      "tone: neutral"
+    ]
+  },
+  {
+    "case": "earlier release/update/trial_ended",
+    "line": {
+      "id": "earlier release/update/trial_ended",
+      "kind": "subscription.earlier_release",
+      "title": "Recorded in an earlier release",
+      "detail": [],
+      "tone": "neutral",
+      "occurred_at": "2027-02-01T04:30:00Z"
+    },
+    "text": [
+      "Recorded in an earlier release",
+      "tone: neutral"
+    ]
+  },
+  {
+    "case": "earlier release/update/trial_extended",
+    "line": {
+      "id": "earlier release/update/trial_extended",
+      "kind": "subscription.earlier_release",
+      "title": "Recorded in an earlier release",
+      "detail": [],
+      "tone": "neutral",
+      "occurred_at": "2027-02-01T04:30:00Z"
+    },
+    "text": [
+      "Recorded in an earlier release",
       "tone: neutral"
     ]
   },

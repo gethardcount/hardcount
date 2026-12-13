@@ -19,6 +19,8 @@ import {
   HIGH_SEVERITY,
   MEDIUM_SEVERITY,
   DEFAULT_ACTIONS,
+  EARLIER_RELEASE_SUBSCRIPTION_ACTIONS,
+  EARLIER_RELEASE_SUBSCRIPTION_UPDATES,
 } from '../src/lib/auditVocabulary.ts'
 
 function entry(over: Partial<AuditEntry> = {}): AuditEntry {
@@ -45,8 +47,7 @@ const EMITTED_ACTIONS = [
   // credit ledger + credit notes
   'credit.adjustment', 'credit.deduction', 'credit_note.issued',
   // subscription lifecycle
-  'subscription.item_updated', 'subscription.pending_change_applied',
-  'subscription.proration_failed', 'subscription.net_negative_usage',
+  'subscription.net_negative_usage',
   // team membership (ADR-081)
   'member.invited', 'member.joined', 'member.invite_revoked', 'member.removed',
   // dashboard auth (ADR-011)
@@ -54,11 +55,8 @@ const EMITTED_ACTIONS = [
   'password_reset_requested', 'password_reset_completed',
 ]
 
-// Actions no writer emits now. Rows written before still carry them.
-const RETIRED_ACTIONS = ['activate', 'subscription.threshold_crossed', 'subscription.threshold_deferred']
-
 test('describeAction has a real case for every action the backend emits', () => {
-  for (const action of [...EMITTED_ACTIONS, ...RETIRED_ACTIONS]) {
+  for (const action of EMITTED_ACTIONS) {
     const got = describeAction(entry({ action, resource_label: '' }))
     // The default arm echoes the wire string back. A dotted action surviving
     // into the UI is the exact regression this guards.
@@ -150,20 +148,18 @@ test("a top-up's send reads as its link and its void as withdrawing it; an invoi
 // EUR invoice's total read "$". A row that records its currency is shown in
 // it (credit rows record theirs since ADR-129); a row that records none is
 // shown without a symbol rather than with a guessed one.
-// A plan change is scheduled for the period's end. Rows written by earlier
-// releases, which changed items at once, keep their words, and no quantity
-// they carry shows.
-test('a scheduled plan change reads as scheduled; earlier releases\' item rows keep their words', () => {
-  const item = (metadata: Record<string, unknown>) =>
-    describeAction(entry({ action: 'subscription.item_updated', resource_type: 'subscription', resource_label: 'acme-pro', metadata }))
-  assert.equal(item({ action: 'item_plan_changed', new_plan_id: 'hc_pln_2' }), 'Scheduled plan change for acme-pro')
-  assert.equal(item({ action: 'item_plan_changed', immediate: false }), 'Scheduled plan change for acme-pro')
-  assert.equal(item({ action: 'item_plan_changed', immediate: true, proration_amount_cents: 1200 }), 'Changed plan for acme-pro')
-  assert.equal(item({ action: 'item_quantity_changed', quantity: 3 }), 'Changed quantity for acme-pro')
-  const update = (action: string) =>
-    describeAction(entry({ action: 'update', resource_type: 'subscription', resource_label: 'acme-pro', metadata: { action, quantity: 3 } }))
-  assert.equal(update('item_added'), 'Added item to acme-pro')
-  assert.equal(update('item_removed'), 'Removed item from acme-pro')
+// A subscription row only an earlier release wrote reads as one label, as on
+// the subscription's activity. A current update row keeps its own.
+test('a subscription row only an earlier release wrote reads as one label', () => {
+  const row = (action: string, metadata: Record<string, unknown>) =>
+    describeAction(entry({ action, resource_type: 'subscription', resource_label: 'acme-pro', metadata }))
+  for (const action of EARLIER_RELEASE_SUBSCRIPTION_ACTIONS) {
+    assert.equal(row(action, { action: 'item_plan_changed', immediate: true }), 'Recorded in an earlier release for acme-pro')
+  }
+  for (const action of EARLIER_RELEASE_SUBSCRIPTION_UPDATES) {
+    assert.equal(row('update', { action }), 'Recorded in an earlier release for acme-pro')
+  }
+  assert.equal(row('update', { action: 'billing_retried' }), 'Updated acme-pro')
 })
 
 test('audit amounts use the currency the row recorded, and no symbol when it recorded none', () => {
