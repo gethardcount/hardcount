@@ -1944,7 +1944,7 @@ func errLinesChanged() error {
 // doesn't exist (caller surfaces 404).
 func (s *PostgresStore) UpdateTaxAtomic(
 	ctx context.Context, tenantID, invoiceID string,
-	update domain.InvoiceTaxRetryUpdate, lineItems []domain.InvoiceLineItem,
+	update domain.InvoiceTaxUpdate, lineItems []domain.InvoiceLineItem,
 ) (domain.Invoice, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {

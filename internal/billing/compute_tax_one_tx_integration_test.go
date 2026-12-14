@@ -67,7 +67,7 @@ type cutCommitInvoices struct {
 	cancelRequest context.CancelFunc
 }
 
-func (s *cutCommitInvoices) UpdateTaxAtomic(ctx context.Context, tenantID, invoiceID string, update domain.InvoiceTaxRetryUpdate, lines []domain.InvoiceLineItem) (domain.Invoice, error) {
+func (s *cutCommitInvoices) UpdateTaxAtomic(ctx context.Context, tenantID, invoiceID string, update domain.InvoiceTaxUpdate, lines []domain.InvoiceLineItem) (domain.Invoice, error) {
 	inv, err := s.invoiceStoreAdapter.UpdateTaxAtomic(ctx, tenantID, invoiceID, update, lines)
 	if err != nil || s.cancelRequest == nil {
 		return inv, err
@@ -118,7 +118,7 @@ func newOneTxRig(t *testing.T, name string) *oneTxRig {
 	engine.SetTaxProviderResolver(fixedTaxResolver{ht})
 	committer := &recordingCommitter{}
 	svc := invoice.NewService(store, clock.Real(), settings)
-	svc.SetTaxRetrier(engine)
+	svc.SetTaxComputer(engine)
 	svc.SetTaxCommitter(committer)
 	svc.SetAuditLogger(audit.NewLogger(db))
 	return &oneTxRig{t: t, ctx: ctx, db: db, tenantID: tenantID, custID: cust.ID,

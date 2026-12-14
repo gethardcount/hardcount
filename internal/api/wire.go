@@ -417,7 +417,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	// already covers.
 	invoiceSvc.SetCreditNoteTotaler(creditNoteSvc)
 	invoiceSvc.SetCreditReverser(creditSvc)
-	invoiceSvc.SetTaxRetrier(engine)
+	invoiceSvc.SetTaxComputer(engine)
 	invoiceSvc.SetTopupTaxer(engine)
 	invoiceSvc.SetPaymentMethodReader(paymentSetupStore)
 	invoiceSvc.SetStripeChecker(stripeClients)

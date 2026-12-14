@@ -3,7 +3,11 @@ package billing
 import (
 	"context"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/platform/scheduler"
@@ -59,16 +63,24 @@ func (f *fakePaymentReconciler) Run(ctx context.Context, b int) (int, []error) {
 }
 
 // TestScheduler_ReconcilerOrder is the load-bearing guard: the recovery sweeps
-// MUST run in this exact order (payment_unknown + tax before auto-charge), or a
-// freshly-finalized invoice's finalize-time auto-charge can slip a tick. A
-// silent slice reorder is a money-timing bug, so this asserts exact order, not
-// membership.
+// the server wires MUST run in this exact order (payment_unknown + tax before
+// auto-charge), or a freshly-finalized invoice's finalize-time auto-charge can
+// slip a tick. A silent slice reorder is a money-timing bug, so this asserts
+// exact order, not membership. It replays the scheduler.Set... calls of serve
+// (cmd/hardcount/main.go), so a sweep main stops wiring fails it too: without
+// SetTaxTransactionRetrier, no tax commit or reversal is ever retried.
 func TestScheduler_ReconcilerOrder(t *testing.T) {
 	order := []string{}
-	s := &Scheduler{
-		paymentReconciler: &fakePaymentReconciler{order: &order},
-		taxRetrier:        &fakeTaxRetrier{order: &order},
-		cnTaxReversals:    &fakeCNTaxReversals{order: &order},
+	s := &Scheduler{}
+	for _, setter := range serveSchedulerSetters(t) {
+		switch setter {
+		case "SetPaymentReconciler":
+			s.SetPaymentReconciler(&fakePaymentReconciler{order: &order})
+		case "SetTaxTransactionRetrier":
+			s.SetTaxTransactionRetrier(&fakeTaxRetrier{order: &order})
+		case "SetCreditNoteTaxReversalRetrier":
+			s.SetCreditNoteTaxReversalRetrier(&fakeCNTaxReversals{order: &order})
+		}
 	}
 
 	var got []string
@@ -81,6 +93,41 @@ func TestScheduler_ReconcilerOrder(t *testing.T) {
 	}
 }
 
+// serveSchedulerSetters lists the scheduler.Set... methods that serve
+// (cmd/hardcount/main.go) calls, in order.
+func serveSchedulerSetters(t *testing.T) []string {
+	t.Helper()
+	f, err := parser.ParseFile(token.NewFileSet(), "../../cmd/hardcount/main.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, d := range f.Decls {
+		fn, isFunc := d.(*ast.FuncDecl)
+		if !isFunc || fn.Name.Name != "serve" {
+			continue
+		}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			call, isCall := n.(*ast.CallExpr)
+			if !isCall {
+				return true
+			}
+			sel, isSel := call.Fun.(*ast.SelectorExpr)
+			if !isSel {
+				return true
+			}
+			if x, isIdent := sel.X.(*ast.Ident); isIdent && x.Name == "scheduler" && strings.HasPrefix(sel.Sel.Name, "Set") {
+				names = append(names, sel.Sel.Name)
+			}
+			return true
+		})
+	}
+	if len(names) == 0 {
+		t.Fatal("found no scheduler.Set... call in serve: the scan is broken")
+	}
+	return names
+}
+
 // TestScheduler_Reconcilers_NilDepsSkipped: an unwired retrier contributes no
 // reconcilers (the driver's nil-skip is at the assembly layer).
 func TestScheduler_Reconcilers_NilDepsSkipped(t *testing.T) {
@@ -88,7 +135,7 @@ func TestScheduler_Reconcilers_NilDepsSkipped(t *testing.T) {
 		t.Fatalf("all deps nil → no reconcilers, got %d", len(rs))
 	}
 	order := []string{}
-	only := &Scheduler{taxRetrier: &fakeTaxRetrier{order: &order}}
+	only := &Scheduler{taxTransactions: &fakeTaxRetrier{order: &order}}
 	var names []string
 	for _, r := range only.reconcilers() {
 		names = append(names, r.Name())

@@ -213,7 +213,7 @@ func serve() {
 	// money-path worker without a word.
 	scheduler.SetIdempotencyCleaner(mw.NewIdempotencyCleaner(db))
 	scheduler.SetLoginThrottleCleaner(server.LoginThrottle)
-	scheduler.SetTaxRetrier(server.InvoiceSvc)
+	scheduler.SetTaxTransactionRetrier(server.InvoiceSvc)
 	// Make the tax reversal an issued credit note still owes.
 	scheduler.SetCreditNoteTaxReversalRetrier(server.CreditNoteSvc)
 	scheduler.SetPaymentReconciler(server.PaymentReconciler)

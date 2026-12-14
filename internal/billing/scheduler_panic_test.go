@@ -39,7 +39,7 @@ func TestScheduler_ReconcilerPanic_LaterStepsStillRun(t *testing.T) {
 		engine:            tenantRunEngine(subsMock()),
 		batch:             50,
 		paymentReconciler: panickingPayments{},
-		taxRetrier:        &fakeTaxRetrier{order: &order},
+		taxTransactions:   &fakeTaxRetrier{order: &order},
 		cnTaxReversals:    &fakeCNTaxReversals{order: &order},
 	}
 

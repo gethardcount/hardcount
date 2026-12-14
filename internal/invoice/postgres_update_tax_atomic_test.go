@@ -31,7 +31,7 @@ func TestUpdateTaxAtomic_RejectsNonDraft(t *testing.T) {
 		t.Fatalf("finalize invoice: %v", err)
 	}
 
-	_, err := store.UpdateTaxAtomic(ctx, tenantID, invID, domain.InvoiceTaxRetryUpdate{
+	_, err := store.UpdateTaxAtomic(ctx, tenantID, invID, domain.InvoiceTaxUpdate{
 		TaxFacts:         domain.TaxFacts{TaxAmountCents: 100, TaxStatus: domain.InvoiceTaxOK},
 		TotalAmountCents: 600,
 		SubtotalCents:    500,

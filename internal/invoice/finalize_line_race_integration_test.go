@@ -63,8 +63,8 @@ func TestUpdateTaxAtomic_RefusesWhenALineWasAddedMeanwhile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list lines: %v", err)
 	}
-	update := func(inv domain.Invoice) domain.InvoiceTaxRetryUpdate {
-		return domain.InvoiceTaxRetryUpdate{
+	update := func(inv domain.Invoice) domain.InvoiceTaxUpdate {
+		return domain.InvoiceTaxUpdate{
 			SubtotalCents: inv.SubtotalCents, TotalAmountCents: inv.SubtotalCents,
 			TaxFacts:           domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
 			BasisSubtotalCents: inv.SubtotalCents, BasisDiscountCents: inv.DiscountCents,
@@ -107,14 +107,14 @@ func TestUpdateTaxAtomic_RefusesWhenALineWasAddedMeanwhile(t *testing.T) {
 	}
 }
 
-// addingTaxRetrier stands in for the tax computation and adds a line while it
+// addingTaxComputer stands in for the tax computation and adds a line while it
 // runs, as an operator's add landing during the provider call would.
-type addingTaxRetrier struct {
+type addingTaxComputer struct {
 	store *PostgresStore
 	add   bool
 }
 
-func (f *addingTaxRetrier) ComputeTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
+func (f *addingTaxComputer) ComputeTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
 	if f.add {
 		f.add = false
 		if _, _, err := f.store.AddLineItemAtomicAudited(ctx, tenantID, invoiceID, raceLine("Added during finalize", 2500), nil); err != nil {
@@ -129,7 +129,7 @@ func (f *addingTaxRetrier) ComputeTaxForInvoice(ctx context.Context, tenantID, i
 func TestFinalize_RefusesWhenALineWasAddedDuringIt(t *testing.T) {
 	r := newSnapRig(t, "Finalize Race Corp")
 	d := r.manualDraft(t, "RACE-FIN-1", raceLine("Setup", 5000))
-	r.svc.SetTaxRetrier(&addingTaxRetrier{store: r.store, add: true})
+	r.svc.SetTaxComputer(&addingTaxComputer{store: r.store, add: true})
 
 	_, err := r.svc.Finalize(r.ctx, r.tenantID, d.ID)
 	wantLinesChanged(t, err, "finalize while a line was added")

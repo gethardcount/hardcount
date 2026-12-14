@@ -809,7 +809,7 @@ func (m *mockInvoices) ListLineItems(_ context.Context, _, invoiceID string) ([]
 	return out, nil
 }
 
-func (m *mockInvoices) UpdateTaxAtomic(_ context.Context, tenantID, invoiceID string, update domain.InvoiceTaxRetryUpdate, lineItems []domain.InvoiceLineItem) (domain.Invoice, error) {
+func (m *mockInvoices) UpdateTaxAtomic(_ context.Context, tenantID, invoiceID string, update domain.InvoiceTaxUpdate, lineItems []domain.InvoiceLineItem) (domain.Invoice, error) {
 	idx := -1
 	for i, inv := range m.invoices {
 		if inv.ID == invoiceID && inv.TenantID == tenantID {

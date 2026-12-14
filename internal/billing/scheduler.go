@@ -18,12 +18,12 @@ type CreditExpirer interface {
 	ExpireCredits(ctx context.Context) (int, []error)
 }
 
-// TaxRetrier is the hook the scheduler drives the tax_commit and
+// TaxTransactionRetrier is the hook the scheduler drives the tax_commit and
 // tax_reversal sweeps through, which record an issued invoice's tax at
 // Stripe Tax and reverse a voided one's. Implemented by *invoice.Service.
 // Each returns (processed, per-row errors); one bad row doesn't stop the
 // batch.
-type TaxRetrier interface {
+type TaxTransactionRetrier interface {
 	// RetryPendingTaxCommit commits the Stripe Tax calculation (turns it into
 	// a Stripe tax transaction) of each issued stripe_tax invoice (finalized,
 	// paid, voided or uncollectible) that has a calculation and no saved
@@ -91,7 +91,7 @@ type Scheduler struct {
 	credits           CreditExpirer
 	idempotencyClean  IdempotencyCleaner
 	loginThrottle     LoginThrottleCleaner
-	taxRetrier        TaxRetrier
+	taxTransactions   TaxTransactionRetrier
 	cnTaxReversals    CreditNoteTaxReversalRetrier
 	paymentReconciler PaymentReconciler
 	topupWithdrawer   TopupWithdrawer
@@ -135,11 +135,11 @@ func (s *Scheduler) SetLoginThrottleCleaner(cleaner LoginThrottleCleaner) {
 	s.loginThrottle = cleaner
 }
 
-// SetTaxRetrier wires the tax_commit and tax_reversal sweeps. Production
-// always wires it (cmd/hardcount). Unset, a tax commit or reversal that
-// failed at finalize or void is never made.
-func (s *Scheduler) SetTaxRetrier(r TaxRetrier) {
-	s.taxRetrier = r
+// SetTaxTransactionRetrier wires the tax_commit and tax_reversal sweeps.
+// Production always wires it (cmd/hardcount). Unset, a tax commit or reversal
+// that failed at finalize or void is never made.
+func (s *Scheduler) SetTaxTransactionRetrier(r TaxTransactionRetrier) {
+	s.taxTransactions = r
 }
 
 // SetCreditNoteTaxReversalRetrier wires the background reconciler that makes

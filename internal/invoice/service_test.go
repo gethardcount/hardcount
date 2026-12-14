@@ -274,19 +274,17 @@ func (m *memStore) ListLineItems(_ context.Context, _, invoiceID string) ([]doma
 	return m.lineItems[invoiceID], nil
 }
 
-// stubTaxRetrier mimics a successful engine retry: flips
-// tax_status to ok on the row.
-type stubTaxRetrier struct {
-	store    *memStore
-	calls    int
-	calledOn []string
+// stubTaxComputer stands in for the engine's finalize-time tax: it sets
+// tax_status ok on the row.
+type stubTaxComputer struct {
+	store *memStore
 }
 
 // ComputeTaxForInvoice mirrors the finalize-time compute: resolve tax to ok
 // on a draft regardless of incoming tax_status. The stub leaves the amount
 // untouched (the real engine runs applyTax); tests that assert on
 // computed tax amounts use the real engine via integration coverage.
-func (s *stubTaxRetrier) ComputeTaxForInvoice(_ context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
+func (s *stubTaxComputer) ComputeTaxForInvoice(_ context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
 	inv, ok := s.store.invoices[invoiceID]
 	if !ok || inv.TenantID != tenantID {
 		return domain.Invoice{}, errs.ErrNotFound

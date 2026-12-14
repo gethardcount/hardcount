@@ -5,10 +5,10 @@ import "time"
 // TaxFacts is the 13-field bundle that one tax calculation produces. Every
 // invoice writer must carry these facts unchanged from the engine's
 // applyTax onto the invoice row. The struct is embedded in domain.Invoice,
-// billing.TaxApplication and domain.InvoiceTaxRetryUpdate. It is untagged,
-// so its fields appear as top-level JSON keys of each embedding struct. The wire shape is the same as
-// if each field were declared there. Each copy is one struct assignment that
-// the compiler checks.
+// billing.TaxApplication and domain.InvoiceTaxUpdate. It is untagged, so its
+// fields appear as top-level JSON keys of each embedding struct. The wire
+// shape is the same as if each field were declared there. Each copy is one
+// struct assignment that the compiler checks.
 //
 // One shared type keeps any writer from dropping a tax fact, which a
 // field-by-field copy into a mirror type can do. A dropped provider record

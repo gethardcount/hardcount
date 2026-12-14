@@ -151,7 +151,7 @@ func (a *invoiceStoreAdapter) ListLineItems(ctx context.Context, tenantID, invoi
 	return a.store.ListLineItems(ctx, tenantID, invoiceID)
 }
 
-func (a *invoiceStoreAdapter) UpdateTaxAtomic(ctx context.Context, tenantID, invoiceID string, update domain.InvoiceTaxRetryUpdate, lineItems []domain.InvoiceLineItem) (domain.Invoice, error) {
+func (a *invoiceStoreAdapter) UpdateTaxAtomic(ctx context.Context, tenantID, invoiceID string, update domain.InvoiceTaxUpdate, lineItems []domain.InvoiceLineItem) (domain.Invoice, error) {
 	return a.store.UpdateTaxAtomic(ctx, tenantID, invoiceID, update, lineItems)
 }
 

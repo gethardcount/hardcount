@@ -509,15 +509,14 @@ const (
 	LineTypeAddOn   InvoiceLineItemType = "add_on"
 )
 
-// InvoiceTaxRetryUpdate is the snapshot UpdateTaxAtomic writes to a pending
-// invoice when an operator (or the retry worker) triggers a tax recompute.
-// It carries the new tax decision and the resulting headline totals. Each
+// InvoiceTaxUpdate is what UpdateTaxAtomic writes to a draft when Finalize
+// works its tax out: the new tax decision and the headline totals. Each
 // line's amount and tax stamps travel in the lineItems argument.
 //
-// An empty TaxCalculationID with TaxStatus=pending means the retry itself
-// failed. The row stays blocked from finalize, and the dashboard banner
-// picks up the new error code.
-type InvoiceTaxRetryUpdate struct {
+// An empty TaxCalculationID with TaxStatus=pending means the calculation
+// failed. The draft stays a draft, the finalize is refused, and the notice
+// shows the new error code.
+type InvoiceTaxUpdate struct {
 	// SubtotalCents and DiscountCents carry the net values read off the tax
 	// application. In tax-inclusive mode the provider carves tax out of the
 	// gross, so these are smaller than the gross the operator entered.

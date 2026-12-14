@@ -19,15 +19,15 @@ func (downTax) Calculate(context.Context, tax.Request) (*tax.Result, error) {
 	return nil, errors.New("tax provider is down")
 }
 
-// secondRequestRetrier runs second once, right after Finalize's tax is
+// secondRequestComputer runs second once, right after Finalize's tax is
 // saved and before Finalize issues the invoice.
-type secondRequestRetrier struct {
-	invoice.TaxRetrier
+type secondRequestComputer struct {
+	invoice.TaxComputer
 	second func()
 }
 
-func (r *secondRequestRetrier) ComputeTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
-	inv, err := r.TaxRetrier.ComputeTaxForInvoice(ctx, tenantID, invoiceID)
+func (r *secondRequestComputer) ComputeTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
+	inv, err := r.TaxComputer.ComputeTaxForInvoice(ctx, tenantID, invoiceID)
 	if f := r.second; f != nil {
 		r.second = nil
 		f()
@@ -61,7 +61,7 @@ func TestFinalize_TaxWentPendingDuringIt_StaysADraft(t *testing.T) {
 	inv := r.manualDraft("FIN-TAX-RACE")
 	working := r.tax.Provider
 	var secondErr error
-	r.svc.SetTaxRetrier(&secondRequestRetrier{TaxRetrier: r.engine, second: func() {
+	r.svc.SetTaxComputer(&secondRequestComputer{TaxComputer: r.engine, second: func() {
 		r.tax.Provider = downTax{working}
 		_, secondErr = r.svc.Finalize(r.ctx, r.tenantID, inv.ID)
 		r.tax.Provider = working

@@ -9,14 +9,14 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 )
 
-// memAddingTaxRetrier adds a line while the tax is computed, as an operator's
+// memAddingTaxComputer adds a line while the tax is computed, as an operator's
 // add landing during the provider call would (#1298).
-type memAddingTaxRetrier struct {
+type memAddingTaxComputer struct {
 	store *memStore
 	add   bool
 }
 
-func (f *memAddingTaxRetrier) ComputeTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
+func (f *memAddingTaxComputer) ComputeTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
 	if f.add {
 		f.add = false
 		if _, _, err := f.store.AddLineItemAtomicAudited(ctx, tenantID, invoiceID, domain.InvoiceLineItem{
@@ -42,7 +42,7 @@ func TestFinalize_ALineAddedDuringTaxIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	svc.SetTaxRetrier(&memAddingTaxRetrier{store: store, add: true})
+	svc.SetTaxComputer(&memAddingTaxComputer{store: store, add: true})
 
 	_, err = svc.Finalize(ctx, "t1", inv.ID)
 	if errs.Code(err) != "invoice_lines_changed" {

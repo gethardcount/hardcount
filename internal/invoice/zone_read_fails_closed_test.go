@@ -62,7 +62,7 @@ func TestFinalize_UnzonedDraft_SettingsUnreadable_Refused(t *testing.T) {
 	store := newMemStore()
 	svc := NewService(store, clock.NewFake(zoneTestNow), newMemNumberer().withSettings(settings))
 	taxes := &countingTaxes{}
-	svc.SetTaxRetrier(taxes)
+	svc.SetTaxComputer(taxes)
 	ctx := context.Background()
 	inv, err := svc.Create(ctx, "t1", CreateInput{
 		CustomerID: "cus_1",
@@ -92,7 +92,7 @@ func TestFinalize_UnzonedDraft_SettingsUnreadable_Refused(t *testing.T) {
 
 	// The settings can be read again: the retry finalizes it.
 	settings.failFrom = 0
-	svc.SetTaxRetrier(nil)
+	svc.SetTaxComputer(nil)
 	final, err = svc.Finalize(ctx, "t1", inv.ID)
 	if err != nil {
 		t.Fatalf("finalize again: %v", err)

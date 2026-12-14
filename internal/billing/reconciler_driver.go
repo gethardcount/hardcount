@@ -94,10 +94,10 @@ func (s *Scheduler) reconcilers() []Reconciler {
 		// local work): the result it needs is at Stripe.
 		rs = append(rs, reconcilerFunc{"payment_unknown", s.paymentReconciler.Run})
 	}
-	if s.taxRetrier != nil {
+	if s.taxTransactions != nil {
 		rs = append(rs,
-			reconcilerFunc{"tax_commit", s.taxRetrier.RetryPendingTaxCommit},
-			reconcilerFunc{"tax_reversal", s.taxRetrier.RetryPendingTaxReversal},
+			reconcilerFunc{"tax_commit", s.taxTransactions.RetryPendingTaxCommit},
+			reconcilerFunc{"tax_reversal", s.taxTransactions.RetryPendingTaxReversal},
 		)
 	}
 	if s.cnTaxReversals != nil {

@@ -67,9 +67,9 @@ type CreditNoteTotaler interface {
 // call that can still succeed is not cut.
 const stepsBudget = 5 * time.Minute
 
-// TaxRetrier works out and saves a draft's tax at finalize. Satisfied by
+// TaxComputer works out and saves a draft's tax at finalize. Satisfied by
 // billing.Engine in production.
-type TaxRetrier interface {
+type TaxComputer interface {
 	// ComputeTaxForInvoice computes tax for a draft invoice regardless of
 	// tax_status. Finalize calls this for manual / operator-composed
 	// invoices, which accrue line items incrementally and have no tax until
@@ -170,7 +170,7 @@ type Service struct {
 	taxReverser    TaxReverser
 	creditNotes    CreditNoteTotaler
 	creditReverser CreditReverser
-	taxRetrier     TaxRetrier
+	taxComputer    TaxComputer
 	topupTaxer     TopupTaxer
 	paymentMethods PaymentMethodReader
 	stripeChecker  StripeChecker
@@ -351,11 +351,11 @@ func (s *Service) SetCreditReverser(r CreditReverser) {
 	s.creditReverser = r
 }
 
-// SetTaxRetrier wires the tax Finalize works out for an operator's draft.
+// SetTaxComputer wires the tax Finalize works out for an operator's draft.
 // Production passes billing.Engine (api/wire.go). Unset, Finalize issues
 // such a draft with no tax.
-func (s *Service) SetTaxRetrier(r TaxRetrier) {
-	s.taxRetrier = r
+func (s *Service) SetTaxComputer(r TaxComputer) {
+	s.taxComputer = r
 }
 
 // SetTopupTaxer wires the tax at a top-up's create. Production passes
@@ -1479,7 +1479,7 @@ func (s *Service) Finalize(ctx context.Context, tenantID, id string) (domain.Inv
 	//   - 'stripe_tax': a Stripe Tax calculation. If it fails, the tax is
 	//     saved as pending and the store refuses the finalize (requireTaxOK).
 	//
-	// Skipped when no retrier is wired (isolated unit-test fixtures).
+	// Skipped when no tax computer is wired (isolated unit-test fixtures).
 	//
 	// The lines are read first: finalize refuses if any line is added from
 	// here on, since the tax below covers only these (#1298).
@@ -1503,8 +1503,8 @@ func (s *Service) Finalize(ctx context.Context, tenantID, id string) (domain.Inv
 			taxedLineIDs = append(taxedLineIDs, l.ID)
 		}
 	}
-	if s.taxRetrier != nil && isOperatorComposed(inv) {
-		taxed, terr := s.taxRetrier.ComputeTaxForInvoice(ctx, tenantID, id)
+	if s.taxComputer != nil && isOperatorComposed(inv) {
+		taxed, terr := s.taxComputer.ComputeTaxForInvoice(ctx, tenantID, id)
 		if terr != nil {
 			return domain.Invoice{}, fmt.Errorf("compute tax at finalize: %w", terr)
 		}

@@ -754,7 +754,7 @@ func (e *Engine) computeAndPersistInvoiceTax(ctx context.Context, tenantID, invo
 		totalWithTax = 0
 	}
 
-	update := domain.InvoiceTaxRetryUpdate{
+	update := domain.InvoiceTaxUpdate{
 		SubtotalCents: taxApp.SubtotalCents,
 		DiscountCents: taxApp.DiscountCents,
 		// Copy every tax fact in one struct assignment (domain.TaxFacts), so

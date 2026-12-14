@@ -350,7 +350,7 @@ type InvoiceWriter interface {
 	// computeAndPersistInvoiceTax (retry and finalize-time tax) to persist
 	// the recomputed line amounts, per-line and invoice-level tax fields
 	// atomically.
-	UpdateTaxAtomic(ctx context.Context, tenantID, invoiceID string, update domain.InvoiceTaxRetryUpdate, lineItems []domain.InvoiceLineItem) (domain.Invoice, error)
+	UpdateTaxAtomic(ctx context.Context, tenantID, invoiceID string, update domain.InvoiceTaxUpdate, lineItems []domain.InvoiceLineItem) (domain.Invoice, error)
 }
 
 // MustValidate panics unless every collaborator field on the Engine is
