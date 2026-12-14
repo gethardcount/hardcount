@@ -217,7 +217,7 @@ func TestExpireCredits_HoldsAGrantWhileAPeriodInvoiceIsUncollected(t *testing.T)
 	// Tax resolves and the draft is finalized: it is now queued for
 	// collection, and still holds the grant.
 	bypassExec(t, db, ctx, `UPDATE invoices SET tax_status = 'ok', tax_error_code = NULL, tax_pending_reason = '' WHERE id = $1`, draft.ID)
-	fin, err := invoiceStore.UpdateStatusWithReversalPrior(ctx, tenantID, draft.ID, domain.InvoiceFinalized, nil)
+	fin, err := invoiceStore.Finalize(ctx, tenantID, draft.ID, nil, nil)
 	if err != nil {
 		t.Fatalf("finalize: %v", err)
 	}
@@ -366,7 +366,7 @@ func TestExpireCredits_HoldsAGrantExpiringAtAPeriodInvoiceIssue(t *testing.T) {
 	}
 
 	bypassExec(t, db, ctx, `UPDATE invoices SET tax_status = 'ok', tax_error_code = NULL, tax_pending_reason = '' WHERE id = $1`, draft.ID)
-	fin, err := invoiceStore.UpdateStatusWithReversalPrior(ctx, tenantID, draft.ID, domain.InvoiceFinalized, nil)
+	fin, err := invoiceStore.Finalize(ctx, tenantID, draft.ID, nil, nil)
 	if err != nil || !fin.AutoChargePending {
 		t.Fatalf("finalize: queued=%v err=%v, want queued", fin.AutoChargePending, err)
 	}

@@ -12,21 +12,21 @@ import (
 )
 
 // A finalize that waits for a tax write's row lock sees the tax that write
-// committed. The tax write makes the draft's tax pending, so both store
-// finalizes refuse, and the invoice stays a draft.
+// committed. The tax write makes the draft's tax pending, so Finalize
+// refuses, with op or without, and the invoice stays a draft.
 func TestFinalize_WaitingForATaxWrite_SeesItsPendingTax(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		waitsOn  string // the finalize's statement that waits, as a LIKE pattern
 		finalize func(r *snapRig, id string, lines []string) error
 	}{
-		{"FinalizeDraft", "%UPDATE invoices SET status = $1, voided_at%", func(r *snapRig, id string, _ []string) error {
-			_, err := r.store.FinalizeDraft(r.ctx, r.tenantID, id, nil)
+		{"OpNil", "SELECT status, COALESCE(billing_reason, '') FROM invoices WHERE id = $1 FOR UPDATE", func(r *snapRig, id string, _ []string) error {
+			_, err := r.store.Finalize(r.ctx, r.tenantID, id, nil, nil)
 			return err
 		}},
-		{"FinalizeWithDates", "SELECT status, COALESCE(billing_reason, '') FROM invoices WHERE id = $1 FOR UPDATE", func(r *snapRig, id string, lines []string) error {
+		{"WithOp", "SELECT status, COALESCE(billing_reason, '') FROM invoices WHERE id = $1 FOR UPDATE", func(r *snapRig, id string, lines []string) error {
 			now := time.Now().UTC()
-			_, err := r.store.FinalizeWithDates(r.ctx, r.tenantID, id, now, now, lines, nil)
+			_, err := r.store.Finalize(r.ctx, r.tenantID, id, &OperatorFinalize{IssuedAt: now, DueAt: now, TaxedLineIDs: lines}, nil)
 			return err
 		}},
 	} {

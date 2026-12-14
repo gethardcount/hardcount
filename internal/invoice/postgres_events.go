@@ -123,31 +123,3 @@ func (s *PostgresStore) mintPublicTokenTx(ctx context.Context, tx *sql.Tx, inv d
 	}
 	return out, nil
 }
-
-// statusChangedTx queues the event of a status flip on its transaction and
-// returns the invoice as tx leaves it: invoice.finalized (finalizedTx) or
-// invoice.voided. It reads the row again,
-// so the event shows what the caller's in-transaction writes did to it. A
-// void's tax reversal stamps the row after the commit, so the event never
-// carries that stamp.
-func (s *PostgresStore) statusChangedTx(ctx context.Context, tx *sql.Tx, tenantID, id string, status domain.InvoiceStatus) (domain.Invoice, error) {
-	var inv domain.Invoice
-	if err := tx.QueryRowContext(ctx, `SELECT `+invCols+` FROM invoices WHERE id = $1`, id).Scan(s.scanInvDest(&inv)...); err != nil {
-		return domain.Invoice{}, fmt.Errorf("read the invoice after its move to %s: %w", status, err)
-	}
-	// Each branch names its event type as a constant, so the webhook catalog
-	// test (internal/arch) can check it.
-	var err error
-	switch status {
-	case domain.InvoiceFinalized:
-		return s.finalizedTx(ctx, tx, tenantID, inv)
-	case domain.InvoiceVoided:
-		err = s.enqueueInvoiceEventTx(ctx, tx, tenantID, domain.EventInvoiceVoided, inv, nil)
-	default:
-		err = fmt.Errorf("statusChangedTx: no event for status %q", status)
-	}
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	return inv, nil
-}

@@ -65,18 +65,18 @@ func TestFinalizeWritesQueueCollection(t *testing.T) {
 		}
 	})
 
-	t.Run("UpdateStatusWithReversalPrior draft→finalized → queued; void → retired", func(t *testing.T) {
+	t.Run("Finalize, op nil → queued; Void → retired", func(t *testing.T) {
 		draft, err := store.CreateWithLineItems(ctx, tenantID, base(domain.InvoiceDraft), nil)
 		if err != nil {
 			t.Fatalf("create draft: %v", err)
 		}
-		if _, err := store.UpdateStatusWithReversalPrior(ctx, tenantID, draft.ID, domain.InvoiceFinalized, nil); err != nil {
+		if _, err := store.Finalize(ctx, tenantID, draft.ID, nil, nil); err != nil {
 			t.Fatalf("finalize: %v", err)
 		}
 		if !queued(t, draft.ID) {
 			t.Error("a status flip to finalized must queue collection in the same UPDATE")
 		}
-		if _, err := store.UpdateStatusWithReversalPrior(ctx, tenantID, draft.ID, domain.InvoiceVoided, nil); err != nil {
+		if _, err := store.Void(ctx, tenantID, draft.ID, nil, nil); err != nil {
 			t.Fatalf("void: %v", err)
 		}
 		if queued(t, draft.ID) {
@@ -84,17 +84,17 @@ func TestFinalizeWritesQueueCollection(t *testing.T) {
 		}
 	})
 
-	t.Run("FinalizeWithDates draft→finalized → queued", func(t *testing.T) {
+	t.Run("Finalize with op → queued", func(t *testing.T) {
 		draft, err := store.CreateWithLineItems(ctx, tenantID, base(domain.InvoiceDraft), nil)
 		if err != nil {
 			t.Fatalf("create draft: %v", err)
 		}
 		now := time.Now().UTC()
-		if _, err := store.FinalizeWithDates(ctx, tenantID, draft.ID, now, now.AddDate(0, 0, 30), []string{}, nil); err != nil {
+		if _, err := store.Finalize(ctx, tenantID, draft.ID, &invoice.OperatorFinalize{IssuedAt: now, DueAt: now.AddDate(0, 0, 30), TaxedLineIDs: []string{}}, nil); err != nil {
 			t.Fatalf("finalize: %v", err)
 		}
 		if !queued(t, draft.ID) {
-			t.Error("FinalizeWithDates must queue collection in the same UPDATE")
+			t.Error("Finalize must queue collection in the same UPDATE")
 		}
 	})
 }

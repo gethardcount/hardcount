@@ -34,31 +34,15 @@ type Store interface {
 	LinkTaxCalculationTx(ctx context.Context, tx *sql.Tx, invoiceID, recordID string) error
 	Get(ctx context.Context, tenantID, id string) (domain.Invoice, error)
 	List(ctx context.Context, filter ListFilter) ([]domain.Invoice, int, error)
-	// UpdateStatusWithReversalPrior flips the status AND runs fn on the SAME
-	// tx — either both commit or neither, so a void never strands the
-	// customer's applied credits unrestored (Void runs the consumed-credit
-	// reversal in fn). fn gets the invoice as read under the row lock
-	// (ADR-090: audit rows must not stamp status_before from a racy pre-tx
-	// snapshot; #975: refusals re-run there). A closure error rolls the flip
-	// back.
-	UpdateStatusWithReversalPrior(ctx context.Context, tenantID, id string, status domain.InvoiceStatus, fn func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error)
-	// VoidChecked is UpdateStatusWithReversalPrior to voided, with check run
-	// on the locked row before the void closes the invoice's checkout
-	// claims. A check error changes nothing.
-	VoidChecked(ctx context.Context, tenantID, id string, check, fn func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error)
-	// FinalizeWithDates flips status to finalized AND re-stamps issued_at +
-	// due_at to the finalize moment. Used for operator-composed (manual)
-	// invoices so the issue/due dates anchor to issuance, not draft-create
-	// (Stripe finalized_at semantics). Cycle drafts keep their build-time
-	// dates via FinalizeDraft.
-	// taxedLineIDs are the lines Finalize read before computing tax; it
-	// refuses when the invoice's lines differ (#1298).
-	// onFinalized runs on the finalize tx after the flip, before commit (nil:
-	// nothing); its error rolls the finalize back.
-	FinalizeWithDates(ctx context.Context, tenantID, id string, issuedAt, dueAt time.Time, taxedLineIDs []string, onFinalized func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error)
-	// FinalizeDraft is the draft→finalized flip for a cycle invoice, with the
-	// same onFinalized hook.
-	FinalizeDraft(ctx context.Context, tenantID, id string, onFinalized func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error)
+	// Void voids the invoice on one transaction: check runs on the locked
+	// row before the flip, fn after it (such as the credit reversal), and an
+	// error from either rolls the void back. Either may be nil.
+	Void(ctx context.Context, tenantID, id string, check, fn func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error)
+	// Finalize issues a draft on one transaction, with onFinalized (the
+	// finalize audit row) before the commit; an error rolls it back. For an
+	// operator's draft, op carries the new dates and the taxed lines; a usage
+	// draft passes nil and keeps its dates. An unpaid top-up is refused.
+	Finalize(ctx context.Context, tenantID, id string, op *OperatorFinalize, onFinalized func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error)
 	// MarkPaid flips status='paid', payment_status='succeeded',
 	// amount_paid=amount_due, amount_due=0 in one transaction. Service uses
 	// it to settle an invoice with nothing left due (SettleZeroDue). Record
@@ -266,8 +250,6 @@ type ListFilter struct {
 	// haven't settled and aren't mid-payment: status='finalized',
 	// due_at < now(), payment_status not in (succeeded, processing).
 	// Backs the dashboard's "Past due" tab (Stripe-parity segment).
-	// NOTE: deliberately computed from due_at at query time — the
-	// false (schema 0001 default); do not filter on it.
 	Overdue bool
 	// IDs scopes the result to a specific set of invoice IDs. Used by
 	// other list pages (CreditNotes) to fetch exactly the invoices

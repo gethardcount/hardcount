@@ -95,38 +95,24 @@ func (m *memStore) ListChargeAttemptsByInvoice(_ context.Context, _, _ string) (
 	return nil, nil
 }
 
-func (m *memStore) UpdateStatus(_ context.Context, tenantID, id string, status domain.InvoiceStatus) (domain.Invoice, error) {
-	inv, ok := m.invoices[id]
-	if !ok || inv.TenantID != tenantID {
-		return domain.Invoice{}, errs.ErrNotFound
-	}
-	inv.Status = status
-	inv.UpdatedAt = time.Now().UTC()
-	// Mirrors updateStatusInTx: the queue flag moves with the status.
-	switch status {
-	case domain.InvoiceFinalized:
-		if inv.PaymentStatus == domain.PaymentPending {
-			inv.AutoChargePending = true
-		}
-	case domain.InvoiceVoided, domain.InvoiceUncollectible:
-		inv.AutoChargePending = false
-	}
-	m.invoices[id] = inv
-	return inv, nil
-}
-
-// Prior variant: the fake ignores tx; the closure sees the current in-memory
-// invoice as the locked row — exact, since the fake is single-threaded — and
-// an error restores it (the rollback).
-func (m *memStore) UpdateStatusWithReversalPrior(ctx context.Context, tenantID, id string, status domain.InvoiceStatus, fn func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error) {
+// Void: the fake ignores tx. check and fn see the in-memory invoice as the
+// locked row, exact since the fake is single-threaded, and an fn error puts
+// the invoice back, as the rollback does.
+func (m *memStore) Void(_ context.Context, tenantID, id string, check, fn func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error) {
 	prev, ok := m.invoices[id]
 	if !ok || prev.TenantID != tenantID {
 		return domain.Invoice{}, errs.ErrNotFound
 	}
-	inv, err := m.UpdateStatus(ctx, tenantID, id, status)
-	if err != nil {
-		return domain.Invoice{}, err
+	if check != nil {
+		if err := check(nil, prev); err != nil {
+			return domain.Invoice{}, err
+		}
 	}
+	inv := prev
+	inv.Status = domain.InvoiceVoided
+	inv.AutoChargePending = false
+	inv.UpdatedAt = time.Now().UTC()
+	m.invoices[id] = inv
 	if fn != nil {
 		if err := fn(nil, prev); err != nil {
 			m.invoices[id] = prev
@@ -141,15 +127,6 @@ func (m *memStore) UpdateStatusWithReversalPrior(ctx context.Context, tenantID, 
 // against real Postgres in charge_hold_guard_integration_test.go.
 func (m *memStore) ChargeHeldTx(_ context.Context, _ *sql.Tx, _ string) (domain.ChargeHoldState, error) {
 	return domain.ChargeHoldNone, nil
-}
-
-func (m *memStore) VoidChecked(ctx context.Context, tenantID, id string, check, fn func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error) {
-	if prev, ok := m.invoices[id]; ok && check != nil {
-		if err := check(nil, prev); err != nil {
-			return domain.Invoice{}, err
-		}
-	}
-	return m.UpdateStatusWithReversalPrior(ctx, tenantID, id, domain.InvoiceVoided, fn)
 }
 
 func (m *memStore) HostedPaymentUnsettledTx(context.Context, *sql.Tx, string) (bool, error) {
@@ -209,29 +186,33 @@ func (m *memStore) SettleZeroDue(ctx context.Context, tenantID, id string, paidA
 	return paid, err == nil, err
 }
 
-func (m *memStore) FinalizeWithDates(_ context.Context, tenantID, id string, issuedAt, dueAt time.Time, taxedLineIDs []string, onFinalized func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error) {
+// Finalize makes the Postgres store's refusals except the status check,
+// which the service runs: an unpaid top-up, an operator's draft whose lines
+// are not the ones taxed (#1298), and a tax that is not ok.
+func (m *memStore) Finalize(_ context.Context, tenantID, id string, op *OperatorFinalize, onFinalized func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error) {
 	inv, ok := m.invoices[id]
 	if !ok || inv.TenantID != tenantID {
 		return domain.Invoice{}, errs.ErrNotFound
 	}
-	// As Postgres: the lines must be the ones read before tax (#1298).
-	if inv.Status == domain.InvoiceDraft {
+	if inv.UnpaidTopup() {
+		return domain.Invoice{}, errTopupFinalize()
+	}
+	if op != nil {
 		have := m.lineItems[id]
-		same := len(have) == len(taxedLineIDs)
+		same := len(have) == len(op.TaxedLineIDs)
 		for i := 0; same && i < len(have); i++ {
-			same = slices.Contains(taxedLineIDs, have[i].ID)
+			same = slices.Contains(op.TaxedLineIDs, have[i].ID)
 		}
 		if !same {
 			return domain.Invoice{}, errLinesChanged()
 		}
+		inv.IssuedAt, inv.DueAt = &op.IssuedAt, &op.DueAt
 	}
 	if err := memTaxOK(inv); err != nil {
 		return domain.Invoice{}, err
 	}
 	inv.Status = domain.InvoiceFinalized
-	inv.AutoChargePending = inv.PaymentStatus == domain.PaymentPending
-	inv.IssuedAt = &issuedAt
-	inv.DueAt = &dueAt
+	inv.AutoChargePending = inv.AutoChargePending || inv.PaymentStatus == domain.PaymentPending
 	inv.UpdatedAt = time.Now().UTC()
 	m.invoices[id] = inv
 	if onFinalized != nil {
@@ -248,22 +229,6 @@ func memTaxOK(inv domain.Invoice) error {
 		return nil
 	}
 	return requireTaxOK(inv)
-}
-
-func (m *memStore) FinalizeDraft(ctx context.Context, tenantID, id string, onFinalized func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error) {
-	if err := memTaxOK(m.invoices[id]); err != nil {
-		return domain.Invoice{}, err
-	}
-	inv, err := m.UpdateStatus(ctx, tenantID, id, domain.InvoiceFinalized)
-	if err != nil {
-		return inv, err
-	}
-	if onFinalized != nil {
-		if err := onFinalized(nil, inv); err != nil {
-			return domain.Invoice{}, err
-		}
-	}
-	return m.mintToken(id), nil
 }
 
 // mintToken gives a finalized invoice its hosted-page token when it has

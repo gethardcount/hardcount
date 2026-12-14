@@ -168,11 +168,11 @@ func (h *commitHarness) commitGrant(t *testing.T, ctx context.Context, invoiceID
 	return domain.CreditLedgerEntry{}, false
 }
 
-// TestUpdateStatusWithReversalPrior_CAS_RejectsPaidToVoid pins ADR-078 D5 at
-// the STORE level: the void flip carries an in-SQL allowed-source predicate,
-// so a pay-vs-void race (service guard read a stale pre-paid snapshot) cannot
-// flip a PAID top-up to voided after its payment granted the credit.
-func TestUpdateStatusWithReversalPrior_CAS_RejectsPaidToVoid(t *testing.T) {
+// TestVoid_RefusesAPaidInvoice pins ADR-078 D5 at the store: Void checks the
+// status under its row lock, so a pay-vs-void race (the service guard read a
+// stale pre-paid snapshot) cannot flip a paid top-up to voided after its
+// payment granted the credit.
+func TestVoid_RefusesAPaidInvoice(t *testing.T) {
 	h, ctx := newCommitHarness(t, "CAS Paid To Void")
 
 	inv := h.createTopup(t, ctx, "USD", 10000, 10000)
@@ -182,7 +182,7 @@ func TestUpdateStatusWithReversalPrior_CAS_RejectsPaidToVoid(t *testing.T) {
 
 	// Direct store-level flip, simulating a Void whose service guard passed
 	// BEFORE the payment landed.
-	_, err := h.invStore.UpdateStatusWithReversalPrior(ctx, h.tenantID, inv.ID, domain.InvoiceVoided, nil)
+	_, err := h.invStore.Void(ctx, h.tenantID, inv.ID, nil, nil)
 	if err == nil {
 		t.Fatal("paid→voided must be rejected by the in-tx CAS")
 	}

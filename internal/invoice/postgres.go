@@ -428,74 +428,79 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.I
 	return invoices, total, rows.Err()
 }
 
-// UpdateStatusWithReversalPrior flips the invoice status AND runs a
-// caller-supplied in-tx side effect (the consumed-credit reversal on void) in
-// ONE transaction. Either both commit or neither does: a reversal failure rolls
-// the status flip back, so the invoice never lands
-// voided-but-credits-still-consumed (which would silently strip the customer
-// of credits they paid the invoice with). fn receives the same *sql.Tx and
-// must do all its writes on it. The store owns the tx, and the cross-domain
-// effect is a callback, so no peer-package import leaks in.
+// Void voids the invoice in one transaction. It locks the row, runs check,
+// flips the invoice to voided, closes its open checkout claims, runs fn and
+// queues invoice.voided. An error from check or fn, or a status that cannot
+// be voided, rolls all of it back.
 //
-// fn also gets the invoice as it is UNDER THE ROW LOCK, read FOR UPDATE on
-// this same tx before the flip. The service's earlier snapshot races
-// concurrent transitions: an audit row stamping status_before from it could
-// permanently record the wrong provenance (ADR-090 PR4 review), and a refusal
-// decided on it misses a charge that started after the read (#975). A closure
-// error rolls the flip back.
+// check and fn get the row as locked, not the caller's earlier read, which a
+// payment can have moved since (#975). check runs before the flip, because
+// the flip closes the checkout claims a check may read
+// (HostedPaymentUnsettledTx does). fn runs after the flip, on the same
+// transaction, for writes that must commit with it, such as the credit
+// reversal, so a void never leaves the customer's applied credit used up.
+// Either may be nil.
 //
-// Last, it queues the move's event on tx (invoice.voided) and returns the
-// invoice as tx leaves it, the closure's writes included (statusChangedTx).
-func (s *PostgresStore) UpdateStatusWithReversalPrior(ctx context.Context, tenantID, id string, status domain.InvoiceStatus, fn func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error) {
-	return s.updateStatusLocked(ctx, tenantID, id, status, nil, fn)
-}
-
-// VoidChecked voids the invoice as UpdateStatusWithReversalPrior does, but
-// first runs check on the locked row, before the void changes anything. The
-// void closes the invoice's open checkout claims, so a check of its payment
-// page (HostedPaymentUnsettledTx) must run before it. A check error leaves the
-// invoice as it was.
-func (s *PostgresStore) VoidChecked(ctx context.Context, tenantID, id string, check, fn func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error) {
-	return s.updateStatusLocked(ctx, tenantID, id, domain.InvoiceVoided, check, fn)
-}
-
-// updateStatusLocked is the body of UpdateStatusWithReversalPrior and
-// VoidChecked: lock the row, run check, flip the status, run fn, queue the
-// event. Either function may be nil.
-func (s *PostgresStore) updateStatusLocked(ctx context.Context, tenantID, id string, status domain.InvoiceStatus, check, fn func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error) {
+// The write names the statuses a void may come from: a draft, a finalized
+// invoice, or one written off before write-offs were removed. A paid
+// invoice is never voided.
+func (s *PostgresStore) Void(ctx context.Context, tenantID, id string, check, fn func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return domain.Invoice{}, err
 	}
 	defer postgres.Rollback(tx)
 
-	// Row lock + the true prior state; same row the CAS below updates, so no
-	// new lock ordering edge.
-	var prior domain.Invoice
+	var locked domain.Invoice
 	if err := tx.QueryRowContext(ctx,
 		`SELECT `+invCols+` FROM invoices WHERE id = $1 AND tenant_id = $2 FOR UPDATE`,
-		id, tenantID).Scan(s.scanInvDest(&prior)...); err != nil {
+		id, tenantID).Scan(s.scanInvDest(&locked)...); err != nil {
 		if err == sql.ErrNoRows {
 			return domain.Invoice{}, errs.ErrNotFound
 		}
-		return domain.Invoice{}, fmt.Errorf("lock invoice for status flip: %w", err)
+		return domain.Invoice{}, fmt.Errorf("lock invoice to void it: %w", err)
 	}
 	if check != nil {
-		if err := check(tx, prior); err != nil {
+		if err := check(tx, locked); err != nil {
 			return domain.Invoice{}, err
 		}
 	}
-	if _, err := s.updateStatusInTx(ctx, tx, id, status); err != nil {
-		return domain.Invoice{}, err
-	}
-	// The closure's error aborts the tx, flip included.
-	if fn != nil {
-		if err := fn(tx, prior); err != nil {
-			return domain.Invoice{}, err
-		}
-	}
-	inv, err := s.statusChangedTx(ctx, tx, tenantID, id, status)
+	// Clear the auto-charge flag in the same write: nothing is left to
+	// collect.
+	now := clock.Now(ctx)
+	res, err := tx.ExecContext(ctx, `
+		UPDATE invoices SET status = 'voided', voided_at = $1, updated_at = $1, auto_charge_pending = FALSE
+		WHERE id = $2 AND status IN ('draft', 'finalized', 'uncollectible')`, now, id)
 	if err != nil {
+		return domain.Invoice{}, fmt.Errorf("void invoice: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return domain.Invoice{}, fmt.Errorf("void invoice: %w", err)
+	} else if n == 0 {
+		return domain.Invoice{}, errs.InvalidState(fmt.Sprintf(
+			"cannot transition invoice to %s from %s", domain.InvoiceVoided, locked.Status))
+	}
+	// Close the invoice's open checkout claims in the same transaction: a
+	// voided invoice cannot be paid (ADR-068; markPaidReportingTransition does
+	// the same).
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE checkout_sessions SET status = 'invoice_settled', updated_at = now()
+		WHERE invoice_id = $1 AND status = 'open'`, id); err != nil {
+		return domain.Invoice{}, fmt.Errorf("close checkout claims on void: %w", err)
+	}
+	if fn != nil {
+		if err := fn(tx, locked); err != nil {
+			return domain.Invoice{}, err
+		}
+	}
+	// The row is read again so the event shows fn's writes. A void's tax
+	// reversal stamps the row after the commit, so the event never carries
+	// that stamp.
+	var inv domain.Invoice
+	if err := tx.QueryRowContext(ctx, `SELECT `+invCols+` FROM invoices WHERE id = $1`, id).Scan(s.scanInvDest(&inv)...); err != nil {
+		return domain.Invoice{}, fmt.Errorf("read the invoice after its void: %w", err)
+	}
+	if err := s.enqueueInvoiceEventTx(ctx, tx, tenantID, domain.EventInvoiceVoided, inv, nil); err != nil {
 		return domain.Invoice{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -504,125 +509,42 @@ func (s *PostgresStore) updateStatusLocked(ctx context.Context, tenantID, id str
 	return inv, nil
 }
 
-// updateStatusInTx is the shared body: the status flip without owning the tx.
-// UpdateStatusWithReversalPrior runs it between the row lock and the
-// closure's writes; FinalizeDraft runs it on the tx it opens.
-//
-// The UPDATE carries an in-SQL allowed-source CAS (ADR-078 D5). The service
-// guards (Void's paid/in-flight checks, Finalize's draft check) read an
-// EARLIER snapshot on a different tx —
-// without the predicate, a pay-vs-void race flips paid→voided, voiding an
-// invoice the customer just paid, and a void-vs-finalize race resurrects an
-// annulled invoice. The CAS covers the status and, for a finalize, refuses a
-// top-up. Payment state and the charge hold are checked by Void on the row
-// its locking variant reads (#975), not here: this body also serves
-// draft→finalized. Allowed sources
-// per target (matching the service-layer state machine): finalized←draft,
-// but not a top-up (errTopupFinalize);
-// voided←draft/finalized/uncollectible (never paid). Nothing writes
-// uncollectible any more: an invoice written off
-// before write-offs were removed can still be voided or paid.
-// 0 rows → re-read → typed conflict with the actual current status.
-func (s *PostgresStore) updateStatusInTx(ctx context.Context, tx *sql.Tx, id string, status domain.InvoiceStatus) (domain.Invoice, error) {
-	now := clock.Now(ctx)
-	var voidedAt *time.Time
-	if status == domain.InvoiceVoided {
-		voidedAt = &now
-	}
-
-	var allowedSources []string
-	switch status {
-	case domain.InvoiceFinalized:
-		allowedSources = []string{string(domain.InvoiceDraft)}
-	case domain.InvoiceVoided:
-		allowedSources = []string{string(domain.InvoiceDraft), string(domain.InvoiceFinalized), string(domain.InvoiceUncollectible)}
-	default:
-		// No current caller flips to any other status via this path (paid
-		// is owned by markPaidReportingTransition). Fail loud rather than
-		// allow an unguarded transition to slip in later.
-		return domain.Invoice{}, fmt.Errorf("updateStatusInTx: unsupported target status %q", status)
-	}
-
-	var inv domain.Invoice
-	// The auto-charge flag moves with the status in this same write.
-	// Finalize (draft→finalized) of an unpaid invoice queues it for
-	// collection (collectionQueuedAtFinalize). Void retires it: there is
-	// nothing left to collect. Settle clears it at the
-	// markPaidReportingTransition choke point the same way.
-	err := tx.QueryRowContext(ctx, `
-		UPDATE invoices SET status = $1, voided_at = $2, updated_at = $3,
-			auto_charge_pending = CASE
-				WHEN $1 = 'voided' THEN FALSE
-				WHEN $1 = 'finalized' AND payment_status = 'pending' THEN TRUE
-				ELSE auto_charge_pending END
-		WHERE id = $4 AND status = ANY($5)
-		  AND ($1 <> 'finalized' OR billing_reason IS DISTINCT FROM 'topup')
-		RETURNING `+invCols,
-		status, postgres.NullableTime(voidedAt), now, id,
-		allowedSources,
-	).Scan(s.scanInvDest(&inv)...)
-
-	if err == sql.ErrNoRows {
-		var cur domain.Invoice
-		rerr := tx.QueryRowContext(ctx, `SELECT status, COALESCE(billing_reason, '') FROM invoices WHERE id = $1`, id).
-			Scan(&cur.Status, &cur.BillingReason)
-		if rerr == sql.ErrNoRows {
-			return domain.Invoice{}, errs.ErrNotFound
-		}
-		if rerr != nil {
-			return domain.Invoice{}, rerr
-		}
-		if status == domain.InvoiceFinalized && cur.UnpaidTopup() {
-			return domain.Invoice{}, errTopupFinalize()
-		}
-		return domain.Invoice{}, errs.InvalidState(fmt.Sprintf(
-			"cannot transition invoice to %s from %s", status, cur.Status))
-	}
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	if status == domain.InvoiceFinalized {
-		if err := s.stampIssuedPartiesTx(ctx, tx, &inv); err != nil {
-			return domain.Invoice{}, err
-		}
-	}
-	// Void exits the payable state: close open checkout claims in the SAME
-	// tx (ADR-068 choke-point rule — see markPaidReportingTransition).
-	if status == domain.InvoiceVoided {
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE checkout_sessions SET status = 'invoice_settled', updated_at = now()
-			WHERE invoice_id = $1 AND status = 'open'
-		`, id); err != nil {
-			return domain.Invoice{}, fmt.Errorf("close checkout claims on %s: %w", status, err)
-		}
-	}
-	return inv, nil
+// OperatorFinalize is what Finalize needs to issue an operator's draft
+// (Invoice.OperatorComposed).
+type OperatorFinalize struct {
+	// IssuedAt and DueAt replace the dates the draft was made with: an
+	// operator's invoice is issued when it is finalized.
+	IssuedAt, DueAt time.Time
+	// TaxedLineIDs are the lines Service.Finalize read before it worked out
+	// the tax.
+	// Finalize refuses if the draft's lines differ, since a line added later
+	// would be issued untaxed (#1298).
+	TaxedLineIDs []string
 }
 
-// FinalizeWithDates flips status to finalized and re-stamps issued_at + due_at
-// to the finalize moment in one UPDATE — for operator-composed invoices whose
-// draft may have been created long before. Cycle drafts use FinalizeDraft
-// and keep their build-time dates.
+// Finalize issues a draft in one transaction. It locks the row, flips the
+// invoice to finalized, queues it for collection when its payment is pending
+// (a flag already set stays set), copies its bill-to and seller
+// (stampIssuedPartiesTx), and runs onFinalized (the finalize audit row).
+// Last, finalizedTx refuses a tax that is not ok, gives the invoice its
+// hosted-page token and queues invoice.finalized. An error rolls all of it
+// back.
 //
-// The UPDATE carries an `AND status='draft'` CAS (ADR-078 D5): the service's
-// draft guard reads an earlier snapshot, so without the predicate a concurrent
-// void/finalize could flip voided→finalized — resurrecting an annulled
-// invoice. 0 rows → typed conflict.
+// op is nil for a usage draft left from a release before v0.13.0, which keeps
+// the dates billing built it with. An operator's draft passes op.
 //
-// The finalize gives the invoice its hosted-page token and queues
-// invoice.finalized in this transaction too (finalizedTx), after
-// onFinalized, so the event shows what the hook did.
-func (s *PostgresStore) FinalizeWithDates(ctx context.Context, tenantID, id string, issuedAt, dueAt time.Time, taxedLineIDs []string, onFinalized func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error) {
+// An unpaid top-up is refused: only its payment issues it
+// (issueAndPayTopupLockedTx). The write names the one status a finalize may
+// come from, draft, because the caller read the status earlier.
+func (s *PostgresStore) Finalize(ctx context.Context, tenantID, id string, op *OperatorFinalize, onFinalized func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return domain.Invoice{}, err
 	}
 	defer postgres.Rollback(tx)
 
-	// The lines must be the ones Finalize read before computing tax. A line
-	// added after the tax write would otherwise be finalized with no tax
-	// (#1298). AddLineItemAtomicAudited takes this row lock too, so a line either
-	// lands first and is seen here, or finds the invoice finalized.
+	// AddLineItemAtomicAudited takes this row lock too, so a line is either
+	// added first and seen by the line check, or finds the invoice finalized.
 	var locked domain.Invoice
 	err = tx.QueryRowContext(ctx, `SELECT status, COALESCE(billing_reason, '') FROM invoices WHERE id = $1 FOR UPDATE`, id).
 		Scan(&locked.Status, &locked.BillingReason)
@@ -635,48 +557,43 @@ func (s *PostgresStore) FinalizeWithDates(ctx context.Context, tenantID, id stri
 	if locked.UnpaidTopup() {
 		return domain.Invoice{}, errTopupFinalize()
 	}
-	if locked.Status == domain.InvoiceDraft {
-		same, lerr := lineIDsMatchTx(ctx, tx, id, taxedLineIDs)
-		if lerr != nil {
-			return domain.Invoice{}, lerr
+	var issuedAt, dueAt any // NULL keeps the stored date
+	if op != nil {
+		issuedAt, dueAt = op.IssuedAt, op.DueAt
+	}
+
+	var inv domain.Invoice
+	err = tx.QueryRowContext(ctx, `
+		UPDATE invoices SET status = 'finalized', issued_at = COALESCE($1, issued_at),
+			due_at = COALESCE($2, due_at), updated_at = $3,
+			auto_charge_pending = (payment_status = 'pending' OR auto_charge_pending)
+		WHERE id = $4 AND status = 'draft'
+		RETURNING `+invCols,
+		issuedAt, dueAt, clock.Now(ctx), id,
+	).Scan(s.scanInvDest(&inv)...)
+	if err == sql.ErrNoRows {
+		return domain.Invoice{}, errs.InvalidState(fmt.Sprintf(
+			"can only finalize draft invoices, current status: %s", locked.Status))
+	}
+	if err != nil {
+		return domain.Invoice{}, err
+	}
+	if op != nil {
+		same, err := lineIDsMatchTx(ctx, tx, id, op.TaxedLineIDs)
+		if err != nil {
+			return domain.Invoice{}, err
 		}
 		if !same {
 			return domain.Invoice{}, errLinesChanged()
 		}
 	}
-
-	now := clock.Now(ctx)
-	var inv domain.Invoice
-	err = tx.QueryRowContext(ctx, `
-		UPDATE invoices SET status = $1, issued_at = $2, due_at = $3, updated_at = $4,
-			auto_charge_pending = (payment_status = 'pending')
-		WHERE id = $5 AND status = 'draft'
-		RETURNING `+invCols,
-		domain.InvoiceFinalized, issuedAt, dueAt, now, id,
-	).Scan(s.scanInvDest(&inv)...)
-
-	if err == sql.ErrNoRows {
-		// Missing row or CAS miss — re-read to tell the two apart and to
-		// surface the actual state in the conflict error.
-		var cur string
-		rerr := tx.QueryRowContext(ctx, `SELECT status FROM invoices WHERE id = $1`, id).Scan(&cur)
-		if rerr == sql.ErrNoRows {
-			return domain.Invoice{}, errs.ErrNotFound
-		}
-		if rerr != nil {
-			return domain.Invoice{}, rerr
-		}
-		return domain.Invoice{}, errs.InvalidState(fmt.Sprintf(
-			"can only finalize draft invoices, current status: %s", cur))
-	}
-	if err != nil {
-		return domain.Invoice{}, err
-	}
 	if err := s.stampIssuedPartiesTx(ctx, tx, &inv); err != nil {
 		return domain.Invoice{}, err
 	}
-	if err := runOnFinalizedTx(tx, inv, onFinalized); err != nil {
-		return domain.Invoice{}, err
+	if onFinalized != nil {
+		if err := onFinalized(tx, inv); err != nil {
+			return domain.Invoice{}, err
+		}
 	}
 	if inv, err = s.finalizedTx(ctx, tx, tenantID, inv); err != nil {
 		return domain.Invoice{}, err
@@ -687,49 +604,12 @@ func (s *PostgresStore) FinalizeWithDates(ctx context.Context, tenantID, id stri
 	return inv, nil
 }
 
-// FinalizeDraft flips a draft (a cycle invoice kept as a draft) to finalized
-// and runs onFinalized on the same tx before it commits, as FinalizeWithDates
-// does for an operator-composed invoice. The token and invoice.finalized
-// ride the same tx (finalizedTx).
-func (s *PostgresStore) FinalizeDraft(ctx context.Context, tenantID, id string, onFinalized func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	defer postgres.Rollback(tx)
-	inv, err := s.updateStatusInTx(ctx, tx, id, domain.InvoiceFinalized)
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	if err := runOnFinalizedTx(tx, inv, onFinalized); err != nil {
-		return domain.Invoice{}, err
-	}
-	inv, err = s.finalizedTx(ctx, tx, tenantID, inv)
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return domain.Invoice{}, err
-	}
-	return inv, nil
-}
-
-// errTopupFinalize is the error a store finalize gives for an unpaid top-up.
+// errTopupFinalize is the error Finalize gives for an unpaid top-up.
 // Only its payment issues it (issueAndPayTopupLockedTx), in the transaction that
 // numbers it and grants its credit. invoices_invoice_number_check refuses an
 // unnumbered finalized top-up too; this error names the reason.
 func errTopupFinalize() error {
 	return errs.InvalidState("A top-up is issued when it is paid: collect it, send it, or record a payment.")
-}
-
-// runOnFinalizedTx runs a finalize hook (the finalize audit row) on the
-// finalize tx. A hook error rolls the finalize back: the invoice stays a
-// draft and nothing is charged.
-func runOnFinalizedTx(tx *sql.Tx, inv domain.Invoice, onFinalized func(tx *sql.Tx, inv domain.Invoice) error) error {
-	if onFinalized == nil {
-		return nil
-	}
-	return onFinalized(tx, inv)
 }
 
 // StampChargeOutcome records a charge attempt's outcome on the invoice:
@@ -3768,10 +3648,8 @@ func (s *PostgresStore) scanInvoiceRows(rows *sql.Rows, queryErr error) ([]domai
 
 // stampIssuedPartiesTx copies what the invoice prints about its buyer and
 // its seller onto the row, on the transaction that takes it out of draft
-// (ADR-109). Every SQL statement that issues an invoice calls it before
-// commit: createWithLineItemsInTx for invoices born issued, updateStatusInTx
-// and FinalizeWithDates for drafts being finalized. So the
-// copy and the status change commit together or not at all.
+// (ADR-109). Every write that issues an invoice calls it on its transaction,
+// so the copy and the status change commit together or not at all.
 //
 // The buyer tax ID is the invoice's own tax_id when set (the ID tax was
 // calculated with), otherwise the profile's. That keeps one buyer tax ID on

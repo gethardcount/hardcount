@@ -11,11 +11,10 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// TestFinalize_ConcurrentDoubleFinalize pins the D5 CAS under true
-// concurrency: two operators finalize the same draft at once. Both
-// service-level draft guards can read the same pre-flip snapshot; the
-// `AND status='draft'` predicate on FinalizeWithDates lets exactly one
-// succeed, and the other fails.
+// TestFinalize_ConcurrentDoubleFinalize: two operators finalize the same
+// draft at once. Both service-level draft guards can read the same pre-flip
+// snapshot; the store's Finalize checks the status again under its row lock,
+// so exactly one succeeds and the other fails.
 func TestFinalize_ConcurrentDoubleFinalize(t *testing.T) {
 	h, ctx := newCommitHarness(t, "Concurrent Finalize")
 

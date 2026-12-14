@@ -90,11 +90,9 @@ func TestStampChargeOutcome_OutcomeRecordedDuringTheCallWins(t *testing.T) {
 			stampOutcome(t, db, store, ctx, tenantID, id, domain.PaymentFailed, pi, "card_declined")
 		}
 	}
-	setStatus := func(s domain.InvoiceStatus) step {
-		return func(t *testing.T, id string) {
-			if _, err := store.UpdateStatusWithReversalPrior(ctx, tenantID, id, s, nil); err != nil {
-				t.Fatalf("UpdateStatusWithReversalPrior(%s): %v", s, err)
-			}
+	void := func(t *testing.T, id string) {
+		if _, err := store.Void(ctx, tenantID, id, nil, nil); err != nil {
+			t.Fatalf("Void: %v", err)
 		}
 	}
 
@@ -126,7 +124,7 @@ func TestStampChargeOutcome_OutcomeRecordedDuringTheCallWins(t *testing.T) {
 		{"previous attempt's decline webhook redelivered mid-call", markFailed("pi_W"), markFailed("pi_W"), domain.PaymentProcessing, "pi_X", true},
 		// Applied — voided mid-charge: the stamp is the reconciler's only
 		// handle on a PaymentIntent that may have captured.
-		{"voided mid-charge, then processing", none, setStatus(domain.InvoiceVoided), domain.PaymentProcessing, "pi_X", true},
+		{"voided mid-charge, then processing", none, void, domain.PaymentProcessing, "pi_X", true},
 		{"no interleaving, processing", none, none, domain.PaymentProcessing, "pi_X", true},
 	}
 
