@@ -498,8 +498,8 @@ func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusi
 		// every line and mark the tax pending. The provider returns an error
 		// rather than a guessed tax, so no invoice is charged a wrong tax. A
 		// pending invoice stays a draft and cannot be finalized while its tax
-		// is pending. The tax retry, or the operator's next finalize,
-		// calculates again.
+		// is pending. The operator's Retry tax or next finalize calculates
+		// again.
 		slog.Warn("tax: provider calculation failed, deferring invoice",
 			"error", err, "tenant_id", tenantID, "provider", provider.Name())
 		for i := range lineItems {
@@ -681,8 +681,8 @@ func (e *Engine) TaxTopup(ctx context.Context, tenantID, customerID, currency st
 }
 
 // RetryTaxForInvoice recomputes the tax of a draft invoice and writes the
-// new decision atomically. It backs invoice.Service.RetryTax: the operator's
-// "Retry tax" action and the tax_retry sweep (RetryPendingTax).
+// new decision atomically. It backs invoice.Service.RetryTax, the operator's
+// "Retry tax" action.
 //
 // It rewrites the per-line and invoice-level tax fields, so a second call is
 // safe; a retry of a pending tax counts in tax_retry_count. A retry that
@@ -798,7 +798,6 @@ func (e *Engine) computeAndPersistInvoiceTax(ctx context.Context, tenantID, invo
 		// none is dropped on the way to the row.
 		TaxFacts:         taxApp.TaxFacts,
 		TotalAmountCents: totalWithTax,
-		TaxNextRetryAt:   nextTaxRetry(ctx, taxApp.TaxStatus, taxApp.TaxErrorCode, inv.TaxRetryCount),
 		// Count no retry unless tax_status was pending before this
 		// computation. On a fresh draft (still the create-time 'ok') this is
 		// the first attempt, the finalize-time compute of an operator's
@@ -824,51 +823,4 @@ func (e *Engine) computeAndPersistInvoiceTax(ctx context.Context, tenantID, invo
 	writeCtx, cancel := run.Detach(ctx, commitBudget)
 	defer cancel()
 	return e.invoices.UpdateTaxAtomic(writeCtx, tenantID, invoiceID, update, basis)
-}
-
-// nextTaxRetry decides whether the reconciler should pick this row
-// up again, and when. Three outcomes encoded as a return:
-//
-//   - ok / exempt: nil → "ready now" (the row leaves the retryable
-//     filter anyway because tax_status flips out of pending,
-//     so the value doesn't matter; nil keeps the column tidy).
-//   - retryable failure (provider_outage / unknown) under cap:
-//     now + taxRetryBackoff(attempts). The next reconciler
-//     tick that crosses this timestamp picks it up.
-//   - non-retryable failure (auth / customer_data / jurisdiction /
-//     provider_not_configured): nil. The reconciler skips because
-//     the code is outside taxRetryableCodes; nil keeps the row out
-//     of any future retry timing logic.
-//   - retryable but at-or-over cap: nil. The cap-check in
-//     ListPendingTaxRetry stops fetching this row; nil is correct
-//     because there's no next retry to schedule.
-//
-// `attempts` is the number of retries the row has already had
-// (i.e. inv.TaxRetryCount BEFORE this retry runs). UpdateTaxAtomic
-// increments it server-side.
-//
-// now is clock.Now(ctx), the instant bound on ctx, so the retry time
-// starts from the same instant as the row's other timestamps.
-func nextTaxRetry(ctx context.Context, status domain.InvoiceTaxStatus, errCode string, attempts int) *time.Time {
-	if status == domain.InvoiceTaxOK {
-		return nil
-	}
-	retryable := false
-	for _, c := range taxRetryableCodes() {
-		if c == errCode {
-			retryable = true
-			break
-		}
-	}
-	if !retryable {
-		return nil
-	}
-	// Schedule no next retry when this was the last allowed attempt.
-	// attempts is the count before UpdateTaxAtomic adds this one, so it is
-	// also this attempt's index in taxRetryBackoff's 0-based schedule.
-	if attempts >= maxTaxRetryAttempts-1 {
-		return nil
-	}
-	t := clock.Now(ctx).Add(taxRetryBackoff(attempts))
-	return &t
 }

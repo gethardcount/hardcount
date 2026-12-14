@@ -2043,13 +2043,12 @@ func (s *PostgresStore) UpdateTaxAtomic(
 			tax_deferred_at = $12,
 			tax_pending_reason = $13,
 			tax_error_code = $14,
-			tax_retry_count = tax_retry_count + CASE WHEN $20 THEN 0 ELSE 1 END,
-			tax_next_retry_at = $15,
-			total_amount_cents = $16,
-			subtotal_cents = $18,
-			discount_cents = $19,
-			amount_due_cents = GREATEST($16 - amount_paid_cents - credits_applied_cents, 0),
-			updated_at = $17
+			tax_retry_count = tax_retry_count + CASE WHEN $19 THEN 0 ELSE 1 END,
+			total_amount_cents = $15,
+			subtotal_cents = $17,
+			discount_cents = $18,
+			amount_due_cents = GREATEST($15 - amount_paid_cents - credits_applied_cents, 0),
+			updated_at = $16
 		WHERE id = $1
 		RETURNING `+invCols,
 		invoiceID,
@@ -2064,7 +2063,6 @@ func (s *PostgresStore) UpdateTaxAtomic(
 		update.TaxReverseCharge, update.TaxExemptReason,
 		string(update.TaxStatus), postgres.NullableTime(update.TaxDeferredAt),
 		update.TaxPendingReason, postgres.NullableString(update.TaxErrorCode),
-		postgres.NullableTime(update.TaxNextRetryAt),
 		update.TotalAmountCents, now,
 		// Net subtotal/discount from the tax application — carved out of the
 		// gross in tax-inclusive mode, pass-through (== stored header) in
@@ -3282,61 +3280,6 @@ func (s *PostgresStore) EndAttemptAfterOfflinePayment(ctx context.Context, tenan
 		return false, err
 	}
 	return n > 0, nil
-}
-
-// ListPendingTaxRetry powers the background tax-retry reconciler
-// (ADR-017). RLS-bypassed because the sweeper crosses tenants;
-// returned rows carry their tenant_id so the caller dispatches
-// per-row under the correct RLS partition.
-//
-// Filter:
-//   - status='draft' AND tax_status = pending
-//   - tax_error_code IN retryableCodes (e.g. provider_outage,
-//     unknown). Empty list short-circuits to "none".
-//   - tax_retry_count < maxAttempts (per-invoice cap)
-//   - tax_next_retry_at IS NULL OR tax_next_retry_at <= now()
-//
-// Postgres uses idx_invoices_tax_retry_due (migration 0074) to
-// narrow the scan; the predicate matches the index where clause
-// exactly so the planner picks it.
-func (s *PostgresStore) ListPendingTaxRetry(ctx context.Context, batch int, retryableCodes []string, maxAttempts int, livemode bool) ([]domain.Invoice, error) {
-	if batch <= 0 {
-		batch = 50
-	}
-	if len(retryableCodes) == 0 {
-		return nil, nil
-	}
-	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
-	if err != nil {
-		return nil, err
-	}
-	defer postgres.Rollback(tx)
-
-	rows, err := tx.QueryContext(ctx, `
-		SELECT `+invCols+` FROM invoices i
-		WHERE i.livemode = $1
-		  AND i.status = 'draft'
-		  AND i.tax_status = 'pending'
-		  AND COALESCE(i.tax_error_code, '') = ANY($2)
-		  AND i.tax_retry_count < $3
-		  AND (i.tax_next_retry_at IS NULL OR i.tax_next_retry_at <= now())
-		ORDER BY i.tax_next_retry_at ASC NULLS FIRST
-		LIMIT $4
-	`, livemode, retryableCodes, maxAttempts, batch)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-
-	var out []domain.Invoice
-	for rows.Next() {
-		var inv domain.Invoice
-		if err := rows.Scan(s.scanInvDest(&inv)...); err != nil {
-			return nil, err
-		}
-		out = append(out, inv)
-	}
-	return out, rows.Err()
 }
 
 // ListPendingTaxCommit finds finalized/paid/voided/uncollectible stripe_tax

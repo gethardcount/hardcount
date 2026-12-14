@@ -34,6 +34,7 @@ original text.
 
 ### Removed
 
+- **Breaking: Hardcount no longer calculates a draft's failed tax again by itself.** The draft waits until you finalize it: Finalize works the tax out again. The `hardcount_reconciler_sweeps_total` series for `reconciler="tax_retry"` ends. [List the drafts waiting for tax](docs/upgrades.md#a-draft-waiting-for-tax-is-no-longer-retried).
 - **Breaking for API callers: `POST /v1/settings/stripe` (connecting Stripe) no longer retries tax or answers `retries_queued`.** Saving a customer's billing profile no longer retries their drafts' tax either. Once the cause is fixed, finalize a draft waiting for tax: Finalize works the tax out again ([upgrade](docs/upgrades.md#connecting-stripe-or-saving-a-billing-profile-retries-no-tax)).
 
 - **Breaking for API callers: `GET /v1/subscriptions/{id}/timeline` is removed.** No integration-API route replaces it. The same rows, without worded lines and newest first, are on the dashboard's `GET /v1/audit-log` with `resource_type=subscription` and `resource_id`. ([#2081](https://github.com/gethardcount/hardcount/pull/2081))

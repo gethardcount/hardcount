@@ -128,7 +128,7 @@ func newOneTxRig(t *testing.T, name string) *oneTxRig {
 }
 
 // draft seeds an operator's draft whose Stripe Tax calculation is parked on
-// a provider outage: the row the tax_retry sweep lists and a retry taxes.
+// a provider outage: the row a retry taxes.
 func (r *oneTxRig) draft(num string) domain.Invoice {
 	r.t.Helper()
 	now := time.Now().UTC()
@@ -229,10 +229,9 @@ func TestRetryTax_CancelledDuringCalculation_WritesNothing(t *testing.T) {
 }
 
 // TestRetryTax_FinalizedDuringTheCalculation_AnswersConflict: the operator
-// finalizes the draft while a retry (the tax_retry sweep, or Retry tax) is
-// calculating. The retry's write finds the invoice finalized and is refused
-// with a 409, the answer the engine's own draft check gives a moment
-// earlier. The finalize is the only one: one invoice.finalized, one finalize
+// finalizes the draft while a Retry tax is calculating. The retry's write
+// finds the invoice finalized and is refused with a 409, the answer the
+// engine's own draft check gives a moment earlier. The finalize is the only one: one invoice.finalized, one finalize
 // audit row, one Stripe Tax commit, and the finalize's tax stays.
 func TestRetryTax_FinalizedDuringTheCalculation_AnswersConflict(t *testing.T) {
 	r := newOneTxRig(t, "P129 Rival")

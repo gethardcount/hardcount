@@ -55,18 +55,18 @@ If Stripe Tax fails, the invoice waits; Hardcount never falls back to a guessed 
 
 This happens only with Stripe Tax. A top-up is then not created, and the create says why: `422` for the customer's details, `503` when the provider cannot be reached. An invoice you make waits: it is not issued, emailed or charged. The invoice page shows a notice with the reason and a retry button. The button reads **Retry now** when the provider could not be reached, or when Stripe is connected now but was not at the first try. Otherwise it reads **Retry tax**.
 
-| The notice says | What to do | Retried by itself? |
-|---|---|---|
-| The customer's address or tax ID is missing or invalid | Fix the customer's billing profile, then click **Retry tax** | No |
-| The tax provider can't be reached right now | Check [status.stripe.com](https://status.stripe.com). Hardcount retries; click **Retry now** to try at once. | Yes, up to 8 times |
-| The tax provider rejected the API key | Update the Stripe keys under **Settings → Payments**, then retry | No |
-| Stripe isn't connected in this mode | Connect Stripe for this mode (test or live), then click **Retry now**. Until its 8 tries run out, Hardcount also calculates it again by itself. | Yes, up to 8 times |
-| The tax provider can't calculate tax for this customer's region | Add a tax registration for that region in Stripe, then retry | No |
-| Tax calculation failed for an unknown reason | Retry. If it keeps failing, check the server log. | Yes, up to 8 times |
+| The notice says | What to do |
+|---|---|
+| The customer's address or tax ID is missing or invalid | Fix the customer's billing profile, then click **Retry tax** |
+| The tax provider can't be reached right now | Check [status.stripe.com](https://status.stripe.com), then click **Retry now** |
+| The tax provider rejected the API key | Update the Stripe keys under **Settings → Payments**, then retry |
+| Stripe isn't connected in this mode | Connect Stripe for this mode (test or live), then click **Retry now** |
+| The tax provider can't calculate tax for this customer's region | Add a tax registration for that region in Stripe, then retry |
+| Tax calculation failed for an unknown reason | Retry. If it keeps failing, check the server log. |
+
+Hardcount does not calculate it again by itself.
 
 While the invoice waits like this, you can still click **Finalize**. It works the tax out again first: it issues the invoice if that works, and refuses with the new cause if it does not. A retry leaves the invoice a draft: click **Finalize** to issue it.
-
-After 8 automatic tries, Hardcount stops and the notice says so. Click the notice's retry button to try again: **Retry now** when the provider could not be reached or Stripe is now connected, **Retry tax** otherwise.
 
 When a tax commit fails on a finalized invoice, Hardcount retries it until the calculation expires. The cause can last for days, such as a Stripe key that cannot write tax transactions, or a Stripe Tax incident. The tax is recorded after the cause is fixed, any time within the 90 days. Allow up to about a day after the fix: Stripe repeats its saved answer to a request, an error included, for 24 hours. After each failed try Hardcount waits before the next: an eighth of the time since the invoice was last written, at least 1 hour and at most 12 hours. The tax reversal of a voided invoice waits the same way. The invoice's `tax_next_retry_at` is the time of the next try. A commit made late is posted in Stripe's reporting period of the day it is made, not of the invoice's date, so tax for an invoice of one month can appear in the next month's report.
 
@@ -217,7 +217,7 @@ Hardcount tries again after a wait. What to do when it keeps failing:
 
 ## What to watch
 
-Hardcount counts every tax calculation that fails on the metric `hardcount_tax_outcome_total`, with `outcome="deferred"` and a `reason`. It counts attempts, not invoices: an invoice whose tax keeps failing adds one for each automatic retry. Successful calculations are not counted, so any increase means something needs a look: alert when its rate is above zero.
+Hardcount counts every tax calculation that fails on the metric `hardcount_tax_outcome_total`, with `outcome="deferred"` and a `reason`. It counts attempts, not invoices: an invoice whose tax keeps failing adds one for each try. Successful calculations are not counted, so any increase means something needs a look: alert when its rate is above zero.
 
 | `reason` | Meaning |
 |---|---|

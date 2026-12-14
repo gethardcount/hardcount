@@ -162,7 +162,7 @@ grep "webhook delivery scheduled for retry" log
 grep "webhook delivery attempt panicked" log
 grep "webhook delivery given up" log
 
-# Tax provider failures (the invoice waits for its tax retry)
+# Tax provider failures (the invoice stays a draft until its tax is worked out)
 grep "stripe tax failed, deferring invoice for retry" log
 
 # The billing role's last ticks, on the replica that led them

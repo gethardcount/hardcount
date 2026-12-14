@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -312,40 +311,6 @@ func (s *stubTaxRetrier) ComputeTaxForInvoice(_ context.Context, tenantID, invoi
 	inv.TaxStatus = domain.InvoiceTaxOK
 	s.store.invoices[invoiceID] = inv
 	return inv, nil
-}
-
-func (m *memStore) ListPendingTaxRetry(_ context.Context, batch int, retryableCodes []string, maxAttempts int, _ bool) ([]domain.Invoice, error) {
-	if batch <= 0 {
-		batch = 50
-	}
-	allowed := make(map[string]struct{}, len(retryableCodes))
-	for _, c := range retryableCodes {
-		allowed[c] = struct{}{}
-	}
-	now := time.Now().UTC()
-	var out []domain.Invoice
-	for _, inv := range m.invoices {
-		if inv.Status != domain.InvoiceDraft {
-			continue
-		}
-		if inv.TaxStatus != domain.InvoiceTaxPending {
-			continue
-		}
-		if _, ok := allowed[inv.TaxErrorCode]; !ok {
-			continue
-		}
-		if inv.TaxRetryCount >= maxAttempts {
-			continue
-		}
-		if inv.TaxNextRetryAt != nil && inv.TaxNextRetryAt.After(now) {
-			continue
-		}
-		out = append(out, inv)
-		if len(out) >= batch {
-			break
-		}
-	}
-	return out, nil
 }
 
 // DeferTaxWork mirrors the real store: the pending lists skip the invoice
@@ -1377,28 +1342,6 @@ func TestRetryPendingTaxCommit_EachInvoiceOnItsOwnInstant(t *testing.T) {
 		t.Fatalf("errors: %v", errs)
 	}
 	checkOwnInstants(t, committer.at, base)
-}
-
-// The tax_retry sweep works each invoice on its own instant: the tick binds
-// none, so a row reads the server's clock once and its retry runs then.
-func TestRetryPendingTax_EachInvoiceOnItsOwnInstant(t *testing.T) {
-	base := time.Date(2026, 1, 5, 9, 0, 0, 0, time.UTC)
-	store := newMemStore()
-	server := &steppingClock{at: base}
-	svc := NewService(store, server, newMemNumberer())
-	retrier := &instantSeeingRetrier{stubTaxRetrier: &stubTaxRetrier{store: store}}
-	svc.SetTaxRetrier(retrier)
-	for _, id := range []string{"inv_1", "inv_2"} {
-		store.invoices[id] = stuckDraft(id, "cus_1", "provider_outage")
-	}
-	if _, errs := svc.RetryPendingTax(postgres.WithLivemode(context.Background(), true), 50); len(errs) != 0 {
-		t.Fatalf("errors: %v", errs)
-	}
-	got := slices.SortedFunc(maps.Values(retrier.at), time.Time.Compare)
-	want := []time.Time{base.Add(time.Second), base.Add(2 * time.Second)}
-	if server.reads != 2 || !slices.EqualFunc(got, want, time.Time.Equal) {
-		t.Errorf("server clock read %d times, retries ran at %v; want one read per invoice, retries at %v", server.reads, got, want)
-	}
 }
 
 // stuckDraft returns customerID's draft with tax pending and tax_error_code

@@ -1519,9 +1519,9 @@ components:
       enum: [ok, pending]
       description: |
         Whether tax has been calculated. `ok`: it has (a zero tax counts).
-        `pending`: the calculation failed, and `tax_error_code` says why and
-        whether Hardcount retries it. A pending invoice stays a draft and
-        cannot be finalized, so a wrong tax amount is never sent.
+        `pending`: the calculation failed, and `tax_error_code` says why. A
+        pending invoice stays a draft until a finalize calculates its tax, so
+        a wrong tax amount is never sent.
 
     AttentionSeverity:
       type: string
@@ -2106,14 +2106,10 @@ components:
           type: string
           format: date-time
           description: |
-            The earliest time the background retry may calculate tax again,
-            after a failed attempt. Absent when a retry may run now, and when
-            none is scheduled: an error code Hardcount does not retry, or the
-            automatic retries are used up. After the invoice is finalized, it
-            is the earliest time Hardcount retries a tax commit or tax
-            reversal that failed. It can hold a past time with nothing left
-            to retry, when the Stripe Tax calculation expired while a commit
-            was waiting.
+            The earliest time Hardcount retries a tax commit or tax reversal
+            that failed, on an invoice past draft. Absent when none is
+            waiting. It can hold a past time with nothing left to retry, when
+            the Stripe Tax calculation expired while a commit was waiting.
         tax_reversed_at:
           type: string
           format: date-time

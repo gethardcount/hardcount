@@ -339,18 +339,11 @@ type Invoice struct {
 	PaymentAnomalyKind            string `json:"payment_anomaly_kind,omitempty"`
 	PaymentAnomalyPaymentIntentID string `json:"payment_anomaly_payment_intent_id,omitempty"`
 	PaymentAnomalyCapturedCents   int64  `json:"payment_anomaly_captured_cents,omitempty"`
-	// TaxNextRetryAt is the soonest the background reconciler may re-run the
-	// tax calculation. NULL means "ready now": never tried, or an operator's
-	// retry just reset the schedule. A future time means an earlier attempt
-	// failed with a retryable code, and the next attempt waits until then,
-	// per the exponential backoff curve in internal/billing/tax_retry.go
-	// (migration 0074, ADR-017).
-	//
-	// On a finalized invoice (any status after draft) the same column is the
-	// next attempt of a tax commit or tax reversal that failed in its sweep
-	// (invoice.DeferTaxWork): an eighth of the time since the invoice's last
-	// write, at least 1 hour and at most 12 hours. It is cleared when the tax
-	// transaction is recorded or the reversal is stamped.
+	// TaxNextRetryAt is the next attempt of a tax commit or tax reversal that
+	// failed in its sweep (invoice.DeferTaxWork), on an invoice past draft:
+	// an eighth of the time since the invoice's last write, at least 1 hour
+	// and at most 12 hours. It is cleared when the tax transaction is
+	// recorded or the reversal is stamped. A draft has none.
 	TaxNextRetryAt *time.Time `json:"tax_next_retry_at,omitempty"`
 	// TaxReversedAt records when the upstream tax transaction was reversed
 	// on void (or on a write-off before ADR-111), or when there was nothing
@@ -538,16 +531,6 @@ type InvoiceTaxRetryUpdate struct {
 	// TaxFacts is the shared 13-field calculation bundle (see tax_facts.go).
 	TaxFacts
 	TotalAmountCents int64
-	// TaxNextRetryAt schedules the next reconciler attempt. nil means "ready
-	// now". A future time keeps the row out of the worker's scan until the
-	// backoff window ends. It is set per the exponential schedule in
-	// internal/billing/tax_retry.go while Status stays pending, and cleared
-	// (nil) when the status moves to ok or exempt.
-	//
-	// This update writes the column only on a draft. On a finalized invoice
-	// the same column is the next attempt of a failed tax commit or tax
-	// reversal, written by invoice.DeferTaxWork (see Invoice.TaxNextRetryAt).
-	TaxNextRetryAt *time.Time
 	// InitialAttempt marks the first tax computation of an
 	// operator-composed invoice, at finalize. It is not a retry, so it must
 	// not bump tax_retry_count. With this flag, the counter means "attempts

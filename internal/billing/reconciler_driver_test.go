@@ -25,14 +25,10 @@ func (f *fakeSweep) run(_ context.Context, _ int) (int, []error) {
 // appends its name to a shared order slice so reconcilers()'s ordering is
 // observable.
 type fakeTaxRetrier struct {
-	retry, commit, reversal fakeSweep
-	order                   *[]string
+	commit, reversal fakeSweep
+	order            *[]string
 }
 
-func (f *fakeTaxRetrier) RetryPendingTax(ctx context.Context, b int) (int, []error) {
-	*f.order = append(*f.order, "tax_retry")
-	return f.retry.run(ctx, b)
-}
 func (f *fakeTaxRetrier) RetryPendingTaxCommit(ctx context.Context, b int) (int, []error) {
 	*f.order = append(*f.order, "tax_commit")
 	return f.commit.run(ctx, b)
@@ -79,7 +75,7 @@ func TestScheduler_ReconcilerOrder(t *testing.T) {
 	for _, r := range s.reconcilers() {
 		got = append(got, r.Name())
 	}
-	want := []string{"payment_unknown", "tax_retry", "tax_commit", "tax_reversal", "cn_tax_reversal"}
+	want := []string{"payment_unknown", "tax_commit", "tax_reversal", "cn_tax_reversal"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("reconciler order:\n got %v\nwant %v", got, want)
 	}
@@ -97,7 +93,7 @@ func TestScheduler_Reconcilers_NilDepsSkipped(t *testing.T) {
 	for _, r := range only.reconcilers() {
 		names = append(names, r.Name())
 	}
-	if want := []string{"tax_retry", "tax_commit", "tax_reversal"}; !reflect.DeepEqual(names, want) {
+	if want := []string{"tax_commit", "tax_reversal"}; !reflect.DeepEqual(names, want) {
 		t.Errorf("only-tax-wired: got %v want %v", names, want)
 	}
 }

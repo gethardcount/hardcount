@@ -2237,9 +2237,9 @@ func buildLineItem(input AddLineItemInput, currency string) (domain.InvoiceLineI
 	}, nil
 }
 
-// RetryTax routes a "Retry tax" action through the billing engine: the
-// operator's button and the tax_retry sweep. The invoice stays a draft for
-// the operator to finalize, which works out the tax again anyway. Only an
+// RetryTax routes the operator's "Retry tax" action through the billing
+// engine. The invoice stays a draft for the operator to finalize, which works
+// out the tax again anyway. Only an
 // operator's draft can be waiting for tax: billing's invoices carry none and
 // a top-up refuses rather than wait.
 //
@@ -2271,45 +2271,6 @@ func (s *Service) RetryTax(ctx context.Context, tenantID, invoiceID string) (dom
 // computation: manual invoices have no tax until finalize.
 func isOperatorComposed(inv domain.Invoice) bool {
 	return inv.OperatorComposed()
-}
-
-// RetryPendingTax is the background-reconciler entry. Scans
-// invoices whose retryable-coded tax failure is due for another
-// attempt, calls RetryTax for each, and returns counts for
-// telemetry.
-//
-// Cross-tenant: each invoice carries its tenant_id, and RetryTax
-// re-pins it on ctx through the engine's path. Bounded by `batch`
-// per tick so a Stripe Tax outage that stuck thousands of
-// invoices doesn't burn the entire scheduler tick on tax retries.
-//
-// Errors per invoice are collected, not aborted-on — one bad row
-// (e.g. concurrent operator-driven Finalize racing the reconciler)
-// shouldn't stall the rest of the batch.
-func (s *Service) RetryPendingTax(ctx context.Context, batch int) (int, []error) {
-	if s.taxRetrier == nil {
-		return 0, nil
-	}
-	// The scan reads the codes from domain.TaxRetryableErrorCodes, the list
-	// classifyTaxAttention reads, so the needs-attention notice never says
-	// "retries automatically" for a row the scan skips.
-	codes := domain.TaxRetryableErrorCodes()
-	maxAttempts := domain.MaxTaxRetryAttempts
-	// Reconciler runs once per mode in the scheduler tick — pull
-	// the mode off ctx and filter the SQL scan so this tick only
-	// processes its own partition's invoices. Without the filter,
-	// the cross-mode RLS-bypassed scan returns rows for both modes
-	// and per-row RetryTax fails with "not found" on the half whose
-	// livemode doesn't match ctx.
-	livemode, err := postgres.Livemode(ctx)
-	if err != nil {
-		return 0, []error{err}
-	}
-	stuck, err := s.store.ListPendingTaxRetry(ctx, batch, codes, maxAttempts, livemode)
-	if err != nil {
-		return 0, []error{fmt.Errorf("list pending tax retries: %w", err)}
-	}
-	return s.processTaxRetryBatch(ctx, stuck)
 }
 
 // RetryPendingTaxCommit recovers the orphan state where CommitTax created the
@@ -2345,8 +2306,11 @@ func (s *Service) RetryPendingTaxCommit(ctx context.Context, batch int) (int, []
 	var errsOut []error
 	recovered := 0
 	for _, inv := range orphans {
+		// Shutdown or a lost lease: stop before the next row. No error, as in
+		// processAutoCharge, so one stop is not counted as a failed row per
+		// remaining row: the next tick lists them again.
 		if ctx.Err() != nil {
-			return recovered, errsOut // see processTaxRetryBatch
+			return recovered, errsOut
 		}
 		rowCtx, cancel := s.rowContext(ctx)
 		err := s.taxCommitter.CommitTax(rowCtx, inv.TenantID, inv.ID, inv.TaxCalculationID)
@@ -2417,7 +2381,7 @@ func (s *Service) RetryPendingTaxReversal(ctx context.Context, batch int) (int, 
 	recovered := 0
 	for _, inv := range pending {
 		if ctx.Err() != nil {
-			return recovered, errsOut // see processTaxRetryBatch
+			return recovered, errsOut // as in RetryPendingTaxCommit
 		}
 		// reverseInvoiceTax already logs an ERROR + leaves tax_reversed_at NULL
 		// on failure (re-scanned once its wait is over); aggregate the error
@@ -2433,40 +2397,4 @@ func (s *Service) RetryPendingTaxReversal(ctx context.Context, batch int) (int, 
 		recovered++
 	}
 	return recovered, errsOut
-}
-
-// retryTaxOne retries tax on one invoice, under the invoice's own tenant:
-// the lists it comes from are cross-tenant.
-func (s *Service) retryTaxOne(ctx context.Context, inv domain.Invoice) error {
-	if _, err := s.RetryTax(ctx, inv.TenantID, inv.ID); err != nil {
-		return fmt.Errorf("invoice %s: %w", inv.ID, err)
-	}
-	return nil
-}
-
-// processTaxRetryBatch retries tax on one page of the list RetryPendingTax
-// reads.
-func (s *Service) processTaxRetryBatch(ctx context.Context, stuck []domain.Invoice) (int, []error) {
-	var (
-		processed int
-		errs      []error
-	)
-	for _, inv := range stuck {
-		// Shutdown or a lost lease: stop before the next row. No error here,
-		// as in processAutoCharge, so one stop is not counted as a failed
-		// row per remaining row: the next tick lists them again. The same
-		// check stops RetryPendingTaxCommit and RetryPendingTaxReversal.
-		if ctx.Err() != nil {
-			return processed, errs
-		}
-		rowCtx, cancel := s.rowContext(ctx)
-		err := s.retryTaxOne(rowCtx, inv)
-		cancel()
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		processed++
-	}
-	return processed, errs
 }

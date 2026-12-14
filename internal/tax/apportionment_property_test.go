@@ -417,7 +417,7 @@ func TestProperty_Apportion_WithinOneCentOfExactShare(t *testing.T) {
 // line" — Sovos; the doc on distributeLargestRemainder cites it).
 //
 // It is here for reproducibility, not for a cent. The retry family
-// (operator retry-tax, the tax_retry reconciler, the clock variant) recomputes
+// (operator retry-tax, the clock variant) recomputes
 // tax from the STORED lines, so a tie-break that changed would move a cent
 // between lines on a recalculation of an unchanged invoice.
 func TestApportion_TiesGoToTheLowestIndex(t *testing.T) {

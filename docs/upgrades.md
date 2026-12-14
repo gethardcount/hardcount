@@ -403,6 +403,27 @@ it reads. Nothing was billed differently. Go on one of two ways:
 2. **Otherwise,** restore the backup taken before the upgrade, start the
    release you ran before, do the steps above, and upgrade again.
 
+### A draft waiting for tax is no longer retried
+
+Hardcount no longer calculates a draft's failed tax again by itself. The
+draft waits until you finalize it: Finalize works the tax out again, and
+issues the invoice if that works.
+
+**Before or after you upgrade, run the query below** as the database owner.
+It lists the drafts waiting for tax:
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT tenant_id, CASE WHEN livemode THEN 'live' ELSE 'test' END AS mode,
+       invoice_number, id, customer_id, tax_error_code, tax_deferred_at
+FROM invoices
+WHERE status = 'draft' AND tax_status = 'pending'
+ORDER BY tenant_id, mode, invoice_number;
+```
+
+**You see:** no rows, or one row for each such draft. `tax_error_code`
+names the cause. Fix it if it needs a fix, then finalize the draft.
+
 ### Connecting Stripe or saving a billing profile retries no tax
 
 `POST /v1/settings/stripe` no longer starts a tax retry of the drafts whose

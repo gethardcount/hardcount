@@ -18,13 +18,12 @@ type CreditExpirer interface {
 	ExpireCredits(ctx context.Context) (int, []error)
 }
 
-// TaxRetrier is the narrow hook the scheduler uses to drive the
-// background tax-retry reconciler (ADR-017). Implemented by
-// *invoice.Service. Returns (processed, per-row errors); the
-// errors slice is non-fatal — one bad row doesn't abort the
+// TaxRetrier is the hook the scheduler drives the tax_commit and
+// tax_reversal sweeps through, which record an issued invoice's tax at
+// Stripe Tax and reverse a voided one's. Implemented by *invoice.Service.
+// Each returns (processed, per-row errors); one bad row doesn't stop the
 // batch.
 type TaxRetrier interface {
-	RetryPendingTax(ctx context.Context, batch int) (int, []error)
 	// RetryPendingTaxCommit commits the Stripe Tax calculation (turns it into
 	// a Stripe tax transaction) of each issued stripe_tax invoice (finalized,
 	// paid, voided or uncollectible) that has a calculation and no saved
@@ -136,13 +135,9 @@ func (s *Scheduler) SetLoginThrottleCleaner(cleaner LoginThrottleCleaner) {
 	s.loginThrottle = cleaner
 }
 
-// SetTaxRetrier wires the background tax-retry reconciler. Each
-// tick scans invoices stuck at tax_status pending with a
-// retryable code (domain.TaxRetryableErrorCodes: provider_outage,
-// unknown, provider_not_configured) past their backoff
-// timestamp and recomputes tax; the invoice stays a draft for the
-// operator to finalize. Without this hook, a tax-pending invoice
-// waits for an operator's Retry tax. ADR-017.
+// SetTaxRetrier wires the tax_commit and tax_reversal sweeps. Production
+// always wires it (cmd/hardcount). Unset, a tax commit or reversal that
+// failed at finalize or void is never made.
 func (s *Scheduler) SetTaxRetrier(r TaxRetrier) {
 	s.taxRetrier = r
 }

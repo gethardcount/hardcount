@@ -24,9 +24,8 @@ import (
 //
 //  2. Marker in the same transaction: a flag written in the same transaction
 //     as the work it records, so it cannot be missing while the work is
-//     owed. tax_retry's tax_status and tax_error_code are set on the invoice
-//     struct before its INSERT; cn_tax_reversal's tax_reversal_pending is set
-//     by the statement that issues the credit note. Equally safe: no partial
+//     owed. cn_tax_reversal's tax_reversal_pending is set by the statement
+//     that issues the credit note. Equally safe: no partial
 //     state can exist, so there is nothing for a backstop to catch.
 //
 //  3. Marker written later: a separate write after the work's transaction
@@ -97,7 +96,6 @@ func (s *Scheduler) reconcilers() []Reconciler {
 	}
 	if s.taxRetrier != nil {
 		rs = append(rs,
-			reconcilerFunc{"tax_retry", s.taxRetrier.RetryPendingTax},
 			reconcilerFunc{"tax_commit", s.taxRetrier.RetryPendingTaxCommit},
 			reconcilerFunc{"tax_reversal", s.taxRetrier.RetryPendingTaxReversal},
 		)

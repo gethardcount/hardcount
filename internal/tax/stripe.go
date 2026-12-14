@@ -20,7 +20,7 @@ import (
 // stripeTaxOutcomes counts non-happy-path outcomes from StripeTaxProvider
 // by outcome class and reason. Operators alert on it to catch Stripe Tax
 // becoming unusable — the engine defers the invoice to tax_status=pending
-// and the TaxRetrier reconciler picks it up on the next tick.
+// and the operator finalizes it again once tax can be calculated.
 //
 // Labels:
 //
@@ -63,8 +63,8 @@ type StripeClientResolver interface {
 // up in Stripe's tax reporting).
 //
 // On any Stripe API error Calculate returns the error so the engine can
-// defer the invoice to tax_status=pending; the TaxRetrier reconciler picks
-// it up on the next scheduler tick. The legacy "fallback to ManualProvider"
+// defer the invoice to tax_status=pending; the operator's next finalize
+// calculates again. The legacy "fallback to ManualProvider"
 // branch was cut 2026-05-30 per ADR-041 (it silently substituted zero tax
 // when no manual rate matched the jurisdiction, overriding operator intent).
 //
@@ -170,11 +170,10 @@ func (p *StripeTaxProvider) Calculate(ctx context.Context, req Request) (*Result
 	return result, nil
 }
 
-// handleFailure defers the invoice for retry when Stripe Tax can't
-// produce a real calculation. The engine routes the returned error
-// into tax_status=pending so the TaxRetrier reconciler picks it up
-// on the next scheduler tick. Per ADR-041 (2026-05-30) this is the
-// only behavior — the legacy "fallback to ManualProvider" branch
+// handleFailure returns the error when Stripe Tax can't produce a real
+// calculation. The engine routes it into tax_status=pending, and the
+// operator's next finalize calculates again. Per ADR-041 (2026-05-30) this
+// is the only behavior — the legacy "fallback to ManualProvider" branch
 // was cut because it silently produced zero tax when no manual rate
 // matched the customer's jurisdiction, overriding the operator's
 // intent (charge SOME tax) with a wrong answer (charge zero).

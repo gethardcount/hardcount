@@ -9,19 +9,18 @@ type PollableInvoice = {
   status: string
   payment_status: string
   paid_at?: string | null
-  tax_status?: string
 }
 
 // pollIntervalForInvoice picks a refetch cadence based on the invoice's
 // transient state. Detail pages plug this into useQuery({ refetchInterval })
 // so the operator sees webhook-driven updates (Stripe payment.succeeded,
-// tax retry resolution, a hosted-page payment) without manually refreshing.
+// a hosted-page payment) without manually refreshing.
 //
 // Cadences are tuned to the speed of the underlying signal:
 //   - 2s  for in-flight charges (processing/unknown) — Stripe webhook
 //          typically lands within 1-3s
-//   - 5s  for tax-retry / payment-failed — the tax retry and the
-//          customer's hosted-page payment land on second-to-minute scales
+//   - 5s  for payment-failed — the customer's hosted-page payment lands
+//          on a second-to-minute scale
 //   - 10s for awaiting-first-charge / setup-pending — slower changes,
 //          gentler load
 //   - false for terminal states (paid/voided/draft) — refetchOnWindowFocus
@@ -58,8 +57,7 @@ export function pollIntervalForInvoice(invoice?: PollableInvoice): number | fals
   }
   // In-flight charge — webhook resolution imminent.
   if (invoice.payment_status === 'processing' || invoice.payment_status === 'unknown') return 2000
-  // Tax retry, or a decline waiting for the operator or the customer.
-  if (invoice.tax_status === 'pending') return 5000
+  // A decline waiting for the operator or the customer.
   if (invoice.payment_status === 'failed') return 5000
   // Awaiting first charge / customer setup.
   if (invoice.status === 'finalized' && invoice.payment_status === 'pending') return 10000
