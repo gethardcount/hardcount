@@ -56,15 +56,14 @@ func (e *Engine) CollectInvoice(ctx context.Context, tenantID, invoiceID string,
 	if inv.Status != domain.InvoiceFinalized {
 		return
 	}
-	if _, errs := e.processAutoCharge(ctx, inv, at); len(errs) > 0 {
-		for _, cerr := range errs {
-			if refusedClaim(cerr) {
-				slog.DebugContext(ctx, "collect: another charge has the invoice", "invoice_id", invoiceID, "error", cerr)
-				continue
-			}
-			slog.WarnContext(ctx, "collect: did not complete; "+collectFailureNext(cerr),
-				"invoice_id", invoiceID, "error", cerr)
-		}
+	_, err = e.processAutoCharge(ctx, inv, at)
+	switch {
+	case err == nil:
+	case refusedClaim(err):
+		slog.DebugContext(ctx, "collect: another charge has the invoice", "invoice_id", invoiceID, "error", err)
+	default:
+		slog.WarnContext(ctx, "collect: did not complete; "+collectFailureNext(err),
+			"invoice_id", invoiceID, "error", err)
 	}
 }
 

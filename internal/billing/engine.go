@@ -1900,18 +1900,19 @@ func (e *Engine) retryPendingCharges(ctx context.Context, pageSize int, onPage f
 		}
 		listed++
 		rowCtx, cancel := run.Limit(ctx, limit)
-		n, rowErrs := e.processAutoCharge(rowCtx, inv, nil)
+		collected, rerr := e.processAutoCharge(rowCtx, inv, nil)
 		cancel()
-		charged += n
-		for _, rerr := range rowErrs {
-			switch {
-			case refusedClaim(rerr):
-				slog.DebugContext(ctx, "auto-charge: another charge has the invoice", "invoice_id", inv.ID, "error", rerr)
-			case errors.Is(rerr, domain.ErrLeftForNextRun): // a later run does it
-				slog.WarnContext(ctx, "auto-charge: left for the next run", "invoice_id", inv.ID, "error", rerr)
-			default:
-				errs = append(errs, rerr)
-			}
+		if collected {
+			charged++
+		}
+		switch {
+		case rerr == nil:
+		case refusedClaim(rerr):
+			slog.DebugContext(ctx, "auto-charge: another charge has the invoice", "invoice_id", inv.ID, "error", rerr)
+		case errors.Is(rerr, domain.ErrLeftForNextRun): // a later run does it
+			slog.WarnContext(ctx, "auto-charge: left for the next run", "invoice_id", inv.ID, "error", rerr)
+		default:
+			errs = append(errs, rerr)
 		}
 	}
 	if listed > 0 {
@@ -1941,9 +1942,10 @@ func (e *Engine) stripeConnected(ctx context.Context, tenantID string) (bool, er
 
 // emailInvoiceOnce emails the customer an owed invoice (PDF and hosted page
 // link) that no card is charged for: a usage invoice, paid from credit only,
-// or one with no card saved or no Stripe connected for its mode. It then
-// stamps invoice_emailed_at so later sweeps send nothing more. The caller
-// holds the invoice's charge hold, so two runs cannot both send.
+// or one with no card saved or no Stripe connected for its mode. It sends
+// nothing for an invoice already stamped invoice_emailed_at, and stamps it
+// after a send. The caller holds the invoice's charge hold, so two runs
+// cannot both send.
 //
 // The invoice is left unstamped, and the next sweep tries again, when:
 //   - the customer has no email address;
@@ -1951,6 +1953,9 @@ func (e *Engine) stripeConnected(ctx context.Context, tenantID string) (bool, er
 //
 // A crash between the send and the stamp sends the email once more.
 func (e *Engine) emailInvoiceOnce(ctx context.Context, inv domain.Invoice) {
+	if inv.InvoiceEmailedAt != nil {
+		return
+	}
 	outcome, err := e.invoiceEmailer.EmailInvoice(ctx, inv.TenantID, inv.ID)
 	switch {
 	case err != nil:
@@ -1980,22 +1985,20 @@ func (e *Engine) emailInvoiceOnce(ctx context.Context, inv domain.Invoice) {
 // at is the instant credits are applied at, and the paid_at of an invoice
 // that then owes nothing; nil means the instant on ctx (the sweep).
 //
-// It returns 1 when it settled or charged the invoice, else 0, and at most
-// one error. The sweep counts every error except a refused claim and work
-// left for the next run (domain.ErrLeftForNextRun).
-func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *time.Time) (int, []error) {
+// It reports whether it settled or charged the invoice; the error, if any,
+// is what stopped it. The sweep counts every error except a refused claim
+// and work left for the next run (domain.ErrLeftForNextRun).
+func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *time.Time) (bool, error) {
 	// Fix one instant on ctx for every write about this invoice: the one the
 	// caller already put on ctx (CollectInvoice after a finalize), else the
 	// clock read once now (the sweep).
 	ctx = clock.EnsureEffectiveNow(ctx, e.clock)
-	charged := 0
-	var errs []error
 	// Claim nothing once ctx is done (a shutdown, or this replica lost the
 	// scheduler's lease). This only stops the sweep: CollectInvoice passes a
 	// ctx that is never canceled. No error: the sweep reports the stop once,
 	// not as a failed charge for each invoice left.
 	if ctx.Err() != nil {
-		return charged, errs
+		return false, nil
 	}
 	// Claim the invoice's charge hold (ClaimAutoCharge, for 5 minutes), so
 	// one run at a time charges it. The claim re-checks that the invoice can
@@ -2010,16 +2013,12 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 	// row says. It runs before this sweep in the same tick.
 	hold, cerr := e.invoices.ClaimAutoCharge(ctx, inv.TenantID, inv.ID)
 	if cerr != nil {
-		errs = append(errs, fmt.Errorf("claim auto-charge %s: %w", inv.ID, cerr))
-		return charged, errs
+		return false, fmt.Errorf("claim auto-charge %s: %w", inv.ID, cerr)
 	}
 	if !hold.Held() {
 		// Refused: another charge attempt has not finished, the customer is
 		// paying on the hosted page, or nothing is left to charge. chargeNotMadeFor asks the store which.
-		if nerr := e.chargeNotMadeFor(ctx, inv, "another charge of it was running just then, and has since stopped", errChargeClaimRefused); nerr != nil {
-			errs = append(errs, nerr)
-		}
-		return charged, errs
+		return false, e.chargeNotMadeFor(ctx, inv, "another run was collecting it just then", errChargeClaimRefused)
 	}
 	// release frees this run's charge hold, matched by the value its claim
 	// wrote (hold). Every path from here on that sends no charge calls it; a
@@ -2037,9 +2036,8 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 	// stamped invoice_emailed_at) between the list and the claim.
 	fresh, err := e.invoices.GetInvoice(ctx, inv.TenantID, inv.ID)
 	if err != nil {
-		errs = append(errs, fmt.Errorf("reload invoice %s after claim: %w", inv.ID, err))
 		release()
-		return charged, errs
+		return false, fmt.Errorf("reload invoice %s after claim: %w", inv.ID, err)
 	}
 	inv = fresh
 
@@ -2068,9 +2066,7 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 //     queued, so a later visit applies the credit of their next purchase.
 //
 // It releases the hold on every path.
-func (e *Engine) collectFromCredit(ctx context.Context, inv domain.Invoice, release func(), settleAt time.Time) (int, []error) {
-	charged := 0
-	var errs []error
+func (e *Engine) collectFromCredit(ctx context.Context, inv domain.Invoice, release func(), settleAt time.Time) (bool, error) {
 	// ApplyToInvoiceAt is safe to re-run: it takes min(amount_due, current
 	// balance), so an invoice already applied or an empty balance applies
 	// nothing.
@@ -2078,49 +2074,39 @@ func (e *Engine) collectFromCredit(ctx context.Context, inv domain.Invoice, rele
 		if _, err := e.credits.ApplyToInvoiceAt(ctx, inv.TenantID, inv.CustomerID, inv.ID, inv.AmountDueCents, settleAt, inv.InvoiceNumber); err != nil {
 			// Release the hold so a later run can claim the invoice at once.
 			release()
-			if nerr := e.chargeNotMadeFor(ctx, inv, "its credits could not be applied first", fmt.Errorf("apply credits: %w", err)); nerr != nil {
-				errs = append(errs, nerr)
-			}
-			return charged, errs
+			return false, e.chargeNotMadeFor(ctx, inv, "the customer's credit could not be applied", fmt.Errorf("apply credits: %w", err))
 		}
 		// Refresh: credits may have reduced (or fully covered) amount_due.
 		refreshed, err := e.invoices.GetInvoice(ctx, inv.TenantID, inv.ID)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("refresh invoice %s after credit apply: %w", inv.ID, err))
 			release()
-			return charged, errs
+			return false, fmt.Errorf("refresh invoice %s after credit apply: %w", inv.ID, err)
 		}
 		inv = refreshed
 	}
 	if inv.AmountDueCents <= 0 {
 		return e.settleZeroDue(ctx, inv, release, settleAt)
 	}
-	if inv.InvoiceEmailedAt == nil {
-		e.emailInvoiceOnce(ctx, inv)
-	}
+	e.emailInvoiceOnce(ctx, inv)
 	release()
-	return charged, errs
+	return false, nil
 }
 
 // settleZeroDue marks a $0-due invoice paid at settleAt, with no charge: one
 // born at $0, or brought to $0 by credit or a credit note. Stripe does the
 // same with a zero-amount invoice. It releases the hold whether MarkPaid
 // succeeds or not.
-func (e *Engine) settleZeroDue(ctx context.Context, inv domain.Invoice, release func(), settleAt time.Time) (int, []error) {
-	charged := 0
-	var errs []error
+func (e *Engine) settleZeroDue(ctx context.Context, inv domain.Invoice, release func(), settleAt time.Time) (bool, error) {
 	// MarkPaid settles only a finalized row (it re-checks status and
 	// tax_status under FOR UPDATE), so a draft is never settled here. It also
 	// clears auto_charge_pending.
 	_, err := e.invoices.MarkPaid(ctx, inv.TenantID, inv.ID, "", settleAt)
 	release()
 	if err != nil {
-		errs = append(errs, fmt.Errorf("settle zero-due invoice %s: %w", inv.ID, err))
-		return charged, errs
+		return false, fmt.Errorf("settle zero-due invoice %s: %w", inv.ID, err)
 	}
-	charged++
 	slog.Info("auto-charge: nothing owed, marked paid", "invoice_id", inv.ID)
-	return charged, errs
+	return true, nil
 }
 
 // collectInMoney collects an invoice paid in money: an operator's invoice or
@@ -2133,21 +2119,18 @@ func (e *Engine) settleZeroDue(ctx context.Context, inv domain.Invoice, release 
 //   - too little time left in the run to charge and save the result: left for
 //     the next run (domain.ErrLeftForNextRun);
 //   - otherwise: chargeCard charges the card.
-func (e *Engine) collectInMoney(ctx context.Context, inv domain.Invoice, hold domain.ChargeHold, release func(), settleAt time.Time) (int, []error) {
+func (e *Engine) collectInMoney(ctx context.Context, inv domain.Invoice, hold domain.ChargeHold, release func(), settleAt time.Time) (bool, error) {
 	if inv.AmountDueCents <= 0 {
 		return e.settleZeroDue(ctx, inv, release, settleAt)
 	}
-	charged := 0
-	var errs []error
 	stripeCusID, stripePMID, err := e.paymentSetups.ResolveForCharge(ctx, inv.TenantID, inv.CustomerID)
 	if err != nil {
 		// A failed read (a database error, or a missing
 		// HARDCOUNT_ENCRYPTION_KEY that fails every customer decrypt) is not
 		// "no card", which resolves to ("", "", nil): return the error, so the
 		// sweep counts it, send no email, and leave the invoice queued.
-		errs = append(errs, fmt.Errorf("resolve payment method for invoice %s: %w", inv.ID, err))
 		release()
-		return charged, errs
+		return false, fmt.Errorf("resolve payment method for invoice %s: %w", inv.ID, err)
 	}
 	// Whether Stripe is connected for the invoice's mode (ADR-060
 	// amendment 2026-10-30), read before anything is sent or charged. A
@@ -2156,34 +2139,28 @@ func (e *Engine) collectInMoney(ctx context.Context, inv domain.Invoice, hold do
 	// queued, so the next visit reads it again.
 	connected, rerr := e.stripeConnected(ctx, inv.TenantID)
 	if rerr != nil {
-		errs = append(errs, fmt.Errorf("read the Stripe connection for invoice %s: %w", inv.ID, rerr))
 		release()
-		return charged, errs
+		return false, fmt.Errorf("read the Stripe connection for invoice %s: %w", inv.ID, rerr)
 	}
 	if stripePMID == "" || stripeCusID == "" || !connected {
 		// No card, or no Stripe to charge one with: email the customer the
 		// invoice once. That includes a card saved before Stripe was
 		// disconnected: charging it fails as "Stripe not configured", and the
 		// sweep would skip it on every visit with no email.
-		if inv.InvoiceEmailedAt == nil {
-			e.emailInvoiceOnce(ctx, inv)
-		}
+		e.emailInvoiceOnce(ctx, inv)
 		// Nothing reached Stripe (no card to charge): release the charge
 		// hold, so a card attached now is charged without waiting for the
 		// hold to expire. The invoice stays queued on purpose, and the sweep
 		// visits it every tick (it reads the whole queue). That visit charges
 		// it once a card is attached and retries an email that was skipped.
 		release()
-		return charged, errs
+		return false, nil
 	}
 	// Nothing is sent that the run has no time to hear of and save: the card
 	// would be charged and the invoice unknown until its webhook.
 	if end, ok := ctx.Deadline(); ok && time.Until(end) < chargeLimit+settleRoom {
 		release()
-		if nerr := e.chargeNotMadeFor(ctx, inv, "too little time was left to charge it and save the result", errRunEnding); nerr != nil {
-			errs = append(errs, nerr)
-		}
-		return charged, errs
+		return false, e.chargeNotMadeFor(ctx, inv, "too little time was left to charge it and save the result", errRunEnding)
 	}
 	return e.chargeCard(ctx, inv, hold, stripeCusID, stripePMID)
 }
@@ -2202,10 +2179,7 @@ func (e *Engine) collectInMoney(ctx context.Context, inv domain.Invoice, hold do
 //   - Unknown (5xx, network drop, timeout) and non-Stripe errors (config,
 //     infrastructure): the error. After Unknown, the reconciler follows up
 //     on the PaymentIntent.
-func (e *Engine) chargeCard(ctx context.Context, inv domain.Invoice, hold domain.ChargeHold, stripeCusID, stripePMID string) (int, []error) {
-	charged := 0
-	var errs []error
-
+func (e *Engine) chargeCard(ctx context.Context, inv domain.Invoice, hold domain.ChargeHold, stripeCusID, stripePMID string) (bool, error) {
 	chargeCtx, cancel := context.WithTimeout(ctx, chargeLimit)
 	_, err := e.charger.ChargeInvoice(chargeCtx, inv.TenantID, inv, hold, stripeCusID, stripePMID)
 	cancel()
@@ -2218,7 +2192,7 @@ func (e *Engine) chargeCard(ctx context.Context, inv domain.Invoice, hold domain
 		if errors.Is(err, domain.ErrBelowMinimumCharge) {
 			slog.Info("auto-charge: Stripe refused the amount as below its minimum charge; left for the operator",
 				"invoice_id", inv.ID)
-			return charged, errs
+			return false, nil
 		}
 		// A definite failure (a decline, or Stripe refused the charge
 		// outright): ChargeInvoice recorded payment_status='failed':
@@ -2253,10 +2227,9 @@ func (e *Engine) chargeCard(ctx context.Context, inv domain.Invoice, hold domain
 			if level := pe.LogLevel(); level < slog.LevelError {
 				slog.LogAttrs(ctx, level, "auto-charge declined; the invoice waits for Collect payment, a payment or a void",
 					slog.String("invoice_id", inv.ID), slog.String("decline_code", pe.DeclineCode), slog.Any("error", err))
-			} else {
-				errs = append(errs, fmt.Errorf("charge invoice %s refused: %w", inv.ID, err))
+				return false, nil
 			}
-			return charged, errs
+			return false, fmt.Errorf("charge invoice %s refused: %w", inv.ID, err)
 		}
 		// Transient (an open breaker, a rate limit, unreadable credentials,
 		// a refused Stripe key, an unclear answer before the confirm): no
@@ -2264,15 +2237,11 @@ func (e *Engine) chargeCard(ctx context.Context, inv domain.Invoice, hold domain
 		// later run can claim the invoice depends on what the charger did
 		// with its hold, so chargeNotMadeFor reads the invoice as stored.
 		if errors.Is(err, payment.ErrPaymentTransient) {
-			if nerr := e.chargeNotMadeFor(ctx, inv, "Stripe could not take the charge just then", err); nerr != nil {
-				errs = append(errs, nerr)
-			}
-			return charged, errs
+			return false, e.chargeNotMadeFor(ctx, inv, "Stripe could not take the charge just then", err)
 		}
 		// Everything else (Unknown PaymentError or non-Stripe
 		// error) escalates, so the sweep counts it.
-		errs = append(errs, fmt.Errorf("charge invoice %s: %w", inv.ID, err))
-		return charged, errs
+		return false, fmt.Errorf("charge invoice %s: %w", inv.ID, err)
 	}
 
 	if err := e.invoices.SetAutoChargePending(ctx, inv.TenantID, inv.ID, false); err != nil {
@@ -2281,9 +2250,8 @@ func (e *Engine) chargeCard(ctx context.Context, inv domain.Invoice, hold domain
 		// whose payment is pending.
 		slog.Warn("failed to clear auto_charge_pending", "invoice_id", inv.ID, "error", err)
 	}
-	charged++
 	slog.Info("auto-charge retry succeeded", "invoice_id", inv.ID)
-	return charged, errs
+	return true, nil
 }
 
 // TenantLocation exposes the tenant's billing timezone, the zone the engine's

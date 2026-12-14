@@ -37,6 +37,7 @@ original text.
 
 ### Fixed
 
+- **The run's log no longer says a usage invoice "was not charged" when its credit could not be applied:** no card is charged for one. It says the invoice was not paid, and that a later run tries again. Nothing to do. ([#2091](https://github.com/gethardcount/hardcount/pull/2091))
 - **A customer's margin and usage over a chosen window count a plan that ended in it,** in the API and the dashboard. Only the current plan was rated, against all the window's cost: on a move day, the quick start's ACME read −83.8%, not 61.9%. Two currencies' revenue is no longer added; `revenue_currencies` names them. ([#2086](https://github.com/gethardcount/hardcount/pull/2086))
 - **A month's last day is no longer billed on two plans** when a move and an end of the customer's plan crossed at midnight on the 1st. The move now answers 409 `concurrent_change`; sent again, it starts after the end. `hardcount-doctor` names past cases (`usage_billed_once_per_customer_meter_window`): give the customer that day's amount as credit with **Grant credit**. ([#2085](https://github.com/gethardcount/hardcount/pull/2085))
 - **A row you cannot click no longer shows a hand,** such as a meter in a customer's usage card that has only one price. Nor does the mode already chosen on the sidebar's Test/Live switch, or a disabled checkbox. ([#2083](https://github.com/gethardcount/hardcount/pull/2083))

@@ -156,9 +156,9 @@ func (f *failAfterCredits) GetInvoice(ctx context.Context, tenantID, id string) 
 
 // The collector hands the charge the hold its claim took (ADR-127: the charge
 // re-checks that exact token right before sending), and releases the hold on
-// every path that sends no charge — a settle that needed none, and a refresh
-// that failed after the credit apply — so the invoice does not wait for the
-// stale-hold sweep for nothing.
+// every path that sends no charge — a settle that needed none, a settle that
+// failed, and a refresh that failed after the credit apply — so the invoice
+// does not wait for the stale-hold sweep for nothing.
 func TestProcessAutoCharge_HoldTokenAndNoChargeReleases(t *testing.T) {
 	t.Run("the charge gets the claim's token", func(t *testing.T) {
 		inv := &mockInvoices{invoices: []domain.Invoice{{
@@ -190,6 +190,27 @@ func TestProcessAutoCharge_HoldTokenAndNoChargeReleases(t *testing.T) {
 		}
 		if inv.holdSet("inv_zero") {
 			t.Fatal("the hold is still set after a settle that sent no charge")
+		}
+	})
+
+	t.Run("nothing owed, the settle fails: the error returned, released, still queued", func(t *testing.T) {
+		blip := errors.New("db blip")
+		inv := &mockInvoices{markPaidErr: blip, invoices: []domain.Invoice{{
+			ID: "inv_zero", TenantID: "t1", CustomerID: "cus_1",
+			Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
+			AutoChargePending: true, AmountDueCents: 0,
+		}}}
+		engine := wireBaseTax(NewEngine(&mockSubs{cycleUpdated: make(map[string]bool)}, &mockUsage{}, &mockPricing{}, inv, nil, &mockSettings{}, &fakePaymentSetups{ready: true, stripeCustomerID: "cus_s"}, &countingCharger{}, billingTestClock()))
+		pending, _ := inv.ListAutoChargePending(context.Background(), walk.Key{}, 50)
+		settled, errs := collectEach(engine, postgres.WithLivemode(context.Background(), false), pending, nil)
+		if settled != 0 || len(errs) != 1 || !errors.Is(errs[0], blip) {
+			t.Fatalf("settled %d, errors %v; want 0 and the MarkPaid error", settled, errs)
+		}
+		if inv.holdSet("inv_zero") {
+			t.Fatal("the hold is still set after a settle that failed")
+		}
+		if !inv.invoices[0].AutoChargePending {
+			t.Fatal("the invoice left the queue; a later run must settle it")
 		}
 	})
 
