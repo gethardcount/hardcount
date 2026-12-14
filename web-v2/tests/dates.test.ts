@@ -5,7 +5,7 @@
 // `npm test` (Vitest).
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
-import { startOfDayInTZ, endOfDayInTZ, startOfNextDayInTZ, creditExpiryLabel, isBeforeCivilToday, formatInvoiceDate, formatCivilDate, usageFilterEndYMD, civilDateFrom, addCalendarMonthInTZ, cycleProgress } from '../src/lib/dates.ts'
+import { startOfDayInTZ, endOfDayInTZ, startOfNextDayInTZ, creditExpiryLabel, isBeforeCivilToday, formatInvoiceDate, formatCivilPeriod, usageFilterEndYMD, civilDateFrom, addCalendarMonthInTZ, cycleProgress } from '../src/lib/dates.ts'
 import type { EffectiveNow } from '../src/lib/effectiveNow.ts'
 import { setTenantTimezone } from '../src/lib/api.ts'
 
@@ -70,7 +70,25 @@ test('formatInvoiceDate falls back to the tenant zone when the invoice has none'
 test('a helper given no zone throws before the account zone is known, instead of guessing UTC', () => {
   assert.throws(() => creditExpiryLabel('2026-12-01T00:00:00.000Z'), /account time zone/)
   assert.throws(() => formatInvoiceDate('2027-07-10T18:30:00Z', ''), /account time zone/)
-  assert.throws(() => formatCivilDate('2026-12-01T00:00:00.000Z', undefined), /account time zone/)
+  assert.throws(() => formatCivilPeriod('2026-12-01T00:00:00.000Z', '2026-12-02T00:00:00.000Z', undefined), /account time zone/)
+})
+
+// The same cases as the backend's TestFormatInclusivePeriod give the same
+// strings: a period shows the day of its last millisecond.
+test('formatCivilPeriod shows the day before a midnight end, and any other end its own day', () => {
+  const start = '2026-05-31T18:30:00Z' // Jun 1 00:00 in Kolkata
+  const end = '2026-06-30T18:30:00Z' // Jul 1 00:00 in Kolkata
+  assert.equal(formatCivilPeriod(start, end, 'Asia/Kolkata'), 'Jun 1, 2026 – Jun 30, 2026')
+  // The same instants read in UTC.
+  assert.equal(formatCivilPeriod(start, end, 'UTC'), 'May 31, 2026 – Jun 30, 2026')
+  // A cancel at 14:00 on Jun 14 billed usage of Jun 14.
+  assert.equal(formatCivilPeriod(start, '2026-06-14T08:30:00Z', 'Asia/Kolkata'), 'Jun 1, 2026 – Jun 14, 2026')
+  // Started and ended the same day; and no period at all.
+  assert.equal(formatCivilPeriod('2026-06-01T03:30:00Z', '2026-06-01T12:30:00Z', 'Asia/Kolkata'), 'Jun 1, 2026 – Jun 1, 2026')
+  assert.equal(formatCivilPeriod(start, start, 'Asia/Kolkata'), '')
+  // Cairo's clock skips from 00:00 to 01:00 on Apr 24, 2026: a period ending
+  // at 01:00, that day's start, shows Apr 23.
+  assert.equal(formatCivilPeriod('2026-03-23T22:00:00Z', '2026-04-23T22:00:00Z', 'Africa/Cairo'), 'Mar 24, 2026 – Apr 23, 2026')
 })
 
 // Locks MANUAL_TEST FLOW I1 "drill-down covers a cancel invoice's last day":
@@ -211,15 +229,16 @@ test('cycleProgress: the day is the date it is, and the bar is the time passed',
 })
 
 // The days are dates in the account zone. New York's 14 March 2027 is 23
-// hours long, and 00:30 on the 20th is already Day 20. When the account moves
-// from New York to Kolkata, the open period keeps New York's midnights and
-// counts Dec 1 to Dec 31, as its label does; the next runs from New York's
+// hours long, and 00:30 on the 20th is already Day 20. When the account
+// moves from New York to Kolkata, the open period keeps New York's midnights
+// and counts Dec 1 to Jan 1 (New York's midnight is 10:30 on Jan 1 in
+// Kolkata), 32 days, as its label does; the next runs from New York's
 // midnight to Kolkata's, and 00:30 in Kolkata on its second date is Day 2.
 test('cycleProgress counts the dates in the account zone', () => {
   const ny = cycleProgress('2027-03-01T05:00:00.000Z', '2027-04-01T04:00:00.000Z', at('2027-03-20T04:30:00.000Z'), 'America/New_York')
   assert.equal(ny?.day, 20)
   assert.equal(ny?.totalDays, 31)
-  assert.equal(cycleProgress('2026-12-01T05:00:00.000Z', '2027-01-01T05:00:00.000Z', at('2026-12-15T00:00:00.000Z'), 'Asia/Kolkata')?.totalDays, 31)
+  assert.equal(cycleProgress('2026-12-01T05:00:00.000Z', '2027-01-01T05:00:00.000Z', at('2026-12-15T00:00:00.000Z'), 'Asia/Kolkata')?.totalDays, 32)
   const moved = cycleProgress('2027-01-01T05:00:00.000Z', '2027-01-31T18:30:00.000Z', at('2027-01-01T19:00:00.000Z'), 'Asia/Kolkata')
   assert.equal(moved?.day, 2)
   assert.equal(moved?.totalDays, 31)

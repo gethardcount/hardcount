@@ -57,11 +57,10 @@ func TestNextBillingPeriodEnd_TenantTZAnchored(t *testing.T) {
 	}
 }
 
-// TestFormatInclusivePeriod pins the inclusive last-day display (ADR-058
-// follow-up): the exclusive period_end is shown as the previous CALENDAR day in
-// the tenant TZ — NOT a 24h instant subtraction (which mis-lands across DST /
-// non-midnight ends), and tenant-TZ-anchored so an offset tenant and a UTC
-// tenant legitimately differ on the same instant.
+// TestFormatInclusivePeriod: a period shows its start's day and the day of its
+// last millisecond, in the zone given. An end at midnight shows the day before;
+// any other end shows its own day. The same instants read in another zone show
+// other days.
 func TestFormatInclusivePeriod(t *testing.T) {
 	ist := mustLoc(t, "Asia/Kolkata")
 	// Period [Jun 1 00:00 IST, Jul 1 00:00 IST) — stored end = 2026-06-30 18:30 UTC.
@@ -71,10 +70,9 @@ func TestFormatInclusivePeriod(t *testing.T) {
 	if got := FormatInclusivePeriod(start, end, ist); got != "Jun 1, 2026 – Jun 30, 2026" {
 		t.Errorf("IST inclusive period = %q, want \"Jun 1, 2026 – Jun 30, 2026\"", got)
 	}
-	// Same instants under a UTC tenant: start civil = May 31 18:30 (snap May 31),
-	// end civil = Jun 30 18:30 (snap Jun 30, minus one = Jun 29).
-	if got := FormatInclusivePeriod(start, end, time.UTC); got != "May 31, 2026 – Jun 29, 2026" {
-		t.Errorf("UTC inclusive period = %q, want \"May 31, 2026 – Jun 29, 2026\" (tenant-TZ-anchored divergence)", got)
+	// The same instants read in UTC: May 31 18:30 to Jun 30 18:30.
+	if got := FormatInclusivePeriod(start, end, time.UTC); got != "May 31, 2026 – Jun 30, 2026" {
+		t.Errorf("UTC inclusive period = %q, want \"May 31, 2026 – Jun 30, 2026\"", got)
 	}
 	// One-off / no-period invoice (start == end): omit entirely.
 	now := time.Date(2026, 6, 15, 9, 0, 0, 0, time.UTC)
@@ -87,10 +85,33 @@ func TestFormatInclusivePeriod(t *testing.T) {
 	if got := FormatInclusivePeriod(d1, d2, ist); got != "Jun 1, 2026 – Jun 1, 2026" {
 		t.Errorf("single-day period = %q, want \"Jun 1, 2026 – Jun 1, 2026\"", got)
 	}
-	// Sub-day stub (start != end but < 1 day) must clamp, never invert.
+	// A cancel at 14:00 on Jun 14 billed usage of Jun 14: the period shows it.
+	cancel := time.Date(2026, 6, 14, 14, 0, 0, 0, ist).UTC()
+	if got := FormatInclusivePeriod(start, cancel, ist); got != "Jun 1, 2026 – Jun 14, 2026" {
+		t.Errorf("period ended at 14:00 = %q, want \"Jun 1, 2026 – Jun 14, 2026\"", got)
+	}
+	// West of UTC, the last day is read in the zone too: Nov 30, not Dec 1.
+	ny := mustLoc(t, "America/New_York")
+	nov := time.Date(2026, 11, 1, 0, 0, 0, 0, ny).UTC()
+	dec := time.Date(2026, 12, 1, 0, 0, 0, 0, ny).UTC()
+	if got := FormatInclusivePeriod(nov, dec, ny); got != "Nov 1, 2026 – Nov 30, 2026" {
+		t.Errorf("New York period = %q, want \"Nov 1, 2026 – Nov 30, 2026\"", got)
+	}
+	// A period shorter than a millisecond still ends on its start's day.
+	if got := FormatInclusivePeriod(start, start.Add(500*time.Microsecond), ist); got != "Jun 1, 2026 – Jun 1, 2026" {
+		t.Errorf("sub-millisecond period = %q, want \"Jun 1, 2026 – Jun 1, 2026\"", got)
+	}
+	// Started and ended the same day.
 	s := time.Date(2026, 6, 1, 9, 0, 0, 0, ist).UTC()
 	e := time.Date(2026, 6, 1, 18, 0, 0, 0, ist).UTC()
 	if got := FormatInclusivePeriod(s, e, ist); got != "Jun 1, 2026 – Jun 1, 2026" {
-		t.Errorf("sub-day stub = %q, want clamped \"Jun 1, 2026 – Jun 1, 2026\" (no inversion)", got)
+		t.Errorf("same-day period = %q, want \"Jun 1, 2026 – Jun 1, 2026\"", got)
+	}
+	// Cairo's clock skips from 00:00 to 01:00 on Apr 24, 2026, so that day
+	// starts at 01:00: a period ending then shows Apr 23.
+	cairo := mustLoc(t, "Africa/Cairo")
+	dayStart := time.Date(2026, 4, 23, 22, 0, 0, 0, time.UTC)
+	if got := FormatInclusivePeriod(dayStart.AddDate(0, -1, 0), dayStart, cairo); got != "Mar 24, 2026 – Apr 23, 2026" {
+		t.Errorf("period ended at the start of Apr 24 in Cairo = %q, want \"Mar 24, 2026 – Apr 23, 2026\"", got)
 	}
 }

@@ -1407,9 +1407,9 @@ func (s *Service) decorateInvoice(ctx context.Context, inv domain.Invoice, f att
 // this is the single backend-authored value every render surface (PDF,
 // hosted, dashboard, list) shows, so the inclusive end can't drift across
 // runtimes. It is anchored in the invoice's OWN billing TZ (denormalized onto
-// the invoice at creation), not the live tenant TZ, so the inclusive last-day
-// step lands on the right civil date even after the tenant changes its
-// timezone; an invoice with none uses the tenant's, cached in tenantLoc.
+// the invoice at creation), not the live tenant TZ, so its days stay the same
+// after the tenant changes its timezone; an invoice with none uses the
+// tenant's, cached in tenantLoc.
 func (s *Service) periodDisplay(ctx context.Context, inv domain.Invoice, tenantLoc **time.Location) string {
 	return domain.FormatInclusivePeriod(inv.BillingPeriodStart, inv.BillingPeriodEnd, s.invoiceDisplayLocCached(ctx, inv, tenantLoc))
 }

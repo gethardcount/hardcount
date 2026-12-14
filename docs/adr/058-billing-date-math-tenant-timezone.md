@@ -1,6 +1,6 @@
 # ADR-058: Billing calendar date-math is anchored in the tenant timezone
 
-- Status: Accepted (amended 2026-12-06: one advance is left, to the first of the next month, see the [amendment](#amendment-2026-12-06-one-advance-left))
+- Status: Accepted (amended 2026-12-06: one advance is left, to the first of the next month, see the [amendment](#amendment-2026-12-06-one-advance-left); amended 2026-12-14: a period shows the day of its last millisecond, see the [amendment](#amendment-2026-12-14-a-period-shows-the-day-of-its-last-millisecond))
 - Date: 2026-06-09
 - Relates: ADR-042 (integer day-ratio proration), ADR-030 (simulated time / clock-pinned), the period-creation + proration paths
 
@@ -8,8 +8,11 @@
 
 **Since 2026-12-06** anniversary and yearly billing are removed, and one
 advance is left, to the first of the next month in the tenant timezone
-([amendment](#amendment-2026-12-06-one-advance-left)). The rest is kept as
-the record of what was decided.
+([amendment](#amendment-2026-12-06-one-advance-left)). **Since 2026-12-14**
+a period's last shown day is the day of its last millisecond, so one that
+ends partway through a day shows that day
+([amendment](#amendment-2026-12-14-a-period-shows-the-day-of-its-last-millisecond)).
+The rest is kept as the record of what was decided.
 
 All month and year billing advances are computed in the tenant timezone. That covers period boundaries, renewal dates and the full-cycle day count used to prorate. Before this ADR, `AddDate` ran on UTC or host-local times, so tenants outside UTC got boundaries a day or more off and small over- or undercharges on mid-cycle changes. The ADR also fixed a separate bug in calendar billing: an anchor on the 29th to 31st skipped February. The fix snaps to the 1st of the month before advancing. The original fix sent every advance through one helper, `domain.addIntervalIn`. Day-based adds such as trial end and due dates do not need the timezone, so they skip it, and with no tenant timezone configured the math uses UTC. ADR-055 (2026-06-18) overturned this ADR's claim that `Jan 31 + 1 month = Mar 3` was acceptable. Anniversary monthly and yearly subscriptions now store a `billing_anchor_day` and clamp a 29th to 31st (or Feb 29) anchor to the month's last day, then return to the anchor day in longer months. They still compute in the tenant timezone, but through `advanceAnchored`, so `addIntervalIn` now handles only calendar billing and rows with no stored anchor day. Invoices and the subscription period-range displays show the inclusive last covered day, derived at read time from the stored `[start, end)` boundary. Event dates such as Renews and Cancels stay on the exclusive boundary.
 
@@ -85,3 +88,33 @@ advance is left: `NextBillingPeriodEnd` takes the first of the period end's
 month in the tenant timezone and adds a month there. The rest of this ADR
 holds: the month is added in the zone, and the first is taken before the
 month is added, so January 31 does not skip February.
+
+## Amendment 2026-12-14: a period shows the day of its last millisecond
+
+The rule in [Follow-up: inclusive-last-day display
+convention](#follow-up-inclusive-last-day-display-convention-shipped) snaps
+a period's end to midnight in its zone, then steps back one day. A period
+that ended partway through a day showed one day short. A cancel's or plan
+move's final invoice ends at the request's instant, so a plan ended at 14:00
+on December 14 showed "Dec 1 – Dec 13", though the invoice billed usage of
+the 14th.
+
+A period now shows the day, in its zone, of its last millisecond. An end at
+midnight shows the day before, as it did; any other end shows its own day.
+Stepping back one millisecond, unlike 24 hours, is safe at a daylight-saving
+change: the instant before a day starts is always on the day before. The end
+is never shown before the start's day, and a period that starts and ends at
+the same instant shows no period. `domain.FormatInclusivePeriod` does this;
+`InclusiveDisplayEnd`, which only it called, is removed. The dashboard's
+`formatCivilPeriod`, `usageFilterEndYMD` and `cycleProgress`, in
+`web-v2/src/lib/dates.ts`, do the same. Both step back one millisecond, so
+they give the same day. `formatCivilDate`, which nothing called, is removed.
+
+No stored value changes. A PDF is rendered when it is read, so an issued
+final invoice downloaded again shows the end's own day.
+
+A period read in a zone other than the one whose midnights it was made on
+now shows the day it ends in that zone. When an account moves from New York
+to Kolkata, the open period ends at 10:30 on Jan 1 in Kolkata. It and its
+invoice show "Dec 1 – Jan 1", and the customer page's "Day N of M" counts 32
+days. The next period also starts on Jan 1.
