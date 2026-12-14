@@ -4943,9 +4943,9 @@ components:
           type: string
           description: |
             What the entry is for: the description you gave a grant or
-            adjustment, "Applied to invoice" and the invoice number on a
-            `usage` entry, or "Expired grant" and the grant's ID on an
-            `expiry` entry.
+            adjustment, "Applied to invoice" with the invoice number and the
+            period it pays for on a `usage` entry, or "Expired grant" and the
+            grant's ID on an `expiry` entry.
         invoice_id:
           type: string
           description: |
@@ -4976,7 +4976,9 @@ components:
         created_at:
           type: string
           format: date-time
-          description: When the entry was written.
+          description: |
+            When the entry was written; for an `expiry` entry, when the
+            credit expired.
         consumed_cents:
           type: integer
           format: int64
@@ -12631,7 +12633,7 @@ paths:
                     currency: USD
                     amount_cents: -5000
                     balance_after: 0
-                    description: Applied to invoice HC-000042
+                    description: Applied to invoice HC-000042 for Oct 1, 2026 – Oct 31, 2026
                     invoice_id: hc_inv_dbj84b2q3gpgqfoq5c40
                     metadata:
                       drained_blocks:

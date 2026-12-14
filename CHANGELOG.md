@@ -40,6 +40,7 @@ original text.
 
 ### Fixed
 
+- **The credit ledger no longer shows a balance below zero after a period's invoice is paid from credit bought after the period ended.** The entry that pays a period's invoice was dated at the period's end, before that credit; it is now dated when the close writes it, and names the period it pays for ("Applied to invoice HC-000042 for Oct 1, 2026 – Oct 31, 2026"). In the API, such an entry's `created_at` is when it was written; the invoice's `paid_at` stays the period's end. Entries written before the upgrade keep their dates. Nothing to do.
 - **The customer page's "Day N of M" counts the date it is in the account's time zone.** It read one day behind until midday, "Day 0" on a period's first morning. The bar fills with the time passed; it moved at midday and was full from the last day's noon. Nothing to do. ([#2093](https://github.com/gethardcount/hardcount/pull/2093))
 - **The run's log no longer says a usage invoice "was not charged" when its credit could not be applied:** no card is charged for one. It says the invoice was not paid, and that a later run tries again. Nothing to do. ([#2091](https://github.com/gethardcount/hardcount/pull/2091))
 - **A customer's margin and usage over a chosen window count a plan that ended in it,** in the API and the dashboard. Only the current plan was rated, against all the window's cost: on a move day, the quick start's ACME read −83.8%, not 61.9%. Two currencies' revenue is no longer added; `revenue_currencies` names them. ([#2086](https://github.com/gethardcount/hardcount/pull/2086))

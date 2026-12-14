@@ -19,6 +19,10 @@ Each customer's credit is a ledger: a list of entries, one for each change.
 | `expiry` | The unspent part of a block that passed its expiry date. | Hardcount |
 | `adjustment` | A correction, up or down. | You, or Hardcount when it takes back prepaid-commit credit |
 
+An entry is dated when it is written, and an `expiry` when the credit
+expired. So the `usage` entry that pays a period's invoice is dated when the
+period closes, just after the period ends, and its text names the period.
+
 The balance is kept per currency, and credit pays only invoices in its own
 currency. A customer with USD and EUR credit has two balances, which are
 never added together or converted.

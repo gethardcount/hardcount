@@ -333,9 +333,11 @@ func (s *Service) ApplyToInvoice(ctx context.Context, tenantID, customerID, invo
 	return s.ApplyToInvoiceAt(ctx, tenantID, customerID, invoiceID, invoiceAmountCents, time.Time{}, invoiceNumber...)
 }
 
-// ApplyToInvoiceAt is ApplyToInvoice with a time: `at` stamps the ledger
-// usage entry and the invoice's updated_at. Zero means clock.Now(ctx) at
-// the postgres layer.
+// ApplyToInvoiceAt is ApplyToInvoice with a time: `at` stamps the invoice's
+// updated_at, and is the instant an invoice that tests grant expiry when it
+// is collected tests it at. Zero means clock.Now(ctx) at the postgres layer.
+// The ledger's usage entry is dated when it is written, and names the
+// invoice and the period it pays for.
 func (s *Service) ApplyToInvoiceAt(ctx context.Context, tenantID, customerID, invoiceID string, invoiceAmountCents int64, at time.Time, invoiceNumber ...string) (int64, error) {
 	desc := fmt.Sprintf("Applied to invoice %s", invoiceID)
 	if len(invoiceNumber) > 0 && invoiceNumber[0] != "" {

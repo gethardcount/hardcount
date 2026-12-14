@@ -55,9 +55,9 @@ export interface CreditLedgerEntry {
   balance_after: number;
   /**
      * What the entry is for: the description you gave a grant or
-     * adjustment, "Applied to invoice" and the invoice number on a
-     * `usage` entry, or "Expired grant" and the grant's ID on an
-     * `expiry` entry.
+     * adjustment, "Applied to invoice" with the invoice number and the
+     * period it pays for on a `usage` entry, or "Expired grant" and the
+     * grant's ID on an `expiry` entry.
      */
   description: string;
   /**
@@ -85,7 +85,10 @@ export interface CreditLedgerEntry {
      * list does.
      */
   metadata?: CreditLedgerEntryMetadata;
-  /** When the entry was written. */
+  /**
+     * When the entry was written; for an `expiry` entry, when the
+     * credit expired.
+     */
   created_at: string;
   /**
      * For entries that add credit, how much of it is gone, in the
