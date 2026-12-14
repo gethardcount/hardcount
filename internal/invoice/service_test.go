@@ -1563,8 +1563,8 @@ func (r *instantSeeingRetrier) RetryTaxForInvoice(ctx context.Context, tenantID,
 // which is its own BillingTimezone, or the tenant's when it has none.
 //
 // The half-open period [May 2 00:00 IST, Jun 1 00:00 IST) reads
-// "May 2, 2026 – May 31, 2026" in Kolkata and "May 1, 2026 – May 30, 2026" in
-// New York, so a read that used the wrong zone fails too.
+// "May 2, 2026 – May 31, 2026" in Kolkata and "May 1, 2026 – May 31, 2026" in
+// New York, so a read in the other case's zone fails too.
 //
 // Mutation-verify: delete the BillingPeriodDisplay assignment in
 // decorateInvoice, and both reads return "" in every case.
@@ -1583,7 +1583,7 @@ func TestServiceReads_SetBillingPeriodDisplay(t *testing.T) {
 		wantDisplay string
 	}{
 		{"the invoice's own zone", "Asia/Kolkata", "Asia/Kolkata", "May 2, 2026 – May 31, 2026"},
-		{"the tenant's zone when the invoice has none", "", "America/New_York", "May 1, 2026 – May 30, 2026"},
+		{"the tenant's zone when the invoice has none", "", "America/New_York", "May 1, 2026 – May 31, 2026"},
 	}
 	for i, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

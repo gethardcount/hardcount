@@ -386,16 +386,15 @@ type Invoice struct {
 	CreditsAppliedCents int64         `json:"credits_applied_cents"`
 	BillingPeriodStart  time.Time     `json:"billing_period_start"`
 	BillingPeriodEnd    time.Time     `json:"billing_period_end"`
-	// BillingTimezone is the IANA timezone in which the period boundaries
-	// above fall on local midnight. It is copied from the subscription's
-	// snapshot (ADR-077) when the invoice is created, and it never changes
-	// after that. BillingPeriodDisplay is computed in this zone, not the live
-	// tenant timezone. So the step back to the inclusive last day lands on
-	// the right local date, even after a tenant changes its timezone. Manual
-	// invoices stamp the org zone at creation too. It is empty only on older
-	// rows: engine rows written before migration 0134, and manual rows
-	// written before manual invoices stamped it. The read path then falls
-	// back to the live tenant timezone.
+	// BillingTimezone is the IANA timezone the invoice's dates are shown in,
+	// normally the one whose midnights bound its period. It is copied from the
+	// subscription's snapshot (ADR-077) when the invoice is created, and it
+	// never changes after that. BillingPeriodDisplay is computed in this zone,
+	// not the live tenant timezone, so its days stay the same even after a
+	// tenant changes its timezone. Manual invoices stamp the org zone at
+	// creation too. It is empty only on older rows: engine rows written before
+	// migration 0134, and manual rows written before manual invoices stamped
+	// it. The read path then falls back to the live tenant timezone.
 	BillingTimezone string `json:"billing_timezone,omitempty"`
 	// BillToSnapshot and SupplierSnapshot are the buyer and seller details
 	// this invoice was issued with (ADR-109), written in the transaction that

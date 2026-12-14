@@ -61,36 +61,17 @@ func AddDaysIn(t time.Time, n int, loc *time.Location) time.Time {
 	return t.In(loc).AddDate(0, 0, n).UTC()
 }
 
-// InclusiveDisplayEnd converts a half-open period_end (the EXCLUSIVE boundary,
-// = the next period's start) into the last calendar day FULLY covered by the
-// period, in the tenant timezone `loc` — the industry-standard inclusive
-// display end ("Jun 1 – Jun 30", not the exclusive "Jun 1 – Jul 1"). Storage
-// stays half-open; this is render-only.
+// FormatInclusivePeriod renders a period [start, end) as "<start> – <last
+// day>" in loc. Every period the backend shows or writes comes from here. The
+// last day is the day of the period's last millisecond. An end at midnight is
+// the next period's start, so it shows the day before ("Jun 1 – Jun 30", not
+// "Jun 1 – Jul 1"). Any other end, such as a cancel at 14:00, shows its own
+// day, whose usage the period billed. The dashboard's twin, formatCivilPeriod
+// in web-v2/src/lib/dates.ts, also steps back one millisecond, so both give
+// the same days.
 //
-// It snaps the exclusive end to civil midnight in `loc`, then steps back ONE
-// CALENDAR day. The calendar step (not a 24h instant subtraction) is essential:
-// 24h-before an instant at a DST boundary, or a non-midnight end, lands on the
-// wrong civil date — the same off-by-one class as ADR-058. loc=nil → UTC.
-// Returns a loc-located civil-midnight time; format it with loc-reading layouts
-// (e.g. "Jan 2, 2006") — never via UTC fields.
-func InclusiveDisplayEnd(periodEnd time.Time, loc *time.Location) time.Time {
-	if loc == nil {
-		loc = time.UTC
-	}
-	local := periodEnd.In(loc)
-	midnight := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
-	return midnight.AddDate(0, 0, -1)
-}
-
-// FormatInclusivePeriod renders the human period string
-// "<start> – <inclusiveEnd>" using inclusive display dates in loc — the single
-// backend-authored value every render surface (PDF, hosted, dashboard, list)
-// shows verbatim, so the period cannot drift across the Go and TS runtimes (and
-// the subtle ADR-058 civil-day math lives in exactly one place). Both ends are
-// rendered date-only in the tenant timezone. Returns "" when start == end (a
-// one-off / no-period invoice — Stripe/Chargebee/Lago all omit the period
-// there) so callers show no period row. Clamps the inclusive end to >= the
-// start's civil day so a sub-day stub never renders an inverted range.
+// It returns "" when start equals end (an invoice with no period), and never
+// shows the end before the start's day. loc=nil means UTC.
 func FormatInclusivePeriod(start, end time.Time, loc *time.Location) string {
 	if loc == nil {
 		loc = time.UTC
@@ -98,14 +79,12 @@ func FormatInclusivePeriod(start, end time.Time, loc *time.Location) string {
 	if start.Equal(end) {
 		return ""
 	}
-	startLocal := start.In(loc)
-	startCivil := time.Date(startLocal.Year(), startLocal.Month(), startLocal.Day(), 0, 0, 0, 0, loc)
-	inc := InclusiveDisplayEnd(end, loc)
-	if inc.Before(startCivil) {
-		inc = startCivil
+	last := end.Add(-time.Millisecond)
+	if last.Before(start) {
+		last = start
 	}
 	const layout = "Jan 2, 2006"
-	return startCivil.Format(layout) + " – " + inc.Format(layout) //tz:ok — both values constructed IN loc above (time.Date(..., loc)); the zone is applied at construction, not at render
+	return start.In(loc).Format(layout) + " – " + last.In(loc).Format(layout)
 }
 
 // NextBillingPeriodEnd returns the end of the period a close opens at
