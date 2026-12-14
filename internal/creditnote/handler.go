@@ -100,13 +100,17 @@ func (h *Handler) Routes() chi.Router {
 	return r
 }
 
-// CreateRequest is CreateInput plus the ADR-080 commit-relief block. The
-// two shapes are mutually exclusive: commit_relief refunds a top-up's unused
-// credit (its line is built by the server); stripe_refund_id records a refund
-// made in Stripe.
+// CreateRequest is CreateInput plus the ADR-080 commit-relief block and the
+// ignored auto_issue. The two shapes are mutually exclusive: commit_relief
+// refunds a top-up's unused credit (its line is built by the server);
+// stripe_refund_id records a refund made in Stripe.
 type CreateRequest struct {
 	CreateInput
 	CommitRelief *CommitReliefInput `json:"commit_relief,omitempty"`
+	// AutoIssue is decoded and never used, so DecodeStrict does not refuse
+	// a client that still sends auto_issue. The API no longer lists it:
+	// every credit note is issued when it is made.
+	AutoIssue *bool `json:"auto_issue,omitempty"`
 }
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {

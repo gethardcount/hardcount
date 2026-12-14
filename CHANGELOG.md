@@ -37,6 +37,7 @@ original text.
 
 - **Breaking for API callers: `next_billing_at` leaves the subscription API, the `subscription.created` and `subscription.canceled` payloads, the subscriptions CSV export and the list's `sort` keys; `current_billing_period_end`, already in each, is the same instant.** Sort with `sort=current_billing_period_end`; `sort=next_billing_at` is a `422`. ([#2082](https://github.com/gethardcount/hardcount/pull/2082))
 - **Breaking for API callers: a draft credit note in the API.** None has existed since v0.13.0 (migration 00281), which made every note issued when it is made. `GET /v1/credit-notes/stats` no longer returns `draft_count`, `status=draft` on `GET /v1/credit-notes` answers `422`, and a credit note's `status` is `issued` or `voided`. ([#2076](https://github.com/gethardcount/hardcount/pull/2076))
+- **`POST /v1/credit-notes` no longer lists `auto_issue`, and ignores it when sent.** Every credit note is issued when it is made, so the field had no use. `auto_issue: false` no longer answers `422`; the note is issued as with `true`. Nothing to do. ([#2105](https://github.com/gethardcount/hardcount/pull/2105))
 
 ### Fixed
 

@@ -17,7 +17,6 @@ const body: CreditNoteBody = {
   invoice_id: 'hc_inv_test',
   reason: 'Refunded in Stripe',
   refund_amount_cents: 1000,
-  auto_issue: true,
   stripe_refund_id: 're_test',
   lines: [{ description: 'Refund made in Stripe (re_test)', quantity: 1, unit_amount_cents: 1000 }],
 }

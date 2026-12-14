@@ -101,7 +101,7 @@ func linkRefund(r *usageCancelRig, refundID string, cents int64) {
 // records refundID, a refund made in Stripe (linkRefund wires it).
 func linkedCreditNote(ctx context.Context, cn *creditnote.Service, tenantID, invoiceID, refundID string, cents int64) (string, error) {
 	note, err := cn.Create(ctx, tenantID, creditnote.CreateInput{
-		InvoiceID: invoiceID, Reason: "goodwill", AutoIssue: true, RefundAmountCents: cents, StripeRefundID: refundID,
+		InvoiceID: invoiceID, Reason: "goodwill", RefundAmountCents: cents, StripeRefundID: refundID,
 		Lines: []creditnote.CreditLineInput{{Description: "goodwill", Quantity: 1, UnitAmountCents: cents}},
 	})
 	return note.ID, err

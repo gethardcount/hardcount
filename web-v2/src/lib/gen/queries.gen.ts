@@ -3088,7 +3088,7 @@ export const getCreateCreditNoteUrl = () => {
  * Creates and issues a credit note on a `paid` invoice. A credit note
  * records money given back after payment. There are two shapes.
  *
- * A refund made in Stripe. Send `stripe_refund_id`, `auto_issue` true,
+ * A refund made in Stripe. Send `stripe_refund_id`,
  * `refund_amount_cents` (that refund's amount) and `lines`; their
  * amounts include tax, and the note's tax is its share of the
  * invoice's tax. Any rest of the lines' total goes in

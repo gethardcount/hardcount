@@ -639,8 +639,10 @@ func TestE2E_StripeRefund_OverCreditedIsFlaggedAndDismissed(t *testing.T) {
 	f.mu.Lock()
 	f.stripeRefunds["re_over_first"] = refundJSON("re_over_first", pi, 1000, "succeeded", nil)
 	f.mu.Unlock()
+	// Sends auto_issue, which the API no longer lists, to check that the
+	// create still accepts it from older clients, false included.
 	f.call("POST", "/v1/credit-notes", map[string]any{
-		"invoice_id": invID, "reason": "goodwill", "auto_issue": true, "stripe_refund_id": "re_over_first",
+		"invoice_id": invID, "reason": "goodwill", "auto_issue": false, "stripe_refund_id": "re_over_first",
 		"refund_amount_cents": 1000, "out_of_band_amount_cents": 4000,
 		"lines": []map[string]any{{"description": "Goodwill", "quantity": 1, "unit_amount_cents": 5000}},
 	}).want(t, 201, "linked note")
@@ -946,7 +948,7 @@ func TestE2E_StripeRefund_LinkRacesFirstSighting(t *testing.T) {
 	}
 	f.mu.Unlock()
 	r := f.call("POST", "/v1/credit-notes", map[string]any{
-		"invoice_id": invID, "reason": "Refund made in Stripe", "auto_issue": true,
+		"invoice_id": invID, "reason": "Refund made in Stripe",
 		"refund_amount_cents": 3000, "stripe_refund_id": "re_race_link",
 		"lines": []map[string]any{{"description": "Refund made in Stripe", "quantity": 1, "unit_amount_cents": 3000}},
 	})
@@ -1058,16 +1060,10 @@ func TestE2E_StripeRefund_SeenLateThenLinked(t *testing.T) {
 	f.mu.Unlock()
 	link := func(refundID string, amount int64) flowResp {
 		return f.call("POST", "/v1/credit-notes", map[string]any{
-			"invoice_id": invID, "reason": "Refund made in Stripe", "auto_issue": true,
+			"invoice_id": invID, "reason": "Refund made in Stripe",
 			"refund_amount_cents": amount, "stripe_refund_id": refundID,
 			"lines": []map[string]any{{"description": "Refund made in Stripe", "quantity": 1, "unit_amount_cents": amount}},
 		})
-	}
-	if r := f.call("POST", "/v1/credit-notes", map[string]any{
-		"invoice_id": invID, "reason": "Refund made in Stripe", "refund_amount_cents": 4000, "stripe_refund_id": "re_late",
-		"lines": []map[string]any{{"description": "Refund made in Stripe", "quantity": 1, "unit_amount_cents": 4000}},
-	}); r.status != 422 {
-		t.Errorf("linking a refund to a draft answered %d (%s), want 422: the note must be issued at once", r.status, r.raw)
 	}
 	cn := link("re_late", 4000).want(t, 201, "link the late refund").body
 	if flowStr(cn, "status") != "issued" || flowStr(cn, "stripe_refund_id") != "re_late" || flowStr(cn, "refund_status") != "succeeded" ||

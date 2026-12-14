@@ -120,7 +120,6 @@ The same steps through the API follow. Act on a `needs_review` refund by its
    {
      "invoice_id": "inv_…",
      "reason": "Refund made in Stripe",
-     "auto_issue": true,
      "refund_amount_cents": 4000,
      "stripe_refund_id": "re_…",
      "lines": [{"description": "Refund made in Stripe", "quantity": 1, "unit_amount_cents": 4000}]
