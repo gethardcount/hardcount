@@ -171,15 +171,6 @@ func RenderPDF(
 	}
 	d.DrawParties(pdfdoc.Details{Title: "CREDIT NOTE DETAILS", ValueX: 100, Rows: rows}, buyer)
 
-	// ── Line items table ──
-	colX := []float64{pdfdoc.Margin, pdfdoc.Margin + 240, pdfdoc.Margin + 320, pdfdoc.Margin + 400}
-	colEnd := pdfdoc.Margin + pdfdoc.ContentW
-	// A description wraps inside its column, which stops a gap short of
-	// the Qty column, and is never cut (#1228). Each extra line adds
-	// descLineH to its row. Same as the invoice PDF.
-	descW := colX[1] - colX[0] - 8
-	const descLineH = 12.0
-
 	// ── Reason block ──
 	// Credit notes carry a mandatory reason on every jurisdiction's compliance
 	// checklist (EU VAT Implementing Regulation Art. 226(a), India CGST Rule
@@ -203,60 +194,24 @@ func RenderPDF(
 		d.Y += 6
 	}
 
-	// descLines is a line's description as it prints.
-	descLines := func(item domain.CreditNoteLineItem) []string {
-		d.SetFont(false, 9)
-		return d.Wrap(item.Description, descW)
-	}
-	// rowHeight is the height a row of n description lines needs on one
-	// page. A row taller than a continued page holds under its table
-	// header cannot stay on one page, so it needs only its first line's
-	// room: it starts where it is and breaks between its lines.
-	rowHeight := func(n int) float64 {
-		h := 18 + float64(n-1)*descLineH
-		if h > pdfdoc.BottomLimit-(pdfdoc.Margin+20+22) {
-			return 18
+	// ── Line items table ──
+	tableRows := make([]pdfdoc.Row, len(lineItems))
+	for i, item := range lineItems {
+		tableRows[i] = pdfdoc.Row{
+			Description: item.Description,
+			Qty:         pdfdoc.FormatNumber(item.Quantity),
+			UnitPrice:   pdfdoc.FormatCents(symbol, item.UnitAmountCents),
+			Amount:      pdfdoc.FormatCents(symbol, item.AmountCents),
 		}
-		return h
 	}
-
-	// Header row, kept with the first line item.
-	firstRow := 18.0
-	if len(lineItems) > 0 {
-		firstRow = rowHeight(len(descLines(lineItems[0])))
-	}
-	d.Need(22+firstRow, false)
-	d.TableHeader()
-
-	for _, item := range lineItems {
-		lines := descLines(item)
-		d.Need(rowHeight(len(lines)), true)
-		d.SetFont(false, 9)
-		d.SetColor(40, 40, 40)
-		d.Text(colX[0], d.Y, lines[0])
-		d.RightAlign(colX[1], d.Y, colX[2]-colX[1], pdfdoc.FormatNumber(item.Quantity))
-		d.RightAlign(colX[2], d.Y, colX[3]-colX[2], pdfdoc.FormatCents(symbol, item.UnitAmountCents))
-		d.RightAlign(colX[3], d.Y, colEnd-colX[3], pdfdoc.FormatCents(symbol, item.AmountCents))
-		for _, line := range lines[1:] {
-			// Only a row taller than a page reaches the foot of one here.
-			if d.Y+descLineH+18 > pdfdoc.BottomLimit {
-				d.NewPage(true)
-				d.SetFont(false, 9)
-				d.SetColor(40, 40, 40)
-			} else {
-				d.Y += descLineH
-			}
-			d.Text(colX[0], d.Y, line)
-		}
-		d.Y += 18
-	}
+	d.DrawLineTable(tableRows)
 
 	// ── Totals ──
 	// Amounts right-align with the Amount column. A label stops totalsGap
 	// short of its amount and wraps onto more lines when longer, so no
 	// amount runs into its label however large (#1178).
 	totalsX := 340.0
-	totalsEnd := colEnd
+	totalsEnd := pdfdoc.Margin + pdfdoc.ContentW
 	const totalsGap = 12.0
 
 	totalsRow := func(label string, amount string, bold bool, labelR, labelG, labelB, valR, valG, valB uint8) {

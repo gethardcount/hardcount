@@ -336,79 +336,32 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 	d.DrawParties(pdfdoc.Details{Title: "INVOICE DETAILS", ValueX: 70, Rows: rows}, buyer)
 
 	// ── Line items table ──
-	colX := []float64{pdfdoc.Margin, pdfdoc.Margin + 240, pdfdoc.Margin + 320, pdfdoc.Margin + 400}
-	colEnd := pdfdoc.Margin + pdfdoc.ContentW
-	// A description wraps inside its column, which stops a gap short of
-	// the Qty column, and is never cut (#1228). Each extra line adds
-	// descLineH to its row.
-	descW := colX[1] - colX[0] - 8
-	const descLineH = 12.0
-
-	// descLines is a line item's description as it prints.
-	descLines := func(item domain.InvoiceLineItem) []string {
-		d.SetFont(false, 9)
-		return d.Wrap(item.Description, descW)
-	}
-	// rowHeight is the height a row of n description lines needs on one
-	// page. A row taller than a continued page holds under its table
-	// header cannot stay on one page, so it needs only its first line's
-	// room: it starts where it is and breaks between its lines.
-	rowHeight := func(n int) float64 {
-		h := 18 + float64(n-1)*descLineH
-		if h > pdfdoc.BottomLimit-(pdfdoc.Margin+20+22) {
-			return 18
-		}
-		return h
-	}
-
-	// Header row, kept with the first line item.
-	firstRow := 18.0
-	if len(lineItems) > 0 {
-		firstRow = rowHeight(len(descLines(lineItems[0])))
-	}
-	d.Need(22+firstRow, false)
-	d.TableHeader()
-
-	// Line items
-	for _, item := range lineItems {
-		lines := descLines(item)
-		d.Need(rowHeight(len(lines)), true)
-		d.SetFont(false, 9)
-		d.SetColor(40, 40, 40)
-		d.Text(colX[0], d.Y, lines[0])
-		d.RightAlign(colX[1], d.Y, colX[2]-colX[1], formatQuantity(item))
-		// Token lines quote per 1M on every provider rate card — mirror the
-		// dashboard's convention (domain.MeterUnitDisplayScale) so the PDF,
-		// the hosted page, and the operator UI all read the same number.
+	tableRows := make([]pdfdoc.Row, len(lineItems))
+	for i, item := range lineItems {
+		// Token lines quote per 1M on every provider rate card, as the
+		// dashboard does (domain.MeterUnitDisplayScale), so the PDF, the
+		// hosted page and the operator UI read the same number.
 		unitPrice := formatRate(item.DisplayUnitAmountDecimal())
 		if shift, per := domain.MeterUnitDisplayScale(item.MeterUnit); shift > 0 {
-			// Compact label ("/ 1M", not "/ 1M tokens"): the unit word is
-			// already in the description, and the full form overflows the
-			// unit-price column into Qty on wide rows (seen on render).
+			// "/ 1M", not "/ 1M tokens": the unit word is in the description,
+			// and the long form runs out of the column into Qty.
 			unitPrice = formatRate(item.DisplayUnitAmountDecimal().Shift(shift)) + " / " + strings.Fields(per)[0]
 		}
-		d.RightAlign(colX[2], d.Y, colX[3]-colX[2], unitPrice)
-		d.RightAlign(colX[3], d.Y, colEnd-colX[3], formatCents(item.AmountCents))
-		for _, line := range lines[1:] {
-			// Only a row taller than a page reaches the foot of one here.
-			if d.Y+descLineH+18 > pdfdoc.BottomLimit {
-				d.NewPage(true)
-				d.SetFont(false, 9)
-				d.SetColor(40, 40, 40)
-			} else {
-				d.Y += descLineH
-			}
-			d.Text(colX[0], d.Y, line)
+		tableRows[i] = pdfdoc.Row{
+			Description: item.Description,
+			Qty:         formatQuantity(item),
+			UnitPrice:   unitPrice,
+			Amount:      formatCents(item.AmountCents),
 		}
-		d.Y += 18
 	}
+	d.DrawLineTable(tableRows)
 
 	// ── Totals ──
 	// Amounts right-align with the Amount column. A label starts at x and
 	// stops totalsGap short of its amount, wrapping onto more lines when
 	// longer, so no amount runs into its label however large (#1178).
 	totalsX := 340.0
-	totalsEnd := colEnd
+	totalsEnd := pdfdoc.Margin + pdfdoc.ContentW
 	const totalsGap = 12.0
 
 	// totalsLine draws one row of the totals block in the given font and

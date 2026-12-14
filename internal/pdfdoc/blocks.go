@@ -148,3 +148,64 @@ func (d *Doc) DrawParties(det Details, b BillTo) {
 
 	d.Y = max(d.Y, by) + 16
 }
+
+// Row is one line of the line table as it prints.
+type Row struct {
+	Description, Qty, UnitPrice, Amount string
+}
+
+// DrawLineTable draws the table's header and rows. The header stays with
+// the first row, and every page that carries more rows repeats it. A
+// description wraps inside its column, a gap short of Qty, and is never
+// cut (#1228).
+func (d *Doc) DrawLineTable(rows []Row) {
+	const (
+		rowH      = 18.0 // a row with a one-line description
+		descLineH = 12.0 // each further description line
+	)
+	descLines := func(r Row) []string {
+		d.SetFont(false, 9)
+		return d.Wrap(r.Description, colX[1]-colX[0]-8)
+	}
+	// rowHeight is the height a row of n description lines needs on one
+	// page. A row taller than a continued page holds under its table
+	// header cannot stay on one page, so it needs only its first line's
+	// room: it starts where it is and breaks between its lines.
+	rowHeight := func(n int) float64 {
+		h := rowH + float64(n-1)*descLineH
+		if h > bottomLimit-(Margin+20+tableHeaderH) {
+			return rowH
+		}
+		return h
+	}
+
+	first := rowH
+	if len(rows) > 0 {
+		first = rowHeight(len(descLines(rows[0])))
+	}
+	d.Need(tableHeaderH+first, false)
+	d.tableHeader()
+
+	for _, r := range rows {
+		lines := descLines(r)
+		d.Need(rowHeight(len(lines)), true)
+		d.SetFont(false, 9)
+		d.SetColor(40, 40, 40)
+		d.Text(colX[0], d.Y, lines[0])
+		d.RightAlign(colX[1], d.Y, colX[2]-colX[1], r.Qty)
+		d.RightAlign(colX[2], d.Y, colX[3]-colX[2], r.UnitPrice)
+		d.RightAlign(colX[3], d.Y, Margin+ContentW-colX[3], r.Amount)
+		for _, line := range lines[1:] {
+			// Only a row taller than a page reaches the foot of one here.
+			if d.Y+descLineH+rowH > bottomLimit {
+				d.NewPage(true)
+				d.SetFont(false, 9)
+				d.SetColor(40, 40, 40)
+			} else {
+				d.Y += descLineH
+			}
+			d.Text(colX[0], d.Y, line)
+		}
+		d.Y += rowH
+	}
+}

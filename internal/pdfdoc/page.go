@@ -16,11 +16,13 @@ const (
 	PageH       = 841.89
 	Margin      = 40.0
 	ContentW    = PageW - Margin*2
-	BottomLimit = PageH - 44 // content stops here; the page number sits below
+	bottomLimit = PageH - 44 // content stops here; the page number sits below
 )
 
-// The line table's columns.
+// The line table: where its four columns start, and its header row's height.
 var colX = [4]float64{Margin, Margin + 240, Margin + 320, Margin + 400}
+
+const tableHeaderH = 22.0
 
 // Doc is a PDF being drawn top to bottom. Y is where the next line goes, in
 // points from the top of the page. Text never runs into the band at the foot
@@ -128,7 +130,7 @@ func (d *Doc) NewPage(withTableHeader bool) {
 	d.Y = Margin + 20
 	d.pageTop = d.Y
 	if withTableHeader {
-		d.TableHeader()
+		d.tableHeader()
 	}
 }
 
@@ -136,7 +138,7 @@ func (d *Doc) NewPage(withTableHeader bool) {
 // this one. At the top of a page it does nothing: a block taller than a
 // whole page then flows on from there.
 func (d *Doc) Need(h float64, withTableHeader bool) {
-	if d.measuring || d.Y+h <= BottomLimit || d.Y <= d.pageTop {
+	if d.measuring || d.Y+h <= bottomLimit || d.Y <= d.pageTop {
 		return
 	}
 	d.NewPage(withTableHeader)
@@ -176,8 +178,8 @@ func (d *Doc) Finish() ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// TableHeader draws the line table's header row and moves Y below it.
-func (d *Doc) TableHeader() {
+// tableHeader draws the line table's header row and moves Y below it.
+func (d *Doc) tableHeader() {
 	d.SetFont(true, 9)
 	d.SetColor(80, 80, 80)
 	d.pdf.SetFillColor(245, 245, 245)
@@ -186,5 +188,5 @@ func (d *Doc) TableHeader() {
 	d.RightAlign(colX[1], d.Y, colX[2]-colX[1], "Qty")
 	d.RightAlign(colX[2], d.Y, colX[3]-colX[2], "Unit Price")
 	d.RightAlign(colX[3], d.Y, Margin+ContentW-colX[3], "Amount")
-	d.Y += 22
+	d.Y += tableHeaderH
 }
