@@ -78,7 +78,7 @@ func newMeteredFixture(t *testing.T, name string) *meteredFixture {
 		invAdapter,
 		nil, settingsStore, testPaymentSetupsNoPM{}, testChargerSentinel{}, nil,
 	)
-	engine.SetIntervalReader(subStore)
+	engine.SetCoverageReader(subStore)
 	// Production wires a tax resolver; engine fails loudly without
 	// one (no silent zero-tax fallback). NoneProvider is the
 	// minimal wiring for tests that don't exercise tax behavior.

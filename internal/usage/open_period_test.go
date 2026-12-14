@@ -34,8 +34,8 @@ func everyEvent(ids ...string) PriceSet {
 
 // whole is a period [start, end) whose plan, pln, bills all of it and
 // prices every event of meters.
-func whole(start, end time.Time, floor *time.Time, meters ...string) OpenPeriod {
-	return OpenPeriod{Start: start, End: end, Floor: floor, PlanID: "pln", Prices: everyEvent(meters...), From: start, To: end}
+func whole(start, end time.Time, billedFrom *time.Time, meters ...string) OpenPeriod {
+	return OpenPeriod{Start: start, End: end, BilledFrom: billedFrom, PlanID: "pln", Prices: everyEvent(meters...), From: start, To: end}
 }
 
 // TestClassify is the rule, one case per branch.
@@ -44,15 +44,15 @@ func TestClassify(t *testing.T) {
 	may := whole(opMay, opJun, opAt(opApr.AddDate(0, -1, 0)), "m")
 	// Started Apr 15: its first period, Apr 15 to May 1, was invoiced.
 	midApril := may
-	midApril.Floor = opAt(opApr.AddDate(0, 0, 14))
+	midApril.BilledFrom = opAt(opApr.AddDate(0, 0, 14))
 	// Started at 11:00 on May 1, with the row an earlier release wrote from
 	// midnight, which the close bills from.
 	firstDay := whole(opMay, opJun, opAt(opMay), "m")
 	// Started at 11:00 on May 1: its row, and so its window, starts then.
 	startedAt11 := whole(opMay, opJun, opAt(opMay.Add(11*time.Hour)), "m")
 	startedAt11.From = opMay.Add(11 * time.Hour)
-	noFloor := may
-	noFloor.Floor = nil
+	noBilledFrom := may
+	noBilledFrom.BilledFrom = nil
 	// m is priced for model a only, now and from the period end on.
 	modelA := PriceSet{ByMeter: map[string][]map[string]string{"m": {{"model": "a"}}}}
 	labelled := may
@@ -91,7 +91,7 @@ func TestClassify(t *testing.T) {
 		{"before the subscription started", opApr.AddDate(0, -2, 0), "m", nil, &may, Outside},
 		{"before a mid-month start", opApr.AddDate(0, 0, 3), "m", nil, &midApril, Outside},
 		{"after a mid-month start, invoiced", opApr.AddDate(0, 0, 20), "m", nil, &midApril, AfterClose},
-		{"no floor known", opApr.AddDate(0, 0, 20), "m", nil, &noFloor, Outside},
+		{"billed-from not known", opApr.AddDate(0, 0, 20), "m", nil, &noBilledFrom, Outside},
 		{"grace: next period", opJun.Add(10 * time.Minute), "m", nil, &may, Later},
 		{"first day, a row from midnight", opMay.Add(9 * time.Hour), "m", nil, &firstDay, InOpen},
 		{"no subscription", opApr.AddDate(0, 0, 20), "m", nil, nil, Outside},
@@ -225,7 +225,7 @@ func TestTakes(t *testing.T) {
 }
 
 // TestOpenPeriodOf builds the period from a subscription: its period, plan,
-// prices, window and floor. A canceled subscription has none.
+// prices, window and BilledFrom. A canceled subscription has none.
 func TestOpenPeriodOf(t *testing.T) {
 	sub := domain.Subscription{
 		Status: domain.SubscriptionActive, StartedAt: opAt(opApr), CurrentBillingPeriodStart: opAt(opMay), CurrentBillingPeriodEnd: opAt(opJun),
@@ -234,7 +234,7 @@ func TestOpenPeriodOf(t *testing.T) {
 	d10 := opMay.AddDate(0, 0, 9)
 	p, ok := OpenPeriodOf(sub, d10, opJun, everyEvent("m"), opAt(opApr))
 	if !ok || !p.Start.Equal(opMay) || !p.End.Equal(opJun) || p.PlanID != "pA" || p.Prices.ByMeter["m"] == nil ||
-		!p.From.Equal(d10) || !p.To.Equal(opJun) || p.Floor == nil || !p.Floor.Equal(opApr) {
+		!p.From.Equal(d10) || !p.To.Equal(opJun) || p.BilledFrom == nil || !p.BilledFrom.Equal(opApr) {
 		t.Errorf("OpenPeriodOf = %+v, %v", p, ok)
 	}
 	canceled := sub

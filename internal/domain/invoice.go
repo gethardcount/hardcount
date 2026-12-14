@@ -44,8 +44,8 @@ const (
 	// issued for a plan's base fee billed in advance. Nothing issues one now;
 	// the stored ones keep it.
 	BillingReasonSubscriptionCreate InvoiceBillingReason = "subscription_create"
-	// BillingReasonSubscriptionCancel is the final partial-period invoice
-	// emitted at a mid-period immediate cancel. It covers the usage from
+	// BillingReasonSubscriptionCancel is the final invoice of a plan that
+	// ends or moves mid-period. It covers the usage from
 	// current_period_start to canceled_at.
 	// It is distinct from subscription_cycle, so reporting and the dashboard
 	// can label it as a true-up at cancel, not a normal cycle close.

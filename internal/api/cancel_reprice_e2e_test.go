@@ -15,9 +15,9 @@ import (
 
 // changingIntervals reads a subscription's coverage from the store, and
 // first runs change, while change is set. A cancel reads it when it is
-// planned.
+// priced.
 type changingIntervals struct {
-	billing.IntervalSnapshotter
+	billing.CoverageReader
 	mu sync.Mutex
 	// change runs inside each read with the call's context; nil runs
 	// nothing.
@@ -31,7 +31,7 @@ func (c *changingIntervals) Coverage(ctx context.Context, tenantID, subscription
 	if change != nil {
 		change(ctx)
 	}
-	return c.IntervalSnapshotter.Coverage(ctx, tenantID, subscriptionID)
+	return c.CoverageReader.Coverage(ctx, tenantID, subscriptionID)
 }
 
 func (c *changingIntervals) set(change func(ctx context.Context)) {
@@ -42,9 +42,9 @@ func (c *changingIntervals) set(change func(ctx context.Context)) {
 
 // TestCancel_PeriodClosedWhilePriced_Answers409: an immediate cancel through
 // the API (DELETE /v1/customers/{id}/plan) whose period the billing run
-// closes while the cancel is planned (ADR-139). The cancel's
+// closes while the cancel is priced (ADR-139). The cancel's
 // compare-and-set finds the period moved and writes nothing; its second
-// attempt finds a period that starts after the cancel instant and plans
+// attempt finds a period that starts after the cancel instant and prices
 // nothing. The cancel answers 409 concurrent_change: the subscription is not
 // canceled, and the cancel wrote no invoice, credit note,
 // subscription.canceled or cancel audit row. The same request, sent later,
@@ -58,8 +58,8 @@ func TestCancel_PeriodClosedWhilePriced_Answers409(t *testing.T) {
 	path := "/v1/customers/" + r.custID + "/plan"
 	r.ingest(lagP0.AddDate(0, 0, 3), 150)
 
-	reads := &changingIntervals{IntervalSnapshotter: r.srv.subStore}
-	r.srv.BillingEngine.SetIntervalReader(reads)
+	reads := &changingIntervals{CoverageReader: r.srv.subStore}
+	r.srv.BillingEngine.SetCoverageReader(reads)
 	var moveErrs []error
 	priced, moving := 0, false
 	reads.set(func(ctx context.Context) {
@@ -90,7 +90,7 @@ func TestCancel_PeriodClosedWhilePriced_Answers409(t *testing.T) {
 		t.Fatalf("cancel whose period was closed while it was priced: %d %s, want 409 concurrent_change from the handler", code, raw)
 	}
 	if priced == 0 {
-		t.Fatal("the cancel read no billing intervals, so the billing run never ran while it was planned")
+		t.Fatal("the cancel read no billing intervals, so the billing run never ran while it was priced")
 	}
 	if s := r.sub(); s.CurrentBillingPeriodStart == nil || !s.CurrentBillingPeriodStart.Equal(lagB) {
 		t.Fatalf("after the run: period start %v, want %v", s.CurrentBillingPeriodStart, lagB)

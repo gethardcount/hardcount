@@ -83,7 +83,7 @@ func (failingCredits) ApplyToInvoiceAt(context.Context, string, string, string, 
 
 // TestProcessAutoCharge_ReleasesClaimOnPreStripeSkips: the two skip
 // paths where ChargeInvoice was provably never called (credit-apply
-// failure, no payment method) must RELEASE the lease so the next
+// failure, no payment method) must RELEASE the hold so the next
 // tick retries immediately instead of silently waiting out five
 // wall-clock minutes.
 func TestProcessAutoCharge_ReleasesClaimOnPreStripeSkips(t *testing.T) {
@@ -102,7 +102,7 @@ func TestProcessAutoCharge_ReleasesClaimOnPreStripeSkips(t *testing.T) {
 		_, _ = collectEach(engine, postgres.WithLivemode(context.Background(), false), pending, nil)
 
 		if h, _ := inv.ClaimAutoCharge(context.Background(), "t1", "inv_nopm"); !h.Held() {
-			t.Fatal("claim must be re-takeable immediately after the no-PM skip — the lease was not released")
+			t.Fatal("claim must be re-takeable immediately after the no-PM skip — the hold was not released")
 		}
 	})
 
@@ -125,7 +125,7 @@ func TestProcessAutoCharge_ReleasesClaimOnPreStripeSkips(t *testing.T) {
 			t.Fatal("charge must not fire when credit re-apply failed (overcharge guard)")
 		}
 		if h, _ := inv.ClaimAutoCharge(context.Background(), "t1", "inv_credfail"); !h.Held() {
-			t.Fatal("claim must be re-takeable immediately after the credit-apply skip — the lease was not released")
+			t.Fatal("claim must be re-takeable immediately after the credit-apply skip — the hold was not released")
 		}
 	})
 }

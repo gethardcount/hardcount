@@ -181,8 +181,8 @@ func TestCollect_CrashAfterFinalize_SweepChargesExactlyOnce(t *testing.T) {
 
 // The finalize-time nudge and the hourly sweep can reach the same invoice at
 // once (a cycle close racing a rival leader's sweep, or a request finishing as
-// the tick starts). They share the per-invoice lease, so the card is charged
-// once.
+// the tick starts). They share the invoice's charge hold, so the card is
+// charged once.
 func TestCollect_NudgeAndSweepRace_ChargesOnce(t *testing.T) {
 	h := newCollectHarness(t)
 	inv := h.seed(t, "INV-RACE-1")

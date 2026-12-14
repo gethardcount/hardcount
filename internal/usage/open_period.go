@@ -217,10 +217,10 @@ func (ps PriceSet) classOf(meterID string, labels map[string]any, at time.Time) 
 type OpenPeriod struct {
 	// Start and End are the current billing period [Start, End).
 	Start, End time.Time
-	// Floor is where the close began to bill the subscription's usage: the
+	// BilledFrom is where the close began to bill the subscription's usage: the
 	// start of its billing interval. Nil when unknown: nothing before Start
 	// is then after_close.
-	Floor *time.Time
+	BilledFrom *time.Time
 	// PlanID is the subscription's plan, and Prices its prices in the period.
 	PlanID string
 	Prices PriceSet
@@ -243,13 +243,13 @@ func OpenPeriodOf(sub domain.Subscription, from, to time.Time, prices PriceSet, 
 		return OpenPeriod{}, false
 	}
 	return OpenPeriod{
-		Start:  *sub.CurrentBillingPeriodStart,
-		End:    *sub.CurrentBillingPeriodEnd,
-		Floor:  billedFrom,
-		PlanID: sub.PlanID,
-		Prices: prices,
-		From:   from,
-		To:     to,
+		Start:      *sub.CurrentBillingPeriodStart,
+		End:        *sub.CurrentBillingPeriodEnd,
+		BilledFrom: billedFrom,
+		PlanID:     sub.PlanID,
+		Prices:     prices,
+		From:       from,
+		To:         to,
 	}, true
 }
 
@@ -259,7 +259,7 @@ func OpenPeriodOf(sub domain.Subscription, from, to time.Time, prices PriceSet, 
 //   - at >= End (the grace before End's invoice, or a close running late):
 //     Later, not checked. Never AfterClose: a later close bills it.
 //   - Start <= at < End: inPeriod.
-//   - at < Start, at or past the floor: AfterClose. That period was
+//   - at < Start, at or past BilledFrom: AfterClose. That period was
 //     invoiced; what the plan prices now does not change that.
 //   - else Outside.
 //
@@ -273,7 +273,7 @@ func classify(at time.Time, meterID string, labels map[string]any, p *OpenPeriod
 		return Later, ""
 	case !at.Before(p.Start):
 		return p.inPeriod(at, meterID, labels)
-	case p.Floor != nil && !at.Before(*p.Floor):
+	case p.BilledFrom != nil && !at.Before(*p.BilledFrom):
 		return AfterClose, ""
 	}
 	return Outside, ""

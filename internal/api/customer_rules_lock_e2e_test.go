@@ -172,7 +172,7 @@ func TestE2E_CustomerLock_ArchiveRacesPlanSet(t *testing.T) {
 	// priced no plan, waits, then finds the new subscription under the lock,
 	// prices its end again and ends it.
 	//
-	// Mutation-verify: make planEnd.checkTx answer nil → the customer ends
+	// Mutation-verify: make pricedEnd.checkTx answer nil → the customer ends
 	// archived with the subscription billing.
 	t.Run("plan_first", func(t *testing.T) {
 		r := newLagRigBare(t, 0)

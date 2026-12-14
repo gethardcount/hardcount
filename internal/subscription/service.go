@@ -30,7 +30,7 @@ type CustomerReader interface {
 	Get(ctx context.Context, tenantID, customerID string) (domain.Customer, error)
 }
 
-// BillWriter writes, on the caller's transaction, a bill planned before that
+// BillWriter writes, on the caller's transaction, a bill priced before that
 // transaction opened (ADR-139). locked is the row the transaction's
 // compare-and-set on the PeriodSnapshot returned. It returns:
 //   - inv, empty when there is nothing to bill;
@@ -38,22 +38,22 @@ type CustomerReader interface {
 //     left unpriced. The caller runs it after commit, then
 //     CollectFinalInvoice, so a cancel that rolls back and is retried
 //     does not count that usage twice;
-//   - err. ErrPeriodMoved means something the plan read changed before the
-//     transaction, and nothing was written: the caller rolls back and plans
-//     again. Any other error rolls the change back.
+//   - err. ErrPeriodMoved means something the pricing read changed before
+//     the transaction, and nothing was written: the caller rolls back and
+//     prices again. Any other error rolls the change back.
 type BillWriter func(ctx context.Context, tx *sql.Tx, locked domain.Subscription) (inv domain.Invoice, afterCommit func(), err error)
 
 // Biller is the narrow shape a plan's end uses to bill the final invoice.
 // Implemented by *billing.Engine.
 type Biller interface {
-	// PlanCancelBill prices a cancel's final invoice (ADR-056), with no
+	// PriceCancelBill prices a cancel's final invoice (ADR-056), with no
 	// transaction open: sub is the row the cancel read, priced as canceled
 	// at at. Its reads of usage and prices run here, so no lock waits on
 	// them; the final invoice carries no tax. The writer it returns numbers
 	// and inserts the final invoice. It refuses (InvalidState, code
 	// unbilled_period) a cancel at or after current_period_end: that period
 	// ended unbilled, and no billing run bills a canceled subscription.
-	PlanCancelBill(ctx context.Context, sub domain.Subscription, at time.Time) (BillWriter, error)
+	PriceCancelBill(ctx context.Context, sub domain.Subscription, at time.Time) (BillWriter, error)
 	// CollectFinalInvoice collects the invoice a cancel's writer inserted:
 	// credits, then, if anything is left, the invoice email. Called after
 	// the transaction commits, never inside it. It detaches itself from
@@ -348,10 +348,10 @@ func (s *Service) closeEndedPeriods(ctx context.Context, tenantID, id string) (d
 	return s.store.Get(ctx, tenantID, id)
 }
 
-// cancelAttempts is how many times a plan's end plans its bill. The bill is
+// cancelAttempts is how many times a plan's end prices its bill. The bill is
 // priced before the end's transaction (ADR-139). What it read can change
 // before that transaction locks the row: a period close, or another change
-// of the plan. The end then wrote nothing, so it plans again from the new
+// of the plan. The end then wrote nothing, so it prices again from the new
 // row. A second change answers ErrPeriodMoved: when other writers keep
 // changing the subscription, the end does not loop to win.
 const cancelAttempts = 2
@@ -362,30 +362,31 @@ func errAlreadyTerminated(status domain.SubscriptionStatus) error {
 	return errs.InvalidState(fmt.Sprintf("cannot cancel %s subscription (already terminated)", status))
 }
 
-// plannedCancel is one cancel's bill, planned before its transaction: the
-// writer the plan returned, nil when no biller is wired.
-type plannedCancel struct {
+// pricedCancel is one cancel's bill, priced before its transaction: the
+// writer PriceCancelBill returned, nil when no biller is wired.
+type pricedCancel struct {
 	write BillWriter
 }
 
-// planCancel plans the bill of sub canceled at at, with no transaction open.
-func (s *Service) planCancel(ctx context.Context, sub domain.Subscription, at time.Time) (plannedCancel, error) {
+// priceCancel prices the bill of sub canceled at at, with no transaction open.
+func (s *Service) priceCancel(ctx context.Context, sub domain.Subscription, at time.Time) (pricedCancel, error) {
 	if s.biller == nil {
-		return plannedCancel{}, nil
+		return pricedCancel{}, nil
 	}
-	w, err := s.biller.PlanCancelBill(ctx, sub, at)
+	w, err := s.biller.PriceCancelBill(ctx, sub, at)
 	if err != nil {
-		return plannedCancel{}, err
+		return pricedCancel{}, err
 	}
-	return plannedCancel{write: w}, nil
+	return pricedCancel{write: w}, nil
 }
 
 // writeTx runs pc.write on the cancel's transaction, after the transaction's
-// compare-and-set on the PeriodSnapshot proved the period (ADR-139). The
-// plan needs no proof of its own: only a create and a cancel write a
-// subscription's plan and billing intervals, and a second cancel fails the
-// compare-and-set.
-func (pc plannedCancel) writeTx(ctx context.Context, tx *sql.Tx, locked domain.Subscription) (domain.Invoice, func(), error) {
+// compare-and-set on the PeriodSnapshot proved the period (ADR-139). Which
+// plan the subscription is on, and its billing intervals, need no proof of
+// their own: only a create and a cancel write them, and a second cancel
+// fails the compare-and-set. (The writer still proves the plan's prices:
+// proveFromNowTx.)
+func (pc pricedCancel) writeTx(ctx context.Context, tx *sql.Tx, locked domain.Subscription) (domain.Invoice, func(), error) {
 	if pc.write == nil {
 		return domain.Invoice{}, func() {}, nil
 	}
@@ -393,17 +394,17 @@ func (pc plannedCancel) writeTx(ctx context.Context, tx *sql.Tx, locked domain.S
 }
 
 // cancelWrites is what a plan's end writes on its transaction after its
-// compare-and-set: the final invoice it planned, and its audit row. An end,
+// compare-and-set: the final invoice it priced, and its audit row. An end,
 // a move and an archive share it.
 type cancelWrites struct {
 	finalInv  domain.Invoice
 	afterBill func()
 }
 
-// write writes plan's final invoice and the cancel's audit row on tx, for c
+// write writes bill's final invoice and the cancel's audit row on tx, for c
 // as the cancel left it. Any error rolls the whole cancel back.
-func (w *cancelWrites) write(ctx context.Context, s *Service, tx *sql.Tx, plan plannedCancel, c domain.Subscription) error {
-	inv, afterBill, err := plan.writeTx(ctx, tx, c)
+func (w *cancelWrites) write(ctx context.Context, s *Service, tx *sql.Tx, bill pricedCancel, c domain.Subscription) error {
+	inv, afterBill, err := bill.writeTx(ctx, tx, c)
 	if err != nil {
 		return err
 	}

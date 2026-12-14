@@ -175,7 +175,7 @@ func newUsageCancelRig(t *testing.T, db *postgres.DB, name string, o cancelRigOp
 		prices, &invoiceStoreAdapter{invStore},
 		creditSvc, settings, payments, charger, clock.NewFake(rigPeriodStart.Add(time.Hour)),
 	)
-	e.SetIntervalReader(subStore)
+	e.SetCoverageReader(subStore)
 	e.SetTaxProviderResolver(tax.NewResolver(nil))
 	e.SetStripeReadiness(testStripeConnected{})
 	e.SetInvoiceEmailer(emailer)
@@ -340,7 +340,7 @@ func newUnpaidRig(t *testing.T, name string) *unpaidRig {
 		&pricingStoreAdapter{store: pricingStore}, &invoiceStoreAdapter{r.invStore},
 		creditSvc, settings, testPaymentSetupsNoPM{}, testChargerSentinel{}, clock.NewFake(periodStart.Add(time.Minute)),
 	)
-	e.SetIntervalReader(r.subStore)
+	e.SetCoverageReader(r.subStore)
 	e.SetTaxProviderResolver(tax.NewResolver(nil))
 	e.SetStripeReadiness(testStripeConnected{})
 	e.SetInvoiceEmailer(&testInvoiceEmailer{})

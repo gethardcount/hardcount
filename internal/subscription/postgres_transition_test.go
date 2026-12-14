@@ -27,7 +27,7 @@ import (
 // final write wins but every caller returns success. Callers that then acted
 // on that "success" (e.g. credit-refund, email dispatch) would fire N times.
 // The end checks under the customer-rules lock that the record it priced is
-// still the customer's active one (planEnd.checkTx), so exactly one caller
+// still the customer's active one (pricedEnd.checkTx), so exactly one caller
 // ends the record and writes its audit row. The rest find the plan already
 // ended, change nothing and answer no error.
 func TestEndPlan_OneWinnerUnderContention(t *testing.T) {
@@ -205,7 +205,7 @@ func seedActiveSubscription(t *testing.T, db *postgres.DB, tenantID, custExt, pl
 // TestClosePeriodTx_CASOneWinner locks ADR-115's one period guard on real
 // Postgres: ClosePeriodTx proves the caller's PeriodSnapshot (status, period
 // start, period end) in the WHERE of the UPDATE that takes the row lock, so
-// of N closers planning from the same snapshot exactly one commits and the
+// of N closers working from the same snapshot exactly one commits and the
 // rest write nothing. Two racing shapes: the TRUNCATION shape (the period
 // start kept and the period end moved — only the period end distinguishes
 // the winner) and the CLOSE shape (start and period end both move). A backward

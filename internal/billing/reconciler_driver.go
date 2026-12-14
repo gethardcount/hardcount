@@ -87,7 +87,7 @@ func (s *Scheduler) reconcilers() []Reconciler {
 	if s.paymentReconciler != nil {
 		// payment_unknown reads charge results from Stripe (succeeded, failed
 		// or still in flight); it does not redo local work that failed. It
-		// first releases stale charge holds, the claims of chargers that are
+		// first releases stale charge holds, the holds of chargers that are
 		// gone (ADR-127), so an invoice it releases is charged by the
 		// auto-charge retry later in the same tick. It runs through this
 		// driver only for the shared log line and metric. It never moves to

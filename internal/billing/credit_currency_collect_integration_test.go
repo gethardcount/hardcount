@@ -105,7 +105,7 @@ func TestCollect_CreditInAnotherCurrencyIsNotApplied(t *testing.T) {
 		creditSvc, tenant.NewSettingsStore(db), ccyPaymentSetups{}, charger,
 		clock.NewFake(periodEnd.Add(time.Hour)),
 	)
-	e.SetIntervalReader(subStore)
+	e.SetCoverageReader(subStore)
 	e.SetTaxProviderResolver(tax.NewResolver(nil))
 	e.SetStripeReadiness(testStripeConnected{})
 	e.SetInvoiceEmailer(&testInvoiceEmailer{})

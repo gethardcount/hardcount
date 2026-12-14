@@ -359,7 +359,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	paymentReadiness := &paymentReadinessAdapter{customers: customerStore, pms: paymentMethodsSvc}
 	engine := billing.NewEngine(subStore, usageStore, pricingSvc,
 		&invoiceWriterAdapter{PostgresStore: invoiceStore}, creditSvc, settingsStore, paymentReadiness, stripeAdapter, clk, customerStore)
-	engine.SetIntervalReader(subStore)
+	engine.SetCoverageReader(subStore)
 	engine.SetInvoiceGrace(o.invoiceGrace)
 	engine.SetAuditLogger(auditLogger)
 	engine.SetLiveBalanceReaders(creditSvc, subStore)

@@ -66,3 +66,7 @@ them to use Hardcount.
   gated reader (code that branches on the state), each caller and callee,
   and each crash point.
   [More](money-path-robustness-playbook.md#list-every-place-first)
+- **record (of a customer's plan)**: One subscription row. A customer has
+  one active record at a time: ending the plan cancels it, and a move to
+  another plan cancels it and creates the next one
+  (`internal/subscription/plan_change.go`).

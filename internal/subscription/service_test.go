@@ -232,7 +232,7 @@ func TestEndPlan(t *testing.T) {
 		// Pre-fix: mid-period immediate cancel generated NO final
 		// invoice. Customer's partial-period usage went uncaptured
 		// (revenue leak). Fix: EndPlan also calls
-		// PlanCancelBill, which prices the usage of
+		// PriceCancelBill, which prices the usage of
 		// [period_start, canceled_at].
 		svcWithBiller := newPlanSvc(newMemStore(), nil)
 		fb := &fakeBiller{}
@@ -312,27 +312,27 @@ type fakeBiller struct {
 	finalCancelInv domain.Invoice
 	collectedAt    []time.Time // the instant each CollectFinalInvoice ran on
 	collectCalls   int
-	// The cancel's writer (PlanCancelBill's): how often it ran in the cancel
+	// The cancel's writer (PriceCancelBill's): how often it ran in the cancel
 	// tx, and the error it fails with.
 	writeCalls int
 	writeErr   error
-	// planAts is the instant of each PlanCancelBill call; writeMoved is how
+	// pricedAts is the instant of each PriceCancelBill call; writeMoved is how
 	// many writer calls answer ErrPeriodMoved first.
-	planAts    []time.Time
+	pricedAts  []time.Time
 	writeMoved int
 	// afterCommitCalls counts runs of the cancel writer's
 	// afterCommit (the unpriced-usage count, #981): post-commit only.
 	afterCommitCalls int
 }
 
-// PlanCancelBill counts the plan in finalCalls and records its instant in
-// planAts; it fails with finalCancelErr. Its writer counts its writes in writeCalls and fails with
-// writeErr. While writeMoved is above zero, the writer answers
-// ErrPeriodMoved instead, once per call, as a change that committed while
-// the cancel was priced would.
-func (f *fakeBiller) PlanCancelBill(_ context.Context, _ domain.Subscription, at time.Time) (BillWriter, error) {
+// PriceCancelBill counts the call in finalCalls and records its instant in
+// pricedAts; it fails with finalCancelErr. Its writer counts its writes in
+// writeCalls and fails with writeErr. While writeMoved is above zero, the
+// writer answers ErrPeriodMoved instead, once per call, as a change that
+// committed while the cancel was priced would.
+func (f *fakeBiller) PriceCancelBill(_ context.Context, _ domain.Subscription, at time.Time) (BillWriter, error) {
 	f.finalCalls++
-	f.planAts = append(f.planAts, at)
+	f.pricedAts = append(f.pricedAts, at)
 	if f.finalCancelErr != nil {
 		return nil, f.finalCancelErr
 	}

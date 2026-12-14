@@ -67,7 +67,7 @@ func (p countingPricing) PricesFromPins(_ context.Context, _ string, pins []pric
 // Ingest reads a customer's open period on every event: its plan's prices in
 // one read, at the plan's pin of the period (billing.PinOf) and up to the
 // end of the subscription's window. The window is its coverage in the
-// period, and the floor is where its coverage starts.
+// period, and BilledFrom is where its coverage starts.
 //
 // Mutation: pin the plan at the period start, and pln_c is read at 00:00.
 // Cut the window at the period, not the coverage, and a plan that ended on
@@ -78,11 +78,11 @@ func TestUsageOpenPeriods_TheWindowIsTheCoverageInThePeriod(t *testing.T) {
 	started, d10 := start.Add(15*time.Hour), start.AddDate(0, 0, 9)
 	f := func(t time.Time) string { return t.Format("Jan 2 15:04") }
 	for _, c := range []struct {
-		name   string
-		cov    *domain.Coverage
-		window string
-		floor  *time.Time
-		pin    string
+		name       string
+		cov        *domain.Coverage
+		window     string
+		billedFrom *time.Time
+		pin        string
 	}{
 		{"a row from midnight", &domain.Coverage{Start: start}, "Oct 1 00:00 to Nov 1 00:00", &start, "[pln_c Oct 1 15:00 to Nov 1 00:00]"},
 		{"a row from the start", &domain.Coverage{Start: started}, "Oct 1 15:00 to Nov 1 00:00", &started, "[pln_c Oct 1 15:00 to Nov 1 00:00]"},
@@ -105,8 +105,8 @@ func TestUsageOpenPeriods_TheWindowIsTheCoverageInThePeriod(t *testing.T) {
 		if window != c.window {
 			t.Errorf("%s: window %s, want %s", c.name, window, c.window)
 		}
-		if (p.Floor == nil) != (c.floor == nil) || (p.Floor != nil && !p.Floor.Equal(*c.floor)) {
-			t.Errorf("%s: floor %v, want %v", c.name, p.Floor, c.floor)
+		if (p.BilledFrom == nil) != (c.billedFrom == nil) || (p.BilledFrom != nil && !p.BilledFrom.Equal(*c.billedFrom)) {
+			t.Errorf("%s: BilledFrom %v, want %v", c.name, p.BilledFrom, c.billedFrom)
 		}
 		if got := fmt.Sprint(pins); got != c.pin {
 			t.Errorf("%s: pins read %s, want %s", c.name, got, c.pin)
