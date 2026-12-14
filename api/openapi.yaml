@@ -2072,8 +2072,8 @@ components:
           type: string
           format: date-time
           description: |
-            When the tax calculation failed and the invoice was held as a
-            draft. A later successful calculation clears it. Absent unless
+            When the tax calculation last failed and the invoice was held as
+            a draft. A later successful calculation clears it. Absent unless
             tax is deferred.
         tax_retry_count:
           type: integer
@@ -19160,9 +19160,8 @@ paths:
           with the account's tax provider, and sets `issued_at` to now and
           `due_at` to `net_payment_term_days` later. An invoice the billing
           engine made keeps the tax and dates it was built with.
-        - Refuses with 409 while tax cannot be calculated (`tax_status`
-          `pending`): the invoice stays a draft. See
-          `POST /v1/invoices/{id}/retry-tax`.
+        - Refuses with 409 while tax cannot be calculated: the invoice stays
+          a draft, with `tax_status` `pending`.
         - Refuses a top-up (`billing_reason` `topup`) with 409: its payment
           issues it.
         - Moves the invoice to `finalized`, copies the customer and company
@@ -19288,15 +19287,19 @@ paths:
         "409":
           description: |
             The invoice cannot be finalized now, and its status did not
-            change. Code
-            `invalid_state`: it is not a draft, or its tax is still pending
-            (the failed calculation is saved on the draft, and the message
-            says whether Hardcount retries it or you must act), or it is a
-            top-up, which its payment issues: "A top-up is issued
-            when it is paid: collect it, send it, or record a payment."
-            Code `invoice_lines_changed`: a line
-            was added to the invoice while its tax was being calculated;
-            finalize again.
+            change. Code `invalid_state`: it is not a draft, or it is a
+            top-up, which its payment issues: "A top-up is issued when it is
+            paid: collect it, send it, or record a payment." A code starting
+            `tax_`: tax could not be calculated. The failure is saved on the
+            draft, and the code names the cause: `tax_provider_outage`,
+            `tax_unknown`, `tax_provider_auth`,
+            `tax_provider_not_configured`, `tax_customer_data_invalid` or
+            `tax_jurisdiction_unsupported`. On `tax_provider_outage` or
+            `tax_unknown`, finalize again later with your own backoff; on the
+            others, fix the cause, then finalize again. Code
+            `invoice_lines_changed`: a
+            line was added to the invoice while its tax was being
+            calculated; finalize again.
           content:
             application/json:
               schema:

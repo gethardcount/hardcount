@@ -64,7 +64,7 @@ This happens only with Stripe Tax. A top-up is then not created, and the create 
 | The tax provider can't calculate tax for this customer's region | Add a tax registration for that region in Stripe, then retry | No |
 | Tax calculation failed for an unknown reason | Retry. If it keeps failing, check the server log. | Yes, up to 8 times |
 
-While the invoice waits like this, the dashboard does not offer **Finalize**. That lasts until a retry works out the tax, or you void it; the 8-try limit stops the automatic retries, not the wait. A retry leaves the invoice a draft: click **Finalize** to issue it, and the finalize works out its tax again.
+While the invoice waits like this, you can still click **Finalize**. It works the tax out again first: it issues the invoice if that works, and refuses with the new cause if it does not. A retry leaves the invoice a draft: click **Finalize** to issue it.
 
 After 8 automatic tries, Hardcount stops and the notice says so. Click the notice's retry button to try again: **Retry now** when the provider could not be reached or Stripe is now connected, **Retry tax** otherwise.
 

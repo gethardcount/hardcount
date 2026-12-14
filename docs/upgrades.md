@@ -403,6 +403,14 @@ it reads. Nothing was billed differently. Go on one of two ways:
 2. **Otherwise,** restore the backup taken before the upgrade, start the
    release you ran before, do the steps above, and upgrade again.
 
+### Finalize's tax refusal names the cause
+
+`POST /v1/invoices/{id}/finalize` on a draft whose tax cannot be calculated
+still answers `409`, now with a code that starts `tax_` in place of
+`invalid_state`; [Errors](api/errors.md#409-conflict) says what to do on
+each. Nothing to do before you upgrade. After it, change code that matched
+`invalid_state` for this refusal.
+
 ## Upgrade to v0.14.0
 
 v0.14.0 has no migration and no setting change: from v0.13.2 it is a change

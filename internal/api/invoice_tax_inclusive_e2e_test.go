@@ -148,8 +148,8 @@ func (p refusingProvider) Calculate(ctx context.Context, req tax.Request) (*tax.
 }
 
 // pendingManualInvoice creates a one-off invoice of 3000c and finalizes it
-// while the tax provider refuses: the finalize answers 409 and the invoice
-// stays a draft with its tax pending. Returns its id and the resolver, which
+// while the tax provider answers 503: the finalize answers 409
+// tax_provider_outage and the invoice stays a draft with its tax pending. Returns its id and the resolver, which
 // refuses until told otherwise.
 func (r *lagRig) pendingManualInvoice() (string, *refusingTaxResolver) {
 	r.t.Helper()
@@ -160,7 +160,11 @@ func (r *lagRig) pendingManualInvoice() (string, *refusingTaxResolver) {
 		"line_items":  []map[string]any{{"description": "setup", "quantity": 1, "unit_amount_cents": 3000}},
 	}, http.StatusCreated)
 	id := inv["id"].(string)
-	r.must(http.MethodPost, "/v1/invoices/"+id+"/finalize", lagP0, nil, http.StatusConflict)
+	refused := r.must(http.MethodPost, "/v1/invoices/"+id+"/finalize", lagP0, nil, http.StatusConflict)
+	if e, _ := refused["error"].(map[string]any); e["code"] != "tax_provider_outage" {
+		r.t.Fatalf("finalize refused with %v, want code tax_provider_outage: the provider answered 503",
+			refused["error"])
+	}
 	if got := r.invoice(id)["tax_status"]; got != string(domain.InvoiceTaxPending) {
 		r.t.Fatalf("tax_status = %v, want pending: the provider refused", got)
 	}

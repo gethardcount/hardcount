@@ -70,8 +70,10 @@ func (s *PostgresStore) finalizedTx(ctx context.Context, tx *sql.Tx, tenantID st
 }
 
 // requireTaxOK refuses inv, with a 409, unless its tax is ok. Every write that
-// finalizes a draft or inserts an invoice past draft calls it. The message
-// says who acts next:
+// finalizes a draft or inserts an invoice past draft calls it. Its code is
+// "tax_" plus inv.TaxErrorCode ("tax_unknown" when empty), as a top-up answers
+// for the same failures, so a client can tell "try later" from "fix it first".
+// The message says who acts next:
 //
 //   - the automatic retry, for an error it retries with tries left;
 //   - the operator, by retrying the tax, when the tries are used up;
@@ -84,13 +86,14 @@ func requireTaxOK(inv domain.Invoice) error {
 	if code == "" {
 		code = "unknown"
 	}
+	msg := "tax calculation pending — operator action required (" + code + "), finalize blocked"
 	switch {
 	case domain.TaxErrorCodeRetryable(code) && inv.TaxRetryCount < domain.MaxTaxRetryAttempts:
-		return errs.InvalidState("tax calculation pending — automatic retry in progress, finalize blocked")
+		msg = "tax calculation pending — automatic retry in progress, finalize blocked"
 	case domain.TaxErrorCodeRetryable(code):
-		return errs.InvalidState("tax calculation pending — automatic retries exhausted; retry tax manually, finalize blocked")
+		msg = "tax calculation pending — automatic retries exhausted; retry tax manually, finalize blocked"
 	}
-	return errs.InvalidState("tax calculation pending — operator action required (" + code + "), finalize blocked")
+	return errs.InvalidState(msg).WithCode("tax_" + code)
 }
 
 // mintPublicTokenTx stores a hosted-page token for inv on tx when it has

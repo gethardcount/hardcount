@@ -9489,9 +9489,8 @@ export const getFinalizeInvoiceUrl = (id: string,) => {
  *   with the account's tax provider, and sets `issued_at` to now and
  *   `due_at` to `net_payment_term_days` later. An invoice the billing
  *   engine made keeps the tax and dates it was built with.
- * - Refuses with 409 while tax cannot be calculated (`tax_status`
- *   `pending`): the invoice stays a draft. See
- *   `POST /v1/invoices/{id}/retry-tax`.
+ * - Refuses with 409 while tax cannot be calculated: the invoice stays
+ *   a draft, with `tax_status` `pending`.
  * - Refuses a top-up (`billing_reason` `topup`) with 409: its payment
  *   issues it.
  * - Moves the invoice to `finalized`, copies the customer and company

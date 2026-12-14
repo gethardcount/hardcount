@@ -27,6 +27,7 @@ original text.
 
 ### Changed
 
+- **Breaking for API callers: a finalize refused because tax could not be calculated answers `409` with a code that names the cause,** such as `tax_provider_outage` or `tax_customer_data_invalid`, in place of `invalid_state`. On `tax_provider_outage` or `tax_unknown`, finalize again later; on the others, fix the cause first ([upgrade](docs/upgrades.md#finalizes-tax-refusal-names-the-cause)).
 - **Usage before the plan started is not billed; bill it with a one-off invoice,** or take it from the customer's credit. A plan bills usage from the instant it starts, not from 00:00 that day, and answers earlier usage `outside_subscription`; its first period still runs from 00:00. At the upgrade, a plan already in its first period keeps 00:00 unless another plan of the customer ended that day. ([#2092](https://github.com/gethardcount/hardcount/pull/2092))
 - **Recording usage, starting or moving a plan, each period close and the usage view no longer read every subscription to find one customer's.** The upgrade builds an index on `customer_id` (migration 00310) without blocking writes; nothing to do. ([#2087](https://github.com/gethardcount/hardcount/pull/2087))
 - **The Audit log page labels a subscription row only an earlier release wrote "Recorded in an earlier release",** such as a scheduled cancel, a spend threshold or a failed proration. Opening the row shows its facts. ([#2078](https://github.com/gethardcount/hardcount/pull/2078))
@@ -41,6 +42,7 @@ original text.
 
 ### Fixed
 
+- **The dashboard's Finalize button is enabled while an invoice's tax is pending.** Finalize works the tax out again, so it goes through once tax can be calculated. A refused finalize now shows the invoice's new tax error. The row "Tax first failed", which showed the latest failure, reads "Tax last failed".
 - **A base-fee line on an invoice PDF prints its own quantity.** It printed 1: one added at 3 × $10.00 read Qty 1, Unit Price $10.00, Amount $30.00. An older invoice's PDF, downloaded again, can show a quantity other than 1; the unit price and amount do not change. Nothing to do. ([#2103](https://github.com/gethardcount/hardcount/pull/2103))
 - **A period that ends partway through a day now shows that day as its last:** "Dec 1 – Dec 14" for a plan canceled or moved at 14:00 on Dec 14, not "Dec 1 – Dec 13". An issued invoice's PDF downloaded again shows the new day; its amounts are unchanged. A period open when the account changed its time zone also gains a day. Nothing to do. ([#2102](https://github.com/gethardcount/hardcount/pull/2102))
 - **A plan's final invoice is paid by credit that was valid when the plan ended,** however late it is collected, as a period's invoice is. If the final invoice's first collection failed and the credit expired before the next, it stayed owed in full. Commit relief on a top-up now waits for a queued final invoice, as for a period invoice. A final invoice an earlier release left as a draft or queued now holds the credit it can draw: finalize, void or collect it to release that credit. ([#2098](https://github.com/gethardcount/hardcount/pull/2098))

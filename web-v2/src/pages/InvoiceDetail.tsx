@@ -329,8 +329,7 @@ export default function InvoiceDetailPage() {
   //   1. The success-state card on paid invoices (brand •••• last4).
   //   2. The Collect payment button's disabled state — when no PM is
   //      ready, charging will fail, so the button gates on
-  //      paymentSetup.setup_status === 'ready'. Mirrors the disable-
-  //      with-tooltip pattern Hardcount uses for Finalize-on-tax-failure.
+  //      paymentSetup.setup_status === 'ready'.
   //   3. The Finalize confirmation on a draft you made, which says
   //      whether the card on file is charged or the customer is emailed.
   //
@@ -430,7 +429,9 @@ export default function InvoiceDetailPage() {
   const finalizeMutation = useMutation({
     mutationFn: () => api.finalizeInvoice(id!),
     onSuccess: () => { invalidateAll(); setShowFinalizeConfirm(false); toast.success(`Invoice ${invoice?.invoice_number} finalized`) },
-    onError: (err) => { setShowFinalizeConfirm(false); showApiError(err, 'Failed to finalize') },
+    // A refused finalize may have saved the tax it worked out, or its new
+    // error, so the page is read again.
+    onError: (err) => { invalidateAll(); setShowFinalizeConfirm(false); showApiError(err, 'Failed to finalize') },
   })
 
   const voidMutation = useMutation({
@@ -665,30 +666,13 @@ export default function InvoiceDetailPage() {
               (including secondary destructive ones like Void) live
               behind the overflow menu. */}
           {/* A top-up is issued by its payment: the server refuses Finalize. */}
-          {invoice.status === 'draft' && !unpaidTopup && (() => {
-            // Server gates Finalize when tax_status != 'ok'. Mirror
-            // the gate on the UI so operators see the constraint
-            // before clicking. Stripe Dashboard does the same.
-            const taxBlocked = invoice.tax_status === 'pending'
-            if (!taxBlocked) {
-              return (
-                <Button size="sm" onClick={() => setShowFinalizeConfirm(true)} disabled={acting}>
-                  {finalizeMutation.isPending ? <><Loader2 size={14} className="animate-spin mr-1.5" />Finalizing…</> : 'Finalize'}
-                </Button>
-              )
-            }
-            const reason = invoice.tax_status === 'pending'
-              ? 'Tax is still being calculated, and Hardcount keeps retrying. You can finalize once it\'s done.'
-              : 'Tax calculation has failed after retries. Resolve the customer billing profile or retry tax before finalizing.'
-            return (
-              <Tooltip>
-                <TooltipTrigger render={<span className="inline-block cursor-not-allowed" />}>
-                  <Button size="sm" disabled>Finalize</Button>
-                </TooltipTrigger>
-                <TooltipContent>{reason}</TooltipContent>
-              </Tooltip>
-            )
-          })()}
+          {/* Enabled while tax is pending: Finalize works the tax out again
+              before it issues, and refuses if it still cannot. */}
+          {invoice.status === 'draft' && !unpaidTopup && (
+            <Button size="sm" onClick={() => setShowFinalizeConfirm(true)} disabled={acting}>
+              {finalizeMutation.isPending ? <><Loader2 size={14} className="animate-spin mr-1.5" />Finalizing…</> : 'Finalize'}
+            </Button>
+          )}
 
           {/* No card → no collect. A greyed-out primary next to the
               banner's active primary was competing noise; the banner owns
@@ -1822,7 +1806,7 @@ function OperatorContextCard({ invoice }: { invoice: Invoice }) {
 
             {invoice.tax_deferred_at && (
               <>
-                <dt className="text-xs text-muted-foreground">Tax first failed</dt>
+                <dt className="text-xs text-muted-foreground">Tax last failed</dt>
                 <dd className="text-foreground">{formatDateTime(invoice.tax_deferred_at)}</dd>
               </>
             )}
