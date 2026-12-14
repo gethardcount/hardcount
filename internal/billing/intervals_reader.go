@@ -35,9 +35,18 @@ func (e *Engine) SetIntervalReader(snap IntervalSnapshotter) {
 	e.intervalSnap = snap
 }
 
-// coverage reads sub's coverage. A subscription with a plan and no row at
-// all would bill zero forever: that is a writer bug, and the read fails
-// instead. A coverage outside a window is a legitimate zero.
+// coverage reads sub's coverage. Two shapes would bill zero forever, so the
+// read fails instead, and the close retries and parks the subscription like
+// any billing failure (ADR-119):
+//   - a subscription with a plan and no row at all;
+//   - an active subscription whose coverage ended by the start of its
+//     current period. Only a cancel ends a coverage, and it cancels the
+//     subscription in the same transaction.
+//
+// Both are writer bugs. A coverage that ends inside the current period is a
+// cancel that committed after sub was read; the caller's compare-and-set,
+// or its next read, sees the cancel. A coverage outside a window is a
+// legitimate zero.
 func (e *Engine) coverage(ctx context.Context, sub domain.Subscription) (domain.Coverage, error) {
 	cov, ok, err := e.intervalSnap.Coverage(ctx, sub.TenantID, sub.ID)
 	if err != nil {
@@ -45,6 +54,11 @@ func (e *Engine) coverage(ctx context.Context, sub domain.Subscription) (domain.
 	}
 	if !ok && sub.PlanID != "" {
 		return domain.Coverage{}, fmt.Errorf("billing-intervals: sub %s on plan %s has no interval rows (writer bug — refusing to bill it as zero)", sub.ID, sub.PlanID)
+	}
+	if ok && sub.Status == domain.SubscriptionActive && cov.End != nil &&
+		sub.CurrentBillingPeriodStart != nil && !cov.End.After(*sub.CurrentBillingPeriodStart) {
+		return domain.Coverage{}, fmt.Errorf("billing-intervals: active sub %s's coverage ended at %s, by the start of its period at %s (writer bug — refusing to bill it as zero)",
+			sub.ID, cov.End.UTC().Format(time.RFC3339), sub.CurrentBillingPeriodStart.UTC().Format(time.RFC3339))
 	}
 	return cov, nil
 }
