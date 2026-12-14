@@ -258,12 +258,9 @@ func buyerTaxID(inv domain.Invoice, billTo BillToInfo) string {
 }
 
 func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.InvoiceLineItem, billTo BillToInfo, creditNotes []CreditNoteInfo, company ...CompanyInfo) ([]byte, error) {
-	// Currency symbol is LOCAL to this render. It was a package-level
-	// var mutated at the top of every call — two concurrent renders
-	// (email + download, two operators, hosted + dashboard) with
-	// different currencies raced, and an invoice could print with the
-	// OTHER render's symbol on every money field. The shadowing
-	// closures below keep the 19 call sites unchanged.
+	// The currency symbol is resolved per render, never kept in package
+	// state, so concurrent renders in different currencies cannot mix
+	// symbols.
 	symbol := pdfdoc.CurrencySymbol(inv.Currency)
 	formatCents := func(c int64) string { return pdfdoc.FormatCents(symbol, c) }
 	formatRate := func(v decimal.Decimal) string { return formatRateIn(symbol, v) }
@@ -278,7 +275,6 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 	if err != nil {
 		return nil, err
 	}
-	pdf := d.PDF()
 
 	// ── Header ──
 	// The seller block prints only what the tenant entered: an unset company
@@ -357,34 +353,6 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 	d.DrawLineTable(tableRows)
 
 	// ── Totals ──
-	// Amounts right-align with the Amount column. A label starts at x and
-	// stops totalsGap short of its amount, wrapping onto more lines when
-	// longer, so no amount runs into its label however large (#1178).
-	totalsX := 340.0
-	totalsEnd := pdfdoc.Margin + pdfdoc.ContentW
-	const totalsGap = 12.0
-
-	// totalsLine draws one row of the totals block in the given font and
-	// colors. y moves down rowH, and size+3 more for each extra label line.
-	totalsLine := func(x float64, label, value string, bold bool, size int, rowH float64, labelRGB, valueRGB [3]uint8) {
-		d.SetFont(bold, size)
-		vw, _ := pdf.MeasureTextWidth(value)
-		lines := d.Wrap(label, totalsEnd-totalsGap-vw-x)
-		lineH := float64(size + 3)
-		h := rowH + float64(len(lines)-1)*lineH
-		d.Need(h, false)
-		d.SetFont(bold, size) // a new page sets its own font
-		d.SetColor(labelRGB[0], labelRGB[1], labelRGB[2])
-		for i, line := range lines {
-			d.Text(x, d.Y+float64(i)*lineH, line)
-		}
-		d.SetColor(valueRGB[0], valueRGB[1], valueRGB[2])
-		d.RightAlign(x, d.Y, totalsEnd-x, value)
-		d.Y += h
-	}
-	totalsRow := func(label string, amount string, bold bool, labelR, labelG, labelB, valR, valG, valB uint8) {
-		totalsLine(totalsX, label, amount, bold, 10, 16, [3]uint8{labelR, labelG, labelB}, [3]uint8{valR, valG, valB})
-	}
 	green := [3]uint8{0, 128, 80}
 	dark := [3]uint8{30, 30, 30}
 
@@ -409,17 +377,12 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 	// rows that make it up. Only a block taller than a page (dozens of
 	// adjustments or tax rows) breaks inside, row by row.
 	d.Keep(func() {
-		// Separator
-		d.Y += 4
-		pdf.SetLineWidth(0.5)
-		pdf.SetStrokeColor(200, 200, 200)
-		d.HLine(pdfdoc.Margin, pdfdoc.Margin+pdfdoc.ContentW, d.Y)
-		d.Y += 8
+		d.Separator()
 
-		totalsRow("Subtotal", formatCents(inv.SubtotalCents), false, 80, 80, 80, 40, 40, 40)
+		d.TotalsRow("Subtotal", formatCents(inv.SubtotalCents), false, 80, 80, 80, 40, 40, 40)
 
 		if inv.DiscountCents > 0 {
-			totalsRow("Discount", "-"+formatCents(inv.DiscountCents), false, 80, 80, 80, 40, 40, 40)
+			d.TotalsRow("Discount", "-"+formatCents(inv.DiscountCents), false, 80, 80, 80, 40, 40, 40)
 		}
 
 		if inv.TaxAmountCents > 0 {
@@ -433,7 +396,7 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 			if inv.TaxCountry != "" {
 				taxLabel = fmt.Sprintf("%s [%s]", taxLabel, inv.TaxCountry)
 			}
-			totalsRow(taxLabel, formatCents(inv.TaxAmountCents), false, 80, 80, 80, 40, 40, 40)
+			d.TotalsRow(taxLabel, formatCents(inv.TaxAmountCents), false, 80, 80, 80, 40, 40, 40)
 
 			// Per-jurisdiction breakdown. Rendered indented under the aggregate
 			// Tax row when lines span multiple jurisdictions (EU cross-state,
@@ -443,7 +406,7 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 			if len(jurisdictionAgg) > 1 {
 				gray := [3]uint8{120, 120, 120}
 				for _, row := range jurisdictionAgg {
-					totalsLine(totalsX+12, row.label, formatCents(row.amount), false, 8, 12, gray, gray)
+					d.TotalsLine(pdfdoc.TotalsX+12, row.label, formatCents(row.amount), false, 8, 12, gray, gray)
 				}
 				d.Y += 4
 			}
@@ -455,15 +418,10 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 		} else if inv.TaxReverseCharge {
 			// Even with zero-amount tax, surface the reverse-charge row so the
 			// invoice reads as a deliberate tax treatment rather than a bug.
-			totalsRow("Tax (reverse charge)", formatCents(0), false, 80, 80, 80, 120, 120, 120)
+			d.TotalsRow("Tax (reverse charge)", formatCents(0), false, 80, 80, 80, 120, 120, 120)
 		}
 
-		// Total line
-		d.Need(18, false)
-		pdf.SetStrokeColor(220, 220, 220)
-		d.HLine(totalsX, totalsEnd, d.Y-4)
-		d.Y += 2
-		totalsRow("Total", formatCents(inv.TotalAmountCents), true, 30, 30, 30, 30, 30, 30)
+		d.TotalRow("Total", formatCents(inv.TotalAmountCents))
 
 		// Credit notes (pre-payment).
 		for _, cn := range prePaymentCNs {
@@ -475,29 +433,27 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 				}
 				label += " - " + string(r)
 			}
-			totalsLine(totalsX, label, "-"+formatCents(cn.Amount), false, 8, 16, green, green)
+			d.TotalsLine(pdfdoc.TotalsX, label, "-"+formatCents(cn.Amount), false, 8, 16, green, green)
 		}
 
 		if inv.Status == domain.InvoiceVoided {
 			d.Need(24, false)
-			pdf.SetStrokeColor(200, 200, 200)
-			d.HLine(totalsX, totalsEnd, d.Y-4)
+			d.TotalsRule(200)
 			d.Y += 4
-			totalsLine(totalsX, "Amount Due", formatCents(0), true, 12, 20, dark, dark)
+			d.TotalsLine(pdfdoc.TotalsX, "Amount Due", formatCents(0), true, 12, 20, dark, dark)
 		} else {
 			if inv.CreditsAppliedCents > 0 {
-				totalsLine(totalsX, "Prepaid credits", "-"+formatCents(inv.CreditsAppliedCents), false, 9, 16, green, green)
+				d.TotalsLine(pdfdoc.TotalsX, "Prepaid credits", "-"+formatCents(inv.CreditsAppliedCents), false, 9, 16, green, green)
 			}
 
 			if inv.AmountPaidCents > 0 {
-				totalsRow("Amount Paid", "-"+formatCents(inv.AmountPaidCents), false, 80, 80, 80, 40, 40, 40)
+				d.TotalsRow("Amount Paid", "-"+formatCents(inv.AmountPaidCents), false, 80, 80, 80, 40, 40, 40)
 			}
 
 			d.Need(24, false)
-			pdf.SetStrokeColor(200, 200, 200)
-			d.HLine(totalsX, totalsEnd, d.Y-4)
+			d.TotalsRule(200)
 			d.Y += 4
-			totalsLine(totalsX, "Amount Due", formatCents(inv.AmountDueCents), true, 12, 20, dark, dark)
+			d.TotalsLine(pdfdoc.TotalsX, "Amount Due", formatCents(inv.AmountDueCents), true, 12, 20, dark, dark)
 		}
 
 		if inv.Status != domain.InvoiceVoided {
@@ -536,7 +492,7 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 						reason = string([]rune(reason)[:37]) + "..."
 					}
 					gray := [3]uint8{120, 120, 120}
-					totalsLine(pdfdoc.Margin, fmt.Sprintf("%s - %s", cn.Number, reason), formatCents(cn.Amount), false, 8, 11, gray, gray)
+					d.TotalsLine(pdfdoc.Margin, fmt.Sprintf("%s - %s", cn.Number, reason), formatCents(cn.Amount), false, 8, 11, gray, gray)
 					// Channel breakdown line — smaller, indented, matches
 					// dashboard layout.
 					d.SetFont(false, 7)
@@ -566,108 +522,41 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 		// reverse-charge wording itself still comes from the calc-level
 		// inv.TaxReverseCharge so issue #9's India/EU split is preserved
 		// untouched.
-		exemption := exemptionLegend(lineItems)
-		if inv.TaxReverseCharge || inv.TaxExemptReason != "" || exemption != "" {
-			d.Keep(func() {
-				d.Y += 8
-				d.SetFont(true, 8)
-				d.SetColor(80, 80, 80)
-				if inv.TaxReverseCharge {
-					var supplier CompanyInfo
-					if len(company) > 0 {
-						supplier = company[0]
-					}
-					d.Text(pdfdoc.Margin, d.Y, reverseChargeLegend(inv, supplier, billTo, lineItems))
-					d.Y += 12
-				}
-				if exemption != "" {
-					// Small vertical gap above the per-line exemption legend when a
-					// reverse-charge legend was just rendered, so the two read as
-					// distinct disclosures rather than one wrapped paragraph.
-					if inv.TaxReverseCharge {
-						d.Y += 4
-					}
-					d.SetFont(false, 8)
-					d.SetColor(100, 100, 100)
-					for _, line := range strings.Split(exemption, "\n") {
-						d.Text(pdfdoc.Margin, d.Y, line)
-						d.Y += 12
-					}
-				}
-				if inv.TaxExemptReason != "" {
-					d.SetFont(false, 8)
-					d.SetColor(100, 100, 100)
-					d.Text(pdfdoc.Margin, d.Y, "Tax-exempt: "+inv.TaxExemptReason)
-					d.Y += 12
-				}
-			})
+		legend := pdfdoc.Legend{ExemptReason: inv.TaxExemptReason}
+		if inv.TaxReverseCharge {
+			var supplier CompanyInfo
+			if len(company) > 0 {
+				supplier = company[0]
+			}
+			legend.ReverseCharge = reverseChargeLegend(inv, supplier, billTo, lineItems)
 		}
+		if exemption := exemptionLegend(lineItems); exemption != "" {
+			legend.Exemptions = strings.Split(exemption, "\n")
+		}
+		d.DrawLegend(legend)
 
 		// ── Footer ──
-		// Kept on one page, after the totals.
-		d.Keep(func() {
-			d.Y += 16
-			d.SetFont(false, 9)
-			d.SetColor(120, 120, 120)
-			if inv.Status == domain.InvoiceVoided {
-				voidDate := "N/A"
-				if inv.VoidedAt != nil {
-					voidDate = inv.VoidedAt.In(docLoc).Format("January 2, 2006")
-				}
-				d.SetColor(200, 80, 80)
-				d.Text(pdfdoc.Margin, d.Y, fmt.Sprintf("This invoice was voided on %s. No payment is due.", voidDate))
-			} else if inv.Status == domain.InvoiceDraft {
-				d.Text(pdfdoc.Margin, d.Y, "Draft preview. This invoice has not been issued and nothing is owed on it yet.")
-			} else if inv.PaymentStatus == domain.PaymentSucceeded && inv.PaidAt != nil {
-				d.Text(pdfdoc.Margin, d.Y, fmt.Sprintf("Paid on %s - Thank you!", inv.PaidAt.In(docLoc).Format("January 2, 2006")))
-			} else {
-				d.Text(pdfdoc.Margin, d.Y, paymentTermsLine(inv.Status, inv.NetPaymentTermDays))
+		footer := pdfdoc.Footer{Memo: inv.Memo, DocID: inv.ID}
+		switch {
+		case inv.Status == domain.InvoiceVoided:
+			voidDate := "N/A"
+			if inv.VoidedAt != nil {
+				voidDate = inv.VoidedAt.In(docLoc).Format("January 2, 2006")
 			}
-
-			if inv.Memo != "" {
-				d.Y += 12
-				d.SetFont(false, 9)
-				d.SetColor(120, 120, 120)
-				d.Text(pdfdoc.Margin, d.Y, inv.Memo)
-			}
-
-			// The tenant's footer (payment details, legal text) and support
-			// link. Both may be long, so they wrap to the page width, and a
-			// footer taller than the page breaks between its lines.
-			var footerText, supportURL string
-			if len(company) > 0 {
-				footerText = strings.TrimSpace(company[0].Footer)
-				supportURL = strings.TrimSpace(company[0].SupportURL)
-			}
-			d.SetFont(false, 8)
-			d.SetColor(120, 120, 120)
-			if footerText != "" {
-				d.Y += 6
-				for _, line := range d.Wrap(footerText, pdfdoc.ContentW) {
-					d.Y += 11
-					d.Need(11, false)
-					d.Text(pdfdoc.Margin, d.Y, line)
-				}
-			}
-			if supportURL != "" {
-				d.Y += 6
-				for _, line := range d.Wrap("Need help? "+supportURL, pdfdoc.ContentW) {
-					d.Y += 11
-					d.Need(11, false)
-					d.Text(pdfdoc.Margin, d.Y, line)
-				}
-			}
-
-			d.Y += 24
-			d.Need(10, false)
-			d.SetFont(false, 7)
-			d.SetColor(170, 170, 170)
-			generated := time.Now().UTC() //nolint:forbidigo // wall-clock: the footer says when the file was made, not an invoice date
-			footer := fmt.Sprintf("Generated on %s  |  %s", generated.Format("Jan 2, 2006 15:04 UTC"), inv.ID)
-			fw, _ := pdf.MeasureTextWidth(footer)
-			d.Text((pdfdoc.PageW-fw)/2, d.Y, footer)
-			d.Y += 10 // the 7pt line's height, so Keep measures the whole footer
-		})
+			footer.Status, footer.Void = fmt.Sprintf("This invoice was voided on %s. No payment is due.", voidDate), true
+		case inv.Status == domain.InvoiceDraft:
+			footer.Status = "Draft preview. This invoice has not been issued and nothing is owed on it yet."
+		case inv.PaymentStatus == domain.PaymentSucceeded && inv.PaidAt != nil:
+			footer.Status = fmt.Sprintf("Paid on %s - Thank you!", inv.PaidAt.In(docLoc).Format("January 2, 2006"))
+		default:
+			footer.Status = paymentTermsLine(inv.Status, inv.NetPaymentTermDays)
+		}
+		// The tenant's footer (payment details, legal text) and support link.
+		if len(company) > 0 {
+			footer.Text = strings.TrimSpace(company[0].Footer)
+			footer.SupportURL = strings.TrimSpace(company[0].SupportURL)
+		}
+		d.DrawFooter(footer)
 	})
 
 	return d.Finish()

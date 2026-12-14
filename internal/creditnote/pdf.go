@@ -129,7 +129,6 @@ func RenderPDF(
 	if err != nil {
 		return nil, err
 	}
-	pdf := d.PDF()
 
 	// ── Header ──
 	// Only what the tenant entered: an unset company name prints no name.
@@ -207,26 +206,6 @@ func RenderPDF(
 	d.DrawLineTable(tableRows)
 
 	// ── Totals ──
-	// Amounts right-align with the Amount column. A label stops totalsGap
-	// short of its amount and wraps onto more lines when longer, so no
-	// amount runs into its label however large (#1178).
-	totalsX := 340.0
-	totalsEnd := pdfdoc.Margin + pdfdoc.ContentW
-	const totalsGap = 12.0
-
-	totalsRow := func(label string, amount string, bold bool, labelR, labelG, labelB, valR, valG, valB uint8) {
-		d.SetFont(bold, 10)
-		vw, _ := pdf.MeasureTextWidth(amount)
-		lines := d.Wrap(label, totalsEnd-totalsGap-vw-totalsX)
-		d.SetColor(labelR, labelG, labelB)
-		for i, line := range lines {
-			d.Text(totalsX, d.Y+float64(i)*13, line)
-		}
-		d.SetColor(valR, valG, valB)
-		d.RightAlign(totalsX, d.Y, totalsEnd-totalsX, amount)
-		d.Y += 16 + float64(len(lines)-1)*13
-	}
-
 	// Line amounts above are GROSS (tax-inclusive — ADR-048 anchors the
 	// reversal on the gross the customer paid), so they sum to Credit Total,
 	// not to this net figure. "Subtotal" implied sum-of-lines and made the
@@ -237,16 +216,13 @@ func RenderPDF(
 	// twice ("Total excluding tax" then "Credit Total") reads as a bug.
 	//
 	// Everything below the table (totals, settlement, legend, footer) goes
-	// on one page. It is at most about 15 short rows, so it always fits.
+	// on one page. A block taller than a page, with a very long tax name or
+	// support link, continues on the next.
 	d.Keep(func() {
-		d.Y += 4
-		pdf.SetLineWidth(0.5)
-		pdf.SetStrokeColor(200, 200, 200)
-		d.HLine(pdfdoc.Margin, pdfdoc.Margin+pdfdoc.ContentW, d.Y)
-		d.Y += 8
+		d.Separator()
 
 		if cn.TaxAmountCents > 0 || orig.ReverseCharge {
-			totalsRow("Total excluding tax", pdfdoc.FormatCents(symbol, cn.SubtotalCents), false, 80, 80, 80, 40, 40, 40)
+			d.TotalsRow("Total excluding tax", pdfdoc.FormatCents(symbol, cn.SubtotalCents), false, 80, 80, 80, 40, 40, 40)
 		}
 
 		if cn.TaxAmountCents > 0 {
@@ -260,17 +236,14 @@ func RenderPDF(
 			if orig.TaxCountry != "" {
 				taxLabel = fmt.Sprintf("%s [%s]", taxLabel, orig.TaxCountry)
 			}
-			totalsRow(taxLabel, pdfdoc.FormatCents(symbol, cn.TaxAmountCents), false, 80, 80, 80, 40, 40, 40)
+			d.TotalsRow(taxLabel, pdfdoc.FormatCents(symbol, cn.TaxAmountCents), false, 80, 80, 80, 40, 40, 40)
 		} else if orig.ReverseCharge {
 			// Even with zero-amount tax, surface the reverse-charge row so
 			// the CN reads as a deliberate treatment, not a bug.
-			totalsRow("Tax (reverse charge)", pdfdoc.FormatCents(symbol, 0), false, 80, 80, 80, 120, 120, 120)
+			d.TotalsRow("Tax (reverse charge)", pdfdoc.FormatCents(symbol, 0), false, 80, 80, 80, 120, 120, 120)
 		}
 
-		pdf.SetStrokeColor(220, 220, 220)
-		d.HLine(totalsX, totalsEnd, d.Y-4)
-		d.Y += 2
-		totalsRow("Credit Total", pdfdoc.FormatCents(symbol, cn.TotalCents), true, 30, 30, 30, 30, 30, 30)
+		d.TotalRow("Credit Total", pdfdoc.FormatCents(symbol, cn.TotalCents))
 
 		// ── Refund destination ──
 		// Tells the reader where the money went. Three cases map to the three
@@ -280,6 +253,8 @@ func RenderPDF(
 		//   - refund_amount > 0:  Stripe refund back to the original payment
 		//   - credit_amount > 0:  Added to the customer's prepaid balance
 		//   - both zero:          Applied to an unpaid invoice's amount_due
+		settlement := settlementLines(cn, symbol)
+		d.Need(8+14+12*float64(len(settlement)), false)
 		d.Y += 8
 		d.SetFont(true, 9)
 		d.SetColor(100, 100, 100)
@@ -287,7 +262,7 @@ func RenderPDF(
 		d.Y += 14
 		d.SetFont(false, 9)
 		d.SetColor(60, 60, 60)
-		for _, line := range settlementLines(cn, symbol) {
+		for _, line := range settlement {
 			d.Text(pdfdoc.Margin, d.Y, line)
 			d.Y += 12
 		}
@@ -297,56 +272,26 @@ func RenderPDF(
 		// disclosures. Required for reverse-charge and exempt treatments; any
 		// mismatch between the invoice and its credit note flags a compliance
 		// error on the buyer's side.
-		if orig.ReverseCharge || orig.ExemptReason != "" {
-			d.Y += 8
-			d.SetFont(true, 8)
-			d.SetColor(80, 80, 80)
-			if orig.ReverseCharge {
-				d.Text(pdfdoc.Margin, d.Y, "Reverse charge — VAT to be accounted for by the recipient.")
-				d.Y += 12
-			}
-			if orig.ExemptReason != "" {
-				d.SetFont(false, 8)
-				d.SetColor(100, 100, 100)
-				d.Text(pdfdoc.Margin, d.Y, "Tax-exempt: "+orig.ExemptReason)
-				d.Y += 12
-			}
+		legend := pdfdoc.Legend{ExemptReason: orig.ExemptReason}
+		if orig.ReverseCharge {
+			legend.ReverseCharge = "Reverse charge — VAT to be accounted for by the recipient."
 		}
+		d.DrawLegend(legend)
 
 		// ── Footer ──
-		d.Y += 16
-		d.SetFont(false, 9)
-		d.SetColor(120, 120, 120)
-		switch cn.Status {
-		case domain.CreditNoteVoided:
+		footer := pdfdoc.Footer{
+			Status:     "This credit note reduces the taxable supply originally invoiced above. Retain for your records.",
+			SupportURL: strings.TrimSpace(company.SupportURL),
+			DocID:      cn.ID,
+		}
+		if cn.Status == domain.CreditNoteVoided {
 			voidDate := "N/A"
 			if cn.VoidedAt != nil {
 				voidDate = cn.VoidedAt.In(docLoc).Format("January 2, 2006")
 			}
-			d.SetColor(200, 80, 80)
-			d.Text(pdfdoc.Margin, d.Y, fmt.Sprintf("This credit note was voided on %s.", voidDate))
-		default:
-			d.Text(pdfdoc.Margin, d.Y, "This credit note reduces the taxable supply originally invoiced above. Retain for your records.")
+			footer.Status, footer.Void = fmt.Sprintf("This credit note was voided on %s.", voidDate), true
 		}
-
-		if url := strings.TrimSpace(company.SupportURL); url != "" {
-			d.SetFont(false, 8)
-			d.SetColor(120, 120, 120)
-			d.Y += 6
-			for _, line := range d.Wrap("Need help? "+url, pdfdoc.ContentW) {
-				d.Y += 11
-				d.Text(pdfdoc.Margin, d.Y, line)
-			}
-		}
-
-		d.Y += 24
-		d.SetFont(false, 7)
-		d.SetColor(170, 170, 170)
-		generated := time.Now().UTC() //nolint:forbidigo // wall-clock: the footer says when the file was made, not a credit note date
-		footer := fmt.Sprintf("Generated on %s  |  %s", generated.Format("Jan 2, 2006 15:04 UTC"), cn.ID)
-		fw, _ := pdf.MeasureTextWidth(footer)
-		d.Text((pdfdoc.PageW-fw)/2, d.Y, footer)
-		d.Y += 10 // the 7pt line's height, so Keep measures the whole footer
+		d.DrawFooter(footer)
 	})
 
 	return d.Finish()

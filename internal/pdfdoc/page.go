@@ -12,11 +12,11 @@ import (
 // The page: A4 in points, a 40pt margin, and a band at the foot that holds
 // "Page N of M".
 const (
-	PageW       = 595.28
-	PageH       = 841.89
+	pageW       = 595.28
+	pageH       = 841.89
 	Margin      = 40.0
-	ContentW    = PageW - Margin*2
-	bottomLimit = PageH - 44 // content stops here; the page number sits below
+	contentW    = pageW - Margin*2
+	bottomLimit = pageH - 44 // content stops here; the page number sits below
 )
 
 // The line table: where its four columns start, and its header row's height.
@@ -54,9 +54,6 @@ func New(watermark, continued string) (*Doc, error) {
 	return d, nil
 }
 
-// PDF is the document being drawn, for the blocks still drawn outside Doc.
-func (d *Doc) PDF() *gopdf.GoPdf { return d.pdf }
-
 // SetFont sets the regular or bold face at size points.
 func (d *Doc) SetFont(bold bool, size int) {
 	name := pdffonts.FamilyRegular
@@ -78,8 +75,8 @@ func (d *Doc) Text(x, y float64, s string) {
 	_ = d.pdf.Cell(nil, s)
 }
 
-// RightAlign draws s so that it ends at x+width.
-func (d *Doc) RightAlign(x, y, width float64, s string) {
+// rightAlign draws s so that it ends at x+width.
+func (d *Doc) rightAlign(x, y, width float64, s string) {
 	if d.measuring {
 		return
 	}
@@ -88,18 +85,18 @@ func (d *Doc) RightAlign(x, y, width float64, s string) {
 	_ = d.pdf.Cell(nil, s)
 }
 
-// HLine draws a horizontal line from x1 to x2 at y.
-func (d *Doc) HLine(x1, x2, y float64) {
+// hLine draws a horizontal line from x1 to x2 at y.
+func (d *Doc) hLine(x1, x2, y float64) {
 	if d.measuring {
 		return
 	}
 	d.pdf.Line(x1, y, x2, y)
 }
 
-// Wrap splits text into lines no wider than width in the current font. If
+// wrap splits text into lines no wider than width in the current font. If
 // it cannot, Finish fails the render rather than print a line that runs out
 // of its column.
-func (d *Doc) Wrap(text string, width float64) []string {
+func (d *Doc) wrap(text string, width float64) []string {
 	lines, err := pdffonts.WrapText(d.pdf, text, width)
 	if err != nil {
 		if d.wrapErr == nil {
@@ -119,9 +116,9 @@ func (d *Doc) drawWatermark() {
 	d.Text(55, 400, d.watermark)
 }
 
-// NewPage starts a page with the watermark and the "(continued)" line, and
+// newPage starts a page with the watermark and the "(continued)" line, and
 // the line table's header when withTableHeader.
-func (d *Doc) NewPage(withTableHeader bool) {
+func (d *Doc) newPage(withTableHeader bool) {
 	d.pdf.AddPage()
 	d.drawWatermark()
 	d.SetFont(false, 8)
@@ -141,7 +138,7 @@ func (d *Doc) Need(h float64, withTableHeader bool) {
 	if d.measuring || d.Y+h <= bottomLimit || d.Y <= d.pageTop {
 		return
 	}
-	d.NewPage(withTableHeader)
+	d.newPage(withTableHeader)
 }
 
 // Keep draws a block on one page: it measures the block with drawing
@@ -168,7 +165,7 @@ func (d *Doc) Finish() ([]byte, error) {
 	if d.wrapErr != nil {
 		return nil, fmt.Errorf("render pdf: %w", d.wrapErr)
 	}
-	if err := StampPageNumbers(d.pdf, Margin, ContentW, PageH-34); err != nil {
+	if err := StampPageNumbers(d.pdf, Margin, contentW, pageH-34); err != nil {
 		return nil, err
 	}
 	var buf bytes.Buffer
@@ -183,10 +180,10 @@ func (d *Doc) tableHeader() {
 	d.SetFont(true, 9)
 	d.SetColor(80, 80, 80)
 	d.pdf.SetFillColor(245, 245, 245)
-	d.pdf.RectFromUpperLeftWithStyle(Margin, d.Y-2, ContentW, 20, "F")
+	d.pdf.RectFromUpperLeftWithStyle(Margin, d.Y-2, contentW, 20, "F")
 	d.Text(colX[0], d.Y, "Description")
-	d.RightAlign(colX[1], d.Y, colX[2]-colX[1], "Qty")
-	d.RightAlign(colX[2], d.Y, colX[3]-colX[2], "Unit Price")
-	d.RightAlign(colX[3], d.Y, Margin+ContentW-colX[3], "Amount")
+	d.rightAlign(colX[1], d.Y, colX[2]-colX[1], "Qty")
+	d.rightAlign(colX[2], d.Y, colX[3]-colX[2], "Unit Price")
+	d.rightAlign(colX[3], d.Y, Margin+contentW-colX[3], "Amount")
 	d.Y += tableHeaderH
 }
