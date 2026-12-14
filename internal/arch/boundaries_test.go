@@ -66,6 +66,10 @@ var nonDomainDirs = map[string]bool{
 	"api": true, "arch": true, "config": true, "domain": true, "errs": true,
 	"integrations": true, "pdffonts": true, "platform": true, "testutil": true,
 	"version": true,
+	// pdfdoc holds what the invoice and credit note PDFs share. Listed here,
+	// its own imports are not checked above, so
+	// TestPDFDocImportsNoBusinessPackage keeps business packages out of it.
+	"pdfdoc": true,
 }
 
 func internalDir(t *testing.T) string {
@@ -153,6 +157,15 @@ func TestNoUnreviewedCrossDomainImports(t *testing.T) {
 					dom, peer, peer, dom)
 			}
 		}
+	}
+}
+
+// TestPDFDocImportsNoBusinessPackage: both PDFs use pdfdoc, so it must
+// import no business package. It may import domain, pdffonts and gopdf.
+func TestPDFDocImportsNoBusinessPackage(t *testing.T) {
+	isDomain := func(pkg string) bool { return !nonDomainDirs[pkg] }
+	if got := domainImports(t, internalDir(t), "pdfdoc", isDomain); len(got) != 0 {
+		t.Errorf("internal/pdfdoc imports %v; it holds what the invoice and credit note PDFs share, so it may import no business package", got)
 	}
 }
 

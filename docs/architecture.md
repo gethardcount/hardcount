@@ -188,7 +188,7 @@ Under `internal/`:
 - **Getting paid:** `payment` (Stripe charges and Stripe's webhooks), `paymentmethods` (saved cards), `tenantstripe`, `hostedinvoice` (the public invoice page).
 - **Telling people:** `webhook` (outbound, HMAC-signed), `email`, `audit`, `analytics` (dashboard numbers).
 - **Checking:** `doctor`, `arch` (tests for the rules on this page), `testutil`.
-- **Shared:** `api` (builds every store, service and handler, and mounts the routes), `domain` (shared data types, in the package `internal/domain`; it imports no store, service or other business package), `errs`, `config`, `pdffonts`, `version`.
+- **Shared:** `api` (builds every store, service and handler, and mounts the routes), `domain` (shared data types, in the package `internal/domain`; it imports no store, service or other business package), `errs`, `config`, `pdffonts`, `pdfdoc` (what the invoice and credit note PDFs share), `version`.
 - **`platform/`:** `postgres` (transactions and RLS), `migrate`, `leader`, `scheduler` (the loop for leased jobs), `clock` (the current time, real or fake), `money` (integer-cents math), `crypto`, `telemetry`, `logging`, `request` (one request's record: [The record](#the-record)), `listorder`, `activity`, `timeline`, `run` (bounds work a request does not bound), `walk` (reads a list to its end, a page at a time), `weblink` (builds the links Hardcount sends people to).
 
 ## Background work

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/pdfdoc"
 )
 
 // BuildPDFContext assembles everything RenderPDF needs beyond the
@@ -16,14 +17,12 @@ import (
 // invoice surface carried the buyer's tax ID at all (the credit-note
 // PDF did — EU VAT/GST compliance needs it on invoices too).
 //
-// An issued invoice renders its bill-to and supplier blocks from the copy
-// taken when it was issued (inv.BillToSnapshot / inv.SupplierSnapshot,
-// ADR-109), so a later profile or company edit does not change it. A draft,
-// or an invoice issued before migration 0177 (nil copy), renders from live
-// rows. The footer is the invoice's own copy once issued and the current
-// setting on a draft. Brand color, the support URL and the period timezone
-// are read live either way: they are not part of the issued document's
-// content.
+// The bill-to and supplier blocks come from pdfdoc.ReadParties. A draft, or
+// an invoice issued before migration 0177, has no copies, so it prints live
+// rows. The footer is
+// the invoice's own copy once issued and the current setting on a draft.
+// Brand color, the support URL and the period timezone are read live either
+// way: they are not part of the issued document's content.
 //
 // Every dependency is optional (nil-tolerant) and every lookup is
 // best-effort: a missing profile or settings row degrades that block,
@@ -37,48 +36,24 @@ func BuildPDFContext(
 	tenantID string,
 	inv domain.Invoice,
 ) (BillToInfo, CompanyInfo, []CreditNoteInfo) {
-	var bt BillToInfo
-	if inv.BillToSnapshot != nil {
-		bt = billToInfo(*inv.BillToSnapshot)
-	} else {
-		// The customer id stands in for the name when the customer read
-		// fails; the profile still applies.
-		cust := domain.Customer{DisplayName: inv.CustomerID}
-		var profile *domain.CustomerBillingProfile
-		if customers != nil {
-			if c, err := customers.Get(ctx, tenantID, inv.CustomerID); err == nil {
-				cust = c
-			}
-			if bp, err := customers.GetBillingProfile(ctx, tenantID, inv.CustomerID); err == nil {
-				profile = &bp
-			}
-		}
-		bt = billToInfo(domain.NewDocumentBillTo(cust, profile))
-	}
-
+	p := pdfdoc.ReadParties(ctx, customers, settings, tenantID, inv.CustomerID, inv.BillToSnapshot, inv.SupplierSnapshot)
+	bt := billToInfo(p.BillTo)
 	var ci CompanyInfo
-	if inv.SupplierSnapshot != nil {
-		ci = companyInfo(*inv.SupplierSnapshot)
+	if p.Supplier != nil {
+		ci = companyInfo(*p.Supplier)
 	}
 	// The footer is issued content: an issued invoice prints the copy taken
 	// at issue (inv.Footer, written by the issue stamp), which is empty for
 	// an invoice issued before footers were copied. A draft prints the
 	// current setting.
-	footer := inv.Footer
-	if settings != nil {
-		if ts, err := settings.Get(ctx, tenantID); err == nil {
-			if inv.SupplierSnapshot == nil {
-				ci = companyInfo(domain.NewDocumentSupplier(ts))
-			}
-			if inv.Status == domain.InvoiceDraft {
-				footer = ts.InvoiceFooter
-			}
-			ci.BrandColor = ts.BrandColor
-			ci.SupportURL = ts.SupportURL
+	ci.Footer = inv.Footer
+	if p.Settings != nil {
+		if inv.Status == domain.InvoiceDraft {
+			ci.Footer = p.Settings.InvoiceFooter
 		}
+		ci.BrandColor = p.Settings.BrandColor
+		ci.SupportURL = p.Settings.SupportURL
 	}
-
-	ci.Footer = footer
 
 	var cnInfos []CreditNoteInfo
 	if creditNotes != nil {
