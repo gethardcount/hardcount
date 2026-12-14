@@ -32,8 +32,8 @@ func seedCustomer(t *testing.T, db *postgres.DB, ctx context.Context, tenantID, 
 }
 
 // seedPayableInvoice inserts a finalized usage invoice the drain can target:
-// a cancel's final invoice, which draws credit at the instant it is applied
-// and holds no grant from expiry.
+// a cancel's final invoice with no issued_at, so it draws credit at the
+// instant it is applied and holds no grant from expiry.
 func seedPayableInvoice(t *testing.T, db *postgres.DB, ctx context.Context, tenantID, customerID string, dueCents int64, number string) string {
 	t.Helper()
 	inv, err := invoice.NewPostgresStore(db).CreateWithLineItems(ctx, tenantID, domain.Invoice{

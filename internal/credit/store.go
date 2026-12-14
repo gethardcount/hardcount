@@ -89,8 +89,9 @@ type Store interface {
 	// concurrent sweeps converge on one expiry entry per grant.
 	ExpireGrantAtomic(ctx context.Context, tenantID, customerID, grantID string) (int64, error)
 	// ListExpiredGrants lists the grants past expires_at, on the database's
-	// clock, that the sweep may retire: not one an owed period close or
-	// period invoice still draws on (domain.CreditDrawOwedSQL, ADR-071 §2).
+	// clock, that the sweep may retire: not one that an owed period close, or
+	// a period close's or a cancel's invoice, still draws on
+	// (domain.CreditDrawOwedSQL, ADR-071 §2).
 	ListExpiredGrants(ctx context.Context) ([]domain.CreditLedgerEntry, error)
 
 	// LockCommitGrantTx + RetireForTopupNoteTx are what a credit

@@ -35,9 +35,10 @@ const collectBudget = 5 * time.Minute
 // is.
 //
 // The draw tests only each grant's expiry, so credit bought after at is
-// drawn too. A period close's invoice tests expiry at its issued_at, the
-// period end, however late it is collected; any other invoice tests it at
-// at (domain.DrawsCreditAsOfIssue).
+// drawn too. A period close's invoice and a cancel's final invoice test
+// expiry at their issued_at (the period end, or the cancel), however late
+// they are collected; any other invoice tests it at at
+// (domain.DrawsCreditAsOfIssue).
 //
 // A draft (an operator's, or a usage draft an earlier release left) is not
 // collected: the call returns at once for an invoice that is not finalized,
