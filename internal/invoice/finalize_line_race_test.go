@@ -16,10 +16,6 @@ type memAddingTaxRetrier struct {
 	add   bool
 }
 
-func (f *memAddingTaxRetrier) RetryTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
-	return f.ComputeTaxForInvoice(ctx, tenantID, invoiceID)
-}
-
 func (f *memAddingTaxRetrier) ComputeTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
 	if f.add {
 		f.add = false

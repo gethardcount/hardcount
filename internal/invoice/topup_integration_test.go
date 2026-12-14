@@ -136,10 +136,6 @@ func TestTopup_OnlyItsPaymentIssuesIt(t *testing.T) {
 			t.Errorf("%s on an unpaid top-up: %v, want the top-up refusal", name, err)
 		}
 	}
-	h.invSvc.SetTaxRetrier(resolvingRetrier{db: h.db, store: h.store})
-	if _, err := h.invSvc.RetryTax(h.ctx, h.tenantID, draft.ID); err == nil || !strings.Contains(err.Error(), "A top-up's tax is set when it is created") {
-		t.Errorf("tax retry on an unpaid top-up: %v, want the top-up refusal", err)
-	}
 	got, err := h.store.Get(h.ctx, h.tenantID, draft.ID)
 	if err != nil {
 		t.Fatal(err)

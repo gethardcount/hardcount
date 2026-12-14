@@ -35,6 +35,8 @@ original text.
 
 ### Removed
 
+- **Breaking for API callers: `POST /v1/invoices/{id}/retry-tax` is removed and answers `404`.** Finalize works a draft's tax out again: call it once the cause is fixed. The dashboard's Retry tax button is gone; reload open dashboard tabs. [Upgrade note](docs/upgrades.md#retry-tax-is-removed-finalize-works-the-tax-out).
+- **Breaking for API callers: `retry_tax` leaves an invoice notice's action codes** (`attention.actions[].code`). An audit-log row an earlier release wrote still reads "Retried tax on …".
 - **Breaking for API callers: an invoice's `attention` no longer has `next_attempt_at`.** Only the automatic tax retry set it. Drop code that reads it.
 - **Breaking: Hardcount no longer calculates a draft's failed tax again by itself.** The draft waits until you finalize it: Finalize works the tax out again. The `hardcount_reconciler_sweeps_total` series for `reconciler="tax_retry"` ends. [List the drafts waiting for tax](docs/upgrades.md#a-draft-waiting-for-tax-is-no-longer-retried).
 - **Breaking for API callers: `POST /v1/settings/stripe` (connecting Stripe) no longer retries tax or answers `retries_queued`.** Saving a customer's billing profile no longer retries their drafts' tax either. Once the cause is fixed, finalize a draft waiting for tax: Finalize works the tax out again ([upgrade](docs/upgrades.md#connecting-stripe-or-saving-a-billing-profile-retries-no-tax)).

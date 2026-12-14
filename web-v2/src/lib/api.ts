@@ -305,13 +305,6 @@ export const api = {
     apiRequest<Invoice>('POST', `/invoices/${id}/record-payment`, data),
   rotateInvoicePublicToken: (id: string) =>
     apiRequest<Invoice>('POST', `/invoices/${id}/rotate-public-token`),
-  // retryInvoiceTax re-runs tax calculation against a draft invoice
-  // currently in tax_status pending. Backs the "Retry tax"
-  // action surfaced by Attention. Returns the updated invoice with
-  // its Attention re-derived — so the caller can render the new
-  // banner state without a follow-up GET.
-  retryInvoiceTax: (id: string) =>
-    apiRequest<Invoice>('POST', `/invoices/${id}/retry-tax`),
   collectPayment: (id: string) =>
     apiRequest<Invoice>('POST', `/invoices/${id}/collect`),
   // additionalEmails tri-state (ADR-082): undefined → server CCs the

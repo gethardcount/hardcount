@@ -17,7 +17,6 @@
  * route or a dashboard page.
  * - `edit_billing_profile`: fix the customer's billing address or tax
  *   ID.
- * - `retry_tax`: `POST /v1/invoices/{id}/retry-tax`.
  * - `retry_payment` and `charge_now`: `POST /v1/invoices/{id}/collect`.
  * - `wait_provider`: nothing to do; the provider is expected to answer.
  * - `rotate_api_key`: replace the Stripe key under Settings.
@@ -52,7 +51,6 @@ export type AttentionAction = typeof AttentionAction[keyof typeof AttentionActio
 
 export const AttentionAction = {
   edit_billing_profile: 'edit_billing_profile',
-  retry_tax: 'retry_tax',
   retry_payment: 'retry_payment',
   wait_provider: 'wait_provider',
   rotate_api_key: 'rotate_api_key',

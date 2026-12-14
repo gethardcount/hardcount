@@ -1974,12 +1974,9 @@ func (s *PostgresStore) UpdateTaxAtomic(
 	}
 	// Draft-only is the genuine data invariant: tax is mutable while an
 	// invoice is a draft and frozen once finalized. The FOR UPDATE lock above
-	// re-asserts it under concurrency. The narrower "tax_status in (pending,
-	// failed)" restriction is retry-specific POLICY, not an invariant —
-	// RetryTaxForInvoice enforces it at the engine layer before reaching here.
-	// ComputeTaxForInvoice (finalize-time tax for manual invoices) legitimately
-	// runs against a fresh draft whose tax_status is still 'ok', so the store
-	// guards only what it must: draft.
+	// re-asserts it under concurrency. ComputeTaxForInvoice (finalize-time
+	// tax for an operator's invoice) runs on a fresh draft whose tax_status
+	// is still 'ok' too, so the store guards only what it must: draft.
 	if status != domain.InvoiceDraft {
 		return domain.Invoice{}, errs.InvalidState(fmt.Sprintf(
 			"invoice tax is only mutable on draft invoices (current: %s)", status))

@@ -177,9 +177,9 @@ var CalculationUsableUntilSQL = fmt.Sprintf(`COALESCE(
 // billing step reused it through an idempotency key), and a row with no
 // expiry in its response ages from the first record: reading the newest
 // would make an expired calculation look fresh to CommitTax's expiry guard.
-// When the same invoice has been retried (RetryTaxForInvoice writes a new row
-// with a fresh provider_ref), the lookup still uniquely resolves because each
-// retry uses a different upstream calc id.
+// When the same invoice's tax has been worked out again (a second finalize
+// writes a new row with a fresh provider_ref), the lookup still uniquely
+// resolves because each calculation has a different upstream calc id.
 // Returns errs.ErrNotFound when no row matches; CommitTax interprets
 // that as "no audit row, skip the guard" (manual/none provider rows
 // can have empty provider_ref, in which case the guard is meaningless

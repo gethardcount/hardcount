@@ -274,7 +274,6 @@ func (h *Handler) Routes() chi.Router {
 	r.Post("/{id}/line-items", h.addLineItem)
 	r.Post("/{id}/send", h.sendEmail)
 	r.Post("/{id}/collect", h.collectPayment)
-	r.Post("/{id}/retry-tax", h.retryTax)
 	r.Post("/{id}/rotate-public-token", h.rotatePublicToken)
 	// Stripe-parity offline-payment recovery. Lets the operator mark
 	// an unpaid (or uncollectible) invoice as paid without going
@@ -1085,62 +1084,6 @@ func (h *Handler) releaseCollectHold(ctx context.Context, tenantID, invoiceID st
 		slog.WarnContext(ctx, "collect payment: releasing the charge hold failed — the invoice waits for the stale-hold sweep",
 			"invoice_id", invoiceID, "error", err)
 	}
-}
-
-// retryTax re-runs tax calculation against a draft invoice in
-// tax_status pending. Backs the "Retry tax" action surfaced
-// by the unified Attention shape. Idempotent — each call increments
-// tax_retry_count and rewrites the per-line + invoice-level tax fields.
-//
-// 200 with the updated invoice (carrying the new Attention) on
-// success or post-retry failure (a "still failing" retry is not an
-// HTTP error — the dashboard wants the new code to render). 409 when
-// the gate fails (status != draft, or tax_status not retryable), and when
-// the invoice was finalized while its tax was being calculated. 404 when the
-// invoice doesn't exist. The retry_tax audit row is written only on
-// success.
-func (h *Handler) retryTax(w http.ResponseWriter, r *http.Request) {
-	if !respond.NoBody(w, r) {
-		return
-	}
-	tenantID := auth.TenantID(r.Context())
-	id := chi.URLParam(r, "id")
-
-	// Snapshot the pre-retry attention reason for the audit trail so
-	// post-mortems can answer "did the retry change anything?".
-	before, _ := h.svc.Get(r.Context(), tenantID, id)
-
-	inv, err := h.svc.RetryTax(r.Context(), tenantID, id)
-	// RetryTax returns an invoice only when its tax write committed, and
-	// then with no error: the click changed the tax and total, so audit it.
-	if err == nil && h.auditLogger != nil {
-		var beforeReason, afterReason string
-		if before.Attention != nil {
-			beforeReason = string(before.Attention.Reason)
-		}
-		if inv.Attention != nil {
-			afterReason = string(inv.Attention.Reason)
-		}
-		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionRetryTax, "invoice", inv.ID, inv.InvoiceNumber, map[string]any{
-			"invoice_number":   inv.InvoiceNumber,
-			"customer_id":      inv.CustomerID,
-			"tax_status":       inv.TaxStatus,
-			"tax_retry_count":  inv.TaxRetryCount,
-			"before_attention": beforeReason,
-			"after_attention":  afterReason,
-			"tax_error_code":   inv.TaxErrorCode,
-		})
-	}
-	if errors.Is(err, errs.ErrNotFound) {
-		respond.NotFound(w, r, "invoice")
-		return
-	}
-	if err != nil {
-		respond.FromError(w, r, err, "invoice")
-		return
-	}
-
-	respond.JSON(w, r, http.StatusOK, inv)
 }
 
 // Causal tie-ranks for same-instant timeline cascades (one action's

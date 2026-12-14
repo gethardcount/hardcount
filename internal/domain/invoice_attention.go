@@ -172,7 +172,6 @@ type AttentionAction string
 
 const (
 	AttentionActionEditBillingProfile AttentionAction = "edit_billing_profile"
-	AttentionActionRetryTax           AttentionAction = "retry_tax"
 	AttentionActionRetryPayment       AttentionAction = "retry_payment"
 	AttentionActionWaitProvider       AttentionAction = "wait_provider"
 	AttentionActionRotateAPIKey       AttentionAction = "rotate_api_key"

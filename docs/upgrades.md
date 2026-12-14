@@ -424,6 +424,17 @@ ORDER BY tenant_id, mode, invoice_number;
 **You see:** no rows, or one row for each such draft. `tax_error_code`
 names the cause. Fix it if it needs a fix, then finalize the draft.
 
+### Retry tax is removed; Finalize works the tax out
+
+`POST /v1/invoices/{id}/retry-tax` answers `404`, and `retry_tax` leaves the
+codes in an invoice notice's `actions`. Once a draft's tax problem is fixed,
+call `POST /v1/invoices/{id}/finalize`: it works the tax out again, and
+issues the invoice if that works. Audit-log rows with action `retry_tax`
+stay, and `GET /v1/audit-log?action=retry_tax` still finds them.
+
+After the upgrade, reload open dashboard tabs: a tab loaded before it still
+shows a Retry tax button, which now fails.
+
 ### An invoice's notice has no `next_attempt_at`
 
 `attention.next_attempt_at` leaves invoice responses: only the automatic tax

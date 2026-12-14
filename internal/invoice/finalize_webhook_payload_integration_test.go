@@ -67,36 +67,6 @@ func TestFinalize_UnderStripeTax_EventIsTheFinalizedRow(t *testing.T) {
 	assertIsTheInvoiceNow(t, "Finalize", returned, final)
 }
 
-// resolvingRetrier stands in for the billing engine's tax recompute: it
-// writes the draft's tax as resolved through the real store's
-// UpdateTaxAtomic, keeping its Stripe Tax calculation.
-type resolvingRetrier struct {
-	db    *postgres.DB
-	store *invoice.PostgresStore
-}
-
-func (r resolvingRetrier) RetryTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
-	inv, err := r.store.Get(ctx, tenantID, invoiceID)
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	lines, err := r.store.ListLineItems(ctx, tenantID, invoiceID)
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	facts := inv.TaxFacts
-	facts.TaxStatus, facts.TaxErrorCode, facts.TaxPendingReason, facts.TaxDeferredAt = domain.InvoiceTaxOK, "", "", nil
-	return r.store.UpdateTaxAtomic(ctx, tenantID, invoiceID, domain.InvoiceTaxRetryUpdate{
-		SubtotalCents: inv.SubtotalCents, DiscountCents: inv.DiscountCents,
-		TaxFacts: facts, TotalAmountCents: inv.TotalAmountCents,
-		BasisSubtotalCents: inv.SubtotalCents, BasisDiscountCents: inv.DiscountCents,
-	}, lines)
-}
-
-func (r resolvingRetrier) ComputeTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
-	return r.store.Get(ctx, tenantID, invoiceID)
-}
-
 // assertEventIsTheCommittedRow checks that exactly one invoice.finalized was
 // queued for the invoice, with the row the finalize committed.
 func assertEventIsTheCommittedRow(t *testing.T, db *postgres.DB, tenantID, invoiceID string, committed domain.Invoice) {

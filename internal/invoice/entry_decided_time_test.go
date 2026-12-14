@@ -136,19 +136,6 @@ func TestEntryPoints_RunOnTheDecidedTime(t *testing.T) {
 		}
 	})
 
-	t.Run("a tax retry runs at the decided time", func(t *testing.T) {
-		svc, store, res := newSvc()
-		inv := seed(t, store, stuckDraft("", "cus_1", "provider_unavailable"))
-		retrier := &instantSeeingRetrier{stubTaxRetrier: &stubTaxRetrier{store: store.memStore}}
-		svc.SetTaxRetrier(retrier)
-		if _, err := svc.RetryTax(atDecidedTime(), "t1", inv.ID); err != nil {
-			t.Fatalf("RetryTax: %v", err)
-		}
-		if !retrier.at[inv.ID].Equal(entryDecidedAt) || res.reads != 0 {
-			t.Errorf("retry ran at %v, clock reads %d; want %v, none", retrier.at[inv.ID], res.reads, entryDecidedAt)
-		}
-	})
-
 	// Its stamp is written by the database store: TestVoid_StampsTheDecidedTime
 	// pins voided_at. Here, that it succeeds and reads no clock.
 	t.Run("a void reads no clock of its own", func(t *testing.T) {

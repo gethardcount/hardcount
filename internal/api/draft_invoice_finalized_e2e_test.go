@@ -12,7 +12,7 @@ import (
 
 // TestE2E_PendingTaxInvoice_FinalizedOnceAtFinalize (#1279): a draft whose
 // finalize found its tax pending sends no invoice.finalized and writes no
-// finalize audit row. Once its tax is retried and it is finalized, it has
+// finalize audit row. Finalized again once its tax can be calculated, it has
 // exactly one of each, from that finalize.
 func TestE2E_PendingTaxInvoice_FinalizedOnceAtFinalize(t *testing.T) {
 	r := newTaxFlagRig(t, false)
@@ -25,7 +25,6 @@ func TestE2E_PendingTaxInvoice_FinalizedOnceAtFinalize(t *testing.T) {
 	}
 
 	resolver.refuse = false
-	r.must(http.MethodPost, "/v1/invoices/"+id+"/retry-tax", lagP0, nil, http.StatusOK)
 	r.must(http.MethodPost, "/v1/invoices/"+id+"/finalize", lagP0, nil, http.StatusOK)
 	r.wantFinalizedOnce(id)
 }

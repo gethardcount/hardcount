@@ -43,7 +43,7 @@ const EMITTED_ACTIONS = [
   // domain.AuditAction* constants
   'create', 'update', 'delete', 'cancel',
   'finalize', 'void', 'revoke', 'grant', 'refund', 'collect', 'send',
-  'retry_tax', 'rotate', 'run',
+  'rotate', 'run',
   // credit ledger + credit notes
   'credit.adjustment', 'credit.deduction', 'credit_note.issued',
   // subscription lifecycle
@@ -55,8 +55,11 @@ const EMITTED_ACTIONS = [
   'password_reset_requested', 'password_reset_completed',
 ]
 
+// Actions only earlier releases wrote: their rows still need words.
+const EARLIER_RELEASE_ACTIONS = ['retry_tax']
+
 test('describeAction has a real case for every action the backend emits', () => {
-  for (const action of EMITTED_ACTIONS) {
+  for (const action of [...EMITTED_ACTIONS, ...EARLIER_RELEASE_ACTIONS]) {
     const got = describeAction(entry({ action, resource_label: '' }))
     // The default arm echoes the wire string back. A dotted action surviving
     // into the UI is the exact regression this guards.

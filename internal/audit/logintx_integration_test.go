@@ -33,7 +33,7 @@ func TestLogInTx_TotalityAndVocabulary(t *testing.T) {
 		domain.AuditActionCancel,
 		domain.AuditActionFinalize, domain.AuditActionVoid,
 		domain.AuditActionRevoke, domain.AuditActionGrant, domain.AuditActionRefund,
-		domain.AuditActionCollect, domain.AuditActionSend, domain.AuditActionRetryTax,
+		domain.AuditActionCollect, domain.AuditActionSend,
 		domain.AuditActionRotate, domain.AuditActionRun,
 		// The read-egress action (ADR-090 §7): action=export on the bulk CSV
 		// streams. A new TOP-LEVEL wire string, so it must survive the same

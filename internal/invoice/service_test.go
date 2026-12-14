@@ -282,23 +282,6 @@ type stubTaxRetrier struct {
 	calledOn []string
 }
 
-// RetryTaxForInvoice resolves the tax and runs then as the store would, on
-// the write's "transaction": a then error puts the row back as it was and is
-// returned.
-func (s *stubTaxRetrier) RetryTaxForInvoice(_ context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
-	s.calls++
-	s.calledOn = append(s.calledOn, invoiceID)
-	inv, ok := s.store.invoices[invoiceID]
-	if !ok || inv.TenantID != tenantID {
-		return domain.Invoice{}, errs.ErrNotFound
-	}
-	inv.TaxStatus = domain.InvoiceTaxOK
-	inv.TaxPendingReason = ""
-	inv.TaxErrorCode = ""
-	s.store.invoices[invoiceID] = inv
-	return inv, nil
-}
-
 // ComputeTaxForInvoice mirrors the finalize-time compute: resolve tax to ok
 // on a draft regardless of incoming tax_status. The stub leaves the amount
 // untouched (the real engine runs applyTax); tests that assert on
@@ -1352,21 +1335,6 @@ func stuckDraft(id, customerID, code string) domain.Invoice {
 		TaxFacts:      domain.TaxFacts{TaxStatus: domain.InvoiceTaxPending, TaxErrorCode: code},
 		BillingReason: domain.BillingReasonManual, Currency: "USD", CreatedAt: time.Now().UTC(),
 	}
-}
-
-// instantSeeingRetrier records, by invoice, the instant a tax retry's ctx
-// carries.
-type instantSeeingRetrier struct {
-	*stubTaxRetrier
-	at map[string]time.Time
-}
-
-func (r *instantSeeingRetrier) RetryTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
-	if r.at == nil {
-		r.at = map[string]time.Time{}
-	}
-	r.at[invoiceID], _ = clock.EffectiveNow(ctx)
-	return r.stubTaxRetrier.RetryTaxForInvoice(ctx, tenantID, invoiceID)
 }
 
 // TestServiceReads_SetBillingPeriodDisplay pins the Period row of every

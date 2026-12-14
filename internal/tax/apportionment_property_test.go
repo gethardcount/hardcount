@@ -416,10 +416,9 @@ func TestProperty_Apportion_WithinOneCentOfExactShare(t *testing.T) {
 // remainders the residual cent goes to the earliest line ("added to the first
 // line" — Sovos; the doc on distributeLargestRemainder cites it).
 //
-// It is here for reproducibility, not for a cent. The retry family
-// (operator retry-tax, the clock variant) recomputes
-// tax from the STORED lines, so a tie-break that changed would move a cent
-// between lines on a recalculation of an unchanged invoice.
+// It is here for reproducibility, not for a cent. Finalizing a draft again
+// recomputes tax from the STORED lines, so a tie-break that changed would
+// move a cent between lines on a recalculation of an unchanged invoice.
 func TestApportion_TiesGoToTheLowestIndex(t *testing.T) {
 	// Three identical shares of 1/3 each, one cent of residual: line 0 takes it.
 	got, _ := distributeLargestRemainder(1, []int64{100, 100, 100}, 1, 300)

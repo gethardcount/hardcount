@@ -2,7 +2,6 @@ package billing_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"testing"
@@ -13,7 +12,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/credit"
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
@@ -128,7 +126,7 @@ func newOneTxRig(t *testing.T, name string) *oneTxRig {
 }
 
 // draft seeds an operator's draft whose Stripe Tax calculation is parked on
-// a provider outage: the row a retry taxes.
+// a provider outage: the row a finalize taxes again.
 func (r *oneTxRig) draft(num string) domain.Invoice {
 	r.t.Helper()
 	now := time.Now().UTC()
@@ -157,48 +155,27 @@ func (r *oneTxRig) get(id string) domain.Invoice {
 	return inv
 }
 
-func (r *oneTxRig) count(query string, args ...any) int {
-	r.t.Helper()
-	var n int
-	if err := r.db.WithTenantTx(r.ctx, r.tenantID, func(tx *sql.Tx) error {
-		return tx.QueryRowContext(r.ctx, query, args...).Scan(&n)
-	}); err != nil {
-		r.t.Fatalf("count: %v", err)
-	}
-	return n
-}
+// These tests drive the tax a finalize works out (ComputeTaxForInvoice)
+// through the real engine and store against real Postgres, with a tax
+// provider whose calculation can run a step of the test's choosing.
 
-// finalizeTrail counts what a finalize leaves: finalize audit rows and
-// invoice.finalized events.
-func (r *oneTxRig) finalizeTrail(id string) (auditRows, events int) {
-	r.t.Helper()
-	auditRows = r.count(`SELECT count(*) FROM audit_log WHERE resource_id = $1 AND action = $2`, id, domain.AuditActionFinalize)
-	events = r.count(`SELECT count(*) FROM webhook_outbox WHERE event_type = $1 AND payload->'invoice'->>'id' = $2`, domain.EventInvoiceFinalized, id)
-	return auditRows, events
-}
-
-// These tests drive a tax retry through the real engine, invoice service and
-// store against real Postgres, with a tax provider whose calculation can run
-// a step of the test's choosing. A retry writes the tax and leaves the draft
-// for the operator to finalize.
-
-// TestRetryTax_CancelledDuringCommit_TheTaxStands: the request is cancelled
+// TestComputeTax_CancelledDuringCommit_TheTaxStands: the request is cancelled
 // while the tax write's COMMIT is in flight. The write runs on a ctx the
 // caller cannot cancel, so the commit stands and is reported as such:
-// RetryTax returns the taxed draft.
+// ComputeTaxForInvoice returns the taxed draft.
 //
 // Mutation: build the write's ctx without run.Detach, and the cut commit
 // returns context canceled.
-func TestRetryTax_CancelledDuringCommit_TheTaxStands(t *testing.T) {
+func TestComputeTax_CancelledDuringCommit_TheTaxStands(t *testing.T) {
 	r := newOneTxRig(t, "P129 Commit Cut")
 	d := r.draft("P129-CUT-1")
 	ctx, cancel := context.WithCancel(r.ctx)
 	defer cancel()
 	r.invoices.cancelRequest = cancel
 
-	out, err := r.svc.RetryTax(ctx, r.tenantID, d.ID)
+	out, err := r.engine.ComputeTaxForInvoice(ctx, r.tenantID, d.ID)
 	if err != nil {
-		t.Fatalf("RetryTax: %v; want nil, the commit applied", err)
+		t.Fatalf("ComputeTaxForInvoice: %v; want nil, the commit applied", err)
 	}
 	got := r.get(d.ID)
 	if got.Status != domain.InvoiceDraft || got.TaxStatus != domain.InvoiceTaxOK || out.TaxStatus != domain.InvoiceTaxOK {
@@ -206,56 +183,24 @@ func TestRetryTax_CancelledDuringCommit_TheTaxStands(t *testing.T) {
 	}
 }
 
-// TestRetryTax_CancelledDuringCalculation_WritesNothing: a caller cancelled
+// TestComputeTax_CancelledDuringCalculation_WritesNothing: a caller cancelled
 // while Stripe Tax calculates writes nothing and counts no try. The write
 // runs on a ctx the caller cannot cancel, so the engine checks the caller's
 // ctx first.
 //
 // Mutation: drop the ctx.Err check, and the cancelled call writes the tax.
-func TestRetryTax_CancelledDuringCalculation_WritesNothing(t *testing.T) {
+func TestComputeTax_CancelledDuringCalculation_WritesNothing(t *testing.T) {
 	r := newOneTxRig(t, "P129 Calc Cancelled")
 	d := r.draft("P129-CALC-1")
 	ctx, cancel := context.WithCancel(r.ctx)
 	defer cancel()
 	r.tax.onCalculate = func(context.Context) { cancel() }
 
-	if _, err := r.svc.RetryTax(ctx, r.tenantID, d.ID); !errors.Is(err, context.Canceled) {
-		t.Fatalf("RetryTax error = %v, want context canceled", err)
+	if _, err := r.engine.ComputeTaxForInvoice(ctx, r.tenantID, d.ID); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ComputeTaxForInvoice error = %v, want context canceled", err)
 	}
 	got := r.get(d.ID)
 	if got.Status != domain.InvoiceDraft || got.TaxStatus != domain.InvoiceTaxPending || got.TaxRetryCount != 0 || got.TaxNextRetryAt != nil {
 		t.Errorf("status = %s, tax_status = %s, tries = %d, next = %v; want the row unchanged", got.Status, got.TaxStatus, got.TaxRetryCount, got.TaxNextRetryAt)
-	}
-}
-
-// TestRetryTax_FinalizedDuringTheCalculation_AnswersConflict: the operator
-// finalizes the draft while a Retry tax is calculating. The retry's write
-// finds the invoice finalized and is refused with a 409, the answer the
-// engine's own draft check gives a moment earlier. The finalize is the only one: one invoice.finalized, one finalize
-// audit row, one Stripe Tax commit, and the finalize's tax stays.
-func TestRetryTax_FinalizedDuringTheCalculation_AnswersConflict(t *testing.T) {
-	r := newOneTxRig(t, "P129 Rival")
-	d := r.draft("P129-RIVAL-1")
-	var finalized domain.Invoice
-	r.tax.onCalculate = func(context.Context) {
-		var err error
-		if finalized, err = r.svc.Finalize(r.ctx, r.tenantID, d.ID); err != nil {
-			t.Errorf("rival Finalize: %v", err)
-		}
-	}
-
-	_, err := r.svc.RetryTax(r.ctx, r.tenantID, d.ID)
-	if !errors.Is(err, errs.ErrInvalidState) {
-		t.Fatalf("RetryTax error = %v, want an invalid-state refusal (409): the operator finalized the invoice", err)
-	}
-	got := r.get(d.ID)
-	if got.Status != domain.InvoiceFinalized || got.TaxCalculationID == "" || got.TaxCalculationID != finalized.TaxCalculationID {
-		t.Errorf("status = %s, calculation %q (finalize's %q); want the finalize's", got.Status, got.TaxCalculationID, finalized.TaxCalculationID)
-	}
-	if a, e := r.finalizeTrail(d.ID); a != 1 || e != 1 {
-		t.Errorf("%d finalize audit rows, %d invoice.finalized; want 1 and 1", a, e)
-	}
-	if len(r.committer.commits) != 1 {
-		t.Errorf("Stripe Tax commits = %d, want 1 (the finalize's)", len(r.committer.commits))
 	}
 }

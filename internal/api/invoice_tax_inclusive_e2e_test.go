@@ -204,17 +204,17 @@ func TestInvoiceTaxInclusive_WrittenOnceAndNeverUpdated(t *testing.T) {
 		}
 	})
 
-	t.Run("a pending invoice, its tax retried after the switch", func(t *testing.T) {
+	t.Run("a pending invoice, finalized again after the switch", func(t *testing.T) {
 		r := newTaxFlagRig(t, true)
 		id, resolver := r.pendingManualInvoice()
 		r.setTaxInclusive(false)
 		resolver.refuse = false
-		r.must(http.MethodPost, "/v1/invoices/"+id+"/retry-tax", lagP0, nil, http.StatusOK)
+		r.must(http.MethodPost, "/v1/invoices/"+id+"/finalize", lagP0, nil, http.StatusOK)
 		if got := r.invoice(id)["tax_status"]; got == string(domain.InvoiceTaxPending) {
-			t.Fatalf("tax_status still pending after the retry; the retry did not run")
+			t.Fatalf("tax_status still pending after the finalize")
 		}
 		if !r.taxInclusiveOf(id) {
-			t.Error("the tax retry changed tax_inclusive")
+			t.Error("finalizing again changed tax_inclusive")
 		}
 	})
 }

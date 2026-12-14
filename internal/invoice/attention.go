@@ -400,7 +400,6 @@ func classifyTaxAttention(inv domain.Invoice, atc attentionContext) *domain.Atte
 		att.DocURL = docURL("tax-location-required")
 		att.Actions = []domain.AttentionActionItem{
 			{Code: domain.AttentionActionEditBillingProfile, Label: "Edit billing profile"},
-			{Code: domain.AttentionActionRetryTax, Label: "Retry tax"},
 		}
 	case "jurisdiction_unsupported":
 		att.Reason = domain.AttentionReasonTaxCalculationFailed
@@ -408,7 +407,6 @@ func classifyTaxAttention(inv domain.Invoice, atc attentionContext) *domain.Atte
 		att.DocURL = docURL("tax-jurisdiction-unsupported")
 		att.Actions = []domain.AttentionActionItem{
 			{Code: domain.AttentionActionReviewRegistration, Label: "Review tax registration"},
-			{Code: domain.AttentionActionRetryTax, Label: "Retry tax"},
 		}
 	case "provider_outage":
 		att.Reason = domain.AttentionReasonTaxCalculationFailed
@@ -416,7 +414,6 @@ func classifyTaxAttention(inv domain.Invoice, atc attentionContext) *domain.Atte
 		att.DocURL = docURL("tax-provider-outage")
 		att.Actions = []domain.AttentionActionItem{
 			{Code: domain.AttentionActionWaitProvider, Label: "Check provider status"},
-			{Code: domain.AttentionActionRetryTax, Label: "Retry now"},
 		}
 	case "provider_auth":
 		att.Reason = domain.AttentionReasonTaxCalculationFailed
@@ -424,7 +421,6 @@ func classifyTaxAttention(inv domain.Invoice, atc attentionContext) *domain.Atte
 		att.DocURL = docURL("tax-provider-auth")
 		att.Actions = []domain.AttentionActionItem{
 			{Code: domain.AttentionActionRotateAPIKey, Label: "Rotate API key"},
-			{Code: domain.AttentionActionRetryTax, Label: "Retry tax"},
 		}
 	case "provider_not_configured":
 		att.Reason = domain.AttentionReasonTaxCalculationFailed
@@ -433,23 +429,16 @@ func classifyTaxAttention(inv domain.Invoice, atc attentionContext) *domain.Atte
 		// reads whether Stripe is connected now, not when the tax failed.
 		if atc.StripeConnected {
 			att.Message = "Stripe is connected now, so finalize to calculate tax."
-			att.Actions = []domain.AttentionActionItem{
-				{Code: domain.AttentionActionRetryTax, Label: "Retry now"},
-			}
 		} else {
 			att.Message = "Tax can't be calculated because Stripe isn't connected in this mode, so connect Stripe, then finalize."
 			att.Actions = []domain.AttentionActionItem{
 				{Code: domain.AttentionActionConnectTaxProvider, Label: "Connect Stripe"},
-				{Code: domain.AttentionActionRetryTax, Label: "Retry tax"},
 			}
 		}
 	default:
 		att.Reason = domain.AttentionReasonTaxCalculationFailed
 		att.Message = "Tax calculation failed for an unknown reason, so finalize again to calculate it."
 		att.DocURL = docURL("tax-calculation-failed")
-		att.Actions = []domain.AttentionActionItem{
-			{Code: domain.AttentionActionRetryTax, Label: "Retry tax"},
-		}
 	}
 	return att
 }

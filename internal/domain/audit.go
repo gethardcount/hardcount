@@ -39,10 +39,6 @@ const (
 	// rows are the only record of either action.
 	AuditActionCollect = "collect"
 	AuditActionSend    = "send"
-	// AuditActionRetryTax covers an operator recomputing tax on a pending
-	// invoice. The row keeps the actor and the attention before and after,
-	// so a post-mortem can see who retried what and whether it cleared.
-	AuditActionRetryTax = "retry_tax"
 	// AuditActionRotate covers rotating a credential or token (API keys,
 	// webhook secrets, hosted-invoice public tokens). It has its own action
 	// so audit queries can show who rotated what, and when, apart from

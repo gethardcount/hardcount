@@ -252,10 +252,10 @@ func (c *committedInvoices) CommitTax(_ context.Context, _, invoiceID, _ string)
 // then reverse what was committed. An invoice issued and then voided is still
 // committed: its reversal needs the transaction.
 //
-// A draft can hold worked-out tax (tax_status ok, with a calculation): the
-// retry-tax route works it out on a draft, and so does a Finalize that is then
-// refused. An operator's draft has issued_at from the moment it is made
-// (Service.Create), so issued_at does not tell it from an issued invoice.
+// A draft can hold worked-out tax (tax_status ok, with a calculation): a
+// Finalize that is then refused works it out on a draft. An operator's draft
+// has issued_at from the moment it is made (Service.Create), so issued_at
+// does not tell it from an issued invoice.
 func TestRetryPendingTaxCommit_CommitsAVoidedInvoiceOnlyIfIssued(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)

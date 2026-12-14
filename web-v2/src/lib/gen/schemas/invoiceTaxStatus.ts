@@ -14,9 +14,9 @@
 
 /**
  * Whether tax has been calculated. `ok`: it has (a zero tax counts).
- * `pending`: the calculation failed, and `tax_error_code` says why and
- * whether Hardcount retries it. A pending invoice stays a draft and
- * cannot be finalized, so a wrong tax amount is never sent.
+ * `pending`: the calculation failed, and `tax_error_code` says why. A
+ * pending invoice stays a draft until a finalize calculates its tax, so
+ * a wrong tax amount is never sent.
  */
 export type InvoiceTaxStatus = typeof InvoiceTaxStatus[keyof typeof InvoiceTaxStatus];
 

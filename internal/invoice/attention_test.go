@@ -57,8 +57,8 @@ func TestClassifyInvoiceAttention_TaxFailedSubcodes(t *testing.T) {
 		{"jurisdiction_unsupported", domain.AttentionReasonTaxCalculationFailed, "", domain.AttentionActionReviewRegistration},
 		{"provider_outage", domain.AttentionReasonTaxCalculationFailed, "", domain.AttentionActionWaitProvider},
 		{"provider_auth", domain.AttentionReasonTaxCalculationFailed, "", domain.AttentionActionRotateAPIKey},
-		{"unknown", domain.AttentionReasonTaxCalculationFailed, "", domain.AttentionActionRetryTax},
-		{"", domain.AttentionReasonTaxCalculationFailed, "", domain.AttentionActionRetryTax}, // empty falls through to unknown branch
+		{"unknown", domain.AttentionReasonTaxCalculationFailed, "", ""},
+		{"", domain.AttentionReasonTaxCalculationFailed, "", ""}, // empty falls through to unknown branch
 	}
 	for _, tc := range cases {
 		t.Run(tc.errorCode, func(t *testing.T) {
@@ -82,11 +82,13 @@ func TestClassifyInvoiceAttention_TaxFailedSubcodes(t *testing.T) {
 			if att.Param != tc.wantParam {
 				t.Errorf("param = %q, want %q", att.Param, tc.wantParam)
 			}
-			if len(att.Actions) == 0 {
-				t.Fatalf("expected at least one action")
+			// An unknown error has nothing to fix first: Finalize is the step.
+			var primary domain.AttentionAction
+			if len(att.Actions) > 0 {
+				primary = att.Actions[0].Code
 			}
-			if att.Actions[0].Code != tc.wantPrimAct {
-				t.Errorf("primary action = %s, want %s", att.Actions[0].Code, tc.wantPrimAct)
+			if primary != tc.wantPrimAct {
+				t.Errorf("primary action = %q, want %q", primary, tc.wantPrimAct)
 			}
 			// No doc pages are published yet; a set DocURL would be a dead link.
 			if att.DocURL != "" {
@@ -172,8 +174,8 @@ func TestClassifyInvoiceAttention_ProviderNotConfigured_StripeConnectedSwapsCopy
 		if !strings.Contains(att.Message, "finalize") {
 			t.Errorf("message %q does not say to finalize", att.Message)
 		}
-		if len(att.Actions) != 1 || att.Actions[0].Code != domain.AttentionActionRetryTax {
-			t.Errorf("connected branch should expose only Retry now (no Connect Stripe), got: %+v", att.Actions)
+		if len(att.Actions) != 0 {
+			t.Errorf("connected branch offers %+v, want no action: Finalize is the step", att.Actions)
 		}
 	})
 }

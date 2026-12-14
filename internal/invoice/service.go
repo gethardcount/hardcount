@@ -67,13 +67,9 @@ type CreditNoteTotaler interface {
 // call that can still succeed is not cut.
 const stepsBudget = 5 * time.Minute
 
-// TaxRetrier is the narrow view into tax recompute + persistence the
-// retry-tax endpoint depends on. Satisfied by billing.Engine in
-// production — the contract lives next to the handler that calls it.
+// TaxRetrier works out and saves a draft's tax at finalize. Satisfied by
+// billing.Engine in production.
 type TaxRetrier interface {
-	// RetryTaxForInvoice recomputes the tax of a draft whose tax is pending
-	// and writes it.
-	RetryTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error)
 	// ComputeTaxForInvoice computes tax for a draft invoice regardless of
 	// tax_status. Finalize calls this for manual / operator-composed
 	// invoices, which accrue line items incrementally and have no tax until
@@ -355,8 +351,9 @@ func (s *Service) SetCreditReverser(r CreditReverser) {
 	s.creditReverser = r
 }
 
-// SetTaxRetrier wires the orchestrator behind the retry-tax endpoint.
-// Production passes billing.Engine; tests can pass any implementation.
+// SetTaxRetrier wires the tax Finalize works out for an operator's draft.
+// Production passes billing.Engine (api/wire.go). Unset, Finalize issues
+// such a draft with no tax.
 func (s *Service) SetTaxRetrier(r TaxRetrier) {
 	s.taxRetrier = r
 }
@@ -2235,34 +2232,6 @@ func buildLineItem(input AddLineItemInput, currency string) (domain.InvoiceLineI
 		Currency:           currency,
 		CommitGrantedCents: input.CommitGrantedCents,
 	}, nil
-}
-
-// RetryTax routes the operator's "Retry tax" action through the billing
-// engine. The invoice stays a draft for the operator to finalize, which works
-// out the tax again anyway. Only an
-// operator's draft can be waiting for tax: billing's invoices carry none and
-// a top-up refuses rather than wait.
-//
-// A top-up is refused: its tax is set when it is created and is what its
-// payment charges, so a retry must not rewrite it.
-//
-// ctx carries the action's instant, bound by the caller.
-func (s *Service) RetryTax(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
-	if s.taxRetrier == nil {
-		return domain.Invoice{}, errs.InvalidState("tax retry is not configured")
-	}
-	current, err := s.store.Get(ctx, tenantID, invoiceID)
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	if current.BillingReason == domain.BillingReasonTopup {
-		return domain.Invoice{}, errs.InvalidState("A top-up's tax is set when it is created, and its payment charges that tax. To price it again, withdraw it and sell the credit again.")
-	}
-	inv, err := s.taxRetrier.RetryTaxForInvoice(ctx, tenantID, invoiceID)
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	return s.attachAttention(ctx, inv), nil
 }
 
 // isOperatorComposed reports whether an invoice was created by an operator

@@ -13,8 +13,8 @@ import (
 // With tax-inclusive prices, the price a customer is charged already holds
 // the tax, and tax is carved out of it. The engine's build paths store each
 // line at its net: the carve rewrites the line amount to what is left after
-// the tax. A recomputation of a draft's tax (Retry tax, the finalize-time
-// compute) reads the stored invoice back, so it must tax the price the
+// the tax. A recomputation of a draft's tax (the finalize-time compute)
+// reads the stored invoice back, so it must tax the price the
 // customer is charged, not that stored net. Taxed from the net, the tax was
 // carved out a second time and the invoice total fell by the tax.
 //
@@ -152,8 +152,8 @@ func rateTo(bp int64) func(*stripeTaxFake) {
 	return func(f *stripeTaxFake) { f.SetRate(bp) }
 }
 
-// The finalize-time compute runs computeAndPersistInvoiceTax, as a retry of
-// pending tax does, with no tax_status check.
+// The finalize-time compute runs computeAndPersistInvoiceTax with no
+// tax_status check.
 func TestRecomputeTax_TaxInclusiveDraft_TaxesTheGross(t *testing.T) {
 	cycle := domain.BillingReasonSubscriptionCycle
 	for _, tc := range []struct {
@@ -239,7 +239,7 @@ func TestRecomputeTax_TaxInclusiveDraft_TaxesTheGross(t *testing.T) {
 // later sums those amounts. A draft with no billing reason was written
 // before the reason was recorded; it counts as an operator's, as for
 // finalize.
-func TestRetryTax_TaxInclusive_LineAmountFollowsWhoMadeTheDraft(t *testing.T) {
+func TestComputeTax_TaxInclusive_LineAmountFollowsWhoMadeTheDraft(t *testing.T) {
 	for _, tc := range []struct {
 		reason     domain.InvoiceBillingReason
 		wantAmount int64
@@ -261,16 +261,16 @@ func TestRetryTax_TaxInclusive_LineAmountFollowsWhoMadeTheDraft(t *testing.T) {
 			e := newStripeTaxEngine(fake, true)
 			pendingDraft(tc.reason, grossLine("li_1", linePrice))(t, e, fake)
 
-			inv, err := e.RetryTaxForInvoice(postgres.WithLivemode(t.Context(), false), "t1", "inv_1")
+			inv, err := e.ComputeTaxForInvoice(postgres.WithLivemode(t.Context(), false), "t1", "inv_1")
 			if err != nil {
-				t.Fatalf("retry tax: %v", err)
+				t.Fatalf("compute tax: %v", err)
 			}
 			assertTaxedDraft(t, e, inv, 10000, 2000, linePrice, []lineWant{{tc.wantAmount, 2000, linePrice}})
 		})
 	}
 }
 
-// assertTaxedDraft checks the invoice the retry returned (header) and the
+// assertTaxedDraft checks the invoice the compute returned (header) and the
 // lines it stored, in order.
 func assertTaxedDraft(t *testing.T, e *Engine, inv domain.Invoice, wantSubtotal, wantTax, wantTotal int64, wantLines []lineWant) {
 	t.Helper()

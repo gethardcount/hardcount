@@ -1698,7 +1698,6 @@ components:
       type: string
       enum:
         - edit_billing_profile
-        - retry_tax
         - retry_payment
         - wait_provider
         - rotate_api_key
@@ -1719,7 +1718,6 @@ components:
         route or a dashboard page.
         - `edit_billing_profile`: fix the customer's billing address or tax
           ID.
-        - `retry_tax`: `POST /v1/invoices/{id}/retry-tax`.
         - `retry_payment` and `charge_now`: `POST /v1/invoices/{id}/collect`.
         - `wait_provider`: nothing to do; the provider is expected to answer.
         - `rotate_api_key`: replace the Stripe key under Settings.
@@ -1779,8 +1777,8 @@ components:
         invoice's tax and payment state and related facts (the customer's
         card, disputes, refunds made in Stripe); it is never stored. The invoice
         leaves it out when nothing needs attention. `GET /v1/invoices`,
-        `GET /v1/invoices/{id}` and the finalize, retry-tax and
-        rotate-public-token responses carry it; the other invoice responses
+        `GET /v1/invoices/{id}` and the finalize and rotate-public-token
+        responses carry it; the other invoice responses
         and the webhook events do not.
       required: [severity, reason, message]
       properties:
@@ -2031,10 +2029,9 @@ components:
           type: string
           description: |
             The tax engine that calculated the tax: `stripe_tax`, `manual` (a
-            flat rate from the account settings) or `none`. A draft's tax can
-            be calculated again (retry-tax, or finalize of a one-off draft);
-            once the invoice is finalized it no longer changes. Absent until
-            tax is calculated.
+            flat rate from the account settings) or `none`. On a draft you
+            made, each finalize calculates the tax again; once the invoice is
+            finalized it no longer changes. Absent until tax is calculated.
         tax_calculation_id:
           type: string
           description: |
@@ -19335,129 +19332,6 @@ paths:
                   code: settings_unavailable
                   message: could not read the account's time zone to set the due date, so the invoice was not finalized — please retry
                   request_id: req_dbjg652q3gpgqfoq5cd0
-
-  /v1/invoices/{id}/retry-tax:
-    post:
-      tags: [Invoices]
-      summary: Retry tax calculation on a draft invoice
-      operationId: retryInvoiceTax
-      description: |
-        Calculates tax again on a draft invoice whose `tax_status` is
-        `pending`, after you fixed the cause (for example the customer's
-        address). The route takes no body. A top-up is refused with 409:
-        its tax is set when it is created, and its payment charges that
-        tax.
-
-        Each call rewrites the tax on the lines and the invoice, and adds
-        one to `tax_retry_count`. A retry that succeeds clears
-        `tax_pending_reason` and `tax_error_code`. A retry that still fails
-        records the new error code and answers 200 with the updated
-        invoice, so check its `attention`. The invoice stays a draft for you
-        to finalize; finalize works out its tax again.
-      parameters:
-        - $ref: "#/components/parameters/IdempotencyKey"
-        - name: id
-          in: path
-          required: true
-          description: The draft invoice's id (`hc_inv_…`).
-          schema:
-            type: string
-      responses:
-        "200":
-          description: Invoice updated; check `attention` for the new state.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Invoice"
-              example:
-                id: hc_inv_dbj84b2q3gpgqfoq5c41
-                tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-                subscription_id: ""
-                invoice_number: HC-000043
-                status: draft
-                payment_status: pending
-                currency: USD
-                subtotal_cents: 25000
-                discount_cents: 0
-                tax_amount_cents: 2125
-                tax_rate: 8.5
-                tax_name: Sales Tax
-                tax_country: US
-                tax_provider: stripe_tax
-                tax_calculation_id: taxcalc_1QHkAbLkdIwHu7ixZ1y2x3w4
-                tax_status: ok
-                tax_inclusive: false
-                tax_retry_count: 1
-                total_amount_cents: 27125
-                amount_due_cents: 27125
-                amount_paid_cents: 0
-                credits_applied_cents: 0
-                billing_period_start: "2026-11-02T15:30:00Z"
-                billing_period_end: "2026-11-02T15:30:00Z"
-                billing_timezone: UTC
-                issued_at: "2026-11-02T15:30:00Z"
-                due_at: "2026-12-02T15:30:00Z"
-                paid_out_of_band: false
-                customer_started: false
-                net_payment_term_days: 30
-                memo: Onboarding for the Acme rollout
-                created_at: "2026-11-02T15:30:00Z"
-                updated_at: "2026-11-02T16:10:00Z"
-                billing_reason: manual
-        "400":
-          $ref: "#/components/responses/InvalidBody"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          description: No invoice with this id in this account and mode.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: not_found
-                  message: invoice not found
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "409":
-          description: |
-            Code `invalid_state`. The invoice is not a draft, or its tax is
-            not pending. Also returned when the invoice was finalized while
-            its tax was being calculated; the tax was not saved. Code
-            `invoice_lines_changed`: a line was
-            added to the invoice while its tax was being calculated, and
-            nothing was saved; retry.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: invalid_state
-                  message: "tax retry only valid on draft invoices (current: finalized)"
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "422":
-          description: The request has a body with a field. This route takes no body (`param` names the field).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: validation_error
-                  message: unknown field "force"
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: force
-        "429":
-          $ref: "#/components/responses/RateLimited"
 
   /v1/auth/login:
     post:
