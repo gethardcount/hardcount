@@ -771,8 +771,8 @@ func (s *PostgresStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, cust
 	// while GREATEST capped the due at 0).
 	//
 	// The same read takes billing_reason and issued_at: billing_reason for the
-	// rule below, and a period's invoice tests grant expiry at its issued_at
-	// (see liveAt below).
+	// rule below, and a period close's or a cancel's invoice tests grant
+	// expiry at its issued_at (see liveAt below).
 	var (
 		invStatus     string
 		invAmountDue  int64
@@ -859,14 +859,14 @@ func (s *PostgresStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, cust
 		appliedAt = clock.Now(ctx)
 	}
 	// liveAt is the instant a grant must not yet have expired at to pay this
-	// invoice (ADR-071 §2). A period's invoice uses its issued_at (the
-	// period's end), however late it is collected: a close
-	// that failed and waited on the retry ladder, a usage draft an earlier
-	// release left and the operator finalized later, a crash before the inline
-	// collection. The expiry sweep
-	// holds such a grant until then (domain.CreditDrawOwedSQL). Only the
-	// expiry test moves: the usage entry and the invoice stay stamped at
-	// appliedAt: at, or clock.Now(ctx) when at is zero.
+	// invoice (ADR-071 §2). A period close's or a cancel's invoice uses its
+	// issued_at (the period's end, or the cancel), however late it is
+	// collected: a close that failed and waited on the retry ladder, a usage
+	// draft an earlier release left and the operator finalized later, a crash
+	// before the inline collection. The expiry sweep holds such a grant until
+	// then (domain.CreditDrawOwedSQL). Only the expiry test moves: the usage
+	// entry and the invoice stay stamped at appliedAt: at, or clock.Now(ctx)
+	// when at is zero.
 	liveAt := appliedAt
 	if issuedAt.Valid && domain.DrawsCreditAsOfIssue(domain.InvoiceBillingReason(billingReason.String)) {
 		liveAt = issuedAt.Time
@@ -1512,11 +1512,12 @@ func balanceFilterSQL(f domain.CreditBalanceFilter) string {
 
 // ListExpiredGrants lists the grants past their expiry, for the cron path.
 //
-// A grant a period close or a period invoice still draws on is not listed
+// A grant that a period close, or a period close's or a cancel's invoice,
+// still draws on is not listed
 // (domain.CreditDrawOwedSQL, ADR-071 §2): a close that fails and waits on the
-// retry ladder, or a usage draft an earlier release left and the operator
-// finalizes later, still pays its period with the credit that was live when
-// the period ended.
+// retry ladder, a usage draft an earlier release left and the operator
+// finalizes later, or a cancel's final invoice whose collect failed, still
+// pays with the credit that was live when its usage ended.
 func (s *PostgresStore) ListExpiredGrants(ctx context.Context) ([]domain.CreditLedgerEntry, error) {
 	live, err := postgres.Livemode(ctx)
 	if err != nil {

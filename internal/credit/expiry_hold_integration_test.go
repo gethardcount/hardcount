@@ -173,9 +173,9 @@ func TestExpireCredits_HoldsAGrantWhileAFailedCloseIsOwed(t *testing.T) {
 // period's invoice is a draft (#653). The grant expired after the period
 // ended. While the draft waits for tax, and then while the finalized invoice
 // waits in the collection queue, the grant is held: that invoice still draws
-// on it. Once the invoice is settled the grant is retired. A manual draft and
-// a subscription_cancel invoice issued before the expiry hold nothing: they
-// test expiry at the instant they are collected.
+// on it. Once the invoice is settled the grant is retired. A cancel's final
+// invoice issued before the expiry holds its grant the same way. A manual
+// draft holds nothing: credit does not pay it.
 //
 // Fails before the fix. Mutations: drop `status = 'draft'` (the first sweep
 // retires it) or drop `auto_charge_pending` (the second does).
@@ -210,8 +210,8 @@ func TestExpireCredits_HoldsAGrantWhileAPeriodInvoiceIsUncollected(t *testing.T)
 	if got := grantConsumed(t, db, ctx, manualGrant); got != 1000 {
 		t.Fatalf("manual draft's customer: grant consumed=%d, want 1000 retired (a manual invoice holds nothing)", got)
 	}
-	if got := grantConsumed(t, db, ctx, cancelGrant); got != 1500 {
-		t.Fatalf("cancel invoice's customer: grant consumed=%d, want 1500 retired (a subscription_cancel invoice holds nothing)", got)
+	if got := grantConsumed(t, db, ctx, cancelGrant); got != 0 {
+		t.Fatalf("cancel invoice's customer: grant consumed=%d, want 0 (held: the final invoice draws as of its issue)", got)
 	}
 
 	// Tax resolves and the draft is finalized: it is now queued for
@@ -273,9 +273,10 @@ func TestExpireCredits_NoGrace_HoldIsTheOwedClose(t *testing.T) {
 // that same midnight, so the boundary instant itself must count as live.
 
 // TestApplyToInvoice_PeriodInvoiceIssuedAtTheExpiryInstantDrawsTheGrant: a
-// period invoice issued exactly at the grant's expires_at draws the grant,
-// however late it is collected. A cancel's final invoice, which tests expiry
-// when it is collected, draws nothing after that instant (control).
+// period invoice, or a cancel's final invoice, issued exactly at the grant's
+// expires_at draws the grant, however late it is collected. A threshold
+// invoice an earlier release left, which tests expiry when it is collected,
+// draws nothing after that instant (control).
 //
 // Fails before the fix: the drain took only blocks with expires_at after the
 // draw instant. Mutation: put `expires_at > $3` back in drainPositiveBlocks.
@@ -290,7 +291,8 @@ func TestApplyToInvoice_PeriodInvoiceIssuedAtTheExpiryInstantDrawsTheGrant(t *te
 		drawn  int64
 	}{
 		{"cycle", domain.BillingReasonSubscriptionCycle, 2000},
-		{"cancel", domain.BillingReasonSubscriptionCancel, 0},
+		{"cancel", domain.BillingReasonSubscriptionCancel, 2000},
+		{"threshold", domain.BillingReasonThreshold, 0},
 	}
 	for i, tc := range cases {
 		custID := cust.ID

@@ -2,8 +2,10 @@ package billing_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/invoice"
+	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/subscription/subscriptiontest"
 	"github.com/gethardcount/hardcount/internal/tax"
@@ -277,11 +280,12 @@ func TestFailedClose_ThenSuccess_DrawsTheGrantLiveAtThePeriodEnd(t *testing.T) {
 // sweep collects a queued period invoice three hours after it was issued
 // (its inline collection never ran: a crash or deploy after the close
 // commit, or a finalize with no nudge). The customer's grant expired an hour
-// ago and was not yet retired. A subscription_cycle invoice tests that expiry
-// at its issued_at, so it draws it; the usage entry is
-// still stamped at the collection instant (#1281). A cancel's final invoice
-// issued at the same instant tests expiry when it is collected, so it draws
-// nothing; nor does a cycle invoice issued after the grant expired.
+// ago and was not yet retired. A subscription_cycle invoice, or a cancel's
+// final invoice, tests that expiry at its issued_at, so it draws it; the
+// usage entry is still stamped at the collection instant (#1281). A
+// threshold invoice an earlier release left tests expiry when it is
+// collected, so it draws nothing; nor does a cycle invoice issued after the
+// grant expired.
 //
 // Fails before the fix: the sweep drew nothing, and $50.00 was left each.
 // Mutation: pass `at` instead of issued_at to the drain.
@@ -298,7 +302,8 @@ func TestSweepCollect_CycleInvoiceDrawsCreditLiveAtIssuedAt(t *testing.T) {
 		drawn  int64
 	}{
 		{"cycle", domain.BillingReasonSubscriptionCycle, now.Add(-3 * time.Hour), 2000},
-		{"cancel", domain.BillingReasonSubscriptionCancel, now.Add(-3 * time.Hour), 0},
+		{"cancel", domain.BillingReasonSubscriptionCancel, now.Add(-3 * time.Hour), 2000},
+		{"threshold", domain.BillingReasonThreshold, now.Add(-3 * time.Hour), 0},
 		{"cycle issued after the expiry", domain.BillingReasonSubscriptionCycle, now.Add(-30 * time.Minute), 0},
 	}
 	invIDs := make([]string, len(cases))
@@ -501,4 +506,72 @@ func TestCycleClose_GrantValidThroughTheLastDay_PaysThePeriodInvoice(t *testing.
 		t.Errorf("control: credits applied = %d, want 0", oldInv.CreditsAppliedCents)
 	}
 	x.leftDue(t, "control", oldInv, 4900)
+}
+
+// failFirstCredits fails the first credit draw, as a collect whose credit
+// store call fails does, and passes every later one to the real ledger.
+type failFirstCredits struct {
+	billing.CreditApplier
+	failed atomic.Bool
+}
+
+func (c *failFirstCredits) ApplyToInvoiceAt(ctx context.Context, tenantID, customerID, invoiceID string, amountCents int64, at time.Time, invoiceNumber ...string) (int64, error) {
+	if c.failed.CompareAndSwap(false, true) {
+		return 0, errors.New("credit draw failed (test)")
+	}
+	return c.CreditApplier.ApplyToInvoiceAt(ctx, tenantID, customerID, invoiceID, amountCents, at, invoiceNumber...)
+}
+
+// TestFinalInvoice_FailedCollect_DrawsTheGrantLiveAtItsIssue: the customer
+// ends their plan at 23:50, and their $30.00 grant expires at 00:00. The
+// final invoice's own collection fails. At 01:00 the expiry sweep runs, then
+// the collection sweep. The usage it bills happened while the grant was live,
+// so the invoice draws the grant, as a period close's invoice does, and
+// $19.00 is left due.
+//
+// Fails before the fix: the expiry sweep retired the grant, the collection
+// drew nothing, and $49.00 was left. Mutation: drop subscription_cancel from
+// domain.creditDrawAsOfIssueReasons.
+func TestFinalInvoice_FailedCollect_DrawsTheGrantLiveAtItsIssue(t *testing.T) {
+	x := newExpiryEnv(t, "Expiry Final Invoice")
+	sub := x.dueSub(t, "sub-final", x.planOK, x.periodEnd)
+	grant := x.backdatedGrant(t, sub.CustomerID, 3000, x.periodEnd)
+
+	failing := billing.NewEngine(
+		&subStoreAdapter{x.subs}, &usageStoreAdapter{usage.NewPostgresStore(x.db)},
+		x.pricing, x.gap, &failFirstCredits{CreditApplier: x.credits}, tenant.NewSettingsStore(x.db),
+		testPaymentSetupsReady{}, x.charger, x.clock,
+	)
+	failing.SetCoverageReader(x.subs)
+	failing.SetTaxProviderResolver(tax.NewResolver(nil))
+	failing.SetStripeReadiness(testStripeConnected{})
+	failing.SetInvoiceEmailer(&testInvoiceEmailer{})
+	svc := subscription.NewService(x.subs, x.clock)
+	svc.SetBiller(failing)
+	svc.SetDueBiller(failing)
+	svc.SetCustomerReader(customer.NewPostgresStore(x.db))
+
+	endAt := x.periodEnd.Add(-10 * time.Minute)
+	x.clock.Set(endAt)
+	res, err := svc.EndPlan(clock.WithEffectiveNow(x.ctx, endAt), x.tenantID, sub.CustomerID)
+	if err != nil || res.FinalInvoiceID == "" {
+		t.Fatalf("end plan: final invoice %q, err %v", res.FinalInvoiceID, err)
+	}
+	if inv := x.invoiceByID(t, res.FinalInvoiceID); inv.CreditsAppliedCents != 0 || !inv.AutoChargePending {
+		t.Fatalf("setup: after the failed collect, credits applied %d queued %v, want 0 and queued", inv.CreditsAppliedCents, inv.AutoChargePending)
+	}
+
+	x.clock.Set(x.periodEnd.Add(time.Hour))
+	x.expire(t)
+	if got := x.consumed(t, grant); got != 0 {
+		t.Errorf("grant consumed=%d after the expiry sweep, want 0: the final invoice still draws on it", got)
+	}
+	if _, errs := x.eng.RetryPendingCharges(x.ctx, 50, nil); len(errs) > 0 {
+		t.Fatalf("collection sweep: %v", errs)
+	}
+	inv := x.invoiceByID(t, res.FinalInvoiceID)
+	if inv.TotalAmountCents != 4900 || inv.CreditsAppliedCents != 3000 {
+		t.Errorf("final invoice total/credits applied = %d/%d, want 4900/3000 (the grant was live at its issue)", inv.TotalAmountCents, inv.CreditsAppliedCents)
+	}
+	x.leftDue(t, "the final invoice", inv, 1900)
 }

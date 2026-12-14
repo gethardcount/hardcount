@@ -289,33 +289,64 @@ func TestIntervalReader_Corpus(t *testing.T) {
 	}
 }
 
-// TestIntervalReader_MissingIntervalRowsLoud: the reader refuses to
-// bill an active subscription that has NO interval rows at all — that is
-// a writer bug, and silence would bill it zero forever.
-func TestIntervalReader_MissingIntervalRowsLoud(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	f := newParityFixture(t, db, "missing")
-	p := f.plan(t, "mi", 1)
-	sub := f.activeSub(t, "sub-mi", parityPS, p.ID)
+// TestIntervalReader_NoCoverageLoud: the reader refuses to bill an active
+// subscription with no interval rows at all, or whose coverage ended by the
+// start of its period. Each is a writer bug, and silence would bill it zero
+// forever. A coverage that ends inside the period (a cancel that committed
+// after the read) is billed, and so is a canceled subscription's, however
+// early it ended.
+//
+// Mutation: drop the ended-coverage refusal in coverage, or narrow it to an
+// end exactly at the period start; a refused case bills $0 with no error.
+// Drop its status test; the canceled case is refused.
+func TestIntervalReader_NoCoverageLoud(t *testing.T) {
+	for _, tc := range []struct {
+		name, change, want string
+		canceled           bool
+	}{
+		{name: "no interval rows", change: `DELETE FROM billing_intervals WHERE subscription_id = $1`, want: "no interval rows"},
+		{name: "coverage ended at the period start", change: `UPDATE billing_intervals SET ends_at = starts_at WHERE subscription_id = $1`, want: "coverage ended"},
+		{name: "coverage ended before the period start", change: `UPDATE billing_intervals SET starts_at = starts_at - interval '20 days', ends_at = starts_at - interval '10 days' WHERE subscription_id = $1`, want: "coverage ended"},
+		{name: "coverage ended inside the period", change: `UPDATE billing_intervals SET ends_at = starts_at + interval '10 days' WHERE subscription_id = $1`},
+		{name: "a canceled subscription's coverage ended at the period start", change: `UPDATE billing_intervals SET ends_at = starts_at WHERE subscription_id = $1`, canceled: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := testutil.SetupTestDB(t)
+			f := newParityFixture(t, db, "missing")
+			p := f.plan(t, "mi", 1)
+			sub := f.activeSub(t, "sub-mi", parityPS, p.ID)
 
-	tx, err := db.BeginTx(f.ctx, postgres.TxTenant, f.tenantID)
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
-	defer postgres.Rollback(tx)
-	if _, err := tx.ExecContext(f.ctx, `DELETE FROM billing_intervals WHERE subscription_id = $1`, sub.ID); err != nil {
-		t.Fatalf("wipe intervals: %v", err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatalf("commit: %v", err)
-	}
+			tx, err := db.BeginTx(f.ctx, postgres.TxTenant, f.tenantID)
+			if err != nil {
+				t.Fatalf("begin: %v", err)
+			}
+			defer postgres.Rollback(tx)
+			if _, err := tx.ExecContext(f.ctx, tc.change, sub.ID); err != nil {
+				t.Fatalf("change intervals: %v", err)
+			}
+			if err := tx.Commit(); err != nil {
+				t.Fatalf("commit: %v", err)
+			}
 
-	eng := f.engine(t, parityPE.Add(time.Nanosecond))
-	_, errs := eng.RunCycleForTenant(f.ctx, f.tenantID, 50)
-	if len(errs) == 0 {
-		t.Fatal("the reader must fail loud on an active subscription with no interval rows")
-	}
-	if !strings.Contains(fmt.Sprint(errs), "no interval rows") {
-		t.Fatalf("error must name the missing-interval invariant: %v", errs)
+			eng := f.engine(t, parityPE.Add(time.Nanosecond))
+			if tc.canceled {
+				// The reader is passed the row as stored, status included.
+				sub.Status = domain.SubscriptionCanceled
+				if _, err := eng.RateWindow(f.ctx, sub, parityPS, parityPE); err != nil {
+					t.Fatalf("a canceled subscription's window: %v", err)
+				}
+				return
+			}
+			_, errs := eng.RunCycleForTenant(f.ctx, f.tenantID, 50)
+			if tc.want == "" {
+				if len(errs) > 0 {
+					t.Fatalf("a coverage that ends inside the period bills: %v", errs)
+				}
+				return
+			}
+			if !strings.Contains(fmt.Sprint(errs), tc.want) {
+				t.Fatalf("errors = %v, want one naming %q", errs, tc.want)
+			}
+		})
 	}
 }

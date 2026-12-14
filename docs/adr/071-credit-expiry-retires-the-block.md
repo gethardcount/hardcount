@@ -1,11 +1,11 @@
 # ADR-071: Credit expiry retires the block — atomically, and retirement wins
 
 **Date:** 2026-07-03
-**Status:** Accepted (shipped in P14; designed by the P14 adversarial panel — 3 lenses, all SHIP-WITH-FIXES; consolidated protocol in the remediation plan §4.4; amended 2026-10-19, §2; amended 2026-10-22, §2: the boundary instant is live; amended 2026-11-30, §2: a threshold invoice no longer draws as of its issue, see the [amendment](#amendment-2026-11-30-a-threshold-invoice-does-not-draw-as-of-its-issue))
+**Status:** Accepted (shipped in P14; designed by the P14 adversarial panel — 3 lenses, all SHIP-WITH-FIXES; consolidated protocol in the remediation plan §4.4; amended 2026-10-19, §2; amended 2026-10-22, §2: the boundary instant is live; amended 2026-11-30, §2: a threshold invoice no longer draws as of its issue, see the [amendment](#amendment-2026-11-30-a-threshold-invoice-does-not-draw-as-of-its-issue); amended 2026-12-14, §2: a cancel's final invoice draws as of its issue, see the [amendment](#amendment-2026-12-14-a-cancels-final-invoice-draws-as-of-its-issue))
 
 ## Summary
 
-When a credit grant expires, one transaction writes the expiry entry for the unused amount and marks the grant fully used (`consumed_cents = amount_cents`), so expired credit can never be spent again. The step, `ExpireGrantAtomic`, re-reads the unused amount under the same row lock that spending credit takes, so a concurrent spend cannot make it expire more than is left. Once expiry commits, a backdated apply draws nothing from that grant; there is no un-expire. So the sweep does not retire a grant while a period close or a period invoice that can still draw on it is owed (§2, amended 2026-10-19). A grant is live up to and including its `expires_at`, and the dashboard stores "valid through Nov 30" as the next local midnight (§2, amended 2026-10-22). A clawback (taking credit back) that unexpired credit cannot cover now fails instead of driving the ledger negative, and positive adjustments carry the same $1M cap as grants. Status: active.
+When a credit grant expires, one transaction writes the expiry entry for the unused amount and marks the grant fully used (`consumed_cents = amount_cents`), so expired credit can never be spent again. The step, `ExpireGrantAtomic`, re-reads the unused amount under the same row lock that spending credit takes, so a concurrent spend cannot make it expire more than is left. Once expiry commits, a backdated apply draws nothing from that grant; there is no un-expire. So the sweep does not retire a grant while a period close, or a period's or a cancel's invoice, that can still draw on it is owed (§2, amended 2026-10-19 and 2026-12-14). A grant is live up to and including its `expires_at`, and the dashboard stores "valid through Nov 30" as the next local midnight (§2, amended 2026-10-22). A clawback (taking credit back) that unexpired credit cannot cover now fails instead of driving the ledger negative, and positive adjustments carry the same $1M cap as grants. Status: active.
 
 ## Context
 
@@ -319,3 +319,25 @@ Billing thresholds are removed (migration 00259). In §2, the hold's case
 (`subscription_cycle`) now tests grant expiry at its `issued_at`, and only
 it holds the sweep. A `threshold` invoice still in your records tests
 expiry at the instant it is collected, like every other draw.
+
+## Amendment 2026-12-14: a cancel's final invoice draws as of its issue
+
+A cancel's final invoice (`subscription_cancel`) now tests grant expiry at
+its `issued_at`, the cancel, like a period close's invoice. It joins case
+(ii) of the hold and the draw (`domain.DrawsCreditAsOfIssue`), so a grant
+that was live when the plan ended pays its final invoice, however late it
+is collected.
+
+Before, the final invoice tested expiry when it was collected and held no
+grant. Say a plan ends at 23:50, a grant expires at 00:00, and the final
+invoice's own collect fails. The sweep then retired the grant, and the next
+collect left the invoice owed in full.
+
+One gap stays, before the final invoice is written: the cancel prices with
+no transaction open, and case (i) holds only a grant that expires at or
+after the period end. A sweep between the cancel's instant and its commit
+retires a grant that expired in that time, and the final invoice draws
+nothing from it, as before.
+
+A final invoice an earlier release left as a draft, or queued for
+collection, now holds the grants it can draw, as a period invoice does.
