@@ -17,7 +17,7 @@ import (
 // first runs change, while change is set. A cancel reads it when it is
 // planned.
 type changingIntervals struct {
-	billing.IntervalSnapshotter
+	billing.CoverageReader
 	mu sync.Mutex
 	// change runs inside each read with the call's context; nil runs
 	// nothing.
@@ -31,7 +31,7 @@ func (c *changingIntervals) Coverage(ctx context.Context, tenantID, subscription
 	if change != nil {
 		change(ctx)
 	}
-	return c.IntervalSnapshotter.Coverage(ctx, tenantID, subscriptionID)
+	return c.CoverageReader.Coverage(ctx, tenantID, subscriptionID)
 }
 
 func (c *changingIntervals) set(change func(ctx context.Context)) {
@@ -58,7 +58,7 @@ func TestCancel_PeriodClosedWhilePriced_Answers409(t *testing.T) {
 	path := "/v1/customers/" + r.custID + "/plan"
 	r.ingest(lagP0.AddDate(0, 0, 3), 150)
 
-	reads := &changingIntervals{IntervalSnapshotter: r.srv.subStore}
+	reads := &changingIntervals{CoverageReader: r.srv.subStore}
 	r.srv.BillingEngine.SetIntervalReader(reads)
 	var moveErrs []error
 	priced, moving := 0, false

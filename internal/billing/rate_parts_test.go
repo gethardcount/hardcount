@@ -564,7 +564,7 @@ func TestPeriodClose_PricesAgainAfterAFromNowWriteCommits(t *testing.T) {
 				CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: &pe}
 			subs.subs[cancel.ID] = cancel
 			usage.perInterval[mockIntervalKey("mtr_calls", ps, canceled)] = 30
-			write, err := e.PlanCancelBill(ctx, cancel, canceled)
+			write, err := e.PriceCancelBill(ctx, cancel, canceled)
 			if err != nil {
 				t.Fatalf("plan the final bill: %v", err)
 			}

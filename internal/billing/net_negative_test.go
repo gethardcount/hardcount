@@ -201,7 +201,7 @@ func TestRunCycle_OnlyNetNegativeUsage_NoInvoice_StillRecorded(t *testing.T) {
 // The cancel's twin of TestRunCycle_OnlyNetNegativeUsage_NoInvoice_StillRecorded:
 // a cancel whose only usage is below zero has nothing to bill, writes no
 // final invoice, and still writes the usage-below-zero row, on the cancel's
-// transaction (through PlanCancelBill's writer, as a cancel does).
+// transaction (through PriceCancelBill's writer, as a cancel does).
 //
 // Mutation: drop the noteNetNegativeTx call of writeFinalOnCancel's
 // finalOnCancelZero branch → no row.
@@ -234,9 +234,9 @@ func TestCancel_OnlyNetNegativeUsage_NoInvoice_StillRecorded(t *testing.T) {
 	engine.SetAuditLogger(aud)
 	ctx := postgres.WithLivemode(context.Background(), true)
 
-	write, err := engine.PlanCancelBill(ctx, sub, cancelAt)
+	write, err := engine.PriceCancelBill(ctx, sub, cancelAt)
 	if err != nil {
-		t.Fatalf("PlanCancelBill: %v (usage below zero must not fail the cancel)", err)
+		t.Fatalf("PriceCancelBill: %v (usage below zero must not fail the cancel)", err)
 	}
 	locked := sub
 	locked.Status, locked.CanceledAt = domain.SubscriptionCanceled, &cancelAt

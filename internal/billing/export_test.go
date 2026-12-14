@@ -23,10 +23,10 @@ type StripeTaxFakeRequest = stripeTaxFakeRequest
 
 // BillFinalOnCancel bills the final invoice of a canceled subscription, for
 // the tests that check what that invoice bills. It prices with no transaction
-// open, then writes on one, the steps PlanCancelBill and its writer run.
+// open, then writes on one, the steps PriceCancelBill and its writer run.
 // After the commit it counts the usage the invoice left unpriced, then runs
 // CollectFinalInvoice. The invoice is empty when there is nothing to bill.
-// Production code has no such method: a cancel bills through PlanCancelBill's
+// Production code has no such method: a cancel bills through PriceCancelBill's
 // writer, on the transaction that cancels the subscription (ADR-056, ADR-139).
 func (e *Engine) BillFinalOnCancel(ctx context.Context, sub domain.Subscription) (domain.Invoice, error) {
 	live, err := postgres.Livemode(ctx)
@@ -52,7 +52,7 @@ func (e *Engine) BillFinalOnCancel(ctx context.Context, sub domain.Subscription)
 	return inv, nil
 }
 
-// BillCancelOnTx plans a cancel's bill (PlanCancelBill, at canceled.CanceledAt)
+// BillCancelOnTx plans a cancel's bill (PriceCancelBill, at canceled.CanceledAt)
 // and runs its writer on tx with canceled as the locked row. It is for the
 // tests that drive a cancel's bill on a transaction they hold open themselves.
 // The plan's reads run while tx is open, which production never does: a
@@ -61,7 +61,7 @@ func (e *Engine) BillCancelOnTx(ctx context.Context, tx *sql.Tx, canceled domain
 	if canceled.CanceledAt == nil {
 		return domain.Invoice{}, nil, errors.New("BillCancelOnTx: the subscription has no canceled_at")
 	}
-	write, err := e.PlanCancelBill(ctx, canceled, *canceled.CanceledAt)
+	write, err := e.PriceCancelBill(ctx, canceled, *canceled.CanceledAt)
 	if err != nil {
 		return domain.Invoice{}, nil, err
 	}

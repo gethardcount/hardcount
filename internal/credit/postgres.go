@@ -853,9 +853,9 @@ func (s *PostgresStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, cust
 		return 0, nil // No credit in the invoice's currency — nothing to write.
 	}
 
-	now := at
-	if now.IsZero() {
-		now = clock.Now(ctx)
+	appliedAt := at
+	if appliedAt.IsZero() {
+		appliedAt = clock.Now(ctx)
 	}
 	// liveAt is the instant a grant must not yet have expired at to pay this
 	// invoice (ADR-071 §2). A period's invoice uses its issued_at (the
@@ -864,9 +864,9 @@ func (s *PostgresStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, cust
 	// release left and the operator finalized later, a crash before the inline
 	// collection. The expiry sweep
 	// holds such a grant until then (domain.CreditDrawOwedSQL). Only the
-	// expiry test moves: the usage entry and the invoice stay stamped at now,
-	// the collection instant.
-	liveAt := now
+	// expiry test moves: the usage entry and the invoice stay stamped at
+	// appliedAt, the instant passed in, or the clock's when none is.
+	liveAt := appliedAt
 	if issuedAt.Valid && domain.DrawsCreditAsOfIssue(domain.InvoiceBillingReason(billingReason.String)) {
 		liveAt = issuedAt.Time
 	}
@@ -922,7 +922,7 @@ func (s *PostgresStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, cust
 			amount_cents, balance_after, description, invoice_id, metadata, created_at, currency)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
 	`, entryID, tenantID, customerID, domain.CreditUsage,
-		-deduct, balanceAfter, invoiceDesc, invoiceID, drainMetadataJSON(drainedFrom), now, currency,
+		-deduct, balanceAfter, invoiceDesc, invoiceID, drainMetadataJSON(drainedFrom), appliedAt, currency,
 	); err != nil {
 		if postgres.IsForeignKeyViolation(err) {
 			return 0, fmt.Errorf("customer %q not found", customerID)
@@ -936,7 +936,7 @@ func (s *PostgresStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, cust
 		    credits_applied_cents = credits_applied_cents + $1,
 		    updated_at = $2
 		WHERE id = $3 AND tenant_id = $4
-	`, deduct, now, invoiceID, tenantID); err != nil {
+	`, deduct, appliedAt, invoiceID, tenantID); err != nil {
 		return 0, fmt.Errorf("update invoice amount_due: %w", err)
 	}
 

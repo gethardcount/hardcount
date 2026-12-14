@@ -15,7 +15,7 @@ import (
 // the cancel was priced would. The real-Postgres races are in
 // internal/billing/cancel_plans_before_tx_integration_test.go.
 
-// One moved snapshot: the cancel plans again and commits once.
+// One moved snapshot: the cancel prices again and commits once.
 //
 // Mutation M6 (one attempt) → the cancel fails.
 func TestEndPlan_SnapshotMovedOnce_PlansAgainAndCommits(t *testing.T) {
@@ -78,20 +78,20 @@ func TestEndPlan_ASecondAttemptPlansAtTheCallersInstant(t *testing.T) {
 	if _, err := svc.EndPlan(clock.WithEffectiveNow(context.Background(), at), "t1", "cus_1"); err != nil {
 		t.Fatalf("EndPlan: %v", err)
 	}
-	if len(fb.planAts) != 2 || !fb.planAts[0].Equal(at) || !fb.planAts[1].Equal(at) || server.reads != 0 {
-		t.Errorf("plan instants = %v, server clock reads %d; want two, both %v, none", fb.planAts, server.reads, at)
+	if len(fb.pricedAts) != 2 || !fb.pricedAts[0].Equal(at) || !fb.pricedAts[1].Equal(at) || server.reads != 0 {
+		t.Errorf("pricing instants = %v, server clock reads %d; want two, both %v, none", fb.pricedAts, server.reads, at)
 	}
 }
 
-// An active row whose period starts after the cancel instant is not planned:
+// An active row whose period starts after the cancel instant is not priced:
 // priced from it, the final invoice would bill nothing for a period the
 // subscription is already in, while the compare-and-set passes. Both
 // attempts refuse it (each runs on the caller's instant), and the cancel
-// returns ErrPeriodMoved with nothing planned or written.
+// returns ErrPeriodMoved with nothing priced or written.
 //
 // Mutation M8 (drop the period-start rule) → the cancel commits at an instant
 // before its period.
-func TestEndPlan_PeriodStartsAfterTheInstant_NotPlanned(t *testing.T) {
+func TestEndPlan_PeriodStartsAfterTheInstant_NotPriced(t *testing.T) {
 	store := newMemStore()
 	svc := newPlanSvc(store, nil)
 	fb := &fakeBiller{}

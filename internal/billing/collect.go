@@ -21,10 +21,11 @@ const collectBudget = 5 * time.Minute
 //
 // It is a nudge, not a second collector. The finalize write already queued
 // the invoice (auto_charge_pending is set in the same statement that makes it
-// finalized), and this runs the sweep's own processAutoCharge on that one row
-// under the same per-invoice lease. So a crash before or during this call
-// loses nothing: the sweep finds the flag on its next tick and finishes the
-// job. Errors are logged, never returned, for the same reason.
+// finalized), and this runs the sweep's own processAutoCharge on that one row,
+// which takes the invoice's charge hold as the sweep does. So a crash before
+// or during this call loses nothing: the sweep finds the flag on its next
+// tick and finishes the job. Errors are logged, never returned, for the same
+// reason.
 //
 // at is the instant credits are applied at, and the paid_at of an invoice
 // settled with nothing owed (born at $0, or brought to $0 by credits or a
@@ -38,7 +39,7 @@ const collectBudget = 5 * time.Minute
 // at (domain.DrawsCreditAsOfIssue).
 //
 // A draft (an operator's, or a usage draft an earlier release left) is not
-// collected: the per-invoice charge claim (ClaimAutoCharge) requires
+// collected: taking the invoice's charge hold (ClaimAutoCharge) requires
 // status=finalized, so the call is a no-op until it finalizes.
 //
 // Collection is not abortable by the caller's cancellation. Request-time

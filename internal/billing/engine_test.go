@@ -167,14 +167,14 @@ func TestBillSubscription_LoopsUntilCaughtUp(t *testing.T) {
 
 func wireBaseTax(e *Engine) *Engine {
 	e.SetTaxProviderResolver(tax.NewResolver(nil))
-	// billing_intervals is the only segment source (ADR-101 Phase 4):
-	// when the fixture's SubscriptionReader doubles as the snapshotter
-	// (mockSubs does), wire it — mockSubs synthesizes a full-lifetime
+	// billing_intervals is the only record of a subscription's coverage
+	// (ADR-101): when the fixture's SubscriptionReader doubles as the
+	// coverage reader (mockSubs does), wire it — mockSubs synthesizes a full-lifetime
 	// open interval on the subscription's plan unless the test seeds
 	// explicit rows.
-	if e.intervalSnap == nil {
-		if snap, ok := e.subs.(IntervalSnapshotter); ok {
-			e.SetIntervalReader(snap)
+	if e.coverageReader == nil {
+		if r, ok := e.subs.(CoverageReader); ok {
+			e.SetIntervalReader(r)
 		}
 	}
 	// Collect-pipeline collaborators are REQUIRED post-#442 — the old
@@ -377,7 +377,7 @@ func (m *mockSubs) Coverage(_ context.Context, _, subscriptionID string) (domain
 
 type mockUsage struct {
 	totals map[string]int64 // meterID -> quantity for the full-period default
-	// perInterval lets segment-aware usage tests stub different
+	// perInterval lets window-aware usage tests stub different
 	// quantities per [from, to]. Key is "meterID|fromRFC3339|toRFC3339".
 	// Missing keys fall back to totals.
 	perInterval map[string]int64
@@ -1030,9 +1030,9 @@ func TestPlanCancelBill_TheFinalInvoiceIsDatedAtTheBoundInstant(t *testing.T) {
 			sub := subs.subs["sub_1"]
 			ctx := clock.WithEffectiveNow(postgres.WithLivemode(context.Background(), false), c.bound)
 
-			write, err := engine.PlanCancelBill(ctx, sub, c.at)
+			write, err := engine.PriceCancelBill(ctx, sub, c.at)
 			if err != nil {
-				t.Fatalf("PlanCancelBill: %v", err)
+				t.Fatalf("PriceCancelBill: %v", err)
 			}
 			if _, _, err := write(ctx, nil, sub); err != nil {
 				t.Fatalf("write the plan: %v", err)
@@ -1387,7 +1387,7 @@ func TestRunCycle_SkipEmptyCycleInvoice_NoChargeAttempt(t *testing.T) {
 // TestBillSubscription_PeriodMoved_RetriesOnce (ADR-115): when the closer's
 // CAS misses because another writer moved the period between this close's
 // read and its write, billSubscription wrote nothing, re-reads ONCE and
-// re-plans against the row it now sees; a second miss hands the sub to the
+// bills again from the row it now sees; a second miss hands the sub to the
 // next fetch instead of spinning. The mock's CAS is faithful, so "moved" is
 // produced the real way: the concurrent-resolver hook re-anchors the row
 // right before the engine's CAS (a competing writer truncating the period).

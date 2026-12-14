@@ -22,13 +22,13 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// ADR-101 Phase 4 corpus gate: billing_intervals is the ONLY segment
-// source, so every walked mutation shape asserts its invoice lines
-// against GOLDEN fingerprints — captured from the two-mode parity gate
-// that ran on every PR between cutover (#635) and Phase 4, where the
-// interval reader billed line-for-line identically to the legacy
-// interpretation across this exact corpus. A writer or reader
-// regression changes a line and fails the golden.
+// ADR-101 Phase 4 corpus gate: billing_intervals is the only record of a
+// subscription's coverage, so every walked mutation shape asserts its
+// invoice lines against GOLDEN fingerprints — captured from the two-mode
+// parity gate that ran on every PR between cutover (#635) and Phase 4,
+// where the interval reader billed line-for-line identically to the legacy
+// interpretation across this exact corpus. A writer or reader regression
+// changes a line and fails the golden.
 //
 // Every plan prices one meter, each at its own rate, and the customer makes
 // one call at 12:00 on each day of the period. So a usage line counts the
@@ -250,7 +250,7 @@ func runIntervalScenario(t *testing.T, db *postgres.DB, sc intervalScenario) []s
 			t.Fatalf("cancel: %v", err)
 		}
 		eng := f.engine(t, at.Add(time.Minute))
-		// The final-on-cancel invoice (the segment-walk path).
+		// The final-on-cancel invoice (the cancel's read of the coverage).
 		if _, err := eng.BillFinalOnCancel(f.ctx, canceled); err != nil {
 			t.Fatalf("bill final on cancel: %v", err)
 		}
