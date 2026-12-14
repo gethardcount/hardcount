@@ -216,7 +216,7 @@ function CycleProgress({ start, end, label, now }: { start: string; end: string;
         </span>
         {progress && (
           <span>
-            Day {progress.daysIn} of {progress.totalDays} · {progress.pct.toFixed(0)}%
+            Day {progress.day} of {progress.totalDays} · {progress.pct.toFixed(0)}%
           </span>
         )}
       </div>

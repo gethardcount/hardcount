@@ -51,10 +51,37 @@ test('cycleProgress measures against the anchor and clamps to 100%', () => {
   const now = at('2027-08-20T00:00:00.000Z')
   const p = cycleProgress('2027-08-01T00:00:00.000Z', '2027-08-31T00:00:00.000Z', now)
   assert.equal(p.totalDays, 30)
-  assert.equal(p.daysIn, 19)
+  assert.equal(p.day, 20)
   const over = cycleProgress('2027-08-01T00:00:00.000Z', '2027-08-10T00:00:00.000Z', now)
   assert.equal(over.pct, 100)
-  assert.equal(over.daysIn, over.totalDays)
+  assert.equal(over.day, over.totalDays)
+})
+
+// The label is the day the anchor falls on, morning included, and the bar is
+// the time passed. Rounding the days passed read "Day 1" on the second
+// morning, and the bar read 100% through the whole last day.
+test('cycleProgress counts the day it is in the morning, and the bar is the time passed', () => {
+  const start = '2026-12-13T00:00:00.000Z'
+  const end = '2027-01-01T00:00:00.000Z'
+  const first = cycleProgress(start, end, at('2026-12-13T06:00:00.000Z'))
+  assert.equal(first.day, 1)
+  const second = cycleProgress(start, end, at('2026-12-14T06:47:00.000Z'))
+  assert.equal(second.day, 2)
+  assert.equal(second.totalDays, 19)
+  assert.equal(second.pct.toFixed(1), '6.8')
+  const last = cycleProgress(start, end, at('2026-12-31T23:00:00.000Z'))
+  assert.equal(last.day, 19)
+  assert.ok(last.pct < 100)
+})
+
+// A period with a daylight-saving change in it (New York, 14 March 2027) has
+// a 23-hour day. The count stays right but for the hour after each midnight.
+test('cycleProgress across a daylight-saving change', () => {
+  const start = '2027-03-01T05:00:00.000Z' // 00:00 EST
+  const end = '2027-04-01T04:00:00.000Z' // 00:00 EDT
+  assert.equal(cycleProgress(start, end, at('2027-03-20T16:00:00.000Z')).day, 20) // noon EDT
+  assert.equal(cycleProgress(start, end, at('2027-03-20T04:30:00.000Z')).day, 19) // 00:30 EDT, the hour
+  assert.equal(cycleProgress(start, end, at('2027-03-31T16:00:00.000Z')).totalDays, 31)
 })
 
 test('rollingWindow includes the anchor instant (to is exclusive on the server)', () => {
