@@ -86,11 +86,11 @@ const (
 //   - unknown: an ambiguous provider error that may or may not have charged.
 //     A reconciler resolves it.
 //
-// Any path that changes an invoice must refuse or defer while this is true:
-// void, record-offline-payment and issuing a credit note do. Changing an
-// invoice with an open payment strands captured money, or reverses tax on a
-// sale that may complete. Stripe enforces the same rule
-// ("you can't void or edit an invoice with open payments"). The one
+// Any path that changes an invoice must refuse or defer while this is true.
+// Void, offline payment and credit notes do. Changing an invoice with an open
+// payment strands captured money, or reverses tax on a sale that may still
+// complete. Stripe enforces the same rule ("you can't void or edit an
+// invoice with open payments"). The one
 // exception is void and offline payment of an unknown charge once its hold
 // has ended (PaymentBlocksAction).
 //

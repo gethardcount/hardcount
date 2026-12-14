@@ -768,10 +768,11 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The per-invoice charge hold (2026-07-21 snapshot-race audit): it
-	// keeps this charge and a sweep's from running at once, which would
-	// charge twice. The claim's CAS re-asserts the chargeable predicate
-	// against committed truth.
+	// Take the charge hold the auto-charge sweep also takes, so the two never
+	// charge this invoice at once; the stamp's compare-and-set on the counter
+	// is a second guard against a double charge. The claim checks again, on
+	// the row as it is now, that the invoice can still be charged: the read
+	// above may be stale.
 	hold, err := h.svc.ClaimChargeForManualCollect(r.Context(), tenantID, id)
 	if err != nil {
 		respond.FromError(w, r, collectUnavailable(err), "invoice")
