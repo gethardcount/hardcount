@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/pdfdoc"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/testutil/pdftest"
 )
@@ -243,7 +244,7 @@ func TestRenderPDF_PageBreaks(t *testing.T) {
 				t.Fatalf("render: %v", err)
 			}
 			pages := pdftest.Read(t, out)
-			checkPages(t, pages, items, cnFormatCents(cn.TotalCents, "$"))
+			checkPages(t, pages, items, pdfdoc.FormatCents("$", cn.TotalCents))
 			switch {
 			case n == 1 && len(pages) != 1:
 				t.Errorf("1 line: %d pages, want 1", len(pages))
@@ -272,7 +273,7 @@ func TestRenderPDF_PageBreaks_LongReason(t *testing.T) {
 	if len(pages) < 2 {
 		t.Fatalf("%d page, want the reason to run onto a second", len(pages))
 	}
-	checkPages(t, pages, items, cnFormatCents(cn.TotalCents, "$"))
+	checkPages(t, pages, items, pdfdoc.FormatCents("$", cn.TotalCents))
 	var text strings.Builder
 	for _, p := range pages {
 		for _, r := range p.Runs {
@@ -300,17 +301,6 @@ func TestRenderPDF_PageBreaks_VoidEveryPage(t *testing.T) {
 	for pi, p := range pages {
 		if !p.Has("VOID") {
 			t.Errorf("page %d has no VOID watermark", pi+1)
-		}
-	}
-}
-
-// TestCurrencySymbols_HaveGlyphs: a symbol the embedded font cannot draw
-// prints as nothing, so the amount loses its currency. THB's ฿ did that.
-func TestCurrencySymbols_HaveGlyphs(t *testing.T) {
-	t.Parallel()
-	for code, sym := range cnCurrencySymbols {
-		if missing := pdftest.MissingGlyphs(t, sym); len(missing) > 0 {
-			t.Errorf("%s symbol %q: the PDF font has no glyph for %q", code, sym, missing)
 		}
 	}
 }

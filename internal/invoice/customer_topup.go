@@ -10,6 +10,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
+	"github.com/gethardcount/hardcount/internal/pdfdoc"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/walk"
 )
@@ -43,10 +44,10 @@ func (s *Service) StartCustomerTopup(ctx context.Context, tenantID, customerID s
 		return domain.Invoice{}, err
 	}
 	if smallest := *ts.CustomerTopupMinCents; amountCents < smallest {
-		return domain.Invoice{}, errs.Invalid("amount_cents", "The smallest purchase is "+formatCentsIn("", smallest)+".")
+		return domain.Invoice{}, errs.Invalid("amount_cents", "The smallest purchase is "+pdfdoc.FormatCents("", smallest)+".")
 	}
 	if amountCents > maxCommitGrantCents {
-		return domain.Invoice{}, errs.Invalid("amount_cents", "The largest purchase is "+formatCentsIn("", maxCommitGrantCents)+".")
+		return domain.Invoice{}, errs.Invalid("amount_cents", "The largest purchase is "+pdfdoc.FormatCents("", maxCommitGrantCents)+".")
 	}
 
 	grant := amountCents

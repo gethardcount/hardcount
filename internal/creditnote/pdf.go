@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/signintech/gopdf"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/pdfdoc"
 	"github.com/gethardcount/hardcount/internal/pdffonts"
 )
 
@@ -87,16 +87,6 @@ type OriginalInvoiceInfo struct {
 	ExemptReason  string
 }
 
-// Currency symbol map. Kept in sync with the invoice PDF's map, including
-// its rule that every symbol has a glyph in the embedded font.
-var cnCurrencySymbols = map[string]string{
-	"USD": "$", "EUR": "€", "GBP": "£", "JPY": "¥", "CNY": "¥",
-	"INR": "₹", "BRL": "R$", "CAD": "CA$", "AUD": "A$", "CHF": "CHF ",
-	"SGD": "S$", "HKD": "HK$", "NZD": "NZ$", "MXN": "MX$",
-	"KRW": "₩", "ZAR": "R", "PLN": "zł", "AED": "AED ", "SAR": "SAR ",
-	"THB": "THB ", "MYR": "RM ", "IDR": "Rp ", "PHP": "₱", "VND": "₫",
-}
-
 // RenderPDF renders a standalone credit note PDF. The caller supplies the
 // credit note header, its line items, the original invoice it references,
 // a BillTo snapshot for the buyer, and a CompanyInfo snapshot for the
@@ -122,14 +112,7 @@ func RenderPDF(
 	if currency == "" {
 		currency = orig.Currency
 	}
-	var symbol string
-	if sym, ok := cnCurrencySymbols[strings.ToUpper(currency)]; ok {
-		symbol = sym
-	} else if currency != "" {
-		symbol = currency + " "
-	} else {
-		symbol = "$"
-	}
+	symbol := pdfdoc.CurrencySymbol(currency)
 
 	// Civil dates render in the original invoice's billing timezone (ADR-077),
 	// UTC when unknown — never the raw process zone (ADR-075 audit).
@@ -229,7 +212,7 @@ func RenderPDF(
 		if company.AddressLine2 != "" {
 			companyAddrLines = append(companyAddrLines, company.AddressLine2)
 		}
-		if cityLine := cnFormatCityStatePostal(company.City, company.State, company.PostalCode); cityLine != "" {
+		if cityLine := pdfdoc.CityStatePostal(company.City, company.State, company.PostalCode); cityLine != "" {
 			companyAddrLines = append(companyAddrLines, cityLine)
 		}
 		if company.Country != "" {
@@ -338,7 +321,7 @@ func RenderPDF(
 		textAt(rightX, by, billTo.AddressLine2)
 		by += 12
 	}
-	cityLine := cnFormatCityStatePostal(billTo.City, billTo.State, billTo.PostalCode)
+	cityLine := pdfdoc.CityStatePostal(billTo.City, billTo.State, billTo.PostalCode)
 	if cityLine != "" {
 		textAt(rightX, by, cityLine)
 		by += 12
@@ -489,9 +472,9 @@ func RenderPDF(
 		setFont(false, 9)
 		setColor(40, 40, 40)
 		textAt(colX[0], y, lines[0])
-		rightAlignAt(colX[1], y, colX[2]-colX[1], cnFormatNumber(item.Quantity))
-		rightAlignAt(colX[2], y, colX[3]-colX[2], cnFormatCents(item.UnitAmountCents, symbol))
-		rightAlignAt(colX[3], y, colEnd-colX[3], cnFormatCents(item.AmountCents, symbol))
+		rightAlignAt(colX[1], y, colX[2]-colX[1], pdfdoc.FormatNumber(item.Quantity))
+		rightAlignAt(colX[2], y, colX[3]-colX[2], pdfdoc.FormatCents(symbol, item.UnitAmountCents))
+		rightAlignAt(colX[3], y, colEnd-colX[3], pdfdoc.FormatCents(symbol, item.AmountCents))
 		for _, line := range lines[1:] {
 			// Only a row taller than a page reaches the foot of one here.
 			if y+descLineH+18 > bottomLimit {
@@ -546,7 +529,7 @@ func RenderPDF(
 		y += 8
 
 		if cn.TaxAmountCents > 0 || orig.ReverseCharge {
-			totalsRow("Total excluding tax", cnFormatCents(cn.SubtotalCents, symbol), false, 80, 80, 80, 40, 40, 40)
+			totalsRow("Total excluding tax", pdfdoc.FormatCents(symbol, cn.SubtotalCents), false, 80, 80, 80, 40, 40, 40)
 		}
 
 		if cn.TaxAmountCents > 0 {
@@ -555,22 +538,22 @@ func RenderPDF(
 				taxLabel = orig.TaxName
 			}
 			if orig.TaxRate > 0 {
-				taxLabel = fmt.Sprintf("%s (%s%%)", taxLabel, cnFormatTaxRate(orig.TaxRate))
+				taxLabel = fmt.Sprintf("%s (%s%%)", taxLabel, pdfdoc.FormatTaxRate(orig.TaxRate))
 			}
 			if orig.TaxCountry != "" {
 				taxLabel = fmt.Sprintf("%s [%s]", taxLabel, orig.TaxCountry)
 			}
-			totalsRow(taxLabel, cnFormatCents(cn.TaxAmountCents, symbol), false, 80, 80, 80, 40, 40, 40)
+			totalsRow(taxLabel, pdfdoc.FormatCents(symbol, cn.TaxAmountCents), false, 80, 80, 80, 40, 40, 40)
 		} else if orig.ReverseCharge {
 			// Even with zero-amount tax, surface the reverse-charge row so
 			// the CN reads as a deliberate treatment, not a bug.
-			totalsRow("Tax (reverse charge)", cnFormatCents(0, symbol), false, 80, 80, 80, 120, 120, 120)
+			totalsRow("Tax (reverse charge)", pdfdoc.FormatCents(symbol, 0), false, 80, 80, 80, 120, 120, 120)
 		}
 
 		pdf.SetStrokeColor(220, 220, 220)
 		hline(totalsX, totalsEnd, y-4)
 		y += 2
-		totalsRow("Credit Total", cnFormatCents(cn.TotalCents, symbol), true, 30, 30, 30, 30, 30, 30)
+		totalsRow("Credit Total", pdfdoc.FormatCents(symbol, cn.TotalCents), true, 30, 30, 30, 30, 30, 30)
 
 		// ── Refund destination ──
 		// Tells the reader where the money went. Three cases map to the three
@@ -652,7 +635,7 @@ func RenderPDF(
 	if wrapErr != nil {
 		return nil, fmt.Errorf("render pdf: %w", wrapErr)
 	}
-	if err := stampPageNumbers(pdf, margin, contentW, pageH-34); err != nil {
+	if err := pdfdoc.StampPageNumbers(pdf, margin, contentW, pageH-34); err != nil {
 		return nil, err
 	}
 
@@ -661,36 +644,6 @@ func RenderPDF(
 		return nil, fmt.Errorf("render pdf: %w", err)
 	}
 	return buf.Bytes(), nil
-}
-
-// stampPageNumbers prints "Page N of M" at the foot of every page, right
-// aligned to x+width at y. It runs once the document is complete, because M
-// is known only then. A one-page document gets no number. Same as the
-// invoice PDF's.
-func stampPageNumbers(pdf *gopdf.GoPdf, x, width, y float64) error {
-	n := pdf.GetNumberOfPages()
-	if n < 2 {
-		return nil
-	}
-	if err := pdf.SetFont(pdffonts.FamilyRegular, "", 8); err != nil {
-		return fmt.Errorf("render pdf: page numbers: %w", err)
-	}
-	pdf.SetTextColor(150, 150, 150)
-	for i := 1; i <= n; i++ {
-		if err := pdf.SetPage(i); err != nil {
-			return fmt.Errorf("render pdf: page %d of %d: %w", i, n, err)
-		}
-		label := fmt.Sprintf("Page %d of %d", i, n)
-		tw, err := pdf.MeasureTextWidth(label)
-		if err != nil {
-			return fmt.Errorf("render pdf: page numbers: %w", err)
-		}
-		pdf.SetXY(x+width-tw, y)
-		if err := pdf.Cell(nil, label); err != nil {
-			return fmt.Errorf("render pdf: page numbers: %w", err)
-		}
-	}
-	return nil
 }
 
 // settlementLines describes where the credited amount went, one line per
@@ -707,90 +660,32 @@ func settlementLines(cn domain.CreditNote, symbol string) []string {
 	if cn.RefundAmountCents > 0 {
 		switch cn.RefundStatus {
 		case domain.RefundSucceeded:
-			lines = append(lines, fmt.Sprintf("Refunded %s to the original payment method.", cnFormatCents(cn.RefundAmountCents, symbol)))
+			lines = append(lines, fmt.Sprintf("Refunded %s to the original payment method.", pdfdoc.FormatCents(symbol, cn.RefundAmountCents)))
 		case domain.RefundPending:
-			lines = append(lines, fmt.Sprintf("%s refund is pending — please allow up to 10 business days.", cnFormatCents(cn.RefundAmountCents, symbol)))
+			lines = append(lines, fmt.Sprintf("%s refund is pending — please allow up to 10 business days.", pdfdoc.FormatCents(symbol, cn.RefundAmountCents)))
 		case domain.RefundFailed:
 			lines = append(lines,
-				fmt.Sprintf("%s refund attempt failed.", cnFormatCents(cn.RefundAmountCents, symbol)),
+				fmt.Sprintf("%s refund attempt failed.", pdfdoc.FormatCents(symbol, cn.RefundAmountCents)),
 				"Please contact us about this refund.")
 		default:
 			// none, and unknown (#965): the refund is either made or still to
 			// be made by Retry refund, so the customer reads "scheduled".
-			lines = append(lines, fmt.Sprintf("Refund of %s scheduled to the original payment method.", cnFormatCents(cn.RefundAmountCents, symbol)))
+			lines = append(lines, fmt.Sprintf("Refund of %s scheduled to the original payment method.", pdfdoc.FormatCents(symbol, cn.RefundAmountCents)))
 		}
 	}
 	if cn.CreditAmountCents > 0 {
 		// The credit is in the invoice's currency and pays only usage
 		// invoices in it (ADR-129, ADR-088), so the line names the currency.
 		ccy := strings.ToUpper(cn.Currency)
-		lines = append(lines, fmt.Sprintf("%s added to your %s credit balance. Applied automatically to future usage invoices in %s.", cnFormatCents(cn.CreditAmountCents, symbol), ccy, ccy))
+		lines = append(lines, fmt.Sprintf("%s added to your %s credit balance. Applied automatically to future usage invoices in %s.", pdfdoc.FormatCents(symbol, cn.CreditAmountCents), ccy, ccy))
 	}
 	if cn.OutOfBandAmountCents > 0 {
-		lines = append(lines, fmt.Sprintf("%s returned to you another way, outside this billing system.", cnFormatCents(cn.OutOfBandAmountCents, symbol)))
+		lines = append(lines, fmt.Sprintf("%s returned to you another way, outside this billing system.", pdfdoc.FormatCents(symbol, cn.OutOfBandAmountCents)))
 	}
 	if len(lines) > 0 {
 		return lines
 	}
-	return []string{fmt.Sprintf("%s applied to reduce the amount due on the original invoice.", cnFormatCents(cn.TotalCents, symbol))}
-}
-
-// cnFormatCityStatePostal joins "City, State Postal" gracefully when any
-// component is missing.
-func cnFormatCityStatePostal(city, state, postal string) string {
-	line := city
-	if state != "" {
-		if line != "" {
-			line += ", "
-		}
-		line += state
-	}
-	if postal != "" {
-		if line != "" {
-			line += " "
-		}
-		line += postal
-	}
-	return line
-}
-
-// cnFormatTaxRate renders a tax-rate percent with up to 4 decimal places,
-// trailing zeros trimmed (8.8750 → "8.875"). Mirrors the invoice PDF's
-// formatTaxRate — %g uses significant figures and drops precision on rates
-// ≥ 10, so fixed-decimal formatting prints the statutory rate verbatim.
-func cnFormatTaxRate(rate float64) string {
-	s := strconv.FormatFloat(rate, 'f', 4, 64)
-	s = strings.TrimRight(s, "0")
-	return strings.TrimRight(s, ".")
-}
-
-func cnFormatCents(cents int64, symbol string) string {
-	if cents == 0 {
-		return symbol + "0.00"
-	}
-	sign := ""
-	if cents < 0 {
-		sign = "-"
-		cents = -cents
-	}
-	dollars := cents / 100
-	remainder := cents % 100
-	return fmt.Sprintf("%s%s%s.%02d", sign, symbol, cnFormatNumber(dollars), remainder)
-}
-
-func cnFormatNumber(n int64) string {
-	s := fmt.Sprintf("%d", n)
-	if len(s) <= 3 {
-		return s
-	}
-	var result []byte
-	for i, c := range s {
-		if i > 0 && (len(s)-i)%3 == 0 {
-			result = append(result, ',')
-		}
-		result = append(result, byte(c))
-	}
-	return string(result)
+	return []string{fmt.Sprintf("%s applied to reduce the amount due on the original invoice.", pdfdoc.FormatCents(symbol, cn.TotalCents))}
 }
 
 // wrapText splits a string into lines of at most maxChars runes, breaking
