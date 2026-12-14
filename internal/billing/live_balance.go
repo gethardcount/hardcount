@@ -230,13 +230,9 @@ type currentPeriod struct {
 	meterIDs []string
 }
 
-// rateCurrentPeriod rates the usage of this subscription's current period
-// the way buildLineItems will. Each meter is rated over the windows a plan
-// pricing it was on the subscription (meterUsageIntervals, which the close
-// uses too). Each window is priced by its own plan's prices, read at the
-// plan's pin: the instant a plan's prices are read at for the period
-// (pinsOf). So after a mid-period plan change, each plan prices the usage
-// of its own part of the period.
+// rateCurrentPeriod rates the usage of sub's current period as
+// buildLineItems will bill it: it reads the period with readPeriod, so after
+// a mid-period plan change each plan prices the usage of its own part.
 //
 // Usage is aggregated per customer and meter, with no subscription key, the
 // same as the close. A customer has one active subscription (migration
@@ -253,37 +249,28 @@ func (e *Engine) rateCurrentPeriod(ctx context.Context, sub domain.Subscription)
 	}
 	periodStart, periodEnd := *sub.CurrentBillingPeriodStart, *sub.CurrentBillingPeriodEnd
 
-	stretches, err := e.periodStretches(ctx, sub, periodStart, periodEnd)
-	if err != nil {
-		return currentPeriod{}, fmt.Errorf("resolve segments: %w", err)
-	}
-	if err := e.hydrateSegmentPlans(ctx, sub, stretches, plans); err != nil {
-		return currentPeriod{}, err
-	}
-	src := e.prices()
-	pins := pinsOf(sub, stretches, periodStart)
-	planMeters, err := planMetersAt(ctx, src, sub.TenantID, plans, pins)
+	rd, err := e.readPeriod(ctx, sub, plans, periodStart, periodEnd)
 	if err != nil {
 		return currentPeriod{}, err
 	}
-	meters, err := e.readMeters(ctx, sub.TenantID, planMeters)
+	meters, err := e.readMeters(ctx, sub.TenantID, rd.planMeters)
 	if err != nil {
 		return currentPeriod{}, err
 	}
 	r := rater{
-		prices: closeMeters{PriceSource: src, meters: meters},
+		prices: closeMeters{PriceSource: rd.src, meters: meters},
 		reads:  claimReads{usage: e.usage, tenantID: sub.TenantID, customerID: sub.CustomerID},
 		site: rateSite{preview: func(w rateWindow, err error) error {
 			return fmt.Errorf("rate meter %s [%v, %v): %w", w.meterID, w.iv.start, w.iv.end, err)
 		}},
-		pins:     pins,
+		pins:     rd.pins,
 		tenantID: sub.TenantID,
 	}
-	buckets, err := r.rateUsageWindows(ctx, rateWindows(meterUsageIntervals(stretches, planMeters)))
+	buckets, err := r.rateUsageWindows(ctx, rateWindows(rd.windows))
 	if err != nil {
 		return currentPeriod{}, err
 	}
-	return currentPeriod{buckets: buckets, plans: plans, planCurrency: plans[sub.PlanID].Currency, meterIDs: meterSet(planMeters)}, nil
+	return currentPeriod{buckets: buckets, plans: plans, planCurrency: plans[sub.PlanID].Currency, meterIDs: meterSet(rd.planMeters)}, nil
 }
 
 // subscriptionPlan reads sub's plan into a new plan map, which a rating

@@ -74,7 +74,7 @@ type PreviewResult struct {
 // previewCycle estimates the invoice the period close will issue for sub's
 // current period: the estimate the subscription page and create_preview
 // with no period show. It builds the lines as the close does: usage over the
-// close's per-meter windows (meterUsageIntervals).
+// close's per-meter windows (readPeriod).
 func (e *Engine) previewCycle(ctx context.Context, sub domain.Subscription) (PreviewResult, error) {
 	periodStart := *sub.CurrentBillingPeriodStart
 	periodEnd := *sub.CurrentBillingPeriodEnd
@@ -117,30 +117,20 @@ func (e *Engine) previewWindow(ctx context.Context, sub domain.Subscription, per
 	// Usage lines, one per (window, price), priced by the rater (rate.go)
 	// that prices the invoice. Each stretch of the window (the time the
 	// subscription was on one plan) is priced by that plan's prices
-	// (ADR-130 §9). Each plan's prices are read at its pin of the
-	// subscription's current period (estimateSegments): the instant a plan's
-	// prices are read at for a period. So an estimate over any window is
-	// priced at the current period's prices, not at each past period's own
-	// (ADR-130 §10); a price edited during the current period is not in it.
+	// (ADR-130 §9). readEstimate reads each plan's prices at its pin of the
+	// current period, so a window is priced at the current period's prices,
+	// from_now versions included (ADR-130 §10).
 	//
 	// A rating error fails the whole preview: a partial preview built from a
 	// failed read would show a wrong total. Only two cases are warnings
 	// instead (ratePreviewUsage):
 	//   - usage no price takes;
 	//   - a usage bucket below zero after corrections.
-	stretches, pins, err := e.estimateSegments(ctx, sub, periodStart, periodEnd)
+	rd, err := e.readEstimate(ctx, sub, plans, periodStart, periodEnd)
 	if err != nil {
-		return PreviewResult{}, fmt.Errorf("preview: resolve segments: %w", err)
+		return PreviewResult{}, fmt.Errorf("preview: %w", err)
 	}
-	if err := e.hydrateSegmentPlans(ctx, sub, stretches, plans); err != nil {
-		return PreviewResult{}, err
-	}
-	src := e.prices()
-	planMeters, err := planMetersAt(ctx, src, sub.TenantID, plans, pins)
-	if err != nil {
-		return PreviewResult{}, err
-	}
-	usageLines, warnings, err := e.ratePreviewUsage(ctx, sub, src, meterUsageIntervals(stretches, planMeters), pins, plans)
+	usageLines, warnings, err := e.ratePreviewUsage(ctx, sub, rd.src, rd.windows, rd.pins, plans)
 	if err != nil {
 		return PreviewResult{}, err
 	}
@@ -160,46 +150,30 @@ func (e *Engine) previewWindow(ctx context.Context, sub domain.Subscription, per
 
 // previewAsClose builds, for previewCycle, the lines the period close would
 // build for [periodStart, periodEnd] from the usage recorded so far. It
-// reads what the close reads: the plan stretches from billing_intervals and
-// the invoice currency. It shares the usage windows
-// (meterUsageIntervals) with buildLineItems.
+// reads what the close reads: the period (readPeriod) and the invoice
+// currency.
 func (e *Engine) previewAsClose(ctx context.Context, sub domain.Subscription, plans map[string]domain.Plan, periodStart, periodEnd time.Time, result PreviewResult) (PreviewResult, error) {
 	currency, err := e.invoiceCurrency(ctx, sub, plans[sub.PlanID].Currency)
 	if err != nil {
 		return PreviewResult{}, err
 	}
-	src := e.prices()
-	stretches, err := e.periodStretches(ctx, sub, periodStart, periodEnd)
-	if err != nil {
-		return PreviewResult{}, fmt.Errorf("preview: resolve segments: %w", err)
-	}
-	// Read the plans only a stretch names, as buildLineItems does, so their
-	// stretches bill too: the plan a change due at the period end replaces,
-	// or one changed away from in the middle of the period. Their names are
-	// added to PlanName.
+	// Note the caller's plans first: readPeriod adds every plan only a
+	// stretch names (the plan a change due at the period end replaces, or one
+	// changed away from mid-period), and those plans' names go on PlanName.
 	known := make(map[string]bool, len(plans))
 	for id := range plans {
 		known[id] = true
 	}
-	if err := e.hydrateSegmentPlans(ctx, sub, stretches, plans); err != nil {
-		return PreviewResult{}, err
+	rd, err := e.readPeriod(ctx, sub, plans, periodStart, periodEnd)
+	if err != nil {
+		return PreviewResult{}, fmt.Errorf("preview: %w", err)
 	}
 	for _, id := range slices.Sorted(maps.Keys(plans)) {
 		if !known[id] {
 			result.PlanName += ", " + plans[id].Name
 		}
 	}
-
-	// Usage: each (plan, meter) over the windows the plan was on the
-	// subscription, built as the close builds them (meterUsageIntervals).
-	// Each plan's prices are read at its pin, the instant they are read at
-	// for the period (pinsOf).
-	pins := pinsOf(sub, stretches, periodStart)
-	planMeters, err := planMetersAt(ctx, src, sub.TenantID, plans, pins)
-	if err != nil {
-		return PreviewResult{}, err
-	}
-	usageLines, warnings, err := e.ratePreviewUsage(ctx, sub, src, meterUsageIntervals(stretches, planMeters), pins, plans)
+	usageLines, warnings, err := e.ratePreviewUsage(ctx, sub, rd.src, rd.windows, rd.pins, plans)
 	if err != nil {
 		return PreviewResult{}, err
 	}
