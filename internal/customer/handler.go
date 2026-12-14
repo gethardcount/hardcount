@@ -337,8 +337,7 @@ func (h *Handler) upsertBillingProfile(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// A write that lost a deadlock or a lock wait (such as on the
 		// customer-rules lock) may be sent again: nothing commits before its
-		// one transaction, and after it the Stripe sync and the tax retry
-		// only log (ADR-136).
+		// one transaction, and after it the Stripe sync only logs (ADR-136).
 		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "billing profile")
 		return
 	}

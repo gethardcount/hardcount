@@ -32,11 +32,8 @@ var goroutines = map[string][]string{
 	"internal/gate/gate.go Service.startRead":                                  {"it only reads; the next ask reads again"},
 	"internal/gate/warning.go Warner.runAccount":                               {"runMode waits for it"},
 	"internal/platform/leader/manager.go Manager.startHeartbeat":               {"heartbeat.stop waits for it"},
-	"internal/tenantstripe/service.go Service.startPostConnectRetry": {
-		"the tax retry sweep repeats provider_not_configured; provider_auth waits for Retry tax or the next connect",
-	},
-	"internal/webhook/service.go Service.RetryPendingDeliveries": {"the pass waits for its rows"},
-	"internal/webhook/service.go Service.spawnAttempts":          {"the retry worker takes the row when its birth lease ends"},
+	"internal/webhook/service.go Service.RetryPendingDeliveries":               {"the pass waits for its rows"},
+	"internal/webhook/service.go Service.spawnAttempts":                        {"the retry worker takes the row when its birth lease ends"},
 }
 
 // A statement that starts a goroutine is a go statement, a WaitGroup's or a

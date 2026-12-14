@@ -59,7 +59,7 @@ Each row links to the full record. Browse by Topic, or search this page for a te
 | [016](016-test-clock-soft-delete.md) | 2026-05-04 | Superseded by ADR-086 | Test clocks & simulated time | Deleting a test clock soft-deletes it and cancels its pinned subscriptions |
 | [017](017-tax-retry-and-auto-finalize.md) | 2026-05-04 | Accepted | Tax | A background job retries failed tax calculation; since 2026-12-10 the operator finalizes the invoice |
 | [018](018-test-clock-retry-and-failure-reason.md) | 2026-05-04 | Accepted (amended) | Test clocks & simulated time | A failed test-clock advance stores its reason and can be retried |
-| [019](019-stripe-connect-flushes-stuck-tax.md) | 2026-05-04 | Accepted | Tax | Connecting Stripe retries invoices stuck on a missing or unauthorised tax provider |
+| [019](019-stripe-connect-flushes-stuck-tax.md) | 2026-05-04 | Deprecated (2026-12-15) | Tax | Connecting Stripe retries invoices stuck on a missing or unauthorised tax provider |
 | [020](020-invoice-timeline-coalesce-and-card-detail.md) | 2026-05-04 | Accepted (partly superseded) | Invoices | The server drops redundant provider rows from the invoice timeline and shows the charged card |
 | [021](021-hosted-invoice-pay-flow-saves-pm.md) | 2026-05-03 | Accepted (amended) | Payments | Paying a hosted invoice saves the card to the customer for later off-session charges |
 | [022](022-contextual-checkout-return-urls.md) | 2026-05-04 | Accepted | Payments | Stripe Checkout returns the operator to the page they started from, not a fixed URL |

@@ -31,19 +31,10 @@ type attentionContext struct {
 	CustomerHasEmail bool
 
 	// StripeConnected reports whether the invoice's tenant has Stripe
-	// credentials connected for this invoice's mode (livemode). Used
-	// by the tax-classification path to distinguish two states that
-	// previously rendered identically:
-	//   - tax_error_code='provider_not_configured' AND Stripe not
-	//     connected → operator action required ("Connect Stripe").
-	//   - tax_error_code='provider_not_configured' AND Stripe IS now
-	//     connected → calculation will retry on the next scheduler
-	//     tick (5 min dev, 1 hr prod). The previous "Stripe isn't
-	//     connected" copy was misleading during this gap window.
-	// Resolution: the operator just connected Stripe; the invoice's
-	// stale tax_error_code hasn't been replaced yet because the
-	// scheduler hasn't ticked. Banner now reads "calculation queued"
-	// + "Retry now" so the operator gets agency without waiting.
+	// credentials connected for this invoice's mode (livemode). A tax notice
+	// on provider_not_configured reads it: it asks the operator to connect
+	// Stripe only while Stripe is not connected, since the invoice's code
+	// stays until its tax is calculated again.
 	//
 	// The no-payment-method notices read it too (ADR-060 amendment
 	// 2026-10-30): without Stripe no card can be added online. The unpaid top-up
@@ -461,16 +452,10 @@ func classifyTaxAttention(inv domain.Invoice, atc attentionContext) *domain.Atte
 	case "provider_not_configured":
 		att.Reason = domain.AttentionReasonTaxCalculationFailed
 		att.DocURL = docURL("tax-provider-not-configured")
-		// Banner copy + actions split on whether the tenant has Stripe
-		// connected NOW. The invoice's tax_error_code was stamped at
-		// the time of the failed calculation; if the operator has
-		// since connected Stripe, the only thing the invoice is
-		// waiting for is the next scheduler tick — not operator
-		// action. Telling them "Stripe isn't connected" in that
-		// window is misleading and erodes trust in the diagnostic.
-		// ADR-019 already wires a tenant-wide retry on Stripe connect,
-		// so the gap is purely about UX during the 5-min/1-hr window
-		// before the tick fires.
+		// Pick the message by whether Stripe is connected now, not when the
+		// tax failed. Once it is, RetryPendingTax calculates the tax again
+		// until its tries run out, so "Stripe isn't connected" would be
+		// untrue.
 		if atc.StripeConnected && !exhausted {
 			att.Severity = domain.AttentionSeverityInfo
 			att.Message = "Tax calculation is queued now that Stripe is connected; use Retry now to run it right away."

@@ -40,24 +40,6 @@ type StripeSyncer interface {
 	SyncBillingProfile(ctx context.Context, stripeCustomerID, customerEmail string, bp domain.CustomerBillingProfile) error
 }
 
-// TaxFlusher fans out a tax-retry across every draft invoice for one
-// customer that's stuck on `customer_data_invalid`. Fired from
-// UpsertBillingProfile after a successful save — the only operator
-// action that can resolve customer_data_invalid is editing the
-// billing profile, so the moment the save lands we replay the tax
-// calc against the (now possibly-correct) fields. Operator never has
-// to click Retry per-invoice.
-//
-// Narrow shape (single method, no return values used by the caller)
-// keeps the customer→invoice dep one-way: customer doesn't need to
-// know what tax retry means, only that it exists. Implemented by
-// *invoice.Service.
-//
-// Mirrors the ADR-019 Stripe-reconnect flush at per-customer scope.
-type TaxFlusher interface {
-	RetryCustomerDataErrors(ctx context.Context, tenantID, customerID string) (int, []error)
-}
-
 // SubscriptionCurrency is the currency of the plan the customer's active
 // subscription bills on: what the billing-profile currency guard compares
 // against.
@@ -119,7 +101,6 @@ type AuditEmitter interface {
 type Service struct {
 	store        Store
 	stripeSyncer StripeSyncer
-	taxFlusher   TaxFlusher
 	subChecker   SubscriptionChecker
 	planStarter  PlanStarter
 	planEnder    PlanEnder
@@ -162,14 +143,6 @@ func (s *Service) SetPlanStarter(p PlanStarter) {
 // it would leave the plan billing an archived customer.
 func (s *Service) SetPlanEnder(p PlanEnder) {
 	s.planEnder = p
-}
-
-// SetTaxFlusher wires the per-customer tax-retry flush fired after a
-// successful billing-profile upsert. Optional — if unwired, the
-// flush is a no-op and operators fall back to per-invoice Retry.
-// Production wires *invoice.Service via api/wire.go.
-func (s *Service) SetTaxFlusher(flusher TaxFlusher) {
-	s.taxFlusher = flusher
 }
 
 type CreateInput struct {
@@ -620,30 +593,6 @@ func (s *Service) UpsertBillingProfile(ctx context.Context, tenantID string, bp 
 			slog.WarnContext(ctx, "failed to sync billing profile to Stripe",
 				"tenant_id", tenantID, "customer_id", bp.CustomerID,
 				"stripe_customer_id", cust.StripeCustomerID, "error", syncErr)
-		}
-	}
-
-	// Fan out a tax retry across every draft invoice for this customer
-	// stuck on `customer_data_invalid`. The operator's edit IS the
-	// retry trigger — same shape as ADR-019's Stripe-reconnect flush
-	// scoped to one customer. Best-effort: per-invoice failures are
-	// logged but don't roll back the profile save.
-	if s.taxFlusher != nil {
-		processed, retryErrs := s.taxFlusher.RetryCustomerDataErrors(ctx, tenantID, bp.CustomerID)
-		if processed > 0 || len(retryErrs) > 0 {
-			slog.InfoContext(ctx, "billing profile flush retried tax errors",
-				"tenant_id", tenantID,
-				"customer_id", bp.CustomerID,
-				"processed", processed,
-				"errors", len(retryErrs),
-			)
-		}
-		for _, retryErr := range retryErrs {
-			slog.WarnContext(ctx, "billing profile flush tax retry failed",
-				"tenant_id", tenantID,
-				"customer_id", bp.CustomerID,
-				"error", retryErr,
-			)
 		}
 	}
 

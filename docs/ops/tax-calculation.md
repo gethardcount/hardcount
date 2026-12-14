@@ -60,7 +60,7 @@ This happens only with Stripe Tax. A top-up is then not created, and the create 
 | The customer's address or tax ID is missing or invalid | Fix the customer's billing profile, then click **Retry tax** | No |
 | The tax provider can't be reached right now | Check [status.stripe.com](https://status.stripe.com). Hardcount retries; click **Retry now** to try at once. | Yes, up to 8 times |
 | The tax provider rejected the API key | Update the Stripe keys under **Settings → Payments**, then retry | No |
-| Stripe isn't connected in this mode | Connect Stripe for this mode (test or live). Hardcount then queues the calculation itself, and the notice offers only **Retry now**, to run it at once. | Yes, up to 8 times |
+| Stripe isn't connected in this mode | Connect Stripe for this mode (test or live), then click **Retry now**. Until its 8 tries run out, Hardcount also calculates it again by itself. | Yes, up to 8 times |
 | The tax provider can't calculate tax for this customer's region | Add a tax registration for that region in Stripe, then retry | No |
 | Tax calculation failed for an unknown reason | Retry. If it keeps failing, check the server log. | Yes, up to 8 times |
 

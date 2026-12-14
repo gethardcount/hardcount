@@ -268,7 +268,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	invoiceSvc := invoice.NewService(invoiceStore, clk, settingsStore)
 	invoiceSvc.SetCollectionStopper(stripeAdapter)
 	invoiceSvc.SetStripeRefunds(creditNoteSvc)
-	tenantStripeSvc.SetStuckRetrier(invoiceSvc)
 	invoiceH := invoice.NewHandler(invoiceSvc, customerStore, settingsStore, invoice.HandlerDeps{
 		CreditNotes:       &creditNoteListerAdapter{svc: creditNoteSvc},
 		IssuedCreditNotes: &creditNoteListerAdapter{svc: creditNoteSvc},
@@ -355,7 +354,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	customerSvc.SetSubscriptionChecker(&subscriptionCheckerAdapter{subs: subStore})
 	customerSvc.SetPlanStarter(subSvc)
 	customerSvc.SetPlanEnder(planEnderAdapter{subs: subSvc})
-	customerSvc.SetTaxFlusher(invoiceSvc)
 	paymentReadiness := &paymentReadinessAdapter{customers: customerStore, pms: paymentMethodsSvc}
 	engine := billing.NewEngine(subStore, usageStore, pricingSvc,
 		&invoiceWriterAdapter{PostgresStore: invoiceStore}, creditSvc, settingsStore, paymentReadiness, stripeAdapter, clk, customerStore)

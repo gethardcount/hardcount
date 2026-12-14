@@ -229,7 +229,7 @@ func TestRetryTax_CancelledDuringCalculation_WritesNothing(t *testing.T) {
 }
 
 // TestRetryTax_FinalizedDuringTheCalculation_AnswersConflict: the operator
-// finalizes the draft while a retry (the tax_retry sweep, or a fan-out) is
+// finalizes the draft while a retry (the tax_retry sweep, or Retry tax) is
 // calculating. The retry's write finds the invoice finalized and is refused
 // with a 409, the answer the engine's own draft check gives a moment
 // earlier. The finalize is the only one: one invoice.finalized, one finalize
