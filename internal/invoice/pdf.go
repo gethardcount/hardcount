@@ -1188,21 +1188,16 @@ func formatCentsIn(symbol string, cents int64) string {
 	return fmt.Sprintf("%s%s%s.%02d", sign, symbol, formatNumber(dollars), remainder)
 }
 
+// formatQuantity returns the line's quantity (ExactQuantity) for the Qty
+// column: a whole number with thousands separators (1,500), a fraction as
+// stored (1.5). A base-fee line shows its own quantity too, as on the
+// dashboard and the hosted page, so its quantity × unit price is its amount.
 func formatQuantity(item domain.InvoiceLineItem) string {
-	if item.LineType == domain.LineTypeBaseFee {
-		return "1"
+	q := item.ExactQuantity()
+	if q.IsInteger() {
+		return formatNumber(q.IntPart())
 	}
-	// Usage lines may carry a fractional quantity (e.g. 1.5 GPU-hours). Show the
-	// exact decimal when set so quantity × unit reconciles to the amount; whole
-	// quantities keep thousands separators. Falls back to the integer for rows
-	// written before quantity_decimal existed.
-	if !item.QuantityDecimal.IsZero() {
-		if item.QuantityDecimal.IsInteger() {
-			return formatNumber(item.QuantityDecimal.IntPart())
-		}
-		return item.QuantityDecimal.String()
-	}
-	return formatNumber(item.Quantity)
+	return q.String()
 }
 
 func formatNumber(n int64) string {

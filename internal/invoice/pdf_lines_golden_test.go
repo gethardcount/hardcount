@@ -21,12 +21,11 @@ import (
 // (quantity_decimal, unit_amount_cents). The PDF reads the stored line, not
 // the JSON, so its rendering must not move. The check hashes every text run
 // on every page (text, font, size, position): the raw PDF bytes differ from
-// one process to the next, so they cannot be pinned. The hash below was
-// captured on main before B5 (c0f24b68). The lines cover every quantity and
-// unit-price shape:
-// a fractional usage quantity, a whole usage quantity with a nominal sub-cent
-// rate on a tokens meter, a seat base fee, a manual add-on of 1,500 units,
-// and a zero-quantity usage line.
+// one process to the next, so they cannot be pinned. The hash below pins
+// these lines, which cover every quantity and unit-price shape: a fractional
+// usage quantity, a whole usage quantity with a nominal sub-cent rate on a
+// tokens meter, a base fee of 3 seats, a manual add-on of 1,500 units, and a
+// zero-quantity usage line.
 //
 // If a deliberate PDF change moves the hash, re-capture it in that change and
 // say why in its PR; it must never move as a side effect of an API field.
@@ -72,7 +71,7 @@ func TestRenderPDF_LinesRenderUnchanged(t *testing.T) {
 	if again := render(); again != got {
 		t.Fatalf("the render is not deterministic: %s then %s", got, again)
 	}
-	const want = "b7932a323f0bd5bd19ad4fada24daf918a050e81f09693d7af77ba4f48713f7d"
+	const want = "2e27cca3d45dae9a25e5b8eb73ac2a239b61bf5be42a48e7ad0cf65f2790d351"
 	if got != want {
 		t.Errorf("PDF sha256 = %s, want %s (what the issued document shows changed)", got, want)
 	}
