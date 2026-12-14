@@ -1066,17 +1066,16 @@ func (e *Engine) invoiceCurrency(ctx context.Context, sub domain.Subscription, p
 	return planCurrency, nil
 }
 
-// resolveBillingInputs resolves the invoice currency for this period from
-// sub's plan (invoiceCurrency); buildLineItems reads the usage (#1192).
-func (e *Engine) resolveBillingInputs(ctx context.Context, sub domain.Subscription) (string, error) {
+// periodCurrency returns the currency of sub's period invoice: the
+// customer's billing profile's, else sub's plan's (invoiceCurrency).
+func (e *Engine) periodCurrency(ctx context.Context, sub domain.Subscription) (string, error) {
 	plan, err := e.pricing.GetPlan(ctx, sub.TenantID, sub.PlanID)
 	if err != nil {
 		return "", fmt.Errorf("get plan %s: %w", sub.PlanID, err)
 	}
-	// Resolve the invoice currency (invoiceCurrency): the customer's billing
-	// profile, else the plan's. Every write that could make them differ (a
-	// profile in another currency, a plan change to another currency) is
-	// refused (ADR-100), so here both agree.
+	// Every write that could make the two differ (a profile in another
+	// currency, a plan change to another currency) is refused (ADR-100), so
+	// here both agree.
 	return e.invoiceCurrency(ctx, sub, plan.Currency)
 }
 
@@ -1178,7 +1177,7 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	expected := subscription.SnapshotOf(sub)
 
 	// Resolve the invoice currency; buildLineItems reads the usage.
-	invoiceCurrency, err := e.resolveBillingInputs(ctx, sub)
+	invoiceCurrency, err := e.periodCurrency(ctx, sub)
 	if err != nil {
 		return false, err
 	}
@@ -1499,7 +1498,7 @@ func (e *Engine) priceFinalOnCancel(ctx context.Context, sub domain.Subscription
 	}
 
 	// The invoice currency, from sub's plan.
-	invoiceCurrency, err := e.resolveBillingInputs(ctx, sub)
+	invoiceCurrency, err := e.periodCurrency(ctx, sub)
 	if err != nil {
 		return finalOnCancel{}, err
 	}
