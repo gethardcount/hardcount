@@ -785,9 +785,13 @@ func (s *PostgresStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, cust
 	)
 	// invoices.currency has no CHECK and only the store's insert uppercases
 	// it, so the read uppercases too: a stored "eur" must not miss EUR blocks.
+	// The zone is the one the invoice's page shows its period in: its own, or
+	// the tenant's for an invoice that has none (invoiceDisplayLocCached).
 	err = tx.QueryRowContext(ctx, `
 		SELECT i.status, i.amount_due_cents, i.billing_reason, i.issued_at, UPPER(i.currency),
-			i.billing_period_start, i.billing_period_end, i.billing_timezone
+			i.billing_period_start, i.billing_period_end,
+			COALESCE(NULLIF(i.billing_timezone, ''),
+				(SELECT ts.timezone FROM tenant_settings ts WHERE ts.tenant_id = i.tenant_id))
 		FROM invoices i
 		WHERE i.id = $1 AND i.tenant_id = $2
 		FOR UPDATE OF i

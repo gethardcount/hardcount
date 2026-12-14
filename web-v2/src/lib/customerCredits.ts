@@ -133,8 +133,9 @@ export function ledgerEntryLabel(entryType: string): string {
 }
 
 // ledgerEntryTitle is the line shown for a ledger entry. The server writes
-// expiry and usage descriptions with ids in them ("Expired grant hc_…"), so
-// those read as their plain label; an operator's own description is kept.
+// expiry and usage descriptions ("Expired grant hc_…", "Applied to invoice
+// HC-000042 for …"), which this short list shows as their plain label; the
+// Credits page shows them whole. An operator's own description is kept.
 export function ledgerEntryTitle(e: { entry_type: string; description?: string }): string {
   if (e.entry_type === 'expiry' || e.entry_type === 'usage') return ledgerEntryLabel(e.entry_type)
   return e.description || ledgerEntryLabel(e.entry_type)

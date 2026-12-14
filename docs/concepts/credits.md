@@ -20,8 +20,12 @@ Each customer's credit is a ledger: a list of entries, one for each change.
 | `adjustment` | A correction, up or down. | You, or Hardcount when it takes back prepaid-commit credit |
 
 An entry is dated when it is written, and an `expiry` when the credit
-expired. So the `usage` entry that pays a period's invoice is dated when the
-period closes, just after the period ends, and its text names the period.
+expired. A `usage` entry is dated when the credit is drawn: for a period's
+invoice, the billing run just after the period ends, or a later run when
+credit bought since pays what was left. Its text names the period. An
+invoice that credit pays in full shows as paid at the period's end. Older
+`usage` entries, written before entries were dated this way, keep the
+period's end.
 
 The balance is kept per currency, and credit pays only invoices in its own
 currency. A customer with USD and EUR credit has two balances, which are
@@ -93,7 +97,9 @@ One exception: a block still valid when a period ends, or one that expires
 at that moment, pays that period's invoice, even when the invoice is built
 after the block expires. It
 is retired once the period's invoice has drawn on it, and it stays in the
-ledger balance until then. No later invoice draws from it
+ledger balance until then. Its `expiry` entry is written after that draw but
+dated when the block expired, so the ledger lists it before the draw, for
+the part the invoice did not use. No later invoice draws from it
 ([ADR-071 §2](../adr/071-credit-expiry-retires-the-block.md)).
 
 ## Credit given back
