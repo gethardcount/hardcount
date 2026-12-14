@@ -195,7 +195,7 @@ function dayNumber(ms: number, tz: string): number {
 
 // cycleProgress reports "Day N of M · P%" for a billing period at the anchor,
 // or undefined when start or end does not parse. Its days are dates in tenant
-// TZ, from the start's date to the day before the end's, as the period's
+// TZ, from the start's date to the period's last day (lastCovered), as its
 // label shows them (ADR-058): day is the date the anchor falls on, the first
 // being Day 1, clamped to 1..totalDays. A period normally runs between
 // midnights there; a 23- or 25-hour day at a daylight-saving change is one
@@ -213,7 +213,7 @@ export function cycleProgress(
   if (Number.isNaN(startMs) || Number.isNaN(endMs)) return undefined
   const tz = timezone || tenantTZ()
   const first = dayNumber(startMs, tz)
-  const totalDays = Math.max(1, dayNumber(endMs, tz) - first)
+  const totalDays = dayNumber(lastCovered(startMs, endMs), tz) - first + 1
   const day = Math.max(1, Math.min(totalDays, dayNumber(now, tz) - first + 1))
   const pct = now >= endMs ? 100 : now <= startMs ? 0 : ((now - startMs) / (endMs - startMs)) * 100
   return { day, totalDays, pct }
@@ -233,111 +233,41 @@ export function civilDateFrom(nowMs: number, days: number, timezone: string): st
 // ---------------------------------------------------------------------------
 // Inclusive billing-period display (ADR-058).
 //
-// Billing periods are stored HALF-OPEN [start, end): `end` is the EXCLUSIVE
-// boundary where the next period begins (Jun 1 → Jul 1 = "covers June"). Every
-// billing engine (Stripe, Zuora, Recurly, Chargebee, Lago) DISPLAYS a period by
-// its INCLUSIVE last covered day instead — "Jun 1 – Jun 30", not "Jun 1 – Jul 1"
-// — so the operator never has to mentally subtract a day.
+// A billing period is stored half-open, [start, end): `end` is the first
+// instant it does not cover, usually the next period's start. It is shown by
+// its last covered day instead, "Jun 1 – Jun 30" and not "Jun 1 – Jul 1". The
+// backend authors the canonical string (`billing_period_display` on an
+// invoice, `current_billing_period_display` on a subscription) with Go's
+// domain.FormatInclusivePeriod; prefer it. These helpers mirror it for spans
+// the backend does not author, such as a line's "Covers …" and the usage
+// link's end day.
 //
-// These two helpers are the client-side mirror of the Go functions
-// domain.InclusiveDisplayEnd / domain.FormatInclusivePeriod (the canonical
-// spec — keep them byte-for-byte identical). The CANONICAL billing-period range
-// is authored by the backend and rendered verbatim — invoices via
-// `billing_period_display` and subscriptions via `current_billing_period_display`
-// (both computed by FormatInclusivePeriod in the org billing TZ). Prefer those
-// authored strings over re-deriving from the half-open start/end, so the Go and
-// TS inclusive-day logic can't drift.
-//
-// What remains for these helpers: auxiliary period/date labels the backend does
-// not author — a single inclusive period-end date, a line-item's "Covers …"
-// span. Anchor them in the OWNING entity's billing timezone:
-//   - INVOICE-anchored dates → pass `invoice.billing_timezone` (the org TZ
-//     denormalized at issue, ADR-077 — stays fixed if the org later re-zones).
-//   - SUBSCRIPTION-anchored dates → pass undefined; a sub bills in the one org
-//     timezone, which IS the live tenant setting, so the tenant-TZ fallback is
-//     the correct anchor (no per-sub snapshot exists to diverge from it, ADR-077
-//     supersedes ADR-074). Display only — the wire stays half-open.
-//
-// The conversion is a CALENDAR step, never a 24h instant subtraction: snap the
-// exclusive boundary to its civil date in the given TZ, then step back one
-// calendar day. A 24h subtraction lands on the wrong civil date across a DST
-// boundary or a non-midnight end — the same off-by-one class ADR-058 fixed in
-// the engine.
+// Pass the zone of what owns the period: `invoice.billing_timezone` for an
+// invoice's (the account zone when it was issued, ADR-077), or undefined for a
+// subscription's, which bills in the live account zone.
 
-// inclusiveEndYMD returns [year, month, day] of the last calendar day fully
-// covered by a half-open period whose exclusive end is `endISO`, in tenant TZ.
-function inclusiveEndYMD(endISO: string, tz: string): [number, number, number] {
-  // The boundary's civil date in tenant TZ (e.g. 2028-07-01).
-  const civil = formatInTimeZone(new Date(endISO), tz, 'yyyy-MM-dd')
-  const [y, m, d] = civil.split('-').map(Number)
-  // Step back ONE calendar day. JS Date normalizes day 0 → last day of the
-  // previous month and Jan 0 → Dec 31 of the prior year, so month/year rollover
-  // and leap-Februarys fall out correctly. Explicit y/m/d construction keeps
-  // this browser-TZ-safe (same idiom as addDaysInTZ above).
-  const back = new Date(y, m - 1, d - 1)
-  return [back.getFullYear(), back.getMonth() + 1, back.getDate()]
-}
-
-// usageFilterEndYMD turns a half-open period [start, end) into the INCLUSIVE
-// last day of a yyyy-mm-dd date-range filter: the drill-down from an invoice
-// line to the usage events it billed. The link must show exactly what the
-// invoice billed, and date-range filters include their whole end day.
-//
-//   - end at civil midnight in `timezone` (a normal cycle, Jun 1 → Jul 1): the
-//     end day belongs to the NEXT period, so step back one calendar day
-//     (→ Jun 30). Passing the boundary through would add a day of usage this
-//     invoice did not bill.
-//   - end mid-day (a cancel invoice ends at the cancel instant, Oct 16 15:00):
-//     usage up to that instant on the end day WAS billed, so the end day is
-//     kept (→ Oct 16). Stepping back would drop it, and a same-day cancel
-//     would give a "to" before its "from".
-//   - never before the start's civil day, so the range can't invert.
-//
-// A filter is day-grained, so a mid-day end can't be matched exactly: the
-// link then also covers the rest of the end day, which is the smaller error.
-export function usageFilterEndYMD(startISO: string, endISO: string, timezone?: string): string {
-  const tz = timezone || tenantTZ()
-  const end = new Date(endISO)
-  let ymd: string
-  if (formatInTimeZone(end, tz, 'HH:mm:ss.SSS') === '00:00:00.000') {
-    const [y, m, d] = inclusiveEndYMD(endISO, tz)
-    ymd = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
-  } else {
-    ymd = formatInTimeZone(end, tz, 'yyyy-MM-dd')
-  }
-  const startYMD = formatInTimeZone(new Date(startISO), tz, 'yyyy-MM-dd')
-  // yyyy-mm-dd strings compare correctly as text.
-  return ymd < startYMD ? startYMD : ymd
-}
-
-// formatCivilDate renders the INCLUSIVE last covered day of a half-open
-// period_end as "MMM d, yyyy" ("Jun 30, 2028"). Use for a single period-boundary
-// label that means "last day covered" (e.g. a cycle's end). NOT for event dates
-// ("Renews", "Cancels", "Next billing") — those fire on the exclusive boundary
-// instant and must keep formatDate(). Empty input → "". Mirrors Go
-// domain.InclusiveDisplayEnd + the "Jan 2, 2006" layout.
-//
-// `timezone` is REQUIRED (ADR-076): a civil-day render must name its zone —
-// `invoice.billing_timezone` for an invoice-anchored date, or undefined for a
-// subscription-anchored one (→ live tenant/org TZ, the sub's actual anchor,
-// ADR-077). The type forbids OMITTING the argument so a caller can't render a
-// civil day without consciously choosing its zone (the FE bug class).
-export function formatCivilDate(endISO: string | null | undefined, timezone: string | undefined): string {
-  if (!endISO) return ''
-  const tz = timezone || tenantTZ()
-  const [y, m, d] = inclusiveEndYMD(endISO, tz)
-  return format(new Date(y, m - 1, d), 'MMM d, yyyy')
-}
-
-// formatCivilPeriod renders the human period range "<start> – <inclusiveEnd>"
-// (en-dash) in tenant TZ — the exact string the invoice's backend
-// billing_period_display shows, so a period reads identically wherever it
-// appears. Returns "" when the period is empty (start == end). Clamps the
-// inclusive end to >= the start's civil day so a sub-day stub never inverts.
+// lastCovered returns the last millisecond of [start, end), or start if that
+// is later, in ms. Its day in the period's zone is the last day shown: a
+// midnight end gives the day before, and a 14:00 cancel gives its own day.
 // Mirrors Go domain.FormatInclusivePeriod.
-// `timezone` is REQUIRED (ADR-076) — see formatCivilDate. Pass
-// `invoice.billing_timezone` for an invoice-anchored period, or undefined for a
-// subscription-anchored one (→ live tenant/org TZ); the argument can't be omitted.
+function lastCovered(start: string | number, end: string | number): number {
+  return Math.max(new Date(end).getTime() - 1, new Date(start).getTime())
+}
+
+// usageFilterEndYMD returns the last day, as yyyy-mm-dd, of the usage-page
+// filter that a link from an invoice line opens: the line's last covered day.
+// The filter includes its whole end day, so for a period that ends at 14:00 it
+// also shows the rest of that day's usage.
+export function usageFilterEndYMD(startISO: string, endISO: string, timezone?: string): string {
+  return formatInTimeZone(lastCovered(startISO, endISO), timezone || tenantTZ(), 'yyyy-MM-dd')
+}
+
+// formatCivilPeriod renders a period as "<start> – <last day>", the string the
+// backend authors as billing_period_display, so a period reads the same
+// wherever it appears. It returns "" when start equals end.
+// `timezone` is required (ADR-076), so each caller chooses the zone:
+// `invoice.billing_timezone` for an invoice, undefined for a subscription (the
+// live account zone).
 export function formatCivilPeriod(
   startISO: string | null | undefined,
   endISO: string | null | undefined,
@@ -346,14 +276,6 @@ export function formatCivilPeriod(
   if (!startISO || !endISO) return ''
   if (new Date(startISO).getTime() === new Date(endISO).getTime()) return ''
   const tz = timezone || tenantTZ()
-  const startStr = formatInTimeZone(new Date(startISO), tz, 'MMM d, yyyy')
-  // Start's civil day in tenant TZ — the clamp floor for the inclusive end.
-  const [sy, sm, sd] = formatInTimeZone(new Date(startISO), tz, 'yyyy-MM-dd')
-    .split('-')
-    .map(Number)
-  const startDate = new Date(sy, sm - 1, sd)
-  const [ey, em, ed] = inclusiveEndYMD(endISO, tz)
-  let endDate = new Date(ey, em - 1, ed)
-  if (endDate.getTime() < startDate.getTime()) endDate = startDate
-  return `${startStr} – ${format(endDate, 'MMM d, yyyy')}`
+  const day = (d: Date) => formatInTimeZone(d, tz, 'MMM d, yyyy')
+  return `${day(new Date(startISO))} – ${day(new Date(lastCovered(startISO, endISO)))}`
 }

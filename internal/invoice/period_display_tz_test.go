@@ -23,7 +23,7 @@ func (d dispSettings) Get(_ context.Context, _ string) (domain.TenantSettings, e
 // live tenant TZ, preserving prior display.
 //
 // The half-open period [May 2 00:00 IST, Jun 1 00:00 IST) reads "May 2 – May 31"
-// in Kolkata but "May 1 – May 30" in New_York, so the assertion can't pass
+// in Kolkata but "May 1 – May 31" in New_York, so the assertion can't pass
 // vacuously.
 //
 // Mutation-verify: make invoiceDisplayLoc ignore inv.BillingTimezone (always
@@ -44,7 +44,7 @@ func TestInvoice_PeriodDisplay_AnchoredInBillingTZ(t *testing.T) {
 		wantDisplay string
 	}{
 		{"snapshot anchors the display", "Asia/Kolkata", "Asia/Kolkata", "May 2, 2026 – May 31, 2026"},
-		{"empty snapshot falls back to live tenant TZ", "", "America/New_York", "May 1, 2026 – May 30, 2026"},
+		{"empty snapshot falls back to live tenant TZ", "", "America/New_York", "May 1, 2026 – May 31, 2026"},
 	}
 
 	for _, tc := range cases {

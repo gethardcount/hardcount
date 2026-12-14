@@ -10,9 +10,8 @@ import { formatCivilPeriod } from './dates'
 // therefore shown as its inclusive civil period, the same string the server
 // authors as current_billing_period_display (formatCivilPeriod mirrors it).
 //
-// Explicit windows (7d, 30d, 90d) end one millisecond past "now", not at a
-// day boundary, so stepping back a day would hide today. They keep their
-// plain from → to dates: this returns null and the caller renders those.
+// An explicit window (7d, 30d, 90d) is not a billing period: this returns
+// null and the caller shows its plain from → to dates.
 //
 // `timezone` undefined → the tenant (org) timezone, the subscription's anchor.
 export function activityCyclePeriodLabel(

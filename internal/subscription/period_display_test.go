@@ -31,9 +31,9 @@ func (f fakeTenantLocator) TenantLocation(_ context.Context, _ string) (*time.Lo
 //
 // The half-open period is [May 1 18:30 UTC, May 31 18:30 UTC). Rendered in
 // Asia/Kolkata it reads "May 2 – May 31" (those instants are May 2 00:00 /
-// Jun 1 00:00 IST, inclusive end Jun 1 − 1 day = May 31); rendered in
-// America/New_York the same instants land a full calendar day earlier —
-// "May 1 – May 30". The two strings differ, so the assertion cannot pass
+// Jun 1 00:00 IST, and a midnight end shows the day before); rendered in
+// America/New_York the same instants are May 1 14:30 and May 31 14:30, so
+// "May 1 – May 31". The two strings differ, so the assertion cannot pass
 // vacuously.
 //
 // Mutation-verify: change stampPeriodDisplay to pass time.UTC instead of
@@ -61,7 +61,7 @@ func TestHandler_Get_PeriodDisplayTZ(t *testing.T) {
 		want  string
 	}{
 		{"org TZ east of UTC", kolkata, "May 2, 2026 – May 31, 2026"},
-		{"org TZ west of UTC", ny, "May 1, 2026 – May 30, 2026"},
+		{"org TZ west of UTC", ny, "May 1, 2026 – May 31, 2026"},
 	}
 
 	for _, tc := range cases {
