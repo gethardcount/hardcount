@@ -113,6 +113,45 @@ func TestRenderPDF(t *testing.T) {
 	t.Logf("PDF generated: %d bytes", len(pdfBytes))
 }
 
+// TestRenderPDF_BaseFeePrintsItsQuantity checks that a base-fee row reads
+// "quantity · unit price · amount" with its own quantity. The first line is
+// one an operator added at 3 × $10.00. The second is a seat change billed
+// before v0.11.0: its quantity is the new seat count and its amount the
+// prorated difference.
+func TestRenderPDF_BaseFeePrintsItsQuantity(t *testing.T) {
+	items := []domain.InvoiceLineItem{
+		{LineType: domain.LineTypeBaseFee, Description: "Setup fee", Quantity: 3, UnitAmountCents: 1000, AmountCents: 3000, TotalAmountCents: 3000, Currency: "USD"},
+		{LineType: domain.LineTypeBaseFee, Description: "Pro - 3 to 5 seats", Quantity: 5, UnitAmountCents: 200, AmountCents: 1000, TotalAmountCents: 1000, Currency: "USD"},
+	}
+	inv := domain.Invoice{
+		ID: "hc_inv_qty", InvoiceNumber: "HC-202604-0008", Status: domain.InvoiceFinalized,
+		PaymentStatus: domain.PaymentPending, Currency: "USD",
+		SubtotalCents: 4000, TotalAmountCents: 4000, AmountDueCents: 4000,
+	}
+	out, err := RenderPDF(context.Background(), inv, items, BillToInfo{Name: "Acme Corp"}, nil, CompanyInfo{Name: "Seller Ltd"})
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	page := pdftest.Read(t, out)[0]
+	for i, want := range []string{"3 · $10.00 · $30.00", "5 · $2.00 · $10.00"} {
+		desc := page.Find(items[i].Description)
+		if len(desc) != 1 {
+			t.Fatalf("line %q is drawn %d times, want once", items[i].Description, len(desc))
+		}
+		// The rest of the row: the runs on the description's baseline, in
+		// the order drawn (quantity, unit price, amount).
+		var row []string
+		for _, r := range page.Runs {
+			if r.Y == desc[0].Y && r.X > desc[0].X {
+				row = append(row, r.Text)
+			}
+		}
+		if got := strings.Join(row, " · "); got != want {
+			t.Errorf("line %q reads %q, want %q", items[i].Description, got, want)
+		}
+	}
+}
+
 // TestRenderPDF_ThreeChannelCN_WithTaxReversal renders a paid invoice with
 // a CN that splits across all three channels (PM refund, credit balance,
 // out of band) and carries tax. Asserts the render path doesn't panic on
