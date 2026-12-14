@@ -232,12 +232,20 @@ func (s *PostgresStore) insertEntryInTx(ctx context.Context, tx *sql.Tx, tenantI
 		metaJSON = []byte("{}")
 	}
 
-	// Honor caller-supplied CreatedAt so an entry lands at the instant
-	// its fact occurred (an expiry at the grant's expires_at, not the
-	// sweep's tick). Zero means clock.Now(ctx).
+	// Date the entry at entry.CreatedAt, or clock.Now(ctx) when that is
+	// zero. An expiry keeps that date, when the credit stopped being
+	// spendable: its grant's expires_at, not the sweep's tick, or the date of
+	// the return that wrote it off. Any other entry is dated after the
+	// customer's latest entry (entryDateTx).
 	createdAt := entry.CreatedAt
 	if createdAt.IsZero() {
 		createdAt = clock.Now(ctx)
+	}
+	if entry.EntryType != domain.CreditExpiry {
+		var err error
+		if createdAt, err = entryDateTx(ctx, tx, tenantID, entry.CustomerID, createdAt); err != nil {
+			return domain.CreditLedgerEntry{}, 0, err
+		}
 	}
 	err := tx.QueryRowContext(ctx, `
 		INSERT INTO customer_credit_ledger (id, tenant_id, customer_id, entry_type,
@@ -298,6 +306,27 @@ func (s *PostgresStore) insertEntryInTx(ctx context.Context, tx *sql.Tx, tenantI
 	}
 	_ = json.Unmarshal(metaJSON, &entry.Metadata)
 	return entry, currentBalance, nil
+}
+
+// entryDateTx returns the date for a ledger entry written now: at, or one
+// microsecond after the customer's latest-dated entry when at is not after
+// it. at is the instant bound to ctx when the request or run began, and
+// another entry may have been written since. Dated before that entry, one
+// that spends from it would list first, at a balance the customer never
+// had. The caller holds the customer's credit lock, so nothing is written
+// between this read and its insert. Every entry but an expiry is dated here.
+func entryDateTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string, at time.Time) (time.Time, error) {
+	var newest sql.NullTime
+	if err := tx.QueryRowContext(ctx,
+		`SELECT MAX(created_at) FROM customer_credit_ledger WHERE tenant_id = $1 AND customer_id = $2`,
+		tenantID, customerID,
+	).Scan(&newest); err != nil {
+		return time.Time{}, fmt.Errorf("read latest credit entry: %w", err)
+	}
+	if floor := newest.Time.Add(time.Microsecond); newest.Valid && at.Before(floor) {
+		return floor, nil
+	}
+	return at, nil
 }
 
 // ExpireGrantAtomic retires one expired grant: it flips the grant's
@@ -531,7 +560,12 @@ func (s *PostgresStore) AdjustAtomicAudited(
 				float64(currentBalance)/100, currency, float64(-amountCents)/100, currency))
 	}
 
-	now := clock.Now(ctx)
+	// One instant dates the adjustment and judges which blocks its drain
+	// may still spend: after the customer's latest entry (entryDateTx).
+	now, err := entryDateTx(ctx, tx, tenantID, customerID, clock.Now(ctx))
+	if err != nil {
+		return domain.CreditLedgerEntry{}, err
+	}
 
 	// Negative adjustment: FIFO-drain positive blocks so each block's
 	// consumed_cents stays consistent with the ledger sum. The raw-SUM
@@ -931,23 +965,19 @@ func (s *PostgresStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, cust
 		desc += " for " + p
 	}
 
-	// The usage entry is dated when it is written: the instant on ctx, not
-	// at, which for a period close is the period end. The ledger lists
-	// entries by date with a running balance, so an entry dated at the
-	// period end would come before credit bought after it, and show a
-	// balance below zero the customer never had. It is dated no earlier than
-	// the customer's newest entry in its currency, which this draw may spend
-	// from: ctx's instant is read when the work starts, and a top-up can be
-	// written while it runs.
+	// Date the usage entry at ctx's instant (entryDateTx), not at the at
+	// argument: for a period close that is the period's end, which would
+	// list before credit bought since, at a balance below zero.
+	createdAt, err := entryDateTx(ctx, tx, tenantID, customerID, clock.Now(ctx))
+	if err != nil {
+		return 0, err
+	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO customer_credit_ledger (id, tenant_id, customer_id, entry_type,
 			amount_cents, balance_after, description, invoice_id, metadata, created_at, currency)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,
-			GREATEST($10::timestamptz, (SELECT MAX(created_at) + interval '1 microsecond' FROM customer_credit_ledger
-				WHERE tenant_id = $2 AND customer_id = $3 AND currency = $11)),
-			$11)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
 	`, entryID, tenantID, customerID, domain.CreditUsage,
-		-deduct, balanceAfter, desc, invoiceID, drainMetadataJSON(drainedFrom), clock.Now(ctx), currency,
+		-deduct, balanceAfter, desc, invoiceID, drainMetadataJSON(drainedFrom), createdAt, currency,
 	); err != nil {
 		if postgres.IsForeignKeyViolation(err) {
 			return 0, fmt.Errorf("customer %q not found", customerID)

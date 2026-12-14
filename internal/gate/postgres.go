@@ -19,9 +19,9 @@ type PostgresStore struct{ db *postgres.DB }
 func NewPostgresStore(db *postgres.DB) *PostgresStore { return &PostgresStore{db: db} }
 
 // marksSQL reads a customer's marks in one statement, so they are of one
-// instant. The ledger is its newest 20 entries, not the newest one: an entry is
-// dated by the request or the job that made it, so it may be dated a little
-// before one that was written earlier. Each active subscription carries the
+// instant. The ledger is its newest 20 entries, not the newest one: an expiry
+// is dated when its grant expired, so it may be dated before entries written
+// earlier. Each active subscription carries the
 // instant of its plan's latest from_now version (plans.latest_from_now_at,
 // kept by the price writer): that price change counts inside the running
 // period (ADR-130 §4, amendment 2026-12-08), so it changes the figure. A plan
