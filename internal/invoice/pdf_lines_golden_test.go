@@ -20,13 +20,13 @@ import (
 // across B5, which removed the int/decimal duplicates from the line's JSON
 // (quantity_decimal, unit_amount_cents). The PDF reads the stored line, not
 // the JSON, so its rendering must not move. The check hashes every text run
-// on every page (text, font, size, position) except the footer's time, which
-// is the machine's clock. TestRenderPDF_WholeFilePinned pins whole files, with
-// that time fixed. The hash below pins
-// these lines, which cover every quantity and unit-price shape: a fractional
-// usage quantity, a whole usage quantity with a nominal sub-cent rate on a
-// tokens meter, a base fee of 3 seats, a manual add-on of 1,500 units, and a
-// zero-quantity usage line.
+// on every page (text, font, size, position) except the footer's "Generated
+// on" line, which reads the machine's clock; apart from that line, the file is
+// the same in every process (TestRenderPDF_WholeFileUnchanged hashes whole
+// files). The hash below pins these lines, which cover every quantity and
+// unit-price shape: a fractional usage quantity, a whole usage quantity with a
+// nominal sub-cent rate on a tokens meter, a base fee of 3 seats, a manual
+// add-on of 1,500 units, and a zero-quantity usage line.
 //
 // If a deliberate PDF change moves the hash, re-capture it in that change and
 // say why in its PR; it must never move as a side effect of an API field.
@@ -50,8 +50,6 @@ func TestRenderPDF_LinesRenderUnchanged(t *testing.T) {
 		BillingPeriodStart: start, BillingPeriodEnd: issued,
 	}
 	render := func() string {
-		// The footer line says when the file was made, in machine time, so it
-		// is left out of the hash (TestRenderPDF_GeneratedOnIsMachineTime).
 		out, err := RenderPDF(clock.WithEffectiveNow(context.Background(), issued), inv, items, BillToInfo{Name: "Acme Corp"}, nil, CompanyInfo{Name: "Seller Ltd"})
 		if err != nil {
 			t.Fatalf("render: %v", err)

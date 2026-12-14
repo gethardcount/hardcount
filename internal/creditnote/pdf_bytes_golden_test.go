@@ -7,88 +7,97 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/testutil/pdftest"
 )
 
-// TestRenderPDF_WholeFilePinned pins the credit note PDF byte for byte on
-// three cases: one page with every optional block, a note whose reason and
-// line table run over pages, and a voided note over pages. Each file's sha256
-// is pinned, with the footer's time fixed (fileTimeKey): a render is otherwise
-// the same file in every process. So the pins hold every line, fill, color
-// and position, not only the text.
+// TestRenderPDF_WholeFileUnchanged checks each case's whole PDF against a
+// recorded sha256, so a change to any line, fill, color or position fails, not
+// only a change to the text. It renders inside synctest.Test, whose clock
+// reads 2000-01-01 00:00 UTC, so the footer's "Generated on" time is fixed;
+// nothing else varies between runs.
 //
-// The invoice has the same three pins. Moving code the two renderers share
-// must move neither; a moved hash is a difference between them that the move
-// lost. Re-capture a hash only in a change meant to alter the document, and
-// say why in its PR.
-func TestRenderPDF_WholeFilePinned(t *testing.T) {
-	made := time.Date(2026, 4, 16, 9, 30, 0, 0, time.UTC)
+// The invoice's test of the same name has the same three cases. Moving
+// code into a layout both renderers share must change none of the six hashes.
+//
+// When a hash changes on purpose (a layout change, a gopdf or font upgrade),
+// write out to a file and look at it, copy the new hash into want, and say
+// why in the PR.
+func TestRenderPDF_WholeFileUnchanged(t *testing.T) {
 	cases := []struct {
 		name  string
-		pages int // the page count the case must have, so it pins what it says
-		mark  string
+		pages int    // page count the case's name promises
+		mark  string // watermark on every page, or none
 		want  string
 		build func() (domain.CreditNote, []domain.CreditNoteLineItem, OriginalInvoiceInfo, BillToInfo, CompanyInfo)
 	}{
-		{name: "one page, every block", pages: 1, want: "f3c35d649a6148aa31360f052a71c7613abde3627450d3d623ff525dc7cf59b7", build: fullCreditNote},
-		{name: "long reason over pages", pages: 2, want: "7d298144be3610bb40ab61c8b71aecc897c69079d2ba7b25644d7920bc8afb17", build: func() (domain.CreditNote, []domain.CreditNoteLineItem, OriginalInvoiceInfo, BillToInfo, CompanyInfo) {
+		{name: "one page", pages: 1, want: "dea2cf7017b246657b31478e5ac51dd68f82ffcc4dca0c3d7accc2523c399577", build: fullCreditNote},
+		{name: "long reason over pages", pages: 3, want: "d854b458ff855a56ccc7e0f71fea94d6bbeb3b56c3fe39a775ba4f16921eace0", build: func() (domain.CreditNote, []domain.CreditNoteLineItem, OriginalInvoiceInfo, BillToInfo, CompanyInfo) {
 			cn, items := longCreditNote(30, domain.CreditNoteIssued)
 			var words []string
-			for i := 1; i <= 150; i++ {
-				words = append(words, fmt.Sprintf("word%03d", i))
+			for i := 1; i <= 900; i++ {
+				words = append(words, fmt.Sprintf("w%03d", i))
 			}
 			cn.Reason = strings.Join(words, " ")
 			return cn, items, longOrig, BillToInfo{Name: "Acme Corp"}, CompanyInfo{Name: "Seller Ltd"}
 		}},
-		{name: "voided over pages", pages: 2, mark: "VOID", want: "72b8c4d88222afe4250d2f8523f490cece2d914a9c9386269dfedd30e22e2c37", build: func() (domain.CreditNote, []domain.CreditNoteLineItem, OriginalInvoiceInfo, BillToInfo, CompanyInfo) {
+		{name: "voided over pages", pages: 2, mark: "VOID", want: "ff4ab83d56b42a9a46faa6aa5ca983d955dcaf13487e0d5ee585043984ab4f3b", build: func() (domain.CreditNote, []domain.CreditNoteLineItem, OriginalInvoiceInfo, BillToInfo, CompanyInfo) {
+			// Reverse charge with no tax: the zero tax row.
 			cn, items := longCreditNote(60, domain.CreditNoteVoided)
-			return cn, items, longOrig, BillToInfo{Name: "Acme Corp"}, CompanyInfo{Name: "Seller Ltd"}
+			voided := time.Date(2026, 4, 20, 0, 0, 0, 0, time.UTC)
+			cn.VoidedAt = &voided
+			cn.SubtotalCents, cn.TaxAmountCents = cn.TotalCents, 0
+			orig := longOrig
+			orig.ReverseCharge = true
+			return cn, items, orig, BillToInfo{Name: "Acme Corp"}, CompanyInfo{Name: "Seller Ltd"}
 		}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			cn, items, orig, bt, company := c.build()
-			ctx := context.WithValue(clock.WithEffectiveNow(context.Background(), made), fileTimeKey{}, made)
-			render := func() []byte {
-				out, err := RenderPDF(ctx, cn, items, orig, bt, company)
-				if err != nil {
-					t.Fatalf("render: %v", err)
+			synctest.Test(t, func(t *testing.T) {
+				cn, items, orig, bt, company := c.build()
+				render := func() []byte {
+					out, err := RenderPDF(context.Background(), cn, items, orig, bt, company)
+					if err != nil {
+						t.Fatalf("render: %v", err)
+					}
+					return out
 				}
-				return out
-			}
-			out := render()
-			if string(render()) != string(out) {
-				t.Fatal("two renders of one credit note differ")
-			}
-			pages := pdftest.Read(t, out)
-			if len(pages) != c.pages {
-				t.Fatalf("%d pages, want %d", len(pages), c.pages)
-			}
-			for i, p := range pages {
-				if c.mark != "" && !p.Has(c.mark) {
-					t.Errorf("page %d has no %s watermark", i+1, c.mark)
+				out := render()
+				if string(render()) != string(out) {
+					t.Fatal("two renders of one credit note differ")
 				}
-			}
-			sum := sha256.Sum256(out)
-			if got := hex.EncodeToString(sum[:]); got != c.want {
-				t.Errorf("PDF sha256 = %s, want %s (the document changed)", got, c.want)
-			}
+				pages := pdftest.Read(t, out)
+				if len(pages) != c.pages {
+					t.Fatalf("%d pages, want %d", len(pages), c.pages)
+				}
+				for i, p := range pages {
+					if c.mark != "" && !p.Has(c.mark) {
+						t.Errorf("page %d has no %s watermark", i+1, c.mark)
+					}
+				}
+				sum := sha256.Sum256(out)
+				if got := hex.EncodeToString(sum[:]); got != c.want {
+					t.Errorf("PDF sha256 = %s, want %s: the file changed; if meant, see the test's doc comment", got, c.want)
+				}
+			})
 		})
 	}
 }
 
-// fullCreditNote is a one-page issued credit note with every optional
-// block: the seller's and the buyer's addresses and tax IDs, a reason, its
-// tax, a reverse-charge and an exempt legend, a refund to the card and the
-// rest returned another way, and a support link.
+// fullCreditNote is a one-page issued credit note with these blocks on: the
+// seller's and the buyer's addresses and tax IDs, the original invoice's
+// number and date, a reason, its tax, a reverse-charge and an exempt legend,
+// all three ways the money went back (to the card, to the credit balance,
+// outside the system) and a support link.
 func fullCreditNote() (domain.CreditNote, []domain.CreditNoteLineItem, OriginalInvoiceInfo, BillToInfo, CompanyInfo) {
 	cn, items := longCreditNote(3, domain.CreditNoteIssued)
 	cn.RefundAmountCents = 4000
-	cn.OutOfBandAmountCents = cn.TotalCents - 4000
+	cn.CreditAmountCents = 2000
+	cn.OutOfBandAmountCents = cn.TotalCents - 6000
 	issued := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
 	orig := longOrig
 	orig.IssuedAt = &issued
