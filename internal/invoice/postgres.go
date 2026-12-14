@@ -3393,11 +3393,14 @@ func (s *PostgresStore) ListPendingTaxCommit(ctx context.Context, batch int, liv
 		  AND i.tax_provider = 'stripe_tax'
 		  AND COALESCE(i.tax_calculation_id, '') <> ''
 		  AND COALESCE(i.tax_transaction_id, '') = ''
-		  -- Issued invoices only. A draft can be voided, and it then has a
-		  -- calculation and no transaction; committing it would report tax
-		  -- for an invoice that was never issued, and the reversal sweep
-		  -- would then reverse it.
-		  AND i.issued_at IS NOT NULL
+		  -- A voided invoice only if it was issued: a voided draft was never
+		  -- a sale, and the reversal sweep would reverse its commit. issued_at
+		  -- does not tell (an operator's draft has it from creation);
+		  -- bill_to_snapshot does: stampIssuedPartiesTx writes it on every
+		  -- issue (ADR-109). The other statuses were all issued, and one issued
+		  -- before migration 0177 has no bill_to_snapshot, so only voided rows
+		  -- are checked.
+		  AND (i.status <> 'voided' OR i.bill_to_snapshot IS NOT NULL)
 		  AND COALESCE(
 		        (SELECT `+tax.CalculationUsableUntilSQL+`
 		           FROM tax_calculations c
