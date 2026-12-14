@@ -268,7 +268,7 @@ WHERE g.entry_type = 'grant' AND g.consumed_cents < g.amount_cents;`,
 		  AND COALESCE(tax_calculation_id, '') <> ''
 		  AND COALESCE(tax_transaction_id, '') = ''
 		  AND status IN ('finalized','paid','voided','uncollectible')
-		  AND issued_at IS NOT NULL
+		  AND (status <> 'voided' OR bill_to_snapshot IS NOT NULL)
 		  AND updated_at < now() - interval '48 hours'`,
 	},
 	{

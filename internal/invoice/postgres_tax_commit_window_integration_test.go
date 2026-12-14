@@ -2,12 +2,15 @@ package invoice_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
 // execBypass runs one statement outside row-level security, for test setup.
@@ -236,27 +239,69 @@ func TestListPendingTaxReversal_AFailedReversalGivesWay(t *testing.T) {
 	}
 }
 
-// A draft can be voided. It then has a calculation and no transaction, like
-// an invoice whose commit is owed, but it was never issued: committing it
-// would report tax for an invoice that does not exist, and the reversal sweep
-// would then reverse it. The list takes issued invoices only.
-func TestListPendingTaxCommit_SkipsAnInvoiceThatWasNeverIssued(t *testing.T) {
+// committedInvoices records the invoices the commit sweep sends to Stripe Tax.
+type committedInvoices struct{ ids []string }
+
+func (c *committedInvoices) CommitTax(_ context.Context, _, invoiceID, _ string) error {
+	c.ids = append(c.ids, invoiceID)
+	return nil
+}
+
+// The commit sweep never commits a voided draft at Stripe Tax: the draft was
+// never issued, so there is no sale to report, and the reversal sweep would
+// then reverse what was committed. An invoice issued and then voided is still
+// committed: its reversal needs the transaction.
+//
+// A draft can hold worked-out tax (tax_status ok, with a calculation): the
+// retry-tax route works it out on a draft, and so does a Finalize that is then
+// refused. An operator's draft has issued_at from the moment it is made
+// (Service.Create), so issued_at does not tell it from an issued invoice.
+func TestRetryPendingTaxCommit_CommitsAVoidedInvoiceOnlyIfIssued(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
+	tenantID := testutil.CreateTestTenant(t, db, "Voided Draft Tax Commit")
+	cust := seedAuditCustomer(t, db, tenantID, "voided_draft_commit")
 	store := invoice.NewPostgresStore(db)
-	day := 24 * time.Hour
+	store.SetOutboxEnqueuer(webhook.NewOutboxStore(db))
+	svc := invoice.NewService(store, nil, tenant.NewSettingsStore(db))
+	committed := &committedInvoices{}
+	svc.SetTaxCommitter(committed)
 
-	voidedDraft := pendingCommit(t, ctx, db, "TaxCommit Voided Draft", "calc_voided_draft", time.Hour, 89*day)
-	execBypass(t, ctx, db, `UPDATE invoices SET status = 'voided', issued_at = NULL WHERE id = $1`, voidedDraft)
-	voidedIssued := pendingCommit(t, ctx, db, "TaxCommit Voided Issued", "calc_voided_issued", time.Hour, 89*day)
-	execBypass(t, ctx, db, `UPDATE invoices SET status = 'voided', issued_at = now() - interval '2 hours' WHERE id = $1`, voidedIssued)
-
-	ids := pendingCommitIDs(t, ctx, store)
-	if position(ids, voidedDraft) >= 0 {
-		t.Error("a draft that was voided before it was issued must not be committed at Stripe")
+	// voidedWithTax makes an operator's draft, finalizes it when issue is
+	// true, and voids it. Before the void it writes, with SQL, the tax
+	// ComputeTaxForInvoice would save: this test has no Stripe Tax.
+	voidedWithTax := func(name string, issue bool) string {
+		t.Helper()
+		inv, err := svc.Create(ctx, tenantID, invoice.CreateInput{
+			CustomerID: cust.ID, Currency: "USD",
+			LineItems: []invoice.AddLineItemInput{{Description: "Setup", Quantity: 1, UnitAmountCents: 5000}},
+		})
+		if err != nil {
+			t.Fatalf("%s: create: %v", name, err)
+		}
+		if issue {
+			if _, err := svc.Finalize(ctx, tenantID, inv.ID); err != nil {
+				t.Fatalf("%s: finalize: %v", name, err)
+			}
+		}
+		execBypass(t, ctx, db, `UPDATE invoices SET tax_provider = 'stripe_tax', tax_status = 'ok',
+			tax_calculation_id = $2 WHERE id = $1`, inv.ID, "calc_"+name)
+		if _, err := svc.Void(ctx, tenantID, inv.ID); err != nil {
+			t.Fatalf("%s: void: %v", name, err)
+		}
+		return inv.ID
 	}
-	if position(ids, voidedIssued) < 0 {
-		t.Error("an issued invoice that was then voided still owes its commit (the reversal needs the transaction)")
+	draft := voidedWithTax("draft", false)
+	issued := voidedWithTax("issued", true)
+
+	if _, errs := svc.RetryPendingTaxCommit(ctx, 500); len(errs) > 0 {
+		t.Fatalf("commit sweep: %v", errs)
+	}
+	if slices.Contains(committed.ids, draft) {
+		t.Error("the voided draft was committed at Stripe Tax, as if it had been issued")
+	}
+	if !slices.Contains(committed.ids, issued) {
+		t.Error("the invoice issued and then voided was not committed: its reversal needs the transaction")
 	}
 }
 
