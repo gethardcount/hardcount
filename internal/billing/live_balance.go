@@ -47,7 +47,7 @@ func (e *Engine) SetLiveBalanceReaders(credits CreditBalanceReader, subs ActiveS
 //
 // Unbilled usage is what the period close would bill for usage if the
 // customer's active subscription closed now: over its current period, with
-// the per-meter windows and prices the close uses (unbilledUsageCents). It
+// the window and prices the close uses (unbilledUsageCents). It
 // lives in the engine because the figure is right only while it prices
 // usage the way the close does.
 //
@@ -69,8 +69,8 @@ func (e *Engine) SetLiveBalanceReaders(credits CreditBalanceReader, subs ActiveS
 // right. A caller that stores the figure, or acts when it crosses a level,
 // must close that gap first.
 //
-// Cost: one usage aggregation per meter window, each a scan of that
-// customer's events in the window. Callers poll and cache; this is
+// Cost: one usage aggregation per meter, each a scan of that customer's
+// events in the subscription's window. Callers poll and cache; this is
 // not a per-request check.
 func (e *Engine) LiveCreditBalance(ctx context.Context, tenantID, customerID string) (domain.CreditLiveBalance, error) {
 	out, _, err := e.liveCredit(ctx, tenantID, customerID)
@@ -224,8 +224,8 @@ func (e *Engine) unbilledUsageCents(ctx context.Context, sub domain.Subscription
 type currentPeriod struct {
 	buckets      []ratedBucket
 	planCurrency string
-	// meterIDs are the meters the plan prices, its prices read at its pin
-	// (the instant a plan's prices are read at for a period).
+	// meterIDs are the meters the plan prices over the period from its pin
+	// (PricesFromPin.Meters).
 	meterIDs []string
 }
 

@@ -12,9 +12,9 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// rateUsageWindows prices a subscription period's usage for every caller
+// This file prices a subscription period's usage, one way for every caller
 // (ADR-130):
-//   - the period close (buildLineItems) and the immediate cancel
+//   - the period close (buildLineItems) and a cancel's final invoice
 //     (buildCancelLineItems);
 //   - the previews (previewWindow, previewAsClose);
 //   - the live credit balance (unbilledUsageCents);
@@ -48,9 +48,10 @@ type PriceSource interface {
 // amendment 2026-12-14 (third)).
 //
 // Until is where the subscription's window in the period ends. A from_now
-// version written between At and Until splits the window of its meter
-// (ADR-130 §4, amendment 2026-12-08); one written later is in no window of
-// the period. At or before At, only the pin's prices are read.
+// version that takes effect after At and before Until splits its meter's
+// window there (ADR-130 §4, amendment 2026-12-08; readParts). A version that
+// takes effect after Until is outside the window. When Until is not after
+// At, no from_now version is read.
 type Pin struct {
 	At, Until time.Time
 }
@@ -98,10 +99,10 @@ func PinOf(sub domain.Subscription, periodStart time.Time, w UsageWindow) Pin {
 	return Pin{At: at.UTC(), Until: until.UTC()}
 }
 
-// planPrices is the PriceSource over the pricing store. It reads each plan's
-// prices from a pin (the instant a plan's prices are read at for the period)
-// once, and caches them for one rating: one pricing of a subscription's
-// usage. So every window and part of the plan, and the read of the meters
+// planPrices is the PriceSource over the pricing store. It reads the plan's
+// prices from a pin (the instant the plan's prices are read at for the
+// period) once, and caches them for one rating: one pricing of a
+// subscription's usage. So every window and part, and the read of the meters
 // the windows are built for (readPlanAt), see one snapshot.
 type planPrices struct {
 	pricing PricingReader

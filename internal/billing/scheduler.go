@@ -297,11 +297,11 @@ func (s *Scheduler) runBillingCycleForMode(ctx context.Context, live bool, panic
 	}()
 
 	// 1. Billing cycle: bill every due sub before moving on. The run can
-	// outlast the interval (thousands of subs due on the 1st, each charged
-	// inline), so it stamps this replica's liveness after every page. The
-	// stamp normally fires between ticks, and the scheduler-stalled alert
-	// (hardcount_scheduler_last_run_timestamp_seconds) and the /health/ready
-	// body report it stale once it is 2x the interval old.
+	// outlast the interval (thousands of subs due on the 1st, each collected
+	// from credit inline), so it stamps this replica's liveness after every
+	// page. The stamp normally fires between ticks, and the scheduler-stalled
+	// alert (hardcount_scheduler_last_run_timestamp_seconds) and the
+	// /health/ready body report it stale once it is 2x the interval old.
 	//
 	// A subscription whose bill panics is saved as failed, the run bills the
 	// rest, and RunCycle then raises the panic again (drainDue). This step's

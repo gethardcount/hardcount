@@ -39,9 +39,9 @@ func SnapshotOf(sub domain.Subscription) PeriodSnapshot {
 //   - the row's period or status no longer matches the caller's
 //     PeriodSnapshot: another writer (a period close, a cancel) committed
 //     first;
-//   - a cancel finds the plan or billing intervals changed since it priced
-//     its final invoice;
-//   - a cancel finds the period now starts after the cancel's instant;
+//   - a plan's end finds that the subscription started after the end's
+//     instant, or that its period starts after it, or that another plan
+//     change committed first (prepareEnd, checkTx);
 //   - a period close or a cancel's final invoice finds a from_now price
 //     version on its plan that it did not price (billing proveFromNowTx).
 //

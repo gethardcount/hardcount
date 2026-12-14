@@ -13,7 +13,7 @@ import (
 // A written usage row carries a billing_status when Hardcount finds a reason no
 // invoice bills it (ADR-120 amendments 2026-10-22 and 2026-10-27; ADR-130,
 // PR-6, which builds D07). The status is what Hardcount found when the row
-// arrived, checked against the customer's subscriptions, the plans and
+// arrived, checked against the customer's subscription, its plan's
 // prices in force, and the invoices already built at that moment. A present
 // status was true then. No status means Hardcount found no reason then; it is
 // not a promise that the row will be billed, and a later change can change
@@ -28,16 +28,15 @@ import (
 // hardcount_usage_unbilled_total{reason, origin} counts every written row by
 // status. The statuses:
 //
-//   - after_close: its billing period was already invoiced, whatever plan
-//     the subscription is on now. Only a one-off invoice can bill it.
-//   - no_price: a plan of the subscription prices its meter, but no price of
+//   - after_close: its billing period was already invoiced, whatever the
+//     plan prices now. Only a one-off invoice can bill it.
+//   - no_price: the subscription's plan prices its meter, but no price of
 //     that plan takes the event's labels (dimension_match).
 //   - not_on_plan: a subscription held its time, but its plan does not price
 //     the meter.
 //   - outside_subscription: no active subscription billed its time: the
-//     customer has none, or the time is before one started or after one
-//     ends, or the meter's time belonged to another subscription that has
-//     since ended.
+//     customer has none, or the time is before its billing started or after
+//     it ends.
 //
 // Inside a current period an event is placed by the subscription's window,
 // the time its plan bills usage in the period (billing.WindowOf), not by the
@@ -50,9 +49,9 @@ import (
 // subscription (the start of its billing interval) is after_close.
 //
 // Time at or after the current period's end is not checked (Later, no
-// billing_status): its own period's plans and pins are not known while the
-// current period's close has not run, and the close can be behind by more
-// than one period.
+// billing_status): the prices at its own period's pin are not known while
+// the current period's close has not run, and the close can be behind by
+// more than one period.
 //
 // If such an event's plan prices the meter but no price takes it, the close
 // logs its unpriced-usage WARN.
@@ -100,24 +99,24 @@ const (
 type Class int
 
 const (
-	// Outside: no active subscription billed the row's time. Before a
-	// subscription started, after its end, or in another subscription's time
-	// for the meter.
+	// Outside: the customer's active subscription does not bill the row's
+	// time: it is before the subscription's billing started, or after its
+	// end, or the customer has no active subscription.
 	Outside Class = iota
 	// NotOnPlan: an open period of a subscription holds the row's time, but
-	// no plan it was on then prices the meter.
+	// its plan does not price the meter then.
 	NotOnPlan
 	// AfterClose: a subscription already invoiced the row's time (a period
 	// since its billing started, before the current one), and no future
-	// invoice counts it. Whatever plan it is on now: a price added now would
-	// not bill the row.
+	// invoice counts it, whatever the plan prices now: a price added now
+	// would not bill the row.
 	AfterClose
 	// NoPrice: the time falls in an open period whose plan prices the meter
 	// then, but no price of the plan in force then takes the row's labels.
 	NoPrice
 	// Later: not checked. The row's time is at or after the current
 	// period's end, and the subscription goes on: a period not invoiced yet
-	// holds it, but its plans and prices are not known yet.
+	// holds it, but its plan's prices then are not known yet.
 	Later
 	// InOpen: an open period's invoice counts it.
 	InOpen
@@ -261,7 +260,7 @@ func OpenPeriodOf(sub domain.Subscription, from, to time.Time, prices PriceSet, 
 //     Later, not checked. Never AfterClose: a later close bills it.
 //   - Start <= at < End: inPeriod.
 //   - at < Start, at or past the floor: AfterClose. That period was
-//     invoiced; what the current plans price does not change that.
+//     invoiced; what the plan prices now does not change that.
 //   - else Outside.
 //
 // A price set whose pin is ahead answers InOpen (classOf). planID is set
@@ -283,8 +282,8 @@ func classify(at time.Time, meterID string, labels map[string]any, p *OpenPeriod
 // inPeriod places a row Start <= at < End as the close bills the period,
 // with the plan a NoPrice or NotOnPlan row names:
 //   - outside the window: Outside. It is before the subscription's plan
-//     started, or after its billing interval ended, and no plan of this
-//     subscription bills it.
+//     started, or after its billing interval ended, so the subscription does
+//     not bill it.
 //   - else by the plan's prices at at (classOf): InOpen if a price takes the
 //     labels, NoPrice if none does, NotOnPlan if the plan did not price the
 //     meter then.

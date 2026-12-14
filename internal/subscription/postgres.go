@@ -341,7 +341,7 @@ func (s *PostgresStore) CancelTx(ctx context.Context, tx *sql.Tx, id string, exp
 	if err != nil {
 		return domain.Subscription{}, err
 	}
-	// ADR-101: an immediate cancel closes the open interval at the cancel
+	// ADR-101: a cancel closes the open interval at the cancel
 	// instant, no later than the end of the period the final invoice covers.
 	if err := intervalCloseForCancel(ctx, tx, canceled, at); err != nil {
 		return domain.Subscription{}, err
