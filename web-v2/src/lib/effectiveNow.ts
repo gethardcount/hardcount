@@ -90,21 +90,6 @@ export function isOlderThan(iso: string, thresholdMs: number, now: EffectiveNow)
   return now - t > thresholdMs
 }
 
-// cycleProgress reports "Day N of M · P%" for a billing period, measured
-// against the anchor. Clamped so a now past the period's end can't exceed 100%.
-export function cycleProgress(
-  start: string,
-  end: string,
-  now: EffectiveNow,
-): { daysIn: number; totalDays: number; pct: number } {
-  const startMs = new Date(start).getTime()
-  const endMs = new Date(end).getTime()
-  const totalDays = Math.max(1, Math.round((endMs - startMs) / 86_400_000))
-  const daysIn = Math.max(0, Math.min(totalDays, Math.round((now - startMs) / 86_400_000)))
-  const pct = totalDays > 0 ? Math.min(100, (daysIn / totalDays) * 100) : 0
-  return { daysIn, totalDays, pct }
-}
-
 // rollingWindow returns the {from, to} ISO bounds of a trailing N-day window
 // that INCLUDES the anchor — a "last 7/30/90d" usage query.
 //

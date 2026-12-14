@@ -26,7 +26,8 @@ import { api, amountsByCurrencyText, formatCents, formatRate, formatDate } from 
 import { compactAxisTick, utcBucketLabel } from '@/lib/chartLabels'
 import type { Customer, CustomerUsage, CustomerUsageMeter, CustomerUsagePrice, Subscription, Invoice, InvoicePreview } from '@/lib/api'
 import { cn } from '@/lib/utils'
-import { cycleProgress, rollingWindow, sinceMs, type EffectiveNow } from '@/lib/effectiveNow'
+import { rollingWindow, sinceMs, type EffectiveNow } from '@/lib/effectiveNow'
+import { cycleProgress } from '@/lib/dates'
 import { useNowFor, useNowResolver } from '@/hooks/useNow'
 import { fetchCustomerUsageOrNull, useCurrentCycleUsage, useLatestUsageAt } from '@/hooks/useCustomerUsageWindows'
 import { useCustomerSubscriptions } from '@/hooks/useCustomerCurrency'
@@ -204,7 +205,8 @@ function planNameFromPreview(preview: InvoicePreview | null | undefined): string
 }
 
 // CycleProgress draws the period's label and its bar. The day count and the
-// filled part are counted from now, and are left out while it is not known.
+// filled part are counted from now, and are left out while it is not known or
+// when the period's start or end does not parse.
 function CycleProgress({ start, end, label, now }: { start: string; end: string; label?: string; now: EffectiveNow | undefined }) {
   const progress = now === undefined ? undefined : cycleProgress(start, end, now)
 
@@ -216,7 +218,7 @@ function CycleProgress({ start, end, label, now }: { start: string; end: string;
         </span>
         {progress && (
           <span>
-            Day {progress.daysIn} of {progress.totalDays} · {progress.pct.toFixed(0)}%
+            Day {progress.day} of {progress.totalDays} · {Math.floor(progress.pct)}%
           </span>
         )}
       </div>

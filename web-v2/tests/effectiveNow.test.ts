@@ -15,7 +15,6 @@ import {
   isOlderThan,
   sinceMs,
   untilMs,
-  cycleProgress,
   rollingWindow,
   type EffectiveNow,
 } from '../src/lib/effectiveNow.ts'
@@ -45,16 +44,6 @@ test('sinceMs / untilMs have opposite signs around the anchor', () => {
   const now = at('2027-08-08T00:00:00.000Z')
   assert.equal(sinceMs('2027-08-07T00:00:00.000Z', now), 86_400_000)
   assert.equal(untilMs('2027-08-09T00:00:00.000Z', now), 86_400_000)
-})
-
-test('cycleProgress measures against the anchor and clamps to 100%', () => {
-  const now = at('2027-08-20T00:00:00.000Z')
-  const p = cycleProgress('2027-08-01T00:00:00.000Z', '2027-08-31T00:00:00.000Z', now)
-  assert.equal(p.totalDays, 30)
-  assert.equal(p.daysIn, 19)
-  const over = cycleProgress('2027-08-01T00:00:00.000Z', '2027-08-10T00:00:00.000Z', now)
-  assert.equal(over.pct, 100)
-  assert.equal(over.daysIn, over.totalDays)
 })
 
 test('rollingWindow includes the anchor instant (to is exclusive on the server)', () => {
