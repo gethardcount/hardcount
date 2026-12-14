@@ -1850,12 +1850,6 @@ components:
             `refunded_in_stripe` when the refund was
             made. Otherwise it is when the invoice last changed. Absent when
             it is not known.
-        next_attempt_at:
-          type: string
-          format: date-time
-          description: |
-            When Hardcount will next retry on its own. Today only a tax
-            retry sets it. Absent when no automatic retry is scheduled.
         due_by:
           type: string
           format: date-time

@@ -424,6 +424,12 @@ ORDER BY tenant_id, mode, invoice_number;
 **You see:** no rows, or one row for each such draft. `tax_error_code`
 names the cause. Fix it if it needs a fix, then finalize the draft.
 
+### An invoice's notice has no `next_attempt_at`
+
+`attention.next_attempt_at` leaves invoice responses: only the automatic tax
+retry set it. Drop code that reads it. Every tax notice on a draft is now
+`critical`.
+
 ### Connecting Stripe or saving a billing profile retries no tax
 
 `POST /v1/settings/stripe` no longer starts a tax retry of the drafts whose

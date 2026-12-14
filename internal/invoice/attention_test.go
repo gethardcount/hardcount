@@ -44,9 +44,8 @@ func TestClassifyInvoiceAttention_TerminalStatesReturnNil(t *testing.T) {
 	}
 }
 
-// Each code on a pending invoice whose automatic retries are used up (or
-// never ran, for a code that is not retried) reads critical, with its own
-// reason and action.
+// Each code on a pending invoice reads critical, with its own reason and
+// action.
 func TestClassifyInvoiceAttention_TaxFailedSubcodes(t *testing.T) {
 	cases := []struct {
 		errorCode   string
@@ -65,7 +64,6 @@ func TestClassifyInvoiceAttention_TaxFailedSubcodes(t *testing.T) {
 		t.Run(tc.errorCode, func(t *testing.T) {
 			inv := draft()
 			inv.TaxStatus = domain.InvoiceTaxPending
-			inv.TaxRetryCount = domain.MaxTaxRetryAttempts
 			inv.TaxErrorCode = tc.errorCode
 			inv.TaxPendingReason = "raw provider response"
 			now := time.Now()
@@ -141,14 +139,10 @@ func TestClassifyInvoiceAttention_ProviderNotConfiguredEmptyResponse(t *testing.
 	}
 }
 
-// TestClassifyInvoiceAttention_ProviderNotConfigured_StripeConnectedSwapsCopy
-// pins the gap-window UX fix: when an invoice has tax_error_code=
-// provider_not_configured (stamped at calculation-fail time) AND the
-// tenant has now connected Stripe, the banner must NOT keep telling
-// the operator to "Connect Stripe in Settings → Payments" — Stripe
-// is connected; the only thing the invoice is waiting for is the
-// next scheduler tick. Surface the queued-and-retry-now path
-// instead.
+// TestClassifyInvoiceAttention_ProviderNotConfigured_StripeConnectedSwapsCopy:
+// a draft whose tax failed because Stripe was not connected keeps that code
+// until its tax is calculated again. Once the account has connected Stripe,
+// the notice no longer says to connect it: it says to finalize.
 func TestClassifyInvoiceAttention_ProviderNotConfigured_StripeConnectedSwapsCopy(t *testing.T) {
 	inv := draft()
 	inv.TaxStatus = domain.InvoiceTaxPending
@@ -167,7 +161,7 @@ func TestClassifyInvoiceAttention_ProviderNotConfigured_StripeConnectedSwapsCopy
 		}
 	})
 
-	t.Run("connected → calculation-queued + retry-now", func(t *testing.T) {
+	t.Run("connected → finalize", func(t *testing.T) {
 		att := classifyInvoiceAttention(inv, attentionContext{StripeConnected: true})
 		if att == nil {
 			t.Fatalf("expected attention, got nil")
@@ -175,37 +169,13 @@ func TestClassifyInvoiceAttention_ProviderNotConfigured_StripeConnectedSwapsCopy
 		if strings.Contains(att.Message, "Stripe isn't connected") {
 			t.Errorf("must NOT say 'Stripe isn't connected' when Stripe IS connected, got: %q", att.Message)
 		}
-		if !strings.Contains(att.Message, "queued") && !strings.Contains(att.Message, "retry") {
-			t.Errorf("expected queued/retry-shortly copy, got: %q", att.Message)
+		if !strings.Contains(att.Message, "finalize") {
+			t.Errorf("message %q does not say to finalize", att.Message)
 		}
 		if len(att.Actions) != 1 || att.Actions[0].Code != domain.AttentionActionRetryTax {
 			t.Errorf("connected branch should expose only Retry now (no Connect Stripe), got: %+v", att.Actions)
 		}
-		if att.Severity != domain.AttentionSeverityInfo {
-			t.Errorf("queued state should be info severity (transient, system will resolve), got: %v", att.Severity)
-		}
 	})
-}
-
-// Pending is warning ONLY while an automatic mover remains (a retryable code
-// below the retry cap). This test originally pinned customer_data_invalid —
-// a NON-retryable code the reconciler never scans — as warning, which showed
-// the "self-healing in progress" tier over an invoice only an operator can
-// move. The severity-tracks-mover rule (see
-// TestClassifyInvoiceAttention_PendingSeverityTracksAutomaticMover) corrected
-// it; this test keeps the half that was true: a retryable, non-exhausted
-// pending IS a warning, not a critical.
-func TestClassifyInvoiceAttention_TaxPendingIsWarning(t *testing.T) {
-	inv := draft()
-	inv.TaxStatus = domain.InvoiceTaxPending
-	inv.TaxErrorCode = "provider_outage" // retryable, retry count 0: the reconciler is on it
-	att := classifyInvoiceAttention(inv, attentionContext{})
-	if att == nil || att.Severity != domain.AttentionSeverityWarning {
-		t.Fatalf("pending with a live automatic mover should be warning, got %+v", att)
-	}
-	if att.Reason != domain.AttentionReasonTaxCalculationFailed {
-		t.Errorf("reason = %s, want %s", att.Reason, domain.AttentionReasonTaxCalculationFailed)
-	}
 }
 
 func TestClassifyInvoiceAttention_PaymentFailed(t *testing.T) {
@@ -402,9 +372,6 @@ func TestClassifyInvoiceAttention_AwaitingPayment(t *testing.T) {
 	if !codes[domain.AttentionActionChargeNow] || !codes[domain.AttentionActionSendReminder] {
 		t.Errorf("awaiting_payment should offer charge_now + send_reminder, got %+v", att.Actions)
 	}
-	if att.NextAttemptAt != nil {
-		t.Errorf("awaiting_payment must not set NextAttemptAt — engine has nothing scheduled, got %v", att.NextAttemptAt)
-	}
 }
 
 // TestClassifyInvoiceAttention_UnqueuedNoCardAwaitsPayment: an invoice that
@@ -512,69 +479,6 @@ func TestClassify_PaymentUnconfirmed_NoDeadAction(t *testing.T) {
 	}
 }
 
-// TestClassifyTaxAttention_RetryPolicyTruth locks the 2026-07-19 truth-audit
-// fixes: the banner's retry claims mirror the reconciler's actual policy.
-// Pre-fix: "will retry automatically" rendered forever after the cap
-// excluded the invoice; provider_not_configured promised scheduler retries
-// the predicate never made; NextAttemptAt was populated by no code path.
-func TestClassifyTaxAttention_RetryPolicyTruth(t *testing.T) {
-	next := time.Date(2027, 6, 2, 9, 0, 0, 0, time.UTC)
-	base := domain.Invoice{Status: domain.InvoiceFinalized, TaxFacts: domain.TaxFacts{TaxStatus: domain.InvoiceTaxPending}}
-
-	t.Run("retries remaining: Warning, attempts-used copy, real NextAttemptAt", func(t *testing.T) {
-		inv := base
-		inv.TaxErrorCode = "provider_outage"
-		inv.TaxRetryCount = 3
-		inv.TaxNextRetryAt = &next
-		att := classifyInvoiceAttention(inv, attentionContext{})
-		if att == nil || att.Severity != domain.AttentionSeverityWarning {
-			t.Fatalf("want Warning while retries remain, got %+v", att)
-		}
-		if !strings.Contains(att.Message, "3 of 8 attempts used") {
-			t.Errorf("message must state real attempt usage, got %q", att.Message)
-		}
-		if att.NextAttemptAt == nil || !att.NextAttemptAt.Equal(next) {
-			t.Errorf("NextAttemptAt must surface the reconciler's tax_next_retry_at, got %v", att.NextAttemptAt)
-		}
-	})
-
-	t.Run("exhausted: escalates to Critical, no NextAttemptAt, no retry promise", func(t *testing.T) {
-		inv := base
-		inv.TaxErrorCode = "provider_outage"
-		inv.TaxRetryCount = domain.MaxTaxRetryAttempts
-		inv.TaxNextRetryAt = &next // stale row value must NOT surface
-		att := classifyInvoiceAttention(inv, attentionContext{})
-		if att == nil || att.Severity != domain.AttentionSeverityCritical {
-			t.Fatalf("exhausted retries must escalate to Critical, got %+v", att)
-		}
-		if att.NextAttemptAt != nil {
-			t.Error("no next attempt exists after exhaustion — surfacing one is a lie")
-		}
-		if strings.Contains(att.Message, "retries automatically") {
-			t.Errorf("exhausted banner must not promise automatic retries: %q", att.Message)
-		}
-	})
-
-	t.Run("not_configured + connected: Info with truthful queue copy", func(t *testing.T) {
-		inv := base
-		inv.TaxErrorCode = "provider_not_configured"
-		inv.TaxRetryCount = 1
-		att := classifyInvoiceAttention(inv, attentionContext{StripeConnected: true})
-		if att == nil || att.Severity != domain.AttentionSeverityInfo {
-			t.Fatalf("want Info for queued post-connect recompute, got %+v", att)
-		}
-		if strings.Contains(att.Message, "scheduler tick") {
-			t.Errorf("copy must not reference internals; got %q", att.Message)
-		}
-	})
-
-	t.Run("not_configured is genuinely retryable by the policy the banner asserts", func(t *testing.T) {
-		if !domain.TaxErrorCodeRetryable("provider_not_configured") {
-			t.Error("banner promises automatic recompute; the policy must actually include provider_not_configured")
-		}
-	})
-}
-
 // TestClassifyInvoiceAttention_SinceIsUpdatedAt: a banner's `since` is the
 // invoice's last write, not its issue instant.
 func TestClassifyInvoiceAttention_SinceIsUpdatedAt(t *testing.T) {
@@ -630,45 +534,6 @@ func TestRecoveryInFlight_NarrowByDesign(t *testing.T) {
 			fired := got != nil && got.Code == "payment.recovery_processing"
 			if fired != tc.want {
 				t.Fatalf("recovery banner fired=%v, want %v (attention=%+v)", fired, tc.want, got)
-			}
-		})
-	}
-}
-
-// TestClassifyInvoiceAttention_PendingSeverityTracksAutomaticMover pins the
-// severity rule as a rule, not per-code taste: warning is the tier meaning
-// "self-healing in progress", so it is legal ONLY while an automatic mover
-// remains. A pending invoice with a retryable code below the cap keeps
-// warning; a non-retryable code (born with no mover — the reconciler never
-// scans it) and an exhausted retryable code (mover permanently gone) must
-// both read critical. Found by walking the provider_auth banner: the box
-// promised red, the classifier rendered amber.
-func TestClassifyInvoiceAttention_PendingSeverityTracksAutomaticMover(t *testing.T) {
-	now := time.Now()
-	cases := []struct {
-		name       string
-		errorCode  string
-		retryCount int
-		want       domain.AttentionSeverity
-	}{
-		{"retryable below cap self-heals: warning", "provider_outage", 2, domain.AttentionSeverityWarning},
-		{"non-retryable has no mover from birth: critical", "provider_auth", 0, domain.AttentionSeverityCritical},
-		{"non-retryable customer data: critical", "customer_data_invalid", 0, domain.AttentionSeverityCritical},
-		{"retryable but exhausted: critical", "provider_outage", domain.MaxTaxRetryAttempts, domain.AttentionSeverityCritical},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			inv := draft()
-			inv.TaxStatus = domain.InvoiceTaxPending
-			inv.TaxErrorCode = tc.errorCode
-			inv.TaxRetryCount = tc.retryCount
-			inv.TaxDeferredAt = &now
-			att := classifyInvoiceAttention(inv, attentionContext{})
-			if att == nil {
-				t.Fatal("expected attention, got nil")
-			}
-			if att.Severity != tc.want {
-				t.Fatalf("severity = %s, want %s", att.Severity, tc.want)
 			}
 		})
 	}
@@ -951,29 +816,22 @@ func TestPaymentAnomalyCopy_EveryKind(t *testing.T) {
 	}
 }
 
-// TestTaxCopy_Shape: every tax branch keeps the one-sentence shape, and the
-// two branches that name a retry count keep the real numbers.
+// TestTaxCopy_Shape: nothing calculates a waiting draft's tax again by
+// itself, so every tax notice is critical and says to finalize, in the
+// one-sentence shape.
 func TestTaxCopy_Shape(t *testing.T) {
 	for _, code := range []string{"customer_data_invalid", "jurisdiction_unsupported", "provider_outage", "provider_auth", "provider_not_configured", "unknown"} {
-		for _, exhausted := range []bool{false, true} {
-			for _, connected := range []bool{false, true} {
-				inv := domain.Invoice{Status: domain.InvoiceFinalized, TaxFacts: domain.TaxFacts{TaxStatus: domain.InvoiceTaxPending, TaxErrorCode: code}}
-				inv.TaxRetryCount = 3
-				if exhausted {
-					inv.TaxRetryCount = domain.MaxTaxRetryAttempts
-				}
-				att := classifyInvoiceAttention(inv, attentionContext{StripeConnected: connected})
-				if att == nil {
-					t.Fatalf("%s: no attention", code)
-				}
-				checkShape(t, att.Message)
-				retryable := domain.TaxErrorCodeRetryable(code) && code != "provider_not_configured"
-				if retryable && !exhausted && !strings.Contains(att.Message, "(3 of 8 attempts used)") {
-					t.Errorf("%s: retrying copy must state attempts used, got %q", code, att.Message)
-				}
-				if exhausted && strings.Contains(att.Message, "retries automatically") {
-					t.Errorf("%s: exhausted copy promises automatic retries: %q", code, att.Message)
-				}
+		for _, connected := range []bool{false, true} {
+			inv := draft()
+			inv.TaxStatus = domain.InvoiceTaxPending
+			inv.TaxErrorCode = code
+			att := classifyInvoiceAttention(inv, attentionContext{StripeConnected: connected})
+			if att == nil {
+				t.Fatalf("%s: no attention", code)
+			}
+			checkShape(t, att.Message)
+			if att.Severity != domain.AttentionSeverityCritical || !strings.Contains(att.Message, "finalize") {
+				t.Errorf("%s (Stripe connected %v): %s, %q; want critical, saying to finalize", code, connected, att.Severity, att.Message)
 			}
 		}
 	}
@@ -1257,7 +1115,7 @@ func TestNoPaymentMethodCopy_NoStripe(t *testing.T) {
 // the invoice email, as without Stripe. The detail sends the operator to the
 // customer page for a link to add a card, or says how to make that work. No
 // action promises a send the server cannot make: the only one is the customer
-// page. NextAttemptAt stays unset: nothing retries a charge with no card.
+// page.
 func TestNoPaymentMethodCopy_StripeConnected(t *testing.T) {
 	const (
 		line1   = "This invoice is charged automatically once the customer adds a card."
@@ -1292,8 +1150,8 @@ func TestNoPaymentMethodCopy_StripeConnected(t *testing.T) {
 			if !strings.Contains(att.Detail, tc.detail) {
 				t.Errorf("detail %q does not contain %q", att.Detail, tc.detail)
 			}
-			if att.Severity != domain.AttentionSeverityWarning || att.NextAttemptAt != nil {
-				t.Errorf("severity %s, next attempt %v; want warning and none", att.Severity, att.NextAttemptAt)
+			if att.Severity != domain.AttentionSeverityWarning {
+				t.Errorf("severity %s, want warning", att.Severity)
 			}
 			if got := actionCodes(att); !sameActions(got, domain.AttentionActionAddPaymentMethod) {
 				t.Errorf("actions = %v, want only Open customer page", got)

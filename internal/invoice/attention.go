@@ -377,32 +377,13 @@ func classifyTaxAttention(inv domain.Invoice, atc attentionContext) *domain.Atte
 		errorCode = "unknown"
 	}
 
+	// Nothing works a waiting draft's tax out by itself: the operator
+	// finalizes it, and Finalize calculates the tax again. So every tax
+	// notice is critical.
 	att := &domain.Attention{
-		Severity: domain.AttentionSeverityWarning,
+		Severity: domain.AttentionSeverityCritical,
 		Since:    inv.TaxDeferredAt,
 		Code:     "tax." + errorCode,
-	}
-	// Escalate whenever NO automatic mover remains. Exhaustion proves it
-	// for retryable codes: after MaxTaxRetryAttempts the reconciler
-	// permanently excludes the invoice (tax_retry.go predicate), so a
-	// "retrying automatically" banner would soothe forever over an
-	// invoice nothing will touch. A NON-retryable code is in that state
-	// from birth — provider_auth (rotate the key) and
-	// customer_data_invalid (fix the address) never enter the retry scan
-	// at all — yet it used to sit at warning while an exhausted retryable
-	// code read critical: the tier that means "self-healing in progress"
-	// was shown precisely where nothing was in progress. The operator is
-	// the only mover in both shapes, and the severity must say so.
-	retryable := domain.TaxErrorCodeRetryable(errorCode)
-	exhausted := retryable && inv.TaxRetryCount >= domain.MaxTaxRetryAttempts
-	if exhausted || !retryable {
-		att.Severity = domain.AttentionSeverityCritical
-	}
-	// A real scheduled next attempt exists only while retries remain;
-	// the reconciler stamps tax_next_retry_at (plumbed fact, not a
-	// derived guess).
-	if retryable && !exhausted && inv.TaxNextRetryAt != nil {
-		att.NextAttemptAt = inv.TaxNextRetryAt
 	}
 	// provider_not_configured is the only tax code that's pre-flight
 	// (no API call). Every other code reflects something the provider
@@ -414,7 +395,7 @@ func classifyTaxAttention(inv domain.Invoice, atc attentionContext) *domain.Atte
 	switch errorCode {
 	case "customer_data_invalid":
 		att.Reason = domain.AttentionReasonTaxLocationRequired
-		att.Message = "Tax can't be calculated because the customer's address or tax ID is missing or invalid, so fix it, then retry tax."
+		att.Message = "Tax can't be calculated because the customer's address or tax ID is missing or invalid, so fix it, then finalize."
 		att.Param = "customer.address.postal_code"
 		att.DocURL = docURL("tax-location-required")
 		att.Actions = []domain.AttentionActionItem{
@@ -423,7 +404,7 @@ func classifyTaxAttention(inv domain.Invoice, atc attentionContext) *domain.Atte
 		}
 	case "jurisdiction_unsupported":
 		att.Reason = domain.AttentionReasonTaxCalculationFailed
-		att.Message = "The tax provider can't calculate tax for this customer's region, so register for tax there with the provider, then retry tax."
+		att.Message = "The tax provider can't calculate tax for this customer's region, so register for tax there with the provider, then finalize."
 		att.DocURL = docURL("tax-jurisdiction-unsupported")
 		att.Actions = []domain.AttentionActionItem{
 			{Code: domain.AttentionActionReviewRegistration, Label: "Review tax registration"},
@@ -431,11 +412,7 @@ func classifyTaxAttention(inv domain.Invoice, atc attentionContext) *domain.Atte
 		}
 	case "provider_outage":
 		att.Reason = domain.AttentionReasonTaxCalculationFailed
-		if exhausted {
-			att.Message = "The tax provider stayed unreachable through every automatic retry, so retry tax once it's back."
-		} else {
-			att.Message = fmt.Sprintf("The tax provider can't be reached right now, and Hardcount retries automatically (%d of %d attempts used).", inv.TaxRetryCount, domain.MaxTaxRetryAttempts)
-		}
+		att.Message = "The tax provider couldn't be reached, so finalize again once it's back."
 		att.DocURL = docURL("tax-provider-outage")
 		att.Actions = []domain.AttentionActionItem{
 			{Code: domain.AttentionActionWaitProvider, Label: "Check provider status"},
@@ -443,7 +420,7 @@ func classifyTaxAttention(inv domain.Invoice, atc attentionContext) *domain.Atte
 		}
 	case "provider_auth":
 		att.Reason = domain.AttentionReasonTaxCalculationFailed
-		att.Message = "The tax provider rejected the API key, so update the key in Settings, then retry tax."
+		att.Message = "The tax provider rejected the API key, so update the key in Settings, then finalize."
 		att.DocURL = docURL("tax-provider-auth")
 		att.Actions = []domain.AttentionActionItem{
 			{Code: domain.AttentionActionRotateAPIKey, Label: "Rotate API key"},
@@ -452,23 +429,15 @@ func classifyTaxAttention(inv domain.Invoice, atc attentionContext) *domain.Atte
 	case "provider_not_configured":
 		att.Reason = domain.AttentionReasonTaxCalculationFailed
 		att.DocURL = docURL("tax-provider-not-configured")
-		// Pick the message by whether Stripe is connected now, not when the
-		// tax failed. Once it is, RetryPendingTax calculates the tax again
-		// until its tries run out, so "Stripe isn't connected" would be
-		// untrue.
-		if atc.StripeConnected && !exhausted {
-			att.Severity = domain.AttentionSeverityInfo
-			att.Message = "Tax calculation is queued now that Stripe is connected; use Retry now to run it right away."
-			att.Actions = []domain.AttentionActionItem{
-				{Code: domain.AttentionActionRetryTax, Label: "Retry now"},
-			}
-		} else if atc.StripeConnected {
-			att.Message = "Automatic tax retries have stopped for this invoice, so use Retry now to calculate it again."
+		// The code stays until the tax is calculated again, so the notice
+		// reads whether Stripe is connected now, not when the tax failed.
+		if atc.StripeConnected {
+			att.Message = "Stripe is connected now, so finalize to calculate tax."
 			att.Actions = []domain.AttentionActionItem{
 				{Code: domain.AttentionActionRetryTax, Label: "Retry now"},
 			}
 		} else {
-			att.Message = "Tax can't be calculated because Stripe isn't connected in this mode, so connect Stripe, then retry tax."
+			att.Message = "Tax can't be calculated because Stripe isn't connected in this mode, so connect Stripe, then finalize."
 			att.Actions = []domain.AttentionActionItem{
 				{Code: domain.AttentionActionConnectTaxProvider, Label: "Connect Stripe"},
 				{Code: domain.AttentionActionRetryTax, Label: "Retry tax"},
@@ -476,11 +445,7 @@ func classifyTaxAttention(inv domain.Invoice, atc attentionContext) *domain.Atte
 		}
 	default:
 		att.Reason = domain.AttentionReasonTaxCalculationFailed
-		if exhausted {
-			att.Message = "Tax calculation kept failing for an unknown reason and automatic retries have stopped, so retry tax to try again."
-		} else {
-			att.Message = fmt.Sprintf("Tax calculation failed for an unknown reason, and Hardcount retries automatically (%d of %d attempts used).", inv.TaxRetryCount, domain.MaxTaxRetryAttempts)
-		}
+		att.Message = "Tax calculation failed for an unknown reason, so finalize again to calculate it."
 		att.DocURL = docURL("tax-calculation-failed")
 		att.Actions = []domain.AttentionActionItem{
 			{Code: domain.AttentionActionRetryTax, Label: "Retry tax"},

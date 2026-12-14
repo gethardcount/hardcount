@@ -6,7 +6,7 @@ import { AlertTriangle, AlertCircle, Info, ExternalLink, Calendar } from 'lucide
 import { api, formatCents, type Invoice } from '@/lib/api'
 import { SendSetupLinkDialog } from '@/components/SendSetupLinkDialog'
 import type { AttentionAction } from '@/lib/gen/schemas/attentionAction'
-import { formatDate, formatDateTime } from '@/lib/api'
+import { formatDate } from '@/lib/api'
 import { timeAgo, isOlderThan, type EffectiveNow } from '@/lib/effectiveNow'
 import { Callout } from '@/components/Callout'
 import { toneForSeverity } from '@/lib/calloutTone'
@@ -156,12 +156,6 @@ export function InvoiceAttention({
       {messageLines(att.message).map((line, i) => (
         <p key={i} className={i === 0 ? 'text-foreground' : undefined}>{line}</p>
       ))}
-      {att.next_attempt_at && (
-        <p className="text-xs text-muted-foreground flex items-center gap-1.5">
-          <Calendar size={11} className="shrink-0" />
-          Next automatic retry: <span className="text-foreground">{formatDateTime(att.next_attempt_at)}</span>
-        </p>
-      )}
       {dueByShown(att) && att.due_by && (
         // Date-only on purpose. due_at is computed as
         // finalize_at + net_payment_term_days; that arithmetic

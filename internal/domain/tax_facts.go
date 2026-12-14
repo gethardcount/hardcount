@@ -14,10 +14,9 @@ import "time"
 // field-by-field copy into a mirror type can do. A dropped provider record
 // leaves tax charged but never reported upstream. A dropped reverse-charge or
 // exemption fact loses the legend on the invoice. A dropped TaxErrorCode
-// leaves a deferred invoice with an empty tax_error_code, which the
-// tax-retry reconciler's retryable-code filter never matches, so the invoice
-// is never retried automatically. To add a tax field, add it here, and every
-// embedder carries it.
+// leaves a deferred invoice with an empty tax_error_code, so its notice and
+// the finalize's refusal cannot name the cause. To add a tax field, add it
+// here, and every embedder carries it.
 //
 // TaxTransactionID, TaxRetryCount, TaxNextRetryAt and TaxInclusive are left
 // out on purpose. They belong to the invoice's lifecycle and are not products
@@ -49,39 +48,9 @@ type TaxFacts struct {
 	TaxPendingReason string           `json:"tax_pending_reason,omitempty"`
 	// TaxErrorCode is the typed classification of TaxPendingReason: one of
 	// customer_data_invalid, jurisdiction_unsupported, provider_outage,
-	// provider_auth or unknown. It lets the operator UI branch on the cause
-	// (fix the customer data, or wait for the provider), and lets webhook
-	// consumers route alerts by it. It is also what the tax-retry reconciler's
-	// retryable-code filter matches on. It is empty for invoices deferred
-	// before this column existed (migration 0067).
+	// provider_auth, provider_not_configured or unknown. The invoice's notice
+	// and a refused finalize (code tax_<code>) name the cause by it, and
+	// webhook consumers can route alerts by it. It is empty for invoices
+	// deferred before this column existed (migration 0067).
 	TaxErrorCode string `json:"tax_error_code,omitempty"`
-}
-
-// MaxTaxRetryAttempts is the reconciler's hard cap on automatic tax
-// retries (the SQL predicate lives in billing/tax_retry.go, which
-// sources this const). The attention banner asserts this policy to
-// operators, so the classifier and the reconciler must share one
-// number.
-const MaxTaxRetryAttempts = 8
-
-// TaxRetryableErrorCodes is the single source for WHICH tax error
-// codes the reconciler retries. provider_not_configured is retryable
-// on purpose: it fails PRE-FLIGHT (no provider API call, no quota),
-// and retrying self-heals the invoice that raced a Stripe connect —
-// the banner already promised this behavior; now it is true. Codes
-// outside this list are operator-action-required (auth, bad customer
-// data, unregistered jurisdiction): retrying those burns provider
-// quota with no chance of success.
-func TaxRetryableErrorCodes() []string {
-	return []string{"provider_outage", "unknown", "provider_not_configured"}
-}
-
-// TaxErrorCodeRetryable reports whether the reconciler retries code.
-func TaxErrorCodeRetryable(code string) bool {
-	for _, c := range TaxRetryableErrorCodes() {
-		if c == code {
-			return true
-		}
-	}
-	return false
 }

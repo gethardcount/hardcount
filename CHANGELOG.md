@@ -27,6 +27,7 @@ original text.
 
 ### Changed
 
+- **Every tax notice on a draft is critical and says to finalize once the cause is fixed.** A notice whose tax waited on a provider outage or an unknown error read as a warning, retried by itself. A refused finalize's message now names the cause and what to do; its code is unchanged.
 - **Breaking for API callers: a finalize refused because tax could not be calculated answers `409` with a code that names the cause,** such as `tax_provider_outage` or `tax_customer_data_invalid`, in place of `invalid_state`. On `tax_provider_outage` or `tax_unknown`, finalize again later; on the others, fix the cause first ([upgrade](docs/upgrades.md#finalizes-tax-refusal-names-the-cause)).
 - **Usage before the plan started is not billed; bill it with a one-off invoice,** or take it from the customer's credit. A plan bills usage from the instant it starts, not from 00:00 that day, and answers earlier usage `outside_subscription`; its first period still runs from 00:00. At the upgrade, a plan already in its first period keeps 00:00 unless another plan of the customer ended that day. ([#2092](https://github.com/gethardcount/hardcount/pull/2092))
 - **Recording usage, starting or moving a plan, each period close and the usage view no longer read every subscription to find one customer's.** The upgrade builds an index on `customer_id` (migration 00310) without blocking writes; nothing to do. ([#2087](https://github.com/gethardcount/hardcount/pull/2087))
@@ -34,6 +35,7 @@ original text.
 
 ### Removed
 
+- **Breaking for API callers: an invoice's `attention` no longer has `next_attempt_at`.** Only the automatic tax retry set it. Drop code that reads it.
 - **Breaking: Hardcount no longer calculates a draft's failed tax again by itself.** The draft waits until you finalize it: Finalize works the tax out again. The `hardcount_reconciler_sweeps_total` series for `reconciler="tax_retry"` ends. [List the drafts waiting for tax](docs/upgrades.md#a-draft-waiting-for-tax-is-no-longer-retried).
 - **Breaking for API callers: `POST /v1/settings/stripe` (connecting Stripe) no longer retries tax or answers `retries_queued`.** Saving a customer's billing profile no longer retries their drafts' tax either. Once the cause is fixed, finalize a draft waiting for tax: Finalize works the tax out again ([upgrade](docs/upgrades.md#connecting-stripe-or-saving-a-billing-profile-retries-no-tax)).
 
