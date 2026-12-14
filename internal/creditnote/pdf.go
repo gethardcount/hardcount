@@ -642,7 +642,7 @@ func RenderPDF(
 		y += 24
 		setFont(false, 7)
 		setColor(170, 170, 170)
-		generated := time.Now().UTC() //nolint:forbidigo // wall-clock: the footer says when the file was made, not a credit note date
+		generated := generatedAt(ctx)
 		footer := fmt.Sprintf("Generated on %s  |  %s", generated.Format("Jan 2, 2006 15:04 UTC"), cn.ID)
 		fw, _ := pdf.MeasureTextWidth(footer)
 		textAt((pageW-fw)/2, y, footer)
@@ -661,6 +661,19 @@ func RenderPDF(
 		return nil, fmt.Errorf("render pdf: %w", err)
 	}
 	return buf.Bytes(), nil
+}
+
+// fileTimeKey carries the time the footer prints, set only by a test that
+// pins a whole file (pdf_bytes_golden_test.go). Production never sets it.
+type fileTimeKey struct{}
+
+// generatedAt is when the footer says the file was made: the machine's clock,
+// not a credit note date, unless a test set one on ctx.
+func generatedAt(ctx context.Context) time.Time {
+	if t, ok := ctx.Value(fileTimeKey{}).(time.Time); ok {
+		return t
+	}
+	return time.Now().UTC() //nolint:forbidigo // wall-clock: the footer says when the file was made, not a credit note date
 }
 
 // stampPageNumbers prints "Page N of M" at the foot of every page, right

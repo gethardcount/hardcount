@@ -20,8 +20,9 @@ import (
 // across B5, which removed the int/decimal duplicates from the line's JSON
 // (quantity_decimal, unit_amount_cents). The PDF reads the stored line, not
 // the JSON, so its rendering must not move. The check hashes every text run
-// on every page (text, font, size, position): the raw PDF bytes differ from
-// one process to the next, so they cannot be pinned. The hash below pins
+// on every page (text, font, size, position) except the footer's time, which
+// is the machine's clock. TestRenderPDF_WholeFilePinned pins whole files, with
+// that time fixed. The hash below pins
 // these lines, which cover every quantity and unit-price shape: a fractional
 // usage quantity, a whole usage quantity with a nominal sub-cent rate on a
 // tokens meter, a base fee of 3 seats, a manual add-on of 1,500 units, and a
