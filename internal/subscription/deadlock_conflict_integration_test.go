@@ -43,7 +43,7 @@ import (
 // errDeadlockLost is the error Postgres gives the transaction it stops to
 // break a deadlock, wrapped as the writer that met it wraps it.
 func errDeadlockLost() error {
-	return fmt.Errorf("mint invoice number on cancel: %w", &pgconn.PgError{Severity: "ERROR", Code: "40P01", Message: "deadlock detected"})
+	return fmt.Errorf("allocate invoice number: %w", &pgconn.PgError{Severity: "ERROR", Code: "40P01", Message: "deadlock detected"})
 }
 
 // deadlockOnceStore is the real store, except that the first cancel of a
