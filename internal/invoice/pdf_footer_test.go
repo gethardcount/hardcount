@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/pdfdoc"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/testutil/pdftest"
 )
@@ -113,7 +114,7 @@ func TestRenderPDF_LongFooterStaysOnThePage(t *testing.T) {
 		t.Run(fmt.Sprintf("lines=%d", n), func(t *testing.T) {
 			inv, items := longInvoice(n, domain.InvoiceDraft)
 			pages := renderedText(t, inv, items, ts)
-			checkPages(t, pages, items, formatCentsIn("$", inv.AmountDueCents))
+			checkPages(t, pages, items, pdfdoc.FormatCents("$", inv.AmountDueCents))
 			var printed []string
 			for _, p := range pages {
 				for _, r := range p.Runs {

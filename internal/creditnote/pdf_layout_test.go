@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/pdfdoc"
 	"github.com/gethardcount/hardcount/internal/testutil/pdftest"
 )
 
@@ -39,14 +40,14 @@ func TestRenderPDF_LongDescriptionWraps(t *testing.T) {
 		t.Fatalf("render: %v", err)
 	}
 	pages := pdftest.Read(t, out)
-	checkPages(t, pages, items, cnFormatCents(cn.TotalCents, "$"))
+	checkPages(t, pages, items, pdfdoc.FormatCents("$", cn.TotalCents))
 
 	rows := descriptionLines(t, pages, items)
 	for i, wrapped := range []bool{true, true, false} {
 		if got := len(rows[i]); wrapped != (got > 1) {
 			t.Errorf("line %q takes %d lines; wrapped: %v, want %v", items[i].Description, got, got > 1, wrapped)
 		}
-		amount := cnFormatCents(items[i].AmountCents, "$")
+		amount := pdfdoc.FormatCents("$", items[i].AmountCents)
 		first := rows[i][0]
 		beside := false
 		for _, r := range pages[first.Page].Find(amount) {
@@ -76,7 +77,7 @@ func TestRenderPDF_PageBreaks_WrappedRows(t *testing.T) {
 				t.Fatalf("render: %v", err)
 			}
 			pages := pdftest.Read(t, out)
-			checkPages(t, pages, items, cnFormatCents(cn.TotalCents, "$"))
+			checkPages(t, pages, items, pdfdoc.FormatCents("$", cn.TotalCents))
 			for i, lines := range descriptionLines(t, pages, items) {
 				if len(lines) < 3 {
 					t.Fatalf("row %d takes %d lines, want 3 or more", i+1, len(lines))
@@ -115,7 +116,7 @@ func TestRenderPDF_PageBreaks_TallFirstRow(t *testing.T) {
 				t.Fatalf("render: %v", err)
 			}
 			pages := pdftest.Read(t, out)
-			checkPages(t, pages, items, cnFormatCents(cn.TotalCents, "$"))
+			checkPages(t, pages, items, pdfdoc.FormatCents("$", cn.TotalCents))
 			first := descriptionLines(t, pages, items)[0]
 			if len(first) > 58 {
 				t.Fatalf("the first row takes %d lines, more than a page holds; this sweep is for rows that fit", len(first))
@@ -217,7 +218,7 @@ func TestRenderPDF_TotalsDoNotOverlap(t *testing.T) {
 			}
 			labels := pdftest.FindWrapped(t, pages, 340, []string{"Total excluding tax", tc.taxName + " (18%) [US]", "Credit Total"}, isTableChrome)
 			for i, amount := range []int64{cn.SubtotalCents, cn.TaxAmountCents, cn.TotalCents} {
-				want := cnFormatCents(amount, "$")
+				want := pdfdoc.FormatCents("$", amount)
 				first := labels[i][0]
 				beside := false
 				for _, r := range pages[first.Page].Find(want) {

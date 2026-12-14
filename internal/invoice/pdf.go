@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -12,6 +11,7 @@ import (
 	"github.com/signintech/gopdf"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/pdfdoc"
 	"github.com/gethardcount/hardcount/internal/pdffonts"
 )
 
@@ -219,13 +219,13 @@ func cnChannelDescription(cn CreditNoteInfo, symbol string) string {
 			// the refund is either made or still to be made by the retry.
 			note = " (refund pending)"
 		}
-		channels = append(channels, formatCentsIn(symbol, cn.RefundAmountCents)+" to card"+note)
+		channels = append(channels, pdfdoc.FormatCents(symbol, cn.RefundAmountCents)+" to card"+note)
 	}
 	if cn.CreditAmountCents > 0 {
-		channels = append(channels, formatCentsIn(symbol, cn.CreditAmountCents)+" to credit")
+		channels = append(channels, pdfdoc.FormatCents(symbol, cn.CreditAmountCents)+" to credit")
 	}
 	if cn.OutOfBandAmountCents > 0 {
-		channels = append(channels, formatCentsIn(symbol, cn.OutOfBandAmountCents)+" returned another way")
+		channels = append(channels, pdfdoc.FormatCents(symbol, cn.OutOfBandAmountCents)+" returned another way")
 	}
 	return strings.Join(channels, " | ")
 }
@@ -260,29 +260,6 @@ func buyerTaxID(inv domain.Invoice, billTo BillToInfo) string {
 	return strings.TrimSpace(billTo.TaxID)
 }
 
-// Currency symbol map. Every symbol must have a glyph in the embedded font
-// (internal/pdffonts), or the amount prints with no currency mark. THB
-// prints as "THB " because the font has no ฿ (U+0E3F).
-var currencySymbols = map[string]string{
-	"USD": "$", "EUR": "€", "GBP": "£", "JPY": "¥", "CNY": "¥",
-	"INR": "₹", "BRL": "R$", "CAD": "CA$", "AUD": "A$", "CHF": "CHF ",
-	"SGD": "S$", "HKD": "HK$", "NZD": "NZ$", "MXN": "MX$",
-	"KRW": "₩", "ZAR": "R", "PLN": "zł", "AED": "AED ", "SAR": "SAR ",
-	"THB": "THB ", "MYR": "RM ", "IDR": "Rp ", "PHP": "₱", "VND": "₫",
-}
-
-// currencySymbolFor maps an ISO currency to its display symbol,
-// falling back to "CUR " prefixing for unmapped codes.
-func currencySymbolFor(currency string) string {
-	if sym, ok := currencySymbols[strings.ToUpper(currency)]; ok {
-		return sym
-	}
-	if currency != "" {
-		return currency + " "
-	}
-	return "$"
-}
-
 func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.InvoiceLineItem, billTo BillToInfo, creditNotes []CreditNoteInfo, company ...CompanyInfo) ([]byte, error) {
 	// Currency symbol is LOCAL to this render. It was a package-level
 	// var mutated at the top of every call — two concurrent renders
@@ -290,8 +267,8 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 	// different currencies raced, and an invoice could print with the
 	// OTHER render's symbol on every money field. The shadowing
 	// closures below keep the 19 call sites unchanged.
-	symbol := currencySymbolFor(inv.Currency)
-	formatCents := func(c int64) string { return formatCentsIn(symbol, c) }
+	symbol := pdfdoc.CurrencySymbol(inv.Currency)
+	formatCents := func(c int64) string { return pdfdoc.FormatCents(symbol, c) }
 	formatRate := func(d decimal.Decimal) string { return formatRateIn(symbol, d) }
 
 	pdf := &gopdf.GoPdf{}
@@ -401,7 +378,7 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 		if c.AddressLine2 != "" {
 			companyAddrLines = append(companyAddrLines, c.AddressLine2)
 		}
-		if cityLine := formatCityStatePostal(c.City, c.State, c.PostalCode); cityLine != "" {
+		if cityLine := pdfdoc.CityStatePostal(c.City, c.State, c.PostalCode); cityLine != "" {
 			companyAddrLines = append(companyAddrLines, cityLine)
 		}
 		if c.Country != "" {
@@ -545,7 +522,7 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 		textAt(rightX, by, billTo.AddressLine2)
 		by += 12
 	}
-	cityLine := formatCityStatePostal(billTo.City, billTo.State, billTo.PostalCode)
+	cityLine := pdfdoc.CityStatePostal(billTo.City, billTo.State, billTo.PostalCode)
 	if cityLine != "" {
 		textAt(rightX, by, cityLine)
 		by += 12
@@ -774,7 +751,7 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 				taxLabel = inv.TaxName
 			}
 			if inv.TaxRate > 0 {
-				taxLabel = fmt.Sprintf("%s (%s%%)", taxLabel, formatTaxRate(inv.TaxRate))
+				taxLabel = fmt.Sprintf("%s (%s%%)", taxLabel, pdfdoc.FormatTaxRate(inv.TaxRate))
 			}
 			if inv.TaxCountry != "" {
 				taxLabel = fmt.Sprintf("%s [%s]", taxLabel, inv.TaxCountry)
@@ -1019,7 +996,7 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 	if wrapErr != nil {
 		return nil, fmt.Errorf("render pdf: %w", wrapErr)
 	}
-	if err := stampPageNumbers(pdf, margin, contentW, pageH-34); err != nil {
+	if err := pdfdoc.StampPageNumbers(pdf, margin, contentW, pageH-34); err != nil {
 		return nil, err
 	}
 
@@ -1028,35 +1005,6 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 		return nil, fmt.Errorf("render pdf: %w", err)
 	}
 	return buf.Bytes(), nil
-}
-
-// stampPageNumbers prints "Page N of M" at the foot of every page, right
-// aligned to x+width at y. It runs once the document is complete, because M
-// is known only then. A one-page document gets no number.
-func stampPageNumbers(pdf *gopdf.GoPdf, x, width, y float64) error {
-	n := pdf.GetNumberOfPages()
-	if n < 2 {
-		return nil
-	}
-	if err := pdf.SetFont(pdffonts.FamilyRegular, "", 8); err != nil {
-		return fmt.Errorf("render pdf: page numbers: %w", err)
-	}
-	pdf.SetTextColor(150, 150, 150)
-	for i := 1; i <= n; i++ {
-		if err := pdf.SetPage(i); err != nil {
-			return fmt.Errorf("render pdf: page %d of %d: %w", i, n, err)
-		}
-		label := fmt.Sprintf("Page %d of %d", i, n)
-		tw, err := pdf.MeasureTextWidth(label)
-		if err != nil {
-			return fmt.Errorf("render pdf: page numbers: %w", err)
-		}
-		pdf.SetXY(x+width-tw, y)
-		if err := pdf.Cell(nil, label); err != nil {
-			return fmt.Errorf("render pdf: page numbers: %w", err)
-		}
-	}
-	return nil
 }
 
 // watermarkFor is the large background word a document carries: VOID on a
@@ -1115,44 +1063,12 @@ func draftDueTerms(netDays int) string {
 	return fmt.Sprintf("Net %d from finalizing", netDays)
 }
 
-// formatCityStatePostal joins "City, State Postal" with graceful handling
-// when any component is missing. Shared between the company "From" block
-// and the "Bill To" block for consistent formatting across the PDF.
-func formatCityStatePostal(city, state, postal string) string {
-	line := city
-	if state != "" {
-		if line != "" {
-			line += ", "
-		}
-		line += state
-	}
-	if postal != "" {
-		if line != "" {
-			line += " "
-		}
-		line += postal
-	}
-	return line
-}
-
-// formatTaxRate renders a tax-rate percent with up to 4 decimal places,
-// trailing zeros trimmed: 8.8750 → "8.875", 18 → "18", 9.975 → "9.975".
-// fmt's %g uses *significant figures*, which silently drops precision on rates
-// ≥ 10 (13.875 → "13.88"); the NUMERIC(7,4) tax rate needs fixed-decimal
-// formatting so the statutory rate prints verbatim.
-func formatTaxRate(rate float64) string {
-	s := strconv.FormatFloat(rate, 'f', 4, 64)
-	s = strings.TrimRight(s, "0")
-	return strings.TrimRight(s, ".")
-}
-
 // formatRateIn renders a per-unit price carried as DECIMAL CENTS at full
 // precision (e.g. 0.3 cents → "$0.003"), the Stripe unit_amount_decimal model
-// — mirrors web-v2 formatRate. Unlike formatCentsIn (whole cents) it never
+// — mirrors web-v2 formatRate. Unlike pdfdoc.FormatCents (whole cents) it never
 // collapses a sub-cent rate to "$0.00"; it keeps a minimum of 2 fractional
 // digits and trims trailing zeros beyond that. Only the per-unit column uses
-// this; line amounts/totals stay whole cents (formatCentsIn). ADR-054.
-// The symbol is threaded per render (see RenderPDF) — never global state.
+// this; line amounts and totals stay whole cents. ADR-054.
 func formatRateIn(symbol string, cents decimal.Decimal) string {
 	dollars := cents.Shift(-2) // ÷100 exactly, no rounding
 	neg := dollars.Sign() < 0
@@ -1171,21 +1087,7 @@ func formatRateIn(symbol string, cents decimal.Decimal) string {
 	if neg && !abs.IsZero() {
 		sign = "-"
 	}
-	return fmt.Sprintf("%s%s%s.%s", sign, symbol, formatNumber(intPart.IntPart()), fracStr)
-}
-
-func formatCentsIn(symbol string, cents int64) string {
-	if cents == 0 {
-		return symbol + "0.00"
-	}
-	sign := ""
-	if cents < 0 {
-		sign = "-"
-		cents = -cents
-	}
-	dollars := cents / 100
-	remainder := cents % 100
-	return fmt.Sprintf("%s%s%s.%02d", sign, symbol, formatNumber(dollars), remainder)
+	return fmt.Sprintf("%s%s%s.%s", sign, symbol, pdfdoc.FormatNumber(intPart.IntPart()), fracStr)
 }
 
 // formatQuantity returns the line's quantity (ExactQuantity) for the Qty
@@ -1195,24 +1097,9 @@ func formatCentsIn(symbol string, cents int64) string {
 func formatQuantity(item domain.InvoiceLineItem) string {
 	q := item.ExactQuantity()
 	if q.IsInteger() {
-		return formatNumber(q.IntPart())
+		return pdfdoc.FormatNumber(q.IntPart())
 	}
 	return q.String()
-}
-
-func formatNumber(n int64) string {
-	s := fmt.Sprintf("%d", n)
-	if len(s) <= 3 {
-		return s
-	}
-	var result []byte
-	for i, c := range s {
-		if i > 0 && (len(s)-i)%3 == 0 {
-			result = append(result, ',')
-		}
-		result = append(result, byte(c))
-	}
-	return string(result)
 }
 
 type jurisdictionTaxRow struct {
@@ -1251,7 +1138,7 @@ func aggregateTaxByJurisdiction(lineItems []domain.InvoiceLineItem) []jurisdicti
 	for _, k := range order {
 		label := k.jurisdiction
 		if k.rate > 0 {
-			label = fmt.Sprintf("%s (%s%%)", label, formatTaxRate(k.rate))
+			label = fmt.Sprintf("%s (%s%%)", label, pdfdoc.FormatTaxRate(k.rate))
 		}
 		rows = append(rows, jurisdictionTaxRow{label: label, amount: agg[k]})
 	}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/pdfdoc"
 	"github.com/gethardcount/hardcount/internal/testutil/pdftest"
 )
 
@@ -226,7 +227,7 @@ func TestRenderPDF_PageBreaks(t *testing.T) {
 				t.Fatalf("render: %v", err)
 			}
 			pages := pdftest.Read(t, out)
-			checkPages(t, pages, items, formatCentsIn("$", inv.AmountDueCents))
+			checkPages(t, pages, items, pdfdoc.FormatCents("$", inv.AmountDueCents))
 			switch {
 			case n == 1 && len(pages) != 1:
 				t.Errorf("1 line: %d pages, want 1", len(pages))
@@ -317,7 +318,7 @@ func TestRenderPDF_PageBreaks_TallTotals(t *testing.T) {
 		}
 	}
 	last := pages[len(pages)-1]
-	if !last.Has("Amount Due") || !last.Has(formatCentsIn("$", inv.AmountDueCents)) {
+	if !last.Has("Amount Due") || !last.Has(pdfdoc.FormatCents("$", inv.AmountDueCents)) {
 		t.Error("Amount Due is not on the last page")
 	}
 }
@@ -419,16 +420,6 @@ func hasPrefix(p pdftest.Page, prefix string) bool {
 		}
 	}
 	return false
-}
-
-// TestCurrencySymbols_HaveGlyphs: a symbol the embedded font cannot draw
-// prints as nothing, so the amount loses its currency. THB's ฿ did that.
-func TestCurrencySymbols_HaveGlyphs(t *testing.T) {
-	for code, sym := range currencySymbols {
-		if missing := pdftest.MissingGlyphs(t, sym); len(missing) > 0 {
-			t.Errorf("%s symbol %q: the PDF font has no glyph for %q", code, sym, missing)
-		}
-	}
 }
 
 // TestRenderPDF_THBAmountHasCurrency renders a THB invoice and reads the

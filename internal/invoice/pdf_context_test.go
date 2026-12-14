@@ -57,23 +57,6 @@ func TestRenderPDF_ConcurrentCurrencies(t *testing.T) {
 	wg.Wait()
 }
 
-// TestFormatCentsIn_SymbolIsThreaded: the formatters take the symbol as
-// a parameter — per-render, never shared state.
-func TestFormatCentsIn_SymbolIsThreaded(t *testing.T) {
-	if got := formatCentsIn("€", 123456); got != "€1,234.56" {
-		t.Errorf("EUR: got %q", got)
-	}
-	if got := formatCentsIn("$", -50); got != "-$0.50" {
-		t.Errorf("negative: got %q", got)
-	}
-	if got := formatCentsIn("SEK ", 0); got != "SEK 0.00" {
-		t.Errorf("fallback zero: got %q", got)
-	}
-	if got := currencySymbolFor("sek"); got != "sek " {
-		t.Errorf("unmapped currency fallback: got %q", got)
-	}
-}
-
 type fakePDFCustomers struct {
 	cust domain.Customer
 	bp   domain.CustomerBillingProfile
