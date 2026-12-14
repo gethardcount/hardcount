@@ -39,21 +39,14 @@ export type CreateCreditNoteBody = {
      */
   refund_type?: CreateCreditNoteBodyRefundType;
   /**
-     * Must be true with `stripe_refund_id`: the refund is
-     * already made, so its note is issued at once. A relief is
-     * issued at once without it.
-     */
-  auto_issue?: boolean;
-  /**
      * Required unless `commit_relief` is sent. Links a refund
      * made in Stripe outside Hardcount as this note's card
      * refund, like Stripe's `refunds[]`: Hardcount
      * reads the refund from Stripe and calls nothing else
      * there for it. The refund must be of the payment that paid
      * this invoice, not made by Hardcount, and succeeded;
-     * `refund_amount_cents` must be its amount,
-     * `credit_amount_cents` 0, and `auto_issue` true (the
-     * note is issued at once). The caps on the invoice still
+     * `refund_amount_cents` must be its amount and
+     * `credit_amount_cents` 0. The caps on the invoice still
      * apply. A refund Hardcount flagged on the invoice
      * (`refunded_in_stripe`) is then marked recorded. It may
      * be a refund made before the customer's bank won a

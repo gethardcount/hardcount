@@ -640,11 +640,6 @@ func (s *Service) checkLinkedStripeRefund(ctx context.Context, tenantID string, 
 	if s.refundReader == nil || s.refunds == nil {
 		return nil, errs.InvalidState("Stripe is not connected, so a refund made in Stripe cannot be linked")
 	}
-	// The refund is already made, so its note is issued at once, and the
-	// request says so: no credit note is ever a draft now.
-	if !input.AutoIssue {
-		return nil, errs.Invalid("auto_issue", "must be true with stripe_refund_id: the refund is already made, so its credit note is issued at once")
-	}
 	inv, err := s.invoices.Get(ctx, tenantID, input.InvoiceID)
 	if err != nil {
 		return nil, fmt.Errorf("invoice not found: %w", err)

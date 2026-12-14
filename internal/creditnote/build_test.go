@@ -23,7 +23,7 @@ func TestCreate_RefusesANoteWithoutARefund(t *testing.T) {
 
 	for name, id := range map[string]string{"no stripe_refund_id": "", "a blank one": "  "} {
 		_, err := svc.Create(context.Background(), "t1", CreateInput{
-			InvoiceID: inv.ID, Reason: "billing error", StripeRefundID: id, AutoIssue: true, Lines: lines,
+			InvoiceID: inv.ID, Reason: "billing error", StripeRefundID: id, Lines: lines,
 		})
 		if !errors.Is(err, errs.ErrValidation) || errs.Field(err) != "stripe_refund_id" {
 			t.Fatalf("%s: err = %v, want 422 on stripe_refund_id", name, err)

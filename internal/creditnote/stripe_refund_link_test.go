@@ -29,7 +29,7 @@ func TestCheckLinkedStripeRefund(t *testing.T) {
 	inv := paidCardInvoice()
 	inv.TenantID = "t1"
 	good := domain.StripeRefundFacts{ID: "re_1", PaymentIntentID: "pi_own", AmountCents: 4000, Currency: "usd", Status: domain.StripeRefundSucceeded}
-	input := CreateInput{InvoiceID: inv.ID, StripeRefundID: "re_1", RefundAmountCents: 4000, AutoIssue: true}
+	input := CreateInput{InvoiceID: inv.ID, StripeRefundID: "re_1", RefundAmountCents: 4000}
 	cases := []struct {
 		name  string
 		facts func(*domain.StripeRefundFacts)
@@ -49,7 +49,6 @@ func TestCheckLinkedStripeRefund(t *testing.T) {
 		{name: "another amount", in: func(i *CreateInput) { i.RefundAmountCents = 3000 }, field: "refund_amount_cents"},
 		{name: "part to the credit balance", in: func(i *CreateInput) { i.CreditAmountCents = 500 }, field: "credit_amount_cents"},
 		{name: "the older refund_type", in: func(i *CreateInput) { i.RefundType = "refund" }, field: "refund_type"},
-		{name: "a draft", in: func(i *CreateInput) { i.AutoIssue = false }, field: "auto_issue"},
 		{name: "an unpaid invoice", inv: func(i *domain.Invoice) { i.Status, i.PaymentStatus = domain.InvoiceFinalized, domain.PaymentPending }, field: "stripe_refund_id"},
 	}
 	for _, tc := range cases {
@@ -89,7 +88,7 @@ func TestCheckLinkedStripeRefund(t *testing.T) {
 // link is refused, never made on Hardcount's word alone.
 func TestCheckLinkedStripeRefund_NotConnected(t *testing.T) {
 	s := NewService(newMemStore(), &memInvoiceReader{}, nil)
-	if _, err := s.checkLinkedStripeRefund(context.Background(), "t1", CreateInput{InvoiceID: "inv_1", StripeRefundID: "re_1", AutoIssue: true}); !errors.Is(err, errs.ErrInvalidState) {
+	if _, err := s.checkLinkedStripeRefund(context.Background(), "t1", CreateInput{InvoiceID: "inv_1", StripeRefundID: "re_1"}); !errors.Is(err, errs.ErrInvalidState) {
 		t.Fatalf("err = %v, want invalid state", err)
 	}
 }

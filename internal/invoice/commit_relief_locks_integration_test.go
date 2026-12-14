@@ -256,7 +256,7 @@ func (r *lockRig) linked(svc *creditnote.Service, inv domain.Invoice, pi, re str
 	svc.SetRefundReader(fixedRefund{domain.StripeRefundFacts{ID: re, PaymentIntentID: pi, AmountCents: 100, Currency: "usd", Status: domain.StripeRefundSucceeded}})
 	return func(ctx context.Context) error {
 		_, err := svc.Create(ctx, r.h.tenantID, creditnote.CreateInput{
-			InvoiceID: inv.ID, Reason: "Refunded in Stripe", RefundAmountCents: 100, AutoIssue: true, StripeRefundID: re,
+			InvoiceID: inv.ID, Reason: "Refunded in Stripe", RefundAmountCents: 100, StripeRefundID: re,
 			Lines: []creditnote.CreditLineInput{{Description: "Refund made in Stripe (" + re + ")", Quantity: 1, UnitAmountCents: 100}},
 		})
 		return err

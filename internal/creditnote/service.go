@@ -339,7 +339,6 @@ type CreateInput struct {
 	// It is refused with stripe_refund_id, and at the top level with
 	// commit_relief.
 	RefundType string `json:"refund_type,omitempty"`
-	AutoIssue  bool   `json:"auto_issue"` // must be true: the note is issued at once
 	// StripeRefundID links a refund made in Stripe outside Hardcount as this
 	// note's card refund (ADR-134): refund_amount_cents must be the refund's
 	// amount, the refund must be of this invoice's payment and not made by

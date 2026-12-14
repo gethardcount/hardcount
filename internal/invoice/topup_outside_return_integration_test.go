@@ -635,7 +635,7 @@ func TestTopupStripeRefund_LinkedCreateRecordsAFlaggedRefund(t *testing.T) {
 
 			r.svc.SetRefundReader(fixedRefund{domain.StripeRefundFacts{ID: row.StripeRefundID, PaymentIntentID: pi, AmountCents: 4500, Currency: "usd", Status: domain.StripeRefundSucceeded}})
 			cn, err := r.svc.Create(r.ctx, r.h.tenantID, creditnote.CreateInput{
-				InvoiceID: inv.ID, Reason: "Refunded in Stripe", RefundAmountCents: 4500, AutoIssue: true, StripeRefundID: row.StripeRefundID,
+				InvoiceID: inv.ID, Reason: "Refunded in Stripe", RefundAmountCents: 4500, StripeRefundID: row.StripeRefundID,
 				Lines: []creditnote.CreditLineInput{{Description: "Refund made in Stripe (" + row.StripeRefundID + ")", Quantity: 1, UnitAmountCents: 4500}},
 			})
 			if err != nil {
@@ -763,7 +763,7 @@ func (r *outsideRig) lateRefund(t *testing.T, invoiceID, pi string, cents int64)
 func (r *outsideRig) link(invoiceID, pi string, row domain.InvoiceStripeRefund) (domain.CreditNote, error) {
 	r.svc.SetRefundReader(fixedRefund{domain.StripeRefundFacts{ID: row.StripeRefundID, PaymentIntentID: pi, AmountCents: row.AmountCents, Currency: "usd", Status: domain.StripeRefundSucceeded}})
 	return r.svc.Create(r.ctx, r.h.tenantID, creditnote.CreateInput{
-		InvoiceID: invoiceID, Reason: "Refunded in Stripe", RefundAmountCents: row.AmountCents, AutoIssue: true, StripeRefundID: row.StripeRefundID,
+		InvoiceID: invoiceID, Reason: "Refunded in Stripe", RefundAmountCents: row.AmountCents, StripeRefundID: row.StripeRefundID,
 		Lines: []creditnote.CreditLineInput{{Description: "Refund made in Stripe (" + row.StripeRefundID + ")", Quantity: 1, UnitAmountCents: row.AmountCents}},
 	})
 }

@@ -65,7 +65,7 @@ func TestCreateCreditNote_UnknownFieldRefused(t *testing.T) {
 	_, seqBefore := state()
 
 	lines := `"lines":[{"description":"over-billed seat","quantity":1,"unit_amount_cents":3000}]`
-	link := `"auto_issue":true,"stripe_refund_id":"re_strict",`
+	link := `"stripe_refund_id":"re_strict",`
 	rr := post(`{"invoice_id":"`+inv.ID+`","reason":"order_change",`+link+`"refund_amount":3000,`+lines+`}`, "idem-cn-strict")
 	if rr.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("refund_amount: status %d, want 422; body %s", rr.Code, rr.Body.String())

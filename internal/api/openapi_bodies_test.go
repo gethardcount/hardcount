@@ -76,7 +76,7 @@ var requestBodies = map[string]requestBody{
 	"POST /v1/public/cost-dashboard/{token}/topups":                     {body: customer.PurchaseRequest{}},
 	"POST /v1/meters":                                                   {body: pricing.CreateMeterInput{}},
 	"PATCH /v1/meters/{id}":                                             {body: pricing.UpdateMeterInput{}},
-	"POST /v1/credit-notes":                                             {body: creditnote.CreateRequest{}},
+	"POST /v1/credit-notes":                                             {body: creditnote.CreateRequest{}, undocumented: map[string]string{"auto_issue": "Not a field: the old switch to issue the note when it is made, as every note now is. The handler decodes it only to accept true and refuse false with 422."}},
 	"POST /v1/credit-notes/{id}/send":                                   {body: creditnote.SendEmailRequest{}},
 	"POST /v1/credits/grant":                                            {body: credit.GrantRequest{}},
 	"POST /v1/credits/adjust":                                           {body: credit.AdjustInput{}},
