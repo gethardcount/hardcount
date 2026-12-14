@@ -2696,9 +2696,10 @@ func (s *PostgresStore) ReleaseChargeHold(ctx context.Context, tenantID, id stri
 // the charge counter in one compare-and-set (ClearStaleChargeHold's statement,
 // on the hold and the counter the charger read): "nothing was confirmed" is
 // this attempt's outcome, and the next charge must send a fresh idempotency
-// key. The stamp is refused when the amount due changed since the charge read
-// the invoice (a credit note); the old key with the new amount is answered by
-// Stripe with an idempotency error, which reads as an unclear charge.
+// key. The stamp also checks the amount due, which no writer changes on an
+// invoice being charged today. If a later writer did, the old key with the
+// new amount would be answered by Stripe with an idempotency error, which
+// reads as an unclear charge.
 //
 // When that does not apply (the invoice was paid, voided or stamped
 // meanwhile, or the counter moved), only the caller's own hold is cleared,
@@ -4300,11 +4301,13 @@ func (s *PostgresStore) RecordChargeAttempt(ctx context.Context, tenantID string
 // wrote, not yet ended (clock_timestamp, not the transaction's start, so a
 // charger paused after BEGIN does not pass on an ended hold), the counter its
 // idempotency key was built from, the invoice still finalized and open for a
-// charge, and the amount due still the PaymentIntent's (credit applied since
-// the charge read the invoice must not be overcharged). The stale-hold sweep's clear is a compare-and-set on the same
-// row, so exactly one of the two wins: a charger that stalled past its hold
-// either stamps before the sweep (which then leaves the invoice to the unknown
-// sweep) or finds the hold gone and confirms nothing.
+// charge, and the amount due still the PaymentIntent's. No writer changes the
+// amount due of an invoice being charged today; that check keeps a later one
+// from having a stale amount charged. The stale-hold sweep's clear is a
+// compare-and-set on the same row, so exactly one of the two wins: a charger
+// that stalled past its hold either stamps before the sweep (which then
+// leaves the invoice to the unknown sweep) or finds the hold gone and
+// confirms nothing.
 //
 // The counter moves, as on every write that puts a PaymentIntent on the
 // invoice (ADR-105). It returns the invoice as stamped; false when nothing was

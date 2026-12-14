@@ -55,9 +55,10 @@ const settleBudget = 5 * time.Minute
 // delegates here.
 // capturedCents is the amount Stripe actually captured (0 = unknown/legacy
 // caller): the settle transaction compares it against the amount due it
-// books and records payment.amount_mismatch on drift — a Checkout session
-// can legally pay an amount a credit note has since changed (ADR-068);
-// silent wrong books would corrupt the refund cap.
+// books and records payment.amount_mismatch on drift (ADR-068). No writer
+// changes a payable invoice's amount due today: credit notes stopped
+// lowering it. The check keeps a later writer from booking a wrong amount
+// silently, which would corrupt the refund cap.
 //
 // The fast-path duplicate check compares against the CALLER's inv snapshot —
 // the webhook and reconciler both pass freshly-read rows (documented

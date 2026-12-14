@@ -768,12 +768,10 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Per-invoice charge lease (2026-07-21 snapshot-race audit): manual
-	// collect was the one charge initiator outside the mutual-exclusion
-	// ring — a concurrent sweep charge, or a credit apply landing
-	// between the read above and the charge below, meant a double charge
-	// or an overcharge at the stale pre-credit amount. The claim's CAS
-	// re-asserts the chargeable predicate against committed truth.
+	// The per-invoice charge hold (2026-07-21 snapshot-race audit): it
+	// keeps this charge and a sweep's from running at once, which would
+	// charge twice. The claim's CAS re-asserts the chargeable predicate
+	// against committed truth.
 	hold, err := h.svc.ClaimChargeForManualCollect(r.Context(), tenantID, id)
 	if err != nil {
 		respond.FromError(w, r, collectUnavailable(err), "invoice")
