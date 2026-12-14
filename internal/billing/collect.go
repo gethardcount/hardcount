@@ -71,7 +71,7 @@ func (e *Engine) CollectInvoice(ctx context.Context, tenantID, invoiceID string,
 // collectFailureNext says what happens next to an invoice the finalize-time
 // collect did not finish. "The auto-charge sweep will retry" is true only
 // while the invoice is still queued: a definite refusal took it out of the
-// queue (ClaimAutoCharge needs payment_status 'pending', and processAutoCharge
+// queue (ClaimAutoCharge needs payment_status 'pending', and chargeCard
 // cleared the flag), and an unclear answer, or a payment whose settle failed,
 // left it 'unknown'. Saying it for those sent the reader to a sweep that would never touch the invoice
 // (min-charge check 2026-10-22, finding 4.2).

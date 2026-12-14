@@ -157,7 +157,7 @@ func (e *Engine) emitFinalizeAuditTx(ctx context.Context, tx *sql.Tx, inv domain
 // Implemented by *payment.StripeClients (HasFor). A read error is an error,
 // never "not connected" (no silent fallbacks).
 //
-// The collection (processAutoCharge) reads it for every owed invoice that a
+// The collection (collectInMoney) reads it for every owed invoice that a
 // card may pay (not a usage invoice) and whose payment method could be read,
 // card or no card (ADR-060 amendment 2026-10-30):
 //   - not connected: nothing is charged, not even a saved card; the customer
@@ -418,7 +418,7 @@ const (
 var errRunEnding = errors.New("the run is near its end")
 
 // SetStripeReadiness wires the Stripe-connected check. The collection
-// (processAutoCharge) reads it for every owed invoice a card may pay whose
+// (collectInMoney) reads it for every owed invoice a card may pay whose
 // payment method could be read. Not connected, it charges nothing, not even
 // a saved card: it emails the invoice. Connected with no card, it emails the
 // invoice too. See StripeReadiness.
@@ -1966,32 +1966,23 @@ func (e *Engine) emailInvoiceOnce(ctx context.Context, inv domain.Invoice) {
 	}
 }
 
-// processAutoCharge collects one finalized invoice. A usage invoice
-// (PaidFromCreditOnly) has credit applied, is settled when nothing is left
-// due, and is otherwise emailed once and left queued for later credit. Any
-// other invoice is paid in money: settled when it owes nothing, else charged
-// to the saved card, or, with no card or no Stripe connected, emailed once.
+// processAutoCharge collects one finalized invoice. It fixes one instant on
+// ctx for its writes, claims the invoice's charge hold and reloads the row,
+// then collects it by its kind:
+//   - a usage invoice (PaidFromCreditOnly), which credit alone pays:
+//     collectFromCredit;
+//   - any other invoice, which is paid in money: collectInMoney.
+//
 // The sweep (RetryPendingCharges) calls it for each queued invoice, and
 // CollectInvoice once right after a finalize, so collection has one
 // implementation.
 //
-// Until ChargeInvoice returns, ctx carries one instant for every write about
-// this invoice; after it, AtArrival re-dates what this function writes.
-//
 // at is the instant credits are applied at, and the paid_at of an invoice
 // that then owes nothing; nil means the instant on ctx (the sweep).
 //
-// What a charge's outcome returns:
-//   - a card refusal, with a decline_code or without: no error.
-//     ChargeInvoice already stamped payment_status='failed', sent
-//     payment.failed and emailed the customer;
-//   - credits that could not be applied, or a transient answer: a
-//     chargeNotMade (domain.ErrLeftForNextRun) that says what is left. The
-//     sweep logs it and a later run collects the invoice;
-//   - Unknown (5xx, network drop, timeout: outcome unresolved), any other
-//     refusal by Stripe (a wrong parameter), and non-Stripe errors (config,
-//     infrastructure): the error, so the caller counts it. After Unknown,
-//     the reconciler follows up on the PaymentIntent.
+// It returns 1 when it settled or charged the invoice, else 0, and at most
+// one error. The sweep counts every error except a refused claim and work
+// left for the next run (domain.ErrLeftForNextRun).
 func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *time.Time) (int, []error) {
 	// Fix one instant on ctx for every write about this invoice: the one the
 	// caller already put on ctx (CollectInvoice after a finalize), else the
@@ -2031,10 +2022,10 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 		return charged, errs
 	}
 	// release frees this run's charge hold, matched by the value its claim
-	// wrote (hold). Every path below that sends no charge calls it; a hold
-	// left set waits for the stale-hold sweep. The store runs the release
-	// even after a shutdown ends ctx. Call it only before the clock.AtArrival
-	// line below: release reads ctx when it runs, and that line rebinds ctx.
+	// wrote (hold). Every path from here on that sends no charge calls it; a
+	// hold left set waits for the stale-hold sweep. The store runs the release
+	// even after a shutdown ends ctx. chargeCard gets no release: once
+	// ChargeInvoice is called, the charger owns the hold.
 	release := func() {
 		if err := e.invoices.ReleaseChargeHold(ctx, inv.TenantID, inv.ID, hold); err != nil {
 			slog.Warn("auto-charge: releasing the charge hold failed — the invoice waits for the stale-hold sweep",
@@ -2059,18 +2050,33 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 	if at != nil {
 		settleAt = *at
 	}
-	// Apply the customer's credit to a usage invoice, the one kind credit
-	// pays (ADR-088's 2026-12-09 amendment); an invoice the operator makes is
-	// paid in money. The kind never changes after the invoice is created, so
-	// reading it from this row, before the apply locks it, is safe.
+	// Collect the invoice by its kind, read from this row. The kind never
+	// changes after the invoice is created.
+	if inv.PaidFromCreditOnly() {
+		return e.collectFromCredit(ctx, inv, release, settleAt)
+	}
+	return e.collectInMoney(ctx, inv, hold, release, settleAt)
+}
+
+// collectFromCredit collects a usage invoice. Only credit pays it (ADR-088's
+// 2026-12-09 amendment): no card is charged for it.
+//   - It applies the customer's credit. If the apply fails, the invoice is
+//     left for the next run (domain.ErrLeftForNextRun); if the re-read after
+//     it fails, the error is returned.
+//   - Nothing left due: settleZeroDue marks it paid.
+//   - Something left: the customer is emailed the invoice once, and it stays
+//     queued, so a later visit applies the credit of their next purchase.
+//
+// It releases the hold on every path.
+func (e *Engine) collectFromCredit(ctx context.Context, inv domain.Invoice, release func(), settleAt time.Time) (int, []error) {
+	charged := 0
+	var errs []error
 	// ApplyToInvoiceAt is safe to re-run: it takes min(amount_due, current
 	// balance), so an invoice already applied or an empty balance applies
-	// nothing. If it fails, skip the invoice rather than charge the full
-	// amount: auto_charge_pending stays set and a later run retries.
-	if e.credits != nil && inv.PaidFromCreditOnly() && inv.AmountDueCents > 0 {
+	// nothing.
+	if e.credits != nil && inv.AmountDueCents > 0 {
 		if _, err := e.credits.ApplyToInvoiceAt(ctx, inv.TenantID, inv.CustomerID, inv.ID, inv.AmountDueCents, settleAt, inv.InvoiceNumber); err != nil {
-			// Nothing reached Stripe yet: release the hold so a later run
-			// can claim the invoice at once.
+			// Release the hold so a later run can claim the invoice at once.
 			release()
 			if nerr := e.chargeNotMadeFor(ctx, inv, "its credits could not be applied first", fmt.Errorf("apply credits: %w", err)); nerr != nil {
 				errs = append(errs, nerr)
@@ -2081,72 +2087,85 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 		refreshed, err := e.invoices.GetInvoice(ctx, inv.TenantID, inv.ID)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("refresh invoice %s after credit apply: %w", inv.ID, err))
-			release() // provably pre-Stripe
+			release()
 			return charged, errs
 		}
 		inv = refreshed
 	}
 	if inv.AmountDueCents <= 0 {
-		// Nothing owed: born $0, or fully covered by credits. Settle with
-		// no card charge (Stripe parity:
-		// zero-amount invoices are marked paid with no payment attempt).
-		// The claim admitted only a finalized, pending row, and MarkPaid
-		// re-checks status and tax_status under FOR UPDATE, so a draft
-		// can't be settled here. MarkPaid also clears the flag.
-		// No charge is sent either way, so the hold is released either way.
-		_, err := e.invoices.MarkPaid(ctx, inv.TenantID, inv.ID, "", settleAt)
-		release()
-		if err != nil {
-			errs = append(errs, fmt.Errorf("settle zero-due invoice %s: %w", inv.ID, err))
-			return charged, errs
-		}
-		charged++
-		slog.Info("auto-charge: nothing owed, marked paid", "invoice_id", inv.ID)
+		return e.settleZeroDue(ctx, inv, release, settleAt)
+	}
+	if inv.InvoiceEmailedAt == nil {
+		e.emailInvoiceOnce(ctx, inv)
+	}
+	release()
+	return charged, errs
+}
+
+// settleZeroDue marks a $0-due invoice paid at settleAt, with no charge: one
+// born at $0, or brought to $0 by credit or a credit note. Stripe does the
+// same with a zero-amount invoice. It releases the hold whether MarkPaid
+// succeeds or not.
+func (e *Engine) settleZeroDue(ctx context.Context, inv domain.Invoice, release func(), settleAt time.Time) (int, []error) {
+	charged := 0
+	var errs []error
+	// MarkPaid settles only a finalized row (it re-checks status and
+	// tax_status under FOR UPDATE), so a draft is never settled here. It also
+	// clears auto_charge_pending.
+	_, err := e.invoices.MarkPaid(ctx, inv.TenantID, inv.ID, "", settleAt)
+	release()
+	if err != nil {
+		errs = append(errs, fmt.Errorf("settle zero-due invoice %s: %w", inv.ID, err))
 		return charged, errs
 	}
+	charged++
+	slog.Info("auto-charge: nothing owed, marked paid", "invoice_id", inv.ID)
+	return charged, errs
+}
 
-	// A usage invoice is paid from the customer's credit only: no card is
-	// charged for it. It stays queued, so a later visit applies the credit
-	// of their next purchase, and they are emailed the invoice once.
-	if inv.PaidFromCreditOnly() {
-		if inv.InvoiceEmailedAt == nil {
-			e.emailInvoiceOnce(ctx, inv)
-		}
-		release()
-		return charged, errs
+// collectInMoney collects an invoice paid in money: an operator's invoice or
+// a top-up. In order:
+//   - nothing owed: settleZeroDue marks it paid;
+//   - the card or the Stripe connection cannot be read: the error, and no
+//     email;
+//   - no card, or no Stripe connected for the invoice's mode: the customer is
+//     emailed the invoice once, and it stays queued;
+//   - too little time left in the run to charge and save the result: left for
+//     the next run (domain.ErrLeftForNextRun);
+//   - otherwise: chargeCard charges the card.
+func (e *Engine) collectInMoney(ctx context.Context, inv domain.Invoice, hold domain.ChargeHold, release func(), settleAt time.Time) (int, []error) {
+	if inv.AmountDueCents <= 0 {
+		return e.settleZeroDue(ctx, inv, release, settleAt)
 	}
-
+	charged := 0
+	var errs []error
 	stripeCusID, stripePMID, err := e.paymentSetups.ResolveForCharge(ctx, inv.TenantID, inv.CustomerID)
 	if err != nil {
 		// A failed read (a database error, or a missing
 		// HARDCOUNT_ENCRYPTION_KEY that fails every customer decrypt) is not
-		// "no card": an error, so the sweep logs and counts it. No card
-		// resolves to ("", "", nil). Nothing was sent; the release below
-		// frees the hold and the invoice stays queued.
+		// "no card", which resolves to ("", "", nil): return the error, so the
+		// sweep counts it, send no email, and leave the invoice queued.
 		errs = append(errs, fmt.Errorf("resolve payment method for invoice %s: %w", inv.ID, err))
+		release()
+		return charged, errs
 	}
 	// Whether Stripe is connected for the invoice's mode (ADR-060
 	// amendment 2026-10-30), read before anything is sent or charged. A
 	// failed read is not "not connected": nothing is sent or charged, and
 	// the sweep counts the error; the invoice stays
 	// queued, so the next visit reads it again.
-	connected := false
-	if err == nil {
-		var rerr error
-		if connected, rerr = e.stripeConnected(ctx, inv.TenantID); rerr != nil {
-			errs = append(errs, fmt.Errorf("read the Stripe connection for invoice %s: %w", inv.ID, rerr))
-			release()
-			return charged, errs
-		}
+	connected, rerr := e.stripeConnected(ctx, inv.TenantID)
+	if rerr != nil {
+		errs = append(errs, fmt.Errorf("read the Stripe connection for invoice %s: %w", inv.ID, rerr))
+		release()
+		return charged, errs
 	}
-	if err != nil || stripePMID == "" || stripeCusID == "" || !connected {
+	if stripePMID == "" || stripeCusID == "" || !connected {
 		// No card, or no Stripe to charge one with: email the customer the
 		// invoice once. That includes a card saved before Stripe was
 		// disconnected: charging it fails as "Stripe not configured", and the
-		// sweep would skip it on every visit with no email. A failed resolve
-		// is not "no card", so it sends nothing; a later sweep reads the card
-		// again.
-		if err == nil && inv.InvoiceEmailedAt == nil {
+		// sweep would skip it on every visit with no email.
+		if inv.InvoiceEmailedAt == nil {
 			e.emailInvoiceOnce(ctx, inv)
 		}
 		// Nothing reached Stripe (no card to charge): release the charge
@@ -2157,7 +2176,6 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 		release()
 		return charged, errs
 	}
-
 	// Nothing is sent that the run has no time to hear of and save: the card
 	// would be charged and the invoice unknown until its webhook.
 	if end, ok := ctx.Deadline(); ok && time.Until(end) < chargeLimit+settleRoom {
@@ -2167,9 +2185,29 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 		}
 		return charged, errs
 	}
+	return e.chargeCard(ctx, inv, hold, stripeCusID, stripePMID)
+}
+
+// chargeCard charges inv to the customer's saved card (ChargeInvoice) and
+// handles the outcome. It gets no release: once ChargeInvoice is called, the
+// charger owns the hold. Until ChargeInvoice returns, ctx carries one instant
+// for every write about this invoice; after it, AtArrival re-dates what this
+// function writes. What each outcome returns:
+//   - below Stripe's minimum charge: no error; the charger left the invoice
+//     to the operator;
+//   - a card refusal, with a decline_code or without: no error (ChargeInvoice
+//     stamped payment_status='failed', sent payment.failed and emailed the
+//     customer); any other refusal by Stripe (a wrong parameter): the error;
+//   - a transient answer: left for the next run (domain.ErrLeftForNextRun);
+//   - Unknown (5xx, network drop, timeout) and non-Stripe errors (config,
+//     infrastructure): the error. After Unknown, the reconciler follows up
+//     on the PaymentIntent.
+func (e *Engine) chargeCard(ctx context.Context, inv domain.Invoice, hold domain.ChargeHold, stripeCusID, stripePMID string) (int, []error) {
+	charged := 0
+	var errs []error
 
 	chargeCtx, cancel := context.WithTimeout(ctx, chargeLimit)
-	_, err = e.charger.ChargeInvoice(chargeCtx, inv.TenantID, inv, hold, stripeCusID, stripePMID)
+	_, err := e.charger.ChargeInvoice(chargeCtx, inv.TenantID, inv, hold, stripeCusID, stripePMID)
 	cancel()
 	ctx = clock.AtArrival(ctx, e.clock) // Stripe's answer is in: see the doc comment
 	if err != nil {

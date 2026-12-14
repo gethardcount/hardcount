@@ -135,6 +135,9 @@ func TestCollectInvoice(t *testing.T) {
 		if !autoChargePending(t, invoices, inv.ID) {
 			t.Error("must stay queued for the sweep")
 		}
+		if invoices.holdSet(inv.ID) {
+			t.Error("the charge hold must be released")
+		}
 	})
 
 	t.Run("reload fails → nothing charged, stays queued for the sweep", func(t *testing.T) {
