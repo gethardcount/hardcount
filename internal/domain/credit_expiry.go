@@ -7,18 +7,20 @@ import (
 )
 
 // creditDrawAsOfIssueReasons are the billing reasons of the invoices that test
-// credit grant expiry at their issued_at: the close of a period
-// (subscription_cycle), whose issued_at is the period end and stays through
-// a later finalize.
-var creditDrawAsOfIssueReasons = []InvoiceBillingReason{BillingReasonSubscriptionCycle}
+// credit grant expiry at their issued_at, the end of the usage they bill:
+//   - the close of a period (subscription_cycle), issued at the period end;
+//   - a cancel's final invoice (subscription_cancel), issued at the cancel.
+//
+// issued_at stays through a later finalize or collect.
+var creditDrawAsOfIssueReasons = []InvoiceBillingReason{BillingReasonSubscriptionCycle, BillingReasonSubscriptionCancel}
 
 // DrawsCreditAsOfIssue reports whether an invoice with this billing reason
 // tests credit grant expiry at its issued_at, however late it is collected
 // (ADR-071 §2). Every other invoice tests expiry at the instant it is
 // collected.
 //
-// A grant that was live when the period ended pays that period's invoice:
-// Hardcount draws it when the period ends at or before expires_at. Stripe's
+// A grant that was live when the usage ended pays its invoice: Hardcount
+// draws it when the period ends, or the plan ends, at or before expires_at. Stripe's
 // eligibility list says "before" ("The invoice's period_end occurs before the
 // credit grant's expires_at time"). Hardcount includes the boundary for two
 // reasons. All of the period's usage happened before its end. And the
@@ -35,9 +37,9 @@ func DrawsCreditAsOfIssue(reason InvoiceBillingReason) bool {
 //
 //   - (i) An active subscription of the grant's customer is due
 //     at or before the grant expires. Its close draws on the grant.
-//   - (ii) A period invoice of the customer, issued at or before the grant
-//     expires, is a draft or is queued for collection. Its
-//     collection draws on the grant (DrawsCreditAsOfIssue).
+//   - (ii) A period invoice or a cancel's final invoice of the customer,
+//     issued at or before the grant expires, is a draft or is queued for
+//     collection. Its collection draws on the grant (DrawsCreditAsOfIssue).
 //
 // Both cases compare with `<=`, because a block is live at t when
 // t <= expires_at, which is the rule the drain uses. With `<`, a sweep that
@@ -111,8 +113,8 @@ func CreditDrawPendingInvoiceSQL(g string) string {
 // still to draw on credit of the customer, given as SQL expressions: each
 // usage invoice that is a draft or queued for collection. Only credit pays a
 // usage invoice (Invoice.PaidFromCreditOnly), so the gate and the live balance
-// count every one, a cancel's included. The expiry hold (case (ii) of
-// CreditDrawOwedSQL) keeps to the period invoices that draw as of issue.
+// count every one. The expiry hold (case (ii) of CreditDrawOwedSQL) keeps to
+// the invoices that draw as of issue: a period close's and a cancel's.
 func CustomerDrawsPendingSQL(tenantID, customerID string) string {
 	return `(SELECT ` + tenantID + ` AS tenant_id, ` + customerID + ` AS customer_id) g
 		   JOIN invoices i ON i.tenant_id = g.tenant_id AND i.customer_id = g.customer_id
