@@ -68,7 +68,7 @@ type PreviewResult struct {
 // previewCycle estimates the invoice the period close will issue for sub's
 // current period: the estimate the subscription page and create_preview
 // with no period show. It builds the lines as the close does: usage over the
-// close's per-meter windows (readPeriod).
+// close's window (readPeriod).
 func (e *Engine) previewCycle(ctx context.Context, sub domain.Subscription) (PreviewResult, error) {
 	periodStart := *sub.CurrentBillingPeriodStart
 	periodEnd := *sub.CurrentBillingPeriodEnd

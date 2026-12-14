@@ -52,8 +52,10 @@ func (e *Engine) coverage(ctx context.Context, sub domain.Subscription) (domain.
 // periodRead is what rating a subscription's usage over a window needs:
 //   - src reads the plan's prices, once per pin;
 //   - pin is the plan's pin: the instant its prices are read at;
-//   - meters are the meters the plan prices at its pin, in id order;
-//   - windows are the subscription's window for each of them.
+//   - meters are the meters the plan prices over the window, in id order:
+//     those priced at the pin and those a from_now version after it adds
+//     (PricesFromPin.Meters);
+//   - windows are the subscription's one window, given to each meter.
 type periodRead struct {
 	src     *planPrices
 	pin     Pin

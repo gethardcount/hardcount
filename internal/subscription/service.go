@@ -48,9 +48,9 @@ type BillWriter func(ctx context.Context, tx *sql.Tx, locked domain.Subscription
 type Biller interface {
 	// PlanCancelBill prices a cancel's final invoice (ADR-056), with no
 	// transaction open: sub is the row the cancel read, priced as canceled
-	// at at. The tax call (a network call for a Stripe Tax tenant) runs
-	// here, so no lock waits on it. The writer it returns numbers and
-	// inserts the final invoice. It refuses (InvalidState, code
+	// at at. Its reads of usage and prices run here, so no lock waits on
+	// them; the final invoice carries no tax. The writer it returns numbers
+	// and inserts the final invoice. It refuses (InvalidState, code
 	// unbilled_period) a cancel at or after current_period_end: that period
 	// ended unbilled, and no billing run bills a canceled subscription.
 	PlanCancelBill(ctx context.Context, sub domain.Subscription, at time.Time) (BillWriter, error)
@@ -67,7 +67,7 @@ type Biller interface {
 // several ended periods, and the billing-failure record. It is the billing
 // step of:
 //   - the operator's retry-billing action (ADR-119);
-//   - closeEndedPeriods, which every subscription write runs first.
+//   - closeEndedPeriods, which a plan's end or move runs first (prepareEnd).
 //
 // It is its own one-method interface, not a method on Biller, so the fakes of
 // Biller do not all grow. Implemented by *billing.Engine. It waits for no
@@ -322,7 +322,7 @@ func cancelActorLabel(ctx context.Context) string {
 // still describes the ended period, and the cancel's final invoice, which
 // bills only inside the current period, would refuse it (unbilled_period).
 //
-// The close is the billing run's own attempt (DueBiller.BillDue): a
+// The close is the billing run's own attempt (DueBiller.BillDueNow): a
 // compare-and-set on the PeriodSnapshot, catch-up over several periods and
 // the failure record (ADR-119). Its error is logged here, not returned. The
 // engine has already logged and saved it, and the caller learns the outcome
@@ -430,8 +430,9 @@ func (w *cancelWrites) write(ctx context.Context, s *Service, tx *sql.Tx, plan p
 }
 
 // afterCommit runs the bill's after-commit step, then collects the final
-// invoice: Stripe calls never run inside a database transaction. The
-// invoice committed with the cancel.
+// invoice from credit, after the transaction: the collect takes the
+// invoice's own hold and writes in its own transactions. The invoice
+// committed with the cancel.
 func (w *cancelWrites) afterCommit(ctx context.Context, s *Service, canceled domain.Subscription) {
 	if w.afterBill != nil {
 		w.afterBill()

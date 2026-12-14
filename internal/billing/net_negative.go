@@ -14,8 +14,7 @@ import (
 
 // Usage below zero: a usage bucket (the usage one price of a meter took over
 // one window) whose total is below zero counts as 0, and the rest of the
-// invoice is built. So one such bucket never stops the whole invoice, base
-// fee included.
+// invoice is built. So one such bucket never stops the whole invoice.
 //
 // Ingest accepts negative quantities as usage corrections, so corrections
 // larger than a window's usage put its bucket below zero. A negative
@@ -43,9 +42,11 @@ import (
 // than the window's usage usually means an earlier invoice billed the usage
 // it corrects, so that invoice may need a credit note.
 //
-// The rule applies to each bucket in each window: a meter whose buckets or
-// windows have different signs bills its positive ones in full. A window is
-// not always the billing period, and the row names each meter's window:
+// The rule applies to each bucket, after takeNegatives has moved a price's
+// corrections between the parts a from_now version split its window into: a
+// meter whose buckets have different signs bills its positive ones in full.
+// A window is not always the billing period, and the row names the meter's
+// window:
 //   - a cancel prices usage up to the cancel;
 //   - a subscription's first window starts when its plan started (00:00 of
 //     the first day on a row an earlier release wrote);

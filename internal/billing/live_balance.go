@@ -47,7 +47,7 @@ func (e *Engine) SetLiveBalanceReaders(credits CreditBalanceReader, subs ActiveS
 //
 // Unbilled usage is what the period close would bill for usage if the
 // customer's active subscription closed now: over its current period, with
-// the per-meter windows and prices the close uses (unbilledUsageCents). It
+// the window and prices the close uses (unbilledUsageCents). It
 // lives in the engine because the figure is right only while it prices
 // usage the way the close does.
 //

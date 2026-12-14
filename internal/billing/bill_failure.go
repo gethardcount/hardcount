@@ -182,7 +182,7 @@ type billFailureOutcome struct {
 type billProgress struct {
 	// seen is the row read at the top of billSubscription's latest loop pass:
 	// the row the failing step planned from. Until the first read it is the
-	// row attemptSub was given: a row from the run's page, or the row BillDue
+	// row attemptSub was given: a row from the run's page, or the row BillDueNow
 	// read.
 	seen domain.Subscription
 	// invoiced is how many invoices the call has generated so far.
@@ -283,7 +283,7 @@ func (e *Engine) reportBillFailure(ctx context.Context, seen domain.Subscription
 // attemptSub bills sub's due periods and, when the attempt fails, saves the
 // failure against the row the failing step planned from. It is the one
 // caller of billSubscription: the scheduler run and POST /v1/billing/run
-// (drainDue), and BillDue, all come through it. Invoices written by other
+// (drainDue), and BillDueNow, all come through it. Invoices written by other
 // paths, such as a cancel's final invoice, do not, and save no failure.
 //
 // billSubscription keeps billProgress current with the row it last read and
@@ -345,7 +345,7 @@ func (e *Engine) attemptSub(ctx context.Context, sub domain.Subscription, grace,
 //
 // No invoice grace (ADR-120): the operator is acting on this subscription
 // now, so its ended period is closed now. subscription.Service calls it too,
-// before an operator's write to the subscription, such as an immediate cancel.
+// before an operator's write to the subscription, such as a plan's end.
 func (e *Engine) BillDueNow(ctx context.Context, tenantID, subscriptionID string) (int, error) {
 	logArgs := []any{"run", "operator_retry"}
 	sub, err := e.subs.Get(ctx, tenantID, subscriptionID)

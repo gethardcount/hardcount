@@ -647,11 +647,9 @@ func (e *Engine) untaxedUsage(ctx context.Context, tenantID string, lineItems []
 // errStillDue is the failure drainDue reports for a subscription it billed
 // without error in this run that came back due on a later page.
 // billSubscription returns cleanly while the sub is still due only when a
-// concurrent change raced it:
-//   - another writer (a period close or a cancel) committed its period first,
-//     or a from_now price write on its plan committed, twice in a row
-//     (errPeriodMoved);
-//   - a cancel was rescheduled while it fired.
+// concurrent change raced it twice in a row (errPeriodMoved): another writer
+// (a period close or a cancel) committed its period first, or a from_now
+// price write on its plan committed.
 //
 // The drain does not bill a sub twice in one run, so it reports the sub. It is
 // saved as a failure that counts toward the sub's attempts (ADR-119), so the
@@ -893,7 +891,7 @@ func (e *Engine) runCycle(ctx context.Context, batchSize int, onPage func(), lim
 // the period — without it the period loop would spin forever.
 //
 // 10000 covers any realistic catch-up after downtime: 833 years of
-// monthly billing, 27 years of daily.
+// monthly billing.
 const maxPeriodsPerSubPerCall = 10000
 
 // billSubscription bills sub's ended periods, one billOnePeriod call per
@@ -988,8 +986,8 @@ func (e *Engine) billNextPeriod(ctx context.Context, sub domain.Subscription, gr
 	}
 
 	// No-progress guard: the pass before returned cleanly and did not advance
-	// the period end, as billOnePeriod does for a subscription it skips (not
-	// active, or similar). The next one would do the same forever, so stop here
+	// the period end, as billOnePeriod does for a subscription it skips (one
+	// that is not active). The next one would do the same forever, so stop here
 	// instead of looping until the per-sub cap.
 	if closed != nil && (sub.CurrentBillingPeriodEnd == nil || !sub.CurrentBillingPeriodEnd.After(*closed)) {
 		return periodPass{done: true}, nil
@@ -1294,8 +1292,8 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	// queued for later credit: no card is charged for a period invoice
 	// (PaidFromCreditOnly). The finalize write already queued the invoice for
 	// the auto-charge sweep (RetryPendingCharges), so a crash here leaves it
-	// to the next sweep. Credits apply at now, the period's boundary: the
-	// credits valid then are the ones used.
+	// to the next sweep. Credits apply as of now, the period's end: a grant
+	// that expired before it is not drawn; credit bought after it is.
 	e.CollectInvoice(ctx, sub.TenantID, inv.ID, &now)
 
 	slog.Info("invoice generated",
@@ -1331,14 +1329,14 @@ func (e *Engine) CollectFinalInvoice(ctx context.Context, sub domain.Subscriptio
 // current_period_end: that period ended unbilled, and no billing run bills a
 // canceled subscription.
 //
-// The writer it returns (writeFinalOnCancel) writes the planned bill on the
+// The writer it returns (writeFinalOnCancel) writes the priced bill on the
 // caller's transaction, after the caller's compare-and-set has proved the
-// period and its own checks have proved the plan. An invoice takes the
-// tenant's invoice-number sequence row first (writeUsageInvoiceTx).
+// period. It proves the plan's from_now versions unchanged
+// (proveFromNowTx), then takes the tenant's invoice-number sequence row and
+// writes the invoice (writeUsageInvoiceTx). With a subtotal of zero or less
+// it writes no invoice, only the usage-below-zero row, and inv is empty.
 //
-// Nothing it does calls a provider or reads outside tx. It takes no
-// credit-note lock, so it never waits for a credit note while it holds the
-// sequence row locked. inv is empty when there is nothing to bill.
+// The writer calls no provider and reads nothing outside tx.
 //
 // The write applies no credits. After commit the caller runs afterCommit,
 // then CollectFinalInvoice, which collects the invoice. afterCommit
@@ -1380,13 +1378,12 @@ func startFinalOnCancelSpan(ctx context.Context, name string, sub domain.Subscri
 	)
 }
 
-// cancelUsageSuffix ends each usage line of a final invoice: an immediate
-// cancel ended its window early.
+// cancelUsageSuffix ends each usage line of a final invoice: the plan's end
+// or move ended its window early.
 const cancelUsageSuffix = " - canceled mid-period"
 
-// buildCancelLineItems computes the usage line items and subtotal of an
-// immediate cancel's final invoice, over the partial period
-// [periodStart, canceledAt].
+// buildCancelLineItems computes the usage line items and subtotal of a
+// cancel's final invoice, over the partial period [periodStart, canceledAt).
 //
 // It is the cancel's counterpart of buildLineItems, with the same read
 // (readPeriod) and prices; priceFinalOnCancel does the rest of the invoice.

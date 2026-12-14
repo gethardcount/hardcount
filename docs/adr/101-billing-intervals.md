@@ -5,6 +5,8 @@ Status: Accepted (owner decision; phased — see Rollout; amended 2026-11-29; am
 
 ## Summary
 
+**Amended:** a subscription now holds one plan, not items, and its rows are read as one coverage ([2026-11-30](#amendment-2026-11-30-intervals-are-kept-per-subscription), [2026-12-14 (later)](#amendment-2026-12-14-later-the-rows-are-read-as-one-coverage)). The rest is kept as the record of what was decided.
+
 Each subscription item's billable date ranges are stored in a `billing_intervals` table, written in the same transaction as the item change that opens or closes them. Billing a period, a cancel or a usage window intersects those ranges with the period, instead of re-reading the `subscription_item_changes` log and applying day rules at billing time. Reading the log that way had caused a run of proration bugs (wrong charges for part of a period), and deciding each range once, when the change is written, removes that class. Database constraints refuse overlapping or duplicate open ranges, and a live item with no range makes its subscription's billing fail with an error instead of billing zero. Status: active; fully rolled out on 2026-07-28, when the old log reader and the `HARDCOUNT_BILLING_INTERVALS_READER` switch were deleted.
 
 ## Context
@@ -270,9 +272,11 @@ Only a create and a cancel write a subscription's rows: the create opens the
 first, the cancel ends it. A plan change ends the subscription and creates
 another. So the reader no longer builds stretches. It reads a
 subscription's rows as one coverage (`domain.Coverage`): from the earliest
-start of a row that is not empty to the latest end, open while a row is
-open. Its plan, `plan_id`, bills all of it. A window is the coverage cut to
-the window (`billing.WindowOf`), and every meter the plan prices shares it.
+start of a row that is not empty to the latest end of one, open while a row
+is open. A row is empty when it ends where it starts, as a cancel at the
+row's start or migration 00311 leaves it; it bills nothing. The
+subscription's plan, `plan_id`, bills all of the coverage. A window is the
+coverage cut to the window (`billing.WindowOf`), and every meter the plan prices shares it.
 
 Rows an earlier release wrote are read the same way. Migration 00312 stops
 the upgrade while an earlier release's split lies in time not invoiced yet,
