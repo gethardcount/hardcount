@@ -156,7 +156,7 @@ func TestFinalize_RefusesWhenALineWasAddedDuringIt(t *testing.T) {
 }
 
 // The store's own check, with the line ids Finalize passes.
-func TestFinalizeWithDates_RefusesAnUnreadLine(t *testing.T) {
+func TestFinalize_RefusesAnUnreadLine(t *testing.T) {
 	r := newSnapRig(t, "Finalize Race Store Corp")
 	d := r.manualDraft(t, "RACE-FWD-1", raceLine("Setup", 5000))
 	lines, err := r.store.ListLineItems(r.ctx, r.tenantID, d.ID)
@@ -170,10 +170,10 @@ func TestFinalizeWithDates_RefusesAnUnreadLine(t *testing.T) {
 	}
 	issued, due := lines[0].CreatedAt, lines[0].CreatedAt.AddDate(0, 0, 30)
 
-	_, err = r.store.FinalizeWithDates(r.ctx, r.tenantID, d.ID, issued, due, read, nil)
+	_, err = r.store.Finalize(r.ctx, r.tenantID, d.ID, &OperatorFinalize{IssuedAt: issued, DueAt: due, TaxedLineIDs: read}, nil)
 	wantLinesChanged(t, err, "finalize with an unread line")
 
-	inv, err := r.store.FinalizeWithDates(r.ctx, r.tenantID, d.ID, issued, due, append(read, added.ID), nil)
+	inv, err := r.store.Finalize(r.ctx, r.tenantID, d.ID, &OperatorFinalize{IssuedAt: issued, DueAt: due, TaxedLineIDs: append(read, added.ID)}, nil)
 	if err != nil {
 		t.Fatalf("finalize with every line: %v", err)
 	}

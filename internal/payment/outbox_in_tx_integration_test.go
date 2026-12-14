@@ -343,7 +343,7 @@ func TestPaymentEvents_SavedWithTheirChange(t *testing.T) {
 	t.Run("a payment on a voided invoice", func(t *testing.T) {
 		r := newPEVRig(t, db, "pev-voided")
 		inv := r.newInvoice(t, "INV-VOIDED")
-		if _, err := r.invoices.UpdateStatusWithReversalPrior(r.ctx, r.tenantID, inv.ID, domain.InvoiceVoided, nil); err != nil {
+		if _, err := r.invoices.Void(r.ctx, r.tenantID, inv.ID, nil, nil); err != nil {
 			t.Fatalf("void: %v", err)
 		}
 		voided := r.get(t, inv.ID)

@@ -341,7 +341,7 @@ func TestInvoiceAddLineItem_AuditsAndSharesFate(t *testing.T) {
 	t.Run("rejected add (non-draft invoice) emits nothing", func(t *testing.T) {
 		tenantID := testutil.CreateTestTenant(t, db, "Invoice AddLine Rejected")
 		inv := seedDraft(t, tenantID, "rejected")
-		if _, err := store.UpdateStatusWithReversalPrior(ctx, tenantID, inv.ID, domain.InvoiceFinalized, nil); err != nil {
+		if _, err := store.Finalize(ctx, tenantID, inv.ID, nil, nil); err != nil {
 			t.Fatalf("finalize seed invoice: %v", err)
 		}
 		svc := newAuditedInvoiceService(t, db, logger, "INV-UNUSED")

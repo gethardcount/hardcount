@@ -12,14 +12,14 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// TestUpdateStatusWithReversalPrior_Success_CommitsVoidAndCreditGrant proves
+// TestVoid_Success_CommitsVoidAndCreditGrant proves
 // the cross-store coordinator tx actually COMMITS: a reversal grant appended on
 // the invoice store's tx (the credit store's AppendEntryTx, the same call
 // ReverseForInvoiceTx makes) lands in customer_credit_ledger together with the
 // voided status — neither half is silently rolled back or RLS-blocked. The
 // rollback half (a closure error undoes the void) is pinned by the intx_audit
 // subtest "closure failure rolls the void back and writes no audit row".
-func TestUpdateStatusWithReversalPrior_Success_CommitsVoidAndCreditGrant(t *testing.T) {
+func TestVoid_Success_CommitsVoidAndCreditGrant(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 	store := invoice.NewPostgresStore(db)
@@ -33,7 +33,7 @@ func TestUpdateStatusWithReversalPrior_Success_CommitsVoidAndCreditGrant(t *test
 	}
 	custID := seeded.CustomerID
 
-	voided, err := store.UpdateStatusWithReversalPrior(ctx, tenantID, invID, domain.InvoiceVoided, func(tx *sql.Tx, _ domain.Invoice) error {
+	voided, err := store.Void(ctx, tenantID, invID, nil, func(tx *sql.Tx, _ domain.Invoice) error {
 		_, e := creditStore.AppendEntryTx(ctx, tx, tenantID, domain.CreditLedgerEntry{
 			Currency:                "USD",
 			CustomerID:              custID,
@@ -46,7 +46,7 @@ func TestUpdateStatusWithReversalPrior_Success_CommitsVoidAndCreditGrant(t *test
 		return e
 	})
 	if err != nil {
-		t.Fatalf("UpdateStatusWithReversalPrior: %v", err)
+		t.Fatalf("Void: %v", err)
 	}
 	if voided.Status != domain.InvoiceVoided {
 		t.Fatalf("returned status=%q, want voided", voided.Status)

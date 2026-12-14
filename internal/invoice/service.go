@@ -243,9 +243,8 @@ func (s *Service) SetCollectionStopper(p PaymentCanceler) { s.collectionStopper 
 // audit row regardless of which path triggered the transition.
 type AuditLogger interface {
 	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
-	// LogInTx is the ADR-090 in-tx emission: Void uses it inside
-	// UpdateStatusWithReversalPrior so the status flip, the credit reversal
-	// and the audit row share one fate.
+	// LogInTx writes the audit row on tx (ADR-090), so it commits with the
+	// change it records or not at all.
 	LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
 }
 
@@ -707,11 +706,11 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 	if err := s.requireSubscription(ctx, tenantID, input.CustomerID, input.SubscriptionID); err != nil {
 		return domain.Invoice{}, err
 	}
-	// SubscriptionID is OPTIONAL: cycle invoices carry a subscription, one-off
-	// invoices (operator composer, ad-hoc charges) do not. The DB column is
-	// nullable as of migration 0060; the cycle-idempotency partial unique
-	// index ignores NULLs so two one-off invoices can coexist for the same
-	// (customer, period) without colliding.
+	// SubscriptionID is optional: an invoice made here may name one of the
+	// customer's subscriptions (requireSubscription, above) or none. Billing's
+	// own invoices are not made here. No invoice made here meets
+	// idx_invoices_billing_period_dedup: the index leaves out billing_reason
+	// 'manual', and a top-up names no subscription.
 
 	// Uppercase ISO-4217 — the canonical case across the system: the tenant
 	// default currency is "USD" (tenant.DefaultSettings) and the analytics
@@ -789,9 +788,8 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 		}
 		items = append(items, li)
 	}
-	// One-off invoices that omit a billing window default to "now → now" so
-	// the NOT NULL period columns get sane values. Cycle invoices always
-	// pass an explicit window from the engine.
+	// An invoice that omits its billing window gets "now → now", so the NOT
+	// NULL period columns have values.
 	periodStart := input.BillingPeriodStart
 	periodEnd := input.BillingPeriodEnd
 	if periodStart.IsZero() {
@@ -1483,9 +1481,7 @@ func (s *Service) Finalize(ctx context.Context, tenantID, id string) (domain.Inv
 	if err != nil {
 		return domain.Invoice{}, err
 	}
-	if inv.UnpaidTopup() {
-		return domain.Invoice{}, errTopupFinalize()
-	}
+	// The store refuses an unpaid top-up, which is a draft too.
 	if inv.Status != domain.InvoiceDraft {
 		return domain.Invoice{}, errs.InvalidState(fmt.Sprintf("can only finalize draft invoices, current status: %s", inv.Status))
 	}
@@ -1531,22 +1527,19 @@ func (s *Service) Finalize(ctx context.Context, tenantID, id string) (domain.Inv
 		}
 		inv = taxed
 	}
-	// Anchor issue + due dates to the finalize moment for operator-composed
-	// (manual) invoices, mirroring Stripe's finalized_at: a manual draft is
-	// "issued" when the operator finalizes it, possibly long after
-	// draft-create, and Net terms run from issuance: the finalize's instant,
-	// bound on ctx. Net term is the value the draft was created with. A
-	// cycle draft keeps the dates the engine built it with (the
-	// FinalizeDraft branch).
-	onFinalized := s.finalizeHook(ctx, tenantID)
-	var finalized domain.Invoice
+	// Date an operator's draft from now, as Stripe's finalized_at does: issued
+	// at the finalize's instant (bound on ctx), due its Net terms later. A
+	// usage draft passes op nil and keeps its dates.
+	var op *OperatorFinalize
 	if isOperatorComposed(inv) {
 		issuedAt := s.clock.Now(ctx)
-		dueAt := domain.AddDaysIn(issuedAt, inv.NetPaymentTermDays, dueLoc)
-		finalized, err = s.store.FinalizeWithDates(ctx, tenantID, id, issuedAt, dueAt, taxedLineIDs, onFinalized)
-	} else {
-		finalized, err = s.store.FinalizeDraft(ctx, tenantID, id, onFinalized)
+		op = &OperatorFinalize{
+			IssuedAt:     issuedAt,
+			DueAt:        domain.AddDaysIn(issuedAt, inv.NetPaymentTermDays, dueLoc),
+			TaxedLineIDs: taxedLineIDs,
+		}
 	}
+	finalized, err := s.store.Finalize(ctx, tenantID, id, op, s.finalizeHook(ctx, tenantID))
 	if err != nil {
 		return domain.Invoice{}, err
 	}
@@ -1776,7 +1769,7 @@ func (s *Service) Void(ctx context.Context, tenantID, id string) (domain.Invoice
 	// The refusal above ran on a copy read before the row lock; a charge can
 	// claim the invoice between that read and this write (#975), so it runs
 	// again on the locked row, with the charge hold.
-	voided, err := s.store.UpdateStatusWithReversalPrior(ctx, tenantID, id, domain.InvoiceVoided, func(tx *sql.Tx, locked domain.Invoice) error {
+	voided, err := s.store.Void(ctx, tenantID, id, nil, func(tx *sql.Tx, locked domain.Invoice) error {
 		if err := voidRefusal(locked); err != nil {
 			return err
 		}
@@ -1891,8 +1884,8 @@ func (s *Service) voidEffectsTx(ctx context.Context, tx *sql.Tx, tenantID string
 // transaction commits.
 //
 // invoice.voided is not one of these legs: the void's own transaction
-// queued it, with the row the void committed (the store's
-// statusChangedTx), so it commits with the void. In order:
+// queued it, with the row the void committed (the store's Void), so it
+// commits with the void. In order:
 //  1. Stop collection at Stripe: expire the invoice's live Checkout
 //     sessions, then cancel its PaymentIntent. Money first.
 //  2. Reverse the upstream tax. It stamps tax_reversed_at, which the event

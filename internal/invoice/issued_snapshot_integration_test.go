@@ -273,8 +273,8 @@ func TestIssuedInvoice_ReverseChargeLegendUsesSnapshot(t *testing.T) {
 // Go path → SQL site:
 //   - cycle close, operator create: CreateWithLineItems(Audited) → createWithLineItemsInTx
 //   - final-on-cancel: CreateWithLineItemsTx → createWithLineItemsInTx
-//   - engine draft finalize (tax-deferred cycle draft): Service.Finalize → FinalizeDraft → updateStatusInTx
-//   - operator-composed finalize: Service.Finalize → FinalizeWithDates
+//   - usage draft (left from a release before v0.13.0): Service.Finalize → Finalize, op nil
+//   - operator-composed finalize: Service.Finalize → Finalize (op set)
 //
 // The billing engine's own entry points are covered end-to-end in
 // internal/billing/issued_snapshot_integration_test.go.
@@ -304,7 +304,7 @@ func TestIssuedInvoice_EveryFinalizeWriterStamps(t *testing.T) {
 			}
 			return id
 		}},
-		{"engine draft: Service.Finalize → FinalizeDraft", func(t *testing.T, r *snapRig) string {
+		{"usage draft: Service.Finalize → Finalize", func(t *testing.T, r *snapRig) string {
 			d, err := r.store.CreateWithLineItems(r.ctx, r.tenantID, r.protoInvoice("SNAP-W-5", domain.InvoiceDraft, domain.BillingReasonSubscriptionCycle), nil)
 			if err != nil {
 				t.Fatalf("create draft: %v", err)
@@ -314,7 +314,7 @@ func TestIssuedInvoice_EveryFinalizeWriterStamps(t *testing.T) {
 			}
 			return d.ID
 		}},
-		{"operator draft: Service.Finalize → FinalizeWithDates", func(t *testing.T, r *snapRig) string {
+		{"operator draft: Service.Finalize → Finalize with op", func(t *testing.T, r *snapRig) string {
 			d, err := r.svc.Create(r.ctx, r.tenantID, CreateInput{CustomerID: r.custID})
 			if err != nil {
 				t.Fatalf("create manual draft: %v", err)
@@ -437,7 +437,7 @@ func TestIssuedInvoice_LaterTransitionsKeepIssueCopy(t *testing.T) {
 		move func(t *testing.T, r *snapRig, id string) (domain.Invoice, error)
 	}{
 		{"void", func(t *testing.T, r *snapRig, id string) (domain.Invoice, error) {
-			return r.store.UpdateStatusWithReversalPrior(r.ctx, r.tenantID, id, domain.InvoiceVoided, nil)
+			return r.store.Void(r.ctx, r.tenantID, id, nil, nil)
 		}},
 		{"mark paid", func(t *testing.T, r *snapRig, id string) (domain.Invoice, error) {
 			return r.store.MarkPaid(r.ctx, r.tenantID, id, "", time.Now().UTC())

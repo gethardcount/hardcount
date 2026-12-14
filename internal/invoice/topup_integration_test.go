@@ -109,9 +109,9 @@ func TestTopup_DatabaseKeepsItsTaxOk(t *testing.T) {
 	}
 }
 
-// Only a top-up's payment issues it. The store's two finalize paths refuse
-// it, and so does the tax retry, which would rewrite the tax its payment
-// charges.
+// Only a top-up's payment issues it. The store's Finalize refuses it, with
+// op or without, and so does the tax retry, which would rewrite the tax its
+// payment charges.
 func TestTopup_OnlyItsPaymentIssuesIt(t *testing.T) {
 	h := newTopupHarness(t, "Topup Not Finalized")
 	draft := h.topup(t)
@@ -123,12 +123,12 @@ func TestTopup_OnlyItsPaymentIssuesIt(t *testing.T) {
 	lineIDs := []string{lines[0].ID}
 	now := time.Now()
 	for name, finalize := range map[string]func() error{
-		"FinalizeDraft": func() error {
-			_, err := h.store.FinalizeDraft(h.ctx, h.tenantID, draft.ID, nil)
+		"op nil": func() error {
+			_, err := h.store.Finalize(h.ctx, h.tenantID, draft.ID, nil, nil)
 			return err
 		},
-		"FinalizeWithDates": func() error {
-			_, err := h.store.FinalizeWithDates(h.ctx, h.tenantID, draft.ID, now, now, lineIDs, nil)
+		"with op": func() error {
+			_, err := h.store.Finalize(h.ctx, h.tenantID, draft.ID, &invoice.OperatorFinalize{IssuedAt: now, DueAt: now, TaxedLineIDs: lineIDs}, nil)
 			return err
 		},
 	} {
