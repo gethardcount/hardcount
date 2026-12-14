@@ -90,29 +90,6 @@ export function isOlderThan(iso: string, thresholdMs: number, now: EffectiveNow)
   return now - t > thresholdMs
 }
 
-// cycleProgress reports "Day N of M · P%" for a billing period, measured
-// against the anchor. day is the ordinal day the anchor falls on: the first
-// day is Day 1, clamped to 1..totalDays. pct is the share of the period's time
-// that has passed, clamped to 0..100, so the bar grows through each day and
-// reaches 100% only at the period's end.
-//
-// A period runs between midnights in the billing time zone, so a
-// daylight-saving change inside it makes one day 23 or 25 hours long. The
-// counts are in 24-hour days: totalDays rounds, so it stays right, and after
-// the change day is one off for the hour next to each midnight.
-export function cycleProgress(
-  start: string,
-  end: string,
-  now: EffectiveNow,
-): { day: number; totalDays: number; pct: number } {
-  const startMs = new Date(start).getTime()
-  const endMs = new Date(end).getTime()
-  const totalDays = Math.max(1, Math.round((endMs - startMs) / 86_400_000))
-  const day = Math.max(1, Math.min(totalDays, Math.floor((now - startMs) / 86_400_000) + 1))
-  const pct = endMs > startMs ? Math.max(0, Math.min(100, ((now - startMs) / (endMs - startMs)) * 100)) : 0
-  return { day, totalDays, pct }
-}
-
 // rollingWindow returns the {from, to} ISO bounds of a trailing N-day window
 // that INCLUDES the anchor — a "last 7/30/90d" usage query.
 //

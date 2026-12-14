@@ -26,7 +26,8 @@ import { api, amountsByCurrencyText, formatCents, formatRate, formatDate } from 
 import { compactAxisTick, utcBucketLabel } from '@/lib/chartLabels'
 import type { Customer, CustomerUsage, CustomerUsageMeter, CustomerUsagePrice, Subscription, Invoice, InvoicePreview } from '@/lib/api'
 import { cn } from '@/lib/utils'
-import { cycleProgress, rollingWindow, sinceMs, type EffectiveNow } from '@/lib/effectiveNow'
+import { rollingWindow, sinceMs, type EffectiveNow } from '@/lib/effectiveNow'
+import { cycleProgress } from '@/lib/dates'
 import { useNowFor, useNowResolver } from '@/hooks/useNow'
 import { fetchCustomerUsageOrNull, useCurrentCycleUsage, useLatestUsageAt } from '@/hooks/useCustomerUsageWindows'
 import { useCustomerSubscriptions } from '@/hooks/useCustomerCurrency'
@@ -216,7 +217,7 @@ function CycleProgress({ start, end, label, now }: { start: string; end: string;
         </span>
         {progress && (
           <span>
-            Day {progress.day} of {progress.totalDays} · {progress.pct.toFixed(0)}%
+            Day {progress.day} of {progress.totalDays} · {Math.floor(progress.pct)}%
           </span>
         )}
       </div>

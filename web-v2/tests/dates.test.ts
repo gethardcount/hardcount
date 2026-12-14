@@ -5,7 +5,8 @@
 // `npm test` (Vitest).
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
-import { startOfDayInTZ, endOfDayInTZ, startOfNextDayInTZ, creditExpiryLabel, isBeforeCivilToday, formatInvoiceDate, formatCivilDate, usageFilterEndYMD, civilDateFrom, addCalendarMonthInTZ } from '../src/lib/dates.ts'
+import { startOfDayInTZ, endOfDayInTZ, startOfNextDayInTZ, creditExpiryLabel, isBeforeCivilToday, formatInvoiceDate, formatCivilDate, usageFilterEndYMD, civilDateFrom, addCalendarMonthInTZ, cycleProgress } from '../src/lib/dates.ts'
+import type { EffectiveNow } from '../src/lib/effectiveNow.ts'
 import { setTenantTimezone } from '../src/lib/api.ts'
 
 test('startOfDayInTZ = 00:00 of the civil day in the given zone, as a UTC instant', () => {
@@ -187,4 +188,37 @@ test('isBeforeCivilToday refuses only earlier tenant days', () => {
   assert.equal(isBeforeCivilToday('2026-10-17', nowMs, 'America/New_York'), false, 'tomorrow is accepted')
   // East of UTC: 2026-10-16T20:00Z is Oct 17 01:30 in Kolkata, so Oct 16 is yesterday.
   assert.equal(isBeforeCivilToday('2026-10-16', Date.parse('2026-10-16T20:00:00Z'), 'Asia/Kolkata'), true)
+})
+
+const at = (iso: string) => Date.parse(iso) as EffectiveNow
+
+// The label is the date the anchor falls on, morning and afternoon alike, and
+// the bar is the time passed. Rounding the days passed read "Day 1" on the
+// second morning, and the bar moved in daily steps at midday.
+test('cycleProgress: the day is the date it is, and the bar is the time passed', () => {
+  const start = '2026-12-13T00:00:00.000Z'
+  const end = '2027-01-01T00:00:00.000Z'
+  const morning = cycleProgress(start, end, at('2026-12-14T06:47:00.000Z'), 'UTC')
+  assert.equal(morning?.day, 2)
+  assert.equal(morning?.totalDays, 19)
+  assert.equal(morning?.pct.toFixed(1), '6.8')
+  assert.equal(cycleProgress(start, end, at('2026-12-14T18:00:00.000Z'), 'UTC')?.day, 2)
+  assert.ok(cycleProgress(start, end, at('2026-12-31T23:00:00.000Z'), 'UTC')!.pct < 100)
+  const after = cycleProgress(start, end, at('2027-01-05T00:00:00.000Z'), 'UTC')
+  assert.equal(after?.day, 19)
+  assert.equal(after?.pct, 100)
+  assert.equal(cycleProgress('not a date', end, at('2026-12-14T06:47:00.000Z'), 'UTC'), undefined)
+})
+
+// The days are dates in the account zone. New York's 14 March 2027 is 23
+// hours long, and 00:30 on the 20th is already Day 20. After the account
+// moved from New York to Kolkata, a period runs from New York's midnight to
+// Kolkata's, and 00:30 in Kolkata on its second date is Day 2.
+test('cycleProgress counts the dates in the account zone', () => {
+  const ny = cycleProgress('2027-03-01T05:00:00.000Z', '2027-04-01T04:00:00.000Z', at('2027-03-20T04:30:00.000Z'), 'America/New_York')
+  assert.equal(ny?.day, 20)
+  assert.equal(ny?.totalDays, 31)
+  const moved = cycleProgress('2027-01-01T05:00:00.000Z', '2027-01-31T18:30:00.000Z', at('2027-01-01T19:00:00.000Z'), 'Asia/Kolkata')
+  assert.equal(moved?.day, 2)
+  assert.equal(moved?.totalDays, 31)
 })

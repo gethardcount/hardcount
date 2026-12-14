@@ -180,14 +180,42 @@ export function isBeforeCivilToday(yyyymmdd: string, nowMs: number, timezone: st
 // hour: due Oct 16 20:16 would read "Due in 1d" on the morning of Oct 16 and
 // "Due today" until 20:16 the next day. NaN for an unparseable iso.
 export function calendarDaysUntil(iso: string, now: EffectiveNow, timezone?: string): number {
-  const t = new Date(iso)
-  if (Number.isNaN(t.getTime())) return NaN
+  const t = new Date(iso).getTime()
+  if (Number.isNaN(t)) return NaN
   const tz = timezone || tenantTZ()
-  const dayNumber = (d: Date) => {
-    const [y, m, day] = formatInTimeZone(d, tz, 'yyyy-MM-dd').split('-').map(Number)
-    return Date.UTC(y, m - 1, day) / 86_400_000
-  }
-  return dayNumber(t) - dayNumber(new Date(now))
+  return dayNumber(t, tz) - dayNumber(now, tz)
+}
+
+// dayNumber numbers the civil date of an instant in tz, in days since
+// 1970-01-01, so the difference of two is a count of calendar days.
+function dayNumber(ms: number, tz: string): number {
+  const [y, m, d] = formatInTimeZone(new Date(ms), tz, 'yyyy-MM-dd').split('-').map(Number)
+  return Date.UTC(y, m - 1, d) / 86_400_000
+}
+
+// cycleProgress reports "Day N of M · P%" for a billing period at the anchor,
+// or undefined when start or end does not parse. A period runs between
+// midnights in tenant TZ, so its days are the dates it covers there: day is
+// the date the anchor falls on, the first date being Day 1, clamped to
+// 1..totalDays. A 23- or 25-hour day at a daylight-saving change is one day,
+// and a period an account zone change opened mid-day still counts its dates.
+// pct is the share of the period's time that has passed, clamped to 0..100,
+// so the bar grows through each day and is full only at the period's end.
+export function cycleProgress(
+  start: string,
+  end: string,
+  now: EffectiveNow,
+  timezone?: string,
+): { day: number; totalDays: number; pct: number } | undefined {
+  const startMs = new Date(start).getTime()
+  const endMs = new Date(end).getTime()
+  if (Number.isNaN(startMs) || Number.isNaN(endMs)) return undefined
+  const tz = timezone || tenantTZ()
+  const first = dayNumber(startMs, tz)
+  const totalDays = Math.max(1, dayNumber(endMs - 1, tz) - first + 1)
+  const day = Math.max(1, Math.min(totalDays, dayNumber(now, tz) - first + 1))
+  const pct = now >= endMs ? 100 : now <= startMs ? 0 : ((now - startMs) / (endMs - startMs)) * 100
+  return { day, totalDays, pct }
 }
 
 // civilDateFrom returns the yyyy-mm-dd civil date `days` after the civil date
