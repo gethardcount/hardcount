@@ -83,8 +83,8 @@ type closeMeters struct {
 }
 
 // Meter returns meterID from the meters read before rating, or an error
-// when it is not there. Every meter rated is priced by a plan whose meters
-// were read (meterUsageIntervals), so a missing meter is a bug. It is not
+// when it is not there. Every meter rated is priced by the plan whose
+// meters were read (readPlanAt), so a missing meter is a bug. It is not
 // read now.
 func (c closeMeters) Meter(_ context.Context, _, meterID string) (domain.Meter, error) {
 	m, ok := c.meters[meterID]

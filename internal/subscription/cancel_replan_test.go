@@ -132,34 +132,3 @@ func TestEndPlan_NoPlan_NothingWritten(t *testing.T) {
 		t.Errorf("the second EndPlan priced %d time(s) and changed the record, want neither", fb.finalCalls-plans)
 	}
 }
-
-// sameIntervals compares rows, in start order, on plan and start, and
-// ignores ends_at, which the cancel's own seal writes before it compares.
-func TestSameIntervals(t *testing.T) {
-	t0 := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
-	t1 := t0.Add(48 * time.Hour)
-	row := func(plan string, start time.Time, end *time.Time) domain.PlanInterval {
-		return domain.PlanInterval{PlanID: plan, StartsAt: start, EndsAt: end}
-	}
-	base := []domain.PlanInterval{row("pln_1", t0, nil)}
-	for _, c := range []struct {
-		name  string
-		other []domain.PlanInterval
-		same  bool
-	}{
-		{"identical", []domain.PlanInterval{row("pln_1", t0, nil)}, true},
-		{"sealed by the cancel", []domain.PlanInterval{row("pln_1", t0, &t1)}, true},
-		{"plan change applied", []domain.PlanInterval{row("pln_1", t0, &t1), row("pln_2", t1, nil)}, false},
-		{"plan changed and back", []domain.PlanInterval{row("pln_1", t0, &t1), row("pln_2", t1, &t1), row("pln_1", t1, nil)}, false},
-		{"plan changed", []domain.PlanInterval{row("pln_2", t0, nil)}, false},
-		{"start moved", []domain.PlanInterval{row("pln_1", t1, nil)}, false},
-	} {
-		if got := sameIntervals(base, c.other); got != c.same {
-			t.Errorf("%s: sameIntervals = %v, want %v", c.name, got, c.same)
-		}
-	}
-	// Rows opened after a plan that read none are a change too.
-	if sameIntervals(nil, base) {
-		t.Error("opened after the plan read none: sameIntervals = true, want false")
-	}
-}

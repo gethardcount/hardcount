@@ -127,13 +127,13 @@ func NextBillingPeriodEnd(periodEnd time.Time, loc *time.Location) time.Time {
 	return beginningOfMonthIn(periodEnd, loc).In(loc).AddDate(0, 1, 0).UTC()
 }
 
-// PlanInterval is one row of billing_intervals (ADR-101): the plan that
-// covered the subscription over [StartsAt, EndsAt). EndsAt nil means the row
-// is still open. Within one subscription no two rows overlap.
-type PlanInterval struct {
-	PlanID   string     `json:"plan_id"`
-	StartsAt time.Time  `json:"starts_at"`
-	EndsAt   *time.Time `json:"ends_at,omitempty"`
+// Coverage is the time a subscription's plan bills its usage, read from its
+// billing_intervals rows (ADR-101): from the earliest start of a row that
+// is not empty to the latest end. End is nil while a row is open. A
+// subscription has one plan, its plan_id, over all of it.
+type Coverage struct {
+	Start time.Time
+	End   *time.Time
 }
 
 type Subscription struct {

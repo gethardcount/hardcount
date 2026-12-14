@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
-	"slices"
 	"strings"
 	"time"
 
@@ -1069,23 +1067,18 @@ type usageOpenPeriods struct {
 
 type usageLiveSubscriptions interface {
 	ActiveByCustomer(ctx context.Context, tenantID, customerID string) (domain.Subscription, bool, error)
-	ListPlanIntervals(ctx context.Context, tenantID, subscriptionID string) ([]domain.PlanInterval, error)
+	Coverage(ctx context.Context, tenantID, subscriptionID string) (domain.Coverage, bool, error)
 }
 
 type usagePriceReader interface {
 	PricesFromPins(ctx context.Context, tenantID string, pins []pricing.PlanPin) (pricing.PinsRead, error)
 }
 
-// OpenPeriod reads the customer's active subscription and, for its current
-// period, how the close bills the period (billing.PeriodPlans): the plan
-// stretches, from its billing intervals, and each plan's pin, the instant
-// its prices are read for the period.
-//
-// Then, in one read, it reads each plan's prices from its pin of the period
-// (ADR-130 §4, with the from_now versions inside its stretches). Each set of
-// prices records whether its pin had passed when read. From the meters the
-// plans price in the period, it builds the period's usage windows, the same
-// ones the close uses (billing.PeriodPlan.UsageWindows).
+// OpenPeriod reads the customer's active subscription, its window in the
+// current period (billing.WindowOf, the one the close uses), and its plan's
+// prices from the plan's pin of the period (billing.PinOf; ADR-130 §4, with
+// the from_now versions inside the window). The prices record whether the
+// pin had passed when read.
 // nil: no active subscription with a current period.
 func (a usageOpenPeriods) OpenPeriod(ctx context.Context, tenantID, customerID string) (*usage.OpenPeriod, error) {
 	sub, found, err := a.subs.ActiveByCustomer(ctx, tenantID, customerID)
@@ -1096,47 +1089,38 @@ func (a usageOpenPeriods) OpenPeriod(ctx context.Context, tenantID, customerID s
 		return nil, nil
 	}
 	start, end := *sub.CurrentBillingPeriodStart, *sub.CurrentBillingPeriodEnd
-	intervals, err := a.subs.ListPlanIntervals(ctx, tenantID, sub.ID)
+	cov, ok, err := a.subs.Coverage(ctx, tenantID, sub.ID)
 	if err != nil {
 		return nil, fmt.Errorf("billing intervals of %s: %w", sub.ID, err)
 	}
-	period := billing.PeriodPlans(sub, start, end, intervals)
-	planIDs := slices.Sorted(maps.Keys(period.Pins))
-	pins := make([]pricing.PlanPin, len(planIDs))
-	for i, planID := range planIDs {
-		pins[i] = pricing.PlanPin{PlanID: planID, At: period.Pins[planID].At, Until: period.Pins[planID].Until}
+	if !ok {
+		// No billing interval: the close refuses to bill it, and no window
+		// holds an event.
+		p, _ := usage.OpenPeriodOf(sub, start, start, usage.PriceSet{}, nil)
+		return &p, nil
 	}
-	// PricesFromPins answers in pin order.
-	read, err := a.pricing.PricesFromPins(ctx, tenantID, pins)
+	w := billing.WindowOf(sub, cov, start, end)
+	pin := billing.PinOf(sub, start, w)
+	read, err := a.pricing.PricesFromPins(ctx, tenantID, []pricing.PlanPin{{PlanID: sub.PlanID, At: pin.At, Until: pin.Until}})
 	if err != nil {
-		return nil, fmt.Errorf("prices of the plans: %w", err)
+		return nil, fmt.Errorf("prices of the plan: %w", err)
 	}
-	plans := map[string]usage.PriceSet{}
-	planMeters := map[string][]string{}
-	for i, planID := range planIDs {
-		pp := read.Prices[i]
-		// A pin passed when it is before the read's clock, to the
-		// microsecond a timestamptz holds.
-		ps := usage.PriceSet{Ahead: !pins[i].At.Truncate(time.Microsecond).Before(read.ReadAt), ByMeter: matchesAt(pp, pins[i].At)}
-		for _, v := range pp.FromNow {
-			if n := len(ps.Changes); n == 0 || !ps.Changes[n-1].From.Equal(v.ValidFrom) {
-				ps.Changes = append(ps.Changes, usage.PricesFrom{From: v.ValidFrom, ByMeter: matchesAt(pp, v.ValidFrom)})
-			}
-		}
-		plans[planID] = ps
-		planMeters[planID] = pp.Meters()
-	}
-	var stretches []usage.Stretch
-	for _, st := range period.Stretches() {
-		stretches = append(stretches, usage.Stretch{PlanID: st.PlanID, From: st.From, To: st.To})
-	}
-	windows := map[string][]usage.Window{}
-	for meterID, ws := range period.UsageWindows(planMeters) {
-		for _, w := range ws {
-			windows[meterID] = append(windows[meterID], usage.Window{PlanID: w.PlanID, From: w.From, To: w.To})
+	pp := read.Prices[0]
+	// A pin passed when it is before the read's clock, to the microsecond a
+	// timestamptz holds.
+	prices := usage.PriceSet{Ahead: !pin.At.Truncate(time.Microsecond).Before(read.ReadAt), ByMeter: matchesAt(pp, pin.At)}
+	for _, v := range pp.FromNow {
+		if n := len(prices.Changes); n == 0 || !prices.Changes[n-1].From.Equal(v.ValidFrom) {
+			prices.Changes = append(prices.Changes, usage.PricesFrom{From: v.ValidFrom, ByMeter: matchesAt(pp, v.ValidFrom)})
 		}
 	}
-	p, ok := usage.OpenPeriodOf(sub, stretches, windows, plans, period.BilledFrom)
+	// The close began to bill the subscription where its coverage starts;
+	// an empty coverage never billed.
+	var billedFrom *time.Time
+	if cov.End == nil || cov.End.After(cov.Start) {
+		billedFrom = &cov.Start
+	}
+	p, ok := usage.OpenPeriodOf(sub, w.From, w.To, prices, billedFrom)
 	if !ok {
 		return nil, nil
 	}

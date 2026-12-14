@@ -37,7 +37,7 @@ const onePlanVersion = 260
 //   - sub_late: si_l1's row lies in closed periods (Aug 1 to Oct 15); si_l2,
 //     created after it, has a row overlapping it that reaches into the open
 //     period (Sep 1 to Nov 10); the live si_l was added on Nov 10. The row
-//     that reaches further forward stays, so its days stay billed.
+//     that reaches further forward stays.
 //   - sub_gone: canceled, both items removed (si_g2 last), their rows
 //     overlapping.
 //   - sub_cxl: canceled, two live items, each with a scheduled change: no
@@ -45,8 +45,8 @@ const onePlanVersion = 260
 //   - sub_none: canceled before it started, with no item row.
 //   - sub_test (test mode): two live items, created together.
 //
-// Each plan prices its own meter at 1c a call. The calls are the customers'
-// of cus_2 and cus_3 in November, which the engine check at the end bills.
+// Each plan prices its own meter at 1c a call. The calls are cus_2's in
+// November, which the engine check at the end bills.
 const onePlanSeed = `
 INSERT INTO tenants (id, name, status) VALUES ('ten_op', 'One plan', 'active');
 INSERT INTO customers (id, tenant_id, external_id, display_name) VALUES
@@ -118,9 +118,7 @@ INSERT INTO billing_intervals (id, tenant_id, subscription_id, subscription_item
  ('hc_biv_h2', 'ten_op', 'sub_hist', 'si_h2', 'pln_b', '2026-08-01Z', '2026-11-01Z', 'create');
 
 INSERT INTO usage_events (tenant_id, customer_id, meter_id, quantity, "timestamp") VALUES
- ('ten_op', 'cus_2', 'mtr_c', 300, '2026-11-05Z'), ('ten_op', 'cus_2', 'mtr_c', 20, '2026-11-20Z'),
- ('ten_op', 'cus_3', 'mtr_b', 6, '2026-11-05Z'), ('ten_op', 'cus_3', 'mtr_b', 50, '2026-11-15Z'),
- ('ten_op', 'cus_3', 'mtr_c', 400, '2026-11-05Z'), ('ten_op', 'cus_3', 'mtr_c', 21, '2026-11-15Z');
+ ('ten_op', 'cus_2', 'mtr_c', 300, '2026-11-05Z'), ('ten_op', 'cus_2', 'mtr_c', 20, '2026-11-20Z');
 
 SELECT set_config('app.livemode', 'off', true);
 INSERT INTO customers (id, tenant_id, external_id, display_name) VALUES ('cus_t', 'ten_op', 'ct', 'CT');
@@ -216,13 +214,11 @@ multi-2 | f | pln_b | 11-01 00:00 | open`
 //     refuses an active subscription with no plan and two overlapping rows
 //     of one subscription.
 //
-// The engine then closes two periods, each billing a plan's calls only
-// while a row puts the subscription on it:
-//   - multi-3's, the subscription made from si_m3, which v0.11.0 billed on
-//     sub_multi's invoice: C's 20 calls of Nov 20, not its 300 of Nov 5,
-//     before the item was added;
-//   - sub_late's, which keeps si_l2's row: B's 6 calls of Nov 5, then C's
-//     21 of Nov 15. B's calls of Nov 15 and C's of Nov 5 are not its.
+// The engine then closes multi-3's period, the subscription made from
+// si_m3, which v0.11.0 billed on sub_multi's invoice: C's 20 calls of
+// Nov 20, not its 300 of Nov 5, before the item was added. sub_late's
+// period, on two plans, is not closed: migration 00312 refuses it until it
+// is invoiced.
 //
 // The Down brings the items back, one per subscription with a plan, and the
 // Up runs again on what it leaves.
@@ -230,8 +226,7 @@ multi-2 | f | pln_b | 11-01 00:00 | open`
 // Mutation: an Up that drops the other live items instead of splitting them
 // loses multi-3 and multi-si_m2; one that keeps the overlapping removed
 // rows fails its own exclusion constraint; one that ranks removed rows by
-// their item's creation keeps si_l1's row and deletes si_l2's, and sub_late's
-// close loses B's 6 calls.
+// their item's creation keeps si_l1's row and deletes si_l2's.
 func TestOnePlanPerSubscription_UpAndDown(t *testing.T) {
 	dsn, db := scratchDB(t, "hardcount_test_one_plan")
 	ctx := context.Background()
@@ -298,15 +293,6 @@ func TestOnePlanPerSubscription_UpAndDown(t *testing.T) {
 		FROM invoice_line_items l JOIN invoices i ON i.id = l.invoice_id WHERE i.subscription_id = `
 	if got, want := onePlanScalar[string](t, db, billed+"'"+split+"'"), "usage | C calls (calls) | 20 | 20"; got != want {
 		t.Errorf("multi-3's close billed:\n%s\nwant:\n%s", got, want)
-	}
-
-	// The engine closes sub_late's period with si_l2's row in it.
-	if n, err := srv.BillingEngine.BillDueNow(at, "ten_op", "sub_late"); err != nil || n != 1 {
-		t.Fatalf("close sub_late's period: %d invoices, %v; want 1", n, err)
-	}
-	wantLate := "usage | B calls (calls) | 6 | 6\nusage | C calls (calls) | 21 | 21"
-	if got := onePlanScalar[string](t, db, billed+"'sub_late'"); got != wantLate {
-		t.Errorf("sub_late's close billed:\n%s\nwant:\n%s", got, wantLate)
 	}
 
 	if _, err := down(ctx, dsn, filesBefore(t, scheduledPlanChangesVersion), onePlanVersion-1); err != nil {

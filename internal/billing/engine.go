@@ -68,10 +68,9 @@ type Engine struct {
 	// ends the billing runs wait before they close it. See SetInvoiceGrace.
 	invoiceGrace time.Duration
 
-	// intervalSnap reads billing_intervals (ADR-101, intervals_reader.go): a
-	// subscription's plan history, which every period's plan stretches (the
-	// times in the period it was on one plan) are built from, and where the
-	// customer's other subscriptions stopped billing a meter.
+	// intervalSnap reads a subscription's coverage from billing_intervals
+	// (ADR-101, intervals_reader.go): the time its plan bills usage, which
+	// cuts each window the engine rates.
 	intervalSnap IntervalSnapshotter
 }
 
@@ -446,81 +445,10 @@ func (e *Engine) SetInvoiceGrace(d time.Duration) {
 	e.invoiceGrace = d
 }
 
-// usageInterval is one [start, end) range in which a meter was on the
-// subscription. meterUsageIntervals builds them from the period's plan
-// stretches (planStretch: the time in a period the subscription was on one
-// plan).
+// usageInterval is one [start, end) range of a meter's usage: a window, or
+// a part of one (rater.readParts).
 type usageInterval struct {
 	start, end time.Time
-}
-
-// mergeUsageIntervals collapses overlapping or touching ranges into
-// disjoint intervals, sorted by start, so the windows of one plan and meter
-// that touch (a plan an earlier release changed away from and back to in one
-// period) are rated as one window.
-func mergeUsageIntervals(ivs []usageInterval) []usageInterval {
-	if len(ivs) == 0 {
-		return nil
-	}
-	sort.Slice(ivs, func(i, j int) bool { return ivs[i].start.Before(ivs[j].start) })
-	out := []usageInterval{ivs[0]}
-	for _, iv := range ivs[1:] {
-		last := &out[len(out)-1]
-		// Touching or overlapping intervals merge — covers the
-		// boundary-swap case where seg1.end == seg2.start.
-		if !iv.start.After(last.end) {
-			if iv.end.After(last.end) {
-				last.end = iv.end
-			}
-			continue
-		}
-		out = append(out, iv)
-	}
-	return out
-}
-
-// meterUsageIntervals returns, per (plan, meter), the windows a period's
-// usage is billed over (a window: the span of a period a plan bills a meter
-// over). Each plan stretch (the time in the period the subscription was on
-// one plan) gives its [start, end] to every meter its plan prices.
-// planMeters is read at each plan's pin, the instant a plan's prices are
-// read at for the period. So a meter bills only while a plan pricing it was
-// on the subscription, each stretch at its own plan's prices (ADR-130 §9).
-// Every reader of a period's usage builds its windows here (through
-// readPeriod, readEstimate or PeriodPlan.UsageWindows), so they cannot
-// disagree.
-//
-// A subscription's first window starts where its first billing interval
-// does: when its plan started (intervalOpen), or 00:00 of the first day on
-// a row an earlier release wrote. Stretches never overlap, so neither do
-// one meter's windows. Callers merge the windows with mergeUsageIntervals.
-func meterUsageIntervals(stretches []planStretch, planMeters map[string][]string) map[planMeter][]usageInterval {
-	out := map[planMeter][]usageInterval{}
-	for _, st := range stretches {
-		for _, mid := range planMeters[st.planID] {
-			k := planMeter{planID: st.planID, meterID: mid}
-			out[k] = append(out[k], usageInterval{st.start, st.end})
-		}
-	}
-	return out
-}
-
-// hydrateSegmentPlans reads into plans every plan only a stretch names: a
-// plan an earlier release changed away from in the middle of the period. A
-// failed read fails the caller: dropping the stretch would leave it off the
-// invoice and undercharge the customer.
-func (e *Engine) hydrateSegmentPlans(ctx context.Context, sub domain.Subscription, stretches []planStretch, plans map[string]domain.Plan) error {
-	for _, st := range stretches {
-		if _, ok := plans[st.planID]; ok {
-			continue
-		}
-		pl, err := e.pricing.GetPlan(ctx, sub.TenantID, st.planID)
-		if err != nil {
-			return fmt.Errorf("get segment plan %s: %w", st.planID, err)
-		}
-		plans[st.planID] = pl
-	}
-	return nil
 }
 
 // errPeriodMoved: billOnePeriod wrote NOTHING because what it read went
@@ -669,9 +597,8 @@ func (e *Engine) readFromNow(ctx context.Context, sub domain.Subscription, until
 // later statement, not in one as ADR-130 §8 asks; no writer of plan content
 // holds two plans, so that makes no cycle either.
 //
-// Only sub's plan is read: a subscription holds one plan. A stretch on
-// another plan, left by an earlier release's plan change, ended before this
-// release could save a from_now version on it.
+// Only sub's plan is read: a subscription bills on its one plan
+// (migration 00312).
 func (e *Engine) proveFromNowTx(ctx context.Context, tx *sql.Tx, sub domain.Subscription, read fromNowRead) error {
 	now, err := e.pricing.LatestFromNowTx(ctx, tx, sub.PlanID, read.until)
 	if err != nil {
@@ -1141,23 +1068,18 @@ func (e *Engine) invoiceCurrency(ctx context.Context, sub domain.Subscription, p
 	return planCurrency, nil
 }
 
-// resolveBillingInputs resolves sub's plan and the invoice currency for this
-// period. plans holds sub's plan; buildLineItems adds the plans only a
-// stretch of the period carries, and reads the usage (#1192).
-func (e *Engine) resolveBillingInputs(ctx context.Context, sub domain.Subscription) (map[string]domain.Plan, string, error) {
+// resolveBillingInputs resolves the invoice currency for this period from
+// sub's plan (invoiceCurrency); buildLineItems reads the usage (#1192).
+func (e *Engine) resolveBillingInputs(ctx context.Context, sub domain.Subscription) (string, error) {
 	plan, err := e.pricing.GetPlan(ctx, sub.TenantID, sub.PlanID)
 	if err != nil {
-		return nil, "", fmt.Errorf("get plan %s: %w", sub.PlanID, err)
+		return "", fmt.Errorf("get plan %s: %w", sub.PlanID, err)
 	}
 	// Resolve the invoice currency (invoiceCurrency): the customer's billing
 	// profile, else the plan's. Every write that could make them differ (a
 	// profile in another currency, a plan change to another currency) is
 	// refused (ADR-100), so here both agree.
-	invoiceCurrency, err := e.invoiceCurrency(ctx, sub, plan.Currency)
-	if err != nil {
-		return nil, "", err
-	}
-	return map[string]domain.Plan{plan.ID: plan}, invoiceCurrency, nil
+	return e.invoiceCurrency(ctx, sub, plan.Currency)
 }
 
 // nominalRate returns a price's per-unit rate, in decimal cents, for its
@@ -1177,16 +1099,16 @@ func nominalRate(price domain.PlanPrice) *decimal.Decimal {
 // Usage left unpriced is added to unpriced, which the caller records once the
 // period close commits. Usage below zero bills 0 and is added to belowZero,
 // which the caller writes on the period close's transaction (net_negative.go).
-func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, periodStart, periodEnd time.Time, plans map[string]domain.Plan, invoiceCurrency string, unpriced unpricedUsage, belowZero netNegativeUsage) ([]domain.InvoiceLineItem, int64, error) {
+func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, periodStart, periodEnd time.Time, invoiceCurrency string, unpriced unpricedUsage, belowZero netNegativeUsage) ([]domain.InvoiceLineItem, int64, error) {
 	var lineItems []domain.InvoiceLineItem
 	subtotal := int64(0)
 
-	// Read the period (readPeriod), then every meter its plans price.
-	rd, err := e.readPeriod(ctx, sub, plans, periodStart, periodEnd)
+	// Read the period (readPeriod), then every meter its plan prices.
+	rd, err := e.readPeriod(ctx, sub, periodStart, periodEnd)
 	if err != nil {
 		return nil, 0, err
 	}
-	meters, err := e.readMeters(ctx, sub.TenantID, rd.planMeters)
+	meters, err := e.readMeters(ctx, sub.TenantID, rd.meters)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1195,7 +1117,7 @@ func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, pe
 	// window; a meter with several prices reads its buckets per window) and
 	// priced by rateUsageWindows (rate.go).
 	reads := newWindowUsage(e, sub, meters)
-	usageLines, usageSubtotal, err := e.rateCloseUsage(ctx, sub, rd.src, reads, rateSite{}, rd.windows, rd.pins, invoiceCurrency, "", "cycle", unpriced, belowZero)
+	usageLines, usageSubtotal, err := e.rateCloseUsage(ctx, sub, rd.src, reads, rateSite{}, rd.windows, rd.pin, invoiceCurrency, "", "cycle", unpriced, belowZero)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1258,9 +1180,8 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	// statement answers ErrPeriodMoved and nothing is written.
 	expected := subscription.SnapshotOf(sub)
 
-	// Gather pricing inputs for this period (plans, currency); buildLineItems
-	// reads the usage.
-	plans, invoiceCurrency, err := e.resolveBillingInputs(ctx, sub)
+	// Resolve the invoice currency; buildLineItems reads the usage.
+	invoiceCurrency, err := e.resolveBillingInputs(ctx, sub)
 	if err != nil {
 		return false, err
 	}
@@ -1282,7 +1203,7 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	// Build the invoice's usage lines for this period.
 	unpriced := unpricedUsage{}
 	belowZero := netNegativeUsage{}
-	lineItems, subtotal, err := e.buildLineItems(ctx, sub, periodStart, periodEnd, plans, invoiceCurrency, unpriced, belowZero)
+	lineItems, subtotal, err := e.buildLineItems(ctx, sub, periodStart, periodEnd, invoiceCurrency, unpriced, belowZero)
 	if err != nil {
 		return false, err
 	}
@@ -1471,15 +1392,13 @@ const cancelUsageSuffix = " - canceled mid-period"
 // (readPeriod) and prices; priceFinalOnCancel does the rest of the invoice.
 // Usage left unpriced is added to unpriced, and usage below zero to
 // belowZero, as in buildLineItems.
-func (e *Engine) buildCancelLineItems(ctx context.Context, sub domain.Subscription, plans map[string]domain.Plan, invoiceCurrency string, periodStart, canceledAt time.Time, unpriced unpricedUsage, belowZero netNegativeUsage) ([]domain.InvoiceLineItem, int64, error) {
-	// Read [periodStart, canceledAt] with readPeriod, as the close reads its
+func (e *Engine) buildCancelLineItems(ctx context.Context, sub domain.Subscription, invoiceCurrency string, periodStart, canceledAt time.Time, unpriced unpricedUsage, belowZero netNegativeUsage) ([]domain.InvoiceLineItem, int64, error) {
+	// Read [periodStart, canceledAt) with readPeriod, as the close reads its
 	// period. The read runs before the cancel's transaction closes the open
-	// billing interval; readPeriod cuts it at canceledAt either way.
-	//
-	// A failed read fails the cancel, as in buildLineItems, and the operator
-	// cancels again. Billing from sub's current plan alone would price a
-	// changed subscription's usage at that plan's prices only.
-	rd, err := e.readPeriod(ctx, sub, plans, periodStart, canceledAt)
+	// billing interval; readPeriod cuts it at canceledAt either way. A failed
+	// read fails the cancel, as in buildLineItems, and the operator cancels
+	// again.
+	rd, err := e.readPeriod(ctx, sub, periodStart, canceledAt)
 	if err != nil {
 		return nil, 0, fmt.Errorf("on cancel: %w", err)
 	}
@@ -1487,7 +1406,7 @@ func (e *Engine) buildCancelLineItems(ctx context.Context, sub domain.Subscripti
 	var lineItems []domain.InvoiceLineItem
 	subtotal := int64(0)
 
-	meters, err := e.readMeters(ctx, sub.TenantID, rd.planMeters)
+	meters, err := e.readMeters(ctx, sub.TenantID, rd.meters)
 	if err != nil {
 		return nil, 0, fmt.Errorf("cancel: %w", err)
 	}
@@ -1495,7 +1414,7 @@ func (e *Engine) buildCancelLineItems(ctx context.Context, sub domain.Subscripti
 	// Read usage once per window (newWindowUsage) and price it with
 	// rateCloseUsage, the rater the period close uses.
 	reads := newWindowUsage(e, sub, meters)
-	usageLines, usageSubtotal, err := e.rateCloseUsage(ctx, sub, rd.src, reads, rateSite{cancel: true}, rd.windows, rd.pins, invoiceCurrency, cancelUsageSuffix, "cancel", unpriced, belowZero)
+	usageLines, usageSubtotal, err := e.rateCloseUsage(ctx, sub, rd.src, reads, rateSite{cancel: true}, rd.windows, rd.pin, invoiceCurrency, cancelUsageSuffix, "cancel", unpriced, belowZero)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1577,9 +1496,8 @@ func (e *Engine) priceFinalOnCancel(ctx context.Context, sub domain.Subscription
 			WithCode("unbilled_period")
 	}
 
-	// sub's plan and the invoice currency: the currency resolution and the
-	// usage meters read them.
-	plans, invoiceCurrency, err := e.resolveBillingInputs(ctx, sub)
+	// The invoice currency, from sub's plan.
+	invoiceCurrency, err := e.resolveBillingInputs(ctx, sub)
 	if err != nil {
 		return finalOnCancel{}, err
 	}
@@ -1604,7 +1522,7 @@ func (e *Engine) priceFinalOnCancel(ctx context.Context, sub domain.Subscription
 	// caller to count after its commit, because the cancel's transaction can
 	// still roll back.
 	belowZero := netNegativeUsage{}
-	lineItems, subtotal, err := e.buildCancelLineItems(ctx, sub, plans, invoiceCurrency, periodStart, canceledAt, unpriced, belowZero)
+	lineItems, subtotal, err := e.buildCancelLineItems(ctx, sub, invoiceCurrency, periodStart, canceledAt, unpriced, belowZero)
 	if err != nil {
 		return finalOnCancel{}, err
 	}

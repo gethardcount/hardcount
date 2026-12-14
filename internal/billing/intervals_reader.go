@@ -8,23 +8,20 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// The engine learns which plan a subscription was on, and when, only from
-// billing_intervals (ADR-101). Each row is a span of the subscription's time
-// on one plan, written with the plan. Every usage window the engine bills
-// comes from these rows: the reader clips them to a window and merges
-// touching rows on one plan. A subscription with a plan and no row is a bug
-// in the code that writes the rows, and its billing fails.
+// The engine learns where a subscription's plan bills usage only from
+// billing_intervals (ADR-101), read as one coverage per subscription
+// (domain.Coverage). The subscription's plan, its plan_id, bills all of it:
+// migration 00312 refused the time not invoiced yet that an earlier release
+// gave another plan. A subscription with a plan and no row is a bug in the
+// code that writes the rows, and its billing fails.
 
-// IntervalSnapshotter reads a subscription's billing_intervals rows for the
-// engine. It is declared here, where it is used, and
-// *subscription.PostgresStore implements it.
+// IntervalSnapshotter reads a subscription's coverage for the engine. It is
+// declared here, where it is used, and *subscription.PostgresStore
+// implements it.
 type IntervalSnapshotter interface {
-	// ListPlanIntervals returns every billing_intervals row of the
-	// subscription, in start order, not only those that overlap a window.
-	// intervalRows needs all of them to tell two cases apart:
-	//   - no row overlaps the window: a legitimate zero;
-	//   - no row at all: a bug in the code that writes the rows.
-	ListPlanIntervals(ctx context.Context, tenantID, subscriptionID string) ([]domain.PlanInterval, error)
+	// Coverage returns the subscription's coverage. ok is false when it has
+	// no billing_intervals row at all.
+	Coverage(ctx context.Context, tenantID, subscriptionID string) (domain.Coverage, bool, error)
 }
 
 // SetIntervalReader sets the engine's billing_intervals reader. It panics on
@@ -38,84 +35,80 @@ func (e *Engine) SetIntervalReader(snap IntervalSnapshotter) {
 	e.intervalSnap = snap
 }
 
-// intervalRows reads sub's billing intervals, in start order. A subscription
-// with a plan and no row at all would bill zero forever: that is a writer
-// bug, and the read fails instead. Rows that don't overlap a window are a
-// legitimate zero.
-func (e *Engine) intervalRows(ctx context.Context, sub domain.Subscription) ([]domain.PlanInterval, error) {
-	rows, err := e.intervalSnap.ListPlanIntervals(ctx, sub.TenantID, sub.ID)
+// coverage reads sub's coverage. A subscription with a plan and no row at
+// all would bill zero forever: that is a writer bug, and the read fails
+// instead. A coverage outside a window is a legitimate zero.
+func (e *Engine) coverage(ctx context.Context, sub domain.Subscription) (domain.Coverage, error) {
+	cov, ok, err := e.intervalSnap.Coverage(ctx, sub.TenantID, sub.ID)
 	if err != nil {
-		return nil, fmt.Errorf("billing-intervals read: %w", err)
+		return domain.Coverage{}, fmt.Errorf("billing-intervals read: %w", err)
 	}
-	if len(rows) == 0 && sub.PlanID != "" {
-		return nil, fmt.Errorf("billing-intervals: sub %s on plan %s has no interval rows (writer bug — refusing to bill it as zero)", sub.ID, sub.PlanID)
+	if !ok && sub.PlanID != "" {
+		return domain.Coverage{}, fmt.Errorf("billing-intervals: sub %s on plan %s has no interval rows (writer bug — refusing to bill it as zero)", sub.ID, sub.PlanID)
 	}
-	return rows, nil
+	return cov, nil
 }
 
 // periodRead is what rating a subscription's usage over a window needs:
-//   - src reads each plan's prices, once per pin;
-//   - pins holds each plan's pin: the instant its prices are read at;
-//   - planMeters holds the meters each plan prices at its pin;
-//   - windows holds, per (plan, meter), the spans its usage is rated over
-//     (meterUsageIntervals).
+//   - src reads the plan's prices, once per pin;
+//   - pin is the plan's pin: the instant its prices are read at;
+//   - meters are the meters the plan prices at its pin, in id order;
+//   - windows are the subscription's window for each of them.
 type periodRead struct {
-	src        *planPrices
-	pins       periodPins
-	planMeters map[string][]string
-	windows    map[planMeter][]usageInterval
+	src     *planPrices
+	pin     ratePin
+	meters  []string
+	windows []rateWindow
 }
 
-// readPeriod reads what rating sub's usage over [start, end] needs, the way
-// the period close bills it (PeriodPlans): each plan's prices are read at
-// its pin of that period. A figure that must match the close's invoice
-// reads through it.
-//
-// plans must hold sub's plan. readPeriod adds to it every plan only a
-// stretch names: a plan an earlier release changed away from in the middle
-// of the period.
-func (e *Engine) readPeriod(ctx context.Context, sub domain.Subscription, plans map[string]domain.Plan, start, end time.Time) (periodRead, error) {
-	rows, err := e.intervalRows(ctx, sub)
+// readPeriod reads what rating sub's usage over [start, end) needs, the way
+// the period close bills it: the plan's prices are read at its pin of that
+// period (PinOf). A figure that must match the close's invoice reads
+// through it.
+func (e *Engine) readPeriod(ctx context.Context, sub domain.Subscription, start, end time.Time) (periodRead, error) {
+	cov, err := e.coverage(ctx, sub)
 	if err != nil {
 		return periodRead{}, err
 	}
-	p := PeriodPlans(sub, start, end, rows)
-	return e.readPlansAt(ctx, sub, plans, p.stretches, p.pins)
+	w := WindowOf(sub, cov, start, end)
+	return e.readPlanAt(ctx, sub, w, PinOf(sub, start, w))
 }
 
-// readEstimate is readPeriod over a window the caller chose, [from, to],
-// except that each plan's prices are read at its pin of sub's current
+// readEstimate is readPeriod over a window the caller chose, [from, to),
+// except that the plan's prices are read at its pin of sub's current
 // period, not of the period its usage fell in (ADR-130 §10). An estimate
-// over a chosen window reads through it.
-//   - A plan sub was not on in the current period is read at the current
-//     period's start (periodPins.of).
-//   - A subscription with no current period is read as if its period
-//     started at from.
-func (e *Engine) readEstimate(ctx context.Context, sub domain.Subscription, plans map[string]domain.Plan, from, to time.Time) (periodRead, error) {
-	rows, err := e.intervalRows(ctx, sub)
+// over a chosen window reads through it. A subscription with no current
+// period is read as if its period started at from.
+func (e *Engine) readEstimate(ctx context.Context, sub domain.Subscription, from, to time.Time) (periodRead, error) {
+	cov, err := e.coverage(ctx, sub)
 	if err != nil {
 		return periodRead{}, err
 	}
-	window := PeriodPlans(sub, from, to, rows)
-	pins := window.pins
+	w := WindowOf(sub, cov, from, to)
+	pin := PinOf(sub, from, w)
 	if sub.CurrentBillingPeriodStart != nil && sub.CurrentBillingPeriodEnd != nil {
-		pins = PeriodPlans(sub, *sub.CurrentBillingPeriodStart, *sub.CurrentBillingPeriodEnd, rows).pins
+		start := *sub.CurrentBillingPeriodStart
+		pin = PinOf(sub, start, WindowOf(sub, cov, start, *sub.CurrentBillingPeriodEnd))
 	}
-	return e.readPlansAt(ctx, sub, plans, window.stretches, pins)
+	return e.readPlanAt(ctx, sub, w, pin)
 }
 
-// readPlansAt reads into plans every plan only a stretch names, then the
-// meters each plan prices at its pin in pins, and builds the windows from
-// the stretches. Its price cache is new, so each rating reads its own
-// prices.
-func (e *Engine) readPlansAt(ctx context.Context, sub domain.Subscription, plans map[string]domain.Plan, stretches []planStretch, pins periodPins) (periodRead, error) {
-	if err := e.hydrateSegmentPlans(ctx, sub, stretches, plans); err != nil {
-		return periodRead{}, err
+// readPlanAt reads the meters sub's plan prices at pin, and gives each the
+// window w. Its price cache is new, so each rating reads its own prices. A
+// subscription with no plan reads nothing.
+func (e *Engine) readPlanAt(ctx context.Context, sub domain.Subscription, w UsageWindow, pin Pin) (periodRead, error) {
+	rd := periodRead{
+		src: &planPrices{pricing: e.pricing, cache: map[planPin]domain.PricesFromPin{}},
+		pin: ratePin{at: pin.At, until: pin.Until},
 	}
-	src := &planPrices{pricing: e.pricing, cache: map[planPin]domain.PricesFromPin{}}
-	planMeters, err := planMetersAt(ctx, src, sub.TenantID, plans, pins)
+	if sub.PlanID == "" {
+		return rd, nil
+	}
+	pp, err := rd.src.PlanPrices(ctx, sub.TenantID, sub.PlanID, rd.pin)
 	if err != nil {
 		return periodRead{}, err
 	}
-	return periodRead{src: src, pins: pins, planMeters: planMeters, windows: meterUsageIntervals(stretches, planMeters)}, nil
+	rd.meters = pp.Meters()
+	rd.windows = meterWindows(w, rd.meters)
+	return rd, nil
 }

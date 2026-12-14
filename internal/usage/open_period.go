@@ -39,15 +39,15 @@ import (
 //     ends, or the meter's time belonged to another subscription that has
 //     since ended.
 //
-// Inside a current period an event is placed by the windows the close bills
-// the meter over (billing.PeriodPlan.UsageWindows), not by the period: each
-// window is billed by one plan, and a subscription's first window starts at
-// its first billing interval. That is when its plan started, so usage from
-// before then is outside_subscription; on a row an earlier release wrote, it
-// is 00:00 of the first day.
+// Inside a current period an event is placed by the subscription's window,
+// the time its plan bills usage in the period (billing.WindowOf), not by the
+// period. A subscription's window starts where its billing interval does.
+// That is when its plan started, so usage from before then is
+// outside_subscription; on a row an earlier release wrote, it is 00:00 of
+// the first day.
 //
 // Before the current period, an event from where the close began to bill the
-// subscription (billing.PeriodPlan.BilledFrom) is after_close.
+// subscription (the start of its billing interval) is after_close.
 //
 // Time at or after the current period's end is not checked (Later, no
 // billing_status): its own period's plans and pins are not known while the
@@ -213,52 +213,30 @@ func (ps PriceSet) classOf(meterID string, labels map[string]any, at time.Time) 
 	return NoPrice
 }
 
-// Stretch is one stretch [From, To) of a current period during which the
-// subscription was on PlanID (the close's plan stretches).
-type Stretch struct {
-	PlanID   string
-	From, To time.Time
-}
-
-// Window is one window [From, To) of a current period over which the close
-// bills a meter's usage by PlanID's prices (billing.PeriodPlan.UsageWindows).
-type Window struct {
-	PlanID   string
-	From, To time.Time
-}
-
-func (w Window) holds(at time.Time) bool  { return !at.Before(w.From) && at.Before(w.To) }
-func (s Stretch) holds(at time.Time) bool { return !at.Before(s.From) && at.Before(s.To) }
-
 // OpenPeriod is what classify needs from the customer's active subscription.
 // Build it with OpenPeriodOf.
 type OpenPeriod struct {
 	// Start and End are the current billing period [Start, End).
 	Start, End time.Time
-	// Floor is where the close began to bill the subscription's usage
-	// (billing.PeriodPlan.BilledFrom). Nil when unknown: nothing before Start
+	// Floor is where the close began to bill the subscription's usage: the
+	// start of its billing interval. Nil when unknown: nothing before Start
 	// is then after_close.
 	Floor *time.Time
-	// Plans holds, by plan id, each plan's prices in the period.
-	Plans map[string]PriceSet
-	// Stretches are the period's plan stretches, the ones the close bills
-	// by: a plan changed away from in the period keeps its stretch.
-	Stretches []Stretch
-	// Windows holds, by meter id, the windows over which the close bills
-	// the meter's usage. Stretches never overlap, so neither do a meter's
-	// windows.
-	Windows map[string][]Window
+	// PlanID is the subscription's plan, and Prices its prices in the period.
+	PlanID string
+	Prices PriceSet
+	// From and To are the subscription's window in the period
+	// (billing.WindowOf): the time [From, To) its plan bills usage. Empty when
+	// it bills none of the period.
+	From, To time.Time
 }
 
-// OpenPeriodOf builds sub's OpenPeriod. stretches and windows are its
-// current period's plan stretches and usage windows (the close's). plans
-// holds, by plan id, the prices of each plan of the period: at its pin of
-// the period (the period start, or where the subscription
-// first joined the plan in it), and from each change after it. A plan
-// missing from it prices nothing. billedFrom is where the close began to
-// bill sub (billing.PeriodPlan.BilledFrom). ok is false when sub is not
-// active or has no current period.
-func OpenPeriodOf(sub domain.Subscription, stretches []Stretch, windows map[string][]Window, plans map[string]PriceSet, billedFrom *time.Time) (OpenPeriod, bool) {
+// OpenPeriodOf builds sub's OpenPeriod. [from, to) is its window in its
+// current period (billing.WindowOf). prices are its plan's prices in the
+// period: at the plan's pin (billing.PinOf), and from each change after it.
+// billedFrom is where the close began to bill sub. ok is false when sub is
+// not active or has no current period.
+func OpenPeriodOf(sub domain.Subscription, from, to time.Time, prices PriceSet, billedFrom *time.Time) (OpenPeriod, bool) {
 	if sub.Status != domain.SubscriptionActive {
 		return OpenPeriod{}, false
 	}
@@ -266,12 +244,13 @@ func OpenPeriodOf(sub domain.Subscription, stretches []Stretch, windows map[stri
 		return OpenPeriod{}, false
 	}
 	return OpenPeriod{
-		Start:     *sub.CurrentBillingPeriodStart,
-		End:       *sub.CurrentBillingPeriodEnd,
-		Floor:     billedFrom,
-		Plans:     plans,
-		Stretches: stretches,
-		Windows:   windows,
+		Start:  *sub.CurrentBillingPeriodStart,
+		End:    *sub.CurrentBillingPeriodEnd,
+		Floor:  billedFrom,
+		PlanID: sub.PlanID,
+		Prices: prices,
+		From:   from,
+		To:     to,
 	}, true
 }
 
@@ -303,41 +282,20 @@ func classify(at time.Time, meterID string, labels map[string]any, p *OpenPeriod
 
 // inPeriod places a row Start <= at < End as the close bills the period,
 // with the plan a NoPrice or NotOnPlan row names:
-//   - a stretch holding at whose plan's pin is ahead: InOpen.
-//   - in a window of the meter: by that window's plan's prices at at,
-//     InOpen if a price takes the labels, NoPrice if none does, NotOnPlan if
-//     the plan did not price the meter then. One window holds an instant,
-//     and its plan is the one named.
-//   - else, in a stretch: NotOnPlan, naming the stretch's plan, which does
-//     not price the meter (a plan that prices it has a window over each of
-//     its stretches).
-//   - else Outside: no stretch holds at, so it is before the subscription's
-//     plan started (billing.PeriodPlan.BilledFrom), and no plan of this
+//   - outside the window: Outside. It is before the subscription's plan
+//     started, or after its billing interval ended, and no plan of this
 //     subscription bills it.
+//   - else by the plan's prices at at (classOf): InOpen if a price takes the
+//     labels, NoPrice if none does, NotOnPlan if the plan did not price the
+//     meter then.
 func (p OpenPeriod) inPeriod(at time.Time, meterID string, labels map[string]any) (Class, string) {
-	holder := ""
-	for _, st := range p.Stretches {
-		if !st.holds(at) {
-			continue
-		}
-		if p.Plans[st.PlanID].Ahead {
-			return InOpen, ""
-		}
-		holder = st.PlanID
-	}
-	for _, w := range p.Windows[meterID] {
-		if !w.holds(at) {
-			continue
-		}
-		if c := p.Plans[w.PlanID].classOf(meterID, labels, at); c != InOpen {
-			return c, w.PlanID
-		}
-		return InOpen, ""
-	}
-	if holder == "" {
+	if at.Before(p.From) || !at.Before(p.To) {
 		return Outside, ""
 	}
-	return NotOnPlan, holder
+	if c := p.Prices.classOf(meterID, labels, at); c != InOpen {
+		return c, p.PlanID
+	}
+	return InOpen, ""
 }
 
 // OpenPeriodReader reads what ingest and the held-usage release classify

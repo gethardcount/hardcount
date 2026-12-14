@@ -223,37 +223,35 @@ func (e *Engine) unbilledUsageCents(ctx context.Context, sub domain.Subscription
 // bill it now.
 type currentPeriod struct {
 	buckets      []ratedBucket
-	plans        map[string]domain.Plan
 	planCurrency string
-	// meterIDs are the meters the period's plans price, each plan's prices
-	// read at its pin (the instant a plan's prices are read at for a period).
+	// meterIDs are the meters the plan prices, its prices read at its pin
+	// (the instant a plan's prices are read at for a period).
 	meterIDs []string
 }
 
 // rateCurrentPeriod rates the usage of sub's current period as
-// buildLineItems will bill it: it reads the period with readPeriod, so after
-// a mid-period plan change each plan prices the usage of its own part.
+// buildLineItems will bill it: it reads the period with readPeriod.
 //
 // Usage is aggregated per customer and meter, with no subscription key, the
 // same as the close. A customer has one active subscription (migration
 // 00283), so no other subscription bills the same events now.
 func (e *Engine) rateCurrentPeriod(ctx context.Context, sub domain.Subscription) (currentPeriod, error) {
-	plans, err := e.subscriptionPlan(ctx, sub)
+	plan, err := e.subscriptionPlan(ctx, sub)
 	if err != nil {
 		return currentPeriod{}, err
 	}
 	// No period (old data, which a doctor check flags): no usage to rate, but
 	// the plan still names the currency the live credit figure is in.
 	if sub.CurrentBillingPeriodStart == nil || sub.CurrentBillingPeriodEnd == nil {
-		return currentPeriod{planCurrency: plans[sub.PlanID].Currency}, nil
+		return currentPeriod{planCurrency: plan.Currency}, nil
 	}
 	periodStart, periodEnd := *sub.CurrentBillingPeriodStart, *sub.CurrentBillingPeriodEnd
 
-	rd, err := e.readPeriod(ctx, sub, plans, periodStart, periodEnd)
+	rd, err := e.readPeriod(ctx, sub, periodStart, periodEnd)
 	if err != nil {
 		return currentPeriod{}, err
 	}
-	meters, err := e.readMeters(ctx, sub.TenantID, rd.planMeters)
+	meters, err := e.readMeters(ctx, sub.TenantID, rd.meters)
 	if err != nil {
 		return currentPeriod{}, err
 	}
@@ -263,29 +261,25 @@ func (e *Engine) rateCurrentPeriod(ctx context.Context, sub domain.Subscription)
 		site: rateSite{preview: func(w rateWindow, err error) error {
 			return fmt.Errorf("rate meter %s [%v, %v): %w", w.meterID, w.iv.start, w.iv.end, err)
 		}},
-		pins:     rd.pins,
+		pin:      rd.pin,
 		tenantID: sub.TenantID,
 	}
-	buckets, err := r.rateUsageWindows(ctx, rateWindows(rd.windows))
+	buckets, err := r.rateUsageWindows(ctx, rd.windows)
 	if err != nil {
 		return currentPeriod{}, err
 	}
-	return currentPeriod{buckets: buckets, plans: plans, planCurrency: plans[sub.PlanID].Currency, meterIDs: meterSet(rd.planMeters)}, nil
+	return currentPeriod{buckets: buckets, planCurrency: plan.Currency, meterIDs: rd.meters}, nil
 }
 
-// subscriptionPlan reads sub's plan into a new plan map, which a rating
-// fills with the plans only a stretch carries (hydrateSegmentPlans). A
-// subscription with no plan (canceled before any was set) gives an empty
-// map.
-func (e *Engine) subscriptionPlan(ctx context.Context, sub domain.Subscription) (map[string]domain.Plan, error) {
-	plans := map[string]domain.Plan{}
+// subscriptionPlan reads sub's plan. A subscription with no plan (canceled
+// before any was set) gives the zero plan.
+func (e *Engine) subscriptionPlan(ctx context.Context, sub domain.Subscription) (domain.Plan, error) {
 	if sub.PlanID == "" {
-		return plans, nil
+		return domain.Plan{}, nil
 	}
 	plan, err := e.pricing.GetPlan(ctx, sub.TenantID, sub.PlanID)
 	if err != nil {
-		return nil, fmt.Errorf("get plan %s: %w", sub.PlanID, err)
+		return domain.Plan{}, fmt.Errorf("get plan %s: %w", sub.PlanID, err)
 	}
-	plans[sub.PlanID] = plan
-	return plans, nil
+	return plan, nil
 }

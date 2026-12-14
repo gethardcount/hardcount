@@ -2,10 +2,8 @@ package api
 
 import (
 	"testing"
-	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
 // billing_status follows the windows the close bills a meter's usage over,
@@ -60,37 +58,4 @@ func TestBillingStatus_OutsideSubscription_StaysTrueWhenAPlanStartsThatDay(t *te
 		t.Errorf("first invoice usage = %dc, want 3c: from the plan's start", got)
 	}
 	wantUsageStarts(t, "the first invoice", cyc, dayAt(15, 0))
-}
-
-// TestBillingStatus_AfterCloseOnAPlanSwappedAwayAtTheBoundary: the
-// subscription is on plan A (prices calls) in April, and an earlier release
-// moved it to plan C (no meter) on May 1. April's invoice bills calls on
-// plan A. An
-// April event sent after that invoice is after_close: its period was
-// invoiced, whatever plan the subscription is on now. It is not not_on_plan,
-// which would say that adding a price to the plan bills it.
-//
-// Mutation check: answer an invoiced period by the current plan's meters →
-// the April event is not_on_plan.
-func TestBillingStatus_AfterCloseOnAPlanSwappedAwayAtTheBoundary(t *testing.T) {
-	r := newLagRigWith(t, WithInvoiceGrace(e2eGrace))
-	r.ingest(lagP0.AddDate(0, 0, 3), 5)
-	testutil.EarlierReleasePlanChange(t, uwCtx(lagB), r.db, r.tenantID, r.subID, lagB, r.planC)
-	r.run(lagB.Add(2 * time.Hour))
-	if s := r.sub(); s.PlanID != r.planC {
-		t.Fatalf("plan after April's close = %s, want plan C", s.PlanID)
-	}
-
-	n0 := unbilledCount(t, "after_close", "api")
-	out := r.postLabelled("calls", "april-late", lagP0.AddDate(0, 0, 20), lagB.Add(3*time.Hour), 6, nil)
-	wantStatus(t, "April event after April's invoice, now on a plan without the meter", out, "after_close")
-	if got := unbilledCount(t, "after_close", "api") - n0; got != 1 {
-		t.Errorf("%s{reason=after_close,origin=api} moved by %v, want 1", unbilledMetric, got)
-	}
-
-	invs := r.invoices()
-	if got := r.cycleInvoice(invs, lagP0).sum("usage"); got != 5 {
-		r.logInvoices(invs)
-		t.Errorf("April usage = %dc, want 5c: plan A billed calls, not the late event", got)
-	}
 }

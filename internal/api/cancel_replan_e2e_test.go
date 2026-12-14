@@ -13,8 +13,9 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// changingIntervals reads billing intervals from the store, and first runs
-// change, while change is set. A cancel reads them when it is planned.
+// changingIntervals reads a subscription's coverage from the store, and
+// first runs change, while change is set. A cancel reads it when it is
+// planned.
 type changingIntervals struct {
 	billing.IntervalSnapshotter
 	mu sync.Mutex
@@ -23,14 +24,14 @@ type changingIntervals struct {
 	change func(ctx context.Context)
 }
 
-func (c *changingIntervals) ListPlanIntervals(ctx context.Context, tenantID, subscriptionID string) ([]domain.PlanInterval, error) {
+func (c *changingIntervals) Coverage(ctx context.Context, tenantID, subscriptionID string) (domain.Coverage, bool, error) {
 	c.mu.Lock()
 	change := c.change
 	c.mu.Unlock()
 	if change != nil {
 		change(ctx)
 	}
-	return c.IntervalSnapshotter.ListPlanIntervals(ctx, tenantID, subscriptionID)
+	return c.IntervalSnapshotter.Coverage(ctx, tenantID, subscriptionID)
 }
 
 func (c *changingIntervals) set(change func(ctx context.Context)) {

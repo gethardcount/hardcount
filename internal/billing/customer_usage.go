@@ -25,26 +25,16 @@ func (e *Engine) RateCurrentPeriod(ctx context.Context, sub domain.Subscription)
 	if sub.CurrentBillingPeriodStart == nil {
 		return domain.RatedSubscription{}, nil
 	}
-	return domain.RatedSubscription{Usage: ratedRows(cp.buckets), MeterIDs: cp.meterIDs, Plans: cp.plans}, nil
+	return domain.RatedSubscription{Usage: ratedRows(cp.buckets), MeterIDs: cp.meterIDs}, nil
 }
 
-// RateWindow estimates the price of sub's usage over [from, to), cut at its
-// cancel; nothing bills from it. Each plan's prices are read at its pin of
-// the current period (readEstimate, ADR-130 §10), not at each past period's
-// own. A subscription with no current period is priced as if its period
-// started at `from`.
+// RateWindow estimates the price of sub's usage over [from, to); nothing
+// bills from it. The plan's prices are read at its pin of the current
+// period (readEstimate, ADR-130 §10), not at each past period's own. A
+// subscription with no current period is priced as if its period started
+// at `from`.
 func (e *Engine) RateWindow(ctx context.Context, sub domain.Subscription, from, to time.Time) (domain.RatedSubscription, error) {
-	plans, err := e.subscriptionPlan(ctx, sub)
-	if err != nil {
-		return domain.RatedSubscription{}, err
-	}
-	// The cancel bound keeps an interval left open from counting past it:
-	// every cancel closes the interval, but nothing in the schema says so.
-	end := to
-	if sub.CanceledAt != nil && sub.CanceledAt.Before(end) {
-		end = *sub.CanceledAt
-	}
-	rd, err := e.readEstimate(ctx, sub, plans, from, end)
+	rd, err := e.readEstimate(ctx, sub, from, to)
 	if err != nil {
 		return domain.RatedSubscription{}, err
 	}
@@ -54,14 +44,14 @@ func (e *Engine) RateWindow(ctx context.Context, sub domain.Subscription, from, 
 		site: rateSite{preview: func(w rateWindow, err error) error {
 			return fmt.Errorf("rate meter %s [%v, %v): %w", w.meterID, w.iv.start, w.iv.end, err)
 		}},
-		pins:     rd.pins,
+		pin:      rd.pin,
 		tenantID: sub.TenantID,
 	}
-	buckets, err := r.rateUsageWindows(ctx, rateWindows(rd.windows))
+	buckets, err := r.rateUsageWindows(ctx, rd.windows)
 	if err != nil {
 		return domain.RatedSubscription{}, err
 	}
-	return domain.RatedSubscription{Usage: ratedRows(buckets), MeterIDs: meterSet(rd.planMeters), Plans: plans}, nil
+	return domain.RatedSubscription{Usage: ratedRows(buckets), MeterIDs: rd.meters}, nil
 }
 
 // ratedRows is each bucket as a RatedUsage row.

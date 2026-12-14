@@ -65,36 +65,6 @@ func TestBillFinalOnImmediateCancel_IntervalReadFailsLoud(t *testing.T) {
 	}
 }
 
-// TestBillFinalOnImmediateCancel_SegmentPlanLookupFailsLoud pins the second
-// half: a billing-interval segment whose plan can't be hydrated was silently
-// DROPPED (GetPlan err -> continue; the segment loop then skips unknown
-// plans) — underbilling the final invoice with no signal. It must error.
-func TestBillFinalOnImmediateCancel_SegmentPlanLookupFailsLoud(t *testing.T) {
-	sub, pricing, usage, invoices := cancelFailLoudFixture()
-	// The interval before an earlier release's plan change, on a plan NOT
-	// in the pricing mock: hydration hits mockPricing.GetPlan's "plan not
-	// found".
-	changeAt := time.Date(2026, 3, 8, 0, 0, 0, 0, time.UTC)
-	subs := &mockSubs{intervals: []domain.PlanInterval{
-		{PlanID: "pln_gone",
-			StartsAt: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), EndsAt: &changeAt},
-		{PlanID: "pln_api", StartsAt: changeAt},
-	}}
-	engine := wireBaseTax(NewEngine(subs, usage, pricing, invoices, nil, &mockSettings{}, nil, nil, billingTestClock()))
-	engine.SetIntervalReader(subs)
-
-	_, err := engine.BillFinalOnCancel(postgres.WithLivemode(context.Background(), true), sub)
-	if err == nil {
-		t.Fatal("segment-plan lookup failure must fail the cancel bill, not silently drop the segment")
-	}
-	if !strings.Contains(err.Error(), "on cancel: get segment plan pln_gone") {
-		t.Errorf("error should name the missing segment plan, got %v", err)
-	}
-	if len(invoices.invoices) != 0 {
-		t.Errorf("no invoice may be created on a failed segment hydration, got %d", len(invoices.invoices))
-	}
-}
-
 // TestBillFinalOnImmediateCancel_EndedPeriodIsRefused pins the window check's
 // outcomes. A cancel at or after the period end is refused with
 // unbilled_period (the period is ended and unbilled, and nothing bills a

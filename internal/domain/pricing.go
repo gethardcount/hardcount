@@ -361,8 +361,8 @@ func decimalToCents(d decimal.Decimal) (int64, error) {
 }
 
 // RatedUsage is one bucket of a subscription's usage as billing prices it:
-// the usage of one meter over one stretch of a period that one price of the
-// subscription's plan took, or that no price took (PriceID "").
+// the usage of one meter over a window that one price of the subscription's
+// plan took, or that no price took (PriceID "").
 type RatedUsage struct {
 	PlanID         string
 	MeterID        string
@@ -379,12 +379,9 @@ type RatedUsage struct {
 }
 
 // RatedSubscription is a subscription's usage rated over a window, as the
-// rater read it: each bucket, every meter a plan of the window prices (with
-// usage or not), and each plan of the window by id. The plans are the
-// subscription's own and any other a billing interval in the window names,
-// such as a plan an earlier release changed it away from.
+// rater read it: each bucket, and every meter the subscription's plan
+// prices (with usage or not).
 type RatedSubscription struct {
 	Usage    []RatedUsage
 	MeterIDs []string
-	Plans    map[string]Plan
 }

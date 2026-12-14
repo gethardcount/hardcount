@@ -7,8 +7,6 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/doctor"
-	"github.com/gethardcount/hardcount/internal/platform/clock"
-	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
@@ -72,12 +70,6 @@ func wantUsageStarts(t *testing.T, what string, inv lagInvoice, want time.Time) 
 	if !seen {
 		t.Errorf("%s: no usage line", what)
 	}
-}
-
-// uwCtx is a scheduler ctx at the instant at, in live mode (the rig's key is
-// a live key).
-func uwCtx(at time.Time) context.Context {
-	return postgres.WithLivemode(clock.WithEffectiveNow(context.Background(), at), true)
 }
 
 // previewUsage is the usage total of the subscription's preview at `at`.
@@ -212,38 +204,6 @@ func TestUsageWindow_PreviewAndCloseAfterSameDayCancel_BillUsageFromTheStartOnce
 	wantUsageStarts(t, "B's cycle invoice", cyc, dayAt(11, 0))
 	if got := usageOf(r.invoicesOf(subA)) + usageOf(r.invoices()); got != 50 {
 		t.Errorf("usage over the customer's live invoices = %dc, want the 50c sent", got)
-	}
-	wantUsageBilledOnce(t)
-}
-
-// TestUsageWindow_PlanSwappedOffThenMeterOnNewSub_EachBillsItsOwnPart: A
-// (live since Apr 1) is moved by an earlier release from its metered plan to
-// plan C, which prices no meter, at 10:00 on day D, and is canceled at 10:45.
-// B takes the meter at 11:00 and is canceled at 12:00. A keeps everything to
-// 10:00, where its plan stopped pricing the meter, and B bills from its start
-// to its cancel. The 40 calls at 10:30 are no one's.
-func TestUsageWindow_PlanSwappedOffThenMeterOnNewSub_EachBillsItsOwnPart(t *testing.T) {
-	r := newLagRig(t)
-	subA := r.subID
-	r.ingest(time.Date(2026, 4, 5, 9, 0, 0, 0, time.UTC), 100)
-	r.ingest(dayAt(9, 0), 30)
-	testutil.EarlierReleasePlanChange(t, uwCtx(dayAt(10, 0)), r.db, r.tenantID, subA, dayAt(10, 0), r.planC)
-	r.ingest(dayAt(10, 30), 40)
-	r.cancelNow(dayAt(10, 45))
-	subB := r.newSub(r.planB, dayAt(11, 0))
-	r.ingest(dayAt(11, 30), 5)
-	r.cancelNow(dayAt(12, 0))
-	r.ingest(dayAt(13, 0), 7) // nobody's
-
-	finalB := r.invoicesOf(subB)
-	if got := usageOf(finalB); got != 5 {
-		t.Errorf("B's final usage = %dc, want 5c: from B's start at 11:00 to its cancel", got)
-	}
-	if len(finalB) == 1 {
-		wantUsageStarts(t, "B's final invoice", finalB[0], dayAt(11, 0))
-	}
-	if got := usageOf(r.invoicesOf(subA)); got != 130 {
-		t.Errorf("A's usage = %dc, want 130c: everything to the plan change at 10:00", got)
 	}
 	wantUsageBilledOnce(t)
 }

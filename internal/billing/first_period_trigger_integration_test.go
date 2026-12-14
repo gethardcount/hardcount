@@ -74,14 +74,14 @@ func TestFirstPeriod_CreatedMidDay_BillsFromTheDaysStart_E2E(t *testing.T) {
 		t.Fatalf("usage at midnight: %v", err)
 	}
 
-	// The interval opens at the period start, though the subscription was
+	// The coverage opens at the period start, though the subscription was
 	// created later that day.
-	intervals, err := subStore.ListPlanIntervals(ctx, tenantID, sub.ID)
+	cov, ok, err := subStore.Coverage(ctx, tenantID, sub.ID)
 	if err != nil {
-		t.Fatalf("list plan intervals: %v", err)
+		t.Fatalf("read the coverage: %v", err)
 	}
-	if len(intervals) != 1 || !intervals[0].StartsAt.Equal(periodStart) {
-		t.Fatalf("intervals = %+v, want one opening at the period start %v", intervals, periodStart)
+	if !ok || !cov.Start.Equal(periodStart) || cov.End != nil {
+		t.Fatalf("coverage = %+v, %v; want one open from the period start %v", cov, ok, periodStart)
 	}
 
 	fakeClk := clock.NewFake(periodEnd.Add(time.Nanosecond))

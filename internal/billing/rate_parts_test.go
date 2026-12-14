@@ -122,7 +122,7 @@ func fromNow(p domain.PlanPrice, vid string, at time.Time, rate string) domain.P
 func rateOneMonth(t *testing.T, pp domain.PricesFromPin, events []partsEvent) ([]ratedBucket, *eventReads) {
 	t.Helper()
 	reads := &eventReads{events: events}
-	r := rater{prices: fixedPrices{pp: pp}, reads: reads, pins: periodPins{start: ratePin{at: partsDay(1, 0)}}, tenantID: "t"}
+	r := rater{prices: fixedPrices{pp: pp}, reads: reads, pin: ratePin{at: partsDay(1, 0)}, tenantID: "t"}
 	month := usageInterval{start: partsDay(1, 0), end: time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)}
 	buckets, err := r.rateUsageWindows(context.Background(), []rateWindow{
 		{planID: "p", meterID: "m", iv: month}, {planID: "p", meterID: "m2", iv: month},
@@ -481,7 +481,7 @@ func TestRateParts_FinalBillReadsVersionsUntilTheCancel(t *testing.T) {
 		PlanID: "pln_1", CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: &pe}
 	e := wireBaseTax(NewEngine(&mockSubs{subs: map[string]domain.Subscription{sub.ID: sub}}, usage, pricing, &mockInvoices{}, nil, &mockSettings{}, nil, nil, billingTestClock()))
 
-	lines, subtotal, err := e.buildCancelLineItems(context.Background(), sub, map[string]domain.Plan{"pln_1": pricing.plans["pln_1"]}, "USD", ps, cancelAt, unpricedUsage{}, netNegativeUsage{})
+	lines, subtotal, err := e.buildCancelLineItems(context.Background(), sub, "USD", ps, cancelAt, unpricedUsage{}, netNegativeUsage{})
 	if err != nil {
 		t.Fatalf("cancel: %v", err)
 	}

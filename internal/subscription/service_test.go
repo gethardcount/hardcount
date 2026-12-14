@@ -183,16 +183,6 @@ func snapshotMatches(s domain.Subscription, expected PeriodSnapshot) bool {
 	return s.Status == expected.Status && sameTime(s.CurrentBillingPeriodStart, expected.Start) && sameTime(s.CurrentBillingPeriodEnd, expected.End)
 }
 
-// The memory store keeps no billing intervals: both reads find none, so a
-// cancel's interval check always passes here.
-func (m *memStore) ListPlanIntervals(context.Context, string, string) ([]domain.PlanInterval, error) {
-	return nil, nil
-}
-
-func (m *memStore) ListPlanIntervalsTx(context.Context, *sql.Tx, string) ([]domain.PlanInterval, error) {
-	return nil, nil
-}
-
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
