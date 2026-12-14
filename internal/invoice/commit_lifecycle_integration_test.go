@@ -80,11 +80,11 @@ func (h *commitHarness) seedPayable(t *testing.T, ctx context.Context, custID st
 }
 
 // seedUsage inserts a finalized usage invoice as a credit drain target: a
-// cancel's final invoice, which draws credit at the instant it is applied and
-// holds no grant from expiry.
+// threshold invoice an earlier release left, which draws credit at the
+// instant it is applied and holds no grant from expiry.
 func (h *commitHarness) seedUsage(t *testing.T, ctx context.Context, custID string, dueCents int64, round int) string {
 	t.Helper()
-	return h.seedInvoice(t, ctx, custID, domain.BillingReasonSubscriptionCancel, dueCents, round)
+	return h.seedInvoice(t, ctx, custID, domain.BillingReasonThreshold, dueCents, round)
 }
 
 func (h *commitHarness) seedInvoice(t *testing.T, ctx context.Context, custID string, reason domain.InvoiceBillingReason, dueCents int64, round int) string {
