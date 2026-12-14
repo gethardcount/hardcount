@@ -1007,8 +1007,10 @@ components:
             bills usage. Its first period starts at the beginning of that
             day in the account's time zone. A subscription that an earlier
             release activated from a draft has the moment of that
-            activation instead. One created before migration 00311 bills
-            from the beginning of that day, unless that upgrade moved it.
+            activation instead. A subscription created before migration
+            00311 bills from the beginning of that day, unless another
+            plan of the customer ended that day before it started: then
+            from `started_at`.
         canceled_at:
           type: string
           format: date-time

@@ -68,7 +68,8 @@ INSERT INTO usage_events (tenant_id, customer_id, meter_id, quantity, "timestamp
  ('ten_u', 'cus_gap', 'mtr_u', 10, '2026-04-10 11:00Z'),
  ('ten_u', 'cus_gap', 'mtr_u', 5, '2026-04-10 15:00Z'),
  ('ten_u', 'cus_gap', 'mtr_u', 2, '2026-04-10 17:00Z'),
- ('ten_u', 'cus_plain', 'mtr_u', 7, '2026-04-10 11:00Z');`)
+ ('ten_u', 'cus_plain', 'mtr_u', 7, '2026-04-10 11:00Z');
+UPDATE usage_events SET properties = '{"model": "b"}' WHERE customer_id = 'cus_gap' AND quantity = 5;`)
 
 	rows := `SELECT string_agg(subscription_id || ' ' || to_char(starts_at AT TIME ZONE 'UTC', 'MM-DD HH24:MI') || '-' ||
 	                       COALESCE(to_char(ends_at AT TIME ZONE 'UTC', 'MM-DD HH24:MI'), 'open'), ', ' ORDER BY subscription_id, starts_at)
@@ -82,10 +83,10 @@ INSERT INTO usage_events (tenant_id, customer_id, meter_id, quantity, "timestamp
 	usageQuery := noteBlock(t, "00311", "**Before you upgrade, run the query below,**")
 	usageLost := func() string {
 		t.Helper()
-		return deref(onePlanScalar[*string](t, db, `SELECT string_agg(id || ' ' || meter || ' after ' || COALESCE(trim_scale(after_other_end)::text, '-') ||
-			' before ' || COALESCE(trim_scale(before_other_end)::text, '-'), ', ' ORDER BY id) FROM (`+usageQuery+`) n`))
+		return deref(onePlanScalar[*string](t, db, `SELECT string_agg(id || ' ' || meter || ' ' || COALESCE(labels->>'model', '-') || ' after ' ||
+			COALESCE(trim_scale(after_other_end)::text, '-') || ' before ' || COALESCE(trim_scale(before_other_end)::text, '-'), ', ' ORDER BY id, labels::text) FROM (`+usageQuery+`) n`))
 	}
-	if got, want := usageLost(), "sub_gap Calls after 5 before 10, sub_move Calls after - before 10"; got != want {
+	if got, want := usageLost(), "sub_gap Calls b after 5 before -, sub_gap Calls - after - before 10, sub_move Calls - after - before 10"; got != want {
 		t.Errorf("the note's usage query lists %q, want %q", got, want)
 	}
 

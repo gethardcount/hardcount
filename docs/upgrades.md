@@ -64,7 +64,7 @@ row and links the migration's section on this page. When one stops:
 Then go on one of two ways:
 
 1. **Fix the named rows by hand** with the statement the refusal's section
-   gives, as the database owner, and start this release again. The section
+   gives, where it gives one, as the database owner, and start this release again. The section
    says what the statement changes for the customer.
 2. **Restore the backup** taken before the upgrade, start the previous
    release, do the steps the section gives, and upgrade again.
@@ -191,7 +191,9 @@ Neither is billed after the upgrade. A plan in its first period with no
 other plan ended that day still bills that day from 00:00, until its first
 invoice. Ended plans and plans past their first period with the same shape
 change too, and no invoice changes: the usage and margin views over that
-day count their usage from their start.
+day count their usage from their start. Time an earlier release put on two
+plans at once is not changed: over invoiced time, those views count it
+under both plans, where v0.14.0 counted it under one.
 
 **Before you upgrade, run the query below,** on v0.14.0 and as the database
 owner. It lists each plan that bills less, and by meter, the usage it bills
@@ -217,6 +219,7 @@ WITH moved AS (
 )
 SELECT m.tenant_id, CASE WHEN m.livemode THEN 'live' ELSE 'test' END AS mode,
        m.id, m.customer_id, m.other_end, m.started_at, me.name AS meter,
+       u.properties AS labels,
        sum(u.quantity) FILTER (WHERE u."timestamp" >= m.other_end) AS after_other_end,
        sum(u.quantity) FILTER (WHERE u."timestamp" < m.other_end) AS before_other_end
 FROM moved m
@@ -226,29 +229,39 @@ JOIN meters me ON me.id = u.meter_id
 WHERE m.other_end IS NOT NULL
   AND EXISTS (SELECT 1 FROM plan_prices p
                WHERE p.plan_id = m.plan_id AND p.meter_id = u.meter_id)
-GROUP BY m.tenant_id, m.livemode, m.id, m.customer_id, m.other_end, m.started_at, me.name
-ORDER BY m.tenant_id, mode, m.id, meter;
+GROUP BY m.tenant_id, m.livemode, m.id, m.customer_id, m.other_end, m.started_at, me.name, u.properties
+ORDER BY m.tenant_id, mode, m.id, meter, u.properties::text;
 ```
 
-**You see:** no rows, or one row for each such plan and meter, in the
-meter's units. `other_end` is when the other plan stopped billing, and
-`started_at` when this one started.
+**You see:** no rows, or one row for each such plan, meter and set of
+labels (the events' `dimensions`), in the meter's units. `other_end` is
+when the other plan stopped billing, and `started_at` when this one
+started. A row's amount times the plan's price for its labels is the money.
 
 - `after_other_end` is the usage between them. v0.14.0 bills it on this
   plan's first invoice; after the upgrade, no plan bills it.
 - `before_other_end` is the usage from 00:00 to the other plan's end.
-  v0.14.0 bills it on this plan's first invoice only for a meter the other
-  plan did not bill; otherwise it is on the other plan's final invoice.
-  After the upgrade, this plan does not bill it.
+  v0.14.0 bills on this plan's first invoice the part after the other plan
+  stopped billing the meter: all of it for a meter the other plan did not
+  price, from the removal for one whose price it removed from now, and
+  none for one it priced to its end (its final invoice lists those). After
+  the upgrade, this plan does not bill it.
 
-The plan's prices take only the events their `dimension_match` picks, so
-an amount can be smaller than its row. Its invoice preview on v0.14.0
-(`POST /v1/invoices/create_preview`) shows what it bills.
+The query lists every meter the plan has a price for. A price added after
+the plan started, or removed before, billed nothing there: the plan's
+invoice preview on v0.14.0 (`POST /v1/invoices/create_preview`) shows what
+it bills.
+
+To keep v0.14.0's billing for a plan, upgrade after its first invoice is
+built: its period ends at the next 1st, and the invoice follows one
+invoice grace later. Otherwise charge the amount yourself after the
+upgrade, from the customer's credit or on an invoice you make
+([late usage](concepts/usage-events.md#late-usage)).
 
 **The upgrade stops while an active plan has time not invoiced yet that
 another plan of the customer billed.** Without the change, that time is
 billed once; after it, it would be billed on both. It comes only from
-earlier releases: a plan v0.12.0 canceled to pass
+v0.14.0 and earlier releases: a plan v0.12.0 canceled to pass
 [00282](#migration-00282-a-customer-has-one-plan) while another kept
 running, a plan that started while an end was being written, which this
 release refuses, or a plan with no `started_at`, which
@@ -276,16 +289,22 @@ ORDER BY s.tenant_id, mode, s.id, o.id;
 ```
 
 **You see:** no rows, or one row for each such plan and the other plan.
-For each one, do either:
+A test-mode plan stops the upgrade too. For each one, do either:
 
 - **End the plan and put the customer on it again,** on their page or with
   `DELETE /v1/customers/{id}/plan` then `POST /v1/customers/{id}/plan`. The
-  final invoice bills the usage so far as v0.14.0 does, and the new plan
-  starts now, after every other end.
+  final invoice bills the usage so far as v0.14.0 does, and is collected
+  as any other; the new plan starts now, after every other end. It sends
+  `subscription.canceled` and `subscription.created`, and the usage
+  between the two calls is billed by neither. The new plan is then a row
+  of the first query.
 - **Wait for its period's invoice:** once the billing run has billed the
   period that ends at `period_end`, the row is gone.
 
-When the query shows no rows, stop every copy of v0.14.0 and upgrade.
+When the query shows no rows, stop every copy of v0.14.0, take the backup
+([step 2](#before-you-upgrade)), run the query once more, and upgrade.
+With every copy stopped first, nothing is recorded after the backup, so a
+restore loses nothing.
 
 **If the upgrade stopped here,** with `migration 00311 bills a plan's usage
 from the instant it started`, it changed nothing. The migrations before it

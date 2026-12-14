@@ -40,10 +40,11 @@ import (
 //     since ended.
 //
 // Inside a current period an event is placed by the windows the close bills
-// the meter over (billing.PeriodPlan.UsageWindows), not by the period: a
-// window starts no earlier than the subscription's plan did, and each window
-// is billed by one plan. So start-day usage from before the plan started is
-// outside_subscription.
+// the meter over (billing.PeriodPlan.UsageWindows), not by the period: each
+// window is billed by one plan, and a subscription's first window starts at
+// its first billing interval. That is when its plan started, so usage from
+// before then is outside_subscription; on a row an earlier release wrote, it
+// is 00:00 of the first day.
 //
 // Before the current period, an event from where the close began to bill the
 // subscription (billing.PeriodPlan.BilledFrom) is after_close.

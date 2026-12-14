@@ -201,7 +201,8 @@ type CustomerUsageBucket struct {
 //     plan covered part of it, an ended one included, each at its
 //     latest period's prices. A subscription's windows start where its
 //     plan started, at or after the end of the one before, so no event
-//     is rated twice.
+//     is rated twice; except in time an earlier release left on two
+//     subscriptions, whose rows migration 00311 keeps.
 //  5. Per-currency totals roll-up, warnings collection, subscription
 //     summaries, and each meter's daily buckets over the period.
 func (s *CustomerUsageService) Get(ctx context.Context, tenantID, customerID string, period CustomerUsagePeriod) (CustomerUsageResult, error) {

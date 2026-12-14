@@ -125,6 +125,9 @@ To charge for it, pick one of two ways:
   customer's saved card or emailed for them to pay. Credit never pays it,
   so it is for a customer who pays in money.
 
+The same two ways charge usage answered `outside_subscription`, such as
+usage from before the customer's plan started.
+
 A few actions close an ended period at once, without waiting for the grace
 period. To close a period is to make its invoice. These actions are:
 

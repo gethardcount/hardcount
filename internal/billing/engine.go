@@ -489,16 +489,13 @@ func mergeUsageIntervals(ivs []usageInterval) []usageInterval {
 // Every reader that bills or rates a period's usage calls it, so they cannot
 // disagree.
 //
-// A window never starts before the subscription's plan started: its first
-// billing interval starts there (intervalOpen). An empty stretch gives no
-// window. Stretches never overlap, so neither do one meter's windows.
-// Callers merge the windows with mergeUsageIntervals.
+// A subscription's first window starts where its first billing interval
+// does: when its plan started (intervalOpen), or 00:00 of the first day on
+// a row an earlier release wrote. Stretches never overlap, so neither do
+// one meter's windows. Callers merge the windows with mergeUsageIntervals.
 func meterUsageIntervals(stretches []planStretch, planMeters map[string][]string) map[planMeter][]usageInterval {
 	out := map[planMeter][]usageInterval{}
 	for _, st := range stretches {
-		if !st.end.After(st.start) {
-			continue
-		}
 		for _, mid := range planMeters[st.planID] {
 			k := planMeter{planID: st.planID, meterID: mid}
 			out[k] = append(out[k], usageInterval{st.start, st.end})

@@ -179,3 +179,18 @@ func windowsText(windows map[planMeter][]usageInterval) string {
 	sort.Strings(lines)
 	return strings.Join(lines, "; ")
 }
+
+// TestPeriodPlans_BilledFromSkipsAnEmptyRow: migration 00311 can leave a
+// row empty, at its end, before the subscription's start. The close bills
+// nothing there, so where it began to bill is the next row's start.
+//
+// Mutation: take the first row's start, and BilledFrom is 15:00.
+func TestPeriodPlans_BilledFromSkipsAnEmptyRow(t *testing.T) {
+	day := time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC)
+	ended, started := day.Add(15*time.Hour), day.Add(16*time.Hour+4*time.Minute)
+	rows := []domain.PlanInterval{{PlanID: "pln_a", StartsAt: ended, EndsAt: &ended}, {PlanID: "pln_b", StartsAt: started}}
+	p := PeriodPlans(domain.Subscription{StartedAt: &started}, day, day.AddDate(0, 0, 21), rows)
+	if p.BilledFrom == nil || !p.BilledFrom.Equal(started) {
+		t.Errorf("BilledFrom = %v, want the first row that is not empty, %v", p.BilledFrom, started)
+	}
+}

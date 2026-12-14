@@ -449,4 +449,8 @@ that start and by the new one's start: migration 00311 moves those to
 `started_at`, and refuses an active one whose time not yet invoiced another
 subscription billed ([the upgrade](../upgrades.md#migration-00311-usage-counts-from-the-plans-start)).
 A row from 00:00 that is kept bills from 00:00, as before, and the close
-began to bill there (`BilledFrom`).
+began to bill there (`BilledFrom`). Rows of time an earlier release put on
+two subscriptions at once are kept too. Such time not invoiced yet stops
+the upgrade; over invoiced time, the usage and margin views of a chosen
+window count it under both subscriptions, where the floor counted it under
+one. No invoice changes.

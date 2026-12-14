@@ -47,7 +47,8 @@ import (
 // windows have different signs bills its positive ones in full. A window is
 // not always the billing period, and the row names each meter's window:
 //   - a cancel prices usage up to the cancel;
-//   - a subscription's first window starts when its plan started;
+//   - a subscription's first window starts when its plan started (00:00 of
+//     the first day on a row an earlier release wrote);
 //   - a meter added or removed mid-period is priced over the part of the
 //     period a plan pricing it was on the subscription.
 

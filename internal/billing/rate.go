@@ -197,9 +197,11 @@ type PeriodPlan struct {
 	// Pins holds, by plan id, the plan's pin for the period.
 	Pins map[string]Pin
 	// BilledFrom is the start of the subscription's earliest billing
-	// interval: where the close began to bill it (ADR-101). That is when its
-	// plan started (intervalOpen), or the start of its first period for a
-	// row an earlier release wrote.
+	// interval that is not empty: where the close began to bill it
+	// (ADR-101). That is when its plan started (intervalOpen), or the start
+	// of its first period for a row an earlier release wrote. Migration
+	// 00311 can leave a row empty, at its end, and an empty row bills
+	// nothing.
 	BilledFrom *time.Time
 }
 
@@ -210,9 +212,12 @@ type PeriodPlan struct {
 //   - where the period close began to bill the subscription (BilledFrom).
 func PeriodPlans(sub domain.Subscription, start, end time.Time, rows []domain.PlanInterval) PeriodPlan {
 	var billedFrom *time.Time
-	if len(rows) > 0 {
-		at := rows[0].StartsAt
-		billedFrom = &at
+	for _, r := range rows {
+		if r.EndsAt == nil || r.EndsAt.After(r.StartsAt) {
+			at := r.StartsAt
+			billedFrom = &at
+			break
+		}
 	}
 	stretches := planStretches(rows, start, end)
 	pins := pinsOf(sub, stretches, start)

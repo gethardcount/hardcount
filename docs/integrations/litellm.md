@@ -830,8 +830,9 @@ They are not a promise:
 - An event in none of them is not promised to be billed.
 - Hardcount does not check the time after a period's end, while its
   invoice is not built yet.
-- A later change, such as a new subscription or an added price, can change
-  the outcome either way.
+- A later change, such as an added price, can change the outcome either
+  way. A plan that starts later does not: it bills no usage from before it
+  started.
 - One delivery reads the customer's subscriptions once. A subscription
   change saved during that delivery can make a count wrong.
 

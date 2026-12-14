@@ -1296,7 +1296,11 @@ usage floors is replaced:
   subscription's windows start at its start and end at its cancel, so the
   windows of an ended subscription and the next do not overlap. `RateWindow`
   builds them over the window itself, bounded by the cancel; it no longer
-  builds them past the window's end to cut them after the floors.
+  builds them past the window's end to cut them after the floors. Rows an
+  earlier release left on two subscriptions at once keep their start
+  (migration 00311 moves a row only when the other's end is by its
+  `started_at`), so a window over that time, already invoiced, rates it
+  under both.
 - Ingest answers an event before the plan started `outside_subscription`,
   whatever the plan prices: no stretch of the subscription holds its time
   (`usage.inPeriod`).
