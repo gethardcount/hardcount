@@ -297,7 +297,8 @@ func (s *Service) collectFinalInvoice(ctx context.Context, sub domain.Subscripti
 // audit row (ADR-090 D16):
 //   - "operator" for a dashboard session or an API key;
 //   - "customer" for a customer actor;
-//   - "system" otherwise, for a background cancel.
+//   - "system" otherwise: no actor on ctx (every cancel today comes from a
+//     request).
 //
 // The SAME function feeds the outbound subscription.canceled webhook
 // (postgres.go, enqueued in the cancel tx), so the webhook and the audit

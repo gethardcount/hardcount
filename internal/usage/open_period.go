@@ -28,16 +28,15 @@ import (
 // hardcount_usage_unbilled_total{reason, origin} counts every written row by
 // status. The statuses:
 //
-//   - after_close: its billing period was already invoiced, whatever plan
-//     the subscription is on now. Only a one-off invoice can bill it.
+//   - after_close: its billing period was already invoiced, whatever the
+//     plan prices now. Only a one-off invoice can bill it.
 //   - no_price: the subscription's plan prices its meter, but no price of
 //     that plan takes the event's labels (dimension_match).
 //   - not_on_plan: a subscription held its time, but its plan does not price
 //     the meter.
 //   - outside_subscription: no active subscription billed its time: the
-//     customer has none, or the time is before one started or after one
-//     ends, or the meter's time belonged to another subscription that has
-//     since ended.
+//     customer has none, or the time is before its billing started or after
+//     it ends.
 //
 // Inside a current period an event is placed by the subscription's window,
 // the time its plan bills usage in the period (billing.WindowOf), not by the
@@ -109,8 +108,8 @@ const (
 	NotOnPlan
 	// AfterClose: a subscription already invoiced the row's time (a period
 	// since its billing started, before the current one), and no future
-	// invoice counts it. Whatever plan it is on now: a price added now would
-	// not bill the row.
+	// invoice counts it, whatever the plan prices now: a price added now
+	// would not bill the row.
 	AfterClose
 	// NoPrice: the time falls in an open period whose plan prices the meter
 	// then, but no price of the plan in force then takes the row's labels.
@@ -283,8 +282,8 @@ func classify(at time.Time, meterID string, labels map[string]any, p *OpenPeriod
 // inPeriod places a row Start <= at < End as the close bills the period,
 // with the plan a NoPrice or NotOnPlan row names:
 //   - outside the window: Outside. It is before the subscription's plan
-//     started, or after its billing interval ended, and no plan of this
-//     subscription bills it.
+//     started, or after its billing interval ended, so the subscription does
+//     not bill it.
 //   - else by the plan's prices at at (classOf): InOpen if a price takes the
 //     labels, NoPrice if none does, NotOnPlan if the plan did not price the
 //     meter then.

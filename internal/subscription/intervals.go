@@ -9,9 +9,9 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// The functions below write billing_intervals (ADR-101): which plan covers a
-// subscription over [starts_at, ends_at). Every write that changes the plan a
-// subscription bills writes its row in the same transaction:
+// The functions below write billing_intervals (ADR-101): the time
+// [starts_at, ends_at) a subscription's plan bills. Only two writes touch
+// it, each in the same transaction as its subscription write:
 //   - a create opens the subscription's first row (intervalOpen);
 //   - a cancel closes the open row (intervalCloseForCancel).
 //

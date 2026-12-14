@@ -1331,13 +1331,16 @@ func (e *Engine) CollectFinalInvoice(ctx context.Context, sub domain.Subscriptio
 //
 // The writer it returns (writeFinalOnCancel) writes the priced bill on the
 // caller's transaction, after the caller's compare-and-set has proved the
-// period. When the cancel has usage to bill, it proves the plan's from_now
-// versions unchanged (proveFromNowTx), then takes the tenant's
+// period. With nothing to bill it writes nothing. Otherwise it proves the
+// plan's from_now versions unchanged (proveFromNowTx). With a subtotal of
+// zero or less it writes no invoice, only the row of a meter whose usage
+// went below zero (noteNetNegativeTx). Else it takes the tenant's
 // invoice-number sequence row and writes the invoice (writeUsageInvoiceTx).
-// With a subtotal of zero or less it writes no invoice, and inv is empty; a
-// meter whose usage went below zero still gets its row (noteNetNegativeTx).
+// inv is empty when no invoice is written.
 //
-// The writer calls no provider and reads nothing outside tx.
+// The writer calls no provider and reads nothing outside tx. It takes no
+// credit-note lock, so it never waits for a credit note while it holds the
+// sequence row locked.
 //
 // The write applies no credits. After commit the caller runs afterCommit,
 // then CollectFinalInvoice, which collects the invoice. afterCommit

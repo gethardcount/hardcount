@@ -778,16 +778,15 @@ func (e *Engine) computeAndPersistInvoiceTax(ctx context.Context, tenantID, invo
 	}
 	keepEnteredAmounts(inv, basis, items)
 
-	// Read the net subtotal/discount OFF the taxApp result, mirroring the
-	// cycle build path (billOnePeriod). In tax-INCLUSIVE mode the
-	// calculation carves tax OUT of the line prices, so
+	// Read the net subtotal/discount OFF the taxApp result. In tax-INCLUSIVE
+	// mode the calculation carves tax OUT of the line prices, so
 	// taxApp.SubtotalCents is the net and taxApp.TaxAmountCents is the
 	// portion already embedded in the prices — adding it onto the prices
 	// would double-count tax and overstate the total by ~one tax amount. In
 	// tax-EXCLUSIVE mode (the common case) taxApp.SubtotalCents passes
 	// through unchanged (== inv.SubtotalCents) and the discount is 0.
 	// Persisting the net subtotal/discount keeps subtotal − discount + tax
-	// == gross, the same invariant the cycle path maintains.
+	// == gross.
 	totalWithTax := taxApp.SubtotalCents - taxApp.DiscountCents + taxApp.TaxAmountCents
 	if totalWithTax < 0 {
 		totalWithTax = 0
