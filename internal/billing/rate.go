@@ -23,7 +23,8 @@ import (
 //   - the live credit balance (unbilledUsageCents);
 //   - customer usage (RateCurrentPeriod, RateWindow).
 //
-// Each caller chooses the windows and words what was left out. The period
+// Each caller takes its windows from readPeriod or readEstimate and words
+// what was left out. The period
 // close and the cancel log it and count it; a preview shows a warning.
 //
 // A window (UsageWindow) is the span of a period a plan bills a meter over.
@@ -140,9 +141,8 @@ func planStretches(rows []domain.PlanInterval, start, end time.Time) []planStret
 //     midnight of its first day, before the subscription started);
 //   - periodStart.
 //
-// Every caller that prices a period takes its pins from here: the period
-// close, the cancel, the previews, the live balance, customer usage, and
-// usage ingest (PeriodPlans).
+// PeriodPlans is its only caller, so every reader of a period takes its
+// pins from here.
 func pinsOf(sub domain.Subscription, stretches []planStretch, periodStart time.Time) periodPins {
 	out := periodPins{start: ratePin{at: periodStart.UTC()}, byPlan: map[string]ratePin{}}
 	for _, st := range stretches {
@@ -185,15 +185,19 @@ type UsageWindow struct {
 	From, To time.Time
 }
 
-// PeriodPlan tells usage ingest how the period close bills one billing
-// period's usage:
+// PeriodPlan is one billing period as the period close bills it:
 //   - its stretches (planStretches): the time in the period the subscription
 //     was on each plan;
 //   - each plan's pin (pinsOf): the instant its prices are read at;
 //   - once the plans' meters are read at those pins, its usage windows
 //     (UsageWindows).
+//
+// Every reader of a period's usage, in the engine and in usage ingest,
+// takes it from PeriodPlans.
 type PeriodPlan struct {
 	stretches []planStretch
+	// pins is Pins in the form the engine's rater takes.
+	pins periodPins
 	// Pins holds, by plan id, the plan's pin for the period.
 	Pins map[string]Pin
 	// BilledFrom is the start of the subscription's earliest billing
@@ -225,7 +229,7 @@ func PeriodPlans(sub domain.Subscription, start, end time.Time, rows []domain.Pl
 	for planID, pin := range pins.byPlan {
 		byPlan[planID] = Pin{At: pin.at, Until: pin.until}
 	}
-	return PeriodPlan{stretches: stretches, Pins: byPlan, BilledFrom: billedFrom}
+	return PeriodPlan{stretches: stretches, pins: pins, Pins: byPlan, BilledFrom: billedFrom}
 }
 
 // Pin is a plan's pin for a period: At, the instant its prices are read at,
@@ -274,12 +278,6 @@ type planPrices struct {
 type planPin struct {
 	planID string
 	pin    ratePin
-}
-
-// prices returns a planPrices with an empty cache. Each pricing of a
-// subscription's usage takes a new one, so it reads its own prices.
-func (e *Engine) prices() *planPrices {
-	return &planPrices{pricing: e.pricing, cache: map[planPin]domain.PricesFromPin{}}
 }
 
 func (p *planPrices) Meter(ctx context.Context, tenantID, meterID string) (domain.Meter, error) {

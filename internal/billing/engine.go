@@ -449,7 +449,7 @@ func (e *Engine) SetInvoiceGrace(d time.Duration) {
 // usageInterval is one [start, end) range in which a meter was on the
 // subscription. meterUsageIntervals builds them from the period's plan
 // stretches (planStretch: the time in a period the subscription was on one
-// plan), read by periodStretches.
+// plan).
 type usageInterval struct {
 	start, end time.Time
 }
@@ -486,7 +486,8 @@ func mergeUsageIntervals(ivs []usageInterval) []usageInterval {
 // planMeters is read at each plan's pin, the instant a plan's prices are
 // read at for the period. So a meter bills only while a plan pricing it was
 // on the subscription, each stretch at its own plan's prices (ADR-130 §9).
-// Every reader that bills or rates a period's usage calls it, so they cannot
+// Every reader of a period's usage builds its windows here (through
+// readPeriod, readEstimate or PeriodPlan.UsageWindows), so they cannot
 // disagree.
 //
 // A subscription's first window starts where its first billing interval
@@ -1180,48 +1181,21 @@ func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, pe
 	var lineItems []domain.InvoiceLineItem
 	subtotal := int64(0)
 
-	// ADR-101: the period's plan stretches (the times in the period the
-	// subscription was on one plan) come from billing_intervals. There is
-	// more than one only in a period an earlier release changed in the
-	// middle.
-	stretches, err := e.periodStretches(ctx, sub, periodStart, periodEnd)
-	if err != nil {
-		return nil, 0, fmt.Errorf("resolve segments: %w", err)
-	}
-	// Hydrate any plan referenced only by a stretch (a plan changed away
-	// from in the middle of the period).
-	if err := e.hydrateSegmentPlans(ctx, sub, stretches, plans); err != nil {
-		return nil, 0, err
-	}
-	// Read every meter the invoice bills: for each plan of the period (sub's
-	// plan, and any plan it left during the period), the meters it prices at
-	// its pin, the instant a plan's prices are read at for the period
-	// (pinsOf). A meter of a plan the subscription left during the period
-	// bills only over the time it was on that plan, at that plan's prices.
-	src := e.prices()
-	pins := pinsOf(sub, stretches, periodStart)
-	planMeters, err := planMetersAt(ctx, src, sub.TenantID, plans, pins)
+	// Read the period (readPeriod), then every meter its plans price.
+	rd, err := e.readPeriod(ctx, sub, plans, periodStart, periodEnd)
 	if err != nil {
 		return nil, 0, err
 	}
-	meters, err := e.readMeters(ctx, sub.TenantID, planMeters)
+	meters, err := e.readMeters(ctx, sub.TenantID, rd.planMeters)
 	if err != nil {
 		return nil, 0, err
 	}
-
-	// Build the windows each meter is billed over (a window: the span of a
-	// period a plan bills a meter over): one per stretch (time on one plan)
-	// whose plan prices the meter, so a meter bills only while a plan pricing
-	// it was on the subscription. Every other reader that bills or rates a
-	// period's usage (the cancel, the previews, the live credit balance)
-	// builds its windows with meterUsageIntervals too, so they cannot differ.
-	meterIntervals := meterUsageIntervals(stretches, planMeters)
 
 	// Usage is read once per window (one read covers every meter for a
 	// window; a meter with several prices reads its buckets per window) and
 	// priced by rateUsageWindows (rate.go).
 	reads := newWindowUsage(e, sub, meters)
-	usageLines, usageSubtotal, err := e.rateCloseUsage(ctx, sub, src, reads, rateSite{}, meterIntervals, pins, invoiceCurrency, "", "cycle", unpriced, belowZero)
+	usageLines, usageSubtotal, err := e.rateCloseUsage(ctx, sub, rd.src, reads, rateSite{}, rd.windows, rd.pins, invoiceCurrency, "", "cycle", unpriced, belowZero)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1493,59 +1467,35 @@ const cancelUsageSuffix = " - canceled mid-period"
 // immediate cancel's final invoice, over the partial period
 // [periodStart, canceledAt].
 //
-// It is the cancel's counterpart of buildLineItems, with the same stretches,
-// usage windows (meterUsageIntervals) and prices; priceFinalOnCancel does
-// the rest of the invoice.
+// It is the cancel's counterpart of buildLineItems, with the same read
+// (readPeriod) and prices; priceFinalOnCancel does the rest of the invoice.
 // Usage left unpriced is added to unpriced, and usage below zero to
 // belowZero, as in buildLineItems.
 func (e *Engine) buildCancelLineItems(ctx context.Context, sub domain.Subscription, plans map[string]domain.Plan, invoiceCurrency string, periodStart, canceledAt time.Time, unpriced unpricedUsage, belowZero netNegativeUsage) ([]domain.InvoiceLineItem, int64, error) {
-	// The plan stretches over [periodStart, canceledAt]. There is more than
-	// one only when a plan change from an earlier release falls in the
-	// period. They come from billing_intervals (ADR-101), as for the period
-	// close, ended at the cancel instant. This read runs before the cancel's
-	// transaction closes the open interval. That does not matter: the
-	// stretches are cut at canceledAt either way.
+	// Read [periodStart, canceledAt] with readPeriod, as the close reads its
+	// period. The read runs before the cancel's transaction closes the open
+	// billing interval; readPeriod cuts it at canceledAt either way.
 	//
 	// A failed read fails the cancel, as in buildLineItems, and the operator
-	// cancels again. Billing without the stretches would bill a changed
-	// subscription's usage at the current plan's prices only.
-	stretches, err := e.periodStretches(ctx, sub, periodStart, canceledAt)
+	// cancels again. Billing from sub's current plan alone would price a
+	// changed subscription's usage at that plan's prices only.
+	rd, err := e.readPeriod(ctx, sub, plans, periodStart, canceledAt)
 	if err != nil {
-		return nil, 0, fmt.Errorf("resolve segments on cancel: %w", err)
-	}
-	if err := e.hydrateSegmentPlans(ctx, sub, stretches, plans); err != nil {
 		return nil, 0, fmt.Errorf("on cancel: %w", err)
 	}
 
 	var lineItems []domain.InvoiceLineItem
 	subtotal := int64(0)
 
-	// Bill usage for every meter a plan of [periodStart, canceledAt] prices,
-	// reading each plan's prices at its pin (pinsOf: the instant a plan's
-	// prices are read at for the period). This is the period close's read,
-	// ended at the cancel. plans holds sub's plan and every plan a stretch names
-	// (hydrateSegmentPlans), so a meter of a plan changed away from in the
-	// period is billed too.
-	src := e.prices()
-	pins := pinsOf(sub, stretches, periodStart)
-	planMeters, err := planMetersAt(ctx, src, sub.TenantID, plans, pins)
+	meters, err := e.readMeters(ctx, sub.TenantID, rd.planMeters)
 	if err != nil {
 		return nil, 0, fmt.Errorf("cancel: %w", err)
 	}
-	meters, err := e.readMeters(ctx, sub.TenantID, planMeters)
-	if err != nil {
-		return nil, 0, fmt.Errorf("cancel: %w", err)
-	}
-
-	// Build each meter's windows over [periodStart, canceledAt] with the
-	// period close's builder (meterUsageIntervals), ended at the cancel
-	// instant.
-	meterIntervals := meterUsageIntervals(stretches, planMeters)
 
 	// Read usage once per window (newWindowUsage) and price it with
 	// rateCloseUsage, the rater the period close uses.
 	reads := newWindowUsage(e, sub, meters)
-	usageLines, usageSubtotal, err := e.rateCloseUsage(ctx, sub, src, reads, rateSite{cancel: true}, meterIntervals, pins, invoiceCurrency, cancelUsageSuffix, "cancel", unpriced, belowZero)
+	usageLines, usageSubtotal, err := e.rateCloseUsage(ctx, sub, rd.src, reads, rateSite{cancel: true}, rd.windows, rd.pins, invoiceCurrency, cancelUsageSuffix, "cancel", unpriced, belowZero)
 	if err != nil {
 		return nil, 0, err
 	}

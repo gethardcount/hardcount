@@ -28,14 +28,11 @@ func (e *Engine) RateCurrentPeriod(ctx context.Context, sub domain.Subscription)
 	return domain.RatedSubscription{Usage: ratedRows(cp.buckets), MeterIDs: cp.meterIDs, Plans: cp.plans}, nil
 }
 
-// RateWindow estimates the price of the subscription's usage over
-// [from, to); nothing bills from it. Its plan stretches (the times it was on
-// each plan, from billing_intervals) give its windows, which end at `to` or
-// at its cancel. Each plan's prices are read at its pin of the current
-// period: the instant a plan's prices are read at for that period
-// (estimateSegments). Past periods are not priced at their own pins
-// (ADR-130 §10). A subscription with no current period is priced as if its
-// period started at `from`.
+// RateWindow estimates the price of sub's usage over [from, to), cut at its
+// cancel; nothing bills from it. Each plan's prices are read at its pin of
+// the current period (readEstimate, ADR-130 §10), not at each past period's
+// own. A subscription with no current period is priced as if its period
+// started at `from`.
 func (e *Engine) RateWindow(ctx context.Context, sub domain.Subscription, from, to time.Time) (domain.RatedSubscription, error) {
 	plans, err := e.subscriptionPlan(ctx, sub)
 	if err != nil {
@@ -47,32 +44,24 @@ func (e *Engine) RateWindow(ctx context.Context, sub domain.Subscription, from, 
 	if sub.CanceledAt != nil && sub.CanceledAt.Before(end) {
 		end = *sub.CanceledAt
 	}
-	stretches, pins, err := e.estimateSegments(ctx, sub, from, end)
-	if err != nil {
-		return domain.RatedSubscription{}, fmt.Errorf("resolve segments: %w", err)
-	}
-	if err := e.hydrateSegmentPlans(ctx, sub, stretches, plans); err != nil {
-		return domain.RatedSubscription{}, err
-	}
-	src := e.prices()
-	planMeters, err := planMetersAt(ctx, src, sub.TenantID, plans, pins)
+	rd, err := e.readEstimate(ctx, sub, plans, from, end)
 	if err != nil {
 		return domain.RatedSubscription{}, err
 	}
 	r := rater{
-		prices: src,
+		prices: rd.src,
 		reads:  claimReads{usage: e.usage, tenantID: sub.TenantID, customerID: sub.CustomerID},
 		site: rateSite{preview: func(w rateWindow, err error) error {
 			return fmt.Errorf("rate meter %s [%v, %v): %w", w.meterID, w.iv.start, w.iv.end, err)
 		}},
-		pins:     pins,
+		pins:     rd.pins,
 		tenantID: sub.TenantID,
 	}
-	buckets, err := r.rateUsageWindows(ctx, rateWindows(meterUsageIntervals(stretches, planMeters)))
+	buckets, err := r.rateUsageWindows(ctx, rateWindows(rd.windows))
 	if err != nil {
 		return domain.RatedSubscription{}, err
 	}
-	return domain.RatedSubscription{Usage: ratedRows(buckets), MeterIDs: meterSet(planMeters), Plans: plans}, nil
+	return domain.RatedSubscription{Usage: ratedRows(buckets), MeterIDs: meterSet(rd.planMeters), Plans: plans}, nil
 }
 
 // ratedRows is each bucket as a RatedUsage row.

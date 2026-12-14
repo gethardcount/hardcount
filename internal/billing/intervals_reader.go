@@ -38,17 +38,6 @@ func (e *Engine) SetIntervalReader(snap IntervalSnapshotter) {
 	e.intervalSnap = snap
 }
 
-// periodStretches is sub's plan stretches over [windowStart, windowEnd],
-// from billing_intervals (planStretches). A plan an earlier Hardcount release
-// changed in the middle of the window gives one stretch per plan.
-func (e *Engine) periodStretches(ctx context.Context, sub domain.Subscription, windowStart, windowEnd time.Time) ([]planStretch, error) {
-	rows, err := e.intervalRows(ctx, sub)
-	if err != nil {
-		return nil, err
-	}
-	return planStretches(rows, windowStart, windowEnd), nil
-}
-
 // intervalRows reads sub's billing intervals, in start order. A subscription
 // with a plan and no row at all would bill zero forever: that is a writer
 // bug, and the read fails instead. Rows that don't overlap a window are a
@@ -64,27 +53,69 @@ func (e *Engine) intervalRows(ctx context.Context, sub domain.Subscription) ([]d
 	return rows, nil
 }
 
-// estimateSegments returns, from one read of sub's billing intervals:
-//   - its stretches over [from, to]: the time in the window it was on each
-//     plan (planStretches);
-//   - the pins of its current period (pinsOf): the instant each plan's
-//     prices are read at.
+// periodRead is what rating a subscription's usage over a window needs:
+//   - src reads each plan's prices, once per pin;
+//   - pins holds each plan's pin: the instant its prices are read at;
+//   - planMeters holds the meters each plan prices at its pin;
+//   - windows holds, per (plan, meter), the spans its usage is rated over
+//     (meterUsageIntervals).
+type periodRead struct {
+	src        *planPrices
+	pins       periodPins
+	planMeters map[string][]string
+	windows    map[planMeter][]usageInterval
+}
+
+// readPeriod reads what rating sub's usage over [start, end] needs, the way
+// the period close bills it (PeriodPlans): each plan's prices are read at
+// its pin of that period. A figure that must match the close's invoice
+// reads through it.
 //
-// It serves an estimate over a chosen window: customer usage (RateWindow)
-// and an invoice preview over one (previewWindow). An estimate is priced at
-// the current period's prices, not at each past period's own (ADR-130 §10).
-// A plan of the window that sub was not on in the current period is priced
-// at the current period's start (periodPins.of). A subscription with no
-// current period is priced as if its period started at from.
-func (e *Engine) estimateSegments(ctx context.Context, sub domain.Subscription, from, to time.Time) ([]planStretch, periodPins, error) {
+// plans must hold sub's plan. readPeriod adds to it every plan only a
+// stretch names: a plan an earlier release changed away from in the middle
+// of the period.
+func (e *Engine) readPeriod(ctx context.Context, sub domain.Subscription, plans map[string]domain.Plan, start, end time.Time) (periodRead, error) {
 	rows, err := e.intervalRows(ctx, sub)
 	if err != nil {
-		return nil, periodPins{}, err
+		return periodRead{}, err
 	}
-	stretches := planStretches(rows, from, to)
-	if sub.CurrentBillingPeriodStart == nil || sub.CurrentBillingPeriodEnd == nil {
-		return stretches, pinsOf(sub, stretches, from), nil
+	p := PeriodPlans(sub, start, end, rows)
+	return e.readPlansAt(ctx, sub, plans, p.stretches, p.pins)
+}
+
+// readEstimate is readPeriod over a window the caller chose, [from, to],
+// except that each plan's prices are read at its pin of sub's current
+// period, not of the period its usage fell in (ADR-130 §10). An estimate
+// over a chosen window reads through it.
+//   - A plan sub was not on in the current period is read at the current
+//     period's start (periodPins.of).
+//   - A subscription with no current period is read as if its period
+//     started at from.
+func (e *Engine) readEstimate(ctx context.Context, sub domain.Subscription, plans map[string]domain.Plan, from, to time.Time) (periodRead, error) {
+	rows, err := e.intervalRows(ctx, sub)
+	if err != nil {
+		return periodRead{}, err
 	}
-	start, end := *sub.CurrentBillingPeriodStart, *sub.CurrentBillingPeriodEnd
-	return stretches, pinsOf(sub, planStretches(rows, start, end), start), nil
+	window := PeriodPlans(sub, from, to, rows)
+	pins := window.pins
+	if sub.CurrentBillingPeriodStart != nil && sub.CurrentBillingPeriodEnd != nil {
+		pins = PeriodPlans(sub, *sub.CurrentBillingPeriodStart, *sub.CurrentBillingPeriodEnd, rows).pins
+	}
+	return e.readPlansAt(ctx, sub, plans, window.stretches, pins)
+}
+
+// readPlansAt reads into plans every plan only a stretch names, then the
+// meters each plan prices at its pin in pins, and builds the windows from
+// the stretches. Its price cache is new, so each rating reads its own
+// prices.
+func (e *Engine) readPlansAt(ctx context.Context, sub domain.Subscription, plans map[string]domain.Plan, stretches []planStretch, pins periodPins) (periodRead, error) {
+	if err := e.hydrateSegmentPlans(ctx, sub, stretches, plans); err != nil {
+		return periodRead{}, err
+	}
+	src := &planPrices{pricing: e.pricing, cache: map[planPin]domain.PricesFromPin{}}
+	planMeters, err := planMetersAt(ctx, src, sub.TenantID, plans, pins)
+	if err != nil {
+		return periodRead{}, err
+	}
+	return periodRead{src: src, pins: pins, planMeters: planMeters, windows: meterUsageIntervals(stretches, planMeters)}, nil
 }

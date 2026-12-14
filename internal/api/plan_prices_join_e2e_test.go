@@ -348,9 +348,8 @@ func TestE2E_PlanPrices_LateJoinerClose(t *testing.T) {
 // subscriber that joined after a price edit is estimated at the edited
 // price; one on the plan from before the edit at the old price.
 //
-// Mutation: pin the estimate (estimateSegments, or customer usage's own
-// read) at the period start, and the late subscriber is estimated at the
-// old price.
+// Mutation: make readEstimate pin every plan at the period start, and the
+// late subscriber is estimated at the old price.
 func TestE2E_PlanPrices_LateJoinerExplicitWindow(t *testing.T) {
 	l := newLateJoiner(t, "late joiner explicit window")
 	j := l.j
