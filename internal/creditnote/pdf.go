@@ -131,156 +131,45 @@ func RenderPDF(
 	}
 	pdf := d.PDF()
 
-	// ── Header: company (left), "CREDIT NOTE" label (right) ──
-	// Only what the tenant entered: an unset company name prints no name,
-	// never a made-up "Hardcount" seller (same rule as the invoice PDF).
-	companyName := strings.TrimSpace(company.Name)
-	var companyAddrLines []string
-	companyContact := ""
-	{
-		if company.AddressLine1 != "" {
-			companyAddrLines = append(companyAddrLines, company.AddressLine1)
-		}
-		if company.AddressLine2 != "" {
-			companyAddrLines = append(companyAddrLines, company.AddressLine2)
-		}
-		if cityLine := pdfdoc.CityStatePostal(company.City, company.State, company.PostalCode); cityLine != "" {
-			companyAddrLines = append(companyAddrLines, cityLine)
-		}
-		if company.Country != "" {
-			companyAddrLines = append(companyAddrLines, company.Country)
-		}
-		parts := []string{}
-		if company.Email != "" {
-			parts = append(parts, company.Email)
-		}
-		if company.Phone != "" {
-			parts = append(parts, company.Phone)
-		}
-		if len(parts) > 0 {
-			companyContact = strings.Join(parts, "  |  ")
-		}
-	}
-
-	d.SetFont(true, 18)
-	d.SetColor(30, 30, 30)
-	if companyName != "" {
-		d.Text(pdfdoc.Margin, d.Y, companyName)
-	}
-
-	d.SetFont(true, 18)
-	d.SetColor(100, 100, 100)
-	d.RightAlign(pdfdoc.Margin, d.Y, pdfdoc.ContentW, "CREDIT NOTE")
-	d.Y += 24
-
-	if len(companyAddrLines) > 0 {
-		d.SetFont(false, 8)
-		d.SetColor(100, 100, 100)
-		for _, line := range companyAddrLines {
-			d.Text(pdfdoc.Margin, d.Y, line)
-			d.Y += 11
-		}
-	}
-	if companyContact != "" {
-		d.SetFont(false, 8)
-		d.SetColor(120, 120, 120)
-		d.Text(pdfdoc.Margin, d.Y, companyContact)
-		d.Y += 11
+	// ── Header ──
+	// Only what the tenant entered: an unset company name prints no name.
+	header := pdfdoc.Header{
+		Label:        "CREDIT NOTE",
+		SellerName:   strings.TrimSpace(company.Name),
+		AddressLines: pdfdoc.AddressLines(company.AddressLine1, company.AddressLine2, company.City, company.State, company.PostalCode, company.Country),
+		Contact:      pdfdoc.Contact(company.Email, company.Phone),
 	}
 	if company.TaxID != "" {
-		d.SetFont(false, 8)
-		d.SetColor(120, 120, 120)
-		d.Text(pdfdoc.Margin, d.Y, "Tax ID: "+company.TaxID)
-		d.Y += 11
+		header.TaxIDLine = "Tax ID: " + company.TaxID
 	}
+	d.DrawHeader(header)
 
-	d.Y += 16
-
-	// ── Credit Note Details (left) + Bill-To (right) ──
-	detailStartY := d.Y
-
-	d.SetFont(true, 9)
-	d.SetColor(100, 100, 100)
-	d.Text(pdfdoc.Margin, d.Y, "CREDIT NOTE DETAILS")
-	d.Y += 14
-
-	detailRow := func(label, value string) {
-		d.SetFont(false, 9)
-		d.SetColor(100, 100, 100)
-		d.Text(pdfdoc.Margin, d.Y, label)
-		d.SetColor(40, 40, 40)
-		d.Text(pdfdoc.Margin+100, d.Y, value)
-		d.Y += 14
-	}
-
-	detailRow("Number", cn.CreditNoteNumber)
+	// ── Credit note details (left) + bill-to (right) ──
+	rows := [][2]string{{"Number", cn.CreditNoteNumber}}
 	if cn.IssuedAt != nil {
-		detailRow("Issued", cn.IssuedAt.In(docLoc).Format("January 2, 2006"))
+		rows = append(rows, [2]string{"Issued", cn.IssuedAt.In(docLoc).Format("January 2, 2006")})
 	} else {
-		detailRow("Status", string(cn.Status))
+		rows = append(rows, [2]string{"Status", string(cn.Status)})
 	}
 	if orig.Number != "" {
-		detailRow("Original Invoice", orig.Number)
+		rows = append(rows, [2]string{"Original Invoice", orig.Number})
 	}
 	if orig.IssuedAt != nil {
-		detailRow("Invoice Date", orig.IssuedAt.In(docLoc).Format("January 2, 2006"))
+		rows = append(rows, [2]string{"Invoice Date", orig.IssuedAt.In(docLoc).Format("January 2, 2006")})
 	}
-	detailRow("Currency", strings.ToUpper(currency))
+	rows = append(rows, [2]string{"Currency", strings.ToUpper(currency)})
 
-	leftBottom := d.Y
-
-	// Bill-To (right column)
-	rightX := 340.0
-	by := detailStartY
-
-	d.SetFont(true, 9)
-	d.SetColor(100, 100, 100)
-	d.Text(rightX, by, "BILL TO")
-	by += 14
-
-	d.SetFont(true, 10)
-	d.SetColor(40, 40, 40)
-	d.Text(rightX, by, billTo.Name)
-	by += 14
-
-	d.SetFont(false, 9)
-	d.SetColor(80, 80, 80)
-	if billTo.AddressLine1 != "" {
-		d.Text(rightX, by, billTo.AddressLine1)
-		by += 12
-	}
-	if billTo.AddressLine2 != "" {
-		d.Text(rightX, by, billTo.AddressLine2)
-		by += 12
-	}
-	cityLine := pdfdoc.CityStatePostal(billTo.City, billTo.State, billTo.PostalCode)
-	if cityLine != "" {
-		d.Text(rightX, by, cityLine)
-		by += 12
-	}
-	if billTo.Country != "" {
-		d.Text(rightX, by, billTo.Country)
-		by += 12
+	buyer := pdfdoc.BillTo{
+		Name:    billTo.Name,
+		Address: pdfdoc.AddressLines(billTo.AddressLine1, billTo.AddressLine2, billTo.City, billTo.State, billTo.PostalCode, billTo.Country),
 	}
 	if billTo.Email != "" {
-		d.SetFont(false, 8)
-		d.SetColor(100, 100, 100)
-		d.Text(rightX, by, billTo.Email)
-		by += 12
+		buyer.Lines = append(buyer.Lines, pdfdoc.BillToLine{Text: billTo.Email, Small: true})
 	}
 	if billTo.TaxID != "" {
-		d.SetFont(false, 8)
-		d.SetColor(100, 100, 100)
-		d.Text(rightX, by, "Tax ID: "+billTo.TaxID)
-		by += 12
+		buyer.Lines = append(buyer.Lines, pdfdoc.BillToLine{Text: "Tax ID: " + billTo.TaxID, Small: true})
 	}
-
-	if by > leftBottom {
-		d.Y = by
-	} else {
-		d.Y = leftBottom
-	}
-	d.Y += 16
+	d.DrawParties(pdfdoc.Details{Title: "CREDIT NOTE DETAILS", ValueX: 100, Rows: rows}, buyer)
 
 	// ── Line items table ──
 	colX := []float64{pdfdoc.Margin, pdfdoc.Margin + 240, pdfdoc.Margin + 320, pdfdoc.Margin + 400}

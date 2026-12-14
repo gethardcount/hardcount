@@ -281,196 +281,59 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 	pdf := d.PDF()
 
 	// ── Header ──
-	// The seller block prints only what the tenant entered. It used to fall
-	// back to "Velox" (the old product name), which put a made-up seller on a customer document; an
-	// unset company name now prints no name at all, and the dashboard warns
-	// the operator to fill in Settings → Business details.
-	companyName := sellerName(company...)
-	var companyAddrLines []string
-	companyContact := ""
-	var brandR, brandG, brandB uint8
-	brandSet := false
+	// The seller block prints only what the tenant entered: an unset company
+	// name prints no name, and the dashboard warns the operator to fill in
+	// Settings → Business details.
+	header := pdfdoc.Header{Label: "INVOICE", SellerName: sellerName(company...)}
 	if len(company) > 0 {
 		c := company[0]
-		if c.AddressLine1 != "" {
-			companyAddrLines = append(companyAddrLines, c.AddressLine1)
-		}
-		if c.AddressLine2 != "" {
-			companyAddrLines = append(companyAddrLines, c.AddressLine2)
-		}
-		if cityLine := pdfdoc.CityStatePostal(c.City, c.State, c.PostalCode); cityLine != "" {
-			companyAddrLines = append(companyAddrLines, cityLine)
-		}
-		if c.Country != "" {
-			companyAddrLines = append(companyAddrLines, c.Country)
-		}
-		parts := []string{}
-		if c.Email != "" {
-			parts = append(parts, c.Email)
-		}
-		if c.Phone != "" {
-			parts = append(parts, c.Phone)
-		}
-		if len(parts) > 0 {
-			companyContact = strings.Join(parts, "  |  ")
+		header.AddressLines = pdfdoc.AddressLines(c.AddressLine1, c.AddressLine2, c.City, c.State, c.PostalCode, c.Country)
+		header.Contact = pdfdoc.Contact(c.Email, c.Phone)
+		// The supplier's tax ID: mandatory on Indian B2B invoices (Rule 46,
+		// CGST Rules) and expected on EU and AU invoices.
+		if strings.TrimSpace(c.TaxID) != "" {
+			header.TaxIDLine = supplierTaxIDLabel(c.TaxIDType) + ": " + c.TaxID
 		}
 		if r, g, b, ok := parseBrandColor(c.BrandColor); ok {
-			brandR, brandG, brandB = r, g, b
-			brandSet = true
+			header.Brand = &[3]uint8{r, g, b}
 		}
 	}
+	d.DrawHeader(header)
 
-	d.SetFont(true, 18)
-	if brandSet {
-		d.SetColor(brandR, brandG, brandB)
-	} else {
-		d.SetColor(30, 30, 30)
-	}
-	if companyName != "" {
-		d.Text(pdfdoc.Margin, d.Y, companyName)
-	}
-
-	d.SetFont(true, 18)
-	d.SetColor(100, 100, 100)
-	d.RightAlign(pdfdoc.Margin, d.Y, pdfdoc.ContentW, "INVOICE")
-	d.Y += 24
-
-	if len(companyAddrLines) > 0 {
-		d.SetFont(false, 8)
-		d.SetColor(100, 100, 100)
-		for _, line := range companyAddrLines {
-			d.Text(pdfdoc.Margin, d.Y, line)
-			d.Y += 11
-		}
-	}
-	if companyContact != "" {
-		d.SetFont(false, 8)
-		d.SetColor(120, 120, 120)
-		d.Text(pdfdoc.Margin, d.Y, companyContact)
-		d.Y += 11
-	}
-
-	// Supplier tax ID line. Mandatory header field on Indian B2B invoices
-	// (Rule 46, CGST Rules) and widely expected on EU/AU invoices too.
-	// Rendered in the same muted style as contact info so it reads as
-	// header metadata, not a primary visual element.
-	if len(company) > 0 && strings.TrimSpace(company[0].TaxID) != "" {
-		d.SetFont(false, 8)
-		d.SetColor(120, 120, 120)
-		d.Text(pdfdoc.Margin, d.Y, supplierTaxIDLabel(company[0].TaxIDType)+": "+company[0].TaxID)
-		d.Y += 11
-	}
-
-	// Thin accent bar under the header — visible branding without overwhelming
-	// the document. Skipped when no brand color is set so existing tenants'
-	// PDFs are byte-identical to their pre-0046 output.
-	if brandSet {
-		d.Y += 8
-		pdf.SetFillColor(brandR, brandG, brandB)
-		pdf.RectFromUpperLeftWithStyle(pdfdoc.Margin, d.Y, pdfdoc.ContentW, 2, "F")
-		d.Y += 8
-	} else {
-		d.Y += 16
-	}
-
-	// ── Invoice Details (left) + Bill To (right) ──
-	detailStartY := d.Y
-
-	d.SetFont(true, 9)
-	d.SetColor(100, 100, 100)
-	d.Text(pdfdoc.Margin, d.Y, "INVOICE DETAILS")
-	d.Y += 14
-
-	detailRow := func(label, value string) {
-		d.SetFont(false, 9)
-		d.SetColor(100, 100, 100)
-		d.Text(pdfdoc.Margin, d.Y, label)
-		d.SetColor(40, 40, 40)
-		d.Text(pdfdoc.Margin+70, d.Y, value)
-		d.Y += 14
-	}
-
-	// Civil dates render in the invoice's own denormalized billing timezone (ADR-077),
-	// falling back to UTC for legacy/ad-hoc invoices — NOT the raw process zone.
-	// The document's Period row already uses this zone; the Issued/Due/Paid/Void
-	// dates must match, or a non-UTC deployment prints a day-shifted calendar
-	// date on a customer-retained financial document (ADR-075 audit).
+	// ── Invoice details (left) + bill-to (right) ──
+	// Civil dates render in the invoice's own billing timezone (ADR-077),
+	// UTC for legacy and ad-hoc invoices, never the process zone: a non-UTC
+	// deployment would otherwise print a day-shifted date (ADR-075 audit).
 	docLoc := domain.LoadLocationOrUTC(inv.BillingTimezone)
-
+	var rows [][2]string
 	// An unpaid top-up has no number until its payment issues it.
 	if inv.InvoiceNumber != "" {
-		detailRow("Number", inv.InvoiceNumber)
+		rows = append(rows, [2]string{"Number", inv.InvoiceNumber})
 	}
-	for _, row := range issueDateRows(inv, docLoc) {
-		detailRow(row[0], row[1])
-	}
-	// Inclusive last-day period ("Jun 1 – Jun 30"), authored once via
-	// domain.FormatInclusivePeriod (ADR-058 follow-up) and carried on
-	// inv.BillingPeriodDisplay so every PDF (including the hosted page's and
-	// portal's PDF downloads) and the dashboard show the identical string. The
-	// hosted invoice page itself has no Period row. Empty for one-off /
-	// no-period invoices → omit the row. Every caller reads the invoice
-	// through Service, whose read decorator sets the field.
+	rows = append(rows, issueDateRows(inv, docLoc)...)
+	// The inclusive period ("Jun 1 – Jun 30") from
+	// domain.FormatInclusivePeriod, carried on inv.BillingPeriodDisplay so
+	// every PDF and the dashboard print the same string (ADR-058). Every
+	// caller reads the invoice through Service, whose read decorator sets
+	// it; it is empty on an invoice with no period, which has no row.
 	if inv.BillingPeriodDisplay != "" {
-		detailRow("Period", inv.BillingPeriodDisplay)
+		rows = append(rows, [2]string{"Period", inv.BillingPeriodDisplay})
 	}
-	detailRow("Currency", strings.ToUpper(inv.Currency))
+	rows = append(rows, [2]string{"Currency", strings.ToUpper(inv.Currency)})
 
-	leftBottom := d.Y
-
-	// Bill To (right column)
-	rightX := 340.0
-	by := detailStartY
-
-	d.SetFont(true, 9)
-	d.SetColor(100, 100, 100)
-	d.Text(rightX, by, "BILL TO")
-	by += 14
-
-	d.SetFont(true, 10)
-	d.SetColor(40, 40, 40)
-	d.Text(rightX, by, billTo.Name)
-	by += 14
-
-	d.SetFont(false, 9)
-	d.SetColor(80, 80, 80)
-	if billTo.AddressLine1 != "" {
-		d.Text(rightX, by, billTo.AddressLine1)
-		by += 12
-	}
-	if billTo.AddressLine2 != "" {
-		d.Text(rightX, by, billTo.AddressLine2)
-		by += 12
-	}
-	cityLine := pdfdoc.CityStatePostal(billTo.City, billTo.State, billTo.PostalCode)
-	if cityLine != "" {
-		d.Text(rightX, by, cityLine)
-		by += 12
-	}
-	if billTo.Country != "" {
-		d.Text(rightX, by, billTo.Country)
-		by += 12
+	buyer := pdfdoc.BillTo{
+		Name:    billTo.Name,
+		Address: pdfdoc.AddressLines(billTo.AddressLine1, billTo.AddressLine2, billTo.City, billTo.State, billTo.PostalCode, billTo.Country),
 	}
 	if id := buyerTaxID(inv, billTo); id != "" {
-		// Buyer registration — same plain label the credit-note PDF
-		// uses (the buyer supplies the id; guessing a jurisdiction
-		// label from their country risks mislabeling it).
-		d.Text(rightX, by, "Tax ID: "+id)
-		by += 12
+		// The same plain label the credit note uses: the buyer supplies the
+		// ID, and a label guessed from their country could be wrong.
+		buyer.Lines = append(buyer.Lines, pdfdoc.BillToLine{Text: "Tax ID: " + id})
 	}
 	if billTo.Email != "" {
-		d.SetFont(false, 8)
-		d.SetColor(100, 100, 100)
-		d.Text(rightX, by, billTo.Email)
-		by += 12
+		buyer.Lines = append(buyer.Lines, pdfdoc.BillToLine{Text: billTo.Email, Small: true})
 	}
-
-	if by > leftBottom {
-		d.Y = by
-	} else {
-		d.Y = leftBottom
-	}
-	d.Y += 16
+	d.DrawParties(pdfdoc.Details{Title: "INVOICE DETAILS", ValueX: 70, Rows: rows}, buyer)
 
 	// ── Line items table ──
 	colX := []float64{pdfdoc.Margin, pdfdoc.Margin + 240, pdfdoc.Margin + 320, pdfdoc.Margin + 400}
