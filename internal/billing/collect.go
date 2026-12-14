@@ -28,11 +28,14 @@ const collectBudget = 5 * time.Minute
 //
 // at is the instant credits are applied at, and the paid_at of an invoice
 // settled with nothing owed (born at $0, or brought to $0 by credits or a
-// credit note). Only a grant's expiry is tested at at: a grant that expired
-// before it is not drawn, and credit bought after it is
-// (credit drainPositiveBlocks). A period close passes its period's end, so
-// paid_at lands there. A nil at uses the instant bound on ctx (a request's,
-// or a job's row's).
+// credit note). A period close passes its period's end, so paid_at lands
+// there. A nil at uses the instant bound on ctx (a request's, or a job's
+// row's).
+//
+// The draw tests only each grant's expiry, so credit bought after at is
+// drawn too. A period close's invoice tests expiry at its issued_at, the
+// period end, however late it is collected; any other invoice tests it at
+// at (domain.DrawsCreditAsOfIssue).
 //
 // A draft (an operator's, or a usage draft an earlier release left) is not
 // collected: the per-invoice charge claim (ClaimAutoCharge) requires

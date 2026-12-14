@@ -95,8 +95,8 @@ func (e *Engine) readEstimate(ctx context.Context, sub domain.Subscription, from
 	return e.readPlanAt(ctx, sub, w, pin)
 }
 
-// readPlanAt reads the meters sub's plan prices at pin, and gives each the
-// window w. Its price cache is new, so each rating reads its own prices. A
+// readPlanAt reads the meters sub's plan prices over w from pin
+// (PricesFromPin.Meters), and gives each the window w. Its price cache is new, so each rating reads its own prices. A
 // subscription with no plan reads nothing.
 func (e *Engine) readPlanAt(ctx context.Context, sub domain.Subscription, w UsageWindow, pin Pin) (periodRead, error) {
 	rd := periodRead{

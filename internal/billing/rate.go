@@ -49,9 +49,9 @@ type PriceSource interface {
 //
 // Until is where the subscription's window in the period ends. A from_now
 // version that takes effect after At and before Until splits its meter's
-// window there (ADR-130 §4, amendment 2026-12-08; rateParts). A version that
+// window there (ADR-130 §4, amendment 2026-12-08; readParts). A version that
 // takes effect after Until is outside the window. When Until is not after
-// At, the window is empty and no from_now version is read.
+// At, no from_now version is read.
 type Pin struct {
 	At, Until time.Time
 }

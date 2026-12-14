@@ -273,10 +273,10 @@ first, the cancel ends it. A plan change ends the subscription and creates
 another. So the reader no longer builds stretches. It reads a
 subscription's rows as one coverage (`domain.Coverage`): from the earliest
 start of a row that is not empty to the latest end of one, open while a row
-is open. A row is empty when it ends where it starts, as a cancel at the
-row's start or migration 00311 leaves it; it bills nothing. The
-subscription's plan, `plan_id`, bills all of the coverage. A window is the
-coverage cut to the window (`billing.WindowOf`), and every meter the plan prices shares it.
+is open. A row is empty when it ends where it starts, and it bills nothing.
+A cancel at or before a row's start leaves it empty, and so can migration
+00311. The subscription's plan, `plan_id`, bills all of the coverage. A
+window is the coverage cut to the window (`billing.WindowOf`), and every meter the plan prices shares it.
 
 Rows an earlier release wrote are read the same way. Migration 00312 stops
 the upgrade while an earlier release's split lies in time not invoiced yet,

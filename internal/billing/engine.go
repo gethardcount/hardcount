@@ -1292,8 +1292,8 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	// queued for later credit: no card is charged for a period invoice
 	// (PaidFromCreditOnly). The finalize write already queued the invoice for
 	// the auto-charge sweep (RetryPendingCharges), so a crash here leaves it
-	// to the next sweep. Credits apply as of now, the period's end: a grant
-	// that expired before it is not drawn; credit bought after it is.
+	// to the next sweep. Credits apply as of the period's end: a grant that
+	// expired before it is not drawn; credit bought after it is.
 	e.CollectInvoice(ctx, sub.TenantID, inv.ID, &now)
 
 	slog.Info("invoice generated",
@@ -1331,10 +1331,11 @@ func (e *Engine) CollectFinalInvoice(ctx context.Context, sub domain.Subscriptio
 //
 // The writer it returns (writeFinalOnCancel) writes the priced bill on the
 // caller's transaction, after the caller's compare-and-set has proved the
-// period. It proves the plan's from_now versions unchanged
-// (proveFromNowTx), then takes the tenant's invoice-number sequence row and
-// writes the invoice (writeUsageInvoiceTx). With a subtotal of zero or less
-// it writes no invoice, only the usage-below-zero row, and inv is empty.
+// period. When the cancel has usage to bill, it proves the plan's from_now
+// versions unchanged (proveFromNowTx), then takes the tenant's
+// invoice-number sequence row and writes the invoice (writeUsageInvoiceTx).
+// With a subtotal of zero or less it writes no invoice, and inv is empty; a
+// meter whose usage went below zero still gets its row (noteNetNegativeTx).
 //
 // The writer calls no provider and reads nothing outside tx.
 //

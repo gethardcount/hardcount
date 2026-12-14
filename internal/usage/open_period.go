@@ -50,9 +50,9 @@ import (
 // subscription (the start of its billing interval) is after_close.
 //
 // Time at or after the current period's end is not checked (Later, no
-// billing_status): its own period's plan and pin are not known while the
-// current period's close has not run, and the close can be behind by more
-// than one period.
+// billing_status): the prices at its own period's pin are not known while
+// the current period's close has not run, and the close can be behind by
+// more than one period.
 //
 // If such an event's plan prices the meter but no price takes it, the close
 // logs its unpriced-usage WARN.
