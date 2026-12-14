@@ -111,7 +111,6 @@ test('Record sends the refund as the whole card refund of an issued note, nothin
     refund_amount_cents: 4000,
     credit_amount_cents: 0,
     out_of_band_amount_cents: 0,
-    auto_issue: true,
     stripe_refund_id: 're_1',
     lines: [{ description: 'Refund made in Stripe (re_1)', quantity: 1, unit_amount_cents: 4000 }],
   })
