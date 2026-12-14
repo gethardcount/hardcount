@@ -556,7 +556,7 @@ func TestPeriodClose_PricesAgainAfterAFromNowWriteCommits(t *testing.T) {
 				t.Errorf("close: %d invoices with lines %q, want 1 with %q", len(invoices.invoices), got, tc.want)
 			}
 
-			// A final bill planned before the write is refused when it writes.
+			// A final bill priced before the write is refused when it writes.
 			pricing.fromNow = nil
 			pricing.racing = &racing
 			canceled := partsDay(15, 0)
@@ -564,12 +564,12 @@ func TestPeriodClose_PricesAgainAfterAFromNowWriteCommits(t *testing.T) {
 				CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: &pe}
 			subs.subs[cancel.ID] = cancel
 			usage.perInterval[mockIntervalKey("mtr_calls", ps, canceled)] = 30
-			write, err := e.PlanCancelBill(ctx, cancel, canceled)
+			write, err := e.PriceCancelBill(ctx, cancel, canceled)
 			if err != nil {
 				t.Fatalf("plan the final bill: %v", err)
 			}
 			if _, _, err := write(ctx, nil, cancel); !errors.Is(err, subscription.ErrPeriodMoved) {
-				t.Errorf("final bill planned before the write: %v, want ErrPeriodMoved", err)
+				t.Errorf("final bill priced before the write: %v, want ErrPeriodMoved", err)
 			}
 		})
 	}

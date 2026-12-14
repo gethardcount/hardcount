@@ -15,31 +15,31 @@ import (
 // gave another plan. A subscription with a plan and no row is a bug in the
 // code that writes the rows, and its billing fails.
 
-// IntervalSnapshotter reads a subscription's coverage for the engine. It is
+// CoverageReader reads a subscription's coverage for the engine. It is
 // declared here, where it is used, and *subscription.PostgresStore
 // implements it.
-type IntervalSnapshotter interface {
+type CoverageReader interface {
 	// Coverage returns the subscription's coverage. ok is false when it has
 	// no billing_intervals row at all.
 	Coverage(ctx context.Context, tenantID, subscriptionID string) (domain.Coverage, bool, error)
 }
 
-// SetIntervalReader sets the engine's billing_intervals reader. It panics on
+// SetCoverageReader sets the engine's billing_intervals reader. It panics on
 // nil: billing_intervals is the only record of what to bill, so an engine
 // without it cannot bill. MustValidate refuses to boot without it; the panic
 // also stops a test that passes a nil reader.
-func (e *Engine) SetIntervalReader(snap IntervalSnapshotter) {
-	if snap == nil {
-		panic("SetIntervalReader: nil snapshotter — billing_intervals is the only segment source (ADR-101 Phase 4)")
+func (e *Engine) SetCoverageReader(r CoverageReader) {
+	if r == nil {
+		panic("SetCoverageReader: nil coverage reader — billing_intervals is the only record of a subscription's coverage (ADR-101)")
 	}
-	e.intervalSnap = snap
+	e.coverageReader = r
 }
 
 // coverage reads sub's coverage. A subscription with a plan and no row at
 // all would bill zero forever: that is a writer bug, and the read fails
 // instead. A coverage outside a window is a legitimate zero.
 func (e *Engine) coverage(ctx context.Context, sub domain.Subscription) (domain.Coverage, error) {
-	cov, ok, err := e.intervalSnap.Coverage(ctx, sub.TenantID, sub.ID)
+	cov, ok, err := e.coverageReader.Coverage(ctx, sub.TenantID, sub.ID)
 	if err != nil {
 		return domain.Coverage{}, fmt.Errorf("billing-intervals read: %w", err)
 	}

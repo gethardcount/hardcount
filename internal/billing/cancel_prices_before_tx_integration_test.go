@@ -36,35 +36,35 @@ import (
 // P1-23 (ADR-139), on real Postgres: an immediate cancel prices its final
 // invoice (its plan, price and usage reads) BEFORE its transaction. The transaction's first statement is
 // a compare-and-set on the period the plan was priced from; then the
-// billing-interval rows are compared with the ones planned. Anything that
+// billing-interval rows are compared with the ones priced. Anything that
 // moved answers
-// ErrPeriodMoved with nothing written, and the cancel plans once more.
+// ErrPeriodMoved with nothing written, and the cancel prices once more.
 //
 // Before, the pricing ran after the cancel's UPDATE: a slow tax call held the
 // subscription row and a pool connection for its whole length, and about 20
 // cancels at once (DB_MAX_OPEN_CONNS) held every connection while each waited
 // for a second one. A cancel's final invoice no longer calls a tax provider,
-// but its planning still reads outside the transaction, so these tests act at
-// the plan's price read (planProbe).
+// but its pricing still reads outside the transaction, so these tests act at
+// the price read (pricingProbe).
 
-// planProbe runs probe each time a cancel, or a period close, is planned
-// (pricingStoreAdapter.onPlan), with the call's context and its call number
+// pricingProbe runs probe each time a cancel, or a period close, is priced
+// (pricingStoreAdapter.onPricing), with the call's context and its call number
 // (1-based).
-type planProbe struct {
+type pricingProbe struct {
 	probe func(ctx context.Context, call int)
 
 	mu    sync.Mutex
 	calls int
 }
 
-// probePlans installs a planProbe on the rig's pricing reader.
-func probePlans(prices *pricingStoreAdapter, probe func(ctx context.Context, call int)) *planProbe {
-	p := &planProbe{probe: probe}
-	prices.onPlan = p.run
+// probePricing installs a pricingProbe on the rig's pricing reader.
+func probePricing(prices *pricingStoreAdapter, probe func(ctx context.Context, call int)) *pricingProbe {
+	p := &pricingProbe{probe: probe}
+	prices.onPricing = p.run
 	return p
 }
 
-func (p *planProbe) run(ctx context.Context) {
+func (p *pricingProbe) run(ctx context.Context) {
 	p.mu.Lock()
 	p.calls++
 	n := p.calls
@@ -74,7 +74,7 @@ func (p *planProbe) run(ctx context.Context) {
 	}
 }
 
-func (p *planProbe) count() int {
+func (p *pricingProbe) count() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.calls
@@ -149,13 +149,13 @@ func requireOneCancel(t *testing.T, ctx context.Context, db *postgres.DB, tenant
 	}
 }
 
-// Planning holds nothing: while the cancel is planned, the subscription row is
+// Pricing holds nothing: while the cancel is priced, the subscription row is
 // free (another writer could lock it at once) and no session of the app role
 // is idle in a transaction.
 //
 // Mutation: in Service.cancel, plan inside the store's callback → the row is
-// held while planning and a session is idle in transaction.
-func TestCancel_PlanningHoldsNoLockAndNoTransaction(t *testing.T) {
+// held while pricing and a session is idle in transaction.
+func TestCancel_PricingHoldsNoLockAndNoTransaction(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	admin := testutil.AdminPool(t)
 
@@ -166,13 +166,13 @@ func TestCancel_PlanningHoldsNoLockAndNoTransaction(t *testing.T) {
 		{"immediate cancel", (*usageCancelRig).cancelImmediately},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			r := newUsageCancelRig(t, db, "P1-23 planning holds nothing "+c.name, cancelRigOpts{usageUnits: 3000})
+			r := newUsageCancelRig(t, db, "P1-23 pricing holds nothing "+c.name, cancelRigOpts{usageUnits: 3000})
 			type seen struct {
 				rowErr   error
 				idleInTx int
 			}
 			var got []seen
-			probePlans(r.pricing, func(context.Context, int) {
+			probePricing(r.pricing, func(context.Context, int) {
 				var s seen
 				tx, err := admin.BeginTx(r.ctx, nil)
 				if err != nil {
@@ -193,13 +193,13 @@ func TestCancel_PlanningHoldsNoLockAndNoTransaction(t *testing.T) {
 			c.run(r, t)
 
 			if len(got) != 1 {
-				t.Fatalf("plannings during the cancel = %d, want 1 (the final invoice's)", len(got))
+				t.Fatalf("pricings during the cancel = %d, want 1 (the final invoice's)", len(got))
 			}
 			if got[0].rowErr != nil {
-				t.Errorf("while planning, the subscription row was held: %v", got[0].rowErr)
+				t.Errorf("while pricing, the subscription row was held: %v", got[0].rowErr)
 			}
 			if got[0].idleInTx != 0 {
-				t.Errorf("while planning, %d app sessions were idle in a transaction, want 0", got[0].idleInTx)
+				t.Errorf("while pricing, %d app sessions were idle in a transaction, want 0", got[0].idleInTx)
 			}
 			if r.finalInvoice(t).TotalAmountCents != 3000 {
 				t.Error("the final invoice is not the 3000c of usage")
@@ -344,7 +344,7 @@ func newManySubsCancelRig(t *testing.T, db *postgres.DB, name string, n int, tax
 		prices, &invoiceStoreAdapter{invStore},
 		nil, settings, testPaymentSetupsNoPM{}, testChargerSentinel{}, clock.NewFake(rigCancelAt),
 	)
-	e.SetIntervalReader(subStore)
+	e.SetCoverageReader(subStore)
 	e.SetTaxProviderResolver(tax.NewResolver(nil))
 	e.SetStripeReadiness(testStripeConnected{})
 	e.SetInvoiceEmailer(&testInvoiceEmailer{})
@@ -410,7 +410,7 @@ func (r *manySubsCancelRig) finalInvoices(t *testing.T) map[string]domain.Invoic
 }
 
 // 25 cancels at once against a pool of 20 connections, each waiting while it
-// is planned until all 25 are planning. Planning holds no connection, so all
+// is priced until all 25 are pricing. Pricing holds no connection, so all
 // 25 get there, and all 25 finish.
 //
 // Before, each cancel held a connection in its transaction from its UPDATE
@@ -429,7 +429,7 @@ func TestCancel_25ConcurrentAgainstPoolOf20_AllFinish(t *testing.T) {
 	release := make(chan struct{})
 	var once sync.Once
 	var barrierMissed atomic.Bool
-	probePlans(r.pricing, func(context.Context, int) {
+	probePricing(r.pricing, func(context.Context, int) {
 		if entered.Add(1) == cancels {
 			once.Do(func() { close(release) })
 		}
@@ -455,7 +455,7 @@ func TestCancel_25ConcurrentAgainstPoolOf20_AllFinish(t *testing.T) {
 	wg.Wait()
 
 	if barrierMissed.Load() {
-		t.Errorf("only %d of %d cancels were planning together: the others could not get a connection", entered.Load(), cancels)
+		t.Errorf("only %d of %d cancels were pricing together: the others could not get a connection", entered.Load(), cancels)
 	}
 	for i, err := range errs {
 		if err != nil {
@@ -493,26 +493,26 @@ func TestCancel_25ConcurrentAgainstPoolOf20_AllFinish(t *testing.T) {
 	}
 }
 
-// A change that commits while the cancel is planned is seen on the cancel's
-// transaction, and the cancel plans once more from the new row. Each case
-// changes the subscription inside the first planning. On main each change
+// A change that commits while the cancel is priced is seen on the cancel's
+// transaction, and the cancel prices once more from the new row. Each case
+// changes the subscription inside the first pricing. On main each change
 // waited for the cancel's own row lock, which the cancel held across that
 // call: it timed out (raceTimeout) and the cancel committed what it had
 // priced.
-func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
+func TestCancel_SnapshotMoved_PricesAgainOnce(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 
 	// changeDuringFirstCall runs change, bounded by raceTimeout, inside the
-	// rig's first planning.
-	changeDuringFirstCall := func(r *usageCancelRig, pe *probeErrs, what string, change func(ctx context.Context) error) *planProbe {
-		return probePlans(r.pricing, func(ctx context.Context, call int) {
+	// rig's first pricing.
+	changeDuringFirstCall := func(r *usageCancelRig, pe *probeErrs, what string, change func(ctx context.Context) error) *pricingProbe {
+		return probePricing(r.pricing, func(ctx context.Context, call int) {
 			if call != 1 {
 				return
 			}
 			cctx, cancel := context.WithTimeout(ctx, raceTimeout)
 			defer cancel()
 			if err := change(cctx); err != nil {
-				pe.add("%s while the cancel was planned: %v (it waited on the cancel's lock)", what, err)
+				pe.add("%s while the cancel was priced: %v (it waited on the cancel's lock)", what, err)
 			}
 		})
 	}
@@ -582,7 +582,7 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 		r.cancelImmediately(t)
 		pe.check(t)
 		if n := p.count(); n != 1 {
-			t.Errorf("plannings = %d, want 1: a credit note moves nothing the cancel's snapshot holds", n)
+			t.Errorf("pricings = %d, want 1: a credit note moves nothing the cancel's snapshot holds", n)
 		}
 		if notes := creditNotesOn(t, r.ctx, r.db, r.tenantID, r.lastPaidID); len(notes) != 1 || notes[0].TotalCents != noteCents {
 			t.Errorf("credit notes on the paid invoice = %d, want only the operator's %dc note", len(notes), noteCents)

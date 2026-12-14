@@ -136,7 +136,7 @@ func TestDrain_SubStillDueAfterCleanAttemptIsReportedOnce(t *testing.T) {
 		t.Fatalf("want exactly one errStillDue, got %v", errs)
 	}
 	if subs.closePeriodCalls != 2 {
-		t.Errorf("close attempted %d times, want 2 (one attempt, one re-plan; no second attempt in the run)", subs.closePeriodCalls)
+		t.Errorf("close attempted %d times, want 2 (one attempt, one re-read; no second attempt in the run)", subs.closePeriodCalls)
 	}
 }
 

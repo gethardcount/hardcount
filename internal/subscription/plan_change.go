@@ -28,13 +28,13 @@ type PlanChange struct {
 	FinalInvoiceID string `json:"final_invoice_id,omitempty"`
 }
 
-// planEnd is the end of a customer's active record, priced before its
+// pricedEnd is the end of a customer's active record, priced before its
 // transaction (ADR-139).
-type planEnd struct {
+type pricedEnd struct {
 	customerID string
 	at         time.Time
 	sub        domain.Subscription // the active record prepareEnd read; zero when none
-	bill       plannedCancel
+	bill       pricedCancel
 	ended      domain.Subscription // set by endTx
 	writes     cancelWrites
 }
@@ -47,8 +47,8 @@ type planEnd struct {
 // A record that started after the instant is refused with ErrPeriodMoved: a
 // move that committed first made it, so its final bill at this instant would
 // end before it started.
-func (s *Service) prepareEnd(ctx context.Context, tenantID, customerID, keep string) (*planEnd, error) {
-	e := &planEnd{customerID: customerID, at: clock.Now(ctx)}
+func (s *Service) prepareEnd(ctx context.Context, tenantID, customerID, keep string) (*pricedEnd, error) {
+	e := &pricedEnd{customerID: customerID, at: clock.Now(ctx)}
 	sub, found, err := s.store.ActiveByCustomer(ctx, tenantID, customerID)
 	if err != nil || !found {
 		return e, err
@@ -68,7 +68,7 @@ func (s *Service) prepareEnd(ctx context.Context, tenantID, customerID, keep str
 		(sub.CurrentBillingPeriodStart != nil && sub.CurrentBillingPeriodStart.After(e.at)) {
 		return nil, ErrPeriodMoved
 	}
-	if e.bill, err = s.planCancel(ctx, sub, e.at); err != nil {
+	if e.bill, err = s.priceCancel(ctx, sub, e.at); err != nil {
 		return nil, err
 	}
 	e.sub = sub
@@ -79,7 +79,7 @@ func (s *Service) prepareEnd(ctx context.Context, tenantID, customerID, keep str
 // customer's active record is the one prepareEnd read, or still none. Every
 // plan change takes that lock, so a change that committed after prepareEnd
 // read is seen here, and checkTx answers ErrPeriodMoved.
-func (e *planEnd) checkTx(ctx context.Context, s *Service, tx *sql.Tx) error {
+func (e *pricedEnd) checkTx(ctx context.Context, s *Service, tx *sql.Tx) error {
 	active, _, err := s.store.ActiveByCustomerTx(ctx, tx, e.customerID)
 	if err != nil {
 		return err
@@ -94,7 +94,7 @@ func (e *planEnd) checkTx(ctx context.Context, s *Service, tx *sql.Tx) error {
 // ErrPeriodMoved when a period close came between, then its final invoice,
 // its audit row and subscription.canceled. Nothing when the customer has no
 // plan.
-func (e *planEnd) endTx(ctx context.Context, s *Service, tx *sql.Tx) error {
+func (e *pricedEnd) endTx(ctx context.Context, s *Service, tx *sql.Tx) error {
 	if e.sub.ID == "" {
 		return nil
 	}
@@ -109,7 +109,7 @@ func (e *planEnd) endTx(ctx context.Context, s *Service, tx *sql.Tx) error {
 }
 
 // checkAndEndTx is checkTx, then endTx.
-func (e *planEnd) checkAndEndTx(ctx context.Context, s *Service, tx *sql.Tx) error {
+func (e *pricedEnd) checkAndEndTx(ctx context.Context, s *Service, tx *sql.Tx) error {
 	if err := e.checkTx(ctx, s, tx); err != nil {
 		return err
 	}
@@ -117,7 +117,7 @@ func (e *planEnd) checkAndEndTx(ctx context.Context, s *Service, tx *sql.Tx) err
 }
 
 // afterCommit collects the final invoice once the transaction committed.
-func (e *planEnd) afterCommit(ctx context.Context, s *Service) {
+func (e *pricedEnd) afterCommit(ctx context.Context, s *Service) {
 	if e.ended.ID != "" {
 		e.writes.afterCommit(ctx, s, e.ended)
 	}
@@ -129,13 +129,13 @@ func (e *planEnd) afterCommit(ctx context.Context, s *Service) {
 // moved under it, fn wrote nothing, and it prices again once
 // (cancelAttempts); a second move answers ErrPeriodMoved.
 // An ended period that prepareEnd billed first stays billed.
-func (s *Service) changePlan(ctx context.Context, tenantID, customerID, keep string, fn func(tx *sql.Tx, status domain.CustomerStatus, e *planEnd) error) (PlanChange, error) {
+func (s *Service) changePlan(ctx context.Context, tenantID, customerID, keep string, fn func(tx *sql.Tx, status domain.CustomerStatus, e *pricedEnd) error) (PlanChange, error) {
 	if s.customers == nil {
 		return PlanChange{}, errors.New("plan change: no customer reader wired")
 	}
 	var err error
 	for attempt := 1; attempt <= cancelAttempts; attempt++ {
-		var e *planEnd
+		var e *pricedEnd
 		if e, err = s.prepareEnd(ctx, tenantID, customerID, keep); err == nil {
 			err = s.store.WithCustomerRulesLock(ctx, tenantID, customerID, func(tx *sql.Tx, status domain.CustomerStatus) error {
 				return fn(tx, status, e)
@@ -164,7 +164,7 @@ func (s *Service) changePlan(ctx context.Context, tenantID, customerID, keep str
 // usage so far is billed on a final invoice and collected from credit. A
 // customer with no plan is left as they are.
 func (s *Service) EndPlan(ctx context.Context, tenantID, customerID string) (PlanChange, error) {
-	return s.changePlan(ctx, tenantID, customerID, "", func(tx *sql.Tx, _ domain.CustomerStatus, e *planEnd) error {
+	return s.changePlan(ctx, tenantID, customerID, "", func(tx *sql.Tx, _ domain.CustomerStatus, e *pricedEnd) error {
 		if err := e.checkTx(ctx, s, tx); err != nil {
 			return err
 		}
@@ -217,7 +217,7 @@ func (s *Service) MovePlan(ctx context.Context, tenantID, customerID, planID str
 	if err != nil {
 		return PlanChange{}, err
 	}
-	return s.changePlan(ctx, tenantID, customerID, planID, func(tx *sql.Tx, status domain.CustomerStatus, e *planEnd) error {
+	return s.changePlan(ctx, tenantID, customerID, planID, func(tx *sql.Tx, status domain.CustomerStatus, e *pricedEnd) error {
 		if status == domain.CustomerStatusArchived {
 			return errs.InvalidState("customer is archived — unarchive them before you give them a plan")
 		}

@@ -15,7 +15,7 @@ func TestSetIntervalReader_Validation(t *testing.T) {
 		}()
 		fn()
 	}
-	// billing_intervals is the ONLY segment source (Phase 4) — a nil
-	// snapshotter can never be a legitimate configuration.
-	mustPanic(func() { e.SetIntervalReader(nil) })
+	// billing_intervals is the only record of a subscription's coverage, so
+	// a nil reader is never a valid configuration.
+	mustPanic(func() { e.SetCoverageReader(nil) })
 }
