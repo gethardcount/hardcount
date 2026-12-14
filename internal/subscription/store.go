@@ -34,8 +34,8 @@ func SnapshotOf(sub domain.Subscription) PeriodSnapshot {
 }
 
 // ErrPeriodMoved says the subscription changed after the caller read it, so
-// what the caller built from it is stale. The caller wrote nothing: it rolls back
-// and reads again. It is returned when:
+// what the caller built from it is stale. The caller wrote nothing: it rolls
+// back and reads again. It is returned when:
 //   - the row's period or status no longer matches the caller's
 //     PeriodSnapshot: another writer (a period close, a cancel) committed
 //     first;
@@ -53,7 +53,7 @@ var ErrPeriodMoved = errors.New("subscription: billing period moved under the ca
 // PostgresStore.RecordBillingFailure to save. Each saved write adds one to
 // the subscription's attempt count (ADR-119).
 type BillingFailureWrite struct {
-	// DueSeen is domain.DueInstant of the row the failing attempt read.
+	// DueSeen is domain.DueInstant of the row the failing attempt worked from.
 	// The write lands only while the row's due instant still equals it.
 	DueSeen time.Time
 	// ObservedAttempts is the count that row carried for DueSeen (0 when it

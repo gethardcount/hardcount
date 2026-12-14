@@ -53,7 +53,7 @@ func newPeriodWriter(f *meteredFixture) *periodWriter {
 		invs,
 		nil, f.settings, testPaymentSetupsNoPM{}, testChargerSentinel{}, nil,
 	)
-	engine.SetIntervalReader(f.subStore)
+	engine.SetCoverageReader(f.subStore)
 	engine.SetTaxProviderResolver(tax.NewResolver(nil))
 	engine.SetStripeReadiness(testStripeConnected{})
 	engine.SetInvoiceEmailer(&testInvoiceEmailer{})

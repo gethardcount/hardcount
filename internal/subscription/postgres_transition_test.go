@@ -205,7 +205,7 @@ func seedActiveSubscription(t *testing.T, db *postgres.DB, tenantID, custExt, pl
 // TestClosePeriodTx_CASOneWinner locks ADR-115's one period guard on real
 // Postgres: ClosePeriodTx proves the caller's PeriodSnapshot (status, period
 // start, period end) in the WHERE of the UPDATE that takes the row lock, so
-// of N closers planning from the same snapshot exactly one commits and the
+// of N closers working from the same snapshot exactly one commits and the
 // rest write nothing. Two racing shapes: the TRUNCATION shape (the period
 // start kept and the period end moved — only the period end distinguishes
 // the winner) and the CLOSE shape (start and period end both move). A backward

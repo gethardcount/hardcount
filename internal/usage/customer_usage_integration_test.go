@@ -45,7 +45,7 @@ func newCustomerUsageFixture(t *testing.T, name string) *customerUsageFixture {
 	custUsage := usage.NewCustomerUsageService(usageSvc, customerStore, subStore, pricingSvc)
 	// Rating customer usage reads no invoice.
 	engine := billing.NewEngine(subStore, usageStore, pricingSvc, nil, nil, nil, nil, nil, clock.Real())
-	engine.SetIntervalReader(subStore)
+	engine.SetCoverageReader(subStore)
 	custUsage.SetRater(engine)
 
 	return &customerUsageFixture{

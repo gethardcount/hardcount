@@ -242,7 +242,7 @@ func TestCancel_OnlyNetNegativeUsage_NoInvoice_StillRecorded(t *testing.T) {
 	locked.Status, locked.CanceledAt = domain.SubscriptionCanceled, &cancelAt
 	inv, _, err := write(ctx, nil, locked)
 	if err != nil {
-		t.Fatalf("write the planned cancel: %v", err)
+		t.Fatalf("write the priced cancel: %v", err)
 	}
 	if inv.ID != "" || len(invoices.invoices) != 0 {
 		t.Fatalf("final invoice %q, stored=%d; want none (nothing to bill)", inv.ID, len(invoices.invoices))

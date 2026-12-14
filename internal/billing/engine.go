@@ -334,9 +334,9 @@ type InvoiceWriter interface {
 	// once, without waiting for the stale-hold sweep (payment.Reconciler).
 	ReleaseChargeHold(ctx context.Context, tenantID, id string, hold domain.ChargeHold) error
 	// ChargeClaimStateOf says whether ClaimAutoCharge would take the invoice
-	// now, and if not, why not, from the claim's own SQL. When a run sent no
-	// charge, chargeNotMadeFor uses it to say whether the charge is still
-	// owed and why. Nothing gates on it.
+	// now, and if not, why not, from ClaimAutoCharge's predicate. When a run
+	// sent no charge, chargeNotMadeFor uses it to say whether the charge is
+	// still owed and why. Nothing gates on it.
 	ChargeClaimStateOf(ctx context.Context, tenantID, id string) (domain.ChargeClaimState, error)
 	ListAutoChargePending(ctx context.Context, after walk.Key, limit int) ([]domain.Invoice, error)
 	SetAutoChargePending(ctx context.Context, tenantID, id string, pending bool) error
@@ -455,8 +455,8 @@ type usageInterval struct {
 // stale between its read and its write: another closer (a cancel, a sibling
 // close) committed (ADR-115), or a from_now price write on its plan did
 // (proveFromNowTx).
-// billSubscription re-reads once and bills again from that row; a second
-// miss leaves the sub to the next fetch.
+// billSubscription reads the subscription again once and bills from the row
+// it reads; a second miss leaves the sub to the next fetch.
 var errPeriodMoved = errors.New("billing: period moved under this close — nothing written")
 
 // commitPeriodClose commits one period close in one transaction (ADR-115).
@@ -939,7 +939,7 @@ func (e *Engine) billSubscription(ctx context.Context, sub domain.Subscription, 
 			return count, err
 		}
 		if pass.moved {
-			// Plan once more from the row as it is now, which is usually caught
+			// Bill once more from the row as it is now, which is usually caught
 			// up. A second miss returns and leaves the sub to the next fetch, so
 			// this call never spins against another writer.
 			if movedRetry {
@@ -1351,6 +1351,8 @@ func (e *Engine) PriceCancelBill(ctx context.Context, sub domain.Subscription, a
 	if err != nil {
 		return nil, err
 	}
+	// The span keeps the method's old name, so traces and alerts that match
+	// it still do.
 	ctx, span := startFinalOnCancelSpan(ctx, "billing.PlanCancelBill", sub)
 	defer span.End()
 

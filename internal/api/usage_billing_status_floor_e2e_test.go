@@ -20,7 +20,7 @@ import (
 // billed that time. A 12:30 event sent then is after_close, as any late event
 // of an invoiced period is.
 //
-// Mutation check: take the floor from the period start, not the first billed
+// Mutation check: take BilledFrom from the period start, not the first billed
 // instant → the late 09:30 event is after_close.
 func TestBillingStatus_FirstDayBeforeTheStartInTheInvoicedFirstPeriod(t *testing.T) {
 	r := newLagRigBare(t, 0)

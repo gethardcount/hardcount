@@ -169,12 +169,12 @@ func wireBaseTax(e *Engine) *Engine {
 	e.SetTaxProviderResolver(tax.NewResolver(nil))
 	// billing_intervals is the only record of a subscription's coverage
 	// (ADR-101): when the fixture's SubscriptionReader doubles as the
-	// coverage reader (mockSubs does), wire it — mockSubs synthesizes a full-lifetime
-	// open interval on the subscription's plan unless the test seeds
-	// explicit rows.
+	// coverage reader (mockSubs does), wire it — mockSubs synthesizes a
+	// full-lifetime open interval on the subscription's plan unless the test
+	// seeds explicit rows.
 	if e.coverageReader == nil {
 		if r, ok := e.subs.(CoverageReader); ok {
-			e.SetIntervalReader(r)
+			e.SetCoverageReader(r)
 		}
 	}
 	// Collect-pipeline collaborators are REQUIRED post-#442 — the old
@@ -1016,7 +1016,7 @@ func TestRunCycle_GeneratesInvoice(t *testing.T) {
 // cancel runs at, which its caller bound, whatever its cancel instant (at). A
 // cancel instant earlier than the bound instant still dates the invoice at
 // the bound instant.
-func TestPlanCancelBill_TheFinalInvoiceIsDatedAtTheBoundInstant(t *testing.T) {
+func TestPriceCancelBill_TheFinalInvoiceIsDatedAtTheBoundInstant(t *testing.T) {
 	bound := time.Date(2026, 3, 20, 6, 0, 0, 0, time.UTC)
 	for _, c := range []struct {
 		name      string
@@ -1035,7 +1035,7 @@ func TestPlanCancelBill_TheFinalInvoiceIsDatedAtTheBoundInstant(t *testing.T) {
 				t.Fatalf("PriceCancelBill: %v", err)
 			}
 			if _, _, err := write(ctx, nil, sub); err != nil {
-				t.Fatalf("write the plan: %v", err)
+				t.Fatalf("write the bill: %v", err)
 			}
 			if len(invoices.invoices) != 1 {
 				t.Fatalf("%d invoices; want the final invoice", len(invoices.invoices))

@@ -66,7 +66,7 @@ An immediate cancel, a scheduled mid-period cancel and dunning's cancel now pric
 - `internal/billing/engine.go`: `PlanCancelBill`, `writePlanned`, `planRelief`, `writeReliefTx`
 - `internal/subscription/service.go`: `cancel`, `cancelOnce`, `FireDueScheduledCancel`, `sameIntervals`
 - `internal/subscription/postgres.go`: `CancelAtomicWithBill`, `FireScheduledCancellationWithBill`
-- Tests: `internal/billing/cancel_plans_before_tx_integration_test.go`, `internal/api/cancel_replan_e2e_test.go`
+- Tests: `internal/billing/cancel_prices_before_tx_integration_test.go`, `internal/api/cancel_reprice_e2e_test.go`
 
 ## Amendment 2026-11-25: no scheduled cancel is priced here
 

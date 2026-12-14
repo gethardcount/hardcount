@@ -89,7 +89,7 @@ func newExpiryEnv(t *testing.T, name string) *expiryEnv {
 		env.pricing, x.gap, x.credits, tenant.NewSettingsStore(env.db),
 		testPaymentSetupsReady{}, x.charger, env.clock,
 	)
-	e.SetIntervalReader(env.subs)
+	e.SetCoverageReader(env.subs)
 	e.SetTaxProviderResolver(tax.NewResolver(nil))
 	e.SetStripeReadiness(testStripeConnected{})
 	e.SetInvoiceEmailer(&testInvoiceEmailer{})

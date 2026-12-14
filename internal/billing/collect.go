@@ -39,8 +39,9 @@ const collectBudget = 5 * time.Minute
 // at (domain.DrawsCreditAsOfIssue).
 //
 // A draft (an operator's, or a usage draft an earlier release left) is not
-// collected: taking the invoice's charge hold (ClaimAutoCharge) requires
-// status=finalized, so the call is a no-op until it finalizes.
+// collected: the call returns at once for an invoice that is not finalized,
+// and taking the charge hold (ClaimAutoCharge) requires status=finalized
+// too.
 //
 // Collection is not abortable by the caller's cancellation. Request-time
 // callers would otherwise abort the Stripe call at its most ambiguous moment

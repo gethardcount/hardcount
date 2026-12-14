@@ -51,7 +51,7 @@ func TestBillFinalOnImmediateCancel_IntervalReadFailsLoud(t *testing.T) {
 	sub, pricing, usage, invoices := cancelFailLoudFixture()
 	subs := &mockSubs{intervalsErr: errors.New("db blip")}
 	engine := wireBaseTax(NewEngine(subs, usage, pricing, invoices, nil, &mockSettings{}, nil, nil, billingTestClock()))
-	engine.SetIntervalReader(subs)
+	engine.SetCoverageReader(subs)
 
 	_, err := engine.BillFinalOnCancel(postgres.WithLivemode(context.Background(), true), sub)
 	if err == nil {
@@ -87,7 +87,7 @@ func TestBillFinalOnImmediateCancel_EndedPeriodIsRefused(t *testing.T) {
 			sub.CanceledAt = &c.canceledAt
 			subs := &mockSubs{}
 			engine := wireBaseTax(NewEngine(subs, usage, pricing, invoices, nil, &mockSettings{}, nil, nil, billingTestClock()))
-			engine.SetIntervalReader(subs)
+			engine.SetCoverageReader(subs)
 
 			inv, err := engine.BillFinalOnCancel(postgres.WithLivemode(context.Background(), true), sub)
 			if len(invoices.invoices) != 0 || inv.ID != "" {

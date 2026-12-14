@@ -38,9 +38,9 @@ type CustomerReader interface {
 //     left unpriced. The caller runs it after commit, then
 //     CollectFinalInvoice, so a cancel that rolls back and is retried
 //     does not count that usage twice;
-//   - err. ErrPeriodMoved means something the plan read changed before the
-//     transaction, and nothing was written: the caller rolls back and plans
-//     again. Any other error rolls the change back.
+//   - err. ErrPeriodMoved means something the pricing read changed before
+//     the transaction, and nothing was written: the caller rolls back and
+//     prices again. Any other error rolls the change back.
 type BillWriter func(ctx context.Context, tx *sql.Tx, locked domain.Subscription) (inv domain.Invoice, afterCommit func(), err error)
 
 // Biller is the narrow shape a plan's end uses to bill the final invoice.
@@ -381,10 +381,11 @@ func (s *Service) priceCancel(ctx context.Context, sub domain.Subscription, at t
 }
 
 // writeTx runs pc.write on the cancel's transaction, after the transaction's
-// compare-and-set on the PeriodSnapshot proved the period (ADR-139). The
-// subscription's plan needs no proof of its own: only a create and a cancel
-// write a subscription's plan and billing intervals, and a second cancel
-// fails the compare-and-set.
+// compare-and-set on the PeriodSnapshot proved the period (ADR-139). Which
+// plan the subscription is on, and its billing intervals, need no proof of
+// their own: only a create and a cancel write them, and a second cancel
+// fails the compare-and-set. (The writer still proves the plan's prices:
+// proveFromNowTx.)
 func (pc pricedCancel) writeTx(ctx context.Context, tx *sql.Tx, locked domain.Subscription) (domain.Invoice, func(), error) {
 	if pc.write == nil {
 		return domain.Invoice{}, func() {}, nil

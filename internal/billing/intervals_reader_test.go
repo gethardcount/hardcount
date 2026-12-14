@@ -17,5 +17,5 @@ func TestSetIntervalReader_Validation(t *testing.T) {
 	}
 	// billing_intervals is the only record of a subscription's coverage, so
 	// a nil reader is never a valid configuration.
-	mustPanic(func() { e.SetIntervalReader(nil) })
+	mustPanic(func() { e.SetCoverageReader(nil) })
 }

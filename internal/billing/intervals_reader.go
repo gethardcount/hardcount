@@ -24,13 +24,13 @@ type CoverageReader interface {
 	Coverage(ctx context.Context, tenantID, subscriptionID string) (domain.Coverage, bool, error)
 }
 
-// SetIntervalReader sets the engine's billing_intervals reader. It panics on
+// SetCoverageReader sets the engine's billing_intervals reader. It panics on
 // nil: billing_intervals is the only record of what to bill, so an engine
 // without it cannot bill. MustValidate refuses to boot without it; the panic
 // also stops a test that passes a nil reader.
-func (e *Engine) SetIntervalReader(r CoverageReader) {
+func (e *Engine) SetCoverageReader(r CoverageReader) {
 	if r == nil {
-		panic("SetIntervalReader: nil coverage reader — billing_intervals is the only record of a subscription's coverage (ADR-101)")
+		panic("SetCoverageReader: nil coverage reader — billing_intervals is the only record of a subscription's coverage (ADR-101)")
 	}
 	e.coverageReader = r
 }

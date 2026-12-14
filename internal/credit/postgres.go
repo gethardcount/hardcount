@@ -619,11 +619,12 @@ func (s *PostgresStore) AdjustAtomicAudited(
 // callers — drawdown (ApplyToInvoiceAtomic) AND clawback attribution
 // (AdjustAtomic) — promotional-first is intended for both. Skips blocks
 // past their expires_at — those will be retired by the expiry path;
-// draining them here would mask the retirement. A block is live at `now`
-// when now <= expires_at (ADR-071 §2, amended 2026-10-22): a grant valid
+// draining them here would mask the retirement. A block is live at liveAt
+// when liveAt <= expires_at (ADR-071 §2, amended 2026-10-22): a grant valid
 // through Nov 30 is stored as the next midnight, the instant the November
 // period ends, and pays that period's invoice. The expiry sweeps use the
-// same rule (`expires_at < now` is expired).
+// same rule (`expires_at < now` is expired). liveAt is the clock for an
+// adjustment, and the invoice's own instant for a draw (ApplyToInvoiceAtomic).
 //
 // Only blocks in `currency` drain (ADR-129): a credit pays only what is in its
 // own currency, never converted.
@@ -634,7 +635,7 @@ func (s *PostgresStore) AdjustAtomicAudited(
 // ApplyToInvoiceAtomic compares the two to detect drift and caps its drain at
 // the balance.
 func (s *PostgresStore) drainPositiveBlocks(
-	ctx context.Context, tx *sql.Tx, tenantID, customerID, currency string, wantDrain int64, now time.Time,
+	ctx context.Context, tx *sql.Tx, tenantID, customerID, currency string, wantDrain int64, liveAt time.Time,
 ) (int64, int64, []drainedBlock, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, amount_cents, consumed_cents
@@ -647,7 +648,7 @@ func (s *PostgresStore) drainPositiveBlocks(
 		  AND currency = $4
 		ORDER BY (grant_kind IS NOT DISTINCT FROM 'promotional') DESC,
 		         expires_at NULLS LAST, created_at, id
-	`, tenantID, customerID, now, currency)
+	`, tenantID, customerID, liveAt, currency)
 	if err != nil {
 		return 0, 0, nil, fmt.Errorf("scan positive blocks: %w", err)
 	}
@@ -865,7 +866,7 @@ func (s *PostgresStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, cust
 	// collection. The expiry sweep
 	// holds such a grant until then (domain.CreditDrawOwedSQL). Only the
 	// expiry test moves: the usage entry and the invoice stay stamped at
-	// appliedAt, the instant passed in, or the clock's when none is.
+	// appliedAt: at, or clock.Now(ctx) when at is zero.
 	liveAt := appliedAt
 	if issuedAt.Valid && domain.DrawsCreditAsOfIssue(domain.InvoiceBillingReason(billingReason.String)) {
 		liveAt = issuedAt.Time

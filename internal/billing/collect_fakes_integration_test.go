@@ -39,7 +39,7 @@ func newRealEngine(db *postgres.DB, clk clock.Clock) *billing.Engine {
 		&pricingStoreAdapter{store: pricing.NewPostgresStore(db)}, &invoiceStoreAdapter{invoice.NewPostgresStore(db)},
 		nil, tenant.NewSettingsStore(db), testPaymentSetupsNoPM{}, testChargerSentinel{}, clk,
 	)
-	e.SetIntervalReader(subs)
+	e.SetCoverageReader(subs)
 	e.SetTaxProviderResolver(tax.NewResolver(nil))
 	e.SetStripeReadiness(testStripeConnected{})
 	e.SetInvoiceEmailer(&testInvoiceEmailer{})
