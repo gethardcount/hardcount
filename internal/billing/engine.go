@@ -681,15 +681,14 @@ var errPeriodMoved = errors.New("billing: period moved under this close — noth
 //     period close's row lock re-checks against the row that one committed.
 //  2. Prove the plan's prices are the ones read (proveFromNowTx): fromNow was
 //     read before pricing.
-//  3. With lines: write the invoice (writeUsageInvoiceTx). Its number is
-//     taken after step 2, so a lost race uses up no number.
-//  4. With lines == nil: write only the usage-below-zero row for belowZero
-//     (noteNetNegativeTx). The period advances without an invoice.
+//  3. Write the invoice and its usage-below-zero row (writeUsageInvoiceTx).
+//     Its number is taken after step 2, so a lost race uses up no number.
+//     When lines is nil, write only the usage-below-zero row
+//     (noteNetNegativeTx): the period advances without an invoice.
 //
 // No network call runs inside: the collection runs after. Errors:
 // subscription.ErrPeriodMoved is returned as errPeriodMoved; any other error,
-// a unique violation included, is returned as it is. Either way nothing is
-// written.
+// a unique violation included, is returned. Either way nothing is written.
 func (e *Engine) commitPeriodClose(ctx context.Context, sub domain.Subscription, expected subscription.PeriodSnapshot,
 	periodStart, periodEnd, nextStart, nextEnd time.Time, fromNow fromNowRead,
 	inv domain.Invoice, lines []domain.InvoiceLineItem, belowZero netNegativeUsage) (domain.Invoice, error) {
@@ -729,11 +728,11 @@ func (e *Engine) commitPeriodClose(ctx context.Context, sub domain.Subscription,
 //     invoice.finalized event on tx;
 //  3. its finalize audit row (emitFinalizeAuditTx), so the invoice and its
 //     audit row commit together (ADR-090);
-//  4. the usage-below-zero row for belowZero (noteNetNegativeTx), naming the
-//     invoice, with row's reason and period.
+//  4. when any usage in belowZero was below zero, the usage-below-zero row
+//     (noteNetNegativeTx), naming the invoice, with the invoice's billing
+//     reason and period.
 //
-// The period close (commitPeriodClose) and the cancel (writeFinalOnCancel)
-// call it after their own checks on tx. Every error is returned, a unique
+// Call it after the caller's checks on tx. Every error is returned, a unique
 // violation included, so the caller's transaction rolls back.
 func (e *Engine) writeUsageInvoiceTx(ctx context.Context, tx *sql.Tx, sub domain.Subscription, row domain.Invoice,
 	lines []domain.InvoiceLineItem, belowZero netNegativeUsage) (domain.Invoice, error) {
@@ -755,19 +754,14 @@ func (e *Engine) writeUsageInvoiceTx(ctx context.Context, tx *sql.Tx, sub domain
 	return created, nil
 }
 
-// usageInvoiceRow builds a usage invoice's row: finalized and untaxed, owing
-// its subtotal (untaxedUsage). The close and the cancel pass different
-// values for:
-//   - reason: subscription_cycle, or subscription_cancel;
-//   - end: the period's end, or canceled_at;
-//   - at: the period's end, or the cancel's instant. The invoice is issued
-//     and created at it, so created_at matches issued_at on the dashboard's
-//     activity timeline. It is due netDays after it, counted in loc.
-//
-// writeUsageInvoiceTx sets the number.
-func usageInvoiceRow(sub domain.Subscription, reason domain.InvoiceBillingReason, start, end, at time.Time,
+// usageInvoiceRow builds a usage invoice's row, with no number
+// (writeUsageInvoiceTx takes one): finalized and untaxed, owing its subtotal
+// (untaxedUsage). [start, end) is its billing period. It is issued and
+// created at issuedAt, so created_at matches issued_at on the activity
+// timeline, and due netDays after issuedAt, counted in loc.
+func usageInvoiceRow(sub domain.Subscription, reason domain.InvoiceBillingReason, start, end, issuedAt time.Time,
 	loc *time.Location, netDays int, currency string, subtotal int64) domain.Invoice {
-	due := domain.AddDaysIn(at, netDays, loc)
+	due := domain.AddDaysIn(issuedAt, netDays, loc)
 	return domain.Invoice{
 		TenantID:           sub.TenantID,
 		CustomerID:         sub.CustomerID,
@@ -782,9 +776,9 @@ func usageInvoiceRow(sub domain.Subscription, reason domain.InvoiceBillingReason
 		AmountDueCents:     subtotal,
 		BillingPeriodStart: start,
 		BillingPeriodEnd:   end,
-		IssuedAt:           &at,
+		IssuedAt:           &issuedAt,
 		DueAt:              &due,
-		CreatedAt:          at,
+		CreatedAt:          issuedAt,
 		NetPaymentTermDays: netDays,
 		BillingReason:      reason,
 	}
@@ -1499,12 +1493,9 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	}
 
 	// Require the settings reader, and read the tenant's net payment terms.
-	// The reader also hands out invoice numbers (NextInvoiceNumberTx):
-	// commitPeriodClose takes one inside the period close's transaction,
-	// after the PeriodSnapshot check, from a strictly increasing per-tenant
-	// sequence. So a lost race uses no number, and a rolled-back
-	// invoice leaves no gap. There is no fallback number: a failed attempt is
-	// retried, while a duplicate invoice number corrupts the accounts.
+	// writeUsageInvoiceTx numbers the invoice from the reader, with no
+	// fallback: a failed attempt is retried, while a duplicate invoice number
+	// corrupts the accounts.
 	if e.settings == nil {
 		return false, fmt.Errorf("billing engine: settings reader is required for invoice numbering")
 	}
@@ -1594,14 +1585,10 @@ func (e *Engine) CollectFinalInvoice(ctx context.Context, sub domain.Subscriptio
 // current_period_end: that period ended unbilled, and no billing run bills a
 // canceled subscription.
 //
-// The writer it returns writes the planned bill on the caller's
-// transaction, after the caller's compare-and-set has proved the period and
-// its own checks have proved the plan. It writes, in this order
-// (writeUsageInvoiceTx):
-//   - the tenant's invoice-number sequence row;
-//   - the invoice and its lines;
-//   - the finalize audit row;
-//   - the audit row for usage below zero (noteNetNegativeTx).
+// The writer it returns (writeFinalOnCancel) writes the planned bill on the
+// caller's transaction, after the caller's compare-and-set has proved the
+// period and its own checks have proved the plan. An invoice takes the
+// tenant's invoice-number sequence row first (writeUsageInvoiceTx).
 //
 // Nothing it does calls a provider or reads outside tx. It takes no
 // credit-note lock, so it never waits for a credit note while it holds the
@@ -1742,16 +1729,13 @@ const (
 // finalOnCancel is a cancel's final invoice as priceFinalOnCancel priced it:
 // what writeFinalOnCancel needs, with nothing written yet.
 type finalOnCancel struct {
-	kind            finalOnCancelKind
-	periodStart     time.Time
-	canceledAt      time.Time
-	billingLoc      *time.Location
-	netDays         int
-	invoiceCurrency string
-	lineItems       []domain.InvoiceLineItem
-	belowZero       netNegativeUsage
-	subtotal        int64
-	now             time.Time
+	kind        finalOnCancelKind
+	periodStart time.Time
+	canceledAt  time.Time
+	// row is the invoice to write (usageInvoiceRow), for a bill.
+	row       domain.Invoice
+	lineItems []domain.InvoiceLineItem
+	belowZero netNegativeUsage
 	// fromNow was read before the bill priced; the write proves it unchanged
 	// (proveFromNowTx).
 	fromNow fromNowRead
@@ -1839,17 +1823,17 @@ func (e *Engine) priceFinalOnCancel(ctx context.Context, sub domain.Subscription
 		return finalOnCancel{}, fmt.Errorf("price final invoice on cancel: %w", err)
 	}
 	p.kind = finalOnCancelBill
-	p.billingLoc, p.netDays, p.invoiceCurrency = billingLoc, netDays, invoiceCurrency
-	p.lineItems, p.subtotal = lineItems, subtotal
-	p.now = e.clock.Now(ctx) // the instant the cancel runs at, which its caller bound
+	p.lineItems = lineItems
+	// It is issued at the instant the cancel runs at, which its caller bound.
+	p.row = usageInvoiceRow(sub, domain.BillingReasonSubscriptionCancel, periodStart, canceledAt, e.clock.Now(ctx),
+		billingLoc, netDays, invoiceCurrency, subtotal)
 	return p, nil
 }
 
-// writeFinalOnCancel writes what priceFinalOnCancel priced on tx, the
-// cancel's transaction (PostgresStore.CancelTx), so it commits with the
-// cancel:
-//   - a bill: the invoice (writeUsageInvoiceTx);
-//   - a zero subtotal: only the usage-below-zero row.
+// writeFinalOnCancel writes the bill priceFinalOnCancel priced. It writes on
+// tx, the cancel's transaction, so it commits with the cancel:
+//   - a bill: the invoice and its usage-below-zero row (writeUsageInvoiceTx);
+//   - a subtotal of zero or less: only the usage-below-zero row.
 //
 // Usage below zero is a meter's usage that came out under zero and was billed
 // 0. sub is the row the cancel's compare-and-set locked. Collection is left
@@ -1869,9 +1853,7 @@ func (e *Engine) writeFinalOnCancel(ctx context.Context, tx *sql.Tx, sub domain.
 		}
 		return domain.Invoice{}, nil
 	}
-	row := usageInvoiceRow(sub, domain.BillingReasonSubscriptionCancel, p.periodStart, p.canceledAt, p.now,
-		p.billingLoc, p.netDays, p.invoiceCurrency, p.subtotal)
-	return e.writeUsageInvoiceTx(ctx, tx, sub, row, p.lineItems, p.belowZero)
+	return e.writeUsageInvoiceTx(ctx, tx, sub, p.row, p.lineItems, p.belowZero)
 }
 
 // RetryPendingCharges tries to collect every invoice queued for auto-charge,

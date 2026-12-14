@@ -203,8 +203,8 @@ func TestRunCycle_OnlyNetNegativeUsage_NoInvoice_StillRecorded(t *testing.T) {
 // final invoice, and still writes the usage-below-zero row, on the cancel's
 // transaction (through PlanCancelBill's writer, as a cancel does).
 //
-// Mutation: drop the noteBelowZero call of the finalOnCancelZero arm in
-// writeFinalOnCancel → no row.
+// Mutation: drop the noteNetNegativeTx call of writeFinalOnCancel's
+// finalOnCancelZero branch → no row.
 func TestCancel_OnlyNetNegativeUsage_NoInvoice_StillRecorded(t *testing.T) {
 	periodStart := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	periodEnd := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
@@ -326,6 +326,10 @@ func TestBillFinalOnImmediateCancel_NetNegativeUsage(t *testing.T) {
 	}
 	if got := rows[0].entry.Metadata["invoice_id"]; got != inv.ID {
 		t.Errorf("invoice_id = %v, want %s", got, inv.ID)
+	}
+	// The row's period is the invoice's: it ends at the cancel.
+	if got, want := rows[0].entry.Metadata["period_end"], cancelAt.Format(time.RFC3339); got != want {
+		t.Errorf("period_end = %v, want %s", got, want)
 	}
 }
 
