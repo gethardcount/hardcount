@@ -148,9 +148,9 @@ func (m *memStore) AppendEntry(ctx context.Context, tenantID string, entry domai
 	entry.BalanceAfter = balance + entry.AmountCents
 	entry.ID = fmt.Sprintf("hc_ccl_%d", len(m.entries)+1)
 	entry.TenantID = tenantID
-	// Honor caller-supplied CreatedAt (mirrors PostgresStore.AppendEntry
-	// which lets the credit-expiry path stamp the row at the grant's
-	// expires_at). Fall back, as it does, to ctx's time when zero.
+	// Date the entry at its CreatedAt, or ctx's instant when zero, as
+	// PostgresStore does. Its date after the customer's latest entry is not
+	// modelled here.
 	if entry.CreatedAt.IsZero() {
 		entry.CreatedAt = clock.Now(ctx)
 	}

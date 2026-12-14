@@ -148,7 +148,7 @@ func (s *Service) Grant(ctx context.Context, tenantID string, input GrantInput) 
 	// A grant that has already expired is refused: it would raise the
 	// balance until the next expiry sweep took it back, and the caller most
 	// likely picked the wrong date. The compare is against the request's
-	// instant, which the ledger entry's created_at carries too.
+	// instant.
 	if input.ExpiresAt != nil && !input.ExpiresAt.After(clock.Now(ctx)) {
 		return domain.CreditLedgerEntry{}, errs.Invalid("expires_at",
 			"must be in the future — a grant that expires at or before now is dead on arrival")
@@ -367,8 +367,9 @@ func (s *Service) ApplyToInvoiceAt(ctx context.Context, tenantID, customerID, in
 // so the error (code credit_reversal_source_taken) is returned, not
 // swallowed: the caller must fail, not carry on.
 //
-// clock.Now(ctx), the instant bound on its caller's ctx, stamps the grant,
-// and the same instant decides which source grants are past their expiry.
+// The return is dated at clock.Now(ctx), the instant bound on its caller's
+// ctx, or just after the customer's latest entry when that is later; that
+// date decides which source grants are past their expiry.
 func (s *Service) ReverseForInvoiceTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, invoiceID, invoiceNumber string) (domain.CreditReturn, error) {
 	sums, err := s.store.InvoiceCreditsTx(ctx, tx, tenantID, customerID, invoiceID)
 	if err != nil {

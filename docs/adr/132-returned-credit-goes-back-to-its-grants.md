@@ -245,3 +245,15 @@ there is still one expiry write and one commit-retire core.
   `internal/credit/postgres.go`
   (`expireGrantRemainderTx`, `retireCommitSliceTx`, `ListGrantSummaries`,
   `balanceGrantedUsedColumns`).
+
+## Amendment 2026-12-14: the return's instant follows the ledger
+
+A return's instant (point 4) is now no earlier than one microsecond after
+the customer's latest ledger entry. One instant decides which grants are
+past their expiry and dates the return row and its at-once expiry entries.
+A void whose request began before another entry was written, such as a
+top-up, is judged after that entry. Judged at its own earlier instant, a
+share could come back live to a grant that expired in between, and the
+sweep's expiry entry, dated at the expiry, listed before the return.
+Every other entry but an expiry is dated the same way
+(`credit.entryDateTx`).

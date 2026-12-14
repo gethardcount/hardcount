@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1047,6 +1049,44 @@ func TestCreditReturn_ExpirySweepWaitsForTheReturn(t *testing.T) {
 	}
 	if got := r.balance(cust); got != 0 {
 		t.Errorf("balance %d, want 0", got)
+	}
+	r.checkLedger(cust)
+}
+
+// A void whose instant is just before a grant's expiry, made after a top-up
+// dated just past it, is judged and dated after the top-up. The share it
+// returns to the grant has then expired, so it is written off at once,
+// after the return. Judged at its own instant, the share came back live,
+// and the sweep's write-off, dated at the expiry, would list before the
+// return at a balance below zero.
+//
+// Mutation: drop the entryDateTx call in ReturnCreditTx; there is no
+// write-off, and the grant keeps 5000 live past its expiry.
+func TestCreditReturn_JudgedAndDatedAfterTheLatestEntry(t *testing.T) {
+	r := newReturnRig(t, "Return Date")
+	expires := time.Now().UTC().Add(30 * 24 * time.Hour).Truncate(time.Microsecond)
+	cust := r.customer("ret_date")
+	r.grant(cust, 5000, &expires, "")
+	inv := r.invoice(cust, 5000)
+	r.apply(cust, inv, 5000)
+	if _, err := r.svc.Grant(clock.WithEffectiveNow(r.ctx, expires.Add(time.Millisecond)), r.tenantID, credit.GrantInput{
+		Currency: "USD", CustomerID: cust, AmountCents: 1000, Description: "top-up",
+	}); err != nil {
+		t.Fatalf("top-up: %v", err)
+	}
+
+	r.void(clock.WithEffectiveNow(r.ctx, expires.Add(-time.Millisecond)), cust, inv)
+
+	rows, err := r.svc.ListEntries(r.ctx, credit.ListFilter{TenantID: r.tenantID, CustomerID: cust, Sort: "created_at", SortDir: "asc", Limit: 10})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	var got []string
+	for _, e := range rows {
+		got = append(got, fmt.Sprintf("%s %d %d", e.EntryType, e.AmountCents, e.BalanceAfter))
+	}
+	if want := "grant 5000 5000; usage -5000 0; grant 1000 1000; grant 5000 6000; expiry -5000 1000"; strings.Join(got, "; ") != want {
+		t.Errorf("ledger = %s, want %s", strings.Join(got, "; "), want)
 	}
 	r.checkLedger(cust)
 }

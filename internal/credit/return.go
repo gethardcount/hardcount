@@ -49,9 +49,9 @@ type ReturnEntry struct {
 	// InvoiceTotalCents is the paid invoice's total, the base of the pro-rata
 	// split. Required when PaidInvoice is set.
 	InvoiceTotalCents int64
-	// At is the instant of the return. It stamps the row and decides which
-	// source grants are already past their expiry.
-	// Zero means clock.Now(ctx).
+	// At is the return's instant; zero means clock.Now(ctx). The return is
+	// dated at it, or just after the customer's latest entry when that is
+	// later, and that date decides which source grants are past their expiry.
 	At time.Time
 }
 
@@ -279,6 +279,14 @@ func (s *PostgresStore) ReturnCreditTx(ctx context.Context, tx *sql.Tx, tenantID
 		tenantID, in.CustomerID,
 	); err != nil {
 		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, fmt.Errorf("lock credit ledger: %w", err)
+	}
+	// Judge and date the return at one instant, after the customer's latest
+	// entry (entryDateTx). Dated later than it was judged, a share returned
+	// live to a grant that expired in between would be written off by the
+	// sweep at the expiry, before the return.
+	at, err := entryDateTx(ctx, tx, tenantID, in.CustomerID, at)
+	if err != nil {
+		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, err
 	}
 
 	row := domain.CreditLedgerEntry{
