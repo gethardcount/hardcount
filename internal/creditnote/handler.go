@@ -15,6 +15,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
+	"github.com/gethardcount/hardcount/internal/pdfdoc"
 	"github.com/gethardcount/hardcount/internal/platform/run"
 )
 
@@ -341,68 +342,41 @@ func (h *Handler) retryRefund(w http.ResponseWriter, r *http.Request) {
 // so the emailed document can never diverge from the downloaded one,
 // the exact drift the invoice send path once had.
 func (h *Handler) assemblePDFContext(ctx context.Context, tenantID string, cn domain.CreditNote) (BillToInfo, CompanyInfo, OriginalInvoiceInfo) {
-	// Bill-To and company blocks: an issued credit note prints the details it
-	// was issued with (cn.BillToSnapshot / cn.SupplierSnapshot, ADR-109). A
-	// note voided before it was issued, or one issued before migration 0177,
-	// reads live rows:
-	// billing profile first (legal name and full address for tax compliance),
-	// then the customer record.
-	billTo := cn.BillToSnapshot
-	if billTo == nil {
-		cust := domain.Customer{DisplayName: cn.CustomerID}
-		var profile *domain.CustomerBillingProfile
-		if h.customers != nil {
-			if c, err := h.customers.Get(ctx, tenantID, cn.CustomerID); err == nil {
-				cust = c
-			}
-			if bp, err := h.customers.GetBillingProfile(ctx, tenantID, cn.CustomerID); err == nil {
-				profile = &bp
-			}
-		}
-		live := domain.NewDocumentBillTo(cust, profile)
-		billTo = &live
-	}
+	// The bill-to and supplier blocks come from pdfdoc.ReadParties. A note
+	// voided before it was issued, or one issued before migration 0177, has
+	// no copies, so it prints live rows.
+	p := pdfdoc.ReadParties(ctx, h.customers, h.settings, tenantID, cn.CustomerID, cn.BillToSnapshot, cn.SupplierSnapshot)
 	bt := BillToInfo{
-		Name:         billTo.Name(),
-		Email:        billTo.Email,
-		AddressLine1: billTo.AddressLine1,
-		AddressLine2: billTo.AddressLine2,
-		City:         billTo.City,
-		State:        billTo.State,
-		PostalCode:   billTo.PostalCode,
-		Country:      billTo.Country,
-		TaxID:        billTo.TaxID,
-	}
-
-	// The support URL is branding, so it is the current setting even when the
-	// seller block is the issue-time copy.
-	supplier := cn.SupplierSnapshot
-	var supportURL string
-	if h.settings != nil {
-		if ts, err := h.settings.Get(ctx, tenantID); err == nil {
-			if supplier == nil {
-				live := domain.NewDocumentSupplier(ts)
-				supplier = &live
-			}
-			supportURL = ts.SupportURL
-		}
+		Name:         p.BillTo.Name(),
+		Email:        p.BillTo.Email,
+		AddressLine1: p.BillTo.AddressLine1,
+		AddressLine2: p.BillTo.AddressLine2,
+		City:         p.BillTo.City,
+		State:        p.BillTo.State,
+		PostalCode:   p.BillTo.PostalCode,
+		Country:      p.BillTo.Country,
+		TaxID:        p.BillTo.TaxID,
 	}
 	var ci CompanyInfo
-	if supplier != nil {
+	if s := p.Supplier; s != nil {
 		ci = CompanyInfo{
-			Name:         supplier.Name,
-			Email:        supplier.Email,
-			Phone:        supplier.Phone,
-			AddressLine1: supplier.AddressLine1,
-			AddressLine2: supplier.AddressLine2,
-			City:         supplier.City,
-			State:        supplier.State,
-			PostalCode:   supplier.PostalCode,
-			Country:      supplier.Country,
-			TaxID:        supplier.TaxID,
+			Name:         s.Name,
+			Email:        s.Email,
+			Phone:        s.Phone,
+			AddressLine1: s.AddressLine1,
+			AddressLine2: s.AddressLine2,
+			City:         s.City,
+			State:        s.State,
+			PostalCode:   s.PostalCode,
+			Country:      s.Country,
+			TaxID:        s.TaxID,
 		}
 	}
-	ci.SupportURL = supportURL
+	// The support URL is branding, so it is the current setting even when the
+	// supplier block is the issue-time copy.
+	if p.Settings != nil {
+		ci.SupportURL = p.Settings.SupportURL
+	}
 
 	// Original invoice reference. Absent the invoice getter we still render
 	// the CN — the number lives on the CN itself, so only date/tax metadata
