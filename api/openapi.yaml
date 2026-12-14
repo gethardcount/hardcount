@@ -12074,17 +12074,18 @@ paths:
             Code `validation_error`, with `param` naming the field: neither
             `stripe_refund_id` nor `commit_relief` (`param`
             `stripe_refund_id`; the message says what to do instead); an
-            invoice that is not paid; a missing `reason` or `lines`; a line
-            with a quantity or amount below 1, or naming another invoice's
-            line; a note above what the invoice can still be credited; amounts
-            that do not add up to the total; a `credit_amount_cents` or
-            `refund_type`; a refund above what the card has left, after the
-            refunds of earlier notes and the refunds made in Stripe that no
-            note holds; a `stripe_refund_id` that does not qualify; a relief
-            on an invoice that is not a top-up, one above the unused credit,
-            one whose `retire_cents` pays for more cash than the payment has
-            left, one whose `retire_cents` returns the last of the payment
-            (send `retire_all`), one that rounds to no cash, or one whose card
+            invoice that is not paid; `auto_issue` false (no longer a field:
+            leave it out); a missing `reason` or `lines`; a line with a
+            quantity or amount below 1, or naming another invoice's line; a
+            note above what the invoice can still be credited; amounts that do
+            not add up to the total; a `credit_amount_cents` or `refund_type`;
+            a refund above what the card has left, after the refunds of
+            earlier notes and the refunds made in Stripe that no note holds; a
+            `stripe_refund_id` that does not qualify; a relief on an invoice
+            that is not a top-up, one above the unused credit, one whose
+            `retire_cents` pays for more cash than the payment has left, one
+            whose `retire_cents` returns the last of the payment (send
+            `retire_all`), one that rounds to no cash, or one whose card
             refund is above what the card has left or follows a lost dispute;
             or an unknown field (the body must use only the fields listed
             here).
