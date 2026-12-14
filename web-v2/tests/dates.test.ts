@@ -211,13 +211,15 @@ test('cycleProgress: the day is the date it is, and the bar is the time passed',
 })
 
 // The days are dates in the account zone. New York's 14 March 2027 is 23
-// hours long, and 00:30 on the 20th is already Day 20. After the account
-// moved from New York to Kolkata, a period runs from New York's midnight to
-// Kolkata's, and 00:30 in Kolkata on its second date is Day 2.
+// hours long, and 00:30 on the 20th is already Day 20. When the account moves
+// from New York to Kolkata, the open period keeps New York's midnights and
+// counts Dec 1 to Dec 31, as its label does; the next runs from New York's
+// midnight to Kolkata's, and 00:30 in Kolkata on its second date is Day 2.
 test('cycleProgress counts the dates in the account zone', () => {
   const ny = cycleProgress('2027-03-01T05:00:00.000Z', '2027-04-01T04:00:00.000Z', at('2027-03-20T04:30:00.000Z'), 'America/New_York')
   assert.equal(ny?.day, 20)
   assert.equal(ny?.totalDays, 31)
+  assert.equal(cycleProgress('2026-12-01T05:00:00.000Z', '2027-01-01T05:00:00.000Z', at('2026-12-15T00:00:00.000Z'), 'Asia/Kolkata')?.totalDays, 31)
   const moved = cycleProgress('2027-01-01T05:00:00.000Z', '2027-01-31T18:30:00.000Z', at('2027-01-01T19:00:00.000Z'), 'Asia/Kolkata')
   assert.equal(moved?.day, 2)
   assert.equal(moved?.totalDays, 31)

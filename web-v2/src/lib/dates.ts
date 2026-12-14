@@ -194,13 +194,14 @@ function dayNumber(ms: number, tz: string): number {
 }
 
 // cycleProgress reports "Day N of M · P%" for a billing period at the anchor,
-// or undefined when start or end does not parse. A period runs between
-// midnights in tenant TZ, so its days are the dates it covers there: day is
-// the date the anchor falls on, the first date being Day 1, clamped to
-// 1..totalDays. A 23- or 25-hour day at a daylight-saving change is one day,
-// and a period an account zone change opened mid-day still counts its dates.
-// pct is the share of the period's time that has passed, clamped to 0..100,
-// so the bar grows through each day and is full only at the period's end.
+// or undefined when start or end does not parse. Its days are dates in tenant
+// TZ, from the start's date to the day before the end's, as the period's
+// label shows them (ADR-058): day is the date the anchor falls on, the first
+// being Day 1, clamped to 1..totalDays. A period normally runs between
+// midnights there; a 23- or 25-hour day at a daylight-saving change is one
+// day, and a period open when the account's zone changed keeps the old zone's
+// midnights. pct is the share of the period's time that has passed, clamped
+// to 0..100, so the bar grows through each day and is full only at the end.
 export function cycleProgress(
   start: string,
   end: string,
@@ -212,7 +213,7 @@ export function cycleProgress(
   if (Number.isNaN(startMs) || Number.isNaN(endMs)) return undefined
   const tz = timezone || tenantTZ()
   const first = dayNumber(startMs, tz)
-  const totalDays = Math.max(1, dayNumber(endMs - 1, tz) - first + 1)
+  const totalDays = Math.max(1, dayNumber(endMs, tz) - first)
   const day = Math.max(1, Math.min(totalDays, dayNumber(now, tz) - first + 1))
   const pct = now >= endMs ? 100 : now <= startMs ? 0 : ((now - startMs) / (endMs - startMs)) * 100
   return { day, totalDays, pct }

@@ -205,7 +205,8 @@ function planNameFromPreview(preview: InvoicePreview | null | undefined): string
 }
 
 // CycleProgress draws the period's label and its bar. The day count and the
-// filled part are counted from now, and are left out while it is not known.
+// filled part are counted from now, and are left out while it is not known or
+// when the period's start or end does not parse.
 function CycleProgress({ start, end, label, now }: { start: string; end: string; label?: string; now: EffectiveNow | undefined }) {
   const progress = now === undefined ? undefined : cycleProgress(start, end, now)
 
