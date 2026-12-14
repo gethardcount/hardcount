@@ -28,9 +28,10 @@ func wantTerms(t *testing.T, r *lagRig, id string, inclusive bool) {
 	}
 }
 
-// An invoice whose tax was left pending is retried after the tenant switched
-// the setting. The retry works out its tax in the terms it was priced in.
-func TestTaxRetry_KeepsTheTermsTheInvoiceWasPricedIn(t *testing.T) {
+// An invoice whose tax was left pending is finalized again after the tenant
+// switched the setting. The finalize works out its tax in the terms it was
+// priced in.
+func TestFinalizeAgain_KeepsTheTermsTheInvoiceWasPricedIn(t *testing.T) {
 	for _, inclusive := range []bool{true, false} {
 		t.Run(fmt.Sprintf("priced with tax included=%v", inclusive), func(t *testing.T) {
 			r := newTaxFlagRig(t, inclusive)
@@ -38,9 +39,9 @@ func TestTaxRetry_KeepsTheTermsTheInvoiceWasPricedIn(t *testing.T) {
 
 			r.setTaxInclusive(!inclusive)
 			resolver.refuse = false
-			r.must(http.MethodPost, "/v1/invoices/"+id+"/retry-tax", lagP0, nil, http.StatusOK)
+			r.must(http.MethodPost, "/v1/invoices/"+id+"/finalize", lagP0, nil, http.StatusOK)
 			if got := r.invoice(id)["tax_status"]; got == string(domain.InvoiceTaxPending) {
-				t.Fatalf("tax_status still pending after the retry; the retry did not run")
+				t.Fatalf("tax_status still pending after the finalize")
 			}
 			wantTerms(t, r, id, inclusive)
 		})

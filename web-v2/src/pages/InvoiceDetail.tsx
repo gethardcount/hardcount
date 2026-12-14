@@ -352,7 +352,7 @@ export default function InvoiceDetailPage() {
 
   // Operator-context (diagnosis/resolution) card. Shown
   // only when the invoice is in an actionable mid-flight state — the
-  // operator can still influence outcome by retrying tax, attaching a
+  // operator can still influence outcome by finalizing again, attaching a
   // PM, or charging. Hidden on:
   //   - draft (no PaymentIntent exists; diagnosis is a category error)
   //   - paid (resolved)
@@ -498,23 +498,6 @@ export default function InvoiceDetailPage() {
       toast.success(`${words.Link} rotated — previous URL no longer works`)
     },
     onError: err => showApiError(err, `Failed to rotate ${words.link}`),
-  })
-
-  const retryTaxMutation = useMutation({
-    mutationFn: () => api.retryInvoiceTax(id!),
-    onSuccess: (updated) => {
-      invalidateAll()
-      if (updated.tax_status === 'ok') {
-        toast.success('Tax recalculated successfully')
-      } else {
-        toast.message('Tax still not calculated', {
-          description: 'The notice above the invoice shows why.',
-        })
-      }
-    },
-    // A failed retry saves no tax, but a 409 can mean the invoice was
-    // finalized meanwhile. Reload so the page shows the invoice as it is now.
-    onError: err => { invalidateAll(); showApiError(err, 'Failed to retry tax') },
   })
 
   const acting = finalizeMutation.isPending || voidMutation.isPending || collectMutation.isPending || rotatePublicTokenMutation.isPending
@@ -933,7 +916,6 @@ export default function InvoiceDetailPage() {
       {notice === 'attention' && (
         <InvoiceAttention
           invoice={invoice as unknown as ApiInvoice}
-          onRetryTax={() => retryTaxMutation.mutate()}
           onChargeNow={() => setShowCollectConfirm(true)}
           // send_reminder opens the email dialog to send the hosted-invoice
           // "pay" link, where the operator confirms the recipient.
@@ -972,7 +954,6 @@ export default function InvoiceDetailPage() {
             </>
           ) : undefined}
           acting={acting}
-          retrying={retryTaxMutation.isPending}
           charging={collectMutation.isPending}
           now={now}
         />
@@ -1473,7 +1454,7 @@ export default function InvoiceDetailPage() {
         </CardContent>
       </Card>
 
-      {/* Payment details — the supporting facts (tax retries, the Stripe
+      {/* Payment details — the supporting facts (the tax state, the Stripe
           payment id), collapsed BELOW the invoice so nothing stacks above
           it. Facts the notice
           already states are left out. Hidden on terminal states. */}
@@ -1765,18 +1746,17 @@ export default function InvoiceDetailPage() {
 }
 
 // OperatorContextCard is the collapsed "Payment details" section below the
-// invoice: tax retries and the Stripe payment id. The
+// invoice: the tax state and the Stripe payment id. The
 // notice above the invoice says what is wrong and what to do; this section
 // holds the supporting facts and never repeats the notice, nor the Stripe
 // decline its Provider response already shows.
 function OperatorContextCard({ invoice }: { invoice: Invoice }) {
-  const taxState = invoice.tax_status === 'pending' ? 'Retrying' : null
+  const taxState = invoice.tax_status === 'pending' ? 'Not calculated' : null
 
   // Nothing to show → no section. A freshly finalized invoice awaiting its
   // first charge has no tax issue and no attempt.
   const hasAny =
     !!taxState ||
-    (invoice.tax_retry_count ?? 0) > 0 ||
     !!invoice.tax_deferred_at ||
     !!invoice.stripe_payment_intent_id
   if (!hasAny) return null
@@ -1794,13 +1774,6 @@ function OperatorContextCard({ invoice }: { invoice: Invoice }) {
               <>
                 <dt className="text-xs text-muted-foreground">Tax calculation</dt>
                 <dd className="text-foreground">{taxState}</dd>
-              </>
-            )}
-
-            {(invoice.tax_retry_count ?? 0) > 0 && (
-              <>
-                <dt className="text-xs text-muted-foreground">Tax retries</dt>
-                <dd className="text-foreground">{invoice.tax_retry_count}</dd>
               </>
             )}
 

@@ -69,7 +69,7 @@ A test double is a hand-written stand-in for a real dependency.
 The [money-path playbook](dev/money-path-robustness-playbook.md) lists the tests a money change needs. Two more points:
 
 - CI runs the race detector on the `-short` unit tests only. Run a Postgres concurrency test yourself, with `go test -race -short=false` on its package.
-- When steps must run after a commit, test a request canceled during COMMIT. The commit can succeed while the caller gets `context.Canceled` ([code standard](dev/code-standard.md)). Copy `cutCommitInvoices` in `internal/billing/tax_retry_one_tx_integration_test.go`, which wraps the store method and cancels the request after the real call.
+- When steps must run after a commit, test a request canceled during COMMIT. The commit can succeed while the caller gets `context.Canceled` ([code standard](dev/code-standard.md)). Copy `cutCommitInvoices` in `internal/billing/compute_tax_one_tx_integration_test.go`, which wraps the store method and cancels the request after the real call.
 
 ### Dashboard tests
 

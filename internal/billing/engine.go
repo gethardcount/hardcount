@@ -347,10 +347,10 @@ type InvoiceWriter interface {
 	// later reversal when a credit note is issued against the invoice.
 	SetTaxTransaction(ctx context.Context, tenantID, id, taxTransactionID string, lines []domain.TaxTransactionLine) error
 	// UpdateTaxAtomic re-stamps a draft's tax decision. Used by
-	// computeAndPersistInvoiceTax (retry and finalize-time tax) to persist
+	// computeAndPersistInvoiceTax (Finalize's tax) to persist
 	// the recomputed line amounts, per-line and invoice-level tax fields
 	// atomically.
-	UpdateTaxAtomic(ctx context.Context, tenantID, invoiceID string, update domain.InvoiceTaxRetryUpdate, lineItems []domain.InvoiceLineItem) (domain.Invoice, error)
+	UpdateTaxAtomic(ctx context.Context, tenantID, invoiceID string, update domain.InvoiceTaxUpdate, lineItems []domain.InvoiceLineItem) (domain.Invoice, error)
 }
 
 // MustValidate panics unless every collaborator field on the Engine is

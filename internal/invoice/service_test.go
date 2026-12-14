@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -273,79 +272,6 @@ func (m *memStore) MarkPaid(_ context.Context, tenantID, id, stripeID string, pa
 
 func (m *memStore) ListLineItems(_ context.Context, _, invoiceID string) ([]domain.InvoiceLineItem, error) {
 	return m.lineItems[invoiceID], nil
-}
-
-// stubTaxRetrier mimics a successful engine retry: flips
-// tax_status to ok on the row.
-type stubTaxRetrier struct {
-	store    *memStore
-	calls    int
-	calledOn []string
-}
-
-// RetryTaxForInvoice resolves the tax and runs then as the store would, on
-// the write's "transaction": a then error puts the row back as it was and is
-// returned.
-func (s *stubTaxRetrier) RetryTaxForInvoice(_ context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
-	s.calls++
-	s.calledOn = append(s.calledOn, invoiceID)
-	inv, ok := s.store.invoices[invoiceID]
-	if !ok || inv.TenantID != tenantID {
-		return domain.Invoice{}, errs.ErrNotFound
-	}
-	inv.TaxStatus = domain.InvoiceTaxOK
-	inv.TaxPendingReason = ""
-	inv.TaxErrorCode = ""
-	s.store.invoices[invoiceID] = inv
-	return inv, nil
-}
-
-// ComputeTaxForInvoice mirrors the finalize-time compute: resolve tax to ok
-// on a draft regardless of incoming tax_status. The stub leaves the amount
-// untouched (the real engine runs applyTax); tests that assert on
-// computed tax amounts use the real engine via integration coverage.
-func (s *stubTaxRetrier) ComputeTaxForInvoice(_ context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
-	inv, ok := s.store.invoices[invoiceID]
-	if !ok || inv.TenantID != tenantID {
-		return domain.Invoice{}, errs.ErrNotFound
-	}
-	inv.TaxStatus = domain.InvoiceTaxOK
-	s.store.invoices[invoiceID] = inv
-	return inv, nil
-}
-
-func (m *memStore) ListPendingTaxRetry(_ context.Context, batch int, retryableCodes []string, maxAttempts int, _ bool) ([]domain.Invoice, error) {
-	if batch <= 0 {
-		batch = 50
-	}
-	allowed := make(map[string]struct{}, len(retryableCodes))
-	for _, c := range retryableCodes {
-		allowed[c] = struct{}{}
-	}
-	now := time.Now().UTC()
-	var out []domain.Invoice
-	for _, inv := range m.invoices {
-		if inv.Status != domain.InvoiceDraft {
-			continue
-		}
-		if inv.TaxStatus != domain.InvoiceTaxPending {
-			continue
-		}
-		if _, ok := allowed[inv.TaxErrorCode]; !ok {
-			continue
-		}
-		if inv.TaxRetryCount >= maxAttempts {
-			continue
-		}
-		if inv.TaxNextRetryAt != nil && inv.TaxNextRetryAt.After(now) {
-			continue
-		}
-		out = append(out, inv)
-		if len(out) >= batch {
-			break
-		}
-	}
-	return out, nil
 }
 
 // DeferTaxWork mirrors the real store: the pending lists skip the invoice
@@ -1377,53 +1303,6 @@ func TestRetryPendingTaxCommit_EachInvoiceOnItsOwnInstant(t *testing.T) {
 		t.Fatalf("errors: %v", errs)
 	}
 	checkOwnInstants(t, committer.at, base)
-}
-
-// The tax_retry sweep works each invoice on its own instant: the tick binds
-// none, so a row reads the server's clock once and its retry runs then.
-func TestRetryPendingTax_EachInvoiceOnItsOwnInstant(t *testing.T) {
-	base := time.Date(2026, 1, 5, 9, 0, 0, 0, time.UTC)
-	store := newMemStore()
-	server := &steppingClock{at: base}
-	svc := NewService(store, server, newMemNumberer())
-	retrier := &instantSeeingRetrier{stubTaxRetrier: &stubTaxRetrier{store: store}}
-	svc.SetTaxRetrier(retrier)
-	for _, id := range []string{"inv_1", "inv_2"} {
-		store.invoices[id] = stuckDraft(id, "cus_1", "provider_outage")
-	}
-	if _, errs := svc.RetryPendingTax(postgres.WithLivemode(context.Background(), true), 50); len(errs) != 0 {
-		t.Fatalf("errors: %v", errs)
-	}
-	got := slices.SortedFunc(maps.Values(retrier.at), time.Time.Compare)
-	want := []time.Time{base.Add(time.Second), base.Add(2 * time.Second)}
-	if server.reads != 2 || !slices.EqualFunc(got, want, time.Time.Equal) {
-		t.Errorf("server clock read %d times, retries ran at %v; want one read per invoice, retries at %v", server.reads, got, want)
-	}
-}
-
-// stuckDraft returns customerID's draft with tax pending and tax_error_code
-// set to code.
-func stuckDraft(id, customerID, code string) domain.Invoice {
-	return domain.Invoice{
-		ID: id, TenantID: "t1", CustomerID: customerID, Status: domain.InvoiceDraft,
-		TaxFacts:      domain.TaxFacts{TaxStatus: domain.InvoiceTaxPending, TaxErrorCode: code},
-		BillingReason: domain.BillingReasonManual, Currency: "USD", CreatedAt: time.Now().UTC(),
-	}
-}
-
-// instantSeeingRetrier records, by invoice, the instant a tax retry's ctx
-// carries.
-type instantSeeingRetrier struct {
-	*stubTaxRetrier
-	at map[string]time.Time
-}
-
-func (r *instantSeeingRetrier) RetryTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
-	if r.at == nil {
-		r.at = map[string]time.Time{}
-	}
-	r.at[invoiceID], _ = clock.EffectiveNow(ctx)
-	return r.stubTaxRetrier.RetryTaxForInvoice(ctx, tenantID, invoiceID)
 }
 
 // TestServiceReads_SetBillingPeriodDisplay pins the Period row of every

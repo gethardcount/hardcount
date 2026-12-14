@@ -28,13 +28,13 @@ type TaxProviderResolver interface {
 // tax_calculations audit table. Separate interface so engine tests can
 // skip persistence without wiring a full postgres store.
 //
-// LookupCalculationUsableUntil powers the CommitTax expiry guard.
-// A Stripe Tax calculation expires (90 days after it is made, the
-// expires_at Stripe returns with it) — an operator-finalized draft held
-// longer than that fails at commit time and leaves the invoice with
-// tax_calculation_id but no tax_transaction_id (i.e. Stripe Tax reporting
-// silently broken). Returning the calc's expiry lets CommitTax fail loud
-// before calling Stripe so the operator knows to retry tax first. Returns
+// LookupCalculationUsableUntil powers the CommitTax expiry guard. A Stripe
+// Tax calculation expires 90 days after it is made (the expires_at Stripe
+// returns with it), and Stripe refuses to commit it after that. A commit
+// still failing by then leaves the invoice with tax_calculation_id but no
+// tax_transaction_id, so Stripe Tax reporting misses it. Returning the
+// calculation's expiry lets CommitTax fail with tax_calculation_expired
+// before it sends Stripe a calculation Stripe would refuse. Returns
 // errs.ErrNotFound when no row matches; the caller skips the check. Manual
 // and none results have no calculation id, so they are never looked up.
 type TaxCalculationWriter interface {
@@ -53,8 +53,8 @@ type TaxCalculationWriter interface {
 // expires_at, 90 days after it was made (tax.CalculationUsableUntilSQL).
 const taxCalculationExpiryMargin = time.Hour
 
-// commitBudget bounds a tax retry's write: one transaction of local statements on a ctx its caller cannot cancel
-// (computeAndPersistInvoiceTax). 30s is the limit the same transaction has on
+// commitBudget bounds the write of a finalize's tax: one transaction of local
+// statements on a ctx its caller cannot cancel (computeAndPersistInvoiceTax). 30s is the limit the same transaction has on
 // an API request. Inside a longer run it ends with that run if that is earlier.
 const commitBudget = 30 * time.Second
 
@@ -246,8 +246,8 @@ func settingsForTaxDocument(ts domain.TenantSettings, upstreamRef string) domain
 //
 // TaxStatus signals whether the calculation succeeded (ok) or was deferred
 // because the provider failed under a block-on-failure policy (pending).
-// Pending invoices are persisted without tax amounts and are blocked from
-// finalize until a retry worker completes the calculation.
+// Pending invoices are persisted without tax amounts and stay drafts until a
+// finalize completes the calculation.
 type TaxApplication struct {
 	// TaxFacts: the shared 13-field calculation bundle (see
 	// domain/tax_facts.go) — writers copy it onto invoices as ONE struct
@@ -273,11 +273,11 @@ type TaxApplication struct {
 type taxOnFailure int
 
 const (
-	// deferTax stores the invoice with its tax pending; the tax retry
-	// calculates again. An invoice billing or an operator makes.
+	// deferTax stores the invoice with its tax pending; the operator's next
+	// finalize calculates it again. Used for an operator's draft.
 	deferTax taxOnFailure = iota
 	// refuseTax returns the failure (taxRefusal), so the caller stores
-	// nothing. A top-up, whose tax is always settled.
+	// nothing. Used for a top-up, whose tax is always settled.
 	refuseTax
 )
 
@@ -386,8 +386,9 @@ func (e *Engine) loadTaxSettings(ctx context.Context, tenantID string) (context.
 //  3. Build a tax.Request from the line items, billing profile, and plan-level
 //     tax codes collected by the caller via InvoiceLineItem.TaxCode.
 //  4. Call Provider.Calculate. On a provider error, deferTax marks the tax
-//     pending (zero-tax lines and a classified reason), so finalize stays
-//     blocked until a retry calculates again; refuseTax returns the error.
+//     pending (zero-tax lines and a classified reason), so the finalize is
+//     refused until a later finalize calculates it; refuseTax returns the
+//     error.
 //     Never silently charges zero tax (ADR-041).
 //  5. Mutate line items in place with the per-line results. In inclusive
 //     mode the provider returns carved net amounts; the engine rewrites
@@ -498,8 +499,7 @@ func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusi
 		// every line and mark the tax pending. The provider returns an error
 		// rather than a guessed tax, so no invoice is charged a wrong tax. A
 		// pending invoice stays a draft and cannot be finalized while its tax
-		// is pending. The tax retry, or the operator's next finalize,
-		// calculates again.
+		// is pending. The operator's next finalize calculates again.
 		slog.Warn("tax: provider calculation failed, deferring invoice",
 			"error", err, "tenant_id", tenantID, "provider", provider.Name())
 		for i := range lineItems {
@@ -680,38 +680,6 @@ func (e *Engine) TaxTopup(ctx context.Context, tenantID, customerID, currency st
 	}, nil
 }
 
-// RetryTaxForInvoice recomputes the tax of a draft invoice and writes the
-// new decision atomically. It backs invoice.Service.RetryTax: the operator's
-// "Retry tax" action and the tax_retry sweep (RetryPendingTax).
-//
-// It rewrites the per-line and invoice-level tax fields, so a second call is
-// safe; a retry of a pending tax counts in tax_retry_count. A retry that
-// succeeds clears TaxPendingReason and TaxErrorCode and lets the draft
-// finalize. A retry that fails again writes the new error code, so the
-// dashboard banner shows at once whether the fix worked.
-//
-// It refuses unless:
-//   - the invoice is a draft. UpdateTaxAtomic re-checks this under FOR
-//     UPDATE: tax can change only on a draft;
-//   - tax_status is pending. Only this function checks it:
-//     ComputeTaxForInvoice computes tax on a draft whose tax_status is still
-//     'ok'.
-func (e *Engine) RetryTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
-	inv, err := e.invoices.GetInvoice(ctx, tenantID, invoiceID)
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	if inv.Status != domain.InvoiceDraft {
-		return domain.Invoice{}, errs.InvalidState(fmt.Sprintf(
-			"tax retry only valid on draft invoices (current: %s)", inv.Status))
-	}
-	if inv.TaxStatus != domain.InvoiceTaxPending {
-		return domain.Invoice{}, errs.InvalidState(fmt.Sprintf(
-			"tax retry only valid when tax_status is pending (current: %s)", inv.TaxStatus))
-	}
-	return e.computeAndPersistInvoiceTax(ctx, tenantID, invoiceID, inv)
-}
-
 // ComputeTaxForInvoice computes (or recomputes) tax for a draft invoice and
 // writes it atomically, whatever its tax_status.
 //
@@ -721,12 +689,9 @@ func (e *Engine) RetryTaxForInvoice(ctx context.Context, tenantID, invoiceID str
 // its lines one at a time and has no tax until it is finalized, as in
 // Stripe, which computes tax at finalize.
 //
-// It shares computeAndPersistInvoiceTax with RetryTaxForInvoice; only the
-// check before it differs. RetryTaxForInvoice requires tax_status pending,
-// because it retries a stuck invoice
-// (invoice.Service.RetryTax). This one runs on a fresh draft whose
-// tax_status is still the create-time default ('ok'), so it checks only
-// that the invoice is a draft.
+// It runs on a fresh draft, whose tax_status is still the create-time
+// default ('ok'), and on a draft whose tax is pending after a finalize that
+// failed, so it checks only that the invoice is a draft.
 func (e *Engine) ComputeTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
 	inv, err := e.invoices.GetInvoice(ctx, tenantID, invoiceID)
 	if err != nil {
@@ -740,10 +705,9 @@ func (e *Engine) ComputeTaxForInvoice(ctx context.Context, tenantID, invoiceID s
 }
 
 // computeAndPersistInvoiceTax recomputes tax on the invoice's current line
-// items and writes the decision atomically with UpdateTaxAtomic. It serves
-// RetryTaxForInvoice and ComputeTaxForInvoice, which check the draft and its
-// tax_status first. inv is the invoice the caller loaded for that check,
-// passed in to save a second read.
+// items and writes the decision atomically with UpdateTaxAtomic. inv is the
+// invoice ComputeTaxForInvoice loaded to check it is a draft, passed in to
+// save a second read.
 //
 // The calculation taxes each line's price, not what the line stores
 // (storedTaxBasis): with tax-inclusive prices, a line taxed at build stores
@@ -791,26 +755,13 @@ func (e *Engine) computeAndPersistInvoiceTax(ctx context.Context, tenantID, invo
 		totalWithTax = 0
 	}
 
-	update := domain.InvoiceTaxRetryUpdate{
+	update := domain.InvoiceTaxUpdate{
 		SubtotalCents: taxApp.SubtotalCents,
 		DiscountCents: taxApp.DiscountCents,
 		// Copy every tax fact in one struct assignment (domain.TaxFacts), so
 		// none is dropped on the way to the row.
 		TaxFacts:         taxApp.TaxFacts,
 		TotalAmountCents: totalWithTax,
-		TaxNextRetryAt:   nextTaxRetry(ctx, taxApp.TaxStatus, taxApp.TaxErrorCode, inv.TaxRetryCount),
-		// Count no retry unless tax_status was pending before this
-		// computation. On a fresh draft (still the create-time 'ok') this is
-		// the first attempt, the finalize-time compute of an operator's
-		// invoice; counting it would show "Tax retries: 1" on every healthy
-		// one-off invoice. The invoice's prior state decides, not the caller:
-		//   - RetryTaxForInvoice on a pending draft counts;
-		//   - finalizing again a draft whose first compute failed (now
-		//     pending) counts too: that compute is a retry.
-		// An invoice billing builds is not computed here when it is built,
-		// so the counter means "attempts after the first computation" for
-		// both kinds of invoice.
-		InitialAttempt: inv.TaxStatus != domain.InvoiceTaxPending,
 		// Send the subtotal and discount this computation read.
 		// UpdateTaxAtomic refuses the write (invoice_lines_changed) if a line
 		// added since changed them.
@@ -824,51 +775,4 @@ func (e *Engine) computeAndPersistInvoiceTax(ctx context.Context, tenantID, invo
 	writeCtx, cancel := run.Detach(ctx, commitBudget)
 	defer cancel()
 	return e.invoices.UpdateTaxAtomic(writeCtx, tenantID, invoiceID, update, basis)
-}
-
-// nextTaxRetry decides whether the reconciler should pick this row
-// up again, and when. Three outcomes encoded as a return:
-//
-//   - ok / exempt: nil → "ready now" (the row leaves the retryable
-//     filter anyway because tax_status flips out of pending,
-//     so the value doesn't matter; nil keeps the column tidy).
-//   - retryable failure (provider_outage / unknown) under cap:
-//     now + taxRetryBackoff(attempts). The next reconciler
-//     tick that crosses this timestamp picks it up.
-//   - non-retryable failure (auth / customer_data / jurisdiction /
-//     provider_not_configured): nil. The reconciler skips because
-//     the code is outside taxRetryableCodes; nil keeps the row out
-//     of any future retry timing logic.
-//   - retryable but at-or-over cap: nil. The cap-check in
-//     ListPendingTaxRetry stops fetching this row; nil is correct
-//     because there's no next retry to schedule.
-//
-// `attempts` is the number of retries the row has already had
-// (i.e. inv.TaxRetryCount BEFORE this retry runs). UpdateTaxAtomic
-// increments it server-side.
-//
-// now is clock.Now(ctx), the instant bound on ctx, so the retry time
-// starts from the same instant as the row's other timestamps.
-func nextTaxRetry(ctx context.Context, status domain.InvoiceTaxStatus, errCode string, attempts int) *time.Time {
-	if status == domain.InvoiceTaxOK {
-		return nil
-	}
-	retryable := false
-	for _, c := range taxRetryableCodes() {
-		if c == errCode {
-			retryable = true
-			break
-		}
-	}
-	if !retryable {
-		return nil
-	}
-	// Schedule no next retry when this was the last allowed attempt.
-	// attempts is the count before UpdateTaxAtomic adds this one, so it is
-	// also this attempt's index in taxRetryBackoff's 0-based schedule.
-	if attempts >= maxTaxRetryAttempts-1 {
-		return nil
-	}
-	t := clock.Now(ctx).Add(taxRetryBackoff(attempts))
-	return &t
 }

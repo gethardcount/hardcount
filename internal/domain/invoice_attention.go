@@ -36,8 +36,8 @@ const (
 	// AttentionReasonTaxCalculationFailed: Stripe Tax (or another
 	// provider) couldn't compute tax for this invoice. Underlying cause
 	// (jurisdiction unsupported, provider outage, auth, unknown) lives
-	// in Attention.Code. Severity = Warning while retries are pending,
-	// Critical once exhausted.
+	// in Attention.Code. Always Critical: nothing calculates the tax again
+	// until the operator finalizes.
 	AttentionReasonTaxCalculationFailed AttentionReason = "tax_calculation_failed"
 
 	// AttentionReasonTaxLocationRequired: customer's billing profile is
@@ -172,7 +172,6 @@ type AttentionAction string
 
 const (
 	AttentionActionEditBillingProfile AttentionAction = "edit_billing_profile"
-	AttentionActionRetryTax           AttentionAction = "retry_tax"
 	AttentionActionRetryPayment       AttentionAction = "retry_payment"
 	AttentionActionWaitProvider       AttentionAction = "wait_provider"
 	AttentionActionRotateAPIKey       AttentionAction = "rotate_api_key"
@@ -324,19 +323,8 @@ type Attention struct {
 	// failed_at timestamp).
 	Since *time.Time `json:"since,omitempty"`
 
-	// NextAttemptAt is when the engine will retry an automatic action.
-	// Populated ONLY when a real scheduled instant exists — today that
-	// is the tax reconciler's tax_next_retry_at while automatic tax
-	// retries remain. payment_scheduled deliberately does NOT populate
-	// it (the sweep is tick-based; "on its next tick" is honest, a
-	// fabricated precise instant is not). Crucially, this is NOT due_at:
-	// due_at is a deadline, not when the engine is scheduled to act.
-	// Empty when the system has no automatic next action.
-	NextAttemptAt *time.Time `json:"next_attempt_at,omitempty"`
-
-	// DueBy is the invoice's payment deadline (mirrors invoice.due_at).
-	// Surfaced separately from NextAttemptAt so the operator-facing
-	// banner can render "Due by Jun 16" without claiming the engine
-	// will act on that date. Empty when the invoice has no due_at set.
+	// DueBy is the invoice's payment deadline (mirrors invoice.due_at), so
+	// the banner can say "Due by Jun 16" without claiming the engine will
+	// act on that date. Empty when the invoice has no due_at set.
 	DueBy *time.Time `json:"due_by,omitempty"`
 }

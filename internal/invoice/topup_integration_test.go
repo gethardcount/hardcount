@@ -110,8 +110,7 @@ func TestTopup_DatabaseKeepsItsTaxOk(t *testing.T) {
 }
 
 // Only a top-up's payment issues it. The store's Finalize refuses it, with
-// op or without, and so does the tax retry, which would rewrite the tax its
-// payment charges.
+// op or without.
 func TestTopup_OnlyItsPaymentIssuesIt(t *testing.T) {
 	h := newTopupHarness(t, "Topup Not Finalized")
 	draft := h.topup(t)
@@ -135,10 +134,6 @@ func TestTopup_OnlyItsPaymentIssuesIt(t *testing.T) {
 		if err := finalize(); err == nil || !strings.Contains(err.Error(), "A top-up is issued when it is paid") {
 			t.Errorf("%s on an unpaid top-up: %v, want the top-up refusal", name, err)
 		}
-	}
-	h.invSvc.SetTaxRetrier(resolvingRetrier{db: h.db, store: h.store})
-	if _, err := h.invSvc.RetryTax(h.ctx, h.tenantID, draft.ID); err == nil || !strings.Contains(err.Error(), "A top-up's tax is set when it is created") {
-		t.Errorf("tax retry on an unpaid top-up: %v, want the top-up refusal", err)
 	}
 	got, err := h.store.Get(h.ctx, h.tenantID, draft.ID)
 	if err != nil {

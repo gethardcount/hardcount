@@ -9,6 +9,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/tax"
 )
 
 // The invoice store queues every invoice.* webhook event on the transaction
@@ -73,11 +74,7 @@ func (s *PostgresStore) finalizedTx(ctx context.Context, tx *sql.Tx, tenantID st
 // finalizes a draft or inserts an invoice past draft calls it. Its code is
 // "tax_" plus inv.TaxErrorCode ("tax_unknown" when empty), as a top-up answers
 // for the same failures, so a client can tell "try later" from "fix it first".
-// The message says who acts next:
-//
-//   - the automatic retry, for an error it retries with tries left;
-//   - the operator, by retrying the tax, when the tries are used up;
-//   - the operator, by fixing the cause, for any other error.
+// The message names the cause and what to do before finalizing again.
 func requireTaxOK(inv domain.Invoice) error {
 	if inv.TaxStatus == domain.InvoiceTaxOK {
 		return nil
@@ -86,14 +83,26 @@ func requireTaxOK(inv domain.Invoice) error {
 	if code == "" {
 		code = "unknown"
 	}
-	msg := "tax calculation pending — operator action required (" + code + "), finalize blocked"
-	switch {
-	case domain.TaxErrorCodeRetryable(code) && inv.TaxRetryCount < domain.MaxTaxRetryAttempts:
-		msg = "tax calculation pending — automatic retry in progress, finalize blocked"
-	case domain.TaxErrorCodeRetryable(code):
-		msg = "tax calculation pending — automatic retries exhausted; retry tax manually, finalize blocked"
+	return errs.InvalidState(taxRefusalMessage(code)).WithCode("tax_" + code)
+}
+
+// taxRefusalMessage is requireTaxOK's message for a tax error code.
+func taxRefusalMessage(code string) string {
+	const stays = " The invoice stays a draft; "
+	switch tax.ErrorCode(code) {
+	case tax.ErrCodeProviderOutage:
+		return "Tax could not be calculated: the tax provider could not be reached." + stays + "finalize again once it is back."
+	case tax.ErrCodeProviderAuth:
+		return "Tax could not be calculated: the tax provider rejected the API key." + stays + "update the key in Settings, then finalize again."
+	case tax.ErrCodeProviderNotConfigured:
+		return "Tax could not be calculated: Stripe is not connected in this mode." + stays + "connect Stripe, then finalize again."
+	case tax.ErrCodeCustomerDataInvalid:
+		return "Tax could not be calculated: the customer's address or tax ID is missing or invalid." + stays + "fix it, then finalize again."
+	case tax.ErrCodeJurisdictionUnsupported:
+		return "Tax could not be calculated: the tax provider cannot tax the customer's region." + stays + "register for tax there, then finalize again."
+	default:
+		return "Tax could not be calculated, for a reason Hardcount could not tell." + stays + "finalize again later. If it fails again, the invoice's notice shows the provider's answer."
 	}
-	return errs.InvalidState(msg).WithCode("tax_" + code)
 }
 
 // mintPublicTokenTx stores a hosted-page token for inv on tx when it has

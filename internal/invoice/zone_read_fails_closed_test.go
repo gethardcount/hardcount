@@ -62,7 +62,7 @@ func TestFinalize_UnzonedDraft_SettingsUnreadable_Refused(t *testing.T) {
 	store := newMemStore()
 	svc := NewService(store, clock.NewFake(zoneTestNow), newMemNumberer().withSettings(settings))
 	taxes := &countingTaxes{}
-	svc.SetTaxRetrier(taxes)
+	svc.SetTaxComputer(taxes)
 	ctx := context.Background()
 	inv, err := svc.Create(ctx, "t1", CreateInput{
 		CustomerID: "cus_1",
@@ -92,7 +92,7 @@ func TestFinalize_UnzonedDraft_SettingsUnreadable_Refused(t *testing.T) {
 
 	// The settings can be read again: the retry finalizes it.
 	settings.failFrom = 0
-	svc.SetTaxRetrier(nil)
+	svc.SetTaxComputer(nil)
 	final, err = svc.Finalize(ctx, "t1", inv.ID)
 	if err != nil {
 		t.Fatalf("finalize again: %v", err)
@@ -136,10 +136,6 @@ func TestFinalize_ZonedDraft_DueInItsOwnZone_WithoutReadingSettings(t *testing.T
 
 // countingTaxes counts the tax computations a finalize asks for.
 type countingTaxes struct{ computed int }
-
-func (c *countingTaxes) RetryTaxForInvoice(context.Context, string, string) (domain.Invoice, error) {
-	return domain.Invoice{}, errors.New("not used")
-}
 
 func (c *countingTaxes) ComputeTaxForInvoice(context.Context, string, string) (domain.Invoice, error) {
 	c.computed++

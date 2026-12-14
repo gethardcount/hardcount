@@ -44,7 +44,7 @@ If Stripe Tax fails, the invoice waits; Hardcount never falls back to a guessed 
 
 ## Options that work with every provider
 
-- **Tax-inclusive pricing** (Settings → Tax). When it is on, the prices on an invoice you make already include tax, and Hardcount shows the tax part inside them. When it is off, tax is added on top. A top-up's price is always before tax, and a usage invoice carries no tax either way. A switch applies to invoices created after it. An issued invoice is never taxed again. A draft keeps the terms it was created in, also when its tax is worked out again at its finalize or a tax retry. To price a draft in the new terms, delete it and create it again.
+- **Tax-inclusive pricing** (Settings → Tax). When it is on, the prices on an invoice you make already include tax, and Hardcount shows the tax part inside them. When it is off, tax is added on top. A top-up's price is always before tax, and a usage invoice carries no tax either way. A switch applies to invoices created after it. An issued invoice is never taxed again. A draft keeps the terms it was created in, also when a later finalize works its tax out again. To price a draft in the new terms, delete it and create it again.
 - **A customer's tax status**, set in the customer's **Billing Profile**:
   - **Standard**: tax applies as usual.
   - **Exempt**: no tax. Hardcount asks for the reason.
@@ -53,24 +53,22 @@ If Stripe Tax fails, the invoice waits; Hardcount never falls back to a guessed 
 
 ## When tax cannot be worked out
 
-This happens only with Stripe Tax. A top-up is then not created, and the create says why: `422` for the customer's details, `503` when the provider cannot be reached. An invoice you make waits: it is not issued, emailed or charged. The invoice page shows a notice with the reason and a retry button. The button reads **Retry now** when the provider could not be reached, or when Stripe is connected now but was not at the first try. Otherwise it reads **Retry tax**.
+This happens only with Stripe Tax. A top-up is then not created, and the create says why: `422` for the customer's details, `503` when the provider cannot be reached. An invoice you make waits: it is not issued, emailed or charged. The invoice page shows a notice with the reason and what to do.
 
-| The notice says | What to do | Retried by itself? |
-|---|---|---|
-| The customer's address or tax ID is missing or invalid | Fix the customer's billing profile, then click **Retry tax** | No |
-| The tax provider can't be reached right now | Check [status.stripe.com](https://status.stripe.com). Hardcount retries; click **Retry now** to try at once. | Yes, up to 8 times |
-| The tax provider rejected the API key | Update the Stripe keys under **Settings → Payments**, then retry | No |
-| Stripe isn't connected in this mode | Connect Stripe for this mode (test or live), then click **Retry now**. Until its 8 tries run out, Hardcount also calculates it again by itself. | Yes, up to 8 times |
-| The tax provider can't calculate tax for this customer's region | Add a tax registration for that region in Stripe, then retry | No |
-| Tax calculation failed for an unknown reason | Retry. If it keeps failing, check the server log. | Yes, up to 8 times |
+| The notice says | What to do |
+|---|---|
+| The customer's address or tax ID is missing or invalid | Fix the customer's billing profile, then click **Finalize** |
+| The tax provider couldn't be reached | Check [status.stripe.com](https://status.stripe.com), then click **Finalize** once it is back |
+| The tax provider rejected the API key | Update the Stripe keys under **Settings → Payments**, then click **Finalize** |
+| Stripe isn't connected in this mode | Connect Stripe for this mode (test or live), then click **Finalize** |
+| The tax provider can't calculate tax for this customer's region | Add a tax registration for that region in Stripe, then click **Finalize** |
+| Tax calculation failed for an unknown reason | Click **Finalize** again. If it keeps failing, check the server log. |
 
-While the invoice waits like this, you can still click **Finalize**. It works the tax out again first: it issues the invoice if that works, and refuses with the new cause if it does not. A retry leaves the invoice a draft: click **Finalize** to issue it.
-
-After 8 automatic tries, Hardcount stops and the notice says so. Click the notice's retry button to try again: **Retry now** when the provider could not be reached or Stripe is now connected, **Retry tax** otherwise.
+Hardcount does not calculate it again by itself. **Finalize** works the tax out again first: it issues the invoice if that works, and refuses with the new cause if it does not.
 
 When a tax commit fails on a finalized invoice, Hardcount retries it until the calculation expires. The cause can last for days, such as a Stripe key that cannot write tax transactions, or a Stripe Tax incident. The tax is recorded after the cause is fixed, any time within the 90 days. Allow up to about a day after the fix: Stripe repeats its saved answer to a request, an error included, for 24 hours. After each failed try Hardcount waits before the next: an eighth of the time since the invoice was last written, at least 1 hour and at most 12 hours. The tax reversal of a voided invoice waits the same way. The invoice's `tax_next_retry_at` is the time of the next try. A commit made late is posted in Stripe's reporting period of the day it is made, not of the invoice's date, so tax for an invoice of one month can appear in the next month's report.
 
-With tax-inclusive pricing, the retry keeps the total at the sum of the line prices, and only the tax inside them follows the new calculation. A draft that v0.9.2 or earlier already refreshed is the exception: see the next section.
+With tax-inclusive pricing, a finalize that works the tax out again keeps the total at the sum of the line prices, and only the tax inside them follows the new calculation. A draft that v0.9.2 or earlier already refreshed is the exception: see the next section.
 
 ### Invoices an earlier version under-billed
 
@@ -81,9 +79,9 @@ With tax-inclusive pricing, the retry keeps the total at the sum of the line pri
 - A refresh that failed left the draft waiting for tax, with the lowered amounts.
 - On a draft whose tax had been retried before, a refresh at a new rate lowered the total with a discount (`discount_cents`) of about the old tax.
 
-Later versions tax the line prices. They do not restore a lowered draft: a retry taxes what the lines charge, and they already charge the lowered amounts. From v0.10.0, a retry also drops the draft's `discount_cents`. Its total then rises by that amount, to the sum of the lowered lines, and is still short.
+Later versions tax the line prices. They do not restore a lowered draft: calculating its tax again taxes what the lines charge, and they already charge the lowered amounts. From v0.10.0, that also drops the draft's `discount_cents`. Its total then rises by that amount, to the sum of the lowered lines, and is still short.
 
-**Check.** Run this before you upgrade, in `psql` as the database owner ([why the first line](runbook/index.md#before-you-start)). After the upgrade, a retry changes the lines and the discount it looks for, and from migration 00299 a subscription's draft that waited for tax is untaxed. So if you upgraded already, it still finds each invoice that neither has touched since.
+**Check.** Run this before you upgrade, in `psql` as the database owner ([why the first line](runbook/index.md#before-you-start)). After the upgrade, calculating the tax again changes the lines and the discount it looks for, and from migration 00299 a subscription's draft that waited for tax is untaxed. So if you upgraded already, it still finds each invoice that neither has touched since.
 
 ```sql
 SET app.bypass_rls = 'on';
@@ -217,7 +215,7 @@ Hardcount tries again after a wait. What to do when it keeps failing:
 
 ## What to watch
 
-Hardcount counts every tax calculation that fails on the metric `hardcount_tax_outcome_total`, with `outcome="deferred"` and a `reason`. It counts attempts, not invoices: an invoice whose tax keeps failing adds one for each automatic retry. Successful calculations are not counted, so any increase means something needs a look: alert when its rate is above zero.
+Hardcount counts every tax calculation that fails on the metric `hardcount_tax_outcome_total`, with `outcome="deferred"` and a `reason`. It counts attempts, not invoices: an invoice whose tax keeps failing adds one for each try. Successful calculations are not counted, so any increase means something needs a look: alert when its rate is above zero.
 
 | `reason` | Meaning |
 |---|---|
@@ -226,12 +224,12 @@ Hardcount counts every tax calculation that fails on the metric `hardcount_tax_o
 | `credentials_unreadable` | Hardcount could not read the stored Stripe keys for that mode, for example a database error or a key it cannot decrypt |
 | `api_error` | Stripe Tax returned an error |
 
-Each one also logs a WARN line, `stripe tax failed, deferring invoice for retry`, with the reason. Alert on the metric, not the log.
+Each one also logs a WARN line, `stripe tax failed, deferring invoice for retry`, with the reason. Nothing retries it: the invoice waits until it is finalized again. Alert on the metric, not the log.
 
 | Pattern | Likely cause | What to do |
 |---|---|---|
 | One account, again and again | That account's Stripe Tax setup is incomplete, or its customers have no country | Contact the account owner |
-| Many accounts at the same time | A Stripe outage. Check [status.stripe.com](https://status.stripe.com). | Make sure the waiting invoices clear once Stripe is back |
+| Many accounts at the same time | A Stripe outage. Check [status.stripe.com](https://status.stripe.com). | Once Stripe is back, ask each affected account to finalize its waiting drafts |
 | One account, starting suddenly | Its Stripe API key was changed or revoked | Ask the account owner to update the keys |
 
 Each invoice stores its provider and its Stripe Tax IDs (`tax_provider`, `tax_calculation_id`, `tax_transaction_id`), so you can match it to Stripe's tax reports without reading logs.

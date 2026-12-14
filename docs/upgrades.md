@@ -403,6 +403,62 @@ it reads. Nothing was billed differently. Go on one of two ways:
 2. **Otherwise,** restore the backup taken before the upgrade, start the
    release you ran before, do the steps above, and upgrade again.
 
+### A draft waiting for tax is no longer retried
+
+Hardcount no longer calculates a draft's failed tax again by itself. The
+draft waits until you finalize it: Finalize works the tax out again, and
+issues the invoice if that works.
+
+**Before or after you upgrade, run the query below** as the database owner.
+It lists the drafts waiting for tax:
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT tenant_id, CASE WHEN livemode THEN 'live' ELSE 'test' END AS mode,
+       invoice_number, id, customer_id, tax_error_code, tax_deferred_at
+FROM invoices
+WHERE status = 'draft' AND tax_status = 'pending'
+ORDER BY tenant_id, mode, invoice_number;
+```
+
+**You see:** no rows, or one row for each such draft. `tax_error_code`
+names the cause. On `provider_outage` or `unknown`, finalize the draft
+again; on the others, fix the cause first ([what each code
+means](ops/tax-calculation.md#when-tax-cannot-be-worked-out)).
+
+### Migration 00313: `tax_retry_count` is removed
+
+The invoice in the API and in webhook events no longer has
+`tax_retry_count`: it counted the tries of the removed tax retry. Drop code
+that reads it. The migration drops the column and its values, and the
+index the retry listed drafts by. It clears `tax_next_retry_at` on drafts,
+which nothing retries now. On an invoice past draft that field still says
+when a failed tax commit or reversal is tried next, and stays.
+
+### Retry tax is removed; Finalize works the tax out
+
+`POST /v1/invoices/{id}/retry-tax` answers `404`, and `retry_tax` leaves the
+codes in an invoice notice's `actions`. Once a draft's tax problem is fixed,
+call `POST /v1/invoices/{id}/finalize`: it works the tax out again, and
+issues the invoice if that works. Audit-log rows with action `retry_tax`
+stay, and `GET /v1/audit-log?action=retry_tax` still finds them.
+
+After the upgrade, reload open dashboard tabs: a tab loaded before it still
+shows a Retry tax button, which now fails, and may keep Finalize disabled on
+a draft waiting for tax.
+
+### An invoice's notice has no `next_attempt_at`
+
+`attention.next_attempt_at` leaves invoice responses: only the automatic tax
+retry set it. Drop code that reads it.
+
+### Every tax notice on a draft is `critical`
+
+A tax notice on a draft was a `warning`, or `info` once Stripe was
+connected, while Hardcount retried the tax by itself. Now every one is
+`critical`, since nothing calculates the tax again until someone finalizes.
+Code that filters notices by severity sees more `critical` ones.
+
 ### Connecting Stripe or saving a billing profile retries no tax
 
 `POST /v1/settings/stripe` no longer starts a tax retry of the drafts whose

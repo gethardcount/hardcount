@@ -24,9 +24,8 @@ import (
 //
 //  2. Marker in the same transaction: a flag written in the same transaction
 //     as the work it records, so it cannot be missing while the work is
-//     owed. tax_retry's tax_status and tax_error_code are set on the invoice
-//     struct before its INSERT; cn_tax_reversal's tax_reversal_pending is set
-//     by the statement that issues the credit note. Equally safe: no partial
+//     owed. cn_tax_reversal's tax_reversal_pending is set by the statement
+//     that issues the credit note. Equally safe: no partial
 //     state can exist, so there is nothing for a backstop to catch.
 //
 //  3. Marker written later: a separate write after the work's transaction
@@ -76,12 +75,9 @@ func (r reconcilerFunc) Reconcile(ctx context.Context, batch int) (int, []error)
 }
 
 // reconcilers returns the wired (non-nil) recovery sweeps in the order a tick
-// runs them. The order matters, and a test asserts it:
-//   - payment_unknown runs first, so a charge whose result was unknown and
-//     that in fact succeeded is marked paid before the auto-charge retry
-//     considers charging again;
-//   - the tax sweeps run before auto-charge, so an invoice they finalize is
-//     charged in the same tick, not the next.
+// runs them, and a test asserts it. payment_unknown runs first, so a charge
+// whose result was unknown and that in fact succeeded is marked paid before
+// the auto-charge retry considers charging again.
 func (s *Scheduler) reconcilers() []Reconciler {
 	var rs []Reconciler
 	if s.paymentReconciler != nil {
@@ -95,11 +91,10 @@ func (s *Scheduler) reconcilers() []Reconciler {
 		// local work): the result it needs is at Stripe.
 		rs = append(rs, reconcilerFunc{"payment_unknown", s.paymentReconciler.Run})
 	}
-	if s.taxRetrier != nil {
+	if s.taxTransactions != nil {
 		rs = append(rs,
-			reconcilerFunc{"tax_retry", s.taxRetrier.RetryPendingTax},
-			reconcilerFunc{"tax_commit", s.taxRetrier.RetryPendingTaxCommit},
-			reconcilerFunc{"tax_reversal", s.taxRetrier.RetryPendingTaxReversal},
+			reconcilerFunc{"tax_commit", s.taxTransactions.RetryPendingTaxCommit},
+			reconcilerFunc{"tax_reversal", s.taxTransactions.RetryPendingTaxReversal},
 		)
 	}
 	if s.cnTaxReversals != nil {

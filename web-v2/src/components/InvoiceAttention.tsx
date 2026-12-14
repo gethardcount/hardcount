@@ -6,7 +6,7 @@ import { AlertTriangle, AlertCircle, Info, ExternalLink, Calendar } from 'lucide
 import { api, formatCents, type Invoice } from '@/lib/api'
 import { SendSetupLinkDialog } from '@/components/SendSetupLinkDialog'
 import type { AttentionAction } from '@/lib/gen/schemas/attentionAction'
-import { formatDate, formatDateTime } from '@/lib/api'
+import { formatDate } from '@/lib/api'
 import { timeAgo, isOlderThan, type EffectiveNow } from '@/lib/effectiveNow'
 import { Callout } from '@/components/Callout'
 import { toneForSeverity } from '@/lib/calloutTone'
@@ -29,21 +29,18 @@ import { invoiceDueCents, openForPayment } from '@/lib/invoiceTerminal'
 // renderer covers any AttentionAction).
 export function InvoiceAttention({
   invoice,
-  onRetryTax,
   onChargeNow,
   onSendReminder,
   onVoidInvoice,
   onCopyPaymentLink,
   onRecordPayment,
   acting,
-  retrying,
   charging,
   now,
   extraActions,
   className = 'mb-6',
 }: {
   invoice: Invoice
-  onRetryTax?: () => void
   onChargeNow?: () => void
   onSendReminder?: () => void
   // Opens the invoice's existing void confirmation. Surfaced only on an
@@ -56,7 +53,6 @@ export function InvoiceAttention({
   // True while the page runs an action: the notice's buttons wait, as the
   // menu's do.
   acting?: boolean
-  retrying?: boolean
   charging?: boolean
   // The invoice's now, from useNowResolver()(invoice), for "since X ago".
   // While it is not known (undefined), "since" is not drawn.
@@ -107,13 +103,11 @@ export function InvoiceAttention({
               label={action.label}
               primary={idx === 0}
               invoice={invoice}
-              onRetryTax={onRetryTax}
               onChargeNow={onChargeNow}
               onSendReminder={onSendReminder}
               onVoidInvoice={onVoidInvoice}
               onCopyPaymentLink={onCopyPaymentLink}
               onRecordPayment={onRecordPayment}
-              retrying={retrying}
               charging={charging}
             />
           ))}
@@ -156,12 +150,6 @@ export function InvoiceAttention({
       {messageLines(att.message).map((line, i) => (
         <p key={i} className={i === 0 ? 'text-foreground' : undefined}>{line}</p>
       ))}
-      {att.next_attempt_at && (
-        <p className="text-xs text-muted-foreground flex items-center gap-1.5">
-          <Calendar size={11} className="shrink-0" />
-          Next automatic retry: <span className="text-foreground">{formatDateTime(att.next_attempt_at)}</span>
-        </p>
-      )}
       {dueByShown(att) && att.due_by && (
         // Date-only on purpose. due_at is computed as
         // finalize_at + net_payment_term_days; that arithmetic
@@ -180,34 +168,30 @@ export function InvoiceAttention({
 
 // ActionButton dispatches typed action codes to the right UI element.
 // edit_billing_profile / review_registration / wait_provider /
-// rotate_api_key are link-out actions; retry_tax is server-bound and
-// uses the supplied callback. Unknown codes fall through to a labeled
+// rotate_api_key are link-out actions; charge_now and the others the page
+// acts on use its callbacks. Unknown codes fall through to a labeled
 // no-op button so a server-added action doesn't render as broken.
 function ActionButton({
   action,
   label,
   primary,
   invoice,
-  onRetryTax,
   onChargeNow,
   onSendReminder,
   onVoidInvoice,
   onCopyPaymentLink,
   onRecordPayment,
-  retrying,
   charging,
 }: {
   action: AttentionAction
   label?: string
   primary: boolean
   invoice: Invoice
-  onRetryTax?: () => void
   onChargeNow?: () => void
   onSendReminder?: () => void
   onVoidInvoice?: () => void
   onCopyPaymentLink?: () => void
   onRecordPayment?: () => void
-  retrying?: boolean
   charging?: boolean
 }) {
   const variant = primary ? 'default' : 'outline'
@@ -218,7 +202,7 @@ function ActionButton({
       // Destructive styling regardless of `primary`: void annuls an invoice,
       // and it is never the primary CTA here (it is appended after whatever
       // the cause banner already recommended). Rendering it in the same
-      // neutral outline as "Retry tax" would understate what it does.
+      // neutral outline as a link-out action would understate what it does.
       return (
         <Button
           variant="destructive"
@@ -234,17 +218,6 @@ function ActionButton({
       return (
         <Button render={<Link to={`/customers/${invoice.customer_id}`} />} variant={variant} size="sm">
           {display}
-        </Button>
-      )
-    case 'retry_tax':
-      return (
-        <Button
-          variant={variant}
-          size="sm"
-          onClick={onRetryTax}
-          disabled={!onRetryTax || retrying}
-        >
-          {retrying ? 'Retrying…' : display}
         </Button>
       )
     case 'wait_provider':
@@ -400,7 +373,6 @@ const severityIcons: Record<string, typeof Info> = {
 function defaultLabel(action: AttentionAction): string {
   const map: Record<AttentionAction, string> = {
     edit_billing_profile: 'Edit billing profile',
-    retry_tax: 'Retry tax',
     retry_payment: 'Retry payment',
     wait_provider: 'Check provider status',
     rotate_api_key: 'Rotate API key',

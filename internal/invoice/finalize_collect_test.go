@@ -103,8 +103,8 @@ func TestFinalize_QueuesThenCollectsThroughTheOneCollector(t *testing.T) {
 }
 
 // A DRAFT zero-due invoice must never settle through SettleZeroDue — the
-// DEMO-000906 class: a tax-pending draft jumping to paid blocks tax retry
-// forever. Both the service re-read (status must be finalized) and the
+// DEMO-000906 class: a tax-pending draft jumping to paid would never be
+// taxed. Both the service re-read (status must be finalized) and the
 // store's MarkPaid guard enforce it; this pins the service half.
 func TestSettleZeroDue_DraftIsNotSettled(t *testing.T) {
 	t.Parallel()

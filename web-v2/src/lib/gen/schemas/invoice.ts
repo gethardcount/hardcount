@@ -102,10 +102,9 @@ export interface Invoice {
   tax_id?: string;
   /**
      * The tax engine that calculated the tax: `stripe_tax`, `manual` (a
-     * flat rate from the account settings) or `none`. A draft's tax can
-     * be calculated again (retry-tax, or finalize of a one-off draft);
-     * once the invoice is finalized it no longer changes. Absent until
-     * tax is calculated.
+     * flat rate from the account settings) or `none`. On a draft you
+     * made, each finalize calculates the tax again; once the invoice is
+     * finalized it no longer changes. Absent until tax is calculated.
      */
   tax_provider?: string;
   /**
@@ -140,13 +139,6 @@ export interface Invoice {
      */
   tax_deferred_at?: string;
   /**
-     * How many times tax was calculated again while it was pending:
-     * each `POST /v1/invoices/{id}/retry-tax` on pending tax, each
-     * automatic retry, and each finalize of a one-off draft whose
-     * earlier calculation failed. Absent when 0.
-     */
-  tax_retry_count?: number;
-  /**
      * Why tax could not be calculated, while `tax_status` is `pending`:
      * the provider's error, or Hardcount's own text when the provider
      * was never called (`tax_error_code` `provider_not_configured`).
@@ -160,14 +152,10 @@ export interface Invoice {
      */
   tax_error_code?: InvoiceTaxErrorCode;
   /**
-     * The earliest time the background retry may calculate tax again,
-     * after a failed attempt. Absent when a retry may run now, and when
-     * none is scheduled: an error code Hardcount does not retry, or the
-     * automatic retries are used up. After the invoice is finalized, it
-     * is the earliest time Hardcount retries a tax commit or tax
-     * reversal that failed. It can hold a past time with nothing left
-     * to retry, when the Stripe Tax calculation expired while a commit
-     * was waiting.
+     * The earliest time Hardcount retries a tax commit or tax reversal
+     * that failed, on an invoice past draft. Absent when none is
+     * waiting. It can hold a past time with nothing left to retry, when
+     * the Stripe Tax calculation expired while a commit was waiting.
      */
   tax_next_retry_at?: string;
   /**

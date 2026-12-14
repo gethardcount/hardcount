@@ -277,13 +277,12 @@ const (
 
 // InvoiceTaxStatus tracks whether tax has been calculated for an invoice.
 // The normal case is ok: calculation succeeded, including the zero-tax
-// outcomes of none, manual, exempt and reverse-charge. Pending means
-// calculation failed and the invoice waits. tax_error_code says whether the
-// retry worker tries again or the operator must act.
+// outcomes of none, manual, exempt and reverse-charge. Pending means the
+// calculation failed; tax_error_code says why. Finalize calculates it again
+// and is refused while it still fails.
 //
-// A pending invoice cannot be finalized. Sending a wrong tax amount creates
-// audit and compliance exposure, so the invoice waits and never silently
-// falls back to an incorrect rate.
+// Sending a wrong tax amount creates audit and compliance exposure, so the
+// invoice stays a draft and never silently falls back to an incorrect rate.
 type InvoiceTaxStatus string
 
 const (
@@ -318,14 +317,12 @@ type Invoice struct {
 	// manual), and for invoices whose finalize has not committed tax yet. It
 	// belongs to the invoice's lifecycle, so it is not part of TaxFacts on
 	// purpose: Commit writes it, and the calculation does not produce it.
-	// The retry bookkeeping below is the same.
 	TaxTransactionID string `json:"tax_transaction_id,omitempty"`
-	TaxRetryCount    int    `json:"tax_retry_count,omitempty"`
 	// TaxInclusive is whether the invoice's prices include tax. A subscription
 	// invoice records the setting its lines were priced under; a manual
 	// invoice records the setting at create, and lines added later are in its
 	// terms. The one INSERT writes it and nothing updates it after. Finalize
-	// and the tax retry compute the invoice's tax in these terms. Read-only on
+	// computes the invoice's tax in these terms. Read-only on
 	// the API, and in the invoice and payment webhooks.
 	TaxInclusive bool `json:"tax_inclusive"`
 
@@ -339,18 +336,11 @@ type Invoice struct {
 	PaymentAnomalyKind            string `json:"payment_anomaly_kind,omitempty"`
 	PaymentAnomalyPaymentIntentID string `json:"payment_anomaly_payment_intent_id,omitempty"`
 	PaymentAnomalyCapturedCents   int64  `json:"payment_anomaly_captured_cents,omitempty"`
-	// TaxNextRetryAt is the soonest the background reconciler may re-run the
-	// tax calculation. NULL means "ready now": never tried, or an operator's
-	// retry just reset the schedule. A future time means an earlier attempt
-	// failed with a retryable code, and the next attempt waits until then,
-	// per the exponential backoff curve in internal/billing/tax_retry.go
-	// (migration 0074, ADR-017).
-	//
-	// On a finalized invoice (any status after draft) the same column is the
-	// next attempt of a tax commit or tax reversal that failed in its sweep
-	// (invoice.DeferTaxWork): an eighth of the time since the invoice's last
-	// write, at least 1 hour and at most 12 hours. It is cleared when the tax
-	// transaction is recorded or the reversal is stamped.
+	// TaxNextRetryAt is the next attempt of a tax commit or tax reversal that
+	// failed in its sweep (invoice.DeferTaxWork), on an invoice past draft:
+	// an eighth of the time since the invoice's last write, at least 1 hour
+	// and at most 12 hours. It is cleared when the tax transaction is
+	// recorded or the reversal is stamped. A draft has none.
 	TaxNextRetryAt *time.Time `json:"tax_next_retry_at,omitempty"`
 	// TaxReversedAt records when the upstream tax transaction was reversed
 	// on void (or on a write-off before ADR-111), or when there was nothing
@@ -518,15 +508,14 @@ const (
 	LineTypeAddOn   InvoiceLineItemType = "add_on"
 )
 
-// InvoiceTaxRetryUpdate is the snapshot UpdateTaxAtomic writes to a pending
-// invoice when an operator (or the retry worker) triggers a tax recompute.
-// It carries the new tax decision and the resulting headline totals. Each
+// InvoiceTaxUpdate is what UpdateTaxAtomic writes to a draft when Finalize
+// works its tax out: the new tax decision and the headline totals. Each
 // line's amount and tax stamps travel in the lineItems argument.
 //
-// An empty TaxCalculationID with TaxStatus=pending means the retry itself
-// failed. The row stays blocked from finalize, and the dashboard banner
-// picks up the new error code.
-type InvoiceTaxRetryUpdate struct {
+// An empty TaxCalculationID with TaxStatus=pending means the calculation
+// failed. The draft stays a draft, the finalize is refused, and the notice
+// shows the new error code.
+type InvoiceTaxUpdate struct {
 	// SubtotalCents and DiscountCents carry the net values read off the tax
 	// application. In tax-inclusive mode the provider carves tax out of the
 	// gross, so these are smaller than the gross the operator entered.
@@ -538,24 +527,6 @@ type InvoiceTaxRetryUpdate struct {
 	// TaxFacts is the shared 13-field calculation bundle (see tax_facts.go).
 	TaxFacts
 	TotalAmountCents int64
-	// TaxNextRetryAt schedules the next reconciler attempt. nil means "ready
-	// now". A future time keeps the row out of the worker's scan until the
-	// backoff window ends. It is set per the exponential schedule in
-	// internal/billing/tax_retry.go while Status stays pending, and cleared
-	// (nil) when the status moves to ok or exempt.
-	//
-	// This update writes the column only on a draft. On a finalized invoice
-	// the same column is the next attempt of a failed tax commit or tax
-	// reversal, written by invoice.DeferTaxWork (see Invoice.TaxNextRetryAt).
-	TaxNextRetryAt *time.Time
-	// InitialAttempt marks the first tax computation of an
-	// operator-composed invoice, at finalize. It is not a retry, so it must
-	// not bump tax_retry_count. With this flag, the counter means "attempts
-	// after the initial computation" on every invoice type, as it does for
-	// cycle invoices, whose computation at build time never counts. The
-	// operator's Retry-tax button and the ADR-017 reconciler still count
-	// every attempt they make.
-	InitialAttempt bool
 	// BasisSubtotalCents and BasisDiscountCents are the invoice header the
 	// computation started from. UpdateTaxAtomic refuses the write when,
 	// under its lock, the header no longer holds them or the invoice's lines

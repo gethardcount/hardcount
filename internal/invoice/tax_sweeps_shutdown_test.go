@@ -11,39 +11,9 @@ import (
 	"github.com/gethardcount/hardcount/internal/tax"
 )
 
-func taxPendingCycleDraft(id string) domain.Invoice {
-	return domain.Invoice{
-		ID: id, TenantID: "t1", CustomerID: "cus_a",
-		Status: domain.InvoiceDraft, PaymentStatus: domain.PaymentPending,
-		TaxFacts:      domain.TaxFacts{TaxStatus: domain.InvoiceTaxPending, TaxErrorCode: "provider_outage"},
-		BillingReason: domain.BillingReasonSubscriptionCycle, Currency: "USD",
-		TotalAmountCents: 5000, AmountDueCents: 5000, CreatedAt: time.Now().UTC(),
-	}
-}
-
-// cancellingRetrier resolves tax like stubTaxRetrier and cancels the caller's
-// ctx on its first call: a SIGTERM or a lost lease while row 1 is in flight.
-// Like the real engine, it fails at once on a done ctx.
-type cancellingRetrier struct {
-	store  *memStore
-	cancel context.CancelFunc
-	calls  int
-}
-
-func (f *cancellingRetrier) RetryTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
-	f.calls++
-	if err := ctx.Err(); err != nil {
-		return domain.Invoice{}, err
-	}
-	defer f.cancel()
-	return (&stubTaxRetrier{store: f.store}).RetryTaxForInvoice(ctx, tenantID, invoiceID)
-}
-
-func (f *cancellingRetrier) ComputeTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
-	return (&stubTaxRetrier{store: f.store}).ComputeTaxForInvoice(ctx, tenantID, invoiceID)
-}
-
-// cancellingCommitter is cancellingRetrier for the tax_commit sweep.
+// cancellingCommitter cancels the caller's ctx on its first call: a SIGTERM or
+// a lost lease while row 1 is in flight. Like the real engine, it fails at once
+// on a done ctx.
 type cancellingCommitter struct {
 	cancel context.CancelFunc
 	calls  int
@@ -58,7 +28,7 @@ func (f *cancellingCommitter) CommitTax(ctx context.Context, _, _, _ string) err
 	return nil
 }
 
-// cancellingReverser is cancellingRetrier for the tax_reversal sweep.
+// cancellingReverser is cancellingCommitter for the tax_reversal sweep.
 type cancellingReverser struct {
 	cancel context.CancelFunc
 	calls  int
@@ -73,30 +43,18 @@ func (f *cancellingReverser) ReverseTax(ctx context.Context, _ string, req tax.R
 	return &tax.ReversalResult{TransactionID: "tax_rev_" + req.Reference}, nil
 }
 
-// TestTaxRetryLoops_StopBetweenRowsOnceCtxIsDone (RT-O1): once shutdown or a
-// lost lease cancels the tick, each tax loop stops before its next row. Before,
+// TestTaxSweeps_StopBetweenRowsOnceCtxIsDone (RT-O1): once shutdown or a
+// lost lease cancels the tick, each tax sweep stops before its next row. Before,
 // every remaining row was attempted and logged a "context canceled" error. No
-// loop adds an error for the stop (processAutoCharge adds none either): its
+// sweep adds an error for the stop (processAutoCharge adds none either): its
 // next tick lists the same rows.
-func TestTaxRetryLoops_StopBetweenRowsOnceCtxIsDone(t *testing.T) {
+func TestTaxSweeps_StopBetweenRowsOnceCtxIsDone(t *testing.T) {
 	cases := []struct {
 		name string
 		// run drives one loop over two rows with a fake that cancels ctx
 		// during the first; it returns the loop's result and the fake's calls.
 		run func(ctx context.Context, cancel context.CancelFunc) (processed int, errs []error, calls int)
 	}{
-		{"processTaxRetryBatch (tax_retry sweep)", func(ctx context.Context, cancel context.CancelFunc) (int, []error, int) {
-			mem := newMemStore()
-			rows := []domain.Invoice{taxPendingCycleDraft("inv_1"), taxPendingCycleDraft("inv_2")}
-			for _, inv := range rows {
-				mem.invoices[inv.ID] = inv
-			}
-			svc := NewService(mem, nil, newMemNumberer())
-			f := &cancellingRetrier{store: mem, cancel: cancel}
-			svc.SetTaxRetrier(f)
-			n, errs := svc.processTaxRetryBatch(ctx, rows)
-			return n, errs, f.calls
-		}},
 		{"RetryPendingTaxCommit (tax_commit sweep)", func(ctx context.Context, cancel context.CancelFunc) (int, []error, int) {
 			mem := newMemStore()
 			for _, id := range []string{"inv_1", "inv_2"} {
@@ -176,18 +134,6 @@ func (h *hangingFirst) ReverseTax(ctx context.Context, _ string, req tax.Reversa
 	return &tax.ReversalResult{TransactionID: "tax_rev_" + req.Reference}, nil
 }
 
-type hangingRetrier struct {
-	hangingFirst
-	stubTaxRetrier
-}
-
-func (h *hangingRetrier) RetryTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
-	if err := h.wait(ctx); err != nil {
-		return domain.Invoice{}, err
-	}
-	return h.stubTaxRetrier.RetryTaxForInvoice(ctx, tenantID, invoiceID)
-}
-
 // lateReverser answers when the row's time is used up.
 type lateReverser struct{}
 
@@ -241,10 +187,6 @@ func TestTaxSweeps_HangingRow_TheNextIsWorked(t *testing.T) {
 		run      func(svc *Service, mem *memStore) (int, []error)
 		deferred int
 	}{
-		{"tax_retry", taxPendingCycleDraft, func(svc *Service, mem *memStore) (int, []error) {
-			svc.SetTaxRetrier(&hangingRetrier{stubTaxRetrier: stubTaxRetrier{store: mem}})
-			return svc.RetryPendingTax(ctx, 50)
-		}, 0},
 		{"tax_commit", func(id string) domain.Invoice {
 			return domain.Invoice{
 				ID: id, TenantID: "t1", Status: domain.InvoiceFinalized,

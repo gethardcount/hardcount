@@ -211,7 +211,7 @@ func newUsageCancelRig(t *testing.T, db *postgres.DB, name string, o cancelRigOp
 	subSvc.SetBiller(e)
 	subSvc.SetCustomerReader(customer.NewPostgresStore(db))
 	invSvc := invoice.NewService(invStore, clock.Real(), settings)
-	invSvc.SetTaxRetrier(e)
+	invSvc.SetTaxComputer(e)
 	return &usageCancelRig{
 		ctx: ctx, db: db, tenantID: tenantID, customerID: cust.ID, subID: sub.ID, lastPaidID: last.ID,
 		invStore: invStore, invSvc: invSvc, credit: creditSvc, cn: cnSvc,

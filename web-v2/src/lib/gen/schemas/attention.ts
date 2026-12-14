@@ -21,8 +21,8 @@ import type { AttentionSeverity } from './attentionSeverity';
  * invoice's tax and payment state and related facts (the customer's
  * card, disputes, refunds made in Stripe); it is never stored. The invoice
  * leaves it out when nothing needs attention. `GET /v1/invoices`,
- * `GET /v1/invoices/{id}` and the finalize, retry-tax and
- * rotate-public-token responses carry it; the other invoice responses
+ * `GET /v1/invoices/{id}` and the finalize and rotate-public-token
+ * responses carry it; the other invoice responses
  * and the webhook events do not.
  */
 export interface Attention {
@@ -87,11 +87,6 @@ export interface Attention {
      * it is not known.
      */
   since?: string;
-  /**
-     * When Hardcount will next retry on its own. Today only a tax
-     * retry sets it. Absent when no automatic retry is scheduled.
-     */
-  next_attempt_at?: string;
   /**
      * The invoice's payment deadline (its `due_at`), or for
      * `dispute_open` the date to respond to the dispute by. Hardcount

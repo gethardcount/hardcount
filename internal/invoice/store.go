@@ -106,21 +106,6 @@ type Store interface {
 	// same row lock as the mutation.
 	AddLineItemAtomicAudited(ctx context.Context, tenantID, invoiceID string, item domain.InvoiceLineItem, emit func(tx *sql.Tx, item domain.InvoiceLineItem, inv domain.Invoice) error) (domain.InvoiceLineItem, domain.Invoice, error)
 
-	// ListPendingTaxRetry returns draft invoices awaiting another
-	// tax-calculation attempt: tax_status pending,
-	// tax_error_code is in the retryable set (the worker filters
-	// further on this side), tax_next_retry_at is NULL or in the
-	// past, and tax_retry_count is below the per-invoice cap.
-	// Ordered by tax_next_retry_at ASC (NULLS FIRST) so newly-
-	// stuck invoices process first. Cross-tenant; returned rows
-	// carry their tenant_id so the caller can dispatch per-row
-	// with the right RLS partition.
-	//
-	// livemode filters to a single mode partition. The reconciler
-	// runs once per mode in the scheduler tick; without this filter
-	// the cross-mode RLS-bypassed scan would return rows for the
-	// other mode that fail per-row RLS lookup with "not found".
-	ListPendingTaxRetry(ctx context.Context, batch int, retryableCodes []string, maxAttempts int, livemode bool) ([]domain.Invoice, error)
 	// ListPendingTaxCommit finds finalized/paid/voided/uncollectible
 	// stripe_tax invoices with a successful calculation (tax_status=ok,
 	// tax_calculation_id set) but no persisted tax_transaction_id — the orphan

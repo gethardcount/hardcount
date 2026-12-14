@@ -809,7 +809,7 @@ func (m *mockInvoices) ListLineItems(_ context.Context, _, invoiceID string) ([]
 	return out, nil
 }
 
-func (m *mockInvoices) UpdateTaxAtomic(_ context.Context, tenantID, invoiceID string, update domain.InvoiceTaxRetryUpdate, lineItems []domain.InvoiceLineItem) (domain.Invoice, error) {
+func (m *mockInvoices) UpdateTaxAtomic(_ context.Context, tenantID, invoiceID string, update domain.InvoiceTaxUpdate, lineItems []domain.InvoiceLineItem) (domain.Invoice, error) {
 	idx := -1
 	for i, inv := range m.invoices {
 		if inv.ID == invoiceID && inv.TenantID == tenantID {
@@ -858,10 +858,6 @@ func (m *mockInvoices) UpdateTaxAtomic(_ context.Context, tenantID, invoiceID st
 	inv.TaxDeferredAt = update.TaxDeferredAt
 	inv.TaxPendingReason = update.TaxPendingReason
 	inv.TaxErrorCode = update.TaxErrorCode
-	if !update.InitialAttempt {
-		inv.TaxRetryCount++
-	}
-	inv.TaxNextRetryAt = update.TaxNextRetryAt
 	inv.SubtotalCents = update.SubtotalCents
 	inv.DiscountCents = update.DiscountCents
 	inv.TotalAmountCents = update.TotalAmountCents

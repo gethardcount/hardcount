@@ -305,13 +305,6 @@ export const api = {
     apiRequest<Invoice>('POST', `/invoices/${id}/record-payment`, data),
   rotateInvoicePublicToken: (id: string) =>
     apiRequest<Invoice>('POST', `/invoices/${id}/rotate-public-token`),
-  // retryInvoiceTax re-runs tax calculation against a draft invoice
-  // currently in tax_status pending. Backs the "Retry tax"
-  // action surfaced by Attention. Returns the updated invoice with
-  // its Attention re-derived — so the caller can render the new
-  // banner state without a follow-up GET.
-  retryInvoiceTax: (id: string) =>
-    apiRequest<Invoice>('POST', `/invoices/${id}/retry-tax`),
   collectPayment: (id: string) =>
     apiRequest<Invoice>('POST', `/invoices/${id}/collect`),
   // additionalEmails tri-state (ADR-082): undefined → server CCs the
@@ -688,14 +681,9 @@ export interface InvoiceAttention {
   // ISO timestamp marking when the condition started; operators triage
   // by age.
   since?: string
-  // ISO timestamp of the next scheduled engine action — only set when
-  // there's a real automatic retry queued (e.g. the tax retry).
-  // Crucially NOT due_at — due_at is a deadline, not an engine action. Empty when no automatic next
-  // action exists (e.g. no_payment_method: operator must act).
-  next_attempt_at?: string
   // ISO timestamp of the invoice's payment deadline (mirrors
-  // invoice.due_at). Distinct from next_attempt_at — the engine does
-  // NOT auto-act on this date; it's a customer-facing "pay by" line.
+  // invoice.due_at). The engine does not act on this date by itself; it's
+  // a customer-facing "pay by" line.
   due_by?: string
 }
 
@@ -725,7 +713,6 @@ export interface Invoice {
   // context card so debugging context is one click away.
   tax_status?: 'ok' | 'pending'
   tax_pending_reason?: string
-  tax_retry_count?: number
   tax_deferred_at?: string
   // tax_error_code is the typed taxonomy of tax_pending_reason —
   // populated for invoices deferred after migration 0067. The

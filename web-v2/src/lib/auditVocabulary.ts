@@ -113,6 +113,7 @@ export function describeAction(entry: AuditEntry): string {
     case 'collect': return `Collected payment on ${label || 'invoice'}`
     case 'send': return isTopupRow(entry) ? 'Emailed a top-up link' : `Emailed ${label || 'invoice'}`
     case 'refund': return `Refunded ${label || 'invoice'}`
+    // Only releases before the Retry tax button was removed wrote it.
     case 'retry_tax': return `Retried tax on ${label || 'invoice'}`
     case 'issue': return `Issued ${label || 'credit note'}`
     case 'resolve': return `Resolved ${label || 'payment retries'}`
@@ -228,7 +229,7 @@ export const DEFAULT_ACTIONS = [
   // The rest of the emitted vocabulary. The old list stopped at 'revoke', so a
   // fresh tenant's dropdown silently omitted every invoice money action, the
   // credit ledger, membership and auth.
-  'refund', 'collect', 'send', 'retry_tax', 'rotate',
+  'refund', 'collect', 'send', 'rotate',
   'credit.adjustment', 'credit.deduction', 'credit_note.issued',
   'subscription.net_negative_usage',
   'member.invited', 'member.joined', 'member.invite_revoked', 'member.removed',
