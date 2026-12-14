@@ -145,6 +145,7 @@ follows.
   day is included and the end is not. Periods start and end at midnight in
   the account's billing timezone. A period ends on the 1st of a month, so a
   subscription's first period runs from the day it starts to the next 1st.
+  Its plan bills usage from the instant it starts, not from midnight.
   [More](concepts/subscriptions.md#billing-periods), and
   [the decision](adr/012-day-grade-calendar-billing.md)
 - **billing timezone**: The one timezone for your whole account (an
@@ -154,9 +155,9 @@ follows.
   [More](concepts/subscriptions.md#billing-periods), and
   [the decision](adr/077-org-level-billing-timezone.md)
 - **day-grade billing**: Billing counts whole days, not hours. Normal period
-  starts and ends snap to midnight in the billing timezone, and the start
-  day counts in full. Day counts are rounded, so daylight saving time never
-  adds or loses a day. [More](adr/012-day-grade-calendar-billing.md)
+  starts and ends snap to midnight in the billing timezone. Day counts are
+  rounded, so daylight saving time never adds or loses a day. Usage is not
+  day-grade: a plan bills it from the instant the plan starts. [More](adr/012-day-grade-calendar-billing.md)
 - **proration**: Charging only for the whole days a price was active in a
   billing period. A subscription keeps its plan, so nothing is prorated
   now. A period in which an earlier release moved

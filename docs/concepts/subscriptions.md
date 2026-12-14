@@ -64,8 +64,11 @@ billing timezone (a setting, UTC unless you change it).
 
 A period ends on the 1st of a month. A subscription that starts on June 18
 has a short first period, June 18 to July 1, then July 1 to August 1, and
-so on. A period that an earlier release opened may end on another day; the
-period after it runs to the next 1st.
+so on. Its plan bills usage from the instant it starts: a plan set at 14:13
+on June 18 bills the usage from 14:13, though its first period is shown
+from 00:00. Usage from before then is not billed by this plan. A period
+that an earlier release opened may end on another day; the period after it
+runs to the next 1st.
 
 ## Another plan
 
@@ -74,14 +77,15 @@ transaction. Their plan ends as [End a plan](#end-a-plan) says: the usage
 so far is billed on a final invoice at the old plan's prices, paid from
 credit. A subscription on the new plan starts, named after it. Its
 first period runs from 00:00 today, in the billing timezone, to the 1st,
-and it bills usage from the move, so the usage before the move is billed
-once, on the final invoice. A meter the old plan did not bill is billed
-from 00:00 today. The answer is the customer, with `final_invoice_id` when the
+and it bills usage from the move. So the usage before the move is billed
+once, on the final invoice, and only for the meters the old plan priced.
+The answer is the customer, with `final_invoice_id` when the
 old plan had usage to bill.
 
 The same route puts a customer with no plan on one. That plan bills their
-usage from 00:00 today, or, for the meters that plan billed, from the end
-of a plan of theirs that ended today. A move to the plan the customer has changes nothing, even when that
+usage from the instant it starts. Their usage from before then is not
+billed: to charge for it, see [late usage](usage-events.md#late-usage). A
+move to the plan the customer has changes nothing, even when that
 plan is archived. A move is refused with `409 invalid_state` for an
 archived customer or an archived plan, and for a plan billed in another
 currency than the customer's billing profile; and with
@@ -89,9 +93,8 @@ currency than the customer's billing profile; and with
 
 Usage stamped before a move, an end or an archive that arrives after it is
 recorded and billed on no invoice: the final invoice was written at the
-change, and a new plan bills a meter from where the old one ended. Its
-answer says `outside_subscription`, or `not_on_plan` when the new plan
-does not price the meter. A gateway that reports every few seconds, as
+change, and a new plan bills from when it started. Its answer says
+`outside_subscription`. A gateway that reports every few seconds, as
 LiteLLM does, can leave the last seconds of calls this way. To charge
 for them, see [late usage](usage-events.md#late-usage).
 
@@ -101,8 +104,8 @@ for them, see [late usage](usage-events.md#late-usage).
 ends the plan now and keeps the customer.
 Hardcount makes a final invoice for the usage of the part of the period so
 far, and collects it like any other. Their usage after it is recorded and
-not billed, unless they get a plan again the same day: that plan bills it
-from the end. On a customer with no plan it changes nothing.
+not billed, also when they get a plan again: a plan bills usage from the
+instant it starts. On a customer with no plan it changes nothing.
 
 - The end changes no invoice that already exists: an unpaid one stays
   owed, and a draft stays a draft until it is finalized.

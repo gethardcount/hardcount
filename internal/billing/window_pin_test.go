@@ -160,7 +160,7 @@ func TestMeterUsageIntervals_EachStretchByItsOwnPlan(t *testing.T) {
 		{planID: "p", meterID: "m"}: {{d, toQ}, {backToP, pe}},
 		{planID: "q", meterID: "m"}: {{toQ, backToP}},
 	})
-	if got := windowsText(meterUsageIntervals(stretches, plans, usageFloors{})); got != want {
+	if got := windowsText(meterUsageIntervals(stretches, plans)); got != want {
 		t.Errorf("windows = %s, want %s", got, want)
 	}
 }

@@ -479,142 +479,6 @@ func mergeUsageIntervals(ivs []usageInterval) []usageInterval {
 	return out
 }
 
-// usageFloors holds, in coverageEnds, the instants at which another
-// subscription of the customer stopped billing each meter
-// (domain.MeterCoverageEnd). This subscription's usage window for a meter
-// does not start before such an instant inside it (ADR-012).
-//
-// A period starts at midnight of the day it started (ADR-012), and usage is
-// summed per customer and meter, with no subscription key. So a window that
-// opens at the period start can reach usage that is not this subscription's:
-// a customer canceled at 14:00 and put on a new plan at once has a new
-// subscription whose period starts at 00:00 that day. A customer has one
-// active subscription at a time (migration 00283's unique index). So when
-// another subscription stopped billing the meter inside this window, it held
-// the meter before this one did, and the usage before that instant is its
-// to bill.
-type usageFloors struct {
-	coverageEnds map[string][]time.Time
-}
-
-// start is where a usage window [s, e) for meter mid opens: at s, moved to
-// the latest coverage end of another subscription strictly inside the
-// window. Strictly before e is what
-// keeps an earlier subscription's window whole: a later subscription's
-// coverage always ends after the earlier one's window does, so it never
-// moves it. The result can be at or past e, an empty window.
-func (f usageFloors) start(mid string, s, e time.Time) time.Time {
-	for _, t := range f.coverageEnds[mid] {
-		if t.After(s) && t.Before(e) {
-			s = t
-		}
-	}
-	return s
-}
-
-// loadUsageFloors reads sub's usage floors for windows inside [from, to]:
-// for each interval of another subscription of the customer that ended inside
-// the window (CoverageEnds), where its plan stopped billing each meter
-// (CoverageEnd.MeterEnds). A read
-// failure is returned: a window built without its floor bills usage another
-// subscription already billed.
-func (e *Engine) loadUsageFloors(ctx context.Context, sub domain.Subscription, from, to time.Time) (usageFloors, error) {
-	others, err := e.intervalSnap.ListCustomerEndedCoverage(ctx, sub.TenantID, sub.CustomerID, sub.ID, from, to)
-	if err != nil {
-		return usageFloors{}, fmt.Errorf("usage window: other subscriptions' coverage: %w", err)
-	}
-	src := e.prices()
-	var ends []domain.MeterCoverageEnd
-	for _, c := range CoverageEnds(others, from, to) {
-		prices, err := src.PlanPrices(ctx, sub.TenantID, c.PlanID, ratePin{at: c.Pin, until: c.EndsAt})
-		if err != nil {
-			return usageFloors{}, fmt.Errorf("usage window: another subscription's plan: %w", err)
-		}
-		ends = append(ends, c.MeterEnds(prices)...)
-	}
-	return floorsOf(ends), nil
-}
-
-// floorsOf is the usage floors given the coverage ends read for a
-// subscription's window.
-func floorsOf(ends []domain.MeterCoverageEnd) usageFloors {
-	var f usageFloors
-	for _, end := range ends {
-		if f.coverageEnds == nil {
-			f.coverageEnds = make(map[string][]time.Time)
-		}
-		f.coverageEnds[end.MeterID] = append(f.coverageEnds[end.MeterID], end.EndsAt)
-	}
-	return f
-}
-
-// CoverageEnd is an interval of another subscription that ended inside a
-// window: its plan, when it started and ended, and its pin, the instant that
-// subscription's last period read the plan's prices at (pinsOf). The floor
-// counts the meters that subscription billed, each up to where it stopped
-// (MeterEnds).
-type CoverageEnd struct {
-	PlanID                string
-	StartsAt, EndsAt, Pin time.Time
-}
-
-// MeterEnds returns, for each meter the interval's plan billed, the end of
-// the meter's last part with a price: EndsAt, or the from_now removal of its
-// last price (ADR-130 §4, amendment 2026-12-08). prices is the plan's prices
-// from the pin to EndsAt (PlanPricesFrom). A meter with no priced part gets
-// none. So a meter first priced from now ends at EndsAt, and the next
-// subscription does not bill it again. A meter whose prices were all removed
-// from now ends at the removal, and the next subscription bills it after.
-func (c CoverageEnd) MeterEnds(prices domain.PricesFromPin) []domain.MeterCoverageEnd {
-	from := c.StartsAt
-	if c.Pin.After(from) {
-		from = c.Pin
-	}
-	var out []domain.MeterCoverageEnd
-	for _, m := range prices.Meters() {
-		starts := append([]time.Time{from}, prices.PartStarts(m, from, c.EndsAt)...)
-		for i := len(starts) - 1; i >= 0; i-- {
-			if len(prices.PricesAt(m, starts[i])) == 0 {
-				continue
-			}
-			end := c.EndsAt
-			if i+1 < len(starts) {
-				end = starts[i+1]
-			}
-			out = append(out, domain.MeterCoverageEnd{MeterID: m, EndsAt: end})
-			break
-		}
-	}
-	return out
-}
-
-// CoverageEnds returns each interval of others, of non-zero width, that
-// ended inside the open window (from, to), with its pin. The pin is taken in
-// its subscription's current period, the one its final bill priced. An
-// earlier subscription ends before a later one starts, and the later one's
-// first period starts at midnight that day, so an end inside the later one's
-// window falls in the earlier one's last period (ADR-012 amendment
-// 2026-12-08 names the one exception, a change of billing timezone). A
-// subscription with no period never billed, so it floors no meter.
-func CoverageEnds(others []domain.SubscriptionIntervals, from, to time.Time) []CoverageEnd {
-	var out []CoverageEnd
-	for _, o := range others {
-		sub := o.Subscription
-		if sub.CurrentBillingPeriodStart == nil || sub.CurrentBillingPeriodEnd == nil {
-			continue
-		}
-		start := *sub.CurrentBillingPeriodStart
-		pins := pinsOf(sub, planStretches(o.Intervals, start, *sub.CurrentBillingPeriodEnd), start)
-		for _, iv := range o.Intervals {
-			if iv.EndsAt == nil || !iv.EndsAt.After(iv.StartsAt) || !iv.EndsAt.After(from) || !iv.EndsAt.Before(to) {
-				continue
-			}
-			out = append(out, CoverageEnd{PlanID: iv.PlanID, StartsAt: iv.StartsAt, EndsAt: *iv.EndsAt, Pin: pins.of(iv.PlanID).at})
-		}
-	}
-	return out
-}
-
 // meterUsageIntervals returns, per (plan, meter), the windows a period's
 // usage is billed over (a window: the span of a period a plan bills a meter
 // over). Each plan stretch (the time in the period the subscription was on
@@ -625,22 +489,19 @@ func CoverageEnds(others []domain.SubscriptionIntervals, from, to time.Time) []C
 // Every reader that bills or rates a period's usage calls it, so they cannot
 // disagree.
 //
-// floors moves each window's start first (usageFloors.start) to the latest
-// instant strictly inside the window at which another subscription of the
-// customer stopped billing the meter: the usage before it is that
-// subscription's. A window left empty is dropped. Stretches never
-// overlap, so neither do one meter's windows. Callers merge the windows with
-// mergeUsageIntervals.
-func meterUsageIntervals(stretches []planStretch, planMeters map[string][]string, floors usageFloors) map[planMeter][]usageInterval {
+// A window never starts before the subscription's plan started: its first
+// billing interval starts there (intervalOpen). An empty stretch gives no
+// window. Stretches never overlap, so neither do one meter's windows.
+// Callers merge the windows with mergeUsageIntervals.
+func meterUsageIntervals(stretches []planStretch, planMeters map[string][]string) map[planMeter][]usageInterval {
 	out := map[planMeter][]usageInterval{}
 	for _, st := range stretches {
+		if !st.end.After(st.start) {
+			continue
+		}
 		for _, mid := range planMeters[st.planID] {
-			s := floors.start(mid, st.start, st.end)
-			if !st.end.After(s) {
-				continue
-			}
 			k := planMeter{planID: st.planID, meterID: mid}
-			out[k] = append(out[k], usageInterval{s, st.end})
+			out[k] = append(out[k], usageInterval{st.start, st.end})
 		}
 	}
 	return out
@@ -1354,17 +1215,10 @@ func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, pe
 	// Build the windows each meter is billed over (a window: the span of a
 	// period a plan bills a meter over): one per stretch (time on one plan)
 	// whose plan prices the meter, so a meter bills only while a plan pricing
-	// it was on the subscription. A window starts at its stretch's start, or
-	// at the latest instant strictly inside the window at which another
-	// subscription of the customer stopped billing the meter
-	// (usageFloors.start). Every other reader that bills or rates a period's usage (the cancel,
-	// the previews, the live credit balance) builds its windows with
-	// meterUsageIntervals too, so they cannot differ.
-	floors, err := e.loadUsageFloors(ctx, sub, periodStart, periodEnd)
-	if err != nil {
-		return nil, 0, err
-	}
-	meterIntervals := meterUsageIntervals(stretches, planMeters, floors)
+	// it was on the subscription. Every other reader that bills or rates a
+	// period's usage (the cancel, the previews, the live credit balance)
+	// builds its windows with meterUsageIntervals too, so they cannot differ.
+	meterIntervals := meterUsageIntervals(stretches, planMeters)
 
 	// Usage is read once per window (one read covers every meter for a
 	// window; a meter with several prices reads its buckets per window) and
@@ -1688,14 +1542,8 @@ func (e *Engine) buildCancelLineItems(ctx context.Context, sub domain.Subscripti
 
 	// Build each meter's windows over [periodStart, canceledAt] with the
 	// period close's builder (meterUsageIntervals), ended at the cancel
-	// instant. A window (the span of a period a plan bills a meter over)
-	// starts no earlier than the instant another subscription of the customer
-	// stopped billing the meter (usageFloors).
-	floors, err := e.loadUsageFloors(ctx, sub, periodStart, canceledAt)
-	if err != nil {
-		return nil, 0, err
-	}
-	meterIntervals := meterUsageIntervals(stretches, planMeters, floors)
+	// instant.
+	meterIntervals := meterUsageIntervals(stretches, planMeters)
 
 	// Read usage once per window (newWindowUsage) and price it with
 	// rateCloseUsage, the rater the period close uses.

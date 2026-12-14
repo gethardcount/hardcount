@@ -26,20 +26,28 @@ import (
 // into a transaction error instead of a wrong bill. Lock order everywhere is
 // subscription row, then interval rows.
 
-// intervalOpen opens the subscription's first interval, on its plan, at its
-// current_billing_period_start, for a create. The period start is used as
-// stored (firstPeriodFromStart already snapped it to the day): deriving it
-// again could disagree with the period the subscription bills, the mismatch
-// this table exists to prevent. The set_livemode trigger stamps livemode
-// from the tx session.
+// intervalOpen opens the subscription's first interval, on its plan, for a
+// create. The row starts when the plan starts: at started_at, not at the
+// period start, 00:00 that day (ADR-012, amended 2026-12-14). So no usage
+// window of the subscription opens before its plan started, and usage from
+// before then is billed by the plan the customer had then, or by no one. The
+// first period, shown and printed, still runs from 00:00.
+//
+// The period start stays the row's earliest start: a subscription stored
+// with no started_at, or one before its period, opens there. The
+// set_livemode trigger stamps livemode from the tx session.
 func intervalOpen(ctx context.Context, tx *sql.Tx, sub domain.Subscription, source string) error {
 	if sub.CurrentBillingPeriodStart == nil {
 		return fmt.Errorf("interval open (%s): subscription %s is %s with no current_billing_period_start", source, sub.ID, sub.Status)
 	}
+	start := *sub.CurrentBillingPeriodStart
+	if sub.StartedAt != nil && sub.StartedAt.After(start) {
+		start = *sub.StartedAt
+	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO billing_intervals (tenant_id, subscription_id, plan_id, starts_at, source)
 		VALUES ($1,$2,$3,$4,$5)`,
-		sub.TenantID, sub.ID, sub.PlanID, *sub.CurrentBillingPeriodStart, source,
+		sub.TenantID, sub.ID, sub.PlanID, start, source,
 	); err != nil {
 		return fmt.Errorf("open billing interval of subscription %s (%s): %w", sub.ID, source, err)
 	}

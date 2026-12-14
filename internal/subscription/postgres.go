@@ -199,8 +199,8 @@ func (s *PostgresStore) createInTx(ctx context.Context, tx *sql.Tx, tenantID str
 		return domain.Subscription{}, err
 	}
 
-	// Open the subscription's first billing interval at its period start, on
-	// the same tx (ADR-101). The period start is already snapped to the day.
+	// Open the subscription's first billing interval at its start, on the
+	// same tx (ADR-101).
 	if err := intervalOpen(ctx, tx, sub, "create"); err != nil {
 		return domain.Subscription{}, err
 	}
@@ -367,11 +367,10 @@ func (s *PostgresStore) CancelTx(ctx context.Context, tx *sql.Tx, id string, exp
 // and goes through. The caller holds the customer-rules lock, so every end
 // that committed first is seen.
 //
-// Why: sub's first period starts at 00:00 on its start day, and a usage
-// window opens at an earlier record's end only when that end falls inside
-// it. So a start before an end just after 00:00 on the 1st billed the
-// month's last day on both records. The end a move writes has the new
-// record's start, and passes.
+// Why: the usage windows rest on it. sub's windows open at its start
+// (intervalOpen), and nothing else keeps them off an earlier record's time:
+// a start before an end would bill the time between them on both records.
+// The end a move writes has the new record's start, and passes.
 func refuseStartBeforeEndTx(ctx context.Context, tx *sql.Tx, sub domain.Subscription) error {
 	if sub.StartedAt == nil {
 		return nil

@@ -993,9 +993,8 @@ components:
           description: |
             Where the subscription is in its life.
 
-            - `active`: billing, from the start of the day it is created
-              (in the account's time zone). Usage is invoiced when each
-              period ends.
+            - `active`: billing usage, from the moment it is created.
+              Usage is invoiced when each period ends.
             - `canceled`: ended at `canceled_at`. It bills nothing more,
               and no route makes it `active` again. A subscription
               canceled before it started has no `started_at` and no
@@ -1004,10 +1003,12 @@ components:
           type: string
           format: date-time
           description: |
-            The moment the subscription was created. Its first period, and
-            the usage it bills, start at the beginning of that day in the
-            account's time zone. A subscription that an earlier release activated from a
-            draft has the moment of that activation instead.
+            The moment the subscription was created, and from which it
+            bills usage. Its first period starts at the beginning of that
+            day in the account's time zone. A subscription that an earlier
+            release activated from a draft has the moment of that
+            activation instead. One created before migration 00311 bills
+            from the beginning of that day, unless that upgrade moved it.
         canceled_at:
           type: string
           format: date-time
@@ -8948,8 +8949,9 @@ paths:
                     is the default plan of the mode (the plan with
                     `default_for_new_customers`), and no plan when the mode
                     has none. A plan of another mode or account is not
-                    found. The plan's first period runs from 00:00 today, in
-                    the account's time zone, to the 1st of next month.
+                    found. The plan bills usage from now. Its first period
+                    runs from 00:00 today, in the account's time zone, to
+                    the 1st of next month.
             example:
               external_id: acme-42
               display_name: Acme Inc
@@ -9487,15 +9489,13 @@ paths:
         when it is archived.
 
         The plan's first month runs from 00:00 today, in the account's time
-        zone, to the 1st. It bills usage from 00:00 today, or from the end
-        of a plan of theirs that ended today. So a customer on another plan
-        has it ended first, in the same transaction: the usage so far is
-        billed on a final invoice at the old plan's prices, paid from
-        credit, and the new plan bills from the move. A meter only the new
-        plan prices is billed from 00:00 today. Usage stamped before the
-        move that arrives after it is not billed: it is answered
-        `outside_subscription`, or `not_on_plan` when the new plan does not
-        price its meter. To charge for it, take it from the customer's credit (`POST /v1/credits/adjust`) or put it on an invoice you make.
+        zone, to the 1st. It bills usage from now: usage from before it
+        started is not billed by it. A customer on another plan has it ended
+        first, in the same transaction: the usage so far is billed on a
+        final invoice at the old plan's prices, paid from credit, and the
+        new plan bills from the move. Usage stamped before the move that
+        arrives after it is not billed: it is answered
+        `outside_subscription`. To charge for it, take it from the customer's credit (`POST /v1/credits/adjust`) or put it on an invoice you make.
 
         Sends `subscription.canceled` for the old plan, then
         `subscription.created` for the new one.
@@ -15954,8 +15954,8 @@ paths:
         rows; `more_to_release` counts the rest, and another call takes
         them. A released row counts toward
         the billing period its time falls in only if that period's invoice
-        has not been built yet; Hardcount does not move it onto a later
-        invoice. A call that takes any rows writes an audit log entry.
+        has not been built yet and a plan of the customer had started by
+        then; Hardcount does not move it onto a later invoice. A call that takes any rows writes an audit log entry.
         Needs a secret key; a usage-only key cannot call it.
       operationId: releaseHeldUsage
       requestBody:

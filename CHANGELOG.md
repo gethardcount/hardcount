@@ -22,9 +22,11 @@ original text.
 **Before upgrading:**
 
 - **Migration 00308 stops the upgrade while an active subscription's `next_billing_at` is not its period end.** Only a row changed by hand can be one. On v0.14.0, run the [upgrade notes' query](docs/upgrades.md#migration-00308-a-subscription-is-due-at-its-period-end) and do its step for each row. ([#2082](https://github.com/gethardcount/hardcount/pull/2082))
+- **Migration 00311 stops the upgrade while an active plan has time not invoiced yet that another plan of the customer billed.** Only earlier releases made one. On v0.14.0, run the [upgrade notes' queries](docs/upgrades.md#migration-00311-usage-counts-from-the-plans-start): one lists the usage that is no longer billed, the other the plans that stop the upgrade. ([#PRNUM](https://github.com/gethardcount/hardcount/pull/PRNUM))
 
 ### Changed
 
+- **Usage before the plan started is not billed; bill it with a one-off invoice.** A plan bills usage from the instant it starts, not from 00:00 that day, and answers earlier usage `outside_subscription`. Its first period still runs from 00:00. On a move or a new plan the same day, the upgrade moves the record's start (migration 00311). ([#PRNUM](https://github.com/gethardcount/hardcount/pull/PRNUM))
 - **Recording usage, starting or moving a plan, each period close and the usage view no longer read every subscription to find one customer's.** The upgrade builds an index on `customer_id` (migration 00310) without blocking writes; nothing to do. ([#2087](https://github.com/gethardcount/hardcount/pull/2087))
 - **The Audit log page labels a subscription row only an earlier release wrote "Recorded in an earlier release",** such as a scheduled cancel, a spend threshold or a failed proration. Opening the row shows its facts. ([#2078](https://github.com/gethardcount/hardcount/pull/2078))
 

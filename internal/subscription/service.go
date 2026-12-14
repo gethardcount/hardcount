@@ -206,7 +206,8 @@ func (s *Service) tenantLocation(ctx context.Context, tenantID string) (*time.Lo
 // firstPeriodFromStart returns the first period of a subscription created at
 // `at`: from 00:00 that day to the first of the next month, both in loc, the
 // account's zone (ADR-077). One created on the 1st gets a whole month. Both
-// ends fall at 00:00, so the period the dashboard shows is the span it bills.
+// ends fall at 00:00. Its usage is billed from the instant it started, not
+// from 00:00 (intervalOpen).
 func firstPeriodFromStart(at time.Time, loc *time.Location) (time.Time, time.Time) {
 	ps := domain.BeginningOfDayIn(at, loc)
 	return ps, domain.NextBillingPeriodEnd(ps, loc)

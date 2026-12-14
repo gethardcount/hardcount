@@ -58,8 +58,11 @@ func TestClassify(t *testing.T) {
 	// Started Apr 15: its first period, Apr 15 to May 1, was invoiced.
 	midApril := may
 	midApril.Floor = opAt(opApr.AddDate(0, 0, 14))
-	// Started at 11:00 on May 1: the first period starts at midnight.
-	firstDay := whole(opMay, opJun, opAt(opMay.Add(11*time.Hour)), "m")
+	// Started at 11:00 on May 1, with the row an earlier release wrote from
+	// midnight, which the close bills from.
+	firstDay := whole(opMay, opJun, opAt(opMay), "m")
+	// Started at 11:00 on May 1: its row, and so its stretch, starts then.
+	startedAt11 := onPlans(opMay, opJun, opAt(opMay.Add(11*time.Hour)), map[string]PriceSet{"pln": everyEvent("m")}, []Stretch{{PlanID: "pln", From: opMay.Add(11 * time.Hour), To: opJun}})
 	noFloor := may
 	noFloor.Floor = nil
 	// m is priced for model a only, now and from the period end on.
@@ -71,9 +74,6 @@ func TestClassify(t *testing.T) {
 		{PlanID: "P", From: opMay, To: opMay.AddDate(0, 0, 14)},
 		{PlanID: "Q", From: opMay.AddDate(0, 0, 14), To: opJun},
 	})
-	// Another subscription stopped covering m at 10:00 on May 1.
-	covered := may
-	covered.Windows = map[string][]Window{"m": {{PlanID: "pln", From: opMay.Add(10 * time.Hour), To: opJun}}}
 	// The prices were read before their pins: a price saved now is in force.
 	ahead := labelled
 	aheadA := modelA
@@ -97,9 +97,9 @@ func TestClassify(t *testing.T) {
 		{"swapped away: the old plan's stretch", opMay.AddDate(0, 0, 3), "m", nil, &swapped, InOpen},
 		{"swapped away: after the swap", opMay.AddDate(0, 0, 20), "m", nil, &swapped, NotOnPlan},
 		{"swapped onto: before the swap", opMay.AddDate(0, 0, 3), "n", nil, &swapped, NotOnPlan},
-		{"before another subscription's coverage end", opMay.Add(9 * time.Hour), "m", nil, &covered, Outside},
-		{"before another subscription's coverage end, meter not priced", opMay.Add(9 * time.Hour), "x", nil, &covered, NotOnPlan},
-		{"after another subscription's coverage end", opMay.Add(11 * time.Hour), "m", nil, &covered, InOpen},
+		{"first day, before the plan started", opMay.Add(9 * time.Hour), "m", nil, &startedAt11, Outside},
+		{"first day, before the plan started, meter not priced", opMay.Add(9 * time.Hour), "x", nil, &startedAt11, Outside},
+		{"first day, from the plan's start", opMay.Add(11 * time.Hour), "m", nil, &startedAt11, InOpen},
 		{"pin ahead: no price takes the labels", opMay.AddDate(0, 0, 3), "m", map[string]any{"model": "b"}, &ahead, InOpen},
 		{"pin ahead: meter not priced", opMay.AddDate(0, 0, 3), "x", nil, &ahead, InOpen},
 		{"grace, next pin ahead: no price takes the labels", opJun.Add(time.Minute), "m", map[string]any{"model": "b"}, &ahead, Later},
@@ -115,21 +115,17 @@ func TestClassify(t *testing.T) {
 		{"after a mid-month start, invoiced", opApr.AddDate(0, 0, 20), "m", nil, &midApril, AfterClose},
 		{"no floor known", opApr.AddDate(0, 0, 20), "m", nil, &noFloor, Outside},
 		{"grace: next period", opJun.Add(10 * time.Minute), "m", nil, &may, Later},
-		// Review round 3 on #1390: the first period starts at midnight of
-		// the first day, before the start instant, and the close bills from
-		// there.
-		{"first day, before the start instant", opMay.Add(9 * time.Hour), "m", nil, &firstDay, InOpen},
+		{"first day, a row from midnight", opMay.Add(9 * time.Hour), "m", nil, &firstDay, InOpen},
 		{"no subscription", opApr.AddDate(0, 0, 20), "m", nil, nil, Outside},
 	}
 	// The plan a flagged row names: the window's, else the stretch's
 	// holding its time. Every other case names none.
 	planOf := map[string]string{
-		"open period, meter not priced":                                "pln",
-		"open period, no price takes the labels":                       "pln",
-		"open period, no labels":                                       "pln",
-		"swapped away: after the swap":                                 "Q",
-		"swapped onto: before the swap":                                "P",
-		"before another subscription's coverage end, meter not priced": "pln",
+		"open period, meter not priced":          "pln",
+		"open period, no price takes the labels": "pln",
+		"open period, no labels":                 "pln",
+		"swapped away: after the swap":           "Q",
+		"swapped onto: before the swap":          "P",
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -273,8 +269,8 @@ func TestOpenPeriodOf(t *testing.T) {
 	}
 
 	// Review round 3 on #1390: the floor is where the close began to bill
-	// (the first billing interval's start, midnight of the first day), not
-	// the start instant.
+	// (the first billing interval's start; midnight of the first day on a
+	// row an earlier release wrote), not the start instant.
 	midDay := base
 	midDay.StartedAt = opAt(opApr.Add(11 * time.Hour))
 	if p, _ := OpenPeriodOf(midDay, stretches, windows, plans, opAt(opApr)); p.Floor == nil || !p.Floor.Equal(opApr) {

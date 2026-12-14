@@ -236,9 +236,7 @@ type currentPeriod struct {
 // uses too). Each window is priced by its own plan's prices, read at the
 // plan's pin: the instant a plan's prices are read at for the period
 // (pinsOf). So after a mid-period plan change, each plan prices the usage
-// of its own part of the period. A window starts at its stretch's start, or
-// at the latest instant strictly inside the stretch at which another
-// subscription of the customer stopped billing the meter (usageFloors.start).
+// of its own part of the period.
 //
 // Usage is aggregated per customer and meter, with no subscription key, the
 // same as the close. A customer has one active subscription (migration
@@ -272,10 +270,6 @@ func (e *Engine) rateCurrentPeriod(ctx context.Context, sub domain.Subscription)
 	if err != nil {
 		return currentPeriod{}, err
 	}
-	floors, err := e.loadUsageFloors(ctx, sub, periodStart, periodEnd)
-	if err != nil {
-		return currentPeriod{}, err
-	}
 	r := rater{
 		prices: closeMeters{PriceSource: src, meters: meters},
 		reads:  claimReads{usage: e.usage, tenantID: sub.TenantID, customerID: sub.CustomerID},
@@ -285,7 +279,7 @@ func (e *Engine) rateCurrentPeriod(ctx context.Context, sub domain.Subscription)
 		pins:     pins,
 		tenantID: sub.TenantID,
 	}
-	buckets, err := r.rateUsageWindows(ctx, rateWindows(meterUsageIntervals(stretches, planMeters, floors)))
+	buckets, err := r.rateUsageWindows(ctx, rateWindows(meterUsageIntervals(stretches, planMeters)))
 	if err != nil {
 		return currentPeriod{}, err
 	}

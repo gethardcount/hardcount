@@ -41,12 +41,12 @@ import (
 //
 // Inside a current period an event is placed by the windows the close bills
 // the meter over (billing.PeriodPlan.UsageWindows), not by the period: a
-// window starts no earlier than another subscription's coverage end of the
-// meter, and each window is billed by one plan.
+// window starts no earlier than the subscription's plan did, and each window
+// is billed by one plan. So start-day usage from before the plan started is
+// outside_subscription.
 //
 // Before the current period, an event from where the close began to bill the
-// subscription (the start of its first period, at midnight of its first day)
-// is after_close.
+// subscription (billing.PeriodPlan.BilledFrom) is after_close.
 //
 // Time at or after the current period's end is not checked (Later, no
 // billing_status): its own period's plans and pins are not known while the
@@ -86,11 +86,6 @@ import (
 //     it. It can span the pin, or save a from_now version before the event.
 //   - A from_now version saved after this read, before the event's time. An
 //     event can be stamped at most 5 minutes ahead.
-//
-// A subscription's first period starts at the start of its first day
-// (ADR-012). So a subscription created later on the event's day can bill an
-// event flagged earlier that day. That is a later change: the flag was true
-// when the event arrived.
 
 // The billing_status values (UsageEvent.BillingStatus).
 const (
@@ -181,20 +176,6 @@ func (ps PriceSet) at(t time.Time) map[string][]map[string]string {
 	return by
 }
 
-// prices reports whether the plan prices meterID at some time in the
-// period: then the close bills the meter over the plan's stretches.
-func (ps PriceSet) prices(meterID string) bool {
-	if _, ok := ps.ByMeter[meterID]; ok {
-		return true
-	}
-	for _, c := range ps.Changes {
-		if _, ok := c.ByMeter[meterID]; ok {
-			return true
-		}
-	}
-	return false
-}
-
 // takes reports whether a price whose dimension_match is match takes an
 // event with labels: every key of match is a label whose value is the same
 // string. It is the close's `properties @> dimension_match` (usage
@@ -253,10 +234,9 @@ func (s Stretch) holds(at time.Time) bool { return !at.Before(s.From) && at.Befo
 type OpenPeriod struct {
 	// Start and End are the current billing period [Start, End).
 	Start, End time.Time
-	// Floor is where the close began to bill the subscription's usage: the
-	// start of its first period, at midnight of its first day (ADR-012), not
-	// the instant it started. Nil when unknown: nothing before Start is then
-	// after_close.
+	// Floor is where the close began to bill the subscription's usage
+	// (billing.PeriodPlan.BilledFrom). Nil when unknown: nothing before Start
+	// is then after_close.
 	Floor *time.Time
 	// Plans holds, by plan id, each plan's prices in the period.
 	Plans map[string]PriceSet
@@ -265,8 +245,7 @@ type OpenPeriod struct {
 	Stretches []Stretch
 	// Windows holds, by meter id, the windows over which the close bills
 	// the meter's usage. Stretches never overlap, so neither do a meter's
-	// windows. A window starts no earlier than another subscription's
-	// coverage end of the meter.
+	// windows.
 	Windows map[string][]Window
 }
 
@@ -328,21 +307,21 @@ func classify(at time.Time, meterID string, labels map[string]any, p *OpenPeriod
 //     InOpen if a price takes the labels, NoPrice if none does, NotOnPlan if
 //     the plan did not price the meter then. One window holds an instant,
 //     and its plan is the one named.
-//   - else Outside when a stretch holding at prices the meter: the window
-//     starts later, at another subscription's coverage end, so that time
-//     is not this subscription's. Else NotOnPlan, naming the plan of the
-//     stretch holding at, or none when no stretch holds it.
+//   - else, in a stretch: NotOnPlan, naming the stretch's plan, which does
+//     not price the meter (a plan that prices it has a window over each of
+//     its stretches).
+//   - else Outside: no stretch holds at, so it is before the subscription's
+//     plan started (billing.PeriodPlan.BilledFrom), and no plan of this
+//     subscription bills it.
 func (p OpenPeriod) inPeriod(at time.Time, meterID string, labels map[string]any) (Class, string) {
-	held, holder := false, ""
+	holder := ""
 	for _, st := range p.Stretches {
 		if !st.holds(at) {
 			continue
 		}
-		ps := p.Plans[st.PlanID]
-		if ps.Ahead {
+		if p.Plans[st.PlanID].Ahead {
 			return InOpen, ""
 		}
-		held = held || ps.prices(meterID)
 		holder = st.PlanID
 	}
 	for _, w := range p.Windows[meterID] {
@@ -354,7 +333,7 @@ func (p OpenPeriod) inPeriod(at time.Time, meterID string, labels map[string]any
 		}
 		return InOpen, ""
 	}
-	if held {
+	if holder == "" {
 		return Outside, ""
 	}
 	return NotOnPlan, holder

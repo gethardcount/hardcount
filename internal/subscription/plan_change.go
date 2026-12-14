@@ -45,9 +45,8 @@ type planEnd struct {
 // period is billed first (closeEndedPeriods).
 //
 // A record that started after the instant is refused with ErrPeriodMoved: a
-// move that committed first made it, with its period from 00:00, so priced
-// at this instant it would bill again the usage its predecessor's final
-// invoice billed.
+// move that committed first made it, so its final bill at this instant would
+// end before it started.
 func (s *Service) prepareEnd(ctx context.Context, tenantID, customerID, keep string) (*planEnd, error) {
 	e := &planEnd{customerID: customerID, at: clock.Now(ctx)}
 	sub, found, err := s.store.ActiveByCustomer(ctx, tenantID, customerID)
@@ -182,9 +181,9 @@ func (s *Service) EndPlan(ctx context.Context, tenantID, customerID string) (Pla
 // customer on another plan has it ended first, in the same transaction, as
 // EndPlan ends it: the usage so far is billed at the old plan's prices. The
 // new record's first period runs from 00:00 today to the 1st, as a create's
-// does, and the old record's end keeps the morning's usage off it (the
-// floors of billing.UsageWindows). A customer already on planID is left as
-// they are, even when it is archived.
+// does, and it bills usage from its start, where the old record's ended
+// (intervalOpen). A customer already on planID is left as they are, even
+// when it is archived.
 //
 // Refused: an archived customer, an unknown or archived plan, and a plan
 // whose currency is not the billing profile's. CreateOnPlanTx reads the plan

@@ -179,9 +179,7 @@ type PlanStretch struct {
 // UsageWindow is a window: the span [From, To) of a billing period over
 // which the period close bills one meter's usage by PlanID's prices. It is
 // the time the subscription was on PlanID (a stretch), for a meter PlanID
-// prices. It starts at the stretch's start, or at the latest instant strictly
-// inside the stretch at which another subscription of the customer stopped
-// billing the meter (usageFloors.start).
+// prices.
 type UsageWindow struct {
 	PlanID   string
 	From, To time.Time
@@ -199,8 +197,9 @@ type PeriodPlan struct {
 	// Pins holds, by plan id, the plan's pin for the period.
 	Pins map[string]Pin
 	// BilledFrom is the start of the subscription's earliest billing
-	// interval: where the close began to bill it, the start of its first
-	// period (ADR-101).
+	// interval: where the close began to bill it (ADR-101). That is when its
+	// plan started (intervalOpen), or the start of its first period for a
+	// row an earlier release wrote.
 	BilledFrom *time.Time
 }
 
@@ -242,17 +241,10 @@ func (p PeriodPlan) Stretches() []PlanStretch {
 
 // UsageWindows returns, by meter, the windows over which the period close
 // bills the meter's usage, each with the plan that bills it
-// (meterUsageIntervals). A window starts at its stretch's start, or at the
-// latest instant strictly inside the stretch at which another subscription
-// of the customer stopped billing the meter (usageFloors.start).
-//   - planMeters is the meters each plan prices at its pin, the instant its
-//     prices are read at for the period.
-//   - coverageEnds is what the period close reads for the period: the
-//     instants the customer's other subscriptions stopped billing each meter
-//     (CoverageEnds over [start, end], with the meters each ended plan priced
-//     at its pin).
-func (p PeriodPlan) UsageWindows(planMeters map[string][]string, coverageEnds []domain.MeterCoverageEnd) map[string][]UsageWindow {
-	windows := meterUsageIntervals(p.stretches, planMeters, floorsOf(coverageEnds))
+// (meterUsageIntervals). planMeters is the meters each plan prices at its
+// pin, the instant its prices are read at for the period.
+func (p PeriodPlan) UsageWindows(planMeters map[string][]string) map[string][]UsageWindow {
+	windows := meterUsageIntervals(p.stretches, planMeters)
 	out := map[string][]UsageWindow{}
 	for _, k := range slices.SortedFunc(maps.Keys(windows), func(a, b planMeter) int {
 		return cmp.Or(cmp.Compare(a.meterID, b.meterID), cmp.Compare(a.planID, b.planID))

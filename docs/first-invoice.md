@@ -109,10 +109,10 @@ variable into the JSON for you.
 
    ACME Corp is now on the **Customers** page.
 
-3. **Put the customer on the plan.** The plan starts now: its first month
-   runs from 00:00 today, in your account's billing time zone, to the 1st
-   of next month. A customer you create with `plan_id` starts on that plan
-   at once.
+3. **Put the customer on the plan.** The plan starts now, and bills the
+   customer's usage from now on. Its first month runs from 00:00 today, in
+   your account's billing time zone, to the 1st of next month. A customer
+   you create with `plan_id` starts on that plan at once.
 
    <!-- docs-run: command -->
    ```bash
@@ -139,9 +139,9 @@ variable into the JSON for you.
    token. Do **4a** to send them yourself, or **4b** if you use a LiteLLM
    proxy. You need only one of them.
 
-   Send usage only for a customer Hardcount knows, such as the one from
-   step 2. For a customer it does not know, 4a answers with an error, and
-   4b holds the events until you create the customer and release them.
+   Send usage only once the customer is on a plan, as in step 3: a plan
+   bills no usage from before it started. For a customer Hardcount does
+   not know, 4a answers with an error, and 4b holds the events.
 
    **4a. Send the events yourself.** `event_name` says which meter
    the event is for: the Tokens meter adds up `tokens`. `dimensions` are labels: the
@@ -347,9 +347,9 @@ variable into the JSON for you.
 |---|---|
 | A step prints `null` | The request failed. Run the same command without the last `jq` part to see the error message. |
 | `external_customer_id is required` in step 4a, or `payload.user is required` in step 4b | `CUSTOMER_REF` is not set. A variable lasts only as long as its terminal. Run the page again from the top in one terminal, with `acme-2` in place of `acme-1` in step 2. |
-| `customer "acme-1" not found`, or `"held":2` in step 4b | Step 2 did not run. Step 4a refuses usage for a customer Hardcount does not know. Step 4b holds it instead: run steps 2 and 3, then release it from the notice on the **Usage** page. |
+| `customer "acme-1" not found`, or `"held":2` in step 4b | Step 2 did not run. Step 4a refuses usage for a customer Hardcount does not know, and step 4b holds it. Run steps 2 and 3, then step 4 again. Do not release the held usage from the **Usage** page: it is from before the plan started, so the plan does not bill it. |
 | `customer with external_id "acme-1" already exists` | You ran this page before. In step 2, change `acme-1` to `acme-2`, then run steps 2 to 8 again. |
-| `INVOICE_ID` is `null`, or the invoice has no token lines | The usage went to another customer, or was sent after the plan ended in step 6. Run steps 2 to 8 again with a new name in step 2. |
+| `INVOICE_ID` is `null`, or the invoice has no token lines | The usage went to another customer, or was sent before the plan started in step 3 or after it ended in step 6. Run steps 2 to 8 again with a new name in step 2. |
 | `after_close`, `no_price`, `not_on_plan` or `outside_subscription` is not 0 in step 4b | Hardcount stored the events but will not bill them. `no_price` means no price of the plan takes their `model` and `token_type`. In step 4a, the same reason is in the event's `billing_status`: run the command without the last `jq` part to see it. |
 
 **Next:**

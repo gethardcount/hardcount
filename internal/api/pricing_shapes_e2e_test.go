@@ -101,7 +101,9 @@ func TestPricingShapes_1_OpenAIStyleTokens(t *testing.T) {
 		perUnit(tokens, "0.001", map[string]string{"model": "gpt-4o", "token_type": "output"}))
 	cust := r.customer("shape-1")
 	sub, p0, p1 := r.subscribe(time.Time{}, cust, plan)
-	at := recent(p0)
+	// LiteLLM's endTime is in whole seconds: the first whole second after
+	// the plan started.
+	at := r.started(sub).Truncate(time.Second).Add(time.Second)
 
 	call := map[string]any{
 		"id": "chatcmpl-shape-1", "call_type": "completion", "model": "gpt-4o", "custom_llm_provider": "openai",
@@ -155,7 +157,7 @@ func TestPricingShapes_2_AnthropicStyleMostSpecificWins(t *testing.T) {
 		perUnit(tokens, "2", nil))
 	cust := r.customer("shape-2")
 	sub, p0, p1 := r.subscribe(time.Time{}, cust, plan)
-	at := recent(p0)
+	at := recent(r.started(sub))
 	r.ingest(time.Time{}, "shape-2", "tokens", 1000, at, map[string]string{"model": "claude-haiku-5.5", "context_tier": "prompt_up_to_100k", "token_type": "input"})
 	r.ingest(time.Time{}, "shape-2", "tokens", 1000, at, map[string]string{"model": "claude-haiku-5.5", "context_tier": "prompt_over_100k", "token_type": "input"})
 	r.ingest(time.Time{}, "shape-2", "tokens", 100, at, map[string]string{"model": "claude-sonnet-4.5", "token_type": "input"})
@@ -193,7 +195,7 @@ func TestPricingShapes_6_PrepaidCommit(t *testing.T) {
 	}, http.StatusCreated)
 	r.must(time.Time{}, http.MethodPost, "/v1/invoices/"+flowStr(commit, "id")+"/record-payment", nil, http.StatusOK)
 
-	r.ingest(time.Time{}, "shape-6", "calls", 300, recent(p0), nil)
+	r.ingest(time.Time{}, "shape-6", "calls", 300, recent(r.started(sub)), nil)
 	r.run(p1.Add(time.Hour))
 	inv := r.cycle(sub, p0)
 	wantLines(t, "the period's invoice", inv, names(ids[0], "calls"), `
@@ -226,7 +228,7 @@ func TestPricingShapes_8_GrandfatheredRateIsANewPlan(t *testing.T) {
 	r.editTo(early, eIDs[0], "2", "next_period")
 
 	for _, ext := range []string{"shape-8a", "shape-8c"} {
-		r.ingest(time.Time{}, ext, "calls", 10, recent(a0), nil)
+		r.ingest(time.Time{}, ext, "calls", 10, recent(r.started(subC)), nil)
 	}
 	r.run(a1.Add(time.Hour))
 	r.run(c1.Add(time.Hour))
