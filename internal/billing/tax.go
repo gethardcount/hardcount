@@ -682,8 +682,7 @@ func (e *Engine) TaxTopup(ctx context.Context, tenantID, customerID, currency st
 
 // RetryTaxForInvoice recomputes the tax of a draft invoice and writes the
 // new decision atomically. It backs invoice.Service.RetryTax: the operator's
-// "Retry tax" action, the tax_retry sweep (RetryPendingTax), and the retries
-// started after a Stripe connect or a billing-profile save.
+// "Retry tax" action and the tax_retry sweep (RetryPendingTax).
 //
 // It rewrites the per-line and invoice-level tax fields, so a second call is
 // safe; a retry of a pending tax counts in tax_retry_count. A retry that
@@ -751,10 +750,10 @@ func (e *Engine) ComputeTaxForInvoice(ctx context.Context, tenantID, invoiceID s
 // its net, and taxing that net again would take the tax out twice.
 //
 // The calculation runs on the caller's ctx. The write runs on a ctx the
-// caller cannot cancel, for commitBudget, or until the caller's run ends if
-// that is earlier (the post-connect retry's last invoice). pgx commits on the
-// transaction's ctx, so an end while the commit is in flight can apply it and
-// still return an error. A caller canceled during the calculation writes
+// caller cannot cancel, for commitBudget, or until the caller's run
+// (run.Limit) ends, if that is earlier. pgx commits on the transaction's ctx,
+// so an end while the commit is in flight can apply it and still return an
+// error. A caller canceled during the calculation writes
 // nothing (the ctx.Err check).
 func (e *Engine) computeAndPersistInvoiceTax(ctx context.Context, tenantID, invoiceID string, inv domain.Invoice) (domain.Invoice, error) {
 	items, err := e.invoices.ListLineItems(ctx, tenantID, invoiceID)

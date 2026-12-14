@@ -1,11 +1,13 @@
 # ADR-019: Stripe re-connect flushes stuck tax invoices
 
-**Status:** Accepted
+**Status:** Deprecated (2026-12-15: connecting Stripe retries no tax, see the [amendment](#amendment-2026-12-15-connecting-stripe-retries-no-tax)). Accepted 2026-05-04, amended 2026-11-10.
 **Date:** 2026-05-04
 
 ## Summary
 
-When an operator connects Stripe (`POST /v1/settings/stripe`), Hardcount retries tax on every draft invoice stuck on `provider_not_configured` or `provider_auth` in that mode, because connecting means the credentials are fixed. The response returns the count as `retries_queued`. A background goroutine with a 5-minute limit runs each retry through `Service.RetryTax`, which until 2026-12-10 also finalized invoices the engine made ([ADR-017](017-tax-retry-and-auto-finalize.md)). There is no durable queue: if the process stops mid-run, connecting again or a per-invoice Retry tax finishes the job. Status: active.
+**Not in force since 2026-12-15:** connecting Stripe starts no tax retry, and its answer has no `retries_queued`. The operator finalizes a waiting draft once the cause is fixed: Finalize works the tax out again. This ADR is kept as the record of what was decided.
+
+When an operator connects Stripe (`POST /v1/settings/stripe`), Hardcount retries tax on every draft invoice stuck on `provider_not_configured` or `provider_auth` in that mode, because connecting means the credentials are fixed. The response returns the count as `retries_queued`. A background goroutine with a 5-minute limit runs each retry through `Service.RetryTax`, which until 2026-12-10 also finalized invoices the engine made ([ADR-017](017-tax-retry-and-auto-finalize.md)). There is no durable queue: if the process stops mid-run, connecting again or a per-invoice Retry tax finishes the job. Status: deprecated since 2026-12-15.
 
 ## Context
 
@@ -176,3 +178,15 @@ relevant memory) for a low-frequency, operator-initiated event.
 
 Tests: `TestPostConnectRetry_KeepsTheRequestsActorAndOutlivesIt`,
 `TestPostConnectRetry_PanicIsRecovered`.
+
+## Amendment 2026-12-15: connecting Stripe retries no tax
+
+Connecting Stripe no longer retries the tax of the drafts that waited on
+`provider_not_configured` or `provider_auth`, and the answer has no
+`retries_queued`. Saving a customer's billing profile, which retried their
+drafts on `customer_data_invalid` the same way, no longer does either.
+
+The retry was not needed to bill right. Finalize works a draft's tax out
+again before it issues, and since 2026-12-15 the dashboard offers Finalize
+while the tax waits. So the operator finalizes the draft once the cause is
+fixed. The goroutine, its 5-minute limit and the two lists it read are gone.

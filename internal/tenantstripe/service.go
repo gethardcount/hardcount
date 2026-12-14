@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"runtime/debug"
 	"strings"
 	"time"
 
@@ -14,30 +13,8 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
-	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
-	"github.com/gethardcount/hardcount/internal/platform/run"
 )
-
-// ProviderConfigErrorRetrier is the narrow contract Connect uses
-// to flush invoices stuck on Stripe-configuration tax errors when
-// fresh credentials land. Implemented by *invoice.Service. Kept
-// as a tiny interface so the tenantstripe package doesn't import
-// invoice. ADR-019.
-type ProviderConfigErrorRetrier interface {
-	RetryProviderConfigErrors(ctx context.Context, tenantID string, livemode bool) (int, []error)
-	CountProviderConfigErrors(ctx context.Context, tenantID string, livemode bool) (int, error)
-}
-
-// PostConnectRetryTimeout caps the Connect-fan-out goroutine's
-// wall-clock work. 5 minutes covers ~1500 invoices retrying at
-// the typical ~200ms/invoice Stripe Tax round-trip — far beyond
-// expected per-tenant volumes. After the timeout, in-flight
-// retries log + exit. The rows it did not reach stay in the
-// needs-attention list: the tax_retry sweep retries the
-// provider_not_configured ones, and a provider_auth one waits for
-// a Retry tax click or the next connect.
-const PostConnectRetryTimeout = 5 * time.Minute
 
 // StripeClientFactory builds a *stripe.Client from a secret key. Injected so
 // tests can substitute a fake without hitting the network.
@@ -47,10 +24,9 @@ type StripeClientFactory func(secretKey string) *stripe.Client
 // tenant gets immediate feedback that their key works ("Connected as Acme
 // Inc.") rather than discovering it later when their first invoice fails.
 type Service struct {
-	store        *Store
-	newCli       StripeClientFactory
-	logger       *slog.Logger
-	stuckRetrier ProviderConfigErrorRetrier
+	store  *Store
+	newCli StripeClientFactory
+	logger *slog.Logger
 }
 
 func NewService(store *Store, newCli StripeClientFactory) *Service {
@@ -59,16 +35,6 @@ func NewService(store *Store, newCli StripeClientFactory) *Service {
 		newCli: newCli,
 		logger: slog.Default(),
 	}
-}
-
-// SetStuckRetrier wires the post-connect fan-out hook. When set,
-// Connect verify-success kicks off a background retry of any
-// invoices that were stuck on provider_not_configured or
-// provider_auth in the (tenant, livemode) just connected. Optional:
-// when nil, Connect skips the fan-out (operator falls back to
-// per-invoice manual Retry tax). ADR-019.
-func (s *Service) SetStuckRetrier(r ProviderConfigErrorRetrier) {
-	s.stuckRetrier = r
 }
 
 // ConnectInput is the HTTP-facing body for POST /v1/settings/stripe. TenantID
@@ -86,11 +52,10 @@ type ConnectInput struct {
 // mode it was made in, a dashboard session the mode it is in. Settings →
 // Payments shows that mode's connection, and the Test/Live toggle switches
 // the mode. Every write this service takes from a request calls checkMode
-// first, before it validates or writes anything. So the write, the
-// post-connect retry count and the handler's audit row all run in the mode
-// of the connection they change. A ctx with no mode returns
-// postgres.ErrLivemodeUnset: that is a bug at the entry point, and nothing
-// guesses a mode in its place.
+// first, before it validates or writes anything. So the write and the
+// handler's audit row run in the mode of the connection they change. A ctx
+// with no mode returns postgres.ErrLivemodeUnset: that is a bug at the entry
+// point, and nothing guesses a mode in its place.
 func checkMode(ctx context.Context, livemode bool) error {
 	own, err := postgres.Livemode(ctx)
 	if err != nil {
@@ -168,77 +133,7 @@ func (s *Service) Connect(ctx context.Context, tenantID string, in ConnectInput)
 	creds.VerifiedAt = &now
 	creds.LastVerifiedError = ""
 
-	// Verify-success fan-out: catch up any invoices that were stuck
-	// waiting on these credentials. ADR-019. The count is computed
-	// synchronously (cheap query) so the response can tell the
-	// operator "Retrying N stuck invoices"; the actual retries run
-	// in a background goroutine so the connect HTTP call returns
-	// in milliseconds regardless of stuck-count.
-	if s.stuckRetrier != nil {
-		stuckCount, err := s.stuckRetrier.CountProviderConfigErrors(ctx, tenantID, in.Livemode)
-		if err != nil {
-			s.logger.WarnContext(ctx, "tenantstripe: count stuck invoices failed",
-				"tenant_id", tenantID, "livemode", in.Livemode, "error", err)
-		} else {
-			creds.RetriesQueued = stuckCount
-			if stuckCount > 0 {
-				s.startPostConnectRetry(ctx, tenantID, in.Livemode, stuckCount)
-			}
-		}
-	}
 	return creds, nil
-}
-
-// startPostConnectRetry runs the post-connect retry in a goroutine. The
-// retry outlives the request. Its ctx keeps the request's values without
-// its cancel: the tenant, the mode (checkMode proved it is the
-// connection's), the actor, so the retries it makes are recorded under the
-// operator who connected, and the request id. It is capped at
-// PostConnectRetryTimeout. It drops the request's instant, as work a request
-// starts and leaves running does, so each invoice binds its own, as a job's
-// row does.
-//
-// Nothing waits for it at shutdown. A stop mid-row leaves that row pending
-// or taxed, never between: a tax retry writes the tax in one transaction. The rows it did not reach stay in the needs-attention
-// list: the tax_retry sweep retries the provider_not_configured ones, and a
-// provider_auth one waits for a Retry tax click or the next connect. A wait
-// would not change what a stopped retry leaves.
-func (s *Service) startPostConnectRetry(ctx context.Context, tenantID string, livemode bool, expected int) {
-	retryCtx, cancel := run.Detach(clock.WithoutInstant(ctx), PostConnectRetryTimeout)
-	go s.runPostConnectRetry(retryCtx, cancel, tenantID, livemode, expected)
-}
-
-// runPostConnectRetry is the goroutine body that flushes stuck
-// invoices after a successful Connect, on ctx: the request's values
-// without its cancel or its instant, capped at PostConnectRetryTimeout
-// (startPostConnectRetry). cancel releases that timeout. A panic is
-// logged at ERROR and ends only this retry: a goroutine's panic
-// would otherwise stop the server.
-func (s *Service) runPostConnectRetry(ctx context.Context, cancel context.CancelFunc, tenantID string, livemode bool, expected int) {
-	defer cancel()
-	defer func() {
-		if p := recover(); p != nil {
-			s.logger.ErrorContext(ctx, "tenantstripe: post-connect retry panicked; the rows it did not reach stay in the needs-attention list",
-				"tenant_id", tenantID, "livemode", livemode, "panic", fmt.Sprint(p), "stack", string(debug.Stack()))
-		}
-	}()
-
-	start := time.Now()
-	processed, errs := s.stuckRetrier.RetryProviderConfigErrors(ctx, tenantID, livemode)
-	if len(errs) > 0 {
-		s.logger.ErrorContext(ctx, "tenantstripe: post-connect retry errors",
-			"tenant_id", tenantID, "livemode", livemode,
-			"expected", expected, "processed", processed, "error_count", len(errs))
-		for _, e := range errs {
-			s.logger.WarnContext(ctx, "tenantstripe: post-connect retry per-invoice error",
-				"tenant_id", tenantID, "error", e)
-		}
-		return
-	}
-	s.logger.InfoContext(ctx, "tenantstripe: post-connect retry complete",
-		"tenant_id", tenantID, "livemode", livemode,
-		"expected", expected, "processed", processed,
-		"duration_ms", time.Since(start).Milliseconds())
 }
 
 // List returns the public view of the caller's own mode's connection, as a

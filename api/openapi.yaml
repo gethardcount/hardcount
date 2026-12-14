@@ -7467,12 +7467,6 @@ components:
           type: string
           format: date-time
           description: When the connection last changed.
-        retries_queued:
-          type: integer
-          description: |
-            Only in the answer to `POST /v1/settings/stripe`, and only when
-            above 0: how many invoices that were stuck waiting for Stripe
-            keys are now being retried in the background.
       example:
         id: hc_spc_5e2a9c7f1b4d8e3a6c0f2b9d
         tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
@@ -9735,8 +9729,7 @@ paths:
         conversion.
 
         After saving, the profile is copied to the linked Stripe customer
-        (best effort), and draft invoices whose tax failed on bad customer
-        data are retried. The change is written to the audit log.
+        (best effort). The change is written to the audit log.
       operationId: upsertCustomerBillingProfile
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -23754,8 +23747,7 @@ paths:
         Hardcount then calls Stripe to check the key. A failed check still
         returns 200: the keys are saved and `last_verified_error` says why
         the check failed. On success, `verified_at` and the account fields
-        are set, and invoices that were stuck waiting for Stripe keys are
-        retried in the background (`retries_queued` gives the count).
+        are set.
 
         Stripe sends payment webhooks to `/v1/webhooks/stripe/{endpoint_id}`,
         where `{endpoint_id}` is the returned `id`. Writes an audit row.
@@ -23807,7 +23799,6 @@ paths:
                 verified_at: "2026-10-01T08:30:02Z"
                 created_at: "2026-10-01T08:30:00Z"
                 updated_at: "2026-10-01T08:30:00Z"
-                retries_queued: 1
         "400":
           $ref: "#/components/responses/InvalidBody"
         "401":

@@ -1246,8 +1246,7 @@ export const getUpsertCustomerBillingProfileUrl = (id: string,) => {
  * conversion.
  *
  * After saving, the profile is copied to the linked Stripe customer
- * (best effort), and draft invoices whose tax failed on bad customer
- * data are retried. The change is written to the audit log.
+ * (best effort). The change is written to the audit log.
  * @summary Create or replace the customer's billing profile
  */
 export const upsertCustomerBillingProfile = async (id: string,
@@ -14190,8 +14189,7 @@ export const getConnectStripeUrl = () => {
  * Hardcount then calls Stripe to check the key. A failed check still
  * returns 200: the keys are saved and `last_verified_error` says why
  * the check failed. On success, `verified_at` and the account fields
- * are set, and invoices that were stuck waiting for Stripe keys are
- * retried in the background (`retries_queued` gives the count).
+ * are set.
  *
  * Stripe sends payment webhooks to `/v1/webhooks/stripe/{endpoint_id}`,
  * where `{endpoint_id}` is the returned `id`. Writes an audit row.

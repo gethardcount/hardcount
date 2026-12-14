@@ -74,10 +74,4 @@ export interface StripeConnection {
   created_at: string;
   /** When the connection last changed. */
   updated_at: string;
-  /**
-     * Only in the answer to `POST /v1/settings/stripe`, and only when
-     * above 0: how many invoices that were stuck waiting for Stripe
-     * keys are now being retried in the background.
-     */
-  retries_queued?: number;
 }

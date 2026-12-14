@@ -403,6 +403,15 @@ it reads. Nothing was billed differently. Go on one of two ways:
 2. **Otherwise,** restore the backup taken before the upgrade, start the
    release you ran before, do the steps above, and upgrade again.
 
+### Connecting Stripe or saving a billing profile retries no tax
+
+`POST /v1/settings/stripe` no longer starts a tax retry of the drafts whose
+tax waited because Stripe was not connected or its key was rejected, and its
+answer has no `retries_queued`. Saving a customer's billing profile no longer
+retries the tax of their drafts. Nothing to do before you upgrade. After it,
+once a draft's tax problem is fixed, finalize it: Finalize works the tax out
+again. Drop code that reads `retries_queued`.
+
 ### Finalize's tax refusal names the cause
 
 `POST /v1/invoices/{id}/finalize` on a draft whose tax cannot be calculated

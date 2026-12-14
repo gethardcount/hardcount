@@ -2,7 +2,6 @@ package invoice
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -76,19 +75,15 @@ func (f *cancellingReverser) ReverseTax(ctx context.Context, _ string, req tax.R
 
 // TestTaxRetryLoops_StopBetweenRowsOnceCtxIsDone (RT-O1): once shutdown or a
 // lost lease cancels the tick, each tax loop stops before its next row. Before,
-// every remaining row was attempted and logged a "context canceled" error. A
-// sweep adds no error for the stop, as processAutoCharge does: its next tick
-// lists the same rows. retryStuck serves the one-shot fan-outs (Stripe
-// connect, billing-profile save), which no tick repeats, so its stop is one
-// error naming the rows it left.
+// every remaining row was attempted and logged a "context canceled" error. No
+// loop adds an error for the stop (processAutoCharge adds none either): its
+// next tick lists the same rows.
 func TestTaxRetryLoops_StopBetweenRowsOnceCtxIsDone(t *testing.T) {
 	cases := []struct {
 		name string
 		// run drives one loop over two rows with a fake that cancels ctx
 		// during the first; it returns the loop's result and the fake's calls.
 		run func(ctx context.Context, cancel context.CancelFunc) (processed int, errs []error, calls int)
-		// oneShot: no next tick lists the rows left, so the stop is an error.
-		oneShot bool
 	}{
 		{"processTaxRetryBatch (tax_retry sweep)", func(ctx context.Context, cancel context.CancelFunc) (int, []error, int) {
 			mem := newMemStore()
@@ -101,19 +96,7 @@ func TestTaxRetryLoops_StopBetweenRowsOnceCtxIsDone(t *testing.T) {
 			svc.SetTaxRetrier(f)
 			n, errs := svc.processTaxRetryBatch(ctx, rows)
 			return n, errs, f.calls
-		}, false},
-		{"retryStuck (connect and billing-profile fan-outs)", func(ctx context.Context, cancel context.CancelFunc) (int, []error, int) {
-			mem := newMemStore()
-			rows := []domain.Invoice{taxPendingCycleDraft("inv_1"), taxPendingCycleDraft("inv_2")}
-			for _, inv := range rows {
-				mem.invoices[inv.ID] = inv
-			}
-			svc := NewService(mem, nil, newMemNumberer())
-			f := &cancellingRetrier{store: mem, cancel: cancel}
-			svc.SetTaxRetrier(f)
-			n, errs := svc.retryStuck(ctx, "t1", rows)
-			return n, errs, f.calls
-		}, true},
+		}},
 		{"RetryPendingTaxCommit (tax_commit sweep)", func(ctx context.Context, cancel context.CancelFunc) (int, []error, int) {
 			mem := newMemStore()
 			for _, id := range []string{"inv_1", "inv_2"} {
@@ -127,7 +110,7 @@ func TestTaxRetryLoops_StopBetweenRowsOnceCtxIsDone(t *testing.T) {
 			svc.SetTaxCommitter(f)
 			n, errs := svc.RetryPendingTaxCommit(ctx, 50)
 			return n, errs, f.calls
-		}, false},
+		}},
 		{"RetryPendingTaxReversal (tax_reversal sweep)", func(ctx context.Context, cancel context.CancelFunc) (int, []error, int) {
 			mem := newMemStore()
 			for _, id := range []string{"inv_1", "inv_2"} {
@@ -142,7 +125,7 @@ func TestTaxRetryLoops_StopBetweenRowsOnceCtxIsDone(t *testing.T) {
 			svc.SetTaxReverser(f)
 			n, errs := svc.RetryPendingTaxReversal(ctx, 50)
 			return n, errs, f.calls
-		}, false},
+		}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -152,10 +135,7 @@ func TestTaxRetryLoops_StopBetweenRowsOnceCtxIsDone(t *testing.T) {
 			if calls != 1 {
 				t.Errorf("rows attempted = %d, want 1: the loop must stop before the next row once ctx is done", calls)
 			}
-			switch {
-			case c.oneShot && (len(errs) != 1 || !strings.Contains(errs[0].Error(), "1 of 2")):
-				t.Errorf("errors = %v, want one naming the 1 of 2 rows left: no tick retries a fan-out", errs)
-			case !c.oneShot && len(errs) != 0:
+			if len(errs) != 0 {
 				t.Errorf("errors = %v, want none: the next tick lists the rows left", errs)
 			}
 			if processed != 1 {

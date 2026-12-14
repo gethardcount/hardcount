@@ -275,65 +275,6 @@ func (m *memStore) ListLineItems(_ context.Context, _, invoiceID string) ([]doma
 	return m.lineItems[invoiceID], nil
 }
 
-// TestRetryProviderConfigErrors_FlushesStuckRows covers ADR-019.
-// After a successful Stripe re-connect, the service should flush
-// every invoice in the (tenant, livemode) partition that was
-// stuck on provider_not_configured / provider_auth — and skip
-// rows in unrelated states.
-func TestRetryProviderConfigErrors_FlushesStuckRows(t *testing.T) {
-	store := newMemStore()
-	now := time.Now().UTC()
-
-	// Three invoices: stuck-provider-not-configured, stuck-provider-auth,
-	// and tax-OK (already healthy — should be skipped).
-	store.invoices["inv_stuck_a"] = domain.Invoice{
-		ID: "inv_stuck_a", TenantID: "t1", CustomerID: "cus_a",
-		Status: domain.InvoiceDraft,
-		TaxFacts: domain.TaxFacts{
-			TaxStatus: domain.InvoiceTaxPending, TaxErrorCode: "provider_not_configured",
-		},
-		BillingReason: "subscription_cycle",
-		Currency:      "USD", CreatedAt: now,
-	}
-	store.invoices["inv_stuck_b"] = domain.Invoice{
-		ID: "inv_stuck_b", TenantID: "t1", CustomerID: "cus_b",
-		Status: domain.InvoiceDraft,
-		TaxFacts: domain.TaxFacts{
-			TaxStatus: domain.InvoiceTaxPending, TaxErrorCode: "provider_auth",
-		},
-		BillingReason: "subscription_cycle",
-		Currency:      "USD", CreatedAt: now,
-	}
-	store.invoices["inv_healthy"] = domain.Invoice{
-		ID: "inv_healthy", TenantID: "t1", CustomerID: "cus_c",
-		Status: domain.InvoiceDraft, TaxFacts: domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
-		BillingReason: "subscription_cycle", Currency: "USD", CreatedAt: now,
-	}
-
-	// Stub TaxRetrier that just flips status to ok — equivalent to
-	// the engine succeeding after fresh creds land.
-	stub := &stubTaxRetrier{store: store}
-	svc := NewService(store, nil, newMemNumberer())
-	svc.SetTaxRetrier(stub)
-
-	processed, errs := svc.RetryProviderConfigErrors(context.Background(), "t1", false)
-	if len(errs) > 0 {
-		t.Fatalf("unexpected errors: %v", errs)
-	}
-	if processed != 2 {
-		t.Errorf("processed: got %d, want 2 (the two stuck rows)", processed)
-	}
-	if stub.calls != 2 {
-		t.Errorf("RetryTaxForInvoice calls: got %d, want 2", stub.calls)
-	}
-	// Healthy invoice was never iterated.
-	for _, id := range stub.calledOn {
-		if id == "inv_healthy" {
-			t.Errorf("retry should not touch healthy invoice")
-		}
-	}
-}
-
 // stubTaxRetrier mimics a successful engine retry: flips
 // tax_status to ok on the row.
 type stubTaxRetrier struct {
@@ -371,51 +312,6 @@ func (s *stubTaxRetrier) ComputeTaxForInvoice(_ context.Context, tenantID, invoi
 	inv.TaxStatus = domain.InvoiceTaxOK
 	s.store.invoices[invoiceID] = inv
 	return inv, nil
-}
-
-// ListCustomerDataInvalidErrors — per-customer flush stub mirroring
-// ListProviderConfigErrors. Filters on customer_id + status=draft +
-// tax_status pending|failed + tax_error_code=customer_data_invalid.
-func (m *memStore) ListCustomerDataInvalidErrors(_ context.Context, tenantID, customerID string) ([]domain.Invoice, error) {
-	var out []domain.Invoice
-	for _, inv := range m.invoices {
-		if inv.TenantID != tenantID || inv.CustomerID != customerID {
-			continue
-		}
-		if inv.Status != domain.InvoiceDraft {
-			continue
-		}
-		if inv.TaxStatus != domain.InvoiceTaxPending {
-			continue
-		}
-		if inv.TaxErrorCode != "customer_data_invalid" {
-			continue
-		}
-		out = append(out, inv)
-	}
-	return out, nil
-}
-
-func (m *memStore) ListProviderConfigErrors(_ context.Context, tenantID string, _ bool) ([]domain.Invoice, error) {
-	// memStore doesn't track livemode (mock fixtures are single-mode);
-	// the real PostgresStore impl filters by livemode in the WHERE.
-	var out []domain.Invoice
-	for _, inv := range m.invoices {
-		if inv.TenantID != tenantID {
-			continue
-		}
-		if inv.Status != domain.InvoiceDraft {
-			continue
-		}
-		if inv.TaxStatus != domain.InvoiceTaxPending {
-			continue
-		}
-		if inv.TaxErrorCode != "provider_not_configured" && inv.TaxErrorCode != "provider_auth" {
-			continue
-		}
-		out = append(out, inv)
-	}
-	return out, nil
 }
 
 func (m *memStore) ListPendingTaxRetry(_ context.Context, batch int, retryableCodes []string, maxAttempts int, _ bool) ([]domain.Invoice, error) {
@@ -1502,6 +1398,16 @@ func TestRetryPendingTax_EachInvoiceOnItsOwnInstant(t *testing.T) {
 	want := []time.Time{base.Add(time.Second), base.Add(2 * time.Second)}
 	if server.reads != 2 || !slices.EqualFunc(got, want, time.Time.Equal) {
 		t.Errorf("server clock read %d times, retries ran at %v; want one read per invoice, retries at %v", server.reads, got, want)
+	}
+}
+
+// stuckDraft returns customerID's draft with tax pending and tax_error_code
+// set to code.
+func stuckDraft(id, customerID, code string) domain.Invoice {
+	return domain.Invoice{
+		ID: id, TenantID: "t1", CustomerID: customerID, Status: domain.InvoiceDraft,
+		TaxFacts:      domain.TaxFacts{TaxStatus: domain.InvoiceTaxPending, TaxErrorCode: code},
+		BillingReason: domain.BillingReasonManual, Currency: "USD", CreatedAt: time.Now().UTC(),
 	}
 }
 

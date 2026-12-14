@@ -104,16 +104,9 @@ type PaymentMethodReader interface {
 	PaymentReadyCustomers(ctx context.Context, tenantID string, customerIDs []string) (map[string]bool, error)
 }
 
-// StripeChecker reports whether a tenant has Stripe credentials
-// connected for a given mode. Used by the attention classifier to
-// distinguish two states that previously rendered identically on
-// invoices stuck at tax_status='pending' with code
-// 'provider_not_configured':
-//   - Stripe NOT connected → operator action required.
-//   - Stripe IS now connected (just connected, scheduler hasn't
-//     ticked yet) → calculation will retry shortly; offer Retry now.
-//
-// Implemented by *payment.StripeClients via HasFor.
+// StripeChecker reports whether a tenant has Stripe credentials connected
+// for a mode. The needs-attention notices, a top-up's email and a customer's
+// credit purchase read it. Implemented by *payment.StripeClients via HasFor.
 type StripeChecker interface {
 	HasFor(ctx context.Context, tenantID string, livemode bool) (bool, error)
 }
@@ -171,9 +164,8 @@ type Service struct {
 	// bills by. Every invoice action runs on a time bound before it reaches
 	// the service: a request's by the API (api.bindRequestTime), with one
 	// read of the server's clock; a job's row, its own. Each entry point
-	// keeps that time. Work that arrives
-	// with no instant bound (a job's row, or the connect fan-out's) reads this
-	// clock once (clock.EnsureEffectiveNow).
+	// keeps that time. Work that arrives with no instant bound (a job's row)
+	// reads this clock once (clock.EnsureEffectiveNow).
 	// Without that read, two reads of the time in one action could differ,
 	// and a store's stamp could fall on another time than the action's.
 	clock          clock.Clock
@@ -657,13 +649,7 @@ func (s *Service) requireSubscription(ctx context.Context, tenantID, customerID,
 	return nil
 }
 
-// SetStripeChecker wires the per-tenant Stripe-connected probe used
-// by the attention classifier to distinguish "Stripe not connected"
-// from "Stripe just connected, calculation will retry shortly" on
-// tax_status='pending' invoices. Optional — when nil, the classifier
-// falls through the existing "Stripe isn't connected" copy (the
-// pre-fix behaviour) which is safe-but-less-helpful for the
-// gap-window case.
+// SetStripeChecker wires the StripeChecker. Production wires it (api/wire.go).
 func (s *Service) SetStripeChecker(c StripeChecker) {
 	s.stripeChecker = c
 }
@@ -2252,11 +2238,10 @@ func buildLineItem(input AddLineItemInput, currency string) (domain.InvoiceLineI
 }
 
 // RetryTax routes a "Retry tax" action through the billing engine: the
-// operator's button, the tax_retry sweep and the two fan-outs (Stripe
-// connect, billing-profile save). The invoice stays a draft for the operator
-// to finalize, which works out the tax again anyway. Only an operator's draft
-// can be waiting for tax: billing's invoices carry none and a top-up refuses
-// rather than wait.
+// operator's button and the tax_retry sweep. The invoice stays a draft for
+// the operator to finalize, which works out the tax again anyway. Only an
+// operator's draft can be waiting for tax: billing's invoices carry none and
+// a top-up refuses rather than wait.
 //
 // A top-up is refused: its tax is set when it is created and is what its
 // payment charges, so a retry must not rewrite it.
@@ -2288,101 +2273,6 @@ func isOperatorComposed(inv domain.Invoice) bool {
 	return inv.OperatorComposed()
 }
 
-// RetryProviderConfigErrors flushes every invoice in the (tenant,
-// livemode) partition that's stuck on Stripe-configuration tax
-// errors (provider_not_configured / provider_auth). Called by
-// tenantstripe.Service.Connect on verify-success — when the
-// operator just supplied fresh credentials, the system should
-// catch up the work that was waiting on that signal. ADR-019.
-//
-// Reuses RetryTax per row; each invoice stays a draft for the operator
-// to finalize.
-//
-// Errors are collected, not aborted-on. One bad row (e.g. concurrent
-// operator click racing the same retry) shouldn't stall the rest of
-// the flush.
-func (s *Service) RetryProviderConfigErrors(ctx context.Context, tenantID string, livemode bool) (int, []error) {
-	if s.taxRetrier == nil {
-		return 0, nil
-	}
-	stuck, err := s.store.ListProviderConfigErrors(ctx, tenantID, livemode)
-	if err != nil {
-		return 0, []error{fmt.Errorf("list stuck provider-config invoices: %w", err)}
-	}
-	return s.retryStuck(ctx, tenantID, stuck)
-}
-
-// RetryCustomerDataErrors fans out a tax retry across every draft
-// invoice for ONE customer stuck on `customer_data_invalid`. Fired
-// from customer.Service.UpsertBillingProfile after a successful
-// billing-profile save — when the operator fixes the customer's
-// country / postal_code / state / tax_id, every invoice that was
-// failing because of those fields auto-retries without per-invoice
-// clicking. Same architectural shape as RetryProviderConfigErrors
-// (which fires on Stripe-reconnect for provider-credential errors);
-// scoped per-customer instead of per-tenant. ADR-019 sibling.
-//
-// Surgical-filter principle: only `customer_data_invalid` rows. Other
-// codes (provider_outage, jurisdiction_unsupported, etc.) aren't
-// resolved by a billing-profile change, so retrying them here would
-// just burn `tax_retry_count` budget. The wall-clock scheduler's
-// RetryPendingTax + the existing per-invoice operator Retry button
-// cover those cases.
-func (s *Service) RetryCustomerDataErrors(ctx context.Context, tenantID, customerID string) (int, []error) {
-	if s.taxRetrier == nil {
-		return 0, nil
-	}
-	stuck, err := s.store.ListCustomerDataInvalidErrors(ctx, tenantID, customerID)
-	if err != nil {
-		return 0, []error{fmt.Errorf("list customer-data-invalid invoices: %w", err)}
-	}
-	return s.retryStuck(ctx, tenantID, stuck)
-}
-
-// retryStuck is the shared per-row body of RetryProviderConfigErrors
-// and RetryCustomerDataErrors. The candidate list shape differs by
-// trigger; the per-invoice retry call is identical.
-//
-// Each retry keeps the instant ctx carries: the billing-profile fan-out
-// runs on its request's. With none (the connect fan-out, which drops its
-// request's), each invoice binds its own when its retry starts, so a
-// fan-out that runs for minutes never dates all its invoices at its start.
-func (s *Service) retryStuck(ctx context.Context, tenantID string, stuck []domain.Invoice) (int, []error) {
-	var (
-		processed int
-		errs      []error
-	)
-	for i, inv := range stuck {
-		// Stop before the next row, as processTaxRetryBatch does. Unlike a
-		// sweep, a fan-out runs once, and the tax_retry sweep skips a
-		// customer_data_invalid row or one past its 8 tries. So the stop
-		// (the connect fan-out's 5-minute timeout, or the request ending)
-		// is reported.
-		if err := ctx.Err(); err != nil {
-			return processed, append(errs, fmt.Errorf("stopped before %d of %d invoices: %w", len(stuck)-i, len(stuck), err))
-		}
-		if _, retryErr := s.RetryTax(clock.EnsureEffectiveNow(ctx, s.clock), tenantID, inv.ID); retryErr != nil {
-			errs = append(errs, fmt.Errorf("invoice %s: %w", inv.ID, retryErr))
-			continue
-		}
-		processed++
-	}
-	return processed, errs
-}
-
-// CountProviderConfigErrors returns how many invoices would be
-// retried by RetryProviderConfigErrors right now. Used by the
-// connect handler to populate the response body so the dashboard
-// can render "Retrying N stuck invoices" without waiting for the
-// async fan-out to finish.
-func (s *Service) CountProviderConfigErrors(ctx context.Context, tenantID string, livemode bool) (int, error) {
-	stuck, err := s.store.ListProviderConfigErrors(ctx, tenantID, livemode)
-	if err != nil {
-		return 0, err
-	}
-	return len(stuck), nil
-}
-
 // RetryPendingTax is the background-reconciler entry. Scans
 // invoices whose retryable-coded tax failure is due for another
 // attempt, calls RetryTax for each, and returns counts for
@@ -2400,19 +2290,9 @@ func (s *Service) RetryPendingTax(ctx context.Context, batch int) (int, []error)
 	if s.taxRetrier == nil {
 		return 0, nil
 	}
-	// The scan filter comes from the DECLARED single source
-	// (domain.TaxRetryableErrorCodes — its doc comment says exactly
-	// that), never a hand-rolled copy. The previous hardcoded list
-	// here silently dropped provider_not_configured: the banner
-	// promised "calculation will retry on the next scheduler tick"
-	// (classified via the same domain list) while the queue never
-	// contained the row — the ADR-019 post-connect flush was the only
-	// thing papering over it, and a missed flush stranded the invoice
-	// forever. Found live 2026-07-29: two scratch invoices sat through
-	// twelve 5-minute ticks at retry_count=0. Retrying
-	// provider_not_configured is pre-flight (no Stripe call, no
-	// quota), and the connect-flush has no attempt cap, so exhaustion
-	// never strands a late connect.
+	// The scan reads the codes from domain.TaxRetryableErrorCodes, the list
+	// classifyTaxAttention reads, so the needs-attention notice never says
+	// "retries automatically" for a row the scan skips.
 	codes := domain.TaxRetryableErrorCodes()
 	maxAttempts := domain.MaxTaxRetryAttempts
 	// Reconciler runs once per mode in the scheduler tick — pull
@@ -2575,8 +2455,7 @@ func (s *Service) processTaxRetryBatch(ctx context.Context, stuck []domain.Invoi
 		// Shutdown or a lost lease: stop before the next row. No error here,
 		// as in processAutoCharge, so one stop is not counted as a failed
 		// row per remaining row: the next tick lists them again. The same
-		// check stops RetryPendingTaxCommit and RetryPendingTaxReversal;
-		// retryStuck, which no tick repeats, reports its stop.
+		// check stops RetryPendingTaxCommit and RetryPendingTaxReversal.
 		if ctx.Err() != nil {
 			return processed, errs
 		}

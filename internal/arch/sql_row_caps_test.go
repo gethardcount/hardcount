@@ -23,9 +23,7 @@ import (
 // above 1. None of them backs a list route. A new one fails until it is
 // added here with the reason it is not a list's cap.
 var sqlRowCaps = map[string]string{
-	"internal/analytics/usage.go Handler.usageAnalytics":                       "the analytics chart's top 10 meters",
-	"internal/invoice/postgres.go PostgresStore.ListCustomerDataInvalidErrors": "a tax retry fan-out that retries the oldest 1000, not a list route",
-	"internal/invoice/postgres.go PostgresStore.ListProviderConfigErrors":      "a tax retry fan-out that retries the oldest 1000, not a list route",
+	"internal/analytics/usage.go Handler.usageAnalytics": "the analytics chart's top 10 meters",
 }
 
 var sqlLimitLiteral = regexp.MustCompile(`(?i)\bLIMIT\s+(\d+)`)

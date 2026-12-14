@@ -181,11 +181,4 @@ type StripeProviderCredentials struct {
 	LastVerifiedErrorKind string    `json:"last_verified_error_kind,omitempty"`
 	CreatedAt             time.Time `json:"created_at"`
 	UpdatedAt             time.Time `json:"updated_at"`
-	// RetriesQueued is set only on the Connect response (ADR-019). It is the
-	// number of invoices stuck on provider config that the post-connect
-	// goroutine is about to retry in the background. It is not stored. It
-	// is computed for the response, so the dashboard can show "Retrying N
-	// stuck invoices" without a second round trip. It is always zero on
-	// List and Get responses.
-	RetriesQueued int `json:"retries_queued,omitempty"`
 }

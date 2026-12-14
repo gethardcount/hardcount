@@ -7,7 +7,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/testutil"
@@ -38,16 +37,12 @@ func newStripeModeRig(t *testing.T) *stripeModeRig {
 	t.Setenv("HARDCOUNT_BOOTSTRAP_TOKEN", "stripe-mode-bootstrap")
 	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
 	t.Cleanup(ts.Close)
-	// Connect checks the saved key with GET /v1/account. Stripe Tax refuses
-	// every calculation, as it does a revoked key; only the retry journey
-	// calculates tax.
+	// Connect checks the saved key with GET /v1/account.
 	stub := installStripeStub(t)
 	stub.extra = func(call string, _ url.Values) (int, string, bool) {
 		switch call {
 		case "GET /v1/account":
 			return 200, `{"id":"acct_FAKE_mode_flow","object":"account","business_profile":{"name":"Mode Flow"}}`, true
-		case "POST /v1/tax/calculations":
-			return 401, `{"error":{"type":"invalid_request_error","message":"Invalid API Key provided: sk_live_****FAKE"}}`, true
 		}
 		return 0, "", false
 	}
@@ -113,12 +108,6 @@ func (r *stripeModeRig) both() map[bool]map[string]any {
 		false: r.connections(r.testKey)[false],
 		true:  r.connections(r.liveKey)[true],
 	}
-}
-
-// invoice reads a live invoice with the live key.
-func (r *stripeModeRig) invoice(id string) map[string]any {
-	r.t.Helper()
-	return flowObj(r.call(r.liveKey, "GET", "/v1/invoices/"+id, nil).want(r.t, 200, "read invoice "+id).body, "invoice")
 }
 
 // refused fails the test unless the answer is the 403 for a connection of
@@ -230,59 +219,6 @@ func TestE2E_StripeSettings_SessionManagesItsOwnMode(t *testing.T) {
 		t.Errorf("a live-mode session lists %v, want only live mode", got)
 	}
 	r.call(r.session, "DELETE", "/v1/settings/stripe/live", nil).want(t, 204, "a live-mode session disconnects live mode")
-}
-
-// TestE2E_StripeSettings_ConnectRetriesStuckDrafts: connecting a mode's
-// Stripe keys retries the tax of that mode's drafts stuck on the old keys
-// (ADR-019), and retries_queued counts them. A live draft is stuck on
-// provider_auth, because Stripe Tax refused the live key. Connecting test
-// mode counts nothing. The dashboard, switched to live mode, replaces the
-// live key: retries_queued is 1, and the draft's tax is calculated again.
-func TestE2E_StripeSettings_ConnectRetriesStuckDrafts(t *testing.T) {
-	r := newStripeModeRig(t)
-	r.call(r.session, "PUT", "/v1/settings", map[string]any{"tax_provider": "stripe_tax"}).want(t, 200, "use Stripe Tax")
-	r.connectBoth()
-
-	cus := flowStr(r.call(r.liveKey, "POST", "/v1/customers", map[string]any{
-		"external_id": "stuck-live", "display_name": "Stuck Live",
-	}).want(t, 201, "create a live customer").body, "id")
-	r.call(r.liveKey, "PUT", "/v1/customers/"+cus+"/billing-profile", map[string]any{
-		"legal_name": "Stuck Live", "address_line1": "1 Market St", "city": "San Francisco",
-		"state": "CA", "postal_code": "94105", "country": "US",
-	}).want(t, 200, "set the customer's address")
-	inv := flowStr(r.call(r.liveKey, "POST", "/v1/invoices", map[string]any{
-		"customer_id": cus,
-		"line_items":  []map[string]any{{"description": "Seats", "quantity": 1, "unit_amount_cents": 5000}},
-	}).want(t, 201, "create a live draft").body, "id")
-	if res := r.call(r.liveKey, "POST", "/v1/invoices/"+inv+"/finalize", nil); res.status == http.StatusOK {
-		t.Fatalf("finalize with a refused Stripe Tax key: status 200, want it blocked; body: %s", res.raw)
-	}
-	draft := r.invoice(inv)
-	if flowStr(draft, "tax_status") != "pending" || flowStr(draft, "tax_error_code") != "provider_auth" {
-		t.Fatalf("the draft's tax is %q/%q, want pending/provider_auth", flowStr(draft, "tax_status"), flowStr(draft, "tax_error_code"))
-	}
-	tries := flowInt(draft, "tax_retry_count")
-	calcs := r.stub.count("POST /v1/tax/calculations")
-
-	if n := flowInt(r.call(r.testKey, "POST", "/v1/settings/stripe", connectBody(false, "rotated")).want(t, 200, "the test key replaces the test key").body, "retries_queued"); n != 0 {
-		t.Errorf("connecting test mode queued %d retries, want 0: the stuck draft is live", n)
-	}
-
-	r.call(r.session, "POST", "/v1/auth/mode", map[string]any{"livemode": true}).want(t, 200, "switch the session to live mode")
-	if n := flowInt(r.call(r.session, "POST", "/v1/settings/stripe", connectBody(true, "rotated")).want(t, 200, "the live-mode session replaces the live key").body, "retries_queued"); n != 1 {
-		t.Fatalf("connecting live mode queued %d retries, want 1 for the stuck live draft", n)
-	}
-	// The retry runs after the answer. Wait for it, so it ends inside the test.
-	deadline := time.Now().Add(15 * time.Second)
-	for flowInt(r.invoice(inv), "tax_retry_count") <= tries {
-		if time.Now().After(deadline) {
-			t.Fatalf("the stuck draft's tax was not retried within 15s (tax_retry_count %d)", tries)
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if n := r.stub.count("POST /v1/tax/calculations"); n != calcs+1 {
-		t.Errorf("Stripe Tax was asked %d more times, want 1 retry", n-calcs)
-	}
 }
 
 // TestE2E_StripeSettings_KeyManagesOwnMode: each key still manages its own

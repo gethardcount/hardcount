@@ -1543,26 +1543,9 @@ function ApiKeysForm({ livemode, connected, onSuccess }: {
         const notice = stripeVerifyNotice(row.last_verified_error_kind)
         toast[notice.toastLevel](notice.toastTitle, { description: STRIPE_VERIFY_TOAST_BODY })
       } else {
-        const base = `${connected ? 'Rotated' : 'Connected'} ${livemode ? 'live' : 'test'} mode${
+        toast.success(`${connected ? 'Rotated' : 'Connected'} ${livemode ? 'live' : 'test'} mode${
           row.stripe_account_name ? ` as ${row.stripe_account_name}` : ''
-        }`
-        // ADR-019: when fresh credentials land, the server fans out
-        // a background retry of any invoices that were stuck on
-        // provider_not_configured / provider_auth. row.retries_queued
-        // is the count it found at response time. Surface so the
-        // operator knows the system is catching up — they don't
-        // need to click Retry tax per invoice.
-        const queued = row.retries_queued ?? 0
-        const description = queued > 0
-          ? queued === 1
-            ? 'Retrying 1 invoice that was waiting for a Stripe connection.'
-            : `Retrying ${queued} invoices that were waiting for a Stripe connection.`
-          : undefined
-        if (description) {
-          toast.success(base, { description })
-        } else {
-          toast.success(base)
-        }
+        }`)
       }
       reset()
       onSuccess()

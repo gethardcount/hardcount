@@ -147,24 +147,6 @@ type Store interface {
 	// failed in a sweep; the pending lists skip the invoice until then.
 	DeferTaxWork(ctx context.Context, tenantID, id string, next time.Time) error
 
-	// ListCustomerDataInvalidErrors returns draft invoices for ONE
-	// customer stuck on `customer_data_invalid` — the only tax error a
-	// billing-profile update can resolve. Backs the per-customer
-	// retry-flush fired from customer.Service.UpsertBillingProfile,
-	// mirroring the ADR-019 Stripe-reconnect flush pattern at
-	// per-customer scope.
-	ListCustomerDataInvalidErrors(ctx context.Context, tenantID, customerID string) ([]domain.Invoice, error)
-
-	// ListProviderConfigErrors returns draft invoices stuck on Stripe-
-	// configuration errors (tax_error_code IN provider_not_configured,
-	// provider_auth) for the given (tenant, livemode). Used by the
-	// tenantstripe.Connect path to fan out a one-shot retry the moment
-	// fresh credentials land — operator-driven recovery, not
-	// background polling. Tenant-scoped RLS via TxTenant; the per-mode
-	// filter is in the WHERE clause so a test-mode connect doesn't
-	// surface live-mode rows. ADR-019.
-	ListProviderConfigErrors(ctx context.Context, tenantID string, livemode bool) ([]domain.Invoice, error)
-
 	// SetPublicToken writes (or overwrites) the hosted-invoice-URL token for
 	// an invoice. The rotate-public-token endpoint calls it; the finalize
 	// writes mint the first token themselves. Invoice must exist and be

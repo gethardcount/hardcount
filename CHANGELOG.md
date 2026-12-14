@@ -34,6 +34,8 @@ original text.
 
 ### Removed
 
+- **Breaking for API callers: `POST /v1/settings/stripe` (connecting Stripe) no longer retries tax or answers `retries_queued`.** Saving a customer's billing profile no longer retries their drafts' tax either. Once the cause is fixed, finalize a draft waiting for tax: Finalize works the tax out again ([upgrade](docs/upgrades.md#connecting-stripe-or-saving-a-billing-profile-retries-no-tax)).
+
 - **Breaking for API callers: `GET /v1/subscriptions/{id}/timeline` is removed.** No integration-API route replaces it. The same rows, without worded lines and newest first, are on the dashboard's `GET /v1/audit-log` with `resource_type=subscription` and `resource_id`. ([#2081](https://github.com/gethardcount/hardcount/pull/2081))
 
 - **Breaking for API callers: `next_billing_at` leaves the subscription API, the `subscription.created` and `subscription.canceled` payloads, the subscriptions CSV export and the list's `sort` keys; `current_billing_period_end`, already in each, is the same instant.** Sort with `sort=current_billing_period_end`; `sort=next_billing_at` is a `422`. ([#2082](https://github.com/gethardcount/hardcount/pull/2082))
