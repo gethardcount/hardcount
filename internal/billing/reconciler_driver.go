@@ -75,12 +75,9 @@ func (r reconcilerFunc) Reconcile(ctx context.Context, batch int) (int, []error)
 }
 
 // reconcilers returns the wired (non-nil) recovery sweeps in the order a tick
-// runs them. The order matters, and a test asserts it:
-//   - payment_unknown runs first, so a charge whose result was unknown and
-//     that in fact succeeded is marked paid before the auto-charge retry
-//     considers charging again;
-//   - the tax sweeps run before auto-charge, so an invoice they finalize is
-//     charged in the same tick, not the next.
+// runs them, and a test asserts it. payment_unknown runs first, so a charge
+// whose result was unknown and that in fact succeeded is marked paid before
+// the auto-charge retry considers charging again.
 func (s *Scheduler) reconcilers() []Reconciler {
 	var rs []Reconciler
 	if s.paymentReconciler != nil {

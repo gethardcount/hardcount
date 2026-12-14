@@ -1,12 +1,11 @@
 -- +goose Up
--- Nothing retries a draft's tax by itself any more: the operator finalizes
--- the draft, and Finalize works the tax out again. So a draft's
--- tax_next_retry_at schedules nothing and is cleared. On an invoice past
--- draft it schedules the next try of a tax commit or reversal, and stays.
--- idx_invoices_tax_retry_due served only the removed retry's list, and
--- tax_retry_count counted its tries; neither is kept. The tables force
--- row-level security, so the bypass is turned on to clear every account's
--- drafts.
+-- Clears tax_next_retry_at on drafts, and drops idx_invoices_tax_retry_due
+-- and tax_retry_count. Nothing retries a draft's tax by itself: Finalize
+-- calculates it again. So a draft's tax_next_retry_at schedules nothing. On
+-- an invoice past draft it schedules the next try of a tax commit or
+-- reversal, and stays. The index served only the removed retry's list, and
+-- the count counted its tries. The tables force row-level security, so the
+-- bypass is turned on to clear every account's drafts.
 SET LOCAL app.bypass_rls = 'on';
 UPDATE invoices SET tax_next_retry_at = NULL
  WHERE status = 'draft' AND tax_next_retry_at IS NOT NULL;

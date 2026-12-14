@@ -11,7 +11,7 @@ Accepted
 
 ## Summary
 
-**Since 2026-12-15:** the `retry_tax` action and `POST /v1/invoices/{id}/retry-tax` are removed. The operator finalizes a draft whose tax waited, and Finalize works the tax out again. The text below is the record.
+**Since 2026-12-15:** the `retry_tax` action, `next_attempt_at` and `POST /v1/invoices/{id}/retry-tax` are removed. The operator finalizes a draft whose tax waited, and Finalize calculates the tax again. The rest is in force; its `retry_tax` mentions are history.
 
 Every invoice in an API response carries one `attention` field that says whether the operator needs to act, and why. It holds a severity, a typed `reason`, an open dotted `code`, a message safe to show, and a short list of prescribed `actions`. The server computes it from the invoice's stored fields on each read, never stores it, and omits it when there is nothing to act on. The reason list has grown since: the current set is in `internal/domain/invoice_attention.go` (`overdue` is no longer one), and `doc_url` stays empty until error pages are published. Status: active.
 

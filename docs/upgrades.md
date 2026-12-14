@@ -422,7 +422,9 @@ ORDER BY tenant_id, mode, invoice_number;
 ```
 
 **You see:** no rows, or one row for each such draft. `tax_error_code`
-names the cause. Fix it if it needs a fix, then finalize the draft.
+names the cause. On `provider_outage` or `unknown`, finalize the draft
+again; on the others, fix the cause first ([what each code
+means](ops/tax-calculation.md#when-tax-cannot-be-worked-out)).
 
 ### Migration 00313: `tax_retry_count` is removed
 
@@ -442,13 +444,20 @@ issues the invoice if that works. Audit-log rows with action `retry_tax`
 stay, and `GET /v1/audit-log?action=retry_tax` still finds them.
 
 After the upgrade, reload open dashboard tabs: a tab loaded before it still
-shows a Retry tax button, which now fails.
+shows a Retry tax button, which now fails, and may keep Finalize disabled on
+a draft waiting for tax.
 
 ### An invoice's notice has no `next_attempt_at`
 
 `attention.next_attempt_at` leaves invoice responses: only the automatic tax
-retry set it. Drop code that reads it. Every tax notice on a draft is now
-`critical`.
+retry set it. Drop code that reads it.
+
+### Every tax notice on a draft is `critical`
+
+A tax notice on a draft was a `warning`, or `info` once Stripe was
+connected, while Hardcount retried the tax by itself. Now every one is
+`critical`, since nothing calculates the tax again until someone finalizes.
+Code that filters notices by severity sees more `critical` ones.
 
 ### Connecting Stripe or saving a billing profile retries no tax
 

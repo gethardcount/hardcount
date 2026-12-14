@@ -682,8 +682,8 @@ export interface InvoiceAttention {
   // by age.
   since?: string
   // ISO timestamp of the invoice's payment deadline (mirrors
-  // invoice.due_at). The engine does NOT auto-act on this date; it's a
-  // customer-facing "pay by" line.
+  // invoice.due_at). The engine does not act on this date by itself; it's
+  // a customer-facing "pay by" line.
   due_by?: string
 }
 

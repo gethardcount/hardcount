@@ -7,7 +7,7 @@
 
 **Not in force since 2026-12-15:** the background tax retry is removed. A draft whose tax failed waits until the operator finalizes it: Finalize works the tax out again. This ADR is kept as the record of what was decided.
 
-When tax calculation fails, the invoice stays a draft and a background job retries the tax. It waits 5 min, 15 min, 1 h, 4 h, 12 h, 1 day, 2 days and 4 days (±10% jitter), then stops after 8 attempts and leaves the error showing. Only `provider_outage`, `unknown` and, since 2026-07-29, `provider_not_configured` are retried; the other codes need an operator action. When a retry succeeds on an invoice the engine made (`billing_reason` is not `manual`), the invoice is finalized automatically, and manual drafts stay drafts. Status: active. Amended 2026-11-10: the finalize commits in the tax write's transaction; a failed finalize leaves the tax pending and counts as a try. Amended 2026-12-10: no retry finalizes; the auto-finalize is removed.
+When tax calculation fails, the invoice stays a draft and a background job retries the tax. It waits 5 min, 15 min, 1 h, 4 h, 12 h, 1 day, 2 days and 4 days (±10% jitter), then stops after 8 attempts and leaves the error showing. Only `provider_outage`, `unknown` and, since 2026-07-29, `provider_not_configured` are retried; the other codes need an operator action. When a retry succeeds on an invoice the engine made (`billing_reason` is not `manual`), the invoice is finalized automatically, and manual drafts stay drafts. Status: deprecated since 2026-12-15. Amended 2026-11-10: the finalize commits in the tax write's transaction; a failed finalize leaves the tax pending and counts as a try. Amended 2026-12-10: no retry finalizes; the auto-finalize is removed.
 
 ## Context
 

@@ -277,13 +277,12 @@ const (
 
 // InvoiceTaxStatus tracks whether tax has been calculated for an invoice.
 // The normal case is ok: calculation succeeded, including the zero-tax
-// outcomes of none, manual, exempt and reverse-charge. Pending means
-// calculation failed, and the draft waits for the operator to finalize it
-// again. tax_error_code says why.
+// outcomes of none, manual, exempt and reverse-charge. Pending means the
+// calculation failed; tax_error_code says why. Finalize calculates it again
+// and is refused while it still fails.
 //
-// A pending invoice cannot be finalized. Sending a wrong tax amount creates
-// audit and compliance exposure, so the invoice waits and never silently
-// falls back to an incorrect rate.
+// Sending a wrong tax amount creates audit and compliance exposure, so the
+// invoice stays a draft and never silently falls back to an incorrect rate.
 type InvoiceTaxStatus string
 
 const (

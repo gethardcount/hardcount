@@ -28,13 +28,13 @@ type TaxProviderResolver interface {
 // tax_calculations audit table. Separate interface so engine tests can
 // skip persistence without wiring a full postgres store.
 //
-// LookupCalculationUsableUntil powers the CommitTax expiry guard.
-// A Stripe Tax calculation expires (90 days after it is made, the
-// expires_at Stripe returns with it) — an operator-finalized draft held
-// longer than that fails at commit time and leaves the invoice with
-// tax_calculation_id but no tax_transaction_id (i.e. Stripe Tax reporting
-// silently broken). Returning the calc's expiry lets CommitTax fail loud
-// before calling Stripe, so the operator knows to finalize again first. Returns
+// LookupCalculationUsableUntil powers the CommitTax expiry guard. A Stripe
+// Tax calculation expires 90 days after it is made (the expires_at Stripe
+// returns with it), and Stripe refuses to commit it after that. A commit
+// still failing by then leaves the invoice with tax_calculation_id but no
+// tax_transaction_id, so Stripe Tax reporting misses it. Returning the
+// calculation's expiry lets CommitTax fail with tax_calculation_expired
+// before it sends Stripe a calculation Stripe would refuse. Returns
 // errs.ErrNotFound when no row matches; the caller skips the check. Manual
 // and none results have no calculation id, so they are never looked up.
 type TaxCalculationWriter interface {
@@ -274,10 +274,10 @@ type taxOnFailure int
 
 const (
 	// deferTax stores the invoice with its tax pending; the operator's next
-	// finalize calculates again. An invoice an operator makes.
+	// finalize calculates it again. Used for an operator's draft.
 	deferTax taxOnFailure = iota
 	// refuseTax returns the failure (taxRefusal), so the caller stores
-	// nothing. A top-up, whose tax is always settled.
+	// nothing. Used for a top-up, whose tax is always settled.
 	refuseTax
 )
 
@@ -386,8 +386,9 @@ func (e *Engine) loadTaxSettings(ctx context.Context, tenantID string) (context.
 //  3. Build a tax.Request from the line items, billing profile, and plan-level
 //     tax codes collected by the caller via InvoiceLineItem.TaxCode.
 //  4. Call Provider.Calculate. On a provider error, deferTax marks the tax
-//     pending (zero-tax lines and a classified reason), so finalize stays
-//     blocked until a retry calculates again; refuseTax returns the error.
+//     pending (zero-tax lines and a classified reason), so the finalize is
+//     refused until a later finalize calculates it; refuseTax returns the
+//     error.
 //     Never silently charges zero tax (ADR-041).
 //  5. Mutate line items in place with the per-line results. In inclusive
 //     mode the provider returns carved net amounts; the engine rewrites

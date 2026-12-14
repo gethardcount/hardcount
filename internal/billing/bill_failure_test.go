@@ -16,8 +16,8 @@ import (
 )
 
 // TestBillRetryWait_Rungs names the billing retry ladder and its bound
-// (ADR-119). The ladder is billing's own policy data: it is not the tax-retry
-// ladder, and a change to either number should have to edit this test.
+// (ADR-119). The ladder is billing's own policy data, and a change to it
+// should have to edit this test.
 func TestBillRetryWait_Rungs(t *testing.T) {
 	if domain.MaxBillingAttempts != 8 {
 		t.Fatalf("MaxBillingAttempts = %d, want 8", domain.MaxBillingAttempts)

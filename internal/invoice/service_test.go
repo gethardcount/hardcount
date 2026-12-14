@@ -274,26 +274,6 @@ func (m *memStore) ListLineItems(_ context.Context, _, invoiceID string) ([]doma
 	return m.lineItems[invoiceID], nil
 }
 
-// stubTaxComputer stands in for the engine's finalize-time tax: it sets
-// tax_status ok on the row.
-type stubTaxComputer struct {
-	store *memStore
-}
-
-// ComputeTaxForInvoice mirrors the finalize-time compute: resolve tax to ok
-// on a draft regardless of incoming tax_status. The stub leaves the amount
-// untouched (the real engine runs applyTax); tests that assert on
-// computed tax amounts use the real engine via integration coverage.
-func (s *stubTaxComputer) ComputeTaxForInvoice(_ context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
-	inv, ok := s.store.invoices[invoiceID]
-	if !ok || inv.TenantID != tenantID {
-		return domain.Invoice{}, errs.ErrNotFound
-	}
-	inv.TaxStatus = domain.InvoiceTaxOK
-	s.store.invoices[invoiceID] = inv
-	return inv, nil
-}
-
 // DeferTaxWork mirrors the real store: the pending lists skip the invoice
 // until next.
 func (m *memStore) DeferTaxWork(_ context.Context, _, id string, next time.Time) error {
@@ -1323,16 +1303,6 @@ func TestRetryPendingTaxCommit_EachInvoiceOnItsOwnInstant(t *testing.T) {
 		t.Fatalf("errors: %v", errs)
 	}
 	checkOwnInstants(t, committer.at, base)
-}
-
-// stuckDraft returns customerID's draft with tax pending and tax_error_code
-// set to code.
-func stuckDraft(id, customerID, code string) domain.Invoice {
-	return domain.Invoice{
-		ID: id, TenantID: "t1", CustomerID: customerID, Status: domain.InvoiceDraft,
-		TaxFacts:      domain.TaxFacts{TaxStatus: domain.InvoiceTaxPending, TaxErrorCode: code},
-		BillingReason: domain.BillingReasonManual, Currency: "USD", CreatedAt: time.Now().UTC(),
-	}
 }
 
 // TestServiceReads_SetBillingPeriodDisplay pins the Period row of every

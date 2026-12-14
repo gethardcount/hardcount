@@ -110,8 +110,7 @@ func TestTopup_DatabaseKeepsItsTaxOk(t *testing.T) {
 }
 
 // Only a top-up's payment issues it. The store's Finalize refuses it, with
-// op or without, and so does the tax retry, which would rewrite the tax its
-// payment charges.
+// op or without.
 func TestTopup_OnlyItsPaymentIssuesIt(t *testing.T) {
 	h := newTopupHarness(t, "Topup Not Finalized")
 	draft := h.topup(t)

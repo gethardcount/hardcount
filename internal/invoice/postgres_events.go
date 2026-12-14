@@ -9,6 +9,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/tax"
 )
 
 // The invoice store queues every invoice.* webhook event on the transaction
@@ -88,19 +89,19 @@ func requireTaxOK(inv domain.Invoice) error {
 // taxRefusalMessage is requireTaxOK's message for a tax error code.
 func taxRefusalMessage(code string) string {
 	const stays = " The invoice stays a draft; "
-	switch code {
-	case "provider_outage":
+	switch tax.ErrorCode(code) {
+	case tax.ErrCodeProviderOutage:
 		return "Tax could not be calculated: the tax provider could not be reached." + stays + "finalize again once it is back."
-	case "provider_auth":
+	case tax.ErrCodeProviderAuth:
 		return "Tax could not be calculated: the tax provider rejected the API key." + stays + "update the key in Settings, then finalize again."
-	case "provider_not_configured":
+	case tax.ErrCodeProviderNotConfigured:
 		return "Tax could not be calculated: Stripe is not connected in this mode." + stays + "connect Stripe, then finalize again."
-	case "customer_data_invalid":
+	case tax.ErrCodeCustomerDataInvalid:
 		return "Tax could not be calculated: the customer's address or tax ID is missing or invalid." + stays + "fix it, then finalize again."
-	case "jurisdiction_unsupported":
+	case tax.ErrCodeJurisdictionUnsupported:
 		return "Tax could not be calculated: the tax provider cannot tax the customer's region." + stays + "register for tax there, then finalize again."
 	default:
-		return "Tax could not be calculated, for a reason the tax provider did not give." + stays + "finalize again later."
+		return "Tax could not be calculated, for a reason Hardcount could not tell." + stays + "finalize again later. If it fails again, the invoice's notice shows the provider's answer."
 	}
 }
 

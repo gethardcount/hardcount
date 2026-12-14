@@ -18,7 +18,8 @@
  * - `edit_billing_profile`: fix the customer's billing address or tax
  *   ID.
  * - `retry_payment` and `charge_now`: `POST /v1/invoices/{id}/collect`.
- * - `wait_provider`: nothing to do; the provider is expected to answer.
+ * - `wait_provider`: the tax provider could not be reached; finalize
+ *   again once it is back.
  * - `rotate_api_key`: replace the Stripe key under Settings.
  * - `reconcile_payment`: open the payment in Stripe and refund or
  *   correct it there. Offered on `payment_anomaly`.

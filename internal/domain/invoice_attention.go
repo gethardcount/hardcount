@@ -36,8 +36,8 @@ const (
 	// AttentionReasonTaxCalculationFailed: Stripe Tax (or another
 	// provider) couldn't compute tax for this invoice. Underlying cause
 	// (jurisdiction unsupported, provider outage, auth, unknown) lives
-	// in Attention.Code. Severity = Warning while retries are pending,
-	// Critical once exhausted.
+	// in Attention.Code. Always Critical: nothing calculates the tax again
+	// until the operator finalizes.
 	AttentionReasonTaxCalculationFailed AttentionReason = "tax_calculation_failed"
 
 	// AttentionReasonTaxLocationRequired: customer's billing profile is

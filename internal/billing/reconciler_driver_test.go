@@ -62,13 +62,13 @@ func (f *fakePaymentReconciler) Run(ctx context.Context, b int) (int, []error) {
 	return f.sweep.run(ctx, b)
 }
 
-// TestScheduler_ReconcilerOrder is the load-bearing guard: the recovery sweeps
-// the server wires MUST run in this exact order (payment_unknown + tax before
-// auto-charge), or a freshly-finalized invoice's finalize-time auto-charge can
-// slip a tick. A silent slice reorder is a money-timing bug, so this asserts
-// exact order, not membership. It replays the scheduler.Set... calls of serve
-// (cmd/hardcount/main.go), so a sweep main stops wiring fails it too: without
-// SetTaxTransactionRetrier, no tax commit or reversal is ever retried.
+// TestScheduler_ReconcilerOrder checks the recovery sweeps the server wires,
+// in the order a tick runs them. payment_unknown must run first, so a charge
+// that in fact succeeded is marked paid before the auto-charge considers
+// charging again. The test replays serve's scheduler.Set... calls
+// (cmd/hardcount/main.go), so it also fails if main stops wiring a sweep:
+// without SetTaxTransactionRetrier, no failed tax commit or reversal is ever
+// retried.
 func TestScheduler_ReconcilerOrder(t *testing.T) {
 	order := []string{}
 	s := &Scheduler{}

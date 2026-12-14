@@ -18,9 +18,9 @@ type CreditExpirer interface {
 	ExpireCredits(ctx context.Context) (int, []error)
 }
 
-// TaxTransactionRetrier is the hook the scheduler drives the tax_commit and
-// tax_reversal sweeps through, which record an issued invoice's tax at
-// Stripe Tax and reverse a voided one's. Implemented by *invoice.Service.
+// TaxTransactionRetrier runs the tax_commit and tax_reversal sweeps: they
+// record an issued invoice's tax at Stripe Tax and reverse a voided one's.
+// Implemented by *invoice.Service.
 // Each returns (processed, per-row errors); one bad row doesn't stop the
 // batch.
 type TaxTransactionRetrier interface {

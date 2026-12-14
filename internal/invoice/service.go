@@ -351,7 +351,8 @@ func (s *Service) SetCreditReverser(r CreditReverser) {
 	s.creditReverser = r
 }
 
-// SetTaxComputer wires the tax Finalize works out for an operator's draft.
+// SetTaxComputer wires the tax calculation Finalize runs for an operator's
+// draft.
 // Production passes billing.Engine (api/wire.go). Unset, Finalize issues
 // such a draft with no tax.
 func (s *Service) SetTaxComputer(r TaxComputer) {

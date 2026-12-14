@@ -417,7 +417,7 @@ func TestProperty_Apportion_WithinOneCentOfExactShare(t *testing.T) {
 // line" — Sovos; the doc on distributeLargestRemainder cites it).
 //
 // It is here for reproducibility, not for a cent. Finalizing a draft again
-// recomputes tax from the STORED lines, so a tie-break that changed would
+// calculates tax from the stored lines, so a tie-break that changed would
 // move a cent between lines on a recalculation of an unchanged invoice.
 func TestApportion_TiesGoToTheLowestIndex(t *testing.T) {
 	// Three identical shares of 1/3 each, one cent of residual: line 0 takes it.

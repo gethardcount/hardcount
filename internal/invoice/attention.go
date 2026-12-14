@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/tax"
 )
 
 // attentionContext carries the facts the classifier needs that are not on
@@ -392,8 +393,8 @@ func classifyTaxAttention(inv domain.Invoice, atc attentionContext) *domain.Atte
 		att.ProviderResponse = inv.TaxPendingReason
 	}
 
-	switch errorCode {
-	case "customer_data_invalid":
+	switch tax.ErrorCode(errorCode) {
+	case tax.ErrCodeCustomerDataInvalid:
 		att.Reason = domain.AttentionReasonTaxLocationRequired
 		att.Message = "Tax can't be calculated because the customer's address or tax ID is missing or invalid, so fix it, then finalize."
 		att.Param = "customer.address.postal_code"
@@ -401,32 +402,32 @@ func classifyTaxAttention(inv domain.Invoice, atc attentionContext) *domain.Atte
 		att.Actions = []domain.AttentionActionItem{
 			{Code: domain.AttentionActionEditBillingProfile, Label: "Edit billing profile"},
 		}
-	case "jurisdiction_unsupported":
+	case tax.ErrCodeJurisdictionUnsupported:
 		att.Reason = domain.AttentionReasonTaxCalculationFailed
 		att.Message = "The tax provider can't calculate tax for this customer's region, so register for tax there with the provider, then finalize."
 		att.DocURL = docURL("tax-jurisdiction-unsupported")
 		att.Actions = []domain.AttentionActionItem{
 			{Code: domain.AttentionActionReviewRegistration, Label: "Review tax registration"},
 		}
-	case "provider_outage":
+	case tax.ErrCodeProviderOutage:
 		att.Reason = domain.AttentionReasonTaxCalculationFailed
 		att.Message = "The tax provider couldn't be reached, so finalize again once it's back."
 		att.DocURL = docURL("tax-provider-outage")
 		att.Actions = []domain.AttentionActionItem{
 			{Code: domain.AttentionActionWaitProvider, Label: "Check provider status"},
 		}
-	case "provider_auth":
+	case tax.ErrCodeProviderAuth:
 		att.Reason = domain.AttentionReasonTaxCalculationFailed
 		att.Message = "The tax provider rejected the API key, so update the key in Settings, then finalize."
 		att.DocURL = docURL("tax-provider-auth")
 		att.Actions = []domain.AttentionActionItem{
 			{Code: domain.AttentionActionRotateAPIKey, Label: "Rotate API key"},
 		}
-	case "provider_not_configured":
+	case tax.ErrCodeProviderNotConfigured:
 		att.Reason = domain.AttentionReasonTaxCalculationFailed
 		att.DocURL = docURL("tax-provider-not-configured")
-		// The code stays until the tax is calculated again, so the notice
-		// reads whether Stripe is connected now, not when the tax failed.
+		// Pick the message by whether Stripe is connected now: the code
+		// stays until the tax is calculated again, after Stripe is connected.
 		if atc.StripeConnected {
 			att.Message = "Stripe is connected now, so finalize to calculate tax."
 		} else {

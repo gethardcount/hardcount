@@ -1168,12 +1168,13 @@ func (s *PostgresStore) markPaidReportingTransition(ctx context.Context, tenantI
 		))
 	}
 	if domain.InvoiceTaxStatus(taxStatus) != domain.InvoiceTaxOK {
-		// Pending: the tax could not be calculated, so the total lacks it
-		// and would be paid at $0 tax. The operator finalizes the invoice
-		// once its tax can be calculated. (A tax-exempt customer or region
-		// is tax_status 'ok' with no tax, not a separate status.)
+		// Refuses an invoice whose tax was never calculated: its total lacks
+		// the tax, so it would be paid at $0 tax. Finalize refuses a draft
+		// whose tax is pending, so only a row changed by hand reaches this.
+		// (A tax-exempt customer or region is tax_status 'ok' with no tax,
+		// not a separate status.)
 		return domain.Invoice{}, false, errs.InvalidState(fmt.Sprintf(
-			"cannot mark invoice paid with tax_status=%q: finalize it once its tax can be calculated",
+			"cannot mark invoice paid with tax_status=%q: its tax was never calculated",
 			taxStatus,
 		))
 	}

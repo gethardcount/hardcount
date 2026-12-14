@@ -79,9 +79,9 @@ With tax-inclusive pricing, a finalize that works the tax out again keeps the to
 - A refresh that failed left the draft waiting for tax, with the lowered amounts.
 - On a draft whose tax had been retried before, a refresh at a new rate lowered the total with a discount (`discount_cents`) of about the old tax.
 
-Later versions tax the line prices. They do not restore a lowered draft: a retry taxes what the lines charge, and they already charge the lowered amounts. From v0.10.0, a retry also drops the draft's `discount_cents`. Its total then rises by that amount, to the sum of the lowered lines, and is still short.
+Later versions tax the line prices. They do not restore a lowered draft: calculating its tax again taxes what the lines charge, and they already charge the lowered amounts. From v0.10.0, that also drops the draft's `discount_cents`. Its total then rises by that amount, to the sum of the lowered lines, and is still short.
 
-**Check.** Run this before you upgrade, in `psql` as the database owner ([why the first line](runbook/index.md#before-you-start)). After the upgrade, a retry changes the lines and the discount it looks for, and from migration 00299 a subscription's draft that waited for tax is untaxed. So if you upgraded already, it still finds each invoice that neither has touched since.
+**Check.** Run this before you upgrade, in `psql` as the database owner ([why the first line](runbook/index.md#before-you-start)). After the upgrade, calculating the tax again changes the lines and the discount it looks for, and from migration 00299 a subscription's draft that waited for tax is untaxed. So if you upgraded already, it still finds each invoice that neither has touched since.
 
 ```sql
 SET app.bypass_rls = 'on';
@@ -224,12 +224,12 @@ Hardcount counts every tax calculation that fails on the metric `hardcount_tax_o
 | `credentials_unreadable` | Hardcount could not read the stored Stripe keys for that mode, for example a database error or a key it cannot decrypt |
 | `api_error` | Stripe Tax returned an error |
 
-Each one also logs a WARN line, `stripe tax failed, deferring invoice for retry`, with the reason. Alert on the metric, not the log.
+Each one also logs a WARN line, `stripe tax failed, deferring invoice for retry`, with the reason. Nothing retries it: the invoice waits until it is finalized again. Alert on the metric, not the log.
 
 | Pattern | Likely cause | What to do |
 |---|---|---|
 | One account, again and again | That account's Stripe Tax setup is incomplete, or its customers have no country | Contact the account owner |
-| Many accounts at the same time | A Stripe outage. Check [status.stripe.com](https://status.stripe.com). | Make sure the waiting invoices clear once Stripe is back |
+| Many accounts at the same time | A Stripe outage. Check [status.stripe.com](https://status.stripe.com). | Once Stripe is back, ask each affected account to finalize its waiting drafts |
 | One account, starting suddenly | Its Stripe API key was changed or revoked | Ask the account owner to update the keys |
 
 Each invoice stores its provider and its Stripe Tax IDs (`tax_provider`, `tax_calculation_id`, `tax_transaction_id`), so you can match it to Stripe's tax reports without reading logs.
