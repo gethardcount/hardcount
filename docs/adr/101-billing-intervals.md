@@ -1,7 +1,7 @@
 # ADR-101: Billing intervals — write-time item lifetimes replace read-time log interpretation
 
 Date: 2026-07-27
-Status: Accepted (owner decision; phased — see Rollout; amended 2026-11-29; amended 2026-11-30: intervals are kept per subscription, see the [amendment](#amendment-2026-11-30-intervals-are-kept-per-subscription))
+Status: Accepted (owner decision; phased — see Rollout; amended 2026-11-29; amended 2026-11-30: intervals are kept per subscription, see the [amendment](#amendment-2026-11-30-intervals-are-kept-per-subscription); amended 2026-12-14: the first row starts when the plan starts, see the [amendment](#amendment-2026-12-14-the-first-row-starts-when-the-plan-starts))
 
 ## Summary
 
@@ -248,3 +248,18 @@ release moved an item to another plan: its rows stay, one after the other.
 An item that release added became a subscription of its own, which bills its
 part. A row of an item it removed that overlapped the rows the subscription
 kept was deleted, and nothing bills that part of the period.
+
+## Amendment 2026-12-14: the first row starts when the plan starts
+
+The create opens a subscription's first row at its `started_at`, not at its
+first period's start, 00:00 that day ([ADR-012, amendment
+2026-12-14](012-day-grade-calendar-billing.md#amendment-2026-12-14-a-plan-bills-usage-from-the-instant-it-starts)).
+A subscription stored with no `started_at`, or one before its period, opens
+at the period start, as before. The row is the plan's stretch, and usage is
+billed over the stretches, so the plan bills usage from when it started.
+
+Migration 00311 moves the first rows an earlier release wrote from 00:00
+to `started_at` where another subscription of the customer stopped billing
+after the row's start and by `started_at`. It keeps the old start in
+`billing_intervals.starts_at_before_00311`, which its Down puts back. A row
+that ended before `started_at` is left empty, at its end.

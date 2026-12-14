@@ -39,9 +39,6 @@ func newJoinRig(t *testing.T, name string) *joinRig {
 // soon is an instant after every write so far, inside the open period.
 func (j *joinRig) soon() time.Time { return time.Now().UTC().Add(time.Minute) }
 
-// before is an instant in the open period p0 before every write so far.
-func (j *joinRig) before(p0 time.Time) time.Time { return p0.Add(time.Second) }
-
 // earlierChange moves the subscription to newPlanID now, as an earlier
 // release's change at once did. On the same plan it only splits the
 // subscription's billing interval.
@@ -138,7 +135,7 @@ func TestE2E_PlanPrices_SubscribeAgainIsANewJoin(t *testing.T) {
 	plan, ids := j.plan("pro", perUnit(calls, "10", nil))
 	cust := j.customer("pp-again-edit")
 	first, p0, _ := j.subscribe(time.Time{}, cust, plan)
-	j.ingest(time.Time{}, "pp-again-edit", "calls", 10, j.before(p0), nil)
+	j.ingest(time.Time{}, "pp-again-edit", "calls", 10, recent(j.started(first)), nil)
 	j.must(time.Time{}, http.MethodDelete, "/v1/customers/"+cust+"/plan", nil, http.StatusOK)
 	if got := j.usageOn(first, "subscription_cancel"); got != 100 {
 		t.Errorf("canceled subscription: cancel usage %dc, want 100c (the old price) [%+v]", got, j.invoices(first))
@@ -175,7 +172,7 @@ func TestE2E_PlanPrices_SwapOntoAPlanAfterAChange(t *testing.T) {
 	onSub, p0, p1 := j.subscribe(time.Time{}, on, planB) // plan B is used
 	mover := j.customer("pp-swap-mover")
 	moverSub, _, _ := j.subscribe(time.Time{}, mover, planA)
-	j.ingest(time.Time{}, "pp-swap-mover", "calls", 10, j.before(p0), nil)
+	j.ingest(time.Time{}, "pp-swap-mover", "calls", 10, recent(j.started(moverSub)), nil)
 
 	j.editTo(planB, callsB, "5", "next_period")
 	tokensB := flowStr(j.must(time.Time{}, http.MethodPost, "/v1/plans/"+planB+"/prices", perUnit(tokens, "2", nil), http.StatusCreated), "id")
@@ -210,7 +207,7 @@ func TestE2E_PlanPrices_PlanOffAndBackKeepsTheFirstPin(t *testing.T) {
 	callsA := aIDs[0]
 	cust := j.customer("pp-off-back")
 	subID, p0, p1 := j.subscribe(time.Time{}, cust, planA)
-	j.ingest(time.Time{}, "pp-off-back", "calls", 10, j.before(p0), nil)
+	j.ingest(time.Time{}, "pp-off-back", "calls", 10, recent(j.started(subID)), nil)
 
 	j.earlierChange(subID, planB)
 	j.editTo(planA, callsA, "5", "next_period")
@@ -237,8 +234,7 @@ func TestE2E_PlanPrices_SplitOnOnePlanIsOneWindow(t *testing.T) {
 	callsA, otherA := aIDs[0], aIDs[1]
 	cust := j.customer("pp-one-window")
 	subID, p0, p1 := j.subscribe(time.Time{}, cust, planA)
-	first := j.before(p0)
-	j.ingest(time.Time{}, "pp-one-window", "calls", 10, first, nil)
+	j.ingest(time.Time{}, "pp-one-window", "calls", 10, recent(j.started(subID)), nil)
 
 	j.earlierChange(subID, planA)
 	j.editTo(planA, otherA, "5", "next_period")
@@ -256,7 +252,7 @@ func TestE2E_PlanPrices_SplitOnOnePlanIsOneWindow(t *testing.T) {
 
 // lateJoiner is the shared start of the stories below: a subscriber on the
 // plan from before a price edit (early), and one that subscribes after it the
-// same day (late), each with usage at the start of their first period.
+// same day (late), each with usage after the late one started.
 type lateJoiner struct {
 	j                 *joinRig
 	plan, price       string
@@ -281,7 +277,7 @@ func newLateJoiner(t *testing.T, name string) *lateJoiner {
 	if !lateP0.Equal(l.p0) {
 		t.Fatalf("late subscriber's first period starts %v, want %v (the same day)", lateP0, l.p0)
 	}
-	first := j.before(l.p0)
+	first := recent(j.started(l.lateSub))
 	j.ingest(time.Time{}, "pp-late-early", "calls", 10, first, nil)
 	j.ingest(time.Time{}, "pp-late-late", "calls", 10, first, nil)
 	return l

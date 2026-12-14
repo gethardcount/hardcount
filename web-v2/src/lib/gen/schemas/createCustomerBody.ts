@@ -50,8 +50,9 @@ export type CreateCustomerBody = {
      * is the default plan of the mode (the plan with
      * `default_for_new_customers`), and no plan when the mode
      * has none. A plan of another mode or account is not
-     * found. The plan's first period runs from 00:00 today, in
-     * the account's time zone, to the 1st of next month.
+     * found. The plan bills usage from now. Its first period
+     * runs from 00:00 today, in the account's time zone, to
+     * the 1st of next month.
      * @nullable
      */
   plan_id?: string | null;

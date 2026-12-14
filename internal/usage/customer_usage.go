@@ -196,11 +196,13 @@ type CustomerUsageBucket struct {
 //     validated for partial bounds, ordering, 1-year cap).
 //  4. The subscriptions through billing's rater:
 //     - with no window, the active one's current period as its close
-//     would bill it now (windows, floors);
+//     would bill it now (its windows);
 //     - with an explicit window, an estimate of every subscription whose
 //     plan covered part of it, an ended one included, each at its
-//     latest period's prices. RateWindow's floors split a day between an
-//     ended subscription and the next, so no event is rated twice.
+//     latest period's prices. A subscription's windows start where its
+//     plan started, at or after the end of the one before, so no event
+//     is rated twice; except in time an earlier release left on two
+//     subscriptions, whose rows migration 00311 keeps.
 //  5. Per-currency totals roll-up, warnings collection, subscription
 //     summaries, and each meter's daily buckets over the period.
 func (s *CustomerUsageService) Get(ctx context.Context, tenantID, customerID string, period CustomerUsagePeriod) (CustomerUsageResult, error) {

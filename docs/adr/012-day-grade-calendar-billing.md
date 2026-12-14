@@ -1,7 +1,7 @@
 # ADR-012: Day-Grade Calendar Billing & Period Boundary Snapping
 
 **Date:** 2026-05-01
-**Status:** Accepted (amended 2026-07-26, 2026-10-22, 2026-11-29, 2026-11-30, and again 2026-11-30: a subscription holds one plan; amended 2026-12-06: no base fee to prorate; amended 2026-12-06: no anniversary billing; amended 2026-12-07: a customer has one plan; amended 2026-12-08: a floor counts the meters the other subscription billed; amended 2026-12-09: until it stopped billing them)
+**Status:** Accepted (amended 2026-07-26, 2026-10-22, 2026-11-29, 2026-11-30, and again 2026-11-30: a subscription holds one plan; amended 2026-12-06: no base fee to prorate; amended 2026-12-06: no anniversary billing; amended 2026-12-07: a customer has one plan; amended 2026-12-08: a floor counts the meters the other subscription billed; amended 2026-12-09: until it stopped billing them; amended 2026-12-14: a plan bills usage from the instant it starts, and the floors are gone)
 
 ## Status
 Accepted
@@ -11,7 +11,7 @@ Accepted
 
 ## Summary
 
-Billing period boundaries snap to midnight in the tenant timezone, so a subscription started at any time of day is billed for that whole day. Proration counts whole days and rounds hour counts, so a daylight-saving shift cannot add or lose a day. Amended 2026-07-26: an item added on the period's first day (in that timezone) is billed for the full period. Mid-period change proration also uses a whole-day ratio ([ADR-042](042-tax-rate-decimal-precision.md)), and the timezone is the org billing timezone ([ADR-077](077-org-level-billing-timezone.md)). Amended 2026-10-22: the snap applies to base fees; a usage window starts no earlier than the trial end or another subscription's end on the meter. Amended 2026-12-08: that end counts only for the meters the other subscription billed. Status: active, amended.
+Billing period boundaries snap to midnight in the tenant timezone, so a subscription started at any time of day is billed for that whole day. Proration counts whole days and rounds hour counts, so a daylight-saving shift cannot add or lose a day. Amended 2026-07-26: an item added on the period's first day (in that timezone) is billed for the full period. Mid-period change proration also uses a whole-day ratio ([ADR-042](042-tax-rate-decimal-precision.md)), and the timezone is the org billing timezone ([ADR-077](077-org-level-billing-timezone.md)). Amended 2026-10-22: the snap applies to base fees; a usage window starts no earlier than the trial end or another subscription's end on the meter. Amended 2026-12-08: that end counts only for the meters the other subscription billed. Amended 2026-12-14: a plan bills usage from the instant it starts, not from midnight; its first period still runs from midnight, and the floors are gone. Status: active, amended.
 
 ## Context
 
@@ -413,3 +413,44 @@ its end, so the new one's window opens at the end. When the removal is
 before the new subscription's window, the new one bills the meter from
 midnight. With no `from_now` version, the floor is as in the amendment of
 2026-12-08.
+
+## Amendment 2026-12-14: a plan bills usage from the instant it starts
+
+A subscription's first billing interval now starts at its `started_at`, not
+at its first period's start, 00:00 that day (`intervalOpen`). Its first
+period still runs from 00:00 to the 1st: the dashboard, the invoice and its
+PDF show that period. The usage window of each meter is a stretch of the
+plan, so it starts when the plan started.
+
+Usage from before a plan started is billed by the plan the customer had
+then, up to its end, or by no one. Ingest answers it
+`outside_subscription`, and a held row released into that time counts as
+`outside_open_period`. To charge for it, bill it with a one-off invoice.
+
+Why: the floors existed only because a first period's row started at
+midnight, before the plan did. With the row at the start, no window of a
+subscription reaches back over another subscription's time: #2085 refuses
+a start before the end of the customer's earlier record
+(`refuseStartBeforeEndTx`), and the windows rest on that check. So floor 3
+of the amendment of 2026-10-22, with the amendments of 2026-12-08 and
+2026-12-09, is removed: `usageFloors`, `CoverageEnds`, `MeterEnds` and the
+explicit window's reach-then-cut (ADR-130, amendment 2026-12-14). Floor 1 is
+the row's start. The residual edges of those amendments no longer arise:
+there is no floor to read a plan's meters or a timezone for.
+
+A canceled subscription created again the same day no longer bills the
+usage between the cancel and the new start. Before, the new one billed the
+meters the old plan did not price from 00:00, and the others from the
+cancel.
+
+Rows an earlier release wrote keep their start, 00:00 of the first day,
+except where another subscription of the customer stopped billing after
+that start and by the new one's start: migration 00311 moves those to
+`started_at`, and refuses an active one whose time not yet invoiced another
+subscription billed ([the upgrade](../upgrades.md#migration-00311-usage-counts-from-the-plans-start)).
+A row from 00:00 that is kept bills from 00:00, as before, and the close
+began to bill there (`BilledFrom`). Rows of time an earlier release put on
+two subscriptions at once are kept too. Such time not invoiced yet stops
+the upgrade; over invoiced time, the usage and margin views of a chosen
+window count it under both subscriptions, where the floor counted it under
+one. No invoice changes.

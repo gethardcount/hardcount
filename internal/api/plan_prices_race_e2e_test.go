@@ -205,7 +205,7 @@ func TestE2E_PlanPrices_PriceWriteAgainstFirstSubscription(t *testing.T) {
 			t.Fatalf("subscribe: %d %s", s.code, s.raw)
 		}
 		subID, p0, p1 := r.activeSub(cust)
-		r.ingest(time.Time{}, "pp-c3w", "calls", 10, recent(p0), nil)
+		r.ingest(time.Time{}, "pp-c3w", "calls", 10, recent(r.started(subID)), nil)
 		r.run(p1.Add(time.Hour))
 		wantUsage(t, "first period", r.cycle(subID, p0), map[string]int64{ids[0]: 50})
 	})
@@ -236,8 +236,8 @@ func TestE2E_PlanPrices_PriceWriteAgainstFirstSubscription(t *testing.T) {
 		if e.code != http.StatusOK || flowStr(e.body, "effective") != "next_period" {
 			t.Fatalf("edit: %d %s, want 200 effective next_period", e.code, e.raw)
 		}
-		subID, p0, p1 := r.activeSub(cust)
-		r.ingest(time.Time{}, "pp-c3s", "calls", 10, recent(p0), nil)
+		subID, _, p1 := r.activeSub(cust)
+		r.ingest(time.Time{}, "pp-c3s", "calls", 10, recent(r.started(subID)), nil)
 		r.run(p1.Add(time.Hour))
 		var usage int64
 		for _, i := range r.invoices(subID) {

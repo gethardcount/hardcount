@@ -820,7 +820,7 @@ Hardcount customer yet, both of its events are held:
 | `after_close` | Of `accepted`, events whose time was already invoiced, such as a replay after the invoice was built. To charge them, see [late usage](../concepts/usage-events.md#late-usage). A resent event counted in `deduplicated` is never counted here. |
 | `no_price` | Of `accepted`, events no price of the customer's plan takes: usually a model the plan has no price for. To bill later calls, add a price for the model: from each subscriber's next billing period, or from now with `effective: from_now`. |
 | `not_on_plan` | Of `accepted`, events in a billing period not invoiced yet, of a meter the customer's plan has no price for. |
-| `outside_subscription` | Of `accepted`, events whose time no subscription of the customer bills. For example, there is none yet, or the call was before the day it started, or after it ended. |
+| `outside_subscription` | Of `accepted`, events whose time no subscription of the customer bills. For example, there is none yet, or the call was before the plan started, or after it ended. |
 | `errors` | Rows Hardcount refused and did not keep: a call with no `user` or no `id`, or a record that is not valid. |
 
 The four counts `after_close`, `no_price`, `not_on_plan` and
@@ -830,8 +830,9 @@ They are not a promise:
 - An event in none of them is not promised to be billed.
 - Hardcount does not check the time after a period's end, while its
   invoice is not built yet.
-- A later change, such as a new subscription or an added price, can change
-  the outcome either way.
+- A later change, such as an added price, can change the outcome either
+  way. A plan that starts later does not: it bills no usage from before it
+  started.
 - One delivery reads the customer's subscriptions once. A subscription
   change saved during that delivery can make a count wrong.
 

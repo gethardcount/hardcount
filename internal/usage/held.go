@@ -340,9 +340,9 @@ func (s *Service) releasePeriod(ctx context.Context, tenantID string, in Release
 //   - NotOnPlan (NotOnPlan): the time falls in an open period, but its
 //     plan does not price the meter.
 //   - OutsideOpenPeriod (Outside, AfterClose): everything else, including a
-//     time in a period whose invoice is already built (Hardcount never re-opens
-//     a built invoice, ADR-120), and after the end of a subscription that
-//     ends there.
+//     time before the plan started, a time in a period whose invoice is
+//     already built (Hardcount never re-opens a built invoice, ADR-120), and
+//     after the end of a subscription that ends there.
 func countReleased(out *ReleaseResult, rows []ReleasedUsage, period *OpenPeriod) {
 	for _, row := range rows {
 		c, _ := classify(row.At, row.MeterID, row.Labels, period)

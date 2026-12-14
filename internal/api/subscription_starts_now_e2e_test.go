@@ -200,9 +200,9 @@ func checkStartsNowGolden(t *testing.T, name string, got []byte) {
 
 // TestSetPlan_StartsNowByDefault: a plan given to a customer with none is
 // active at once. Its request opens one billing interval on the
-// subscription's plan from the first period's start and bills nothing; the
+// subscription's plan from the instant it started and bills nothing; the
 // subscription is byte-equal to the golden file. Set on Apr 10, its first
-// period is a short one to May 1.
+// period is a short one from 00:00 to May 1.
 func TestSetPlan_StartsNowByDefault(t *testing.T) {
 	r := newLagRigBare(t, 0)
 	r.must(http.MethodPost, "/v1/customers/"+r.custID+"/plan", startsNowAt, map[string]any{"plan_id": r.planA}, http.StatusOK)
@@ -214,14 +214,14 @@ func TestSetPlan_StartsNowByDefault(t *testing.T) {
 	if subs, invs := r.customerCounts(); subs != 1 || invs != 0 {
 		t.Fatalf("after one plan set: %d subscriptions and %d invoices, want 1 and 0", subs, invs)
 	}
-	periodStart := flowStr(out, "current_billing_period_start")
+	startedAt := flowStr(out, "started_at")
 	all := flowCount(t, r.db, `SELECT count(*) FROM billing_intervals WHERE subscription_id = $1`, subID)
 	open := flowCount(t, r.db, `SELECT count(*) FROM billing_intervals bi
 		JOIN subscriptions s ON s.id = bi.subscription_id
 		WHERE bi.subscription_id = $1 AND bi.starts_at = $2 AND bi.ends_at IS NULL
-		AND bi.plan_id = s.plan_id`, subID, periodStart)
-	if all != 1 || open != 1 {
-		t.Fatalf("billing intervals: %d, of which %d open from %s on the subscription's plan; want 1, open from the period start", all, open, periodStart)
+		AND bi.plan_id = s.plan_id`, subID, startedAt)
+	if all != 1 || open != 1 || startedAt == flowStr(out, "current_billing_period_start") {
+		t.Fatalf("billing intervals: %d, of which %d open from %s on the subscription's plan; want 1, open from its start, after 00:00", all, open, startedAt)
 	}
 	checkStartsNowGolden(t, "calendar", r.startsNowSnapshot(subID))
 }

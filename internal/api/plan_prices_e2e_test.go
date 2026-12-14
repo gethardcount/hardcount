@@ -31,9 +31,10 @@ import (
 // clock when it is saved (clock_timestamp()), so the rig works in real time:
 // a subscription starts now, its first period P0 started at midnight UTC
 // today, and a price written during the test is written inside P0. The
-// period closes are run at later instants (the server's fake clock and the
-// request's bound instant), as the scheduler would run them at the end of
-// each period.
+// subscription bills usage from its start, not from midnight (ADR-012), so
+// the tests send their P0 usage after it (recent). The period closes are run
+// at later instants (the server's fake clock and the request's bound
+// instant), as the scheduler would run them at the end of each period.
 
 type ppRig struct {
 	t        *testing.T
@@ -165,6 +166,13 @@ func (r *ppRig) activeSub(customerID string) (string, time.Time, time.Time) {
 	start := ppTime(r.t, flowStr(out, "current_billing_period_start"))
 	end := ppTime(r.t, flowStr(out, "current_billing_period_end"))
 	return flowStr(out, "id"), start, end
+}
+
+// started is the instant the subscription's plan started, where its usage
+// windows start.
+func (r *ppRig) started(subID string) time.Time {
+	r.t.Helper()
+	return ppTime(r.t, flowStr(r.must(time.Time{}, http.MethodGet, "/v1/subscriptions/"+subID, nil, http.StatusOK), "started_at"))
 }
 
 func ppTime(t *testing.T, s string) time.Time {
@@ -321,14 +329,9 @@ func monthAfter(p time.Time) time.Time {
 	return domain.NextBillingPeriodEnd(p, time.UTC)
 }
 
-// recent is an instant between start and now, for usage in the open period.
-func recent(start time.Time) time.Time {
-	now := time.Now().UTC()
-	if !now.After(start.Add(2 * time.Second)) {
-		return start.Add(time.Second)
-	}
-	return midpoint(start, now)
-}
+// recent is an instant halfway between start, the instant a subscription
+// started, and now: in its first window, and before every later write.
+func recent(start time.Time) time.Time { return midpoint(start, time.Now().UTC()) }
 
 // TestE2E_PlanPrices_TwoPlansPriceOneMeterDifferently is pricing shape 3 of
 // the design (§4.17): Pro and Enterprise price the same token events at
@@ -348,7 +351,7 @@ func TestE2E_PlanPrices_TwoPlansPriceOneMeterDifferently(t *testing.T) {
 	custA, custB := r.customer("pp-a"), r.customer("pp-b")
 	subA, p0, p1 := r.subscribe(time.Time{}, custA, pro)
 	subB, _, _ := r.subscribe(time.Time{}, custB, ent)
-	at := recent(p0)
+	at := recent(r.started(subB))
 	for _, ext := range []string{"pp-a", "pp-b"} {
 		r.ingest(time.Time{}, ext, "tokens", 100, at, map[string]string{"model": "a"})
 		r.ingest(time.Time{}, ext, "tokens", 10, at, map[string]string{"model": "b"})
@@ -373,7 +376,7 @@ func TestE2E_PlanPrices_MostSpecificWins(t *testing.T) {
 		perUnit(tokens, "5", map[string]string{"model": "a", "token_type": "input"}))
 	cust := r.customer("pp-ms")
 	sub, p0, p1 := r.subscribe(time.Time{}, cust, plan)
-	at := recent(p0)
+	at := recent(r.started(sub))
 	r.ingest(time.Time{}, "pp-ms", "tokens", 10, at, map[string]string{"model": "a", "token_type": "input"})
 	r.ingest(time.Time{}, "pp-ms", "tokens", 10, at, map[string]string{"model": "a", "token_type": "output"})
 	r.ingest(time.Time{}, "pp-ms", "tokens", 10, at, map[string]string{"model": "b"})
@@ -498,7 +501,7 @@ func TestE2E_PlanPrices_NeverUsedPlanAppliesAtOnce(t *testing.T) {
 
 	cust := r.customer("pp-nu")
 	sub, p0, p1 := r.subscribe(time.Time{}, cust, plan)
-	r.ingest(time.Time{}, "pp-nu", "calls", 10, recent(p0), nil)
+	r.ingest(time.Time{}, "pp-nu", "calls", 10, recent(r.started(sub)), nil)
 	r.run(p1.Add(time.Hour))
 	wantUsage(t, "first period", r.cycle(sub, p0), map[string]int64{ids[0]: 60})
 }
@@ -570,8 +573,9 @@ func TestE2E_PlanPrices_NeverUsedAgainForgetsVersionsWrittenWhileUsed(t *testing
 	}
 
 	newSub, p0, p1 := r.subscribe(time.Time{}, r.customer("pp-new-on-pending"), plan)
-	r.ingest(time.Time{}, "pp-new-on-pending", "tokens", 10, recent(p0), map[string]string{"model": "a", "token_type": "input"})
-	r.ingest(time.Time{}, "pp-new-on-pending", "calls", 10, recent(p0), nil)
+	at := recent(r.started(newSub))
+	r.ingest(time.Time{}, "pp-new-on-pending", "tokens", 10, at, map[string]string{"model": "a", "token_type": "input"})
+	r.ingest(time.Time{}, "pp-new-on-pending", "calls", 10, at, nil)
 	r.run(p1.Add(time.Hour))
 	wantUsage(t, "the added price and the edited rate", r.cycle(newSub, p0), map[string]int64{added: 90, edited: 30})
 }
@@ -591,7 +595,7 @@ func TestE2E_PlanPrices_UsedPlanAppliesNextPeriod(t *testing.T) {
 	cust := r.customer("pp-used")
 	sub, p0, p1 := r.subscribe(time.Time{}, cust, plan)
 	p2 := monthAfter(p1)
-	r.ingest(time.Time{}, "pp-used", "tokens", 10, recent(p0), map[string]string{"model": "a"})
+	r.ingest(time.Time{}, "pp-used", "tokens", 10, recent(r.started(sub)), map[string]string{"model": "a"})
 
 	edit := r.must(time.Time{}, http.MethodPatch, "/v1/plans/"+plan+"/prices/"+catchAll, map[string]any{"unit_amount_cents": "2"}, http.StatusOK)
 	if flowStr(edit, "effective") != "next_period" {
@@ -648,8 +652,11 @@ func TestE2E_PlanPrices_FromNowCountsInTheOpenPeriod(t *testing.T) {
 	plan, ids := r.plan("pro", perUnit(tokens, "1", nil), perUnit(tokens, "2", map[string]string{"model": "b"}))
 	catchAll, modelB := ids[0], ids[1]
 	cust := r.customer("pp-from-now")
-	sub, p0, p1 := r.subscribe(time.Time{}, cust, plan)
-	r.ingest(time.Time{}, "pp-from-now", "tokens", 2000, recent(p0), nil)
+	// Bob joined two seconds ago, so his first tokens are a second before
+	// the writes, on the database's clock too. The plan was never used
+	// then: its prices hold from the beginning of time.
+	sub, p0, p1 := r.subscribe(time.Now().UTC().Add(-2*time.Second), cust, plan)
+	r.ingest(time.Time{}, "pp-from-now", "tokens", 2000, recent(r.started(sub)), nil)
 
 	edit := r.must(time.Time{}, http.MethodPatch, "/v1/plans/"+plan+"/prices/"+catchAll, map[string]any{"unit_amount_cents": "3", "effective": "from_now"}, http.StatusOK)
 	removed := r.must(time.Time{}, http.MethodDelete, "/v1/plans/"+plan+"/prices/"+modelB+"?effective=from_now", nil, http.StatusOK)
@@ -734,7 +741,7 @@ func TestE2E_PlanPrices_SwapPricesEachWindowByItsPlan(t *testing.T) {
 	cust := r.customer("pp-swap")
 	sub, p0, p1 := r.subscribe(time.Time{}, cust, planA)
 	swapAt := time.Now().UTC()
-	r.ingest(swapAt, "pp-swap", "calls", 10, recent(p0), nil)
+	r.ingest(swapAt, "pp-swap", "calls", 10, recent(r.started(sub)), nil)
 	testutil.EarlierReleasePlanChange(t, postgres.WithLivemode(context.Background(), false), r.db, r.tenantID,
 		sub, swapAt.Add(time.Second), planB)
 	after := swapAt.Add(time.Minute)

@@ -64,7 +64,7 @@ row and links the migration's section on this page. When one stops:
 Then go on one of two ways:
 
 1. **Fix the named rows by hand** with the statement the refusal's section
-   gives, as the database owner, and start this release again. The section
+   gives, where it gives one, as the database owner, and start this release again. The section
    says what the statement changes for the customer.
 2. **Restore the backup** taken before the upgrade, start the previous
    release, do the steps the section gives, and upgrade again.
@@ -163,6 +163,156 @@ it changed nothing, and the migrations before it stay applied: the database
 is at migration 00307, v0.14.0's own. Start v0.14.0 again on it, do the
 steps above for each subscription the error names, and upgrade again. There
 is no backup to restore.
+
+### Migration 00311: usage counts from the plan's start
+
+A plan bills usage from the instant it starts, not from 00:00 that day.
+Usage stamped before a customer's plan started is billed by the plan they
+had then, or by no one. Its answer says `outside_subscription`, and a held
+call released into the customer counts under `outside_open_period`. To
+charge for it, take it from the customer's credit
+(`POST /v1/credits/adjust`) or put it on an invoice you make. The first
+period shown and printed still runs from 00:00 to the 1st.
+
+On v0.14.0, a plan started during the day billed that day's usage from
+00:00, except for a meter that another plan of the customer billed earlier
+that day: that meter it billed from where the other plan stopped.
+
+**What the upgrade changes.** A plan in its first period that started on
+the day another plan of the customer ended, at or before its start (a move,
+or an end and a new plan the same day), bills its usage from its start. On
+v0.14.0 its first invoice also billed:
+
+- the usage between the other plan's end and its start;
+- the usage before the other plan's end, of a meter the other plan did not
+  bill.
+
+Neither is billed after the upgrade. A plan in its first period with no
+other plan ended that day still bills that day from 00:00, until its first
+invoice. Ended plans and plans past their first period with the same shape
+change too, and no invoice changes: the usage and margin views over that
+day count their usage from their start. Time an earlier release put on two
+plans at once is not changed: over invoiced time, those views count it
+under both plans, where v0.14.0 counted it under one.
+
+**Before you upgrade, run the query below,** on v0.14.0 and as the database
+owner. It lists each plan that bills less, and by meter, the usage it bills
+on v0.14.0 and not after the upgrade:
+
+```sql
+SET app.bypass_rls = 'on';
+WITH moved AS (
+  SELECT s.tenant_id, s.livemode, s.id, s.customer_id, s.started_at, f.plan_id,
+         f.starts_at AS row_start,
+         (SELECT max(b.ends_at) FROM subscriptions o
+            JOIN billing_intervals b ON b.subscription_id = o.id
+           WHERE o.customer_id = s.customer_id AND o.id <> s.id
+             AND o.current_billing_period_start IS NOT NULL
+             AND o.current_billing_period_end IS NOT NULL
+             AND b.ends_at > b.starts_at AND b.ends_at > f.starts_at
+             AND b.ends_at <= s.started_at) AS other_end
+  FROM subscriptions s
+  JOIN LATERAL (SELECT plan_id, starts_at FROM billing_intervals
+                 WHERE subscription_id = s.id ORDER BY starts_at LIMIT 1) f ON true
+  WHERE s.status = 'active' AND f.starts_at < s.started_at
+    AND s.current_billing_period_start <= f.starts_at
+)
+SELECT m.tenant_id, CASE WHEN m.livemode THEN 'live' ELSE 'test' END AS mode,
+       m.id, m.customer_id, m.other_end, m.started_at, me.name AS meter,
+       u.properties AS labels,
+       sum(u.quantity) FILTER (WHERE u."timestamp" >= m.other_end) AS after_other_end,
+       sum(u.quantity) FILTER (WHERE u."timestamp" < m.other_end) AS before_other_end
+FROM moved m
+JOIN usage_events u ON u.customer_id = m.customer_id
+ AND u."timestamp" >= m.row_start AND u."timestamp" < m.started_at
+JOIN meters me ON me.id = u.meter_id
+WHERE m.other_end IS NOT NULL
+  AND EXISTS (SELECT 1 FROM plan_prices p
+               WHERE p.plan_id = m.plan_id AND p.meter_id = u.meter_id)
+GROUP BY m.tenant_id, m.livemode, m.id, m.customer_id, m.other_end, m.started_at, me.name, u.properties
+ORDER BY m.tenant_id, mode, m.id, meter, u.properties::text;
+```
+
+**You see:** no rows, or one row for each such plan, meter and set of
+labels (the events' `dimensions`), in the meter's units. `other_end` is
+when the other plan stopped billing, and `started_at` when this one
+started. A row's amount times the plan's price for its labels is the money.
+
+- `after_other_end` is the usage between them. v0.14.0 bills it on this
+  plan's first invoice; after the upgrade, no plan bills it.
+- `before_other_end` is the usage from 00:00 to the other plan's end.
+  v0.14.0 bills on this plan's first invoice the part after the other plan
+  stopped billing the meter: all of it for a meter the other plan did not
+  price, from the removal for one whose price it removed from now, and
+  none for one it priced to its end (its final invoice lists those). After
+  the upgrade, this plan does not bill it.
+
+The query lists every meter the plan has a price for. A price added after
+the plan started, or removed before, billed nothing there: the plan's
+invoice preview on v0.14.0 (`POST /v1/invoices/create_preview`) shows what
+it bills.
+
+To keep v0.14.0's billing for a plan, upgrade after its first invoice is
+built: its period ends at the next 1st, and the invoice follows one
+invoice grace later. Otherwise charge the amount yourself after the
+upgrade, from the customer's credit or on an invoice you make
+([late usage](concepts/usage-events.md#late-usage)).
+
+**The upgrade stops while an active plan has time not invoiced yet that
+another plan of the customer billed.** Without the change, that time is
+billed once; after it, it would be billed on both. It comes only from
+v0.14.0 and earlier releases: a plan v0.12.0 canceled to pass
+[00282](#migration-00282-a-customer-has-one-plan) while another kept
+running, a plan that started while an end was being written, which this
+release refuses, or a plan with no `started_at`, which
+`hardcount-doctor` reports under `live_sub_cycle_stamps_complete`. Run this
+query on v0.14.0 too:
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT s.tenant_id, CASE WHEN s.livemode THEN 'live' ELSE 'test' END AS mode,
+       s.id, s.customer_id, s.started_at, s.current_billing_period_start AS period_start,
+       s.current_billing_period_end AS period_end,
+       o.id AS other_id, max(b.ends_at) AS other_billed_to
+FROM subscriptions s
+JOIN subscriptions o ON o.customer_id = s.customer_id AND o.id <> s.id
+JOIN billing_intervals b ON b.subscription_id = o.id
+WHERE s.status = 'active'
+  AND s.current_billing_period_start IS NOT NULL
+  AND o.current_billing_period_start IS NOT NULL
+  AND o.current_billing_period_end IS NOT NULL
+  AND b.ends_at > b.starts_at
+  AND b.ends_at > GREATEST(s.current_billing_period_start, s.started_at)
+GROUP BY s.tenant_id, s.livemode, s.id, s.customer_id, s.started_at,
+         s.current_billing_period_start, s.current_billing_period_end, o.id
+ORDER BY s.tenant_id, mode, s.id, o.id;
+```
+
+**You see:** no rows, or one row for each such plan and the other plan.
+A test-mode plan stops the upgrade too. For each one, do either:
+
+- **End the plan and put the customer on it again,** on their page or with
+  `DELETE /v1/customers/{id}/plan` then `POST /v1/customers/{id}/plan`. The
+  final invoice bills the usage so far as v0.14.0 does, and is collected
+  as any other; the new plan starts now, after every other end. It sends
+  `subscription.canceled` and `subscription.created`, and the usage
+  between the two calls is billed by neither. The new plan is then a row
+  of the first query.
+- **Wait for its period's invoice:** once the billing run has billed the
+  period that ends at `period_end`, the row is gone.
+
+When the query shows no rows, stop every copy of v0.14.0, take the backup
+([step 2](#before-you-upgrade)), run the query once more, and upgrade.
+With every copy stopped first, nothing is recorded after the backup, so a
+restore loses nothing.
+
+**If the upgrade stopped here,** with `migration 00311 bills a plan's usage
+from the instant it started`, it changed nothing. The migrations before it
+stay applied: the database is at migration 00310, and v0.14.0 does not run
+on it, because 00308 dropped `next_billing_at`, which v0.14.0 reads.
+Nothing was billed differently. Restore the backup taken before the
+upgrade, start v0.14.0, do the steps above for each plan the error names,
+and upgrade again.
 
 ## Upgrade to v0.14.0
 
@@ -1994,8 +2144,9 @@ trialing subscription that should go on billing:
    this page says.
 
 The upgrade cancels a trial you did not end. To bill the customer
-afterwards, create the subscription again: it is active and bills from the
-start of the day it is created. Give it a new `code`: the canceled
+afterwards, create the subscription again: it is active. Up to v0.14.0 it
+bills from the start of the day it is created; from migration `00311` on,
+from the instant it is created. Give it a new `code`: the canceled
 subscription keeps its own.
 
 What changes for a billing period that is open when you upgrade:
@@ -2012,9 +2163,10 @@ What changes for a billing period that is open when you upgrade:
   those trials yourself.
 - **A price changed on the day a trial ended, before it ended.** For that
   first period, usage is billed at the price from before the change.
-- **A canceled trial that you create again on the same day.** The new
-  subscription bills that day's usage from midnight, including what the
-  trial used. Create it the next day to leave that day free.
+- **A canceled trial that you create again on the same day.** Up to
+  v0.14.0, the new subscription bills that day's usage from midnight,
+  including what the trial used. Create it the next day to leave that day
+  free. From migration `00311` on, it bills from the instant it is created.
 
 Run one version at a time for this upgrade. A copy of the previous version
 that keeps running fails on every subscription it reads: the migration drops

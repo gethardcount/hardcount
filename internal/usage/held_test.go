@@ -106,6 +106,20 @@ func TestCountReleased(t *testing.T) {
 	if got != (ReleaseResult{NotOnPlan: 3, InOpenPeriod: 1, OutsideOpenPeriod: 1}) {
 		t.Errorf("no plans: %+v, want not_on_plan 3, the row after the end not checked, the invoiced row outside", got)
 	}
+
+	// A plan that started at 11:00 on its period's first day bills from
+	// then: its stretch starts there. A row held at 10:00 and released into
+	// it is outside, as before any plan.
+	at11 := start.Add(11 * time.Hour)
+	firstDay := active
+	firstDay.StartedAt = &at11
+	p, _ = OpenPeriodOf(firstDay, []Stretch{{PlanID: "pln_tokens", From: at11, To: end}},
+		map[string][]Window{"mtr_tokens": {{PlanID: "pln_tokens", From: at11, To: end}}}, plans, &at11)
+	got = ReleaseResult{}
+	countReleased(&got, []ReleasedUsage{at(start.Add(10 * time.Hour)), at(at11)}, &p)
+	if got != (ReleaseResult{InOpenPeriod: 1, OutsideOpenPeriod: 1}) {
+		t.Errorf("first day: %+v, want the 10:00 row outside and the 11:00 row in the open period", got)
+	}
 }
 
 // heldMemStore is a memStore that also holds rows, for the checks HoldCall

@@ -140,15 +140,7 @@ func (e *Engine) previewWindow(ctx context.Context, sub domain.Subscription, per
 	if err != nil {
 		return PreviewResult{}, err
 	}
-	// A window starts at its stretch's start, or at the latest instant
-	// strictly inside the stretch at which another subscription of the
-	// customer stopped billing the meter (usageFloors.start), as at the
-	// period close.
-	floors, err := e.loadUsageFloors(ctx, sub, periodStart, periodEnd)
-	if err != nil {
-		return PreviewResult{}, err
-	}
-	usageLines, warnings, err := e.ratePreviewUsage(ctx, sub, src, meterUsageIntervals(stretches, planMeters, floors), pins, plans)
+	usageLines, warnings, err := e.ratePreviewUsage(ctx, sub, src, meterUsageIntervals(stretches, planMeters), pins, plans)
 	if err != nil {
 		return PreviewResult{}, err
 	}
@@ -199,21 +191,15 @@ func (e *Engine) previewAsClose(ctx context.Context, sub domain.Subscription, pl
 	}
 
 	// Usage: each (plan, meter) over the windows the plan was on the
-	// subscription, built as the close builds them (meterUsageIntervals). A
-	// window starts at its stretch's start, or at the latest instant strictly
-	// inside the stretch at which another subscription of the customer
-	// stopped billing the meter (usageFloors.start). Each plan's prices are
-	// read at its pin, the instant they are read at for the period (pinsOf).
+	// subscription, built as the close builds them (meterUsageIntervals).
+	// Each plan's prices are read at its pin, the instant they are read at
+	// for the period (pinsOf).
 	pins := pinsOf(sub, stretches, periodStart)
 	planMeters, err := planMetersAt(ctx, src, sub.TenantID, plans, pins)
 	if err != nil {
 		return PreviewResult{}, err
 	}
-	floors, err := e.loadUsageFloors(ctx, sub, periodStart, periodEnd)
-	if err != nil {
-		return PreviewResult{}, err
-	}
-	usageLines, warnings, err := e.ratePreviewUsage(ctx, sub, src, meterUsageIntervals(stretches, planMeters, floors), pins, plans)
+	usageLines, warnings, err := e.ratePreviewUsage(ctx, sub, src, meterUsageIntervals(stretches, planMeters), pins, plans)
 	if err != nil {
 		return PreviewResult{}, err
 	}

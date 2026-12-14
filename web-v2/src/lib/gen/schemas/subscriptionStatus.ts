@@ -15,9 +15,8 @@
 /**
  * Where the subscription is in its life.
  *
- * - `active`: billing, from the start of the day it is created
- *   (in the account's time zone). Usage is invoiced when each
- *   period ends.
+ * - `active`: billing usage, from the moment it is created.
+ *   Usage is invoiced when each period ends.
  * - `canceled`: ended at `canceled_at`. It bills nothing more,
  *   and no route makes it `active` again. A subscription
  *   canceled before it started has no `started_at` and no

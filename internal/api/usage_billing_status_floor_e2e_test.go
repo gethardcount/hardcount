@@ -7,34 +7,37 @@ import (
 )
 
 // Review round 3 on #1390. A subscription's first period starts at midnight
-// of its first day (ADR-012), and the close bills its usage from there, not
-// from the instant it started. And an event after the current period's end
-// is billed by the prices of its own period, which ingest does not know yet
-// when the close is behind. Each test checks the answers against the
+// of its first day (ADR-012), but the close bills its usage from the instant
+// it started (amended 2026-12-14). And an event after the current period's
+// end is billed by the prices of its own period, which ingest does not know
+// yet when the close is behind. Each test checks the answers against the
 // invoices the close builds.
 
 // TestBillingStatus_FirstDayBeforeTheStartInTheInvoicedFirstPeriod: the
 // subscription starts at 11:00 on day D. A 09:00 event sent at 12:00 is
-// billed by the first invoice: the period starts at midnight. A 09:30 event
-// sent after that invoice is after_close, as any late event of an invoiced
-// period is. It is not outside_subscription: the subscription billed that
-// time.
+// outside_subscription, and the first invoice bills only the 12:00 event. Sent
+// after that invoice, a 09:30 event is still outside_subscription: no plan
+// billed that time. A 12:30 event sent then is after_close, as any late event
+// of an invoiced period is.
 //
-// Mutation check: take the floor from the start instant, not the first
-// billed instant → the late event is outside_subscription.
+// Mutation check: take the floor from the period start, not the first billed
+// instant → the late 09:30 event is after_close.
 func TestBillingStatus_FirstDayBeforeTheStartInTheInvoicedFirstPeriod(t *testing.T) {
 	r := newLagRigBare(t, 0)
 	r.newSub(r.planA, dayAt(11, 0))
 	out := r.postLabelled("calls", "early-0900", dayAt(9, 0), dayAt(12, 0), 5, nil)
-	wantStatus(t, "event before the start instant, in the open first period", out, "")
-	if got := r.closePeriod(uwDay).sum("usage"); got != 5 {
-		t.Fatalf("first invoice usage = %dc, want 5c: the period starts at midnight", got)
+	wantStatus(t, "event before the start instant, in the open first period", out, "outside_subscription")
+	r.ingest(dayAt(12, 0), 2)
+	if got := r.closePeriod(uwDay).sum("usage"); got != 2 {
+		t.Fatalf("first invoice usage = %dc, want 2c: from the start instant", got)
 	}
 
 	n0 := unbilledCount(t, "after_close", "api")
 	arrive := r.sub().CurrentBillingPeriodStart.Add(3 * time.Hour)
 	out = r.postLabelled("calls", "late-0930", dayAt(9, 30), arrive, 4, nil)
-	wantStatus(t, "late event before the start instant, first period invoiced", out, "after_close")
+	wantStatus(t, "late event before the start instant, first period invoiced", out, "outside_subscription")
+	out = r.postLabelled("calls", "late-1230", dayAt(12, 30), arrive, 4, nil)
+	wantStatus(t, "late event after the start instant, first period invoiced", out, "after_close")
 	if got := unbilledCount(t, "after_close", "api") - n0; got != 1 {
 		t.Errorf("%s{reason=after_close,origin=api} moved by %v, want 1", unbilledMetric, got)
 	}

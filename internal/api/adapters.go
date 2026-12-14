@@ -1070,7 +1070,6 @@ type usageOpenPeriods struct {
 type usageLiveSubscriptions interface {
 	ActiveByCustomer(ctx context.Context, tenantID, customerID string) (domain.Subscription, bool, error)
 	ListPlanIntervals(ctx context.Context, tenantID, subscriptionID string) ([]domain.PlanInterval, error)
-	ListCustomerEndedCoverage(ctx context.Context, tenantID, customerID, excludeSubID string, from, to time.Time) ([]domain.SubscriptionIntervals, error)
 }
 
 type usagePriceReader interface {
@@ -1078,20 +1077,15 @@ type usagePriceReader interface {
 }
 
 // OpenPeriod reads the customer's active subscription and, for its current
-// period:
-//   - how the close bills the period (billing.PeriodPlans): the plan
-//     stretches, from its billing intervals, and each plan's pin, the
-//     instant its prices are read for the period;
-//   - where the customer's earlier subscriptions left a plan in the period,
-//     and the pin each read that plan's prices at (billing.CoverageEnds).
+// period, how the close bills the period (billing.PeriodPlans): the plan
+// stretches, from its billing intervals, and each plan's pin, the instant
+// its prices are read for the period.
 //
 // Then, in one read, it reads each plan's prices from its pin of the period
-// (ADR-130 §4, with the from_now versions inside its stretches), and each
-// ended plan's prices up to where it ended. Each set of the period's prices
-// records whether its pin had passed when read. From the meters the plans
-// price in the period, and where the ended plans stopped billing each meter
-// (billing.CoverageEnd.MeterEnds), it builds the period's usage windows, the
-// same ones the close uses (billing.PeriodPlan.UsageWindows).
+// (ADR-130 §4, with the from_now versions inside its stretches). Each set of
+// prices records whether its pin had passed when read. From the meters the
+// plans price in the period, it builds the period's usage windows, the same
+// ones the close uses (billing.PeriodPlan.UsageWindows).
 // nil: no active subscription with a current period.
 func (a usageOpenPeriods) OpenPeriod(ctx context.Context, tenantID, customerID string) (*usage.OpenPeriod, error) {
 	sub, found, err := a.subs.ActiveByCustomer(ctx, tenantID, customerID)
@@ -1107,28 +1101,15 @@ func (a usageOpenPeriods) OpenPeriod(ctx context.Context, tenantID, customerID s
 		return nil, fmt.Errorf("billing intervals of %s: %w", sub.ID, err)
 	}
 	period := billing.PeriodPlans(sub, start, end, intervals)
-	others, err := a.subs.ListCustomerEndedCoverage(ctx, tenantID, sub.CustomerID, sub.ID, start, end)
-	if err != nil {
-		return nil, fmt.Errorf("other subscriptions' coverage of %s: %w", sub.ID, err)
-	}
-	ended := billing.CoverageEnds(others, start, end)
 	planIDs := slices.Sorted(maps.Keys(period.Pins))
-	pins := make([]pricing.PlanPin, len(planIDs), len(planIDs)+len(ended))
+	pins := make([]pricing.PlanPin, len(planIDs))
 	for i, planID := range planIDs {
 		pins[i] = pricing.PlanPin{PlanID: planID, At: period.Pins[planID].At, Until: period.Pins[planID].Until}
 	}
-	for _, c := range ended {
-		pins = append(pins, pricing.PlanPin{PlanID: c.PlanID, At: c.Pin, Until: c.EndsAt})
-	}
+	// PricesFromPins answers in pin order.
 	read, err := a.pricing.PricesFromPins(ctx, tenantID, pins)
 	if err != nil {
 		return nil, fmt.Errorf("prices of the plans: %w", err)
-	}
-	// PricesFromPins answers in pin order: the period's plans, then the ended
-	// plans.
-	var coverage []domain.MeterCoverageEnd
-	for i, c := range ended {
-		coverage = append(coverage, c.MeterEnds(read.Prices[len(planIDs)+i])...)
 	}
 	plans := map[string]usage.PriceSet{}
 	planMeters := map[string][]string{}
@@ -1150,7 +1131,7 @@ func (a usageOpenPeriods) OpenPeriod(ctx context.Context, tenantID, customerID s
 		stretches = append(stretches, usage.Stretch{PlanID: st.PlanID, From: st.From, To: st.To})
 	}
 	windows := map[string][]usage.Window{}
-	for meterID, ws := range period.UsageWindows(planMeters, coverage) {
+	for meterID, ws := range period.UsageWindows(planMeters) {
 		for _, w := range ws {
 			windows[meterID] = append(windows[meterID], usage.Window{PlanID: w.PlanID, From: w.From, To: w.To})
 		}

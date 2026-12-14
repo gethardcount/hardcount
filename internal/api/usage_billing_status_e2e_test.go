@@ -121,28 +121,6 @@ func TestBillingStatus_OutsideSubscription(t *testing.T) {
 	}
 }
 
-// TestBillingStatus_OutsideSubscription_SameDaySubscriptionBillsIt pins a
-// later change: a subscription's first period starts at the start of its
-// first day (ADR-012), so a subscription created later that day bills an
-// event that was answered outside_subscription earlier that day. The status
-// was true when the event arrived; the invoice is the final answer.
-func TestBillingStatus_OutsideSubscription_SameDaySubscriptionBillsIt(t *testing.T) {
-	r := newLagRigBare(t, 0, WithInvoiceGrace(e2eGrace))
-	morning := lagP0.Add(9 * time.Hour)
-	out := r.postLabelled("calls", "morning", morning, morning, 5, nil)
-	wantStatus(t, "event before any subscription", out, "outside_subscription")
-
-	r.newSub(r.planA, lagP0.Add(12*time.Hour))
-	if s := r.sub(); !s.CurrentBillingPeriodStart.Equal(lagP0) {
-		t.Fatalf("period start = %v, want the start of the day %v", s.CurrentBillingPeriodStart, lagP0)
-	}
-	r.run(r.sub().CurrentBillingPeriodEnd.Add(2 * time.Hour))
-	if got := usageBilled(r.invoices()); got != 5 {
-		r.logInvoices(r.invoices())
-		t.Errorf("usage billed = %dc, want 5c: the morning event is in the first period", got)
-	}
-}
-
 // TestBillingStatus_NotOnPlan: an event of a meter the subscription's plan
 // does not price is answered not_on_plan in the open period. In an invoiced
 // period it is after_close, as a priced meter's is: adding a price would not

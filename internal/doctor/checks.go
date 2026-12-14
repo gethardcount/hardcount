@@ -170,8 +170,9 @@ WHERE g.entry_type = 'grant' AND g.consumed_cents < g.amount_cents;`,
 		Name:   "usage_billed_once_per_customer_meter_window",
 		Domain: "invoices",
 		Why:    "the same usage instant of one (customer, meter, price bucket) must sit on at most one live subscription invoice; a second is a double charge the header-exact check cannot see (an earlier release's spend-threshold invoice and its period's close, a rewound period re-billed, or a subscription recreated the same day re-billing its predecessor's usage)",
-		// The read-side twin of ADR-115's period compare-and-swap and of the
-		// usage window's floors (ADR-012, amendment of 2026-10-22). It looks
+		// The read-side twin of ADR-115's period compare-and-swap and of a
+		// usage window starting where its plan started (ADR-012, amended
+		// 2026-12-14). It looks
 		// for the money shape both exist to prevent: two live invoices whose
 		// usage windows for the same meter overlap.
 		//   - Per customer, not per subscription. Usage is aggregated per
