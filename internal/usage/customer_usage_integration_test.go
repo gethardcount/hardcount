@@ -328,9 +328,9 @@ func TestCustomerUsage_NoPlanRequiresExplicitWindow(t *testing.T) {
 
 // TestCustomerUsage_ExplicitWindowCountsACanceledSubscriptionUpToItsCancel:
 // a canceled subscription's usage in a chosen window is counted, up to its
-// cancel. The cancel below leaves the billing interval open, which no
-// release is known to do, so the 70 calls after it count only if the
-// cancel bound is missing.
+// cancel. Below, the billing interval ends two hours after the cancel, as a
+// scheduled cancel of v0.10.x could leave an earlier row, so the 70 calls
+// after the cancel count only if the cancel's cut is missing.
 //
 // Mutation-verify: rate a canceled subscription over the whole window → the
 // total is 570.
@@ -371,6 +371,9 @@ func TestCustomerUsage_ExplicitWindowCountsACanceledSubscriptionUpToItsCancel(t 
 	defer postgres.Rollback(tx)
 	if _, err := tx.ExecContext(ctx, `UPDATE subscriptions SET status = 'canceled', canceled_at = $2 WHERE id = $1`, subID, cycleStart.Add(2*time.Hour)); err != nil {
 		t.Fatalf("cancel: %v", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE billing_intervals SET ends_at = $2 WHERE subscription_id = $1`, subID, cycleStart.Add(4*time.Hour)); err != nil {
+		t.Fatalf("end the billing interval: %v", err)
 	}
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("commit cancel: %v", err)

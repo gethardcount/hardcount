@@ -3,7 +3,6 @@ package usage
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -247,8 +246,7 @@ func (s *CustomerUsageService) Get(ctx context.Context, tenantID, customerID str
 		meterIDs     []string
 		subSummaries = []CustomerUsageSubscription{}
 		// rowPlans are the plans the rated rows name: each subscription's
-		// plan and every plan the rater read, such as one it changed away
-		// from this period, whose usage the close still bills.
+		// plan.
 		rowPlans = map[string]domain.Plan{}
 	)
 	for _, sub := range subs {
@@ -272,7 +270,6 @@ func (s *CustomerUsageService) Get(ctx context.Context, tenantID, customerID str
 			}
 		}
 		rowPlans[plan.ID] = plan
-		maps.Copy(rowPlans, rated.Plans)
 		subSummaries = append(subSummaries, summaryOf(sub, plan))
 	}
 	meters, w, err := s.composeMeters(ctx, tenantID, meterIDs, rows, rowPlans)

@@ -8640,10 +8640,7 @@ components:
           description: The subscription the preview bills.
         plan_name:
           type: string
-          description: |
-            The name of the subscription's plan. When an earlier Hardcount
-            release changed the plan in the middle of the period, the names
-            of the other plans it bills follow, comma-separated.
+          description: The name of the subscription's plan.
         billing_period_start:
           type: string
           format: date-time

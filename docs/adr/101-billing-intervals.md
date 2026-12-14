@@ -1,7 +1,7 @@
 # ADR-101: Billing intervals — write-time item lifetimes replace read-time log interpretation
 
 Date: 2026-07-27
-Status: Accepted (owner decision; phased — see Rollout; amended 2026-11-29; amended 2026-11-30: intervals are kept per subscription, see the [amendment](#amendment-2026-11-30-intervals-are-kept-per-subscription); amended 2026-12-14: the first row starts when the plan starts, see the [amendment](#amendment-2026-12-14-the-first-row-starts-when-the-plan-starts))
+Status: Accepted (owner decision; phased — see Rollout; amended 2026-11-29; amended 2026-11-30: intervals are kept per subscription, see the [amendment](#amendment-2026-11-30-intervals-are-kept-per-subscription); amended 2026-12-14: the first row starts when the plan starts, see the [amendment](#amendment-2026-12-14-the-first-row-starts-when-the-plan-starts); amended 2026-12-14 (later): the rows are read as one coverage on one plan, see the [amendment](#amendment-2026-12-14-later-the-rows-are-read-as-one-coverage))
 
 ## Summary
 
@@ -263,3 +263,27 @@ to `started_at` where another subscription of the customer stopped billing
 after the row's start and by `started_at`. It keeps the old start in
 `billing_intervals.starts_at_before_00311`, which its Down puts back. A row
 that ended before `started_at` is left empty, at its end.
+
+## Amendment 2026-12-14 (later): the rows are read as one coverage
+
+Only a create and a cancel write a subscription's rows: the create opens the
+first, the cancel ends it. A plan change ends the subscription and creates
+another. So the reader no longer builds stretches. It reads a
+subscription's rows as one coverage (`domain.Coverage`): from the earliest
+start of a row that is not empty to the latest end, open while a row is
+open. Its plan, `plan_id`, bills all of it. A window is the coverage cut to
+the window (`billing.WindowOf`), and every meter the plan prices shares it.
+
+Rows an earlier release wrote are read the same way. Migration 00312 stops
+the upgrade while an earlier release's split lies in time not invoiced yet,
+or a canceled subscription's row is open
+([upgrade notes](../upgrades.md#migration-00312-a-subscription-is-billed-on-its-one-plan)):
+
+1. An active subscription's time not invoiced yet holds a row on another
+   plan, or one that starts after the later of its period start and its
+   `started_at`.
+2. A canceled subscription has an open row.
+
+So the code reads no period part by part. A period an earlier release
+split, and that is invoiced, can read differently in the usage and margin
+views from its invoice, which stays as issued.

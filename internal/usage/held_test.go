@@ -84,12 +84,7 @@ func TestCountReleased(t *testing.T) {
 	for _, tc := range cases {
 		var period *OpenPeriod
 		if s := tc.sub; s != nil {
-			stretches := []Stretch{{PlanID: s.PlanID, From: start, To: end}}
-			windows := map[string][]Window{}
-			for m := range plans[s.PlanID].ByMeter {
-				windows[m] = append(windows[m], Window{PlanID: s.PlanID, From: start, To: end})
-			}
-			if p, ok := OpenPeriodOf(*s, stretches, windows, plans, &started); ok {
+			if p, ok := OpenPeriodOf(*s, start, end, plans[s.PlanID], &started); ok {
 				period = &p
 			}
 		}
@@ -100,7 +95,7 @@ func TestCountReleased(t *testing.T) {
 		}
 	}
 	// A plan the caller could not supply prices nothing.
-	p, _ := OpenPeriodOf(active, []Stretch{{PlanID: "pln_tokens", From: start, To: end}}, nil, nil, &started)
+	p, _ := OpenPeriodOf(active, start, end, PriceSet{}, &started)
 	var got ReleaseResult
 	countReleased(&got, rows, &p)
 	if got != (ReleaseResult{NotOnPlan: 3, InOpenPeriod: 1, OutsideOpenPeriod: 1}) {
@@ -108,13 +103,12 @@ func TestCountReleased(t *testing.T) {
 	}
 
 	// A plan that started at 11:00 on its period's first day bills from
-	// then: its stretch starts there. A row held at 10:00 and released into
+	// then: its window starts there. A row held at 10:00 and released into
 	// it is outside, as before any plan.
 	at11 := start.Add(11 * time.Hour)
 	firstDay := active
 	firstDay.StartedAt = &at11
-	p, _ = OpenPeriodOf(firstDay, []Stretch{{PlanID: "pln_tokens", From: at11, To: end}},
-		map[string][]Window{"mtr_tokens": {{PlanID: "pln_tokens", From: at11, To: end}}}, plans, &at11)
+	p, _ = OpenPeriodOf(firstDay, at11, end, plans["pln_tokens"], &at11)
 	got = ReleaseResult{}
 	countReleased(&got, []ReleasedUsage{at(start.Add(10 * time.Hour)), at(at11)}, &p)
 	if got != (ReleaseResult{InOpenPeriod: 1, OutsideOpenPeriod: 1}) {

@@ -314,6 +314,95 @@ Nothing was billed differently. Restore the backup taken before the
 upgrade, start v0.14.0, do the steps above for each plan the error names,
 and upgrade again.
 
+### Migration 00312: a subscription is billed on its one plan
+
+A subscription bills its usage on one plan, the one it is on, from where
+its billing started to where it ended. Releases before v0.13.0 could split
+a subscription's billing intervals inside a period: a plan, item or
+quantity change in the middle of it, up to v0.10.x, or a plan change at its
+end, in v0.11.x and v0.12.x. They billed each part on its own plan.
+
+**What the upgrade changes.** No invoice and no bill. The usage and margin
+views over invoiced time count a subscription's usage on its one plan, at
+its current period's prices, as they already did for a plan that was never
+changed. Over a period an earlier release split, they can differ from the
+invoice, which stays as it was issued.
+
+**The upgrade stops while:**
+
+1. an active subscription's time not invoiced yet holds a billing interval
+   an earlier release split off: one on another plan, or one that starts
+   after the later of the subscription's period start and its start;
+2. a canceled subscription's billing interval is still open. Every cancel
+   ends it.
+
+**Before you upgrade, run the query below,** on the release you run now and
+as the database owner. It lists each billing interval that stops the
+upgrade. It reads `subscriptions.plan_id`, which v0.12.0 added: from
+v0.11.x, upgrade to v0.14.0 first, where the queries of 00308 and 00311 run
+too.
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT 'unbilled time has another row' AS what, s.tenant_id,
+       CASE WHEN s.livemode THEN 'live' ELSE 'test' END AS mode, s.customer_id, s.id,
+       s.current_billing_period_end AS period_end, bi.plan_id, bi.starts_at, bi.ends_at
+FROM subscriptions s JOIN billing_intervals bi ON bi.subscription_id = s.id
+WHERE s.status = 'active'
+  AND (bi.ends_at IS NULL OR bi.ends_at > s.current_billing_period_start)
+  AND (bi.plan_id <> s.plan_id OR bi.starts_at > GREATEST(s.current_billing_period_start, s.started_at))
+UNION ALL
+SELECT 'canceled with an open row', s.tenant_id,
+       CASE WHEN s.livemode THEN 'live' ELSE 'test' END, s.customer_id, s.id,
+       s.current_billing_period_end, bi.plan_id, bi.starts_at, bi.ends_at
+FROM subscriptions s JOIN billing_intervals bi ON bi.subscription_id = s.id
+WHERE s.status = 'canceled' AND bi.ends_at IS NULL
+ORDER BY 2, 3, 5, 8;
+```
+
+**You see:** no rows, or one row for each such billing interval. For each
+row:
+
+- **`unbilled time has another row`:** wait for the subscription's period
+  to be invoiced. It ends at `period_end`, which can be a day other than
+  the 1st for a period an earlier release opened, and the billing run
+  bills it once the invoice grace period has passed. A period whose close
+  failed waits until you retry it: `POST /v1/subscriptions/{id}/retry-billing`,
+  or **Retry billing** in the dashboard. Once the period is invoiced, its
+  rows are gone from the query. A subscription an earlier release changed is
+  listed with each of its rows in that time: the one before the change and
+  the one after.
+- **`canceled with an open row`:** time does not clear it. Give the row the
+  end every cancel writes, with the statement below. It changes no invoice:
+  no release bills a canceled subscription's usage after its cancel.
+
+  ```sql
+  SET app.bypass_rls = 'on';
+  UPDATE billing_intervals bi
+     SET ends_at = GREATEST(bi.starts_at, LEAST(s.canceled_at, s.current_billing_period_end))
+    FROM subscriptions s
+   WHERE s.id = bi.subscription_id AND s.status = 'canceled' AND bi.ends_at IS NULL;
+  ```
+
+  **You see:** `UPDATE` and the number of rows the query listed as
+  `canceled with an open row`.
+
+When the query shows no rows, stop every copy of the release you run, take
+the backup ([step 2](#before-you-upgrade)), run the query once more, and
+upgrade.
+
+**If the upgrade stopped here,** with `migration 00312 reads each
+subscription's billing intervals as one plan's`, it changed nothing. The migrations before it
+stay applied: the database is at migration 00311. The release you ran
+before does not run on it, because 00308 dropped `next_billing_at`, which
+it reads. Nothing was billed differently. Go on one of two ways:
+
+1. **If every interval the error names is a canceled subscription's,** run
+   the statement above on this database, as the database owner, and start
+   this release again.
+2. **Otherwise,** restore the backup taken before the upgrade, start the
+   release you ran before, do the steps above, and upgrade again.
+
 ## Upgrade to v0.14.0
 
 v0.14.0 has no migration and no setting change: from v0.13.2 it is a change

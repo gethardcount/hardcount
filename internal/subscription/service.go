@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 	"time"
 
@@ -277,17 +276,6 @@ func (s *Service) List(ctx context.Context, filter ListFilter) ([]domain.Subscri
 	return s.store.List(ctx, filter)
 }
 
-// sameIntervals reports whether two reads of a subscription's billing
-// intervals, each in start order (ListPlanIntervals), hold the same rows on
-// plan and start.
-// ends_at is left out: a cancel writes it on its own transaction before it
-// compares.
-func sameIntervals(a, b []domain.PlanInterval) bool {
-	return slices.EqualFunc(a, b, func(x, y domain.PlanInterval) bool {
-		return x.PlanID == y.PlanID && x.StartsAt.Equal(y.StartsAt)
-	})
-}
-
 // collectFinalInvoice collects a committed cancel's final invoice from the
 // customer's credit (CollectFinalInvoice). It is a usage invoice, so no
 // card is charged for it: what credit does not cover is taken from their next
@@ -374,50 +362,31 @@ func errAlreadyTerminated(status domain.SubscriptionStatus) error {
 }
 
 // plannedCancel is one cancel's bill, planned before its transaction: the
-// row and the billing-interval rows it was priced from, and the writer the
-// plan returned. write is nil when no biller is wired.
+// writer the plan returned, nil when no biller is wired.
 type plannedCancel struct {
-	sub       domain.Subscription
-	intervals []domain.PlanInterval
-	write     BillWriter
+	write BillWriter
 }
 
-// planCancel reads sub's billing-interval rows and plans the bill of sub
-// canceled at at, with no transaction open.
-func (s *Service) planCancel(ctx context.Context, tenantID string, sub domain.Subscription, at time.Time) (plannedCancel, error) {
-	pc := plannedCancel{sub: sub}
+// planCancel plans the bill of sub canceled at at, with no transaction open.
+func (s *Service) planCancel(ctx context.Context, sub domain.Subscription, at time.Time) (plannedCancel, error) {
 	if s.biller == nil {
-		return pc, nil
-	}
-	intervals, err := s.store.ListPlanIntervals(ctx, tenantID, sub.ID)
-	if err != nil {
-		return plannedCancel{}, fmt.Errorf("read billing intervals: %w", err)
+		return plannedCancel{}, nil
 	}
 	w, err := s.biller.PlanCancelBill(ctx, sub, at)
 	if err != nil {
 		return plannedCancel{}, err
 	}
-	pc.intervals, pc.write = intervals, w
-	return pc, nil
+	return plannedCancel{write: w}, nil
 }
 
 // writeTx runs pc.write on the cancel's transaction, after the transaction's
-// compare-and-set on the PeriodSnapshot proved the period. First it proves
-// the plan (ADR-139): the billing intervals read on tx must match those the
-// bill was priced from (sameIntervals), or it answers ErrPeriodMoved and
-// writes nothing. The compare-and-set holds the subscription row, and every
-// writer of the plan locks that row first, so the read on tx sees every plan
-// change.
-func (pc plannedCancel) writeTx(ctx context.Context, tx *sql.Tx, store Store, locked domain.Subscription) (domain.Invoice, func(), error) {
+// compare-and-set on the PeriodSnapshot proved the period (ADR-139). The
+// plan needs no proof of its own: only a create and a cancel write a
+// subscription's plan and billing intervals, and a second cancel fails the
+// compare-and-set.
+func (pc plannedCancel) writeTx(ctx context.Context, tx *sql.Tx, locked domain.Subscription) (domain.Invoice, func(), error) {
 	if pc.write == nil {
 		return domain.Invoice{}, func() {}, nil
-	}
-	onTx, err := store.ListPlanIntervalsTx(ctx, tx, locked.ID)
-	if err != nil {
-		return domain.Invoice{}, nil, fmt.Errorf("read billing intervals on the cancel's transaction: %w", err)
-	}
-	if !sameIntervals(onTx, pc.intervals) {
-		return domain.Invoice{}, nil, ErrPeriodMoved
 	}
 	return pc.write(ctx, tx, locked)
 }
@@ -433,7 +402,7 @@ type cancelWrites struct {
 // write writes plan's final invoice and the cancel's audit row on tx, for c
 // as the cancel left it. Any error rolls the whole cancel back.
 func (w *cancelWrites) write(ctx context.Context, s *Service, tx *sql.Tx, plan plannedCancel, c domain.Subscription) error {
-	inv, afterBill, err := plan.writeTx(ctx, tx, s.store, c)
+	inv, afterBill, err := plan.writeTx(ctx, tx, c)
 	if err != nil {
 		return err
 	}

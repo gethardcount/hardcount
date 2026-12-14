@@ -1,7 +1,7 @@
 # ADR-139: A cancel prices before its transaction, then proves the plan on it
 
 **Date:** 2026-11-10
-**Status:** Accepted (amended 2026-11-25; amended 2026-11-29: no relief is planned; amended 2026-11-30: no threshold watermark is read, see the [amendment](#amendment-2026-11-30-no-threshold-watermark); amended 2026-11-30 (later): the cancel proves the billing intervals, see the [amendment](#amendment-2026-11-30-the-cancel-proves-the-billing-intervals))
+**Status:** Accepted (amended 2026-11-25; amended 2026-11-29: no relief is planned; amended 2026-11-30: no threshold watermark is read, see the [amendment](#amendment-2026-11-30-no-threshold-watermark); amended 2026-11-30 (later): the cancel proves the billing intervals, see the [amendment](#amendment-2026-11-30-the-cancel-proves-the-billing-intervals); amended 2026-12-14: the plan needs no proof of its own, see the [amendment](#amendment-2026-12-14-the-plan-needs-no-proof-of-its-own))
 
 ## Summary
 
@@ -120,3 +120,11 @@ cancel's transaction compares the billing-interval rows on plan and start
 The plan changes only when the close applies a scheduled change at a period
 boundary, and that apply ends the open row and opens a new one, so a changed
 plan shows in the rows. A cancel seals the subscription's one open row.
+
+## Amendment 2026-12-14: the plan needs no proof of its own
+
+Only a create and a cancel write a subscription's plan and billing
+intervals; a plan change ends the subscription and creates another. So the
+plan the cancel priced cannot change before its transaction, and the
+comparison of the rows (`sameIntervals`) is removed. A second cancel still
+fails the compare-and-set.

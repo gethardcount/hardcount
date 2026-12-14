@@ -1,27 +1,16 @@
 package api
 
 import (
-	"context"
 	"net/http"
 	"testing"
 	"time"
-
-	"github.com/gethardcount/hardcount/internal/platform/postgres"
-	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
 // A subscriber pays a plan as it stands when they join it (ADR-130 §4 step 3,
-// amended 2026-10-26). Each plan of a billing period is priced at one pin:
-// the later of the period start and the first instant in the period the
-// subscription was on the plan. A new subscription joins at its start. A
-// subscriber on the plan from before a price change keeps the prices it had
-// until its next period, and one that leaves the plan and joins it again in
-// the period keeps its first pin.
-//
-// A release before migration 00254 also changed a subscription's plan in the
-// middle of a period, and its periods are still billed: an immediate plan
-// swap joined at the swap. The plan changes below are the rows it left
-// (earlierChange).
+// amended 2026-10-26). A subscription's plan is priced at one pin per
+// billing period: the later of the period start and the subscription's
+// start. A subscriber on the plan from before a price change keeps the
+// prices it had until its next period.
 //
 // The readers of the open period (the preview, customer usage, the live
 // balance) must say what the close then bills. Each request is later than
@@ -38,15 +27,6 @@ func newJoinRig(t *testing.T, name string) *joinRig {
 
 // soon is an instant after every write so far, inside the open period.
 func (j *joinRig) soon() time.Time { return time.Now().UTC().Add(time.Minute) }
-
-// earlierChange moves the subscription to newPlanID now, as an earlier
-// release's change at once did. On the same plan it only splits the
-// subscription's billing interval.
-func (j *joinRig) earlierChange(subID, newPlanID string) {
-	j.t.Helper()
-	testutil.EarlierReleasePlanChange(j.t, postgres.WithLivemode(context.Background(), false), j.db, j.tenantID,
-		subID, time.Now().UTC(), newPlanID)
-}
 
 // agreeOpen checks that the open period's readers price the customer's usage
 // at want cents: the preview of the next invoice, customer usage and the live
@@ -81,8 +61,7 @@ func (j *joinRig) agreeOpen(what, custID, subID string, want int64) {
 // used plan after a price edit, add and removal earlier the same day pays the
 // plan as it stands then, from its first period: the edited rate, the added
 // price, and not the removed one. A subscriber on the plan from before the
-// changes keeps the old prices for that period, also after an earlier
-// release split its billing interval on the same plan, which is not a join.
+// changes keeps the old prices for that period.
 //
 // Mutation: pin every plan at the period start, and the late subscriber's
 // first period bills the old prices.
@@ -99,7 +78,6 @@ func TestE2E_PlanPrices_SubscribeAfterAChange(t *testing.T) {
 		t.Fatalf("removal on a used plan: effective %q, want next_period", flowStr(w, "effective"))
 	}
 	tokensPrice := flowStr(j.must(time.Time{}, http.MethodPost, "/v1/plans/"+plan+"/prices", perUnit(tokens, "2", nil), http.StatusCreated), "id")
-	j.earlierChange(earlySub, plan)
 
 	late := j.customer("pp-join-late")
 	lateSub, lateP0, _ := j.subscribe(time.Time{}, late, plan)
@@ -151,103 +129,6 @@ func TestE2E_PlanPrices_SubscribeAgainIsANewJoin(t *testing.T) {
 	j.agreeOpen("subscribed again after an edit", cust, again, 200)
 	j.run(q1.Add(time.Hour))
 	wantUsage(t, "subscribed again after an edit: the edited price", j.cycle(again, q0), map[string]int64{ids[0]: 200})
-}
-
-// TestE2E_PlanPrices_SwapOntoAPlanAfterAChange: an earlier release's
-// immediate swap onto a used plan with the same billing interval, after the
-// plan's price was edited and a price added earlier in the period, prices the
-// plan from the swap at the plan as it stands then. The window before the
-// swap keeps its own plan's prices. A subscriber already on the plan keeps
-// the old prices for this period.
-//
-// Mutation: pin every plan at the period start, and the swapped-in window
-// bills the old rate and not the added price.
-func TestE2E_PlanPrices_SwapOntoAPlanAfterAChange(t *testing.T) {
-	j := newJoinRig(t, "swap after a change")
-	calls, tokens := j.meter("calls"), j.meter("tokens")
-	planA, aIDs := j.plan("plan_a", perUnit(calls, "1", nil))
-	planB, bIDs := j.plan("plan_b", perUnit(calls, "3", nil))
-	callsA, callsB := aIDs[0], bIDs[0]
-	on := j.customer("pp-swap-on")
-	onSub, p0, p1 := j.subscribe(time.Time{}, on, planB) // plan B is used
-	mover := j.customer("pp-swap-mover")
-	moverSub, _, _ := j.subscribe(time.Time{}, mover, planA)
-	j.ingest(time.Time{}, "pp-swap-mover", "calls", 10, recent(j.started(moverSub)), nil)
-
-	j.editTo(planB, callsB, "5", "next_period")
-	tokensB := flowStr(j.must(time.Time{}, http.MethodPost, "/v1/plans/"+planB+"/prices", perUnit(tokens, "2", nil), http.StatusCreated), "id")
-
-	j.earlierChange(moverSub, planB)
-	at := j.soon()
-	for _, ext := range []string{"pp-swap-on", "pp-swap-mover"} {
-		j.ingest(time.Time{}, ext, "calls", 10, at, nil)
-		j.ingest(time.Time{}, ext, "tokens", 10, at, nil)
-	}
-
-	j.agreeOpen("already on the plan", on, onSub, 30)
-	j.agreeOpen("moved onto the plan", mover, moverSub, 80)
-	j.run(p1.Add(time.Hour))
-	wantUsage(t, "already on the plan: the prices its window started with", j.cycle(onSub, p0), map[string]int64{callsB: 30})
-	wantUsage(t, "moved onto the plan: plan A before the swap, plan B as it stood at the swap", j.cycle(moverSub, p0), map[string]int64{callsA: 10, callsB: 50, tokensB: 20})
-}
-
-// TestE2E_PlanPrices_PlanOffAndBackKeepsTheFirstPin: an earlier release
-// moved a subscription off plan A to plan B and back to A in one period, and
-// A's calls price was edited while it was on B. The subscription was on A
-// first at the period start, so both of A's windows are priced there: every
-// call at 1c, the edit applies from the next period.
-//
-// Mutation: pin the plan where the subscription last joined it, and the
-// calls after the move back bill at 5c.
-func TestE2E_PlanPrices_PlanOffAndBackKeepsTheFirstPin(t *testing.T) {
-	j := newJoinRig(t, "plan off and back")
-	calls, tokens := j.meter("calls"), j.meter("tokens")
-	planA, aIDs := j.plan("plan_a", perUnit(calls, "1", nil))
-	planB, _ := j.plan("plan_b", perUnit(tokens, "2", nil))
-	callsA := aIDs[0]
-	cust := j.customer("pp-off-back")
-	subID, p0, p1 := j.subscribe(time.Time{}, cust, planA)
-	j.ingest(time.Time{}, "pp-off-back", "calls", 10, recent(j.started(subID)), nil)
-
-	j.earlierChange(subID, planB)
-	j.editTo(planA, callsA, "5", "next_period")
-	j.earlierChange(subID, planA)
-	j.ingest(time.Time{}, "pp-off-back", "calls", 10, j.soon(), nil)
-
-	j.agreeOpen("plan off and back", cust, subID, 20)
-	j.run(p1.Add(time.Hour))
-	wantUsage(t, "both of plan A's windows at its prices of the period start: 20 calls at 1c", j.cycle(subID, p0), map[string]int64{callsA: 20})
-}
-
-// TestE2E_PlanPrices_SplitOnOnePlanIsOneWindow: an earlier release split a
-// subscription's billing interval in the middle of a period without changing
-// its plan. The two rows on one plan touch, so the plan's calls bill one
-// window over the period, on one line. A price edit of another meter of the
-// plan in between does not split it.
-//
-// Mutation: rate each billing interval row as a window of its own, and the
-// calls bill on two lines.
-func TestE2E_PlanPrices_SplitOnOnePlanIsOneWindow(t *testing.T) {
-	j := newJoinRig(t, "split on one plan")
-	calls, other := j.meter("calls"), j.meter("other")
-	planA, aIDs := j.plan("plan_a", perUnit(calls, "1", nil), perUnit(other, "1", nil))
-	callsA, otherA := aIDs[0], aIDs[1]
-	cust := j.customer("pp-one-window")
-	subID, p0, p1 := j.subscribe(time.Time{}, cust, planA)
-	j.ingest(time.Time{}, "pp-one-window", "calls", 10, recent(j.started(subID)), nil)
-
-	j.earlierChange(subID, planA)
-	j.editTo(planA, otherA, "5", "next_period")
-	at := j.soon()
-	j.ingest(time.Time{}, "pp-one-window", "calls", 10, at, nil)
-
-	j.agreeOpen("split on one plan, one window", cust, subID, 20)
-	j.run(p1.Add(time.Hour))
-	inv := j.cycle(subID, p0)
-	wantUsage(t, "one window: 20 calls at 1c", inv, map[string]int64{callsA: 20})
-	if n := len(inv.usage()); n != 1 {
-		t.Errorf("%d usage lines, want 1: %+v", n, inv.usage())
-	}
 }
 
 // lateJoiner is the shared start of the stories below: a subscriber on the

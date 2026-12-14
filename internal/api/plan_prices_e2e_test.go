@@ -726,31 +726,6 @@ func TestE2E_PlanPrices_OldContractRefused(t *testing.T) {
 	}
 }
 
-// TestE2E_PlanPrices_SwapPricesEachWindowByItsPlan: after a mid-period swap
-// between two plans that price one meter, the close prices each window by
-// its own plan, as two lines (ADR-130 §9). The swap is the rows a release
-// before migration 00254 left when it changed the plan at once.
-//
-// Mutation: merge the windows per meter, and the pre-swap usage bills at the
-// new plan's rate.
-func TestE2E_PlanPrices_SwapPricesEachWindowByItsPlan(t *testing.T) {
-	r := newPPRig(t, "swap")
-	calls := r.meter("calls")
-	planA, aIDs := r.plan("plan_a", perUnit(calls, "1", nil))
-	planB, bIDs := r.plan("plan_b", perUnit(calls, "3", nil))
-	cust := r.customer("pp-swap")
-	sub, p0, p1 := r.subscribe(time.Time{}, cust, planA)
-	swapAt := time.Now().UTC()
-	r.ingest(swapAt, "pp-swap", "calls", 10, recent(r.started(sub)), nil)
-	testutil.EarlierReleasePlanChange(t, postgres.WithLivemode(context.Background(), false), r.db, r.tenantID,
-		sub, swapAt.Add(time.Second), planB)
-	after := swapAt.Add(time.Minute)
-	r.ingest(after.Add(time.Second), "pp-swap", "calls", 10, after, nil)
-	r.ingest(after.Add(time.Minute), "pp-swap", "calls", 5, after.Add(30*time.Second), nil)
-	r.run(p1.Add(time.Hour))
-	wantUsage(t, "close", r.cycle(sub, p0), map[string]int64{aIDs[0]: 10, bIDs[0]: 45})
-}
-
 // TestE2E_PlanPrices_AJoinBeforeAFromNowChangeIsRefused: a customer joining
 // a plan must not start before a from_now price change that committed
 // first. Acme's plan is used: Bob joined and left, so no subscription is

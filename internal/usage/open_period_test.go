@@ -32,23 +32,10 @@ func everyEvent(ids ...string) PriceSet {
 	return ps
 }
 
-// whole is a period [start, end) on one plan for all of it, pricing every
-// event of meters.
+// whole is a period [start, end) whose plan, pln, bills all of it and
+// prices every event of meters.
 func whole(start, end time.Time, floor *time.Time, meters ...string) OpenPeriod {
-	return onPlans(start, end, floor, map[string]PriceSet{"pln": everyEvent(meters...)}, []Stretch{{PlanID: "pln", From: start, To: end}})
-}
-
-// onPlans is a period [start, end) with plans and stretches, whose windows
-// are each stretch's for each meter its plan prices (the stretches must not
-// overlap on a meter).
-func onPlans(start, end time.Time, floor *time.Time, plans map[string]PriceSet, stretches []Stretch) OpenPeriod {
-	p := OpenPeriod{Start: start, End: end, Floor: floor, Plans: plans, Stretches: stretches, Windows: map[string][]Window{}}
-	for _, st := range stretches {
-		for m := range plans[st.PlanID].ByMeter {
-			p.Windows[m] = append(p.Windows[m], Window(st))
-		}
-	}
-	return p
+	return OpenPeriod{Start: start, End: end, Floor: floor, PlanID: "pln", Prices: everyEvent(meters...), From: start, To: end}
 }
 
 // TestClassify is the rule, one case per branch.
@@ -61,24 +48,18 @@ func TestClassify(t *testing.T) {
 	// Started at 11:00 on May 1, with the row an earlier release wrote from
 	// midnight, which the close bills from.
 	firstDay := whole(opMay, opJun, opAt(opMay), "m")
-	// Started at 11:00 on May 1: its row, and so its stretch, starts then.
-	startedAt11 := onPlans(opMay, opJun, opAt(opMay.Add(11*time.Hour)), map[string]PriceSet{"pln": everyEvent("m")}, []Stretch{{PlanID: "pln", From: opMay.Add(11 * time.Hour), To: opJun}})
+	// Started at 11:00 on May 1: its row, and so its window, starts then.
+	startedAt11 := whole(opMay, opJun, opAt(opMay.Add(11*time.Hour)), "m")
+	startedAt11.From = opMay.Add(11 * time.Hour)
 	noFloor := may
 	noFloor.Floor = nil
 	// m is priced for model a only, now and from the period end on.
 	modelA := PriceSet{ByMeter: map[string][]map[string]string{"m": {{"model": "a"}}}}
-	labelled := onPlans(opMay, opJun, may.Floor, map[string]PriceSet{"pln": modelA}, []Stretch{{PlanID: "pln", From: opMay, To: opJun}})
-	// On plan P (m) until May 15, then on plan Q (n): the close bills m's
-	// May 1-15 usage at P's prices.
-	swapped := onPlans(opMay, opJun, opAt(opApr), map[string]PriceSet{"P": everyEvent("m"), "Q": everyEvent("n")}, []Stretch{
-		{PlanID: "P", From: opMay, To: opMay.AddDate(0, 0, 14)},
-		{PlanID: "Q", From: opMay.AddDate(0, 0, 14), To: opJun},
-	})
+	labelled := may
+	labelled.Prices = modelA
 	// The prices were read before their pins: a price saved now is in force.
 	ahead := labelled
-	aheadA := modelA
-	aheadA.Ahead = true
-	ahead.Plans = map[string]PriceSet{"pln": aheadA}
+	ahead.Prices.Ahead = true
 
 	a := map[string]any{"model": "a"}
 	cases := []struct {
@@ -94,9 +75,6 @@ func TestClassify(t *testing.T) {
 		{"open period, a price takes the labels", opMay.AddDate(0, 0, 3), "m", a, &labelled, InOpen},
 		{"open period, no price takes the labels", opMay.AddDate(0, 0, 3), "m", map[string]any{"model": "b"}, &labelled, NoPrice},
 		{"open period, no labels", opMay.AddDate(0, 0, 3), "m", nil, &labelled, NoPrice},
-		{"swapped away: the old plan's stretch", opMay.AddDate(0, 0, 3), "m", nil, &swapped, InOpen},
-		{"swapped away: after the swap", opMay.AddDate(0, 0, 20), "m", nil, &swapped, NotOnPlan},
-		{"swapped onto: before the swap", opMay.AddDate(0, 0, 3), "n", nil, &swapped, NotOnPlan},
 		{"first day, before the plan started", opMay.Add(9 * time.Hour), "m", nil, &startedAt11, Outside},
 		{"first day, before the plan started, meter not priced", opMay.Add(9 * time.Hour), "x", nil, &startedAt11, Outside},
 		{"first day, from the plan's start", opMay.Add(11 * time.Hour), "m", nil, &startedAt11, InOpen},
@@ -118,14 +96,12 @@ func TestClassify(t *testing.T) {
 		{"first day, a row from midnight", opMay.Add(9 * time.Hour), "m", nil, &firstDay, InOpen},
 		{"no subscription", opApr.AddDate(0, 0, 20), "m", nil, nil, Outside},
 	}
-	// The plan a flagged row names: the window's, else the stretch's
-	// holding its time. Every other case names none.
+	// A flagged row names the subscription's plan. Every other case names
+	// none.
 	planOf := map[string]string{
 		"open period, meter not priced":          "pln",
 		"open period, no price takes the labels": "pln",
 		"open period, no labels":                 "pln",
-		"swapped away: after the swap":           "Q",
-		"swapped onto: before the swap":          "P",
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -143,8 +119,8 @@ func TestClassify(t *testing.T) {
 // close can be behind by more than one period), so it answers no status,
 // whatever the plans price at the period end.
 func TestClassify_AfterThePeriodEndIsNotChecked(t *testing.T) {
-	modelA := PriceSet{ByMeter: map[string][]map[string]string{"m": {{"model": "a"}}}}
-	labelled := onPlans(opMay, opJun, opAt(opApr), map[string]PriceSet{"pln": modelA}, []Stretch{{PlanID: "pln", From: opMay, To: opJun}})
+	labelled := whole(opMay, opJun, opAt(opApr))
+	labelled.Prices = PriceSet{ByMeter: map[string][]map[string]string{"m": {{"model": "a"}}}}
 	for _, c := range []struct {
 		name   string
 		at     time.Time
@@ -168,7 +144,7 @@ func TestClassify_AfterThePeriodEndIsNotChecked(t *testing.T) {
 // placed by its plan's prices in force at the row's time: those at the pin,
 // changed by each from_now version from its instant on (ADR-130 §4,
 // amendment 2026-12-08). A row exactly at a change takes the change. A
-// meter priced only by a change has the plan's windows like any other.
+// meter priced only by a change is billed over the window like any other.
 //
 // Mutation: classify by the pin's prices only, and "a" after its removal is
 // InOpen. Take a change only after its instant, and every row at day 10
@@ -184,10 +160,8 @@ func TestClassify_ByThePricesAtTheEventsTime(t *testing.T) {
 			{From: d20, ByMeter: map[string][]map[string]string{"a": {{}}, "b": {{"model": "y"}}, "c": {{}}}},
 		},
 	}
-	all := Window{PlanID: "pln", From: opMay, To: opJun}
-	p := OpenPeriod{Start: opMay, End: opJun, Floor: opAt(opApr), Plans: map[string]PriceSet{"pln": ps},
-		Stretches: []Stretch{{PlanID: "pln", From: opMay, To: opJun}},
-		Windows:   map[string][]Window{"a": {all}, "b": {all}, "c": {all}}}
+	p := whole(opMay, opJun, opAt(opApr))
+	p.Prices = ps
 	x, y := map[string]any{"model": "x"}, map[string]any{"model": "y"}
 	for _, c := range []struct {
 		meter  string
@@ -250,39 +224,22 @@ func TestTakes(t *testing.T) {
 	}
 }
 
-// TestOpenPeriodOf builds the period from a subscription: floor, the
-// stretches with their plans' prices.
+// TestOpenPeriodOf builds the period from a subscription: its period, plan,
+// prices, window and floor. A canceled subscription has none.
 func TestOpenPeriodOf(t *testing.T) {
-	plans := map[string]PriceSet{"pA": everyEvent("m"), "pB": everyEvent("n"), "pOld": everyEvent("o")}
-	base := domain.Subscription{
+	sub := domain.Subscription{
 		Status: domain.SubscriptionActive, StartedAt: opAt(opApr), CurrentBillingPeriodStart: opAt(opMay), CurrentBillingPeriodEnd: opAt(opJun),
 		PlanID: "pA",
 	}
-	stretches := []Stretch{{PlanID: "pOld", From: opMay, To: opMay.AddDate(0, 0, 9)}, {PlanID: "pA", From: opMay.AddDate(0, 0, 9), To: opJun}}
-	windows := map[string][]Window{"o": {{PlanID: "pOld", From: opMay, To: opMay.AddDate(0, 0, 9)}}, "m": {{PlanID: "pA", From: opMay.AddDate(0, 0, 9), To: opJun}}}
-	p, ok := OpenPeriodOf(base, stretches, windows, plans, opAt(opApr))
-	if !ok || p.Floor == nil || !p.Floor.Equal(opApr) {
-		t.Fatalf("plain: %+v %v", p, ok)
+	d10 := opMay.AddDate(0, 0, 9)
+	p, ok := OpenPeriodOf(sub, d10, opJun, everyEvent("m"), opAt(opApr))
+	if !ok || !p.Start.Equal(opMay) || !p.End.Equal(opJun) || p.PlanID != "pA" || p.Prices.ByMeter["m"] == nil ||
+		!p.From.Equal(d10) || !p.To.Equal(opJun) || p.Floor == nil || !p.Floor.Equal(opApr) {
+		t.Errorf("OpenPeriodOf = %+v, %v", p, ok)
 	}
-	if len(p.Stretches) != 2 || p.Stretches[0].PlanID != "pOld" || p.Plans["pOld"].ByMeter["o"] == nil || len(p.Windows["m"]) != 1 || p.Windows["m"][0].PlanID != "pA" {
-		t.Errorf("stretches = %+v windows = %+v, want pOld then pA with their prices", p.Stretches, p.Windows)
-	}
-
-	// Review round 3 on #1390: the floor is where the close began to bill
-	// (the first billing interval's start; midnight of the first day on a
-	// row an earlier release wrote), not the start instant.
-	midDay := base
-	midDay.StartedAt = opAt(opApr.Add(11 * time.Hour))
-	if p, _ := OpenPeriodOf(midDay, stretches, windows, plans, opAt(opApr)); p.Floor == nil || !p.Floor.Equal(opApr) {
-		t.Errorf("started mid-day: floor %v, want the first billed instant %v", p.Floor, opApr)
-	}
-	if p, _ := OpenPeriodOf(midDay, stretches, windows, plans, nil); p.Floor != nil {
-		t.Errorf("no billing interval: floor %v, want nil", p.Floor)
-	}
-
-	canceled := base
+	canceled := sub
 	canceled.Status = domain.SubscriptionCanceled
-	if _, ok := OpenPeriodOf(canceled, stretches, windows, plans, opAt(opApr)); ok {
+	if _, ok := OpenPeriodOf(canceled, d10, opJun, everyEvent("m"), opAt(opApr)); ok {
 		t.Errorf("a canceled subscription has no open period")
 	}
 }

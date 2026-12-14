@@ -5,8 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shopspring/decimal"
-
 	"github.com/gethardcount/hardcount/internal/billing"
 	"github.com/gethardcount/hardcount/internal/credit"
 	"github.com/gethardcount/hardcount/internal/customer"
@@ -253,48 +251,6 @@ func TestLiveBalance_PricesAtThePeriodOpen(t *testing.T) {
 	}
 	if got := lf.balance(t); got != 4000 {
 		t.Errorf("settled balance after the close = %d, want 4000 (what the estimate said)", got)
-	}
-}
-
-// A plan change an earlier release made in the middle of a period. The close
-// bills each meter for the time its plan was on the subscription
-// (billing_intervals), so usage on the outgoing plan's meter before the
-// change is still owed after it.
-func TestLiveBalance_PlanChangeMidPeriod_OutgoingMeterStillCounted(t *testing.T) {
-	lf := newLiveFixture(t, "Live Balance Plan Change", 10000)
-
-	tok, err := lf.pricingSvc.CreateMeter(lf.ctx, lf.tenantID, pricing.CreateMeterInput{
-		EventName: "tok", Name: "Tok", Unit: "tok",
-	})
-	if err != nil {
-		t.Fatalf("create meter: %v", err)
-	}
-	planB, _, err := lf.pricingSvc.CreatePlan(lf.ctx, lf.tenantID, pricing.CreatePlanInput{
-		Code: "pln_tok", Name: "Tok Plan", Currency: "USD",
-		Prices: []pricing.PriceInput{{MeterID: tok.ID, PriceShape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(1)}}},
-	})
-	if err != nil {
-		t.Fatalf("create plan: %v", err)
-	}
-
-	lf.ingestUsage(t, lf.ctx, 20, 100) // $20.00 of calls on the first plan
-	if got := lf.estimated(t); got != 8000 {
-		t.Fatalf("estimated remaining before the change = %d, want 8000", got)
-	}
-	changedAt := time.Now().UTC()
-	testutil.EarlierReleasePlanChange(t, lf.ctx, lf.db, lf.tenantID, lf.subID, changedAt, planB.ID)
-	lf.insertUsage(t, tok.ID, 500, changedAt.Add(time.Millisecond))     // $5.00 of tok after the change
-	lf.insertUsage(t, tok.ID, 900, lf.cycleStart.Add(time.Hour))        // $9.00 of tok BEFORE the plan carried the meter: not billed
-	lf.insertUsage(t, lf.meterID, 700, changedAt.Add(time.Millisecond)) // $7.00 of calls AFTER the plan dropped the meter: not billed
-
-	if got := lf.estimated(t); got != 7500 {
-		t.Errorf("estimated remaining after the change = %d, want 7500 ($100 less $20 calls before and $5 tok after); 8600 prices only the new plan's meter over the whole period", got)
-	}
-	if n := lf.closeEveryPeriod(t); n != 1 {
-		t.Fatalf("cycle close produced %d invoices, want 1", n)
-	}
-	if got := lf.balance(t); got != 7500 {
-		t.Errorf("settled balance after the close = %d, want 7500 (what the estimate said)", got)
 	}
 }
 

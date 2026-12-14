@@ -499,11 +499,6 @@ func TestCancel_25ConcurrentAgainstPoolOf20_AllFinish(t *testing.T) {
 // waited for the cancel's own row lock, which the cancel held across that
 // call: it timed out (raceTimeout) and the cancel committed what it had
 // priced.
-//
-// No writer changes an active subscription's plan in the middle of a period
-// now. The plan cases write the rows an earlier release's plan change left
-// (testutil.EarlierReleasePlanChange), standing in for such a writer, so the
-// check that catches one (sameIntervals) stays proven.
 func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 
@@ -521,48 +516,6 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 			}
 		})
 	}
-	planOf := func(t *testing.T, r *usageCancelRig) string {
-		t.Helper()
-		sub, err := subscription.NewPostgresStore(r.db).Get(r.ctx, r.tenantID, r.subID)
-		if err != nil {
-			t.Fatalf("read subscription: %v", err)
-		}
-		return sub.PlanID
-	}
-	// otherPlan is a second in-advance plan the subscription can move to.
-	otherPlan := func(t *testing.T, r *usageCancelRig) domain.Plan {
-		t.Helper()
-		plan, _, err := pricing.NewService(pricing.NewPostgresStore(r.db)).CreatePlan(r.ctx, r.tenantID, pricing.CreatePlanInput{
-			Code: "pro-plus", Name: "Pro Plus", Currency: "USD",
-		})
-		if err != nil {
-			t.Fatalf("create the other plan: %v", err)
-		}
-		return plan
-	}
-
-	// (a) A plan change: the billing-interval rows read on the transaction
-	// are not the planned ones (sameIntervals). Mutation M4 drops that check
-	// → one plan.
-	t.Run("plan changed", func(t *testing.T) {
-		r := newUsageCancelRig(t, db, "P1-23 replan plan", cancelRigOpts{usageUnits: 3000})
-		evidenced(r)
-		plus := otherPlan(t, r)
-		var pe probeErrs
-		p := changeDuringFirstCall(r, &pe, "plan change", func(ctx context.Context) error {
-			testutil.EarlierReleasePlanChange(t, ctx, r.db, r.tenantID, r.subID, clock.Now(ctx), plus.ID)
-			return nil
-		})
-		r.cancelImmediately(t)
-		pe.check(t)
-		if n := p.count(); n != 2 {
-			t.Errorf("plannings = %d, want 2: the cancel must plan again from the changed plan", n)
-		}
-		if got := planOf(t, r); got != plus.ID {
-			t.Errorf("plan = %s, want %s (the change committed)", got, plus.ID)
-		}
-		requireOneCancel(t, r.ctx, r.db, r.tenantID, r.subID)
-	})
 
 	// The billing run closes the period while the cancel is priced: the
 	// period moves and the plan does not. The cancel's instant is bound before the
@@ -611,28 +564,7 @@ func TestCancel_SnapshotMoved_ReplansOnce(t *testing.T) {
 		}
 	})
 
-	// (e) A change that leaves the plan as it was: a plan changed and changed
-	// back. The plan reads the same; the billing-interval rows do not.
-	// Mutation M4 (drop sameIntervals) → one plan.
-	t.Run("plan changed and changed back", func(t *testing.T) {
-		r := newUsageCancelRig(t, db, "P1-23 replan plan back", cancelRigOpts{usageUnits: 3000})
-		evidenced(r)
-		was, plus := planOf(t, r), otherPlan(t, r)
-		var pe probeErrs
-		p := changeDuringFirstCall(r, &pe, "plan change and back", func(ctx context.Context) error {
-			testutil.EarlierReleasePlanChange(t, ctx, r.db, r.tenantID, r.subID, clock.Now(ctx), plus.ID)
-			testutil.EarlierReleasePlanChange(t, ctx, r.db, r.tenantID, r.subID, clock.Now(ctx), was)
-			return nil
-		})
-		r.cancelImmediately(t)
-		pe.check(t)
-		if n := p.count(); n != 2 {
-			t.Errorf("plannings = %d, want 2: a plan changed and back changes the billing intervals", n)
-		}
-		requireOneCancel(t, r.ctx, r.db, r.tenantID, r.subID)
-	})
-
-	// (f) An operator's credit note on the last period's paid invoice,
+	// An operator's credit note on the last period's paid invoice,
 	// recording a refund made in Stripe, written while the final invoice is
 	// priced. It moves nothing the cancel's snapshot holds, so there is no
 	// second plan, and the cancel writes no note of its own: the paid invoice

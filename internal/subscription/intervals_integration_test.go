@@ -262,3 +262,72 @@ func insertInfinityOpen(t *testing.T, db *postgres.DB, ctx context.Context, tena
 	}
 	return pg.ConstraintName
 }
+
+// Coverage reads a subscription's rows as one span: from the earliest start
+// of a row that is not empty to the latest end of one, open while a row is
+// open. A row a cancel or migration 00311 left empty bills nothing, so it
+// moves neither end. A subscription with no row has no coverage.
+//
+// Mutation: drop either filter on empty rows, and the 00311 shape starts at
+// 15:00, or the cancel's shape ends on May 10.
+func TestIntervals_CoverageIsTheRowsAsOneSpan(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	ctx := postgres.WithLivemode(context.Background(), false)
+	tenantID := testutil.CreateTestTenant(t, db, "IV Coverage")
+	cust := ivCustomer(t, db, ctx, tenantID, "cus_iv_cov")
+	planA := ivPlan(t, db, ctx, tenantID, "iv-cov-a", 1000)
+	store := NewPostgresStore(db)
+	sub := ivActiveSub(t, store, ctx, tenantID, cust, "sub-iv-cov", planA.ID)
+
+	at := func(day, hour int) time.Time { return ivPS.AddDate(0, 0, day-1).Add(time.Duration(hour) * time.Hour) }
+	type row struct {
+		start time.Time
+		end   *time.Time
+	}
+	f := func(t *time.Time) string {
+		if t == nil {
+			return "open"
+		}
+		return t.Format("Jan 2 15:04")
+	}
+	for _, c := range []struct {
+		name string
+		rows []row
+		want string
+	}{
+		{"one open row", []row{{ivPS, nil}}, "May 1 00:00 to open"},
+		{"an empty row before the plan's start", []row{{at(10, 15), bivPS(at(10, 15))}, {at(10, 16), nil}}, "May 10 16:00 to open"},
+		{"two rows with a gap", []row{{ivPS, bivPS(at(5, 0))}, {at(10, 0), bivPS(at(20, 0))}}, "May 1 00:00 to May 20 00:00"},
+		{"an empty row after the last end", []row{{ivPS, bivPS(at(5, 0))}, {at(10, 0), bivPS(at(10, 0))}}, "May 1 00:00 to May 5 00:00"},
+		{"only an empty row", []row{{at(5, 0), bivPS(at(5, 0))}}, "May 5 00:00 to May 5 00:00"},
+		{"no row", nil, "none"},
+	} {
+		tx, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
+		if err != nil {
+			t.Fatalf("begin: %v", err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM billing_intervals WHERE subscription_id = $1`, sub.ID); err != nil {
+			t.Fatalf("%s: delete rows: %v", c.name, err)
+		}
+		for _, r := range c.rows {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO billing_intervals (tenant_id, subscription_id, plan_id, starts_at, ends_at, source)
+				VALUES ($1, $2, $3, $4, $5, 'test')`, tenantID, sub.ID, planA.ID, r.start, r.end); err != nil {
+				t.Fatalf("%s: insert row: %v", c.name, err)
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatalf("commit: %v", err)
+		}
+		cov, ok, err := store.Coverage(ctx, tenantID, sub.ID)
+		if err != nil {
+			t.Fatalf("%s: Coverage: %v", c.name, err)
+		}
+		got := "none"
+		if ok {
+			got = f(&cov.Start) + " to " + f(cov.End)
+		}
+		if got != c.want {
+			t.Errorf("%s: coverage %s, want %s", c.name, got, c.want)
+		}
+	}
+}

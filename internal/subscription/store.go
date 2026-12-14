@@ -133,13 +133,6 @@ type Store interface {
 	// with no ends_at, ADR-101) at `at`, no later than the period end, before
 	// billFn runs.
 	CancelTx(ctx context.Context, tx *sql.Tx, id string, expected PeriodSnapshot, at time.Time, billFn func(tx *sql.Tx, canceled domain.Subscription) error) (domain.Subscription, error)
-
-	// ListPlanIntervals reads the subscription's full billing-interval
-	// history in a transaction of its own; ListPlanIntervalsTx reads it on
-	// the caller's. A cancel reads it before it plans and again on its
-	// transaction, and requires the same rows (ADR-139).
-	ListPlanIntervals(ctx context.Context, tenantID, subscriptionID string) ([]domain.PlanInterval, error)
-	ListPlanIntervalsTx(ctx context.Context, tx *sql.Tx, subscriptionID string) ([]domain.PlanInterval, error)
 }
 
 // ListBillingFailing is the one value of ListFilter.Billing and of the

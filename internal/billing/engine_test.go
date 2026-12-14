@@ -229,13 +229,10 @@ func (m *mockSettings) Get(_ context.Context, _ string) (domain.TenantSettings, 
 type mockSubs struct {
 	subs         map[string]domain.Subscription
 	cycleUpdated map[string]bool
-	// intervals feeds ListPlanIntervals — the ADR-101 Phase-4 segment
-	// source. Segment-aware tests seed the policy-applied lifetimes the
-	// interval WRITERS would have recorded (day-grade already decided:
-	// a create opens at periodStart, a mid-period change seals and
-	// reopens at its instant). Tests that seed none read the default
-	// row on the subscription's plan (ListPlanIntervals).
-	intervals    []domain.PlanInterval
+	// coverage feeds Coverage (ADR-101). Nil: the subscription's plan
+	// bills from the beginning of time, open, the real writers' state for a
+	// subscription that existed before the window.
+	coverage     *domain.Coverage
 	intervalsErr error
 	// closePeriodErr, when set, makes every ClosePeriodTx (the closer's CAS)
 	// fail. closePeriodCalls counts the calls.
@@ -364,25 +361,18 @@ func (m *mockSubs) RecordBillingFailure(context.Context, string, string, subscri
 	return true, nil
 }
 
-func (m *mockSubs) ListPlanIntervals(_ context.Context, _, subscriptionID string) ([]domain.PlanInterval, error) {
-	// Single-sub fixtures: seeded rows all belong to the queried sub
-	// (PlanInterval carries no subscription id — the store scopes it).
+func (m *mockSubs) Coverage(_ context.Context, _, subscriptionID string) (domain.Coverage, bool, error) {
 	if m.intervalsErr != nil {
-		return nil, m.intervalsErr
+		return domain.Coverage{}, false, m.intervalsErr
 	}
-	if m.intervals != nil {
-		return m.intervals, nil
+	if m.coverage != nil {
+		return *m.coverage, true, nil
 	}
-	// Default: one open interval on the subscription's plan, from the
-	// beginning of time — clips to any window as a full-window stretch,
-	// exactly the real writers' state for a subscription that existed
-	// before the window with no plan change. No policy is reimplemented
-	// here; tests that exercise a plan change seed explicit rows.
 	sub, ok := m.subs[subscriptionID]
 	if !ok || sub.PlanID == "" {
-		return nil, nil
+		return domain.Coverage{}, false, nil
 	}
-	return []domain.PlanInterval{{PlanID: sub.PlanID}}, nil
+	return domain.Coverage{}, true, nil
 }
 
 type mockUsage struct {
@@ -461,14 +451,6 @@ type mockPricing struct {
 	// after the first PlanPricesFrom read: it joins fromNow then, so that
 	// read misses it and every later read sees it.
 	racing *domain.PriceVersion
-}
-
-func clonePlans(p map[string]domain.Plan) map[string]domain.Plan {
-	out := make(map[string]domain.Plan, len(p))
-	for k, v := range p {
-		out[k] = v
-	}
-	return out
 }
 
 func (m *mockPricing) GetPlanTx(ctx context.Context, _ *sql.Tx, id string) (domain.Plan, error) {
@@ -1399,183 +1381,6 @@ func TestRunCycle_SkipEmptyCycleInvoice_NoChargeAttempt(t *testing.T) {
 	}
 	if len(invoices.invoices) != 0 {
 		t.Errorf("no invoice should be persisted for zero-line cycle, got %d", len(invoices.invoices))
-	}
-}
-
-// TestRunCycle_SegmentAware_UsageMetersDifferPerSegment verifies the
-// Orb-shape segment-aware usage billing: when a mid-period plan
-// change introduces a new meter set, each meter bills ONLY for the
-// segment it was active on the sub.
-//
-// Setup: 31-day March cycle. On day 15 an earlier release moved the
-// subscription from plan_a (meter X only, $5/unit) to plan_b (meter Y only,
-// $10/unit). Usage:
-//   - Segment 1 [Mar 1, Mar 15): 100 units of meter X
-//   - Segment 2 [Mar 15, Apr 1): 50 units of meter Y
-//
-// Expected: usage lines = X × 100 × $0.05 = $5 + Y × 50 × $0.10 = $5
-// = $10 total. Pre-fix: meter Y's plan would bill BOTH X (whole
-// period) and Y (whole period) regardless of segment timing —
-// off by the meter that didn't exist on Plan A or B during its
-// segment. With per-interval aggregation cache + mockUsage's
-// perInterval stub, the meters bill exactly the segment quantities.
-func TestRunCycle_SegmentAware_UsageMetersDifferPerSegment(t *testing.T) {
-	periodStart := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
-	periodEnd := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
-	changeAt := time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC)
-
-	subs := &mockSubs{
-		subs: map[string]domain.Subscription{
-			"sub_1": {
-				ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-				PlanID:                    "pln_b",
-				Status:                    domain.SubscriptionActive,
-				CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
-			},
-		},
-		cycleUpdated: make(map[string]bool),
-		// The rows an earlier release's day-15 plan change left: pln_a
-		// sealed at the change instant, pln_b open.
-		intervals: []domain.PlanInterval{
-			{PlanID: "pln_a", EndsAt: &changeAt},
-			{PlanID: "pln_b", StartsAt: changeAt},
-		},
-	}
-
-	pricing := &mockPricing{
-		plans: map[string]domain.Plan{
-			"pln_a": {ID: "pln_a", Name: "A", Currency: "USD"},
-			"pln_b": {ID: "pln_b", Name: "B", Currency: "USD"},
-		},
-		meters: map[string]domain.Meter{
-			"mtr_x": {ID: "mtr_x", Name: "Meter X", Unit: "unit"},
-			"mtr_y": {ID: "mtr_y", Name: "Meter Y", Unit: "unit"},
-		},
-		prices: map[string][]domain.PlanPrice{
-			"pln_a": {perUnit("prc_x", "mtr_x", 5)},
-			"pln_b": {perUnit("prc_y", "mtr_y", 10)},
-		},
-	}
-
-	// perInterval stubs the segment-specific aggregator responses.
-	// Anything outside these stubs returns nothing (zero usage).
-	usage := &mockUsage{
-		perInterval: map[string]int64{
-			mockIntervalKey("mtr_x", periodStart, changeAt): 100,
-			mockIntervalKey("mtr_y", changeAt, periodEnd):   50,
-			// Full-period aggregator calls (for the cap-math precheck)
-			// return zero so they don't pollute the segment math.
-		},
-	}
-
-	invoices := &mockInvoices{}
-	engine := wireBaseTax(NewEngine(subs, usage, pricing, invoices, nil, &mockSettings{}, nil, nil, billingTestClock()))
-
-	count, errs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil)
-	if len(errs) > 0 {
-		t.Fatalf("unexpected errors: %v", errs)
-	}
-	if count != 1 {
-		t.Fatalf("invoices generated: got %d, want 1", count)
-	}
-
-	inv := invoices.invoices[0]
-	// X × 100 × $0.05 = 500¢ + Y × 50 × $0.10 = 500¢ = 1000¢ total.
-	if inv.SubtotalCents != 1000 {
-		t.Errorf("segment-aware usage: got %d cents, want 1000 (X×100×$0.05 + Y×50×$0.10)", inv.SubtotalCents)
-	}
-
-	// Two usage line items expected — one per (meter, segment) pair.
-	usageLineCount := 0
-	xCount, yCount := 0, 0
-	for _, li := range invoices.lineItems {
-		if li.InvoiceID != inv.ID {
-			continue
-		}
-		if li.LineType == domain.LineTypeUsage {
-			usageLineCount++
-			if li.MeterID == "mtr_x" {
-				xCount++
-				if li.AmountCents != 500 {
-					t.Errorf("meter X line amount: got %d, want 500 (100 units × $0.05)", li.AmountCents)
-				}
-				if li.BillingPeriodStart == nil || !li.BillingPeriodStart.Equal(periodStart) {
-					t.Errorf("meter X segment start: got %v, want %v", li.BillingPeriodStart, periodStart)
-				}
-				if li.BillingPeriodEnd == nil || !li.BillingPeriodEnd.Equal(changeAt) {
-					t.Errorf("meter X segment end: got %v, want %v (change point)", li.BillingPeriodEnd, changeAt)
-				}
-			}
-			if li.MeterID == "mtr_y" {
-				yCount++
-				if li.AmountCents != 500 {
-					t.Errorf("meter Y line amount: got %d, want 500 (50 units × $0.10)", li.AmountCents)
-				}
-				if li.BillingPeriodStart == nil || !li.BillingPeriodStart.Equal(changeAt) {
-					t.Errorf("meter Y segment start: got %v, want %v (change point)", li.BillingPeriodStart, changeAt)
-				}
-				if li.BillingPeriodEnd == nil || !li.BillingPeriodEnd.Equal(periodEnd) {
-					t.Errorf("meter Y segment end: got %v, want %v", li.BillingPeriodEnd, periodEnd)
-				}
-			}
-		}
-	}
-	if usageLineCount != 2 {
-		t.Errorf("expected 2 usage line items (one per meter-segment), got %d", usageLineCount)
-	}
-	if xCount != 1 || yCount != 1 {
-		t.Errorf("expected exactly 1 line for each of meter X (got %d) and meter Y (got %d)", xCount, yCount)
-	}
-}
-
-// TestRunCycle_PlanChangedAfterPeriodEnd_BillsTheOldPlansUsage: an earlier
-// release moved a subscription to another plan after its period ended,
-// before the close ran (a late close or a catch-up), so the outgoing plan's
-// interval covers the whole period. Its meter is billed from the
-// whole-period usage read, which used to cover only the current plan, so a
-// meter only the outgoing plan priced billed 0 (#1192). The current plan's
-// meter has no stretch in the period and bills nothing.
-func TestRunCycle_PlanChangedAfterPeriodEnd_BillsTheOldPlansUsage(t *testing.T) {
-	periodStart := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
-	periodEnd := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
-	changedAt := periodEnd.Add(time.Hour)
-	subs := &mockSubs{
-		subs: map[string]domain.Subscription{"sub_1": {
-			ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
-			PlanID:                    "pln_cur",
-			Status:                    domain.SubscriptionActive,
-			CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,
-		}},
-		cycleUpdated: make(map[string]bool),
-		intervals: []domain.PlanInterval{
-			{PlanID: "pln_old", EndsAt: &changedAt},
-			{PlanID: "pln_cur", StartsAt: changedAt},
-		},
-	}
-	pricing := &mockPricing{
-		plans: map[string]domain.Plan{
-			"pln_cur": {ID: "pln_cur", Name: "Current", Currency: "USD"},
-			"pln_old": {ID: "pln_old", Name: "Outgoing", Currency: "USD"},
-		},
-		meters: map[string]domain.Meter{
-			"mtr_x": {ID: "mtr_x", Name: "Meter X", Unit: "unit"},
-			"mtr_y": {ID: "mtr_y", Name: "Meter Y", Unit: "unit"},
-		},
-		prices: map[string][]domain.PlanPrice{
-			"pln_cur": {perUnit("prc_x", "mtr_x", 5)},
-			"pln_old": {perUnit("prc_y", "mtr_y", 10)},
-		},
-	}
-	usage := &mockUsage{totals: map[string]int64{"mtr_x": 100, "mtr_y": 50}}
-	invoices := &mockInvoices{}
-	engine := wireBaseTax(NewEngine(subs, usage, pricing, invoices, nil, &mockSettings{}, nil, nil, billingTestClock()))
-
-	if n, errs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil); n != 1 || len(errs) != 0 {
-		t.Fatalf("RunCycle = %d, %v; want 1 invoice", n, errs)
-	}
-	// Y: 50 x 10c = 500c. X has no stretch in March.
-	if got := invoices.invoices[0].SubtotalCents; got != 500 {
-		t.Errorf("subtotal = %d, want 500 (the outgoing plan's 50 units of Y)", got)
 	}
 }
 

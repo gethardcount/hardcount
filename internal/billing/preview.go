@@ -3,8 +3,6 @@ package billing
 import (
 	"context"
 	"fmt"
-	"maps"
-	"slices"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -54,11 +52,7 @@ type PreviewTotal struct {
 }
 
 // PreviewResult is the response of POST /v1/invoices/create_preview.
-// PlanName is the subscription's plan. In the cycle estimate (previewCycle),
-// the names of the other plans the period's stretches bill (a stretch is the
-// time the subscription was on one plan) follow it, comma-separated: a plan
-// an earlier Hardcount release changed away from in the middle of the
-// period.
+// PlanName is the subscription's plan.
 type PreviewResult struct {
 	CustomerID         string         `json:"customer_id"`
 	SubscriptionID     string         `json:"subscription_id"`
@@ -93,11 +87,10 @@ func (e *Engine) previewWithWindow(ctx context.Context, sub domain.Subscription,
 // for [periodStart, periodEnd] (previewCycle); asClose=false is the flat
 // window estimate (previewWithWindow).
 func (e *Engine) previewWindow(ctx context.Context, sub domain.Subscription, periodStart, periodEnd time.Time, asClose bool) (PreviewResult, error) {
-	plans, err := e.subscriptionPlan(ctx, sub)
+	plan, err := e.subscriptionPlan(ctx, sub)
 	if err != nil {
 		return PreviewResult{}, err
 	}
-	plan := plans[sub.PlanID]
 
 	result := PreviewResult{
 		CustomerID:         sub.CustomerID,
@@ -111,26 +104,24 @@ func (e *Engine) previewWindow(ctx context.Context, sub domain.Subscription, per
 	}
 
 	if asClose {
-		return e.previewAsClose(ctx, sub, plans, periodStart, periodEnd, result)
+		return e.previewAsClose(ctx, sub, plan, periodStart, periodEnd, result)
 	}
 
 	// Usage lines, one per (window, price), priced by the rater (rate.go)
-	// that prices the invoice. Each stretch of the window (the time the
-	// subscription was on one plan) is priced by that plan's prices
-	// (ADR-130 §9). readEstimate reads each plan's prices at its pin of the
-	// current period, so a window is priced at the current period's prices,
-	// from_now versions included (ADR-130 §10).
+	// that prices the invoice. readEstimate reads the plan's prices at its
+	// pin of the current period, so the window is priced at the current
+	// period's prices, from_now versions included (ADR-130 §10).
 	//
 	// A rating error fails the whole preview: a partial preview built from a
 	// failed read would show a wrong total. Only two cases are warnings
 	// instead (ratePreviewUsage):
 	//   - usage no price takes;
 	//   - a usage bucket below zero after corrections.
-	rd, err := e.readEstimate(ctx, sub, plans, periodStart, periodEnd)
+	rd, err := e.readEstimate(ctx, sub, periodStart, periodEnd)
 	if err != nil {
 		return PreviewResult{}, fmt.Errorf("preview: %w", err)
 	}
-	usageLines, warnings, err := e.ratePreviewUsage(ctx, sub, rd.src, rd.windows, rd.pins, plans)
+	usageLines, warnings, err := e.ratePreviewUsage(ctx, sub, rd.src, rd.windows, rd.pin, plan.Currency)
 	if err != nil {
 		return PreviewResult{}, err
 	}
@@ -152,33 +143,18 @@ func (e *Engine) previewWindow(ctx context.Context, sub domain.Subscription, per
 // build for [periodStart, periodEnd] from the usage recorded so far. It
 // reads what the close reads: the period (readPeriod) and the invoice
 // currency.
-func (e *Engine) previewAsClose(ctx context.Context, sub domain.Subscription, plans map[string]domain.Plan, periodStart, periodEnd time.Time, result PreviewResult) (PreviewResult, error) {
-	currency, err := e.invoiceCurrency(ctx, sub, plans[sub.PlanID].Currency)
+func (e *Engine) previewAsClose(ctx context.Context, sub domain.Subscription, plan domain.Plan, periodStart, periodEnd time.Time, result PreviewResult) (PreviewResult, error) {
+	currency, err := e.invoiceCurrency(ctx, sub, plan.Currency)
 	if err != nil {
 		return PreviewResult{}, err
 	}
-	// Note the caller's plans first: readPeriod adds every plan only a
-	// stretch names (the plan a change due at the period end replaces, or one
-	// changed away from mid-period), and those plans' names go on PlanName.
-	known := make(map[string]bool, len(plans))
-	for id := range plans {
-		known[id] = true
-	}
-	rd, err := e.readPeriod(ctx, sub, plans, periodStart, periodEnd)
+	rd, err := e.readPeriod(ctx, sub, periodStart, periodEnd)
 	if err != nil {
 		return PreviewResult{}, fmt.Errorf("preview: %w", err)
 	}
-	for _, id := range slices.Sorted(maps.Keys(plans)) {
-		if !known[id] {
-			result.PlanName += ", " + plans[id].Name
-		}
-	}
-	usageLines, warnings, err := e.ratePreviewUsage(ctx, sub, rd.src, rd.windows, rd.pins, plans)
+	usageLines, warnings, err := e.ratePreviewUsage(ctx, sub, rd.src, rd.windows, rd.pin, currency)
 	if err != nil {
 		return PreviewResult{}, err
-	}
-	for i := range usageLines {
-		usageLines[i].Currency = currency
 	}
 	result.Lines = append(result.Lines, usageLines...)
 	result.Warnings = append(result.Warnings, warnings...)

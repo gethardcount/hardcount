@@ -68,7 +68,7 @@ func (s *Service) prepareEnd(ctx context.Context, tenantID, customerID, keep str
 		(sub.CurrentBillingPeriodStart != nil && sub.CurrentBillingPeriodStart.After(e.at)) {
 		return nil, ErrPeriodMoved
 	}
-	if e.bill, err = s.planCancel(ctx, tenantID, sub, e.at); err != nil {
+	if e.bill, err = s.planCancel(ctx, sub, e.at); err != nil {
 		return nil, err
 	}
 	e.sub = sub

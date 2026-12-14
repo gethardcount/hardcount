@@ -9,60 +9,64 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// ListPlanIntervals reads every billing_intervals row of the subscription,
-// the one record of which plan covered which stretch of time (ADR-101). It
-// reads no time window on purpose. The billing reader clips the rows to its
-// window in Go, and its missing-interval check must tell two cases apart:
-//   - no rows overlap the window: a legitimate zero;
-//   - no rows at all: a writer bug.
-func (s *PostgresStore) ListPlanIntervals(ctx context.Context, tenantID, subscriptionID string) ([]domain.PlanInterval, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	defer postgres.Rollback(tx)
-	return s.ListPlanIntervalsTx(ctx, tx, subscriptionID)
+// coverageOf is the query that reads one subscription's coverage
+// (domain.Coverage) from its billing_intervals rows, for the subscription
+// whose id is the SQL expression subscriptionID. It returns one row:
+//   - starts_at: the earliest start of a row that is not empty;
+//   - ends_at: NULL while a row is open, else the latest end of a row that
+//     is not empty;
+//   - n: the number of rows. With none, the subscription has no coverage.
+//
+// A row a cancel or migration 00311 left empty bills nothing, so it moves
+// neither end. When every row is empty, the coverage is empty, at the
+// latest end.
+//
+// The subscription's plan, plan_id, bills all of it. In an active
+// subscription's time not invoiced yet, migration 00312 refused a row on
+// another plan and one that starts after the later of the period start and
+// started_at, and no release is known to have left a gap there. A gap in
+// invoiced time reads as covered; only an estimate reads it (ADR-101).
+func coverageOf(subscriptionID string) string {
+	return `
+		SELECT COALESCE(min(bi.starts_at) FILTER (WHERE bi.ends_at IS NULL OR bi.ends_at > bi.starts_at), max(bi.ends_at)) AS starts_at,
+		       CASE WHEN bool_or(bi.ends_at IS NULL) THEN NULL
+		            ELSE COALESCE(max(bi.ends_at) FILTER (WHERE bi.ends_at > bi.starts_at), max(bi.ends_at)) END AS ends_at,
+		       count(*) AS n
+		FROM billing_intervals bi
+		WHERE bi.subscription_id = ` + subscriptionID
 }
 
-// ListPlanIntervalsTx is ListPlanIntervals on the caller's transaction. A
-// cancel reads the rows on its transaction, after its compare-and-set on the
-// PeriodSnapshot locked the subscription row, and compares them with the rows
-// it priced from (ADR-139). Every interval writer locks that row first, so
-// the read sees every interval write committed before the lock.
-//
-// The rows are ordered by starts_at, then ends_at (NULL last). Rows of one
-// subscription never overlap, so two rows share a start only when one is
-// zero-width; its ends_at is that start, so it sorts first.
-func (s *PostgresStore) ListPlanIntervalsTx(ctx context.Context, tx *sql.Tx, subscriptionID string) ([]domain.PlanInterval, error) {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT plan_id, starts_at, ends_at
-		FROM billing_intervals
-		WHERE subscription_id = $1
-		ORDER BY starts_at, ends_at`, subscriptionID)
+// Coverage reads the subscription's coverage: the time its plan bills its
+// usage (coverageOf). ok is false when the subscription has no
+// billing_intervals row at all.
+func (s *PostgresStore) Coverage(ctx context.Context, tenantID, subscriptionID string) (domain.Coverage, bool, error) {
+	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
-		return nil, err
+		return domain.Coverage{}, false, err
 	}
-	defer func() { _ = rows.Close() }()
-
-	var intervals []domain.PlanInterval
-	for rows.Next() {
-		var iv domain.PlanInterval
-		if err := rows.Scan(&iv.PlanID, &iv.StartsAt, &iv.EndsAt); err != nil {
-			return nil, err
-		}
-		intervals = append(intervals, iv)
+	defer postgres.Rollback(tx)
+	var (
+		start sql.NullTime
+		end   sql.NullTime
+		n     int
+	)
+	if err := tx.QueryRowContext(ctx, coverageOf("$1"), subscriptionID).Scan(&start, &end, &n); err != nil {
+		return domain.Coverage{}, false, err
 	}
-	return intervals, rows.Err()
+	if n == 0 {
+		return domain.Coverage{}, false, nil
+	}
+	c := domain.Coverage{Start: start.Time}
+	if end.Valid {
+		c.End = &end.Time
+	}
+	return c, true, nil
 }
 
 // ListCustomerRecordsInWindow returns the customer's active subscription and
-// every other one whose plan covered part of [from, to): a billing interval
-// of non-zero width that overlaps it. Customer usage over a window rates
-// each of them, so an ended plan's usage counts too.
-//
-// A canceled subscription's open interval counts as ending at canceled_at.
-// Every cancel closes it, and no release is known to leave one open; the
-// bound keeps a row left open from being counted past the cancel.
+// every other one whose coverage (coverageOf) overlaps [from, to) for a
+// time that is not empty. Customer usage over a window rates each of them,
+// so an ended plan's usage counts too.
 func (s *PostgresStore) ListCustomerRecordsInWindow(ctx context.Context, tenantID, customerID string, from, to time.Time) ([]domain.Subscription, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -73,12 +77,11 @@ func (s *PostgresStore) ListCustomerRecordsInWindow(ctx context.Context, tenantI
 	rows, err := tx.QueryContext(ctx, `
 		SELECT `+qualifiedSubCols("s")+`
 		FROM subscriptions s
+		CROSS JOIN LATERAL (`+coverageOf("s.id")+`) c
 		WHERE s.customer_id = $1
-		  AND (s.status = 'active' OR EXISTS (
-			SELECT 1 FROM billing_intervals bi
-			WHERE bi.subscription_id = s.id
-			  AND bi.starts_at < $3
-			  AND COALESCE(bi.ends_at, s.canceled_at, 'infinity') > GREATEST(bi.starts_at, $2)))
+		  AND (s.status = 'active' OR (c.n > 0
+			AND c.starts_at < $3
+			AND COALESCE(c.ends_at, 'infinity') > GREATEST(c.starts_at, $2)))
 		ORDER BY s.created_at, s.id`,
 		customerID, from, to)
 	if err != nil {

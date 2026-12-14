@@ -160,10 +160,9 @@ follows.
   day-grade: a plan bills it from the instant the plan starts. [More](adr/012-day-grade-calendar-billing.md)
 - **proration**: Charging only for the whole days a price was active in a
   billing period. A subscription keeps its plan, so nothing is prorated
-  now. A period in which an earlier release moved
-  the plan is still billed part by part when it closes; one in which it
-  added or removed an item is billed as its
-  [upgrade note](upgrades.md#migration-00260-a-subscription-holds-one-plan)
+  now. A period in which an earlier release moved the plan is invoiced
+  before the upgrade, as its
+  [upgrade note](upgrades.md#migration-00312-a-subscription-is-billed-on-its-one-plan)
   says. [The decision](adr/012-day-grade-calendar-billing.md)
 - **invoice states (draft, finalized, paid, void, uncollectible)**: Where
   an invoice is in its life. Draft: not issued yet. You can add lines to

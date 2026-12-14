@@ -25,11 +25,7 @@ export interface InvoicePreview {
   customer_id: string;
   /** The subscription the preview bills. */
   subscription_id: string;
-  /**
-     * The name of the subscription's plan. When an earlier Hardcount
-     * release changed the plan in the middle of the period, the names
-     * of the other plans it bills follow, comma-separated.
-     */
+  /** The name of the subscription's plan. */
   plan_name: string;
   /**
      * Start of the period the invoice would bill (included): the

@@ -7,8 +7,6 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
-
-	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
 // A billing_status is what Hardcount found when the event arrived (D07, ADR-130
@@ -274,32 +272,6 @@ func TestBillingStatus_FromNowRemovalOfTheLastPrice(t *testing.T) {
 	if got := usageBilled(r.invoices()); got != 8 {
 		r.logInvoices(r.invoices())
 		t.Errorf("usage billed = %dc, want 8c: the event before the removal only", got)
-	}
-}
-
-// TestBillingStatus_SwappedAwayPlanStillBillsItsWindow: an earlier release
-// swapped the subscription from plan A (which prices calls) to plan C (which
-// does not) on April 15. A late event stamped April 10 is in plan A's window, which April's
-// invoice bills: no status. An event stamped April 18 is in plan C's window:
-// not_on_plan, and not billed.
-//
-// Mutation check: classify against the current plan only → the April 10
-// event is answered not_on_plan and then billed.
-func TestBillingStatus_SwappedAwayPlanStillBillsItsWindow(t *testing.T) {
-	r := newLagRigWith(t, WithInvoiceGrace(e2eGrace))
-	swapAt := lagP0.AddDate(0, 0, 14).Add(12 * time.Hour)
-	testutil.EarlierReleasePlanChange(t, uwCtx(swapAt), r.db, r.tenantID, r.subID, swapAt, r.planC)
-
-	arrive := lagP0.AddDate(0, 0, 19)
-	out := r.postLabelled("calls", "before-swap", lagP0.AddDate(0, 0, 9), arrive, 8, nil)
-	wantStatus(t, "event in plan A's window", out, "")
-	out = r.postLabelled("calls", "after-swap", lagP0.AddDate(0, 0, 17), arrive, 300, nil)
-	wantStatus(t, "event in plan C's window", out, "not_on_plan")
-
-	r.run(lagB.Add(2 * time.Hour))
-	if got := usageBilled(r.invoices()); got != 8 {
-		r.logInvoices(r.invoices())
-		t.Errorf("usage billed = %dc, want 8c: plan A's window only", got)
 	}
 }
 
