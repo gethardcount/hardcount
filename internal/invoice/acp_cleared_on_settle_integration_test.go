@@ -47,7 +47,7 @@ func TestTerminalTransitions_ClearAutoChargePending(t *testing.T) {
 
 	t.Run("void clears it", func(t *testing.T) {
 		inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-ACP-VOID")
-		if _, err := store.UpdateStatusWithReversalPrior(ctx, tenantID, inv.ID, domain.InvoiceVoided, nil); err != nil {
+		if _, err := store.Void(ctx, tenantID, inv.ID, nil, nil); err != nil {
 			t.Fatalf("void: %v", err)
 		}
 		if acp(inv.ID) {

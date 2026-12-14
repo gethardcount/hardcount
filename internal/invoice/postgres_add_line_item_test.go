@@ -201,7 +201,7 @@ func TestAddLineItemAtomicAudited_RejectsNonDraft(t *testing.T) {
 	tenantID := testutil.CreateTestTenant(t, db, "AddLineItem NonDraft")
 	invID := seedDraftInvoice(t, db, tenantID)
 
-	if _, err := store.UpdateStatusWithReversalPrior(ctx, tenantID, invID, domain.InvoiceFinalized, nil); err != nil {
+	if _, err := store.Finalize(ctx, tenantID, invID, nil, nil); err != nil {
 		t.Fatalf("finalize invoice: %v", err)
 	}
 

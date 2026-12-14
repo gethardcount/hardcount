@@ -207,10 +207,9 @@ func (r endAfterCommit) CommitTax(context.Context, string, string, string) error
 
 // TestFinalize_ContextEndsAfterCommit_InvoiceFinalizedIsQueued: finalizing a
 // draft queues invoice.finalized in the finalize transaction, for an
-// operator-composed draft (FinalizeWithDates) and a subscription's draft
-// (FinalizeDraft) alike. The caller's context ends right after the commit,
-// and the event is still saved, with the hosted-page token the finalize gave
-// the invoice.
+// operator-composed draft and a subscription's draft alike. The caller's
+// context ends right after the commit, and the event is still saved, with the
+// hosted-page token the finalize gave the invoice.
 func TestFinalize_ContextEndsAfterCommit_InvoiceFinalizedIsQueued(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	base := postgres.WithLivemode(context.Background(), false)
@@ -306,8 +305,8 @@ func (a failingAuditWrite) LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entr
 }
 
 // finalizeDrafts are the two kinds of draft a finalize takes out of draft:
-// an operator-composed one (FinalizeWithDates) and a subscription's
-// (FinalizeDraft).
+// an operator-composed one (Finalize with op) and a subscription's (op
+// nil).
 var finalizeDrafts = []struct {
 	name   string
 	reason domain.InvoiceBillingReason

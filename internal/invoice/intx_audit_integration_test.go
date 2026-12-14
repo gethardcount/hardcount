@@ -56,13 +56,12 @@ func seedVoidableInvoice(t *testing.T, db *postgres.DB, tenantID, suffix string)
 	return inv
 }
 
-// TestUpdateStatusWithReversalPrior_TruePriorAndSharedFate pins the PR4 review
-// fix: the closure's `prior` is the invoice's TRUE status, read FOR UPDATE on
-// the flip's OWN transaction — not the service's earlier, racy snapshot, which
-// could permanently stamp the wrong status_before into an append-only audit
-// row. The second leg proves shared fate: a closure error (the emission
+// TestVoid_TruePriorAndSharedFate: fn gets the status read FOR UPDATE on the
+// void's own transaction, not the service's earlier snapshot, which a race
+// can make stale and which would stamp the wrong status_before into an
+// append-only audit row. The second leg proves shared fate: a closure error (the emission
 // failing) rolls the void back.
-func TestUpdateStatusWithReversalPrior_TruePriorAndSharedFate(t *testing.T) {
+func TestVoid_TruePriorAndSharedFate(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "Invoice Void Prior Audit")
@@ -75,7 +74,7 @@ func TestUpdateStatusWithReversalPrior_TruePriorAndSharedFate(t *testing.T) {
 
 		var gotPrior domain.InvoiceStatus
 		calls := 0
-		voided, err := store.UpdateStatusWithReversalPrior(ctx, tenantID, inv.ID, domain.InvoiceVoided,
+		voided, err := store.Void(ctx, tenantID, inv.ID, nil,
 			func(tx *sql.Tx, locked domain.Invoice) error {
 				calls++
 				gotPrior = locked.Status
@@ -96,7 +95,7 @@ func TestUpdateStatusWithReversalPrior_TruePriorAndSharedFate(t *testing.T) {
 				})
 			})
 		if err != nil {
-			t.Fatalf("UpdateStatusWithReversalPrior: %v", err)
+			t.Fatalf("Void: %v", err)
 		}
 		if calls != 1 {
 			t.Fatalf("closure ran %d times, want exactly 1", calls)
@@ -134,7 +133,7 @@ func TestUpdateStatusWithReversalPrior_TruePriorAndSharedFate(t *testing.T) {
 		inv := seedVoidableInvoice(t, db, tenantID, "fail")
 
 		calls := 0
-		_, err := store.UpdateStatusWithReversalPrior(ctx, tenantID, inv.ID, domain.InvoiceVoided,
+		_, err := store.Void(ctx, tenantID, inv.ID, nil,
 			func(tx *sql.Tx, locked domain.Invoice) error {
 				calls++
 				if locked.Status != domain.InvoiceFinalized {
