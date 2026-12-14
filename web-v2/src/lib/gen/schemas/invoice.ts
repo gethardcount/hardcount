@@ -134,8 +134,8 @@ export interface Invoice {
   tax_exempt_reason?: string;
   tax_status?: InvoiceTaxStatus;
   /**
-     * When the tax calculation failed and the invoice was held as a
-     * draft. A later successful calculation clears it. Absent unless
+     * When the tax calculation last failed and the invoice was held as
+     * a draft. A later successful calculation clears it. Absent unless
      * tax is deferred.
      */
   tax_deferred_at?: string;
