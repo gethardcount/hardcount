@@ -68,10 +68,10 @@ type Engine struct {
 	// ends the billing runs wait before they close it. See SetInvoiceGrace.
 	invoiceGrace time.Duration
 
-	// intervalSnap reads a subscription's coverage from billing_intervals
+	// coverageReader reads a subscription's coverage from billing_intervals
 	// (ADR-101, intervals_reader.go): the time its plan bills usage, which
 	// cuts each window the engine rates.
-	intervalSnap IntervalSnapshotter
+	coverageReader CoverageReader
 }
 
 // AuditWriter is the narrow audit surface the engine needs. Defined
@@ -334,9 +334,9 @@ type InvoiceWriter interface {
 	// once, without waiting for the stale-hold sweep (payment.Reconciler).
 	ReleaseChargeHold(ctx context.Context, tenantID, id string, hold domain.ChargeHold) error
 	// ChargeClaimStateOf says whether ClaimAutoCharge would take the invoice
-	// now, and if not, why not, from the claim's own SQL. When a run sent no
-	// charge, chargeNotMadeFor uses it to say whether the charge is still
-	// owed and why. Nothing gates on it.
+	// now, and if not, why not, from ClaimAutoCharge's predicate. When a run
+	// sent no charge, chargeNotMadeFor uses it to say whether the charge is
+	// still owed and why. Nothing gates on it.
 	ChargeClaimStateOf(ctx context.Context, tenantID, id string) (domain.ChargeClaimState, error)
 	ListAutoChargePending(ctx context.Context, after walk.Key, limit int) ([]domain.Invoice, error)
 	SetAutoChargePending(ctx context.Context, tenantID, id string, pending bool) error
@@ -455,15 +455,15 @@ type usageInterval struct {
 // stale between its read and its write: another closer (a cancel, a sibling
 // close) committed (ADR-115), or a from_now price write on its plan did
 // (proveFromNowTx).
-// billSubscription re-reads once and re-plans; a second miss leaves the sub
-// to the next fetch.
+// billSubscription reads the subscription again once and bills from the row
+// it reads; a second miss leaves the sub to the next fetch.
 var errPeriodMoved = errors.New("billing: period moved under this close — nothing written")
 
 // commitPeriodClose commits one period close in one transaction (ADR-115).
 // It is the only place a period close commits. Order inside the transaction:
 //
 //  1. Lock the row and prove the PeriodSnapshot `expected` (ClosePeriodTx).
-//     It is the first statement, so a period close planned from a stale
+//     It is the first statement, so a period close built from a stale
 //     snapshot fails here, before any insert. One that waits on another
 //     period close's row lock re-checks against the row that one committed.
 //  2. Prove the plan's prices are the ones read (proveFromNowTx): fromNow was
@@ -600,11 +600,11 @@ func (e *Engine) readFromNow(ctx context.Context, sub domain.Subscription, until
 // Only sub's plan is read: a subscription bills on its one plan
 // (migration 00312).
 func (e *Engine) proveFromNowTx(ctx context.Context, tx *sql.Tx, sub domain.Subscription, read fromNowRead) error {
-	now, err := e.pricing.LatestFromNowTx(ctx, tx, sub.PlanID, read.until)
+	latest, err := e.pricing.LatestFromNowTx(ctx, tx, sub.PlanID, read.until)
 	if err != nil {
 		return err
 	}
-	if !now.Equal(read.at) {
+	if !latest.Equal(read.at) {
 		return subscription.ErrPeriodMoved
 	}
 	return nil
@@ -911,7 +911,7 @@ const maxPeriodsPerSubPerCall = 10000
 //
 // progress, when non-nil, is kept current as the loop runs: the row each
 // iteration read and the invoices generated so far. The caller (attemptSub)
-// then knows which row a failing step planned from, and how much was already
+// then knows which row a failing step read, and how much was already
 // billed, even when this returns an error or panics.
 //
 // Each period is a row of its own, with limit: a catch-up over many periods has
@@ -939,7 +939,7 @@ func (e *Engine) billSubscription(ctx context.Context, sub domain.Subscription, 
 			return count, err
 		}
 		if pass.moved {
-			// Plan once more from the row as it is now, which is usually caught
+			// Bill once more from the row as it is now, which is usually caught
 			// up. A second miss returns and leaves the sub to the next fetch, so
 			// this call never spins against another writer.
 			if movedRetry {
@@ -973,7 +973,7 @@ func (e *Engine) billNextPeriod(ctx context.Context, sub domain.Subscription, gr
 	}()
 
 	// Read sub again on each pass. billOnePeriod commits each period close in
-	// its own transaction, so the next pass plans from the period it advanced
+	// its own transaction, so the next pass bills from the period it advanced
 	// to, or, after errPeriodMoved, from the period the other writer (a period
 	// close or a cancel) committed.
 	fresh, err := e.subs.Get(ctx, sub.TenantID, sub.ID)
@@ -1066,17 +1066,16 @@ func (e *Engine) invoiceCurrency(ctx context.Context, sub domain.Subscription, p
 	return planCurrency, nil
 }
 
-// resolveBillingInputs resolves the invoice currency for this period from
-// sub's plan (invoiceCurrency); buildLineItems reads the usage (#1192).
-func (e *Engine) resolveBillingInputs(ctx context.Context, sub domain.Subscription) (string, error) {
+// periodCurrency returns the currency of sub's period invoice: the
+// customer's billing profile's, else sub's plan's (invoiceCurrency).
+func (e *Engine) periodCurrency(ctx context.Context, sub domain.Subscription) (string, error) {
 	plan, err := e.pricing.GetPlan(ctx, sub.TenantID, sub.PlanID)
 	if err != nil {
 		return "", fmt.Errorf("get plan %s: %w", sub.PlanID, err)
 	}
-	// Resolve the invoice currency (invoiceCurrency): the customer's billing
-	// profile, else the plan's. Every write that could make them differ (a
-	// profile in another currency, a plan change to another currency) is
-	// refused (ADR-100), so here both agree.
+	// Every write that could make the two differ (a profile in another
+	// currency, a plan change to another currency) is refused (ADR-100), so
+	// here both agree.
 	return e.invoiceCurrency(ctx, sub, plan.Currency)
 }
 
@@ -1163,14 +1162,13 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	//   - IssuedAt, CreatedAt and DueAt, so a call that bills several ended
 	//     periods gives each invoice its own period's dates;
 	//   - the credits applied, and PaidAt of an invoice that owes nothing
-	//     after them (CollectInvoice is passed now).
+	//     after them (CollectInvoice is passed periodEnd).
 	//
 	// A scheduled run comes at least the invoice grace after the period end
 	// (ADR-120), and a catch-up after downtime can come periods later, so the
 	// run's own time would date invoices after their period's end.
 	periodStart := *sub.CurrentBillingPeriodStart
 	periodEnd := *sub.CurrentBillingPeriodEnd
-	now := periodEnd
 
 	// Take the PeriodSnapshot (period start, period end, status) that
 	// commitPeriodClose's first statement must still match (ADR-115). If a
@@ -1179,7 +1177,7 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	expected := subscription.SnapshotOf(sub)
 
 	// Resolve the invoice currency; buildLineItems reads the usage.
-	invoiceCurrency, err := e.resolveBillingInputs(ctx, sub)
+	invoiceCurrency, err := e.periodCurrency(ctx, sub)
 	if err != nil {
 		return false, err
 	}
@@ -1263,7 +1261,7 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	// idx_invoices_billing_period_dedup (tenant_id, subscription_id,
 	// billing_period_start, billing_period_end) is a backstop behind that
 	// check.
-	invoiceRow := usageInvoiceRow(sub, domain.BillingReasonSubscriptionCycle, periodStart, periodEnd, now,
+	invoiceRow := usageInvoiceRow(sub, domain.BillingReasonSubscriptionCycle, periodStart, periodEnd, periodEnd,
 		billingLoc, netDays, invoiceCurrency, subtotal)
 	inv, err := e.commitPeriodClose(ctx, sub, expected, periodStart, periodEnd, nextPeriodStart, nextPeriodEnd, fromNow, invoiceRow, lineItems, belowZero)
 	if errors.Is(err, errPeriodMoved) {
@@ -1294,7 +1292,7 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	// the auto-charge sweep (RetryPendingCharges), so a crash here leaves it
 	// to the next sweep. Credits apply as of the period's end: a grant that
 	// expired before it is not drawn; credit bought after it is.
-	e.CollectInvoice(ctx, sub.TenantID, inv.ID, &now)
+	e.CollectInvoice(ctx, sub.TenantID, inv.ID, &periodEnd)
 
 	slog.Info("invoice generated",
 		"invoice_id", inv.ID,
@@ -1320,7 +1318,7 @@ func (e *Engine) CollectFinalInvoice(ctx context.Context, sub domain.Subscriptio
 	e.CollectInvoice(ctx, sub.TenantID, inv.ID, nil)
 }
 
-// PlanCancelBill prices a cancel's final invoice, with no transaction open
+// PriceCancelBill prices a cancel's final invoice, with no transaction open
 // (ADR-139). sub is the row the cancel read; at is the cancel instant, which
 // becomes canceled_at. It prices sub with canceled_at set to at. It reads the
 // lines and their usage; the invoice carries no tax (untaxedUsage).
@@ -1347,11 +1345,13 @@ func (e *Engine) CollectFinalInvoice(ctx context.Context, sub domain.Subscriptio
 // adds the usage the invoice left unpriced to a metric
 // (unpricedUsage.record), which a cancel that rolls back and runs again must
 // not count twice (ADR-119).
-func (e *Engine) PlanCancelBill(ctx context.Context, sub domain.Subscription, at time.Time) (subscription.BillWriter, error) {
+func (e *Engine) PriceCancelBill(ctx context.Context, sub domain.Subscription, at time.Time) (subscription.BillWriter, error) {
 	live, err := postgres.Livemode(ctx)
 	if err != nil {
 		return nil, err
 	}
+	// The span keeps the method's old name, so traces and alerts that match
+	// it still do.
 	ctx, span := startFinalOnCancelSpan(ctx, "billing.PlanCancelBill", sub)
 	defer span.End()
 
@@ -1371,8 +1371,8 @@ func (e *Engine) PlanCancelBill(ctx context.Context, sub domain.Subscription, at
 	}, nil
 }
 
-// startFinalOnCancelSpan starts the trace span for planning a cancel's final
-// invoice (PlanCancelBill).
+// startFinalOnCancelSpan starts the trace span for pricing a cancel's final
+// invoice (PriceCancelBill).
 func startFinalOnCancelSpan(ctx context.Context, name string, sub domain.Subscription) (context.Context, trace.Span) {
 	return telemetry.Tracer("billing").Start(ctx, name,
 		trace.WithAttributes(
@@ -1458,8 +1458,8 @@ type finalOnCancel struct {
 
 // priceFinalOnCancel runs the guards of a cancel's final invoice and prices
 // its lines; the invoice carries no tax (untaxedUsage). sub is the row the
-// cancel read, with canceled_at set by PlanCancelBill.
-// It takes no lock and runs on no transaction: PlanCancelBill calls it before
+// cancel read, with canceled_at set by PriceCancelBill.
+// It takes no lock and runs on no transaction: PriceCancelBill calls it before
 // the cancel opens one. It refuses (InvalidState, code unbilled_period) a
 // cancel at or after current_period_end.
 func (e *Engine) priceFinalOnCancel(ctx context.Context, sub domain.Subscription, unpriced unpricedUsage) (finalOnCancel, error) {
@@ -1498,7 +1498,7 @@ func (e *Engine) priceFinalOnCancel(ctx context.Context, sub domain.Subscription
 	}
 
 	// The invoice currency, from sub's plan.
-	invoiceCurrency, err := e.resolveBillingInputs(ctx, sub)
+	invoiceCurrency, err := e.periodCurrency(ctx, sub)
 	if err != nil {
 		return finalOnCancel{}, err
 	}

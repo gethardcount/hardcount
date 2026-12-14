@@ -92,7 +92,7 @@ func newExpiryEnv(t *testing.T, name string) *expiryEnv {
 		env.pricing, x.gap, x.credits, tenant.NewSettingsStore(env.db),
 		testPaymentSetupsReady{}, x.charger, env.clock,
 	)
-	e.SetIntervalReader(env.subs)
+	e.SetCoverageReader(env.subs)
 	e.SetTaxProviderResolver(tax.NewResolver(nil))
 	e.SetStripeReadiness(testStripeConnected{})
 	e.SetInvoiceEmailer(&testInvoiceEmailer{})
@@ -542,7 +542,7 @@ func TestFinalInvoice_FailedCollect_DrawsTheGrantLiveAtItsIssue(t *testing.T) {
 		x.pricing, x.gap, &failFirstCredits{CreditApplier: x.credits}, tenant.NewSettingsStore(x.db),
 		testPaymentSetupsReady{}, x.charger, x.clock,
 	)
-	failing.SetIntervalReader(x.subs)
+	failing.SetCoverageReader(x.subs)
 	failing.SetTaxProviderResolver(tax.NewResolver(nil))
 	failing.SetStripeReadiness(testStripeConnected{})
 	failing.SetInvoiceEmailer(&testInvoiceEmailer{})

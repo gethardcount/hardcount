@@ -170,7 +170,7 @@ func TestManualRunVsSchedulerRace_ExactlyOneInvoice(t *testing.T) {
 		&pricingStoreAdapter{store: pricing.NewPostgresStore(db)}, invs,
 		nil, tenant.NewSettingsStore(db), testPaymentSetupsNoPM{}, testChargerSentinel{}, clock.NewFake(periodEnd.Add(time.Nanosecond)),
 	)
-	engine.SetIntervalReader(subStore)
+	engine.SetCoverageReader(subStore)
 	engine.SetTaxProviderResolver(tax.NewResolver(nil))
 	engine.SetStripeReadiness(testStripeConnected{})
 	engine.SetInvoiceEmailer(&testInvoiceEmailer{})

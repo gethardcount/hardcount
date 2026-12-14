@@ -20,7 +20,7 @@ type SubPlanCurrency struct {
 // PeriodSnapshot is the period state a writer derived its inputs from — the
 // status, period start and period end it read before building an invoice or
 // computing a new period. Every period-closing write proves it in
-// the WHERE of its FIRST statement (ADR-115), so two writers planning from
+// the WHERE of its FIRST statement (ADR-115), so two writers working from
 // the same period can never both commit.
 type PeriodSnapshot struct {
 	Start  *time.Time // current_billing_period_start
@@ -34,8 +34,8 @@ func SnapshotOf(sub domain.Subscription) PeriodSnapshot {
 }
 
 // ErrPeriodMoved says the subscription changed after the caller read it, so
-// what the caller planned is stale. The caller wrote nothing: it rolls back
-// and reads again. It is returned when:
+// what the caller built from it is stale. The caller wrote nothing: it rolls
+// back and reads again. It is returned when:
 //   - the row's period or status no longer matches the caller's
 //     PeriodSnapshot: another writer (a period close, a cancel) committed
 //     first;
@@ -53,8 +53,8 @@ var ErrPeriodMoved = errors.New("subscription: billing period moved under the ca
 // PostgresStore.RecordBillingFailure to save. Each saved write adds one to
 // the subscription's attempt count (ADR-119).
 type BillingFailureWrite struct {
-	// DueSeen is domain.DueInstant of the row the failing attempt planned
-	// from. The write lands only while the row's due instant still equals it.
+	// DueSeen is domain.DueInstant of the row the failing attempt worked from.
+	// The write lands only while the row's due instant still equals it.
 	DueSeen time.Time
 	// ObservedAttempts is the count that row carried for DueSeen (0 when it
 	// carried no live record). The write lands only while it is unchanged.
@@ -107,7 +107,7 @@ type Store interface {
 	// locks the row and sets the period boundaries, only while the row still
 	// holds `expected` (status, period start, period end). It is the one
 	// statement that moves a subscription's period (ADR-115). The period
-	// close runs it as the first statement of its tx, so nothing planned
+	// close runs it as the first statement of its tx, so nothing built
 	// from a stale snapshot can commit.
 	// No row matched: ErrPeriodMoved, or ErrNotFound if the row is gone.
 	ClosePeriodTx(ctx context.Context, tx *sql.Tx, id string, expected PeriodSnapshot, periodStart, periodEnd time.Time) error
@@ -115,19 +115,19 @@ type Store interface {
 	// CancelTx cancels the subscription at `at` on tx, which it does not
 	// commit, and runs billFn on it. A plan's end and a move run it under the
 	// customer-rules lock, before their other writes. billFn inserts the
-	// final invoice, planned before this call; it may be nil. A billing
+	// final invoice, priced before this call; it may be nil. A billing
 	// failure rolls the cancel back. Otherwise a canceled subscription would
 	// keep a partial period that is never invoiced: nothing else bills it
 	// later.
 	//
 	// Its first statement is an UPDATE that matches only an active row that
 	// still holds `expected` (status, period start, period end), the
-	// row the caller planned the bill from (ADR-115, ADR-139). When it
+	// row the caller priced the bill from (ADR-115, ADR-139). When it
 	// matches no row:
 	//   - the row is gone: ErrNotFound;
 	//   - the row is canceled: InvalidState "already terminated";
 	//   - the period or status moved: ErrPeriodMoved. Nothing was written,
-	//     and the caller plans again.
+	//     and the caller prices again.
 	//
 	// It then ends the subscription's open billing_intervals row (the one
 	// with no ends_at, ADR-101) at `at`, no later than the period end, before

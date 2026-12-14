@@ -54,12 +54,12 @@ func (a *subStoreAdapter) ClosePeriodTx(ctx context.Context, tx *sql.Tx, id stri
 }
 
 // pricingStoreAdapter wraps pricing.PostgresStore to implement billing.PricingReader.
-// onPlan, when set, runs at each LatestFromNow: once each time a period or a
+// onPricing, when set, runs at each LatestFromNow: once each time a period or a
 // cancel's final invoice is priced, before its lines. The cancel tests use it
-// to act while a cancel is planned.
+// to act while a cancel is priced.
 type pricingStoreAdapter struct {
-	store  *pricing.PostgresStore
-	onPlan func(ctx context.Context)
+	store     *pricing.PostgresStore
+	onPricing func(ctx context.Context)
 }
 
 func (a *pricingStoreAdapter) GetPlanTx(ctx context.Context, tx *sql.Tx, id string) (domain.Plan, error) {
@@ -79,8 +79,8 @@ func (a *pricingStoreAdapter) PlanPricesFrom(ctx context.Context, tenantID, plan
 }
 
 func (a *pricingStoreAdapter) LatestFromNow(ctx context.Context, tenantID, planID string, until time.Time) (time.Time, error) {
-	if a.onPlan != nil {
-		a.onPlan(ctx)
+	if a.onPricing != nil {
+		a.onPricing(ctx)
 	}
 	return a.store.LatestFromNow(ctx, tenantID, planID, until)
 }

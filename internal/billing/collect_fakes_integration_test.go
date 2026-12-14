@@ -23,7 +23,7 @@ import (
 // newRealEngine is the engine most integration tests use: the real Postgres
 // stores for subscriptions, usage, pricing, invoices and tenant settings, no
 // credit applier, and the defaults every such engine needs:
-//   - the subscription store as interval reader (the only segment source);
+//   - the subscription store as coverage reader (billing_intervals);
 //   - the no-tax resolver (the engine fails without one, as production always
 //     wires one);
 //   - the collect fakes below: no payment method on file, a charger that
@@ -39,7 +39,7 @@ func newRealEngine(db *postgres.DB, clk clock.Clock) *billing.Engine {
 		&pricingStoreAdapter{store: pricing.NewPostgresStore(db)}, &invoiceStoreAdapter{invoice.NewPostgresStore(db)},
 		nil, tenant.NewSettingsStore(db), testPaymentSetupsNoPM{}, testChargerSentinel{}, clk,
 	)
-	e.SetIntervalReader(subs)
+	e.SetCoverageReader(subs)
 	e.SetTaxProviderResolver(tax.NewResolver(nil))
 	e.SetStripeReadiness(testStripeConnected{})
 	e.SetInvoiceEmailer(&testInvoiceEmailer{})

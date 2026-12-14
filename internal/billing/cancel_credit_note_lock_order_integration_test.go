@@ -200,18 +200,18 @@ func TestCancel_ConcurrentCreditNoteOnThePeriodsInvoice_BothCommit(t *testing.T)
 	}
 }
 
-// A cancel plans its final invoice before it takes the number row, so no
-// invoice or credit note of the tenant waits on its planning.
+// A cancel prices its final invoice before it takes the number row, so no
+// invoice or credit note of the tenant waits on its pricing.
 //
-// Mutation: price the final invoice in writePlanned, after numbering it → the
-// planning runs holding the number row.
-func TestCancel_PlanningHoldsNoNumberRow(t *testing.T) {
+// Mutation: price the final invoice in writeFinalOnCancel, after numbering it
+// → the pricing runs holding the number row.
+func TestCancel_PricingHoldsNoNumberRow(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	admin := testutil.AdminPool(t)
-	r := newUsageCancelRig(t, db, "P1-08 planning holds no lock", cancelRigOpts{usageUnits: 3000})
+	r := newUsageCancelRig(t, db, "P1-08 pricing holds no lock", cancelRigOpts{usageUnits: 3000})
 
-	var free []bool // whether the number row was free, at each planning
-	probePlans(r.pricing, func(context.Context, int) {
+	var free []bool // whether the number row was free, at each pricing
+	probePricing(r.pricing, func(context.Context, int) {
 		tx, err := admin.BeginTx(r.ctx, nil)
 		if err != nil {
 			t.Errorf("probe: begin: %v", err)
@@ -225,10 +225,10 @@ func TestCancel_PlanningHoldsNoNumberRow(t *testing.T) {
 	r.cancelImmediately(t)
 
 	if len(free) != 1 {
-		t.Fatalf("plannings during the cancel = %d, want 1 (the final invoice's)", len(free))
+		t.Fatalf("pricings during the cancel = %d, want 1 (the final invoice's)", len(free))
 	}
 	if !free[0] {
-		t.Error("while the final invoice was planned the number row was held; want it free")
+		t.Error("while the final invoice was priced the number row was held; want it free")
 	}
 	if r.finalInvoice(t).TotalAmountCents != 3000 {
 		t.Error("the final invoice is not the 3000c of usage")

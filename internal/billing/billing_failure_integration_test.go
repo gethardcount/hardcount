@@ -127,7 +127,7 @@ func (env *billFailureEnv) newEngine(subs billing.SubscriptionReader, pr billing
 		pr, env.invs,
 		nil, tenant.NewSettingsStore(env.db), testPaymentSetupsNoPM{}, testChargerSentinel{}, env.clock,
 	)
-	e.SetIntervalReader(env.subs)
+	e.SetCoverageReader(env.subs)
 	e.SetTaxProviderResolver(tax.NewResolver(nil))
 	e.SetStripeReadiness(testStripeConnected{})
 	e.SetInvoiceEmailer(&testInvoiceEmailer{})

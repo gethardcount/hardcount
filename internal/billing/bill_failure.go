@@ -181,7 +181,7 @@ type billFailureOutcome struct {
 // runs, so both survive an error return and a panic.
 type billProgress struct {
 	// seen is the row read at the top of billSubscription's latest loop pass:
-	// the row the failing step planned from. Until the first read it is the
+	// the row the failing step worked from. Until the first read it is the
 	// row attemptSub was given: a row from the run's page, or the row BillDueNow
 	// read.
 	seen domain.Subscription
@@ -189,8 +189,8 @@ type billProgress struct {
 	invoiced int
 }
 
-// recordBillFailure saves one failed billing attempt on the subscription the
-// attempt planned from (seen), when the failure counts.
+// recordBillFailure saves one failed billing attempt on the subscription row
+// the attempt worked from (seen), when the failure counts.
 //
 // Nothing is written for an interrupted run, or for a transient database
 // error. Those subscriptions stay due and are attempted on the next run.
@@ -281,7 +281,7 @@ func (e *Engine) reportBillFailure(ctx context.Context, seen domain.Subscription
 }
 
 // attemptSub bills sub's due periods and, when the attempt fails, saves the
-// failure against the row the failing step planned from. It is the one
+// failure against the row the failing step worked from. It is the one
 // caller of billSubscription: the scheduler run and POST /v1/billing/run
 // (drainDue), and BillDueNow, all come through it. Invoices written by other
 // paths, such as a cancel's final invoice, do not, and save no failure.
