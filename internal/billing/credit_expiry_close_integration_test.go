@@ -343,8 +343,10 @@ func TestSweepCollect_CycleInvoiceDrawsCreditLiveAtIssuedAt(t *testing.T) {
 			`SELECT created_at FROM customer_credit_ledger WHERE invoice_id = $1 AND entry_type = 'usage'`, inv.ID).Scan(&drawnAt); err != nil {
 			t.Fatalf("%s: read usage entry: %v", tc.name, err)
 		}
-		if !drawnAt.Equal(now) {
-			t.Errorf("%s: usage entry created_at = %v, want the collection instant %v (only the expiry test moves to issued_at)", tc.name, drawnAt, now)
+		// The entry is dated when it is written, not at issued_at: only the
+		// expiry test moves there.
+		if drawnAt.Before(now) {
+			t.Errorf("%s: usage entry created_at = %v, before the collection instant %v", tc.name, drawnAt, now)
 		}
 	}
 }
@@ -459,7 +461,8 @@ func TestCycleClose_GrantValidThroughTheLastDay_PaysThePeriodInvoice(t *testing.
 	// (expires_at < NOW()) sees both grants as expired.
 	x.periodStart = time.Date(2025, 11, 1, 0, 0, 0, 0, ny)
 	x.periodEnd = time.Date(2025, 12, 1, 0, 0, 0, 0, ny)
-	x.clock.Set(time.Date(2025, 12, 1, 1, 0, 0, 0, ny))
+	closeAt := time.Date(2025, 12, 1, 1, 0, 0, 0, ny)
+	x.clock.Set(closeAt)
 
 	cust := x.customer(t, "valid_through")
 	sub := x.subFor(t, cust, "sub-valid-through", x.planOK)
@@ -494,11 +497,10 @@ func TestCycleClose_GrantValidThroughTheLastDay_PaysThePeriodInvoice(t *testing.
 		`SELECT created_at FROM customer_credit_ledger WHERE invoice_id = $1 AND entry_type = 'usage'`, inv.ID).Scan(&drawnAt); err != nil {
 		t.Fatalf("read usage entry: %v", err)
 	}
-	// The close collects inline on its own instant, the period end (billing
-	// passes the cycle close as the collection's at), so the draw is stamped
-	// there, not at the tick an hour later.
-	if !drawnAt.Equal(x.periodEnd) {
-		t.Errorf("usage entry created_at = %v, want the close's collection instant %v", drawnAt, x.periodEnd)
+	// The invoice is paid as of the period end, but its ledger entry is dated
+	// when the close writes it, an hour later.
+	if drawnAt.Before(closeAt) {
+		t.Errorf("usage entry created_at = %v, want at or after the close's instant %v, not the period end", drawnAt, closeAt)
 	}
 
 	oldInv := x.periodInvoice(t, oldSub.ID)

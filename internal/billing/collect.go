@@ -31,7 +31,8 @@ const collectBudget = 5 * time.Minute
 // settled with nothing owed (born at $0, or brought to $0 by credits or a
 // credit note). A period close passes its period's end, so paid_at lands
 // there. A nil at uses the instant bound on ctx (a request's, or a job's
-// row's).
+// row's). The credit ledger's entry is dated when it is written, whatever at
+// is.
 //
 // The draw tests only each grant's expiry, so credit bought after at is
 // drawn too. A period close's invoice and a cancel's final invoice test

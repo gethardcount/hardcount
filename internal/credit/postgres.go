@@ -779,15 +779,24 @@ func (s *PostgresStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, cust
 		billingReason sql.NullString
 		issuedAt      sql.NullTime
 		currency      string
+		periodStart   time.Time
+		periodEnd     time.Time
+		billingTZ     sql.NullString
 	)
 	// invoices.currency has no CHECK and only the store's insert uppercases
 	// it, so the read uppercases too: a stored "eur" must not miss EUR blocks.
+	// The zone is the one the invoice's page shows its period in: its own, or
+	// the tenant's for an invoice that has none (invoiceDisplayLocCached).
 	err = tx.QueryRowContext(ctx, `
-		SELECT i.status, i.amount_due_cents, i.billing_reason, i.issued_at, UPPER(i.currency)
+		SELECT i.status, i.amount_due_cents, i.billing_reason, i.issued_at, UPPER(i.currency),
+			i.billing_period_start, i.billing_period_end,
+			COALESCE(NULLIF(i.billing_timezone, ''),
+				(SELECT ts.timezone FROM tenant_settings ts WHERE ts.tenant_id = i.tenant_id))
 		FROM invoices i
 		WHERE i.id = $1 AND i.tenant_id = $2
 		FOR UPDATE OF i
-	`, invoiceID, tenantID).Scan(&invStatus, &invAmountDue, &billingReason, &issuedAt, &currency)
+	`, invoiceID, tenantID).Scan(&invStatus, &invAmountDue, &billingReason, &issuedAt, &currency,
+		&periodStart, &periodEnd, &billingTZ)
 	if err == sql.ErrNoRows {
 		return 0, fmt.Errorf("apply credits: invoice %s: %w", invoiceID, errs.ErrNotFound)
 	}
@@ -864,9 +873,9 @@ func (s *PostgresStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, cust
 	// collected: a close that failed and waited on the retry ladder, a usage
 	// draft an earlier release left and the operator finalized later, a crash
 	// before the inline collection. The expiry sweep holds such a grant until
-	// then (domain.CreditDrawOwedSQL). Only the expiry test moves: the usage
-	// entry and the invoice stay stamped at appliedAt: at, or clock.Now(ctx)
-	// when at is zero.
+	// then (domain.CreditDrawOwedSQL). Only the expiry test moves: the invoice
+	// stays stamped at appliedAt (at, or clock.Now(ctx) when at is zero), and
+	// the usage entry is dated when it is written (below).
 	liveAt := appliedAt
 	if issuedAt.Valid && domain.DrawsCreditAsOfIssue(domain.InvoiceBillingReason(billingReason.String)) {
 		liveAt = issuedAt.Time
@@ -917,13 +926,28 @@ func (s *PostgresStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, cust
 
 	entryID := postgres.NewID("hc_ccl")
 	balanceAfter := currentBalance - deduct
+	desc := invoiceDesc
+	if p := domain.FormatInclusivePeriod(periodStart, periodEnd, domain.LoadLocationOrUTC(billingTZ.String)); p != "" {
+		desc += " for " + p
+	}
 
+	// The usage entry is dated when it is written: the instant on ctx, not
+	// at, which for a period close is the period end. The ledger lists
+	// entries by date with a running balance, so an entry dated at the
+	// period end would come before credit bought after it, and show a
+	// balance below zero the customer never had. It is dated no earlier than
+	// the customer's newest entry in its currency, which this draw may spend
+	// from: ctx's instant is read when the work starts, and a top-up can be
+	// written while it runs.
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO customer_credit_ledger (id, tenant_id, customer_id, entry_type,
 			amount_cents, balance_after, description, invoice_id, metadata, created_at, currency)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,
+			GREATEST($10::timestamptz, (SELECT MAX(created_at) + interval '1 microsecond' FROM customer_credit_ledger
+				WHERE tenant_id = $2 AND customer_id = $3 AND currency = $11)),
+			$11)
 	`, entryID, tenantID, customerID, domain.CreditUsage,
-		-deduct, balanceAfter, invoiceDesc, invoiceID, drainMetadataJSON(drainedFrom), appliedAt, currency,
+		-deduct, balanceAfter, desc, invoiceID, drainMetadataJSON(drainedFrom), clock.Now(ctx), currency,
 	); err != nil {
 		if postgres.IsForeignKeyViolation(err) {
 			return 0, fmt.Errorf("customer %q not found", customerID)

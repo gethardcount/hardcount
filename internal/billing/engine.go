@@ -188,8 +188,9 @@ type InvoiceEmailer interface {
 }
 
 // CreditApplier applies customer credits to an invoice before it is charged.
-// ApplyToInvoiceAt stamps the ledger's usage entry and the invoice's
-// updated_at with at. The engine passes the collection's instant.
+// ApplyToInvoiceAt stamps the invoice's updated_at with at; the ledger's
+// usage entry is dated when it is written. The engine passes the
+// collection's instant.
 type CreditApplier interface {
 	ApplyToInvoiceAt(ctx context.Context, tenantID, customerID, invoiceID string, amountCents int64, at time.Time, invoiceNumber ...string) (int64, error)
 }
@@ -1755,9 +1756,10 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 	}
 	inv = fresh
 
-	// settleAt is the instant credits are applied at and a zero-due invoice
-	// is paid at: the caller's at when it passed one, else the instant fixed
-	// on ctx at the top.
+	// settleAt is the instant the credit draw stamps on the invoice and a
+	// zero-due invoice is paid at: the caller's at when it passed one, else
+	// the instant fixed on ctx at the top. The credit ledger's entry is dated
+	// when it is written.
 	settleAt := e.clock.Now(ctx)
 	if at != nil {
 		settleAt = *at
