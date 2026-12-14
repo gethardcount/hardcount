@@ -21,7 +21,9 @@ import (
 //
 // It states the sweep's set (ListPendingTaxCommit): a draft voided before it
 // was issued was never a sale, the sweep never commits it, and the check
-// does not flag it.
+// does not flag it. Every row has issued_at, as an operator's draft does from
+// the moment it is made; `issued` sets bill_to_snapshot, which only an issued
+// invoice has.
 func TestDoctor_TaxCalculatedNeverCommitted_ZeroTaxToo(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -69,11 +71,11 @@ func TestDoctor_TaxCalculatedNeverCommitted_ZeroTaxToo(t *testing.T) {
 		seed(`INSERT INTO invoices (id, tenant_id, customer_id, invoice_number, status, payment_status, currency,
 				subtotal_cents, tax_amount_cents, total_amount_cents, amount_due_cents,
 				tax_provider, tax_status, tax_calculation_id, tax_transaction_id,
-				billing_period_start, billing_period_end, issued_at, updated_at)
+				billing_period_start, billing_period_end, issued_at, bill_to_snapshot, updated_at)
 			VALUES ($1, $2, 'cus_taxdoc', $1, $5, 'pending', 'USD', 10000, $3::bigint, 10000 + $3::bigint, 10000 + $3::bigint,
 				'stripe_tax', 'ok', 'taxcalc_' || $1::text, NULLIF($4::text, ''),
 				now() - interval '33 days', now() - interval '3 days',
-				CASE WHEN $6 THEN now() - interval '3 days' END, now() - interval '3 days')`,
+				now() - interval '3 days', CASE WHEN $6 THEN '{}'::jsonb END, now() - interval '3 days')`,
 			id, tenantID, taxCents, taxTx, status, issued)
 	}
 	invoice("hc_inv_taxdoc_zero", "finalized", true, 0, "")
