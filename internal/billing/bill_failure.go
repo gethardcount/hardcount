@@ -62,12 +62,10 @@ func classifyBillFailure(ctx context.Context, err error) string {
 }
 
 // billRetryWaits is the wait after each counted failure (billClassCounted)
-// before the next attempt. It is separate from the tax retry waits, so tuning
-// tax retries never changes when billing parks a subscription (stops
-// attempting it). No jitter: the one billing leader bills due subscriptions
-// one at a time, so retries that come due together still run one by one. A
-// subscription parks 3d 17h 15m after its first failure at the earliest (the
-// sum of the waits).
+// before the next attempt. No jitter: the one billing leader bills due
+// subscriptions one at a time, so retries that come due together still run
+// one by one. A subscription parks (billing stops attempting it) 3d 17h 15m
+// after its first failure at the earliest (the sum of the waits).
 var billRetryWaits = [...]time.Duration{
 	15 * time.Minute,
 	time.Hour,

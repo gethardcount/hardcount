@@ -200,7 +200,7 @@ func TestComputeTax_CancelledDuringCalculation_WritesNothing(t *testing.T) {
 		t.Fatalf("ComputeTaxForInvoice error = %v, want context canceled", err)
 	}
 	got := r.get(d.ID)
-	if got.Status != domain.InvoiceDraft || got.TaxStatus != domain.InvoiceTaxPending || got.TaxRetryCount != 0 || got.TaxNextRetryAt != nil {
-		t.Errorf("status = %s, tax_status = %s, tries = %d, next = %v; want the row unchanged", got.Status, got.TaxStatus, got.TaxRetryCount, got.TaxNextRetryAt)
+	if got.Status != domain.InvoiceDraft || got.TaxStatus != domain.InvoiceTaxPending || got.TaxCalculationID != "" {
+		t.Errorf("status = %s, tax_status = %s, calculation %q; want the row unchanged", got.Status, got.TaxStatus, got.TaxCalculationID)
 	}
 }

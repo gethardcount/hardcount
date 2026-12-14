@@ -1454,7 +1454,7 @@ export default function InvoiceDetailPage() {
         </CardContent>
       </Card>
 
-      {/* Payment details — the supporting facts (tax retries, the Stripe
+      {/* Payment details — the supporting facts (the tax state, the Stripe
           payment id), collapsed BELOW the invoice so nothing stacks above
           it. Facts the notice
           already states are left out. Hidden on terminal states. */}
@@ -1746,7 +1746,7 @@ export default function InvoiceDetailPage() {
 }
 
 // OperatorContextCard is the collapsed "Payment details" section below the
-// invoice: tax retries and the Stripe payment id. The
+// invoice: the tax state and the Stripe payment id. The
 // notice above the invoice says what is wrong and what to do; this section
 // holds the supporting facts and never repeats the notice, nor the Stripe
 // decline its Provider response already shows.
@@ -1757,7 +1757,6 @@ function OperatorContextCard({ invoice }: { invoice: Invoice }) {
   // first charge has no tax issue and no attempt.
   const hasAny =
     !!taxState ||
-    (invoice.tax_retry_count ?? 0) > 0 ||
     !!invoice.tax_deferred_at ||
     !!invoice.stripe_payment_intent_id
   if (!hasAny) return null
@@ -1775,13 +1774,6 @@ function OperatorContextCard({ invoice }: { invoice: Invoice }) {
               <>
                 <dt className="text-xs text-muted-foreground">Tax calculation</dt>
                 <dd className="text-foreground">{taxState}</dd>
-              </>
-            )}
-
-            {(invoice.tax_retry_count ?? 0) > 0 && (
-              <>
-                <dt className="text-xs text-muted-foreground">Tax retries</dt>
-                <dd className="text-foreground">{invoice.tax_retry_count}</dd>
               </>
             )}
 

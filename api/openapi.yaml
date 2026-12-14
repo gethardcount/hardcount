@@ -2066,13 +2066,6 @@ components:
             When the tax calculation last failed and the invoice was held as
             a draft. A later successful calculation clears it. Absent unless
             tax is deferred.
-        tax_retry_count:
-          type: integer
-          description: |
-            How many times tax was calculated again while it was pending:
-            each `POST /v1/invoices/{id}/retry-tax` on pending tax, each
-            automatic retry, and each finalize of a one-off draft whose
-            earlier calculation failed. Absent when 0.
         tax_pending_reason:
           type: string
           description: |

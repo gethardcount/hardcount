@@ -35,6 +35,7 @@ original text.
 
 ### Removed
 
+- **Breaking for API callers: `tax_retry_count` leaves the invoice in the API and in the invoice and payment webhook events.** It counted the tries of the removed tax retry. Migration 00313 drops the column, and clears `tax_next_retry_at` on drafts, which nothing retries. [Upgrade note](docs/upgrades.md#migration-00313-tax_retry_count-is-removed).
 - **Breaking for API callers: `POST /v1/invoices/{id}/retry-tax` is removed and answers `404`.** Finalize works a draft's tax out again: call it once the cause is fixed. The dashboard's Retry tax button is gone; reload open dashboard tabs. [Upgrade note](docs/upgrades.md#retry-tax-is-removed-finalize-works-the-tax-out).
 - **Breaking for API callers: `retry_tax` leaves an invoice notice's action codes** (`attention.actions[].code`). An audit-log row an earlier release wrote still reads "Retried tax on …".
 - **Breaking for API callers: an invoice's `attention` no longer has `next_attempt_at`.** Only the automatic tax retry set it. Drop code that reads it.

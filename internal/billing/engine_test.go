@@ -858,9 +858,6 @@ func (m *mockInvoices) UpdateTaxAtomic(_ context.Context, tenantID, invoiceID st
 	inv.TaxDeferredAt = update.TaxDeferredAt
 	inv.TaxPendingReason = update.TaxPendingReason
 	inv.TaxErrorCode = update.TaxErrorCode
-	if !update.InitialAttempt {
-		inv.TaxRetryCount++
-	}
 	inv.SubtotalCents = update.SubtotalCents
 	inv.DiscountCents = update.DiscountCents
 	inv.TotalAmountCents = update.TotalAmountCents

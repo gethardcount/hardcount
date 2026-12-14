@@ -139,13 +139,6 @@ export interface Invoice {
      */
   tax_deferred_at?: string;
   /**
-     * How many times tax was calculated again while it was pending:
-     * each `POST /v1/invoices/{id}/retry-tax` on pending tax, each
-     * automatic retry, and each finalize of a one-off draft whose
-     * earlier calculation failed. Absent when 0.
-     */
-  tax_retry_count?: number;
-  /**
      * Why tax could not be calculated, while `tax_status` is `pending`:
      * the provider's error, or Hardcount's own text when the provider
      * was never called (`tax_error_code` `provider_not_configured`).

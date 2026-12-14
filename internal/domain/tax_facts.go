@@ -18,12 +18,12 @@ import "time"
 // the finalize's refusal cannot name the cause. To add a tax field, add it
 // here, and every embedder carries it.
 //
-// TaxTransactionID, TaxRetryCount, TaxNextRetryAt and TaxInclusive are left
-// out on purpose. They belong to the invoice's lifecycle and are not products
-// of a calculation. TaxInclusive is fixed when the invoice is written and a
-// recalculation never changes it. TaxTransactionID is written at Commit or finalize, not at
-// calculation. TaxRetryCount and TaxNextRetryAt are bookkeeping for the retry
-// scheduler.
+// TaxTransactionID, TaxNextRetryAt and TaxInclusive are left out on purpose.
+// They belong to the invoice's lifecycle and are not products of a
+// calculation. TaxInclusive is fixed when the invoice is written and a
+// recalculation never changes it. TaxTransactionID is written at Commit or
+// finalize, not at calculation. TaxNextRetryAt schedules the commit and
+// reversal sweeps after finalize.
 type TaxFacts struct {
 	TaxAmountCents int64   `json:"tax_amount_cents"`
 	TaxRate        float64 `json:"tax_rate"` // Percent rate (4-decimal precision via NUMERIC(7,4)). 7.25 = 7.25%. ADR-042/043.

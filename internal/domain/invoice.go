@@ -278,8 +278,8 @@ const (
 // InvoiceTaxStatus tracks whether tax has been calculated for an invoice.
 // The normal case is ok: calculation succeeded, including the zero-tax
 // outcomes of none, manual, exempt and reverse-charge. Pending means
-// calculation failed and the invoice waits. tax_error_code says whether the
-// retry worker tries again or the operator must act.
+// calculation failed, and the draft waits for the operator to finalize it
+// again. tax_error_code says why.
 //
 // A pending invoice cannot be finalized. Sending a wrong tax amount creates
 // audit and compliance exposure, so the invoice waits and never silently
@@ -318,14 +318,12 @@ type Invoice struct {
 	// manual), and for invoices whose finalize has not committed tax yet. It
 	// belongs to the invoice's lifecycle, so it is not part of TaxFacts on
 	// purpose: Commit writes it, and the calculation does not produce it.
-	// The retry bookkeeping below is the same.
 	TaxTransactionID string `json:"tax_transaction_id,omitempty"`
-	TaxRetryCount    int    `json:"tax_retry_count,omitempty"`
 	// TaxInclusive is whether the invoice's prices include tax. A subscription
 	// invoice records the setting its lines were priced under; a manual
 	// invoice records the setting at create, and lines added later are in its
 	// terms. The one INSERT writes it and nothing updates it after. Finalize
-	// and the tax retry compute the invoice's tax in these terms. Read-only on
+	// computes the invoice's tax in these terms. Read-only on
 	// the API, and in the invoice and payment webhooks.
 	TaxInclusive bool `json:"tax_inclusive"`
 
@@ -531,14 +529,6 @@ type InvoiceTaxRetryUpdate struct {
 	// TaxFacts is the shared 13-field calculation bundle (see tax_facts.go).
 	TaxFacts
 	TotalAmountCents int64
-	// InitialAttempt marks the first tax computation of an
-	// operator-composed invoice, at finalize. It is not a retry, so it must
-	// not bump tax_retry_count. With this flag, the counter means "attempts
-	// after the initial computation" on every invoice type, as it does for
-	// cycle invoices, whose computation at build time never counts. The
-	// operator's Retry-tax button and the ADR-017 reconciler still count
-	// every attempt they make.
-	InitialAttempt bool
 	// BasisSubtotalCents and BasisDiscountCents are the invoice header the
 	// computation started from. UpdateTaxAtomic refuses the write when,
 	// under its lock, the header no longer holds them or the invoice's lines

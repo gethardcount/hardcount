@@ -713,7 +713,6 @@ export interface Invoice {
   // context card so debugging context is one click away.
   tax_status?: 'ok' | 'pending'
   tax_pending_reason?: string
-  tax_retry_count?: number
   tax_deferred_at?: string
   // tax_error_code is the typed taxonomy of tax_pending_reason —
   // populated for invoices deferred after migration 0067. The

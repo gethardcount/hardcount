@@ -246,8 +246,8 @@ func settingsForTaxDocument(ts domain.TenantSettings, upstreamRef string) domain
 //
 // TaxStatus signals whether the calculation succeeded (ok) or was deferred
 // because the provider failed under a block-on-failure policy (pending).
-// Pending invoices are persisted without tax amounts and are blocked from
-// finalize until a retry worker completes the calculation.
+// Pending invoices are persisted without tax amounts and stay drafts until a
+// finalize completes the calculation.
 type TaxApplication struct {
 	// TaxFacts: the shared 13-field calculation bundle (see
 	// domain/tax_facts.go) — writers copy it onto invoices as ONE struct
@@ -761,18 +761,6 @@ func (e *Engine) computeAndPersistInvoiceTax(ctx context.Context, tenantID, invo
 		// none is dropped on the way to the row.
 		TaxFacts:         taxApp.TaxFacts,
 		TotalAmountCents: totalWithTax,
-		// Count no retry unless tax_status was pending before this
-		// computation. On a fresh draft (still the create-time 'ok') this is
-		// the first attempt, the finalize-time compute of an operator's
-		// invoice; counting it would show "Tax retries: 1" on every healthy
-		// one-off invoice. The invoice's prior state decides, not the caller:
-		//   - RetryTaxForInvoice on a pending draft counts;
-		//   - finalizing again a draft whose first compute failed (now
-		//     pending) counts too: that compute is a retry.
-		// An invoice billing builds is not computed here when it is built,
-		// so the counter means "attempts after the first computation" for
-		// both kinds of invoice.
-		InitialAttempt: inv.TaxStatus != domain.InvoiceTaxPending,
 		// Send the subtotal and discount this computation read.
 		// UpdateTaxAtomic refuses the write (invoice_lines_changed) if a line
 		// added since changed them.

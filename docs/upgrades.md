@@ -424,6 +424,15 @@ ORDER BY tenant_id, mode, invoice_number;
 **You see:** no rows, or one row for each such draft. `tax_error_code`
 names the cause. Fix it if it needs a fix, then finalize the draft.
 
+### Migration 00313: `tax_retry_count` is removed
+
+The invoice in the API and in webhook events no longer has
+`tax_retry_count`: it counted the tries of the removed tax retry. Drop code
+that reads it. The migration drops the column and its values, and the
+index the retry listed drafts by. It clears `tax_next_retry_at` on drafts,
+which nothing retries now. On an invoice past draft that field still says
+when a failed tax commit or reversal is tried next, and stays.
+
 ### Retry tax is removed; Finalize works the tax out
 
 `POST /v1/invoices/{id}/retry-tax` answers `404`, and `retry_tax` leaves the

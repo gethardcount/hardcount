@@ -68,7 +68,6 @@ func TestUpdateTaxAtomic_RefusesWhenALineWasAddedMeanwhile(t *testing.T) {
 			SubtotalCents: inv.SubtotalCents, TotalAmountCents: inv.SubtotalCents,
 			TaxFacts:           domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
 			BasisSubtotalCents: inv.SubtotalCents, BasisDiscountCents: inv.DiscountCents,
-			InitialAttempt: true,
 		}
 	}
 

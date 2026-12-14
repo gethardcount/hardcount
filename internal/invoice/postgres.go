@@ -232,7 +232,7 @@ const invCols = `id, tenant_id, customer_id, COALESCE(subscription_id,''), COALE
 	created_at, updated_at,
 	tax_provider, tax_calculation_id, COALESCE(tax_transaction_id,''),
 	tax_reverse_charge, tax_exempt_reason,
-	tax_status, tax_deferred_at, tax_retry_count, tax_pending_reason,
+	tax_status, tax_deferred_at, tax_pending_reason,
 	COALESCE(tax_error_code,''), tax_next_retry_at,
 	COALESCE(payment_card_brand,''), COALESCE(payment_card_last4,''),
 	COALESCE(public_token_encrypted,''), COALESCE(billing_reason,''),
@@ -1094,8 +1094,8 @@ func (s *PostgresStore) markPaidReportingTransition(ctx context.Context, tenantI
 	// 100%, mark paid immediately" branch called MarkPaid on a draft
 	// + tax_status=pending invoice, transitioning draft→paid directly
 	// and bypassing the finalize gate. Customer charged subtotal-only
-	// (tax=0) and tax retry blocked forever (retry requires
-	// status='draft', but status is now 'paid').
+	// (tax=0), and the tax could never be worked out again: only a draft's
+	// tax can change.
 	//
 	// Re-paying an already-paid invoice is allowed (idempotent — the
 	// PaymentSucceeded webhook can fire twice on legitimate retries).
@@ -1168,16 +1168,12 @@ func (s *PostgresStore) markPaidReportingTransition(ctx context.Context, tenantI
 		))
 	}
 	if domain.InvoiceTaxStatus(taxStatus) != domain.InvoiceTaxOK {
-		// Pending = tax provider hasn't returned a final answer; the
-		// invoice total is subtotal-only and would lock if marked paid.
-		// Failed = retries exhausted; the operator should void or
-		// manually finalize after resolving the tax decision out-of-
-		// band, not silently pay at $0 tax.
-		// (Tax-exempt customers / regions resolve to tax_status='ok'
-		// with tax_amount_cents=0 + tax_exempt_reason — they're not a
-		// separate status.)
+		// Pending: the tax could not be calculated, so the total lacks it
+		// and would be paid at $0 tax. The operator finalizes the invoice
+		// once its tax can be calculated. (A tax-exempt customer or region
+		// is tax_status 'ok' with no tax, not a separate status.)
 		return domain.Invoice{}, false, errs.InvalidState(fmt.Sprintf(
-			"cannot mark invoice paid with tax_status=%q — wait for tax retry to resolve, then re-attempt",
+			"cannot mark invoice paid with tax_status=%q: finalize it once its tax can be calculated",
 			taxStatus,
 		))
 	}
@@ -1267,8 +1263,8 @@ func (s *PostgresStore) markPaidReportingTransition(ctx context.Context, tenantI
 //
 // A payment that arrives is always recorded: the line, its tax and its
 // validity were decided when the top-up was created. finalizedTx does not
-// refuse it: a top-up is created with tax ok, and Finalize and a tax retry,
-// which write tax, refuse a top-up.
+// refuse it: a top-up is created with tax ok, and Finalize, which writes
+// tax, refuses a top-up.
 //
 // Its errors are plain, never ErrInvalidState or ErrNotFound, so a failure
 // rolls the whole payment back and the payment is retried, not recorded as an
@@ -1937,10 +1933,9 @@ func errLinesChanged() error {
 		WithCode("invoice_lines_changed")
 }
 
-// UpdateTaxAtomic re-stamps an invoice's tax decision, at finalize or on a
-// retry. It locks the invoice row and refuses unless the invoice is a draft.
-// It rewrites each line's amount and tax stamps and the invoice-level tax
-// columns, counts the attempt in tax_retry_count (not the initial one), and
+// UpdateTaxAtomic re-stamps an invoice's tax decision at finalize. It locks
+// the invoice row and refuses unless the invoice is a draft. It rewrites each
+// line's amount and tax stamps and the invoice-level tax columns, and
 // recomputes total + amount_due. The engine passes the amount each line
 // keeps: on billing's draft the net of the new calculation, on an
 // operator's the amount entered. Returns errs.InvalidState when the invoice is not a draft
@@ -2040,7 +2035,6 @@ func (s *PostgresStore) UpdateTaxAtomic(
 			tax_deferred_at = $12,
 			tax_pending_reason = $13,
 			tax_error_code = $14,
-			tax_retry_count = tax_retry_count + CASE WHEN $19 THEN 0 ELSE 1 END,
 			total_amount_cents = $15,
 			subtotal_cents = $17,
 			discount_cents = $18,
@@ -2065,7 +2059,6 @@ func (s *PostgresStore) UpdateTaxAtomic(
 		// gross in tax-inclusive mode, pass-through (== stored header) in
 		// exclusive mode. Keeps subtotal − discount + tax == gross.
 		update.SubtotalCents, update.DiscountCents,
-		update.InitialAttempt,
 	).Scan(s.scanInvDest(&inv)...)
 	if err != nil {
 		return domain.Invoice{}, err
@@ -2222,10 +2215,10 @@ func (s *PostgresStore) createWithLineItemsInTx(ctx context.Context, tx *sql.Tx,
 			billing_period_start, billing_period_end, issued_at, due_at,
 			net_payment_term_days, memo, footer, metadata, created_at, updated_at,
 			tax_provider, tax_calculation_id, tax_reverse_charge, tax_exempt_reason,
-			tax_status, tax_deferred_at, tax_retry_count, tax_pending_reason, tax_error_code, billing_reason,
+			tax_status, tax_deferred_at, tax_pending_reason, tax_error_code, billing_reason,
 			public_token_encrypted, public_token_hash, paid_at, voided_at,
 			billing_timezone, auto_charge_pending, tax_inclusive, customer_started)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,'{}',$27,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,'{}',$27,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44)
 		RETURNING `+invCols,
 		id, tenantID, inv.CustomerID, postgres.NullableString(inv.SubscriptionID), invoiceNumberArg(inv),
 		inv.Status, inv.PaymentStatus, inv.Currency,
@@ -2238,7 +2231,7 @@ func (s *PostgresStore) createWithLineItemsInTx(ctx context.Context, tx *sql.Tx,
 		inv.NetPaymentTermDays, postgres.NullableString(inv.Memo),
 		postgres.NullableString(inv.Footer), now,
 		inv.TaxProvider, inv.TaxCalculationID, inv.TaxReverseCharge, inv.TaxExemptReason,
-		string(taxStatus), postgres.NullableTime(inv.TaxDeferredAt), inv.TaxRetryCount, inv.TaxPendingReason,
+		string(taxStatus), postgres.NullableTime(inv.TaxDeferredAt), inv.TaxPendingReason,
 		postgres.NullableString(inv.TaxErrorCode),
 		postgres.NullableString(string(inv.BillingReason)),
 		postgres.NullableString(encToken), postgres.NullableString(tokenHash),
@@ -3595,7 +3588,7 @@ func (s *PostgresStore) scanInvDest(inv *domain.Invoice) []any {
 		&inv.CreatedAt, &inv.UpdatedAt,
 		&inv.TaxProvider, &inv.TaxCalculationID, &inv.TaxTransactionID,
 		&inv.TaxReverseCharge, &inv.TaxExemptReason,
-		(*string)(&inv.TaxStatus), &inv.TaxDeferredAt, &inv.TaxRetryCount, &inv.TaxPendingReason,
+		(*string)(&inv.TaxStatus), &inv.TaxDeferredAt, &inv.TaxPendingReason,
 		&inv.TaxErrorCode, &inv.TaxNextRetryAt,
 		&inv.PaymentCardBrand, &inv.PaymentCardLast4,
 		decryptScanner{enc: s.enc, dst: &inv.PublicToken}, (*string)(&inv.BillingReason),
