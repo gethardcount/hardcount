@@ -43,10 +43,12 @@ func (e *Engine) SetIntervalReader(snap IntervalSnapshotter) {
 //     current period. Only a cancel ends a coverage, and it cancels the
 //     subscription in the same transaction.
 //
-// Both are writer bugs. A coverage that ends inside the current period is a
-// cancel that committed after sub was read; the caller's compare-and-set,
-// or its next read, sees the cancel. A coverage outside a window is a
-// legitimate zero.
+// Both are writer bugs, with one exception: a cancel at exactly the period
+// start ends the coverage there, so a read of sub from before it is refused
+// once, and the next read sees the cancel. A coverage that ends inside the
+// current period is a cancel that committed after sub was read; the
+// caller's compare-and-set, or its next read, sees the cancel. A coverage
+// outside a window is a legitimate zero.
 func (e *Engine) coverage(ctx context.Context, sub domain.Subscription) (domain.Coverage, error) {
 	cov, ok, err := e.intervalSnap.Coverage(ctx, sub.TenantID, sub.ID)
 	if err != nil {

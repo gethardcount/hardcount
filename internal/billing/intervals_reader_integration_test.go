@@ -293,17 +293,22 @@ func TestIntervalReader_Corpus(t *testing.T) {
 // subscription with no interval rows at all, or whose coverage ended by the
 // start of its period. Each is a writer bug, and silence would bill it zero
 // forever. A coverage that ends inside the period (a cancel that committed
-// after the read) is billed.
+// after the read) is billed, and so is a canceled subscription's, however
+// early it ended.
 //
-// Mutation: drop the ended-coverage refusal in coverage; the second case
-// bills $0 with no error.
+// Mutation: drop the ended-coverage refusal in coverage, or narrow it to an
+// end exactly at the period start; a refused case bills $0 with no error.
+// Drop its status test; the canceled case is refused.
 func TestIntervalReader_NoCoverageLoud(t *testing.T) {
 	for _, tc := range []struct {
 		name, change, want string
+		canceled           bool
 	}{
-		{"no interval rows", `DELETE FROM billing_intervals WHERE subscription_id = $1`, "no interval rows"},
-		{"coverage ended by the period start", `UPDATE billing_intervals SET ends_at = starts_at WHERE subscription_id = $1`, "coverage ended"},
-		{"coverage ended inside the period", `UPDATE billing_intervals SET ends_at = starts_at + interval '10 days' WHERE subscription_id = $1`, ""},
+		{name: "no interval rows", change: `DELETE FROM billing_intervals WHERE subscription_id = $1`, want: "no interval rows"},
+		{name: "coverage ended at the period start", change: `UPDATE billing_intervals SET ends_at = starts_at WHERE subscription_id = $1`, want: "coverage ended"},
+		{name: "coverage ended before the period start", change: `UPDATE billing_intervals SET starts_at = starts_at - interval '20 days', ends_at = starts_at - interval '10 days' WHERE subscription_id = $1`, want: "coverage ended"},
+		{name: "coverage ended inside the period", change: `UPDATE billing_intervals SET ends_at = starts_at + interval '10 days' WHERE subscription_id = $1`},
+		{name: "a canceled subscription's coverage ended at the period start", change: `UPDATE billing_intervals SET ends_at = starts_at WHERE subscription_id = $1`, canceled: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := testutil.SetupTestDB(t)
@@ -324,6 +329,14 @@ func TestIntervalReader_NoCoverageLoud(t *testing.T) {
 			}
 
 			eng := f.engine(t, parityPE.Add(time.Nanosecond))
+			if tc.canceled {
+				// The reader is passed the row as stored, status included.
+				sub.Status = domain.SubscriptionCanceled
+				if _, err := eng.RateWindow(f.ctx, sub, parityPS, parityPE); err != nil {
+					t.Fatalf("a canceled subscription's window: %v", err)
+				}
+				return
+			}
 			_, errs := eng.RunCycleForTenant(f.ctx, f.tenantID, 50)
 			if tc.want == "" {
 				if len(errs) > 0 {

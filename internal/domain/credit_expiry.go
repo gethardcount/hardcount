@@ -10,6 +10,8 @@ import (
 // credit grant expiry at their issued_at, the end of the usage they bill:
 //   - the close of a period (subscription_cycle), issued at the period end;
 //   - a cancel's final invoice (subscription_cancel), issued at the cancel.
+//     One an earlier release's scheduled cancel left was issued when it was
+//     built, after the cancel, so it draws on fewer grants, never more.
 //
 // issued_at stays through a later finalize or collect.
 var creditDrawAsOfIssueReasons = []InvoiceBillingReason{BillingReasonSubscriptionCycle, BillingReasonSubscriptionCancel}
@@ -46,12 +48,18 @@ func DrawsCreditAsOfIssue(reason InvoiceBillingReason) bool {
 // runs before the close would retire a grant that expires at the due
 // instant, and the close would leave the invoice owed in full.
 //
-// The hand-off between the two cases has no gap. The close moves the due
-// instant and inserts the invoice queued for collection in one transaction.
-// Finalize, which issues a usage draft an earlier release left, queues the
-// invoice in the same write that finalizes it. So a sweep
+// For a period close, the hand-off between the two cases has no gap. The
+// close moves the due instant and inserts the invoice queued for collection
+// in one transaction. Finalize, which issues a usage draft an earlier release
+// left, queues the invoice in the same write that finalizes it. So a sweep
 // that reads this expression once, with no lock, never retires a grant that
-// an owed draw still needs.
+// an owed close still needs.
+//
+// A cancel's final invoice has a gap before it is written. The cancel prices
+// with no transaction open, and case (i) does not hold a grant that expires
+// before the period end. A sweep between the cancel's instant and its commit
+// retires a grant that expired in that time, and the final invoice draws
+// nothing from it.
 //
 // Both terms are EXISTS, so the expression is never NULL and safe under NOT.
 func CreditDrawOwedSQL(g string) string {
@@ -98,9 +106,8 @@ type PendingCreditDraw struct {
 // of CreditDrawOwedSQL for the grant row aliased g, as the columns of
 // PendingCreditDraw in order: its number, status, billing period and time
 // zone. No row when none is pending. A grant with no expiry is live for
-// every invoice. Commit relief refuses while there is one: a closed period's
-// usage is no longer unbilled, but the credit its invoice will draw is still
-// in the balance.
+// every invoice. Commit relief refuses while there is one: its usage is
+// billed, but the credit the invoice will draw is still in the balance.
 func CreditDrawPendingInvoiceSQL(g string) string {
 	return `SELECT i.invoice_number, i.status, i.billing_period_start, i.billing_period_end, i.billing_timezone
 		FROM invoices i

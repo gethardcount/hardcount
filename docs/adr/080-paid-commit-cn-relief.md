@@ -229,6 +229,14 @@ now draws as of its issue
 So only such an invoice refuses relief. A `threshold` invoice still in your
 records does not.
 
+## Amendment 2026-12-14: a cancel's final invoice blocks relief too
+
+A cancel's final invoice now draws credit as of its issue
+([ADR-071 amendment](071-credit-expiry-retires-the-block.md#amendment-2026-12-14-a-cancels-final-invoice-draws-as-of-its-issue)).
+So `domain.CreditDrawPendingInvoiceSQL` returns one that is a draft or
+queued for collection, and relief refuses while it is, as for a period
+invoice: the credit it will draw is still in the balance.
+
 ## Amendment 2026-12-09: tax on a top-up's notes
 
 A top-up carries no tax today. Once one does, its notes say how much of what
