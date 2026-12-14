@@ -888,13 +888,16 @@ func (s *Stripe) beforeConfirmError(ctx context.Context, tenantID string, inv do
 		//
 		// A stamp that did not apply ends the attempt: the hold is cleared
 		// and the counter moved together, so the next charge sends a new key.
-		// The stamp is refused when the amount due changed since the charge
-		// read the invoice (a credit note), and the old key with the new
-		// amount would be answered with an idempotency error, which reads as
-		// an unclear charge. The PaymentIntent the create made stays
-		// unconfirmed at Stripe and takes no money. It is not canceled here:
-		// another charger that claimed after this one's hold ended can have
-		// been handed the same PaymentIntent under the same key.
+		// The stamp is refused when the hold is no longer this charger's, the
+		// counter moved, the invoice is no longer open for a charge, or its
+		// amount due changed. Nothing but the settle that pays it changes the
+		// amount due of an invoice being charged today. If a later writer
+		// did, the old key with the new amount would be answered with an
+		// idempotency error, which reads as an unclear charge. The
+		// PaymentIntent the create made stays unconfirmed at Stripe and takes
+		// no money. It is not canceled here: another charger that claimed
+		// after this one's hold ended can have been handed the same
+		// PaymentIntent under the same key.
 		//
 		// Anything else (credentials unreadable, a 429) releases the hold:
 		// nothing reached Stripe under the key.

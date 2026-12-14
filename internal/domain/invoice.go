@@ -87,11 +87,10 @@ const (
 //     A reconciler resolves it.
 //
 // Any path that changes an invoice must refuse or defer while this is true.
-// That covers void, record-offline-payment, and a credit note that lowers
-// amount_due. Changing an invoice with an open payment strands captured
-// money, reverses tax on a sale that may complete, or records too little
-// amount_paid against a lowered amount_due. Stripe enforces the same rule
-// ("you can't void or edit an invoice with open payments"). The one
+// Void, offline payment and credit notes do. Changing an invoice with an open
+// payment strands captured money, or reverses tax on a sale that may still
+// complete. Stripe enforces the same rule ("you can't void or edit an
+// invoice with open payments"). The one
 // exception is void and offline payment of an unknown charge once its hold
 // has ended (PaymentBlocksAction).
 //
