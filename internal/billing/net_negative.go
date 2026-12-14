@@ -49,8 +49,8 @@ import (
 //   - a cancel prices usage up to the cancel;
 //   - a subscription's first window starts when its plan started (00:00 of
 //     the first day on a row an earlier release wrote);
-//   - a meter added or removed mid-period is priced over the part of the
-//     period a plan pricing it was on the subscription.
+//   - a meter a from_now price version added or removed mid-period is
+//     priced over the part of the period that version priced it.
 
 // netNegativeUsage is the usage below zero, per meter id, that one period
 // close or one cancel counted as 0. rateCloseUsage fills it while it builds

@@ -35,27 +35,22 @@ type PriceSource interface {
 	// Meter is the meter whose usage is priced.
 	Meter(ctx context.Context, tenantID, meterID string) (domain.Meter, error)
 	// PlanPrices returns the plan's prices over the period from its pin
-	// (domain.PricesFromPin): those in force at pin.at (the instant the
+	// (domain.PricesFromPin): those in force at pin.At (the instant the
 	// plan's prices are read at for the period), in claim order, and each
-	// from_now version after it and before pin.until (ADR-130 §4).
-	PlanPrices(ctx context.Context, tenantID, planID string, pin ratePin) (domain.PricesFromPin, error)
+	// from_now version after it and before pin.Until (ADR-130 §4).
+	PlanPrices(ctx context.Context, tenantID, planID string, pin Pin) (domain.PricesFromPin, error)
 }
 
-// ratePin is a plan's pin: the instant its prices are read at for one
+// Pin is a plan's pin: the instant At its prices are read at for one
 // billing period of a subscription (PinOf). Every window of the period, and
-// every caller that prices the period, reads the plan's prices at this one
-// instant, so they all agree (ADR-130 §4 step 3, as amended 2026-10-26 and
-// 2026-11-30).
+// every caller that prices the period, usage ingest included, reads the
+// plan's prices at this one instant, so they all agree (ADR-130 §4 step 3,
+// amendment 2026-12-14 (third)).
 //
-// until is where the subscription's window in the period ends. A from_now
-// version written between at and until splits the window of its meter
+// Until is where the subscription's window in the period ends. A from_now
+// version written between At and Until splits the window of its meter
 // (ADR-130 §4, amendment 2026-12-08); one written later is in no window of
-// the period. At or before at, only the pin's prices are read.
-type ratePin struct {
-	at, until time.Time
-}
-
-// Pin is a ratePin for usage ingest, which reads the prices itself.
+// the period. At or before At, only the pin's prices are read.
 type Pin struct {
 	At, Until time.Time
 }
@@ -115,21 +110,21 @@ type planPrices struct {
 
 type planPin struct {
 	planID string
-	pin    ratePin
+	pin    Pin
 }
 
 func (p *planPrices) Meter(ctx context.Context, tenantID, meterID string) (domain.Meter, error) {
 	return p.pricing.GetMeter(ctx, tenantID, meterID)
 }
 
-func (p *planPrices) PlanPrices(ctx context.Context, tenantID, planID string, pin ratePin) (domain.PricesFromPin, error) {
+func (p *planPrices) PlanPrices(ctx context.Context, tenantID, planID string, pin Pin) (domain.PricesFromPin, error) {
 	k := planPin{planID: planID, pin: pin}
 	if got, ok := p.cache[k]; ok {
 		return got, nil
 	}
-	got, err := p.pricing.PlanPricesFrom(ctx, tenantID, planID, pin.at, pin.until)
+	got, err := p.pricing.PlanPricesFrom(ctx, tenantID, planID, pin.At, pin.Until)
 	if err != nil {
-		return domain.PricesFromPin{}, fmt.Errorf("prices of plan %s at %s: %w", planID, pin.at.Format(time.RFC3339), err)
+		return domain.PricesFromPin{}, fmt.Errorf("prices of plan %s at %s: %w", planID, pin.At.Format(time.RFC3339), err)
 	}
 	p.cache[k] = got
 	return got, nil
@@ -245,7 +240,7 @@ type rater struct {
 	prices   PriceSource
 	reads    usageReads
 	site     rateSite
-	pin      ratePin
+	pin      Pin
 	tenantID string
 }
 
@@ -617,7 +612,7 @@ func meterWindows(w UsageWindow, meters []string) []rateWindow {
 //     with suffix.
 //   - Each bucket left out is logged under logPrefix and added to unpriced or
 //     belowZero (noteLeftOut).
-func (e *Engine) rateCloseUsage(ctx context.Context, sub domain.Subscription, src PriceSource, reads *windowUsage, site rateSite, windows []rateWindow, pin ratePin, currency, suffix, logPrefix string, unpriced unpricedUsage, belowZero netNegativeUsage) ([]domain.InvoiceLineItem, int64, error) {
+func (e *Engine) rateCloseUsage(ctx context.Context, sub domain.Subscription, src PriceSource, reads *windowUsage, site rateSite, windows []rateWindow, pin Pin, currency, suffix, logPrefix string, unpriced unpricedUsage, belowZero netNegativeUsage) ([]domain.InvoiceLineItem, int64, error) {
 	r := rater{prices: closeMeters{PriceSource: src, meters: reads.meters}, reads: reads, site: site, pin: pin, tenantID: sub.TenantID}
 	buckets, err := r.rateUsageWindows(ctx, windows)
 	var lines []domain.InvoiceLineItem
@@ -643,7 +638,7 @@ func (e *Engine) rateCloseUsage(ctx context.Context, sub domain.Subscription, sr
 // ratePreviewUsage prices a preview's windows at the plan's pin (the instant
 // its prices are read at for the period). Each line is in currency, and each
 // bucket left out becomes a warning. A failure names the window's meter.
-func (e *Engine) ratePreviewUsage(ctx context.Context, sub domain.Subscription, src PriceSource, windows []rateWindow, pin ratePin, currency string) ([]PreviewLine, []string, error) {
+func (e *Engine) ratePreviewUsage(ctx context.Context, sub domain.Subscription, src PriceSource, windows []rateWindow, pin Pin, currency string) ([]PreviewLine, []string, error) {
 	site := rateSite{preview: func(w rateWindow, err error) error {
 		return fmt.Errorf("preview meter %q: %w", w.meterID, err)
 	}}

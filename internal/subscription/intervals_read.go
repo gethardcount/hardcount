@@ -12,20 +12,25 @@ import (
 // coverageOf is the query that reads one subscription's coverage
 // (domain.Coverage) from its billing_intervals rows, for the subscription
 // whose id is the SQL expression subscriptionID. It returns one row:
-//   - starts_at: the earliest start of a row that is not empty. A row a
-//     cancel or migration 00311 left empty bills nothing; when every row is
-//     empty, the coverage is empty, at the latest end.
-//   - ends_at: NULL while a row is open, else the latest end.
+//   - starts_at: the earliest start of a row that is not empty;
+//   - ends_at: NULL while a row is open, else the latest end of a row that
+//     is not empty;
 //   - n: the number of rows. With none, the subscription has no coverage.
 //
-// The subscription's plan, plan_id, bills all of it. Migration 00312
-// refused a row an earlier release wrote on another plan, or that starts
-// after the start of the time not invoiced yet. So a gap between two rows
-// can only lie in invoiced time, which only an estimate reads (ADR-101).
+// A row a cancel or migration 00311 left empty bills nothing, so it moves
+// neither end. When every row is empty, the coverage is empty, at the
+// latest end.
+//
+// The subscription's plan, plan_id, bills all of it. In an active
+// subscription's time not invoiced yet, migration 00312 refused a row on
+// another plan and one that starts after the later of the period start and
+// started_at, and no release is known to have left a gap there. A gap in
+// invoiced time reads as covered; only an estimate reads it (ADR-101).
 func coverageOf(subscriptionID string) string {
 	return `
 		SELECT COALESCE(min(bi.starts_at) FILTER (WHERE bi.ends_at IS NULL OR bi.ends_at > bi.starts_at), max(bi.ends_at)) AS starts_at,
-		       CASE WHEN bool_or(bi.ends_at IS NULL) THEN NULL ELSE max(bi.ends_at) END AS ends_at,
+		       CASE WHEN bool_or(bi.ends_at IS NULL) THEN NULL
+		            ELSE COALESCE(max(bi.ends_at) FILTER (WHERE bi.ends_at > bi.starts_at), max(bi.ends_at)) END AS ends_at,
 		       count(*) AS n
 		FROM billing_intervals bi
 		WHERE bi.subscription_id = ` + subscriptionID

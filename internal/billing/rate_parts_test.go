@@ -93,7 +93,7 @@ func (f fixedPrices) Meter(_ context.Context, _, meterID string) (domain.Meter, 
 	return domain.Meter{ID: meterID, EventName: meterID, Unit: "unit"}, nil
 }
 
-func (f fixedPrices) PlanPrices(context.Context, string, string, ratePin) (domain.PricesFromPin, error) {
+func (f fixedPrices) PlanPrices(context.Context, string, string, Pin) (domain.PricesFromPin, error) {
 	return f.pp, nil
 }
 
@@ -122,7 +122,7 @@ func fromNow(p domain.PlanPrice, vid string, at time.Time, rate string) domain.P
 func rateOneMonth(t *testing.T, pp domain.PricesFromPin, events []partsEvent) ([]ratedBucket, *eventReads) {
 	t.Helper()
 	reads := &eventReads{events: events}
-	r := rater{prices: fixedPrices{pp: pp}, reads: reads, pin: ratePin{at: partsDay(1, 0)}, tenantID: "t"}
+	r := rater{prices: fixedPrices{pp: pp}, reads: reads, pin: Pin{At: partsDay(1, 0)}, tenantID: "t"}
 	month := usageInterval{start: partsDay(1, 0), end: time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)}
 	buckets, err := r.rateUsageWindows(context.Background(), []rateWindow{
 		{planID: "p", meterID: "m", iv: month}, {planID: "p", meterID: "m2", iv: month},
@@ -457,7 +457,7 @@ func TestRateParts_EachPriceBillsItsNet(t *testing.T) {
 // TestRateParts_FinalBillReadsVersionsUntilTheCancel: a cancel's final bill
 // splits at a from_now version written before the cancel and reads none
 // written after it. The plan's pin reads up to the end of the subscription's
-// time on the plan (ratePin.until), so a meter first priced after the cancel
+// time on the plan (Pin.Until), so a meter first priced after the cancel
 // is not on the bill.
 //
 // Mutation: read every version to the period's end, and the meter priced on

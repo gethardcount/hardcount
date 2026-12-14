@@ -56,7 +56,7 @@ func (e *Engine) coverage(ctx context.Context, sub domain.Subscription) (domain.
 //   - windows are the subscription's window for each of them.
 type periodRead struct {
 	src     *planPrices
-	pin     ratePin
+	pin     Pin
 	meters  []string
 	windows []rateWindow
 }
@@ -99,7 +99,7 @@ func (e *Engine) readEstimate(ctx context.Context, sub domain.Subscription, from
 func (e *Engine) readPlanAt(ctx context.Context, sub domain.Subscription, w UsageWindow, pin Pin) (periodRead, error) {
 	rd := periodRead{
 		src: &planPrices{pricing: e.pricing, cache: map[planPin]domain.PricesFromPin{}},
-		pin: ratePin{at: pin.At, until: pin.Until},
+		pin: pin,
 	}
 	if sub.PlanID == "" {
 		return rd, nil

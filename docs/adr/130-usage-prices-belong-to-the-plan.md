@@ -1312,7 +1312,7 @@ Pins do not change: a plan was already pinned at the subscription's start.
 A subscription bills on its one plan over its coverage
 ([ADR-101, amendment 2026-12-14 (later)](101-billing-intervals.md#amendment-2026-12-14-later-the-rows-are-read-as-one-coverage)).
 Migration 00312 stops the upgrade while a period not invoiced yet holds a
-plan an earlier release changed.
+plan change or split an earlier release made.
 
 - **Section 9:** a usage window is per meter, not per (plan, meter). Every
   meter of a period shares one window, the coverage cut to the period, and
@@ -1320,8 +1320,5 @@ plan an earlier release changed.
 - **Pins (amendment 2026-11-30):** a plan's pin for a period is the later of
   the period start and the subscription's `started_at`. The pin at the
   start of a plan's first stretch in the period is gone.
-- **Customer usage (amendment 2026-12-14):** a canceled subscription is
-  rated up to its row's end, which every cancel writes; migration 00312
-  refuses an open one. It is no longer also cut at `canceled_at`.
 - **Ingest:** an event is in the period's window or `outside_subscription`;
   in the window, the plan's prices at the event's time answer it.

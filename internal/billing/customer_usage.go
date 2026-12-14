@@ -33,7 +33,13 @@ func (e *Engine) RateCurrentPeriod(ctx context.Context, sub domain.Subscription)
 // period (readEstimate, ADR-130 §10), not at each past period's own. A
 // subscription with no current period is priced as if its period started
 // at `from`.
+//
+// A canceled subscription is rated up to its cancel. A scheduled cancel of
+// v0.10.x ended only the open row, so an earlier row can end after it.
 func (e *Engine) RateWindow(ctx context.Context, sub domain.Subscription, from, to time.Time) (domain.RatedSubscription, error) {
+	if sub.CanceledAt != nil && sub.CanceledAt.Before(to) {
+		to = *sub.CanceledAt
+	}
 	rd, err := e.readEstimate(ctx, sub, from, to)
 	if err != nil {
 		return domain.RatedSubscription{}, err

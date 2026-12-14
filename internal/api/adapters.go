@@ -1057,7 +1057,7 @@ func (a costDashboardCredits) CreditSummary(ctx context.Context, tenantID, custo
 
 // usageOpenPeriods implements usage.OpenPeriodReader. Usage ingest and the
 // held-usage release read it, before the write, to answer an event with its
-// billing_status (ADR-120, ADR-130): the open period with its plans' prices.
+// billing_status (ADR-120, ADR-130): the open period with its plan's prices.
 // The rule itself lives in usage (usage.OpenPeriodOf), and this type only
 // reads.
 type usageOpenPeriods struct {

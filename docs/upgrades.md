@@ -317,10 +317,10 @@ and upgrade again.
 ### Migration 00312: a subscription is billed on its one plan
 
 A subscription bills its usage on one plan, the one it is on, from where
-its billing started to where it ended. Releases before v0.13.0 could put a
-subscription on two plans in one period: a plan or item change in the
-middle of a period, up to v0.10.x, or a plan change at a period's end, in
-v0.11.x and v0.12.x. They billed such a period on each plan for its part.
+its billing started to where it ended. Releases before v0.13.0 could split
+a subscription's billing intervals inside a period: a plan, item or
+quantity change in the middle of it, up to v0.10.x, or a plan change at its
+end, in v0.11.x and v0.12.x. They billed each part on its own plan.
 
 **What the upgrade changes.** No invoice and no bill. The usage and margin
 views over invoiced time count a subscription's usage on its one plan, at
@@ -328,14 +328,13 @@ its current period's prices, as they already did for a plan that was never
 changed. Over a period an earlier release split, they can differ from the
 invoice, which stays as it was issued.
 
-**The upgrade stops while a subscription would be billed another way:**
+**The upgrade stops while:**
 
 1. an active subscription's time not invoiced yet holds a billing interval
    an earlier release split off: one on another plan, or one that starts
    after the later of the subscription's period start and its start;
 2. a canceled subscription's billing interval is still open. Every cancel
-   ends it, and this release reads a canceled subscription's usage up to
-   that end.
+   ends it.
 
 **Before you upgrade, run the query below,** on the release you run now and
 as the database owner. It lists each billing interval that stops the
@@ -367,11 +366,12 @@ row:
 - **`unbilled time has another row`:** wait for the subscription's period
   to be invoiced. It ends at `period_end`, which can be a day other than
   the 1st for a period an earlier release opened, and the billing run
-  bills it once the invoice grace period has passed. A period whose close failed
-  waits until you press **Retry billing** on the customer's page. Once the
-  period is invoiced, the row is gone from the query. A subscription an earlier
-  release changed at the end of a period that is not invoiced yet is listed
-  twice: its row before the change and the one after.
+  bills it once the invoice grace period has passed. A period whose close
+  failed waits until you retry it: `POST /v1/subscriptions/{id}/retry-billing`,
+  or **Retry billing** in the dashboard. Once the period is invoiced, its
+  rows are gone from the query. A subscription an earlier release changed is
+  listed with each of its rows in that time: the one before the change and
+  the one after.
 - **`canceled with an open row`:** time does not clear it. Give the row the
   end every cancel writes, with the statement below. It changes no invoice:
   no release bills a canceled subscription's usage after its cancel.
@@ -391,8 +391,8 @@ When the query shows no rows, stop every copy of the release you run, take
 the backup ([step 2](#before-you-upgrade)), run the query once more, and
 upgrade.
 
-**If the upgrade stopped here,** with `migration 00312 bills each
-subscription on its one plan`, it changed nothing. The migrations before it
+**If the upgrade stopped here,** with `migration 00312 reads each
+subscription's billing intervals as one plan's`, it changed nothing. The migrations before it
 stay applied: the database is at migration 00311. The release you ran
 before does not run on it, because 00308 dropped `next_billing_at`, which
 it reads. Nothing was billed differently. Go on one of two ways:
@@ -401,8 +401,7 @@ it reads. Nothing was billed differently. Go on one of two ways:
    the statement above on this database, as the database owner, and start
    this release again.
 2. **Otherwise,** restore the backup taken before the upgrade, start the
-   release you ran before, wait for the periods as above, and upgrade
-   again.
+   release you ran before, do the steps above, and upgrade again.
 
 ## Upgrade to v0.14.0
 

@@ -264,13 +264,12 @@ func insertInfinityOpen(t *testing.T, db *postgres.DB, ctx context.Context, tena
 }
 
 // Coverage reads a subscription's rows as one span: from the earliest start
-// of a row that is not empty to the latest end, open while a row is open. A
-// row a cancel or migration 00311 left empty bills nothing, so it neither
-// starts the span nor, with no other row, opens it. A subscription with no
-// row has no coverage.
+// of a row that is not empty to the latest end of one, open while a row is
+// open. A row a cancel or migration 00311 left empty bills nothing, so it
+// moves neither end. A subscription with no row has no coverage.
 //
-// Mutation: drop the filter on empty rows, and the 00311 shape starts at
-// 15:00.
+// Mutation: drop either filter on empty rows, and the 00311 shape starts at
+// 15:00, or the cancel's shape ends on May 10.
 func TestIntervals_CoverageIsTheRowsAsOneSpan(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -299,6 +298,7 @@ func TestIntervals_CoverageIsTheRowsAsOneSpan(t *testing.T) {
 		{"one open row", []row{{ivPS, nil}}, "May 1 00:00 to open"},
 		{"an empty row before the plan's start", []row{{at(10, 15), bivPS(at(10, 15))}, {at(10, 16), nil}}, "May 10 16:00 to open"},
 		{"two rows with a gap", []row{{ivPS, bivPS(at(5, 0))}, {at(10, 0), bivPS(at(20, 0))}}, "May 1 00:00 to May 20 00:00"},
+		{"an empty row after the last end", []row{{ivPS, bivPS(at(5, 0))}, {at(10, 0), bivPS(at(10, 0))}}, "May 1 00:00 to May 5 00:00"},
 		{"only an empty row", []row{{at(5, 0), bivPS(at(5, 0))}}, "May 5 00:00 to May 5 00:00"},
 		{"no row", nil, "none"},
 	} {

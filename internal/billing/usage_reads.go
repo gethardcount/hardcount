@@ -89,7 +89,7 @@ type closeMeters struct {
 func (c closeMeters) Meter(_ context.Context, _, meterID string) (domain.Meter, error) {
 	m, ok := c.meters[meterID]
 	if !ok {
-		return domain.Meter{}, fmt.Errorf("meter %s is not on the plans the close read", meterID)
+		return domain.Meter{}, fmt.Errorf("meter %s is not on the plan the close read", meterID)
 	}
 	return m, nil
 }

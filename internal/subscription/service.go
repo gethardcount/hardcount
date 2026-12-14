@@ -362,25 +362,21 @@ func errAlreadyTerminated(status domain.SubscriptionStatus) error {
 }
 
 // plannedCancel is one cancel's bill, planned before its transaction: the
-// row it was priced from, and the writer the plan returned. write is nil
-// when no biller is wired.
+// writer the plan returned, nil when no biller is wired.
 type plannedCancel struct {
-	sub   domain.Subscription
 	write BillWriter
 }
 
 // planCancel plans the bill of sub canceled at at, with no transaction open.
 func (s *Service) planCancel(ctx context.Context, sub domain.Subscription, at time.Time) (plannedCancel, error) {
-	pc := plannedCancel{sub: sub}
 	if s.biller == nil {
-		return pc, nil
+		return plannedCancel{}, nil
 	}
 	w, err := s.biller.PlanCancelBill(ctx, sub, at)
 	if err != nil {
 		return plannedCancel{}, err
 	}
-	pc.write = w
-	return pc, nil
+	return plannedCancel{write: w}, nil
 }
 
 // writeTx runs pc.write on the cancel's transaction, after the transaction's

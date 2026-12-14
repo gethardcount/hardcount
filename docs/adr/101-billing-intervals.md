@@ -275,7 +275,8 @@ open. Its plan, `plan_id`, bills all of it. A window is the coverage cut to
 the window (`billing.WindowOf`), and every meter the plan prices shares it.
 
 Rows an earlier release wrote are read the same way. Migration 00312 stops
-the upgrade while they would be billed differently
+the upgrade while an earlier release's split lies in time not invoiced yet,
+or a canceled subscription's row is open
 ([upgrade notes](../upgrades.md#migration-00312-a-subscription-is-billed-on-its-one-plan)):
 
 1. An active subscription's time not invoiced yet holds a row on another
@@ -283,7 +284,6 @@ the upgrade while they would be billed differently
    `started_at`.
 2. A canceled subscription has an open row.
 
-So the code relies on both of these. A period an earlier release split, and
-that is invoiced, can read differently in the usage and margin views from
-its invoice, which stays as issued. A canceled subscription is read up to
-its row's end, not cut at `canceled_at` too.
+So the code reads no period part by part. A period an earlier release
+split, and that is invoiced, can read differently in the usage and margin
+views from its invoice, which stays as issued.

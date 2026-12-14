@@ -58,7 +58,7 @@ import (
 // logs its unpriced-usage WARN.
 //
 // The rule is one function, classify, shared by ingest and the held-usage
-// release. Ingest reads the open period, with each plan's prices from its pin,
+// release. Ingest reads the open period, with its plan's prices from its pin,
 // BEFORE it writes the event, and that order is what keeps after_close true.
 // Every writer of a period start (the cycle close, BillDueNow) commits in the
 // transaction that froze that window, after reading its usage. So when the
@@ -303,7 +303,7 @@ func (p OpenPeriod) inPeriod(at time.Time, meterID string, labels map[string]any
 // pricing store.
 type OpenPeriodReader interface {
 	// OpenPeriod returns the OpenPeriod of the customer's active
-	// subscription, with each plan's prices from its pin; nil when they have
+	// subscription, with its plan's prices from its pin; nil when they have
 	// none.
 	OpenPeriod(ctx context.Context, tenantID, customerID string) (*OpenPeriod, error)
 }

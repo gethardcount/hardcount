@@ -1,18 +1,15 @@
 -- +goose Up
--- A subscription bills its usage on one plan, its plan_id, over all of its
--- billing intervals, read as one span (ADR-101, amended 2026-12-14). Releases
--- before v0.13.0 could write a second row in a subscription's time: a plan
--- or item change in the middle of a period, or a plan change at its end.
---
--- It stops, and changes nothing, while
---   1. an active subscription's time not invoiced yet holds a row the
---      one-plan reading would bill another way: a row on another plan, or
---      one that starts after the later of current_billing_period_start and
---      started_at, where an earlier release split the subscription; or
---   2. a canceled subscription's row is still open. Every cancel ends it,
---      and the code reads a canceled subscription's usage up to that end.
--- subscriptions and billing_intervals force row-level security, so the
--- bypass is turned on to reach every account's rows.
+-- Changes nothing. It stops the upgrade while
+--   1. an active subscription's time not invoiced yet holds a row an earlier
+--      release split off: one on another plan, or one that starts after the
+--      later of current_billing_period_start and started_at (a plan, item or
+--      quantity change of a release before v0.13.0); or
+--   2. a canceled subscription's row is still open. Every cancel ends it.
+-- From this release a subscription bills its usage on its one plan,
+-- plan_id, over its rows read as one coverage (ADR-101, amendment
+-- 2026-12-14 (later)), so the code no longer reads a period part by part.
+-- subscriptions, billing_intervals and customers force row-level security,
+-- so the bypass is turned on to reach every account's rows.
 SET LOCAL app.bypass_rls = 'on';
 
 -- +goose StatementBegin
@@ -43,8 +40,8 @@ BEGIN
              WHERE s.status = 'canceled' AND bi.ends_at IS NULL) r
       JOIN customers c ON c.id = r.customer_id;
     IF found IS NOT NULL THEN
-        RAISE EXCEPTION 'migration 00312 bills each subscription on its one plan, and these billing intervals would be billed another way:%', found
-            USING HINT = 'This migration changed nothing; the ones before it are applied. What to do: docs/upgrades.md#migration-00312-a-subscription-is-billed-on-its-one-plan';
+        RAISE EXCEPTION 'migration 00312 reads each subscription''s billing intervals as one plan''s, and an earlier release left these rows in time not invoiced yet, or open on a canceled subscription:%', found
+            USING HINT = 'This migration changed nothing; the ones before it are applied, and the release you ran before does not run on this database. What to do: docs/upgrades.md#migration-00312-a-subscription-is-billed-on-its-one-plan';
     END IF;
 END
 $$;
