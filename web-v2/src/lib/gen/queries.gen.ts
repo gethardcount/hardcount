@@ -1058,15 +1058,13 @@ export const getMoveCustomerPlanUrl = (id: string,) => {
  * when it is archived.
  *
  * The plan's first month runs from 00:00 today, in the account's time
- * zone, to the 1st. It bills usage from 00:00 today, or from the end
- * of a plan of theirs that ended today. So a customer on another plan
- * has it ended first, in the same transaction: the usage so far is
- * billed on a final invoice at the old plan's prices, paid from
- * credit, and the new plan bills from the move. A meter only the new
- * plan prices is billed from 00:00 today. Usage stamped before the
- * move that arrives after it is not billed: it is answered
- * `outside_subscription`, or `not_on_plan` when the new plan does not
- * price its meter. To charge for it, take it from the customer's credit (`POST /v1/credits/adjust`) or put it on an invoice you make.
+ * zone, to the 1st. It bills usage from now: usage from before it
+ * started is not billed by it. A customer on another plan has it ended
+ * first, in the same transaction: the usage so far is billed on a
+ * final invoice at the old plan's prices, paid from credit, and the
+ * new plan bills from the move. Usage stamped before the move that
+ * arrives after it is not billed: it is answered
+ * `outside_subscription`. To charge for it, take it from the customer's credit (`POST /v1/credits/adjust`) or put it on an invoice you make.
  *
  * Sends `subscription.canceled` for the old plan, then
  * `subscription.created` for the new one.
@@ -6729,8 +6727,8 @@ export const getReleaseHeldUsageUrl = () => {
  * rows; `more_to_release` counts the rest, and another call takes
  * them. A released row counts toward
  * the billing period its time falls in only if that period's invoice
- * has not been built yet; Hardcount does not move it onto a later
- * invoice. A call that takes any rows writes an audit log entry.
+ * has not been built yet and a plan of the customer had started by
+ * then; Hardcount does not move it onto a later invoice. A call that takes any rows writes an audit log entry.
  * Needs a secret key; a usage-only key cannot call it.
  * @summary Release held usage
  */

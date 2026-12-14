@@ -46,9 +46,8 @@ export interface Subscription {
   /**
      * Where the subscription is in its life.
      *
-     * - `active`: billing, from the start of the day it is created
-     *   (in the account's time zone). Usage is invoiced when each
-     *   period ends.
+     * - `active`: billing usage, from the moment it is created.
+     *   Usage is invoiced when each period ends.
      * - `canceled`: ended at `canceled_at`. It bills nothing more,
      *   and no route makes it `active` again. A subscription
      *   canceled before it started has no `started_at` and no
@@ -56,10 +55,14 @@ export interface Subscription {
      */
   status: SubscriptionStatus;
   /**
-     * The moment the subscription was created. Its first period, and
-     * the usage it bills, start at the beginning of that day in the
-     * account's time zone. A subscription that an earlier release activated from a
-     * draft has the moment of that activation instead.
+     * The moment the subscription was created, and from which it
+     * bills usage. Its first period starts at the beginning of that
+     * day in the account's time zone. A subscription that an earlier
+     * release activated from a draft has the moment of that
+     * activation instead. A subscription created before migration
+     * 00311 bills from the beginning of that day, unless another
+     * plan of the customer ended that day before it started: then
+     * from `started_at`.
      */
   started_at?: string;
   /** When the subscription was canceled. Absent until then. */
