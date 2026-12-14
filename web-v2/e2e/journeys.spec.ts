@@ -1519,11 +1519,16 @@ test('held LiteLLM usage is shown on the Usage page and released once', async ({
 // D08 PR-6: held rows released into a subscription whose plan has no price
 // that takes them are never called invoiced. The release toast says no
 // price matches them, and the API answer counts them as no_price.
+//
+// The call is stamped five seconds ahead, after the plan below starts: a
+// plan bills no usage from before it started. The release keeps a row
+// stamped in the future held, so the test waits for that time first.
 test('held usage released into a plan with no matching price says so', async ({ page }) => {
   const tokens = await tokensMeter()
 
   const id = uniq()
   const ext = `noprice_${id}`
+  const stamped = Math.floor(Date.now() / 1000) + 5
   const spend = await api<{ held: number }>('POST', '/integrations/litellm/spend', {
     id: `e2e-noprice-${id}`,
     call_type: 'completion',
@@ -1531,7 +1536,7 @@ test('held usage released into a plan with no matching price says so', async ({ 
     custom_llm_provider: 'openai',
     user: ext,
     usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 },
-    endTime: Math.floor(Date.now() / 1000) - 60,
+    endTime: stamped,
   })
   expect(spend).toMatchObject({ held: 2 })
 
@@ -1546,6 +1551,7 @@ test('held usage released into a plan with no matching price says so', async ({ 
     email: `noprice-${id}@example.com`,
   })
   await api('POST', `/customers/${customer.id}/plan`, { plan_id: plan.id })
+  await expect.poll(() => Date.now(), { timeout: 10_000 }).toBeGreaterThan((stamped + 1) * 1000)
 
   await page.goto('/usage')
   const notice = page.getByRole('status').filter({ hasText: 'Usage held, not billed' })
