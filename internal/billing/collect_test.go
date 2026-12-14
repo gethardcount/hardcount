@@ -116,8 +116,8 @@ func TestCollectInvoice(t *testing.T) {
 		e.CollectInvoice(ctx, "t1", inv.ID, nil)
 		// The sweep lists the same row; hand it the PRE-email snapshot to
 		// prove the collector re-reads after claiming instead of trusting it.
-		if _, errs := e.processAutoCharge(ctx, inv, nil); len(errs) != 0 {
-			t.Fatalf("sweep errs: %v", errs)
+		if _, err := e.processAutoCharge(ctx, inv, nil); err != nil {
+			t.Fatalf("sweep err: %v", err)
 		}
 		if len(emailer.sent) != 1 {
 			t.Errorf("emails = %v, want exactly 1", emailer.sent)
@@ -290,8 +290,8 @@ func TestCollect_ZeroDueSettles(t *testing.T) {
 	charger := &recordingCharger{}
 	e.charger = charger
 
-	if n, errs := e.processAutoCharge(ctx, inv, nil); n != 1 || len(errs) != 0 {
-		t.Fatalf("settled=%d errs=%v, want 1 settle", n, errs)
+	if settled, err := e.processAutoCharge(ctx, inv, nil); !settled || err != nil {
+		t.Fatalf("settled=%v err=%v, want settled", settled, err)
 	}
 	got, _ := invoices.GetInvoice(ctx, "t1", inv.ID)
 	if got.Status != domain.InvoicePaid {
@@ -373,9 +373,8 @@ func TestCollect_DefiniteFailureWithoutDeclineCode_ClearsFlag(t *testing.T) {
 	e.paymentSetups = &fakePaymentSetups{ready: true, stripeCustomerID: "cus_stripe"}
 	e.charger = refusingCharger{store: invoices}
 
-	_, errs := e.processAutoCharge(postgres.WithLivemode(context.Background(), false), inv, nil)
-	if len(errs) != 1 {
-		t.Errorf("an unusual refusal is surfaced to the caller, got errs=%v", errs)
+	if _, err := e.processAutoCharge(postgres.WithLivemode(context.Background(), false), inv, nil); err == nil {
+		t.Error("an unusual refusal is surfaced to the caller, got no error")
 	}
 	if autoChargePending(t, invoices, inv.ID) {
 		t.Error("a definite failure must clear the queue flag: the sweep must not charge it again")
@@ -426,8 +425,8 @@ func TestProcessAutoCharge_BelowMinimumIsNotAnError(t *testing.T) {
 	charger := &belowMinimumCharger{}
 	e.charger = charger
 
-	if _, errs := e.processAutoCharge(postgres.WithLivemode(context.Background(), false), inv, nil); len(errs) != 0 {
-		t.Fatalf("errs = %v, want none", errs)
+	if _, err := e.processAutoCharge(postgres.WithLivemode(context.Background(), false), inv, nil); err != nil {
+		t.Fatalf("err = %v, want none", err)
 	}
 	if charger.calls != 1 || len(notifier.sent) != 0 {
 		t.Errorf("charges %d, invoice emails %d; want 1 and 0", charger.calls, len(notifier.sent))
@@ -440,9 +439,13 @@ func collectEach(e *Engine, ctx context.Context, invs []domain.Invoice, at *time
 	charged := 0
 	var errs []error
 	for _, inv := range invs {
-		n, rowErrs := e.processAutoCharge(ctx, inv, at)
-		charged += n
-		errs = append(errs, rowErrs...)
+		collected, err := e.processAutoCharge(ctx, inv, at)
+		if collected {
+			charged++
+		}
+		if err != nil {
+			errs = append(errs, err)
+		}
 	}
 	return charged, errs
 }
@@ -465,8 +468,8 @@ func TestCollect_CardRefusalWithoutDeclineCodeIsADecline(t *testing.T) {
 	e.paymentSetups = &fakePaymentSetups{ready: true, stripeCustomerID: "cus_stripe"}
 	e.charger = cardRefusingCharger{store: invoices}
 
-	if _, errs := e.processAutoCharge(postgres.WithLivemode(context.Background(), false), inv, nil); len(errs) != 0 {
-		t.Errorf("errors = %v, want none: a card refusal is the customer's to fix, not an error", errs)
+	if _, err := e.processAutoCharge(postgres.WithLivemode(context.Background(), false), inv, nil); err != nil {
+		t.Errorf("error = %v, want none: a card refusal is the customer's to fix, not an error", err)
 	}
 	if autoChargePending(t, invoices, inv.ID) {
 		t.Error("a definite failure must clear the queue flag: the sweep must not charge it again")
@@ -491,6 +494,35 @@ func TestCollect_RefusalWithoutDeclineCode_WhenTheSweepFails(t *testing.T) {
 			engine.charger = c.charger(inv)
 			if _, errs := engine.RetryPendingCharges(postgres.WithLivemode(context.Background(), true), 50, nil); len(errs) != c.errs {
 				t.Errorf("errors = %v, want %d", errs, c.errs)
+			}
+		})
+	}
+}
+
+// A charge whose answer is unclear (an Unknown PaymentError), or whose error
+// did not come from Stripe (a config or infrastructure error), is an error
+// the sweep counts. The invoice stays queued, and its hold stays with the
+// charger, which owns it once ChargeInvoice is called.
+func TestCollect_UnclearOrNonStripeChargeError_IsCountedAndStaysQueued(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		err  error
+	}{
+		{"an unclear answer", &payment.PaymentError{Message: "An unknown error occurred", Unknown: true}},
+		{"an error that did not come from Stripe", errors.New("stripe client not configured")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			inv, _, _, engine := leftHarness(t)
+			engine.charger = &answerCharger{store: inv, err: c.err, keepHold: true}
+
+			if _, errs := engine.RetryPendingCharges(postgres.WithLivemode(context.Background(), true), 50, nil); len(errs) != 1 || !errors.Is(errs[0], c.err) {
+				t.Fatalf("errors = %v, want this charge's error: the sweep counts it", errs)
+			}
+			if !inv.invoices[0].AutoChargePending {
+				t.Error("the invoice must stay queued")
+			}
+			if !inv.holdSet("inv_1") {
+				t.Error("the collect released a hold the charger owns")
 			}
 		})
 	}

@@ -596,6 +596,8 @@ type mockInvoices struct {
 	// collector's reload-failure arms without breaking the mock's
 	// other by-ID lookups (SetAutoChargePending still succeeds).
 	getErr error
+	// markPaidErr, when set, is returned by MarkPaid, which writes nothing.
+	markPaidErr error
 }
 
 // queuedAtBirth mirrors the store's collectionQueuedAtFinalize: an invoice
@@ -647,6 +649,9 @@ func (m *mockInvoices) GetInvoice(ctx context.Context, _, id string) (domain.Inv
 }
 
 func (m *mockInvoices) MarkPaid(_ context.Context, _, id string, stripePI string, paidAt time.Time) (domain.Invoice, error) {
+	if m.markPaidErr != nil {
+		return domain.Invoice{}, m.markPaidErr
+	}
 	for i, inv := range m.invoices {
 		if inv.ID == id {
 			// Mirror PostgresStore.MarkPaid's state-machine guard:

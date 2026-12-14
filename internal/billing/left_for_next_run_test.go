@@ -166,6 +166,16 @@ func TestCollect_WhatTheOperatorReads(t *testing.T) {
 			if warned := strings.Contains(logs.String(), "auto-charge: left for the next run"); warned != (c.want == left) {
 				t.Errorf("warned = %v; logs:\n%s", warned, logs.String())
 			}
+			// No card is charged for a usage invoice: its Warn says it was
+			// not paid, and only its Warn does.
+			usage := c.credits != nil // credit is applied to a usage invoice only
+			const wantText = "Invoice HC-1 was not paid: the customer's credit could not be applied. A later run tries again."
+			if usage && !strings.Contains(logs.String(), wantText) {
+				t.Errorf("the Warn does not say %q; logs:\n%s", wantText, logs.String())
+			}
+			if !usage && strings.Contains(logs.String(), "was not paid") {
+				t.Errorf("a card invoice's Warn says it was not paid; logs:\n%s", logs.String())
+			}
 		})
 	}
 }

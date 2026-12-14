@@ -10,17 +10,19 @@ import (
 	"github.com/gethardcount/hardcount/internal/payment"
 )
 
-// errChargeClaimRefused is why a run that found another charge of the
-// invoice running did not charge it.
-var errChargeClaimRefused = errors.New("another charge of the invoice was running")
+// errChargeClaimRefused is why a run that found another run collecting the
+// invoice did not collect it.
+var errChargeClaimRefused = errors.New("another run was collecting the invoice")
 
-// chargeNotMade is the error for a charge this run did not make and a later
-// run makes. It unwraps to domain.ErrLeftForNextRun and to the cause that
-// stopped the charge. Its operator message, in the run's log, says what
+// chargeNotMade is the error for an invoice this run left for a later run to
+// collect: a card charge not made, or, for a usage invoice, credit not
+// applied. It unwraps to domain.ErrLeftForNextRun and to the cause that
+// stopped the run. Its operator message, in the run's log, says what
 // happened and what to do.
 type chargeNotMade struct {
 	invoice    string // as the operator knows it: its number, else its id
-	why        string // what stopped the charge, in plain words
+	why        string // what stopped the collect, in plain words
+	creditOnly bool   // a usage invoice: credit alone pays it, and no card is charged
 	keyRefused bool   // Stripe refused the account's API key, or none is connected
 	// held: an earlier charge attempt has not finished
 	// (domain.ChargeHeldByAttempt). Otherwise a later run can charge it now.
@@ -30,6 +32,8 @@ type chargeNotMade struct {
 
 func (e *chargeNotMade) OperatorSafeMessage() string {
 	switch {
+	case e.creditOnly:
+		return fmt.Sprintf("Invoice %s was not paid: %s. A later run tries again.", e.invoice, e.why)
 	case e.held && e.keyRefused:
 		return fmt.Sprintf("Invoice %s: Stripe refused this account's API key while charging it, so the result of that charge is not known, and the invoice is not charged again until it is: it cannot be charged twice. Fix the key under Settings → Payments; Hardcount then reads the result on a billing run, within the hour, and a later run collects what is left.", e.invoice)
 	case e.held:
@@ -47,7 +51,7 @@ func (e *chargeNotMade) Error() string {
 
 func (e *chargeNotMade) Unwrap() []error { return []error{domain.ErrLeftForNextRun, e.cause} }
 
-// chargeNotMadeFor is what a run that did not charge inv returns, the same at
+// chargeNotMadeFor is what a run that did not collect inv returns, the same at
 // every exit that sends no charge: the refused claim, credits that could not
 // be applied, a transient answer. It asks the invoice store whether the
 // charge claim on inv (ClaimAutoCharge, the per-invoice hold one charger
@@ -67,15 +71,19 @@ func (e *Engine) chargeNotMadeFor(ctx context.Context, inv domain.Invoice, why s
 	if number == "" {
 		number = inv.ID
 	}
+	notDone := "was not charged"
+	if inv.PaidFromCreditOnly() {
+		notDone = "was not paid" // no card is charged for it
+	}
 	state, err := e.invoices.ChargeClaimStateOf(ctx, inv.TenantID, inv.ID)
 	if err != nil {
-		return fmt.Errorf("invoice %s was not charged: %s (%w), and what is left of it could not be read: %w", number, why, cause, err)
+		return fmt.Errorf("invoice %s %s: %s (%w), and what is left of it could not be read: %w", number, notDone, why, cause, err)
 	}
 	switch state {
 	case domain.ChargeClaimable, domain.ChargeHeldByAttempt:
 		var ke *payment.StripeKeyError
-		return &chargeNotMade{invoice: number, why: why, keyRefused: errors.As(cause, &ke),
-			held: state == domain.ChargeHeldByAttempt, cause: cause}
+		return &chargeNotMade{invoice: number, why: why, creditOnly: inv.PaidFromCreditOnly(),
+			keyRefused: errors.As(cause, &ke), held: state == domain.ChargeHeldByAttempt, cause: cause}
 	default:
 		if !errors.Is(cause, errChargeClaimRefused) {
 			slog.InfoContext(ctx, "auto-charge: not charged, and nothing is left for this run to charge",
