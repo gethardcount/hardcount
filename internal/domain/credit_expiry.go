@@ -19,13 +19,13 @@ var creditDrawAsOfIssueReasons = []InvoiceBillingReason{BillingReasonSubscriptio
 // (ADR-071 §2). Every other invoice tests expiry at the instant it is
 // collected.
 //
-// A grant that was live when the usage ended pays its invoice: Hardcount
-// draws it when the period ends, or the plan ends, at or before expires_at. Stripe's
+// A grant that was live when the usage ended pays its invoice: Hardcount draws
+// it when the period ends, or the plan ends, at or before expires_at. Stripe's
 // eligibility list says "before" ("The invoice's period_end occurs before the
 // credit grant's expires_at time"). Hardcount includes the boundary for two
 // reasons. All of the period's usage happened before its end. And the
-// dashboard stores "valid through Nov 30" as the next local midnight, which
-// is the instant the November period ends.
+// dashboard stores "valid through Nov 30" as the next local midnight, which is
+// the instant the November period ends.
 func DrawsCreditAsOfIssue(reason InvoiceBillingReason) bool {
 	return slices.Contains(creditDrawAsOfIssueReasons, reason)
 }
