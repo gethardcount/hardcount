@@ -106,7 +106,10 @@ func TestCreditNotePDF_IssuedKeepsIssueTimeParties(t *testing.T) {
 		if err != nil {
 			t.Fatalf("get credit note: %v", err)
 		}
-		bt, ci, _ := h.assemblePDFContext(ctx, tenantID, cn)
+		bt, ci, _, err := h.assemblePDFContext(ctx, tenantID, cn)
+		if err != nil {
+			t.Fatalf("assemble: %v", err)
+		}
 		return bt, ci
 	}
 	type want struct{ legal, line1, country, taxID, company, companyLine1, companyTaxID string }

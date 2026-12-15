@@ -39,7 +39,10 @@ func TestCreditNotePDF_PrintsSupportURL(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			cn, items := longCreditNote(2, domain.CreditNoteIssued)
 			cn.SupplierSnapshot = c.snapshot
-			bt, ci, orig := h.assemblePDFContext(context.Background(), "t1", cn)
+			bt, ci, orig, err := h.assemblePDFContext(context.Background(), "t1", cn)
+			if err != nil {
+				t.Fatalf("assemble: %v", err)
+			}
 			out, err := RenderPDF(context.Background(), cn, items, orig, bt, ci)
 			if err != nil {
 				t.Fatalf("render: %v", err)
@@ -50,6 +53,48 @@ func TestCreditNotePDF_PrintsSupportURL(t *testing.T) {
 			}
 			if !found {
 				t.Error("credit-note PDF does not print the support URL")
+			}
+		})
+	}
+}
+
+// A credit note states its invoice's reverse charge in the invoice's words,
+// decided from the invoice's parties and lines, not the note's own: here the
+// note's seller copy is Irish, and the invoice is Indian.
+func TestCreditNotePDF_ReverseChargeInItsInvoicesWords(t *testing.T) {
+	const gst = "Tax payable on reverse charge basis: YES — recipient is liable to pay GST under section 9(3)/9(4) of the CGST Act."
+	rc := domain.Invoice{InvoiceNumber: "HC-202604-0099", Currency: "INR", TaxFacts: domain.TaxFacts{TaxReverseCharge: true}}
+	indianSeller := rc
+	indianSeller.SupplierSnapshot = &domain.DocumentSupplier{Name: "Seller India Pvt Ltd", Country: "IN"}
+	for _, c := range []struct {
+		name     string
+		invoices cnStaticInvoices
+	}{
+		{"the invoice's seller is in India", cnStaticInvoices{inv: indianSeller}},
+		{"a line of the invoice was taxed in India", cnStaticInvoices{inv: rc, lines: []domain.InvoiceLineItem{{TaxJurisdiction: "IN-MH"}}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := NewHandler(nil, HandlerDeps{
+				Customers: cnStaticCustomers{cust: domain.Customer{DisplayName: "Acme Corp"}},
+				Settings:  cnStaticSettings{ts: domain.TenantSettings{CompanyName: "Seller Ltd", CompanyCountry: "IE"}},
+				Invoices:  c.invoices,
+			})
+			cn, items := longCreditNote(2, domain.CreditNoteIssued)
+			cn.SupplierSnapshot = &domain.DocumentSupplier{Name: "Seller Ltd", Country: "IE"}
+			bt, ci, orig, err := h.assemblePDFContext(context.Background(), "t1", cn)
+			if err != nil {
+				t.Fatalf("assemble: %v", err)
+			}
+			out, err := RenderPDF(context.Background(), cn, items, orig, bt, ci)
+			if err != nil {
+				t.Fatalf("render: %v", err)
+			}
+			found := false
+			for _, p := range pdftest.Read(t, out) {
+				found = found || p.Has(gst)
+			}
+			if !found {
+				t.Errorf("credit note does not print its invoice's GST sentence %q", gst)
 			}
 		})
 	}

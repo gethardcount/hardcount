@@ -20,14 +20,14 @@ func (l listedCreditNotes) ListIssued(_ context.Context, _, _ string) ([]domain.
 	return l.notes, l.err
 }
 
-func viewWithNotes(t *testing.T, lister CreditNoteLister) *httptest.ResponseRecorder {
+func viewWithNotes(t *testing.T, lister CreditNoteLister, suffix string) *httptest.ResponseRecorder {
 	t.Helper()
 	fi, fc, fs := newFakeInvoices(), newFakeCustomers(), newFakeSettings()
 	token := "hc_pinv_cn_view"
 	seedFinalized(t, fi, fc, fs, token)
 	h := New(Deps{Invoices: fi, Customers: fc, Settings: fs, CreditNotes: lister, TopupGrants: fixedGrant{}, Stripe: &fakeCheckout{}, BaseURL: "https://app.hardcount.dev"})
 	w := httptest.NewRecorder()
-	mountRouter(h).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/"+token, nil))
+	mountRouter(h).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/"+token+suffix, nil))
 	return w
 }
 
@@ -42,7 +42,7 @@ func TestViewInvoice_CreditNotesAsThePDFPrintsThem(t *testing.T) {
 		{CreditNoteNumber: "CN-3", TotalCents: 700, RefundAmountCents: 700, RefundStatus: domain.RefundPending},
 		{CreditNoteNumber: "CN-4", TotalCents: 900, RefundAmountCents: 600, RefundStatus: domain.RefundSucceeded, OutOfBandAmountCents: 300},
 		{CreditNoteNumber: "CN-5", TotalCents: 400, OutOfBandAmountCents: 400, ReturnedByBank: true},
-	}})
+	}}, "")
 	if w.Code != http.StatusOK {
 		t.Fatalf("view: %d %s", w.Code, w.Body.String())
 	}
@@ -78,7 +78,7 @@ func TestViewInvoice_CreditNotesAsThePDFPrintsThem(t *testing.T) {
 
 // No credit notes: an empty list, never a missing key.
 func TestViewInvoice_NoCreditNotesIsAnEmptyList(t *testing.T) {
-	w := viewWithNotes(t, listedCreditNotes{})
+	w := viewWithNotes(t, listedCreditNotes{}, "")
 	var resp map[string]json.RawMessage
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode: %v", err)
@@ -88,11 +88,13 @@ func TestViewInvoice_NoCreditNotesIsAnEmptyList(t *testing.T) {
 	}
 }
 
-// A failed read is a 500: a page without its credit notes would show totals
-// that don't add up.
+// A failed read is a 500, on the page and on its PDF: either one without its
+// credit notes would show totals that don't add up.
 func TestViewInvoice_CreditNoteReadFailureIs500(t *testing.T) {
-	w := viewWithNotes(t, listedCreditNotes{err: errors.New("connection reset")})
-	if w.Code != http.StatusInternalServerError {
-		t.Fatalf("view with a failed credit note read: %d, want 500", w.Code)
+	for _, suffix := range []string{"", "/pdf"} {
+		w := viewWithNotes(t, listedCreditNotes{err: errors.New("connection reset")}, suffix)
+		if w.Code != http.StatusInternalServerError {
+			t.Errorf("GET %q with a failed credit note read: %d, want 500", suffix, w.Code)
+		}
 	}
 }

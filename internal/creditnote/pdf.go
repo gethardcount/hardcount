@@ -75,11 +75,11 @@ type OriginalInvoiceInfo struct {
 	// precision). Shown parenthetically next to the tax label ("VAT (20%)").
 	// ADR-042/043.
 	TaxRate float64
-	// ReverseCharge / ExemptReason surface the invoice's tax treatment
-	// so the CN carries the same compliance legend. A CN issued
-	// against a reverse-charge invoice must itself display the
-	// reverse-charge note; otherwise the buyer's records will mismatch.
-	ReverseCharge bool
+	// ReverseCharge is the invoice's reverse-charge sentence
+	// (pdfdoc.ReverseChargeSentence), or "" when its tax is not
+	// reverse-charged. With ExemptReason it gives the CN the same legend
+	// as its invoice; otherwise the buyer's records will mismatch.
+	ReverseCharge string
 	ExemptReason  string
 }
 
@@ -214,7 +214,7 @@ func RenderPDF(
 		// The net row prints only when there is tax or a reverse charge.
 		// The lines are gross (ADR-048) and add up to Credit Total, so on a
 		// note with no tax this row would repeat it.
-		if cn.TaxAmountCents > 0 || orig.ReverseCharge {
+		if cn.TaxAmountCents > 0 || orig.ReverseCharge != "" {
 			d.TotalsRow("Total excluding tax", pdfdoc.FormatCents(symbol, cn.SubtotalCents))
 		}
 
@@ -230,7 +230,7 @@ func RenderPDF(
 				taxLabel = fmt.Sprintf("%s [%s]", taxLabel, orig.TaxCountry)
 			}
 			d.TotalsRow(taxLabel, pdfdoc.FormatCents(symbol, cn.TaxAmountCents))
-		} else if orig.ReverseCharge {
+		} else if orig.ReverseCharge != "" {
 			// Even with zero-amount tax, surface the reverse-charge row so
 			// the CN reads as a deliberate treatment, not a bug.
 			d.TotalsLine(pdfdoc.TotalsX, "Tax (reverse charge)", pdfdoc.FormatCents(symbol, 0), pdfdoc.Style{Size: 10, H: 16, Label: [3]uint8{80, 80, 80}, Value: [3]uint8{120, 120, 120}})
@@ -261,15 +261,10 @@ func RenderPDF(
 		}
 
 		// ── Compliance legend ──
-		// Mirrors the invoice's legend so the two documents carry matching
-		// disclosures. Required for reverse-charge and exempt treatments; any
-		// mismatch between the invoice and its credit note flags a compliance
-		// error on the buyer's side.
-		legend := pdfdoc.Legend{ExemptReason: orig.ExemptReason}
-		if orig.ReverseCharge {
-			legend.ReverseCharge = "Reverse charge — VAT to be accounted for by the recipient."
-		}
-		d.DrawLegend(legend)
+		// The invoice's reverse-charge sentence and exempt reason, so the two
+		// documents state the same treatment. The invoice's per-line
+		// exemption sentences are not repeated: the note names its invoice.
+		d.DrawLegend(pdfdoc.Legend{ReverseCharge: orig.ReverseCharge, ExemptReason: orig.ExemptReason})
 
 		// ── Footer ──
 		footer := pdfdoc.Footer{

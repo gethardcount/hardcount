@@ -107,7 +107,10 @@ func (h *Handler) emailInvoice(ctx context.Context, tenantID string, inv domain.
 	// this path previously hand-rolled a THINNER context (no buyer
 	// address/tax id, no credit notes), so the emailed document diverged
 	// from the downloaded one.
-	bt, ci, cnInfos := BuildPDFContext(ctx, h.customers, h.settings, h.pdfCreditNotes, tenantID, inv)
+	bt, ci, cnInfos, err := BuildPDFContext(ctx, h.customers, h.settings, h.pdfCreditNotes, tenantID, inv)
+	if err != nil {
+		return err
+	}
 
 	if inv.UnpaidTopup() {
 		// "Buy prepaid credit": no bill and no document yet, only the link.

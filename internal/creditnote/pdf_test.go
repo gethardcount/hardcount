@@ -106,7 +106,7 @@ func TestRenderPDF_ReverseCharge(t *testing.T) {
 		Number:        "HC-202604-0099",
 		Currency:      "EUR",
 		TaxCountry:    "DE",
-		ReverseCharge: true,
+		ReverseCharge: vatReverseCharge,
 	}
 	bt := BillToInfo{Name: "Beispiel GmbH", Country: "DE", TaxID: "DE123456789"}
 	company := CompanyInfo{Name: "Hardcount Ltd", Country: "IE", TaxID: "IE1234567T"}

@@ -310,67 +310,6 @@ func TestRenderPDF_IndiaSupplierGSTIN(t *testing.T) {
 	}
 }
 
-// TestRenderPDF_IndiaReverseChargeLegend verifies the India context resolves
-// to the GST-flavoured legend, not the EU "VAT to be accounted for" wording.
-func TestRenderPDF_IndiaReverseChargeLegend(t *testing.T) {
-	inv := minimalReverseChargeInvoice()
-	company := CompanyInfo{
-		Name:      "Hardcount India Pvt Ltd",
-		Country:   "IN",
-		TaxID:     "27AAEPM1234C1Z5",
-		TaxIDType: "gstin",
-	}
-	billTo := BillToInfo{Name: "Acme India Ltd", Country: "IN"}
-
-	got := reverseChargeLegend(inv, company, billTo, nil)
-	if !strings.Contains(got, "Tax payable on reverse charge basis: YES") {
-		t.Errorf("legend = %q, want it to contain India GST wording", got)
-	}
-	if strings.Contains(got, "VAT to be accounted for") {
-		t.Errorf("legend = %q, must not contain EU VAT wording", got)
-	}
-
-	// And the PDF still renders without error end-to-end.
-	out, err := RenderPDF(context.Background(), inv, nil, billTo, nil, company)
-	if err != nil {
-		t.Fatalf("render pdf: %v", err)
-	}
-	if len(out) < 4 || string(out[:4]) != "%PDF" {
-		t.Fatal("output is not a valid PDF")
-	}
-}
-
-// TestRenderPDF_EUReverseChargeLegend_Unchanged verifies a non-Indian
-// supplier (e.g. DE, EU VAT) keeps the existing EU legend wording — the fix
-// must not regress EU invoices.
-func TestRenderPDF_EUReverseChargeLegend_Unchanged(t *testing.T) {
-	inv := minimalReverseChargeInvoice()
-	inv.Currency = "EUR"
-	company := CompanyInfo{
-		Name:      "Hardcount GmbH",
-		Country:   "DE",
-		TaxID:     "DE123456789",
-		TaxIDType: "vat",
-	}
-	billTo := BillToInfo{Name: "Acme GmbH", Country: "FR"}
-
-	got := reverseChargeLegend(inv, company, billTo, nil)
-	if !strings.Contains(got, "VAT to be accounted for by the recipient") {
-		t.Errorf("legend = %q, want EU VAT wording preserved", got)
-	}
-	if strings.Contains(got, "GST") || strings.Contains(got, "CGST") {
-		t.Errorf("legend = %q, must not contain India GST wording for EU invoices", got)
-	}
-
-	out, err := RenderPDF(context.Background(), inv, nil, billTo, nil, company)
-	if err != nil {
-		t.Fatalf("render pdf: %v", err)
-	}
-	if len(out) < 4 || string(out[:4]) != "%PDF" {
-		t.Fatal("output is not a valid PDF")
-	}
-}
-
 // TestRenderPDF_NoTaxID_NoGSTINLine verifies that an empty TaxID does not
 // trigger the supplier-tax-ID header line — backward compatibility for
 // tenants who haven't set a tax ID yet.
@@ -427,49 +366,6 @@ func TestSupplierTaxIDLabel(t *testing.T) {
 		if got := supplierTaxIDLabel(c.in); got != c.want {
 			t.Errorf("supplierTaxIDLabel(%q) = %q, want %q", c.in, got, c.want)
 		}
-	}
-}
-
-// TestIsIndianContext covers each branch of the India-context detector that
-// drives reverse-charge legend selection.
-func TestIsIndianContext(t *testing.T) {
-	cases := []struct {
-		name     string
-		company  CompanyInfo
-		custCtry string
-		want     bool
-	}{
-		{"supplier IN", CompanyInfo{Country: "IN"}, "US", true},
-		{"supplier India long form", CompanyInfo{Country: "India"}, "", true},
-		{"supplier GSTIN type", CompanyInfo{TaxIDType: "gstin"}, "", true},
-		{"supplier in_gst type", CompanyInfo{TaxIDType: "in_gst"}, "", true},
-		{"supplier in_gstin type", CompanyInfo{TaxIDType: "in_gstin"}, "", true},
-		{"customer IN", CompanyInfo{Country: "DE"}, "IN", true},
-		{"customer India long form", CompanyInfo{}, "India", true},
-		{"EU supplier + EU customer", CompanyInfo{Country: "DE", TaxIDType: "vat"}, "FR", false},
-		{"US supplier + US customer", CompanyInfo{Country: "US"}, "US", false},
-		{"empty", CompanyInfo{}, "", false},
-	}
-	for _, c := range cases {
-		if got := isIndianContext(c.company, c.custCtry); got != c.want {
-			t.Errorf("%s: isIndianContext = %v, want %v", c.name, got, c.want)
-		}
-	}
-}
-
-// TestReverseChargeLegend_TaxJurisdictionFallback confirms the legend
-// branches on a per-line-item Indian TaxJurisdiction (e.g. "IN-MH") even
-// when neither supplier nor billing country signals India.
-func TestReverseChargeLegend_TaxJurisdictionFallback(t *testing.T) {
-	inv := minimalReverseChargeInvoice()
-	supplier := CompanyInfo{Name: "Hardcount", Country: "US"}
-	billTo := BillToInfo{Name: "Acme", Country: "US"}
-	lineItems := []domain.InvoiceLineItem{
-		{TaxJurisdiction: "IN-MH"},
-	}
-	got := reverseChargeLegend(inv, supplier, billTo, lineItems)
-	if !strings.Contains(got, "Tax payable on reverse charge basis: YES") {
-		t.Errorf("expected India legend via line-item jurisdiction; got %q", got)
 	}
 }
 

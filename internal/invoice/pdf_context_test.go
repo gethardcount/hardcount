@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -114,7 +115,10 @@ func TestBuildPDFContext_OneBuilderForAllSurfaces(t *testing.T) {
 	end := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
 	inv := domain.Invoice{ID: "inv_1", CustomerID: "cus_1", BillingPeriodStart: start, BillingPeriodEnd: end}
 
-	bt, ci, cns := BuildPDFContext(context.Background(), customers, settings, creditNotes, "t1", inv)
+	bt, ci, cns, err := BuildPDFContext(context.Background(), customers, settings, creditNotes, "t1", inv)
+	if err != nil {
+		t.Fatalf("pdf context: %v", err)
+	}
 
 	if bt.Name != "Acme Incorporated" {
 		t.Errorf("legal name precedence: got %q", bt.Name)
@@ -136,9 +140,38 @@ func TestBuildPDFContext_OneBuilderForAllSurfaces(t *testing.T) {
 	}
 	// Nil deps degrade gracefully (thin context, never a panic).
 	inv3 := domain.Invoice{ID: "inv_3", CustomerID: "cus_9"}
-	bt3, ci3, cns3 := BuildPDFContext(context.Background(), nil, nil, nil, "t1", inv3)
-	if bt3.Name != "cus_9" || ci3.Name != "" || cns3 != nil {
+	bt3, ci3, cns3, err := BuildPDFContext(context.Background(), nil, nil, nil, "t1", inv3)
+	if err != nil || bt3.Name != "cus_9" || ci3.Name != "" || cns3 != nil {
 		t.Errorf("nil-dep context: got %+v %+v %+v", bt3, ci3, cns3)
+	}
+}
+
+// failingCreditNotes is a read of an invoice's credit notes that fails.
+type failingCreditNotes struct{}
+
+func (failingCreditNotes) ListIssued(context.Context, string, string) ([]domain.CreditNote, error) {
+	return nil, errors.New("connection reset")
+}
+
+// An invoice's PDF without its credit notes tells another amount-due story,
+// so a failed read of them refuses the download and the email: nothing is
+// sent, and the collector tries the email again on its next visit.
+func TestPDF_FailedCreditNoteReadRefusesTheDocument(t *testing.T) {
+	h, sender, _, inv := emailerFixture(t, domain.InvoiceFinalized, domain.Customer{ID: "cus_auto", Email: "ap@acme.test"})
+	h.pdfCreditNotes = failingCreditNotes{}
+
+	req := httptest.NewRequest(http.MethodGet, "/v1/invoices/"+inv.ID+"/pdf", nil)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", inv.ID)
+	req = req.WithContext(context.WithValue(auth.WithTenantID(req.Context(), "t1"), chi.RouteCtxKey, rctx))
+	rr := httptest.NewRecorder()
+	h.downloadPDF(rr, req)
+	if rr.Code != http.StatusInternalServerError {
+		t.Errorf("download: status %d, want 500", rr.Code)
+	}
+
+	if _, err := h.Emailer().EmailInvoice(context.Background(), "t1", inv.ID); err == nil || sender.called {
+		t.Errorf("email: err %v, sent %v; want an error and nothing sent", err, sender.called)
 	}
 }
 

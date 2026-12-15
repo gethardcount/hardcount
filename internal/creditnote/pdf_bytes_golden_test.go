@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/pdfdoc"
 	"github.com/gethardcount/hardcount/internal/testutil/pdftest"
 )
 
@@ -51,7 +52,7 @@ func TestRenderPDF_WholeFileUnchanged(t *testing.T) {
 			cn.VoidedAt = &voided
 			cn.SubtotalCents, cn.TaxAmountCents = cn.TotalCents, 0
 			orig := longOrig
-			orig.ReverseCharge = true
+			orig.ReverseCharge = vatReverseCharge
 			return cn, items, orig, BillToInfo{Name: "Acme Corp"}, CompanyInfo{Name: "Seller Ltd"}
 		}},
 	}
@@ -88,6 +89,9 @@ func TestRenderPDF_WholeFileUnchanged(t *testing.T) {
 	}
 }
 
+// vatReverseCharge is the reverse-charge sentence of an EU invoice.
+var vatReverseCharge = pdfdoc.ReverseChargeSentence(domain.Invoice{TaxFacts: domain.TaxFacts{TaxReverseCharge: true}}, "IE", "DE", nil)
+
 // fullCreditNote is a one-page issued credit note with these blocks on: the
 // seller's and the buyer's addresses and tax IDs, the original invoice's
 // number and date, a reason, its tax, a reverse-charge and an exempt legend,
@@ -101,7 +105,7 @@ func fullCreditNote() (domain.CreditNote, []domain.CreditNoteLineItem, OriginalI
 	issued := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
 	orig := longOrig
 	orig.IssuedAt = &issued
-	orig.ReverseCharge = true
+	orig.ReverseCharge = vatReverseCharge
 	bt := BillToInfo{Name: "Acme GmbH", Email: "billing@acme.example", AddressLine1: "Hauptstrasse 1", City: "Berlin", PostalCode: "10115", Country: "DE", TaxID: "DE987654321"}
 	company := CompanyInfo{
 		Name: "Seller Ltd", Email: "billing@seller.example", Phone: "+353 1 555 0100", AddressLine1: "1 High Street", City: "Dublin", PostalCode: "D02", Country: "IE",

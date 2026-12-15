@@ -50,6 +50,8 @@ original text.
 
 ### Fixed
 
+- **A credit note on a reverse-charged invoice states the reverse charge in its invoice's words.** On an Indian invoice the note printed the EU VAT sentence where the invoice printed the GST one (section 9(3)/9(4) of the CGST Act).
+- **An invoice's PDF is refused with a `500` when its credit notes cannot be read,** on the dashboard, the hosted page and in the invoice email. It was printed without them, so its amounts told another story. The email is not sent; the automatic one is tried again. A credit note's PDF is refused the same way when its invoice cannot be read.
 - **A draft invoice voided before it was issued no longer shows issue and due dates on its page or PDF, or "Invoice finalized" in its Activity.** It says "Never issued" instead. An invoice issued before v0.7.0 and voided later reads the same way. ([#2119](https://github.com/gethardcount/hardcount/pull/2119))
 - **Creating a credit note with a `stripe_refund_id`, or attaching a refund made in Stripe to one, answers `409` `stripe_not_connected` while Stripe is not connected for the mode.** It answered `502` `provider_error` and said to retry, which could not help. Connect Stripe under Settings, then try again. ([#2117](https://github.com/gethardcount/hardcount/pull/2117))
 - **With email not set up on the server, the dashboard no longer offers to email an invoice, a credit note or a card-setup link.** Save & send reads Save & finalize and says the invoice is not emailed. Email invoice, Email payment link, a credit note's Send and the setup link's Send email are disabled, with the reason. ([#2118](https://github.com/gethardcount/hardcount/pull/2118))
