@@ -39,7 +39,7 @@ func (c *ccyCharger) ChargeInvoice(_ context.Context, _ string, inv domain.Invoi
 
 // R2 (ADR-129): a customer billed in USD earns USD credit, then moves to EUR
 // (billing profile EUR, a EUR subscription). The EUR invoice of the period's
-// close is collected through the auto-charge path (processAutoCharge): no USD
+// close is collected through the auto-charge path (collectOne): no USD
 // credit is applied, the full EUR amount stays due (no card is charged for a
 // usage invoice), and the USD balance stays.
 func TestCollect_CreditInAnotherCurrencyIsNotApplied(t *testing.T) {

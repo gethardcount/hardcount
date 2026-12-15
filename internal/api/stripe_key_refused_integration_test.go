@@ -181,7 +181,7 @@ func TestChargeInvoice_RefusedKey_RealPostgres(t *testing.T) {
 		custID := r.customerWithCard("keycharge", "pm_keycharge")
 		inv := r.finalizedInvoice(custID, "INV-KEY-CHARGE")
 		before := keyUnusableTotal(t, "rejected")
-		hold, err := r.invoices.ClaimChargeForManualCollect(r.ctx, r.tenantID, inv.ID)
+		hold, err := r.invoices.ClaimManualCollect(r.ctx, r.tenantID, inv.ID)
 		if err != nil || !hold.Held() {
 			t.Fatalf("claim: held=%v err=%v", hold.Held(), err)
 		}
@@ -193,7 +193,7 @@ func TestChargeInvoice_RefusedKey_RealPostgres(t *testing.T) {
 			t.Fatalf("Stripe received %d creates, want 1", n)
 		}
 		r.assertNothingWritten(inv)
-		if again, err := r.invoices.ClaimChargeForManualCollect(r.ctx, r.tenantID, inv.ID); err != nil || !again.Held() {
+		if again, err := r.invoices.ClaimManualCollect(r.ctx, r.tenantID, inv.ID); err != nil || !again.Held() {
 			t.Errorf("second claim: held=%v err=%v; the refused charge must release its hold", again.Held(), err)
 		}
 		if found, msg, kind := r.settingsMark(); !found || kind != "rejected" || !strings.Contains(msg, "Invalid API Key") {
@@ -209,7 +209,7 @@ func TestChargeInvoice_RefusedKey_RealPostgres(t *testing.T) {
 		custID := r.customerWithCard("keymissing", "pm_keymissing")
 		inv := r.finalizedInvoice(custID, "INV-KEY-MISSING")
 		before := keyUnusableTotal(t, "not_configured")
-		hold, err := r.invoices.ClaimChargeForManualCollect(r.ctx, r.tenantID, inv.ID)
+		hold, err := r.invoices.ClaimManualCollect(r.ctx, r.tenantID, inv.ID)
 		if err != nil || !hold.Held() {
 			t.Fatalf("claim: held=%v err=%v", hold.Held(), err)
 		}
@@ -271,7 +271,7 @@ func TestChargeInvoice_AcceptedChargeClearsRefusedKeyNotice_RealPostgres(t *test
 	custID := r.customerWithCard("keyfixed", "pm_keyfixed")
 	inv := r.finalizedInvoice(custID, "INV-KEY-FIXED")
 
-	hold, err := r.invoices.ClaimChargeForManualCollect(r.ctx, r.tenantID, inv.ID)
+	hold, err := r.invoices.ClaimManualCollect(r.ctx, r.tenantID, inv.ID)
 	if err != nil || !hold.Held() {
 		t.Fatalf("claim: held=%v err=%v", hold.Held(), err)
 	}
@@ -283,7 +283,7 @@ func TestChargeInvoice_AcceptedChargeClearsRefusedKeyNotice_RealPostgres(t *test
 	}
 
 	r.stub.set(http.StatusOK, `{"id":"pi_key_fixed","object":"payment_intent","status":"succeeded","amount":5000,"currency":"usd"}`)
-	hold, err = r.invoices.ClaimChargeForManualCollect(r.ctx, r.tenantID, inv.ID)
+	hold, err = r.invoices.ClaimManualCollect(r.ctx, r.tenantID, inv.ID)
 	if err != nil || !hold.Held() {
 		t.Fatalf("second claim: held=%v err=%v", hold.Held(), err)
 	}

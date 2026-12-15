@@ -156,8 +156,8 @@ func TestChargeInvoice_RecheckRefused_SendsNothing(t *testing.T) {
 	if invoices.confirms != 1 {
 		t.Errorf("re-checks = %d, want 1", invoices.confirms)
 	}
-	if len(invoices.leaseReleases) != 1 {
-		t.Errorf("releases = %d, want 1: nothing was sent, so the hold is released", len(invoices.leaseReleases))
+	if len(invoices.holdReleases) != 1 {
+		t.Errorf("releases = %d, want 1: nothing was sent, so the hold is released", len(invoices.holdReleases))
 	}
 
 	// No hold at all (a caller that never claimed) is refused the same way.

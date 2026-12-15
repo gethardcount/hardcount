@@ -82,7 +82,7 @@ func newNoStripeHarness(t *testing.T) noStripeHarness {
 
 func (h noStripeHarness) sweep(t *testing.T) []error {
 	t.Helper()
-	_, errs := h.engine.RetryPendingCharges(postgres.WithLivemode(context.Background(), true), 10, nil)
+	_, errs := h.engine.CollectQueuedInvoices(postgres.WithLivemode(context.Background(), true), 10, nil)
 	return errs
 }
 
@@ -145,7 +145,7 @@ func TestCollector_StripeReadError_SendsNothing(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newNoStripeHarness(t)
 			h.engine.SetStripeReadiness(fakeStripeReadiness{err: tc.err})
-			_, errs := h.engine.RetryPendingCharges(tc.ctx, 10, nil)
+			_, errs := h.engine.CollectQueuedInvoices(tc.ctx, 10, nil)
 			if tc.err != nil && (len(errs) != 1 || !errors.Is(errs[0], blip)) {
 				t.Fatalf("errors %v, want one wrapping the read failure", errs)
 			}

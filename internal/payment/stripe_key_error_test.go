@@ -202,7 +202,7 @@ func TestChargeInvoice_RefusedKey_WritesNothingAndTellsTheOperator(t *testing.T)
 	if n := email.sends; n != 0 {
 		t.Errorf("%d payment-failed emails for a refused key", n)
 	}
-	if got := len(invoices.leaseReleases); got != 1 {
+	if got := len(invoices.holdReleases); got != 1 {
 		t.Errorf("hold releases = %d, want 1", got)
 	}
 	if len(health.marks) != 1 || !strings.HasPrefix(health.marks[0], "t1|live|Invalid API Key") {
@@ -258,7 +258,7 @@ func TestChargeInvoice_NoKey_WritesNothing(t *testing.T) {
 	if got := invoices.invoices[inv.ID]; got.PaymentStatus != inv.PaymentStatus {
 		t.Errorf("payment status %s, want %s", got.PaymentStatus, inv.PaymentStatus)
 	}
-	if got := len(invoices.leaseReleases); got != 1 {
+	if got := len(invoices.holdReleases); got != 1 {
 		t.Errorf("hold releases = %d, want 1", got)
 	}
 	if len(health.marks) != 0 {

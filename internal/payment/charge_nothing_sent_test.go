@@ -55,7 +55,7 @@ func TestChargeInvoice_NothingSent_ReleasesTheHold(t *testing.T) {
 			if client.createCalls != 0 {
 				t.Fatalf("Stripe received %d creates", client.createCalls)
 			}
-			if got := len(invoices.leaseReleases); got != 1 {
+			if got := len(invoices.holdReleases); got != 1 {
 				t.Errorf("releases = %d, want 1: nothing was sent, so the hold must not wait to end", got)
 			}
 		})
@@ -79,7 +79,7 @@ func TestChargeInvoice_NothingSent_ReleasesTheHold(t *testing.T) {
 			t.Fatalf("setup: breaker is %s after five unclear outcomes, want open", st)
 		}
 		invoices.invoices[inv.ID] = inv
-		creates, releases := client.createCalls, len(invoices.leaseReleases)
+		creates, releases := client.createCalls, len(invoices.holdReleases)
 
 		_, err := s.ChargeInvoice(postgres.WithLivemode(context.Background(), true), "t1", inv, testHold, "cus_stripe", "pm_test")
 		if !errors.Is(err, ErrPaymentTransient) {
@@ -94,7 +94,7 @@ func TestChargeInvoice_NothingSent_ReleasesTheHold(t *testing.T) {
 		if client.createCalls != creates {
 			t.Fatalf("Stripe received %d creates while the breaker was open", client.createCalls-creates)
 		}
-		if got := len(invoices.leaseReleases) - releases; got != 1 {
+		if got := len(invoices.holdReleases) - releases; got != 1 {
 			t.Errorf("releases = %d, want 1: nothing was sent, so the hold must not wait to end", got)
 		}
 	})
@@ -117,7 +117,7 @@ func TestChargeInvoice_NothingSent_ReleasesTheHold(t *testing.T) {
 		if client.createCalls != 0 {
 			t.Fatalf("Stripe received %d creates", client.createCalls)
 		}
-		if got := len(invoices.leaseReleases); got != 1 {
+		if got := len(invoices.holdReleases); got != 1 {
 			t.Errorf("releases = %d, want 1: nothing was sent, so the hold must not wait to end", got)
 		}
 	})
@@ -143,7 +143,7 @@ func TestChargeInvoice_NothingSent_ReleasesTheHold(t *testing.T) {
 		if !strings.Contains(err.Error(), "credentials") || !strings.Contains(err.Error(), "connection reset by peer") {
 			t.Errorf("err = %v, want it to name the credentials and the failed read", err)
 		}
-		if got := len(invoices.leaseReleases); got != 1 {
+		if got := len(invoices.holdReleases); got != 1 {
 			t.Errorf("releases = %d, want 1: nothing was sent, so the hold must not wait to end", got)
 		}
 	})
@@ -164,7 +164,7 @@ func TestChargeInvoice_NothingSent_ReleasesTheHold(t *testing.T) {
 		if !errors.Is(err, domain.ErrChargeNotConfirmed) {
 			t.Errorf("err = %v, want domain.ErrChargeNotConfirmed: no confirm was sent", err)
 		}
-		if got := len(invoices.leaseReleases); got != 1 {
+		if got := len(invoices.holdReleases); got != 1 {
 			t.Errorf("releases = %d, want 1: no money can have moved before the confirm", got)
 		}
 	})
@@ -195,7 +195,7 @@ func TestChargeInvoice_NothingSent_ReleasesTheHold(t *testing.T) {
 		if errors.Is(err, domain.ErrChargeNotConfirmed) {
 			t.Errorf("err = %v matches domain.ErrChargeNotConfirmed, but the confirm was sent", err)
 		}
-		if got := len(invoices.leaseReleases); got != 0 {
+		if got := len(invoices.holdReleases); got != 0 {
 			t.Errorf("releases = %d, want 0: the confirm may be running at Stripe", got)
 		}
 		if got := invoices.invoices[inv.ID]; got.PaymentStatus != domain.PaymentUnknown || got.StripePaymentIntentID != "pi_429" {

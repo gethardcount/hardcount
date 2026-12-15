@@ -47,12 +47,12 @@ func billingTestClock() clock.Clock {
 	return clock.NewFake(time.Date(2026, 4, 1, 0, 0, 1, 0, time.UTC))
 }
 
-// TestRetryPendingCharges_CardDeclineDoesNotEscalate locks in the
+// TestCollectQueuedInvoices_CardDeclineDoesNotEscalate locks in the
 // expected-vs-fatal classification fix. A Stripe card decline is a
 // routine business outcome (ChargeInvoice stamps payment_status=failed on
 // the invoice), NOT an infrastructure failure, so the sweep counts no error
 // for it.
-func TestRetryPendingCharges_CardDeclineDoesNotEscalate(t *testing.T) {
+func TestCollectQueuedInvoices_CardDeclineDoesNotEscalate(t *testing.T) {
 	inv := &mockInvoices{
 		invoices: []domain.Invoice{{
 			ID: "inv_decline", TenantID: "t1", CustomerID: "cus_1",
@@ -69,7 +69,7 @@ func TestRetryPendingCharges_CardDeclineDoesNotEscalate(t *testing.T) {
 
 	engine := wireBaseTax(NewEngine(subs, &mockUsage{}, pricing, inv, nil, &mockSettings{}, pms, charger, billingTestClock()))
 
-	charged, errs := engine.RetryPendingCharges(postgres.WithLivemode(context.Background(), true), 50, nil)
+	charged, errs := engine.CollectQueuedInvoices(postgres.WithLivemode(context.Background(), true), 50, nil)
 	if charged != 0 {
 		t.Errorf("charged: got %d, want 0 (card declined)", charged)
 	}
@@ -179,7 +179,7 @@ func wireBaseTax(e *Engine) *Engine {
 	}
 	// Collect-pipeline collaborators are REQUIRED post-#442 — the old
 	// charger/paymentSetups nil guards are deleted, so any
-	// fixture whose flow reaches the collector (CollectInvoice / processAutoCharge) needs them wired.
+	// fixture whose flow reaches the collector (CollectInvoice / collectOne) needs them wired.
 	// Defaults (only when the fixture didn't provide its own): no ready PM
 	// → the pipeline takes the queue+notify arm; the sentinel charger errors
 	// if a test somehow reaches a charge without wiring a real fake.
@@ -700,13 +700,13 @@ func (m *mockInvoices) CreateInvoiceWithLineItemsTx(_ context.Context, _ *sql.Tx
 	return inv, nil
 }
 
-// ClaimAutoCharge is a FAITHFUL concurrent-resolver fake (playbook
+// ClaimAutoCollect is a FAITHFUL concurrent-resolver fake (playbook
 // test 3): it honors the real CAS semantics — predicate re-check +
 // exactly-one-winner — so engine tests exercising concurrent sweeps
 // prove the claim actually gates the charge leg.
 // Each claim hands out its own token, and a release clears the hold only
 // with the token that took it, as the real store compares the value.
-func (m *mockInvoices) ClaimAutoCharge(_ context.Context, _, id string) (domain.ChargeHold, error) {
+func (m *mockInvoices) ClaimAutoCollect(_ context.Context, _, id string) (domain.ChargeHold, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.claimed == nil {

@@ -52,8 +52,8 @@ type claimLosesItsAnswer struct {
 	once failOnce
 }
 
-func (s *claimLosesItsAnswer) ClaimChargeForManualCollect(ctx context.Context, tenantID, id string) (domain.ChargeHold, error) {
-	hold, err := s.PostgresStore.ClaimChargeForManualCollect(ctx, tenantID, id)
+func (s *claimLosesItsAnswer) ClaimManualCollect(ctx context.Context, tenantID, id string) (domain.ChargeHold, error) {
+	hold, err := s.PostgresStore.ClaimManualCollect(ctx, tenantID, id)
 	if err != nil {
 		return hold, err
 	}

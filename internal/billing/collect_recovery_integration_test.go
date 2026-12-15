@@ -181,7 +181,7 @@ func TestCollect_CrashAfterFinalize_SweepChargesExactlyOnce(t *testing.T) {
 	charger := &countingCharger{store: h.invoices}
 	e := h.newEng(testPaymentSetupsReady{}, charger)
 	for tick := 0; tick < 3; tick++ {
-		e.RetryPendingCharges(h.ctx, 50, nil)
+		e.CollectQueuedInvoices(h.ctx, 50, nil)
 	}
 	if got := charger.count(inv.ID); got != 1 {
 		t.Fatalf("charges = %d across 3 ticks, want exactly 1", got)
@@ -210,7 +210,7 @@ func TestCollect_NudgeAndSweepRace_ChargesOnce(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			started.Add(1)
-			e.RetryPendingCharges(h.ctx, 50, nil)
+			e.CollectQueuedInvoices(h.ctx, 50, nil)
 		}()
 	}
 	wg.Wait()
@@ -246,7 +246,7 @@ func TestCollect_LockedInvoice_EndsAtItsDeadline(t *testing.T) {
 
 	release()
 	for range 2 {
-		e.RetryPendingCharges(h.ctx, 50, nil)
+		e.CollectQueuedInvoices(h.ctx, 50, nil)
 	}
 	if got := charger.count(inv.ID); got != 1 {
 		t.Errorf("charges = %d after the lock is gone, want 1", got)
@@ -270,7 +270,7 @@ func TestCollect_RunNearItsEnd_SendsNoCharge(t *testing.T) {
 	if got := charger.count(short.ID); got != 0 {
 		t.Fatalf("charges = %d with 55s left, want 0", got)
 	}
-	e.RetryPendingCharges(h.ctx, 50, nil)
+	e.CollectQueuedInvoices(h.ctx, 50, nil)
 	if got := charger.count(short.ID); got != 1 {
 		t.Errorf("charges = %d after the sweep, want 1", got)
 	}
@@ -354,7 +354,7 @@ func TestCollect_SettleCut_TheWebhookSettlesOnce(t *testing.T) {
 	if got.PaymentStatus != domain.PaymentUnknown || got.StripePaymentIntentID != "pi_cut" || !held || receipts() != 0 {
 		t.Fatalf("after the cut: %s on %q, held %v, %d receipts; want unknown on pi_cut, held, none", got.PaymentStatus, got.StripePaymentIntentID, held, receipts())
 	}
-	e.RetryPendingCharges(h.ctx, 50, nil)
+	e.CollectQueuedInvoices(h.ctx, 50, nil)
 	if calls, _ := stub.counts(); calls != 2 {
 		t.Errorf("%d calls to Stripe, want 2 (create and confirm): the sweep must not charge it again", calls)
 	}

@@ -14,12 +14,12 @@ import (
 // invoice did not collect it.
 var errChargeClaimRefused = errors.New("another run was collecting the invoice")
 
-// chargeNotMade is the error for an invoice this run left for a later run to
+// notCollected is the error for an invoice this run left for a later run to
 // collect: a card charge not made, or, for a usage invoice, credit not
 // applied. It unwraps to domain.ErrLeftForNextRun and to the cause that
 // stopped the run. Its operator message, in the run's log, says what
 // happened and what to do.
-type chargeNotMade struct {
+type notCollected struct {
 	invoice    string // as the operator knows it: its number, else its id
 	why        string // what stopped the collect, in plain words
 	creditOnly bool   // a usage invoice: credit alone pays it, and no card is charged
@@ -30,7 +30,7 @@ type chargeNotMade struct {
 	cause error
 }
 
-func (e *chargeNotMade) OperatorSafeMessage() string {
+func (e *notCollected) OperatorSafeMessage() string {
 	switch {
 	case e.creditOnly:
 		return fmt.Sprintf("Invoice %s was not paid: %s. A later run tries again.", e.invoice, e.why)
@@ -45,28 +45,28 @@ func (e *chargeNotMade) OperatorSafeMessage() string {
 	}
 }
 
-func (e *chargeNotMade) Error() string {
+func (e *notCollected) Error() string {
 	return e.OperatorSafeMessage() + " (" + e.cause.Error() + ")"
 }
 
-func (e *chargeNotMade) Unwrap() []error { return []error{domain.ErrLeftForNextRun, e.cause} }
+func (e *notCollected) Unwrap() []error { return []error{domain.ErrLeftForNextRun, e.cause} }
 
-// chargeNotMadeFor is what a run that did not collect inv returns, the same at
+// notCollectedFor is what a run that did not collect inv returns, the same at
 // every exit that sends no charge: the refused claim, credits that could not
 // be applied, a transient answer. It asks the invoice store whether the charge
-// hold on inv (the per-invoice hold a run takes with ClaimAutoCharge before it
+// hold on inv (the per-invoice hold a run takes with ClaimAutoCollect before it
 // collects) could be taken now, and if not, why not (ChargeClaimStateOf, from
-// ClaimAutoCharge's predicate). The error that stopped the charge cannot
+// ClaimAutoCollect's predicate). The error that stopped the charge cannot
 // tell this alone: a charger can keep its hold on the invoice, or fail to
 // release it.
 //   - Nothing to charge, or the customer paying on the hosted page: nil.
 //     Nothing is this job's to do.
-//   - An earlier charge attempt has not finished: a chargeNotMade, held.
+//   - An earlier charge attempt has not finished: a notCollected, held.
 //   - Claimable after all (the other attempt let go in between, or this run
-//     let go): a chargeNotMade.
+//     let go): a notCollected.
 //
 // A failed read is returned as a failed read, wrapping cause too.
-func (e *Engine) chargeNotMadeFor(ctx context.Context, inv domain.Invoice, why string, cause error) error {
+func (e *Engine) notCollectedFor(ctx context.Context, inv domain.Invoice, why string, cause error) error {
 	number := inv.InvoiceNumber
 	if number == "" {
 		number = inv.ID
@@ -82,7 +82,7 @@ func (e *Engine) chargeNotMadeFor(ctx context.Context, inv domain.Invoice, why s
 	switch state {
 	case domain.ChargeClaimable, domain.ChargeHeldByAttempt:
 		var ke *payment.StripeKeyError
-		return &chargeNotMade{invoice: number, why: why, creditOnly: inv.PaidFromCreditOnly(),
+		return &notCollected{invoice: number, why: why, creditOnly: inv.PaidFromCreditOnly(),
 			keyRefused: errors.As(cause, &ke), held: state == domain.ChargeHeldByAttempt, cause: cause}
 	default:
 		if !errors.Is(cause, errChargeClaimRefused) {

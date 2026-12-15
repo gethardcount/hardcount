@@ -31,13 +31,13 @@ func (c *countingCharger) ChargeInvoice(_ context.Context, _ string, inv domain.
 	return inv, nil
 }
 
-// TestProcessAutoCharge_DualLeaderChargesOnce reproduces the audited
+// TestCollectOne_DualLeaderChargesOnce reproduces the audited
 // dual-leader interleaving (HA hazard #1) deterministically: BOTH
 // leaders list the same candidate set (lists are claim-blind), then run
 // the charge loop over it. The per-invoice CAS claim must admit exactly
 // one into the charge leg — pre-fix, leader B re-charged with a
 // divergent Stripe idempotency key minted from A's outcome bump.
-func TestProcessAutoCharge_DualLeaderChargesOnce(t *testing.T) {
+func TestCollectOne_DualLeaderChargesOnce(t *testing.T) {
 	inv := &mockInvoices{
 		invoices: []domain.Invoice{{
 			ID: "inv_dual", TenantID: "t1", CustomerID: "cus_1",
@@ -82,12 +82,12 @@ func (failingCredits) CollectFromCredit(context.Context, string, string, time.Ti
 	return domain.Invoice{}, fmt.Errorf("%w: injected", domain.ErrCreditNotApplied)
 }
 
-// TestProcessAutoCharge_ReleasesClaimOnPreStripeSkips: the two skip
+// TestCollectOne_ReleasesHoldOnPreStripeSkips: the two skip
 // paths where ChargeInvoice was provably never called (credit-apply
 // failure, no payment method) must RELEASE the hold so the next
 // tick retries immediately instead of silently waiting out five
 // wall-clock minutes.
-func TestProcessAutoCharge_ReleasesClaimOnPreStripeSkips(t *testing.T) {
+func TestCollectOne_ReleasesHoldOnPreStripeSkips(t *testing.T) {
 	t.Run("no payment method", func(t *testing.T) {
 		inv := &mockInvoices{
 			invoices: []domain.Invoice{{
@@ -102,7 +102,7 @@ func TestProcessAutoCharge_ReleasesClaimOnPreStripeSkips(t *testing.T) {
 		pending, _ := inv.ListAutoChargePending(context.Background(), walk.Key{}, 50)
 		_, _ = collectEach(engine, postgres.WithLivemode(context.Background(), false), pending, nil)
 
-		if h, _ := inv.ClaimAutoCharge(context.Background(), "t1", "inv_nopm"); !h.Held() {
+		if h, _ := inv.ClaimAutoCollect(context.Background(), "t1", "inv_nopm"); !h.Held() {
 			t.Fatal("claim must be re-takeable immediately after the no-PM skip — the hold was not released")
 		}
 	})
@@ -125,7 +125,7 @@ func TestProcessAutoCharge_ReleasesClaimOnPreStripeSkips(t *testing.T) {
 		if charger.calls["inv_credfail"] != 0 {
 			t.Fatal("charge must not fire when credit re-apply failed (overcharge guard)")
 		}
-		if h, _ := inv.ClaimAutoCharge(context.Background(), "t1", "inv_credfail"); !h.Held() {
+		if h, _ := inv.ClaimAutoCollect(context.Background(), "t1", "inv_credfail"); !h.Held() {
 			t.Fatal("claim must be re-takeable immediately after the credit-apply skip — the hold was not released")
 		}
 	})
@@ -145,7 +145,7 @@ func (c *tokenCharger) ChargeInvoice(_ context.Context, _ string, inv domain.Inv
 // re-checks that exact token right before sending), and releases the hold on
 // every path that sends no charge — a settle that needed none, and a settle
 // that failed — so the invoice does not wait for its hold to end for nothing.
-func TestProcessAutoCharge_HoldTokenAndNoChargeReleases(t *testing.T) {
+func TestCollectOne_HoldTokenAndNoChargeReleases(t *testing.T) {
 	t.Run("the charge gets the claim's token", func(t *testing.T) {
 		inv := &mockInvoices{invoices: []domain.Invoice{{
 			ID: "inv_tok", TenantID: "t1", CustomerID: "cus_1",

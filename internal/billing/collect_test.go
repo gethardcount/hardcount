@@ -121,7 +121,7 @@ func TestCollectInvoice(t *testing.T) {
 		e.CollectInvoice(ctx, "t1", inv.ID, nil)
 		// The sweep lists the same row; hand it the PRE-email snapshot to
 		// prove the collector re-reads after claiming instead of trusting it.
-		if _, err := e.processAutoCharge(ctx, inv, nil); err != nil {
+		if _, err := e.collectOne(ctx, inv, nil); err != nil {
 			t.Fatalf("sweep err: %v", err)
 		}
 		if len(emailer.sent) != 1 {
@@ -333,7 +333,7 @@ func TestCollect_ZeroDueSettles(t *testing.T) {
 	charger := &recordingCharger{}
 	e.charger = charger
 
-	if settled, err := e.processAutoCharge(ctx, inv, nil); !settled || err != nil {
+	if settled, err := e.collectOne(ctx, inv, nil); !settled || err != nil {
 		t.Fatalf("settled=%v err=%v, want settled", settled, err)
 	}
 	got, _ := invoices.GetInvoice(ctx, "t1", inv.ID)
@@ -416,7 +416,7 @@ func TestCollect_DefiniteFailureWithoutDeclineCode_ClearsFlag(t *testing.T) {
 	e.paymentSetups = &fakePaymentSetups{ready: true, stripeCustomerID: "cus_stripe"}
 	e.charger = refusingCharger{store: invoices}
 
-	if _, err := e.processAutoCharge(postgres.WithLivemode(context.Background(), false), inv, nil); err == nil {
+	if _, err := e.collectOne(postgres.WithLivemode(context.Background(), false), inv, nil); err == nil {
 		t.Error("an unusual refusal is surfaced to the caller, got no error")
 	}
 	if autoChargePending(t, invoices, inv.ID) {
@@ -462,13 +462,13 @@ func (c *belowMinimumCharger) ChargeInvoice(_ context.Context, _ string, inv dom
 
 // A refusal below Stripe's minimum is a normal outcome of the sweep, not an
 // error.
-func TestProcessAutoCharge_BelowMinimumIsNotAnError(t *testing.T) {
+func TestCollectOne_BelowMinimumIsNotAnError(t *testing.T) {
 	e, _, notifier, inv := collectFixture()
 	e.paymentSetups = &fakePaymentSetups{ready: true, stripeCustomerID: "cus_stripe"}
 	charger := &belowMinimumCharger{}
 	e.charger = charger
 
-	if _, err := e.processAutoCharge(postgres.WithLivemode(context.Background(), false), inv, nil); err != nil {
+	if _, err := e.collectOne(postgres.WithLivemode(context.Background(), false), inv, nil); err != nil {
 		t.Fatalf("err = %v, want none", err)
 	}
 	if charger.calls != 1 || len(notifier.sent) != 0 {
@@ -476,13 +476,13 @@ func TestProcessAutoCharge_BelowMinimumIsNotAnError(t *testing.T) {
 	}
 }
 
-// collectEach runs processAutoCharge on each invoice, as a sweep does, and
+// collectEach runs collectOne on each invoice, as a sweep does, and
 // adds up what it charged and the errors.
 func collectEach(e *Engine, ctx context.Context, invs []domain.Invoice, at *time.Time) (int, []error) {
 	charged := 0
 	var errs []error
 	for _, inv := range invs {
-		collected, err := e.processAutoCharge(ctx, inv, at)
+		collected, err := e.collectOne(ctx, inv, at)
 		if collected {
 			charged++
 		}
@@ -511,7 +511,7 @@ func TestCollect_CardRefusalWithoutDeclineCodeIsADecline(t *testing.T) {
 	e.paymentSetups = &fakePaymentSetups{ready: true, stripeCustomerID: "cus_stripe"}
 	e.charger = cardRefusingCharger{store: invoices}
 
-	if _, err := e.processAutoCharge(postgres.WithLivemode(context.Background(), false), inv, nil); err != nil {
+	if _, err := e.collectOne(postgres.WithLivemode(context.Background(), false), inv, nil); err != nil {
 		t.Errorf("error = %v, want none: a card refusal is the customer's to fix, not an error", err)
 	}
 	if autoChargePending(t, invoices, inv.ID) {
@@ -535,7 +535,7 @@ func TestCollect_RefusalWithoutDeclineCode_WhenTheSweepFails(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			inv, _, _, engine := leftHarness(t)
 			engine.charger = c.charger(inv)
-			if _, errs := engine.RetryPendingCharges(postgres.WithLivemode(context.Background(), true), 50, nil); len(errs) != c.errs {
+			if _, errs := engine.CollectQueuedInvoices(postgres.WithLivemode(context.Background(), true), 50, nil); len(errs) != c.errs {
 				t.Errorf("errors = %v, want %d", errs, c.errs)
 			}
 		})
@@ -558,7 +558,7 @@ func TestCollect_UnclearOrNonStripeChargeError_IsCountedAndStaysQueued(t *testin
 			inv, _, _, engine := leftHarness(t)
 			engine.charger = &answerCharger{store: inv, err: c.err, keepHold: true}
 
-			if _, errs := engine.RetryPendingCharges(postgres.WithLivemode(context.Background(), true), 50, nil); len(errs) != 1 || !errors.Is(errs[0], c.err) {
+			if _, errs := engine.CollectQueuedInvoices(postgres.WithLivemode(context.Background(), true), 50, nil); len(errs) != 1 || !errors.Is(errs[0], c.err) {
 				t.Fatalf("errors = %v, want this charge's error: the sweep counts it", errs)
 			}
 			if !inv.invoices[0].AutoChargePending {

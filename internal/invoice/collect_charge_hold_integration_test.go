@@ -98,8 +98,8 @@ func TestCollect_ChargeHold_LiveRefusedWith409_EndedTaken(t *testing.T) {
 	tenantID := testutil.CreateTestTenant(t, db, "Collect Charge Hold")
 	store := invoice.NewPostgresStore(db)
 	inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-COLLECT-HOLD")
-	if h, err := store.ClaimAutoCharge(ctx, tenantID, inv.ID); err != nil || !h.Held() {
-		t.Fatalf("ClaimAutoCharge: held=%v err=%v", h.Held(), err)
+	if h, err := store.ClaimAutoCollect(ctx, tenantID, inv.ID); err != nil || !h.Held() {
+		t.Fatalf("ClaimAutoCollect: held=%v err=%v", h.Held(), err)
 	}
 
 	charger := &collectCharger{}

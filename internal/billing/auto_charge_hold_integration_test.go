@@ -57,7 +57,7 @@ func TestAutoCharge_ChargeHold_LiveSkipped_EndedTaken(t *testing.T) {
 	charger := &countingCharger{store: h.invoices}
 	e := h.newEng(testPaymentSetupsReady{}, charger)
 	for tick := 0; tick < 2; tick++ {
-		e.RetryPendingCharges(h.ctx, 50, nil)
+		e.CollectQueuedInvoices(h.ctx, 50, nil)
 	}
 	if got := charger.count(inv.ID); got != 0 {
 		t.Fatalf("charges = %d while another charge held the invoice, want 0", got)
@@ -67,7 +67,7 @@ func TestAutoCharge_ChargeHold_LiveSkipped_EndedTaken(t *testing.T) {
 	}
 
 	h.execBypass(t, `UPDATE invoices SET auto_charge_claimed_until = now() - interval '1 minute' WHERE id = $1`, inv.ID)
-	e.RetryPendingCharges(h.ctx, 50, nil)
+	e.CollectQueuedInvoices(h.ctx, 50, nil)
 	if got := charger.count(inv.ID); got != 1 {
 		t.Fatalf("charges = %d once the hold ended, want 1", got)
 	}
@@ -86,7 +86,7 @@ func TestCollect_ZeroDue_SettledAndHoldReleased(t *testing.T) {
 
 	charger := &countingCharger{store: h.invoices}
 	e := h.newEng(testPaymentSetupsReady{}, charger)
-	e.RetryPendingCharges(h.ctx, 50, nil)
+	e.CollectQueuedInvoices(h.ctx, 50, nil)
 
 	got, err := h.invoices.Get(h.ctx, h.tenantID, inv.ID)
 	if err != nil {

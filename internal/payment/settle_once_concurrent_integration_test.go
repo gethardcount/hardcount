@@ -319,7 +319,7 @@ func TestSettleSucceeded_ConcurrentSources_RecordsOnce(t *testing.T) {
 				return r.stripe.HandleWebhook(r.ctx, tenantID, succeededEvent(evtID, piID, inv.ID))
 			}
 			// The charge runs under its claim, as every initiator's does.
-			hold, err := r.invStore.ClaimChargeForManualCollect(r.ctx, tenantID, inv.ID)
+			hold, err := r.invStore.ClaimManualCollect(r.ctx, tenantID, inv.ID)
 			if err != nil || !hold.Held() {
 				t.Fatalf("round %d: claim: held=%v err=%v", round, hold.Held(), err)
 			}
@@ -365,7 +365,7 @@ func TestSettleSucceeded_ConcurrentSources_RecordsOnce(t *testing.T) {
 			r.client.createRes = payment.PaymentIntentResult{}
 			r.client.createErr = &payment.PaymentError{Message: "stripe: timeout", PaymentIntentID: piID, Unknown: true}
 			r.client.mu.Unlock()
-			hold, err := r.invStore.ClaimChargeForManualCollect(r.ctx, tenantID, inv.ID)
+			hold, err := r.invStore.ClaimManualCollect(r.ctx, tenantID, inv.ID)
 			if err != nil || !hold.Held() {
 				t.Fatalf("round %d: claim: held=%v err=%v", round, hold.Held(), err)
 			}

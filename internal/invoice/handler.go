@@ -778,7 +778,7 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 	// is a second guard against a double charge. The claim checks again, on
 	// the row as it is now, that the invoice can still be charged: the read
 	// above may be stale.
-	hold, err := h.svc.ClaimChargeForManualCollect(r.Context(), tenantID, id)
+	hold, err := h.svc.ClaimManualCollect(r.Context(), tenantID, id)
 	if err != nil {
 		respond.FromError(w, r, collectUnavailable(err), "invoice")
 		return
@@ -911,7 +911,7 @@ func paymentInFlightRefusal(inv domain.Invoice) error {
 // it paid.
 var errNoAmountDue = errs.InvalidState("invoice has no amount due").WithCode("no_amount_due")
 
-// refusedClaim answers Collect after ClaimChargeForManualCollect gave it no
+// refusedClaim answers Collect after ClaimManualCollect gave it no
 // hold. It reads the hold and the invoice again to say why:
 //
 //   - a charge hold is live: 409 payment_in_flight (ADR-127);
@@ -1043,7 +1043,7 @@ func (h *Handler) auditNoChargeCollect(ctx context.Context, tenantID string, set
 // away; a failure is logged, and the hold then refuses the invoice until it
 // ends, at most 5 minutes after the claim (ADR-127).
 func (h *Handler) releaseCollectHold(ctx context.Context, tenantID, invoiceID string, hold domain.ChargeHold) {
-	if err := h.svc.ReleaseChargeClaim(ctx, tenantID, invoiceID, hold); err != nil {
+	if err := h.svc.ReleaseChargeHold(ctx, tenantID, invoiceID, hold); err != nil {
 		slog.WarnContext(ctx, "collect payment: releasing the charge hold failed — the invoice waits until its hold ends, within 5 minutes",
 			"invoice_id", invoiceID, "error", err)
 	}

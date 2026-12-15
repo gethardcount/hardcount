@@ -140,8 +140,8 @@ func (a *invoiceStoreAdapter) ChargeClaimStateOf(ctx context.Context, tenantID, 
 	return a.store.ChargeClaimStateOf(ctx, tenantID, id)
 }
 
-func (a *invoiceStoreAdapter) ClaimAutoCharge(ctx context.Context, tenantID, id string) (domain.ChargeHold, error) {
-	return a.store.ClaimAutoCharge(ctx, tenantID, id)
+func (a *invoiceStoreAdapter) ClaimAutoCollect(ctx context.Context, tenantID, id string) (domain.ChargeHold, error) {
+	return a.store.ClaimAutoCollect(ctx, tenantID, id)
 }
 
 func (a *invoiceStoreAdapter) ReleaseChargeHold(ctx context.Context, tenantID, id string, hold domain.ChargeHold) error {

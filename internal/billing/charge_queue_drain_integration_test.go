@@ -32,7 +32,7 @@ func (c cardFor) ResolveForCharge(_ context.Context, _, customerID string) (stri
 // read only the 50 oldest queued rows. A newer invoice that could be charged
 // was never reached. The sweep now pages through the whole queue, so it is
 // charged on the first tick, and only once.
-func TestRetryPendingCharges_CardlessHeadDoesNotBlockNewerInvoices(t *testing.T) {
+func TestCollectQueuedInvoices_CardlessHeadDoesNotBlockNewerInvoices(t *testing.T) {
 	h := newCollectHarness(t)
 	for i := 0; i < 50; i++ {
 		h.seed(t, fmt.Sprintf("INV-NOCARD-%02d", i))
@@ -43,7 +43,7 @@ func TestRetryPendingCharges_CardlessHeadDoesNotBlockNewerInvoices(t *testing.T)
 	e := h.newEng(cardFor{chargeable.CustomerID: true}, charger)
 
 	pages := 0
-	charged, errs := e.RetryPendingCharges(h.ctx, 50, func() { pages++ })
+	charged, errs := e.CollectQueuedInvoices(h.ctx, 50, func() { pages++ })
 	if len(errs) != 0 {
 		t.Fatalf("errors: %v", errs)
 	}
@@ -64,7 +64,7 @@ func TestRetryPendingCharges_CardlessHeadDoesNotBlockNewerInvoices(t *testing.T)
 
 	// Later ticks visit the card-less invoices again, but never re-charge.
 	for tick := 0; tick < 2; tick++ {
-		e.RetryPendingCharges(h.ctx, 50, nil)
+		e.CollectQueuedInvoices(h.ctx, 50, nil)
 	}
 	if got := charger.count(chargeable.ID); got != 1 {
 		t.Errorf("the paid invoice was charged %d times across 3 ticks, want 1", got)
@@ -146,7 +146,7 @@ func (s *stripeAnswersLater) RoundTrip(req *http.Request) (*http.Response, error
 // instant: the time that invoice was reached. The first is charged on the
 // clock as the sweep starts; the second when the first's answer is in, not on
 // the first's instant.
-func TestRetryPendingCharges_EachInvoiceOnItsOwnInstant(t *testing.T) {
+func TestCollectQueuedInvoices_EachInvoiceOnItsOwnInstant(t *testing.T) {
 	h := newCollectHarness(t)
 	first, second := h.seed(t, "INV-ROW-1"), h.seed(t, "INV-ROW-2")
 	charger := liveCharger(h, &stripeAnswersLater{clk: h.clock})
@@ -154,7 +154,7 @@ func TestRetryPendingCharges_EachInvoiceOnItsOwnInstant(t *testing.T) {
 	e := h.newEng(testPaymentSetupsReady{}, charger)
 
 	start := h.clock.Now(h.ctx)
-	if _, errs := e.RetryPendingCharges(h.ctx, 50, nil); len(errs) != 0 {
+	if _, errs := e.CollectQueuedInvoices(h.ctx, 50, nil); len(errs) != 0 {
 		t.Fatalf("sweep: %v", errs)
 	}
 	paid, err := h.invoices.Get(h.ctx, h.tenantID, first.ID)

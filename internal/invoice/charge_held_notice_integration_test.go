@@ -27,7 +27,7 @@ func TestGet_ChargeHeld_NoticeOffersNoRetry(t *testing.T) {
 		t.Fatalf("report decline: %v", err)
 	}
 
-	hold, err := store.ClaimChargeForManualCollect(ctx, tenantID, inv.ID)
+	hold, err := store.ClaimManualCollect(ctx, tenantID, inv.ID)
 	if err != nil || !hold.Held() {
 		t.Fatalf("claim: held=%v err=%v", hold.Held(), err)
 	}
@@ -50,7 +50,7 @@ func TestGet_ChargeHeld_NoticeOffersNoRetry(t *testing.T) {
 		t.Errorf("released: attention %+v, want payment.declined", got.Attention)
 	}
 
-	if hold, err = store.ClaimChargeForManualCollect(ctx, tenantID, inv.ID); err != nil || !hold.Held() {
+	if hold, err = store.ClaimManualCollect(ctx, tenantID, inv.ID); err != nil || !hold.Held() {
 		t.Fatalf("second claim: held=%v err=%v", hold.Held(), err)
 	}
 	setHoldAgo(t, db, inv.ID, time.Minute)

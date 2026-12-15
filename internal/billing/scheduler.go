@@ -281,11 +281,11 @@ func (s *Scheduler) runBillingCycleForMode(ctx context.Context, live bool, panic
 	// stamps liveness each time it reads a page of invoices, before working it.
 	func() {
 		defer panics.Guard("step", "auto_charge_retry", "mode", mode)
-		chargeRetried, chargeErrs := s.engine.RetryPendingCharges(ctx, s.batch, s.onRun)
-		for i := 0; i < chargeRetried; i++ {
+		collected, collectErrs := s.engine.CollectQueuedInvoices(ctx, s.batch, s.onRun)
+		for i := 0; i < collected; i++ {
 			recordAutoChargeRetry("succeeded")
 		}
-		for _, e := range chargeErrs {
+		for _, e := range collectErrs {
 			slog.Error("auto-charge retry error", "mode", mode, "error", e)
 			recordAutoChargeRetry("failed")
 		}

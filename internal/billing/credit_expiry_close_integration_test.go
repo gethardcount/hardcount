@@ -59,11 +59,11 @@ type gapInvoices struct {
 	beforeClaim func(invoiceID string)
 }
 
-func (g *gapInvoices) ClaimAutoCharge(ctx context.Context, tenantID, id string) (domain.ChargeHold, error) {
+func (g *gapInvoices) ClaimAutoCollect(ctx context.Context, tenantID, id string) (domain.ChargeHold, error) {
 	if g.beforeClaim != nil {
 		g.beforeClaim(id)
 	}
-	return g.hookedInvoices.ClaimAutoCharge(ctx, tenantID, id)
+	return g.hookedInvoices.ClaimAutoCollect(ctx, tenantID, id)
 }
 
 // expiryEnv is the billing-failure fixture (a real engine on a fake clock at
@@ -325,7 +325,7 @@ func TestSweepCollect_CycleInvoiceDrawsCreditLiveAtIssuedAt(t *testing.T) {
 		invIDs[i] = inv.ID
 	}
 
-	if _, errs := x.eng.RetryPendingCharges(x.ctx, 50, nil); len(errs) > 0 {
+	if _, errs := x.eng.CollectQueuedInvoices(x.ctx, 50, nil); len(errs) > 0 {
 		t.Fatalf("collection sweep: %v", errs)
 	}
 
@@ -568,7 +568,7 @@ func TestFinalInvoice_FailedCollect_DrawsTheGrantLiveAtItsIssue(t *testing.T) {
 	if got := x.consumed(t, grant); got != 0 {
 		t.Errorf("grant consumed=%d after the expiry sweep, want 0: the final invoice still draws on it", got)
 	}
-	if _, errs := x.eng.RetryPendingCharges(x.ctx, 50, nil); len(errs) > 0 {
+	if _, errs := x.eng.CollectQueuedInvoices(x.ctx, 50, nil); len(errs) > 0 {
 		t.Fatalf("collection sweep: %v", errs)
 	}
 	inv := x.invoiceByID(t, res.FinalInvoiceID)

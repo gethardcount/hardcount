@@ -15,7 +15,7 @@ import (
 // customer emailed the invoice once across two sweeps. Mutations: drop the
 // PaidFromCreditOnly branch (the card is charged); decide the email before
 // the credit (the settled invoice is emailed).
-func TestRetrySweep_UsageInvoice_PaidFromCreditOnly(t *testing.T) {
+func TestCollectQueuedInvoices_UsageInvoice_PaidFromCreditOnly(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		credit int64
@@ -34,7 +34,7 @@ func TestRetrySweep_UsageInvoice_PaidFromCreditOnly(t *testing.T) {
 			engine.SetInvoiceEmailer(emailer)
 			ctx := postgres.WithLivemode(context.Background(), true)
 			for i := range 2 {
-				if _, errs := engine.RetryPendingCharges(ctx, 50, nil); len(errs) != 0 {
+				if _, errs := engine.CollectQueuedInvoices(ctx, 50, nil); len(errs) != 0 {
 					t.Fatalf("sweep %d: %v", i+1, errs)
 				}
 				applier.applyCents = 0 // the first sweep drew all the credit there was

@@ -46,7 +46,7 @@ func (f *cancellingReverser) ReverseTax(ctx context.Context, _ string, req tax.R
 // TestTaxSweeps_StopBetweenRowsOnceCtxIsDone (RT-O1): once shutdown or a
 // lost lease cancels the tick, each tax sweep stops before its next row. Before,
 // every remaining row was attempted and logged a "context canceled" error. No
-// sweep adds an error for the stop (processAutoCharge adds none either): its
+// sweep adds an error for the stop (collectOne adds none either): its
 // next tick lists the same rows.
 func TestTaxSweeps_StopBetweenRowsOnceCtxIsDone(t *testing.T) {
 	cases := []struct {

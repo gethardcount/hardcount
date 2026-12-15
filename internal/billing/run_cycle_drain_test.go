@@ -186,7 +186,7 @@ func TestDrain_StopsAtTheNextSubWhenCtxEnds(t *testing.T) {
 
 // The auto-charge sweep pages through the whole queue, so the scheduler hands
 // it the same liveness stamp as the billing drain.
-func TestScheduler_ChargeSweepStampsLivenessPerPage(t *testing.T) {
+func TestScheduler_CollectSweepStampsLivenessPerPage(t *testing.T) {
 	_, invoices, _, inv := collectFixture() // one queued, card-less invoice
 	for _, id := range []string{"inv_c2", "inv_c3"} {
 		more := inv
@@ -219,7 +219,7 @@ func (c *cancelingCharger) ChargeInvoice(ctx context.Context, tenantID string, i
 // A sweep whose ctx ends mid-page stops before claiming the next invoice:
 // the next tick charges it. Before, every remaining row was claimed and
 // charged on a dead ctx, failing one by one.
-func TestProcessAutoCharge_StopsAtTheNextInvoiceWhenCtxEnds(t *testing.T) {
+func TestCollectOne_StopsAtTheNextInvoiceWhenCtxEnds(t *testing.T) {
 	e, invoices, _, inv := collectFixture()
 	second := inv
 	second.ID = "inv_c2"

@@ -55,7 +55,7 @@ func TestSettle_FreesTheChargeHoldOfTheAttemptItEnds(t *testing.T) {
 	inFlight := func(t *testing.T, num string, status domain.InvoicePaymentStatus, holdEnds string) domain.Invoice {
 		t.Helper()
 		inv := seedClaimableInvoice(t, db, ctx, tenantID, num)
-		if hold, err := store.ClaimAutoCharge(ctx, tenantID, inv.ID); err != nil || !hold.Held() {
+		if hold, err := store.ClaimAutoCollect(ctx, tenantID, inv.ID); err != nil || !hold.Held() {
 			t.Fatalf("claim: held=%v err=%v", hold.Held(), err)
 		}
 		if _, applied, err := store.StampChargeOutcome(ctx, tenantID, inv.ID, inv.ChargeAttemptSeq, domain.PaymentProcessing, "pi_slow", ""); err != nil || !applied {
@@ -127,7 +127,7 @@ func TestSettle_FreesTheChargeHoldOfTheAttemptItEnds(t *testing.T) {
 		if held(t, inv.ID) {
 			t.Fatal("setup: the first failure frees the first attempt's hold")
 		}
-		if hold, err := store.ClaimChargeForManualCollect(ctx, tenantID, inv.ID); err != nil || !hold.Held() {
+		if hold, err := store.ClaimManualCollect(ctx, tenantID, inv.ID); err != nil || !hold.Held() {
 			t.Fatalf("the next charger's claim: held=%v err=%v", hold.Held(), err)
 		}
 		fail(t, inv.ID, "pi_slow") // Stripe redelivers the webhook
@@ -143,7 +143,7 @@ func TestSettle_FreesTheChargeHoldOfTheAttemptItEnds(t *testing.T) {
 	// failure and leave that charger's hold.
 	t.Run("a failure that moves an invoice not in flight leaves a claimed hold", func(t *testing.T) {
 		inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-SFH-claimed")
-		if hold, err := store.ClaimChargeForManualCollect(ctx, tenantID, inv.ID); err != nil || !hold.Held() {
+		if hold, err := store.ClaimManualCollect(ctx, tenantID, inv.ID); err != nil || !hold.Held() {
 			t.Fatalf("claim: held=%v err=%v", hold.Held(), err)
 		}
 		if res := fail(t, inv.ID, "pi_late"); !res.Recorded {
@@ -168,7 +168,7 @@ func TestSettle_FreesTheChargeHoldOfTheAttemptItEnds(t *testing.T) {
 		if got, err := store.Get(ctx, tenantID, inv.ID); err != nil || got.StripePaymentIntentID != "pi_slow" || held(t, inv.ID) {
 			t.Fatalf("setup: after the end the invoice names %q (err %v) and held=%v, want pi_slow and no hold", got.StripePaymentIntentID, err, held(t, inv.ID))
 		}
-		if hold, err := store.ClaimAutoCharge(ctx, tenantID, inv.ID); err != nil || !hold.Held() {
+		if hold, err := store.ClaimAutoCollect(ctx, tenantID, inv.ID); err != nil || !hold.Held() {
 			t.Fatalf("the next charger's claim: held=%v err=%v", hold.Held(), err)
 		}
 		if res := fail(t, inv.ID, "pi_slow"); !res.Recorded {
@@ -231,7 +231,7 @@ func TestSettle_FirstChargersTailLeavesTheNextAttemptAlone(t *testing.T) {
 	}
 
 	// Charger A claims, stamps pi_A and is now inside its confirm.
-	h1, err := store.ClaimAutoCharge(ctx, tenantID, inv.ID)
+	h1, err := store.ClaimAutoCollect(ctx, tenantID, inv.ID)
 	if err != nil || !h1.Held() {
 		t.Fatalf("A's claim: held=%v err=%v", h1.Held(), err)
 	}
@@ -247,7 +247,7 @@ func TestSettle_FirstChargersTailLeavesTheNextAttemptAlone(t *testing.T) {
 	}
 
 	// Charger B claims the failed invoice and stamps pi_B.
-	h2, err := store.ClaimChargeForManualCollect(ctx, tenantID, inv.ID)
+	h2, err := store.ClaimManualCollect(ctx, tenantID, inv.ID)
 	if err != nil || !h2.Held() {
 		t.Fatalf("B's claim: held=%v err=%v", h2.Held(), err)
 	}

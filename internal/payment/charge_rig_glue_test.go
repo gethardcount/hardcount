@@ -22,9 +22,9 @@ func (r *chargeRig) claim(kind chargeKind, invoiceID string) (chargeClaim, error
 	var err error
 	switch kind {
 	case autoCharge:
-		h, err = r.invoices.ClaimAutoCharge(r.ctx, r.tenantID, invoiceID)
+		h, err = r.invoices.ClaimAutoCollect(r.ctx, r.tenantID, invoiceID)
 	case collect:
-		h, err = r.invoices.ClaimChargeForManualCollect(r.ctx, r.tenantID, invoiceID)
+		h, err = r.invoices.ClaimManualCollect(r.ctx, r.tenantID, invoiceID)
 	}
 	return chargeClaim{hold: h}, err
 }

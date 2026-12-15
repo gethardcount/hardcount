@@ -2403,7 +2403,7 @@ func (s *PostgresStore) claimChargeHold(ctx context.Context, tenantID, id, where
 
 // chargeClaimSQL is a claim's UPDATE on an invoice with no hold set. Its
 // WHERE is the invoice and the claim's predicate, and nothing else, so
-// ChargeClaimStateOf, which reads ClaimAutoCharge's predicate, reads all of
+// ChargeClaimStateOf, which reads ClaimAutoCollect's predicate, reads all of
 // that claim (TestChargeClaimSQL_WhereIsThePredicateAlone).
 func chargeClaimSQL(where string) string {
 	return `
@@ -2428,8 +2428,8 @@ func chargeClaimEndedHoldSQL(where string) string {
 }
 
 // chargeClaimWhere is the predicate of the claims other than
-// ClaimAutoCharge: their own eligibility, a free hold, and no live hosted
-// page. ClaimAutoCharge's predicate is autoChargeClaim, which
+// ClaimAutoCollect: their own eligibility, a free hold, and no live hosted
+// page. ClaimAutoCollect's predicate is autoCollectClaim, which
 // ChargeClaimStateOf reads too.
 func chargeClaimWhere(eligibility string) string {
 	return eligibility + `
@@ -2437,7 +2437,7 @@ func chargeClaimWhere(eligibility string) string {
 		  AND ` + noLiveHostedPageSQL
 }
 
-// ClaimAutoCharge takes the invoice's charge hold (migration 0141) for
+// ClaimAutoCollect takes the invoice's charge hold (migration 0141) for
 // automatic collection, the collect sweep and the collect after a finalize:
 // a 5-minute hold that lets exactly one run at a time collect the invoice,
 // from credit, by settling it at $0, or with a card charge. The full
@@ -2459,8 +2459,8 @@ func chargeClaimWhere(eligibility string) string {
 // Deliberately per-invoice, not stamped at list time — a batch-wide hold
 // cannot cover a serial 50-invoice loop. The list stays claim-blind: a held
 // row is listed and skipped here when its claim fails.
-func (s *PostgresStore) ClaimAutoCharge(ctx context.Context, tenantID, id string) (domain.ChargeHold, error) {
-	return s.claimChargeHold(ctx, tenantID, id, autoChargeClaim.where())
+func (s *PostgresStore) ClaimAutoCollect(ctx context.Context, tenantID, id string) (domain.ChargeHold, error) {
+	return s.claimChargeHold(ctx, tenantID, id, autoCollectClaim.where())
 }
 
 // claimCondition is one condition of a claim's predicate, and what
@@ -2472,12 +2472,12 @@ type claimCondition struct {
 
 type claimConditions []claimCondition
 
-// autoChargeClaim is ClaimAutoCharge's whole predicate, one list for the
+// autoCollectClaim is ClaimAutoCollect's whole predicate, one list for the
 // claim and the read: the claim's WHERE is the AND of the conditions, and
 // ChargeClaimStateOf answers for the first that does not hold. So a condition
 // is in both or in neither; adding one means adding an entry with its
 // answer. The order picks the answer when several do not hold.
-var autoChargeClaim = claimConditions{
+var autoCollectClaim = claimConditions{
 	{`status = 'finalized'`, domain.ChargeNothingToCharge},
 	// A charge whose result is not known yet holds the invoice.
 	{domain.PaymentNotInFlightSQL("invoices"), domain.ChargeHeldByAttempt},
@@ -2508,9 +2508,9 @@ func (cs claimConditions) state() string {
 	return b.String()
 }
 
-// ChargeClaimStateOf says whether ClaimAutoCharge would take the invoice now,
+// ChargeClaimStateOf says whether ClaimAutoCollect would take the invoice now,
 // and if not, why not, in one read outside any lock: it walks the claim's
-// own conditions (autoChargeClaim). Only to say what is left of a charge a
+// own conditions (autoCollectClaim). Only to say what is left of a charge a
 // run did not make; never a gate. An invoice RLS does not show, or that does
 // not exist, has nothing to charge, as the claim's row lock finds nothing.
 func (s *PostgresStore) ChargeClaimStateOf(ctx context.Context, tenantID, id string) (domain.ChargeClaimState, error) {
@@ -2520,7 +2520,7 @@ func (s *PostgresStore) ChargeClaimStateOf(ctx context.Context, tenantID, id str
 	}
 	defer postgres.Rollback(tx)
 	var state domain.ChargeClaimState
-	err = tx.QueryRowContext(ctx, `SELECT `+autoChargeClaim.state()+` FROM invoices WHERE id = $1`, id).Scan(&state)
+	err = tx.QueryRowContext(ctx, `SELECT `+autoCollectClaim.state()+` FROM invoices WHERE id = $1`, id).Scan(&state)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.ChargeNothingToCharge, nil
 	}
@@ -2543,7 +2543,7 @@ func (s *PostgresStore) ChargeClaimStateOf(ctx context.Context, tenantID, id str
 // settled success). An unclear outcome of the confirm (timeout,
 // unknown, 429) never releases: the confirm may be running at Stripe, and the
 // unknown sweep leaves the invoice alone until the hold has ended. No
-// updated_at write (see ClaimAutoCharge).
+// updated_at write (see ClaimAutoCollect).
 //
 // It runs to completion even when the caller's context has ended: Collect
 // releases on the request's context (an operator closing the tab) and the
@@ -2734,7 +2734,7 @@ func (s *PostgresStore) ConfirmChargeHold(ctx context.Context, tenantID, id stri
 	return ok, nil
 }
 
-// ClaimChargeForManualCollect takes the charge hold for Collect payment
+// ClaimManualCollect takes the charge hold for Collect payment
 // (POST /invoices/{id}/collect). It shares the auto-charge sweep's hold, so
 // the two never charge one invoice at once: they send the same idempotency
 // key only while they read the same counter and card, so Stripe alone cannot
@@ -2746,7 +2746,7 @@ func (s *PostgresStore) ConfirmChargeHold(ctx context.Context, tenantID, id stri
 // invoice is excluded (ADR-113): a written-off invoice is settled only by a
 // recorded payment, never by a charge Hardcount starts. So is a top-up past
 // its pay window, at the request's instant (domain.TopupPayableSQL).
-func (s *PostgresStore) ClaimChargeForManualCollect(ctx context.Context, tenantID, id string) (domain.ChargeHold, error) {
+func (s *PostgresStore) ClaimManualCollect(ctx context.Context, tenantID, id string) (domain.ChargeHold, error) {
 	return s.claimChargeHold(ctx, tenantID, id, chargeClaimWhere(`payment_status IN ('pending', 'failed')
 		  AND `+openForPaymentSQL+`
 		  AND `+domain.TopupPayableSQL("invoices", "$3")+`

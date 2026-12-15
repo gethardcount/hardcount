@@ -191,7 +191,7 @@ func (r *hardDeclineRig) hostedPayCompleted(evtID, custID, stripeCustomerID, pm 
 // its own claim (ADR-127: a charge sends nothing without one).
 func (r *hardDeclineRig) chargeAsCycle(inv domain.Invoice, stripeCustomerID, pm string) (domain.Invoice, error) {
 	r.t.Helper()
-	hold, err := r.invoices.ClaimChargeForManualCollect(r.ctx, r.tenantID, inv.ID)
+	hold, err := r.invoices.ClaimManualCollect(r.ctx, r.tenantID, inv.ID)
 	if err != nil || !hold.Held() {
 		r.t.Fatalf("claim: held=%v err=%v", hold.Held(), err)
 	}

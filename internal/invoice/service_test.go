@@ -441,7 +441,7 @@ func (m *memStore) AddLineItemAtomicAudited(_ context.Context, tenantID, invoice
 // the hold itself, only whether the claim's predicate admitted the invoice.
 var memHold = domain.ChargeHold{Until: time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)}
 
-func (m *memStore) ClaimChargeForManualCollect(_ context.Context, _, id string) (domain.ChargeHold, error) {
+func (m *memStore) ClaimManualCollect(_ context.Context, _, id string) (domain.ChargeHold, error) {
 	inv, ok := m.invoices[id]
 	if !ok {
 		return domain.ChargeHold{}, errs.ErrNotFound

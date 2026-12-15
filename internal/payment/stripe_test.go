@@ -113,9 +113,9 @@ type mockInvoiceUpdater struct {
 	// chargeAttempts records every ADR-102 attempt-fact write (chokepoint
 	// insert + settle-path upserts), in call order.
 	chargeAttempts []domain.InvoiceChargeAttempt
-	// leaseReleases records each invoice whose hold the charge freed
+	// holdReleases records each invoice whose hold the charge freed
 	// (ReleaseChargeHold or EndUnstampedAttempt).
-	leaseReleases []string
+	holdReleases []string
 	// confirms counts the charge's re-checks; confirmRefused makes them
 	// answer "no longer yours" (ADR-127).
 	confirms       int
@@ -297,14 +297,14 @@ func (m *mockInvoiceUpdater) attemptStanding(id, pi string) domain.AttemptStandi
 var testHold = domain.ChargeHold{Until: time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)}
 
 func (m *mockInvoiceUpdater) ReleaseChargeHold(_ context.Context, _, id string, _ domain.ChargeHold) error {
-	m.leaseReleases = append(m.leaseReleases, id)
+	m.holdReleases = append(m.holdReleases, id)
 	return nil
 }
 
 // EndUnstampedAttempt mirrors the store: the hold is cleared, and the counter
 // moves when it is still the one the charge read.
 func (m *mockInvoiceUpdater) EndUnstampedAttempt(_ context.Context, _, id string, _ domain.ChargeHold, attemptSeq int64) error {
-	m.leaseReleases = append(m.leaseReleases, id)
+	m.holdReleases = append(m.holdReleases, id)
 	inv, ok := m.invoices[id]
 	if ok && inv.ChargeAttemptSeq == attemptSeq {
 		inv.ChargeAttemptSeq++

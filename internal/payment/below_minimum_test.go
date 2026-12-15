@@ -103,8 +103,8 @@ func TestChargeInvoice_BelowMinimum_NotADecline(t *testing.T) {
 			if emails.sends != 0 {
 				t.Errorf("payment-failed emails %d, want none", emails.sends)
 			}
-			if len(invoices.leaseReleases) != 1 {
-				t.Errorf("hold releases %d, want 1: the answer is final", len(invoices.leaseReleases))
+			if len(invoices.holdReleases) != 1 {
+				t.Errorf("hold releases %d, want 1: the answer is final", len(invoices.holdReleases))
 			}
 			if n := len(invoices.chargeAttempts); n != 1 || invoices.chargeAttempts[0].Outcome != domain.ChargeAttemptBelowMinimum ||
 				invoices.chargeAttempts[0].Trigger != tc.trigger || !strings.Contains(invoices.chargeAttempts[0].ProviderReason, "at least $0.50") {
@@ -135,8 +135,8 @@ func TestRecordCheckoutBelowMinimum_Stamps(t *testing.T) {
 		t.Errorf("invoice after the refusal: below_minimum_at=%v auto_charge_pending=%v payment_status=%s last_payment_error=%q, want stamped, out of the queue, pending, Stripe's sentence",
 			got.BelowMinimumAt, got.AutoChargePending, got.PaymentStatus, got.LastPaymentError)
 	}
-	if len(invoices.chargeAttempts) != 0 || len(invoices.leaseReleases) != 0 {
-		t.Errorf("attempt rows %d, hold releases %d, want none: no charge was made", len(invoices.chargeAttempts), len(invoices.leaseReleases))
+	if len(invoices.chargeAttempts) != 0 || len(invoices.holdReleases) != 0 {
+		t.Errorf("attempt rows %d, hold releases %d, want none: no charge was made", len(invoices.chargeAttempts), len(invoices.holdReleases))
 	}
 }
 

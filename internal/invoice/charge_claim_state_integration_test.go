@@ -71,7 +71,7 @@ func TestChargeClaimStateOf_AgreesWithTheClaim(t *testing.T) {
 			if state != c.want {
 				t.Errorf("read %d, want %d", state, c.want)
 			}
-			hold, err := store.ClaimAutoCharge(ctx, tenantID, inv.ID)
+			hold, err := store.ClaimAutoCollect(ctx, tenantID, inv.ID)
 			if err != nil {
 				t.Fatalf("claim: %v", err)
 			}

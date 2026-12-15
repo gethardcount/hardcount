@@ -174,7 +174,7 @@ func TestUsageInvoicesPaidFromCredit_RequeuesOpenUsageInvoices(t *testing.T) {
 	}
 	collect := func() {
 		t.Helper()
-		if _, errs := srv.BillingEngine.RetryPendingCharges(ctx, 50, nil); len(errs) > 0 {
+		if _, errs := srv.BillingEngine.CollectQueuedInvoices(ctx, 50, nil); len(errs) > 0 {
 			t.Logf("billing run: %v", errs) // C-HELD's hold refuses its claim
 		}
 	}

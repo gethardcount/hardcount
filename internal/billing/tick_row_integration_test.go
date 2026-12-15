@@ -51,20 +51,20 @@ func TestRunCycle_LockedPeriod_IsCountedAndTheNextIsBilled(t *testing.T) {
 // A queued invoice whose row stays locked ends at its limit, and the sweep works
 // the next one, here an invoice that owes nothing and is marked paid. The next
 // sweep charges the first.
-func TestRetryPendingCharges_LockedInvoice_TheNextIsWorked(t *testing.T) {
+func TestCollectQueuedInvoices_LockedInvoice_TheNextIsWorked(t *testing.T) {
 	h := newCollectHarness(t)
 	stuck, next := h.seed(t, "INV-TICK-1"), h.seedOwing(t, "INV-TICK-2", 0)
 	charger := &countingCharger{store: h.invoices}
 	e := h.newEng(testPaymentSetupsReady{}, charger)
 	release := testutil.HoldLock(t, testutil.AdminPool(t), `SELECT 1 FROM invoices WHERE id = $1 FOR UPDATE`, stuck.ID)
 
-	endsIn(t, func() { billing.RetryPendingChargesWithin(e, h.ctx, 500*time.Millisecond) })
+	endsIn(t, func() { billing.CollectQueuedInvoicesWithin(e, h.ctx, 500*time.Millisecond) })
 	if got, err := h.invoices.Get(h.ctx, h.tenantID, next.ID); err != nil || got.Status != domain.InvoicePaid || charger.count(stuck.ID) != 0 {
 		t.Fatalf("the next invoice is %s, %v, and the locked one was charged %d times; want paid and 0", got.Status, err, charger.count(stuck.ID))
 	}
 
 	release()
-	e.RetryPendingCharges(h.ctx, 50, nil)
+	e.CollectQueuedInvoices(h.ctx, 50, nil)
 	if got := charger.count(stuck.ID); got != 1 {
 		t.Errorf("charges after the lock is gone: %d, want 1", got)
 	}

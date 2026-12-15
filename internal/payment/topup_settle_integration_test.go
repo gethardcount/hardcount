@@ -205,7 +205,7 @@ func (r *topupRig) count(t *testing.T, q string, args ...any) int {
 // manual-collect claim, then the charge.
 func (r *topupRig) charge(t *testing.T, inv domain.Invoice) (domain.Invoice, error) {
 	t.Helper()
-	hold, err := r.invStore.ClaimChargeForManualCollect(r.ctx, r.tenantID, inv.ID)
+	hold, err := r.invStore.ClaimManualCollect(r.ctx, r.tenantID, inv.ID)
 	if err != nil {
 		t.Fatalf("claim: %v", err)
 	}
