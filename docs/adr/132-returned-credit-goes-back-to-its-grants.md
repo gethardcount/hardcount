@@ -87,9 +87,8 @@ usage row.
    (`domain.CreditDrawOwedSQL`) is not expired. Its share stays live for
    that draw, and the sweep retires it later. The invoice the credit is
    returned for never counts as that draw (`CreditDrawOwedExceptSQL`): it
-   is the draw being undone. *(A void takes the invoice out of the
-   collection queue before it returns the credit, so since 2026-12-15 this
-   matters only to a caller that has not.)* As in ADR-071 §2, retirement
+   is the draw being undone. *(Removed by the amendment of 2026-12-15.)*
+   As in ADR-071 §2, retirement
    wins: a grant the sweep already wrote off is expired again even if a
    draw is now owed. A grant past expiry that the sweep has not written off
    yet is written off first, its remainder stamped at `expires_at`, exactly
@@ -285,3 +284,11 @@ hands back only what the invoice still has applied after them
 (`InvoiceCreditsTx`), and puts back on each block only what they did not
 already restore to it (`invoiceRestoredTx`). The `source_credit_note_id`
 column and `idx_credit_ledger_credit_note_dedup` stay.
+
+Point 4's owed-draw test no longer leaves out the invoice the credit is
+returned for. `domain.CreditDrawOwedSQL` is its only form, and
+`CreditDrawOwedExceptSQL` is removed. The void sets that invoice `voided`
+and clears its `auto_charge_pending` in one write, before it returns the
+credit. `CreditDrawOwedSQL` counts an invoice only while it is a draft or
+has `auto_charge_pending` set. So the invoice being voided never keeps its
+own grant live.
