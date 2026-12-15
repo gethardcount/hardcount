@@ -228,7 +228,7 @@ func TestChargeClaim_SeesHostedClaimCommittedWhileItWaited(t *testing.T) {
 		done <- result{h.Held(), err}
 	}()
 	// The claim queues on its lock-first read behind the hosted FOR SHARE.
-	testutil.WaitForLockWaiter(t, ctx, testutil.AdminPool(t), "SELECT 1 FROM invoices WHERE id = $1 FOR UPDATE")
+	testutil.WaitForLockWaiter(t, ctx, testutil.AdminPool(t), "FROM invoices WHERE id = $1 FOR UPDATE")
 
 	if err := hosted.Commit(); err != nil {
 		t.Fatalf("commit hosted: %v", err)

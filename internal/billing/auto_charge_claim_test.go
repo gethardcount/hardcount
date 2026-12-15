@@ -144,8 +144,7 @@ func (c *tokenCharger) ChargeInvoice(_ context.Context, _ string, inv domain.Inv
 // The collector hands the charge the hold its claim took (ADR-127: the charge
 // re-checks that exact token right before sending), and releases the hold on
 // every path that sends no charge — a settle that needed none, and a settle
-// that failed — so the invoice does not wait for the stale-hold sweep for
-// nothing.
+// that failed — so the invoice does not wait for its hold to end for nothing.
 func TestProcessAutoCharge_HoldTokenAndNoChargeReleases(t *testing.T) {
 	t.Run("the charge gets the claim's token", func(t *testing.T) {
 		inv := &mockInvoices{invoices: []domain.Invoice{{

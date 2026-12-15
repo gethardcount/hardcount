@@ -3,7 +3,7 @@ package payment
 // From the third independent review of the two-step charge (ADR-137,
 // 2026-11-10): a reconciler cancel Stripe refuses must not stall the unknown
 // sweep; a charger past its hold must not get its PaymentIntent confirmed
-// behind the stale-hold sweep's back; a decline that lands before the
+// once another charge may take the invoice; a decline that lands before the
 // reconciler's cancel is recorded as the decline it was.
 
 import (
@@ -90,55 +90,6 @@ func TestStamp_AfterTheHoldEnded_Refused(t *testing.T) {
 	}
 	if n := len(r.attemptsOf(inv.ID)); n != 0 {
 		t.Errorf("a refused stamp left %d attempt rows", n)
-	}
-}
-
-// The stale-hold sweep's clear and the charger's stamp are compare-and-sets
-// on the same invoice row, so exactly one wins. Here the stamp lands between
-// the sweep's list and its clear (written directly: the store refuses it once
-// the hold has ended): the clear must not release the invoice, and the payment
-// its confirm took is recorded once by the unknown sweep.
-func TestStaleSweep_StampLandedAfterTheList_NotReleased(t *testing.T) {
-	r := newSHRig(t, "Sweep Stamp Race")
-	inv := r.seed("INV-SWEEP-RACE")
-	c, err := r.claim(autoCharge, inv.ID)
-	if err != nil || !c.ok() {
-		t.Fatalf("claim: %v ok=%v", err, c.ok())
-	}
-	r.ageHold(inv.ID, staleSweepAge)
-	holds, err := r.invoices.ListStaleChargeHolds(r.ctx, 50, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var h domain.StaleChargeHold
-	for _, x := range holds {
-		if x.Invoice.ID == inv.ID {
-			h = x
-		}
-	}
-	if h.Invoice.ID == "" || h.Invoice.PaymentStatus != domain.PaymentPending {
-		t.Fatalf("setup: want a stale hold on a pending invoice, got %+v", h)
-	}
-	pi := r.fake.addPI(stripeCustomerOf(inv), inv.ID, "", "succeeded", shDue)
-	r.exec(`UPDATE invoices SET payment_status = 'unknown', stripe_payment_intent_id = $2,
-		charge_attempt_seq = charge_attempt_seq + 1 WHERE id = $1`, inv.ID, pi.id)
-
-	result, err := r.rec.checkStaleHold(r.ctx, h)
-	if err != nil {
-		t.Fatalf("check: %v", err)
-	}
-	if result != staleHoldLostRace {
-		t.Fatalf("result = %s, want lost_race: the invoice changed after the sweep read it", result)
-	}
-	if _, err := r.chargeAs(r.ctx, autoCharge, inv.ID, "pm_card_1"); !errors.Is(err, errNotClaimed) {
-		t.Fatalf("a second charge: err = %v, want its claim refused", err)
-	}
-	r.runClean()
-	if ids := r.succeededFor(inv.ID); len(ids) != 1 {
-		t.Fatalf("succeeded PaymentIntents = %v, want one", ids)
-	}
-	if got := r.get(inv.ID); got.Status != domain.InvoicePaid || got.StripePaymentIntentID != pi.id {
-		t.Fatalf("after the unknown sweep: %s on %q, want paid on %s", got.Status, got.StripePaymentIntentID, pi.id)
 	}
 }
 

@@ -111,13 +111,18 @@ func (s *CheckoutSessionStore) ClaimOpenAudited(ctx context.Context, tenantID, i
 	if paymentStatus == "processing" || paymentStatus == "unknown" {
 		return CheckoutClaim{}, false, ErrChargeInFlight
 	}
-	// A set charge hold is a Hardcount charge on its way to Stripe (its
-	// payment_status is still pending/failed until the call returns), or one
-	// whose result was lost and may have charged the card: an expired hold
-	// counts too, until the stale-hold sweep has asked Stripe (ADR-127). The
-	// charge claims lock this row FOR UPDATE before taking the hold, so this
-	// FOR SHARE read either waits for that claim and sees its hold, or wins
-	// and the claim sees the session this transaction inserts.
+	// Refuses while a charge hold is live: a Hardcount charge on its way to
+	// Stripe, its payment_status still pending/failed until it puts its
+	// PaymentIntent on the invoice (StampPendingConfirm). An ended hold is
+	// free (ADR-127): its charge can no longer put a payment on the invoice.
+	//
+	// The charge claims lock this row FOR UPDATE before taking the hold, so
+	// this FOR SHARE read either waits for that claim and sees its hold, or
+	// wins and the claim sees the session this transaction inserts. The stamp
+	// locks the row before it reads the clock, so once this read saw the hold
+	// ended, the charge's stamp can no longer apply. That rests on one
+	// assumption: the database clock does not step back between this now()
+	// and the stamp's clock_timestamp().
 	if charging {
 		return CheckoutClaim{}, false, ErrChargeInFlight
 	}

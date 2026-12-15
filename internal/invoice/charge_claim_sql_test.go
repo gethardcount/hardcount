@@ -6,18 +6,22 @@ import (
 )
 
 // A claim's UPDATE adds nothing to the predicate it is given: its WHERE is
-// the invoice and that predicate. ChargeClaimStateOf reads ClaimAutoCharge's
-// predicate, autoChargeClaim, so a condition added here and not to the list
-// would refuse claims the read calls claimable.
+// the invoice and that predicate, in both of its forms. ChargeClaimStateOf
+// reads ClaimAutoCharge's predicate, autoChargeClaim, so a condition added
+// here and not to the list would refuse claims the read calls claimable.
 func TestChargeClaimSQL_WhereIsThePredicateAlone(t *testing.T) {
 	const pred = "<the claim's predicate>"
-	q := chargeClaimSQL(pred)
-	start, end := strings.Index(q, "WHERE "), strings.Index(q, "RETURNING")
-	if start < 0 || end < start {
-		t.Fatalf("no WHERE ... RETURNING in:\n%s", q)
-	}
-	if got, want := strings.TrimSpace(q[start+len("WHERE "):end]), "id = $1 AND ("+pred+")"; got != want {
-		t.Errorf("the claim's WHERE is %q, want %q", got, want)
+	for name, q := range map[string]string{
+		"no hold set": chargeClaimSQL(pred),
+		"a hold set":  chargeClaimEndedHoldSQL(pred),
+	} {
+		start, end := strings.Index(q, "WHERE "), strings.Index(q, "RETURNING")
+		if start < 0 || end < start {
+			t.Fatalf("%s: no WHERE ... RETURNING in:\n%s", name, q)
+		}
+		if got, want := strings.TrimSpace(q[start+len("WHERE "):end]), "id = $1 AND ("+pred+")"; got != want {
+			t.Errorf("%s: the claim's WHERE is %q, want %q", name, got, want)
+		}
 	}
 }
 

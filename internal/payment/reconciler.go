@@ -47,10 +47,6 @@ type ReconcileInvoiceStore interface {
 	// EndAttemptAfterOfflinePayment closes the open attempt of an invoice paid
 	// out of band with Stripe's final answer, leaving the invoice as it is.
 	EndAttemptAfterOfflinePayment(ctx context.Context, tenantID, invoiceID, paymentIntentID string, outcome domain.ChargeAttemptOutcome, reason, declineCode string) (bool, error)
-	// The stale-hold sweep's reads and writes (ADR-127, ADR-137). Required,
-	// not optional: a stale hold blocks every charge and the irreversible
-	// actions, and this sweep is the only thing that clears one.
-	StaleChargeHoldStore
 }
 
 // Settler is the shared payment-settlement primitive (ADR-049): it owns the
@@ -131,9 +127,6 @@ func (r *Reconciler) SetBreaker(b *breaker.Breaker) {
 }
 
 // Run reconciles unresolved payments against Stripe:
-//   - stale charge holds (ADR-127, ADR-137, reconciler_stale_hold.go): holds
-//     whose charger is gone. It asks Stripe nothing. First, so an invoice it
-//     releases is charged by the same tick's auto-charge sweep;
 //   - 'unknown' (ambiguous charge outcomes) past the short cool-off,
 //   - stale 'processing' (the dropped-webhook backstop, ADR-049 Phase 2) past
 //     the longer processing cool-off, and
@@ -146,21 +139,18 @@ func (r *Reconciler) SetBreaker(b *breaker.Breaker) {
 // A row whose check panics is stamped like a failed check (guardRow), and the
 // rows and sweeps after it still run. The first such panic is raised again
 // only after the last sweep, so the billing tick still ends as panicked and
-// pages. Raised sooner, it would stop the sweeps after it on every tick: the
-// stale-hold check never stamps an 'unknown' invoice, so one whose check
-// panics comes back first.
+// pages. Raised sooner, a row that panics on every tick would stop the
+// sweeps after it on every tick.
 func (r *Reconciler) Run(ctx context.Context, limit int) (int, []error) {
 	live, err := postgres.Livemode(ctx)
 	if err != nil {
 		return 0, []error{err}
 	}
 	var panics scheduler.Panics
-	n0, e0 := r.sweepStaleChargeHolds(ctx, limit, rowBudget, &panics)
 	n1, e1 := r.sweep(ctx, "unknown", r.invoices.ListUnknownPayments, r.olderThan, limit, &panics)
 	n2, e2 := r.sweep(ctx, "processing", r.invoices.ListProcessingPayments, r.olderThanProcessing, limit, &panics)
 	n3, e3 := r.sweepHostedSessions(ctx, limit, &panics)
-	errs := append(e0, e1...)
-	errs = append(errs, e2...)
+	errs := append(e1, e2...)
 	errs = append(errs, e3...)
 	if panics.Panicked() {
 		// The panic drops errs, which only the caller logs. Log them here, so
@@ -174,7 +164,7 @@ func (r *Reconciler) Run(ctx context.Context, limit int) (int, []error) {
 		}
 		panics.Repanic()
 	}
-	return n0 + n1 + n2 + n3, errs
+	return n1 + n2 + n3, errs
 }
 
 // guardRow runs one row of a sweep under panics' guard (args name the row in

@@ -1,7 +1,7 @@
 # ADR-127: A lost charge result is resolved by asking Stripe before anything irreversible
 
 **Date:** 2026-10-19
-**Status:** Accepted (amended 2026-10-20; amended 2026-10-23: a written-off park keeps its hold when Stripe refuses; amended 2026-10-29: a park keeps one attempt row and its hold; amended 2026-11-10: ADR-137; amended 2026-12-07: void or a recorded payment is the exit)
+**Status:** Accepted (amended 2026-10-20; amended 2026-10-23: a written-off park keeps its hold when Stripe refuses; amended 2026-10-29: a park keeps one attempt row and its hold; amended 2026-11-10: ADR-137; amended 2026-12-07: void or a recorded payment is the exit; amended 2026-12-15: an ended hold is free, and the stale-hold sweep is gone)
 **Supersedes:** [ADR-106](106-charge-intent-ledger.md) (the charge-intent
 ledger, parked since 2026-07-31), and since the 2026-10-20 amendment
 [ADR-108](108-parked-invoices-search-and-adopt.md) (the Stripe Search sweep). PR #1291 drafted a second record-based
@@ -13,18 +13,20 @@ invoice's stale hold is checked too), [ADR-112](112-dunning-exhaustion-settles-t
 
 ## Summary
 
-Every charge claim already writes a five-minute hold on the invoice,
-`auto_charge_claimed_until`, before it calls Stripe. A hold that has expired
-with no saved result now means "a charge may have been sent and its result
-was lost", and no longer "free". While any hold is set, nothing takes the
-invoice, charges it, voids it or records an offline payment. Dunning's final
-action does not run either. Write-off is the one action allowed on a stale
-hold. One sweep in the payment reconciler asks Stripe what the lost charge
-did. It records a payment it finds, adopts one still processing, and cancels
-an off-session one stuck waiting on the customer. When Stripe has nothing, it
-clears the hold. A lost result is checked on the first billing tick at least
-10 minutes after its hold ends: with the hourly tick, usually within about an
-hour (R6). No migration.
+Every charge claim writes a five-minute hold on the invoice,
+`auto_charge_claimed_until`, before it calls Stripe. While the hold is live,
+nothing else takes the invoice, charges it, voids it or records an offline
+payment. A charge confirms only a PaymentIntent it put on the invoice, as an
+unknown outcome, while its hold was live
+([ADR-137](137-charge-stamps-invoice-before-confirming.md)). So a charge whose
+result is lost leaves the invoice naming its payment, and the unknown sweep
+asks Stripe what that payment did. A hold that has ended on an invoice still
+pending or failed belongs to an attempt that confirmed nothing and never
+will. It is free: the next claim takes it and moves the charge counter, so
+that charge sends a fresh idempotency key (amendment 2026-12-15). There is no
+stale-hold sweep any more. The record below is the first design, which asked
+Stripe before freeing an ended hold; its amendments say how ADR-137 replaced
+it.
 
 ## Context
 
@@ -528,3 +530,106 @@ Where this record names the write-off as the exit of an `unknown` invoice
 Stripe cannot answer for, a void or a recorded payment is now the exit, on
 the same terms: once the charge hold has ended. See ADR-137, amendment
 2026-12-07.
+
+## Amendment 2026-12-15: an ended hold is free
+
+A hold that has ended is free. Since ADR-137, the harm this record prevents is
+prevented by the stamp, not by keeping an ended hold: a charge confirms only a
+PaymentIntent it stamped on the invoice while its hold was live. The
+stale-hold sweep already acted on that fact without asking Stripe, 10 minutes
+to an hour after a hold ended. The decision now sits in the claims and in the
+checks of void and offline payment.
+
+**What changes.**
+
+- `ChargeHoldFreeSQL` admits no hold, or one that has ended on the database
+  clock: `(auto_charge_claimed_until IS NULL OR auto_charge_claimed_until <= now())`.
+  Auto-charge, **Collect payment** and the abandoned top-up list use it.
+- A claim that takes an ended hold moves `charge_attempt_seq` in the same
+  UPDATE ([ADR-105](105-charge-idempotency-key-seed.md), amendment
+  2026-12-15). Both callers read the invoice again after their claim, so
+  their key uses the moved counter.
+- Void, offline payment and the abandoned top-up withdrawal refuse a live
+  hold, whatever the payment status; an ended hold no longer refuses them. The
+  hosted page refuses while a hold is live. The attention notice's Retry offer
+  reads live holds only.
+- A void clears the hold in its own UPDATE. Its refusals run on the locked row
+  before that write. With it, no ended hold stays on a closed invoice: the
+  write that pays an invoice and the void each clear any hold.
+- Gone: the stale-hold sweep, `ListStaleChargeHolds`, `MarkStaleHoldChecked`,
+  the `ChargeHoldStale` state, `StaleChargeHoldWait` and the metric
+  `hardcount_stale_charge_hold_resolutions_total`. `ClearStaleChargeHold`'s
+  statement is now `EndUnstampedAttempt`'s.
+
+**Why #976's harm stays prevented.** A claim takes an ended hold only under
+the invoice row lock, on an invoice its condition admits: open for payment,
+`pending` (or `failed` for Collect), not `unknown` or `processing`, and no
+live hosted page. The attempt that held it then did one of three things:
+
+- **It stamped before its hold ended.** The invoice says `unknown` on its
+  PaymentIntent, or what that payment's answer made it: `processing` and
+  `paid` refuse every claim. A `failed` written by that payment's decline came
+  from the settle, which cleared that attempt's hold in the same write, so the
+  hold the claim meets is not that attempt's.
+- **It never stamped.** It never can: the stamp needs the hold to be its own
+  value and not ended, and the claim writes a new value. So it never confirms,
+  and its PaymentIntent, if Stripe made one, takes no money.
+- **Stripe refused its confirm request itself** (an invalid request, not a
+  decline). The charge writes `failed` with no PaymentIntent, which leaves the
+  hold, cancels the PaymentIntent, then releases the hold in a separate write.
+  If that release fails, a claim meets this attempt's ended hold. Taking it is
+  safe: Stripe refused that confirm, and the attempt's counter is spent, so its
+  PaymentIntent can never be stamped again.
+
+So a claim never charges an invoice whose earlier attempt may have taken
+money, on any of #976's four routes. Another charge kind and a changed card
+go through the claims. A pruned key does not matter: the counter moves
+whenever an ended hold is taken. The hosted page refuses `unknown` and
+`processing`, and the stamp's row lock covers it (below).
+
+A charger paused mid-charge (R4) is unchanged. Paused before its stamp, it
+finds the stamp refused once the hold has ended. Paused after its stamp, it
+left the invoice `unknown`, which no claim admits.
+
+**The stamp locks the row first.** The hosted page's claim (`ClaimOpen`)
+reads the hold under a share lock and writes nothing to the invoice row, so
+a stamp waiting behind it is not made to re-read its condition. Without
+more, a stamp that read the clock before the hold ended could commit after a
+second hosted claim had seen the hold ended and opened the page: two payments
+(safety review F1, theoretical). So `StampPendingConfirm` takes
+`FOR NO KEY UPDATE` on the row before its compare-and-set, and reads the
+clock only once it holds the lock:
+
+- A hosted claim that saw the hold ended took its share lock first, so that
+  claim has committed before the stamp reads the clock. The stamp's clock is then past the
+  hold's end too, and the stamp refuses.
+- A hosted claim that comes after the stamp has the lock waits for it. Under
+  READ COMMITTED, a locking `SELECT` that waited for an updater reads the row
+  that updater committed (PostgreSQL manual, 13.2.1): `unknown`, which it
+  refuses.
+
+`TestStampAndHostedClaim_NeverBoth` pins it. Without the lock it fails: the
+stamp applies and the page opens.
+
+**One assumption.** Every other writer the stamp races changes the hold, the
+status, the amount or the counter, and the stamp's compare-and-set refuses
+whatever the clocks say. `ClaimOpen` writes none of them, so it alone relies
+on the database host's clock not stepping back between its `now()` and the
+stamp's `clock_timestamp()`. A backward step between those two reads would
+reopen F1. The sweep's 10-minute wait used to absorb one.
+
+**What a person sees.** A charge that stopped between its claim and its
+stamp holds the invoice for at most five minutes, instead of 15 to about 75:
+**Collect payment**, void, offline payment and the hosted page work again
+once the hold has ended, and auto-charge on its next run after that.
+
+**Old rows.** Every hold in a v0.14.0 database was written under ADR-137's
+stamp rule, so an ended hold there is free for the same reason. A hold
+v0.14.0 left set on an invoice it closed in the hour or so before the
+upgrade can stay set; nothing reads it.
+
+What above no longer describes the code: every section on a stale hold, on
+the sweep that clears it and on its timing (R6), and the amendment of
+2026-11-10's "the charge hold, its TTL and the 10-minute wait before the
+sweep are unchanged". The sweep's tests went with it. Its cases that still
+hold are claim tests now: `payment/interrupted_charge_integration_test.go`.

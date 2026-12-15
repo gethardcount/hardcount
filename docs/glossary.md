@@ -286,15 +286,13 @@ follows.
   money (a crash, a shutdown, a timeout) it stays for the rest of the 5
   minutes, and the reconciler reads the payment once it has ended. A result
   recorded sooner (the payment's webhook) lifts it then. A hold left by a
-  charge that crashed before it asked Stripe to take the money stays until
-  the reconciler clears it.
+  charge that crashed before it asked Stripe to take the money ends when its
+  5 minutes are up, and the next charge takes the invoice.
   [More](concepts/payments.md#when-the-answer-is-unclear)
 - **reconciler**: The check that asks Stripe what happened to payments
   Hardcount did not hear back about: `unknown` and `processing` payments.
-  It also clears a charge hold left by a charge that stopped before it asked
-  Stripe to take the money, without a call to Stripe. It runs with every
-  scheduled billing run, hourly (every 5 minutes when `APP_ENV` is `local`
-  or not set).
+  It runs with every scheduled billing run, hourly (every 5 minutes when
+  `APP_ENV` is `local` or not set).
   [More](concepts/payments.md#when-the-answer-is-unclear)
 - **parked subscription**: A subscription whose billing failed eight times
   in a row for the same due time. Hardcount stops trying to bill it, so it

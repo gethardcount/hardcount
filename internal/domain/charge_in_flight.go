@@ -1,8 +1,8 @@
 package domain
 
 // A charge of an open invoice is in flight while its payment's result is not
-// known yet (unknown or processing), while a charge attempt holds it (a
-// charge hold, live or stale), or while the customer may be paying it on the
+// known yet (unknown or processing), while a charge attempt holds it (a live
+// charge hold), or while the customer may be paying it on the
 // hosted page. Every charge claim refuses such an invoice. One definition, so
 // the claims cannot drift apart: each condition below holds when its reason
 // does NOT apply. alias names the
@@ -15,10 +15,14 @@ func PaymentNotInFlightSQL(alias string) string {
 	return column(alias, "payment_status") + " NOT IN ('unknown', 'processing')"
 }
 
-// ChargeHoldFreeSQL holds when no charge hold is set. A stale hold is not
-// free: a charge may have been sent and its result not saved (ADR-127).
+// ChargeHoldFreeSQL holds when no live charge hold is set: none, or one that
+// has ended on the database clock. It is the exact complement of the live
+// hold read by ChargeHeldTx, ChargesHeld and ClaimOpen:
+// COALESCE(auto_charge_claimed_until > now(), false). Why an ended hold is
+// free: see charge_hold.go.
 func ChargeHoldFreeSQL(alias string) string {
-	return column(alias, "auto_charge_claimed_until") + " IS NULL"
+	c := column(alias, "auto_charge_claimed_until")
+	return "(" + c + " IS NULL OR " + c + " <= now())"
 }
 
 // NoLiveHostedPageSQL holds unless the customer may be paying on the hosted

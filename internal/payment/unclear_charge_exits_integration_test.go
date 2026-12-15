@@ -39,7 +39,7 @@ func (r *shRig) lateWebhook(eventType, invoiceID, piID string) {
 func (r *shRig) voidUnclear(inv domain.Invoice, status string) fakePI {
 	r.t.Helper()
 	pi := r.crashAfterCharge(inv, autoCharge, status)
-	r.ageHold(inv.ID, staleSweepAge)
+	r.ageHold(inv.ID, endedHoldAge)
 	if _, err := r.invSvc.Void(r.ctx, r.tenantID, inv.ID); err != nil {
 		r.t.Fatalf("void of an unclear charge whose hold has ended: %v", err)
 	}
@@ -99,7 +99,7 @@ func TestUnclearCharge_Voided_StripeAnswersLater(t *testing.T) {
 			t.Fatal("want the unclear error")
 		}
 		pi := r.fake.onlyPI()
-		r.ageHold(inv.ID, staleSweepAge)
+		r.ageHold(inv.ID, endedHoldAge)
 		if _, err := r.invSvc.Void(r.ctx, r.tenantID, inv.ID); err != nil {
 			t.Fatalf("void: %v", err)
 		}
@@ -144,7 +144,7 @@ func TestUnclearCharge_PaymentRecorded_StripeAnswersLater(t *testing.T) {
 	}
 	unclear := func(r *shRig, inv domain.Invoice, status string) fakePI {
 		pi := r.crashAfterCharge(inv, autoCharge, status)
-		r.ageHold(inv.ID, staleSweepAge)
+		r.ageHold(inv.ID, endedHoldAge)
 		return pi
 	}
 	recorded := func(r *shRig, inv domain.Invoice, status string) fakePI {

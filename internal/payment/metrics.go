@@ -28,14 +28,6 @@ var (
 			Help: "Global circuit breaker state for Stripe calls. 0=closed, 1=half_open, 2=open.",
 		},
 	)
-
-	staleChargeHoldResolutions = promauto.NewCounterVec(
-		prometheus.CounterOpts{
-			Name: "hardcount_stale_charge_hold_resolutions_total",
-			Help: "Stale charge holds cleared by the stale-hold sweep, which asks Stripe nothing (ADR-127, ADR-137), by result: released (the charge never confirmed; the invoice can be charged again), cleared (a leftover hold), failed (the write failed), lost_race.",
-		},
-		[]string{"result"},
-	)
 )
 
 // recordPaymentCharge records a payment charge result ("succeeded" or "failed").
@@ -61,10 +53,4 @@ func RecordStripeBreakerState(state string) {
 		v = 2
 	}
 	stripeBreakerState.Set(v)
-}
-
-// recordStaleChargeHoldResolution counts one stale-hold check (ADR-127,
-// ADR-137). A steady "failed" is the database refusing the clear.
-func recordStaleChargeHoldResolution(result string) {
-	staleChargeHoldResolutions.WithLabelValues(result).Inc()
 }

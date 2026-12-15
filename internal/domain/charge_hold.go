@@ -4,32 +4,31 @@ import (
 	"time"
 )
 
-// The charge hold is invoices.auto_charge_claimed_until (ADR-127). It has
-// three meanings:
+// The charge hold is invoices.auto_charge_claimed_until (ADR-127). Read on
+// the database clock, it is one of two things:
 //
-//   - NULL: no charge is outstanding.
-//   - Set, in the future: its owner, a charge, is working.
-//   - Set, in the past (stale): its charger is gone (a crash, a caller's
-//     deadline, a lost answer). On an invoice still pending or failed that
-//     charge never confirmed a payment: a charge puts its PaymentIntent on
-//     the invoice, as an unknown outcome, before it confirms (ADR-137).
+//   - Live (set, not ended): a charge holds the invoice. While it is live, no
+//     other charge takes it, and void and offline payment are refused.
+//   - Free (NULL, or set and ended): no charge holds the invoice.
 //
-// While the hold is set, nothing but its owner takes the hold, charges, or
-// does anything irreversible. The owner clears its own hold, by comparing
-// the value it wrote. A settle clears it too. One that marks the invoice paid
-// clears any hold: nothing can charge a paid invoice, and a charger that has
-// claimed and not yet stamped finds its stamp refused. One that marks it
-// failed clears the hold only when the invoice was in flight (unknown or
-// processing) on that PaymentIntent: no claim admits an in-flight invoice, so
-// that hold is the attempt's own. Otherwise only the stale-hold sweep
-// (payment.Reconciler) clears a stale hold; it needs no answer from Stripe to
-// do so. Void and offline payment wait for it on a pending or failed
-// invoice (PaymentBlocksActionHeld).
+// An ended hold is free because a charge confirms only a PaymentIntent it
+// stamped on the invoice while its hold was live (ADR-137). So the attempt
+// that held an ended hold did one of two things:
+//   - it stamped, and the invoice is unknown or settled;
+//   - it did not, and it never will, so it confirms nothing.
 //
-// A stale hold does not count as free. If it did, an interrupted charge
-// would leave the invoice looking exactly like one never charged. The next
-// initiator (another charge kind, a changed card, a key Stripe had pruned,
-// the hosted page) could then take a second payment (#976).
+// A claim that takes an ended hold moves the charge counter
+// (charge_attempt_seq), so the next charge sends a fresh idempotency key
+// (ADR-127, amendment 2026-12-15).
+//
+// The charge that took the hold clears it, by comparing the value it wrote. A
+// settle clears it too. One that marks the invoice paid clears any hold:
+// nothing can charge a paid invoice, and a charger that has claimed and not
+// yet stamped finds its stamp refused. One that marks it failed clears the
+// hold only when the invoice was in flight (unknown or processing) on that
+// PaymentIntent: no claim admits an in-flight invoice, so that hold is the
+// attempt's own. A void is refused while a hold is live, and clears an ended
+// one. A hold nobody clears simply ends.
 
 // ChargeHold is one owner's hold on an invoice: the exact
 // auto_charge_claimed_until value its claim wrote. It is the owner's token.
@@ -47,41 +46,23 @@ func (h ChargeHold) Held() bool { return !h.Until.IsZero() }
 type ChargeHoldState int
 
 const (
-	// ChargeHoldNone: auto_charge_claimed_until is NULL.
+	// ChargeHoldNone: no hold is set, or it has ended.
 	ChargeHoldNone ChargeHoldState = iota
-	// ChargeHoldLive: the hold is in the future, and its owner is working.
+	// ChargeHoldLive: the hold has not ended, and its owner may be working.
 	ChargeHoldLive
-	// ChargeHoldStale: the hold has passed with no result saved. The
-	// stale-hold sweep clears it, or the settle that records the result.
-	ChargeHoldStale
 )
 
-// The hold's timing, checked by TestChargeHoldTiming. The three numbers
-// together keep a sweep from acting on a charge that has yet to send:
+// The hold's timing, checked by TestChargeHoldTiming:
 //
 //   - A claim writes now() + ChargeHoldTTL.
 //   - Right before it sends, the charge re-checks that its hold has at least
 //     ChargeSendMargin left, and it bounds the Stripe call by
 //     ChargeSendBudget. ChargeSendBudget <= ChargeSendMargin, so no request
 //     for an attempt can start after its hold ends.
-//   - The stale-hold sweep looks only at holds that ended
-//     StaleChargeHoldWait ago, and the unknown sweep only at invoices whose
-//     hold has ended. Neither needs the wait for safety: the stamp and the
-//     clear are compare-and-sets on one row, and Stripe refuses a confirm on a
-//     canceled PaymentIntent (ADR-137). StaleChargeHoldWait only lets a slow
-//     charger's own release land first, and delays the next charge of a
-//     stopped one by up to ten minutes; removing it is a follow-up.
+//
+// The reconciler reads a payment left unknown only once its hold has ended.
 const (
-	ChargeHoldTTL       = 5 * time.Minute
-	ChargeSendMargin    = 2 * time.Minute
-	ChargeSendBudget    = 2 * time.Minute
-	StaleChargeHoldWait = 10 * time.Minute
+	ChargeHoldTTL    = 5 * time.Minute
+	ChargeSendMargin = 2 * time.Minute
+	ChargeSendBudget = 2 * time.Minute
 )
-
-// StaleChargeHold is one row the stale-hold sweep checks. It carries the
-// invoice, and the hold value and charge counter the sweep read. When the
-// sweep clears the hold, it compares both.
-type StaleChargeHold struct {
-	Invoice Invoice
-	Hold    time.Time
-}

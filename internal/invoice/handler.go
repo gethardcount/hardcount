@@ -54,6 +54,11 @@ type IssuedCreditNoteLister interface {
 
 // PaymentCharger creates a Stripe PaymentIntent for a finalized invoice on
 // an operator's or API caller's request (Collect payment, "Charge now").
+//
+// A charge is two calls: create, then confirm once the invoice names the
+// payment (ADR-137). An ended hold is free only because of that order: a
+// provider that charges in one call, or whose charge cannot be canceled,
+// needs its own rule for when a hold ends.
 type PaymentCharger interface {
 	// ChargeInvoiceNow records its attempt as charge_now, not auto_charge.
 	// hold is the charge hold the caller's claim returned (ADR-127): the
@@ -750,7 +755,8 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 	// and its three refusal gates existed only because the charged object
 	// carried stale state. Recovery of a returned customer runs on NORMAL
 	// rails — a fresh recovery invoice — and a written-off invoice is settled
-	// by RECORDING writers only (offline payment, the stale-hold sweep's settle).
+	// by RECORDING writers only (offline payment, or the settle of a payment
+	// Stripe reports).
 	// An unpaid top-up is charged too: its payment issues it. A team's own
 	// code may call this route for a top-up; its Idempotency-Key replays the
 	// first answer, so a retry never charges twice.
@@ -908,7 +914,7 @@ var errNoAmountDue = errs.InvalidState("invoice has no amount due").WithCode("no
 // refusedClaim answers Collect after ClaimChargeForManualCollect gave it no
 // hold. It reads the hold and the invoice again to say why:
 //
-//   - a charge hold is set, live or expired: 409 payment_in_flight (ADR-127);
+//   - a charge hold is live: 409 payment_in_flight (ADR-127);
 //   - collectRefusal refuses the invoice as it now reads: that 409;
 //   - a top-up past its pay window, which the claim refuses on its age, with
 //     no hosted payment under way: 409 topup_too_old (TopupPayRefusal);
@@ -958,9 +964,8 @@ func (h *Handler) refusedClaim(w http.ResponseWriter, r *http.Request, tenantID,
 	respond.ConflictCoded(w, r, "", "payment_in_progress", "a payment for this invoice is already in progress (a charge, or the customer paying on the payment page) or it is no longer chargeable — refresh and retry later")
 }
 
-// chargeHeld reports whether a charge hold is set on the invoice, live or
-// expired. Collect calls it only after its claim refused, to choose the code
-// it answers.
+// chargeHeld reports whether a live charge hold is on the invoice. Collect
+// calls it only after its claim refused, to choose the code it answers.
 func (h *Handler) chargeHeld(ctx context.Context, tenantID, id string) (bool, error) {
 	state, err := h.svc.ChargeHoldState(ctx, tenantID, id)
 	if err != nil {
@@ -1035,11 +1040,11 @@ func (h *Handler) auditNoChargeCollect(ctx context.Context, tenantID string, set
 
 // releaseCollectHold frees Collect's charge hold on a path that sent no
 // charge. The store runs the release even if the operator's request has gone
-// away; a failure is logged, and the hold then waits for the stale-hold
-// sweep (ADR-127), which refuses the invoice an hour or more.
+// away; a failure is logged, and the hold then refuses the invoice until it
+// ends, at most 5 minutes after the claim (ADR-127).
 func (h *Handler) releaseCollectHold(ctx context.Context, tenantID, invoiceID string, hold domain.ChargeHold) {
 	if err := h.svc.ReleaseChargeClaim(ctx, tenantID, invoiceID, hold); err != nil {
-		slog.WarnContext(ctx, "collect payment: releasing the charge hold failed — the invoice waits for the stale-hold sweep",
+		slog.WarnContext(ctx, "collect payment: releasing the charge hold failed — the invoice waits until its hold ends, within 5 minutes",
 			"invoice_id", invoiceID, "error", err)
 	}
 }

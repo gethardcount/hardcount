@@ -192,9 +192,10 @@ func TestClaimAutoCharge_CollisionExactlyOne(t *testing.T) {
 	}
 }
 
-// TestClaimAutoCharge_LeaseExpiryAndRelease: a held hold refuses re-claims;
-// only its owner's release (by token) re-admits; an expired hold refuses too
-// (ADR-127).
+// TestClaimAutoCharge_LeaseExpiryAndRelease: a live hold refuses re-claims;
+// only its owner's release (by token) re-admits; an ended hold is taken by
+// either claim, which moves the charge counter (ADR-127, amendment
+// 2026-12-15).
 func TestClaimAutoCharge_LeaseExpiryAndRelease(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -229,15 +230,31 @@ func TestClaimAutoCharge_LeaseExpiryAndRelease(t *testing.T) {
 	}
 
 	// Expiry: push the hold into the past (a crashed charger, or one whose
-	// caller's deadline ended). Its charge may have reached Stripe and its
-	// result was not saved, so the hold is NOT free (ADR-127, #976): every
-	// claim refuses it until the stale-hold sweep has asked Stripe.
-	expireLease(t, db, inv.ID)
-	if h, _ := store.ClaimAutoCharge(ctx, tenantID, inv.ID); h.Held() {
-		t.Fatal("claim on an expired hold must be refused: its charge may have taken the money (#976)")
-	}
-	if h, _ := store.ClaimChargeForManualCollect(ctx, tenantID, inv.ID); h.Held() {
-		t.Fatal("collect claim on an expired hold must be refused (#976)")
+	// caller's deadline ended). The invoice is still pending, so that charge
+	// never stamped it and can confirm nothing (ADR-137). Each claim takes the
+	// ended hold and moves the counter, so the next charge sends a fresh key.
+	for _, c := range []struct {
+		name  string
+		claim func(context.Context, string, string) (domain.ChargeHold, error)
+	}{
+		{"auto-charge", store.ClaimAutoCharge},
+		{"collect", store.ClaimChargeForManualCollect},
+	} {
+		before, err := store.Get(ctx, tenantID, inv.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expireLease(t, db, inv.ID)
+		if h, err := c.claim(ctx, tenantID, inv.ID); err != nil || !h.Held() {
+			t.Fatalf("%s claim on an ended hold: held=%v err=%v, want taken", c.name, h.Held(), err)
+		}
+		after, err := store.Get(ctx, tenantID, inv.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if after.ChargeAttemptSeq != before.ChargeAttemptSeq+1 {
+			t.Errorf("%s claim on an ended hold: counter %d, want %d", c.name, after.ChargeAttemptSeq, before.ChargeAttemptSeq+1)
+		}
 	}
 }
 

@@ -1,7 +1,7 @@
 # ADR-137: A charge puts its PaymentIntent on the invoice before confirming it
 
 **Date:** 2026-11-10
-**Status:** Accepted (amended 2026-12-07: void and a recorded payment are the exits of an unclear charge; amended 2026-12-15: an unclear create ends its attempt, and Collect answers a stop before the confirm `503`)
+**Status:** Accepted (amended 2026-12-07: void and a recorded payment are the exits of an unclear charge; amended 2026-12-15: an unclear create ends its attempt, and Collect answers a stop before the confirm `503`; amended 2026-12-15, later: an ended hold is free)
 **Supersedes:** [ADR-107](107-unknown-is-terminal-until-a-human.md)'s parked
 state and [ADR-127](127-a-lost-charge-result-is-resolved-by-asking-stripe.md)'s customer-list
 check, for charges this version makes.
@@ -22,9 +22,11 @@ crash, a timeout, a 500, a refused key) leaves a state Hardcount already
 resolves: the unknown sweep reads that PaymentIntent by id, records its
 payment, or cancels it for good and frees the invoice. Invoices are no longer
 parked for 24 hours, the risk that a payment Stripe completes after that wait
-is a second charge (ADR-127 R10) is gone, and the stale-hold sweep no longer
-talks to Stripe at all. The charge hold still allows one attempt at a time;
-this ADR does not replace it.
+is a second charge (ADR-127 R10) is gone. Since 2026-12-15 there is no
+stale-hold sweep either: a hold that has ended is free, because an attempt
+confirms only a PaymentIntent it stamped while its hold was live (amendment
+2026-12-15, later). The charge hold still allows one attempt at a time; this
+ADR does not replace it.
 
 ## Context
 
@@ -362,3 +364,40 @@ same request may be sent again. Before, a 429 on the create, an unclear
 create and a stamp that did not apply answered `500` `internal_error`, which
 the key replayed for 24 hours. Every other error keeps its own answer: a
 refused key still answers `502`, and so does a 429 on the confirm.
+
+## Amendment 2026-12-15, later: an ended hold is free
+
+[ADR-127](127-a-lost-charge-result-is-resolved-by-asking-stripe.md)'s
+amendment of 2026-12-15 removes the stale-hold sweep. A hold that has ended
+is free because of this record's order: an attempt confirms only a
+PaymentIntent it stamped on the invoice while its hold was live. The stamp
+now takes the invoice row lock before its compare-and-set, so it reads the
+clock only after any hosted-page claim that saw the hold ended has finished;
+ADR-127's amendment says why. Where the amendments above say a hold that
+stays waits for the stale-hold sweep, it now ends on its own, five minutes
+after its claim, and the next claim that takes it moves the counter.
+
+**Another provider.** A charge is two calls: create, then confirm once the
+invoice names the payment. An ended hold is free only because of that order:
+a provider that charges in one call, or whose charge cannot be canceled,
+needs its own rule for when a hold ends. The same sentence is at
+`billing.InvoiceCharger` and `invoice.PaymentCharger`, where a second
+provider would plug in.
+
+**While two versions run.** During a rolling deploy from a version without
+this amendment, every pair of an old and a new writer is safe but one. The
+old version treats an ended hold as still held, which is stricter. Its sweep
+clears a hold by a compare-and-set on the value it read, which a new claim
+has changed. The exception is an old-version charger, whose stamp takes no
+row lock, beside a new-version hosted-page claim, which admits an ended hold.
+While both run, the window for two payments that the lock closes is open,
+with its own preconditions:
+
+- a charger that stalls past its hold between reading the clock and
+  committing its stamp;
+- a hosted-page claim that holds its share lock across the hold's end;
+- a second click on **Pay** after the hold has ended and before the stamp
+  commits.
+
+The upgrade notes say to stop the old version's replicas before the new one
+takes hosted payments, or to accept the window for the length of the deploy.

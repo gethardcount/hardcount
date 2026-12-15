@@ -215,7 +215,7 @@ func TestTwoStep_AmountFallsBeforeTheStamp_NothingConfirmed_ThenTheNewAmountOnce
 		t.Fatalf("after charge 1: %s on %q with %d due, want pending on no PaymentIntent with %d due", got.PaymentStatus, got.StripePaymentIntentID, got.AmountDueCents, shDue-credit)
 	}
 	if h := r.hold(inv.ID); h != nil {
-		t.Fatalf("the hold of an attempt that confirmed nothing is still set (%v): the invoice waits for the stale-hold sweep", h)
+		t.Fatalf("the hold of an attempt that confirmed nothing is still set (%v): the next charge waits for it to end", h)
 	}
 	if got.ChargeAttemptSeq != inv.ChargeAttemptSeq+1 {
 		t.Fatalf("charge counter = %d, want %d: the next charge would reuse the key with another amount", got.ChargeAttemptSeq, inv.ChargeAttemptSeq+1)

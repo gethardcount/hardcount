@@ -82,11 +82,10 @@ type attentionContext struct {
 	// unpaid invoices open for payment (domain.Invoice.OpenForPayment).
 	PaymentPageOpen bool
 
-	// ChargeHeld: a charge hold, live or stale (ADR-127), is on a failed
-	// invoice. Only Collect takes one there, so a retry is running or was
-	// interrupted, and Retry, void and offline payment are refused until the
-	// hold ends. The invoice service reads it for failed invoices open for
-	// payment.
+	// ChargeHeld: a live charge hold (ADR-127) is on a failed invoice. Only
+	// Collect takes one there, so a retry is running or was interrupted, and
+	// Retry, void and offline payment are refused until the hold ends. The
+	// invoice service reads it for failed invoices open for payment.
 	ChargeHeld bool
 
 	// RetryBlockingDeclineCode is Stripe's decline code when the invoice's
@@ -665,16 +664,16 @@ func classifyPaymentPageOpen() *domain.Attention {
 
 // classifyChargeHeld replaces the decline notice while a retry holds the
 // failed invoice: the retry's charge is being confirmed with Stripe, or it was
-// interrupted and waits for the stale-hold sweep (ADR-127). It offers no
-// action, because Retry, void and offline payment are refused until the hold
-// ends. Reuses payment_processing, as classifyPaymentPageOpen does.
+// interrupted and its hold has not ended yet (ADR-127). It offers no action,
+// because Retry, void and offline payment are refused until the hold ends.
+// Reuses payment_processing, as classifyPaymentPageOpen does.
 func classifyChargeHeld() *domain.Attention {
 	return &domain.Attention{
 		Severity: domain.AttentionSeverityInfo,
 		Reason:   domain.AttentionReasonPaymentProcessing,
 		Code:     "payment.charge_held",
 		Message:  "A charge on this invoice is being confirmed with Stripe, so it can't be retried, voided or paid another way until that finishes.",
-		Detail:   "Most charges finish within seconds. A charge that was interrupted is cleared within about an hour.",
+		Detail:   "Most charges finish within seconds. A charge that was interrupted holds the invoice for at most 5 minutes.",
 		DocURL:   docURL("payment-processing"),
 	}
 }

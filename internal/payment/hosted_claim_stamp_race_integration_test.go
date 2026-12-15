@@ -41,6 +41,10 @@ func TestStampAndHostedClaim_NeverBoth(t *testing.T) {
 	if _, err := conn1.ExecContext(r.ctx, `SELECT 1 FROM invoices WHERE id = $1 FOR SHARE`, inv.ID); err != nil {
 		t.Fatalf("connection 1's share lock: %v", err)
 	}
+	var conn1PID int
+	if err := conn1.QueryRowContext(r.ctx, `SELECT pg_backend_pid()`).Scan(&conn1PID); err != nil {
+		t.Fatal(err)
+	}
 
 	// r.ctx has no deadline: the stamp waits for the lock as long as it
 	// takes, so a failure here is the race and never a timeout.
@@ -59,8 +63,7 @@ func TestStampAndHostedClaim_NeverBoth(t *testing.T) {
 	}()
 
 	waitFor(t, "the stamp to wait for connection 1's lock", func() bool {
-		return r.count(`SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`) == 1
+		return r.count(`SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))`, conn1PID) == 1
 	})
 	waitFor(t, "hold H to end on the database clock", func() bool {
 		return r.count(`SELECT (clock_timestamp() > $1)::int`, *h) == 1
@@ -92,6 +95,12 @@ func TestStampAndHostedClaim_NeverBoth(t *testing.T) {
 	t.Logf("stamp applied: %v; ClaimOpen opened a claim: %v (err %v)", stamp.applied, claim.opened, claim.err)
 	if stamp.applied && claim.opened {
 		t.Fatal("the stamp applied and the hosted page's claim opened: the card can be charged twice")
+	}
+	if claim.err != nil || !claim.opened {
+		t.Fatalf("ClaimOpen: opened %v, err %v; want it opened, as the hold had ended", claim.opened, claim.err)
+	}
+	if stamp.applied {
+		t.Fatal("the stamp applied though the hold had ended when it read the clock")
 	}
 }
 

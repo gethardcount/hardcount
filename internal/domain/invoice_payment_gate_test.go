@@ -190,11 +190,10 @@ func TestEmailActionsRefuseAnUnresolvedPayment(t *testing.T) {
 	}
 }
 
-// TestPaymentBlocksActionHeld_Matrix (#975, ADR-127): on a pending or failed
-// invoice a live or stale hold refuses both actions. An 'unknown' invoice
-// consults the hold only while it is live (ADR-127 amendment 2026-10-29): a
-// request for it may still reach Stripe; once the hold has ended, void and
-// offline payment are the exits. 'processing' keeps its own refusal.
+// TestPaymentBlocksActionHeld_Matrix (#975, ADR-127): a live hold refuses
+// both actions on a pending, failed or unknown invoice. With no live hold
+// they are allowed: an ended hold's attempt confirms nothing more (ADR-127
+// amendment 2026-12-15). 'processing' keeps its own refusal.
 func TestPaymentBlocksActionHeld_Matrix(t *testing.T) {
 	actions := []InvoiceAction{ActionVoid, ActionRecordOfflinePayment}
 	cases := []struct {
@@ -207,13 +206,10 @@ func TestPaymentBlocksActionHeld_Matrix(t *testing.T) {
 	}{
 		{"pending live", PaymentPending, "", ChargeHoldLive, "", "payment_in_flight"},
 		{"failed live", PaymentFailed, "pi_1", ChargeHoldLive, "", "payment_in_flight"},
-		{"pending stale", PaymentPending, "", ChargeHoldStale, "", "payment_in_flight"},
-		{"failed stale", PaymentFailed, "pi_1", ChargeHoldStale, "", "payment_in_flight"},
 		{"pending free", PaymentPending, "", ChargeHoldNone, "", ""},
 		{"failed free", PaymentFailed, "pi_1", ChargeHoldNone, "", ""},
 		{"processing free", PaymentProcessing, "pi_1", ChargeHoldNone, "", "payment_in_flight"},
 		{"unknown live", PaymentUnknown, "pi_1", ChargeHoldLive, "", "payment_in_flight"},
-		{"unknown stale", PaymentUnknown, "pi_1", ChargeHoldStale, "", ""},
 		{"unknown no hold", PaymentUnknown, "pi_1", ChargeHoldNone, "", ""},
 	}
 	for _, c := range cases {
@@ -232,12 +228,11 @@ func TestPaymentBlocksActionHeld_Matrix(t *testing.T) {
 	}
 }
 
-// TestChargeHoldTiming pins the numbers that make the stale-hold sweep's
-// "Stripe has nothing" final (ADR-127): the charge sends only with at least
+// TestChargeHoldTiming pins the numbers that keep every Stripe request of an
+// attempt inside its hold (ADR-127): the charge sends only with at least
 // ChargeSendMargin left on its hold and bounds its Stripe call by
 // ChargeSendBudget, so no request for an attempt can start after its hold
-// ends (TTL - margin + budget <= TTL); and the sweep waits ten more minutes
-// for Stripe to finish anything it received.
+// ends (TTL - margin + budget <= TTL).
 func TestChargeHoldTiming(t *testing.T) {
 	if ChargeHoldTTL-ChargeSendMargin+ChargeSendBudget > ChargeHoldTTL {
 		t.Errorf("a charge sent at the last allowed moment could still be running at Stripe after its hold ends: TTL %v, margin %v, budget %v",
@@ -245,9 +240,6 @@ func TestChargeHoldTiming(t *testing.T) {
 	}
 	if ChargeSendMargin >= ChargeHoldTTL {
 		t.Errorf("margin %v >= TTL %v: no charge could ever send", ChargeSendMargin, ChargeHoldTTL)
-	}
-	if StaleChargeHoldWait != 10*time.Minute {
-		t.Errorf("StaleChargeHoldWait = %v, want 10m (the design's wait after a hold ends)", StaleChargeHoldWait)
 	}
 }
 

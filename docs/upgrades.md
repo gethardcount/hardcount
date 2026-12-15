@@ -476,6 +476,28 @@ still answers `409`, now with a code that starts `tax_` in place of
 each. Nothing to do before you upgrade. After it, change code that matched
 `invalid_state` for this refusal.
 
+### A charge hold ends on its own
+
+A charge holds its invoice for 5 minutes. Once that hold has ended, the
+next charge takes the invoice, and void, offline payment and the hosted page
+work again. The reconciler no longer clears ended holds, and the metric
+`hardcount_stale_charge_hold_resolutions_total` is gone: remove alerts and
+dashboards that read it. With one replica, there is nothing to do before
+you upgrade.
+
+**If you run more than one replica,** stop every replica of the release you
+ran before, then start this one, so the two never run at once. While both
+run, a charge on a replica of the old release and a hosted-page payment on a
+replica of this one can, rarely, both take the money for one invoice. It
+needs three things at once: a charge on an old replica that stalls while it
+records its payment, across the moment its hold ends; a click on **Pay**
+whose request is still running at that moment; and a second click on **Pay**
+after the hold has ended, before that charge has recorded its payment.
+Hardcount flags the second payment
+(`payment.duplicate_charge`) for you to refund in Stripe. If you roll
+replicas one at a time instead, that window stays open until the last old
+replica stops.
+
 ## Upgrade to v0.14.0
 
 v0.14.0 has no migration and no setting change: from v0.13.2 it is a change

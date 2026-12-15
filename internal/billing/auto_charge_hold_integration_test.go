@@ -44,13 +44,15 @@ func (h collectHarness) hold(t *testing.T, invoiceID string) *time.Time {
 	return &at.Time
 }
 
-// A charge whose result was lost left a stale hold. The sweep does not charge
-// the invoice again, tick after tick — only the stale-hold sweep, after
-// asking Stripe, can clear the hold — and it does not clear the hold itself.
-func TestCollect_StaleHold_SweepDoesNotCharge(t *testing.T) {
+// Another charge holds the invoice. While its hold is live, the auto-charge
+// sweep does not charge the invoice, tick after tick, and leaves the hold
+// alone. Once the hold has ended on the pending invoice, that charge never
+// stamped it and can confirm nothing: the sweep's claim takes the hold, moves
+// the charge counter, and charges once under the next key.
+func TestAutoCharge_ChargeHold_LiveSkipped_EndedTaken(t *testing.T) {
 	h := newCollectHarness(t)
-	inv := h.seed(t, "INV-STALE-HOLD")
-	h.execBypass(t, `UPDATE invoices SET auto_charge_claimed_until = now() - interval '11 minutes' WHERE id = $1`, inv.ID)
+	inv := h.seed(t, "INV-HELD")
+	h.execBypass(t, `UPDATE invoices SET auto_charge_claimed_until = now() + interval '5 minutes' WHERE id = $1`, inv.ID)
 
 	charger := &countingCharger{store: h.invoices}
 	e := h.newEng(testPaymentSetupsReady{}, charger)
@@ -58,16 +60,25 @@ func TestCollect_StaleHold_SweepDoesNotCharge(t *testing.T) {
 		e.RetryPendingCharges(h.ctx, 50, nil)
 	}
 	if got := charger.count(inv.ID); got != 0 {
-		t.Fatalf("charges = %d on an invoice whose earlier charge may have taken the money, want 0", got)
+		t.Fatalf("charges = %d while another charge held the invoice, want 0", got)
 	}
 	if h.hold(t, inv.ID) == nil {
-		t.Fatal("the sweep cleared a stale hold: only the stale-hold sweep may, after asking Stripe")
+		t.Fatal("the sweep cleared another charge's live hold")
+	}
+
+	h.execBypass(t, `UPDATE invoices SET auto_charge_claimed_until = now() - interval '1 minute' WHERE id = $1`, inv.ID)
+	e.RetryPendingCharges(h.ctx, 50, nil)
+	if got := charger.count(inv.ID); got != 1 {
+		t.Fatalf("charges = %d once the hold ended, want 1", got)
+	}
+	if want := inv.ChargeAttemptSeq + 1; charger.seq(inv.ID) != want {
+		t.Errorf("charged with counter %d, want %d: the charge's key must be the next one", charger.seq(inv.ID), want)
 	}
 }
 
 // Nothing owed (credits covered it): the sweep settles the invoice with no
 // charge and releases its hold. Left set, the hold would block the invoice's
-// other paths until the stale-hold sweep looked at it, for nothing.
+// other paths until it ended, for nothing.
 func TestCollect_ZeroDue_SettledAndHoldReleased(t *testing.T) {
 	h := newCollectHarness(t)
 	inv := h.seed(t, "INV-ZERO-HOLD")

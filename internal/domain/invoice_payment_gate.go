@@ -91,43 +91,23 @@ func PaymentBlocksAction(inv Invoice, action InvoiceAction) PaymentBlock {
 // that landed in that gap would make the charge's stamp fail, and nothing
 // would be confirmed; refusing them here spares the charge.
 //
-// How the hold is read:
-//   - On a 'pending' or 'failed' invoice, a live hold refuses every action,
-//     and so does a stale one (ADR-127). The stale-hold sweep clears it
-//     without asking Stripe, on its first run at least 10 minutes after the
-//     hold ends (hourly in production; later while the sweep is down).
-//   - On an 'unknown' invoice only a live hold counts: void and offline
-//     payment wait while the charge that left the outcome unclear may still
-//     be resending to Stripe (ADR-127 amendment 2026-10-29, ADR-137).
-//   - Any other invoice ignores the hold. PaymentBlocksAction already
-//     decides 'processing'.
+// A live hold refuses every action, whatever the payment status. An ended
+// hold refuses nothing: its attempt confirms nothing more (ADR-127,
+// amendment 2026-12-15). PaymentBlocksAction already decides 'processing'.
 func PaymentBlocksActionHeld(inv Invoice, action InvoiceAction, hold ChargeHoldState) PaymentBlock {
 	if b := PaymentBlocksAction(inv, action); b.Blocked {
 		return b
 	}
-	if inv.PaymentStatus == PaymentUnknown && hold == ChargeHoldLive {
+	if hold == ChargeHoldLive {
 		return PaymentBlock{Blocked: true, Code: "payment_in_flight", Message: ChargeHoldRefusalMessage}
-	}
-	if inv.PaymentStatus != PaymentPending && inv.PaymentStatus != PaymentFailed {
-		return PaymentBlock{}
-	}
-	if hold != ChargeHoldNone {
-		return PaymentBlock{
-			Blocked: true,
-			Code:    "payment_in_flight",
-			// The same words for a live and a stale hold: the operator's next
-			// step is the same (wait), and a stale hold is resolved within
-			// about an hour without them.
-			Message: ChargeHoldRefusalMessage,
-		}
 	}
 	return PaymentBlock{}
 }
 
 // ChargeHoldRefusalMessage is what an operator reads when an action is refused
-// because a charge holds the invoice. The hold is live, or stale and waiting
-// for the stale-hold sweep to clear it (ADR-127, ADR-137).
-const ChargeHoldRefusalMessage = "A charge on this invoice is being confirmed with Stripe. Try again in a few minutes; an interrupted charge is cleared within about an hour."
+// because a charge holds the invoice. The hold ends on its own within five
+// minutes of the charge's start (ChargeHoldTTL).
+const ChargeHoldRefusalMessage = "A charge on this invoice is being confirmed with Stripe. Try again in a few minutes."
 
 // inFlightMessage says why the action is refused while a charge resolves,
 // and that waiting for its outcome is the next step.

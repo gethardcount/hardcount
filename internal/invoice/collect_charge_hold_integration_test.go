@@ -86,39 +86,55 @@ func holdIsSet(t *testing.T, db *postgres.DB, invoiceID string) bool {
 	return set
 }
 
-// 1 (Collect). A charge whose result was lost left a stale hold. Collect
+// 1 (Collect). A charge holds the invoice. While its hold is live, Collect
 // charges nothing and answers 409 with the words void and offline payment
-// use, saying the charge is being confirmed with Stripe.
-func TestCollect_StaleHold_RefusedWith409AndNoCharge(t *testing.T) {
+// use, saying the charge is being confirmed with Stripe. Once the hold has
+// ended on the pending invoice, that charge never stamped it and can confirm
+// nothing: Collect takes the hold, moves the charge counter, and charges once
+// under the next key.
+func TestCollect_ChargeHold_LiveRefusedWith409_EndedTaken(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
-	tenantID := testutil.CreateTestTenant(t, db, "Collect Stale Hold")
+	tenantID := testutil.CreateTestTenant(t, db, "Collect Charge Hold")
 	store := invoice.NewPostgresStore(db)
-	inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-COLLECT-STALE")
-	setHoldAgo(t, db, inv.ID, 11*time.Minute)
+	inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-COLLECT-HOLD")
+	if h, err := store.ClaimAutoCharge(ctx, tenantID, inv.ID); err != nil || !h.Held() {
+		t.Fatalf("ClaimAutoCharge: held=%v err=%v", h.Held(), err)
+	}
 
 	charger := &collectCharger{}
 	h := invoice.NewHandler(invoice.NewService(store, nil, tenant.NewSettingsStore(db)), nil, nil, invoice.HandlerDeps{Charger: charger, PaymentSetups: readyPaymentSetup{}})
 	rr := postCollect(t, h, tenantID, inv.ID)
-
 	if charger.calls != 0 {
-		t.Fatalf("Collect charged %d times on an invoice whose earlier charge may have taken the money", charger.calls)
+		t.Fatalf("Collect charged %d times while another charge held the invoice", charger.calls)
 	}
 	if rr.Code != http.StatusConflict {
-		t.Fatalf("status %d, want 409. body=%s", rr.Code, rr.Body.String())
+		t.Fatalf("live hold: status %d, want 409. body=%s", rr.Code, rr.Body.String())
 	}
 	body := rr.Body.String()
 	if !strings.Contains(body, "payment_in_flight") || !strings.Contains(body, "being confirmed with Stripe") {
 		t.Errorf("body = %s, want code payment_in_flight and the 'being confirmed with Stripe' copy", body)
 	}
 	if !holdIsSet(t, db, inv.ID) {
-		t.Error("Collect cleared a stale hold: only the stale-hold sweep may, after asking Stripe")
+		t.Error("Collect cleared another charge's live hold")
+	}
+
+	setHoldAgo(t, db, inv.ID, time.Minute)
+	rr = postCollect(t, h, tenantID, inv.ID)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("ended hold: status %d, want 200. body=%s", rr.Code, rr.Body.String())
+	}
+	if charger.calls != 1 {
+		t.Fatalf("ended hold: Collect charged %d times, want 1", charger.calls)
+	}
+	if want := inv.ChargeAttemptSeq + 1; charger.lastSeq != want {
+		t.Errorf("Collect charged with counter %d, want %d: the charge's key must be the next one", charger.lastSeq, want)
 	}
 }
 
 // 14 (Collect). Credits cover the whole usage invoice, so Collect settles it
-// with no charge — and releases its hold. Left set, it would wait for the stale-hold
-// sweep for no reason.
+// with no charge — and releases its hold. Left set, it would block the
+// invoice's other paths until it ended, for no reason.
 func TestCollect_CreditsCoverIt_SettledAndHoldReleased(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)

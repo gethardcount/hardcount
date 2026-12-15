@@ -328,10 +328,7 @@ func (s *PostgresStore) GetMany(ctx context.Context, tenantID string, ids []stri
 // against this Hardcount customer. It is set ONCE: a re-write of the same value
 // is a no-op, and a write of a different value to a row that already has one
 // is refused with ErrStripeCustomerAlreadySet, so callers read the existing
-// value rather than blow it away. The stale-hold sweep relies on it (ADR-127):
-// it asks Stripe about a lost charge through the customer the charge went to,
-// and an empty answer means "nothing was charged" only while that customer is
-// the one on file.
+// value rather than blow it away.
 //
 // Single writer for customers.stripe_customer_id since the
 // customer_payment_setups summary table was retired (migration

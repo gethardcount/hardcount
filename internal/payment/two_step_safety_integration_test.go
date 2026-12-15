@@ -220,7 +220,7 @@ func TestUnknown_PaymentIntentGoneFromAccount_KeptAndStamped(t *testing.T) {
 	r.fake.mu.Lock()
 	r.fake.pis = nil // the account Stripe reads no longer has it
 	r.fake.mu.Unlock()
-	r.ageHold(inv.ID, staleSweepAge)
+	r.ageHold(inv.ID, endedHoldAge)
 	_ = r.run()
 	got := r.get(inv.ID)
 	if got.PaymentStatus != domain.PaymentUnknown || got.StripePaymentIntentID != charged.id {
@@ -259,7 +259,7 @@ func TestTwoStep_ConfirmKeyRefusedAfterCharge_HoldKept_NoSecondCharge(t *testing
 	if _, err := r.chargeAs(r.ctx, collect, inv.ID, "pm_card_2"); !errors.Is(err, errNotClaimed) {
 		t.Fatalf("charge 2 on another card: err = %v, want its claim refused while the hold stands", err)
 	}
-	r.ageHold(inv.ID, staleSweepAge)
+	r.ageHold(inv.ID, endedHoldAge)
 	r.runClean()
 	if ids := r.succeededFor(inv.ID); len(ids) != 1 {
 		t.Fatalf("succeeded PaymentIntents = %v, want only %s", ids, first.id)
@@ -301,22 +301,6 @@ func (c *createFailer) CreateUnconfirmedPaymentIntent(ctx context.Context, p Pay
 		return PaymentIntentResult{}, err
 	}
 	return c.fakeStripe.CreateUnconfirmedPaymentIntent(ctx, p)
-}
-
-// A stale hold on an invoice nothing can charge any more is a leftover: the
-// sweep clears it, and asks Stripe nothing.
-func TestStaleHold_VoidedInvoice_HoldCleared(t *testing.T) {
-	r := newSHRig(t, "SH Voided")
-	closed := r.seed("INV-SH-VOID")
-	r.exec(`UPDATE invoices SET status = 'voided', auto_charge_claimed_until = now() - interval '11 minutes' WHERE id = $1`, closed.ID)
-	reads := r.fake.readCount()
-	r.runClean()
-	if r.hold(closed.ID) != nil {
-		t.Error("a stale hold kept on a voided invoice: nothing can charge it")
-	}
-	if n := r.fake.readCount() - reads; n != 0 {
-		t.Errorf("Stripe reads = %d, want 0", n)
-	}
 }
 
 // Docs review, 2026-11-10. An unknown invoice whose PaymentIntent Stripe will

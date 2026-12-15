@@ -25,9 +25,6 @@ import (
 //   - E:  'unknown'; Stripe has no such PaymentIntent, a read error.
 //   - U2: 'unknown'; its PaymentIntent succeeded.
 //   - P:  'processing'; its PaymentIntent succeeded and no webhook came.
-//
-// The stale-hold sweep's panicking row is pinned by
-// TestStaleHold_PanickingCheck_RestOfTheRunGoesOn.
 func TestReconcile_PanickingRow_RotatesAndTheRestGoesOn(t *testing.T) {
 	r := newSHRig(t, "Reconcile Panicking Row")
 	logs := captureLogs(t)

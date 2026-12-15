@@ -40,6 +40,7 @@ func (testPaymentSetupsReady) ResolveForCharge(_ context.Context, _, _ string) (
 type countingCharger struct {
 	mu    sync.Mutex
 	n     map[string]int
+	seqs  map[string]int64 // the charge counter of each invoice's last charge
 	delay time.Duration
 	store *invoice.PostgresStore
 }
@@ -50,8 +51,10 @@ func (c *countingCharger) ChargeInvoice(ctx context.Context, tenantID string, in
 	defer c.mu.Unlock()
 	if c.n == nil {
 		c.n = map[string]int{}
+		c.seqs = map[string]int64{}
 	}
 	c.n[inv.ID]++
+	c.seqs[inv.ID] = inv.ChargeAttemptSeq
 	if c.store != nil {
 		paid, _, err := c.store.MarkPaidCardSettlementTransition(ctx, tenantID, inv.ID, "pi_test_"+inv.ID, time.Now().UTC(), 0, nil)
 		if err != nil {
@@ -66,6 +69,12 @@ func (c *countingCharger) count(id string) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.n[id]
+}
+
+func (c *countingCharger) seq(id string) int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.seqs[id]
 }
 
 type collectHarness struct {

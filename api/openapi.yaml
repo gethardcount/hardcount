@@ -17785,7 +17785,7 @@ paths:
                 error:
                   type: invalid_request_error
                   code: payment_in_flight
-                  message: A charge on this invoice is being confirmed with Stripe. Try again in a few minutes; an interrupted charge is confirmed within about an hour.
+                  message: A charge on this invoice is being confirmed with Stripe. Try again in a few minutes.
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
