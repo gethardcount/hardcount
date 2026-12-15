@@ -63,33 +63,19 @@ func DrawsCreditAsOfIssue(reason InvoiceBillingReason) bool {
 //
 // Both terms are EXISTS, so the expression is never NULL and safe under NOT.
 func CreditDrawOwedSQL(g string) string {
-	return CreditDrawOwedExceptSQL(g, "")
-}
-
-// CreditDrawOwedExceptSQL is CreditDrawOwedSQL with one invoice left out of
-// the owed-invoice term. exceptInvoice is a SQL expression for its id, or ""
-// for none. A credit return (ADR-132) leaves out the invoice it is handing
-// credit back for. That invoice is the draw being undone, so it cannot be a
-// draw the returned credit is still owed to.
-func CreditDrawOwedExceptSQL(g, exceptInvoice string) string {
-	except := ""
-	if exceptInvoice != "" {
-		except = `
-			   AND i.id <> ` + exceptInvoice
-	}
 	return `(EXISTS (
 			SELECT 1 FROM subscriptions s
 			 WHERE s.tenant_id = ` + g + `.tenant_id AND s.customer_id = ` + g + `.customer_id
 			   AND s.status = 'active'
 			   AND ` + SubscriptionDueInstantSQL("s") + ` <= ` + g + `.expires_at)
-		OR ` + creditDrawPendingSQL(g, except) + `)`
+		OR ` + creditDrawPendingSQL(g) + `)`
 }
 
 // creditDrawPendingSQL is case (ii) of CreditDrawOwedSQL as one EXISTS.
-func creditDrawPendingSQL(g, except string) string {
+func creditDrawPendingSQL(g string) string {
 	return `EXISTS (
 			SELECT 1 FROM invoices i
-			 WHERE ` + creditDrawPendingWhereSQL(g, except) + `)`
+			 WHERE ` + creditDrawPendingWhereSQL(g) + `)`
 }
 
 // PendingCreditDraw is the invoice CreditDrawPendingInvoiceSQL selects: one
@@ -111,7 +97,7 @@ type PendingCreditDraw struct {
 func CreditDrawPendingInvoiceSQL(g string) string {
 	return `SELECT i.invoice_number, i.status, i.billing_period_start, i.billing_period_end, i.billing_timezone
 		FROM invoices i
-		WHERE ` + creditDrawPendingWhereSQL(g, "") + `
+		WHERE ` + creditDrawPendingWhereSQL(g) + `
 		ORDER BY i.created_at, i.id
 		LIMIT 1`
 }
@@ -132,13 +118,13 @@ func CustomerDrawsPendingSQL(tenantID, customerID string) string {
 // creditDrawPendingWhereSQL is the rule every form reads: an invoice row
 // aliased i, issued while the grant row aliased g was live, that is a draft or
 // queued for collection, so its collection is still to draw on the grant.
-func creditDrawPendingWhereSQL(g, except string) string {
+func creditDrawPendingWhereSQL(g string) string {
 	reasons := make([]string, len(creditDrawAsOfIssueReasons))
 	for i, r := range creditDrawAsOfIssueReasons {
 		reasons[i] = "'" + string(r) + "'"
 	}
 	return `i.tenant_id = ` + g + `.tenant_id AND i.customer_id = ` + g + `.customer_id
 			   AND i.billing_reason IN (` + strings.Join(reasons, ",") + `)
-			   AND (` + g + `.expires_at IS NULL OR i.issued_at <= ` + g + `.expires_at)` + except + `
+			   AND (` + g + `.expires_at IS NULL OR i.issued_at <= ` + g + `.expires_at)
 			   AND (i.status = 'draft' OR i.auto_charge_pending)`
 }

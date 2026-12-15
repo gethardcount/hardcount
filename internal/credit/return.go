@@ -283,7 +283,7 @@ func (s *PostgresStore) ReturnCreditTx(ctx context.Context, tx *sql.Tx, tenantID
 	for i, l := range plan.Legs {
 		ids[i] = l.BlockID
 	}
-	states, err := blockStatesTx(ctx, tx, tenantID, in.CustomerID, in.InvoiceID, ids)
+	states, err := blockStatesTx(ctx, tx, tenantID, in.CustomerID, ids)
 	if err != nil {
 		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, err
 	}
@@ -498,25 +498,25 @@ func invoiceRestoredTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, in
 // expiry sweep's rule needs: whether an owed draw holds the grant, and whether
 // the sweep already retired it.
 //
-// The hold leaves out invoiceID, the invoice the credit is being returned
-// for: it is the draw being undone, never a draw the returned credit is owed
-// to. The void has already set it voided and taken it out of the collection
-// queue, so this only guards a caller that has not.
-func blockStatesTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, invoiceID string, ids []string) (map[string]blockState, error) {
+// domain.CreditDrawOwedSQL never counts the invoice the credit is returned
+// for. invoice.PostgresStore.Void sets that invoice voided and clears its
+// auto_charge_pending before it returns the credit. CreditDrawOwedSQL counts
+// an invoice only while it is a draft or has auto_charge_pending set.
+func blockStatesTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string, ids []string) (map[string]blockState, error) {
 	out := make(map[string]blockState, len(ids))
 	if len(ids) == 0 {
 		return out, nil
 	}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT g.id, g.entry_type, g.currency, g.amount_cents, g.consumed_cents, g.expires_at,
-			(g.expires_at IS NOT NULL AND `+domain.CreditDrawOwedExceptSQL("g", "$4")+`),
+			(g.expires_at IS NOT NULL AND `+domain.CreditDrawOwedSQL("g")+`),
 			EXISTS (
 				SELECT 1 FROM customer_credit_ledger e
 				WHERE e.tenant_id = g.tenant_id AND e.customer_id = g.customer_id
 				  AND e.entry_type = 'expiry' AND e.description = 'Expired grant ' || g.id)
 		FROM customer_credit_ledger g
 		WHERE g.tenant_id = $1 AND g.customer_id = $2 AND g.id = ANY($3::text[])
-	`, tenantID, customerID, ids, invoiceID)
+	`, tenantID, customerID, ids)
 	if err != nil {
 		return nil, fmt.Errorf("read the blocks to restore: %w", err)
 	}
