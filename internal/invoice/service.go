@@ -100,11 +100,12 @@ type PaymentMethodReader interface {
 	PaymentReadyCustomers(ctx context.Context, tenantID string, customerIDs []string) (map[string]bool, error)
 }
 
-// StripeChecker reports whether a tenant has Stripe credentials connected
-// for a mode. The needs-attention notices, a top-up's email and a customer's
-// credit purchase read it. Implemented by *payment.StripeClients via HasFor.
+// StripeChecker reports whether a tenant's Stripe key for a mode can take a
+// card: none is stored, Stripe refused it, or it is connected. The
+// needs-attention notices, a top-up's email and a customer's credit purchase
+// read it. Implemented by *payment.StripeClients via KeyStateFor.
 type StripeChecker interface {
-	HasFor(ctx context.Context, tenantID string, livemode bool) (bool, error)
+	KeyStateFor(ctx context.Context, tenantID string, livemode bool) (domain.StripeKeyState, error)
 }
 
 // CustomerReader reads the full customer record. Two consumers:
@@ -1046,14 +1047,14 @@ func (s *Service) attachAttention(ctx context.Context, inv domain.Invoice) domai
 // size. The per-row guards below decide WHICH ids join each batch, so a row
 // pays for a read exactly when it did before.
 type attentionFacts struct {
-	stripeConnected bool
-	paymentReady    map[string]bool                       // customer id → ready payment method
-	hasEmail        map[string]bool                       // customer id → email on file
-	pageLive        map[string]bool                       // invoice id → hosted payment page live
-	chargeHeld      map[string]bool                       // invoice id → a live charge hold
-	refusedCard     map[string]string                     // invoice id → decline code that makes Retry the wrong offer for the default card
-	dispute         map[string]domain.InvoiceDispute      // invoice id → newest lost dispute, else newest open chargeback
-	refundReview    map[string]domain.InvoiceStripeRefund // invoice id → the refund made in Stripe its notice shows (StripeRefundsNeedingReview)
+	stripeKey    domain.StripeKeyState                 // "" when the read failed
+	paymentReady map[string]bool                       // customer id → ready payment method
+	hasEmail     map[string]bool                       // customer id → email on file
+	pageLive     map[string]bool                       // invoice id → hosted payment page live
+	chargeHeld   map[string]bool                       // invoice id → a live charge hold
+	refusedCard  map[string]string                     // invoice id → decline code that makes Retry the wrong offer for the default card
+	dispute      map[string]domain.InvoiceDispute      // invoice id → newest lost dispute, else newest open chargeback
+	refundReview map[string]domain.InvoiceStripeRefund // invoice id → the refund made in Stripe its notice shows (StripeRefundsNeedingReview)
 }
 
 // attachAttentionAll decorates every invoice with its Attention, reading the
@@ -1105,7 +1106,7 @@ func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page 
 		// Tenant- and mode-wide, so one read covers the page.
 		live, err := postgres.Livemode(ctx)
 		if err == nil {
-			f.stripeConnected, err = s.stripeChecker.HasFor(ctx, tenantID, live)
+			f.stripeKey, err = s.stripeChecker.KeyStateFor(ctx, tenantID, live)
 		}
 		if err != nil {
 			slog.Warn("invoice: attention could not read the Stripe connection", "error", err,
@@ -1338,7 +1339,8 @@ func (s *Service) decorateInvoice(ctx context.Context, inv domain.Invoice, f att
 	}
 	s.readTopupDisputeFigures(ctx, inv, &atc)
 	atc.Location = s.invoiceDisplayLocCached(ctx, inv, tenantLoc)
-	atc.StripeConnected = f.stripeConnected
+	atc.StripeConnected = f.stripeKey == domain.StripeKeyConnected || f.stripeKey == domain.StripeKeyRefused
+	atc.StripeKeyRefused = f.stripeKey == domain.StripeKeyRefused
 	atc.InvoiceEmailOff = s.invoiceEmailOff
 	atc.HostedPayOff = s.hostedPayOff
 	atc.SetupLinkCopyOff = s.setupLinkCopyOff

@@ -9,6 +9,7 @@ import (
 	"github.com/stripe/stripe-go/v82"
 
 	"github.com/gethardcount/hardcount/internal/auth"
+	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenantstripe"
@@ -124,4 +125,29 @@ func (c *StripeClients) HasFor(ctx context.Context, tenantID string, livemode bo
 		return false, err
 	}
 	return sc != nil, nil
+}
+
+// KeyStateFor reports whether this tenant's stored key for the mode can take a
+// card, so a page, a notice or an email offers card payment only when it can.
+// The collect sweep reads HasFor instead: it still sends a charge on a refused
+// key, because a charge that goes through is what clears the refusal.
+func (c *StripeClients) KeyStateFor(ctx context.Context, tenantID string, livemode bool) (domain.StripeKeyState, error) {
+	if c == nil {
+		return domain.StripeKeyNone, nil
+	}
+	if tenantID == "" {
+		return "", errNoTenant
+	}
+	creds, err := c.fetcher.GetPlaintext(ctx, tenantID, livemode)
+	switch {
+	case errors.Is(err, errs.ErrNotFound):
+		return domain.StripeKeyNone, nil
+	case err != nil:
+		return "", err
+	case creds.SecretKey == "":
+		return domain.StripeKeyNone, nil
+	case creds.KeyRefused:
+		return domain.StripeKeyRefused, nil
+	}
+	return domain.StripeKeyConnected, nil
 }

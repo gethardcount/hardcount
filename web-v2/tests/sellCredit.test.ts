@@ -75,6 +75,14 @@ test('recording a payment and deciding later are always offered', () => {
   assert.deepEqual(payOptions(none).filter(o => o.state === 'available').map(o => o.value), ['received', 'later'])
 })
 
+test('deciding later promises the link only when the top-up page can take a card', () => {
+  const later = (f: PayFacts) => option(f, 'later').note
+  assert.equal(later(ready), 'The top-up waits on its page, where you can copy its link.')
+  const recordNote = 'The top-up waits on its page, where you can record a payment you receive.'
+  assert.equal(later({ ...ready, stripeConnected: false }), recordNote)
+  assert.equal(later({ ...ready, paymentPageSet: false }), recordNote)
+})
+
 test('each choice opens its own confirm on the top-up page; deciding later opens none', () => {
   assert.equal(confirmAfterCreate('send_link'), 'email')
   assert.equal(confirmAfterCreate('charge_card'), 'collect')

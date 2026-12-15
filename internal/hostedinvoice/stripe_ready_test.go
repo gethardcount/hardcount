@@ -14,12 +14,19 @@ import (
 
 type fakeReady struct {
 	ready bool
+	state domain.StripeKeyState // when set, answers it instead of ready's
 	calls int
 }
 
-func (f *fakeReady) HasFor(_ context.Context, _ string, _ bool) (bool, error) {
+func (f *fakeReady) KeyStateFor(_ context.Context, _ string, _ bool) (domain.StripeKeyState, error) {
 	f.calls++
-	return f.ready, nil
+	if f.state != "" {
+		return f.state, nil
+	}
+	if f.ready {
+		return domain.StripeKeyConnected, nil
+	}
+	return domain.StripeKeyNone, nil
 }
 
 func readyHandler(t *testing.T, token string, ready bool, mutate func(*domain.Invoice)) (*Handler, *fakeCheckout, *fakeInvoices) {
@@ -65,6 +72,18 @@ func TestViewInvoice_NoStripeKeys_PayDisabledWithReason(t *testing.T) {
 	}
 	if resp.PayUnavailableReason != PayUnavailableOnline {
 		t.Errorf("pay_unavailable_reason = %q, want %q", resp.PayUnavailableReason, PayUnavailableOnline)
+	}
+}
+
+// A seller whose key Stripe refused can't take the payment either. The page
+// says what it says with no key; its Pay button answered "try again in a few
+// minutes", which never helps (the new-user walk, 2026-12-15).
+func TestViewInvoice_RefusedKey_PayDisabledWithReason(t *testing.T) {
+	h, _, _ := readyHandler(t, "hc_pinv_refused", true, nil)
+	h.stripeReady = &fakeReady{state: domain.StripeKeyRefused}
+	resp := viewPayload(t, h, "hc_pinv_refused")
+	if resp.PayEnabled || resp.PayUnavailableReason != PayUnavailableOnline {
+		t.Errorf("pay_enabled=%v reason=%q, want false and %q", resp.PayEnabled, resp.PayUnavailableReason, PayUnavailableOnline)
 	}
 }
 

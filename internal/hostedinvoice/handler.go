@@ -102,12 +102,13 @@ type CheckoutSessionCreator interface {
 	CreateInvoicePaymentSession(ctx context.Context, tenantID string, inv domain.Invoice, successURL, cancelURL string) (string, error)
 }
 
-// StripeReadiness reports whether a tenant has Stripe keys for a mode.
-// Implemented by *payment.StripeClients (HasFor). The page offers Pay only
-// when it is true: without keys the checkout create fails, and the customer
-// used to see a Pay button that answered "failed to create checkout session".
+// StripeReadiness reports whether a tenant's Stripe key for a mode can take a
+// card. Implemented by *payment.StripeClients (KeyStateFor). The page offers
+// Pay only when the key is connected: with no key, or a key Stripe refused,
+// the checkout create fails, and the customer used to see a Pay button that
+// answered "failed to create checkout session".
 type StripeReadiness interface {
-	HasFor(ctx context.Context, tenantID string, livemode bool) (bool, error)
+	KeyStateFor(ctx context.Context, tenantID string, livemode bool) (domain.StripeKeyState, error)
 }
 
 // PayUnavailableOnline is pay_unavailable_reason when the invoice is owed
@@ -750,7 +751,8 @@ func (h *Handler) onlinePaymentReady(ctx context.Context, inv domain.Invoice) (b
 	if err != nil {
 		return false, err
 	}
-	return h.stripeReady.HasFor(ctx, inv.TenantID, live)
+	state, err := h.stripeReady.KeyStateFor(ctx, inv.TenantID, live)
+	return state == domain.StripeKeyConnected, err
 }
 
 // payUnavailableReason is set only when money is owed but can't be paid

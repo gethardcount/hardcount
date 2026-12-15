@@ -164,7 +164,7 @@ func (a *StripeAdapter) EnsureStripeCustomer(ctx context.Context, tenantID, cust
 
 	stripeCust, err := sc.V1Customers.Create(ctx, params)
 	if err != nil {
-		return "", fmt.Errorf("stripe create customer: %w", err)
+		return "", setupError("stripe create customer", err)
 	}
 
 	// Persist on the customer row so future calls short-circuit. The
@@ -213,9 +213,20 @@ func (a *StripeAdapter) CreateSetupCheckoutSession(ctx context.Context, stripeCu
 		Params:          stripe.Params{Metadata: metadata},
 	})
 	if err != nil {
-		return "", "", fmt.Errorf("stripe create setup checkout session: %w", err)
+		return "", "", setupError("stripe create setup checkout session", err)
 	}
 	return sess.URL, sess.ID, nil
+}
+
+// setupError names the Stripe call that failed. A key Stripe refused is
+// answered as the charge path answers it (stripe_key_unusable, with the fix),
+// not as an unknown error, which the API answered with a 500.
+func setupError(call string, err error) error {
+	if ke := payment.KeyRefusal(err); ke != nil {
+		ke.NotACharge = true
+		return fmt.Errorf("%s: %w", call, ke)
+	}
+	return fmt.Errorf("%s: %w", call, err)
 }
 
 func (a *StripeAdapter) DetachPaymentMethod(ctx context.Context, stripePaymentMethodID string) error {

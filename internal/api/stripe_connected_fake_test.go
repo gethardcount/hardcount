@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+
+	"github.com/gethardcount/hardcount/internal/domain"
 )
 
 // stripeConnectedForTest answers a Stripe-connected check with connected, or
@@ -11,6 +13,9 @@ type stripeConnectedForTest struct {
 	err       error
 }
 
-func (s stripeConnectedForTest) HasFor(context.Context, string, bool) (bool, error) {
-	return s.connected, s.err
+func (s stripeConnectedForTest) KeyStateFor(context.Context, string, bool) (domain.StripeKeyState, error) {
+	if s.connected {
+		return domain.StripeKeyConnected, s.err
+	}
+	return domain.StripeKeyNone, s.err
 }

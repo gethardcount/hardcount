@@ -45,6 +45,12 @@ type attentionContext struct {
 	// read error leaves it false (logged), display only.
 	StripeConnected bool
 
+	// StripeKeyRefused: a key is stored, so StripeConnected is true, but
+	// Stripe refused it. No card can be added or taken online, so the
+	// no-payment-method and unpaid top-up notices say so and name the fix,
+	// as they do with no key.
+	StripeKeyRefused bool
+
 	// HostedPayOff is true when this server has no HOSTED_INVOICE_BASE_URL: the
 	// hosted invoice page offers no Pay button (Stripe would have no page to
 	// send the customer back to), and invoice emails carry no payment link. The
@@ -785,6 +791,10 @@ func classifyTopupAwaitingPayment(inv domain.Invoice, atc attentionContext) *dom
 		att.Code = "topup.payment_link_missing"
 		att.Message = "This top-up's payment link can't be built, so the customer can't pay it online."
 		att.Detail = "Record a payment you received, or withdraw the top-up and create another."
+	case atc.StripeKeyRefused:
+		att.Code = "topup.stripe_not_connected"
+		att.Message = "Stripe refused this mode's API key, so the payment page can't take a card."
+		att.Detail = "Record a payment you received. To take a card, update the key under Settings → Payments, then send the payment link."
 	case !atc.StripeConnected:
 		att.Code = "topup.stripe_not_connected"
 		att.Message = "Stripe isn't connected in this mode, so the payment page can't take a card."
@@ -839,7 +849,12 @@ func classifyNoPaymentMethod(inv domain.Invoice, atc attentionContext) *domain.A
 	actions := []domain.AttentionActionItem{{Code: domain.AttentionActionAddPaymentMethod, Label: "Open customer page"}}
 
 	var lead, detail string
-	if atc.StripeConnected {
+	switch {
+	case atc.StripeKeyRefused:
+		lead = "Stripe refused this mode's API key, so no card can be added online."
+		detail = "To collect by card, update the key under Settings → Payments. " +
+			"When the customer pays another way, record the payment on this invoice. The invoice's activity shows whether the email was sent."
+	case atc.StripeConnected:
 		// The charge-on-attach promise is the server's own: the sweep
 		// charges the invoice once a PaymentSetup is ready.
 		lead = "This invoice is charged automatically once the customer adds a card."
@@ -849,7 +864,7 @@ func classifyNoPaymentMethod(inv domain.Invoice, atc attentionContext) *domain.A
 		if atc.SetupLinkCopyOff {
 			detail = "The invoice's activity shows whether the email was sent. To send the customer a link to add a card from the customer page, set CUSTOMER_PORTAL_URL to your dashboard's address."
 		}
-	} else {
+	default:
 		lead = "Stripe isn't connected in this mode, so no card can be added online."
 		detail = "To collect by card, connect Stripe under Settings. " +
 			"When the customer pays another way, record the payment on this invoice. The invoice's activity shows whether the email was sent."

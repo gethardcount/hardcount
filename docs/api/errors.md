@@ -192,7 +192,7 @@ first:
 | `customer_topup_off` | A customer's purchase from their credit page, when the account has no smallest purchase set (`customer_topup_min_cents`), or the customer is archived | Set the smallest purchase in **Settings** to let customers buy. An archived customer cannot buy. |
 | `topup_too_old` | The top-up was made more than 60 days ago and is still unpaid, so no payment starts on it and none is recorded. Collect, Record a payment and the hosted page's Pay answer it. A payment that started earlier still settles. | Do not retry. Withdraw the top-up and sell the credit again. |
 | `invoice_already_paid` | Collect on a paid invoice | Nothing to do |
-| `no_payment_method` | Collect when the customer has no card set up | Send the customer a setup link |
+| `no_payment_method` | Collect when the customer has no card set up. With no Stripe keys for the mode, Collect answers `stripe_not_connected` instead. | Send the customer a setup link |
 | `no_amount_due` | Collect on an invoice that credit covered while the request ran, so it was not marked paid | Send Collect again: it marks the invoice paid. |
 | `amount_below_minimum` | The amount is below Stripe's smallest card charge | Void it, record an offline payment, or bill it later |
 | `paid_from_credit` | Collect on a usage invoice that credit does not cover, or a payment recorded on one. Credit is the only thing that pays it: the credit applied stays applied, and what is left is taken from the customer's next credit purchase | Wait for that purchase, or void it. For money the customer sent, sell them a top-up whose credit is the amount due, priced so its total with tax is what they sent, and record the payment there |
@@ -278,7 +278,7 @@ Each sends a `Retry-After` header with the seconds to wait.
 |---|---|---|
 | `provider_error` | Stripe refused the request itself, such as a payment method it does not know. Nothing was charged. A declined card is a `402`. | Do not retry blindly. On Collect, the invoice's `last_payment_error` gives Stripe's reason. |
 | `payment_outcome_unknown` | Stripe never answered. The charge or refund may have gone through. | Check the invoice before you retry |
-| `stripe_key_unusable` | Stripe refused the account's key, or no key is connected for this mode. Nothing was charged. If Stripe refused the key on the confirm, the invoice shows `unknown` until the first scheduled run after the key works again. | Fix the Stripe key under **Settings** |
+| `stripe_key_unusable` | Stripe refused the account's key, or no key is connected for this mode. Nothing was charged. If Stripe refused the key on the confirm, the invoice shows `unknown` until the first scheduled run after the key works again. A card setup link answers it too when Stripe refuses the key. | Fix the Stripe key under **Settings** |
 | `stripe_error` | The hosted page could not start a Stripe Checkout session | Try again later |
 | `smtp_error` | The email server refused the test email. The message says what it answered. | Fix the email settings |
 | `email_enqueue_failed` | An email could not be queued | Retry |
