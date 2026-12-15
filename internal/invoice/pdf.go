@@ -469,7 +469,7 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 			ReverseCharge: pdfdoc.ReverseChargeSentence(inv, supplierCountry, billTo.Country, lineItems),
 			ExemptReason:  inv.TaxExemptReason,
 		}
-		if exemption := exemptionLegend(lineItems); exemption != "" {
+		if exemption := exemptionLegend(lineItems, inv.AwaitingCredit()); exemption != "" {
 			legend.Exemptions = strings.Split(exemption, "\n")
 		}
 		d.DrawLegend(legend)
@@ -487,6 +487,9 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 			footer.Status = "Draft preview. This invoice has not been issued and nothing is owed on it yet."
 		case inv.PaymentStatus == domain.PaymentSucceeded && inv.PaidAt != nil:
 			footer.Status = fmt.Sprintf("Paid on %s - Thank you!", inv.PaidAt.In(docLoc).Format("January 2, 2006"))
+		case inv.AwaitingCredit():
+			// No card is charged for it, so no due date says how it gets paid.
+			footer.Status = awaitingCreditStatus
 		default:
 			footer.Status = paymentTermsLine(inv.Status, inv.NetPaymentTermDays)
 		}

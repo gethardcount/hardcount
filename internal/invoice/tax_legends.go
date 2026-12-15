@@ -6,10 +6,21 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
+// awaitingCreditTaxLegend and awaitingCreditStatus are what the PDF prints on a
+// usage invoice that credit does not cover yet (domain.Invoice.AwaitingCredit):
+// the tax line of its legend, and its footer's status in place of a due date.
+// The status is the hosted page's sentence (web-v2/src/lib/hostedInvoice.ts).
+const (
+	awaitingCreditTaxLegend = "Any tax is charged when the credit that pays this invoice is bought."
+	awaitingCreditStatus    = "Your prepaid credit does not cover this invoice yet. Your next credit purchase pays it first."
+)
+
 // exemptionLegend returns lines of legend text triggered by per-line
 // taxability_reason values, or "" if nothing applies. Order: customer_exempt,
 // product_exempt, a usage invoice paid from credit, an untaxed credit
-// purchase.
+// purchase. awaitingCredit (domain.Invoice.AwaitingCredit) is a usage invoice
+// credit does not cover yet: its legend says only where the tax is, because
+// it is not paid from credit yet and the footer says how it gets paid.
 //
 // Decoupled from the existing reverse-charge legend (driven by the calc-level
 // TaxReverseCharge boolean) — the two coexist on the PDF when both apply,
@@ -25,7 +36,7 @@ import (
 // not read as a mistake.
 //
 // Pure helper — no PDF state, fully unit-testable.
-func exemptionLegend(lineItems []domain.InvoiceLineItem) string {
+func exemptionLegend(lineItems []domain.InvoiceLineItem, awaitingCredit bool) string {
 	var hasCustomerExempt, hasProductExempt, hasPaidFromCredit, hasPrepaidCredit bool
 	for _, li := range lineItems {
 		switch strings.TrimSpace(li.TaxabilityReason) {
@@ -46,7 +57,10 @@ func exemptionLegend(lineItems []domain.InvoiceLineItem) string {
 	if hasProductExempt {
 		parts = append(parts, "One or more lines are exempt from tax in this jurisdiction by product category.")
 	}
-	if hasPaidFromCredit {
+	switch {
+	case hasPaidFromCredit && awaitingCredit:
+		parts = append(parts, awaitingCreditTaxLegend)
+	case hasPaidFromCredit:
 		parts = append(parts, "Paid from prepaid credit. Any tax was charged when the credit was bought.")
 	}
 	if hasPrepaidCredit {

@@ -28,19 +28,26 @@ const NON_TRIVIAL_LABELS: Record<string, string> = {
 
 // taxReasonLabel returns the human-readable label for a Stripe taxability
 // reason, or null when the reason is trivial (empty, standard_rated) and
-// should not render a badge.
-export function taxReasonLabel(reason: string | undefined | null): string | null {
+// should not render a badge. A usage line of an invoice that credit does not
+// cover yet (awaitingCredit, invoiceTerminal.ts) is not paid from credit yet.
+export function taxReasonLabel(reason: string | undefined | null, awaitingCredit = false): string | null {
   if (!reason || reason === 'standard_rated') return null
+  if (reason === 'paid_from_prepaid_credit' && awaitingCredit) return 'Not covered by credit yet'
   return NON_TRIVIAL_LABELS[reason] ?? reason
 }
 
 // ownReasonLegends is the PDF's legend for Hardcount's own reasons, in its
 // words (internal/invoice/tax_legends.go): one sentence per reason found on
-// the invoice's lines, so a line with no tax does not read as a mistake.
-export function ownReasonLegends(reasons: (string | undefined | null)[]): string[] {
+// the invoice's lines, so a line with no tax does not read as a mistake. On an
+// invoice that credit does not cover yet, the PDF's footer status, the hosted
+// page's sentence, comes first: this page has no status line.
+export function ownReasonLegends(reasons: (string | undefined | null)[], awaitingCredit = false): string[] {
   const legends: string[] = []
   if (reasons.includes('paid_from_prepaid_credit')) {
-    legends.push('Paid from prepaid credit. Any tax was charged when the credit was bought.')
+    legends.push(...(awaitingCredit
+      ? ['Your prepaid credit does not cover this invoice yet. Your next credit purchase pays it first.',
+          'Any tax is charged when the credit that pays this invoice is bought.']
+      : ['Paid from prepaid credit. Any tax was charged when the credit was bought.']))
   }
   if (reasons.includes('prepaid_credit_purchase')) {
     legends.push('Prepaid credit is not taxed when bought; any tax is charged on the usage it pays for.')

@@ -138,6 +138,14 @@ func (i Invoice) PaidFromCreditOnly() bool {
 	return !i.OperatorComposed() && i.BillingReason != BillingReasonTopup
 }
 
+// AwaitingCredit reports whether credit does not cover a usage invoice yet: it
+// is open with an amount due, which the customer's next credit purchase pays
+// first. The hosted page, the PDF and the dashboard then say so, in place of
+// "paid from prepaid credit" or a due date.
+func (i Invoice) AwaitingCredit() bool {
+	return i.PaidFromCreditOnly() && i.OpenForPayment() && i.AmountDueCents > 0
+}
+
 // PaidFromCreditOnlySQL is PaidFromCreditOnly as a SQL condition on the
 // invoice row aliased i, for queries that count what credit still has to pay.
 func PaidFromCreditOnlySQL(i string) string {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/pdfdoc"
 	"github.com/gethardcount/hardcount/internal/testutil/pdftest"
 )
 
@@ -389,7 +390,7 @@ func TestExemptionLegend_CustomerExempt(t *testing.T) {
 	got := exemptionLegend([]domain.InvoiceLineItem{
 		{TaxabilityReason: "customer_exempt"},
 		{TaxabilityReason: "standard_rated"},
-	})
+	}, false)
 	want := "One or more lines are exempt from tax based on the customer's exemption certificate."
 	if got != want {
 		t.Errorf("exemptionLegend = %q, want %q", got, want)
@@ -402,7 +403,7 @@ func TestExemptionLegend_CustomerExempt(t *testing.T) {
 func TestExemptionLegend_ProductExempt(t *testing.T) {
 	got := exemptionLegend([]domain.InvoiceLineItem{
 		{TaxabilityReason: "product_exempt"},
-	})
+	}, false)
 	want := "One or more lines are exempt from tax in this jurisdiction by product category."
 	if got != want {
 		t.Errorf("exemptionLegend = %q, want %q", got, want)
@@ -416,7 +417,7 @@ func TestExemptionLegend_Both(t *testing.T) {
 	got := exemptionLegend([]domain.InvoiceLineItem{
 		{TaxabilityReason: "product_exempt"},
 		{TaxabilityReason: "customer_exempt"},
-	})
+	}, false)
 	customer := "One or more lines are exempt from tax based on the customer's exemption certificate."
 	product := "One or more lines are exempt from tax in this jurisdiction by product category."
 	want := customer + "\n" + product
@@ -436,9 +437,58 @@ func TestExemptionLegend_OwnReasons(t *testing.T) {
 		domain.TaxReasonPaidFromCredit:        "Paid from prepaid credit. Any tax was charged when the credit was bought.",
 		domain.TaxReasonPrepaidCreditPurchase: "Prepaid credit is not taxed when bought; any tax is charged on the usage it pays for.",
 	} {
-		if got := exemptionLegend([]domain.InvoiceLineItem{{TaxabilityReason: reason}}); got != want {
+		if got := exemptionLegend([]domain.InvoiceLineItem{{TaxabilityReason: reason}}, false); got != want {
 			t.Errorf("exemptionLegend(%s) = %q, want %q", reason, got, want)
 		}
+	}
+}
+
+// A usage invoice that credit does not cover yet prints how it gets paid, as
+// its hosted page says, in place of "Paid from prepaid credit" and a due date.
+// HC-000002 on the new-user walk (2026-12-15) printed both under "Amount Due
+// $4.00". Once credit covers it, the paid legend prints again.
+func TestRenderPDF_AwaitingCredit(t *testing.T) {
+	inv := minimalReverseChargeInvoice()
+	inv.TaxReverseCharge = false
+	inv.BillingReason = domain.BillingReasonSubscriptionCycle
+	inv.SubtotalCents, inv.TotalAmountCents, inv.CreditsAppliedCents, inv.AmountDueCents = 600, 600, 200, 400
+	items := []domain.InvoiceLineItem{{LineType: domain.LineTypeUsage, Description: "Tokens", Quantity: 1,
+		AmountCents: 600, TotalAmountCents: 600, Currency: "INR", TaxabilityReason: domain.TaxReasonPaidFromCredit}}
+	text := func(inv domain.Invoice) string {
+		out, err := RenderPDF(context.Background(), inv, items, BillToInfo{Name: "Acme"}, nil, CompanyInfo{Name: "Seller"})
+		if err != nil {
+			t.Fatalf("render: %v", err)
+		}
+		var runs []string
+		for _, p := range pdftest.Read(t, out) {
+			for _, r := range p.Runs {
+				runs = append(runs, r.Text)
+				// The footer's status line does not wrap.
+				if r.Text == awaitingCreditStatus && r.X+r.W > p.Width-pdfdoc.Margin {
+					t.Errorf("%q runs past the right margin", r.Text)
+				}
+			}
+		}
+		return strings.Join(runs, " ")
+	}
+
+	owed := text(inv)
+	for _, want := range []string{awaitingCreditStatus, awaitingCreditTaxLegend} {
+		if !strings.Contains(owed, want) {
+			t.Errorf("owed invoice's PDF lacks %q", want)
+		}
+	}
+	for _, banned := range []string{"Paid from prepaid credit", "Payment due within"} {
+		if strings.Contains(owed, banned) {
+			t.Errorf("owed invoice's PDF says %q", banned)
+		}
+	}
+
+	paidAt := time.Date(2026, 4, 3, 0, 0, 0, 0, time.UTC)
+	inv.Status, inv.PaymentStatus, inv.PaidAt = domain.InvoicePaid, domain.PaymentSucceeded, &paidAt
+	inv.CreditsAppliedCents, inv.AmountDueCents = 600, 0
+	if paid := text(inv); !strings.Contains(paid, "Paid from prepaid credit. Any tax was charged when the credit was bought.") {
+		t.Errorf("paid invoice's PDF lacks the paid-from-credit legend:\n%s", paid)
 	}
 }
 
@@ -461,7 +511,7 @@ func TestExemptionLegend_None(t *testing.T) {
 		{"unknown future value", []domain.InvoiceLineItem{{TaxabilityReason: "some_new_reason_v3"}}},
 	}
 	for _, c := range cases {
-		if got := exemptionLegend(c.items); got != "" {
+		if got := exemptionLegend(c.items, false); got != "" {
 			t.Errorf("%s: exemptionLegend = %q, want empty", c.name, got)
 		}
 	}

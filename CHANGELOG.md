@@ -57,6 +57,8 @@ original text.
 
 ### Fixed
 
+- **A usage invoice that credit covers only in part no longer says it was paid from prepaid credit.** Its PDF printed "Paid from prepaid credit" under the amount due, and "Payment due within 30 days" with no way to pay by then. The dashboard showed the same legend, and "Paid from prepaid credit" on each line. While credit does not cover it, the PDF's footer and the dashboard say what the customer's page says: "Your prepaid credit does not cover this invoice yet. Your next credit purchase pays it first." The legend says "Any tax is charged when the credit that pays this invoice is bought.", and each line reads "Not covered by credit yet".
+- **The customer's credit panel labels its split "Bought credit left" and "Promotional credit left".** It read "Bought", under the lifetime totals, for the bought credit still left.
 - **A charge that Hardcount ended, after Stripe showed it took no payment, can no longer put its invoice back in flight.** A charge that stalled while Stripe answered could still write its result later: the invoice showed processing on a canceled payment, or that write landed on the next charge's attempt. Nothing to do. ([#2136](https://github.com/gethardcount/hardcount/pull/2136))
 - **Collect payment no longer answers `200` for an invoice it did not mark paid.** When the customer's credit covered the invoice but it could not be marked paid, it answers `409` with the reason, such as `invoice_already_paid` when someone else paid it first. ([#2125](https://github.com/gethardcount/hardcount/pull/2125))
 - **Collect payment no longer writes a "collect" row in the audit log when someone else paid the invoice first.** ([#2125](https://github.com/gethardcount/hardcount/pull/2125))
