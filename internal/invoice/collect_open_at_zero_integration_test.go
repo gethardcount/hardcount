@@ -19,21 +19,13 @@ import (
 // payment pending or failed, amount due 0. A credit-covered settle that failed
 // after its credit was applied leaves this state, a deadlock that answered 409
 // concurrent_change included (ADR-136). Collect sent again settles it with no
-// charge claim. The store's settle re-reads the invoice under its row lock and
-// refuses while a charge hold is set, because that charge may have taken the
-// money.
+// charge claim. The store's settle re-reads the invoice under its row lock,
+// and reads no charge hold: no charge takes money for an invoice with nothing
+// due.
 //
 // The invoice store and the webhook outbox are real Postgres. Collect has no
 // charger and no payment setup here, so a settle that reached for a card would
 // panic.
-//
-// Mutation-verify:
-//   - send collectPayment's nothing-due branch back to a refusal: every test
-//     here goes red;
-//   - settle it with Service.SettleZeroDue (MarkPaid, which does not read the
-//     hold): ..._ChargeHold_SettlesNothing goes red;
-//   - gate the settle branch on settled.Status instead of the store's paid
-//     flag: ..._SettledByAnother_AnswersAlreadyPaid goes red.
 
 // leaveOpenAtZero puts the invoice where a failed credit-covered settle leaves
 // it: its 5000c covered by credit, nothing due, still finalized and unpaid.
@@ -59,6 +51,7 @@ type openAtZeroRig struct {
 	tenantID string
 	inv      domain.Invoice
 	h        *invoice.Handler
+	audit    *auditActions
 }
 
 // newOpenAtZeroRig seeds a finalized 5000c invoice with the payment status
@@ -78,7 +71,9 @@ func newOpenAtZeroRig(t *testing.T, db *postgres.DB, name string, paymentStatus 
 		store = pg
 	}
 	h := invoice.NewHandler(invoice.NewService(store, nil, tenant.NewSettingsStore(db)), nil, nil, invoice.HandlerDeps{})
-	return &openAtZeroRig{t: t, db: db, ctx: ctx, tenantID: tenantID, inv: inv, h: h}
+	aud := &auditActions{}
+	h.SetAuditLogger(aud)
+	return &openAtZeroRig{t: t, db: db, ctx: ctx, tenantID: tenantID, inv: inv, h: h, audit: aud}
 }
 
 func (r *openAtZeroRig) invoice() domain.Invoice {
@@ -95,8 +90,9 @@ func (r *openAtZeroRig) paidEvents() int {
 	return len(queuedEvents(r.t, r.db, r.tenantID, domain.EventInvoicePaid, r.inv.ID))
 }
 
-// Collect settles the invoice with no card, once. Sent again, it refuses the
-// paid invoice and settles nothing more.
+// Collect settles the invoice with no card, once, and writes one audit row.
+// Sent again, it answers that the invoice is already paid and writes nothing
+// more.
 func TestCollect_OpenAtZero_SettlesWithNoCharge(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	for _, ps := range []domain.InvoicePaymentStatus{domain.PaymentPending, domain.PaymentFailed} {
@@ -118,44 +114,41 @@ func TestCollect_OpenAtZero_SettlesWithNoCharge(t *testing.T) {
 			}
 
 			rr = postCollect(t, r.h, r.tenantID, r.inv.ID)
-			if rr.Code != http.StatusConflict {
-				t.Fatalf("collect again: %d %s, want 409", rr.Code, rr.Body.String())
+			if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "invoice_already_paid") {
+				t.Fatalf("collect again: %d %s, want 409 invoice_already_paid", rr.Code, rr.Body.String())
 			}
-			if n := r.paidEvents(); n != 1 {
-				t.Fatalf("%d invoice.paid rows after collect again, want 1", n)
+			if n := r.paidEvents(); n != 1 || len(r.audit.actions) != 1 {
+				t.Fatalf("%d invoice.paid rows and audit rows %v after collect again, want 1 and one", n, r.audit.actions)
 			}
 		})
 	}
 }
 
-// A charge hold, live or stale, means a charge is running or one's result was
-// lost, and either may have taken the money. Collect settles nothing and says
-// a payment is in flight.
-func TestCollect_OpenAtZero_ChargeHold_SettlesNothing(t *testing.T) {
+// A charge hold, live or ended, does not stop the settle: no charge takes
+// money for an invoice with nothing due (settleZeroDueTx says why). Collect
+// settles it at once, and the paid write clears the hold.
+func TestCollect_OpenAtZero_ChargeHold_Settles(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	for _, tc := range []struct {
 		name string
 		ago  time.Duration
 	}{
 		{"live", -5 * time.Minute},
-		{"stale", 11 * time.Minute},
+		{"ended", 11 * time.Minute},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newOpenAtZeroRig(t, db, "Collect Open At Zero Hold "+tc.name, domain.PaymentPending, nil)
 			setHoldAgo(t, db, r.inv.ID, tc.ago)
 
 			rr := postCollect(t, r.h, r.tenantID, r.inv.ID)
-			if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "payment_in_flight") {
-				t.Fatalf("collect: %d %s, want 409 payment_in_flight", rr.Code, rr.Body.String())
+			if rr.Code != http.StatusOK {
+				t.Fatalf("collect: %d %s, want 200", rr.Code, rr.Body.String())
 			}
-			if got := r.invoice(); got.Status != domain.InvoiceFinalized || got.PaymentStatus != domain.PaymentPending {
-				t.Fatalf("after collect: %s/%s, want finalized/pending", got.Status, got.PaymentStatus)
+			if got := r.invoice(); got.Status != domain.InvoicePaid {
+				t.Fatalf("after collect: %s, want paid", got.Status)
 			}
-			if n := r.paidEvents(); n != 0 {
-				t.Fatalf("%d invoice.paid rows, want 0", n)
-			}
-			if !holdIsSet(t, db, r.inv.ID) {
-				t.Fatal("Collect cleared the charge hold")
+			if holdIsSet(t, db, r.inv.ID) {
+				t.Fatal("the paid invoice keeps its charge hold")
 			}
 		})
 	}
@@ -167,15 +160,15 @@ type settledByAnother struct {
 	*invoice.PostgresStore
 }
 
-func (s settledByAnother) SettleZeroDue(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, bool, error) {
-	if _, _, err := s.PostgresStore.SettleZeroDue(ctx, tenantID, id, paidAt); err != nil {
-		return domain.Invoice{}, false, err
+func (s settledByAnother) SettleZeroDue(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, error) {
+	if _, err := s.PostgresStore.SettleZeroDue(ctx, tenantID, id, paidAt); err != nil {
+		return domain.Invoice{}, err
 	}
 	return s.PostgresStore.SettleZeroDue(ctx, tenantID, id, paidAt)
 }
 
 // When another writer settles the invoice first, Collect's settle finds it
-// paid. Collect answers that it is already paid and fires nothing: the
+// paid. Collect answers that it is already paid and writes no audit row: the
 // writer that settled it owns the effects.
 func TestCollect_OpenAtZero_SettledByAnother_AnswersAlreadyPaid(t *testing.T) {
 	db := testutil.SetupTestDB(t)
@@ -190,7 +183,7 @@ func TestCollect_OpenAtZero_SettledByAnother_AnswersAlreadyPaid(t *testing.T) {
 	if got := r.invoice(); got.Status != domain.InvoicePaid {
 		t.Fatalf("after collect: %s, want paid", got.Status)
 	}
-	if n := r.paidEvents(); n != 1 {
-		t.Fatalf("%d invoice.paid rows, want 1", n)
+	if n := r.paidEvents(); n != 1 || len(r.audit.actions) != 0 {
+		t.Fatalf("%d invoice.paid rows, audit rows %v; want 1, none", n, r.audit.actions)
 	}
 }

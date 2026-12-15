@@ -43,23 +43,17 @@ type Store interface {
 	// operator's draft, op carries the new dates and the taxed lines; a usage
 	// draft passes nil and keeps its dates. An unpaid top-up is refused.
 	Finalize(ctx context.Context, tenantID, id string, op *OperatorFinalize, onFinalized func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error)
-	// MarkPaid flips status='paid', payment_status='succeeded',
-	// amount_paid=amount_due, amount_due=0 in one transaction, with no
-	// PaymentIntent. Service uses it to settle an invoice with nothing left
-	// due (SettleZeroDue). Record Offline Payment uses MarkPaidOffline.
-	MarkPaid(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, error)
-	// MarkPaidOffline is MarkPaid for Record Offline Payment: it sets
-	// paid_out_of_band and writes no PaymentIntent, and check runs on the
+	// MarkPaidOffline marks an invoice paid for Record Offline Payment: it
+	// sets paid_out_of_band and writes no PaymentIntent, and check runs on the
 	// row under the lock and can refuse. record runs after the paid flip, in
 	// the same transaction, only when this call made the invoice paid; its
 	// error rolls the payment back. Never for a card settlement.
 	MarkPaidOffline(ctx context.Context, tenantID, id string, paidAt time.Time, check func(tx *sql.Tx, locked domain.Invoice) error, record func(tx *sql.Tx, paid domain.Invoice) error) (domain.Invoice, error)
 	// SettleZeroDue marks paid, under the invoice's row lock, a finalized
-	// invoice whose payment is pending or failed, with nothing due, tax ok
-	// and no charge hold. Anything else is returned unsettled, not as an
-	// error. paid reports whether this call settled it. Service uses it for
-	// a settle that holds no charge claim (SettleZeroDueWithoutClaim).
-	SettleZeroDue(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, bool, error)
+	// invoice whose payment is pending or failed, with exactly nothing due
+	// and tax ok, and returns the paid row. Anything else is refused with an
+	// error that says why (zeroDueRefusal) and writes nothing.
+	SettleZeroDue(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, error)
 	// ChargeHeldTx: the charge hold — none, live or stale (ADR-127). Caller
 	// holds the row lock on tx.
 	ChargeHeldTx(ctx context.Context, tx *sql.Tx, id string) (domain.ChargeHoldState, error)

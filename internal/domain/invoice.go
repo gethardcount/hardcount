@@ -2,6 +2,7 @@ package domain
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -147,6 +148,17 @@ func PaidFromCreditOnlySQL(i string) string {
 // is Collect payment's 409 code, the hosted page's pay_unavailable_reason and
 // the invoice's attention reason.
 const PaidFromCreditCode = "paid_from_credit"
+
+// InvoiceAlreadyPaidCode is the refusal of a payment or a settle on an
+// invoice that is already paid: Collect payment's 409 code, which the
+// collector reads as "another writer paid it first".
+const InvoiceAlreadyPaidCode = "invoice_already_paid"
+
+// ErrCreditNotApplied marks a collect from credit that failed in the credit
+// apply, before the settle. The collector leaves that invoice for its next
+// run, as a failed apply wrote nothing; a failure after it is an error the
+// run counts.
+var ErrCreditNotApplied = errors.New("the customer's credit could not be applied")
 
 // UnpaidTopup reports whether the invoice is a top-up not yet paid: a draft
 // with no number that a payment issues and pays in one transaction. It is the

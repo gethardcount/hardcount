@@ -759,11 +759,11 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if inv.AmountDueCents <= 0 {
-		// Unpaid with nothing due: an earlier credit apply covered the
-		// invoice and the settle after it failed, a lost deadlock included
-		// (ADR-136). Settle it now, so Collect sent again finishes. No card
-		// is needed, so this comes before the charge claim.
-		h.collectNothingDue(w, r, tenantID, id)
+		// Unpaid with nothing due: credit covered the invoice, and its
+		// settle failed (a lost deadlock included, ADR-136) or has not run
+		// yet. Settle it now. No card is needed, so this comes before the
+		// charge claim and takes none: the settle reads no hold.
+		h.collectFromCredit(w, r, tenantID, id, domain.ChargeHold{}, "nothing_due")
 		return
 	}
 
@@ -787,7 +787,7 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 	// on to the card. The kind never changes after the invoice is created, so
 	// the row read above decides it.
 	if inv.PaidFromCreditOnly() {
-		h.collectFromCredit(w, r, tenantID, id, hold)
+		h.collectFromCredit(w, r, tenantID, id, hold, "credit")
 		return
 	}
 	// Read the invoice again under the hold: the charger charges the invoice it
@@ -876,26 +876,35 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 func collectRefusal(inv domain.Invoice) error {
 	switch {
 	case inv.Status == domain.InvoicePaid || inv.PaymentStatus == domain.PaymentSucceeded:
-		return errs.InvalidState("invoice is already paid").WithCode("invoice_already_paid")
+		return errAlreadyPaid
 	case !inv.OpenForPayment():
-		return errs.InvalidState("can only collect payment on a finalized invoice — for a written-off debt, issue a recovery invoice or record an offline payment").WithCode("not_payable")
+		return errNotPayable
 	case inv.PaymentStatus == domain.PaymentUnknown:
 		// Refuse, because the charge may have succeeded and a second one
-		// could charge twice. PaymentBlocksAction gives the code and the
-		// message that send and resend answer too.
-		b := domain.PaymentBlocksAction(inv, domain.ActionCollectPayment)
-		return errs.InvalidState(b.Message).WithCode(b.Code)
+		// could charge twice.
+		return paymentInFlightRefusal(inv)
 	}
 	return nil
 }
 
-// errNoAmountDue is the 409 for an invoice with nothing due that Collect did
-// not mark paid. One of two things happened:
-//
-//   - credit covered the invoice after Collect read it. Collect sent again
-//     marks it paid;
-//   - SettleZeroDueWithoutClaim refused to mark it paid, because a payment is
-//     processing.
+// errAlreadyPaid and errNotPayable are Collect's 409s for a paid invoice and
+// for one no payment may be taken for. The zero-due settle answers them too.
+var (
+	errAlreadyPaid = errs.InvalidState("invoice is already paid").WithCode(domain.InvoiceAlreadyPaidCode)
+	errNotPayable  = errs.InvalidState("can only collect payment on a finalized invoice — for a written-off debt, issue a recovery invoice or record an offline payment").WithCode("not_payable")
+)
+
+// paymentInFlightRefusal is the 409 for a payment whose result is not known
+// yet, with the code and the message that send and resend answer too
+// (PaymentBlocksAction).
+func paymentInFlightRefusal(inv domain.Invoice) error {
+	b := domain.PaymentBlocksAction(inv, domain.ActionCollectPayment)
+	return errs.InvalidState(b.Message).WithCode(b.Code)
+}
+
+// errNoAmountDue is Collect's 409 when its charge claim was refused because
+// credit covered the invoice after Collect read it. Collect sent again marks
+// it paid.
 var errNoAmountDue = errs.InvalidState("invoice has no amount due").WithCode("no_amount_due")
 
 // refusedClaim answers Collect after ClaimChargeForManualCollect gave it no
@@ -952,8 +961,8 @@ func (h *Handler) refusedClaim(w http.ResponseWriter, r *http.Request, tenantID,
 }
 
 // chargeHeld reports whether a charge hold is set on the invoice, live or
-// expired. Collect calls it only after its claim or its settle refused, to
-// choose the code it answers.
+// expired. Collect calls it only after its claim refused, to choose the code
+// it answers.
 func (h *Handler) chargeHeld(ctx context.Context, tenantID, id string) (bool, error) {
 	state, err := h.svc.ChargeHoldState(ctx, tenantID, id)
 	if err != nil {
@@ -975,89 +984,40 @@ func collectUnavailable(err error) error {
 	return errs.Unavailable("collect_unavailable", "the payment could not be started, and no card was charged — retry the request", err)
 }
 
-// collectFromCredit collects a usage invoice under the charge hold the
-// caller claimed: it applies the customer's credit, settles the invoice when
-// nothing is left due, and otherwise answers paid_from_credit. It reloads the
-// amount due after the credit, so it never acts on the amount before it.
-func (h *Handler) collectFromCredit(w http.ResponseWriter, r *http.Request, tenantID, id string, hold domain.ChargeHold) {
-	inv, err := h.svc.ApplyCreditBalance(r.Context(), tenantID, id)
-	if err != nil {
-		// Release the hold and answer 503: no charge was sent. Collect sent
-		// again applies no credit twice, because ApplyCreditBalance re-reads
-		// the amount due under the invoice's row lock.
+// collectFromCredit collects a usage invoice from its customer's credit, or
+// settles an invoice with nothing due, through Service.CollectFromCredit.
+// hold is Collect's charge hold, or domain.ChargeHold{} (no hold) for an
+// invoice with nothing due, which takes no claim. No charge is sent, so a
+// hold is released on every path. paidWith goes on the audit row: "credit",
+// or "nothing_due" when nothing was left to pay when Collect ran
+// (credits_applied_cents shows what covered it).
+//
+// It answers:
+//   - 200, with the audit row, only when this call paid the invoice;
+//   - 409 paid_from_credit when the credit does not cover it;
+//   - the settle's refusal, a 409 that says why;
+//   - 409 concurrent_change when Postgres stopped the credit apply or the
+//     settle (ADR-136): the stopped transaction wrote nothing, credit
+//     applied before it stays applied, and Collect sent again finishes;
+//   - 503 collect_unavailable for any other error: no card was charged.
+func (h *Handler) collectFromCredit(w http.ResponseWriter, r *http.Request, tenantID, id string, hold domain.ChargeHold, paidWith string) {
+	settled, err := h.svc.CollectFromCredit(r.Context(), tenantID, id, h.svc.clock.Now(r.Context()))
+	if hold.Held() {
 		h.releaseCollectHold(r.Context(), tenantID, id, hold)
-		respond.FromError(w, r, collectUnavailable(err), "credit")
-		return
 	}
-	if inv.AmountDueCents <= 0 {
-		// Credits covered it — settle without a card charge, and without ever
-		// asking whether there was a card. No charge was sent, so the hold is
-		// released either way; left set, it would wait for the stale-hold
-		// sweep (ADR-127).
-		settled, serr := h.svc.SettleZeroDue(r.Context(), tenantID, id)
-		h.releaseCollectHold(r.Context(), tenantID, id, hold)
-		if serr != nil {
-			// A settle that lost a deadlock or a lock wait may be sent again:
-			// no charge was sent, and the credit applied above stays applied.
-			// The resend finds nothing due, so it applies no credit and
-			// settles the invoice from the credit already applied
-			// (collectNothingDue, ADR-136). Only this branch: a deadlock or
-			// lock wait after a card charge keeps its stored 500.
-			respond.FromError(w, r, collectUnavailable(respond.ConcurrentChangeAsConflict(r, serr)), "invoice")
-			return
-		}
-		// SettleZeroDue can return the invoice unsettled (not finalized, or
-		// no longer pending); only a settle this call made is audited.
-		if settled.Status == domain.InvoicePaid {
-			h.auditNoChargeCollect(r.Context(), tenantID, settled, "credit")
-		}
-		respond.JSON(w, r, http.StatusOK, settled)
-		return
-	}
-
-	// No card is charged for a usage invoice. The credit applied above stays
-	// applied, and the rest is taken from the customer's next credit
-	// purchase. Nothing was sent to Stripe, so the hold is released.
-	h.releaseCollectHold(r.Context(), tenantID, id, hold)
-	respond.ConflictCoded(w, r, "", domain.PaidFromCreditCode,
-		"this invoice is paid from the customer's prepaid credit, and no card is charged for it. Their credit does not cover it yet: the rest is taken from their next credit purchase")
-}
-
-// collectNothingDue is Collect on a finalized, unpaid invoice with nothing
-// due. A credit-covered settle that failed after its credit was applied
-// leaves one. No charge is sent, so it takes no charge claim: the settle
-// re-reads the invoice under its row lock and refuses while a charge hold is
-// set. The audit row is written only when this call settled the invoice; a
-// writer that settled it first owns it.
-func (h *Handler) collectNothingDue(w http.ResponseWriter, r *http.Request, tenantID, id string) {
-	settled, paid, err := h.svc.SettleZeroDueWithoutClaim(r.Context(), tenantID, id)
-	if err != nil {
-		// Nothing commits before this settle, so one that lost a deadlock or
-		// a lock wait may be sent again (ADR-136).
+	switch {
+	case err != nil:
 		respond.FromError(w, r, collectUnavailable(respond.ConcurrentChangeAsConflict(r, err)), "invoice")
-		return
+	case settled.Status != domain.InvoicePaid:
+		// No card is charged for a usage invoice. The credit applied stays
+		// applied, and the rest is taken from the customer's next credit
+		// purchase.
+		respond.ConflictCoded(w, r, "", domain.PaidFromCreditCode,
+			"this invoice is paid from the customer's prepaid credit, and no card is charged for it. Their credit does not cover it yet: the rest is taken from their next credit purchase")
+	default:
+		h.auditNoChargeCollect(r.Context(), tenantID, settled, paidWith)
+		respond.JSON(w, r, http.StatusOK, settled)
 	}
-	if !paid {
-		if err := collectRefusal(settled); err != nil {
-			respond.FromError(w, r, err, "invoice")
-			return
-		}
-		held, err := h.chargeHeld(r.Context(), tenantID, id)
-		if err != nil {
-			respond.FromError(w, r, err, "invoice")
-			return
-		}
-		if held {
-			respond.ConflictCoded(w, r, "", "payment_in_flight", domain.ChargeHoldRefusalMessage)
-			return
-		}
-		respond.FromError(w, r, errNoAmountDue, "invoice")
-		return
-	}
-	// "nothing_due": nothing was left to pay when Collect ran, so Collect
-	// applied no credit itself. credits_applied_cents shows what covered it.
-	h.auditNoChargeCollect(r.Context(), tenantID, settled, "nothing_due")
-	respond.JSON(w, r, http.StatusOK, settled)
 }
 
 // auditNoChargeCollect writes the collect row for an invoice Collect settled

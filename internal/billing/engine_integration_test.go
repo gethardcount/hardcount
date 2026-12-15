@@ -20,6 +20,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/subscription/subscriptiontest"
+	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/usage"
 )
@@ -111,8 +112,16 @@ func (a *invoiceStoreAdapter) GetInvoice(ctx context.Context, tenantID, id strin
 	return a.store.Get(ctx, tenantID, id)
 }
 
-func (a *invoiceStoreAdapter) MarkPaid(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, error) {
-	return a.store.MarkPaid(ctx, tenantID, id, paidAt)
+func (a *invoiceStoreAdapter) SettleZeroDue(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, error) {
+	return a.store.SettleZeroDue(ctx, tenantID, id, paidAt)
+}
+
+// creditCollector is the invoice service over store that collects from
+// credits, as wire.go hands it to the engine.
+func creditCollector(db *postgres.DB, store *invoice.PostgresStore, credits invoice.CreditApplier) *invoice.Service {
+	svc := invoice.NewService(store, nil, tenant.NewSettingsStore(db))
+	svc.SetCreditApplier(credits)
+	return svc
 }
 
 func (a *invoiceStoreAdapter) CreateInvoiceWithLineItemsTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error) {

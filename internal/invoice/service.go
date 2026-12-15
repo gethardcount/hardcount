@@ -956,76 +956,43 @@ type CreditApplier interface {
 	ApplyToInvoiceAt(ctx context.Context, tenantID, customerID, invoiceID string, amountCents int64, at time.Time, invoiceNumber ...string) (int64, error)
 }
 
-// SetCreditApplier wires the credit-balance drain that Collect uses on a
-// usage invoice (ADR-088).
+// SetCreditApplier wires the credit-balance drain that CollectFromCredit
+// uses on a usage invoice (ADR-088).
 func (s *Service) SetCreditApplier(c CreditApplier) {
 	s.creditApplier = c
 }
 
-// ApplyCreditBalance drains the customer's credit balance against a
-// FINALIZED usage invoice and returns the refreshed row (ADR-088). The store
-// refuses any other kind of invoice. The ledger entry is at the instant
-// bound on ctx.
-// No-op (invoice returned unchanged) when no applier is wired, nothing is
-// due, or the invoice isn't finalized — a draft's credits wait for
-// finalize. An apply error is returned to the caller; the invoice stays
-// queued, and the sweep applies the credit again.
-func (s *Service) ApplyCreditBalance(ctx context.Context, tenantID, id string) (domain.Invoice, error) {
+// CollectFromCredit collects a usage invoice from its customer's credit at
+// at, or settles any invoice with nothing due. When money is due, it applies
+// the credit (the credit store applies it only to a finalized usage invoice)
+// and reads the invoice again. If nothing is due after that, it marks the
+// invoice paid through the store's SettleZeroDue. It returns:
+//   - the paid row, when this call paid it;
+//   - the row, when money is still due;
+//   - the credit apply's error, marked domain.ErrCreditNotApplied;
+//   - the settle's refusal (zeroDueRefusal), or any other error.
+//
+// Errors keep their cause, so a caller can tell a lost deadlock (ADR-136)
+// from a refusal.
+//
+// The caller may hold the charge claim or not: the settle reads no hold.
+func (s *Service) CollectFromCredit(ctx context.Context, tenantID, id string, at time.Time) (domain.Invoice, error) {
 	inv, err := s.store.Get(ctx, tenantID, id)
 	if err != nil {
 		return domain.Invoice{}, err
 	}
-	// finalized only (ADR-113 — the uncollectible admission served the
-	// deleted charge-in-place recovery; leaving it would carry a claim-to-
-	// charge race through the credit step instead of stopping it here).
-	if s.creditApplier == nil || inv.AmountDueCents <= 0 ||
-		inv.Status != domain.InvoiceFinalized {
+	if inv.AmountDueCents > 0 && s.creditApplier != nil {
+		if _, err := s.creditApplier.ApplyToInvoiceAt(ctx, tenantID, inv.CustomerID, inv.ID, inv.AmountDueCents, at, inv.InvoiceNumber); err != nil {
+			return domain.Invoice{}, fmt.Errorf("%w: %w", domain.ErrCreditNotApplied, err)
+		}
+		if inv, err = s.store.Get(ctx, tenantID, id); err != nil {
+			return domain.Invoice{}, err
+		}
+	}
+	if inv.AmountDueCents > 0 {
 		return inv, nil
 	}
-	if _, err := s.creditApplier.ApplyToInvoiceAt(ctx, tenantID, inv.CustomerID, inv.ID, inv.AmountDueCents, s.clock.Now(ctx), inv.InvoiceNumber); err != nil {
-		return inv, err
-	}
-	return s.store.Get(ctx, tenantID, id)
-}
-
-// SettleZeroDue marks a finalized invoice with nothing left to pay as PAID —
-// the ADR-066 terminal for zero-due invoices (Stripe parity: zero-amount
-// invoices auto-mark paid with no payment attempt).
-//
-// The operator's Collect calls it inside its charge claim when credit leaves
-// nothing due (Handler.collectFromCredit). The engine's collector has its
-// own, Engine.settleZeroDue. It re-reads the invoice and settles only a
-// finalized, zero-due invoice whose payment is pending or failed; MarkPaid
-// also refuses a draft and tax that is not ok. paid_at is the instant bound
-// on ctx.
-func (s *Service) SettleZeroDue(ctx context.Context, tenantID, id string) (domain.Invoice, error) {
-	inv, err := s.store.Get(ctx, tenantID, id)
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	// finalized only (ADR-113 reverted the brief uncollectible admission —
-	// nothing initiates collection against a written-off invoice, so nothing
-	// credit-settles one either). payment_status admits 'failed' as well as
-	// 'pending' so an operator retry of a declined charge that is now fully
-	// credit-covered still settles.
-	if inv.Status != domain.InvoiceFinalized ||
-		inv.AmountDueCents > 0 ||
-		(inv.PaymentStatus != domain.PaymentPending && inv.PaymentStatus != domain.PaymentFailed) {
-		return inv, nil // nothing to settle — not an error, the caller keeps the invoice as-is
-	}
-	return s.store.MarkPaid(ctx, tenantID, id, s.clock.Now(ctx))
-}
-
-// SettleZeroDueWithoutClaim is SettleZeroDue for a caller that holds no
-// charge claim: Collect on an invoice that an earlier credit apply left open
-// with nothing due (ADR-136). SettleZeroDue calls MarkPaid, which checks
-// neither the amount due nor the charge hold under its lock; that is safe
-// only inside the caller's own claim. This settle re-reads both under the
-// row lock and refuses while any hold is set, because that charge may have
-// taken the money. paid reports whether this call settled the invoice, so
-// the caller fires its effects once.
-func (s *Service) SettleZeroDueWithoutClaim(ctx context.Context, tenantID, id string) (domain.Invoice, bool, error) {
-	return s.store.SettleZeroDue(ctx, tenantID, id, s.clock.Now(ctx))
+	return s.store.SettleZeroDue(ctx, tenantID, id, at)
 }
 
 // ClaimChargeForManualCollect takes the per-invoice charge hold for the

@@ -112,7 +112,7 @@ func newOneTxRig(t *testing.T, name string) *oneTxRig {
 	engine := billing.NewEngine(
 		&subStoreAdapter{subs}, &usageStoreAdapter{usage.NewPostgresStore(db)},
 		&pricingStoreAdapter{store: pricing.NewPostgresStore(db)}, invs,
-		credit.NewService(credit.NewPostgresStore(db)), settings, testPaymentSetupsNoPM{}, testChargerSentinel{},
+		creditCollector(db, store, credit.NewService(credit.NewPostgresStore(db))), settings, testPaymentSetupsNoPM{}, testChargerSentinel{},
 		clock.Real(), customers,
 	)
 	engine.SetTaxProviderResolver(fixedTaxResolver{ht})

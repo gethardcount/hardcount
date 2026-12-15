@@ -149,3 +149,53 @@ func TestCollect_CreditsCoverIt_SettledAndHoldReleased(t *testing.T) {
 		t.Error("the charge hold is still set after a settle that sent no charge")
 	}
 }
+
+// paidByAnotherAfterCredit is the credit drain covering the invoice, after
+// which another writer pays it, before Collect's settle.
+type paidByAnotherAfterCredit struct {
+	creditsCoverAll
+	store *invoice.PostgresStore
+}
+
+func (c paidByAnotherAfterCredit) ApplyToInvoiceAt(ctx context.Context, tenantID, customerID, invoiceID string, amountCents int64, at time.Time, number ...string) (int64, error) {
+	n, err := c.creditsCoverAll.ApplyToInvoiceAt(ctx, tenantID, customerID, invoiceID, amountCents, at, number...)
+	if err != nil {
+		return 0, err
+	}
+	_, err = c.store.MarkPaidOffline(ctx, tenantID, invoiceID, at, nil, nil)
+	return n, err
+}
+
+// auditActions records the action of each audit row written.
+type auditActions struct{ actions []string }
+
+func (a *auditActions) Log(_ context.Context, _, action, _, _, _ string, _ map[string]any) error {
+	a.actions = append(a.actions, action)
+	return nil
+}
+
+// Credit covers the usage invoice, and another writer pays it before
+// Collect's settle. Collect answers that it is already paid and writes no
+// collect audit row: the writer that paid it owns the row.
+func TestCollect_CreditsCoverIt_PaidByAnother_NoAuditRow(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	ctx := postgres.WithLivemode(context.Background(), false)
+	tenantID := testutil.CreateTestTenant(t, db, "Collect Credit Paid By Another")
+	store := invoice.NewPostgresStore(db)
+	inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-COLLECT-CREDIT-OTHER")
+	markUsageInvoice(t, db, ctx, tenantID, inv.ID)
+
+	svc := invoice.NewService(store, nil, tenant.NewSettingsStore(db))
+	svc.SetCreditApplier(paidByAnotherAfterCredit{creditsCoverAll: creditsCoverAll{db: db}, store: store})
+	h := invoice.NewHandler(svc, nil, nil, invoice.HandlerDeps{Charger: &collectCharger{}, PaymentSetups: readyPaymentSetup{}})
+	aud := &auditActions{}
+	h.SetAuditLogger(aud)
+
+	rr := postCollect(t, h, tenantID, inv.ID)
+	if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "invoice_already_paid") {
+		t.Fatalf("collect: %d %s, want 409 invoice_already_paid", rr.Code, rr.Body.String())
+	}
+	if len(aud.actions) != 0 {
+		t.Fatalf("audit rows %v, want none", aud.actions)
+	}
+}

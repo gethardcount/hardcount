@@ -70,6 +70,11 @@ func (f *anchorCreditApplier) ApplyToInvoiceAt(_ context.Context, _, _, _ string
 	return 0, nil
 }
 
+// CollectFromCredit runs collectorOver with f as its credit applier.
+func (f *anchorCreditApplier) CollectFromCredit(ctx context.Context, tenantID, id string, at time.Time) (domain.Invoice, error) {
+	return collectorOver{inv: f.inv, credits: f}.CollectFromCredit(ctx, tenantID, id, at)
+}
+
 // TestCollectInvoice pins the finalize-time nudge: it runs the sweep's own
 // collector on one invoice, so every arm below is the sweep's behavior, and a
 // failure leaves the invoice queued for the sweep rather than lost.
@@ -258,6 +263,44 @@ func TestCollect_Credits(t *testing.T) {
 		}
 		if len(notifier.sent) != 0 {
 			t.Errorf("no email on a settled invoice, got %d", len(notifier.sent))
+		}
+	})
+
+	// The only refusal of the settle that is not an error: another writer
+	// paid the invoice first, and owns its effects.
+	t.Run("a usage invoice another writer pays under the collect → not collected, no error, no email", func(t *testing.T) {
+		e, invoices, notifier, inv := usageCollectFixture()
+		e.paymentSetups = &fakePaymentSetups{ready: true, stripeCustomerID: "cus_stripe"}
+		charger := &recordingCharger{}
+		e.charger = charger
+		applier := &fakeCreditApplier{inv: invoices, applyCents: 5000, paidByAnother: true}
+		e.credits = applier
+
+		settled, errs := collectEach(e, ctx, []domain.Invoice{inv}, nil)
+		if settled != 0 || len(errs) != 0 {
+			t.Fatalf("settled %d, errors %v; want 0 and none", settled, errs)
+		}
+		if applier.calls != 1 || len(charger.got) != 0 || len(notifier.sent) != 0 {
+			t.Errorf("credit draws %d, charges %d, emails %d; want 1, 0, 0", applier.calls, len(charger.got), len(notifier.sent))
+		}
+	})
+
+	// A failure after the credit apply, here the settle's, is not a failed
+	// apply: the run counts it, and the hold is released.
+	t.Run("a usage invoice credit covers, the settle fails → the run counts the error, released", func(t *testing.T) {
+		e, invoices, _, inv := usageCollectFixture()
+		e.paymentSetups = &fakePaymentSetups{ready: true, stripeCustomerID: "cus_stripe"}
+		blip := errors.New("outbox blip")
+		invoices.settleErr = blip
+		invoices.claimState = map[string]domain.ChargeClaimState{inv.ID: domain.ChargeClaimable} // a later run could take it
+		e.credits = &fakeCreditApplier{inv: invoices, applyCents: 5000}
+
+		settled, errs := collectEach(e, ctx, []domain.Invoice{inv}, nil)
+		if settled != 0 || len(errs) != 1 || !errors.Is(errs[0], blip) || errors.Is(errs[0], domain.ErrLeftForNextRun) {
+			t.Fatalf("settled %d, errors %v; want 0 and the settle's error, not left for the next run", settled, errs)
+		}
+		if invoices.holdSet(inv.ID) {
+			t.Fatal("the hold is still set after a failed settle that sent no charge")
 		}
 	})
 

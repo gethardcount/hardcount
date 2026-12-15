@@ -1,7 +1,7 @@
 # ADR-136: A deadlock loser answers 409 at its handler; no in-process retry
 
 **Date:** 2026-11-09
-**Status:** Accepted (amended 2026-11-10: a lock wait that Postgres ended answers the same `409`, and six more routes answer it; [amendment](#amendment-2026-11-10-a-lock-wait-postgres-ended-answers-the-same-409-on-six-more-routes); manual invoice create converts too, [amendment](#amendment-2026-11-10-later-manual-invoice-create-converts); amended 2026-11-29: the add and remove item routes are removed, [amendment](#amendment-2026-11-29-the-add-and-remove-item-routes-are-removed); amended 2026-11-29 (later): a cancel no longer answers `invoice_changed`, [amendment](#amendment-2026-11-29-later-a-cancel-no-longer-answers-invoice_changed); amended 2026-11-30: no closer reads a threshold invoice, and the billing-thresholds route is removed, [amendment](#amendment-2026-11-30-no-threshold-invoice-read-and-no-billing-thresholds-route); amended 2026-11-30 (later): the plan change routes replace the item route, [amendment](#amendment-2026-11-30-the-plan-change-routes-replace-the-item-route); amended 2026-12-06: the plan change routes are removed, see the [amendment](#amendment-2026-12-06-the-plan-change-routes-are-removed); amended 2026-12-06 (later): the scheduled cancel routes are removed, see the [amendment](#amendment-2026-12-06-later-the-scheduled-cancel-routes-are-removed); amended 2026-12-07: credit note issue is removed, see the [amendment](#amendment-2026-12-07-credit-note-issue-is-removed); amended 2026-12-08: customer create, plan update and recipe install convert, see the [amendment](#amendment-2026-12-08-customer-create-plan-update-and-recipe-install-convert); amended 2026-12-08 (later): the customer plan routes convert, and an archive ends the plan, see the [amendment](#amendment-2026-12-08-later-the-customer-plan-routes-convert-and-an-archive-ends-the-plan); amended 2026-12-08 (later): another plan from a price list converts, see the [amendment](#amendment-2026-12-08-later-another-plan-from-a-price-list-converts))
+**Status:** Accepted (amended 2026-11-10: a lock wait that Postgres ended answers the same `409`, and six more routes answer it; [amendment](#amendment-2026-11-10-a-lock-wait-postgres-ended-answers-the-same-409-on-six-more-routes); manual invoice create converts too, [amendment](#amendment-2026-11-10-later-manual-invoice-create-converts); amended 2026-11-29: the add and remove item routes are removed, [amendment](#amendment-2026-11-29-the-add-and-remove-item-routes-are-removed); amended 2026-11-29 (later): a cancel no longer answers `invoice_changed`, [amendment](#amendment-2026-11-29-later-a-cancel-no-longer-answers-invoice_changed); amended 2026-11-30: no closer reads a threshold invoice, and the billing-thresholds route is removed, [amendment](#amendment-2026-11-30-no-threshold-invoice-read-and-no-billing-thresholds-route); amended 2026-11-30 (later): the plan change routes replace the item route, [amendment](#amendment-2026-11-30-the-plan-change-routes-replace-the-item-route); amended 2026-12-06: the plan change routes are removed, see the [amendment](#amendment-2026-12-06-the-plan-change-routes-are-removed); amended 2026-12-06 (later): the scheduled cancel routes are removed, see the [amendment](#amendment-2026-12-06-later-the-scheduled-cancel-routes-are-removed); amended 2026-12-07: credit note issue is removed, see the [amendment](#amendment-2026-12-07-credit-note-issue-is-removed); amended 2026-12-08: customer create, plan update and recipe install convert, see the [amendment](#amendment-2026-12-08-customer-create-plan-update-and-recipe-install-convert); amended 2026-12-08 (later): the customer plan routes convert, and an archive ends the plan, see the [amendment](#amendment-2026-12-08-later-the-customer-plan-routes-convert-and-an-archive-ends-the-plan); amended 2026-12-08 (later): another plan from a price list converts, see the [amendment](#amendment-2026-12-08-later-another-plan-from-a-price-list-converts); amended 2026-12-15: Collect and the collector settle with no card through one call, which reads no charge hold, see the [amendment](#amendment-2026-12-15-one-settle-with-no-card-and-it-reads-no-charge-hold))
 
 ## Summary
 
@@ -272,3 +272,58 @@ wait.
 install does, so it calls `respond.ConcurrentChangeAsConflict` too. The
 plan, its prices and record, the costs and its audit rows are one
 transaction, so nothing is saved and sending it again is safe.
+
+## Amendment 2026-12-15: one settle with no card, and it reads no charge hold
+
+Decision 4 changes. Collect's two settles with no card, and the billing
+engine's collector for a usage invoice, now make one call:
+`invoice.Service.CollectFromCredit`. When something is due, it applies the
+customer's credit, then reads the invoice again. When nothing is due, it marks
+the invoice paid through the store's `SettleZeroDue`. The collector's settle
+of any other invoice with nothing due (an operator's invoice made at $0) calls
+the store's `SettleZeroDue` too, where it called `MarkPaid`.
+`Service.SettleZeroDue`, `Service.SettleZeroDueWithoutClaim`,
+`Service.ApplyCreditBalance` and the store's `MarkPaid` are gone.
+
+**The settle reads no charge hold.** It settles only a finalized invoice whose
+payment is pending or failed, with exactly nothing due and tax ok. It reads no
+charge hold, because no charge can take money for an invoice with nothing due.
+A card charge needs something due, and sets the invoice's payment status to
+`unknown` before it asks Stripe for the money. A hosted payment page needs
+something due too, and nothing lowers what is due on an invoice that can have
+one: only credit does, and only on a usage invoice, which gets no page. The
+paid write clears any hold. Decision 4's reason for reading
+it ("that charge may have taken the money") does not hold at nothing due:
+under [ADR-137](137-charge-stamps-invoice-before-confirming.md) a charge marks
+the invoice `unknown` first.
+
+So Collect on an invoice with nothing due marks it paid at once, where it
+answered `409` `payment_in_flight` while the collector held the invoice or
+an ended hold waited for the stale-hold sweep. When Collect settles it before
+the collector does, the invoice is paid at Collect's time, not the
+collector's. On an invoice with nothing due, Collect answers
+`payment_in_flight` only for a payment `unknown` or `processing`.
+
+**A refused settle says why**, under the invoice's row lock, with Collect's
+existing codes:
+
+| The invoice | Error | Collect answers | The collector |
+|---|---|---|---|
+| Paid | `invoice_already_paid` | `409` `invoice_already_paid` | Not collected; logs at INFO. No email |
+| Not finalized (a draft, an unpaid top-up included, or voided) | `not_payable` | `409` `not_payable` | An error the run counts |
+| Payment `unknown` or `processing` | `payment_in_flight` | `409` `payment_in_flight` | An error the run counts |
+| Something due, or tax not ok | `invalid_state` | `409` `invalid_state` | An error the run counts |
+
+A failed credit apply wrote nothing, and the collector leaves that invoice for
+its next run, as before. `CollectFromCredit` marks the apply's error
+`domain.ErrCreditNotApplied` so the collector can tell it from the settle's.
+
+Collect writes its audit row only when this call paid the invoice. Before, its
+credit branch answered `200` with the unpaid row when the settle refused, and
+wrote a "collect" audit row when another writer had paid first.
+
+**Table 2's Collect row.** A deadlock or a lock wait in the credit apply now
+answers `409` `concurrent_change` as one in the settle does; it answered
+`503` `collect_unavailable`. Sending it again is safe: the apply's transaction
+rolled back, and an apply takes at most what is due.
+

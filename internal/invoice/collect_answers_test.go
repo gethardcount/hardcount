@@ -25,7 +25,7 @@ var readyCard = domain.CustomerPaymentSetup{
 type answersStore struct {
 	*memStore
 	getErr, claimErr error
-	settleErr        error // fails both zero-due settles
+	settleErr        error // fails the zero-due settle
 	holdErr          error // fails the hold read after a refused claim
 	reGet            error // fails every invoice read after the claim
 	refuseClaim      bool
@@ -71,16 +71,9 @@ func (s *answersStore) ClaimChargeForManualCollect(ctx context.Context, tenantID
 	return s.memStore.ClaimChargeForManualCollect(ctx, tenantID, id)
 }
 
-func (s *answersStore) MarkPaid(ctx context.Context, tenantID, id string, at time.Time) (domain.Invoice, error) {
+func (s *answersStore) SettleZeroDue(ctx context.Context, tenantID, id string, at time.Time) (domain.Invoice, error) {
 	if s.settleErr != nil {
 		return domain.Invoice{}, s.settleErr
-	}
-	return s.memStore.MarkPaid(ctx, tenantID, id, at)
-}
-
-func (s *answersStore) SettleZeroDue(ctx context.Context, tenantID, id string, at time.Time) (domain.Invoice, bool, error) {
-	if s.settleErr != nil {
-		return domain.Invoice{}, false, s.settleErr
 	}
 	s.anotherWriter(tenantID, id)
 	return s.memStore.SettleZeroDue(ctx, tenantID, id, at)
@@ -171,7 +164,7 @@ func TestCollect_EachRefusalHasItsOwnCode(t *testing.T) {
 		{name: "claim refused, now unknown", inv: openInvoice(), refuse: true, changedTo: &unknown, wantCode: "payment_in_flight"},
 		{name: "claim refused, now nothing due", inv: openInvoice(), refuse: true, changedTo: &nothingDue, wantCode: "no_amount_due"},
 		{name: "nothing due, voided before the settle", inv: nothingDue, changedTo: &voided, wantCode: "not_payable"},
-		{name: "nothing due, the settle refuses", inv: with(func(i *domain.Invoice) { i.AmountDueCents, i.PaymentStatus = 0, domain.PaymentProcessing }), wantCode: "no_amount_due"},
+		{name: "nothing due, payment processing", inv: with(func(i *domain.Invoice) { i.AmountDueCents, i.PaymentStatus = 0, domain.PaymentProcessing }), wantCode: "payment_in_flight"},
 		{name: "a top-up past its pay window, which the claim refuses", inv: tooOld, refuse: true, wantCode: domain.TopupTooOldCode},
 		{name: "a top-up past its pay window, paid on its page meanwhile", inv: tooOld, refuse: true, pageLive: true, wantCode: "payment_in_progress"},
 	} {
@@ -236,7 +229,6 @@ func TestCollect_FaultBeforeStripeIs503(t *testing.T) {
 		{name: "the payment setup read", setupErr: fault, wantStatus: 503, wantReleased: 1},
 		{name: "the refused-card read", refusalErr: fault, wantStatus: 503, wantReleased: 1},
 		{name: "the settle with nothing due", nothingDue: true, store: answersStore{settleErr: fault}, wantStatus: 503},
-		{name: "the hold read after a refused settle", nothingDue: true, processing: true, store: answersStore{holdErr: fault}, wantStatus: 503},
 		{name: "the settle of an invoice credit covered", usage: true, covered: true, store: answersStore{settleErr: fault}, wantStatus: 503, wantReleased: 1},
 		{name: "a charge not sent", chargeErr: domain.ErrChargeNotSent, wantStatus: 503},
 		{name: "a missing invoice", store: answersStore{getErr: errs.ErrNotFound}, wantStatus: 404},
@@ -284,5 +276,32 @@ func TestCollect_FaultBeforeStripeIs503(t *testing.T) {
 				t.Errorf("%d holds released, want %d", store.released, tc.wantReleased)
 			}
 		})
+	}
+}
+
+// CollectFromCredit marks a failed credit apply domain.ErrCreditNotApplied,
+// and a failed settle not: the collector leaves the first for its next run
+// and counts the second.
+func TestCollectFromCredit_MarksOnlyTheApplyError(t *testing.T) {
+	fault := errors.New("db blip")
+	collect := func(t *testing.T, settleErr error, credit func(*memStore) CreditApplier) error {
+		t.Helper()
+		mem := newMemStore()
+		seed := openInvoice()
+		seed.BillingReason = domain.BillingReasonSubscriptionCycle
+		inv, err := mem.Create(context.Background(), "t1", seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc := NewService(&answersStore{memStore: mem, settleErr: settleErr}, nil, newMemNumberer())
+		svc.SetCreditApplier(credit(mem))
+		_, err = svc.CollectFromCredit(context.Background(), "t1", inv.ID, time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
+		return err
+	}
+	if err := collect(t, nil, func(*memStore) CreditApplier { return failingCredit{fault} }); !errors.Is(err, domain.ErrCreditNotApplied) || !errors.Is(err, fault) {
+		t.Errorf("the apply failed: %v; want it marked ErrCreditNotApplied, with its cause", err)
+	}
+	if err := collect(t, fault, func(m *memStore) CreditApplier { return coveringCredit{m} }); !errors.Is(err, fault) || errors.Is(err, domain.ErrCreditNotApplied) {
+		t.Errorf("the settle failed: %v; want its error, not marked ErrCreditNotApplied", err)
 	}
 }

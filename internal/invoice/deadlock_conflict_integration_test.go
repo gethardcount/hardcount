@@ -36,11 +36,11 @@ import (
 // flip fail with SQLSTATE 40P01, the error Postgres gives the transaction it
 // stops to break a deadlock.
 //
-// Mutation-verify: drop respond.ConcurrentChangeAsConflict from recordOfflinePayment
-// (record_payment), from collectPayment's credit-covered branch
-// (collect_zero_due) or from its settle of an invoice open with nothing due
-// (collect_open_at_zero): the first answer is a 500, and the same key replays
-// it. Send collectPayment's nothing-due branch back to a refusal: the resend in
+// Mutation-verify: drop respond.ConcurrentChangeAsConflict from
+// recordOfflinePayment (record_payment): the first answer is a 500, and the
+// same key replays it. Drop it from Handler.collectFromCredit (the collect_
+// subtests): the first answer is a 503 collect_unavailable. Send
+// collectPayment's nothing-due branch back to a refusal: the resend in
 // collect_zero_due is refused and the invoice stays open.
 
 // errPaidFlipDeadlock is the error Postgres gives the paid flip it stops to
@@ -50,11 +50,10 @@ func errPaidFlipDeadlock() error {
 }
 
 // deadlockOnceInvoices is the real store, except that the first offline paid
-// flip, the first MarkPaid or the first SettleZeroDue, whichever is armed,
-// loses a deadlock.
+// flip or the first SettleZeroDue, whichever is armed, loses a deadlock.
 type deadlockOnceInvoices struct {
 	*invoice.PostgresStore
-	offline, markPaid, settleZeroDue atomic.Bool
+	offline, settleZeroDue atomic.Bool
 }
 
 // MarkPaidOffline runs the real transaction. When armed, it fails under the
@@ -66,18 +65,25 @@ func (s *deadlockOnceInvoices) MarkPaidOffline(ctx context.Context, tenantID, id
 	return s.PostgresStore.MarkPaidOffline(ctx, tenantID, id, paidAt, check, record)
 }
 
-func (s *deadlockOnceInvoices) MarkPaid(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, error) {
-	if s.markPaid.CompareAndSwap(true, false) {
+func (s *deadlockOnceInvoices) SettleZeroDue(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, error) {
+	if s.settleZeroDue.CompareAndSwap(true, false) {
 		return domain.Invoice{}, errPaidFlipDeadlock()
 	}
-	return s.PostgresStore.MarkPaid(ctx, tenantID, id, paidAt)
+	return s.PostgresStore.SettleZeroDue(ctx, tenantID, id, paidAt)
 }
 
-func (s *deadlockOnceInvoices) SettleZeroDue(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, bool, error) {
-	if s.settleZeroDue.CompareAndSwap(true, false) {
-		return domain.Invoice{}, false, errPaidFlipDeadlock()
+// deadlockOnceCredits is the real credit ledger, except that the first
+// apply, when armed, loses a deadlock before it writes anything.
+type deadlockOnceCredits struct {
+	invoice.CreditApplier
+	armed atomic.Bool
+}
+
+func (c *deadlockOnceCredits) ApplyToInvoiceAt(ctx context.Context, tenantID, customerID, invoiceID string, amountCents int64, at time.Time, invoiceNumber ...string) (int64, error) {
+	if c.armed.CompareAndSwap(true, false) {
+		return 0, fmt.Errorf("apply credit: %w", &pgconn.PgError{Severity: "ERROR", Code: "40P01", Message: "deadlock detected"})
 	}
-	return s.PostgresStore.SettleZeroDue(ctx, tenantID, id, paidAt)
+	return c.CreditApplier.ApplyToInvoiceAt(ctx, tenantID, customerID, invoiceID, amountCents, at, invoiceNumber...)
 }
 
 type deadlockInvoiceRig struct {
@@ -86,6 +92,7 @@ type deadlockInvoiceRig struct {
 	ctx      context.Context
 	tenantID string
 	store    *deadlockOnceInvoices
+	credits  *deadlockOnceCredits
 	inv      domain.Invoice
 	srv      http.Handler
 }
@@ -104,10 +111,11 @@ func newDeadlockInvoiceRig(t *testing.T, db *postgres.DB, name string) *deadlock
 	pg.SetOutboxEnqueuer(webhook.NewOutboxStore(db))
 	store := &deadlockOnceInvoices{PostgresStore: pg}
 	svc := invoice.NewService(store, nil, tenant.NewSettingsStore(db))
-	svc.SetCreditApplier(credit.NewService(credit.NewPostgresStore(db)))
+	credits := &deadlockOnceCredits{CreditApplier: credit.NewService(credit.NewPostgresStore(db))}
+	svc.SetCreditApplier(credits)
 	h := invoice.NewHandler(svc, nil, nil, invoice.HandlerDeps{Charger: &collectCharger{}, PaymentSetups: readyPaymentSetup{}})
 	return &deadlockInvoiceRig{
-		t: t, db: db, ctx: ctx, tenantID: tenantID, store: store, inv: inv,
+		t: t, db: db, ctx: ctx, tenantID: tenantID, store: store, credits: credits, inv: inv,
 		srv: requesttest.Root(middleware.Idempotency(db, nil)(h.Routes())),
 	}
 }
@@ -210,7 +218,7 @@ func TestDeadlockLoss_AnswersConflict_NotStored(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("grant credit: %v", err)
 		}
-		r.store.markPaid.Store(true)
+		r.store.settleZeroDue.Store(true)
 
 		wantInvoiceConcurrentChange(t, r.post("collect", "idem-deadlock-collect", ""))
 		got := r.invoice()
@@ -245,6 +253,35 @@ func TestDeadlockLoss_AnswersConflict_NotStored(t *testing.T) {
 		}
 		if n := r.events(domain.EventInvoicePaid); n != 1 {
 			t.Fatalf("%d invoice.paid rows after the resend, want 1", n)
+		}
+	})
+
+	t.Run("collect_credit_apply", func(t *testing.T) {
+		// The credit apply itself loses the deadlock: its transaction wrote
+		// nothing. Sent again, Collect applies the credit and settles.
+		r := newDeadlockInvoiceRig(t, db, "Deadlock Collect Credit Apply")
+		markUsageInvoice(t, db, r.ctx, r.tenantID, r.inv.ID)
+		if _, err := credit.NewService(credit.NewPostgresStore(db)).Grant(r.ctx, r.tenantID, credit.GrantInput{
+			CustomerID: r.inv.CustomerID, Currency: "USD", AmountCents: 5000, Description: "covers the invoice",
+		}); err != nil {
+			t.Fatalf("grant credit: %v", err)
+		}
+		r.credits.armed.Store(true)
+
+		wantInvoiceConcurrentChange(t, r.post("collect", "idem-deadlock-credit-apply", ""))
+		if got := r.invoice(); got.Status != domain.InvoiceFinalized || got.AmountDueCents != 5000 || r.usageEntries() != 0 {
+			t.Fatalf("after the lost apply: %s with %dc due, %d credit usage entries; want finalized, 5000c due, none",
+				got.Status, got.AmountDueCents, r.usageEntries())
+		}
+
+		rr := r.post("collect", "idem-deadlock-credit-apply", "")
+		if rr.Code != http.StatusOK || rr.Header().Get("Idempotent-Replayed") != "" {
+			t.Fatalf("resend with the same key: %d (replayed=%q) %s, want 200 from the handler",
+				rr.Code, rr.Header().Get("Idempotent-Replayed"), rr.Body.String())
+		}
+		if got := r.invoice(); got.Status != domain.InvoicePaid || got.CreditsAppliedCents != 5000 || r.usageEntries() != 1 {
+			t.Fatalf("after the resend: %s, %dc credit applied, %d usage entries; want paid, 5000c, 1",
+				got.Status, got.CreditsAppliedCents, r.usageEntries())
 		}
 	})
 

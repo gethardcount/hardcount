@@ -3,6 +3,7 @@ package invoice_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -13,14 +14,14 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// TestManualFinalize_ZeroDue_SettlesPaid_E2E pins Service.SettleZeroDue, which
-// the operator "Collect payment" action uses on an invoice with nothing due.
-// (Finalize itself now collects through the billing engine's collector,
+// TestManualFinalize_ZeroDue_SettlesPaid_E2E pins Service.CollectFromCredit,
+// which the operator "Collect payment" action uses on an invoice with nothing
+// due. (Finalize itself now collects through the billing engine's collector,
 // ADR-116; billing's TestManualFinalize_CollectsThroughTheEngine_E2E covers
-// that path.) Against Postgres: the invoice must land PAID — exercising the store's MarkPaid state-machine
-// guard (finalized-only, tax ok) with real column defaults — not strand
-// finalized/payment_pending as a permanently-overdue attention item
-// (ADR-066 class; the manual writer's T12).
+// that path.) Against Postgres: the invoice must land PAID, through the
+// store's zero-due settle (finalized-only, tax ok) with real column defaults,
+// not strand finalized/payment_pending as a permanently-overdue attention
+// item (ADR-066 class; the manual writer's T12).
 func TestManualFinalize_ZeroDue_SettlesPaid_E2E(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -52,9 +53,9 @@ func TestManualFinalize_ZeroDue_SettlesPaid_E2E(t *testing.T) {
 		t.Fatalf("finalize: status=%s, want finalized", finalized.Status)
 	}
 
-	settled, err := svc.SettleZeroDue(ctx, tenantID, finalized.ID)
+	settled, err := svc.CollectFromCredit(ctx, tenantID, finalized.ID, time.Now().UTC())
 	if err != nil {
-		t.Fatalf("SettleZeroDue: %v", err)
+		t.Fatalf("CollectFromCredit: %v", err)
 	}
 	if settled.Status != domain.InvoicePaid || settled.PaymentStatus != domain.PaymentSucceeded {
 		t.Errorf("settled = %s/%s, want paid/succeeded", settled.Status, settled.PaymentStatus)

@@ -154,8 +154,9 @@ first:
   invoice for a billing period that had already ended. Credit may already
   have paid it. The request sent again does not bill that period twice.
 - **Collect:** the customer's credit that the request applied to the invoice
-  before the settle that Postgres stopped. Sent again, Collect finds nothing
-  left due, so it applies no credit and marks the invoice paid.
+  before the settle that Postgres stopped. If Postgres stopped the credit apply
+  itself, nothing was applied. Sent again, Collect applies only what is still
+  due, and marks the invoice paid when credit covers it.
 
 **Idempotency** ([how idempotency keys work](idempotency.md))
 
@@ -192,7 +193,7 @@ first:
 | `topup_too_old` | The top-up was made more than 60 days ago and is still unpaid, so no payment starts on it and none is recorded. Collect, Record a payment and the hosted page's Pay answer it. A payment that started earlier still settles. | Do not retry. Withdraw the top-up and sell the credit again. |
 | `invoice_already_paid` | Collect on a paid invoice | Nothing to do |
 | `no_payment_method` | Collect when the customer has no card set up | Send the customer a setup link |
-| `no_amount_due` | Collect on an invoice with nothing due that it did not mark paid: credit covered it while the request ran, or a payment is processing | Send Collect again. If it answers the same, read the invoice. |
+| `no_amount_due` | Collect on an invoice that credit covered while the request ran, so it was not marked paid | Send Collect again: it marks the invoice paid. |
 | `amount_below_minimum` | The amount is below Stripe's smallest card charge | Void it, record an offline payment, or bill it later |
 | `paid_from_credit` | Collect on a usage invoice that credit does not cover, or a payment recorded on one. Credit is the only thing that pays it: the credit applied stays applied, and what is left is taken from the customer's next credit purchase | Wait for that purchase, or void it. For money the customer sent, sell them a top-up whose credit is the amount due, priced so its total with tax is what they sent, and record the payment there |
 | `card_refused` | The bank refused the saved card for good | Ask the customer for a new card |
