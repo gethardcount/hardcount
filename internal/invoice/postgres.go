@@ -695,9 +695,19 @@ func (s *PostgresStore) StampChargeOutcome(ctx context.Context, tenantID, id str
 //     for any attempt outcome with no PaymentIntent (StampChargeOutcome): the
 //     next charge gets a fresh idempotency key.
 //
-// attemptSeq is the seq CAS of StampChargeOutcome (P13): the write is refused,
-// applied=false with the row as it stands, when another outcome was recorded
-// during the call. Nothing moves an invoice no longer open for payment.
+// The UPDATE runs only when both hold. Otherwise nothing changes, and the
+// invoice comes back as it stands with applied false:
+//   - charge_attempt_seq still equals attemptSeq. A payment or a decline
+//     recorded while Stripe was being asked moves it. Without this check,
+//     Stripe's below-minimum reply would overwrite that outcome.
+//   - The invoice is open for payment (openForPaymentSQL: finalized, or an
+//     unpaid top-up with tax_status 'ok'). A void does not move
+//     charge_attempt_seq. Without this check, an invoice voided while Stripe
+//     was being asked would lose its PaymentIntent and get payment_status
+//     'pending'.
+//
+// Both checks prevent the harm this write must avoid: undoing an event
+// recorded while Stripe was being asked.
 func (s *PostgresStore) StampBelowMinimum(ctx context.Context, tenantID, id string, attemptSeq int64, lastPaymentError string) (domain.Invoice, bool, error) {
 	return s.updateOrReread(ctx, tenantID, id, `
 		UPDATE invoices SET payment_status = 'pending', stripe_payment_intent_id = NULL,
@@ -708,11 +718,12 @@ func (s *PostgresStore) StampBelowMinimum(ctx context.Context, tenantID, id stri
 		postgres.NullableString(lastPaymentError), clock.Now(ctx), id, attemptSeq)
 }
 
-// updateOrReread runs updateSQL with args on a new tenant transaction.
-// updateSQL is an UPDATE of invoice id alone that ends in RETURNING invCols.
-// When it changes the row, updateOrReread returns the updated invoice and true.
-// When its WHERE refuses the row, updateOrReread reads invoice id in the same
-// transaction and returns the invoice as it now stands and false.
+// updateOrReread runs one invoice UPDATE on a new tenant transaction and
+// reports whether it applied. updateSQL must change invoice id and no other
+// row, and end in RETURNING invCols; args fill its placeholders.
+// If the UPDATE returns the row, updateOrReread returns it and true.
+// If its WHERE matches no row, updateOrReread reads invoice id in the same
+// transaction and returns it as it stands, and false.
 // A missing invoice returns errs.ErrNotFound.
 func (s *PostgresStore) updateOrReread(ctx context.Context, tenantID, id, updateSQL string, args ...any) (domain.Invoice, bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
