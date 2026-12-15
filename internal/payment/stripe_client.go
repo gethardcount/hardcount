@@ -437,10 +437,11 @@ func classifyStripeError(err error) *PaymentError {
 	return pe
 }
 
-// ErrStripeNotConfigured is returned when a request routes to a Stripe mode
-// (live or test) for which the tenant has not connected credentials. Surfaces
-// as an explicit PaymentError rather than a nil deref so operators get an
-// actionable signal ("connect Stripe under Settings → Payments").
+// ErrStripeNotConfigured is returned when a call routes to a Stripe mode
+// (live or test) for which the tenant has not connected credentials. It is a
+// PaymentError, which the API answers 502 "Please retry", so a request route
+// answers errs.StripeNotConnected() instead (409, "connect it under
+// Settings").
 var ErrStripeNotConfigured = &PaymentError{Message: "stripe not configured for this mode"}
 
 // ErrNoSavedCard is FetchCardDetails' "the Stripe customer has no card" — a

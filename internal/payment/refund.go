@@ -239,13 +239,17 @@ func (r *StripeRefunder) GetRefund(ctx context.Context, refundID string) (domain
 // credit note (ADR-134), so a link can only name a refund that exists, on
 // the invoice's payment, that Hardcount did not make. A status Stripe adds
 // later is refused: the link would store a status Hardcount cannot read.
+// With no Stripe keys for ctx's mode it returns errs.StripeNotConnected(), so
+// the API answers 409 with a sentence the operator can act on.
+// ErrStripeNotConfigured is a *PaymentError, which the API would answer 502
+// "Please retry", and that cannot help.
 func (r *StripeRefunder) ReadRefund(ctx context.Context, refundID string) (domain.StripeRefundFacts, error) {
 	sc, err := r.clients.ResolveCtx(ctx)
 	if err != nil {
 		return domain.StripeRefundFacts{}, fmt.Errorf("stripe get refund: read Stripe credentials: %w", err)
 	}
 	if sc == nil {
-		return domain.StripeRefundFacts{}, ErrStripeNotConfigured
+		return domain.StripeRefundFacts{}, errs.StripeNotConnected()
 	}
 	ref, err := sc.V1Refunds.Retrieve(ctx, refundID, nil)
 	if err != nil {

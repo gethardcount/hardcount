@@ -50,6 +50,7 @@ original text.
 
 ### Fixed
 
+- **Creating a credit note with a `stripe_refund_id`, or attaching a refund made in Stripe to one, answers `409` `stripe_not_connected` while Stripe is not connected for the mode.** It answered `502` `provider_error` and said to retry, which could not help. Connect Stripe under Settings, then try again.
 - **When the tax provider is Stripe Tax and Stripe is not connected, a refused finalize and the invoice's notice also offer choosing another tax provider in Settings, which changes both live and test.** They named only connecting Stripe. **Settings → Tax** no longer says a draft whose tax failed waits until it resolves: it waits until you finalize it again. ([#2116](https://github.com/gethardcount/hardcount/pull/2116))
 - **The Put on a plan and Move to another plan dialogs say the plan bills usage from now,** not from the start of today. ([#2116](https://github.com/gethardcount/hardcount/pull/2116))
 - **A credit note refused because it names no refund now says what to do for an invoice paid outside Stripe, other than a top-up:** record the refund in your own books. ([#2116](https://github.com/gethardcount/hardcount/pull/2116))
