@@ -17632,8 +17632,8 @@ paths:
         unnumbered draft that can be charged again, and sends the customer
         no email. Your own code can call this route, for example when a
         customer's balance runs low: send an `Idempotency-Key`, and a retry
-        with the same key answers what the first call answered and never
-        charges twice.
+        with the same key never charges twice. It gets the first call's
+        answer, or runs again after a `503`.
 
         A written-off (`uncollectible`) invoice cannot be charged here.
         Record an offline payment or issue a new invoice instead. The route
@@ -17833,11 +17833,12 @@ paths:
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "503":
           description: |
-            Code `collect_unavailable`: a database fault, unreadable Stripe
-            credentials or too many recent Stripe failures stopped the
-            request before its first request to Stripe, so no card was
-            charged. Credit the request applied stays applied, and is not
-            applied twice.
+            Code `collect_unavailable`: the request stopped before it asked
+            Stripe to take money, so no card was charged. Causes include a
+            database fault, unreadable Stripe credentials, too many recent
+            Stripe failures, and a `429` or an unclear answer from Stripe to
+            creating the payment. Credit the request applied stays applied,
+            and is not applied twice.
             This answer is not stored under the `Idempotency-Key`: send the
             same request with the same key after `Retry-After`. If that
             answers `409` `payment_in_flight`, wait as that code says.

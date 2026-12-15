@@ -201,8 +201,9 @@ func TestCollect_EachRefusalHasItsOwnCode(t *testing.T) {
 }
 
 // A server fault before the first request to Stripe answers 503
-// collect_unavailable, and Collect releases the hold it had taken. A
-// not-found, a wrong state, and any error after that request keep their own
+// collect_unavailable, and Collect releases the hold it had taken. A charge
+// that stopped before its confirm (domain.ErrChargeNotConfirmed) answers 503
+// too. A not-found, a wrong state, and any other charge error keep their own
 // answers.
 func TestCollect_FaultBeforeStripeIs503(t *testing.T) {
 	fault := errors.New("connection reset")
@@ -230,7 +231,7 @@ func TestCollect_FaultBeforeStripeIs503(t *testing.T) {
 		{name: "the refused-card read", refusalErr: fault, wantStatus: 503, wantReleased: 1},
 		{name: "the settle with nothing due", nothingDue: true, store: answersStore{settleErr: fault}, wantStatus: 503},
 		{name: "the settle of an invoice credit covered", usage: true, covered: true, store: answersStore{settleErr: fault}, wantStatus: 503, wantReleased: 1},
-		{name: "a charge not sent", chargeErr: domain.ErrChargeNotSent, wantStatus: 503},
+		{name: "a charge stopped before its confirm", chargeErr: domain.ErrChargeNotConfirmed, wantStatus: 503},
 		{name: "a missing invoice", store: answersStore{getErr: errs.ErrNotFound}, wantStatus: 404},
 		{name: "a wrong state at the settle", usage: true, covered: true, store: answersStore{settleErr: errs.InvalidState("voided meanwhile")}, wantStatus: 409, wantReleased: 1},
 		{name: "the charger refuses the state", chargeErr: errs.InvalidState("voided meanwhile").WithCode("not_payable"), wantStatus: 409},

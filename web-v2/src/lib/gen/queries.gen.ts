@@ -8103,8 +8103,8 @@ export const getCollectInvoicePaymentUrl = (id: string,) => {
  * unnumbered draft that can be charged again, and sends the customer
  * no email. Your own code can call this route, for example when a
  * customer's balance runs low: send an `Idempotency-Key`, and a retry
- * with the same key answers what the first call answered and never
- * charges twice.
+ * with the same key never charges twice. It gets the first call's
+ * answer, or runs again after a `503`.
  *
  * A written-off (`uncollectible`) invoice cannot be charged here.
  * Record an offline payment or issue a new invoice instead. The route

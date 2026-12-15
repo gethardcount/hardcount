@@ -86,8 +86,8 @@ func TestChargeInvoice_NothingSent_ReleasesTheHold(t *testing.T) {
 		if !errors.Is(err, ErrPaymentTransient) {
 			t.Fatalf("err = %v, want ErrPaymentTransient", err)
 		}
-		if !errors.Is(err, domain.ErrChargeNotSent) {
-			t.Errorf("err = %v, want domain.ErrChargeNotSent: the breaker stopped it", err)
+		if !errors.Is(err, domain.ErrChargeNotConfirmed) {
+			t.Errorf("err = %v, want domain.ErrChargeNotConfirmed: the breaker stopped it", err)
 		}
 		if !strings.Contains(err.Error(), "circuit breaker") {
 			t.Errorf("err = %v, want it to name the circuit breaker", err)
@@ -109,8 +109,8 @@ func TestChargeInvoice_NothingSent_ReleasesTheHold(t *testing.T) {
 		s := NewStripe(client, invoices, newMockWebhookStore(), nil)
 
 		_, err := s.ChargeInvoice(postgres.WithLivemode(context.Background(), true), "t1", inv, testHold, "cus_stripe", "pm_test")
-		if !errors.Is(err, ErrPaymentTransient) || !errors.Is(err, domain.ErrChargeNotSent) {
-			t.Fatalf("err = %v, want ErrPaymentTransient and domain.ErrChargeNotSent", err)
+		if !errors.Is(err, ErrPaymentTransient) || !errors.Is(err, domain.ErrChargeNotConfirmed) {
+			t.Fatalf("err = %v, want ErrPaymentTransient and domain.ErrChargeNotConfirmed", err)
 		}
 		if !strings.Contains(err.Error(), "hold") {
 			t.Errorf("err = %v, want it to name the hold's re-check", err)
@@ -138,8 +138,8 @@ func TestChargeInvoice_NothingSent_ReleasesTheHold(t *testing.T) {
 		if n := len(stub.requests); n != 0 {
 			t.Fatalf("Stripe received %d requests without credentials", n)
 		}
-		if !errors.Is(err, domain.ErrChargeNotSent) {
-			t.Errorf("err = %v, want domain.ErrChargeNotSent: no request left", err)
+		if !errors.Is(err, domain.ErrChargeNotConfirmed) {
+			t.Errorf("err = %v, want domain.ErrChargeNotConfirmed: no request left", err)
 		}
 		if !strings.Contains(err.Error(), "credentials") || !strings.Contains(err.Error(), "connection reset by peer") {
 			t.Errorf("err = %v, want it to name the credentials and the failed read", err)
@@ -162,8 +162,8 @@ func TestChargeInvoice_NothingSent_ReleasesTheHold(t *testing.T) {
 		if !errors.Is(err, ErrPaymentTransient) {
 			t.Fatalf("err = %v, want ErrPaymentTransient", err)
 		}
-		if errors.Is(err, domain.ErrChargeNotSent) {
-			t.Error("a 429 from Stripe reads as a charge that was not sent")
+		if !errors.Is(err, domain.ErrChargeNotConfirmed) {
+			t.Errorf("err = %v, want domain.ErrChargeNotConfirmed: no confirm was sent", err)
 		}
 		if got := len(invoices.leaseReleases); got != 1 {
 			t.Errorf("releases = %d, want 1: no money can have moved before the confirm", got)
@@ -193,6 +193,9 @@ func TestChargeInvoice_NothingSent_ReleasesTheHold(t *testing.T) {
 		if !errors.As(err, &pe) || !pe.Unknown || pe.PaymentIntentID != "pi_429" {
 			t.Fatalf("err = %v, want an unknown outcome naming pi_429", err)
 		}
+		if errors.Is(err, domain.ErrChargeNotConfirmed) {
+			t.Errorf("err = %v matches domain.ErrChargeNotConfirmed, but the confirm was sent", err)
+		}
 		if got := len(invoices.leaseReleases); got != 0 {
 			t.Errorf("releases = %d, want 0: the confirm may be running at Stripe", got)
 		}
@@ -200,4 +203,58 @@ func TestChargeInvoice_NothingSent_ReleasesTheHold(t *testing.T) {
 			t.Errorf("invoice %s on %q, want unknown on pi_429", got.PaymentStatus, got.StripePaymentIntentID)
 		}
 	})
+}
+
+// A charge that stopped after its create and before its confirm returns an
+// error that matches domain.ErrChargeNotConfirmed, which Collect answers 503:
+// no confirm was sent. Two causes are rows here: an unclear answer to the
+// create, and a PaymentIntent that could not be recorded on the invoice. (A
+// 429 on the create is checked in TestChargeInvoice_NothingSent_ReleasesTheHold.)
+// The error also matches ErrPaymentTransient, which makes the automatic
+// charge skip the invoice until its next run. A refused key does not match
+// domain.ErrChargeNotConfirmed: a person has to fix the key first, so Collect
+// answers 502.
+//
+// Mutation: return beforeConfirmError's errors without
+// domain.ErrChargeNotConfirmed → the first two rows fail.
+func TestChargeInvoice_StoppedBeforeConfirm_IsNotConfirmed(t *testing.T) {
+	created := func(*http.Request) (int, string) {
+		return http.StatusOK, `{"id":"pi_1","object":"payment_intent","status":"requires_confirmation"}`
+	}
+	answer := func(status int, body string) func(*http.Request) (int, string) {
+		return func(*http.Request) (int, string) { return status, body }
+	}
+	for _, tc := range []struct {
+		name     string
+		routes   map[string]func(*http.Request) (int, string)
+		stampErr error
+		want     bool
+	}{
+		{name: "an unclear answer to the create", routes: map[string]func(*http.Request) (int, string){
+			"POST /v1/payment_intents": answer(http.StatusInternalServerError, stripe500)}, want: true},
+		{name: "a stamp that failed", routes: map[string]func(*http.Request) (int, string){
+			"POST /v1/payment_intents": created}, stampErr: errors.New("connection reset by peer"), want: true},
+		{name: "a refused key on the create", routes: map[string]func(*http.Request) (int, string){
+			"POST /v1/payment_intents": answer(http.StatusUnauthorized, stripe401BadKey)}, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withRoutedStripe(t, tc.routes)
+			invoices := newMockInvoiceUpdater()
+			invoices.stampErr = tc.stampErr
+			inv := pendingSnapshot()
+			invoices.invoices[inv.ID] = inv
+			s := NewStripe(NewLiveStripeClient(NewStripeClients(fixedCreds{})), invoices, newMockWebhookStore(), nil)
+
+			_, err := s.ChargeInvoice(auth.WithTenantID(postgres.WithLivemode(context.Background(), true), "t1"), "t1", inv, testHold, "cus_stripe", "pm_test")
+			if err == nil {
+				t.Fatal("the charge succeeded")
+			}
+			if got := errors.Is(err, domain.ErrChargeNotConfirmed); got != tc.want {
+				t.Errorf("errors.Is(err, domain.ErrChargeNotConfirmed) = %v, want %v (err = %v)", got, tc.want, err)
+			}
+			if tc.want && !errors.Is(err, ErrPaymentTransient) {
+				t.Errorf("err = %v, want ErrPaymentTransient too: the automatic charge skips the invoice", err)
+			}
+		})
+	}
 }

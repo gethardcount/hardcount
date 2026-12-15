@@ -838,14 +838,12 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 	// On the request's instant, as finalize's collect.
 	charged, err := h.charger.ChargeInvoiceNow(r.Context(), tenantID, inv, hold, ps.StripeCustomerID, ps.StripePaymentMethodID)
 	if err != nil {
-		// FromError answers a card error 402 and any other Stripe error
-		// 502, with the error's OperatorSafeMessage (ADR-026).
-		//
-		// Answer 503 when the charge stopped before its first request to
-		// Stripe: no card can have been charged, so Collect may be sent
-		// again. Any other error keeps its own answer, because a request may
-		// have reached Stripe.
-		if errors.Is(err, domain.ErrChargeNotSent) {
+		// A charge that stopped before it asked Stripe to take money answers
+		// 503 collect_unavailable: no card can have been charged, and the
+		// client may send the same request again. Every other error keeps the
+		// answer respond.FromError gives it, such as 402 for a card error and
+		// 502 for any other Stripe error (ADR-026).
+		if errors.Is(err, domain.ErrChargeNotConfirmed) {
 			err = collectUnavailable(err)
 		}
 		respond.FromError(w, r, err, "payment")
