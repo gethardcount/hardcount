@@ -38,6 +38,10 @@ type mockStripeClient struct {
 	piID         string
 	chargeStatus string                         // the confirm's result.Status; defaults to "requires_capture"
 	piStates     map[string]PaymentIntentResult // reconciler lookups by PI ID
+	// duringCreate and duringConfirm, when set, run inside the create and the
+	// confirm: a write another writer makes while the call is with Stripe.
+	duringCreate  func()
+	duringConfirm func()
 }
 
 // failsBeforeConfirm reports whether err is one Stripe gives at the create:
@@ -57,6 +61,9 @@ func failsBeforeConfirm(err error) bool {
 func (m *mockStripeClient) CreateUnconfirmedPaymentIntent(_ context.Context, params PaymentIntentParams) (PaymentIntentResult, error) {
 	m.createCalls++
 	m.lastParams = params
+	if m.duringCreate != nil {
+		m.duringCreate()
+	}
 	if m.shouldFail && m.failErr != nil && failsBeforeConfirm(m.failErr) {
 		return PaymentIntentResult{}, m.failErr
 	}
@@ -75,6 +82,9 @@ func (m *mockStripeClient) CreateUnconfirmedPaymentIntent(_ context.Context, par
 
 func (m *mockStripeClient) ConfirmPaymentIntent(_ context.Context, id string, _ PaymentIntentParams) (PaymentIntentResult, error) {
 	m.confirmCalls++
+	if m.duringConfirm != nil {
+		m.duringConfirm()
+	}
 	if m.shouldFail {
 		err := m.failErr
 		if err == nil {
@@ -313,9 +323,13 @@ func (m *mockInvoiceUpdater) EndUnstampedAttempt(_ context.Context, _, id string
 	return nil
 }
 
-func (m *mockInvoiceUpdater) ConfirmChargeHold(_ context.Context, _, _ string, hold domain.ChargeHold, _ int64) (bool, error) {
+// ConfirmChargeHold mirrors the store's re-check: the hold is still the
+// charger's (confirmRefused says it is not) and the counter is the one the
+// charge read.
+func (m *mockInvoiceUpdater) ConfirmChargeHold(_ context.Context, _, id string, hold domain.ChargeHold, attemptSeq int64) (bool, error) {
 	m.confirms++
-	return hold.Held() && !m.confirmRefused, nil
+	inv, ok := m.invoices[id]
+	return ok && hold.Held() && !m.confirmRefused && inv.ChargeAttemptSeq == attemptSeq, nil
 }
 
 // StampPendingConfirm mirrors the store: it applies only while the hold is
