@@ -1,6 +1,6 @@
 # ADR-105: The charge idempotency key is seeded by an attempt counter, not `updated_at`
 
-**Status:** Accepted (amended 2026-10-19, 2026-10-20; amended 2026-11-10: ADR-137; amended 2026-12-15: a claim that takes an ended hold moves the counter)
+**Status:** Accepted (amended 2026-10-19, 2026-10-20; amended 2026-11-10: ADR-137; amended 2026-12-15: a claim that takes an ended hold moves the counter; amended 2026-12-15, later: ending an attempt that took no payment moves the counter)
 **Date:** 2026-07-30
 **Supersedes:** the `hardcount_inv_<id>_<UpdatedAt>` key shape, and the
 money-path playbook's gate #2 wording that blessed it.
@@ -244,3 +244,21 @@ A charge that got a 429, or could not read its credentials, releases its
 hold and keeps the counter, so the next charge sends the same key. If that
 release is slow and the hold ends first, the claim that takes it moves the
 counter, and the next charge sends a fresh key it did not need: harmless.
+
+## Amendment 2026-12-15, later: ending an attempt that took no payment moves the counter
+
+`EndAttemptWithoutPayment` ends an attempt that the reconciler found took no
+payment, and its PaymentIntent is canceled. It cleared the hold and left the
+counter where the attempt's stamp had put it. That attempt's charger may have
+stalled in its confirm, and it still holds that counter value. Its late
+`StampChargeOutcome` then applied: "processing" on the canceled
+PaymentIntent, or a failure with no PaymentIntent. The ended invoice went back
+in flight, and once the next charge had claimed it, the late write landed on
+that charge's attempt.
+
+`EndAttemptWithoutPayment` now moves the counter in the same UPDATE, so the
+late write is refused. The second kind of write above becomes ending an
+attempt that took no payment: `EndUnstampedAttempt` or
+`EndAttemptWithoutPayment`. Every way out of `unknown` now moves the counter.
+`TestChargeAttemptSeqBumpedByEveryPIStamp` admits exactly two such ends and
+one claim.

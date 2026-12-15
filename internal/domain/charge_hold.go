@@ -31,7 +31,7 @@ import (
 //     on that PaymentIntent: no claim admits an in-flight invoice, so that
 //     hold is the attempt's own;
 //   - ending an unknown attempt whose PaymentIntent took nothing
-//     (EndAttemptWithoutPayment);
+//     (EndAttemptWithoutPayment), which also moves the charge counter;
 //   - a void, which is refused while a hold is live.
 //
 // A hold nobody clears simply ends.
