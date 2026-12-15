@@ -170,8 +170,9 @@ func humanizeDeclineCode(code string) string {
 var ErrPaymentTransient = errors.New("payment attempt skipped; upstream breaker open, timeout before Stripe, or Stripe rate limit")
 
 // notSentError is a charge that stopped before its first request to Stripe.
-// errors.Is finds both domain.ErrChargeNotSent and ErrPaymentTransient in it.
-// cause says what stopped the charge. err is the error that caused it, or nil.
+// cause says in words what stopped it. err is the error behind that, or nil.
+// errors.Is finds domain.ErrChargeNotConfirmed and ErrPaymentTransient in it,
+// and anything err matches.
 type notSentError struct {
 	cause string
 	err   error
@@ -185,10 +186,23 @@ func (e *notSentError) Error() string {
 }
 
 func (e *notSentError) Is(target error) bool {
-	return target == domain.ErrChargeNotSent || target == ErrPaymentTransient //nolint:errorlint // Is compares the sentinels themselves
+	return target == domain.ErrChargeNotConfirmed || target == ErrPaymentTransient //nolint:errorlint // Is compares the sentinels themselves
 }
 
 func (e *notSentError) Unwrap() error { return e.err }
+
+// notConfirmedError is a charge that stopped before its confirm, at a point
+// where its create may have reached Stripe. It keeps err's text and what err
+// matches, and errors.Is also finds domain.ErrChargeNotConfirmed in it.
+type notConfirmedError struct{ err error }
+
+func (e *notConfirmedError) Error() string { return e.err.Error() }
+
+func (e *notConfirmedError) Unwrap() error { return e.err }
+
+func (e *notConfirmedError) Is(target error) bool {
+	return target == domain.ErrChargeNotConfirmed //nolint:errorlint // Is compares the sentinel itself
+}
 
 // ErrStripeCredentialsUnavailable is the ErrPaymentTransient for a request
 // that never left: the tenant's Stripe credentials could not be read (a

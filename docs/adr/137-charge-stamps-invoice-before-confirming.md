@@ -1,7 +1,7 @@
 # ADR-137: A charge puts its PaymentIntent on the invoice before confirming it
 
 **Date:** 2026-11-10
-**Status:** Accepted (amended 2026-12-07: void and a recorded payment are the exits of an unclear charge; amended 2026-12-15: an unclear create ends its attempt)
+**Status:** Accepted (amended 2026-12-07: void and a recorded payment are the exits of an unclear charge; amended 2026-12-15: an unclear create ends its attempt, and Collect answers a stop before the confirm `503`)
 **Supersedes:** [ADR-107](107-unknown-is-terminal-until-a-human.md)'s parked
 state and [ADR-127](127-a-lost-charge-result-is-resolved-by-asking-stripe.md)'s customer-list
 check, for charges this version makes.
@@ -353,3 +353,12 @@ Unreadable credentials and a 429 on the create still release the hold and
 keep the counter. No request left without credentials, and after a 429 the
 same key hands the next charge the PaymentIntent the first create made, if
 Stripe made one.
+
+**Collect's answer (2026-12-15, later).** A charge that stops before its
+confirm, for any of the causes above, returns an error that matches
+`domain.ErrChargeNotConfirmed`. **Collect payment** answers it `503`
+`collect_unavailable`, which frees the request's `Idempotency-Key`, so the
+same request may be sent again. Before, a 429 on the create, an unclear
+create and a stamp that did not apply answered `500` `internal_error`, which
+the key replayed for 24 hours. Every other error keeps its own answer: a
+refused key still answers `502`, and so does a 429 on the confirm.

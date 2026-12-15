@@ -877,25 +877,29 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 // can have moved, and the invoice is as the claim left it.
 func (s *Stripe) beforeConfirmError(ctx context.Context, tenantID string, inv domain.Invoice, hold domain.ChargeHold, err error, trigger domain.ChargeAttemptTrigger, stripePaymentMethodID, sentKey string, live bool) error {
 	if errors.Is(err, errNothingConfirmed) {
-		// No money moved: only a PaymentIntent stamped on the invoice is ever
-		// confirmed.
+		// No money moved: this charge sent no confirm, and only a
+		// PaymentIntent stamped on the invoice is ever confirmed. Both
+		// returns in this branch match domain.ErrChargeNotConfirmed, which
+		// Collect answers 503.
 		//
 		// Unreadable credentials or a 429 release the hold and keep the
-		// counter, so the next charge sends the same key. A 429 can answer
-		// stripe-go's resend of a create Stripe is still running; the same
-		// key then hands the next charge that PaymentIntent, not a second one.
+		// counter (charge_attempt_seq, which the idempotency key is built
+		// from), so the next charge sends the same idempotency key. A 429
+		// can answer a create that stripe-go resent while Stripe was still
+		// running the first send. The same key then hands the next charge
+		// that PaymentIntent, not a second one.
 		if errors.Is(err, ErrPaymentTransient) {
 			s.releaseUnsentHold(ctx, tenantID, inv.ID, hold, "nothing confirmed")
 			slog.InfoContext(ctx, "charge stopped before its confirm; nothing was charged", "invoice_id", inv.ID, "error", err)
-			return err // its text names the cause
+			return &notConfirmedError{err: err} // its text names the cause
 		}
 		// Anything else, an unclear create (a 5xx, any 409, a timeout, a
 		// network error) or a stamp that did not apply, ends the attempt: the
 		// hold is cleared and the counter moved together, so the next charge
-		// sends a new key and is not handed a 500 Stripe saved under the old
-		// one. A PaymentIntent the create made can then never be stamped. It
-		// is not canceled: a charger that claimed after this hold ended can
-		// have been handed the same one under the same key.
+		// sends a new idempotency key and is not handed a 500 Stripe saved
+		// under the old one. A PaymentIntent the create made can then never
+		// be stamped. It is not canceled: a charger that claimed after this
+		// hold ended can have been handed the same one under the same key.
 		if eerr := s.invoices.EndUnstampedAttempt(ctx, tenantID, inv.ID, hold, inv.ChargeAttemptSeq); eerr != nil {
 			slog.WarnContext(ctx, "could not end a charge attempt that confirmed nothing — the invoice waits for the stale-hold sweep",
 				"invoice_id", inv.ID, "error", eerr)
@@ -908,7 +912,7 @@ func (s *Stripe) beforeConfirmError(ctx context.Context, tenantID string, inv do
 		} else {
 			slog.InfoContext(ctx, "charge stopped before its confirm; nothing was charged", "invoice_id", inv.ID, "error", err)
 		}
-		return ErrPaymentTransient
+		return &notConfirmedError{err: ErrPaymentTransient}
 	}
 	// Stripe refused the key, or none is connected: the charge is paused, not
 	// failed, until a person fixes the key. The error goes back as it is so
