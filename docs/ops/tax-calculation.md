@@ -108,7 +108,7 @@ ORDER BY i.tenant_id, i.created_at;
 
 The query lists every invoice of the shapes above, and some that are right:
 
-- A draft whose tax failed when billing built it, and succeeded on a later retry, stores its lines the same way. Its total is right unless a refresh at a new rate followed.
+- A draft whose tax failed when billing built it, and was worked out later, stores its lines the same way. Its total is right unless a refresh at a new rate followed.
 - A draft that waits for tax since billing built it is listed with the failed refreshes.
 - `s.tax_inclusive` is the account's setting today. If an account turned tax-inclusive pricing off since then, remove that condition to list its invoices too.
 

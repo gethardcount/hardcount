@@ -510,7 +510,7 @@ func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusi
 		app.TaxStatus = domain.InvoiceTaxPending
 		// Classify the provider error into a typed taxonomy so the
 		// dashboard banner and webhook consumers can branch on cause
-		// (customer-data fix vs provider-outage retry). The pending
+		// (fix the customer's data vs wait for the provider). The pending
 		// reason is the cleaned upstream message (Stripe Tax JSON
 		// envelope unwrapped) — preserved verbatim in tax_calculations
 		// for diagnostic depth.

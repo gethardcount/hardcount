@@ -41,8 +41,8 @@ type TaxFacts struct {
 	TaxReverseCharge bool   `json:"tax_reverse_charge,omitempty"`
 	TaxExemptReason  string `json:"tax_exempt_reason,omitempty"`
 	// TaxStatus gates finalize: only invoices with TaxStatus=ok can be
-	// finalized. Pending and failed invoices carry no committed tax yet. They
-	// wait for a retry, or for an operator to step in.
+	// finalized. A pending invoice's last calculation failed: it waits until
+	// someone finalizes it again, which works the tax out first.
 	TaxStatus        InvoiceTaxStatus `json:"tax_status,omitempty"`
 	TaxDeferredAt    *time.Time       `json:"tax_deferred_at,omitempty"`
 	TaxPendingReason string           `json:"tax_pending_reason,omitempty"`

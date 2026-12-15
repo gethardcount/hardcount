@@ -74,8 +74,8 @@ export function CustomerPlanDialog({ open, onOpenChange, customer, plans, curren
           <DialogTitle>{current ? 'Move to another plan' : 'Put on a plan'}</DialogTitle>
           <DialogDescription>
             {current
-              ? `${customer.display_name} leaves ${current.name} now, and its usage so far is billed on a final invoice at its prices, paid from credit. The new plan bills usage from now, and a meter only it prices from the start of today.`
-              : `${customer.display_name} starts on the plan now. It bills their usage from the start of today, or from when a plan of theirs ended today.`}
+              ? `${customer.display_name} leaves ${current.name} now, and its usage so far is billed on a final invoice at its prices, paid from credit. The new plan bills usage from now.`
+              : `${customer.display_name} starts on the plan now. It bills their usage from now.`}
           </DialogDescription>
         </DialogHeader>
         <form

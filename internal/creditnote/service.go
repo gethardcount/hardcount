@@ -360,7 +360,7 @@ type CreditLineInput struct {
 // errNoteNeedsARefund refuses a create with no refund to record. A credit
 // note no longer lowers what an invoice asks for or adds to the credit
 // balance; the message names what does each.
-const errNoteNeedsARefund = "send the id of a refund made in Stripe to record it as a credit note, or a commit_relief block to refund a top-up's unused credit. To give a customer credit, grant it (POST /v1/credits/grant); to correct an invoice that is not paid, void it and create a new one; to refund a paid invoice, refund it in Stripe, which Hardcount records as a credit note."
+const errNoteNeedsARefund = "send the id of a refund made in Stripe to record it as a credit note, or a commit_relief block to refund a top-up's unused credit. To give a customer credit, grant it (POST /v1/credits/grant); to correct an invoice that is not paid, void it and create a new one; to refund a paid invoice, refund it in Stripe, which Hardcount records as a credit note. Money paid back on an invoice paid outside Stripe is kept in your own books: no credit note records it."
 
 // Create records a refund made in Stripe outside Hardcount as a credit note
 // on the paid invoice it refunded, issued in the transaction that creates
