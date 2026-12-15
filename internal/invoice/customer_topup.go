@@ -105,7 +105,8 @@ func unlessRefusal(err error) error {
 // customerTopupOpen returns the account's settings when its customers can
 // buy credit from their cost links in ctx's mode. Otherwise it refuses, in
 // the customer's words, in this order: purchases are off, Stripe is not
-// connected in this mode, or the server has no payment page address.
+// connected in this mode or refused its key, or the server has no payment
+// page address.
 func (s *Service) customerTopupOpen(ctx context.Context, tenantID string) (domain.TenantSettings, error) {
 	ts, err := s.settings.Get(ctx, tenantID)
 	if err != nil {
@@ -121,15 +122,18 @@ func (s *Service) customerTopupOpen(ctx context.Context, tenantID string) (domai
 	if err != nil {
 		return ts, err
 	}
-	connected, err := s.stripeChecker.HasFor(ctx, tenantID, live)
+	key, err := s.stripeChecker.KeyStateFor(ctx, tenantID, live)
 	if err != nil {
 		return ts, fmt.Errorf("read the Stripe connection: %w", err)
 	}
-	if !connected {
-		kind := "test"
-		if live {
-			kind = "live"
-		}
+	kind := "test"
+	if live {
+		kind = "live"
+	}
+	switch key {
+	case domain.StripeKeyRefused:
+		return ts, errs.InvalidState(fmt.Sprintf("The seller's Stripe account isn't taking %s payments, so credit can't be bought online.", kind)).WithCode(errs.CodeOnlinePaymentUnavailable)
+	case domain.StripeKeyNone:
 		return ts, errs.InvalidState(fmt.Sprintf("The seller hasn't connected Stripe for %s payments, so credit can't be bought online.", kind)).WithCode(errs.CodeOnlinePaymentUnavailable)
 	}
 	if s.hostedPayOff {

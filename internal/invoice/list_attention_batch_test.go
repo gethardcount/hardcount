@@ -64,11 +64,19 @@ func (r *countingPages) PaymentPagesLive(_ context.Context, _ string, ids []stri
 	return out, nil
 }
 
-type countingStripe struct{ calls int }
+// countingStripe answers state, or connected when it is empty, and counts its
+// reads.
+type countingStripe struct {
+	calls int
+	state domain.StripeKeyState
+}
 
-func (r *countingStripe) HasFor(context.Context, string, bool) (bool, error) {
+func (r *countingStripe) KeyStateFor(context.Context, string, bool) (domain.StripeKeyState, error) {
 	r.calls++
-	return true, nil
+	if r.state != "" {
+		return r.state, nil
+	}
+	return domain.StripeKeyConnected, nil
 }
 
 // TestList_AttentionReadsOncePerPage pins issue #1142: a list page reads each

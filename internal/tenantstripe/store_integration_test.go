@@ -297,11 +297,29 @@ func TestStore_TenantAndModeScoping_RealPostgres(t *testing.T) {
 		}
 	}
 	wantKind("verify failed", VerifyErrorRejected)
+	// The key reader says refused only for a refusal: a check that never
+	// reached Stripe is not one, and a passed check clears it.
+	wantRefused := func(step string, want bool) {
+		t.Helper()
+		got, err := store.GetPlaintext(ctx, tenantA, false)
+		if err != nil {
+			t.Fatalf("%s: GetPlaintext(A, test): %v", step, err)
+		}
+		if got.KeyRefused != want {
+			t.Errorf("%s: KeyRefused = %v, want %v", step, got.KeyRefused, want)
+		}
+	}
+	wantRefused("verify failed", true)
+	if err := store.MarkVerifyFailed(ctx, tenantA, false, "Stripe did not answer", VerifyErrorUnavailable); err != nil {
+		t.Fatalf("mark A test verify unavailable: %v", err)
+	}
+	wantRefused("verify unavailable", false)
 	if err := store.MarkVerified(aTestCaller, tenantA, false, "acct_FAKE_a_test", "Tenant A Test"); err != nil {
 		t.Fatalf("mark A test verified: %v", err)
 	}
 	wantVerify("verified", "acct_FAKE_a_test", true, "")
 	wantKind("verified", "")
+	wantRefused("verified", false)
 
 	// --- delete removes only its own row ---
 

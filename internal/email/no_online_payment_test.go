@@ -9,14 +9,17 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/leader"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// stripeCheck is a fake StripeReadiness. It answers connected, or err, and
+// stripeCheck is a fake StripeReadiness. It answers refused, connected, or
+// neither, with err, and
 // records each tenant and mode it was asked about.
 type stripeCheck struct {
 	connected bool
+	refused   bool
 	err       error
 
 	mu    sync.Mutex
@@ -28,11 +31,17 @@ type askedMode struct {
 	livemode bool
 }
 
-func (c *stripeCheck) HasFor(_ context.Context, tenantID string, livemode bool) (bool, error) {
+func (c *stripeCheck) KeyStateFor(_ context.Context, tenantID string, livemode bool) (domain.StripeKeyState, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.asked = append(c.asked, askedMode{tenantID, livemode})
-	return c.connected, c.err
+	switch {
+	case c.refused:
+		return domain.StripeKeyRefused, c.err
+	case c.connected:
+		return domain.StripeKeyConnected, c.err
+	}
+	return domain.StripeKeyNone, c.err
 }
 
 func (c *stripeCheck) askedModes() []askedMode {
@@ -154,19 +163,21 @@ func TestDispatcher_InvoiceEmailSaysWhatTheHostedPageCanDo(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		connected bool
+		refused   bool // a key Stripe refused: the page can't take a card
 		livemode  bool
 		wantCTA   string
 		wantText  string
 	}{
-		{"no Stripe, test mode", false, false, ">View invoice<", "View online: https://pay.example.com/invoice/tok_abc"},
-		{"no Stripe, live mode", false, true, ">View invoice<", "View online: https://pay.example.com/invoice/tok_abc"},
-		{"Stripe connected", true, false, ">View &amp; pay invoice<", "View or pay online: https://pay.example.com/invoice/tok_abc"},
+		{"no Stripe, test mode", false, false, false, ">View invoice<", "View online: https://pay.example.com/invoice/tok_abc"},
+		{"no Stripe, live mode", false, false, true, ">View invoice<", "View online: https://pay.example.com/invoice/tok_abc"},
+		{"key refused", false, true, false, ">View invoice<", "View online: https://pay.example.com/invoice/tok_abc"},
+		{"Stripe connected", true, false, false, ">View &amp; pay invoice<", "View or pay online: https://pay.example.com/invoice/tok_abc"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := newScriptedSMTP(t)
 			s := newCCTestSender(t, srv)
 			s.hostedInvoiceBaseURL = "https://pay.example.com"
-			check := &stripeCheck{connected: tc.connected}
+			check := &stripeCheck{connected: tc.connected, refused: tc.refused}
 			s.SetStripeReadiness(check)
 			d := NewDispatcher(nil, s, DispatcherConfig{}, leader.AlwaysLead{})
 

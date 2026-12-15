@@ -15,7 +15,9 @@ import (
 
 type stripeConnected struct{}
 
-func (stripeConnected) HasFor(context.Context, string, bool) (bool, error) { return true, nil }
+func (stripeConnected) KeyStateFor(context.Context, string, bool) (domain.StripeKeyState, error) {
+	return domain.StripeKeyConnected, nil
+}
 
 // startCustomerTopup makes a top-up as the customer's purchase from their
 // cost link does, made ago before now.

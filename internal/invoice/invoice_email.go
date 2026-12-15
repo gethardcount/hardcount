@@ -77,11 +77,14 @@ func (h *Handler) topupSendRefusal(ctx context.Context, inv domain.Invoice) erro
 	if err != nil {
 		return err
 	}
-	connected, err := h.svc.stripeChecker.HasFor(ctx, inv.TenantID, live)
+	key, err := h.svc.stripeChecker.KeyStateFor(ctx, inv.TenantID, live)
 	if err != nil {
 		return fmt.Errorf("read the Stripe connection: %w", err)
 	}
-	if !connected {
+	switch key {
+	case domain.StripeKeyRefused:
+		return errs.InvalidState("This top-up's email is a link to pay it by card, and Stripe refused this mode's API key, so the page couldn't take the payment. Update the key under Settings → Payments, then send it again.")
+	case domain.StripeKeyNone:
 		return errs.InvalidState("This top-up's email is a link to pay it by card, and Stripe isn't connected in this mode, so the page couldn't take the payment. Connect Stripe in Settings for this mode, then send it again.")
 	}
 	return nil

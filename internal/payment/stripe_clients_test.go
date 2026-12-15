@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/auth"
+	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenantstripe"
@@ -113,6 +114,35 @@ func TestStripeClients_Resolve_ExplicitTenantMode(t *testing.T) {
 // A credential read that fails is returned as an error from Resolve and
 // HasFor. Before, For logged it and returned nil, which every caller read
 // as "Stripe not connected".
+func TestStripeClients_KeyStateFor(t *testing.T) {
+	boom := errors.New("boom")
+	c := NewStripeClients(&stubCredentials{
+		rows: map[string]tenantstripe.PlaintextSecrets{
+			"t1|test": {SecretKey: "sk_test_fake"},
+			"t1|live": {SecretKey: "sk_live_fake", KeyRefused: true},
+			"t2|test": {},
+		},
+		err: map[string]error{"t3|test": boom},
+	})
+	for _, tc := range []struct {
+		tenant string
+		live   bool
+		want   domain.StripeKeyState
+	}{
+		{"t1", false, domain.StripeKeyConnected},
+		{"t1", true, domain.StripeKeyRefused},
+		{"t2", false, domain.StripeKeyNone}, // a row with no key
+		{"t2", true, domain.StripeKeyNone},  // no row
+	} {
+		if got, err := c.KeyStateFor(context.Background(), tc.tenant, tc.live); err != nil || got != tc.want {
+			t.Errorf("KeyStateFor(%s, live=%v) = (%q, %v), want %q", tc.tenant, tc.live, got, err, tc.want)
+		}
+	}
+	if _, err := c.KeyStateFor(context.Background(), "t3", false); !errors.Is(err, boom) {
+		t.Errorf("KeyStateFor with a read error: err = %v, want boom", err)
+	}
+}
+
 func TestStripeClients_ReadErrorIsReturned(t *testing.T) {
 	boom := errors.New("boom")
 	c := NewStripeClients(&stubCredentials{err: map[string]error{"t4|live": boom}})

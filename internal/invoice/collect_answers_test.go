@@ -14,6 +14,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
+	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
 var readyCard = domain.CustomerPaymentSetup{
@@ -116,7 +117,8 @@ func collectOnce(t *testing.T, h *Handler, id string) *httptest.ResponseRecorder
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("id", id)
 	rr := httptest.NewRecorder()
-	h.collectPayment(rr, req.WithContext(context.WithValue(auth.WithTenantID(req.Context(), "t1"), chi.RouteCtxKey, rctx)))
+	ctx := postgres.WithLivemode(auth.WithTenantID(req.Context(), "t1"), false)
+	h.collectPayment(rr, req.WithContext(context.WithValue(ctx, chi.RouteCtxKey, rctx)))
 	return rr
 }
 
@@ -150,13 +152,17 @@ func TestCollect_EachRefusalHasItsOwnCode(t *testing.T) {
 		changedTo *domain.Invoice
 		refuse    bool // the claim is refused
 		noCard    bool
-		pageLive  bool // the customer may be paying on the hosted page
+		key       domain.StripeKeyState // the stored Stripe key; "" wires no check
+		pageLive  bool                  // the customer may be paying on the hosted page
 		wantCode  string
 	}{
 		{name: "voided", inv: voided, wantCode: "not_payable"},
 		{name: "written off", inv: with(func(i *domain.Invoice) { i.Status = domain.InvoiceUncollectible }), wantCode: "not_payable"},
 		{name: "paid", inv: paid, wantCode: "invoice_already_paid"},
 		{name: "no card", inv: openInvoice(), noCard: true, wantCode: "no_payment_method"},
+		// No card can be added without a key, so that blocker is named first.
+		{name: "no card, no Stripe key", inv: openInvoice(), noCard: true, key: domain.StripeKeyNone, wantCode: errs.CodeStripeNotConnected},
+		{name: "no card, a key Stripe refused", inv: openInvoice(), noCard: true, key: domain.StripeKeyRefused, wantCode: "no_payment_method"},
 		{name: "a usage invoice, card on file", inv: with(func(i *domain.Invoice) { i.BillingReason = domain.BillingReasonSubscriptionCycle }), wantCode: domain.PaidFromCreditCode},
 		{name: "claim refused, invoice unchanged", inv: openInvoice(), refuse: true, wantCode: "payment_in_progress"},
 		{name: "claim refused, now paid", inv: openInvoice(), refuse: true, changedTo: &paid, wantCode: "invoice_already_paid"},
@@ -187,6 +193,9 @@ func TestCollect_EachRefusalHasItsOwnCode(t *testing.T) {
 			svc := NewService(store, nil, newMemNumberer())
 			if tc.pageLive {
 				svc.SetPaymentPageReader(&countingPages{live: map[string]bool{inv.ID: true}})
+			}
+			if tc.key != "" {
+				svc.SetStripeChecker(&countingStripe{state: tc.key})
 			}
 			h := &Handler{svc: svc, charger: charger, paymentSetups: &fakePaymentSetups{setup: setup}}
 			rr := collectOnce(t, h, inv.ID)
