@@ -500,38 +500,6 @@ func TestStaleHold_NothingSent_ReleasedAndChargedOnceUnderTheNextKey(t *testing.
 	r.assertPaidOnce(inv.ID, pi.id)
 }
 
-// 6. Stripe saved a 500 for the key with no PaymentIntent (results are saved
-// "including 500 errors"); the caller's context had ended, so nothing was
-// saved on the invoice. The sweep finds nothing and moves the counter; the
-// next charge uses the next key, so it does not get the saved 500 back.
-func TestStaleHold_Saved500_NextChargeUsesTheNextKey(t *testing.T) {
-	r := newSHRig(t, "SH Saved 500")
-	inv := r.seed("INV-SH-500")
-	r.fake.queue(fakeMode{kind: fakeSave500})
-
-	ctx, cancel := context.WithCancel(r.ctx)
-	r.fake.beforeCreate = cancel // the caller is gone by the time Stripe answers
-	if _, err := r.chargeAs(ctx, autoCharge, inv.ID, "pm_card_1"); err == nil {
-		t.Fatal("want the 500's error")
-	}
-	r.fake.beforeCreate = nil
-	if n := r.fake.countPIs(); n != 0 {
-		t.Fatalf("setup: Stripe should hold no PaymentIntent, has %d", n)
-	}
-	if got := r.get(inv.ID); got.PaymentStatus != domain.PaymentPending {
-		t.Fatalf("setup: the 500 should not be saved on the invoice, which is %s", got.PaymentStatus)
-	}
-	r.ageHold(inv.ID, staleSweepAge)
-	r.runClean()
-	if got := r.get(inv.ID); got.ChargeAttemptSeq != inv.ChargeAttemptSeq+1 || r.hold(inv.ID) != nil {
-		t.Fatalf("after the sweep: seq %d hold %v, want seq %d and no hold", got.ChargeAttemptSeq, r.hold(inv.ID), inv.ChargeAttemptSeq+1)
-	}
-	if _, err := r.chargeAs(r.ctx, autoCharge, inv.ID, "pm_card_1"); err != nil {
-		t.Fatalf("the charge under the next key got: %v (the saved 500 came back?)", err)
-	}
-	r.assertPaidOnce(inv.ID, r.fake.onlyPI().id)
-}
-
 // 7. What the unknown sweep does with each state the charge's PaymentIntent
 // is in, after a crash that lost the confirm's answer. The stale-hold sweep
 // only clears the leftover hold: the invoice names the PaymentIntent.

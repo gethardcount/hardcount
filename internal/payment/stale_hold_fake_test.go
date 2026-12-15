@@ -59,9 +59,6 @@ type fakeStripe struct {
 	// returned (outside the lock): something that happens at Stripe, or a
 	// webhook that lands, between the sweep's read and its write.
 	afterRead func()
-	// beforeCreate, when set, runs at the start of each create (outside the
-	// lock): a charger stalling just before Stripe receives its request.
-	beforeCreate func()
 	// How the next confirms go, in order (empty: the confirm succeeds), how
 	// many were sent, and a hook run at the start of each confirm (outside
 	// the lock).

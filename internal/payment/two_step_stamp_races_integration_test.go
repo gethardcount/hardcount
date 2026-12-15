@@ -179,9 +179,8 @@ func (c *afterCreateHook) CreateUnconfirmedPaymentIntent(ctx context.Context, p 
 //
 // The attempt ends there: the hold is cleared and the counter moved, so the
 // next charge creates a new PaymentIntent for the reduced amount under a new
-// key. Under the old key Stripe answers "same key, other parameters", which
-// reads as an unclear charge: the hold was kept, the invoice waited for the
-// stale-hold sweep, and the breaker every tenant shares counted a failure.
+// key. Under the old key Stripe would answer "same key, other parameters", an
+// unclear charge that the breaker every tenant shares counts as a failure.
 func TestTwoStep_AmountFallsBeforeTheStamp_NothingConfirmed_ThenTheNewAmountOnce(t *testing.T) {
 	r := newTwoStepRig(t, "Amount Falls Before Stamp")
 	inv := r.seed("INV-AMOUNT-STAMP")

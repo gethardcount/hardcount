@@ -33,8 +33,8 @@ import (
 // One write moves the seq with no PaymentIntent: ClearStaleChargeHold, for a
 // charge that confirmed nothing (ADR-127; ADR-105 amendment 2026-10-19). The
 // stale-hold sweep calls it for a hold whose charger never stamped, and a
-// charger calls it through EndUnstampedAttempt when its own stamp did not
-// apply. "Nothing was confirmed" is that attempt's recorded outcome, and the
+// charger calls it through EndUnstampedAttempt when its attempt ends before
+// the stamp applied. "Nothing was confirmed" is that attempt's recorded outcome, and the
 // next charge needs a fresh key: Stripe may have saved a 500 under the old
 // one, or the amount changed. It is a statement that also clears the charge
 // hold (auto_charge_claimed_until = NULL); the scanner admits it and requires

@@ -162,9 +162,10 @@ func TestTwoStep_CrashAfterConfirm_NoSecondPayment(t *testing.T) {
 
 // The create got an unclear answer (a 500 Stripe saved under its key). No
 // confirm was sent, so nothing can have been charged and the invoice is not
-// marked unknown. The hold stays for the stale-hold sweep, which moves the
-// counter; the next charge uses the next key and charges once.
-func TestTwoStep_CreateUnclear_NothingConfirmed(t *testing.T) {
+// marked unknown. The charger ends the attempt at once: the hold is cleared
+// and the counter moved together, so the next charge sends the next key, is
+// not handed the saved 500, and charges once.
+func TestTwoStep_CreateUnclear_EndsTheAttemptAtOnce(t *testing.T) {
 	r := newTwoStepRig(t, "A2 Create 500")
 	inv := r.seed("INV-A2-CREATE500")
 	r.fake.queue(fakeMode{kind: fakeSave500})
@@ -175,16 +176,9 @@ func TestTwoStep_CreateUnclear_NothingConfirmed(t *testing.T) {
 		t.Fatalf("confirms %d, PaymentIntents %d; want 0 and 0", r.fake.confirms, r.fake.countPIs())
 	}
 	got := r.get(inv.ID)
-	if got.PaymentStatus != domain.PaymentPending {
-		t.Fatalf("invoice is %s, want pending: nothing was confirmed", got.PaymentStatus)
-	}
-	if r.hold(inv.ID) == nil {
-		t.Fatal("no hold: the create's saved 500 must wait for the sweep to move the counter")
-	}
-	r.ageHold(inv.ID, staleSweepAge)
-	r.runClean()
-	if got := r.get(inv.ID); got.ChargeAttemptSeq != inv.ChargeAttemptSeq+1 || r.hold(inv.ID) != nil {
-		t.Fatalf("after the sweep: seq %d hold %v, want seq %d and no hold", got.ChargeAttemptSeq, r.hold(inv.ID), inv.ChargeAttemptSeq+1)
+	if got.PaymentStatus != domain.PaymentPending || got.ChargeAttemptSeq != inv.ChargeAttemptSeq+1 || r.hold(inv.ID) != nil {
+		t.Fatalf("invoice %s, seq %d, hold %v; want pending, seq %d and no hold: the attempt ended, nothing confirmed",
+			got.PaymentStatus, got.ChargeAttemptSeq, r.hold(inv.ID), inv.ChargeAttemptSeq+1)
 	}
 	if _, err := r.chargeAs(r.ctx, autoCharge, inv.ID, "pm_card_1"); err != nil {
 		t.Fatalf("charge under the next key: %v", err)
@@ -265,25 +259,12 @@ func TestTwoStep_CanceledWithNoCharge_EndsWithNoEmail(t *testing.T) {
 	}
 }
 
-// sweepUntilClear runs the stale-hold sweep once and requires the hold gone:
-// every case it is used for (nothing saved, or an unconfirmed PaymentIntent
-// it cancels) resolves in one run.
-func (r *shRig) sweepUntilClear(invoiceID string) {
-	r.t.Helper()
-	r.ageHold(invoiceID, staleSweepAge)
-	r.runClean()
-	if r.hold(invoiceID) != nil {
-		r.t.Fatal("hold still set after the sweep")
-	}
-}
-
-// failedBeforeConfirm checks what a failure before the stamp must leave: one
-// PaymentIntent at Stripe, never confirmed; nothing charged; the invoice still
-// pending (not unknown) and held, with no attempt row. Then the stale-hold
-// sweep clears the hold and moves the counter without asking Stripe, and the
-// next charge takes exactly one payment on a new PaymentIntent. The
-// unconfirmed PaymentIntent stays where it is and can take no money: only one
-// stamped on the invoice is ever confirmed.
+// failedBeforeConfirm checks what a failure before the stamp must leave once
+// its attempt has ended: one PaymentIntent at Stripe, never confirmed;
+// nothing charged; the invoice still pending (not unknown), with no hold and
+// the counter moved. Then the next charge takes exactly one payment on a new
+// PaymentIntent. The unconfirmed PaymentIntent stays where it is and can take
+// no money: only one stamped on the invoice is ever confirmed.
 func (r *shRig) failedBeforeConfirm(inv domain.Invoice) {
 	r.t.Helper()
 	orphan := r.fake.onlyPI()
@@ -291,27 +272,16 @@ func (r *shRig) failedBeforeConfirm(inv domain.Invoice) {
 		r.t.Fatalf("the PaymentIntent at Stripe is %s, want requires_confirmation (created, never confirmed)", orphan.status)
 	}
 	got := r.get(inv.ID)
-	if got.PaymentStatus != domain.PaymentPending || r.hold(inv.ID) == nil {
-		r.t.Fatalf("invoice %s hold=%v, want pending, held", got.PaymentStatus, r.hold(inv.ID))
-	}
-	r.assertNoSecondCharge(inv.ID)
-	reads := r.fake.readCount()
-	r.sweepUntilClear(inv.ID)
-	if n := r.fake.readCount() - reads; n != 0 {
-		r.t.Fatalf("Stripe reads by the stale-hold sweep = %d, want 0", n)
-	}
-	if st := r.fake.pi(orphan.id).status; st != "requires_confirmation" {
-		r.t.Fatalf("the never-stamped PaymentIntent is %s, want it left unconfirmed", st)
-	}
-	if got := r.get(inv.ID); got.ChargeAttemptSeq != inv.ChargeAttemptSeq+1 {
-		r.t.Fatalf("counter %d, want %d: the next charge must use a new key", got.ChargeAttemptSeq, inv.ChargeAttemptSeq+1)
+	if got.PaymentStatus != domain.PaymentPending || r.hold(inv.ID) != nil || got.ChargeAttemptSeq != inv.ChargeAttemptSeq+1 {
+		r.t.Fatalf("invoice %s, hold %v, counter %d; want pending, no hold and counter %d: the next charge must use a new key",
+			got.PaymentStatus, r.hold(inv.ID), got.ChargeAttemptSeq, inv.ChargeAttemptSeq+1)
 	}
 	if _, err := r.chargeAs(r.ctx, autoCharge, inv.ID, "pm_card_1"); err != nil {
 		r.t.Fatalf("next charge: %v", err)
 	}
 	got = r.get(inv.ID)
 	if got.Status != domain.InvoicePaid || got.StripePaymentIntentID == orphan.id || r.fake.countPIs() != 2 {
-		r.t.Fatalf("after the next charge: %s on %q with %d PaymentIntents; want paid on a new one, 2 in all (one canceled)",
+		r.t.Fatalf("after the next charge: %s on %q with %d PaymentIntents; want paid on a new one, 2 in all (one never confirmed)",
 			got.Status, got.StripePaymentIntentID, r.fake.countPIs())
 	}
 	if n := r.events(domain.EventPaymentSucceeded, inv.ID); n != 1 {
@@ -319,7 +289,8 @@ func (r *shRig) failedBeforeConfirm(inv domain.Invoice) {
 	}
 }
 
-// Step 1 (create) timed out after Stripe had created the PaymentIntent.
+// Step 1 (create) timed out after Stripe had created the PaymentIntent. The
+// charger ends the attempt itself.
 func TestTwoStep_CreateAnswerLost_StripeCreatedIt(t *testing.T) {
 	r := newTwoStepRig(t, "A2 Create Lost")
 	inv := r.seed("INV-A2-CREATELOST")
@@ -336,7 +307,9 @@ func TestTwoStep_CreateAnswerLost_StripeCreatedIt(t *testing.T) {
 }
 
 // The process died right after Stripe created the PaymentIntent (step 1),
-// before anything was saved.
+// before anything was saved. A crash ends nothing: the hold stays and refuses
+// every other charge, and the stale-hold sweep clears it and moves the
+// counter without asking Stripe.
 func TestTwoStep_CrashAfterCreate(t *testing.T) {
 	r := newTwoStepRig(t, "A2 Crash After Create")
 	inv := r.seed("INV-A2-CRASHCREATE")
@@ -346,6 +319,16 @@ func TestTwoStep_CrashAfterCreate(t *testing.T) {
 	}
 	if n := len(r.attemptsOf(inv.ID)); n != 0 {
 		t.Fatalf("attempt rows = %d, want 0 (the crash came before step 2)", n)
+	}
+	if r.hold(inv.ID) == nil {
+		t.Fatal("no hold after the crash: nothing ended the attempt, so the hold must stay for the sweep")
+	}
+	r.assertNoSecondCharge(inv.ID)
+	reads := r.fake.readCount()
+	r.ageHold(inv.ID, staleSweepAge)
+	r.runClean()
+	if n := r.fake.readCount() - reads; n != 0 {
+		t.Fatalf("Stripe reads by the stale-hold sweep = %d, want 0", n)
 	}
 	r.failedBeforeConfirm(inv)
 }

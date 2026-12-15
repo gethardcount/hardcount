@@ -31,7 +31,7 @@ attempts, until someone retries it.
 |---|---|
 | Waits after a failed billing attempt for a subscription | 15 minutes, 1 hour, 4 hours, 12 hours, then 24 hours |
 | Failed billing attempts before the subscription is parked | 8. `POST /v1/subscriptions/{id}/retry-billing` brings it back. |
-| A card charge whose answer from Stripe was unclear | Hardcount looks the payment up at Stripe on the first billing run at least 5 minutes after the charge began. A payment Stripe took is recorded. If it took none, a later billing run charges it again, unless the bank declined the card: then it is marked failed, and only **Collect** charges it again. When the unclear answer came before Stripe was asked to take the money, Hardcount looks nothing up: the invoice is charged again from the first billing run at least 15 minutes after the charge began. |
+| A card charge whose answer from Stripe was unclear | Hardcount looks the payment up at Stripe on the first billing run at least 5 minutes after the charge began. A payment Stripe took is recorded. If it took none, a later billing run charges it again, unless the bank declined the card: then it is marked failed, and only **Collect** charges it again. When the unclear answer came before Stripe was asked to take the money, Hardcount looks nothing up: the next billing run charges the invoice again, and **Collect** can charge it at once. |
 
 Hardcount acts on these waits only during a billing run. So each wait ends
 at the first billing run after its time is up.

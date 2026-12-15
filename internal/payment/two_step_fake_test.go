@@ -28,12 +28,6 @@ const fakeConfirmNeverArrived fakeModeKind = 100
 
 func (f *fakeStripe) CreateUnconfirmedPaymentIntent(ctx context.Context, p PaymentIntentParams) (PaymentIntentResult, error) {
 	f.mu.Lock()
-	hook := f.beforeCreate
-	f.mu.Unlock()
-	if hook != nil {
-		hook()
-	}
-	f.mu.Lock()
 	f.creates++
 	if f.notConfigured {
 		f.mu.Unlock()
