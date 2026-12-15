@@ -620,9 +620,9 @@ func (m *mockInvoices) GetInvoice(ctx context.Context, _, id string) (domain.Inv
 	return domain.Invoice{}, fmt.Errorf("not found")
 }
 
-// SettleZeroDue refuses as the Postgres store does (zeroDueRefusal): a paid
-// invoice with invoice_already_paid, then anything not finalized, pending or
-// failed, with nothing due and tax ok. Otherwise it marks it paid.
+// SettleZeroDue pays a finalized invoice with nothing due, tax ok and payment
+// pending or failed. It refuses a paid one with invoice_already_paid, as the
+// store does, and anything else with a plain invalid state.
 func (m *mockInvoices) SettleZeroDue(_ context.Context, _, id string, paidAt time.Time) (domain.Invoice, error) {
 	if m.settleErr != nil {
 		return domain.Invoice{}, m.settleErr
@@ -647,15 +647,15 @@ func (m *mockInvoices) SettleZeroDue(_ context.Context, _, id string, paidAt tim
 	return domain.Invoice{}, fmt.Errorf("not found")
 }
 
-// creditApplier is a credit step as invoice.CreditApplier: it applies credit
-// to an invoice and returns what it applied.
+// creditApplier applies credit to an invoice and returns what it applied, as
+// invoice.CreditApplier does.
 type creditApplier interface {
 	ApplyToInvoiceAt(ctx context.Context, tenantID, customerID, invoiceID string, amountCents int64, at time.Time, invoiceNumber ...string) (int64, error)
 }
 
 // collectorOver is invoice.Service.CollectFromCredit over the mock store:
-// when something is due it applies credit, and reads the invoice again; when
-// nothing is due then, it settles it.
+// when money is due, it applies credit and reads the invoice again; if
+// nothing is due after that, it settles it.
 type collectorOver struct {
 	inv     *mockInvoices
 	credits creditApplier
@@ -668,7 +668,7 @@ func (c collectorOver) CollectFromCredit(ctx context.Context, tenantID, id strin
 	}
 	if inv.AmountDueCents > 0 {
 		if _, err := c.credits.ApplyToInvoiceAt(ctx, tenantID, inv.CustomerID, id, inv.AmountDueCents, at, inv.InvoiceNumber); err != nil {
-			return domain.Invoice{}, err
+			return domain.Invoice{}, fmt.Errorf("%w: %w", domain.ErrCreditNotApplied, err)
 		}
 		if inv, err = c.inv.GetInvoice(ctx, tenantID, id); err != nil {
 			return domain.Invoice{}, err

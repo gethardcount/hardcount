@@ -125,9 +125,8 @@ func TestCollect_OpenAtZero_SettlesWithNoCharge(t *testing.T) {
 }
 
 // A charge hold, live or ended, does not stop the settle: no charge takes
-// money for an invoice with nothing due, and one that sent money has stamped
-// the invoice unknown. Collect settles it at once, and the paid write clears
-// the hold.
+// money for an invoice with nothing due (settleZeroDueTx says why). Collect
+// settles it at once, and the paid write clears the hold.
 func TestCollect_OpenAtZero_ChargeHold_Settles(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	for _, tc := range []struct {

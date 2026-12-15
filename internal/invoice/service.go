@@ -962,19 +962,20 @@ func (s *Service) SetCreditApplier(c CreditApplier) {
 	s.creditApplier = c
 }
 
-// CollectFromCredit collects an invoice from the customer's credit, at at.
-// When something is due, it applies the credit and reads the invoice again;
-// when nothing is due then, it marks the invoice paid (the store's
-// SettleZeroDue). It returns:
+// CollectFromCredit collects a usage invoice from its customer's credit at
+// at, or settles any invoice with nothing due. When money is due, it applies
+// the credit (the credit store applies it only to a finalized usage invoice)
+// and reads the invoice again. If nothing is due after that, it marks the
+// invoice paid through the store's SettleZeroDue. It returns:
 //   - the paid row, when this call paid it;
-//   - the row with money still due, when the credit did not cover it;
-//   - the settle's refusal, which says why (zeroDueRefusal), or any other
-//     error, as it came: a caller tells a lost deadlock (ADR-136) from a
-//     refusal by the error itself.
+//   - the row, when money is still due;
+//   - the credit apply's error, marked domain.ErrCreditNotApplied;
+//   - the settle's refusal (zeroDueRefusal), or any other error.
 //
-// The collector calls it under its charge claim, and so does Collect; Collect
-// on an invoice with nothing due calls it with none, as the settle reads no
-// hold.
+// Errors keep their cause, so a caller can tell a lost deadlock (ADR-136)
+// from a refusal.
+//
+// The caller may hold the charge claim or not: the settle reads no hold.
 func (s *Service) CollectFromCredit(ctx context.Context, tenantID, id string, at time.Time) (domain.Invoice, error) {
 	inv, err := s.store.Get(ctx, tenantID, id)
 	if err != nil {
@@ -982,7 +983,7 @@ func (s *Service) CollectFromCredit(ctx context.Context, tenantID, id string, at
 	}
 	if inv.AmountDueCents > 0 && s.creditApplier != nil {
 		if _, err := s.creditApplier.ApplyToInvoiceAt(ctx, tenantID, inv.CustomerID, inv.ID, inv.AmountDueCents, at, inv.InvoiceNumber); err != nil {
-			return domain.Invoice{}, err
+			return domain.Invoice{}, fmt.Errorf("%w: %w", domain.ErrCreditNotApplied, err)
 		}
 		if inv, err = s.store.Get(ctx, tenantID, id); err != nil {
 			return domain.Invoice{}, err

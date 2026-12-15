@@ -759,10 +759,10 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if inv.AmountDueCents <= 0 {
-		// Unpaid with nothing due: an earlier credit apply covered the
-		// invoice and the settle after it failed, a lost deadlock included
-		// (ADR-136). Settle it now, so Collect sent again finishes. No card
-		// is needed, so this comes before the charge claim, and takes none.
+		// Unpaid with nothing due: credit covered the invoice, and its
+		// settle failed (a lost deadlock included, ADR-136) or has not run
+		// yet. Settle it now. No card is needed, so this comes before the
+		// charge claim and takes none: the settle reads no hold.
 		h.collectFromCredit(w, r, tenantID, id, domain.ChargeHold{}, "nothing_due")
 		return
 	}
@@ -902,8 +902,9 @@ func paymentInFlightRefusal(inv domain.Invoice) error {
 	return errs.InvalidState(b.Message).WithCode(b.Code)
 }
 
-// errNoAmountDue is the 409 for an invoice whose claim was refused because
-// credit covered it after Collect read it. Collect sent again marks it paid.
+// errNoAmountDue is Collect's 409 when its charge claim was refused because
+// credit covered the invoice after Collect read it. Collect sent again marks
+// it paid.
 var errNoAmountDue = errs.InvalidState("invoice has no amount due").WithCode("no_amount_due")
 
 // refusedClaim answers Collect after ClaimChargeForManualCollect gave it no
@@ -985,19 +986,19 @@ func collectUnavailable(err error) error {
 
 // collectFromCredit collects a usage invoice from its customer's credit, or
 // settles an invoice with nothing due, through Service.CollectFromCredit.
-// hold is Collect's charge hold, or the zero hold for an invoice with nothing
-// due, which takes no claim. No charge is sent, so a hold is released on
-// every path. paidWith goes on the audit row: "credit", or "nothing_due"
-// when nothing was left to pay when Collect ran (credits_applied_cents shows
-// what covered it).
+// hold is Collect's charge hold, or domain.ChargeHold{} (no hold) for an
+// invoice with nothing due, which takes no claim. No charge is sent, so a
+// hold is released on every path. paidWith goes on the audit row: "credit",
+// or "nothing_due" when nothing was left to pay when Collect ran
+// (credits_applied_cents shows what covered it).
 //
 // It answers:
 //   - 200, with the audit row, only when this call paid the invoice;
 //   - 409 paid_from_credit when the credit does not cover it;
 //   - the settle's refusal, a 409 that says why;
-//   - 409 concurrent_change after a lost deadlock or lock wait (ADR-136):
-//     credit already applied stays applied, and Collect sent again finds
-//     nothing due and settles it;
+//   - 409 concurrent_change when Postgres stopped the credit apply or the
+//     settle (ADR-136): the stopped transaction wrote nothing, credit
+//     applied before it stays applied, and Collect sent again finishes;
 //   - 503 collect_unavailable for any other error: no card was charged.
 func (h *Handler) collectFromCredit(w http.ResponseWriter, r *http.Request, tenantID, id string, hold domain.ChargeHold, paidWith string) {
 	settled, err := h.svc.CollectFromCredit(r.Context(), tenantID, id, h.svc.clock.Now(r.Context()))

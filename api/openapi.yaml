@@ -17775,6 +17775,8 @@ paths:
             lock). Nothing was charged, and any credit the request applied
             stays applied. Collect sent again, with the same
             `Idempotency-Key`, finishes it and applies no credit twice.
+            Code `invalid_state`: the invoice has nothing due but cannot be
+            marked paid, for example because its tax was never calculated.
           content:
             application/json:
               schema:

@@ -1496,9 +1496,11 @@ func (s *PostgresStore) LockForCreditNoteTx(ctx context.Context, tx *sql.Tx, ten
 //
 // It settles only a finalized invoice whose payment is pending or failed,
 // with exactly nothing due and tax ok. It reads no charge hold: no charge
-// can take money for an invoice with nothing due, and a charge that sent
-// money has already stamped the invoice unknown. The paid write clears any
-// hold.
+// can take money for an invoice with nothing due (ADR-136, amended
+// 2026-12-15). A card charge needs something due and sets the payment status
+// to unknown before it asks Stripe (ADR-137); a hosted page needs something
+// due, and only credit lowers it, on a usage invoice, which gets no page. The
+// paid write clears any hold.
 //
 // Otherwise it writes nothing and returns zeroDueRefusal's error, which says
 // why.
@@ -1517,8 +1519,9 @@ func (s *PostgresStore) settleZeroDueTx(ctx context.Context, tx *sql.Tx, tenantI
 	return s.markPaidLockedTx(ctx, tx, tenantID, id, "", paidAt, settleOther)
 }
 
-// zeroDueRefusal says why the zero-due settle does not pay inv, read under
-// its row lock; nil when it may. The first three are Collect's own answers.
+// zeroDueRefusal says why the zero-due settle does not pay inv, which must be
+// read under its row lock; nil when it may. The paid, not-payable and
+// in-flight cases return Collect's own 409s.
 func zeroDueRefusal(inv domain.Invoice) error {
 	switch {
 	case inv.Status == domain.InvoicePaid || inv.PaymentStatus == domain.PaymentSucceeded:

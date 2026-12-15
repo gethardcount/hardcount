@@ -70,7 +70,7 @@ func (f *anchorCreditApplier) ApplyToInvoiceAt(_ context.Context, _, _, _ string
 	return 0, nil
 }
 
-// CollectFromCredit collects with this credit step over the mock store.
+// CollectFromCredit runs collectorOver with f as its credit applier.
 func (f *anchorCreditApplier) CollectFromCredit(ctx context.Context, tenantID, id string, at time.Time) (domain.Invoice, error) {
 	return collectorOver{inv: f.inv, credits: f}.CollectFromCredit(ctx, tenantID, id, at)
 }
@@ -282,6 +282,21 @@ func TestCollect_Credits(t *testing.T) {
 		}
 		if applier.calls != 1 || len(charger.got) != 0 || len(notifier.sent) != 0 {
 			t.Errorf("credit draws %d, charges %d, emails %d; want 1, 0, 0", applier.calls, len(charger.got), len(notifier.sent))
+		}
+	})
+
+	// A settle that fails after the credit covered the invoice is not a
+	// failed apply: the run counts it.
+	t.Run("a usage invoice credit covers, the settle fails → the run counts the error", func(t *testing.T) {
+		e, invoices, _, inv := usageCollectFixture()
+		e.paymentSetups = &fakePaymentSetups{ready: true, stripeCustomerID: "cus_stripe"}
+		blip := errors.New("outbox blip")
+		invoices.settleErr = blip
+		e.credits = &fakeCreditApplier{inv: invoices, applyCents: 5000}
+
+		settled, errs := collectEach(e, ctx, []domain.Invoice{inv}, nil)
+		if settled != 0 || len(errs) != 1 || !errors.Is(errs[0], blip) {
+			t.Fatalf("settled %d, errors %v; want 0 and the settle's error", settled, errs)
 		}
 	})
 

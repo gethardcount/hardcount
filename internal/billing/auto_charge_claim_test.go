@@ -3,6 +3,7 @@ package billing
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -78,7 +79,7 @@ func TestProcessAutoCharge_DualLeaderChargesOnce(t *testing.T) {
 type failingCredits struct{}
 
 func (failingCredits) CollectFromCredit(context.Context, string, string, time.Time) (domain.Invoice, error) {
-	return domain.Invoice{}, errors.New("injected credit-apply failure")
+	return domain.Invoice{}, fmt.Errorf("%w: injected", domain.ErrCreditNotApplied)
 }
 
 // TestProcessAutoCharge_ReleasesClaimOnPreStripeSkips: the two skip
@@ -174,8 +175,8 @@ func TestProcessAutoCharge_HoldTokenAndNoChargeReleases(t *testing.T) {
 		if charger.calls["inv_zero"] != 0 {
 			t.Fatal("charged an invoice with nothing owed")
 		}
-		if inv.holdSet("inv_credfail") {
-			t.Fatal("the hold is still set after a credit apply that sent no charge")
+		if inv.holdSet("inv_zero") {
+			t.Fatal("the hold is still set after a settle that sent no charge")
 		}
 	})
 

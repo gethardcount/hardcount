@@ -154,8 +154,9 @@ first:
   invoice for a billing period that had already ended. Credit may already
   have paid it. The request sent again does not bill that period twice.
 - **Collect:** the customer's credit that the request applied to the invoice
-  before the settle that Postgres stopped. Sent again, Collect finds nothing
-  left due, so it applies no credit and marks the invoice paid.
+  before the settle that Postgres stopped. If Postgres stopped the credit apply
+  itself, nothing was applied. Sent again, Collect applies only what is still
+  due, and marks the invoice paid when credit covers it.
 
 **Idempotency** ([how idempotency keys work](idempotency.md))
 

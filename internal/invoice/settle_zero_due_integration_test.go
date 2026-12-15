@@ -45,8 +45,9 @@ func TestSettleZeroDue_EachRefusalSaysWhy(t *testing.T) {
 	}
 }
 
-// setInvoiceState writes set (SQL SET clauses) on the invoice, as no writer
-// would, to reach each state the settle refuses.
+// setInvoiceState sets the invoice's columns directly (set is SQL SET
+// clauses), to reach each refused state in one step; a finalized invoice
+// with tax pending is a state no writer reaches.
 func setInvoiceState(t *testing.T, db *postgres.DB, invoiceID, set string) {
 	t.Helper()
 	tx, err := db.BeginTx(context.Background(), postgres.TxBypass, "")

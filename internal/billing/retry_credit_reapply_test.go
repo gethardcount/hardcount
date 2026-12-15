@@ -41,7 +41,7 @@ func (f *fakeCreditApplier) ApplyToInvoiceAt(_ context.Context, _, _, invoiceID 
 	return deduct, nil
 }
 
-// CollectFromCredit collects with this credit step over the mock store.
+// CollectFromCredit runs collectorOver with f as its credit applier.
 func (f *fakeCreditApplier) CollectFromCredit(ctx context.Context, tenantID, id string, at time.Time) (domain.Invoice, error) {
 	return collectorOver{inv: f.inv, credits: f}.CollectFromCredit(ctx, tenantID, id, at)
 }

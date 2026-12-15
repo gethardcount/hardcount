@@ -279,23 +279,30 @@ Decision 4 changes. Collect's two settles with no card, and the billing
 engine's collector for a usage invoice, now make one call:
 `invoice.Service.CollectFromCredit`. When something is due, it applies the
 customer's credit, then reads the invoice again. When nothing is due, it marks
-the invoice paid through the store's `SettleZeroDue`. `Service.SettleZeroDue`,
-`Service.SettleZeroDueWithoutClaim`, `Service.ApplyCreditBalance` and the
-store's `MarkPaid` are gone.
+the invoice paid through the store's `SettleZeroDue`. The collector's settle
+of any other invoice with nothing due (an operator's invoice made at $0) calls
+the store's `SettleZeroDue` too, where it called `MarkPaid`.
+`Service.SettleZeroDue`, `Service.SettleZeroDueWithoutClaim`,
+`Service.ApplyCreditBalance` and the store's `MarkPaid` are gone.
 
 **The settle reads no charge hold.** It settles only a finalized invoice whose
 payment is pending or failed, with exactly nothing due and tax ok. It reads no
-charge hold: no charge can take money for an invoice with nothing due, and a
-charge that sent money has already stamped the invoice `unknown`. The paid
-write clears any hold. Decision 4's reason for reading it ("that charge may
-have taken the money") does not hold at nothing due: [ADR-137](137-charge-stamps-invoice-before-confirming.md)
-stamps the invoice before the charge is confirmed.
+charge hold, because no charge can take money for an invoice with nothing due.
+A card charge needs something due, and sets the invoice's payment status to
+`unknown` before it asks Stripe for the money. A hosted payment page needs
+something due too, and nothing lowers what is due on an invoice that can have
+one: only credit does, and only on a usage invoice, which gets no page. The
+paid write clears any hold. Decision 4's reason for reading
+it ("that charge may have taken the money") does not hold at nothing due:
+under [ADR-137](137-charge-stamps-invoice-before-confirming.md) a charge marks
+the invoice `unknown` first.
 
 So Collect on an invoice with nothing due marks it paid at once, where it
 answered `409` `payment_in_flight` while the collector held the invoice or
-an ended hold waited for the stale-hold sweep. In that race the paid date is
-the operator's click, not the end of the period. `payment_in_flight` stays for
-a payment `unknown` or `processing`.
+an ended hold waited for the stale-hold sweep. When Collect settles it before
+the collector does, the invoice is paid at Collect's time, not the
+collector's. On an invoice with nothing due, Collect answers
+`payment_in_flight` only for a payment `unknown` or `processing`.
 
 **A refused settle says why**, under the invoice's row lock, with Collect's
 existing codes:
@@ -303,9 +310,13 @@ existing codes:
 | The invoice | Error | Collect answers | The collector |
 |---|---|---|---|
 | Paid | `invoice_already_paid` | `409` `invoice_already_paid` | Not collected; logs at INFO. No email |
-| Not open for payment (voided, a draft) | `not_payable` | `409` `not_payable` | Not made for this run (`chargeNotMadeFor`) |
-| Payment `unknown` or `processing` | `payment_in_flight` | `409` `payment_in_flight` | The same |
-| Something due, or tax not ok | `invalid_state` | `409` `invalid_state` | The same |
+| Not finalized (a draft, an unpaid top-up included, or voided) | `not_payable` | `409` `not_payable` | An error the run counts |
+| Payment `unknown` or `processing` | `payment_in_flight` | `409` `payment_in_flight` | An error the run counts |
+| Something due, or tax not ok | `invalid_state` | `409` `invalid_state` | An error the run counts |
+
+A failed credit apply wrote nothing, and the collector leaves that invoice for
+its next run, as before. `CollectFromCredit` marks the apply's error
+`domain.ErrCreditNotApplied` so the collector can tell it from the settle's.
 
 Collect writes its audit row only when this call paid the invoice. Before, its
 credit branch answered `200` with the unpaid row when the settle refused, and

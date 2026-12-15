@@ -1778,19 +1778,22 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 }
 
 // collectFromCredit collects a usage invoice. Only credit pays it (ADR-088's
-// 2026-12-09 amendment): no card is charged for it. The collector
-// (invoice.Service.CollectFromCredit) applies the customer's credit and
-// marks the invoice paid when nothing is left due. Then:
+// 2026-12-09 amendment): no card is charged for it.
+// invoice.Service.CollectFromCredit (e.credits) applies the customer's credit
+// and marks the invoice paid when nothing is left due. Then:
 //   - paid by this call: collected;
 //   - paid by another writer first: not collected, and nothing more;
 //   - money still due: the customer is emailed the invoice once, and it
 //     stays queued, so a later visit applies the credit of their next
 //     purchase;
-//   - any other error: chargeNotMadeFor, which leaves the invoice for the
-//     next run while it can still be collected.
+//   - the credit apply failed: chargeNotMadeFor, which leaves the invoice for
+//     the next run while it can still be collected;
+//   - any other error, a refused settle included: returned, so the run
+//     counts it.
 //
-// It releases the hold on every path. An engine built with no collector
-// applies no credit, and settles an invoice with nothing due.
+// It releases the hold on every path. With no e.credits (tests), it applies
+// no credit: it settles an invoice with nothing due, and emails one with
+// money due.
 func (e *Engine) collectFromCredit(ctx context.Context, inv domain.Invoice, release func(), settleAt time.Time) (bool, error) {
 	if e.credits == nil {
 		if inv.AmountDueCents <= 0 {
@@ -1806,8 +1809,10 @@ func (e *Engine) collectFromCredit(ctx context.Context, inv domain.Invoice, rele
 	case errs.Code(err) == domain.InvoiceAlreadyPaidCode:
 		slog.InfoContext(ctx, "auto-charge: not collected, another writer paid the invoice first", "invoice_id", inv.ID)
 		return false, nil
+	case errors.Is(err, domain.ErrCreditNotApplied):
+		return false, e.chargeNotMadeFor(ctx, inv, "the customer's credit could not be applied", err)
 	case err != nil:
-		return false, e.chargeNotMadeFor(ctx, inv, "collecting it from the customer's credit failed", fmt.Errorf("collect from credit: %w", err))
+		return false, fmt.Errorf("collect invoice %s from credit: %w", inv.ID, err)
 	case collected.Status == domain.InvoicePaid:
 		slog.Info("auto-charge: paid from credit", "invoice_id", inv.ID)
 		return true, nil
