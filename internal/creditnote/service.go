@@ -888,6 +888,14 @@ func (s *Service) CreateAndIssueCommitRelief(ctx context.Context, tenantID strin
 	if err != nil {
 		return domain.CreditNote{}, err
 	}
+	// Refuse a refund to the card while Stripe is not connected, before
+	// anything changes. Otherwise the note is issued and takes the credit
+	// back, and then its refund fails.
+	if reliefRefundsTheCard(input, inv) {
+		if err := s.refunder.StripeConnected(ctx); err != nil {
+			return domain.CreditNote{}, err
+		}
+	}
 
 	// The transaction takes the credit back, then Stripe is asked for the
 	// refund. Both run on a ctx the caller cannot cancel, taken before the
@@ -1095,6 +1103,13 @@ func (s *Service) PreviewCommitRelief(ctx context.Context, tenantID, invoiceID s
 		failedNotes, failedCents := failedCardRefunds(existing)
 		p.RefundAmountCents, p.OutOfBandAmountCents, err = reliefSplit(split, inv, plan.x, plan.card, failedNotes, failedCents)
 	}
+	// A split that refunds the card is refused while Stripe is not
+	// connected, as relief refuses it. Asked once the transaction has ended,
+	// so the read of the keys holds no second connection.
+	postgres.Rollback(tx)
+	if err == nil && p.RefundAmountCents > 0 {
+		err = s.refunder.StripeConnected(ctx)
+	}
 	return refusedPreview(p, err)
 }
 
@@ -1221,6 +1236,23 @@ func failedCardRefunds(notes []domain.CreditNote) (numbers []string, cents int64
 		}
 	}
 	return numbers, cents
+}
+
+// reliefRefundsTheCard reports whether a relief sends money to the card,
+// read from its request as reliefSplit splits it:
+//   - never on a top-up not paid by card (reliefSplit refuses
+//     refund_amount_cents there);
+//   - refund_amount_cents above zero, when it is sent;
+//   - otherwise all of it, unless out_of_band_amount_cents is sent.
+func reliefRefundsTheCard(input CommitReliefInput, inv domain.Invoice) bool {
+	switch {
+	case !inv.HasCardPayment():
+		return false
+	case input.RefundAmountCents != nil:
+		return *input.RefundAmountCents > 0
+	default:
+		return input.OutOfBandAmountCents == nil
+	}
 }
 
 // reliefSplit allocates a relief's cash x over its two channels, the card and
@@ -1638,7 +1670,7 @@ func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID, id str
 //   - CN status != issued (a voided note has no refund to send)
 //   - refund_status not in (failed, unknown, pending, none) — succeeded is final
 //   - refund_amount_cents == 0 (credit-only CN; no Stripe leg exists)
-//   - refunder not wired (Stripe not connected)
+//   - Stripe is not connected for this mode (StripeConnected)
 //   - invoice has no PaymentIntent (paid via credits only)
 func (s *Service) RetryRefund(ctx context.Context, tenantID, id string) (domain.CreditNote, error) {
 	cn, err := s.store.Get(ctx, tenantID, id)
