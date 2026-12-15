@@ -656,8 +656,8 @@ func taxRefusal(err error) error {
 // row to link to the new invoice.
 //
 // It refuses rather than defer (refuseTax), so no top-up exists whose tax is
-// unknown: Bob could pay one and get no credit (domain.Invoice.OpenForPayment
-// admits only a top-up whose tax is ok). Any other failure is a 503 too:
+// unknown: Bob could pay one and get no credit (the constraint
+// invoices_topup_tax_ok refuses one too). Any other failure is a 503 too:
 // nothing was stored, so the same request can be sent again.
 func (e *Engine) TaxTopup(ctx context.Context, tenantID, customerID, currency string, line domain.InvoiceLineItem) (domain.TopupTax, error) {
 	ctx, ts, err := e.loadTaxSettings(ctx, tenantID)

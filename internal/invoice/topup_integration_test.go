@@ -144,11 +144,10 @@ func TestTopup_OnlyItsPaymentIssuesIt(t *testing.T) {
 	}
 }
 
-// No payment starts on a top-up whose tax is pending, which the settle would
-// refuse once the money is taken: OpenForPayment and its SQL form, which the
-// charge claims and the hosted session's claim use, admit an unpaid top-up
-// only with its tax ok, and agree on every case.
-func TestOpenForPayment_TopupNeedsItsTaxOk(t *testing.T) {
+// OpenForPayment and its SQL form, which the charge claims and the hosted
+// session's claim use, agree on every case: a finalized invoice and an unpaid
+// top-up are open for payment, an operator's draft is not.
+func TestOpenForPayment_GoAndSQLAgree(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := context.Background()
 	tx, err := db.BeginTx(ctx, postgres.TxBypass, "")
@@ -159,24 +158,21 @@ func TestOpenForPayment_TopupNeedsItsTaxOk(t *testing.T) {
 	for _, c := range []struct {
 		status domain.InvoiceStatus
 		reason domain.InvoiceBillingReason
-		tax    domain.InvoiceTaxStatus
 		want   bool
 	}{
-		{domain.InvoiceDraft, domain.BillingReasonTopup, domain.InvoiceTaxOK, true},
-		{domain.InvoiceDraft, domain.BillingReasonTopup, domain.InvoiceTaxPending, false},
-		{domain.InvoiceFinalized, domain.BillingReasonManual, domain.InvoiceTaxOK, true},
-		{domain.InvoiceDraft, domain.BillingReasonManual, domain.InvoiceTaxOK, false},
+		{domain.InvoiceDraft, domain.BillingReasonTopup, true},
+		{domain.InvoiceFinalized, domain.BillingReasonManual, true},
+		{domain.InvoiceDraft, domain.BillingReasonManual, false},
 	} {
 		inv := domain.Invoice{Status: c.status, BillingReason: c.reason}
-		inv.TaxStatus = c.tax
 		var inSQL bool
 		if err := tx.QueryRowContext(ctx, `SELECT `+domain.OpenForPaymentSQL("i")+`
-			FROM (VALUES ($1::text, $2::text, $3::text)) AS i (status, billing_reason, tax_status)`,
-			c.status, c.reason, c.tax).Scan(&inSQL); err != nil {
+			FROM (VALUES ($1::text, $2::text)) AS i (status, billing_reason)`,
+			c.status, c.reason).Scan(&inSQL); err != nil {
 			t.Fatal(err)
 		}
 		if inv.OpenForPayment() != c.want || inSQL != c.want {
-			t.Errorf("%s %s tax %s: OpenForPayment %t, SQL %t, want %t", c.status, c.reason, c.tax, inv.OpenForPayment(), inSQL, c.want)
+			t.Errorf("%s %s: OpenForPayment %t, SQL %t, want %t", c.status, c.reason, inv.OpenForPayment(), inSQL, c.want)
 		}
 	}
 }
