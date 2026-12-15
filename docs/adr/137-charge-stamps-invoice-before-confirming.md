@@ -1,7 +1,7 @@
 # ADR-137: A charge puts its PaymentIntent on the invoice before confirming it
 
 **Date:** 2026-11-10
-**Status:** Accepted (amended 2026-12-07: void and a recorded payment are the exits of an unclear charge)
+**Status:** Accepted (amended 2026-12-07: void and a recorded payment are the exits of an unclear charge; amended 2026-12-15: an unclear create ends its attempt)
 **Supersedes:** [ADR-107](107-unknown-is-terminal-until-a-human.md)'s parked
 state and [ADR-127](127-a-lost-charge-result-is-resolved-by-asking-stripe.md)'s customer-list
 check, for charges this version makes.
@@ -320,3 +320,36 @@ success is then flagged as above.
 
 The unknown sweep runs once per billing tick (hourly in production), so an
 operator can act before Hardcount has asked Stripe once.
+
+## Amendment 2026-12-15: an unclear create ends its attempt
+
+A create that gets an unclear answer (a 5xx, any 409, a timeout, a network
+error) now ends its attempt the way a stamp that does not apply ends it:
+`EndUnstampedAttempt` clears the hold and moves the counter in one
+compare-and-set, so the next charge can go at once under a new key. Before,
+the hold stayed until the stale-hold sweep cleared it and moved the counter,
+15 to about 75 minutes after the charge began, and **Collect payment**
+answered `payment_in_flight` until then.
+
+It is safe for the same reason the stale-hold sweep's clear is safe. No
+confirm was sent, and only a PaymentIntent stamped on the invoice is ever
+confirmed. The stamp needs the counter the key was built from, so the
+PaymentIntent an unclear create may have made can never be stamped once the
+counter has moved. A create Stripe is still running when the next charge
+goes leaves at most one more unconfirmed PaymentIntent, which takes nothing
+(Risks). That bound is per create, not per invoice: during a Stripe
+incident each further unclear create on the invoice can leave one, and only
+the circuit breaker limits how many.
+
+When `EndUnstampedAttempt`'s write fails, it now keeps the hold and returns
+the error, and the stale-hold sweep later clears the hold and moves the
+counter. It used to release the hold alone. That was harmless while only a
+stamp that did not apply called it: the old key handed the next charge the
+same PaymentIntent. After an unclear create the old key can carry a 500
+Stripe saved, which the next charge would get once more, one more failure
+for the circuit breaker every tenant shares.
+
+Unreadable credentials and a 429 on the create still release the hold and
+keep the counter. No request left without credentials, and after a 429 the
+same key hands the next charge the PaymentIntent the first create made, if
+Stripe made one.

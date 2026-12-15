@@ -121,8 +121,9 @@ already names the payment, so Hardcount can look it up.
 - **Nothing charges the invoice again** until Stripe's answer is known, so
   the customer is never charged twice. A charge hold makes sure only one
   charge runs at a time. It is a 5-minute claim on the invoice. After an
-  unclear answer, the hold stays until its 5 minutes end, or until the
-  payment's result is recorded, whichever comes first.
+  unclear answer to the request that takes the money, the hold stays until
+  its 5 minutes end, or until the payment's result is recorded, whichever
+  comes first.
 - **The reconciler finds the answer.** It is a check that asks Stripe what
   happened to payments Hardcount did not hear back about. It runs with
   every billing run: hourly, or every 5 minutes when `APP_ENV` is `local`
@@ -134,8 +135,7 @@ already names the payment, so Hardcount can look it up.
   the customer gets no payment-failed email.
 - **An unclear answer to the first step charged nothing.** Stripe had not
   been asked to take the money yet. The invoice keeps its payment status,
-  and the reconciler frees it for the next charge without asking Stripe, on
-  the first billing run at least 15 minutes after the charge began.
+  and the next charge can go at once.
 
 While a payment is `processing` or `unknown`, Hardcount refuses to charge
 the invoice again, and the hosted invoice page offers no **Pay**. It refuses to void the invoice or record a payment

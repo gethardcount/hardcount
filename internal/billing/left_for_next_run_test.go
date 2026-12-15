@@ -131,7 +131,7 @@ func TestCollect_WhatTheOperatorReads(t *testing.T) {
 		{"credits that could not be applied", errors.New("db blip"), nil, left},
 		{"a transient answer, hold released", nil, transient(domain.ChargeClaimable), left},
 		{"a refused key before the confirm", nil, &answerCharger{err: keyRefused, state: domain.ChargeClaimable}, left},
-		{"a transient answer that kept the hold (an unclear create)", nil,
+		{"a transient answer that kept the hold (ending the attempt failed)", nil,
 			&answerCharger{err: payment.ErrPaymentTransient, keepHold: true, state: domain.ChargeHeldByAttempt}, left},
 		{"a key refused at the confirm (the invoice unknown, the hold kept)", nil,
 			&answerCharger{err: &payment.StripeKeyError{Reason: payment.StripeKeyRejected, AtConfirm: true}, keepHold: true, state: domain.ChargeHeldByAttempt}, left},

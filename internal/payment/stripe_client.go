@@ -155,11 +155,12 @@ func humanizeDeclineCode(code string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-// ErrPaymentTransient signals that this charge request charged nothing, so
-// the invoice state is unchanged: the circuit breaker was open, the
-// credentials could not be read, Stripe refused the request with 429, or
-// Stripe refused the key (StripeKeyError). A caller treats it as "skip this
-// tick" and does not mark the invoice failed, unlike a real payment failure.
+// ErrPaymentTransient signals that this charge request charged nothing and
+// was not a decline, so the invoice's payment status is unchanged: the
+// circuit breaker was open, the credentials could not be read, Stripe refused
+// the request with 429, Stripe refused the key (StripeKeyError), or the
+// charge stopped before its confirm. A caller treats it as "skip this tick"
+// and does not mark the invoice failed, unlike a real payment failure.
 //
 // A 429 speaks only for the request it answers. When stripe-go resent a
 // confirm after a network error, the first send under the same key may still

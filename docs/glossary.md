@@ -281,11 +281,13 @@ follows.
 - **charge hold**: A 5-minute claim Hardcount puts on an invoice while it
   charges it, so only one charge runs at a time. Automatic charges and
   **Collect payment** share it. A charge with a clear answer
-  lifts it at once. After an unclear answer (a crash, a shutdown, a timeout)
-  it stays for the rest of the 5 minutes, and the reconciler reads the
-  payment once it has ended. A result recorded sooner (the payment's webhook)
-  lifts it then. A hold left by a charge that stopped before it
-  asked Stripe to take the money stays until the reconciler clears it.
+  lifts it at once, and so does an unclear answer before Stripe is asked to
+  take the money. After an unclear answer to the request that takes the
+  money (a crash, a shutdown, a timeout) it stays for the rest of the 5
+  minutes, and the reconciler reads the payment once it has ended. A result
+  recorded sooner (the payment's webhook) lifts it then. A hold left by a
+  charge that crashed before it asked Stripe to take the money stays until
+  the reconciler clears it.
   [More](concepts/payments.md#when-the-answer-is-unclear)
 - **reconciler**: The check that asks Stripe what happened to payments
   Hardcount did not hear back about: `unknown` and `processing` payments.

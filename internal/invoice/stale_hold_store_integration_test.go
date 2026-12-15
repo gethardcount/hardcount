@@ -2,6 +2,7 @@ package invoice_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -67,6 +68,55 @@ func TestEndUnstampedAttempt_CallerContextEnded_ClearsTheHoldAndMovesTheCounter(
 	}
 	if holdIsSet(t, db, inv.ID) || after.ChargeAttemptSeq != before.ChargeAttemptSeq+1 {
 		t.Errorf("hold set %v, counter %d; want no hold and %d", holdIsSet(t, db, inv.ID), after.ChargeAttemptSeq, before.ChargeAttemptSeq+1)
+	}
+}
+
+// When the write that ends the attempt fails, the hold stays and the error is
+// returned. Released alone, the hold would let the next charge go at once
+// under the old key, and Stripe could hand it the 500 it saved under that
+// key. A trigger refuses any update that moves this invoice's counter, so
+// the end fails while a release alone would still succeed and show here.
+func TestEndUnstampedAttempt_WriteFails_KeepsTheHold(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	ctx := postgres.WithLivemode(context.Background(), false)
+	tenantID := testutil.CreateTestTenant(t, db, "End Unstamped Write Fails")
+	inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-END-FAULT")
+	store := invoice.NewPostgresStore(db)
+	hold, err := store.ClaimAutoCharge(ctx, tenantID, inv.ID)
+	if err != nil || !hold.Held() {
+		t.Fatalf("claim: held=%v err=%v", hold.Held(), err)
+	}
+	before, err := store.Get(ctx, tenantID, inv.ID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+
+	admin := testutil.AdminPool(t)
+	if _, err := admin.ExecContext(ctx, fmt.Sprintf(`
+		CREATE OR REPLACE FUNCTION test_refuse_counter_move() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'injected fault on the counter move'; END $$;
+		CREATE TRIGGER test_refuse_counter_move BEFORE UPDATE ON invoices
+		FOR EACH ROW WHEN (NEW.id = '%s' AND NEW.charge_attempt_seq <> OLD.charge_attempt_seq)
+		EXECUTE FUNCTION test_refuse_counter_move();`, inv.ID)); err != nil {
+		t.Fatalf("install fault: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := admin.ExecContext(context.Background(), `
+			DROP TRIGGER IF EXISTS test_refuse_counter_move ON invoices;
+			DROP FUNCTION IF EXISTS test_refuse_counter_move();`); err != nil {
+			t.Errorf("drop fault: %v", err)
+		}
+	})
+
+	if err := store.EndUnstampedAttempt(ctx, tenantID, inv.ID, hold, before.ChargeAttemptSeq); err == nil {
+		t.Error("ending the attempt reported success though its write failed")
+	}
+	after, err := store.Get(ctx, tenantID, inv.ID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if !holdIsSet(t, db, inv.ID) || after.ChargeAttemptSeq != before.ChargeAttemptSeq {
+		t.Errorf("hold set %v, counter %d; want the hold kept and the counter at %d", holdIsSet(t, db, inv.ID), after.ChargeAttemptSeq, before.ChargeAttemptSeq)
 	}
 }
 

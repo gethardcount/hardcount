@@ -2515,10 +2515,11 @@ func (s *PostgresStore) ChargeClaimStateOf(ctx context.Context, tenantID, id str
 // owner claimed, would otherwise erase that owner's hold — and with it the
 // only trace that its charge may have been sent.
 //
-// Owners call it on paths that provably never reached Stripe (credit-apply
+// Owners call it on paths that can have taken no money (credit-apply
 // failure, no payment method, a settle that needed no charge, the charge's
-// re-check refusing, the breaker open, unreadable credentials), after a
-// DEFINITE outcome (a decline, a settled success). An unclear outcome of the confirm (timeout,
+// re-check refusing, the breaker open, unreadable credentials, a 429 or a
+// refused key on the create), after a DEFINITE outcome (a decline, a settled
+// success). An unclear outcome of the confirm (timeout,
 // unknown, 429) never releases: the confirm may be running at Stripe, and the
 // unknown sweep leaves the invoice alone until the hold has ended. No
 // updated_at write (see ClaimAutoCharge).
@@ -2549,23 +2550,24 @@ func (s *PostgresStore) ReleaseChargeHold(ctx context.Context, tenantID, id stri
 	return tx.Commit()
 }
 
-// EndUnstampedAttempt ends a charge attempt that created its PaymentIntent but
-// did not put it on the invoice (StampPendingConfirm did not apply, or
-// failed), so it confirmed nothing (ADR-137).
+// EndUnstampedAttempt ends a charge attempt that put no PaymentIntent on the
+// invoice, so it confirmed nothing (ADR-137): its create got an unclear
+// answer, or StampPendingConfirm did not apply or failed.
 //
 // On an invoice still open for a charge it clears the caller's hold and moves
 // the charge counter in one compare-and-set (ClearStaleChargeHold's statement,
-// on the hold and the counter the charger read): "nothing was confirmed" is
-// this attempt's outcome, and the next charge must send a fresh idempotency
-// key: Stripe answers an old key sent with a new amount with an idempotency
-// error, which reads as an unclear charge. Nothing but the settle that pays
-// it changes the amount due of an invoice being charged today;
-// StampPendingConfirm's amount check covers a writer added later.
+// on the hold and the counter the charger read), so the next charge sends a
+// fresh idempotency key. Under the old key Stripe could answer with a 500 it
+// saved, or with an idempotency error if the amount changed.
 //
-// When that does not apply (the invoice was paid, voided or stamped
+// When that applies to nothing (the invoice was paid, voided or stamped
 // meanwhile, or the counter moved), only the caller's own hold is cleared,
-// if it is still the caller's. Like ReleaseChargeHold it runs to completion
-// after the caller's context has ended.
+// if it is still the caller's. When a write fails, the error is returned and
+// the hold stays, unless the failure hid a commit that applied; the
+// stale-hold sweep later clears it and moves the counter. The hold is not
+// released alone: the next charge would send the old key at once. Like
+// ReleaseChargeHold it runs to completion after the caller's context has
+// ended.
 func (s *PostgresStore) EndUnstampedAttempt(ctx context.Context, tenantID, id string, hold domain.ChargeHold, attemptSeq int64) error {
 	if !hold.Held() {
 		return nil
@@ -2573,14 +2575,11 @@ func (s *PostgresStore) EndUnstampedAttempt(ctx context.Context, tenantID, id st
 	clearCtx, cancel := run.Record(ctx)
 	defer cancel()
 	moved, err := s.ClearStaleChargeHold(clearCtx, tenantID, id, hold.Until, attemptSeq, true)
-	if err == nil && moved {
-		return nil
-	}
 	if err != nil {
-		// The release below may still free the hold. The counter then stays
-		// where it was, and the next charge sends the old key.
-		slog.WarnContext(ctx, "ending a charge attempt that confirmed nothing: the hold and counter could not be cleared together; releasing the hold only, so the next charge reuses its idempotency key",
-			"invoice_id", id, "error", err)
+		return err // the hold stays; the stale-hold sweep clears it
+	}
+	if moved {
+		return nil
 	}
 	return s.ReleaseChargeHold(ctx, tenantID, id, hold)
 }

@@ -69,8 +69,8 @@ const stripe409ParamsDiffer = `{"error":{"message":"Keys for idempotent requests
 const stripe400MissingParam = `{"error":{"code":"parameter_missing","doc_url":"https://stripe.com/docs/error-codes/parameter-missing","message":"Missing required param: amount.","param":"amount","type":"invalid_request_error"}}`
 
 // Both calls of a charge read a 409 as unclear: the create (then nothing was
-// confirmed, and the hold waits for the stale-hold sweep) and the confirm
-// (then the invoice is unknown on its PaymentIntent).
+// confirmed, and the charger ends the attempt) and the confirm (then the
+// invoice is unknown on its PaymentIntent).
 func TestPaymentIntentCalls_A409IsNeverADefiniteFailure(t *testing.T) {
 	calls := map[string]func(c *LiveStripeClient, ctx context.Context, p PaymentIntentParams) error{
 		"create": func(c *LiveStripeClient, ctx context.Context, p PaymentIntentParams) error {
@@ -253,7 +253,7 @@ func TestChargeInvoice_NetworkErrorThenKeyInUse_IsNotADecline(t *testing.T) {
 			}
 
 			if len(invoices.leaseReleases) != 0 {
-				t.Errorf("charge hold released %d times, want 0: an unclear charge keeps the hold", len(invoices.leaseReleases))
+				t.Errorf("charge hold released %d times, want 0: an unclear confirm keeps the hold", len(invoices.leaseReleases))
 			}
 			if len(invoices.failureReports) != 0 {
 				t.Errorf("failure reports = %d, want 0", len(invoices.failureReports))

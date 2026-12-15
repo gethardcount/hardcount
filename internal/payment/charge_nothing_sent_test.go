@@ -21,9 +21,10 @@ import (
 // offline payment) until the stale-hold sweep asked Stripe: an hour
 // or more, for every invoice charged while the shared breaker was open.
 //
-// A 429 is the control: stripe-go may have resent the request after a
-// network error, and the first request can still be running at Stripe, so
-// that hold stays for the sweep.
+// A 429 on the create releases the hold too: at most an unconfirmed
+// PaymentIntent exists. A 429 on the confirm is the control: the hold stays,
+// because stripe-go may have resent the confirm after a network error, and
+// the first one can still be running at Stripe.
 func TestChargeInvoice_NothingSent_ReleasesTheHold(t *testing.T) {
 	for _, tc := range []struct {
 		name         string

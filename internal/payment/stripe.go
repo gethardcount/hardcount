@@ -305,17 +305,19 @@ type InvoiceUpdater interface {
 	// comparing its token (ADR-127). The chokepoint calls it on DEFINITIVE
 	// outcomes (Stripe answered: declined, or settled) — the round-trip is
 	// complete, so no charge is in flight and holding it adds no protection
-	// — and when nothing was sent: its re-check refused, the breaker was
-	// open, or the credentials could not be read. Unclear outcomes (unknown
-	// / timeout / still-processing / 429) never release: the confirm may be
+	// — and when the charge can have taken no money: its re-check refused,
+	// the breaker was open, the credentials could not be read, or the create
+	// got a 429 or a refused key. An unclear outcome of the confirm (unknown
+	// / timeout / still-processing / 429) never releases: the confirm may be
 	// running at Stripe, and the unknown sweep leaves the invoice alone until
 	// the hold has ended.
 	ReleaseChargeHold(ctx context.Context, tenantID, id string, hold domain.ChargeHold) error
-	// EndUnstampedAttempt ends an attempt whose PaymentIntent was created
-	// but not put on the invoice: on an invoice still open it clears the
-	// caller's hold and moves the charge counter in one compare-and-set, so
-	// the next charge sends a fresh key; otherwise it only clears the
-	// caller's hold (ADR-137).
+	// EndUnstampedAttempt ends an attempt that put no PaymentIntent on the
+	// invoice: on an invoice still open it clears the caller's hold and
+	// moves the charge counter in one compare-and-set, so the next charge
+	// sends a fresh key; otherwise it only clears the caller's hold
+	// (ADR-137). When its write fails it returns the error and the hold
+	// stays.
 	EndUnstampedAttempt(ctx context.Context, tenantID, id string, hold domain.ChargeHold, attemptSeq int64) error
 	// ConfirmChargeHold is the re-check right before a charge is sent: the
 	// caller's hold is still its own with domain.ChargeSendMargin left, the
@@ -549,13 +551,15 @@ func (s *Stripe) ChargeInvoiceNow(ctx context.Context, tenantID string, inv doma
 //     around it (#976). The invoice names the charge's PaymentIntent before
 //     the confirm (ADR-137), so no claim admits it until the unknown sweep has
 //     read that PaymentIntent. A charge that stopped before then confirmed
-//     nothing: the stale-hold sweep moves the seq, so the next charge gets a
-//     fresh key and is never handed a 500 Stripe saved under the old one.
+//     nothing. After an unclear create or a stamp that did not apply, the
+//     charger moves the seq (after a crash, the stale-hold sweep does), so
+//     the next charge gets a fresh key and is not handed a 500 Stripe saved
+//     under the old one. A 429 or unreadable credentials keep the seq.
 //
 // charge_attempt_seq is that signal directly: it is bumped by the writes that
-// stamp stripe_payment_intent_id and by the stale-hold sweep's clear of a hold
-// whose charge never confirmed, and by nothing else (migration 0165, ADR-105 amendment,
-// CI-enforced by TestChargeAttemptSeqBumpedByEveryPIStamp).
+// stamp stripe_payment_intent_id and by the clear of a hold whose charge never
+// confirmed (ClearStaleChargeHold), and by nothing else (migration 0165,
+// ADR-105 amendment, CI-enforced by TestChargeAttemptSeqBumpedByEveryPIStamp).
 //
 // It replaced inv.UpdatedAt, which was a PROXY for the same question and
 // answered a much broader one — "did anything at all touch this row?" — making
@@ -873,48 +877,36 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 // can have moved, and the invoice is as the claim left it.
 func (s *Stripe) beforeConfirmError(ctx context.Context, tenantID string, inv domain.Invoice, hold domain.ChargeHold, err error, trigger domain.ChargeAttemptTrigger, stripePaymentMethodID, sentKey string, live bool) error {
 	if errors.Is(err, errNothingConfirmed) {
-		// A create that got an unclear answer keeps the hold: Stripe may have
-		// saved that answer (a 500) under the create's key, and a retry under
-		// the same key would get it back. The stale-hold sweep clears the
-		// hold and moves the counter, so the next charge sends a new key. An
-		// unconfirmed PaymentIntent the create may have left at Stripe can
-		// take no money: only one stamped on the invoice is ever confirmed.
+		// No money moved: only a PaymentIntent stamped on the invoice is ever
+		// confirmed.
 		//
-		// A stamp that did not apply ends the attempt: the hold is cleared
-		// and the counter moved together, so the next charge sends a new key.
-		// The stamp is refused when the hold is no longer this charger's, the
-		// counter moved, the invoice is no longer open for a charge, or its
-		// amount due changed. Nothing but the settle that pays it changes the
-		// amount due of an invoice being charged today. If a later writer
-		// did, the old key with the new amount would be answered with an
-		// idempotency error, which reads as an unclear charge. The
-		// PaymentIntent the create made stays unconfirmed at Stripe and takes
-		// no money. It is not canceled here: another charger that claimed
-		// after this one's hold ended can have been handed the same
-		// PaymentIntent under the same key.
-		//
-		// Anything else (credentials unreadable, a 429) releases the hold:
-		// nothing reached Stripe under the key.
-		var pe *PaymentError
-		switch {
-		case errors.Is(err, errStampFailed):
-			if eerr := s.invoices.EndUnstampedAttempt(ctx, tenantID, inv.ID, hold, inv.ChargeAttemptSeq); eerr != nil {
-				slog.WarnContext(ctx, "could not end a charge attempt that confirmed nothing — the invoice waits for the stale-hold sweep",
-					"invoice_id", inv.ID, "error", eerr)
-			}
+		// Unreadable credentials or a 429 release the hold and keep the
+		// counter, so the next charge sends the same key. A 429 can answer
+		// stripe-go's resend of a create Stripe is still running; the same
+		// key then hands the next charge that PaymentIntent, not a second one.
+		if errors.Is(err, ErrPaymentTransient) {
+			s.releaseUnsentHold(ctx, tenantID, inv.ID, hold, "nothing confirmed")
+			slog.InfoContext(ctx, "charge stopped before its confirm; nothing was charged", "invoice_id", inv.ID, "error", err)
+			return err // its text names the cause
+		}
+		// Anything else, an unclear create (a 5xx, any 409, a timeout, a
+		// network error) or a stamp that did not apply, ends the attempt: the
+		// hold is cleared and the counter moved together, so the next charge
+		// sends a new key and is not handed a 500 Stripe saved under the old
+		// one. A PaymentIntent the create made can then never be stamped. It
+		// is not canceled: a charger that claimed after this hold ended can
+		// have been handed the same one under the same key.
+		if eerr := s.invoices.EndUnstampedAttempt(ctx, tenantID, inv.ID, hold, inv.ChargeAttemptSeq); eerr != nil {
+			slog.WarnContext(ctx, "could not end a charge attempt that confirmed nothing — the invoice waits for the stale-hold sweep",
+				"invoice_id", inv.ID, "error", eerr)
+		}
+		if errors.Is(err, errStampFailed) {
 			// The stamp is required before any confirm: one failing on every
 			// attempt would leave the invoice uncharged, so it is a warning.
 			slog.WarnContext(ctx, "charge stopped before its confirm: the PaymentIntent could not be put on the invoice; nothing was charged",
 				"invoice_id", inv.ID, "error", err)
-		case !errors.As(err, &pe) || !pe.Unknown:
-			s.releaseUnsentHold(ctx, tenantID, inv.ID, hold, "nothing confirmed")
+		} else {
 			slog.InfoContext(ctx, "charge stopped before its confirm; nothing was charged", "invoice_id", inv.ID, "error", err)
-		default:
-			slog.InfoContext(ctx, "charge stopped before its confirm; nothing was charged", "invoice_id", inv.ID, "error", err)
-		}
-		// Return an ErrPaymentTransient as it is: its text names the cause.
-		if errors.Is(err, ErrPaymentTransient) {
-			return err
 		}
 		return ErrPaymentTransient
 	}
@@ -1131,13 +1123,14 @@ func stampBelowMinimumWithRetry(ctx context.Context, invoices InvoiceUpdater, te
 	return domain.Invoice{}, false, fmt.Errorf("record below-minimum refusal failed after %d attempts: %w", len(delays), lastErr)
 }
 
-// releaseUnsentHold frees the hold of a charge that provably sent nothing to
-// Stripe, so the invoice does not wait for the stale-hold sweep. The store
-// runs the release even after the caller's context has ended. A failed
-// release leaves a stale hold, which the stale-hold sweep clears.
+// releaseUnsentHold frees the hold of a charge that can have taken no money
+// and keeps the counter, so the next charge sends the same key without
+// waiting for the stale-hold sweep. The store runs the release even after the
+// caller's context has ended. A failed release leaves a stale hold, which the
+// stale-hold sweep clears.
 func (s *Stripe) releaseUnsentHold(ctx context.Context, tenantID, invoiceID string, hold domain.ChargeHold, why string) {
 	if err := s.invoices.ReleaseChargeHold(ctx, tenantID, invoiceID, hold); err != nil {
-		slog.WarnContext(ctx, "release charge hold of a charge that sent nothing failed — the invoice waits for the stale-hold sweep",
+		slog.WarnContext(ctx, "release charge hold of a charge that took no money failed — the invoice waits for the stale-hold sweep",
 			"invoice_id", invoiceID, "reason", why, "error", err)
 	}
 }
