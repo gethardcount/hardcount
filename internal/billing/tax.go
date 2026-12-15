@@ -40,11 +40,6 @@ type TaxProviderResolver interface {
 type TaxCalculationWriter interface {
 	Record(ctx context.Context, tenantID, invoiceID string, req tax.Request, res *tax.Result) (string, error)
 	LookupCalculationUsableUntil(ctx context.Context, tenantID, invoiceID, providerRef string) (time.Time, error)
-	// LinkInvoice backfills invoice_id on the audit row once the invoice
-	// exists. Record runs before the invoice is persisted (invoice_id NULL);
-	// CommitTax calls this with the known id so audit joins + the expiry
-	// guard's invoice_id filter resolve.
-	LinkInvoice(ctx context.Context, tenantID, invoiceID, providerRef string) error
 }
 
 // taxCalculationExpiryMargin is how long before a calculation's expiry the
@@ -161,13 +156,6 @@ func (e *Engine) CheckTaxCalculationUsable(ctx context.Context, tenantID, invoic
 	if provider == nil {
 		return nil
 	}
-	// Backfill invoice_id on the audit row now that the invoice is
-	// persisted — Record wrote it during tax application before the
-	// invoice existed. The lookup below filters on it, so a failed link
-	// would read as "no row" and skip the guard: fail instead.
-	if linkErr := e.taxCalcStore.LinkInvoice(ctx, tenantID, invoiceID, calculationID); linkErr != nil {
-		return fmt.Errorf("tax expiry guard: link calculation %s to invoice: %w", calculationID, linkErr)
-	}
 	usableUntil, lookupErr := e.taxCalcStore.LookupCalculationUsableUntil(ctx, tenantID, invoiceID, calculationID)
 	if lookupErr == nil {
 		// The machine's time, not clock.Now(ctx): the calculation expires at
@@ -263,8 +251,9 @@ type TaxApplication struct {
 	// never written back.
 	TaxInclusive bool
 	// CalculationRecordID is the tax_calculations row the provider's answer
-	// was written to, before any invoice exists; empty when none was
-	// written. A top-up's create links it to the new invoice (TaxTopup).
+	// was written to; empty when none was written. A finalize's row names its
+	// invoice. A top-up's names none until the top-up's create links it
+	// (invoice.LinkTaxCalculationTx).
 	CalculationRecordID string
 }
 
@@ -393,11 +382,12 @@ func (e *Engine) loadTaxSettings(ctx context.Context, tenantID string) (context.
 //  5. Mutate line items in place with the per-line results. In inclusive
 //     mode the provider returns carved net amounts; the engine rewrites
 //     AmountCents to that net value so Subtotal - Discount + Tax == gross.
-//  6. Persist the calculation to tax_calculations for durable audit.
+//  6. Write the calculation to tax_calculations as invoiceID's row (empty
+//     for a top-up, which is not stored yet).
 //
 // A zero subtotal is taxed like any other: the provider is called and each
 // line it returns is stamped.
-func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusive bool, onFailure taxOnFailure, tenantID, customerID, currency string, subtotal int64, lineItems []domain.InvoiceLineItem) (TaxApplication, error) {
+func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusive bool, onFailure taxOnFailure, tenantID, invoiceID, customerID, currency string, subtotal int64, lineItems []domain.InvoiceLineItem) (TaxApplication, error) {
 	// Every taxed invoice passes here, so this is where its amounts are held
 	// to int64 cents: when the lines' sizes sum inside
 	// int64, no sum of them wraps, whatever the caller or the steps below
@@ -530,7 +520,7 @@ func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusi
 		// result — the store's RecordFromResult handles that by marking the
 		// provider "none" with the marshaled request as audit material.
 		if e.taxCalcStore != nil {
-			if _, perr := e.taxCalcStore.Record(ctx, tenantID, "", req, nil); perr != nil {
+			if _, perr := e.taxCalcStore.Record(ctx, tenantID, invoiceID, req, nil); perr != nil {
 				slog.Warn("tax: failed to persist deferred tax_calculations row",
 					"error", perr, "tenant_id", tenantID)
 			}
@@ -599,15 +589,25 @@ func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusi
 		app.DiscountCents = max(netDiscount, 0)
 	}
 	// The invoice total (subtotal − discount + tax) must fit too; callers
-	// work it out unchecked from these three.
-	if net, ok := addCentsSigned(app.SubtotalCents, -app.DiscountCents); !ok {
+	// work it out unchecked from these three. It is refused below zero, and
+	// no row is written for it: every line is zero or above
+	// (taxRequestLines), so only a provider's net or tax below zero gives
+	// one. The none and manual providers never return one.
+	net, ok := addCentsSigned(app.SubtotalCents, -app.DiscountCents)
+	if !ok {
 		return TaxApplication{}, fmt.Errorf("invoice total: %w", domain.ErrAmountOverflow)
-	} else if _, ok := addCentsSigned(net, app.TaxAmountCents); !ok {
+	}
+	total, ok := addCentsSigned(net, app.TaxAmountCents)
+	if !ok {
 		return TaxApplication{}, fmt.Errorf("invoice total with tax: %w", domain.ErrAmountOverflow)
+	}
+	if total < 0 {
+		return TaxApplication{}, fmt.Errorf("%w: %d cents (subtotal %d - discount %d + tax %d from %s)",
+			errTotalBelowZero, total, app.SubtotalCents, app.DiscountCents, app.TaxAmountCents, app.TaxProvider)
 	}
 
 	if e.taxCalcStore != nil {
-		recordID, err := e.taxCalcStore.Record(ctx, tenantID, "", req, res)
+		recordID, err := e.taxCalcStore.Record(ctx, tenantID, invoiceID, req, res)
 		if err != nil {
 			// Fail when the result has a calculation id to commit, or when the
 			// caller refuses rather than defers (a top-up, which must stand
@@ -665,7 +665,7 @@ func (e *Engine) TaxTopup(ctx context.Context, tenantID, customerID, currency st
 		return domain.TopupTax{}, errs.Unavailable("tax_unavailable", "Could not read the account's tax settings. Try again.", err)
 	}
 	lines := []domain.InvoiceLineItem{line}
-	app, err := e.applyTax(ctx, ts, false, refuseTax, tenantID, customerID, currency, line.AmountCents, lines)
+	app, err := e.applyTax(ctx, ts, false, refuseTax, tenantID, "", customerID, currency, line.AmountCents, lines)
 	if err != nil {
 		if _, ok := errors.AsType[*errs.DomainError](err); ok {
 			return domain.TopupTax{}, err
@@ -705,8 +705,8 @@ func (e *Engine) ComputeTaxForInvoice(ctx context.Context, tenantID, invoiceID s
 	return e.computeAndPersistInvoiceTax(ctx, tenantID, invoiceID, inv)
 }
 
-// errTotalBelowZero is the cause computeAndPersistInvoiceTax gives when the
-// provider's answer makes the total below zero.
+// errTotalBelowZero is the cause applyTax gives when the provider's answer
+// makes the total below zero.
 var errTotalBelowZero = errors.New("the total with tax is below zero")
 
 // computeAndPersistInvoiceTax recomputes tax on the invoice's current line
@@ -740,7 +740,7 @@ func (e *Engine) computeAndPersistInvoiceTax(ctx context.Context, tenantID, invo
 	if err != nil {
 		return domain.Invoice{}, fmt.Errorf("recompute tax: %w", err)
 	}
-	taxApp, err := e.applyTax(taxCtx, ts, inv.TaxInclusive, deferTax, tenantID, inv.CustomerID, inv.Currency, subtotal, basis)
+	taxApp, err := e.applyTax(taxCtx, ts, inv.TaxInclusive, deferTax, tenantID, invoiceID, inv.CustomerID, inv.Currency, subtotal, basis)
 	if err != nil {
 		return domain.Invoice{}, fmt.Errorf("recompute tax: %w", err)
 	}
@@ -756,14 +756,6 @@ func (e *Engine) computeAndPersistInvoiceTax(ctx context.Context, tenantID, invo
 	// Persisting the net subtotal/discount keeps subtotal − discount + tax
 	// == gross.
 	totalWithTax := taxApp.SubtotalCents - taxApp.DiscountCents + taxApp.TaxAmountCents
-	// Refuse a total below zero: no invoice or line is written. Every line is
-	// zero or above (taxRequestLines), so only a tax provider's net or tax
-	// below zero gives one, and the none and manual providers never return
-	// one.
-	if totalWithTax < 0 {
-		return domain.Invoice{}, fmt.Errorf("recompute tax on %s: %w: %d cents (subtotal %d - discount %d + tax %d from %s)",
-			invoiceID, errTotalBelowZero, totalWithTax, taxApp.SubtotalCents, taxApp.DiscountCents, taxApp.TaxAmountCents, taxApp.TaxProvider)
-	}
 
 	update := domain.InvoiceTaxUpdate{
 		SubtotalCents: taxApp.SubtotalCents,

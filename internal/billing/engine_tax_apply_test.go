@@ -40,7 +40,7 @@ func (e *Engine) taxLines(ctx context.Context, tenantID, customerID, currency st
 	if err != nil {
 		return TaxApplication{}, err
 	}
-	return e.applyTax(ctx, ts, ts.TaxInclusive, deferTax, tenantID, customerID, currency, subtotal, lineItems)
+	return e.applyTax(ctx, ts, ts.TaxInclusive, deferTax, tenantID, "", customerID, currency, subtotal, lineItems)
 }
 
 func (s *taxSettings) NextInvoiceNumberTx(_ context.Context, _ *sql.Tx, _ string) (string, error) {
