@@ -16,6 +16,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
@@ -872,14 +873,16 @@ func TestCreditReturn_RestoreIsACAS(t *testing.T) {
 	}
 }
 
-// The owed-draw hold leaves out the invoice the credit is returned for: it is
-// the draw being undone. This test reverses an invoice still queued for
-// collection (a real void takes it out of the queue first), so only that
-// exception lets a share of its expired grant expire at once.
+// Voiding an invoice with auto_charge_pending set returns its credit, and the
+// credit expires at once when its grant has expired since. Void clears
+// auto_charge_pending in the write that sets the invoice voided. The return
+// runs after that write, so domain.CreditDrawOwedSQL does not count the
+// invoice, and nothing keeps the grant live.
 //
-// Mutation: count the invoice itself in the hold → the share stays live on
-// the expired grant.
-func TestCreditReturn_HoldLeavesOutTheInvoiceBeingVoided(t *testing.T) {
+// Mutations: in invoice.PostgresStore.Void, run fn before the status write →
+// auto_charge_pending is still set and the 3000 stays in the balance. Leave
+// out SetCreditReverser → no expiry entry.
+func TestCreditReturn_VoidedInvoiceDoesNotHoldItsGrant(t *testing.T) {
 	r := newReturnRig(t, "Return Hold Self")
 	cust := r.customer("ret_hold_self")
 	later := time.Now().UTC().Add(time.Hour)
@@ -892,12 +895,16 @@ func TestCreditReturn_HoldLeavesOutTheInvoiceBeingVoided(t *testing.T) {
 	r.apply(cust, inv.ID, 3000)
 	r.backdate(g, time.Now().UTC().Add(-time.Hour)) // after the issue, before now
 
-	res := r.void(r.ctx, cust, inv.ID)
-	if res.ExpiredOnReturnCents != 3000 {
-		t.Errorf("return = %+v, want the 3000 expired at once: the invoice being voided does not hold its own grant", res)
+	invSvc := invoice.NewService(r.invoices, nil, tenant.NewSettingsStore(r.db))
+	invSvc.SetCreditReverser(r.svc)
+	if _, err := invSvc.Void(r.ctx, r.tenantID, inv.ID); err != nil {
+		t.Fatalf("void: %v", err)
 	}
 	if got := r.balance(cust); got != 0 {
-		t.Errorf("balance %d, want 0", got)
+		t.Errorf("balance %d, want 0: the 3000 returned to the expired grant expires at once", got)
+	}
+	if ex := r.expiries(cust, g); len(ex) != 1 || ex[0].Amount != -3000 {
+		t.Errorf("expiry entries = %+v, want one of -3000: the void returned the 3000 and it expired", ex)
 	}
 	r.checkLedger(cust)
 }
