@@ -33,8 +33,8 @@ import (
 // Three writes move the seq with no PaymentIntent. Each ends an attempt that
 // took no payment (ADR-105, amendments 2026-10-19 and 2026-12-15).
 // "No payment" is that attempt's recorded outcome, and the next charge needs
-// a fresh key: Stripe may have saved a 500 under the old one, or the amount
-// changed. The scanner admits each by what else it sets:
+// a fresh key: Stripe may have saved a 500 under the old one. The scanner
+// admits each by what else it sets:
 //   - Two clear the hold (auto_charge_claimed_until = NULL). A charger calls
 //     EndUnstampedAttempt when its attempt ends before the stamp applied. The
 //     reconciler calls EndAttemptWithoutPayment when the stamped

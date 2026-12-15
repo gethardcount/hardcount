@@ -2701,8 +2701,8 @@ func (s *PostgresStore) ChargesHeld(ctx context.Context, tenantID string, invoic
 //     has changed.
 //
 // The invoice's status and payment status need no check, as in
-// StampPendingConfirm: a write that changes them clears the hold or moves
-// the counter.
+// StampPendingConfirm: a write that changes either on an invoice a card can
+// pay clears the hold or moves the counter in the same transaction.
 func (s *PostgresStore) ConfirmChargeHold(ctx context.Context, tenantID, id string, hold domain.ChargeHold, attemptSeq int64) (bool, error) {
 	if !hold.Held() {
 		return false, nil
@@ -3947,10 +3947,19 @@ func (s *PostgresStore) RecordChargeAttempt(ctx context.Context, tenantID string
 //
 // All three prevent the harm the stamp exists for: confirming a payment that
 // is not this charge's own. The invoice's status, payment status and amount
-// due need no check: a write that changes one of them on an invoice a card
-// can pay clears the hold or moves the counter in the same statement
-// (ADR-137). A stamp that applied first leaves the invoice unknown, which
-// every claim refuses.
+// due need no check (ADR-137):
+//   - A write that changes the status or payment status of an invoice a card
+//     can pay clears the hold or moves the counter in the same transaction.
+//   - Nothing changes the amount due of an invoice a card is charging but the
+//     write that pays it. Lines and finalize-time tax are written only on an
+//     operator's draft: Service.Finalize goes by the billing reason, which
+//     only the insert writes. Credit is drawn only on a usage invoice, and no
+//     card charge is started for one (PaidFromCreditOnly, in the engine's
+//     collect and in Collect payment). A later writer of the amount due must
+//     keep both.
+//
+// A stamp that applied first leaves the invoice unknown, which every claim
+// refuses.
 //
 // The counter moves, as on every write that puts a PaymentIntent on the
 // invoice (ADR-105). It returns the invoice as stamped; false when nothing was

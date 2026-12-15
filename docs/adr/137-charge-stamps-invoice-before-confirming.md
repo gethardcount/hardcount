@@ -409,10 +409,19 @@ pending or failed, or that its amount due is the PaymentIntent's.
 drops its status check, and `EndAttemptWithoutPayment` its check of the
 invoice's status.
 
-The cut rests on one rule: a write that changes the status, payment status or
-amount due of an invoice a card can pay clears the hold or moves the counter
-in the same statement. So while a charger's own hold is live and the counter
-is unchanged, none of the three can have changed since the charge read them.
+The cut rests on two rules:
+
+- A write that changes the status or payment status of an invoice a card can
+  pay clears the hold or moves the counter in the same transaction.
+- Nothing changes the amount due of an invoice a card is charging but the
+  write that pays it. Lines and finalize-time tax are written only on an
+  operator's draft: `Service.Finalize` goes by the billing reason, which only
+  the insert writes. Credit is drawn only on a usage invoice, and no card
+  charge is started for one (`PaidFromCreditOnly`, in the engine's collect and
+  in Collect payment). A later writer of the amount due must keep both.
+
+So while a charger's own hold is live and the counter is unchanged, none of
+the three can have changed since the charge read them.
 The upgrade to this version stops every old copy first (amendment above), so
 no older writer runs beside it.
 

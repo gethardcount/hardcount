@@ -372,6 +372,11 @@ func (m *mockInvoiceUpdater) markPaid(id string, stripePI string, paidAt time.Ti
 	inv.PaidAt = &paidAt
 	inv.AmountPaidCents = inv.AmountDueCents // mirror the store: booked = due at settle
 	inv.AmountDueCents = 0
+	// The store's paid write clears the hold and moves the counter. This fake
+	// keeps no hold per invoice, so the counter is what refuses a charger
+	// that read the invoice before it was paid: its stamp and its
+	// EndUnstampedAttempt.
+	inv.ChargeAttemptSeq++
 	m.invoices[id] = inv
 	return inv, true, nil
 }
