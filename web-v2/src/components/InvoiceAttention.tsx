@@ -31,6 +31,7 @@ export function InvoiceAttention({
   invoice,
   onChargeNow,
   onSendReminder,
+  sendReminderOff,
   onVoidInvoice,
   onCopyPaymentLink,
   onRecordPayment,
@@ -43,6 +44,9 @@ export function InvoiceAttention({
   invoice: Invoice
   onChargeNow?: () => void
   onSendReminder?: () => void
+  // The note under Email payment link when the server can't send email; the
+  // button is then disabled.
+  sendReminderOff?: string
   // Opens the invoice's existing void confirmation. Surfaced only on an
   // amount below Stripe's minimum charge, which Stripe will never charge.
   onVoidInvoice?: () => void
@@ -105,6 +109,7 @@ export function InvoiceAttention({
               invoice={invoice}
               onChargeNow={onChargeNow}
               onSendReminder={onSendReminder}
+              sendReminderOff={sendReminderOff}
               onVoidInvoice={onVoidInvoice}
               onCopyPaymentLink={onCopyPaymentLink}
               onRecordPayment={onRecordPayment}
@@ -178,6 +183,7 @@ function ActionButton({
   invoice,
   onChargeNow,
   onSendReminder,
+  sendReminderOff,
   onVoidInvoice,
   onCopyPaymentLink,
   onRecordPayment,
@@ -189,6 +195,7 @@ function ActionButton({
   invoice: Invoice
   onChargeNow?: () => void
   onSendReminder?: () => void
+  sendReminderOff?: string
   onVoidInvoice?: () => void
   onCopyPaymentLink?: () => void
   onRecordPayment?: () => void
@@ -267,14 +274,17 @@ function ActionButton({
       )
     case 'send_reminder':
       return (
-        <Button
-          variant={variant}
-          size="sm"
-          onClick={onSendReminder}
-          disabled={!onSendReminder}
-        >
-          {display}
-        </Button>
+        <span className="inline-flex flex-col items-start gap-0.5">
+          <Button
+            variant={variant}
+            size="sm"
+            onClick={onSendReminder}
+            disabled={!onSendReminder || !!sendReminderOff}
+          >
+            {display}
+          </Button>
+          {sendReminderOff && <span className="text-xs text-muted-foreground">{sendReminderOff}</span>}
+        </span>
       )
     case 'copy_payment_link':
     case 'record_payment': {

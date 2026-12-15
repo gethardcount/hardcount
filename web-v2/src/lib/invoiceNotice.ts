@@ -117,6 +117,36 @@ export function finalizeConfirmLines(o: {
   return lines
 }
 
+// sendConfirm: the New invoice dialog's Save & send button and its
+// confirmation. It promises an email only when the customer has an address
+// and the server can send (canSendEmail: whoami.smtp_configured; undefined
+// while loading). Otherwise the button finalizes only, and says so.
+export function sendConfirm(o: {
+  email: string | undefined
+  canSendEmail: boolean | undefined
+  stripeConnected: boolean | undefined
+  hasCard: boolean | undefined
+}): { button: string; title: string; action: string; lines: string[] } {
+  const lines = finalizeConfirmLines({
+    stripeConnected: o.stripeConnected, hasCard: o.hasCard, hasEmail: !!o.email, canSendEmail: o.canSendEmail, taxAtFinalize: true,
+  })
+  const finalizeOnly = (emailLine: string | null) => ({
+    button: 'Save & finalize', title: 'Finalize this invoice without emailing it?', action: 'Finalize',
+    lines: emailLine ? [...lines, emailLine] : lines,
+  })
+  if (!o.email) return finalizeOnly('The customer has no email address, so the invoice is not emailed.')
+  if (o.canSendEmail === false) {
+    // finalizeConfirmLines already says the server can't send email for a
+    // card-less customer with Stripe connected; say it once.
+    const said = o.stripeConnected === true && o.hasCard === false
+    return finalizeOnly(said ? null : "Email isn't set up on this server, so the invoice is not emailed.")
+  }
+  return {
+    button: 'Save & send', title: 'Finalize and send this invoice?', action: 'Finalize and send',
+    lines: [...lines, `Then the invoice is emailed to ${o.email}.`],
+  }
+}
+
 // The record actions name a refund made in Stripe or a lost dispute that the
 // notice's own buttons act on (StripeRefundActions draws the refunds'). The
 // generic action row leaves them out, so no button shows twice or disabled.

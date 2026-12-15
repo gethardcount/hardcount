@@ -23,6 +23,7 @@ import { newRetryKeys } from '@/lib/retryKeys'
 import { pollIntervalForInvoice } from '@/lib/invoicePolling'
 import { amountInputError, dollarsToWholeCents, wholeUnits } from '@/lib/priceInput'
 import { collectOutcome, invoicePageOutcome } from '@/lib/actionOutcomes'
+import { emailActionState } from '@/lib/emailOffNotices'
 import { showOutcome } from '@/lib/outcomeToast'
 import { arrivalConfirm } from '@/lib/sellCredit'
 import { InvoiceAttention } from '@/components/InvoiceAttention'
@@ -369,11 +370,11 @@ export default function InvoiceDetailPage() {
   const { data: settings, isSuccess: settingsLoaded } = useTenantSettings()
 
   // Server config (SMTP): whether the Finalize confirmation on a draft may
-  // promise the no-card invoice email. Read only for a draft.
+  // promise the no-card invoice email, and whether Email invoice is offered.
   const { data: whoami } = useQuery({
     queryKey: ['whoami'],
     queryFn: () => authApi.whoami(),
-    enabled: invoice?.status === 'draft',
+    enabled: !!invoice,
     staleTime: Infinity,
   })
 
@@ -580,6 +581,7 @@ export default function InvoiceDetailPage() {
   const sendable = invoice.status !== 'draft' || openForPayment(invoice)
   // An unpaid top-up's menu offers the payment link only when its notice does.
   const showEmailInvoice = sendable && invoice.status !== 'voided' && invoicePaymentInFlight(invoice) === null && menuOffersLink(invoice, 'send_reminder')
+  const emailItem = emailActionState(whoami?.smtp_configured)
   const showCopyLink = !!invoice.public_token && sendable && menuOffersLink(invoice, 'copy_payment_link')
   // An unpaid top-up is a draft its payment issues. Voiding it withdraws the
   // offer (same request, its own words), and it has no PDF until it is paid.
@@ -712,9 +714,12 @@ export default function InvoiceDetailPage() {
               {showRecordOffline && <DropdownMenuSeparator />}
 
               {showEmailInvoice && (
-                <DropdownMenuItem onClick={() => setShowEmailModal(true)} disabled={acting}>
-                  <Mail size={14} className="mr-2" />
-                  {words.emailLink}
+                <DropdownMenuItem onClick={() => setShowEmailModal(true)} disabled={acting || emailItem.disabled}>
+                  <Mail size={14} className="mr-2 self-start mt-0.5" />
+                  <span>
+                    {words.emailLink}
+                    {emailItem.note && <span className="block text-xs text-muted-foreground">{emailItem.note}</span>}
+                  </span>
                 </DropdownMenuItem>
               )}
               {showCopyLink && (
@@ -920,6 +925,7 @@ export default function InvoiceDetailPage() {
           // send_reminder opens the email dialog to send the hosted-invoice
           // "pay" link, where the operator confirms the recipient.
           onSendReminder={() => setShowEmailModal(true)}
+          sendReminderOff={emailItem.note}
           // Reuses the page's existing void confirmation rather than voiding
           // straight from the notice: void is irreversible, and the dialog is
           // where the consequences are spelled out.

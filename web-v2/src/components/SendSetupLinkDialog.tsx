@@ -1,7 +1,10 @@
 import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { showApiError } from '@/lib/formErrors'
+import { emailActionState } from '@/lib/emailOffNotices'
+import { authApi } from '@/lib/auth'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -24,8 +27,10 @@ import {
 //     custom channels.
 //
 // The customer's email is pre-filled from the customer record.
-// When absent, Send Email is disabled with a tooltip hint; Copy
-// Link stays usable.
+// When absent, Send Email is disabled with a tooltip hint. With email
+// not set up on the server, it and the note (which only the email
+// carries) are disabled, with EMAIL_OFF_NOTE below. Copy Link stays
+// usable.
 //
 // PCI: card capture happens browser → Stripe-hosted iframe →
 // Stripe. The dashboard never sees PAN. Setup-session URL is
@@ -49,6 +54,8 @@ export function SendSetupLinkDialog({ open, onOpenChange, customerId, customerEm
     : '')
   const [loading, setLoading] = useState<'send' | 'copy' | null>(null)
   const [setupLinkUrl, setSetupLinkUrl] = useState('')
+  const { data: whoami } = useQuery({ queryKey: ['whoami'], queryFn: () => authApi.whoami(), staleTime: Infinity })
+  const emailOff = emailActionState(whoami?.smtp_configured)
 
   const close = () => {
     onOpenChange(false)
@@ -124,16 +131,18 @@ export function SendSetupLinkDialog({ open, onOpenChange, customerId, customerEm
               placeholder="e.g. Your card on file expired last week — here's a link to update it."
               maxLength={2000}
               rows={3}
+              disabled={emailOff.disabled}
               className="w-full text-sm px-3 py-2 border border-input rounded-md bg-background resize-none"
             />
             <Button
               className="w-full"
               onClick={() => void handleSendEmail()}
-              disabled={loading === 'send' || !customerEmail}
+              disabled={loading === 'send' || !customerEmail || emailOff.disabled}
               title={!customerEmail ? 'Add an email on the customer record first' : undefined}
             >
               {loading === 'send' ? 'Sending…' : 'Send email'}
             </Button>
+            {emailOff.note && <p className="text-xs text-muted-foreground">{emailOff.note}</p>}
           </div>
 
           <div className="relative">

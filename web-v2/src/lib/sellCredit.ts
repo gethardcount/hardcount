@@ -4,6 +4,7 @@
 // the customer pays, so that confirm is the one place money or an email
 // moves.
 
+import { EMAIL_OFF_NOTE } from './emailOffNotices'
 import { dollarsToWholeCents } from './priceInput'
 
 // creditValidityText is how long the credit lasts, in the words the
@@ -94,7 +95,7 @@ export function payOptions(f: PayFacts): PayOption[] {
 
   let link: PayOption = { value: 'send_link', label: 'Send them the payment link', state: 'available', note: 'Next, you check the email and send it.' }
   const linkBlock = f.customerEmail !== undefined && !f.customerEmail.trim() ? { note: 'The customer has no email address.' }
-    : f.smtpConfigured === false ? { note: "Email isn't set up on this server.", href: emailSetup }
+    : f.smtpConfigured === false ? { note: EMAIL_OFF_NOTE, href: emailSetup }
       : f.paymentPageSet === false ? { note: 'This server has no payment page address (HOSTED_INVOICE_BASE_URL).', href: emailSetup }
         : f.stripeConnected === false ? stripeMissing
           : null
