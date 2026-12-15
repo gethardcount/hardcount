@@ -13,37 +13,43 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// paidMidCharge seeds a store whose row was paid offline while the charge was
-// in flight — which bumped charge_attempt_seq — and returns it with the
-// pre-call snapshot the charge started from (seq 0). The mock store models the
-// real attempt-seq CAS; the SQL is proven in
+// paidMidCharge returns a store holding the pending invoice a charge reads,
+// and pay, which pays it out of band as another writer would during the
+// call. Like every paid write, pay moves charge_attempt_seq, and that refuses
+// the charge's later writes: the mock store models the real compare-and-set,
+// whose SQL is proven in
 // internal/invoice/charge_outcome_guard_integration_test.go.
-func paidMidCharge() (*mockInvoiceUpdater, domain.Invoice) {
-	base := newMockInvoiceUpdater()
-	paidAt := time.Date(2026, 10, 10, 9, 0, 0, 0, time.UTC)
-	base.invoices["inv_1"] = domain.Invoice{
-		ID: "inv_1", TenantID: "t1", CustomerID: "cus_1",
-		Status: domain.InvoicePaid, PaymentStatus: domain.PaymentSucceeded,
-		PaidOutOfBand: true, PaidAt: &paidAt,
-		Currency: "USD", ChargeAttemptSeq: 1,
+func paidMidCharge() (*mockInvoiceUpdater, domain.Invoice, func()) {
+	invoices := newMockInvoiceUpdater()
+	snapshot := pendingSnapshot()
+	invoices.invoices["inv_1"] = snapshot
+	pay := func() {
+		paidAt := time.Date(2026, 10, 10, 9, 0, 0, 0, time.UTC)
+		inv := invoices.invoices["inv_1"]
+		inv.Status, inv.PaymentStatus = domain.InvoicePaid, domain.PaymentSucceeded
+		inv.PaidOutOfBand, inv.PaidAt, inv.StripePaymentIntentID = true, &paidAt, ""
+		inv.ChargeAttemptSeq++
+		invoices.invoices["inv_1"] = inv
 	}
-	return base, pendingSnapshot()
+	return invoices, snapshot, pay
 }
 
-// declinedMidCharge: this attempt's own decline webhook recorded failed/pi_X
-// (bumping the seq) and sent its notice before the charge call returned — the
-// store sets failure_notified_pi in the same write, so the fixture does too.
-func declinedMidCharge() (*mockInvoiceUpdater, domain.Invoice) {
-	base := newMockInvoiceUpdater()
-	row := pendingSnapshot()
-	row.PaymentStatus = domain.PaymentFailed
-	row.StripePaymentIntentID = "pi_X"
-	row.ChargeAttemptSeq = 1
-	base.invoices["inv_1"] = row
-	base.byPI["pi_X"] = "inv_1"
-	base.failNotedPI["inv_1"] = "pi_X"
-	base.failedEventEnqueues = 1
-	return base, pendingSnapshot()
+// declinedMidCharge returns a store holding the pending invoice a charge
+// reads, and decline, which records the decline of PaymentIntent pi as its
+// webhook would during the call: the invoice turns failed on pi, the counter
+// moves, and payment.failed is queued with the notice marked sent.
+func declinedMidCharge(t *testing.T) (*mockInvoiceUpdater, domain.Invoice, func(pi string)) {
+	invoices := newMockInvoiceUpdater()
+	snapshot := pendingSnapshot()
+	invoices.invoices["inv_1"] = snapshot
+	decline := func(pi string) {
+		_, res, err := invoices.MarkPaymentFailedReportingTransition(context.Background(), "t1", "inv_1",
+			domain.PaymentFailureReport{PaymentIntentID: pi, Message: "Your card was declined."}, nil)
+		if err != nil || !res.Recorded {
+			t.Errorf("the webhook's decline of %s was not recorded (err %v)", pi, err)
+		}
+	}
+	return invoices, snapshot, decline
 }
 
 func pendingSnapshot() domain.Invoice {
@@ -58,13 +64,13 @@ func pendingSnapshot() domain.Invoice {
 // row stays paid: the decline's stamp carries the pre-call seq, which the
 // payment moved on.
 func TestChargeInvoice_DeclineAfterMidChargePayment_KeepsThePaidRow(t *testing.T) {
-	invoices, snapshot := paidMidCharge()
+	invoices, snapshot, pay := paidMidCharge()
 	client := &mockStripeClient{shouldFail: true, failErr: &PaymentError{
 		Message: "card_declined", PaymentIntentID: "pi_decline", Unknown: false,
-	}}
+	}, duringConfirm: pay}
 	stripe := NewStripe(client, invoices, newMockWebhookStore(), nil)
 
-	if _, err := stripe.ChargeInvoice(context.Background(), "t1", snapshot, testHold, "cus_stripe", "pm_test"); err == nil {
+	if _, err := stripe.ChargeInvoice(postgres.WithLivemode(context.Background(), true), "t1", snapshot, testHold, "cus_stripe", "pm_test"); err == nil {
 		t.Fatal("want the decline returned: it is the truth about this attempt")
 	}
 	if got := invoices.invoices["inv_1"]; got.Status != domain.InvoicePaid || got.StripePaymentIntentID != "" || !got.PaidOutOfBand {
@@ -76,8 +82,8 @@ func TestChargeInvoice_DeclineAfterMidChargePayment_KeepsThePaidRow(t *testing.T
 // before the confirm is a compare-and-set on the invoice, so it does not
 // apply, and no money moves.
 func TestChargeInvoice_PaidBeforeTheStamp_ConfirmsNothing(t *testing.T) {
-	invoices, snapshot := paidMidCharge()
-	client := &mockStripeClient{piID: "pi_async", chargeStatus: "processing"}
+	invoices, snapshot, pay := paidMidCharge()
+	client := &mockStripeClient{piID: "pi_async", chargeStatus: "processing", duringCreate: pay}
 	stripe := NewStripe(client, invoices, newMockWebhookStore(), nil)
 
 	_, err := stripe.ChargeInvoice(postgres.WithLivemode(context.Background(), true), "t1", snapshot, testHold, "cus_stripe", "pm_test")
@@ -127,8 +133,8 @@ func TestChargeInvoice_ConfirmTimeout_NeverOverwritesARecordedOutcome(t *testing
 	timeout := &PaymentError{Message: "context deadline exceeded", Unknown: true}
 
 	t.Run("paid during the call: stays paid", func(t *testing.T) {
-		invoices, snapshot := paidMidCharge()
-		stripe := NewStripe(&mockStripeClient{piID: "pi_T", shouldFail: true, failErr: timeout}, invoices, newMockWebhookStore(), nil)
+		invoices, snapshot, pay := paidMidCharge()
+		stripe := NewStripe(&mockStripeClient{piID: "pi_T", shouldFail: true, failErr: timeout, duringConfirm: pay}, invoices, newMockWebhookStore(), nil)
 		_, _ = stripe.ChargeInvoice(postgres.WithLivemode(context.Background(), true), "t1", snapshot, testHold, "cus_stripe", "pm_test")
 		if got := invoices.invoices["inv_1"]; got.PaymentStatus != domain.PaymentSucceeded {
 			t.Fatalf("paid invoice overwritten: %s, want succeeded", got.PaymentStatus)
@@ -136,8 +142,10 @@ func TestChargeInvoice_ConfirmTimeout_NeverOverwritesARecordedOutcome(t *testing
 	})
 
 	t.Run("own decline recorded during the call: not overwritten", func(t *testing.T) {
-		invoices, snapshot := declinedMidCharge()
-		stripe := NewStripe(&mockStripeClient{piID: "pi_T", shouldFail: true, failErr: timeout}, invoices, newMockWebhookStore(), nil)
+		invoices, snapshot, decline := declinedMidCharge(t)
+		client := &mockStripeClient{piID: "pi_X", shouldFail: true, failErr: timeout}
+		client.duringConfirm = func() { decline("pi_X") }
+		stripe := NewStripe(client, invoices, newMockWebhookStore(), nil)
 		_, _ = stripe.ChargeInvoice(postgres.WithLivemode(context.Background(), true), "t1", snapshot, testHold, "cus_stripe", "pm_test")
 		if got := invoices.invoices["inv_1"]; got.PaymentStatus != domain.PaymentFailed || got.StripePaymentIntentID != "pi_X" {
 			t.Fatalf("recorded decline overwritten: %s/%q, want failed/pi_X", got.PaymentStatus, got.StripePaymentIntentID)

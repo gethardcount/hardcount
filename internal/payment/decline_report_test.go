@@ -56,7 +56,12 @@ func TestChargeDecline_ThenWebhook_NotifiesOnce(t *testing.T) {
 	invoices.invoices["inv_1"] = snapshot
 	s, email := newDeclineStripe(declineClient("pi_X"), invoices)
 
-	_, _ = s.ChargeInvoice(context.Background(), "t1", snapshot, testHold, "cus_stripe", "pm_test")
+	_, _ = s.ChargeInvoice(postgres.WithLivemode(context.Background(), true), "t1", snapshot, testHold, "cus_stripe", "pm_test")
+	// The charge moves the counter twice: the stamp before the confirm, then
+	// the decline.
+	if got := invoices.invoices["inv_1"].ChargeAttemptSeq; got != 2 {
+		t.Fatalf("seq %d after the charge's decline, want 2", got)
+	}
 	if err := s.SettleFailed(context.Background(), "t1", invoices.invoices["inv_1"],
 		PaymentFailure{PaymentIntentID: "pi_X", Message: "Your card was declined."}, SourceWebhook); err != nil {
 		t.Fatalf("webhook SettleFailed: %v", err)
@@ -64,26 +69,30 @@ func TestChargeDecline_ThenWebhook_NotifiesOnce(t *testing.T) {
 	if invoices.failedEventEnqueues != 1 || email.sends != 1 {
 		t.Errorf("events=%d emails=%d after charge response + webhook, want 1 and 1", invoices.failedEventEnqueues, email.sends)
 	}
-	if got := invoices.invoices["inv_1"].ChargeAttemptSeq; got != 1 {
-		t.Errorf("seq %d after the webhook re-reported the recorded decline, want 1 (a re-report must not bump it)", got)
+	if got := invoices.invoices["inv_1"].ChargeAttemptSeq; got != 2 {
+		t.Errorf("seq %d after the webhook re-reported the recorded decline, want 2 (a re-report must not bump it)", got)
 	}
 }
 
 // The webhook got there first: the charge call finds the invoice already
 // holding its PaymentIntent and does not notify again.
 func TestChargeDecline_WebhookFirst_NotifiesOnce(t *testing.T) {
-	invoices, snapshot := declinedMidCharge()
-	s, email := newDeclineStripe(declineClient("pi_X"), invoices)
+	invoices, snapshot, decline := declinedMidCharge(t)
+	client := declineClient("pi_X")
+	client.duringConfirm = func() { decline("pi_X") }
+	s, email := newDeclineStripe(client, invoices)
 
-	_, _ = s.ChargeInvoice(context.Background(), "t1", snapshot, testHold, "cus_stripe", "pm_test")
+	_, _ = s.ChargeInvoice(postgres.WithLivemode(context.Background(), true), "t1", snapshot, testHold, "cus_stripe", "pm_test")
 	if invoices.failedEventEnqueues != 1 {
 		t.Errorf("payment.failed enqueued %d times in total, want 1 (the webhook's)", invoices.failedEventEnqueues)
 	}
 	if email.sends != 0 {
 		t.Errorf("charge call sent %d decline emails after the webhook already notified, want 0", email.sends)
 	}
-	if got := invoices.invoices["inv_1"]; got.StripePaymentIntentID != "pi_X" || got.ChargeAttemptSeq != 1 {
-		t.Errorf("row %q/seq %d, want pi_X/seq 1 unchanged", got.StripePaymentIntentID, got.ChargeAttemptSeq)
+	// Two writes moved the counter: the stamp, then the webhook's decline. The
+	// charge's own report of the same decline adds nothing.
+	if got := invoices.invoices["inv_1"]; got.StripePaymentIntentID != "pi_X" || got.ChargeAttemptSeq != 2 {
+		t.Errorf("row %q/seq %d, want pi_X/seq 2", got.StripePaymentIntentID, got.ChargeAttemptSeq)
 	}
 }
 
@@ -107,17 +116,25 @@ func TestChargeFailure_NoPaymentIntent_StampedNotAnnounced(t *testing.T) {
 }
 
 // A void is refused while a charge hold is live, not once it has ended, so it
-// can land during a charge that stalled past its hold. The decline is recorded, but the customer is not
-// asked to pay an invoice that is no longer owed.
+// can land during a charge that stalled past its hold. The decline is
+// recorded, but the customer is not asked to pay an invoice that is no longer
+// owed.
 func TestChargeDecline_InvoiceVoidedDuringCall_NoEmail(t *testing.T) {
 	invoices := newMockInvoiceUpdater()
 	snapshot := pendingSnapshot()
-	row := snapshot
-	row.Status = domain.InvoiceVoided
-	invoices.invoices["inv_1"] = row
-	s, email := newDeclineStripe(declineClient("pi_X"), invoices)
+	invoices.invoices["inv_1"] = snapshot
+	client := declineClient("pi_X")
+	client.duringConfirm = func() {
+		row := invoices.invoices["inv_1"]
+		row.Status = domain.InvoiceVoided
+		invoices.invoices["inv_1"] = row
+	}
+	s, email := newDeclineStripe(client, invoices)
 
-	_, _ = s.ChargeInvoice(context.Background(), "t1", snapshot, testHold, "cus_stripe", "pm_test")
+	_, _ = s.ChargeInvoice(postgres.WithLivemode(context.Background(), true), "t1", snapshot, testHold, "cus_stripe", "pm_test")
+	if got := invoices.invoices["inv_1"]; got.PaymentStatus != domain.PaymentFailed || got.StripePaymentIntentID != "pi_X" {
+		t.Fatalf("row %s/%q, want the decline recorded on pi_X", got.PaymentStatus, got.StripePaymentIntentID)
+	}
 	if email.sends != 0 {
 		t.Errorf("decline email sent %d times for a voided invoice, want 0", email.sends)
 	}
