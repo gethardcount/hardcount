@@ -18,9 +18,9 @@ import (
 // the invoice as the operator left it, with no email to the customer.
 
 // lateWebhook delivers Stripe's report of the charge, as its webhook does.
-func (r *shRig) lateWebhook(eventType, invoiceID, piID string) {
+func (r *chargeRig) lateWebhook(eventType, invoiceID, piID string) {
 	r.t.Helper()
-	amt := shDue
+	amt := rigDue
 	ev := domain.StripeWebhookEvent{
 		StripeEventID: "evt_" + eventType + "_" + piID, EventType: eventType, ObjectType: "payment_intent",
 		InvoiceID: invoiceID, PaymentIntentID: piID, AmountCents: &amt, Currency: "usd", Payload: map[string]any{},
@@ -36,10 +36,10 @@ func (r *shRig) lateWebhook(eventType, invoiceID, piID string) {
 
 // voidUnclear charges inv and leaves the charge unclear in the state status
 // at Stripe, lets its hold end, and voids the invoice.
-func (r *shRig) voidUnclear(inv domain.Invoice, status string) fakePI {
+func (r *chargeRig) voidUnclear(inv domain.Invoice, status string) fakePI {
 	r.t.Helper()
 	pi := r.crashAfterCharge(inv, autoCharge, status)
-	r.ageHold(inv.ID, staleSweepAge)
+	r.ageHold(inv.ID, endedHoldAge)
 	if _, err := r.invSvc.Void(r.ctx, r.tenantID, inv.ID); err != nil {
 		r.t.Fatalf("void of an unclear charge whose hold has ended: %v", err)
 	}
@@ -49,7 +49,7 @@ func (r *shRig) voidUnclear(inv domain.Invoice, status string) fakePI {
 
 func TestUnclearCharge_Voided_StripeAnswersLater(t *testing.T) {
 	t.Run("the payment succeeded: flagged once, still voided, read no more", func(t *testing.T) {
-		r := newSHRig(t, "Exit Void Succeeded")
+		r := newChargeRig(t, "Exit Void Succeeded")
 		inv := r.seed("INV-EXIT-VOID-OK")
 		pi := r.voidUnclear(inv, "succeeded")
 		r.runClean()
@@ -78,7 +78,7 @@ func TestUnclearCharge_Voided_StripeAnswersLater(t *testing.T) {
 	})
 
 	t.Run("the card was declined: still voided, no email", func(t *testing.T) {
-		r := newSHRig(t, "Exit Void Declined")
+		r := newChargeRig(t, "Exit Void Declined")
 		inv := r.seed("INV-EXIT-VOID-DECLINE")
 		r.voidUnclear(inv, "requires_payment_method")
 		r.runClean()
@@ -92,14 +92,14 @@ func TestUnclearCharge_Voided_StripeAnswersLater(t *testing.T) {
 	})
 
 	t.Run("the confirm never reached Stripe: canceled, back to pending", func(t *testing.T) {
-		r := newSHRig(t, "Exit Void Never Sent")
+		r := newChargeRig(t, "Exit Void Never Sent")
 		inv := r.seed("INV-EXIT-VOID-NEVER")
 		r.fake.queueConfirm(fakeMode{kind: fakeConfirmNeverArrived})
 		if _, err := r.chargeAs(r.ctx, autoCharge, inv.ID, "pm_card_1"); err == nil {
 			t.Fatal("want the unclear error")
 		}
 		pi := r.fake.onlyPI()
-		r.ageHold(inv.ID, staleSweepAge)
+		r.ageHold(inv.ID, endedHoldAge)
 		if _, err := r.invSvc.Void(r.ctx, r.tenantID, inv.ID); err != nil {
 			t.Fatalf("void: %v", err)
 		}
@@ -137,28 +137,28 @@ func (f failingGet) Get(ctx context.Context, tenantID, id string) (domain.Invoic
 // until Stripe answers, so a late success is flagged with or without Stripe's
 // webhook, and a late decline leaves the invoice as the operator left it.
 func TestUnclearCharge_PaymentRecorded_StripeAnswersLater(t *testing.T) {
-	record := func(r *shRig, inv domain.Invoice) {
+	record := func(r *chargeRig, inv domain.Invoice) {
 		if _, err := r.invSvc.RecordOfflinePayment(r.ctx, r.tenantID, inv.ID, "wire"); err != nil {
 			r.t.Errorf("record a payment on an unclear charge whose hold has ended: %v", err)
 		}
 	}
-	unclear := func(r *shRig, inv domain.Invoice, status string) fakePI {
+	unclear := func(r *chargeRig, inv domain.Invoice, status string) fakePI {
 		pi := r.crashAfterCharge(inv, autoCharge, status)
-		r.ageHold(inv.ID, staleSweepAge)
+		r.ageHold(inv.ID, endedHoldAge)
 		return pi
 	}
-	recorded := func(r *shRig, inv domain.Invoice, status string) fakePI {
+	recorded := func(r *chargeRig, inv domain.Invoice, status string) fakePI {
 		pi := unclear(r, inv, status)
 		record(r, inv)
 		r.ageUpdated(inv.ID, 5*time.Minute)
 		return pi
 	}
-	flaggedOnce := func(t *testing.T, r *shRig, inv domain.Invoice) {
+	flaggedOnce := func(t *testing.T, r *chargeRig, inv domain.Invoice) {
 		t.Helper()
 		got := r.get(inv.ID)
-		if got.Status != domain.InvoicePaid || !got.PaidOutOfBand || got.AmountPaidCents != shDue || got.PaymentAnomalyKind != domain.EventPaymentDuplicateCharge {
+		if got.Status != domain.InvoicePaid || !got.PaidOutOfBand || got.AmountPaidCents != rigDue || got.PaymentAnomalyKind != domain.EventPaymentDuplicateCharge {
 			t.Fatalf("invoice %s, out of band %v, paid %d, anomaly %q; want paid out of band, %d, flagged %s",
-				got.Status, got.PaidOutOfBand, got.AmountPaidCents, got.PaymentAnomalyKind, shDue, domain.EventPaymentDuplicateCharge)
+				got.Status, got.PaidOutOfBand, got.AmountPaidCents, got.PaymentAnomalyKind, rigDue, domain.EventPaymentDuplicateCharge)
 		}
 		if n := r.events(domain.EventPaymentDuplicateCharge, inv.ID); n != 1 {
 			t.Errorf("payment.duplicate_charge rows = %d, want 1", n)
@@ -167,7 +167,7 @@ func TestUnclearCharge_PaymentRecorded_StripeAnswersLater(t *testing.T) {
 			t.Errorf("payment.succeeded rows and receipts = %d, want 0", n)
 		}
 	}
-	attemptOf := func(t *testing.T, r *shRig, inv domain.Invoice, pi string) domain.ChargeAttemptOutcome {
+	attemptOf := func(t *testing.T, r *chargeRig, inv domain.Invoice, pi string) domain.ChargeAttemptOutcome {
 		t.Helper()
 		for _, a := range r.attemptsOf(inv.ID) {
 			if a.StripePaymentIntentID == pi {
@@ -177,20 +177,20 @@ func TestUnclearCharge_PaymentRecorded_StripeAnswersLater(t *testing.T) {
 		t.Fatalf("no attempt on %s", pi)
 		return ""
 	}
-	attemptIs := func(t *testing.T, r *shRig, inv domain.Invoice, pi string, want domain.ChargeAttemptOutcome) {
+	attemptIs := func(t *testing.T, r *chargeRig, inv domain.Invoice, pi string, want domain.ChargeAttemptOutcome) {
 		t.Helper()
 		if got := attemptOf(t, r, inv, pi); got != want {
 			t.Errorf("attempt on %s is %s, want %s", pi, got, want)
 		}
 	}
-	attemptOpen := func(t *testing.T, r *shRig, inv domain.Invoice, pi string) {
+	attemptOpen := func(t *testing.T, r *chargeRig, inv domain.Invoice, pi string) {
 		t.Helper()
 		if got := attemptOf(t, r, inv, pi); got != domain.ChargeAttemptPending && got != domain.ChargeAttemptUnknown {
 			t.Fatalf("attempt on %s is %s, want still open", pi, got)
 		}
 	}
 	// sweepStopped runs the sweep again and requires it to ask Stripe nothing.
-	sweepStopped := func(t *testing.T, r *shRig, inv domain.Invoice) {
+	sweepStopped := func(t *testing.T, r *chargeRig, inv domain.Invoice) {
 		t.Helper()
 		reads := r.fake.readCount()
 		r.ageUpdated(inv.ID, 5*time.Minute)
@@ -202,7 +202,7 @@ func TestUnclearCharge_PaymentRecorded_StripeAnswersLater(t *testing.T) {
 	}
 
 	t.Run("the payment succeeded, with no webhook: the sweep flags it, then stops", func(t *testing.T) {
-		r := newSHRig(t, "Exit Record Swept")
+		r := newChargeRig(t, "Exit Record Swept")
 		inv := r.seed("INV-EXIT-REC-SWEPT")
 		pi := recorded(r, inv, "succeeded")
 		r.runClean()
@@ -212,7 +212,7 @@ func TestUnclearCharge_PaymentRecorded_StripeAnswersLater(t *testing.T) {
 	})
 
 	t.Run("Stripe has no final answer yet: the sweep reads again until it has", func(t *testing.T) {
-		r := newSHRig(t, "Exit Record Processing")
+		r := newChargeRig(t, "Exit Record Processing")
 		inv := r.seed("INV-EXIT-REC-PROCESSING")
 		pi := recorded(r, inv, "processing")
 		r.runClean()
@@ -224,7 +224,7 @@ func TestUnclearCharge_PaymentRecorded_StripeAnswersLater(t *testing.T) {
 	})
 
 	t.Run("the invoice re-read fails: the charge stays open, and the next run flags it", func(t *testing.T) {
-		r := newSHRig(t, "Exit Record Reread")
+		r := newChargeRig(t, "Exit Record Reread")
 		inv := r.seed("INV-EXIT-REC-REREAD")
 		pi := recorded(r, inv, "succeeded")
 		failing := NewReconciler(r.fake, failingGet{ReconcileInvoiceStore: r.invoices, id: inv.ID}, r.stripe, time.Minute)
@@ -238,7 +238,7 @@ func TestUnclearCharge_PaymentRecorded_StripeAnswersLater(t *testing.T) {
 	})
 
 	t.Run("the payment succeeded, with its webhook: flagged once, then the sweep stops", func(t *testing.T) {
-		r := newSHRig(t, "Exit Record Succeeded")
+		r := newChargeRig(t, "Exit Record Succeeded")
 		inv := r.seed("INV-EXIT-REC-OK")
 		pi := recorded(r, inv, "succeeded")
 		r.lateWebhook("payment_intent.succeeded", inv.ID, pi.id)
@@ -250,7 +250,7 @@ func TestUnclearCharge_PaymentRecorded_StripeAnswersLater(t *testing.T) {
 	})
 
 	t.Run("the payment is recorded during the sweep's Stripe read, which says succeeded: flagged", func(t *testing.T) {
-		r := newSHRig(t, "Exit Record Race")
+		r := newChargeRig(t, "Exit Record Race")
 		inv := r.seed("INV-EXIT-REC-RACE")
 		unclear(r, inv, "succeeded")
 		r.ageUpdated(inv.ID, 5*time.Minute)
@@ -266,7 +266,7 @@ func TestUnclearCharge_PaymentRecorded_StripeAnswersLater(t *testing.T) {
 	})
 
 	t.Run("the card was declined: neither its webhook nor the sweep changes the invoice", func(t *testing.T) {
-		r := newSHRig(t, "Exit Record Declined")
+		r := newChargeRig(t, "Exit Record Declined")
 		inv := r.seed("INV-EXIT-REC-DECLINE")
 		pi := recorded(r, inv, "requires_payment_method")
 		before := r.get(inv.ID)
@@ -285,7 +285,7 @@ func TestUnclearCharge_PaymentRecorded_StripeAnswersLater(t *testing.T) {
 	})
 
 	t.Run("the charge never finished: the sweep cancels it and changes nothing on the invoice", func(t *testing.T) {
-		r := newSHRig(t, "Exit Record Unfinished")
+		r := newChargeRig(t, "Exit Record Unfinished")
 		inv := r.seed("INV-EXIT-REC-UNFINISHED")
 		pi := recorded(r, inv, "requires_action")
 		r.runClean()

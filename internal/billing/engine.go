@@ -220,6 +220,11 @@ type PaymentReadiness interface {
 //
 // hold is the charge hold the caller's claim returned (ADR-127): the charge
 // re-checks it right before sending and sends nothing without it.
+//
+// A charge is two calls: create, then confirm once the invoice names the
+// payment (ADR-137). An ended hold is free only because of that order: a
+// provider that charges in one call, or whose charge cannot be canceled,
+// needs its own rule for when a hold ends.
 type InvoiceCharger interface {
 	ChargeInvoice(ctx context.Context, tenantID string, inv domain.Invoice, hold domain.ChargeHold, stripeCustomerID, stripePaymentMethodID string) (domain.Invoice, error)
 }
@@ -330,14 +335,14 @@ type InvoiceWriter interface {
 	SetInvoiceEmailedAt(ctx context.Context, tenantID, invoiceID string, at time.Time) error
 	// ClaimAutoCharge takes the invoice's charge hold (ADR-127), which lets
 	// one collector at a time charge it. Its UPDATE re-checks every condition
-	// for an auto-charge and refuses while any hold is set. A zero ChargeHold
-	// means skip, never charge: another owner holds the invoice, a hold whose
-	// charge was lost waits for the stale-hold sweep (payment.Reconciler), or
-	// the invoice's state moved on.
+	// for an auto-charge and refuses while a hold is live; it takes an ended
+	// one and moves the charge counter. A zero ChargeHold means skip, never
+	// charge: another owner holds the invoice, or the invoice's state moved
+	// on.
 	ClaimAutoCharge(ctx context.Context, tenantID, id string) (domain.ChargeHold, error)
 	// ReleaseChargeHold clears this owner's hold, matched by its token, on
 	// paths that sent no charge. The next tick can then claim the invoice at
-	// once, without waiting for the stale-hold sweep (payment.Reconciler).
+	// once, without waiting for the hold to end.
 	ReleaseChargeHold(ctx context.Context, tenantID, id string, hold domain.ChargeHold) error
 	// ChargeClaimStateOf says whether ClaimAutoCharge would take the invoice
 	// now, and if not, why not, from ClaimAutoCharge's predicate. When a run
@@ -1727,10 +1732,11 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 	// invoice re-read, which could send Stripe a different idempotency key.
 	//
 	// The claim is also refused while a charge's result is unknown (the
-	// payment reconciler asks Stripe) and while any hold is set, an expired
-	// one too (ADR-127): charging now could take a second payment. The
-	// stale-hold sweep clears a hold whose run is gone, from what the invoice
-	// row says. It runs before this sweep in the same tick.
+	// payment reconciler asks Stripe) and while another charge's hold is live
+	// (ADR-127): charging now could take a second payment. An ended hold is
+	// taken: a charge that wrote its PaymentIntent on the invoice left
+	// payment_status unknown, which this claim refuses; one that did not can
+	// no longer write it, as that write needs a live hold.
 	hold, cerr := e.invoices.ClaimAutoCharge(ctx, inv.TenantID, inv.ID)
 	if cerr != nil {
 		return false, fmt.Errorf("claim auto-charge %s: %w", inv.ID, cerr)
@@ -1742,12 +1748,12 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 	}
 	// release frees this run's charge hold, matched by the value its claim
 	// wrote (hold). Every path from here on that sends no charge calls it; a
-	// hold left set waits for the stale-hold sweep. The store runs the release
+	// hold left set blocks the invoice until it ends. The store runs the release
 	// even after a shutdown ends ctx. chargeCard gets no release: once
 	// ChargeInvoice is called, the charger owns the hold.
 	release := func() {
 		if err := e.invoices.ReleaseChargeHold(ctx, inv.TenantID, inv.ID, hold); err != nil {
-			slog.Warn("auto-charge: releasing the charge hold failed — the invoice waits for the stale-hold sweep",
+			slog.Warn("auto-charge: releasing the charge hold failed — the invoice waits until its hold ends, within 5 minutes",
 				"invoice_id", inv.ID, "error", err)
 		}
 	}

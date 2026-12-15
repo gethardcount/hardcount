@@ -546,20 +546,25 @@ func (s *Stripe) ChargeInvoiceNow(ctx context.Context, tenantID string, inv doma
 //     fixes their card isn't handed the declined PI forever (no liveness sink);
 //   - a charge whose result was lost (a crash, a shutdown) does NOT
 //     rely on the key to avoid a second charge. The key only dedupes the same
-//     initiator, same card and same amount within Stripe's 24 hours; another
+//     invoice, counter, card and amount within Stripe's 24 hours; another
 //     charge kind, a changed card, a pruned key or the hosted page all go
 //     around it (#976). The invoice names the charge's PaymentIntent before
 //     the confirm (ADR-137), so no claim admits it until the unknown sweep has
 //     read that PaymentIntent. A charge that stopped before then confirmed
 //     nothing. After an unclear create or a stamp that did not apply, the
-//     charger moves the seq (after a crash, the stale-hold sweep does), so
-//     the next charge gets a fresh key and is not handed a 500 Stripe saved
-//     under the old one. A 429 or unreadable credentials keep the seq.
+//     charger moves the seq (after a crash, the claim that takes the ended
+//     hold does), so the next charge gets a fresh key and is not handed a
+//     500 Stripe saved under the old one. A 429 or unreadable credentials
+//     keep the seq.
 //
-// charge_attempt_seq is that signal directly: it is bumped by the writes that
-// stamp stripe_payment_intent_id and by the clear of a hold whose charge never
-// confirmed (ClearStaleChargeHold), and by nothing else (migration 0165,
-// ADR-105 amendment, CI-enforced by TestChargeAttemptSeqBumpedByEveryPIStamp).
+// charge_attempt_seq is that signal directly. Three kinds of write move it:
+//   - every write of stripe_payment_intent_id, including one that sets it to
+//     none;
+//   - ending an attempt that confirmed nothing (EndUnstampedAttempt);
+//   - a claim that takes an ended hold.
+//
+// Nothing else moves it (migration 0165, ADR-105 amendments, CI-enforced by
+// TestChargeAttemptSeqBumpedByEveryPIStamp).
 //
 // It replaced inv.UpdatedAt, which was a PROXY for the same question and
 // answered a much broader one — "did anything at all touch this row?" — making
@@ -752,8 +757,8 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 	// The re-check right before sending (ADR-127): the hold is still this
 	// charger's own with at least ChargeSendMargin left, the counter its key
 	// was built from is unchanged, and the invoice is still finalized and
-	// unpaid. A charger that stalled past its hold may find the stale-hold
-	// sweep cleared it and another owner charging; one whose invoice a
+	// unpaid. A charger that stalled past its hold may find another owner
+	// took the ended hold and is charging; one whose invoice a
 	// webhook settled meanwhile would charge a stale snapshot. Either way it
 	// sends nothing. A failed read is the same answer: nothing has been sent,
 	// so the hold is released and the next tick retries.
@@ -822,7 +827,7 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 			return domain.Invoice{}, &ChargedNotSavedError{PaymentIntentID: result.ID, Cause: serr}
 		}
 		if rerr := s.invoices.ReleaseChargeHold(ctx, tenantID, inv.ID, hold); rerr != nil {
-			slog.Warn("release charge hold after inline settle failed — the stale-hold sweep clears it", "invoice_id", inv.ID, "error", rerr)
+			slog.Warn("release charge hold after inline settle failed — the hold ends on its own within 5 minutes", "invoice_id", inv.ID, "error", rerr)
 		}
 		settled, gerr := s.invoices.Get(ctx, tenantID, inv.ID)
 		if gerr != nil {
@@ -898,10 +903,10 @@ func (s *Stripe) beforeConfirmError(ctx context.Context, tenantID string, inv do
 		// hold is cleared and the counter moved together, so the next charge
 		// sends a new idempotency key and is not handed a 500 Stripe saved
 		// under the old one. A PaymentIntent the create made can then never
-		// be stamped. It is not canceled: a charger that claimed after this
-		// hold ended can have been handed the same one under the same key.
+		// be stamped, so it is never confirmed: it stays incomplete at Stripe
+		// and takes no money.
 		if eerr := s.invoices.EndUnstampedAttempt(ctx, tenantID, inv.ID, hold, inv.ChargeAttemptSeq); eerr != nil {
-			slog.WarnContext(ctx, "could not end a charge attempt that confirmed nothing — the invoice waits for the stale-hold sweep",
+			slog.WarnContext(ctx, "could not end a charge attempt that confirmed nothing — the next charge takes the invoice once its hold ends, within 5 minutes",
 				"invoice_id", inv.ID, "error", eerr)
 		}
 		if errors.Is(err, errStampFailed) {
@@ -1026,11 +1031,10 @@ func (s *Stripe) afterConfirmError(ctx context.Context, tenantID string, ce *con
 }
 
 // releaseAfterAnswer releases the hold once Stripe has answered definitely:
-// nothing is in flight. Best-effort; the stale-hold sweep clears a hold this
-// leaves behind.
+// nothing is in flight. Best-effort: a hold it leaves behind ends on its own.
 func (s *Stripe) releaseAfterAnswer(ctx context.Context, tenantID, invoiceID string, hold domain.ChargeHold) {
 	if rerr := s.invoices.ReleaseChargeHold(ctx, tenantID, invoiceID, hold); rerr != nil {
-		slog.Warn("release charge hold after a definite answer failed — the stale-hold sweep clears it",
+		slog.Warn("release charge hold after a definite answer failed — the hold ends on its own within 5 minutes",
 			"invoice_id", invoiceID, "error", rerr)
 	}
 }
@@ -1055,7 +1059,7 @@ func (s *Stripe) recordBelowMinimum(ctx context.Context, tenantID string, inv do
 	// still-queued invoice in between and ask Stripe again.
 	s.markBelowMinimum(ctx, tenantID, inv, bm)
 	if rerr := s.invoices.ReleaseChargeHold(ctx, tenantID, inv.ID, hold); rerr != nil {
-		slog.WarnContext(ctx, "release charge hold after a below-minimum refusal failed — the stale-hold sweep clears it",
+		slog.WarnContext(ctx, "release charge hold after a below-minimum refusal failed — the hold ends on its own within 5 minutes",
 			"invoice_id", inv.ID, "error", rerr)
 	}
 	return bm
@@ -1102,6 +1106,9 @@ func (s *Stripe) markBelowMinimum(ctx context.Context, tenantID string, inv doma
 // persistChargeOutcomeWithRetry. A retry after a commit-ambiguous error is
 // refused by the first attempt's own seq bump; a refused retry whose row
 // carries this stamp at seq+1 is that first attempt, and counts as applied.
+// One case fools the check: an earlier refusal left below_minimum_at set, and
+// a claim that took this attempt's ended hold moved the seq. A retry that did
+// not apply then counts as applied; only the log line differs.
 func stampBelowMinimumWithRetry(ctx context.Context, invoices InvoiceUpdater, tenantID string, inv domain.Invoice, message string) (domain.Invoice, bool, error) {
 	delays := []time.Duration{0, 100 * time.Millisecond, 500 * time.Millisecond}
 	var lastErr error
@@ -1127,14 +1134,15 @@ func stampBelowMinimumWithRetry(ctx context.Context, invoices InvoiceUpdater, te
 	return domain.Invoice{}, false, fmt.Errorf("record below-minimum refusal failed after %d attempts: %w", len(delays), lastErr)
 }
 
-// releaseUnsentHold frees the hold of a charge that can have taken no money
-// and keeps the counter, so the next charge sends the same key without
-// waiting for the stale-hold sweep. The store runs the release even after the
-// caller's context has ended. A failed release leaves a stale hold, which the
-// stale-hold sweep clears.
+// releaseUnsentHold frees the hold of a charge that cannot have taken any
+// money, so the next charge need not wait for it to end. It keeps
+// charge_attempt_seq, so that charge sends the same key. The store runs the
+// release even after the caller's context has ended. If the release fails,
+// the claim that takes the ended hold moves the seq, and that charge sends
+// a new key.
 func (s *Stripe) releaseUnsentHold(ctx context.Context, tenantID, invoiceID string, hold domain.ChargeHold, why string) {
 	if err := s.invoices.ReleaseChargeHold(ctx, tenantID, invoiceID, hold); err != nil {
-		slog.WarnContext(ctx, "release charge hold of a charge that took no money failed — the invoice waits for the stale-hold sweep",
+		slog.WarnContext(ctx, "release charge hold of a charge that took no money failed — the invoice waits until its hold ends, within 5 minutes",
 			"invoice_id", invoiceID, "reason", why, "error", err)
 	}
 }
@@ -1281,7 +1289,9 @@ func (s *Stripe) settleDeclineWithRetry(ctx context.Context, tenantID string, in
 // and the returned row is the invoice as it now stands. A retry after a
 // commit-ambiguous error is refused by the first attempt's own seq bump; a
 // refused retry whose row holds exactly this outcome at seq+1 is that first
-// attempt, and counts as applied.
+// attempt, and counts as applied. One case fools the check: the row already
+// held this outcome, and a claim that took this attempt's ended hold moved
+// the seq. Only the log line differs.
 //
 // It writes on the ctx it is handed. An unclear outcome needs no save here:
 // StampPendingConfirm, the one writer of payment_status 'unknown', stamped

@@ -1,6 +1,6 @@
 # ADR-105: The charge idempotency key is seeded by an attempt counter, not `updated_at`
 
-**Status:** Accepted (amended 2026-10-19, 2026-10-20; amended 2026-11-10: ADR-137)
+**Status:** Accepted (amended 2026-10-19, 2026-10-20; amended 2026-11-10: ADR-137; amended 2026-12-15: a claim that takes an ended hold moves the counter)
 **Date:** 2026-07-30
 **Supersedes:** the `hardcount_inv_<id>_<UpdatedAt>` key shape, and the
 money-path playbook's gate #2 wording that blessed it.
@@ -9,7 +9,7 @@ money-path playbook's gate #2 wording that blessed it.
 
 ## Summary
 
-Each Stripe charge sends the idempotency key `hardcount_inv_<invoice_id>_<charge_attempt_seq>`, with a `_dunning_retry` suffix on dunning retries. Every write that records a PaymentIntent id on the invoice bumps the counter `charge_attempt_seq`. So does the stale-hold sweep when Stripe has no payment for a lost charge (amendment 2026-10-19) or, 24 hours after the attempt, for a parked one (amendment 2026-10-20). No other write does. The old seed, `updated_at`, also moved on unrelated writes such as a tax commit, so a retry after a lost response could create a second PaymentIntent and charge twice. A Stripe idempotency conflict now counts as an unknown outcome, not a decline, because it proves an earlier attempt reached Stripe. Status: active; the case it left open, an unclear result with no PaymentIntent id, is now handled by [ADR-107](107-unknown-is-terminal-until-a-human.md) and [ADR-127](127-a-lost-charge-result-is-resolved-by-asking-stripe.md).
+Each Stripe charge sends the idempotency key `hardcount_inv_<invoice_id>_<charge_attempt_seq>`, with a `_dunning_retry` suffix on dunning retries. Every write that records a PaymentIntent id on the invoice bumps the counter `charge_attempt_seq`. Two more writes bump it, each ending an attempt that confirmed nothing: `EndUnstampedAttempt`, when a charge stops before its stamp applied, and a claim that takes an ended charge hold (amendment 2026-12-15). No other write does. The old seed, `updated_at`, also moved on unrelated writes such as a tax commit, so a retry after a lost response could create a second PaymentIntent and charge twice. A Stripe idempotency conflict now counts as an unknown outcome, not a decline, because it proves an earlier attempt reached Stripe. Status: active; the case it left open, an unclear result with no PaymentIntent id, is now handled by [ADR-107](107-unknown-is-terminal-until-a-human.md) and [ADR-127](127-a-lost-charge-result-is-resolved-by-asking-stripe.md).
 
 ## Context
 
@@ -210,3 +210,37 @@ one statement. ADR-108's `AdoptPaymentIntentIfParked` is deleted.
 ## Amendment 2026-11-10
 
 The key now seeds the unconfirmed create; the confirm sends the key plus `_confirm` ([ADR-137](137-charge-stamps-invoice-before-confirming.md)). With the park gone, the counter moves only on PaymentIntent stamps and the stale-hold clear.
+
+## Amendment 2026-12-15: a claim that takes an ended hold moves the counter
+
+The stale-hold sweep is gone ([ADR-127](127-a-lost-charge-result-is-resolved-by-asking-stripe.md),
+amendment 2026-12-15). Until then one statement moved the counter without a
+PaymentIntent: the sweep's clear, which `EndUnstampedAttempt` also ran. That
+statement is now `EndUnstampedAttempt`'s alone. Where the sweep moved the
+counter, a claim that takes an ended charge hold now moves it, in the same
+UPDATE that writes the claim's hold.
+
+The attempt that held an ended hold confirmed nothing. A charge confirms only
+a PaymentIntent it stamped on the invoice while its hold was live
+([ADR-137](137-charge-stamps-invoice-before-confirming.md)), and the claim
+admits no invoice a stamp has made `unknown`. The next charge needs a fresh
+key, as the sweep's clear gave it: under the old key Stripe may answer with a
+500 it saved, or with a 409 once the amount changed.
+
+So three kinds of write move the counter:
+
+- a write that stamps a PaymentIntent id;
+- `EndUnstampedAttempt`'s clear, when a charge stops before its stamp applied
+  (ADR-137, amendment 2026-12-15);
+- a claim that takes an ended hold.
+
+The claim's move is its own UPDATE statement, with
+`charge_attempt_seq = charge_attempt_seq + 1` written out
+(`chargeClaimEndedHoldSQL`), so `TestChargeAttemptSeqBumpedByEveryPIStamp`
+finds it. The test admits exactly one of each of the two writes that move
+the counter without a PaymentIntent.
+
+A charge that got a 429, or could not read its credentials, releases its
+hold and keeps the counter, so the next charge sends the same key. If that
+release is slow and the hold ends first, the claim that takes it moves the
+counter, and the next charge sends a fresh key it did not need: harmless.

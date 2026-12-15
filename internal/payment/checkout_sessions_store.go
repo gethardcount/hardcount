@@ -93,7 +93,7 @@ func (s *CheckoutSessionStore) ClaimOpenAudited(ctx context.Context, tenantID, i
 	var charging bool
 	err = tx.QueryRowContext(ctx, `
 		SELECT `+domain.OpenForPaymentSQL("invoices")+`, `+domain.TopupPayableSQL("invoices", "$2")+`,
-		       payment_status, amount_due_cents, auto_charge_claimed_until IS NOT NULL
+		       payment_status, amount_due_cents, COALESCE(auto_charge_claimed_until > now(), false)
 		FROM invoices WHERE id = $1 FOR SHARE
 	`, invoiceID, clock.Now(ctx)).Scan(&openForPayment, &topupPayable, &paymentStatus, &amountDue, &charging)
 	if err != nil {
@@ -111,13 +111,14 @@ func (s *CheckoutSessionStore) ClaimOpenAudited(ctx context.Context, tenantID, i
 	if paymentStatus == "processing" || paymentStatus == "unknown" {
 		return CheckoutClaim{}, false, ErrChargeInFlight
 	}
-	// A set charge hold is a Hardcount charge on its way to Stripe (its
-	// payment_status is still pending/failed until the call returns), or one
-	// whose result was lost and may have charged the card: an expired hold
-	// counts too, until the stale-hold sweep has asked Stripe (ADR-127). The
-	// charge claims lock this row FOR UPDATE before taking the hold, so this
-	// FOR SHARE read either waits for that claim and sees its hold, or wins
-	// and the claim sees the session this transaction inserts.
+	// Refuses while a charge hold is live: a charge is on its way to Stripe,
+	// and the invoice's payment_status stays pending or failed until the
+	// charge writes its PaymentIntent on it. An ended hold is free (ADR-127).
+	// Every charge claim locks this row FOR UPDATE first, so this read sees
+	// its hold, or the claim sees the session inserted here. That write
+	// (StampPendingConfirm) locks the row before it reads the clock, so once
+	// this read saw the hold ended it can no longer apply, as long as the
+	// database clock does not step back between the two reads.
 	if charging {
 		return CheckoutClaim{}, false, ErrChargeInFlight
 	}

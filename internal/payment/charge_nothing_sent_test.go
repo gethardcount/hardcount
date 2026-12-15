@@ -17,9 +17,9 @@ import (
 // A charge that sends nothing to Stripe releases its hold (ADR-127). The
 // breaker refusing the call and credentials that could not be read both stop
 // the charge before any request leaves, so the hold speaks for no lost
-// charge. Kept, it blocked the invoice (every charge, the hosted page, void,
-// offline payment) until the stale-hold sweep asked Stripe: an hour
-// or more, for every invoice charged while the shared breaker was open.
+// charge. Kept, it would block the invoice (every charge, the hosted page,
+// void, offline payment) until it ended, up to five minutes, for every invoice
+// charged while the shared breaker was open.
 //
 // A 429 on the create releases the hold too: at most an unconfirmed
 // PaymentIntent exists. A 429 on the confirm is the control: the hold stays,
@@ -57,7 +57,7 @@ func TestChargeInvoice_NothingSent_ReleasesTheHold(t *testing.T) {
 				t.Fatalf("Stripe received %d creates", client.createCalls)
 			}
 			if got := len(invoices.leaseReleases); got != 1 {
-				t.Errorf("releases = %d, want 1: nothing was sent, so the hold must not wait for the stale-hold sweep", got)
+				t.Errorf("releases = %d, want 1: nothing was sent, so the hold must not wait to end", got)
 			}
 		})
 	}
@@ -96,7 +96,7 @@ func TestChargeInvoice_NothingSent_ReleasesTheHold(t *testing.T) {
 			t.Fatalf("Stripe received %d creates while the breaker was open", client.createCalls-creates)
 		}
 		if got := len(invoices.leaseReleases) - releases; got != 1 {
-			t.Errorf("releases = %d, want 1: nothing was sent, so the hold must not wait for the stale-hold sweep", got)
+			t.Errorf("releases = %d, want 1: nothing was sent, so the hold must not wait to end", got)
 		}
 	})
 
@@ -119,7 +119,7 @@ func TestChargeInvoice_NothingSent_ReleasesTheHold(t *testing.T) {
 			t.Fatalf("Stripe received %d creates", client.createCalls)
 		}
 		if got := len(invoices.leaseReleases); got != 1 {
-			t.Errorf("releases = %d, want 1: nothing was sent, so the hold must not wait for the stale-hold sweep", got)
+			t.Errorf("releases = %d, want 1: nothing was sent, so the hold must not wait to end", got)
 		}
 	})
 
@@ -145,7 +145,7 @@ func TestChargeInvoice_NothingSent_ReleasesTheHold(t *testing.T) {
 			t.Errorf("err = %v, want it to name the credentials and the failed read", err)
 		}
 		if got := len(invoices.leaseReleases); got != 1 {
-			t.Errorf("releases = %d, want 1: nothing was sent, so the hold must not wait for the stale-hold sweep", got)
+			t.Errorf("releases = %d, want 1: nothing was sent, so the hold must not wait to end", got)
 		}
 	})
 

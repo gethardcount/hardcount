@@ -999,9 +999,9 @@ func (s *Service) CollectFromCredit(ctx context.Context, tenantID, id string, at
 // operator's Collect Payment action — the same hold the auto-charge sweep
 // takes, so no two initiators charge one invoice
 // concurrently (2026-07-21 snapshot-race audit). The zero ChargeHold = the
-// claim was refused: another charge holds the invoice, a lost charge waits
-// for the stale-hold sweep (ADR-127), a hosted page is live, or the invoice
-// left the chargeable state.
+// claim was refused: another charge's hold is live (ADR-127), a hosted page
+// is live, or the invoice left the chargeable state. It takes an ended hold
+// and moves the charge counter.
 func (s *Service) ClaimChargeForManualCollect(ctx context.Context, tenantID, id string) (domain.ChargeHold, error) {
 	return s.store.ClaimChargeForManualCollect(ctx, tenantID, id)
 }
@@ -1050,7 +1050,7 @@ type attentionFacts struct {
 	paymentReady    map[string]bool                       // customer id → ready payment method
 	hasEmail        map[string]bool                       // customer id → email on file
 	pageLive        map[string]bool                       // invoice id → hosted payment page live
-	chargeHeld      map[string]bool                       // invoice id → a charge hold, live or stale
+	chargeHeld      map[string]bool                       // invoice id → a live charge hold
 	refusedCard     map[string]string                     // invoice id → decline code that makes Retry the wrong offer for the default card
 	dispute         map[string]domain.InvoiceDispute      // invoice id → newest lost dispute, else newest open chargeback
 	refundReview    map[string]domain.InvoiceStripeRefund // invoice id → the refund made in Stripe its notice shows (StripeRefundsNeedingReview)
@@ -1726,16 +1726,19 @@ func (s *Service) Void(ctx context.Context, tenantID, id string) (domain.Invoice
 	//
 	// The refusal above ran on a copy read before the row lock; a charge can
 	// claim the invoice between that read and this write (#975), so it runs
-	// again on the locked row, with the charge hold.
-	voided, err := s.store.Void(ctx, tenantID, id, nil, func(tx *sql.Tx, locked domain.Invoice) error {
+	// again on the locked row, with the charge hold. It runs in check, before
+	// the flip: the flip clears the hold, and a refusal read after it would
+	// let a void through under a live hold.
+	check := func(tx *sql.Tx, locked domain.Invoice) error {
 		if err := voidRefusal(locked); err != nil {
 			return err
 		}
-		if err := s.refuseWhileChargeHeld(ctx, tx, locked, domain.ActionVoid); err != nil {
-			return err
-		}
+		return s.refuseWhileChargeHeld(ctx, tx, locked, domain.ActionVoid)
+	}
+	effects := func(tx *sql.Tx, locked domain.Invoice) error {
 		return s.voidEffectsTx(ctx, tx, tenantID, locked)
-	})
+	}
+	voided, err := s.store.Void(ctx, tenantID, id, check, effects)
 	if err != nil {
 		return domain.Invoice{}, err
 	}
@@ -1775,11 +1778,9 @@ func voidRefusal(inv domain.Invoice) error {
 // on a voided invoice, or a customer paying twice after an offline payment
 // (#975, ADR-059 amendment).
 //
-// Since ADR-127 a stale hold on a 'pending' or 'failed' invoice refuses them
-// too, until the stale-hold sweep clears it at the next billing tick at
-// least ten minutes after it ended; an operator waits up to that long after
-// a charge that crashed before confirming, or could not end its attempt
-// (domain.PaymentBlocksActionHeld).
+// Only a live hold refuses (domain.PaymentBlocksActionHeld). After a charge
+// that crashed before confirming, or could not end its attempt, an operator
+// waits until its hold ends, at most 5 minutes after the claim (ADR-127).
 func (s *Service) refuseWhileChargeHeld(ctx context.Context, tx *sql.Tx, locked domain.Invoice, action domain.InvoiceAction) error {
 	state, err := s.store.ChargeHeldTx(ctx, tx, locked.ID)
 	if err != nil {

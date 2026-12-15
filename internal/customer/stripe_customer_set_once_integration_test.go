@@ -12,12 +12,9 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// A customer's Stripe customer id is set once (#976, ADR-127). The stale-hold
-// sweep asks Stripe about a lost charge through the customer the charge went
-// to; an empty answer means "nothing was charged" only while that customer is
-// the one on file. Writing the same id again is fine; writing a different one
-// over it is refused and leaves the row unchanged. An unknown customer is
-// still not-found.
+// A customer's Stripe customer id is set once (#976). Writing the same id
+// again is fine; writing a different one over it is refused and leaves the
+// row unchanged. An unknown customer is still not-found.
 func TestSetStripeCustomerID_SetOnce(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -36,7 +33,7 @@ func TestSetStripeCustomerID_SetOnce(t *testing.T) {
 	}
 	err = store.SetStripeCustomerID(ctx, tenantID, c.ID, "cus_second")
 	if err == nil {
-		t.Fatal("overwriting a different Stripe customer id succeeded: a lost charge's customer could change under the stale-hold sweep")
+		t.Fatal("overwriting a different Stripe customer id succeeded, want it refused")
 	}
 	if errors.Is(err, errs.ErrNotFound) {
 		t.Fatalf("overwrite refused as not-found (%v): the customer exists, the refusal must say why", err)

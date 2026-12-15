@@ -476,6 +476,26 @@ still answers `409`, now with a code that starts `tax_` in place of
 each. Nothing to do before you upgrade. After it, change code that matched
 `invalid_state` for this refusal.
 
+### A charge hold ends on its own
+
+A charge holds its invoice for 5 minutes. Once that hold has ended, the
+next charge takes the invoice, and void, offline payment and the hosted page
+work again. The reconciler no longer clears ended holds, and the metric
+`hardcount_stale_charge_hold_resolutions_total` is gone: remove alerts and
+dashboards that read it.
+
+**Stop every old copy before the first new one starts**
+([Upgrade two or more copies](#upgrade-two-or-more-copies)). That holds for
+a single copy too, when your deploy starts the new process before it stops
+the old one. While an old copy and a new one run at once, a charge on the
+old one and a hosted-page payment on the new one can, rarely, both take the
+money for one invoice. It needs three things at once: a charge on the old
+copy that stalls while it records its payment, across the moment its hold
+ends; a click on **Pay** whose request is still running at that moment; and
+a second click on **Pay** after the hold has ended, before that charge has
+recorded its payment. Hardcount flags the second payment
+(`payment.duplicate_charge`) for you to refund in Stripe.
+
 ## Upgrade to v0.14.0
 
 v0.14.0 has no migration and no setting change: from v0.13.2 it is a change

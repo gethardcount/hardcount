@@ -24,6 +24,7 @@ original text.
 - **Migration 00308 stops the upgrade while an active subscription's `next_billing_at` is not its period end.** Only a row changed by hand can be one. On v0.14.0, run the [upgrade notes' query](docs/upgrades.md#migration-00308-a-subscription-is-due-at-its-period-end) and do its step for each row. ([#2082](https://github.com/gethardcount/hardcount/pull/2082))
 - **Migration 00311 stops the upgrade while an active plan has time not invoiced yet that another plan of the customer billed.** v0.14.0 and earlier can rarely make one, and a stop leaves a database v0.14.0 cannot run on. On v0.14.0, run the [upgrade notes' queries](docs/upgrades.md#migration-00311-usage-counts-from-the-plans-start): one lists the usage no longer billed, the other the plans that stop the upgrade. ([#2092](https://github.com/gethardcount/hardcount/pull/2092))
 - **Migration 00312 stops the upgrade while a period not invoiced yet holds a plan change or split an earlier release made,** or a canceled plan's billing interval is still open. Releases before v0.13.0 could make the first; wait for that period's invoice. On the release you run, run the [upgrade notes' query](docs/upgrades.md#migration-00312-a-subscription-is-billed-on-its-one-plan). ([#2095](https://github.com/gethardcount/hardcount/pull/2095))
+- **Stop every copy of the release you ran before, then start this one,** even a single copy whose deploy starts the new process first. While an old and a new copy run at once, a stalled charge on the old one and a hosted-page payment on the new one can, rarely, both take the money for one invoice ([upgrade notes](docs/upgrades.md#a-charge-hold-ends-on-its-own)). ([#2133](https://github.com/gethardcount/hardcount/pull/2133))
 
 ### Changed
 
@@ -35,6 +36,7 @@ original text.
 - **Collect payment answers `409` `concurrent_change` when a database deadlock or lock wait stops it applying the customer's credit;** it answered `503` `collect_unavailable`. Send the same request again. ([#2125](https://github.com/gethardcount/hardcount/pull/2125))
 - **Collect payment can be sent again at once after Stripe gave an unclear answer to creating the payment,** which charges nothing. It answered `409` `payment_in_flight` until a billing run at least 15 minutes later. The automatic charge tries again on its next run. ([#2128](https://github.com/gethardcount/hardcount/pull/2128))
 - **The Audit log page labels a subscription row only an earlier release wrote "Recorded in an earlier release",** such as a scheduled cancel, a spend threshold or a failed proration. Opening the row shows its facts. ([#2078](https://github.com/gethardcount/hardcount/pull/2078))
+- **A charge that stopped before it asked Stripe to take the money, such as at a crash, holds its invoice for 5 minutes at most,** not 15 to about 75. Then Collect payment, void, offline payment and the hosted page work again, and the automatic charge takes the invoice on its next run ([ADR-127](docs/adr/127-a-lost-charge-result-is-resolved-by-asking-stripe.md)). ([#2133](https://github.com/gethardcount/hardcount/pull/2133))
 
 ### Removed
 
@@ -50,6 +52,7 @@ original text.
 - **Breaking for API callers: `next_billing_at` leaves the subscription API, the `subscription.created` and `subscription.canceled` payloads, the subscriptions CSV export and the list's `sort` keys; `current_billing_period_end`, already in each, is the same instant.** Sort with `sort=current_billing_period_end`; `sort=next_billing_at` is a `422`. ([#2082](https://github.com/gethardcount/hardcount/pull/2082))
 - **Breaking for API callers: a draft credit note in the API.** None has existed since v0.13.0 (migration 00281), which made every note issued when it is made. `GET /v1/credit-notes/stats` no longer returns `draft_count`, `status=draft` on `GET /v1/credit-notes` answers `422`, and a credit note's `status` is `issued` or `voided`. ([#2076](https://github.com/gethardcount/hardcount/pull/2076))
 - **`POST /v1/credit-notes` no longer lists `auto_issue`.** Every credit note is issued when it is made, so the field had no use: leave it out. `true` is still accepted. `false` now answers `422` on every create: before, only a refund made in Stripe refused it, and a commit relief ignored it. ([#2105](https://github.com/gethardcount/hardcount/pull/2105))
+- **The metric `hardcount_stale_charge_hold_resolutions_total`.** A charge hold ends on its own, so the reconciler no longer clears one. Remove alerts and dashboards that read it. ([#2133](https://github.com/gethardcount/hardcount/pull/2133))
 
 ### Fixed
 

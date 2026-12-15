@@ -24,12 +24,12 @@ func chargeKey(t *testing.T, store *invoice.PostgresStore, ctx context.Context, 
 	return payment.ChargeIdempotencyKey(inv.ID, inv.ChargeAttemptSeq, "")
 }
 
-// TestChargeKey_StableUntilAnOutcomeIsRecorded is requirement R1: a charge that
-// reached Stripe but whose outcome was never written must retry under the SAME
-// key, so Stripe returns the in-flight PaymentIntent instead of opening a
-// second one and charging the customer twice.
+// TestChargeKey_StableUntilAnOutcomeIsRecorded is requirement R1: writes to
+// the invoice that end no charge attempt leave the charge's idempotency key
+// alone, so a retry of the same attempt gets Stripe's saved answer for it
+// instead of opening a second PaymentIntent.
 //
-// The walk interleaves the crashed-leader lease sequence with the writers that
+// The walk interleaves a leader's claim and release with the writers that
 // used to re-seed the key. SetTaxTransaction is the load-bearing case — it is
 // tax_commit's own stamp, and tax_commit runs immediately BEFORE the auto-charge
 // sweep in the same scheduler tick, so it is the writer most likely to land
@@ -57,22 +57,18 @@ func TestChargeKey_StableUntilAnOutcomeIsRecorded(t *testing.T) {
 		}
 	}
 
-	// The crashed-leader sequence: a leader claims and dies mid-charge, and
-	// its hold ages out. Since ADR-127 an expired hold refuses every claim
-	// until the stale-hold sweep has asked Stripe, and the hold never touches
-	// the counter, so the key holds still meanwhile. (updated_at stability
-	// across the hold is TestClaimAutoCharge_UpdatedAtStable's job — asserted
-	// here only because it is the sequence the unrelated writes below
-	// interleave with.)
+	// A leader claims and is still charging: its hold is live, a second
+	// claim is refused, and neither touches the counter. (A claim that takes
+	// an ended hold moves the counter on purpose: that attempt confirmed
+	// nothing. TestClaimAutoCharge_LeaseExpiryAndRelease pins it.)
 	first, _ := store.ClaimAutoCharge(ctx, tenantID, inv.ID)
 	if !first.Held() {
 		t.Fatal("first claim must succeed")
 	}
-	expireLease(t, db, inv.ID)
 	if h, _ := store.ClaimAutoCharge(ctx, tenantID, inv.ID); h.Held() {
-		t.Fatal("claim after the hold expired must be refused (ADR-127)")
+		t.Fatal("a second claim under a live hold must be refused")
 	}
-	assertKeyUnchanged("a stalled leader's expired hold")
+	assertKeyUnchanged("a second claim under a live hold")
 
 	// A leader that provably sent nothing releases its own hold, and the next
 	// sweep re-claims under the same key.

@@ -11,7 +11,7 @@ in the table, then follow its Check, Fix and Verify. Back to the
 | Invoices show `payment_unconfirmed` for hours, and the invoice has a Stripe PaymentIntent | [Unconfirmed, with a PaymentIntent](#unconfirmed-with-a-paymentintent) |
 | `reconciler error` in the logs with `get payment intent`, on every billing run for the same invoice | [Unconfirmed, with a PaymentIntent](#unconfirmed-with-a-paymentintent) |
 | An invoice says "Stripe still hasn't confirmed this payment", or its payment is `processing`, for days | [Processing for days](#processing-for-days) |
-| An invoice stays Pending or Failed for more than two hours and refuses **Collect payment** with "A charge on this invoice is being confirmed with Stripe", or `hardcount_stale_charge_hold_resolutions_total{result="failed"}` rising | [A charge hold that does not clear](#a-charge-hold-that-does-not-clear) |
+| **Collect payment**, void or offline payment answers "A charge on this invoice is being confirmed with Stripe" | [A charge hold](#a-charge-hold) |
 | Incomplete payments in the Stripe dashboard that Hardcount never confirmed | [How a charge reaches Stripe](#how-a-charge-reaches-stripe) |
 
 ## How a charge reaches Stripe
@@ -49,11 +49,9 @@ Where a charge stops decides what it leaves:
   - Unreadable Stripe credentials, a 429 or a refused key free the charge
     hold at once, and the next charge sends the same key.
   - A crash, or a database error while freeing the hold, leaves the invoice
-    `pending` or `failed` with its charge hold set. The reconciler clears
-    the hold on the first billing run at least 10 minutes after the hold
-    ends. It asks Stripe nothing, and the next charge uses a new idempotency
-    key
-    ([A charge hold that does not clear](#a-charge-hold-that-does-not-clear)).
+    `pending` or `failed` with its charge hold set until its 5 minutes end.
+    Then the next charge takes the invoice, asks Stripe nothing first, and
+    uses a new idempotency key ([A charge hold](#a-charge-hold)).
 - **After step 2, with no definite answer to the confirm:** the invoice
   already says `unknown` on that PI, so nothing more needs saving. That covers
   a crash, a timeout, a 5xx, a 409, a 429, a key Stripe refuses and a
@@ -65,9 +63,8 @@ Where a charge stops decides what it leaves:
   and the charge hold is freed.
 
 The reconciler is the check that asks Stripe what happened to a payment
-Hardcount has no answer for. It also clears a charge hold that a stopped
-charge left behind. It runs with every scheduled billing run: hourly, or
-every 5 minutes when `APP_ENV` is `local` or unset.
+Hardcount has no answer for. It runs with every scheduled billing run:
+hourly, or every 5 minutes when `APP_ENV` is `local` or unset.
 
 A PI that a charge created and never put on an invoice can stay in the
 Stripe dashboard as incomplete (status `requires_confirmation`). It takes no
@@ -246,85 +243,52 @@ reconciler last read it (`provider_synced_at`).
 succeeded marks the invoice paid. One that failed puts the invoice back to
 `failed`, as any decline does.
 
-<!-- The anchor below keeps older links to this page's former "Interrupted" section working. -->
+<!-- The anchors below keep older links to this page's former "Interrupted" and "A charge hold that does not clear" sections working. -->
 <a id="interrupted-hardcount-cannot-ask-stripe"></a>
+<a id="a-charge-hold-that-does-not-clear"></a>
 
-## A charge hold that does not clear
+## A charge hold
 
-A charge that stops before it puts its PI on the invoice (step 2 in
-[How a charge reaches Stripe](#how-a-charge-reaches-stripe)) can leave the
-invoice `pending` or `failed` with its charge hold set. No confirm was sent,
-so nothing was charged. On the first billing run at least 10 minutes after
-the hold ends, the reconciler clears the hold without asking Stripe, and the
-next charge uses a new idempotency key. With the hourly run, that is within
-about an hour and a quarter of the charge. This section is for a hold that
-stays longer.
+**Symptom:** **Collect payment**, void or offline payment answers "A charge
+on this invoice is being confirmed with Stripe. Try again in a few
+minutes."
 
-**Symptom:**
-
-- An invoice stays Pending or Failed for more than two hours. **Collect
-  payment**, void and offline payment answer: "A charge on this invoice is
-  being confirmed with Stripe."
-- `hardcount_stale_charge_hold_resolutions_total{result="failed"}` rising.
-
-**Why:** the reconciler counts each hold it checks in
-`hardcount_stale_charge_hold_resolutions_total`, by `result`:
-
-| `result` | What happened |
-|---|---|
-| `released` | The hold was on an invoice still `pending` or `failed`: its charge never confirmed. The hold is cleared and the attempt counter moved, so the invoice can be charged again. |
-| `cleared` | A leftover hold on an invoice that is `unknown`, `processing`, paid, voided or written off. The hold is cleared, and nothing else changes. |
-| `failed` | The database write failed, or the check panicked. The hold stays for a later run. |
-| `lost_race` | Another write changed the invoice first. The next run looks again. |
-
-So a hold stays when the reconciler is not running, or when its write keeps
-failing. The reconciler never asks
-Stripe about a hold. A payment it cannot read at Stripe is an `unknown`
-invoice: see [Unconfirmed, with a PaymentIntent](#unconfirmed-with-a-paymentintent).
+**Why:** a charge holds its invoice for 5 minutes from the moment it takes
+it: the charge hold. While the hold lasts, no other charge, void or offline
+payment touches the invoice. Nothing has to clear the hold. Once it has
+ended, the next charge takes the invoice with a new idempotency key, and
+void, offline payment and the hosted page work again
+([ADR-127](../../adr/127-a-lost-charge-result-is-resolved-by-asking-stripe.md)).
+A charge that stopped before it put its PI on the invoice (step 2 in
+[How a charge reaches Stripe](#how-a-charge-reaches-stripe)) confirmed
+nothing, so taking its ended hold cannot charge the customer twice.
 
 **Check:**
 
 ```sql
 SET app.bypass_rls = 'on';
--- Invoices with a charge hold, oldest first
-SELECT id, tenant_id, invoice_number, status, payment_status,
-       auto_charge_claimed_until, provider_synced_at,
-       stripe_payment_intent_id
+-- When the invoice's charge hold ends, and its payment status
+SELECT invoice_number, status, payment_status,
+       auto_charge_claimed_until,
+       auto_charge_claimed_until > now() AS hold_live
 FROM invoices
-WHERE auto_charge_claimed_until IS NOT NULL
-ORDER BY auto_charge_claimed_until;
+WHERE id = '<invoice id>';
 ```
 
-Read each row by its hold (`auto_charge_claimed_until`):
+`auto_charge_claimed_until` is the time the hold ends.
 
-- **In the future:** the hold was taken less than 5 minutes ago, by a
-  charge. A charge is running, or it stopped without
-  a definite answer.
-- **Ended less than 10 minutes ago:** the reconciler has not looked yet.
-- **Ended earlier:** the reconciler clears it on its next run, once
-  `provider_synced_at` is empty or at least 30 minutes old.
-
-A `failed` check logs `reconciler error` with `reconciler` `payment_unknown`
-and an `error` that names the invoice and `clear stale hold`. A check that
-panicked logs `step panicked; running the rest` with `step`
-`stale_charge_check`.
-
-**Fix:**
-
-1. **The reconciler is not running:** see
-   [A background job is stuck](background-job-stuck.md).
-2. **`failed`:** fix the database error the log line names. The next run
-   clears the hold on its own.
+**Fix:** wait 5 minutes and try again. If `hold_live` is still true, a new
+charge has taken the invoice, and its hold ends the same way. If the action
+is refused with another message, read the payment status: `unknown` is
+[Unconfirmed, with a PaymentIntent](#unconfirmed-with-a-paymentintent), and
+`processing` is [Processing for days](#processing-for-days).
 
 Do not clear `auto_charge_claimed_until` (the charge hold) by hand on an open
-invoice. The reconciler's clear also moves the attempt counter, so the next
-charge sends a new idempotency key.
+invoice. A hold that has not ended belongs to a charge that may be about to
+confirm its payment. One that has ended needs nothing.
 
-**Verify:**
-
-- The query above no longer lists the invoice.
-- `hardcount_stale_charge_hold_resolutions_total` shows `released` or
-  `cleared` for the run that cleared it.
+**Verify:** the action goes through, or the invoice shows a payment status
+that one of the sections above covers.
 
 Related: [card payment failure handling](../../payments.md),
 [ADR-137](../../adr/137-charge-stamps-invoice-before-confirming.md),

@@ -3,7 +3,7 @@ package payment
 // From the third independent review of the two-step charge (ADR-137,
 // 2026-11-10): a reconciler cancel Stripe refuses must not stall the unknown
 // sweep; a charger past its hold must not get its PaymentIntent confirmed
-// behind the stale-hold sweep's back; a decline that lands before the
+// once another charge may take the invoice; a decline that lands before the
 // reconciler's cancel is recorded as the decline it was.
 
 import (
@@ -36,14 +36,14 @@ func (c *r3CancelRefuser) CancelPaymentIntent(ctx context.Context, id string) er
 // every tick, as the failed read did before this change stamped it. With a
 // page of them, no newer unclear charge is ever read.
 func TestReconcile_CancelRefused_RowRotates_QueueNotStarved(t *testing.T) {
-	r := newSHRig(t, "R3 Cancel Refused Starves")
+	r := newChargeRig(t, "R3 Cancel Refused Starves")
 	stuck := r.seed("INV-R3-STUCK")
-	stuckPI := r.fake.addPI(stripeCustomerOf(stuck), stuck.ID, "", "requires_confirmation", shDue)
+	stuckPI := r.fake.addPI(stripeCustomerOf(stuck), stuck.ID, "", "requires_confirmation", rigDue)
 	r.exec(`UPDATE invoices SET payment_status = 'unknown', stripe_payment_intent_id = $2,
 		updated_at = now() - interval '20 minutes', provider_synced_at = NULL WHERE id = $1`, stuck.ID, stuckPI.id)
 
 	newer := r.seed("INV-R3-NEWER")
-	newerPI := r.fake.addPI(stripeCustomerOf(newer), newer.ID, "", "succeeded", shDue)
+	newerPI := r.fake.addPI(stripeCustomerOf(newer), newer.ID, "", "succeeded", rigDue)
 	r.exec(`UPDATE invoices SET payment_status = 'unknown', stripe_payment_intent_id = $2,
 		updated_at = now() - interval '10 minutes', provider_synced_at = NULL WHERE id = $1`, newer.ID, newerPI.id)
 
@@ -66,7 +66,7 @@ func TestReconcile_CancelRefused_RowRotates_QueueNotStarved(t *testing.T) {
 // the hold still live on the database clock. Review 3 found the earlier form
 // of this save could land after the sweep's list (it wrote another table).
 func TestStamp_AfterTheHoldEnded_Refused(t *testing.T) {
-	r := newSHRig(t, "Stamp After Hold")
+	r := newChargeRig(t, "Stamp After Hold")
 	inv := r.seed("INV-STAMP-LATE")
 	c, err := r.claim(autoCharge, inv.ID)
 	if err != nil || !c.ok() {
@@ -74,7 +74,7 @@ func TestStamp_AfterTheHoldEnded_Refused(t *testing.T) {
 	}
 	attempt := domain.InvoiceChargeAttempt{
 		InvoiceID: inv.ID, StripePaymentIntentID: "pi_late", Trigger: domain.ChargeTriggerAutoCharge,
-		Outcome: domain.ChargeAttemptPending, StripePaymentMethodID: "pm_card_1", AmountCents: shDue,
+		Outcome: domain.ChargeAttemptPending, StripePaymentMethodID: "pm_card_1", AmountCents: rigDue,
 		OccurredAt: time.Now().UTC(),
 	}
 	held := r.hold(inv.ID)
@@ -90,55 +90,6 @@ func TestStamp_AfterTheHoldEnded_Refused(t *testing.T) {
 	}
 	if n := len(r.attemptsOf(inv.ID)); n != 0 {
 		t.Errorf("a refused stamp left %d attempt rows", n)
-	}
-}
-
-// The stale-hold sweep's clear and the charger's stamp are compare-and-sets
-// on the same invoice row, so exactly one wins. Here the stamp lands between
-// the sweep's list and its clear (written directly: the store refuses it once
-// the hold has ended): the clear must not release the invoice, and the payment
-// its confirm took is recorded once by the unknown sweep.
-func TestStaleSweep_StampLandedAfterTheList_NotReleased(t *testing.T) {
-	r := newSHRig(t, "Sweep Stamp Race")
-	inv := r.seed("INV-SWEEP-RACE")
-	c, err := r.claim(autoCharge, inv.ID)
-	if err != nil || !c.ok() {
-		t.Fatalf("claim: %v ok=%v", err, c.ok())
-	}
-	r.ageHold(inv.ID, staleSweepAge)
-	holds, err := r.invoices.ListStaleChargeHolds(r.ctx, 50, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var h domain.StaleChargeHold
-	for _, x := range holds {
-		if x.Invoice.ID == inv.ID {
-			h = x
-		}
-	}
-	if h.Invoice.ID == "" || h.Invoice.PaymentStatus != domain.PaymentPending {
-		t.Fatalf("setup: want a stale hold on a pending invoice, got %+v", h)
-	}
-	pi := r.fake.addPI(stripeCustomerOf(inv), inv.ID, "", "succeeded", shDue)
-	r.exec(`UPDATE invoices SET payment_status = 'unknown', stripe_payment_intent_id = $2,
-		charge_attempt_seq = charge_attempt_seq + 1 WHERE id = $1`, inv.ID, pi.id)
-
-	result, err := r.rec.checkStaleHold(r.ctx, h)
-	if err != nil {
-		t.Fatalf("check: %v", err)
-	}
-	if result != staleHoldLostRace {
-		t.Fatalf("result = %s, want lost_race: the invoice changed after the sweep read it", result)
-	}
-	if _, err := r.chargeAs(r.ctx, autoCharge, inv.ID, "pm_card_1"); !errors.Is(err, errNotClaimed) {
-		t.Fatalf("a second charge: err = %v, want its claim refused", err)
-	}
-	r.runClean()
-	if ids := r.succeededFor(inv.ID); len(ids) != 1 {
-		t.Fatalf("succeeded PaymentIntents = %v, want one", ids)
-	}
-	if got := r.get(inv.ID); got.Status != domain.InvoicePaid || got.StripePaymentIntentID != pi.id {
-		t.Fatalf("after the unknown sweep: %s on %q, want paid on %s", got.Status, got.StripePaymentIntentID, pi.id)
 	}
 }
 
@@ -171,7 +122,7 @@ func (c *r3DeclineThenCancel) CancelPaymentIntent(ctx context.Context, id string
 // recorded as never sent: no decline code, and the same tick's auto-charge
 // charges the same hard-declined card again.
 func TestReconcile_DeclineBeforeCancel_RecordedAsTheDecline(t *testing.T) {
-	r := newSHRig(t, "R3 Decline Then Cancel")
+	r := newChargeRig(t, "R3 Decline Then Cancel")
 	inv := r.seed("INV-R3-DECLCANCEL")
 	r.fake.queueConfirm(fakeMode{kind: fakeConfirmNeverArrived})
 	if _, err := r.chargeAs(r.ctx, autoCharge, inv.ID, "pm_card_1"); err == nil {

@@ -6,18 +6,18 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// The seams the stale-hold tests (#976, ADR-127) reach production through:
-// taking a claim, charging under it, releasing it, and what the read by id
-// returns. This is the only test file written against the API's current
-// shape; the scenarios in stale_hold_integration_test.go do not change when
-// it does.
+// The seams the interrupted-charge tests (#976, ADR-127) reach production
+// through: taking a claim, charging under it, releasing it, and what the read
+// by id returns. This is the only test file written against the API's current
+// shape; the scenarios in interrupted_charge_integration_test.go do not
+// change when it does.
 
 // chargeClaim is what a claim gave its owner: its hold token.
 type chargeClaim struct{ hold domain.ChargeHold }
 
 func (c chargeClaim) ok() bool { return c.hold.Held() }
 
-func (r *shRig) claim(kind chargeKind, invoiceID string) (chargeClaim, error) {
+func (r *chargeRig) claim(kind chargeKind, invoiceID string) (chargeClaim, error) {
 	var h domain.ChargeHold
 	var err error
 	switch kind {
@@ -29,11 +29,11 @@ func (r *shRig) claim(kind chargeKind, invoiceID string) (chargeClaim, error) {
 	return chargeClaim{hold: h}, err
 }
 
-func (r *shRig) chargeUnder(ctx context.Context, c chargeClaim, inv domain.Invoice, card string) (domain.Invoice, error) {
+func (r *chargeRig) chargeUnder(ctx context.Context, c chargeClaim, inv domain.Invoice, card string) (domain.Invoice, error) {
 	return r.stripe.ChargeInvoice(ctx, r.tenantID, inv, c.hold, stripeCustomerOf(inv), card)
 }
 
-func (r *shRig) release(c chargeClaim, invoiceID string) error {
+func (r *chargeRig) release(c chargeClaim, invoiceID string) error {
 	return r.invoices.ReleaseChargeHold(r.ctx, r.tenantID, invoiceID, c.hold)
 }
 
@@ -50,10 +50,4 @@ func setFakeListFields(res *PaymentIntentResult, pi *fakePI) {
 // fakeAuthFailedErr is LiveStripeClient's error for a rejected API key.
 func fakeAuthFailedErr() error {
 	return &PaymentError{Message: "Invalid API Key provided"}
-}
-
-// fakeUnreachableErr is LiveStripeClient's error for a read Stripe never
-// answered: a network error, or the caller's time limit.
-func fakeUnreachableErr(cause string) error {
-	return &PaymentError{Message: cause, Unknown: true}
 }

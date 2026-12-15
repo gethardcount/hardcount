@@ -47,9 +47,9 @@ func TestChargeClaimStateOf_AgreesWithTheClaim(t *testing.T) {
 		{"a live hold", func(id string) {
 			bypassExec(t, db, `UPDATE invoices SET auto_charge_claimed_until = now() + interval '5 minutes' WHERE id = $1`, id)
 		}, domain.ChargeHeldByAttempt},
-		{"a stale hold", func(id string) {
+		{"an ended hold", func(id string) {
 			bypassExec(t, db, `UPDATE invoices SET auto_charge_claimed_until = now() - interval '1 hour' WHERE id = $1`, id)
-		}, domain.ChargeHeldByAttempt},
+		}, domain.ChargeClaimable},
 		{"the customer on the hosted page", func(id string) {
 			bypassExec(t, db, `INSERT INTO checkout_sessions (id, tenant_id, invoice_id, livemode, stripe_session_id, amount_cents, currency, status, expires_at)
 				VALUES ($1, $2, $3, false, 'cs_' || $1, 5000, 'USD', 'open', now() + interval '50 minutes')`, postgres.NewID("hc_cks"), tenantID, id)

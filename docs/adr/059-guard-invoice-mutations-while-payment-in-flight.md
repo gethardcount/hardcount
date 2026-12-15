@@ -1,7 +1,7 @@
 # ADR-059: Guard invoice mutations while a payment is in flight
 
 **Date:** 2026-06-22
-**Status:** Accepted (amended 2026-10-14, 2026-10-19 and 2026-11-29: no automatic clawback waits; amended 2026-12-07: no credit note issue to guard, see the [amendment](#amendment-2026-12-07-no-credit-note-issue-to-guard))
+**Status:** Accepted (amended 2026-10-14, 2026-10-19 and 2026-11-29: no automatic clawback waits; amended 2026-12-07: no credit note issue to guard, see the [amendment](#amendment-2026-12-07-no-credit-note-issue-to-guard); amended 2026-12-15: an ended charge hold refuses nothing)
 
 ## Summary
 
@@ -175,3 +175,19 @@ in-flight check on a credit note's issue is removed with it. The notes that
 remain need a paid invoice: a top-up's relief keeps its own in-flight and
 dispute checks, and a refund made in Stripe is recorded as Stripe reports
 it.
+
+## Amendment 2026-12-15: an ended charge hold refuses nothing (ADR-127)
+
+[ADR-127](127-a-lost-charge-result-is-resolved-by-asking-stripe.md)'s
+amendment of 2026-12-15 reverses the amendment of 2026-10-19 above: a charge
+hold that has ended is free again. Since
+[ADR-137](137-charge-stamps-invoice-before-confirming.md) a charge confirms
+only a PaymentIntent it stamped on the invoice while its hold was live. So an
+ended hold on a `pending` or `failed` invoice belongs to an attempt that
+confirmed nothing and never will.
+
+Void and offline payment now refuse a live hold, whatever the payment status;
+an ended hold no longer refuses them (`PaymentBlocksActionHeld`;
+`ChargeHeldTx` reads a hold as live or none). A void also clears the hold in
+its own write. The stale-hold sweep is gone, so after an interrupted charge
+these refusals last until its hold ends: five minutes after its claim at most.

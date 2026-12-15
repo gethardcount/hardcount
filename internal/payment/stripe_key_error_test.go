@@ -22,8 +22,7 @@ import (
 // decoded by stripe-go itself through stripeHTTPClient.
 
 const (
-	// Shapes of real Stripe replies (the same bodies the stale-hold list read
-	// meets, stripe_client_list_test.go).
+	// Shapes of real Stripe replies.
 	stripe401BadKey     = `{"error":{"message":"Invalid API Key provided: sk_live_****abcd","type":"invalid_request_error"}}`
 	stripe403Restricted = `{"error":{"message":"The provided key 'rk_live_****abcd' does not have the required permissions for this endpoint on account 'acct_x'. Having the 'rak_payment_intent_write' permission would allow this request to continue.","type":"invalid_request_error"}}`
 )

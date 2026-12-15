@@ -465,11 +465,13 @@ func (s *PostgresStore) Void(ctx context.Context, tenantID, id string, check, fn
 			return domain.Invoice{}, err
 		}
 	}
-	// Clear the auto-charge flag in the same write: nothing is left to
-	// collect.
+	// Clear the auto-charge flag and the charge hold in the same write:
+	// nothing is left to collect. Callers refuse in check while a hold is
+	// live, so the hold cleared here has ended.
 	now := clock.Now(ctx)
 	res, err := tx.ExecContext(ctx, `
-		UPDATE invoices SET status = 'voided', voided_at = $1, updated_at = $1, auto_charge_pending = FALSE
+		UPDATE invoices SET status = 'voided', voided_at = $1, updated_at = $1, auto_charge_pending = FALSE,
+			auto_charge_claimed_until = NULL
 		WHERE id = $2 AND status IN ('draft', 'finalized', 'uncollectible')`, now, id)
 	if err != nil {
 		return domain.Invoice{}, fmt.Errorf("void invoice: %w", err)
@@ -2331,32 +2333,38 @@ var openForPaymentSQL = domain.OpenForPaymentSQL("invoices")
 // the row, so an UPDATE whose snapshot predates that commit waits for the
 // lock and then proceeds on its old snapshot, blind to the new session.
 // Taking the lock in its own statement means the UPDATE that follows reads a
-// snapshot taken after any such commit. false = the row is not visible.
-func lockInvoiceForChargeClaim(ctx context.Context, tx *sql.Tx, id string) (bool, error) {
-	var one int
-	err := tx.QueryRowContext(ctx, `SELECT 1 FROM invoices WHERE id = $1 FOR UPDATE`, id).Scan(&one)
+// snapshot taken after any such commit. found is false when the row is not
+// visible. holdSet says whether a hold is set, live or ended: under the lock
+// no other writer can change it before the claim's UPDATE.
+func lockInvoiceForChargeClaim(ctx context.Context, tx *sql.Tx, id string) (found, holdSet bool, err error) {
+	err = tx.QueryRowContext(ctx, `SELECT auto_charge_claimed_until IS NOT NULL FROM invoices WHERE id = $1 FOR UPDATE`, id).Scan(&holdSet)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return false, false, nil
 	}
-	return err == nil, err
+	return err == nil, holdSet, err
 }
 
-// chargeHoldFree is the claim predicate on the hold (ADR-127): only a NULL
-// hold is free. An expired hold is NOT free: a charge may have been sent and
-// its result not saved. The stale-hold sweep clears it, or the settle that
-// records the result (ADR-137). A claim that took an expired hold as free
-// would charge again an invoice whose charge was interrupted (#976). Shared
-// by every claim so they cannot drift apart.
+// chargeHoldFree is the claims' condition on the hold: no live hold
+// (domain.ChargeHoldFreeSQL). Shared by every claim so they cannot drift
+// apart.
 var chargeHoldFree = domain.ChargeHoldFreeSQL("invoices")
 
 // chargeHoldTTLSecs is domain.ChargeHoldTTL in the form the claims' SQL takes,
 // so the TTL has one source (TestChargeHoldTiming pins the relations).
 var chargeHoldTTLSecs = domain.ChargeHoldTTL.Seconds()
 
-// claimChargeHold runs one claim: lock the row, then the UPDATE whose WHERE
-// is the claim's whole predicate, where (chargeClaimSQL). args fill where's
-// placeholders from $3. It returns the hold value written — the claim's
-// token — or the zero ChargeHold when the claim was refused.
+// claimChargeHold runs one claim: lock the row, then the UPDATE. `where` is
+// the claim's whole predicate, and args fill its placeholders from $3. It
+// returns the hold value written — the claim's token — or the zero
+// ChargeHold when the claim was refused.
+//
+// When a hold is set, the claim can take it only if it has ended, and then
+// it also moves charge_attempt_seq (chargeClaimEndedHoldSQL). The attempt
+// that held it confirmed nothing: a stamp would have left the invoice
+// unknown, which the predicate refuses. The next charge needs a fresh
+// idempotency key, as Stripe may have saved an error under the old one. A
+// caller reads the invoice again after its claim, so the key it builds uses
+// the moved counter.
 func (s *PostgresStore) claimChargeHold(ctx context.Context, tenantID, id, where string, args ...any) (domain.ChargeHold, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -2364,11 +2372,16 @@ func (s *PostgresStore) claimChargeHold(ctx context.Context, tenantID, id, where
 	}
 	defer postgres.Rollback(tx)
 
-	if ok, err := lockInvoiceForChargeClaim(ctx, tx, id); err != nil || !ok {
+	found, holdSet, err := lockInvoiceForChargeClaim(ctx, tx, id)
+	if err != nil || !found {
 		return domain.ChargeHold{}, err
 	}
+	claim := chargeClaimSQL(where)
+	if holdSet {
+		claim = chargeClaimEndedHoldSQL(where)
+	}
 	var until time.Time
-	err = tx.QueryRowContext(ctx, chargeClaimSQL(where), append([]any{id, chargeHoldTTLSecs}, args...)...).Scan(&until)
+	err = tx.QueryRowContext(ctx, claim, append([]any{id, chargeHoldTTLSecs}, args...)...).Scan(&until)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.ChargeHold{}, nil
 	}
@@ -2378,17 +2391,36 @@ func (s *PostgresStore) claimChargeHold(ctx context.Context, tenantID, id, where
 	if err := tx.Commit(); err != nil {
 		return domain.ChargeHold{}, err
 	}
+	if holdSet {
+		// Logs the taking of an ended hold, which leaves no other trace.
+		slog.InfoContext(ctx, "charge claim took an ended hold: the earlier attempt confirmed nothing, and the charge counter moved",
+			"invoice_id", id)
+	}
 	return domain.ChargeHold{Until: until}, nil
 }
 
-// chargeClaimSQL is a claim's UPDATE. Its WHERE is the invoice and the
-// claim's predicate, and nothing else, so ChargeClaimStateOf, which reads
-// ClaimAutoCharge's predicate, reads all of that claim
-// (TestChargeClaimSQL_WhereIsThePredicateAlone).
+// chargeClaimSQL is a claim's UPDATE on an invoice with no hold set. Its
+// WHERE is the invoice and the claim's predicate, and nothing else, so
+// ChargeClaimStateOf, which reads ClaimAutoCharge's predicate, reads all of
+// that claim (TestChargeClaimSQL_WhereIsThePredicateAlone).
 func chargeClaimSQL(where string) string {
 	return `
 		UPDATE invoices
 		SET auto_charge_claimed_until = now() + make_interval(secs => $2)
+		WHERE id = $1 AND (` + where + `)
+		RETURNING auto_charge_claimed_until`
+}
+
+// chargeClaimEndedHoldSQL is a claim's UPDATE on an invoice with a hold set.
+// The predicate admits that hold only if it has ended, and then the UPDATE
+// moves charge_attempt_seq too. It is its own literal, with the counter's
+// "+ 1" written out, so TestChargeAttemptSeqBumpedByEveryPIStamp finds this
+// writer of the counter.
+func chargeClaimEndedHoldSQL(where string) string {
+	return `
+		UPDATE invoices
+		SET auto_charge_claimed_until = now() + make_interval(secs => $2),
+		    charge_attempt_seq = charge_attempt_seq + 1
 		WHERE id = $1 AND (` + where + `)
 		RETURNING auto_charge_claimed_until`
 }
@@ -2410,8 +2442,8 @@ func chargeClaimWhere(eligibility string) string {
 // gate — under READ COMMITTED the UPDATE re-evaluates against the latest
 // committed row, so an invoice settled by a webhook (or marked failed/unknown
 // by a rival leader) between list and claim fails the claim rather than being
-// charged stale. Since ADR-127 it also refuses while ANY hold is set,
-// including an expired one (chargeHoldFree).
+// charged stale. It refuses while a live hold is set, and takes an ended
+// one (chargeHoldFree, claimChargeHold).
 //
 // Two load-bearing choices:
 //   - updated_at is NOT touched. It feeds the attention banner's age
@@ -2497,24 +2529,24 @@ func (s *PostgresStore) ChargeClaimStateOf(ctx context.Context, tenantID, id str
 
 // ReleaseChargeHold clears the hold its owner took, and only that hold: the
 // UPDATE compares the value the owner's claim wrote (ADR-127). An owner that
-// stalled past its hold, while the stale-hold sweep cleared it and another
-// owner claimed, would otherwise erase that owner's hold — and with it the
-// only trace that its charge may have been sent.
+// stalled past its hold, while another owner took the ended hold, would
+// otherwise erase the second owner's live hold: void and offline payment
+// would go through while its charge may be confirming.
 //
 // Owners call it on paths that can have taken no money (credit-apply
 // failure, no payment method, a settle that needed no charge, the charge's
 // re-check refusing, the breaker open, unreadable credentials, a 429 or a
-// refused key on the create), after a DEFINITE outcome (a decline, a settled
-// success). An unclear outcome of the confirm (timeout,
+// refused key on the create), and after a definite outcome (a decline, a
+// settled success). An unclear outcome of the confirm (timeout,
 // unknown, 429) never releases: the confirm may be running at Stripe, and the
 // unknown sweep leaves the invoice alone until the hold has ended. No
 // updated_at write (see ClaimAutoCharge).
 //
 // It runs to completion even when the caller's context has ended: Collect
 // releases on the request's context (an operator closing the tab) and the
-// auto-charge sweep on the tick's (a shutdown). A release lost that way left
-// an invoice whose charge was never sent refused by every charge, void and
-// offline payment until the stale-hold sweep cleared it, an hour or more.
+// auto-charge sweep on the tick's (a shutdown). A release lost that way
+// would leave an invoice whose charge was never sent refused by every
+// charge, void and offline payment until its hold ended.
 func (s *PostgresStore) ReleaseChargeHold(ctx context.Context, tenantID, id string, hold domain.ChargeHold) error {
 	if !hold.Held() {
 		return nil
@@ -2540,61 +2572,83 @@ func (s *PostgresStore) ReleaseChargeHold(ctx context.Context, tenantID, id stri
 // invoice, so it confirmed nothing (ADR-137): its create got an unclear
 // answer, or StampPendingConfirm did not apply or failed.
 //
-// On an invoice still open for a charge it clears the caller's hold and moves
-// the charge counter in one compare-and-set (ClearStaleChargeHold's statement,
-// on the hold and the counter the charger read), so the next charge sends a
-// fresh idempotency key. Under the old key Stripe could answer with a 500 it
-// saved, or with an idempotency error if the amount changed.
+// One compare-and-set clears the caller's hold and moves the charge counter,
+// so the next charge sends a fresh idempotency key. Under the old key Stripe
+// could answer with a 500 it saved, or with an idempotency error if the
+// amount changed. The UPDATE applies only when all of these hold:
+//   - The hold is still the caller's. Without this check, the write would
+//     clear a hold another charge has taken since.
+//   - charge_attempt_seq is still the one the caller's key was built from.
+//     Without this check, the counter would move again after another
+//     writer moved it.
+//   - The invoice is open for payment and pending or failed. It keeps the
+//     counter still on an invoice no charge will take; moving it there
+//     would do no harm.
 //
-// When that applies to nothing (the invoice was paid, voided or stamped
-// meanwhile, or the counter moved), only the caller's own hold is cleared,
-// if it is still the caller's. When a write fails, the error is returned and
-// the hold stays, unless the failure hid a commit that applied; the
-// stale-hold sweep later clears it and moves the counter. The hold is not
-// released alone: the next charge would send the old key at once. Like
-// ReleaseChargeHold it runs to completion after the caller's context has
-// ended.
+// The first two prevent the harm this write must avoid: ending an attempt
+// that is not the caller's.
+//
+// When the UPDATE applies to nothing, only the caller's own hold is cleared,
+// if it is still the caller's (ReleaseChargeHold). When a write fails, the
+// error is returned and the hold stays, unless the failure hid a commit that
+// applied. The hold then ends on its own, and the next claim moves the
+// counter (claimChargeHold). A failed write does not fall back to
+// ReleaseChargeHold: the counter would stay, and the next charge would send
+// the old key at once. Like ReleaseChargeHold, it runs to completion after
+// the caller's context has ended.
 func (s *PostgresStore) EndUnstampedAttempt(ctx context.Context, tenantID, id string, hold domain.ChargeHold, attemptSeq int64) error {
 	if !hold.Held() {
 		return nil
 	}
 	clearCtx, cancel := run.Record(ctx)
 	defer cancel()
-	moved, err := s.ClearStaleChargeHold(clearCtx, tenantID, id, hold.Until, attemptSeq, true)
+	tx, err := s.db.BeginTx(clearCtx, postgres.TxTenant, tenantID)
 	if err != nil {
-		return err // the hold stays; the stale-hold sweep clears it
+		return err
 	}
-	if moved {
+	defer postgres.Rollback(tx)
+	res, err := tx.ExecContext(clearCtx, `
+		UPDATE invoices
+		SET auto_charge_claimed_until = NULL, charge_attempt_seq = charge_attempt_seq + 1
+		WHERE id = $1 AND auto_charge_claimed_until = $2 AND charge_attempt_seq = $3
+		  AND `+openForPaymentSQL+` AND payment_status IN ('pending', 'failed')
+	`, id, hold.Until, attemptSeq)
+	if err != nil {
+		return err // the hold stays and ends on its own
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if n == 1 {
 		return nil
 	}
 	return s.ReleaseChargeHold(ctx, tenantID, id, hold)
 }
 
-// ChargeHeldTx reports the invoice's hold: none, live, or stale (ADR-127).
-// The caller must hold the invoice's row lock on tx —
-// every claim takes that lock before it writes the hold, so the answer cannot
-// change before tx commits. Read on the database's clock (the claims write the
-// hold with now(), so a Go-side compare would mix clocks). Void and offline
-// payment refuse on it (#975, PaymentBlocksActionHeld).
+// ChargeHeldTx reports whether the invoice's hold is live (ADR-127). The
+// caller must hold the invoice's row lock on tx — every claim takes that lock
+// before it writes the hold, so the answer cannot change before tx commits.
+// Read on the database's clock (the claims write the hold with now(), so a
+// Go-side compare would mix clocks). Void and offline payment refuse on it
+// (#975, PaymentBlocksActionHeld).
 func (s *PostgresStore) ChargeHeldTx(ctx context.Context, tx *sql.Tx, id string) (domain.ChargeHoldState, error) {
-	var until sql.NullTime
 	var live bool
 	if err := tx.QueryRowContext(ctx,
-		`SELECT auto_charge_claimed_until, COALESCE(auto_charge_claimed_until > now(), false) FROM invoices WHERE id = $1`, id,
-	).Scan(&until, &live); err != nil {
+		`SELECT COALESCE(auto_charge_claimed_until > now(), false) FROM invoices WHERE id = $1`, id,
+	).Scan(&live); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return domain.ChargeHoldNone, errs.ErrNotFound
 		}
 		return domain.ChargeHoldNone, fmt.Errorf("read charge hold: %w", err)
 	}
-	switch {
-	case !until.Valid:
-		return domain.ChargeHoldNone, nil
-	case live:
+	if live {
 		return domain.ChargeHoldLive, nil
-	default:
-		return domain.ChargeHoldStale, nil
 	}
+	return domain.ChargeHoldNone, nil
 }
 
 // ChargeHoldStateOf reads the invoice's hold outside any lock. Only for
@@ -2609,9 +2663,9 @@ func (s *PostgresStore) ChargeHoldStateOf(ctx context.Context, tenantID, id stri
 	return state, err
 }
 
-// ChargesHeld reports which of the invoices have a charge hold, live or
-// stale, read outside any lock. One read for a list page; invoices with no
-// hold are absent. Display only, never a gate.
+// ChargesHeld reports which of the invoices have a live charge hold, read
+// outside any lock. One read for a list page; invoices with no live hold are
+// absent. Display only, never a gate.
 func (s *PostgresStore) ChargesHeld(ctx context.Context, tenantID string, invoiceIDs []string) (map[string]bool, error) {
 	out := make(map[string]bool, len(invoiceIDs))
 	if len(invoiceIDs) == 0 {
@@ -2623,7 +2677,7 @@ func (s *PostgresStore) ChargesHeld(ctx context.Context, tenantID string, invoic
 	}
 	defer postgres.Rollback(tx)
 	rows, err := tx.QueryContext(ctx,
-		`SELECT id FROM invoices WHERE id = ANY($1::text[]) AND auto_charge_claimed_until IS NOT NULL`, invoiceIDs)
+		`SELECT id FROM invoices WHERE id = ANY($1::text[]) AND auto_charge_claimed_until > now()`, invoiceIDs)
 	if err != nil {
 		return nil, fmt.Errorf("charges held: %w", err)
 	}
@@ -2645,11 +2699,10 @@ func (s *PostgresStore) ChargesHeld(ctx context.Context, tenantID string, invoic
 // payment (domain.Invoice.OpenForPayment) and unpaid. The charge sends
 // nothing on false.
 //
-//   - Hold: a charger that stalled past its hold (the sweep cleared it and
-//     another owner may be charging) must not send. With the send budget
+//   - Hold: a charger that stalled past its hold (another owner may have
+//     taken it and be charging) must not send. With the send budget
 //     (domain.ChargeSendBudget <= ChargeSendMargin) no request for an attempt
-//     can start after its hold ends, which is what lets the sweep read
-//     "Stripe has nothing" as final.
+//     can start after its hold ends.
 //   - Seq and status: a webhook for an older PaymentIntent can settle the
 //     invoice while the charger stalls; without these the charge went out on
 //     its stale snapshot.
@@ -2699,142 +2752,6 @@ func (s *PostgresStore) ClaimChargeForManualCollect(ctx context.Context, tenantI
 		  AND `+openForPaymentSQL+`
 		  AND `+domain.TopupPayableSQL("invoices", "$3")+`
 		  AND amount_due_cents > 0`), clock.Now(ctx))
-}
-
-// staleHoldRecheckAfter is how long a hold the sweep could not clear waits
-// before the sweep looks at it again. A failed check stamps provider_synced_at
-// (MarkStaleHoldChecked), so the hold rotates to the back of the queue
-// instead of heading it forever (the 0167 rotation). Shorter than the hourly
-// production tick on purpose: a stamp taken during one tick must not hide
-// the row from the next.
-const staleHoldRecheckAfter = 30 * time.Minute
-
-// ListStaleChargeHolds is the stale-hold sweep's input (ADR-127): invoices
-// whose hold ended at least domain.StaleChargeHoldWait ago, in ANY status:
-// a hold left on an invoice that was settled, written off or voided must be
-// cleared too, not left forever. Each row carries the hold value.
-//
-// TxBypass across tenants with an explicit livemode, like the payment sweeps'
-// lists.
-//
-// Open invoices (finalized, pending or failed) first: only their holds refuse
-// anyone (charges, the hosted page, void, offline payment), so when
-// the sweep's time budget cuts a run, a settled invoice's leftover hold never
-// takes an open one's place. Then oldest check first (never-checked first),
-// then oldest hold. skip is the ids the sweep has already checked in this
-// run: it reads page after page and checks each hold once, even one it could
-// not stamp.
-func (s *PostgresStore) ListStaleChargeHolds(ctx context.Context, limit int, skip []string) ([]domain.StaleChargeHold, error) {
-	live, err := postgres.Livemode(ctx)
-	if err != nil {
-		return nil, err
-	}
-	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
-	if err != nil {
-		return nil, err
-	}
-	defer postgres.Rollback(tx)
-
-	if limit <= 0 {
-		limit = 50
-	}
-	// COALESCE: pgx sends a nil skip list as NULL, and
-	// NOT (id = ANY(NULL)) would filter out every row.
-	rows, err := tx.QueryContext(ctx, `
-		SELECT `+qualifiedInvCols("i")+`, i.auto_charge_claimed_until
-		FROM invoices i
-		WHERE i.auto_charge_claimed_until < now() - make_interval(secs => $1)
-		  AND i.livemode = $2
-		  AND (i.provider_synced_at IS NULL OR i.provider_synced_at < now() - make_interval(secs => $3))
-		  AND NOT (i.id = ANY(COALESCE($5::text[], '{}')))
-		ORDER BY (`+domain.OpenForPaymentSQL("i")+` AND i.payment_status IN ('pending', 'failed')) DESC,
-		         i.provider_synced_at ASC NULLS FIRST, i.auto_charge_claimed_until ASC, i.id ASC
-		LIMIT $4
-	`, domain.StaleChargeHoldWait.Seconds(), live, staleHoldRecheckAfter.Seconds(), limit, skip)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-
-	var out []domain.StaleChargeHold
-	for rows.Next() {
-		var h domain.StaleChargeHold
-		dest := append(s.scanInvDest(&h.Invoice), &h.Hold)
-		if err := rows.Scan(dest...); err != nil {
-			return nil, err
-		}
-		out = append(out, h)
-	}
-	return out, rows.Err()
-}
-
-// ClearStaleChargeHold is the stale-hold sweep's one write to the hold
-// (ADR-127): a compare-and-set on the hold value and the charge counter it
-// read, so a concurrent outcome (a webhook stamp, the sweep running twice)
-// makes it a no-op instead of clearing a hold it no longer speaks for.
-//
-// moveSeq is set when the held charge took no money and the invoice is still
-// open: that is the attempt's outcome, so the counter moves and the next
-// charge sends a fresh idempotency key (ADR-105 amendment). Reusing the old
-// key could be handed a 500 Stripe saved under it, or a 409 when credits
-// changed the amount.
-func (s *PostgresStore) ClearStaleChargeHold(ctx context.Context, tenantID, id string, hold time.Time, attemptSeq int64, moveSeq bool) (bool, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return false, err
-	}
-	defer postgres.Rollback(tx)
-
-	var res sql.Result
-	if moveSeq {
-		res, err = tx.ExecContext(ctx, `
-			UPDATE invoices
-			SET auto_charge_claimed_until = NULL, charge_attempt_seq = charge_attempt_seq + 1
-			WHERE id = $1 AND auto_charge_claimed_until = $2 AND charge_attempt_seq = $3
-			  AND `+openForPaymentSQL+` AND payment_status IN ('pending', 'failed')
-		`, id, hold, attemptSeq)
-	} else {
-		res, err = tx.ExecContext(ctx, `
-			UPDATE invoices
-			SET auto_charge_claimed_until = NULL
-			WHERE id = $1 AND auto_charge_claimed_until = $2 AND charge_attempt_seq = $3
-		`, id, hold, attemptSeq)
-	}
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	if err := tx.Commit(); err != nil {
-		return false, err
-	}
-	return n == 1, nil
-}
-
-// MarkStaleHoldChecked stamps provider_synced_at for a stale hold the sweep
-// could not clear, so the row rotates (staleHoldRecheckAfter). Only the
-// time: provider_payment_status stays the verbatim PaymentIntent status the
-// payment sweeps last read, and no money column or updated_at is touched
-// (see RecordProviderSync).
-//
-// Not an 'unknown' invoice: there the column is the unknown sweep's rotation
-// key, and that sweep stamps it on its own checks.
-func (s *PostgresStore) MarkStaleHoldChecked(ctx context.Context, tenantID, id string) error {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return err
-	}
-	defer postgres.Rollback(tx)
-
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE invoices SET provider_synced_at = now()
-		WHERE id = $1 AND payment_status <> 'unknown'
-	`, id); err != nil {
-		return err
-	}
-	return tx.Commit()
 }
 
 // EndAttemptWithoutPayment ends a charge attempt whose PaymentIntent took no
@@ -3163,7 +3080,7 @@ func (s *PostgresStore) listInflightPayments(ctx context.Context, status domain.
 		  -- the invoice unknown before confirming (ADR-137) and may be waiting
 		  -- for Stripe's answer, and a check now would cancel a payment that
 		  -- is about to succeed. The hold ends within minutes.
-		  AND (auto_charge_claimed_until IS NULL OR auto_charge_claimed_until < now())
+		  AND (auto_charge_claimed_until IS NULL OR auto_charge_claimed_until <= now())
 		  -- Not a voided invoice whose charge has been flagged as a payment to
 		  -- refund (payment.received_on_voided_invoice): its outcome is known,
 		  -- and it stays unknown because a voided invoice is never paid.
@@ -4018,14 +3935,14 @@ func (s *PostgresStore) RecordChargeAttempt(ctx context.Context, tenantID string
 // One UPDATE, compare-and-set on everything the charger read: the hold it
 // wrote, not yet ended (clock_timestamp, not the transaction's start, so a
 // charger paused after BEGIN does not pass on an ended hold), the counter its
-// idempotency key was built from, the invoice still finalized and open for a
-// charge, and the amount due still the PaymentIntent's. Nothing but the
-// settle that pays it changes the amount due of an invoice being charged
-// today; the amount check means a writer added later cannot get a stale
-// amount charged. The stale-hold sweep's clear is a compare-and-set on the
-// same row, so exactly one of the two wins: a charger that stalled past its
-// hold either stamps before the sweep (which then leaves the invoice to the
-// unknown sweep) or finds the hold gone and confirms nothing.
+// idempotency key was built from, the invoice still open for payment and
+// pending or failed, and the amount due still the PaymentIntent's. Nothing
+// but the settle that pays it changes the amount due of an invoice being
+// charged today; the amount check means a writer added later cannot get a
+// stale amount charged. Once the hold has ended, the stamp is refused, and a
+// claim that takes the hold writes a new value, so a charger that stalled
+// past its hold confirms nothing. A stamp that applied first leaves the
+// invoice unknown, which every claim refuses.
 //
 // The counter moves, as on every write that puts a PaymentIntent on the
 // invoice (ADR-105). It returns the invoice as stamped; false when nothing was
@@ -4040,6 +3957,16 @@ func (s *PostgresStore) StampPendingConfirm(ctx context.Context, tenantID string
 	}
 	defer postgres.Rollback(tx)
 
+	// Lock the row before the UPDATE reads the clock. A hosted page's claim
+	// (ClaimOpen) holds a share lock while it reads whether the hold has
+	// ended. Waiting here first means that claim has committed before
+	// clock_timestamp() is read: if it saw the hold ended, the stamp sees it
+	// ended too and refuses. The UPDATE alone would not do: it reads the
+	// clock before it waits for the share lock, and a share lock changes
+	// nothing on the row, so PostgreSQL does not check the WHERE again.
+	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM invoices WHERE id = $1 FOR NO KEY UPDATE`, a.InvoiceID); err != nil {
+		return domain.Invoice{}, false, fmt.Errorf("stamp pending confirm: lock the invoice: %w", err)
+	}
 	var inv domain.Invoice
 	err = tx.QueryRowContext(ctx, `
 		UPDATE invoices SET payment_status = 'unknown', stripe_payment_intent_id = $2,

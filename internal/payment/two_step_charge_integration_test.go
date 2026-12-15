@@ -11,13 +11,13 @@ import (
 
 // Two-step charge (ADR-137): each attempt creates its PaymentIntent
 // unconfirmed, puts it on the invoice as an unknown outcome, then confirms.
-// These run the same rig as the stale-hold tests (real invoice
+// These run the same rig as the interrupted-charge tests (real invoice
 // store, webhook and email outboxes, the reconciler as router.go wires it).
 // two_step_safety_integration_test.go holds the review's break attempts.
 
-func newTwoStepRig(t *testing.T, name string) *shRig {
+func newTwoStepRig(t *testing.T, name string) *chargeRig {
 	t.Helper()
-	return newSHRig(t, name)
+	return newChargeRig(t, name)
 }
 
 // ageUpdated moves the invoice's last update into the past, past the
@@ -26,16 +26,16 @@ func newTwoStepRig(t *testing.T, name string) *shRig {
 // updated_at, and its charge hold if it has one, move back by age. The unknown
 // sweep reads an invoice once its last write is a minute old and no charge
 // holds it any more.
-func (r *shRig) ageUpdated(invoiceID string, age time.Duration) {
+func (r *chargeRig) ageUpdated(invoiceID string, age time.Duration) {
 	r.exec(`UPDATE invoices SET updated_at = now() - make_interval(secs => $2),
 			auto_charge_claimed_until = auto_charge_claimed_until - make_interval(secs => $2)
 		WHERE id = $1`, invoiceID, age.Seconds())
 }
 
 // assertPaidAndHoldFreed: the reconciler's settle pays the invoice at once
-// and frees the charge hold an unclear outcome kept, in the same write. The
-// stale-hold sweep that follows finds nothing to do.
-func (r *shRig) assertPaidAndHoldFreed(invoiceID, piID string) {
+// and frees the charge hold an unclear outcome kept, in the same write. A
+// later reconciler run changes nothing.
+func (r *chargeRig) assertPaidAndHoldFreed(invoiceID, piID string) {
 	r.t.Helper()
 	got := r.get(invoiceID)
 	if got.Status != domain.InvoicePaid || got.PaymentStatus != domain.PaymentSucceeded || got.StripePaymentIntentID != piID {
@@ -47,12 +47,12 @@ func (r *shRig) assertPaidAndHoldFreed(invoiceID, piID string) {
 	if state, err := r.invoices.ChargeHoldStateOf(r.ctx, r.tenantID, invoiceID); err != nil || state != domain.ChargeHoldNone {
 		r.t.Errorf("charge hold after the settle paid the invoice: state=%v err=%v, want none", state, err)
 	}
-	r.ageHold(invoiceID, staleSweepAge)
+	r.ageHold(invoiceID, endedHoldAge)
 	r.runClean()
 	r.assertPaidOnce(invoiceID, piID)
 }
 
-func (r *shRig) attemptsOf(invoiceID string) []domain.InvoiceChargeAttempt {
+func (r *chargeRig) attemptsOf(invoiceID string) []domain.InvoiceChargeAttempt {
 	r.t.Helper()
 	a, err := r.invoices.ListChargeAttemptsByInvoice(r.ctx, r.tenantID, invoiceID)
 	if err != nil {
@@ -136,9 +136,9 @@ func TestTwoStep_DeadlineEndsDuringConfirm(t *testing.T) {
 }
 
 // Stripe charged and the process died before saving the result. The pending
-// attempt names the PaymentIntent; the charge hold still blocks every other
-// way to pay (a changed card, another charge kind, the hosted page), and the
-// stale-hold sweep records the payment.
+// attempt names the PaymentIntent. The charge hold, and once it has ended the
+// unknown invoice, block every other way to pay (a changed card, another
+// charge kind, the hosted page), and the unknown sweep records the payment.
 func TestTwoStep_CrashAfterConfirm_NoSecondPayment(t *testing.T) {
 	r := newTwoStepRig(t, "A2 Crash")
 	inv := r.seed("INV-A2-CRASH")
@@ -151,7 +151,7 @@ func TestTwoStep_CrashAfterConfirm_NoSecondPayment(t *testing.T) {
 		t.Fatalf("attempt rows after the crash = %+v, want one pending row naming %s", a, pi.id)
 	}
 	r.assertNoSecondCharge(inv.ID)
-	r.ageHold(inv.ID, staleSweepAge)
+	r.ageHold(inv.ID, endedHoldAge)
 	r.assertNoSecondCharge(inv.ID)
 	r.runClean()
 	r.assertPaidOnce(inv.ID, pi.id)
@@ -187,7 +187,7 @@ func TestTwoStep_CreateUnclear_EndsTheAttemptAtOnce(t *testing.T) {
 }
 
 // paymentFailedEmails counts the payment-failed emails queued for the tenant.
-func (r *shRig) paymentFailedEmails() int {
+func (r *chargeRig) paymentFailedEmails() int {
 	r.t.Helper()
 	return r.count(`SELECT count(*) FROM email_outbox WHERE tenant_id = $1 AND email_type = $2`, r.tenantID, email.TypePaymentFailed)
 }
@@ -265,7 +265,7 @@ func TestTwoStep_CanceledWithNoCharge_EndsWithNoEmail(t *testing.T) {
 // the counter moved. Then the next charge takes exactly one payment on a new
 // PaymentIntent. The unconfirmed PaymentIntent stays where it is and can take
 // no money: only one stamped on the invoice is ever confirmed.
-func (r *shRig) failedBeforeConfirm(inv domain.Invoice) {
+func (r *chargeRig) failedBeforeConfirm(inv domain.Invoice) {
 	r.t.Helper()
 	orphan := r.fake.onlyPI()
 	if orphan.status != "requires_confirmation" {
@@ -308,8 +308,9 @@ func TestTwoStep_CreateAnswerLost_StripeCreatedIt(t *testing.T) {
 
 // The process died right after Stripe created the PaymentIntent (step 1),
 // before anything was saved. A crash ends nothing: the hold stays and refuses
-// every other charge, and the stale-hold sweep clears it and moves the
-// counter without asking Stripe.
+// every other charge until it ends. Then the next claim takes it and moves
+// the counter without asking Stripe, so the next charge pays once on a new
+// PaymentIntent, and the first one is never confirmed.
 func TestTwoStep_CrashAfterCreate(t *testing.T) {
 	r := newTwoStepRig(t, "A2 Crash After Create")
 	inv := r.seed("INV-A2-CRASHCREATE")
@@ -321,16 +322,29 @@ func TestTwoStep_CrashAfterCreate(t *testing.T) {
 		t.Fatalf("attempt rows = %d, want 0 (the crash came before step 2)", n)
 	}
 	if r.hold(inv.ID) == nil {
-		t.Fatal("no hold after the crash: nothing ended the attempt, so the hold must stay for the sweep")
+		t.Fatal("no hold after the crash: nothing ended the attempt, so the hold must stay until it ends")
 	}
 	r.assertNoSecondCharge(inv.ID)
+	orphan := r.fake.onlyPI()
 	reads := r.fake.readCount()
-	r.ageHold(inv.ID, staleSweepAge)
-	r.runClean()
-	if n := r.fake.readCount() - reads; n != 0 {
-		t.Fatalf("Stripe reads by the stale-hold sweep = %d, want 0", n)
+	r.ageHold(inv.ID, endedHoldAge)
+	if _, err := r.chargeAs(r.ctx, autoCharge, inv.ID, "pm_card_1"); err != nil {
+		t.Fatalf("next charge: %v", err)
 	}
-	r.failedBeforeConfirm(inv)
+	if n := r.fake.readCount() - reads; n != 0 {
+		t.Fatalf("Stripe reads = %d, want 0: an ended hold is taken without asking Stripe", n)
+	}
+	got := r.get(inv.ID)
+	if got.Status != domain.InvoicePaid || got.StripePaymentIntentID == orphan.id || r.fake.countPIs() != 2 {
+		t.Fatalf("after the next charge: %s on %q with %d PaymentIntents; want paid on a new one, 2 in all (one never confirmed)",
+			got.Status, got.StripePaymentIntentID, r.fake.countPIs())
+	}
+	if st := r.fake.pi(orphan.id).status; st != "requires_confirmation" {
+		t.Errorf("the first PaymentIntent is %s, want requires_confirmation (never confirmed)", st)
+	}
+	if n := r.events(domain.EventPaymentSucceeded, inv.ID); n != 1 {
+		t.Errorf("payment.succeeded rows = %d, want 1", n)
+	}
 }
 
 // The process died after stamping the invoice (step 2) and before the confirm

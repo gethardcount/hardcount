@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-// fakeStripe is the Stripe side of the stale-hold tests (#976, ADR-127),
-// ported from PR #1291's interrupted-charge fake. It models what the design
+// fakeStripe is the Stripe side of the interrupted-charge tests (#976,
+// ADR-127), ported from PR #1291's interrupted-charge fake. It models what the design
 // relies on, because a test means nothing against a fake that does not behave
 // like Stripe:
 //
@@ -24,8 +24,7 @@ import (
 //     a 429 is not saved (Stripe refuses it before executing);
 //   - prune forgets every key, as Stripe may once a key is 24 hours old;
 //   - a request can outlive the caller's context and still do its work;
-//   - a read by id can fail (key rejected, Stripe not connected, a 500), can
-//     hang as a network partition does until the caller's context ends, and
+//   - a read by id can fail (key rejected, Stripe not connected, a 500), and
 //     sees every PaymentIntent at once;
 //   - a PaymentIntent can be refunded in full.
 //
@@ -39,20 +38,15 @@ type fakeStripe struct {
 	// succeeds (unconfirmed).
 	next []fakeMode
 	// customers overrides how reads of a Stripe customer's PaymentIntents
-	// answer: "auth" (the key is rejected), "fail" (a 500), "unreachable" (no
-	// answer: a network error), "panic" (the check panics, standing in for a
-	// nil dereference on one row).
+	// answer: "auth" (the key is rejected) or "fail" (a 500).
 	customers map[string]string
 	// panicOn makes a read panic, standing in for a nil dereference on one
 	// row: GetPaymentIntent for a PaymentIntent id here.
 	panicOn       map[string]bool
 	notConfigured bool
-	// hang, when set, makes every read wait as a network partition does:
-	// until the caller's context ends, or hang passes, then fail.
-	hang    time.Duration
-	creates int
-	reads   int
-	cancels []string
+	creates       int
+	reads         int
+	cancels       []string
 	// beforeRead, when set, runs at the start of each read (outside the lock).
 	beforeRead func()
 	// afterRead, when set, runs once a read has answered and before it is
@@ -280,22 +274,10 @@ func (f *fakeStripe) CancelPaymentIntent(_ context.Context, id string) error {
 // error as LiveStripeClient returns it.
 func (f *fakeStripe) GetPaymentIntent(ctx context.Context, id string) (PaymentIntentResult, error) {
 	f.mu.Lock()
-	hook, hang := f.beforeRead, f.hang
+	hook := f.beforeRead
 	f.mu.Unlock()
 	if hook != nil {
 		hook()
-	}
-	if hang > 0 {
-		select {
-		case <-ctx.Done():
-		case <-time.After(hang):
-		}
-		f.mu.Lock()
-		f.reads++
-		f.mu.Unlock()
-		// What LiveStripeClient returns when its request is cut off: no
-		// answer from Stripe.
-		return PaymentIntentResult{}, fakeUnreachableErr(`Get "https://api.stripe.com/v1/payment_intents/` + id + `": net/http: request canceled`)
 	}
 	res, err := f.readLocked(id)
 	f.mu.Lock()
@@ -326,10 +308,6 @@ func (f *fakeStripe) readLocked(id string) (PaymentIntentResult, error) {
 			return PaymentIntentResult{}, fakeAuthFailedErr()
 		case "fail":
 			return PaymentIntentResult{}, &PaymentError{Message: "An unknown error occurred", Unknown: true}
-		case "unreachable":
-			return PaymentIntentResult{}, fakeUnreachableErr(`Get "https://api.stripe.com/v1/payment_intents/` + id + `": dial tcp: i/o timeout`)
-		case "panic":
-			panic("stale charge check: nil dereference on " + pi.customer)
 		}
 		return f.result(pi), nil
 	}

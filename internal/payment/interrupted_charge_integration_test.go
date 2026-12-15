@@ -20,17 +20,23 @@ import (
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
-// #976 on a real database (ADR-127). Each test stops a charge at one point —
-// a crash before the request leaves, a crash after Stripe charged, the
-// caller's deadline ending during the call — or gives Stripe's unclear
-// answers, then checks two things: no path charges the invoice a second time
-// while its charge hold is set, live or stale (counting the PaymentIntents at
-// Stripe, not only the invoice's state), and the reconciler's stale-hold
-// sweep ends it the way Stripe says. Only Stripe is faked (fakeStripe).
+// Each test interrupts a charge on a real database, with only Stripe faked
+// (fakeStripe): a crash before the request leaves, a crash after Stripe
+// charged, the caller's deadline ending during the call, or an unclear
+// answer from Stripe. Then it checks:
+//
+//   - No path charges the invoice a second time while its earlier charge may
+//     have taken money (#976, ADR-127): the PaymentIntents at Stripe are
+//     counted, not only the invoice's state.
+//   - The charge ends the way Stripe says. For a charge whose PaymentIntent
+//     is on the invoice, the reconciler records what that payment did; the
+//     next claim takes the ended hold of one whose PaymentIntent never got
+//     there.
 
-const shDue = int64(5000)
+const rigDue = int64(5000)
 
-type shRig struct {
+// chargeRig is the charge path on a real database.
+type chargeRig struct {
 	t         *testing.T
 	db        *postgres.DB
 	ctx       context.Context
@@ -64,12 +70,12 @@ func (shCards) FetchCardForPaymentIntent(context.Context, string) (CardDetails, 
 	return CardDetails{Brand: "visa", Last4: "4242"}, nil
 }
 
-// newSHRig wires the charge path and the reconciler as router.go does, on the
+// newChargeRig wires the charge path and the reconciler as router.go does, on the
 // real invoice store, webhook outbox and email outbox.
-func newSHRig(t *testing.T, name string) *shRig {
+func newChargeRig(t *testing.T, name string) *chargeRig {
 	t.Helper()
 	db := testutil.SetupTestDB(t)
-	r := &shRig{t: t, db: db, ctx: postgres.WithLivemode(context.Background(), false)}
+	r := &chargeRig{t: t, db: db, ctx: postgres.WithLivemode(context.Background(), false)}
 	r.tenantID = testutil.CreateTestTenant(t, db, name)
 	r.invoices = invoice.NewPostgresStore(db)
 	outbox := webhook.NewOutboxStore(db)
@@ -93,12 +99,12 @@ func newSHRig(t *testing.T, name string) *shRig {
 // seed creates a customer with an email and a Stripe customer, and a
 // finalized, unpaid invoice queued for collection: what every charge starts
 // from.
-func (r *shRig) seed(num string) domain.Invoice {
+func (r *chargeRig) seed(num string) domain.Invoice {
 	r.t.Helper()
 	return r.seedFor(num, true)
 }
 
-func (r *shRig) seedFor(num string, withStripeCustomer bool) domain.Invoice {
+func (r *chargeRig) seedFor(num string, withStripeCustomer bool) domain.Invoice {
 	r.t.Helper()
 	cust, err := r.customers.Create(r.ctx, r.tenantID, domain.Customer{
 		ExternalID: "ext_" + num, DisplayName: num, Email: "billing@" + num + ".test",
@@ -114,8 +120,8 @@ func (r *shRig) seedFor(num string, withStripeCustomer bool) domain.Invoice {
 	now := time.Now().UTC()
 	inv, err := r.invoices.CreateWithLineItems(r.ctx, r.tenantID, domain.Invoice{
 		CustomerID: cust.ID, InvoiceNumber: num, Status: domain.InvoiceFinalized,
-		PaymentStatus: domain.PaymentPending, Currency: "USD", SubtotalCents: shDue,
-		TotalAmountCents: shDue, AmountDueCents: shDue,
+		PaymentStatus: domain.PaymentPending, Currency: "USD", SubtotalCents: rigDue,
+		TotalAmountCents: rigDue, AmountDueCents: rigDue,
 		BillingPeriodStart: now.Add(-time.Hour), BillingPeriodEnd: now, IssuedAt: &now,
 	}, nil)
 	if err != nil {
@@ -139,7 +145,7 @@ var errNotClaimed = errors.New("claim refused")
 
 // chargeAs runs one charge initiator the way production does: take its claim
 // on the invoice, re-read it, then charge the given card under the claim.
-func (r *shRig) chargeAs(ctx context.Context, kind chargeKind, invoiceID, card string) (domain.Invoice, error) {
+func (r *chargeRig) chargeAs(ctx context.Context, kind chargeKind, invoiceID, card string) (domain.Invoice, error) {
 	c, err := r.claim(kind, invoiceID)
 	if err != nil {
 		return domain.Invoice{}, fmt.Errorf("claim: %w", err)
@@ -169,7 +175,7 @@ func crash(fn func()) (crashed bool) {
 	return false
 }
 
-func (r *shRig) exec(q string, args ...any) {
+func (r *chargeRig) exec(q string, args ...any) {
 	r.t.Helper()
 	tx, err := r.db.BeginTx(r.ctx, postgres.TxBypass, "")
 	if err != nil {
@@ -184,7 +190,7 @@ func (r *shRig) exec(q string, args ...any) {
 	}
 }
 
-func (r *shRig) count(q string, args ...any) int {
+func (r *chargeRig) count(q string, args ...any) int {
 	r.t.Helper()
 	tx, err := r.db.BeginTx(r.ctx, postgres.TxBypass, "")
 	if err != nil {
@@ -199,7 +205,7 @@ func (r *shRig) count(q string, args ...any) int {
 }
 
 // hold reads the invoice's charge hold: nil when none is set.
-func (r *shRig) hold(invoiceID string) *time.Time {
+func (r *chargeRig) hold(invoiceID string) *time.Time {
 	r.t.Helper()
 	tx, err := r.db.BeginTx(r.ctx, postgres.TxBypass, "")
 	if err != nil {
@@ -219,7 +225,7 @@ func (r *shRig) hold(invoiceID string) *time.Time {
 // ageHold moves a set hold into the past by age, past its end: what a
 // crashed or timed-out charger leaves once its five minutes are over. It
 // also forgets any earlier check of the row.
-func (r *shRig) ageHold(invoiceID string, age time.Duration) {
+func (r *chargeRig) ageHold(invoiceID string, age time.Duration) {
 	// The hold and the invoice's last write both move back: a hold that
 	// ended age ago belongs to a charge that began before that.
 	r.exec(`UPDATE invoices SET
@@ -229,23 +235,25 @@ func (r *shRig) ageHold(invoiceID string, age time.Duration) {
 		WHERE id = $1 AND auto_charge_claimed_until IS NOT NULL`, invoiceID, age.Seconds())
 }
 
-// staleSweepAge is past the hold's end plus the sweep's 10-minute wait.
-const staleSweepAge = 11 * time.Minute
+// endedHoldAge is how long ago ageHold ends a hold. It is past the one-minute
+// wait this rig's unknown sweep keeps after an invoice's last write
+// (NewReconciler's olderThan), so that sweep reads the invoice too.
+const endedHoldAge = 2 * time.Minute
 
-func (r *shRig) run() []error {
+func (r *chargeRig) run() []error {
 	r.t.Helper()
 	_, errs := r.rec.Run(r.ctx, 50)
 	return errs
 }
 
-func (r *shRig) runClean() {
+func (r *chargeRig) runClean() {
 	r.t.Helper()
 	if errs := r.run(); len(errs) > 0 {
 		r.t.Fatalf("reconciler: %v", errs)
 	}
 }
 
-func (r *shRig) get(invoiceID string) domain.Invoice {
+func (r *chargeRig) get(invoiceID string) domain.Invoice {
 	r.t.Helper()
 	inv, err := r.invoices.Get(r.ctx, r.tenantID, invoiceID)
 	if err != nil {
@@ -254,34 +262,35 @@ func (r *shRig) get(invoiceID string) domain.Invoice {
 	return inv
 }
 
-func (r *shRig) events(eventType, invoiceID string) int {
+func (r *chargeRig) events(eventType, invoiceID string) int {
 	r.t.Helper()
 	return r.count(`SELECT count(*) FROM webhook_outbox WHERE tenant_id = $1 AND event_type = $2 AND payload->'invoice'->>'id' = $3`,
 		r.tenantID, eventType, invoiceID)
 }
 
-func (r *shRig) receipts() int {
+func (r *chargeRig) receipts() int {
 	r.t.Helper()
 	return r.count(`SELECT count(*) FROM email_outbox WHERE tenant_id = $1 AND email_type = $2`, r.tenantID, email.TypePaymentReceipt)
 }
 
 // assertNoSecondCharge runs every way a second payment could start, with the
 // customer's default card changed, and requires each to charge nothing: the
-// auto-charge sweep, Collect payment and the hosted page.
+// auto-charge sweep, Collect payment and the hosted page. The caller passes an
+// invoice whose hold is live, or whose earlier charge stamped it unknown.
 // It counts the PaymentIntents at Stripe, so a claim that wrongly let a
 // charge through fails here even if the invoice state looked fine.
-func (r *shRig) assertNoSecondCharge(invoiceID string) {
+func (r *chargeRig) assertNoSecondCharge(invoiceID string) {
 	r.t.Helper()
 	before := r.fake.countPIs()
 	for _, kind := range []chargeKind{autoCharge, collect} {
 		_, err := r.chargeAs(r.ctx, kind, invoiceID, "pm_card_changed")
 		if !errors.Is(err, errNotClaimed) {
-			r.t.Errorf("%s with a changed card: err = %v, want its claim refused while the charge hold is set", kind, err)
+			r.t.Errorf("%s with a changed card: err = %v, want its claim refused while the earlier charge may have taken money", kind, err)
 		}
 	}
 	inv := r.get(invoiceID)
 	if _, _, err := r.checkout.ClaimOpen(r.ctx, r.tenantID, invoiceID, inv.AmountDueCents, inv.Currency, false); !errors.Is(err, ErrChargeInFlight) {
-		r.t.Errorf("hosted page claim: err = %v, want ErrChargeInFlight while the charge hold is set", err)
+		r.t.Errorf("hosted page claim: err = %v, want ErrChargeInFlight while the earlier charge may have taken money", err)
 		if err == nil {
 			// The customer pays on the hosted page: Checkout's own PaymentIntent.
 			r.fake.addPI(stripeCustomerOf(inv), invoiceID, PurposeHostedInvoicePay, "succeeded", inv.AmountDueCents)
@@ -293,14 +302,14 @@ func (r *shRig) assertNoSecondCharge(invoiceID string) {
 }
 
 // assertPaidOnce checks everything one payment leaves behind, once.
-func (r *shRig) assertPaidOnce(invoiceID, piID string) {
+func (r *chargeRig) assertPaidOnce(invoiceID, piID string) {
 	r.t.Helper()
 	got := r.get(invoiceID)
 	if got.Status != domain.InvoicePaid || got.PaymentStatus != domain.PaymentSucceeded || got.StripePaymentIntentID != piID {
 		r.t.Errorf("invoice %s/%s with PI %q, want paid/succeeded with %q", got.Status, got.PaymentStatus, got.StripePaymentIntentID, piID)
 	}
-	if got.AmountPaidCents != shDue {
-		r.t.Errorf("amount_paid = %d, want %d", got.AmountPaidCents, shDue)
+	if got.AmountPaidCents != rigDue {
+		r.t.Errorf("amount_paid = %d, want %d", got.AmountPaidCents, rigDue)
 	}
 	if h := r.hold(invoiceID); h != nil {
 		r.t.Errorf("charge hold still set (%v) on a paid invoice", *h)
@@ -323,7 +332,7 @@ func (r *shRig) assertPaidOnce(invoiceID, piID string) {
 // PaymentIntent (leaving it in status, default succeeded), before its answer
 // was saved. The invoice already names it: the charge stamped it unknown on
 // the PaymentIntent before confirming. It returns that PaymentIntent.
-func (r *shRig) crashAfterCharge(inv domain.Invoice, kind chargeKind, status string) fakePI {
+func (r *chargeRig) crashAfterCharge(inv domain.Invoice, kind chargeKind, status string) fakePI {
 	r.t.Helper()
 	r.fake.queueConfirm(fakeMode{kind: fakeCrashAfterCreate, status: status})
 	if !crash(func() { _, _ = r.chargeAs(r.ctx, kind, inv.ID, "pm_card_1") }) {
@@ -343,20 +352,22 @@ func (r *shRig) crashAfterCharge(inv domain.Invoice, kind chargeKind, status str
 	return pi
 }
 
-// 1 + 3. Stripe took the money and the process died before the result was
+// Stripe took the money and the process died before the result was
 // saved; no webhook ever arrives. None of the ways to a second payment gets
 // through — a changed card, another charge kind, a key Stripe no longer
 // remembers after 24 hours, the hosted page — and one reconciler run records
 // the payment Stripe took: paid, one receipt, one payment.succeeded, still
 // one PaymentIntent.
-func TestStaleHold_CrashAfterStripeCharged_NoSecondPayment(t *testing.T) {
-	r := newSHRig(t, "SH Crash After Charge")
+func TestInterruptedCharge_CrashAfterStripeCharged_NoSecondPayment(t *testing.T) {
+	r := newChargeRig(t, "SH Crash After Charge")
 	inv := r.seed("INV-SH-CRASH")
 	charged := r.crashAfterCharge(inv, autoCharge, "")
 
 	r.assertNoSecondCharge(inv.ID) // the hold is still live
 
-	r.ageHold(inv.ID, staleSweepAge) // the hold has ended: a stale hold
+	// The hold has ended. The invoice still says unknown on the payment, so
+	// every claim refuses it.
+	r.ageHold(inv.ID, endedHoldAge)
 	r.assertNoSecondCharge(inv.ID)
 
 	// Stripe forgets the key, and the hold is 25 hours old.
@@ -368,7 +379,7 @@ func TestStaleHold_CrashAfterStripeCharged_NoSecondPayment(t *testing.T) {
 	r.assertPaidOnce(inv.ID, charged.id)
 }
 
-// 2. The caller's deadline ends while Stripe is still confirming
+// The caller's deadline ends while Stripe is still confirming
 // (auto-charge's 30 s), or the caller is cancelled (a Collect
 // request whose browser went away). Either way the invoice already says
 // unknown on the PaymentIntent, stamped before the confirm, so there is
@@ -376,7 +387,7 @@ func TestStaleHold_CrashAfterStripeCharged_NoSecondPayment(t *testing.T) {
 // a deadline and a cancellation: the hold stays, nothing charges again, and
 // the unknown sweep reads the PaymentIntent by id and records the payment
 // once.
-func TestStaleHold_CallerDeadlineEndsDuringTheCall(t *testing.T) {
+func TestInterruptedCharge_CallerDeadlineEndsDuringTheCall(t *testing.T) {
 	for _, tc := range []struct {
 		kind   chargeKind
 		cancel bool // the request context is cancelled, not timed out
@@ -385,7 +396,7 @@ func TestStaleHold_CallerDeadlineEndsDuringTheCall(t *testing.T) {
 		{kind: collect, cancel: true},
 	} {
 		t.Run(string(tc.kind), func(t *testing.T) {
-			r := newSHRig(t, "SH Timeout "+string(tc.kind))
+			r := newChargeRig(t, "SH Timeout "+string(tc.kind))
 			inv := r.seed("INV-SH-TIMEOUT")
 			r.fake.queueConfirm(fakeMode{kind: fakeOutliveCtx})
 
@@ -420,7 +431,7 @@ func TestStaleHold_CallerDeadlineEndsDuringTheCall(t *testing.T) {
 				t.Fatal("the unclear charge released its hold")
 			}
 
-			r.ageHold(inv.ID, staleSweepAge)
+			r.ageHold(inv.ID, endedHoldAge)
 			r.ageUpdated(inv.ID, 5*time.Minute)
 			r.assertNoSecondCharge(inv.ID)
 			r.runClean()
@@ -429,94 +440,82 @@ func TestStaleHold_CallerDeadlineEndsDuringTheCall(t *testing.T) {
 	}
 }
 
-// 4. The hosted page. A live hold refuses it, and so does a stale one. After
-// the sweep finds nothing at Stripe the page opens; after it finds the
-// payment, the invoice is paid and the page refuses as paid.
-func TestStaleHold_HostedPage(t *testing.T) {
-	r := newSHRig(t, "SH Hosted")
+// The hosted page. A live hold refuses it. Once the hold has ended, the
+// page opens if the charge never stamped the invoice: that charge can confirm
+// nothing. If it stamped the invoice, the page refuses while the invoice is
+// unknown, and once the unknown sweep finds the payment it refuses as paid.
+func TestInterruptedCharge_HostedPage(t *testing.T) {
+	r := newChargeRig(t, "SH Hosted")
 
 	inv := r.seed("INV-SH-HOSTED")
 	c, err := r.claim(autoCharge, inv.ID)
 	if err != nil || !c.ok() {
 		t.Fatalf("claim: %v", err)
 	}
-	if _, _, err := r.checkout.ClaimOpen(r.ctx, r.tenantID, inv.ID, shDue, "USD", false); !errors.Is(err, ErrChargeInFlight) {
+	if _, _, err := r.checkout.ClaimOpen(r.ctx, r.tenantID, inv.ID, rigDue, "USD", false); !errors.Is(err, ErrChargeInFlight) {
 		t.Fatalf("live hold: hosted claim err = %v, want ErrChargeInFlight", err)
 	}
-	r.ageHold(inv.ID, staleSweepAge) // the charger died before sending
-	if _, _, err := r.checkout.ClaimOpen(r.ctx, r.tenantID, inv.ID, shDue, "USD", false); !errors.Is(err, ErrChargeInFlight) {
-		t.Fatalf("stale hold: hosted claim err = %v, want ErrChargeInFlight (its charge may have taken the money)", err)
-	}
-	r.runClean() // Stripe has nothing
-	if r.hold(inv.ID) != nil {
-		t.Fatal("the hold survived a sweep that found nothing at Stripe")
-	}
-	if _, _, err := r.checkout.ClaimOpen(r.ctx, r.tenantID, inv.ID, shDue, "USD", false); err != nil {
-		t.Fatalf("after the sweep found nothing: hosted claim err = %v, want the page to open", err)
+	r.ageHold(inv.ID, endedHoldAge) // the charger died before its stamp
+	if _, _, err := r.checkout.ClaimOpen(r.ctx, r.tenantID, inv.ID, rigDue, "USD", false); err != nil {
+		t.Fatalf("ended hold, nothing stamped: hosted claim err = %v, want the page to open", err)
 	}
 
 	paid := r.seed("INV-SH-HOSTED-PAID")
 	charged := r.crashAfterCharge(paid, autoCharge, "")
-	r.ageHold(paid.ID, staleSweepAge)
+	r.ageHold(paid.ID, endedHoldAge)
+	if _, _, err := r.checkout.ClaimOpen(r.ctx, r.tenantID, paid.ID, rigDue, "USD", false); !errors.Is(err, ErrChargeInFlight) {
+		t.Fatalf("ended hold on an unknown invoice: hosted claim err = %v, want ErrChargeInFlight (its charge may have taken the money)", err)
+	}
 	r.runClean()
 	if got := r.get(paid.ID); got.Status != domain.InvoicePaid || got.StripePaymentIntentID != charged.id {
 		t.Fatalf("after the sweep found the payment: %s with PI %q, want paid with %q", got.Status, got.StripePaymentIntentID, charged.id)
 	}
-	if _, _, err := r.checkout.ClaimOpen(r.ctx, r.tenantID, paid.ID, shDue, "USD", false); !errors.Is(err, ErrInvoiceNotPayable) {
+	if _, _, err := r.checkout.ClaimOpen(r.ctx, r.tenantID, paid.ID, rigDue, "USD", false); !errors.Is(err, ErrInvoiceNotPayable) {
 		t.Fatalf("hosted claim on the paid invoice: err = %v, want ErrInvoiceNotPayable (the page shows paid)", err)
 	}
 }
 
-// 5. The process died before the create left. No pending attempt was saved,
-// so no confirm was sent: the sweep clears the hold and moves the counter
-// without asking Stripe, and the next charge goes out under the next key: one
-// payment in all.
-func TestStaleHold_NothingSent_ReleasedAndChargedOnceUnderTheNextKey(t *testing.T) {
-	r := newSHRig(t, "SH Crash Before Send")
+// The process died before the create left, so no confirm was sent. While
+// the hold is live nothing else charges the invoice. Once it has ended, the
+// next claim takes it and moves the counter, with no call to Stripe, and that
+// charge goes out under the next key: one payment in all.
+func TestInterruptedCharge_NothingSent_NextClaimChargesOnceUnderTheNextKey(t *testing.T) {
+	r := newChargeRig(t, "SH Crash Before Send")
 	inv := r.seed("INV-SH-C2")
 	r.fake.queue(fakeMode{kind: fakeCrashBeforeSend})
 	if !crash(func() { _, _ = r.chargeAs(r.ctx, autoCharge, inv.ID, "pm_card_1") }) {
 		t.Fatal("the charge did not reach the crash point")
 	}
-	r.ageHold(inv.ID, staleSweepAge)
 	r.assertNoSecondCharge(inv.ID)
 
-	r.runClean()
-	got := r.get(inv.ID)
-	if r.hold(inv.ID) != nil {
-		t.Fatal("hold kept although no confirm was sent")
-	}
-	if got.PaymentStatus != domain.PaymentPending || got.ChargeAttemptSeq != inv.ChargeAttemptSeq+1 {
-		t.Fatalf("after the sweep: %s seq %d, want pending seq %d (a fresh key for the next charge)", got.PaymentStatus, got.ChargeAttemptSeq, inv.ChargeAttemptSeq+1)
-	}
-
+	r.ageHold(inv.ID, endedHoldAge)
 	if _, err := r.chargeAs(r.ctx, autoCharge, inv.ID, "pm_card_1"); err != nil {
-		t.Fatalf("the charge after the sweep: %v", err)
+		t.Fatalf("the charge after the hold ended: %v", err)
 	}
 	pi := r.fake.onlyPI()
 	if want := ChargeIdempotencyKey(inv.ID, inv.ChargeAttemptSeq+1, ""); pi.key != want {
-		t.Errorf("the new charge's key = %q, want %q", pi.key, want)
+		t.Errorf("the new charge's key = %q, want %q (the claim moved the counter)", pi.key, want)
+	}
+	if n := r.fake.readCount(); n != 0 {
+		t.Errorf("Stripe reads = %d, want 0: an ended hold is taken without asking Stripe", n)
 	}
 	r.assertPaidOnce(inv.ID, pi.id)
 }
 
-// 7. What the unknown sweep does with each state the charge's PaymentIntent
-// is in, after a crash that lost the confirm's answer. The stale-hold sweep
-// only clears the leftover hold: the invoice names the PaymentIntent.
-func TestStaleHold_WhatTheSweepFinds(t *testing.T) {
+// What the unknown sweep does with each state the charge's PaymentIntent
+// is in, after a crash that lost the confirm's answer. The invoice names the
+// PaymentIntent, so the sweep reads it by id.
+func TestInterruptedCharge_WhatTheUnknownSweepFinds(t *testing.T) {
 	t.Run("processing: followed until it ends", func(t *testing.T) {
-		r := newSHRig(t, "SH Found Processing")
+		r := newChargeRig(t, "SH Found Processing")
 		inv := r.seed("INV-SH-PROC")
 		pi := r.crashAfterCharge(inv, autoCharge, "processing")
-		r.ageHold(inv.ID, staleSweepAge)
+		r.ageHold(inv.ID, endedHoldAge)
 		r.runClean()
 		got := r.get(inv.ID)
 		if got.PaymentStatus != domain.PaymentUnknown || got.StripePaymentIntentID != pi.id || got.ProviderPaymentStatus != "processing" {
 			t.Fatalf("after the sweep: %s with PI %q, Stripe status %q; want still unknown on %q with processing observed",
 				got.PaymentStatus, got.StripePaymentIntentID, got.ProviderPaymentStatus, pi.id)
-		}
-		if r.hold(inv.ID) != nil {
-			t.Error("leftover hold kept on an invoice that follows its payment")
 		}
 		r.assertNoSecondCharge(inv.ID)
 		r.fake.setStatus(pi.id, "succeeded")
@@ -531,10 +530,10 @@ func TestStaleHold_WhatTheSweepFinds(t *testing.T) {
 	})
 
 	t.Run("requires_action: canceled at Stripe and the hold cleared in one run", func(t *testing.T) {
-		r := newSHRig(t, "SH Found Requires Action")
+		r := newChargeRig(t, "SH Found Requires Action")
 		inv := r.seed("INV-SH-RA")
 		pi := r.crashAfterCharge(inv, autoCharge, "requires_action")
-		r.ageHold(inv.ID, staleSweepAge)
+		r.ageHold(inv.ID, endedHoldAge)
 		r.runClean()
 		if got := r.fake.pi(pi.id); got.status != "canceled" {
 			t.Fatalf("PaymentIntent is %q at Stripe, want canceled (an off-session one never ends on its own)", got.status)
@@ -547,10 +546,10 @@ func TestStaleHold_WhatTheSweepFinds(t *testing.T) {
 	})
 
 	t.Run("declined, its answer lost: recorded as the decline it was", func(t *testing.T) {
-		r := newSHRig(t, "SH Found Declined")
+		r := newChargeRig(t, "SH Found Declined")
 		inv := r.seed("INV-SH-DECLINED")
 		pi := r.crashAfterCharge(inv, autoCharge, "requires_payment_method")
-		r.ageHold(inv.ID, staleSweepAge)
+		r.ageHold(inv.ID, endedHoldAge)
 		r.runClean()
 		// A bank said no, so it is a failed payment, as its
 		// lost webhook would have recorded: the stamp, then the decline.
@@ -572,11 +571,11 @@ func TestStaleHold_WhatTheSweepFinds(t *testing.T) {
 	// webhook as a refund made in Stripe (ADR-134). Counting it as no payment
 	// charged the customer again, and depended on which of the two came first.
 	t.Run("succeeded, then refunded in full at Stripe: still recorded as the payment, never charged again", func(t *testing.T) {
-		r := newSHRig(t, "SH Found Refunded")
+		r := newChargeRig(t, "SH Found Refunded")
 		inv := r.seed("INV-SH-REFUNDED")
 		pi := r.crashAfterCharge(inv, autoCharge, "")
 		r.fake.refund(pi.id)
-		r.ageHold(inv.ID, staleSweepAge)
+		r.ageHold(inv.ID, endedHoldAge)
 		r.runClean()
 		got := r.get(inv.ID)
 		if got.Status != domain.InvoicePaid || got.PaymentStatus != domain.PaymentSucceeded || got.StripePaymentIntentID != pi.id {
@@ -588,12 +587,12 @@ func TestStaleHold_WhatTheSweepFinds(t *testing.T) {
 	})
 }
 
-// 8. A charger claims and stalls before sending. Its hold ends, the sweep
-// clears it (nothing at Stripe), and another charger claims and sends. When
-// the first wakes, its re-check refuses, and it sends nothing.
-func TestStaleHold_StalledCharger_SendsNothing(t *testing.T) {
+// A charger claims and stalls before sending. Its hold
+// ends, and another charger's claim takes it and sends. When the first wakes,
+// its re-check refuses, and it sends nothing.
+func TestInterruptedCharge_StalledCharger_SendsNothing(t *testing.T) {
 	t.Run("another owner took the invoice", func(t *testing.T) {
-		r := newSHRig(t, "SH Stalled")
+		r := newChargeRig(t, "SH Stalled")
 		inv := r.seed("INV-SH-STALL")
 		a, err := r.claim(autoCharge, inv.ID)
 		if err != nil || !a.ok() {
@@ -601,15 +600,14 @@ func TestStaleHold_StalledCharger_SendsNothing(t *testing.T) {
 		}
 		snapshotA := r.get(inv.ID) // A read the invoice, then stalled
 
-		r.ageHold(inv.ID, staleSweepAge)
-		r.runClean()
-		if r.hold(inv.ID) != nil {
-			t.Fatal("setup: the sweep should clear A's stale hold (nothing at Stripe)")
-		}
+		r.ageHold(inv.ID, endedHoldAge)
 		if _, err := r.chargeAs(r.ctx, collect, inv.ID, "pm_card_1"); err != nil {
 			t.Fatalf("B's charge: %v", err)
 		}
 		bPI := r.fake.onlyPI()
+		if want := ChargeIdempotencyKey(inv.ID, inv.ChargeAttemptSeq+1, ""); bPI.key != want {
+			t.Errorf("B's key = %q, want %q (B's claim moved the counter past A's)", bPI.key, want)
+		}
 
 		_, err = r.chargeUnder(r.ctx, a, snapshotA, "pm_card_1")
 		if !errors.Is(err, ErrPaymentTransient) {
@@ -622,7 +620,7 @@ func TestStaleHold_StalledCharger_SendsNothing(t *testing.T) {
 	})
 
 	t.Run("a webhook settled the invoice during the stall", func(t *testing.T) {
-		r := newSHRig(t, "SH Stalled Settled")
+		r := newChargeRig(t, "SH Stalled Settled")
 		inv := r.seed("INV-SH-STALL-SETTLED")
 		a, err := r.claim(autoCharge, inv.ID)
 		if err != nil || !a.ok() {
@@ -644,41 +642,37 @@ func TestStaleHold_StalledCharger_SendsNothing(t *testing.T) {
 	})
 }
 
-// 9. A late release: A claims and stalls; its hold ends and the sweep clears
-// it; B claims, and B's result is lost (crash after Stripe charged). When A
-// finally releases, B's hold must survive, and the sweep later finds B's
+// A late release: A claims and stalls; its hold ends and B's claim takes
+// it; B's result is lost (crash after Stripe charged). When A finally
+// releases, B's hold must survive, and the unknown sweep later finds B's
 // payment. One PaymentIntent.
-func TestStaleHold_LateRelease_KeepsTheOtherOwnersHold(t *testing.T) {
-	r := newSHRig(t, "SH Late Release")
+func TestInterruptedCharge_LateRelease_KeepsTheOtherOwnersHold(t *testing.T) {
+	r := newChargeRig(t, "SH Late Release")
 	inv := r.seed("INV-SH-LATE")
 	a, err := r.claim(autoCharge, inv.ID)
 	if err != nil || !a.ok() {
 		t.Fatalf("A's claim: %v", err)
 	}
-	r.ageHold(inv.ID, staleSweepAge)
-	r.runClean()
-	if r.hold(inv.ID) != nil {
-		t.Fatal("setup: the sweep should clear A's stale hold")
-	}
+	r.ageHold(inv.ID, endedHoldAge)
 	bPI := r.crashAfterCharge(r.get(inv.ID), collect, "")
 
 	if err := r.release(a, inv.ID); err != nil {
 		t.Fatalf("A's release: %v", err)
 	}
 	if r.hold(inv.ID) == nil {
-		t.Fatal("A's late release erased B's hold: the only trace that B's charge may have been sent")
+		t.Fatal("A's late release erased B's live hold: void and offline payment would go through while B's charge may be confirming")
 	}
-	r.ageHold(inv.ID, staleSweepAge)
+	r.ageHold(inv.ID, endedHoldAge)
 	r.assertNoSecondCharge(inv.ID)
 	r.runClean()
 	r.assertPaidOnce(inv.ID, bPI.id)
 }
 
-// 11. Stripe will not answer: not connected for this mode, or the key
+// Stripe will not answer: not connected for this mode, or the key
 // rejected. The invoice stays unknown on its PaymentIntent, so nothing charges
 // it. Once Stripe answers, the payment it took settles the invoice. (Void and
 // offline payment are its exits meanwhile: unclear_charge_exits_*.)
-func TestStaleHold_StripeCannotAnswer(t *testing.T) {
+func TestInterruptedCharge_StripeCannotAnswer(t *testing.T) {
 	connected := func(on bool) func(f *fakeStripe, _ string) {
 		return func(f *fakeStripe, _ string) {
 			f.mu.Lock()
@@ -694,11 +688,11 @@ func TestStaleHold_StripeCannotAnswer(t *testing.T) {
 		{"key rejected", func(f *fakeStripe, c string) { f.setCustomer(c, "auth") }, func(f *fakeStripe, c string) { f.setCustomer(c, "") }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newSHRig(t, "SH Cannot Answer")
+			r := newChargeRig(t, "SH Cannot Answer")
 			inv := r.seed("INV-SH-CANNOT")
 			charged := r.crashAfterCharge(inv, autoCharge, "")
 			tc.break_(r.fake, stripeCustomerOf(inv))
-			r.ageHold(inv.ID, staleSweepAge)
+			r.ageHold(inv.ID, endedHoldAge)
 
 			_ = r.run()
 			got := r.get(inv.ID)
@@ -721,16 +715,16 @@ func TestStaleHold_StripeCannotAnswer(t *testing.T) {
 	}
 }
 
-// 12. A read that fails is a failed check, never "nothing at Stripe": the
+// A read that fails is a failed check, never "nothing at Stripe": the
 // invoice stays unknown on its PaymentIntent and the row is stamped. And
 // failing rows rotate: 25 failing plus one that resolves, at limit 20, resolve
 // within two runs.
-func TestStaleHold_ReadFails_KeptAndRotates(t *testing.T) {
-	r := newSHRig(t, "SH Page Error")
+func TestInterruptedCharge_ReadFails_StaysUnknownAndRotates(t *testing.T) {
+	r := newChargeRig(t, "SH Page Error")
 	inv := r.seed("INV-SH-PAGE")
 	charged := r.crashAfterCharge(inv, autoCharge, "")
 	r.fake.setCustomer(stripeCustomerOf(inv), "fail")
-	r.ageHold(inv.ID, staleSweepAge)
+	r.ageHold(inv.ID, endedHoldAge)
 	_ = r.run()
 	got := r.get(inv.ID)
 	if got.PaymentStatus != domain.PaymentUnknown || got.StripePaymentIntentID != charged.id {
@@ -742,7 +736,7 @@ func TestStaleHold_ReadFails_KeptAndRotates(t *testing.T) {
 	}
 	r.assertNoSecondCharge(inv.ID)
 
-	rot := newSHRig(t, "SH Rotation")
+	rot := newChargeRig(t, "SH Rotation")
 	for i := 0; i < 25; i++ {
 		failing := rot.seed(fmt.Sprintf("INV-SH-ROT-F%02d", i))
 		rot.crashAfterCharge(failing, autoCharge, "")
@@ -751,7 +745,7 @@ func TestStaleHold_ReadFails_KeptAndRotates(t *testing.T) {
 	}
 	good := rot.seed("INV-SH-ROT-GOOD")
 	rot.crashAfterCharge(good, autoCharge, "")
-	rot.ageHold(good.ID, staleSweepAge)
+	rot.ageHold(good.ID, endedHoldAge)
 	for i := 0; i < 2 && rot.get(good.ID).Status != domain.InvoicePaid; i++ {
 		_, _ = rot.rec.Run(rot.ctx, 20)
 	}
@@ -760,33 +754,13 @@ func TestStaleHold_ReadFails_KeptAndRotates(t *testing.T) {
 	}
 }
 
-// 15. A hold whose charge saved no pending attempt (here: no Stripe customer
-// on file, so no charge could be sent) sent no confirm, so the sweep clears it
-// without asking Stripe.
-func TestStaleHold_NoAttemptSaved_ClearedWithoutAStripeCall(t *testing.T) {
-	r := newSHRig(t, "SH No Stripe Customer")
-	inv := r.seedFor("INV-SH-NOCUS", false)
-	if c, err := r.claim(autoCharge, inv.ID); err != nil || !c.ok() {
-		t.Fatalf("claim: %v", err)
-	}
-	r.ageHold(inv.ID, staleSweepAge)
-	r.runClean()
-	got := r.get(inv.ID)
-	if r.hold(inv.ID) != nil || got.ChargeAttemptSeq != inv.ChargeAttemptSeq+1 {
-		t.Fatalf("after the sweep: hold %v seq %d, want cleared with seq %d", r.hold(inv.ID), got.ChargeAttemptSeq, inv.ChargeAttemptSeq+1)
-	}
-	if n := r.fake.readCount(); n != 0 {
-		t.Errorf("Stripe reads = %d, want 0: with no pending attempt there is nothing to ask", n)
-	}
-}
-
-// 16. Concurrency, on real Postgres with goroutines.
-func TestStaleHold_Concurrency(t *testing.T) {
-	t.Run("every initiator races a stale-held invoice: none charges", func(t *testing.T) {
-		r := newSHRig(t, "SH Race Claims")
+// Concurrency, on real Postgres with goroutines.
+func TestInterruptedCharge_Concurrency(t *testing.T) {
+	t.Run("every initiator races an invoice whose charge may have taken money: none charges", func(t *testing.T) {
+		r := newChargeRig(t, "SH Race Claims")
 		inv := r.seed("INV-SH-RACE-CLAIMS")
 		r.crashAfterCharge(inv, autoCharge, "")
-		r.ageHold(inv.ID, staleSweepAge)
+		r.ageHold(inv.ID, endedHoldAge)
 
 		var wg sync.WaitGroup
 		start := make(chan struct{})
@@ -805,7 +779,7 @@ func TestStaleHold_Concurrency(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				<-start
-				_, _, errs[i] = r.checkout.ClaimOpen(r.ctx, r.tenantID, inv.ID, shDue, "USD", false)
+				_, _, errs[i] = r.checkout.ClaimOpen(r.ctx, r.tenantID, inv.ID, rigDue, "USD", false)
 			}()
 		}
 		close(start)
@@ -823,22 +797,19 @@ func TestStaleHold_Concurrency(t *testing.T) {
 		}
 	})
 
-	t.Run("the sweep's clear races the claims: exactly one charge, after the clear", func(t *testing.T) {
-		r := newSHRig(t, "SH Race Clear")
-		inv := r.seed("INV-SH-RACE-CLEAR")
+	// The charge died before it sent anything, and its hold has ended. Four
+	// claims race for that hold: the row lock lets one take it, and the
+	// others find its live hold, or the invoice paid. One charge, under the
+	// key after the dead charge's.
+	t.Run("claims race for an ended hold: exactly one charge, under the next key", func(t *testing.T) {
+		r := newChargeRig(t, "SH Race Ended Hold")
+		inv := r.seed("INV-SH-RACE-ENDED")
 		r.fake.queue(fakeMode{kind: fakeCrashBeforeSend})
 		crash(func() { _, _ = r.chargeAs(r.ctx, autoCharge, inv.ID, "pm_card_1") })
-		r.ageHold(inv.ID, staleSweepAge)
+		r.ageHold(inv.ID, endedHoldAge)
 
 		var wg sync.WaitGroup
 		start := make(chan struct{})
-		var runErrs []error
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			<-start
-			_, runErrs = r.rec.Run(r.ctx, 50)
-		}()
 		for _, k := range []chargeKind{autoCharge, collect, autoCharge, collect} {
 			wg.Add(1)
 			go func() {
@@ -849,27 +820,18 @@ func TestStaleHold_Concurrency(t *testing.T) {
 		}
 		close(start)
 		wg.Wait()
-		if len(runErrs) > 0 {
-			t.Fatalf("reconciler: %v", runErrs)
-		}
-		// Whoever lost the race tries once more, as the next tick would.
-		if r.get(inv.ID).PaymentStatus != domain.PaymentSucceeded {
-			if _, err := r.chargeAs(r.ctx, autoCharge, inv.ID, "pm_card_1"); err != nil {
-				t.Fatalf("the charge after the clear: %v", err)
-			}
-		}
 		pi := r.fake.onlyPI()
 		if pi.id == "" {
 			t.Fatalf("PaymentIntents at Stripe = %d, want exactly 1", r.fake.countPIs())
 		}
 		if want := ChargeIdempotencyKey(inv.ID, inv.ChargeAttemptSeq+1, ""); pi.key != want {
-			t.Errorf("the one charge used key %q, want %q (sent only after the clear moved the counter)", pi.key, want)
+			t.Errorf("the one charge used key %q, want %q (the counter moved once, by the claim that took the hold)", pi.key, want)
 		}
 		r.assertPaidOnce(inv.ID, pi.id)
 	})
 
-	t.Run("a webhook settles the payment during the sweep's read: one paid transition", func(t *testing.T) {
-		r := newSHRig(t, "SH Race Webhook")
+	t.Run("a webhook settles the payment during the unknown sweep's read: one paid transition", func(t *testing.T) {
+		r := newChargeRig(t, "SH Race Webhook")
 		inv := r.seed("INV-SH-RACE-WEBHOOK")
 		charged := r.crashAfterCharge(inv, autoCharge, "")
 		var webhookErr error
@@ -878,7 +840,7 @@ func TestStaleHold_Concurrency(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				amt := shDue
+				amt := rigDue
 				webhookErr = r.stripe.HandleWebhook(r.ctx, r.tenantID, domain.StripeWebhookEvent{
 					StripeEventID: "evt_" + charged.id, EventType: "payment_intent.succeeded", ObjectType: "payment_intent",
 					InvoiceID: inv.ID, PaymentIntentID: charged.id, PaymentStatus: "succeeded",
@@ -887,148 +849,45 @@ func TestStaleHold_Concurrency(t *testing.T) {
 				})
 			}()
 		}
-		r.ageHold(inv.ID, staleSweepAge)
+		r.ageHold(inv.ID, endedHoldAge)
 		_ = r.run()
 		wg.Wait()
 		if webhookErr != nil {
 			t.Fatalf("webhook: %v", webhookErr)
 		}
 		r.fake.beforeRead = nil
-		if r.hold(inv.ID) != nil {
-			r.ageHold(inv.ID, staleSweepAge) // the sweep's clear lost to the webhook's stamp; the next run clears
-			r.runClean()
-		}
 		r.assertPaidOnce(inv.ID, charged.id)
 	})
-
-	t.Run("two sweeps on one invoice: one clear wins", func(t *testing.T) {
-		r := newSHRig(t, "SH Race Sweeps")
-		inv := r.seed("INV-SH-RACE-SWEEPS")
-		r.fake.queue(fakeMode{kind: fakeCrashBeforeSend})
-		crash(func() { _, _ = r.chargeAs(r.ctx, autoCharge, inv.ID, "pm_card_1") })
-		r.ageHold(inv.ID, staleSweepAge)
-		other := NewReconciler(r.fake, r.invoices, r.stripe, time.Minute)
-
-		var wg sync.WaitGroup
-		start := make(chan struct{})
-		for _, rec := range []*Reconciler{r.rec, other} {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				<-start
-				_, _ = rec.Run(r.ctx, 50)
-			}()
-		}
-		close(start)
-		wg.Wait()
-		got := r.get(inv.ID)
-		if r.hold(inv.ID) != nil || got.ChargeAttemptSeq != inv.ChargeAttemptSeq+1 {
-			t.Fatalf("after two sweeps: hold %v seq %d, want cleared once (seq %d, not moved twice)",
-				r.hold(inv.ID), got.ChargeAttemptSeq, inv.ChargeAttemptSeq+1)
-		}
-	})
 }
 
-// staleHolds seeds n invoices, each with its own Stripe customer and a stale
-// hold whose charge died after saving its pending attempt and before its
-// confirm left (so each check reads one PaymentIntent and cancels it), the
-// i-th one ages[i] old (or staleSweepAge when ages is short).
-func (r *shRig) staleHolds(prefix string, n int, ages ...time.Duration) []string {
-	r.t.Helper()
-	var ids []string
-	for i := 0; i < n; i++ {
-		inv := r.seed(fmt.Sprintf("%s-%02d", prefix, i))
-		r.fake.queue(fakeMode{kind: fakeCrashAfterCreate})
-		if !crash(func() { _, _ = r.chargeAs(r.ctx, autoCharge, inv.ID, "pm_card_1") }) {
-			r.t.Fatalf("charge %d did not reach the crash point", i)
-		}
-		age := staleSweepAge
-		if i < len(ages) {
-			age = ages[i]
-		}
-		r.ageHold(inv.ID, age)
-		ids = append(ids, inv.ID)
-	}
-	return ids
-}
-
-func (r *shRig) holdsLeft(ids []string) int {
-	r.t.Helper()
-	n := 0
-	for _, id := range ids {
-		if r.hold(id) != nil {
-			n++
-		}
-	}
-	return n
-}
-
-// 17. One run drains every stale hold, page by page, each checked once: 45
-// holds at a page of 20 are all cleared by one run. The sweep used to read
-// one page per tick, so a hold waited an extra hour for every page queued
-// ahead of it, and the refusal's "within about an hour" was not a bound.
-func TestStaleHold_OneRunDrainsEveryPage(t *testing.T) {
-	r := newSHRig(t, "SH Drain")
-	ids := r.staleHolds("INV-SH-DRAIN", 45)
-	if _, errs := r.rec.Run(r.ctx, 20); len(errs) > 0 {
-		t.Fatalf("reconciler: %v", errs)
-	}
-	if left := r.holdsLeft(ids); left != 0 {
-		t.Fatalf("%d of %d stale holds left after one run at a page of 20: the rest would wait an hour a page", left, len(ids))
-	}
-	if n := r.fake.readCount(); n != 0 {
-		t.Errorf("Stripe reads = %d, want 0: the sweep clears a hold whose charge never stamped the invoice without asking Stripe", n)
-	}
-}
-
-// 19. The charge's payment still processing on a voided invoice is followed
+// The charge's payment still processing on a voided invoice is followed
 // until it ends: the invoice stays unknown on it, the unknown sweep keeps
 // reading it, and when it succeeds (its webhook lost) the money is flagged
-// to refund. The leftover hold is cleared meanwhile: it no longer watches
-// anything.
-func TestStaleHold_ProcessingTheInvoiceDoesNotFollow_KeptUntilItEnds(t *testing.T) {
-	t.Run("on a voided invoice: followed, then flagged once it succeeds", func(t *testing.T) {
-		r := newSHRig(t, "SH Processing Voided")
-		inv := r.seed("INV-SH-PROC-VOID")
-		pi := r.crashAfterCharge(inv, autoCharge, "processing")
-		r.ageHold(inv.ID, staleSweepAge)
-		if _, err := r.invSvc.Void(r.ctx, r.tenantID, inv.ID); err != nil {
-			t.Fatalf("void of an unclear charge: %v", err)
-		}
-		r.ageUpdated(inv.ID, 5*time.Minute)
-		r.runClean()
-		if got := r.get(inv.ID); got.PaymentStatus != domain.PaymentUnknown || got.StripePaymentIntentID != pi.id || got.ProviderPaymentStatus != "processing" {
-			t.Fatalf("while it processes: %s on %q, Stripe status %q; want still unknown on %q with processing observed",
-				got.PaymentStatus, got.StripePaymentIntentID, got.ProviderPaymentStatus, pi.id)
-		}
+// to refund. The void clears the ended hold: nothing will charge a voided
+// invoice.
+func TestInterruptedCharge_ProcessingOnAVoidedInvoice_FollowedUntilItEnds(t *testing.T) {
+	r := newChargeRig(t, "SH Processing Voided")
+	inv := r.seed("INV-SH-PROC-VOID")
+	pi := r.crashAfterCharge(inv, autoCharge, "processing")
+	r.ageHold(inv.ID, endedHoldAge)
+	if _, err := r.invSvc.Void(r.ctx, r.tenantID, inv.ID); err != nil {
+		t.Fatalf("void of an unclear charge: %v", err)
+	}
+	if h := r.hold(inv.ID); h != nil {
+		t.Errorf("the void left the hold set (%v)", *h)
+	}
+	r.ageUpdated(inv.ID, 5*time.Minute)
+	r.runClean()
+	if got := r.get(inv.ID); got.PaymentStatus != domain.PaymentUnknown || got.StripePaymentIntentID != pi.id || got.ProviderPaymentStatus != "processing" {
+		t.Fatalf("while it processes: %s on %q, Stripe status %q; want still unknown on %q with processing observed",
+			got.PaymentStatus, got.StripePaymentIntentID, got.ProviderPaymentStatus, pi.id)
+	}
 
-		r.fake.setStatus(pi.id, "succeeded") // days later; its webhook is lost
-		r.exec(`UPDATE invoices SET provider_synced_at = NULL WHERE id = $1`, inv.ID)
-		r.runClean()
-		got := r.get(inv.ID)
-		if got.Status != domain.InvoiceVoided || got.PaymentAnomalyKind != domain.EventPaymentReceivedOnVoidedInvoice {
-			t.Fatalf("after it succeeded: %s, anomaly %q; want voided with %s", got.Status, got.PaymentAnomalyKind, domain.EventPaymentReceivedOnVoidedInvoice)
-		}
-		if r.hold(inv.ID) != nil {
-			t.Error("hold kept after the payment was flagged")
-		}
-	})
-
-	t.Run("the invoice's own processing payment: cleared (control)", func(t *testing.T) {
-		r := newSHRig(t, "SH Processing Own")
-		inv := r.seed("INV-SH-PROC-OWN")
-		r.fake.queueConfirm(fakeMode{kind: fakeCreate, status: "processing"})
-		if _, err := r.chargeAs(r.ctx, autoCharge, inv.ID, "pm_card_1"); err != nil {
-			t.Fatalf("charge: %v", err)
-		}
-		pi := r.fake.onlyPI()
-		if got := r.get(inv.ID); got.PaymentStatus != domain.PaymentProcessing || got.StripePaymentIntentID != pi.id {
-			t.Fatalf("setup: %s with PI %q, want processing with %q", got.PaymentStatus, got.StripePaymentIntentID, pi.id)
-		}
-		r.ageHold(inv.ID, staleSweepAge)
-		r.runClean()
-		if r.hold(inv.ID) != nil {
-			t.Error("hold kept although the invoice follows its processing payment (the processing sweep and the webhook do)")
-		}
-	})
+	r.fake.setStatus(pi.id, "succeeded") // days later; its webhook is lost
+	r.exec(`UPDATE invoices SET provider_synced_at = NULL WHERE id = $1`, inv.ID)
+	r.runClean()
+	got := r.get(inv.ID)
+	if got.Status != domain.InvoiceVoided || got.PaymentAnomalyKind != domain.EventPaymentReceivedOnVoidedInvoice {
+		t.Fatalf("after it succeeded: %s, anomaly %q; want voided with %s", got.Status, got.PaymentAnomalyKind, domain.EventPaymentReceivedOnVoidedInvoice)
+	}
 }

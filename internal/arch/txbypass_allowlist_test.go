@@ -67,7 +67,6 @@ var txBypassUsers = map[string]string{
 	"internal/invoice/postgres.go PostgresStore.ListAbandonedCustomerTopups":                 "background",
 	"internal/invoice/postgres.go PostgresStore.ListPendingTaxCommit":                        "background",
 	"internal/invoice/postgres.go PostgresStore.ListPendingTaxReversal":                      "background",
-	"internal/invoice/postgres.go PostgresStore.ListStaleChargeHolds":                        "background",
 	"internal/invoice/postgres.go PostgresStore.listInflightPayments":                        "background",
 	"internal/payment/checkout_sessions_store.go CheckoutSessionStore.ListHostedToReconcile": "background",
 	"internal/subscription/postgres.go PostgresStore.GetDueBilling":                          "background",

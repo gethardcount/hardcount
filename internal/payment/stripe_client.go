@@ -222,8 +222,8 @@ var ErrStripeCredentialsUnavailable error = &notSentError{cause: "Stripe credent
 // unchanged. It must not be or wrap a *PaymentError: the auto-charge sweep
 // and Collect both check errors.As(*PaymentError) with
 // Unknown=false before ErrPaymentTransient, and would count it as a decline.
-// So ErrStripeNotConfigured, itself a PaymentError that refunds, the
-// checkout sync and the stale-hold sweep read, is not wrapped either.
+// So ErrStripeNotConfigured is not wrapped either: it is itself a
+// PaymentError, and refunds and the checkout sync check for it.
 type StripeKeyError struct {
 	Reason  string // StripeKeyRejected or StripeKeyNotConfigured
 	Message string // Stripe's own sentence, scrubbed; empty for not_configured

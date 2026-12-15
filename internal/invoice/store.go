@@ -54,8 +54,8 @@ type Store interface {
 	// and tax ok, and returns the paid row. Anything else is refused with an
 	// error that says why (zeroDueRefusal) and writes nothing.
 	SettleZeroDue(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, error)
-	// ChargeHeldTx: the charge hold — none, live or stale (ADR-127). Caller
-	// holds the row lock on tx.
+	// ChargeHeldTx: the charge hold — live, or none when it is unset or has
+	// ended (ADR-127). Caller holds the row lock on tx.
 	ChargeHeldTx(ctx context.Context, tx *sql.Tx, id string) (domain.ChargeHoldState, error)
 	// HostedPaymentUnsettledTx reports whether the invoice has a hosted
 	// payment page that may still take the customer's money, or a hosted
@@ -69,8 +69,8 @@ type Store interface {
 	ListAbandonedCustomerTopups(ctx context.Context, madeBy time.Time, after walk.Key, limit int) ([]domain.Invoice, error)
 	// ChargeHoldStateOf reads the hold outside any lock, to word a refusal.
 	ChargeHoldStateOf(ctx context.Context, tenantID, id string) (domain.ChargeHoldState, error)
-	// ChargesHeld reports which of the invoices have a charge hold, live or
-	// stale, read outside any lock for the attention notice.
+	// ChargesHeld reports which of the invoices have a live charge hold, read
+	// outside any lock for the attention notice.
 	ChargesHeld(ctx context.Context, tenantID string, invoiceIDs []string) (map[string]bool, error)
 
 	// ClaimChargeForManualCollect / ReleaseChargeHold: the per-invoice charge

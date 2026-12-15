@@ -7,7 +7,7 @@ import "time"
 // (written on the database's clock) and the invoice's last write. It
 // shifts updated_at RELATIVELY; the author's ageUpdated sets it to now()-age,
 // which hides where updated_at was written.
-func (r *shRig) timePasses(invoiceID string, d time.Duration) {
+func (r *chargeRig) timePasses(invoiceID string, d time.Duration) {
 	r.t.Helper()
 	r.exec(`UPDATE invoices SET
 			updated_at = updated_at - make_interval(secs => $2),

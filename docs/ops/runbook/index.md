@@ -33,7 +33,7 @@ Stripe troubleshooting is out of scope.
 | `hardcount_stripe_key_unusable_total` rising, or "Stripe refused this tenant's API key" in the logs: charges paused until the key is fixed in Settings → Payments | [Health checks, alerts and logs](monitoring.md) |
 | An invoice notice reads "Customer must confirm payment" | [The customer's bank wants them to confirm a payment](customer-must-confirm-payment.md) |
 | An invoice notice reads "Below Stripe's minimum charge", or a customer's hosted page has no Pay button for a small amount | [An invoice is below Stripe's minimum charge](below-stripe-minimum.md) |
-| `hardcount_stale_charge_hold_resolutions_total{result="failed"}` rising, or an invoice that refuses **Collect payment** with "A charge on this invoice is being confirmed with Stripe" for more than two hours | [A charge's result is unclear: a charge hold that does not clear](unclear-charge.md#a-charge-hold-that-does-not-clear) |
+| **Collect payment**, void or offline payment refused with "A charge on this invoice is being confirmed with Stripe" | [A charge's result is unclear: a charge hold](unclear-charge.md#a-charge-hold) |
 | An invoice says "after a lost dispute", a `payment.dispute_opened` or `payment.dispute_closed` webhook, or Stripe emails about a dispute | [Card disputes](card-disputes.md) |
 | `hardcount_creditnote_pending_tax_reversals` above zero for a day, or "The last try failed" under a credit note | [A credit note's tax reversal keeps failing](credit-note-tax-reversal-failing.md) |
 | An invoice says "A refund of … was made in Stripe and not recorded here", a `payment.refunded_in_stripe` webhook, or a refund made in the Stripe dashboard | [A refund made in Stripe](refund-made-in-stripe.md) |
@@ -96,8 +96,7 @@ tables without account data (`leader_leases`, `leader_status`,
 - **Charge hold**: a 5-minute claim on an invoice while Hardcount charges
   it, so only one charge runs at a time.
 - **Reconciler**: the check that asks Stripe what happened to a payment
-  Hardcount has no answer for. It also clears a charge hold that a stopped
-  charge left behind. It runs with every scheduled billing run.
+  Hardcount has no answer for. It runs with every scheduled billing run.
 - **Parked**: set aside until something changes. A subscription parks after
   eight failed billing attempts ([Billing failing](billing-failing.md)).
 - **Wait ladder**: the growing waits between billing retries

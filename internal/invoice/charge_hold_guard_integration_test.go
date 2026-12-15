@@ -124,14 +124,24 @@ func TestChargeHold_RefusesVoidAndOfflinePayment(t *testing.T) {
 			}
 		})
 
-		t.Run(a.name+"/expired hold: refused", func(t *testing.T) {
-			// A hold that ended with no result saved (ADR-127, #976): the
-			// action waits for the stale-hold sweep to clear it.
+		t.Run(a.name+"/ended hold: allowed, and the hold cleared", func(t *testing.T) {
+			// A hold that ended on a pending invoice: its charge never
+			// stamped the invoice, so it can confirm nothing (ADR-127,
+			// amendment 2026-12-15). The write that closes the invoice clears
+			// the hold, so none is left on a closed invoice.
 			inv := seedClaimableInvoice(t, db, ctx, tenantID, num("EXP"))
 			claimAuto(t, store, ctx, tenantID, inv.ID)
 			expireLease(t, db, inv.ID)
 			got, err := a.run(ctx, svc, tenantID, inv.ID)
-			requireHoldRefusal(t, store, ctx, tenantID, inv.ID, got, err)
+			if err != nil {
+				t.Fatalf("an ended hold refused the action: %v", err)
+			}
+			if got.Status != a.want {
+				t.Fatalf("status %s, want %s", got.Status, a.want)
+			}
+			if holdIsSet(t, db, inv.ID) {
+				t.Error("the hold is still set on the closed invoice")
+			}
 		})
 
 		// An unknown outcome keeps its hold (the charge path releases it only

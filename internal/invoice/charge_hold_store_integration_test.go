@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"testing"
-	"time"
 
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
@@ -17,8 +16,8 @@ import (
 // releases on the request's context, and the auto-charge sweep on the tick's:
 // an operator who closed the tab during the credit apply or the charge's
 // re-check, or a shutdown, left a hold for a charge that was never sent, and
-// every charge, void and offline payment refused the invoice until the
-// stale-hold sweep asked Stripe about it, an hour or more later.
+// every charge, void and offline payment refused the invoice until the hold
+// ended.
 func TestReleaseChargeHold_CallerContextEnded_StillReleases(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -36,7 +35,7 @@ func TestReleaseChargeHold_CallerContextEnded_StillReleases(t *testing.T) {
 		t.Fatalf("release on an ended context: %v, want it to run to completion", err)
 	}
 	if holdIsSet(t, db, inv.ID) {
-		t.Fatal("hold still set after the release: the invoice waits for the stale-hold sweep though no charge was sent")
+		t.Fatal("hold still set after the release: the invoice waits for its hold to end though no charge was sent")
 	}
 }
 
@@ -120,61 +119,7 @@ func TestEndUnstampedAttempt_WriteFails_KeepsTheHold(t *testing.T) {
 	}
 }
 
-// The stale-hold sweep reads open invoices first. Only an open invoice's hold
-// refuses anyone (charges, the hosted page, void, offline payment),
-// so when a run's time budget cuts the drain, a settled invoice's leftover
-// hold must not take an open one's place, however old it is.
-func TestListStaleChargeHolds_OpenInvoicesFirst(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	ctx := postgres.WithLivemode(context.Background(), false)
-	tenantID := testutil.CreateTestTenant(t, db, "Stale Holds Open First")
-	store := invoice.NewPostgresStore(db)
-	open := seedClaimableInvoice(t, db, ctx, tenantID, "INV-STALE-OPEN")
-	paid := seedClaimableInvoice(t, db, ctx, tenantID, "INV-STALE-PAID")
-	if _, err := store.MarkPaidOffline(ctx, tenantID, paid.ID, time.Now().UTC(), nil, nil); err != nil {
-		t.Fatalf("pay: %v", err)
-	}
-	setHoldAgo(t, db, paid.ID, 3*time.Hour)
-	setHoldAgo(t, db, open.ID, 20*time.Minute)
-
-	all, err := listStaleHolds(ctx, store, 10)
-	if err != nil || len(all) != 2 {
-		t.Fatalf("setup: %d stale holds (err %v), want both", len(all), err)
-	}
-	first, err := listStaleHolds(ctx, store, 1)
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
-	if len(first) != 1 || first[0].Invoice.ID != open.ID {
-		t.Fatalf("first stale hold = %+v, want the open invoice %s ahead of the paid one's older hold", first, open.ID)
-	}
-}
-
-// The stale-hold sweep stamps a hold it could not clear, so the row rotates.
-// An 'unknown' invoice is the unknown sweep's to stamp: the column is that
-// sweep's rotation key.
-func TestMarkStaleHoldChecked_StampsAPendingInvoiceNotAnUnknownOne(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	ctx := postgres.WithLivemode(context.Background(), false)
-	tenantID := testutil.CreateTestTenant(t, db, "Stale Hold Stamp")
-	store := invoice.NewPostgresStore(db)
-	pending := seedClaimableInvoice(t, db, ctx, tenantID, "INV-STAMP-PENDING")
-	named := seedClaimableInvoice(t, db, ctx, tenantID, "INV-STAMP-NAMED")
-	execBypassStamp(t, db, `UPDATE invoices SET payment_status = 'unknown', stripe_payment_intent_id = 'pi_named' WHERE id = $1`, named.ID)
-
-	for _, id := range []string{pending.ID, named.ID} {
-		if err := store.MarkStaleHoldChecked(ctx, tenantID, id); err != nil {
-			t.Fatalf("stamp %s: %v", id, err)
-		}
-	}
-	if got, err := store.Get(ctx, tenantID, pending.ID); err != nil || got.ProviderSyncedAt == nil {
-		t.Errorf("pending invoice: provider_synced_at %v (err %v), want stamped so it rotates", got.ProviderSyncedAt, err)
-	}
-	if got, err := store.Get(ctx, tenantID, named.ID); err != nil || got.ProviderSyncedAt != nil {
-		t.Errorf("unknown invoice: provider_synced_at %v (err %v), want untouched (the unknown sweep's key)", got.ProviderSyncedAt, err)
-	}
-}
-
+// execBypassStamp runs one write past row-level security, to set up a row.
 func execBypassStamp(t *testing.T, db *postgres.DB, q string, args ...any) {
 	t.Helper()
 	tx, err := db.BeginTx(context.Background(), postgres.TxBypass, "")
