@@ -2437,9 +2437,10 @@ func chargeClaimWhere(eligibility string) string {
 		  AND ` + noLiveHostedPageSQL
 }
 
-// ClaimAutoCharge takes the per-invoice charge hold (HA hazard #1,
-// migration 0141) for the auto-charge sweep: a 5-minute claim that admits
-// exactly one collector into the charge leg per invoice. The full
+// ClaimAutoCharge takes the invoice's charge hold (migration 0141) for
+// automatic collection, the collect sweep and the collect after a finalize:
+// a 5-minute hold that lets exactly one run at a time collect the invoice,
+// from credit, by settling it at $0, or with a card charge. The full
 // eligibility predicate is re-asserted so the claim doubles as a freshness
 // gate — under READ COMMITTED the UPDATE re-evaluates against the latest
 // committed row, so an invoice settled by a webhook (or marked failed/unknown

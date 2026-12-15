@@ -22,12 +22,12 @@ import (
 // at payment_status='unknown' forever.
 //
 // That is only safe while NO charge path will claim an 'unknown' invoice. Today
-// all three predicates exclude it, but they are three separate SQL statements in
-// three separate functions: a fourth charge path, or one predicate widened to
-// `payment_status <> 'succeeded'`, silently reopens a double-charge hole with
-// nothing failing. This test is what fails instead.
+// both claims exclude it, but they are two separate predicates: a third charge
+// path, or one predicate widened to `payment_status <> 'succeeded'`, silently
+// reopens a double-charge hole with nothing failing. This test is what fails
+// instead.
 //
-// Mutation check: add 'unknown' to any one of the three predicates in
+// Mutation check: add 'unknown' to either claim's predicate in
 // internal/invoice/postgres.go and this test fails naming that path.
 func TestUnknownPaymentIsUnchargeableByEveryClaimPath(t *testing.T) {
 	db := testutil.SetupTestDB(t)
@@ -43,7 +43,7 @@ func TestUnknownPaymentIsUnchargeableByEveryClaimPath(t *testing.T) {
 	}{
 		{
 			name: "ClaimAutoCharge",
-			what: "the background auto-charge sweep",
+			what: "automatic collection (the collect sweep, and the collect after a finalize)",
 			claim: func(inv domain.Invoice) (domain.ChargeHold, error) {
 				return store.ClaimAutoCharge(ctx, tenantID, inv.ID)
 			},

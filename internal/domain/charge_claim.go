@@ -1,7 +1,8 @@
 package domain
 
-// ChargeClaimState is whether an auto-charge claim of an invoice would be
-// taken now, and if not, why not. It is the claim's own rule
+// ChargeClaimState is whether automatic collection's claim of an invoice
+// would take its charge hold now, and if not, why not. It is the claim's own
+// rule
 // (invoice.PostgresStore.ClaimAutoCharge), read rather than taken
 // (ChargeClaimStateOf), so a run that did not charge an invoice can say what
 // is left of it.

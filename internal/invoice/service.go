@@ -1006,11 +1006,11 @@ func (s *Service) ClaimChargeForManualCollect(ctx context.Context, tenantID, id 
 	return s.store.ClaimChargeForManualCollect(ctx, tenantID, id)
 }
 
-// ReleaseChargeClaim frees the hold Collect took, on paths that never sent a
-// charge (claim taken, then a gate failed, or credits settled the invoice,
-// BEFORE ChargeInvoice was called). Never call it after a charge attempt — an
-// unclear outcome must keep the hold, because the call may have reached Stripe
-// (see Store.ReleaseChargeHold).
+// ReleaseChargeClaim frees the hold Collect took, on Collect's paths that
+// sent no charge: a gate failed after the claim, or credits settled the
+// invoice, before ChargeInvoiceNow was called. Once ChargeInvoiceNow is
+// called, the charger owns the hold: it keeps it after an unclear outcome,
+// because the call may have reached Stripe (see Store.ReleaseChargeHold).
 func (s *Service) ReleaseChargeClaim(ctx context.Context, tenantID, id string, hold domain.ChargeHold) error {
 	return s.store.ReleaseChargeHold(ctx, tenantID, id, hold)
 }
