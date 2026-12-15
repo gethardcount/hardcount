@@ -156,8 +156,10 @@ func (i Invoice) UnpaidTopup() bool {
 }
 
 // VoidedBeforeIssue reports whether a voided invoice was voided as a draft:
-// it has no BillToSnapshot, which only issuing writes. Its IssuedAt and DueAt
-// are a draft's, set when it was made, so the PDF and Activity show neither.
+// it has no BillToSnapshot, which only issuing writes. Its IssuedAt and DueAt,
+// if it has them, are a draft's: an operator's draft gets both when it is
+// made, a top-up none. The PDF prints "Never issued" in place of both, and
+// Activity shows no "finalized" row.
 // An invoice issued before migration 0177 and voided later has no
 // BillToSnapshot either, and reads the same.
 func (i Invoice) VoidedBeforeIssue() bool {
@@ -284,11 +286,12 @@ const (
 	ProviderPICanceled              = "canceled"
 )
 
-// InvoiceTaxStatus tracks whether tax has been calculated for an invoice.
-// The normal case is ok: calculation succeeded, including the zero-tax
-// outcomes of none, manual, exempt and reverse-charge. Pending means the
-// calculation failed; tax_error_code says why. Finalize calculates it again
-// and is refused while it still fails.
+// InvoiceTaxStatus says whether an invoice's tax calculation failed and must
+// run again. ok is the normal case: a draft starts ok, and stays ok when
+// finalize's calculation succeeds, whatever the provider (none, manual or
+// stripe_tax), a $0 exempt or reverse-charge result included. pending means
+// the calculation failed; tax_error_code says why. Finalize calculates it
+// again and is refused while it still fails.
 //
 // Sending a wrong tax amount creates audit and compliance exposure, so the
 // invoice stays a draft and never silently falls back to an incorrect rate.
@@ -353,7 +356,7 @@ type Invoice struct {
 	TaxNextRetryAt *time.Time `json:"tax_next_retry_at,omitempty"`
 	// TaxReversedAt records when the upstream tax transaction was reversed
 	// on void (or on a write-off before ADR-111), or when there was nothing
-	// left to reverse. NULL on a voided or uncollectible stripe_tax invoice that
+	// left to reverse. NULL on a voided stripe_tax invoice that
 	// still carries a TaxTransactionID means the reversal is not confirmed
 	// yet. RetryPendingTaxReversal keys on this to re-drive a failed
 	// reversal, as the #267 commit reconciler does for commits (migration

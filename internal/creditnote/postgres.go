@@ -1001,7 +1001,7 @@ func (s *PostgresStore) SetTaxReversalPending(ctx context.Context, tenantID, id 
 // ListPendingCreditNoteTaxReversal returns issued credit notes whose POST-COMMIT
 // upstream tax reversal still needs to run, cross-tenant + scoped by livemode,
 // for RetryPendingCreditNoteTaxReversal. The CN-path counterpart to invoice #310
-// RetryPendingTaxReversal, which scans only voided/uncollectible invoices and so
+// RetryPendingTaxReversal, which scans only voided invoices and so
 // is structurally blind to a CN reversal stamped on a finalized/paid invoice.
 //
 // A note is listed when its marker is set and its invoice has a recorded tax

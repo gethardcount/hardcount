@@ -563,7 +563,7 @@ func fitsCreditable(inv domain.Invoice, subtotal, existingTotal int64) error {
 // issued and cleared when its reversal is stored): the inline attempt failed,
 // never ran because the process stopped after the issue commit, or had to
 // wait for the invoice's own tax transaction. It is the CN-path counterpart to the invoice #310
-// RetryPendingTaxReversal: #310 scans voided/uncollectible invoices and keys off
+// RetryPendingTaxReversal: #310 scans voided invoices and keys off
 // invoices.tax_reversed_at, so a CN reversal on a FINALIZED/PAID invoice (which
 // stamps credit_notes.tax_transaction_id instead) is structurally invisible to
 // it — leaving the tenant over-remitting until recovered. Cross-tenant + scoped
@@ -1582,7 +1582,7 @@ func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID, id str
 	// nothing is written. RetryPendingCreditNoteTaxReversal re-drives with
 	// the same per-CN key until the reversal is stored, which clears the
 	// marker. The ERROR is the alertable signal (as on the #310 void path).
-	// #310 itself cannot recover this — it scans voided/uncollectible invoices,
+	// #310 itself cannot recover this — it scans voided invoices,
 	// while a CN reversal lands on a finalized/paid invoice and stamps
 	// credit_notes.tax_transaction_id, structurally invisible to that sweep.
 	// A lost dispute's note reverses no tax (TakeBackForLostDisputeTx).

@@ -89,7 +89,7 @@ func TestViewInvoice_NoCreditNotesIsAnEmptyList(t *testing.T) {
 }
 
 // A failed read is a 500, on the page and on its PDF: either one without its
-// credit notes would show totals that don't add up.
+// credit notes would read as if the invoice had none.
 func TestHostedInvoice_CreditNoteReadFailureIs500(t *testing.T) {
 	for name, path := range map[string]string{"page": "", "pdf": "/pdf"} {
 		t.Run(name, func(t *testing.T) {
