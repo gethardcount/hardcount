@@ -26,8 +26,6 @@ func (f *fakeCalcStore) Record(_ context.Context, _, _ string, _ tax.Request, _ 
 	return "taxcalc_fake", nil
 }
 
-func (f *fakeCalcStore) LinkInvoice(_ context.Context, _, _, _ string) error { return nil }
-
 func (f *fakeCalcStore) LookupCalculationUsableUntil(_ context.Context, _, _, _ string) (time.Time, error) {
 	f.lookedUp = true
 	if !f.usableUntil.IsZero() {

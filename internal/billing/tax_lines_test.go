@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -98,6 +99,39 @@ func TestRecomputeTax_TotalBelowZeroRefused(t *testing.T) {
 	}
 	if got := invoices.invoices[0]; got.TotalAmountCents != 1000 || got.TaxAmountCents != 0 {
 		t.Errorf("invoice written: total=%d tax=%d, want 1000 and 0 as they were", got.TotalAmountCents, got.TaxAmountCents)
+	}
+}
+
+// A finalize writes its tax_calculations row for its invoice, both when the
+// provider answers and when the tax is deferred. The commit's expiry check
+// reads a calculated row by invoice (LookupCalculationUsableUntil).
+func TestComputeTaxForInvoice_RecordsItsInvoice(t *testing.T) {
+	for name, prov := range map[string]*stubProvider{
+		"calculated": {result: &tax.Result{Provider: "stub", Lines: []tax.ResultLine{{Ref: "line_0", NetAmountCents: 1000}}}},
+		"deferred":   {err: errors.New("stripe tax: 503 service unavailable")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			calcs := &recordingCalcs{}
+			e := &Engine{
+				settings:     &taxSettings{provider: "stripe_tax"},
+				taxProviders: stubResolver(prov),
+				taxCalcStore: calcs,
+				invoices: &mockInvoices{
+					invoices: []domain.Invoice{{
+						ID: "inv_1", TenantID: "t1", CustomerID: "cus_1", Currency: "USD",
+						Status: domain.InvoiceDraft, BillingReason: domain.BillingReasonManual,
+						SubtotalCents: 1000, TotalAmountCents: 1000, AmountDueCents: 1000,
+					}},
+					lineItems: []domain.InvoiceLineItem{{ID: "li_1", InvoiceID: "inv_1", AmountCents: 1000, Quantity: 1, TotalAmountCents: 1000}},
+				},
+			}
+			if _, err := e.ComputeTaxForInvoice(context.Background(), "t1", "inv_1"); err != nil {
+				t.Fatalf("ComputeTaxForInvoice: %v", err)
+			}
+			if !slices.Equal(calcs.invoiceIDs, []string{"inv_1"}) {
+				t.Errorf("rows written for %q, want one for inv_1", calcs.invoiceIDs)
+			}
+		})
 	}
 }
 

@@ -33,25 +33,24 @@ func TestApplyTax_ProfileReadErrorFails(t *testing.T) {
 	}
 }
 
-// guardCalcStore lets each step of the expiry guard fail.
+// guardCalcStore fails Record with recordErr and the expiry check's lookup
+// with lookupErr; otherwise the lookup reads a calculation made at createdAt.
 type guardCalcStore struct {
-	linkErr, lookupErr, recordErr error
-	createdAt                     time.Time
+	lookupErr, recordErr error
+	createdAt            time.Time
 }
 
 func (g *guardCalcStore) Record(context.Context, string, string, tax.Request, *tax.Result) (string, error) {
 	return "taxcalc_x", g.recordErr
 }
-func (g *guardCalcStore) LinkInvoice(context.Context, string, string, string) error { return g.linkErr }
 func (g *guardCalcStore) LookupCalculationUsableUntil(context.Context, string, string, string) (time.Time, error) {
 	// A calculation recorded at createdAt whose response names no expiry.
 	return g.createdAt.Add(tax.CalculationFallbackLifetime), g.lookupErr
 }
 
-// The finalize expiry guard fails closed on a read error (it returned nil, so
-// a finalize went ahead on a guard that could not tell whether the calc had
-// expired — the one failure nothing heals). "No row" and "no committing
-// provider" still pass; a genuinely expired calc keeps its stable code.
+// The commit's expiry check fails closed on a read error: it cannot tell
+// whether the calculation has expired. "No row" and "no committing provider"
+// pass; an expired calculation keeps its stable code.
 func TestCheckTaxCalculationUsable_FailsClosedOnErrors(t *testing.T) {
 	fresh := time.Now().UTC()
 	newE := func(store *guardCalcStore) *Engine {
@@ -59,13 +58,8 @@ func TestCheckTaxCalculationUsable_FailsClosedOnErrors(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	for name, store := range map[string]*guardCalcStore{
-		"link fails":   {linkErr: errBlip, createdAt: fresh},
-		"lookup fails": {lookupErr: errBlip},
-	} {
-		if err := newE(store).CheckTaxCalculationUsable(ctx, "t1", "inv_1", "taxcalc_1"); !errors.Is(err, errBlip) {
-			t.Errorf("%s: err = %v, want the read error", name, err)
-		}
+	if err := newE(&guardCalcStore{lookupErr: errBlip}).CheckTaxCalculationUsable(ctx, "t1", "inv_1", "taxcalc_1"); !errors.Is(err, errBlip) {
+		t.Errorf("lookup fails: err = %v, want the read error", err)
 	}
 	if err := newE(&guardCalcStore{lookupErr: errs.ErrNotFound}).CheckTaxCalculationUsable(ctx, "t1", "inv_1", "taxcalc_1"); err != nil {
 		t.Errorf("no audit row: err = %v, want nil", err)

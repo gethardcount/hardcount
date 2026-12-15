@@ -21,7 +21,7 @@ import (
 type CalculationRecord struct {
 	ID          string
 	TenantID    string
-	InvoiceID   string // empty for draft-time calculations without a persisted invoice
+	InvoiceID   string // empty on a top-up's row until its create links it (invoice.LinkTaxCalculationTx), and on an earlier release's row that migration 00314 could not link
 	Provider    string // none | manual | stripe_tax
 	ProviderRef string // e.g. Stripe tax_calculation id; empty for providers with no durable ref
 	Request     []byte // JSONB
@@ -35,9 +35,8 @@ type Store interface {
 	RecordCalculation(ctx context.Context, tx *sql.Tx, rec CalculationRecord) (string, error)
 }
 
-// PostgresStore writes to the tax_calculations table. All writes happen
-// inside a caller-provided transaction so persistence stays atomic with
-// the invoice write that triggered the calculation.
+// PostgresStore writes to the tax_calculations table. Record opens its own
+// transaction; RecordCalculation writes on the caller's.
 type PostgresStore struct {
 	db *postgres.DB
 }
@@ -89,9 +88,10 @@ func (s *PostgresStore) RecordCalculation(ctx context.Context, tx *sql.Tx, rec C
 }
 
 // Record opens its own tenant-scoped transaction and writes one calculation
-// row. Wired into the billing engine via SetTaxCalculationStore; the engine
-// uses this signature so tests can fake persistence without a real postgres.
-// Returns the generated calculation id.
+// row for invoiceID, or for no invoice yet when it is empty (a top-up's, which
+// does not exist until its create commits). Wired into the billing engine via
+// SetTaxCalculationStore; the engine uses this signature so tests can fake
+// persistence without a real postgres. Returns the generated calculation id.
 func (s *PostgresStore) Record(ctx context.Context, tenantID, invoiceID string, req Request, res *Result) (string, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -107,42 +107,6 @@ func (s *PostgresStore) Record(ctx context.Context, tenantID, invoiceID string, 
 		return "", fmt.Errorf("tax: commit tx: %w", err)
 	}
 	return id, nil
-}
-
-// LinkInvoice backfills invoice_id on the audit row(s) for a calculation
-// once the invoice that triggered it has been persisted. RecordCalculation
-// runs during tax application — before the invoice row exists — so it writes
-// a NULL invoice_id and the only durable link is provider_ref (the upstream
-// Stripe tax_calculation id, mirrored onto invoices.tax_calculation_id).
-// CommitTax calls this with the now-known invoice id so audit queries can
-// join on invoice_id, and so the expiry-guard lookup (which filters on
-// invoice_id) matches.
-//
-// Idempotent and additive-only: it touches rows with a NULL invoice_id,
-// never overwriting an existing link. A no-op when providerRef is empty
-// (manual / none providers have no durable ref to match on). The tx is
-// opened with TxTenant so RLS permits the update.
-func (s *PostgresStore) LinkInvoice(ctx context.Context, tenantID, invoiceID, providerRef string) error {
-	if tenantID == "" || invoiceID == "" || providerRef == "" {
-		return nil
-	}
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return fmt.Errorf("tax: begin tx: %w", err)
-	}
-	defer postgres.Rollback(tx)
-
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE tax_calculations
-		SET invoice_id = $2
-		WHERE tenant_id = $1 AND provider_ref = $3 AND invoice_id IS NULL
-	`, tenantID, invoiceID, providerRef); err != nil {
-		return fmt.Errorf("tax: link invoice to tax_calculations: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("tax: commit tx: %w", err)
-	}
-	return nil
 }
 
 // CalculationFallbackLifetime is how long a recorded calculation is taken to

@@ -51,17 +51,17 @@ func commitLine(amountCents, grantCents int64) domain.InvoiceLineItem {
 	}
 }
 
-// recordingCalcs counts the calculations written and names each row.
-type recordingCalcs struct{ records int }
+// recordingCalcs keeps the invoice each calculation row was written for, and
+// names each row.
+type recordingCalcs struct{ invoiceIDs []string }
 
-func (c *recordingCalcs) Record(context.Context, string, string, tax.Request, *tax.Result) (string, error) {
-	c.records++
+func (c *recordingCalcs) Record(_ context.Context, _, invoiceID string, _ tax.Request, _ *tax.Result) (string, error) {
+	c.invoiceIDs = append(c.invoiceIDs, invoiceID)
 	return "taxcalc_1", nil
 }
 func (*recordingCalcs) LookupCalculationUsableUntil(context.Context, string, string, string) (time.Time, error) {
 	return time.Time{}, errs.ErrNotFound
 }
-func (*recordingCalcs) LinkInvoice(context.Context, string, string, string) error { return nil }
 
 // Pay 90, get 100, on an account whose prices include tax: the provider taxes
 // the 90 paid, with the tax on top, and the credit stays 100.
@@ -140,8 +140,8 @@ func TestTaxTopup_RefusesWhenTheProviderCannotAnswer(t *testing.T) {
 			if !errors.Is(err, tc.wantKind) || errs.Code(err) != tc.wantCode || !strings.Contains(err.Error(), tc.says) {
 				t.Fatalf("err = %v (code %q), want kind %v code %q saying %q", err, errs.Code(err), tc.wantKind, tc.wantCode, tc.says)
 			}
-			if calcs.records != 0 {
-				t.Errorf("a refusal wrote %d tax_calculations rows, want 0", calcs.records)
+			if len(calcs.invoiceIDs) != 0 {
+				t.Errorf("a refusal wrote %d tax_calculations rows, want 0", len(calcs.invoiceIDs))
 			}
 		})
 	}
@@ -162,6 +162,27 @@ func TestTaxTopup_RefusesWhenItsCalculationIsNotSaved(t *testing.T) {
 	e.taxCalcStore = &failingCalcs{}
 	if _, err := e.TaxTopup(context.Background(), "t1", "cus_1", "USD", commitLine(10000, 10000)); !errors.Is(err, errs.ErrUnavailable) || errs.Code(err) != "tax_unavailable" {
 		t.Fatalf("err = %v (code %q), want 503 tax_unavailable", err, errs.Code(err))
+	}
+}
+
+// A top-up whose total with tax is below zero is refused before its
+// calculation row is written. Only a provider's tax below zero gives one, as
+// here, -2000 on a 1000 line.
+func TestTaxTopup_TotalBelowZeroRefused(t *testing.T) {
+	calcs := &recordingCalcs{}
+	e := &Engine{
+		settings: &taxSettings{provider: "stripe_tax"},
+		taxProviders: stubResolver(&stubProvider{result: &tax.Result{
+			Provider: "stub", TotalTaxCents: -2000,
+			Lines: []tax.ResultLine{{Ref: "line_0", NetAmountCents: 1000, TaxAmountCents: -2000}},
+		}}),
+		taxCalcStore: calcs,
+	}
+	if _, err := e.TaxTopup(context.Background(), "t1", "cus_1", "USD", commitLine(1000, 1000)); !errors.Is(err, errTotalBelowZero) || errs.Code(err) != "tax_unavailable" {
+		t.Fatalf("err = %v (code %q), want the total below zero refused as 503 tax_unavailable", err, errs.Code(err))
+	}
+	if len(calcs.invoiceIDs) != 0 {
+		t.Errorf("a refused answer wrote %d tax_calculations rows, want 0", len(calcs.invoiceIDs))
 	}
 }
 
