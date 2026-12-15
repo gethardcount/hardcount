@@ -1,6 +1,7 @@
 // Package pdfdoc holds what the invoice and credit note PDFs share: the page
-// they are drawn on (Doc), the formatters, and ReadParties, which picks the
-// bill-to and supplier blocks a document prints (ADR-109).
+// they are drawn on (Doc) and its blocks (header, details and bill-to, line
+// table, totals, legend, footer), the formatters, and ReadParties, which
+// picks the bill-to and supplier blocks a document prints (ADR-109).
 package pdfdoc
 
 import (

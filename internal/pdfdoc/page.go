@@ -20,20 +20,25 @@ const (
 )
 
 // The line table: where its four columns start, and its header row's height.
-var colX = [4]float64{Margin, Margin + 240, Margin + 320, Margin + 400}
+var (
+	colX         = [4]float64{Margin, Margin + 240, Margin + 320, Margin + 400}
+	tableHeaderH = 22.0
+)
 
-const tableHeaderH = 22.0
-
-// Doc is a PDF being drawn top to bottom. Y is where the next line goes, in
-// points from the top of the page. Text never runs into the band at the foot
-// of a page: Need starts a new page first, and every page after the first
-// opens with the document's "(continued)" line.
+// Doc is a PDF drawn top to bottom. Y is where the next line goes, in points
+// from the top of the page. Need and Keep start a new page before a line
+// would cross into the band at the foot that holds the page number; every
+// page after the first opens with the document's "(continued)" line.
 type Doc struct {
 	Y float64
 
-	pdf       *gopdf.GoPdf
-	pageTop   float64 // where content starts on the current page
-	measuring bool    // Keep is working out a block's height: nothing is drawn
+	pdf     *gopdf.GoPdf
+	pageTop float64 // where content starts on the current page
+	// measuring is true while Keep works out a block's height. Text,
+	// rightAlign and hLine then draw nothing, but fills, strokes and line
+	// widths set through pdf are written in both passes, as they always
+	// were: a block sets them the same way each time.
+	measuring bool
 	wrapErr   error
 	watermark string
 	continued string
@@ -134,7 +139,11 @@ func (d *Doc) newPage(withTableHeader bool) {
 // Need starts a new page when the next h points would cross the foot of
 // this one. At the top of a page it does nothing: a block taller than a
 // whole page then flows on from there.
-func (d *Doc) Need(h float64, withTableHeader bool) {
+func (d *Doc) Need(h float64) { d.need(h, false) }
+
+// need is Need, repeating the line table's header on the new page when
+// withTableHeader.
+func (d *Doc) need(h float64, withTableHeader bool) {
 	if d.measuring || d.Y+h <= bottomLimit || d.Y <= d.pageTop {
 		return
 	}
@@ -156,11 +165,12 @@ func (d *Doc) Keep(draw func()) {
 	d.measuring = false
 	h := d.Y - start
 	d.Y = start
-	d.Need(h, false)
+	d.Need(h)
 	draw()
 }
 
-// Finish numbers the pages and returns the file.
+// Finish numbers the pages and returns the file. It fails if a text could
+// not be wrapped.
 func (d *Doc) Finish() ([]byte, error) {
 	if d.wrapErr != nil {
 		return nil, fmt.Errorf("render pdf: %w", d.wrapErr)

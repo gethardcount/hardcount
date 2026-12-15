@@ -85,12 +85,12 @@ func Contact(email, phone string) string {
 // value rows.
 type Details struct {
 	Title  string      // such as "INVOICE DETAILS"
-	ValueX float64     // where the values start, right of the margin
+	ValueX float64     // where the values start, from the left margin
 	Rows   [][2]string // label, value
 }
 
-// BillTo is the right column under the header.
-type BillTo struct {
+// BillToColumn is the right column under the header.
+type BillToColumn struct {
 	Name    string
 	Address []string
 	// Lines follow the address, such as the email and tax ID, in each
@@ -105,9 +105,9 @@ type BillToLine struct {
 	Small bool
 }
 
-// DrawParties draws det on the left and b on the right, both from the
-// current Y, then moves Y below the taller column.
-func (d *Doc) DrawParties(det Details, b BillTo) {
+// DrawDetailsAndBillTo draws det on the left and b on the right, both from
+// the current Y, then moves Y below the taller column.
+func (d *Doc) DrawDetailsAndBillTo(det Details, b BillToColumn) {
 	top := d.Y
 	d.SetFont(true, 9)
 	d.SetColor(100, 100, 100)
@@ -161,7 +161,7 @@ type Row struct {
 // DrawLineTable draws the table's header and rows. The header stays with
 // the first row, and every page that carries more rows repeats it. A
 // description wraps inside its column, a gap short of Qty, and is never
-// cut (#1228).
+// cut.
 func (d *Doc) DrawLineTable(rows []Row) {
 	const (
 		rowH      = 18.0 // a row with a one-line description
@@ -171,10 +171,9 @@ func (d *Doc) DrawLineTable(rows []Row) {
 		d.SetFont(false, 9)
 		return d.wrap(r.Description, colX[1]-colX[0]-8)
 	}
-	// rowHeight is the height a row of n description lines needs on one
-	// page. A row taller than a continued page holds under its table
-	// header cannot stay on one page, so it needs only its first line's
-	// room: it starts where it is and breaks between its lines.
+	// rowHeight is the room a row of n description lines asks for before
+	// it starts. A row too tall for an empty continued page asks only for
+	// its first line's room, and breaks between its lines.
 	rowHeight := func(n int) float64 {
 		h := rowH + float64(n-1)*descLineH
 		if h > bottomLimit-(Margin+20+tableHeaderH) {
@@ -187,12 +186,12 @@ func (d *Doc) DrawLineTable(rows []Row) {
 	if len(rows) > 0 {
 		first = rowHeight(len(descLines(rows[0])))
 	}
-	d.Need(tableHeaderH+first, false)
+	d.Need(tableHeaderH + first)
 	d.tableHeader()
 
 	for _, r := range rows {
 		lines := descLines(r)
-		d.Need(rowHeight(len(lines)), true)
+		d.need(rowHeight(len(lines)), true)
 		d.SetFont(false, 9)
 		d.SetColor(40, 40, 40)
 		d.Text(colX[0], d.Y, lines[0])
@@ -200,7 +199,8 @@ func (d *Doc) DrawLineTable(rows []Row) {
 		d.rightAlign(colX[2], d.Y, colX[3]-colX[2], r.UnitPrice)
 		d.rightAlign(colX[3], d.Y, Margin+contentW-colX[3], r.Amount)
 		for _, line := range lines[1:] {
-			// Only a row taller than a page reaches the foot of one here.
+			// A new page when the next line would cross the foot: only a
+			// row taller than a page gets here.
 			if d.Y+descLineH+rowH > bottomLimit {
 				d.newPage(true)
 				d.SetFont(false, 9)
@@ -230,48 +230,64 @@ func (d *Doc) Separator() {
 	d.Y += 8
 }
 
-// TotalsLine draws one row of the totals: label from x, value right-aligned
-// to the Amount column. A label stops totalsGap short of its value and
-// wraps, so no amount runs into its label however large (#1178). Y moves
-// down h, and size+3 more for each extra label line.
-func (d *Doc) TotalsLine(x float64, label, value string, bold bool, size int, h float64, labelRGB, valueRGB [3]uint8) {
-	d.SetFont(bold, size)
+// Style is how a totals line prints: its face and size, the height of its
+// first line, and the colors of its label and value.
+type Style struct {
+	Bold         bool
+	Size         int
+	H            float64
+	Label, Value [3]uint8
+}
+
+// rowStyle is a plain totals row.
+var rowStyle = Style{Size: 10, H: 16, Label: [3]uint8{80, 80, 80}, Value: [3]uint8{40, 40, 40}}
+
+// TotalsLine draws one line of the totals: the label from x, the value
+// right-aligned to the Amount column. The label wraps 12pt short of the
+// value, so no amount runs into it. The line starts a new page first when
+// it does not fit; a label taller than a page is not broken. Y moves down
+// s.H, plus s.Size+3 for each extra label line.
+func (d *Doc) TotalsLine(x float64, label, value string, s Style) {
+	d.SetFont(s.Bold, s.Size)
 	vw, _ := d.pdf.MeasureTextWidth(value)
 	lines := d.wrap(label, totalsEnd-totalsGap-vw-x)
-	lineH := float64(size + 3)
-	h += float64(len(lines)-1) * lineH
-	d.Need(h, false)
-	d.SetFont(bold, size) // a new page sets its own font
-	d.SetColor(labelRGB[0], labelRGB[1], labelRGB[2])
+	lineH := float64(s.Size + 3)
+	h := s.H + float64(len(lines)-1)*lineH
+	d.Need(h)
+	d.SetFont(s.Bold, s.Size) // a new page sets its own font
+	d.SetColor(s.Label[0], s.Label[1], s.Label[2])
 	for i, line := range lines {
 		d.Text(x, d.Y+float64(i)*lineH, line)
 	}
-	d.SetColor(valueRGB[0], valueRGB[1], valueRGB[2])
+	d.SetColor(s.Value[0], s.Value[1], s.Value[2])
 	d.rightAlign(x, d.Y, totalsEnd-x, value)
 	d.Y += h
 }
 
-// TotalsRow is a 10pt totals line at TotalsX.
-func (d *Doc) TotalsRow(label, amount string, bold bool, labelR, labelG, labelB, valR, valG, valB uint8) {
-	d.TotalsLine(TotalsX, label, amount, bold, 10, 16, [3]uint8{labelR, labelG, labelB}, [3]uint8{valR, valG, valB})
+// TotalsRow draws a plain 10pt totals line at TotalsX.
+func (d *Doc) TotalsRow(label, amount string) {
+	d.TotalsLine(TotalsX, label, amount, rowStyle)
 }
 
-// TotalsRule draws a gray line across the totals column, just above Y.
+// TotalsRule draws a gray line across the totals column, just above Y, at
+// the line width Separator set.
 func (d *Doc) TotalsRule(gray uint8) {
 	d.pdf.SetStrokeColor(gray, gray, gray)
 	d.hLine(TotalsX, totalsEnd, d.Y-4)
 }
 
-// TotalRow draws the document's total in bold under a rule.
-func (d *Doc) TotalRow(label, amount string) {
-	d.Need(18, false)
+// DrawTotal draws the document's total in bold under a rule.
+func (d *Doc) DrawTotal(label, amount string) {
+	d.Need(18)
 	d.TotalsRule(220)
 	d.Y += 2
-	d.TotalsRow(label, amount, true, 30, 30, 30, 30, 30, 30)
+	dark := [3]uint8{30, 30, 30}
+	d.TotalsLine(TotalsX, label, amount, Style{Bold: true, Size: 10, H: 16, Label: dark, Value: dark})
 }
 
 // Legend is the tax treatment a document states: who accounts for a
-// reverse-charged tax, which lines are exempt, and why the customer is.
+// reverse-charged tax, which lines are exempt, and why the customer is
+// exempt.
 type Legend struct {
 	ReverseCharge string   // the reverse-charge sentence, or ""
 	Exemptions    []string // the lines' exemption sentences
@@ -354,13 +370,13 @@ func (d *Doc) DrawFooter(f Footer) {
 			d.Y += 6
 			for _, line := range d.wrap(block, contentW) {
 				d.Y += 11
-				d.Need(11, false)
+				d.Need(11)
 				d.Text(Margin, d.Y, line)
 			}
 		}
 
 		d.Y += 24
-		d.Need(10, false)
+		d.Need(10)
 		d.SetFont(false, 7)
 		d.SetColor(170, 170, 170)
 		generated := time.Now().UTC() // wall-clock: the footer says when the file was made, not a document date

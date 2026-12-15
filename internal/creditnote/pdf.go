@@ -158,7 +158,7 @@ func RenderPDF(
 	}
 	rows = append(rows, [2]string{"Currency", strings.ToUpper(currency)})
 
-	buyer := pdfdoc.BillTo{
+	buyer := pdfdoc.BillToColumn{
 		Name:    billTo.Name,
 		Address: pdfdoc.AddressLines(billTo.AddressLine1, billTo.AddressLine2, billTo.City, billTo.State, billTo.PostalCode, billTo.Country),
 	}
@@ -168,7 +168,7 @@ func RenderPDF(
 	if billTo.TaxID != "" {
 		buyer.Lines = append(buyer.Lines, pdfdoc.BillToLine{Text: "Tax ID: " + billTo.TaxID, Small: true})
 	}
-	d.DrawParties(pdfdoc.Details{Title: "CREDIT NOTE DETAILS", ValueX: 100, Rows: rows}, buyer)
+	d.DrawDetailsAndBillTo(pdfdoc.Details{Title: "CREDIT NOTE DETAILS", ValueX: 100, Rows: rows}, buyer)
 
 	// ── Reason block ──
 	// Credit notes carry a mandatory reason on every jurisdiction's compliance
@@ -177,14 +177,14 @@ func RenderPDF(
 	// auditor both see it without scrolling. The reason has no length limit,
 	// so a long one breaks across pages line by line.
 	if strings.TrimSpace(cn.Reason) != "" {
-		d.Need(14+14, false)
+		d.Need(14 + 14)
 		d.SetFont(true, 9)
 		d.SetColor(100, 100, 100)
 		d.Text(pdfdoc.Margin, d.Y, "REASON FOR CREDIT")
 		d.Y += 14
 		reasonLines := wrapText(cn.Reason, 90)
 		for _, line := range reasonLines {
-			d.Need(14, false)
+			d.Need(14)
 			d.SetFont(false, 10)
 			d.SetColor(40, 40, 40)
 			d.Text(pdfdoc.Margin, d.Y, line)
@@ -206,23 +206,16 @@ func RenderPDF(
 	d.DrawLineTable(tableRows)
 
 	// ── Totals ──
-	// Line amounts above are GROSS (tax-inclusive — ADR-048 anchors the
-	// reversal on the gross the customer paid), so they sum to Credit Total,
-	// not to this net figure. "Subtotal" implied sum-of-lines and made the
-	// document look like it didn't add up ($110.00 line vs $100.00
-	// "Subtotal"); label the net row for what it is instead — and only
-	// render it when there IS tax to exclude (or a reverse-charge row to
-	// explain). On a zero-tax CN net == gross, and printing the same figure
-	// twice ("Total excluding tax" then "Credit Total") reads as a bug.
-	//
 	// Everything below the table (totals, settlement, legend, footer) goes
-	// on one page. A block taller than a page, with a very long tax name or
-	// support link, continues on the next.
+	// on one page, or continues on the next when taller than a page.
 	d.Keep(func() {
 		d.Separator()
 
+		// The net row prints only when there is tax or a reverse charge.
+		// The lines are gross (ADR-048) and add up to Credit Total, so on a
+		// note with no tax this row would repeat it.
 		if cn.TaxAmountCents > 0 || orig.ReverseCharge {
-			d.TotalsRow("Total excluding tax", pdfdoc.FormatCents(symbol, cn.SubtotalCents), false, 80, 80, 80, 40, 40, 40)
+			d.TotalsRow("Total excluding tax", pdfdoc.FormatCents(symbol, cn.SubtotalCents))
 		}
 
 		if cn.TaxAmountCents > 0 {
@@ -236,14 +229,14 @@ func RenderPDF(
 			if orig.TaxCountry != "" {
 				taxLabel = fmt.Sprintf("%s [%s]", taxLabel, orig.TaxCountry)
 			}
-			d.TotalsRow(taxLabel, pdfdoc.FormatCents(symbol, cn.TaxAmountCents), false, 80, 80, 80, 40, 40, 40)
+			d.TotalsRow(taxLabel, pdfdoc.FormatCents(symbol, cn.TaxAmountCents))
 		} else if orig.ReverseCharge {
 			// Even with zero-amount tax, surface the reverse-charge row so
 			// the CN reads as a deliberate treatment, not a bug.
-			d.TotalsRow("Tax (reverse charge)", pdfdoc.FormatCents(symbol, 0), false, 80, 80, 80, 120, 120, 120)
+			d.TotalsLine(pdfdoc.TotalsX, "Tax (reverse charge)", pdfdoc.FormatCents(symbol, 0), pdfdoc.Style{Size: 10, H: 16, Label: [3]uint8{80, 80, 80}, Value: [3]uint8{120, 120, 120}})
 		}
 
-		d.TotalRow("Credit Total", pdfdoc.FormatCents(symbol, cn.TotalCents))
+		d.DrawTotal("Credit Total", pdfdoc.FormatCents(symbol, cn.TotalCents))
 
 		// ── Refund destination ──
 		// Tells the reader where the money went. Three cases map to the three
@@ -254,7 +247,7 @@ func RenderPDF(
 		//   - credit_amount > 0:  Added to the customer's prepaid balance
 		//   - both zero:          Applied to an unpaid invoice's amount_due
 		settlement := settlementLines(cn, symbol)
-		d.Need(8+14+12*float64(len(settlement)), false)
+		d.Need(8 + 14 + 12*float64(len(settlement)))
 		d.Y += 8
 		d.SetFont(true, 9)
 		d.SetColor(100, 100, 100)

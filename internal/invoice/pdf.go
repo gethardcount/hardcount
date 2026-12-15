@@ -317,7 +317,7 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 	}
 	rows = append(rows, [2]string{"Currency", strings.ToUpper(inv.Currency)})
 
-	buyer := pdfdoc.BillTo{
+	buyer := pdfdoc.BillToColumn{
 		Name:    billTo.Name,
 		Address: pdfdoc.AddressLines(billTo.AddressLine1, billTo.AddressLine2, billTo.City, billTo.State, billTo.PostalCode, billTo.Country),
 	}
@@ -329,7 +329,7 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 	if billTo.Email != "" {
 		buyer.Lines = append(buyer.Lines, pdfdoc.BillToLine{Text: billTo.Email, Small: true})
 	}
-	d.DrawParties(pdfdoc.Details{Title: "INVOICE DETAILS", ValueX: 70, Rows: rows}, buyer)
+	d.DrawDetailsAndBillTo(pdfdoc.Details{Title: "INVOICE DETAILS", ValueX: 70, Rows: rows}, buyer)
 
 	// ── Line items table ──
 	tableRows := make([]pdfdoc.Row, len(lineItems))
@@ -355,6 +355,7 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 	// ── Totals ──
 	green := [3]uint8{0, 128, 80}
 	dark := [3]uint8{30, 30, 30}
+	amountDue := pdfdoc.Style{Bold: true, Size: 12, H: 20, Label: dark, Value: dark}
 
 	// Credit notes split by when they apply. A CN is "post-payment" if any
 	// of the three channels is populated — refund-to-PM, credit-balance,
@@ -379,10 +380,10 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 	d.Keep(func() {
 		d.Separator()
 
-		d.TotalsRow("Subtotal", formatCents(inv.SubtotalCents), false, 80, 80, 80, 40, 40, 40)
+		d.TotalsRow("Subtotal", formatCents(inv.SubtotalCents))
 
 		if inv.DiscountCents > 0 {
-			d.TotalsRow("Discount", "-"+formatCents(inv.DiscountCents), false, 80, 80, 80, 40, 40, 40)
+			d.TotalsRow("Discount", "-"+formatCents(inv.DiscountCents))
 		}
 
 		if inv.TaxAmountCents > 0 {
@@ -396,7 +397,7 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 			if inv.TaxCountry != "" {
 				taxLabel = fmt.Sprintf("%s [%s]", taxLabel, inv.TaxCountry)
 			}
-			d.TotalsRow(taxLabel, formatCents(inv.TaxAmountCents), false, 80, 80, 80, 40, 40, 40)
+			d.TotalsRow(taxLabel, formatCents(inv.TaxAmountCents))
 
 			// Per-jurisdiction breakdown. Rendered indented under the aggregate
 			// Tax row when lines span multiple jurisdictions (EU cross-state,
@@ -406,22 +407,17 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 			if len(jurisdictionAgg) > 1 {
 				gray := [3]uint8{120, 120, 120}
 				for _, row := range jurisdictionAgg {
-					d.TotalsLine(pdfdoc.TotalsX+12, row.label, formatCents(row.amount), false, 8, 12, gray, gray)
+					d.TotalsLine(pdfdoc.TotalsX+12, row.label, formatCents(row.amount), pdfdoc.Style{Size: 8, H: 12, Label: gray, Value: gray})
 				}
 				d.Y += 4
 			}
-
-			// The buyer's tax ID is printed once, in the bill-to block (see
-			// buyerTaxID). It used to be drawn here as well, 4pt below the tax
-			// row's baseline at the same left edge, which put it on top of the
-			// tax label (#164).
 		} else if inv.TaxReverseCharge {
 			// Even with zero-amount tax, surface the reverse-charge row so the
 			// invoice reads as a deliberate tax treatment rather than a bug.
-			d.TotalsRow("Tax (reverse charge)", formatCents(0), false, 80, 80, 80, 120, 120, 120)
+			d.TotalsLine(pdfdoc.TotalsX, "Tax (reverse charge)", formatCents(0), pdfdoc.Style{Size: 10, H: 16, Label: [3]uint8{80, 80, 80}, Value: [3]uint8{120, 120, 120}})
 		}
 
-		d.TotalRow("Total", formatCents(inv.TotalAmountCents))
+		d.DrawTotal("Total", formatCents(inv.TotalAmountCents))
 
 		// Credit notes (pre-payment).
 		for _, cn := range prePaymentCNs {
@@ -433,27 +429,27 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 				}
 				label += " - " + string(r)
 			}
-			d.TotalsLine(pdfdoc.TotalsX, label, "-"+formatCents(cn.Amount), false, 8, 16, green, green)
+			d.TotalsLine(pdfdoc.TotalsX, label, "-"+formatCents(cn.Amount), pdfdoc.Style{Size: 8, H: 16, Label: green, Value: green})
 		}
 
 		if inv.Status == domain.InvoiceVoided {
-			d.Need(24, false)
+			d.Need(24)
 			d.TotalsRule(200)
 			d.Y += 4
-			d.TotalsLine(pdfdoc.TotalsX, "Amount Due", formatCents(0), true, 12, 20, dark, dark)
+			d.TotalsLine(pdfdoc.TotalsX, "Amount Due", formatCents(0), amountDue)
 		} else {
 			if inv.CreditsAppliedCents > 0 {
-				d.TotalsLine(pdfdoc.TotalsX, "Prepaid credits", "-"+formatCents(inv.CreditsAppliedCents), false, 9, 16, green, green)
+				d.TotalsLine(pdfdoc.TotalsX, "Prepaid credits", "-"+formatCents(inv.CreditsAppliedCents), pdfdoc.Style{Size: 9, H: 16, Label: green, Value: green})
 			}
 
 			if inv.AmountPaidCents > 0 {
-				d.TotalsRow("Amount Paid", "-"+formatCents(inv.AmountPaidCents), false, 80, 80, 80, 40, 40, 40)
+				d.TotalsRow("Amount Paid", "-"+formatCents(inv.AmountPaidCents))
 			}
 
-			d.Need(24, false)
+			d.Need(24)
 			d.TotalsRule(200)
 			d.Y += 4
-			d.TotalsLine(pdfdoc.TotalsX, "Amount Due", formatCents(inv.AmountDueCents), true, 12, 20, dark, dark)
+			d.TotalsLine(pdfdoc.TotalsX, "Amount Due", formatCents(inv.AmountDueCents), amountDue)
 		}
 
 		if inv.Status != domain.InvoiceVoided {
@@ -492,7 +488,7 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 						reason = string([]rune(reason)[:37]) + "..."
 					}
 					gray := [3]uint8{120, 120, 120}
-					d.TotalsLine(pdfdoc.Margin, fmt.Sprintf("%s - %s", cn.Number, reason), formatCents(cn.Amount), false, 8, 11, gray, gray)
+					d.TotalsLine(pdfdoc.Margin, fmt.Sprintf("%s - %s", cn.Number, reason), formatCents(cn.Amount), pdfdoc.Style{Size: 8, H: 11, Label: gray, Value: gray})
 					// Channel breakdown line — smaller, indented, matches
 					// dashboard layout.
 					d.SetFont(false, 7)
@@ -564,8 +560,8 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 
 // watermarkFor is the large background word a document carries: VOID on a
 // voided invoice, DRAFT on one not yet issued, none otherwise. A draft is
-// a preview the customer does not owe on; without the mark a downloaded
-// draft read as an issued invoice.
+// a preview the customer does not owe on: the mark keeps a downloaded one
+// from reading as an issued invoice.
 func watermarkFor(status domain.InvoiceStatus) string {
 	switch status {
 	case domain.InvoiceVoided:
