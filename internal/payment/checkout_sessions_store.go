@@ -93,7 +93,7 @@ func (s *CheckoutSessionStore) ClaimOpenAudited(ctx context.Context, tenantID, i
 	var charging bool
 	err = tx.QueryRowContext(ctx, `
 		SELECT `+domain.OpenForPaymentSQL("invoices")+`, `+domain.TopupPayableSQL("invoices", "$2")+`,
-		       payment_status, amount_due_cents, auto_charge_claimed_until IS NOT NULL
+		       payment_status, amount_due_cents, COALESCE(auto_charge_claimed_until > now(), false)
 		FROM invoices WHERE id = $1 FOR SHARE
 	`, invoiceID, clock.Now(ctx)).Scan(&openForPayment, &topupPayable, &paymentStatus, &amountDue, &charging)
 	if err != nil {

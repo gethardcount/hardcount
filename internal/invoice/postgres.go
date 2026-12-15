@@ -4040,6 +4040,14 @@ func (s *PostgresStore) StampPendingConfirm(ctx context.Context, tenantID string
 	}
 	defer postgres.Rollback(tx)
 
+	// Lock the row before the UPDATE reads the clock. A hosted page's claim
+	// (ClaimOpen) holds a share lock while it reads whether the hold has
+	// ended. Waiting here first means that claim has committed before
+	// clock_timestamp() is read: if it saw the hold ended, the stamp sees it
+	// ended too and refuses.
+	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM invoices WHERE id = $1 FOR NO KEY UPDATE`, a.InvoiceID); err != nil {
+		return domain.Invoice{}, false, fmt.Errorf("stamp pending confirm: lock the invoice: %w", err)
+	}
 	var inv domain.Invoice
 	err = tx.QueryRowContext(ctx, `
 		UPDATE invoices SET payment_status = 'unknown', stripe_payment_intent_id = $2,
