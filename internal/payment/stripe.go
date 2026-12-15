@@ -883,10 +883,11 @@ func (s *Stripe) beforeConfirmError(ctx context.Context, tenantID string, inv do
 		// Collect answers 503.
 		//
 		// Unreadable credentials or a 429 release the hold and keep the
-		// counter, so the next charge sends the same idempotency key. A 429
-		// can answer stripe-go's resend of a create Stripe is still running;
-		// the same key then hands the next charge that PaymentIntent, not a
-		// second one.
+		// counter (charge_attempt_seq, which the idempotency key is built
+		// from), so the next charge sends the same idempotency key. A 429
+		// can answer a create that stripe-go resent while Stripe was still
+		// running the first send. The same key then hands the next charge
+		// that PaymentIntent, not a second one.
 		if errors.Is(err, ErrPaymentTransient) {
 			s.releaseUnsentHold(ctx, tenantID, inv.ID, hold, "nothing confirmed")
 			slog.InfoContext(ctx, "charge stopped before its confirm; nothing was charged", "invoice_id", inv.ID, "error", err)

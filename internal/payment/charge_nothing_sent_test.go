@@ -207,13 +207,14 @@ func TestChargeInvoice_NothingSent_ReleasesTheHold(t *testing.T) {
 
 // A charge that stopped after its create and before its confirm returns an
 // error that matches domain.ErrChargeNotConfirmed, which Collect answers 503:
-// no confirm was sent. Two causes are rows here: an unclear answer to the
-// create, and a PaymentIntent that could not be recorded on the invoice. (A
-// 429 on the create is checked in TestChargeInvoice_NothingSent_ReleasesTheHold.)
-// The error also matches ErrPaymentTransient, which makes the automatic
-// charge skip the invoice until its next run. A refused key does not match
-// domain.ErrChargeNotConfirmed: a person has to fix the key first, so Collect
-// answers 502.
+// no confirm was sent. The first two rows are such stops: an unclear answer
+// to the create, and a PaymentIntent that could not be recorded (stamped) on
+// the invoice. (A 429 on the create is checked in
+// TestChargeInvoice_NothingSent_ReleasesTheHold.) Their error also matches
+// ErrPaymentTransient, which makes the billing run's automatic charge skip
+// the invoice until its next run. The third row, a refused key, must not
+// match domain.ErrChargeNotConfirmed: a person has to fix the key before a
+// resend can work, and Collect keeps the key error's 502.
 //
 // Mutation: return beforeConfirmError's errors without
 // domain.ErrChargeNotConfirmed → the first two rows fail.

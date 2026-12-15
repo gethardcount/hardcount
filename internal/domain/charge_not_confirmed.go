@@ -10,13 +10,15 @@ import "errors"
 //   - the invoice had changed since the charge took its hold;
 //   - reading the hold or the invoice failed;
 //   - the circuit breaker was open;
-//   - the Stripe credentials could not be read;
+//   - the tenant's Stripe credentials could not be read from the database;
 //   - Stripe answered the request that creates the payment with a 429;
 //   - Stripe's answer to that request did not say whether it made the
 //     payment: a 5xx, a 409, a timeout or a network error, for example;
-//   - the payment could not be recorded on the invoice before its confirm.
+//   - the PaymentIntent could not be recorded (stamped) on the invoice before
+//     its confirm.
 //
 // The create may have reached Stripe, but no confirm did, so no card can have
-// been charged. Collect answers 503, which is not stored under the request's
-// Idempotency-Key, so the client may send the same request with the same key.
+// been charged. Collect payment (POST /v1/invoices/{id}/collect) answers 503.
+// A 503 is not stored under the request's Idempotency-Key, so the client may
+// send the same request with the same key.
 var ErrChargeNotConfirmed = errors.New("the charge stopped before it asked Stripe to take money: no confirm was sent, so no card can have been charged")
