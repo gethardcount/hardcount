@@ -155,8 +155,8 @@ func TestClassifyInvoiceAttention_ProviderNotConfigured_StripeConnectedSwapsCopy
 		if att == nil {
 			t.Fatalf("expected attention, got nil")
 		}
-		if !strings.Contains(att.Message, "Stripe isn't connected") || !strings.Contains(att.Message, "or choose another tax provider in Settings") {
-			t.Errorf("message %q must say Stripe isn't connected, and that another tax provider is the other way", att.Message)
+		if !strings.Contains(att.Message, "Stripe isn't connected") || !strings.Contains(att.Message, "or choose another tax provider in Settings, which changes both live and test") {
+			t.Errorf("message %q must say Stripe isn't connected, and that another tax provider, for both modes, is the other way", att.Message)
 		}
 		if len(att.Actions) == 0 || att.Actions[0].Code != domain.AttentionActionConnectTaxProvider {
 			t.Errorf("expected primary action = connect_tax_provider, got: %+v", att.Actions)

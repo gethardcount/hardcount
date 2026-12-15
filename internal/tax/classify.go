@@ -47,7 +47,8 @@ const (
 	// exist for the active mode. Distinct from ErrCodeProviderAuth —
 	// here there's nothing to rotate, the connection has never been
 	// made. Operator remediation is "connect Stripe for this mode (test
-	// or live), or choose another tax provider." Common surface point
+	// or live), or choose another tax provider", which is one setting for
+	// both modes. Common surface point
 	// for tenants who turned on Stripe Tax in test mode without
 	// connecting their Stripe test keys first.
 	ErrCodeProviderNotConfigured ErrorCode = "provider_not_configured"

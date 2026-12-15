@@ -60,7 +60,7 @@ This happens only with Stripe Tax. A top-up is then not created, and the create 
 | The customer's address or tax ID is missing or invalid | Fix the customer's billing profile, then click **Finalize** |
 | The tax provider couldn't be reached | Check [status.stripe.com](https://status.stripe.com), then click **Finalize** once it is back |
 | The tax provider rejected the API key | Update the Stripe keys under **Settings → Payments**, then click **Finalize** |
-| Stripe isn't connected in this mode | Connect Stripe for this mode (test or live), or choose another tax provider under **Settings → Tax**, which changes both modes; then click **Finalize** |
+| Stripe isn't connected in this mode | Connect Stripe for this mode (test or live), or choose another tax provider under **Settings → Tax**, which changes both live and test; then click **Finalize** |
 | The tax provider can't calculate tax for this customer's region | Add a tax registration for that region in Stripe, then click **Finalize** |
 | Tax calculation failed for an unknown reason | Click **Finalize** again. If it keeps failing, check the server log. |
 
