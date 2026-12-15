@@ -27,7 +27,7 @@ func TestChargeClaimSQL_WhereIsThePredicateAlone(t *testing.T) {
 
 // The claim and the read are one list: the WHERE has every condition, and the
 // read has a branch for each, in order, with its answer.
-func TestAutoChargeClaim_ClaimAndReadAreOneList(t *testing.T) {
+func TestAutoCollectClaim_ClaimAndReadAreOneList(t *testing.T) {
 	where, state := autoCollectClaim.where(), autoCollectClaim.state()
 	at := 0
 	for _, c := range autoCollectClaim {

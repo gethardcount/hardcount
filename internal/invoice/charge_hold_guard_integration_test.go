@@ -131,7 +131,7 @@ func TestChargeHold_RefusesVoidAndOfflinePayment(t *testing.T) {
 			// the hold, so none is left on a closed invoice.
 			inv := seedClaimableInvoice(t, db, ctx, tenantID, num("EXP"))
 			claimAuto(t, store, ctx, tenantID, inv.ID)
-			expireLease(t, db, inv.ID)
+			endHold(t, db, inv.ID)
 			got, err := a.run(ctx, svc, tenantID, inv.ID)
 			if err != nil {
 				t.Fatalf("an ended hold refused the action: %v", err)

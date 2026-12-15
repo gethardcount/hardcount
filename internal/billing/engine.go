@@ -346,7 +346,7 @@ type InvoiceWriter interface {
 	ReleaseChargeHold(ctx context.Context, tenantID, id string, hold domain.ChargeHold) error
 	// ChargeClaimStateOf says whether ClaimAutoCollect would take the invoice
 	// now, and if not, why not, from ClaimAutoCollect's predicate. When a run
-	// sent no charge, chargeNotMadeFor uses it to say whether the charge is
+	// sent no charge, notCollectedFor uses it to say whether the charge is
 	// still owed and why. Nothing gates on it.
 	ChargeClaimStateOf(ctx context.Context, tenantID, id string) (domain.ChargeClaimState, error)
 	ListAutoChargePending(ctx context.Context, after walk.Key, limit int) ([]domain.Invoice, error)
@@ -1590,11 +1590,11 @@ func (e *Engine) writeFinalOnCancel(ctx context.Context, tx *sql.Tx, sub domain.
 // Invoices that stay queued on purpose (a card-less invoice waits for a card)
 // do not hold back the ones behind them: the sweep reads the whole queue.
 func (e *Engine) CollectQueuedInvoices(ctx context.Context, pageSize int, onPage func()) (int, []error) {
-	return e.retryPendingCharges(ctx, pageSize, onPage, rowBudget)
+	return e.collectQueuedInvoices(ctx, pageSize, onPage, rowBudget)
 }
 
-// retryPendingCharges is CollectQueuedInvoices with each invoice limited to limit.
-func (e *Engine) retryPendingCharges(ctx context.Context, pageSize int, onPage func(), limit time.Duration) (int, []error) {
+// collectQueuedInvoices is CollectQueuedInvoices with each invoice limited to limit.
+func (e *Engine) collectQueuedInvoices(ctx context.Context, pageSize int, onPage func(), limit time.Duration) (int, []error) {
 	live, err := postgres.Livemode(ctx)
 	if err != nil {
 		return 0, []error{err}
@@ -1743,8 +1743,8 @@ func (e *Engine) collectOne(ctx context.Context, inv domain.Invoice, at *time.Ti
 	}
 	if !hold.Held() {
 		// Refused: another charge attempt has not finished, the customer is
-		// paying on the hosted page, or nothing is left to charge. chargeNotMadeFor asks the store which.
-		return false, e.chargeNotMadeFor(ctx, inv, "another run was collecting it just then", errChargeClaimRefused)
+		// paying on the hosted page, or nothing is left to charge. notCollectedFor asks the store which.
+		return false, e.notCollectedFor(ctx, inv, "another run was collecting it just then", errChargeClaimRefused)
 	}
 	// release frees this run's charge hold, matched by the value its claim
 	// wrote (hold). Every path from here on that sends no charge calls it; a
@@ -1792,7 +1792,7 @@ func (e *Engine) collectOne(ctx context.Context, inv domain.Invoice, at *time.Ti
 //   - money still due: the customer is emailed the invoice once, and it
 //     stays queued, so a later visit applies the credit of their next
 //     purchase;
-//   - the credit apply failed: chargeNotMadeFor, which leaves the invoice for
+//   - the credit apply failed: notCollectedFor, which leaves the invoice for
 //     the next run while it can still be collected;
 //   - any other error, a refused settle included: returned, so the run
 //     counts it.
@@ -1816,7 +1816,7 @@ func (e *Engine) collectFromCredit(ctx context.Context, inv domain.Invoice, rele
 		slog.InfoContext(ctx, "auto-charge: not collected, another writer paid the invoice first", "invoice_id", inv.ID)
 		return false, nil
 	case errors.Is(err, domain.ErrCreditNotApplied):
-		return false, e.chargeNotMadeFor(ctx, inv, "the customer's credit could not be applied", err)
+		return false, e.notCollectedFor(ctx, inv, "the customer's credit could not be applied", err)
 	case err != nil:
 		return false, fmt.Errorf("collect invoice %s from credit: %w", inv.ID, err)
 	case collected.Status == domain.InvoicePaid:
@@ -1897,7 +1897,7 @@ func (e *Engine) collectInMoney(ctx context.Context, inv domain.Invoice, hold do
 	// would be charged and the invoice unknown until its webhook.
 	if end, ok := ctx.Deadline(); ok && time.Until(end) < chargeLimit+settleRoom {
 		release()
-		return false, e.chargeNotMadeFor(ctx, inv, "too little time was left to charge it and save the result", errRunEnding)
+		return false, e.notCollectedFor(ctx, inv, "too little time was left to charge it and save the result", errRunEnding)
 	}
 	return e.chargeCard(ctx, inv, hold, stripeCusID, stripePMID)
 }
@@ -1972,9 +1972,9 @@ func (e *Engine) chargeCard(ctx context.Context, inv domain.Invoice, hold domain
 		// a refused Stripe key, an unclear answer before the confirm): no
 		// payment was confirmed and nothing counts as a decline. Whether a
 		// later run can claim the invoice depends on what the charger did
-		// with its hold, so chargeNotMadeFor reads the invoice as stored.
+		// with its hold, so notCollectedFor reads the invoice as stored.
 		if errors.Is(err, payment.ErrPaymentTransient) {
-			return false, e.chargeNotMadeFor(ctx, inv, "Stripe could not take the charge just then", err)
+			return false, e.notCollectedFor(ctx, inv, "Stripe could not take the charge just then", err)
 		}
 		// Everything else (Unknown PaymentError or non-Stripe
 		// error) escalates, so the sweep counts it.

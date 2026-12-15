@@ -82,7 +82,7 @@ func (e *Engine) CollectInvoice(ctx context.Context, tenantID, invoiceID string,
 // left it 'unknown'. Saying it for those sent the reader to a sweep that would never touch the invoice
 // (min-charge check 2026-10-22, finding 4.2).
 func collectFailureNext(err error) string {
-	var notMade *chargeNotMade
+	var notMade *notCollected
 	var pe *payment.PaymentError
 	var unsaved *payment.ChargedNotSavedError
 	switch {

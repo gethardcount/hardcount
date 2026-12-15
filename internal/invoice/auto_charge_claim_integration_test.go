@@ -243,7 +243,7 @@ func TestClaimAutoCollect_HoldEndAndRelease(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		expireLease(t, db, inv.ID)
+		endHold(t, db, inv.ID)
 		if h, err := c.claim(ctx, tenantID, inv.ID); err != nil || !h.Held() {
 			t.Fatalf("%s claim on an ended hold: held=%v err=%v, want taken", c.name, h.Held(), err)
 		}
@@ -257,7 +257,7 @@ func TestClaimAutoCollect_HoldEndAndRelease(t *testing.T) {
 	}
 }
 
-func expireLease(t *testing.T, db *postgres.DB, invoiceID string) {
+func endHold(t *testing.T, db *postgres.DB, invoiceID string) {
 	t.Helper()
 	tx, err := db.BeginTx(context.Background(), postgres.TxBypass, "")
 	if err != nil {

@@ -15,7 +15,7 @@ import (
 // customer emailed the invoice once across two sweeps. Mutations: drop the
 // PaidFromCreditOnly branch (the card is charged); decide the email before
 // the credit (the settled invoice is emailed).
-func TestRetrySweep_UsageInvoice_PaidFromCreditOnly(t *testing.T) {
+func TestCollectQueuedInvoices_UsageInvoice_PaidFromCreditOnly(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		credit int64

@@ -85,10 +85,10 @@ func retryHarness(t *testing.T, applier *fakeCreditApplier) (*mockInvoices, *rec
 	return inv, charger, engine
 }
 
-// TestRetrySweep_FullyCreditCovered_MarksPaidWithoutCharge: when credits cover
+// TestCollectQueuedInvoices_FullyCreditCovered_MarksPaidWithoutCharge: when credits cover
 // a usage invoice's whole amount due, it settles from the balance — paid,
 // flag cleared, no card charge at all.
-func TestRetrySweep_FullyCreditCovered_MarksPaidWithoutCharge(t *testing.T) {
+func TestCollectQueuedInvoices_FullyCreditCovered_MarksPaidWithoutCharge(t *testing.T) {
 	applier := &fakeCreditApplier{applyCents: 1000}
 	inv, charger, engine := retryHarness(t, applier)
 	inv.invoices[0].BillingReason = domain.BillingReasonSubscriptionCycle
@@ -112,10 +112,10 @@ func TestRetrySweep_FullyCreditCovered_MarksPaidWithoutCharge(t *testing.T) {
 	}
 }
 
-// TestRetrySweep_CreditApplyFailure_LeavesItQueued: a failed credit
+// TestCollectQueuedInvoices_CreditApplyFailure_LeavesItQueued: a failed credit
 // application on a usage invoice leaves the flag set for the next tick, and
 // is a skip, not an error.
-func TestRetrySweep_CreditApplyFailure_LeavesItQueued(t *testing.T) {
+func TestCollectQueuedInvoices_CreditApplyFailure_LeavesItQueued(t *testing.T) {
 	applier := &fakeCreditApplier{err: errors.New("db blip")}
 	inv, charger, engine := retryHarness(t, applier)
 	inv.invoices[0].BillingReason = domain.BillingReasonSubscriptionCycle
@@ -137,9 +137,9 @@ func TestRetrySweep_CreditApplyFailure_LeavesItQueued(t *testing.T) {
 	}
 }
 
-// TestRetrySweep_NoCreditsWired_ChargesAsBefore: nil credit applier (narrow
+// TestCollectQueuedInvoices_NoCreditsWired_ChargesAsBefore: nil credit applier (narrow
 // test setups) preserves the legacy direct-charge behavior.
-func TestRetrySweep_NoCreditsWired_ChargesAsBefore(t *testing.T) {
+func TestCollectQueuedInvoices_NoCreditsWired_ChargesAsBefore(t *testing.T) {
 	_, charger, engine := retryHarness(t, nil)
 
 	charged, errs := engine.CollectQueuedInvoices(postgres.WithLivemode(context.Background(), true), 50, nil)
