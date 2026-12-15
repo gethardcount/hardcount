@@ -431,7 +431,7 @@ func classifyTaxAttention(inv domain.Invoice, atc attentionContext) *domain.Atte
 		if atc.StripeConnected {
 			att.Message = "Stripe is connected now, so finalize to calculate tax."
 		} else {
-			att.Message = "Tax can't be calculated because Stripe isn't connected in this mode, so connect Stripe, or choose another tax provider in Settings, which changes both live and test; then finalize."
+			att.Message = "Stripe isn't connected in this mode, so connect Stripe, or choose another tax provider in Settings, which changes both live and test; then finalize."
 			att.Actions = []domain.AttentionActionItem{
 				{Code: domain.AttentionActionConnectTaxProvider, Label: "Connect Stripe"},
 			}
