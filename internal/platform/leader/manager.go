@@ -44,8 +44,19 @@ func (m *Manager) HolderID() string { return m.holderID }
 // state and no BEGIN, so a pooler may route each one to a different backend.
 // The server stamps and compares every timestamp.
 const (
-	// sqlAcquire runs once per poll. One row back means this process leads
-	// the tick, and no row means the role is not due, held, or paused.
+	// sqlAcquire runs once per poll and takes the role's lease for one tick.
+	// One row back means this process leads the tick. It takes the lease
+	// only if all four hold:
+	//   - the role is not paused: a role stopped with leader_pause() starts
+	//     no tick;
+	//   - no lease is live: otherwise two replicas would lead at once;
+	//   - the last completed tick ended at least one interval ago: otherwise
+	//     a tick would start at every poll;
+	//   - not_before has passed: otherwise a tick whose heartbeat timed out,
+	//     or that panicked, would run again at once.
+	// Only the second keeps two replicas from leading at once. The other
+	// three decide when a tick may start.
+	//
 	// Racing replicas serialize on the row lock, and ON CONFLICT DO UPDATE
 	// re-evaluates its WHERE against the winner's row. The INSERT path
 	// recreates a missing row with an epoch-ms token, above any issued. A
