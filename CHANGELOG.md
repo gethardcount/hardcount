@@ -56,7 +56,7 @@ original text.
 
 ### Fixed
 
-- **A charge that Hardcount ended, after Stripe showed it took no payment, can no longer put its invoice back in flight.** A charge that stalled while Stripe answered could still write its result later: the invoice showed processing on a canceled payment, or that write landed on the next charge's. Nothing to do.
+- **A charge that Hardcount ended, after Stripe showed it took no payment, can no longer put its invoice back in flight.** A charge that stalled while Stripe answered could still write its result later: the invoice showed processing on a canceled payment, or that write landed on the next charge's. Nothing to do. ([#2136](https://github.com/gethardcount/hardcount/pull/2136))
 - **Collect payment no longer answers `200` for an invoice it did not mark paid.** When the customer's credit covered the invoice but it could not be marked paid, it answers `409` with the reason, such as `invoice_already_paid` when someone else paid it first. ([#2125](https://github.com/gethardcount/hardcount/pull/2125))
 - **Collect payment no longer writes a "collect" row in the audit log when someone else paid the invoice first.** ([#2125](https://github.com/gethardcount/hardcount/pull/2125))
 - **Collect payment answers `503` `collect_unavailable` when Stripe gave a `429` or an unclear answer to creating the payment, or the payment could not be recorded on the invoice before its confirm.** It answered `500` `internal_error`, which the `Idempotency-Key` replayed for 24 hours. No card was charged: send the same request again, with the same key. ([#2132](https://github.com/gethardcount/hardcount/pull/2132))
