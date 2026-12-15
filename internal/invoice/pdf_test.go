@@ -278,35 +278,28 @@ func minimalReverseChargeInvoice() domain.Invoice {
 	}
 }
 
-// TestRenderPDF_IndiaSupplierGSTIN verifies the PDF render call accepts the
-// new TaxID/TaxIDType fields and produces a valid PDF with a reasonable size
-// bump from the extra header line. gopdf compresses content streams and
-// uses subset-font glyph IDs, so we cannot byte-substring the rendered text;
-// the GSTIN-line presence is validated by the helper-level tests below
-// (TestSupplierTaxIDLabel, TestRenderPDF_IndiaSupplierGSTIN_HelperPath).
-//
-// MANUAL: Visually verify "GSTIN: 27AAEPM1234C1Z5" appears under the company
-// contact info in the rendered PDF (see MANUAL_TEST.md, FLOW B10).
+// An Indian seller's reverse-charged invoice prints its GSTIN and the GST
+// reverse-charge sentence. Only the seller's country is Indian here, so it
+// alone picks the sentence.
 func TestRenderPDF_IndiaSupplierGSTIN(t *testing.T) {
-	inv := minimalReverseChargeInvoice()
+	const gst = "Tax payable on reverse charge basis: YES — recipient is liable to pay GST under section 9(3)/9(4) of the CGST Act."
 	company := CompanyInfo{
 		Name:      "Hardcount India Pvt Ltd",
 		Country:   "IN",
 		TaxID:     "27AAEPM1234C1Z5",
-		TaxIDType: "gstin",
+		TaxIDType: SupplierTaxIDTypeFromCountry("IN"),
 	}
-	out, err := RenderPDF(context.Background(), inv, nil, BillToInfo{Name: "Acme Corp"}, nil, company)
+	out, err := RenderPDF(context.Background(), minimalReverseChargeInvoice(), nil, BillToInfo{Name: "Acme Corp"}, nil, company)
 	if err != nil {
 		t.Fatalf("render pdf: %v", err)
 	}
-	if len(out) < 4 || string(out[:4]) != "%PDF" {
-		t.Fatal("output is not a valid PDF")
+	var gstin, sentence bool
+	for _, p := range pdftest.Read(t, out) {
+		gstin = gstin || p.Has("GSTIN: 27AAEPM1234C1Z5")
+		sentence = sentence || p.Has(gst)
 	}
-
-	// Helper-path assertion: the supplier label resolves to "GSTIN" for the
-	// declared TaxIDType. This is what would be drawn into the PDF stream.
-	if got := supplierTaxIDLabel(company.TaxIDType); got != "GSTIN" {
-		t.Errorf("supplierTaxIDLabel(%q) = %q, want GSTIN", company.TaxIDType, got)
+	if !gstin || !sentence {
+		t.Errorf("GSTIN line printed %v, GST sentence printed %v; want both", gstin, sentence)
 	}
 }
 

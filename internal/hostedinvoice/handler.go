@@ -447,13 +447,9 @@ func (h *Handler) viewInvoice(w http.ResponseWriter, r *http.Request) {
 	// issued with (ADR-109), and one issued before migration 0177 falls back
 	// to live rows. Only the projection below leaves the server, so no
 	// tenant_id leaks.
-	bt, ci, _, err := invoice.BuildPDFContext(r.Context(), h.customers, h.settings, nil, inv.TenantID, inv)
-	if err != nil {
-		slog.ErrorContext(r.Context(), "hostedinvoice: parties",
-			"invoice_id", inv.ID, "error", err)
-		respond.InternalError(w, r)
-		return
-	}
+	// No credit-note lister: the page reads its notes below, and only a
+	// failed read of them is an error.
+	bt, ci, _, _ := invoice.BuildPDFContext(r.Context(), h.customers, h.settings, nil, inv.TenantID, inv)
 	billTo := viewBillTo{
 		Name:         bt.Name,
 		Email:        bt.Email,

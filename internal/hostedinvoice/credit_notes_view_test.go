@@ -20,14 +20,14 @@ func (l listedCreditNotes) ListIssued(_ context.Context, _, _ string) ([]domain.
 	return l.notes, l.err
 }
 
-func viewWithNotes(t *testing.T, lister CreditNoteLister, suffix string) *httptest.ResponseRecorder {
+func viewWithNotes(t *testing.T, lister CreditNoteLister, path string) *httptest.ResponseRecorder {
 	t.Helper()
 	fi, fc, fs := newFakeInvoices(), newFakeCustomers(), newFakeSettings()
 	token := "hc_pinv_cn_view"
 	seedFinalized(t, fi, fc, fs, token)
 	h := New(Deps{Invoices: fi, Customers: fc, Settings: fs, CreditNotes: lister, TopupGrants: fixedGrant{}, Stripe: &fakeCheckout{}, BaseURL: "https://app.hardcount.dev"})
 	w := httptest.NewRecorder()
-	mountRouter(h).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/"+token+suffix, nil))
+	mountRouter(h).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/"+token+path, nil))
 	return w
 }
 
@@ -90,11 +90,13 @@ func TestViewInvoice_NoCreditNotesIsAnEmptyList(t *testing.T) {
 
 // A failed read is a 500, on the page and on its PDF: either one without its
 // credit notes would show totals that don't add up.
-func TestViewInvoice_CreditNoteReadFailureIs500(t *testing.T) {
-	for _, suffix := range []string{"", "/pdf"} {
-		w := viewWithNotes(t, listedCreditNotes{err: errors.New("connection reset")}, suffix)
-		if w.Code != http.StatusInternalServerError {
-			t.Errorf("GET %q with a failed credit note read: %d, want 500", suffix, w.Code)
-		}
+func TestHostedInvoice_CreditNoteReadFailureIs500(t *testing.T) {
+	for name, path := range map[string]string{"page": "", "pdf": "/pdf"} {
+		t.Run(name, func(t *testing.T) {
+			w := viewWithNotes(t, listedCreditNotes{err: errors.New("connection reset")}, path)
+			if w.Code != http.StatusInternalServerError {
+				t.Errorf("failed credit note read: %d, want 500", w.Code)
+			}
+		})
 	}
 }

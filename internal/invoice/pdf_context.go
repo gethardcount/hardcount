@@ -25,10 +25,10 @@ import (
 // Brand color, the support URL and the period timezone are read live either
 // way: they are not part of the issued document's content.
 //
-// Every dependency is optional (nil-tolerant). A missing profile or settings
-// row degrades that block, never the render. A failed read of the credit
-// notes is an error: without them the PDF would tell another amount-due
-// story. inv comes from a Service read (GetWithLineItems or
+// Every dependency is optional (nil-tolerant). A failed read of the customer,
+// the billing profile or the settings leaves that block thin. A failed read
+// of the credit notes is an error, because without them the totals would not
+// add up. inv comes from a Service read (GetWithLineItems or
 // GetByPublicToken), which has already set BillingPeriodDisplay.
 func BuildPDFContext(
 	ctx context.Context,
@@ -98,7 +98,7 @@ func billToInfo(b domain.DocumentBillTo) BillToInfo {
 
 // companyInfo maps the supplier block onto the PDF header. The tax-ID type is
 // derived from the supplier country, which is itself part of the block, so
-// the label and the reverse-charge wording are fixed on an issued invoice.
+// the label is fixed on an issued invoice.
 func companyInfo(s domain.DocumentSupplier) CompanyInfo {
 	return CompanyInfo{
 		Name:         s.Name,

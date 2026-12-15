@@ -1905,7 +1905,7 @@ func (h *Handler) downloadPDF(w http.ResponseWriter, r *http.Request) {
 	// One shared context builder across emailed/downloaded/hosted PDFs.
 	bt, ci, cnInfos, err := BuildPDFContext(r.Context(), h.customers, h.settings, h.pdfCreditNotes, tenantID, inv)
 	if err != nil {
-		slog.ErrorContext(r.Context(), "invoice pdf", "invoice_id", inv.ID, "error", err)
+		slog.ErrorContext(r.Context(), "invoice pdf context", "invoice_id", inv.ID, "error", err)
 		respond.InternalError(w, r)
 		return
 	}

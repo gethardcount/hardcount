@@ -77,8 +77,8 @@ type OriginalInvoiceInfo struct {
 	TaxRate float64
 	// ReverseCharge is the invoice's reverse-charge sentence
 	// (pdfdoc.ReverseChargeSentence), or "" when its tax is not
-	// reverse-charged. With ExemptReason it gives the CN the same legend
-	// as its invoice; otherwise the buyer's records will mismatch.
+	// reverse-charged. The CN prints it and ExemptReason as its invoice
+	// does; otherwise the buyer's records will mismatch.
 	ReverseCharge string
 	ExemptReason  string
 }

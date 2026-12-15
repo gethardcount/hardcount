@@ -32,8 +32,9 @@ type SettingsGetter interface {
 }
 
 // InvoiceGetter reads the invoice a credit note was issued against. The note's
-// PDF prints the invoice's number, date and tax, and states its reverse
-// charge in the invoice's words, which its lines can decide.
+// PDF prints the invoice's number, date and tax. For a reverse-charged invoice
+// it also reads the invoice's lines: a line taxed in India picks the GST
+// sentence.
 type InvoiceGetter interface {
 	Get(ctx context.Context, tenantID, id string) (domain.Invoice, error)
 	ListLineItems(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceLineItem, error)
@@ -380,9 +381,8 @@ func (h *Handler) assemblePDFContext(ctx context.Context, tenantID string, cn do
 		ci.SupportURL = p.Settings.SupportURL
 	}
 
-	// Original invoice reference. Absent the invoice getter we still render
-	// the CN — the number lives on the CN itself, so only date/tax metadata
-	// is lost in that path.
+	// Original invoice reference. Every production handler has an invoice
+	// getter (api/wire.go); a test may build one without it.
 	var orig OriginalInvoiceInfo
 	if h.invoices != nil {
 		inv, err := h.invoices.Get(ctx, tenantID, cn.InvoiceID)
@@ -400,8 +400,9 @@ func (h *Handler) assemblePDFContext(ctx context.Context, tenantID string, cn do
 			ExemptReason:    inv.TaxExemptReason,
 		}
 		if inv.TaxReverseCharge {
-			// The sentence is decided from the invoice's parties and lines,
-			// as on the invoice, not from the note's own copy taken later.
+			// Decided from the invoice's parties and lines, as on the
+			// invoice. bt and ci above are the note's own copies, taken at
+			// its issue, and may differ.
 			lines, err := h.invoices.ListLineItems(ctx, tenantID, inv.ID)
 			if err != nil {
 				return BillToInfo{}, CompanyInfo{}, OriginalInvoiceInfo{}, fmt.Errorf("read the credit note's invoice lines: %w", err)
@@ -433,7 +434,7 @@ func (h *Handler) downloadPDF(w http.ResponseWriter, r *http.Request) {
 
 	bt, ci, orig, err := h.assemblePDFContext(r.Context(), tenantID, cn)
 	if err != nil {
-		slog.ErrorContext(r.Context(), "read credit note pdf", "credit_note_id", id, "error", err)
+		slog.ErrorContext(r.Context(), "credit note pdf: read its invoice", "credit_note_id", id, "error", err)
 		respond.InternalError(w, r)
 		return
 	}
@@ -533,7 +534,7 @@ func (h *Handler) sendEmail(w http.ResponseWriter, r *http.Request) {
 
 	bt, ci, orig, err := h.assemblePDFContext(r.Context(), tenantID, cn)
 	if err != nil {
-		slog.ErrorContext(r.Context(), "read credit note pdf for email", "credit_note_id", id, "error", err)
+		slog.ErrorContext(r.Context(), "credit note email: read its invoice", "credit_note_id", id, "error", err)
 		respond.InternalError(w, r)
 		return
 	}

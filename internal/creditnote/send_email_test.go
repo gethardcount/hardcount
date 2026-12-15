@@ -44,10 +44,11 @@ func (s cnStaticCustomers) GetBillingProfile(context.Context, string, string) (d
 type cnStaticInvoices struct {
 	inv   domain.Invoice
 	lines []domain.InvoiceLineItem
+	err   error // returned by Get
 }
 
 func (s cnStaticInvoices) Get(context.Context, string, string) (domain.Invoice, error) {
-	return s.inv, nil
+	return s.inv, s.err
 }
 
 func (s cnStaticInvoices) ListLineItems(context.Context, string, string) ([]domain.InvoiceLineItem, error) {
