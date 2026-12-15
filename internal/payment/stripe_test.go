@@ -302,13 +302,11 @@ func (m *mockInvoiceUpdater) ReleaseChargeHold(_ context.Context, _, id string, 
 }
 
 // EndUnstampedAttempt mirrors the store: the hold is cleared, and the counter
-// moves when the invoice is still open for a charge at the counter the
-// charge read.
+// moves when it is still the one the charge read.
 func (m *mockInvoiceUpdater) EndUnstampedAttempt(_ context.Context, _, id string, _ domain.ChargeHold, attemptSeq int64) error {
 	m.leaseReleases = append(m.leaseReleases, id)
 	inv, ok := m.invoices[id]
-	if ok && inv.ChargeAttemptSeq == attemptSeq && inv.Status == domain.InvoiceFinalized &&
-		(inv.PaymentStatus == domain.PaymentPending || inv.PaymentStatus == domain.PaymentFailed || inv.PaymentStatus == "") {
+	if ok && inv.ChargeAttemptSeq == attemptSeq {
 		inv.ChargeAttemptSeq++
 		m.invoices[id] = inv
 	}
@@ -321,18 +319,15 @@ func (m *mockInvoiceUpdater) ConfirmChargeHold(_ context.Context, _, _ string, h
 }
 
 // StampPendingConfirm mirrors the store: it applies only while the hold is
-// the charger's (confirmRefused says it no longer is), the counter is the one
-// the charge read and the invoice is open for a charge; it puts the
-// PaymentIntent on the invoice as unknown, moves the counter and records the
-// attempt.
+// the charger's (confirmRefused says it no longer is) and the counter is the
+// one the charge read; it puts the PaymentIntent on the invoice as unknown,
+// moves the counter and records the attempt.
 func (m *mockInvoiceUpdater) StampPendingConfirm(ctx context.Context, tenantID string, a domain.InvoiceChargeAttempt, hold domain.ChargeHold, attemptSeq int64) (domain.Invoice, bool, error) {
 	if m.stampErr != nil {
 		return domain.Invoice{}, false, m.stampErr
 	}
 	inv, ok := m.invoices[a.InvoiceID]
-	if !ok || !hold.Held() || m.confirmRefused || inv.ChargeAttemptSeq != attemptSeq ||
-		inv.Status != domain.InvoiceFinalized ||
-		(inv.PaymentStatus != domain.PaymentPending && inv.PaymentStatus != domain.PaymentFailed && inv.PaymentStatus != "") { // "": a fixture that sets no status is pending
+	if !ok || !hold.Held() || m.confirmRefused || inv.ChargeAttemptSeq != attemptSeq {
 		return domain.Invoice{}, false, nil
 	}
 	inv.PaymentStatus = domain.PaymentUnknown
@@ -377,6 +372,11 @@ func (m *mockInvoiceUpdater) markPaid(id string, stripePI string, paidAt time.Ti
 	inv.PaidAt = &paidAt
 	inv.AmountPaidCents = inv.AmountDueCents // mirror the store: booked = due at settle
 	inv.AmountDueCents = 0
+	// The store's paid write clears the hold and moves the counter. This fake
+	// keeps no hold per invoice, so the counter is what refuses a charger
+	// that read the invoice before it was paid: its stamp and its
+	// EndUnstampedAttempt.
+	inv.ChargeAttemptSeq++
 	m.invoices[id] = inv
 	return inv, true, nil
 }

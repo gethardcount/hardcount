@@ -85,8 +85,7 @@ func (failPendingSave) StampPendingConfirm(context.Context, string, domain.Invoi
 // moved together, so the retry creates a new PaymentIntent under a new key
 // and confirms that one. The first stays unconfirmed at Stripe and takes no
 // money. (The old key is not reused: the charger cannot tell why its stamp
-// failed, and a key whose amount has changed since is answered by Stripe as
-// an unclear charge.)
+// failed.)
 func TestTwoStep_PendingSaveFails_NoConfirmSent(t *testing.T) {
 	r := newChargeRig(t, "TS Save Fails")
 	inv := r.seed("INV-TS-SAVEFAIL")

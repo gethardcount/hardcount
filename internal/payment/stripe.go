@@ -313,16 +313,15 @@ type InvoiceUpdater interface {
 	// the hold has ended.
 	ReleaseChargeHold(ctx context.Context, tenantID, id string, hold domain.ChargeHold) error
 	// EndUnstampedAttempt ends an attempt that put no PaymentIntent on the
-	// invoice: on an invoice still open it clears the caller's hold and
-	// moves the charge counter in one compare-and-set, so the next charge
-	// sends a fresh key; otherwise it only clears the caller's hold
-	// (ADR-137). When its write fails it returns the error and the hold
-	// stays.
+	// invoice. While the hold is the caller's and the counter is the one it
+	// read, one compare-and-set clears the hold and moves the counter, so the
+	// next charge sends a fresh key; otherwise it only clears the caller's
+	// own hold (ADR-137). When its write fails it returns the error and the
+	// hold stays.
 	EndUnstampedAttempt(ctx context.Context, tenantID, id string, hold domain.ChargeHold, attemptSeq int64) error
 	// ConfirmChargeHold is the re-check right before a charge is sent: the
-	// caller's hold is still its own with domain.ChargeSendMargin left, the
-	// charge counter is unchanged, and the invoice is still finalized and
-	// unpaid (ADR-127).
+	// caller's hold is still its own with domain.ChargeSendMargin left, and
+	// the charge counter is unchanged (ADR-127, ADR-137).
 	ConfirmChargeHold(ctx context.Context, tenantID, id string, hold domain.ChargeHold, attemptSeq int64) (bool, error)
 }
 
@@ -753,12 +752,11 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 	sentKey := SentIdempotencyKey(idempotencyKey, stripePaymentMethodID)
 
 	// The re-check right before sending (ADR-127): the hold is still this
-	// charger's own with at least ChargeSendMargin left, the counter its key
-	// was built from is unchanged, and the invoice is still finalized and
-	// unpaid. A charger that stalled past its hold may find another owner
-	// took the ended hold and is charging; one whose invoice a
-	// webhook settled meanwhile would charge a stale snapshot. Either way it
-	// sends nothing. A failed read is the same answer: nothing has been sent,
+	// charger's own with at least ChargeSendMargin left, and the counter its
+	// key was built from is unchanged. A charger that stalled past its hold
+	// may find another owner took the ended hold and is charging. One whose
+	// invoice a webhook settled meanwhile finds the hold cleared or the
+	// counter moved (ADR-137). Either way it sends nothing. A failed read is the same answer: nothing has been sent,
 	// so the hold is released and the next tick retries.
 	ok, cerr := s.invoices.ConfirmChargeHold(ctx, tenantID, inv.ID, hold, inv.ChargeAttemptSeq)
 	if cerr != nil || !ok {

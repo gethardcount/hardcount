@@ -2575,19 +2575,16 @@ func (s *PostgresStore) ReleaseChargeHold(ctx context.Context, tenantID, id stri
 //
 // One compare-and-set clears the caller's hold and moves the charge counter,
 // so the next charge sends a fresh idempotency key. Under the old key Stripe
-// could answer with a 500 it saved, or with an idempotency error if the
-// amount changed. The UPDATE applies only when all of these hold:
+// could answer with a 500 it saved. The UPDATE applies only when both of
+// these hold:
 //   - The hold is still the caller's. Without this check, the write would
 //     clear a hold another charge has taken since.
 //   - charge_attempt_seq is still the one the caller's key was built from.
 //     Without this check, the counter would move again after another
 //     writer moved it.
-//   - The invoice is open for payment and pending or failed. It keeps the
-//     counter still on an invoice no charge will take; moving it there
-//     would do no harm.
 //
-// The first two prevent the harm this write must avoid: ending an attempt
-// that is not the caller's.
+// Both prevent the harm this write must avoid: ending an attempt that is not
+// the caller's.
 //
 // When the UPDATE applies to nothing, only the caller's own hold is cleared,
 // if it is still the caller's (ReleaseChargeHold). When a write fails, the
@@ -2612,7 +2609,6 @@ func (s *PostgresStore) EndUnstampedAttempt(ctx context.Context, tenantID, id st
 		UPDATE invoices
 		SET auto_charge_claimed_until = NULL, charge_attempt_seq = charge_attempt_seq + 1
 		WHERE id = $1 AND auto_charge_claimed_until = $2 AND charge_attempt_seq = $3
-		  AND `+openForPaymentSQL+` AND payment_status IN ('pending', 'failed')
 	`, id, hold.Until, attemptSeq)
 	if err != nil {
 		return err // the hold stays and ends on its own
@@ -2694,19 +2690,20 @@ func (s *PostgresStore) ChargesHeld(ctx context.Context, tenantID string, invoic
 }
 
 // ConfirmChargeHold is the charge's re-check right before it sends
-// (ADR-127): true only while the owner's hold is still the one it wrote and
-// has at least domain.ChargeSendMargin left, the charge counter is still the
-// one its idempotency key was built from, and the invoice is still open for
-// payment (domain.Invoice.OpenForPayment) and unpaid. The charge sends
-// nothing on false.
+// (ADR-127). The charge sends nothing on false. It is true only when all of
+// these hold:
+//   - The hold is still the one the owner wrote. Without it, a charger that
+//     stalled past its hold would send while another owner charges.
+//   - The hold has at least domain.ChargeSendMargin left. With the send
+//     budget (domain.ChargeSendBudget <= ChargeSendMargin), no request for an
+//     attempt can start after its hold ends.
+//   - charge_attempt_seq is still the one the idempotency key was built
+//     from. Without it, the charge would send on a read that a later write
+//     has changed.
 //
-//   - Hold: a charger that stalled past its hold (another owner may have
-//     taken it and be charging) must not send. With the send budget
-//     (domain.ChargeSendBudget <= ChargeSendMargin) no request for an attempt
-//     can start after its hold ends.
-//   - Seq and status: a webhook for an older PaymentIntent can settle the
-//     invoice while the charger stalls; without these the charge went out on
-//     its stale snapshot.
+// The invoice's status and payment status need no check, as in
+// StampPendingConfirm: a write that changes either on an invoice a card can
+// pay clears the hold or moves the counter in the same transaction.
 func (s *PostgresStore) ConfirmChargeHold(ctx context.Context, tenantID, id string, hold domain.ChargeHold, attemptSeq int64) (bool, error) {
 	if !hold.Held() {
 		return false, nil
@@ -2722,8 +2719,7 @@ func (s *PostgresStore) ConfirmChargeHold(ctx context.Context, tenantID, id stri
 		SELECT COALESCE(
 			auto_charge_claimed_until = $2
 			AND auto_charge_claimed_until > clock_timestamp() + make_interval(secs => $3)
-			AND charge_attempt_seq = $4
-			AND `+openForPaymentSQL+` AND payment_status IN ('pending', 'failed'),
+			AND charge_attempt_seq = $4,
 			false)
 		FROM invoices WHERE id = $1
 	`, id, hold.Until, domain.ChargeSendMargin.Seconds(), attemptSeq).Scan(&ok)
@@ -2758,7 +2754,7 @@ func (s *PostgresStore) ClaimChargeForManualCollect(ctx context.Context, tenantI
 // EndAttemptWithoutPayment ends a charge attempt whose PaymentIntent took no
 // payment and never will: no confirm got an answer from a bank, and it is
 // canceled at Stripe. The reconciler calls it for an invoice left unknown on
-// that PaymentIntent, open, voided or written off.
+// that PaymentIntent.
 //
 // The invoice goes back where a charge picks it up. 'pending' while the
 // automatic charge will take it: it is still queued and no bank declined it.
@@ -2780,8 +2776,11 @@ func (s *PostgresStore) ClaimChargeForManualCollect(ctx context.Context, tenantI
 //
 // A compare-and-set on the invoice still being unknown on this PaymentIntent:
 // a webhook or another sweep that settled it since makes this a no-op
-// (false). In the same transaction the attempt's row is recorded as failed
-// with reason, so the timeline does not show it open.
+// (false). Its status needs no check: only StampPendingConfirm writes
+// unknown, under a hold a claim took on an invoice open for payment, and the
+// write that pays an invoice sets succeeded. In the same transaction the
+// attempt's row is recorded as failed with reason, so the timeline does not
+// show it open.
 func (s *PostgresStore) EndAttemptWithoutPayment(ctx context.Context, tenantID, id, paymentIntentID, reason string) (domain.InvoicePaymentStatus, bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -2801,7 +2800,6 @@ func (s *PostgresStore) EndAttemptWithoutPayment(ctx context.Context, tenantID, 
 				  OR (status = 'finalized' AND NOT auto_charge_pending)
 				THEN 'failed' ELSE 'pending' END
 		WHERE id = $1 AND payment_status = 'unknown' AND stripe_payment_intent_id = $2
-		  AND (`+openForPaymentSQL+` OR status IN ('uncollectible', 'voided'))
 		RETURNING payment_status
 	`, id, paymentIntentID).Scan(&status)
 	if err == sql.ErrNoRows {
@@ -3937,17 +3935,32 @@ func (s *PostgresStore) RecordChargeAttempt(ctx context.Context, tenantID string
 // sweep already resolves by reading that PaymentIntent, and no claim admits
 // the invoice meanwhile.
 //
-// One UPDATE, compare-and-set on everything the charger read: the hold it
-// wrote, not yet ended (clock_timestamp, not the transaction's start, so a
-// charger paused after BEGIN does not pass on an ended hold), the counter its
-// idempotency key was built from, the invoice still open for payment and
-// pending or failed, and the amount due still the PaymentIntent's. Nothing
-// but the settle that pays it changes the amount due of an invoice being
-// charged today; the amount check means a writer added later cannot get a
-// stale amount charged. Once the hold has ended, the stamp is refused, and a
-// claim that takes the hold writes a new value, so a charger that stalled
-// past its hold confirms nothing. A stamp that applied first leaves the
-// invoice unknown, which every claim refuses.
+// One UPDATE, a compare-and-set that applies only when all of these hold:
+//   - The hold is the one the caller wrote. Without it, a charger whose hold
+//     another claim has taken would confirm beside the new owner.
+//   - The hold has not ended, read with clock_timestamp() so that a charger
+//     paused after BEGIN does not pass on an ended hold. Without it, a
+//     charger that stalled past its hold would confirm after it became free.
+//   - charge_attempt_seq is the one the idempotency key was built from.
+//     Without it, the charge would confirm on a read that a later write has
+//     changed: a failure report about an earlier PaymentIntent moves the
+//     counter and leaves the hold.
+//
+// All three prevent the harm the stamp exists for: confirming a payment that
+// is not this charge's own. The invoice's status, payment status and amount
+// due need no check (ADR-137):
+//   - A write that changes the status or payment status of an invoice a card
+//     can pay clears the hold or moves the counter in the same transaction.
+//   - Nothing changes the amount due of an invoice a card is charging but the
+//     write that pays it. Lines and finalize-time tax are written only on an
+//     operator's draft: Service.Finalize goes by the billing reason, which
+//     only the insert writes. Credit is drawn only on a usage invoice, and no
+//     card charge is started for one (PaidFromCreditOnly, in the engine's
+//     collect and in Collect payment). A later writer of the amount due must
+//     keep both.
+//
+// A stamp that applied first leaves the invoice unknown, which every claim
+// refuses.
 //
 // The counter moves, as on every write that puts a PaymentIntent on the
 // invoice (ADR-105). It returns the invoice as stamped; false when nothing was
@@ -3979,10 +3992,8 @@ func (s *PostgresStore) StampPendingConfirm(ctx context.Context, tenantID string
 			charge_attempt_seq = charge_attempt_seq + 1
 		WHERE id = $1 AND charge_attempt_seq = $4
 		  AND auto_charge_claimed_until = $5 AND auto_charge_claimed_until > clock_timestamp()
-		  AND `+openForPaymentSQL+` AND payment_status IN ('pending', 'failed')
-		  AND amount_due_cents = $6
 		RETURNING `+invCols,
-		a.InvoiceID, a.StripePaymentIntentID, clock.Now(ctx), attemptSeq, hold.Until, a.AmountCents,
+		a.InvoiceID, a.StripePaymentIntentID, clock.Now(ctx), attemptSeq, hold.Until,
 	).Scan(s.scanInvDest(&inv)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Invoice{}, false, nil
