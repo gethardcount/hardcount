@@ -309,11 +309,10 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 
 	// Credit notes split by when they apply. A CN is "post-payment" if any
 	// of the three channels is populated — refund-to-PM, credit-balance,
-	// or out-of-band. Pre-payment CNs reduce the invoice subtotal
-	// directly (unpaid-invoice path). Out-of-band-only CNs must NOT
-	// be treated as pre-payment, otherwise they'd reduce the invoice
-	// total even though the operator already handled the refund
-	// externally.
+	// or out-of-band — and is listed under "Refunds and credits". The rest
+	// are pre-payment, listed under Total. Neither list changes an amount
+	// printed above it. An out-of-band-only CN is post-payment: the
+	// operator already handled the refund outside Hardcount.
 	var prePaymentCNs, postPaymentCNs []CreditNoteInfo
 	for _, cn := range creditNotes {
 		if cn.RefundAmountCents > 0 || cn.CreditAmountCents > 0 || cn.OutOfBandAmountCents > 0 {
@@ -537,7 +536,7 @@ func sellerName(company ...CompanyInfo) string {
 // that date is printed. An engine draft with no due date prints the terms,
 // as the page does (lib/invoiceDocument issueDates), rather than no due row.
 // An invoice voided before it was issued prints "Never issued" in place of
-// the dates every draft has from creation.
+// any dates it had as a draft (an operator's draft has them from creation).
 func issueDateRows(inv domain.Invoice, loc *time.Location) [][2]string {
 	if inv.VoidedBeforeIssue() {
 		return [][2]string{{"Status", "Never issued"}}

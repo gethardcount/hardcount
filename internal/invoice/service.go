@@ -783,6 +783,10 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 		periodEnd = now
 	}
 
+	// A draft carries an issue and a due date from the moment it is made, and
+	// Finalize sets both again at issue (OperatorFinalize). So issued_at does
+	// not tell a draft from an issued invoice; bill_to_snapshot does
+	// (VoidedBeforeIssue). A top-up gets neither date until it is paid.
 	issuedAt := now
 	// Net N runs on the tenant's civil calendar, so the due date stays the
 	// same wall-clock time across a DST change.
@@ -987,9 +991,9 @@ func (s *Service) ApplyCreditBalance(ctx context.Context, tenantID, id string) (
 
 // SettleZeroDue marks a finalized invoice with nothing left to pay as PAID —
 // the ADR-066 terminal for zero-due invoices (Stripe parity: zero-amount
-// invoices auto-mark paid with no payment attempt). Called by the manual
-// finalize's collect step; the engine's cycle writers carry their own
-// equivalent arm. Defensive re-read: only a FINALIZED,
+// invoices auto-mark paid with no payment attempt). Called by the operator's
+// Collect when credit leaves nothing due (Handler.collectFromCredit), inside
+// its charge claim; the engine's collector has its own (Engine.settleZeroDue). Defensive re-read: only a FINALIZED,
 // still-pending, zero-due invoice settles — the store's MarkPaid guard
 // additionally rejects drafts and non-ok tax (the DEMO-000906 class), so a
 // racing tax-pending draft can never jump to paid through here. paid_at is
@@ -1458,8 +1462,10 @@ func (s *Service) List(ctx context.Context, filter ListFilter) ([]domain.Invoice
 	return s.attachAttentionAll(ctx, invs), total, nil
 }
 
-// Finalize is the operator's finalize of a draft (POST /v1/invoices/{id}/finalize),
-// and the only path that issues one.
+// Finalize issues a draft (POST /v1/invoices/{id}/finalize): an operator's
+// draft, dated now, or a usage draft left from a release before v0.13.0,
+// which keeps its dates. An unpaid top-up is a draft too, but only its
+// payment issues it.
 func (s *Service) Finalize(ctx context.Context, tenantID, id string) (domain.Invoice, error) {
 	inv, err := s.store.Get(ctx, tenantID, id)
 	if err != nil {
@@ -1597,8 +1603,9 @@ func (s *Service) afterFinalize(ctx context.Context, tenantID string, finalized 
 }
 
 // reverseInvoiceTax reverses the upstream tax transaction for an invoice being
-// VOIDED, or for a credit note — events that change what was supplied. NOT for
-// a write-off, which changes only who paid (ADR-111).
+// voided: the void changes what was supplied. NOT for a write-off, which
+// changes only who paid (ADR-111). A credit note reverses its own share
+// through ReverseTax under its own reference (creditnote/service.go).
 //
 // This comment previously cited two authorities for reversing on write-off and
 // BOTH WERE FALSE. It attributed to Stripe: "When an invoice is voided or
@@ -1966,10 +1973,9 @@ func (s *Service) RecordOfflinePayment(ctx context.Context, tenantID, id, note s
 	//
 	// But silence is not the alternative to refusal. The warning means the
 	// recorded payment does not reconcile with what the tenant has told the
-	// tax authority, and nothing downstream will notice: MarkPaid flips status
-	// to 'paid', which drops the invoice OUT of the tax-reversal sweep's
-	// predicate (status IN ('voided','uncollectible')), so the discrepancy
-	// becomes permanently invisible the instant it is created.
+	// tax authority, and nothing downstream will notice: nothing re-reports a
+	// reversed tax, so the discrepancy is invisible the instant it is
+	// created.
 	if w := domain.RecoveryWarnsOnOfflinePayment(inv); w != nil {
 		slog.WarnContext(ctx, "offline payment recorded on a written-off invoice with an unreconciled consequence — "+w.Message,
 			"invoice_id", inv.ID, "invoice_number", inv.InvoiceNumber, "code", w.Code,
@@ -2324,8 +2330,8 @@ func (s *Service) deferTaxWork(ctx context.Context, inv domain.Invoice) {
 	}
 }
 
-// RetryPendingTaxReversal recovers voided/uncollectible stripe_tax invoices
-// whose upstream tax reversal failed at status-change time (a transient Stripe
+// RetryPendingTaxReversal recovers voided stripe_tax invoices
+// whose upstream tax reversal failed at the void (a transient Stripe
 // error left the transaction reported as collected → the tenant over-remits).
 // The symmetric sibling of RetryPendingTaxCommit. Each is re-driven through
 // reverseInvoiceTax — idempotent at Stripe (the invoice-stable inv_taxrev_<id>

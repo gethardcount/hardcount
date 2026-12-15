@@ -199,7 +199,7 @@ func (a *paymentReadinessAdapter) ResolveForCharge(ctx context.Context, tenantID
 
 // invoiceWriterAdapter adapts invoice.PostgresStore to billing.InvoiceWriter.
 // The embedded store supplies every method whose name already matches the
-// engine's. The four below exist only because the engine names them
+// engine's. The two below exist only because the engine names them
 // differently.
 type invoiceWriterAdapter struct {
 	*invoice.PostgresStore
@@ -713,9 +713,9 @@ func hostedInvoiceCheckoutParams(
 	// Put the metadata on both the session and the PaymentIntent. Session
 	// metadata lives only on the checkout_session object, and Stripe does
 	// not copy it to the PaymentIntent. The webhook path routes
-	// payment_intent.succeeded to Invoice.MarkPaid by reading
+	// payment_intent.succeeded to its invoice by reading
 	// hardcount_invoice_id from the PaymentIntent's metadata
-	// (payment/handler.go line 195). So PaymentIntentData.Metadata is the
+	// (payment/handler.go). So PaymentIntentData.Metadata is the
 	// copy that matters. The session copy lets an operator see it when
 	// looking at a checkout session in the Stripe dashboard.
 	meta := map[string]string{

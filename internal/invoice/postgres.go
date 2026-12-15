@@ -1051,9 +1051,9 @@ func (s *PostgresStore) MarkPaidCardSettlementTransition(ctx context.Context, te
 type settleKind int
 
 const (
-	// settleOther: credits cover it, nothing is due, or a caller that names
-	// the PaymentIntent it settles without being the card settle path (the
-	// reconciler's fallback). invoice.paid only.
+	// settleOther: nothing is left due, because credit covered it or none
+	// was owed (MarkPaid, settleZeroDueTx). No PaymentIntent; invoice.paid
+	// only.
 	settleOther settleKind = iota
 	// settleCard: SettleSucceeded. Adds payment.succeeded in the same tx.
 	settleCard
@@ -1141,8 +1141,8 @@ func (s *PostgresStore) markPaidReportingTransition(ctx context.Context, tenantI
 		// Already paid: re-marking is a legitimate idempotent event. The
 		// payment_intent.succeeded webhook and the ambiguous-charge reconciler
 		// can resolve the SAME charge under different Stripe event ids (the
-		// reconciler never goes through event-id dedup), so MarkPaid fires
-		// more than once on the unknown-charge recovery path. Return the
+		// reconciler never goes through event-id dedup), so the card settle
+		// runs more than once on the unknown-charge recovery path. Return the
 		// existing row UNCHANGED rather than re-running the money UPDATE.
 		//
 		// The money UPDATE is NOT idempotent: `amount_paid_cents =
@@ -1425,8 +1425,8 @@ func (s *PostgresStore) markPaidLockedTx(ctx context.Context, tx *sql.Tx, tenant
 	// yet (markPaidReportingTransition's already-paid branch returns first;
 	// settleZeroDueTx admits only an open invoice), so this fires EXACTLY ONCE,
 	// and it covers every settlement path (card via SettleSucceeded,
-	// credits-cover, offline record-payment, the reconciler's
-	// bare-MarkPaid fallback, and a zero-due settle)
+	// offline record-payment, a top-up's payment, and a settle with nothing
+	// left due through MarkPaid or settleZeroDueTx)
 	// without each needing its own dispatch. ADR-040 transactional outbox: if the tx rolls
 	// back, no event; if it commits, the dispatcher delivers.
 	if s.outbox != nil {
@@ -1456,12 +1456,9 @@ func (s *PostgresStore) markPaidLockedTx(ctx context.Context, tx *sql.Tx, tenant
 }
 
 // SetPaymentCard stamps the card brand + last4 used to settle an
-// invoice. Called from the payment_intent.succeeded webhook handler
-// AFTER MarkPaid lands; kept as a separate update so MarkPaid stays
-// backward-compatible (many call sites — the public payment-page
-// handler, the payment reconciler — none of which know
-// about the card). Best-effort: card resolution failure leaves the
-// columns empty, which renders no sub-line in the timeline.
+// invoice. SettleSucceeded calls it after the card settle commits.
+// Best-effort: card resolution failure leaves the columns empty, which
+// renders no sub-line in the timeline.
 // Migration 0077 / ADR-020.
 func (s *PostgresStore) SetPaymentCard(ctx context.Context, tenantID, id, brand, last4 string) error {
 	if brand == "" && last4 == "" {
@@ -1552,8 +1549,9 @@ func (s *PostgresStore) settleZeroDueTx(ctx context.Context, tx *sql.Tx, tenantI
 }
 
 // SettleZeroDue is settleZeroDueTx in a transaction of its own, which locks
-// the invoice row first. The manual finalize's collect step calls it, through
-// Service.SettleZeroDue.
+// the invoice row first. The operator's Collect calls it, through
+// Service.SettleZeroDueWithoutClaim, on an invoice an earlier credit apply
+// left open with nothing due.
 func (s *PostgresStore) SettleZeroDue(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -2070,16 +2068,19 @@ func (s *PostgresStore) UpdateTaxAtomic(
 	return inv, nil
 }
 
-// CreateWithLineItems creates an invoice and all its line items in a single
-// atomic transaction. This prevents orphaned invoices with missing line items.
-// The unique index on (tenant_id, subscription_id, billing_period_start, billing_period_end)
-// provides idempotency — duplicate calls return an error.
+// CreateWithLineItems creates an invoice and its line items in one
+// transaction, unaudited. Only tests call it: Service.Create inserts through
+// CreateNumberedAudited, and billing through CreateWithLineItemsTx. The
+// unique index on (tenant_id, subscription_id, billing_period_start,
+// billing_period_end) refuses a second usage invoice for one period; it
+// leaves out manual, subscription_update and voided invoices.
 func (s *PostgresStore) CreateWithLineItems(ctx context.Context, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error) {
 	return s.CreateWithLineItemsAudited(ctx, tenantID, inv, items, nil)
 }
 
 // CreateWithLineItemsAudited is CreateNumberedAudited with no numbering step:
 // inv already carries its invoice number. nil emit means an unaudited write.
+// Only tests call it.
 func (s *PostgresStore) CreateWithLineItemsAudited(
 	ctx context.Context, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem,
 	emit func(tx *sql.Tx, out domain.Invoice) error,
@@ -2315,8 +2316,9 @@ func (s *PostgresStore) createWithLineItemsInTx(ctx context.Context, tx *sql.Tx,
 	return inv, nil
 }
 
-// collectionQueuedAtFinalize is the auto_charge_pending value an invoice gets
-// in the same write that makes it finalized and owed. Recording the intent
+// collectionQueuedAtFinalize is the auto_charge_pending value of an invoice
+// inserted finalized and owed (createWithLineItemsInTx). PostgresStore.Finalize
+// writes the same rule in its UPDATE. Recording the intent
 // there, not after the commit, is what makes collection crash-safe: an invoice
 // can't be finalized and unpaid without the auto-charge sweep seeing it. Before
 // this, every finalize path committed with the flag off and set it only when
@@ -3361,7 +3363,7 @@ func (s *PostgresStore) ListPendingTaxCommit(ctx context.Context, batch int, liv
 	return out, rows.Err()
 }
 
-// ListPendingTaxReversal finds voided/uncollectible stripe_tax invoices that
+// ListPendingTaxReversal finds voided stripe_tax invoices that
 // still carry a committed tax_transaction_id but have tax_reversed_at NULL — a
 // reversal that failed (transient Stripe error) or never completed, leaving the
 // upstream transaction reported as collected → the tenant over-remits. Powers

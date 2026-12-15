@@ -289,8 +289,8 @@ type InvoiceUpdater interface {
 	MarkPaymentFailedReportingTransition(ctx context.Context, tenantID, id string, report domain.PaymentFailureReport, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, domain.PaymentFailureResult, error)
 	// SetPaymentCard stamps the card brand + last4 used to settle
 	// an invoice. Optional — empty values render no sub-line in
-	// the timeline. Called by handlePaymentSucceeded after MarkPaid
-	// lands. ADR-020.
+	// the timeline. Called by SettleSucceeded after the card settle
+	// commits. ADR-020.
 	SetPaymentCard(ctx context.Context, tenantID, id, brand, last4 string) error
 	GetByStripePaymentIntentID(ctx context.Context, tenantID, stripePaymentIntentID string) (domain.Invoice, error)
 	Get(ctx context.Context, tenantID, id string) (domain.Invoice, error)
@@ -1362,8 +1362,8 @@ func recordChargeAttempt(ctx context.Context, invoices InvoiceUpdater, tenantID 
 //
 // Now:
 //  1. WasProcessed is a read-only idempotency pre-check.
-//  2. processEvent runs the side-effect (MarkPaid, the failed-payment
-//     email, and the rest).
+//  2. processEvent runs the side-effect (SettleSucceeded, the
+//     failed-payment email, and the rest).
 //  3. On a TRANSIENT failure we persist NO row and return the error —
 //     the HTTP handler turns that into a 5xx so Stripe redelivers and
 //     the handler re-runs. "dedup row exists" now strictly implies
@@ -1374,7 +1374,7 @@ func recordChargeAttempt(ctx context.Context, invoices InvoiceUpdater, tenantID 
 //     ack. Acking a permanent failure is deliberate: redelivering it
 //     forever achieves nothing.
 //
-// Business side-effects on these paths are idempotent (MarkPaid is a
+// Business side-effects on these paths are idempotent (the paid write is a
 // no-op on an already-paid invoice; the failure notice is sent once per
 // PaymentIntent),
 // so a redelivery that races a slow first delivery and double-processes

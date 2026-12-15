@@ -164,10 +164,8 @@ func inFlightMessage(action InvoiceAction) string {
 // Recording the payment can still call for a warning. The condition below
 // means the recorded payment does not reconcile with what the tenant has told
 // the tax authority. Nothing
-// downstream will notice: MarkPaid sets status to 'paid', which takes the
-// invoice out of the tax-reversal sweep's own predicate
-// (status IN ('voided','uncollectible')). The mismatch becomes permanently
-// invisible the moment it is created. So the operator must be told before
+// downstream will notice: nothing re-reports a reversed tax, so the mismatch
+// is invisible the moment it is created. So the operator must be told before
 // acting, on the invoice, not in a log line an engineer reads later.
 //
 // It returns nil when there is nothing to say, which is almost always.
@@ -175,7 +173,8 @@ func RecoveryWarnsOnOfflinePayment(inv Invoice) *PaymentBlock {
 	if inv.Status != InvoiceUncollectible {
 		return nil
 	}
-	// Tax was reversed at write-off and cannot be re-reported automatically.
+	// Before v0.2.0 a write-off reversed the invoice's tax (ADR-111), and
+	// that tax cannot be re-reported automatically.
 	// The check keys on the reversal having happened (stamp set, or a
 	// stripe_tax invoice carrying tax whose committed transaction is gone),
 	// not on the invoice merely having tax. An invoice whose tax was never

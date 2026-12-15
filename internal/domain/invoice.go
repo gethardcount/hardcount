@@ -156,8 +156,9 @@ func (i Invoice) UnpaidTopup() bool {
 }
 
 // VoidedBeforeIssue reports whether a voided invoice was voided as a draft:
-// it has no BillToSnapshot, which only issuing writes. Its IssuedAt and DueAt
-// are a draft's, set when it was made, so the PDF and Activity show neither.
+// it has no BillToSnapshot, which only issuing writes. Its IssuedAt and DueAt,
+// if it has them, are a draft's: an operator's draft gets both when it is
+// made, a top-up none. The PDF shows neither.
 // An invoice issued before migration 0177 and voided later has no
 // BillToSnapshot either, and reads the same.
 func (i Invoice) VoidedBeforeIssue() bool {
@@ -284,9 +285,10 @@ const (
 	ProviderPICanceled              = "canceled"
 )
 
-// InvoiceTaxStatus tracks whether tax has been calculated for an invoice.
-// The normal case is ok: calculation succeeded, including the zero-tax
-// outcomes of none, manual, exempt and reverse-charge. Pending means the
+// InvoiceTaxStatus tracks whether an invoice's tax waits on a calculation.
+// The normal case is ok: nothing waits. A draft starts ok before finalize
+// calculates its tax, and stays ok when the calculation succeeds, including
+// the zero-tax outcomes of none, manual, exempt and reverse-charge. Pending means the
 // calculation failed; tax_error_code says why. Finalize calculates it again
 // and is refused while it still fails.
 //
@@ -353,7 +355,7 @@ type Invoice struct {
 	TaxNextRetryAt *time.Time `json:"tax_next_retry_at,omitempty"`
 	// TaxReversedAt records when the upstream tax transaction was reversed
 	// on void (or on a write-off before ADR-111), or when there was nothing
-	// left to reverse. NULL on a voided or uncollectible stripe_tax invoice that
+	// left to reverse. NULL on a voided stripe_tax invoice that
 	// still carries a TaxTransactionID means the reversal is not confirmed
 	// yet. RetryPendingTaxReversal keys on this to re-drive a failed
 	// reversal, as the #267 commit reconciler does for commits (migration
