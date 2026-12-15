@@ -1778,7 +1778,8 @@ func voidRefusal(inv domain.Invoice) error {
 // Since ADR-127 a stale hold on a 'pending' or 'failed' invoice refuses them
 // too, until the stale-hold sweep clears it at the next billing tick at
 // least ten minutes after it ended; an operator waits up to that long after
-// a charge that stopped before confirming (domain.PaymentBlocksActionHeld).
+// a charge that crashed before confirming, or could not end its attempt
+// (domain.PaymentBlocksActionHeld).
 func (s *Service) refuseWhileChargeHeld(ctx context.Context, tx *sql.Tx, locked domain.Invoice, action domain.InvoiceAction) error {
 	state, err := s.store.ChargeHeldTx(ctx, tx, locked.ID)
 	if err != nil {

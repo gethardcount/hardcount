@@ -340,11 +340,11 @@ func TestReconcile_ReadFails_StampedSoTheQueueRotates(t *testing.T) {
 	}
 }
 
-// Review 3, minor: a 429 on the create means at most an unconfirmed
-// PaymentIntent exists, which can take nothing, so the hold is released at
-// once (not kept about 15 minutes for the sweep), and the next charge gets the
-// same PaymentIntent back under the same key and pays once.
-func TestTwoStep_Create429_HoldReleased_NextChargeReusesThePaymentIntent(t *testing.T) {
+// A 429 on the create means at most an unconfirmed PaymentIntent exists,
+// which can take nothing, so the hold is released at once and the counter
+// kept: the next charge sends the same key, which hands it the PaymentIntent
+// the first create made if Stripe made one, and pays once.
+func TestTwoStep_Create429_HoldReleased_NextChargeSendsTheSameKey(t *testing.T) {
 	r := newSHRig(t, "TS Create 429")
 	r.rewire(&createFailer{fakeStripe: r.fake, err: fmt.Errorf("%w: stripe rate limit: Request rate limit exceeded", ErrPaymentTransient)})
 	inv := r.seed("INV-TS-C429")
@@ -354,8 +354,14 @@ func TestTwoStep_Create429_HoldReleased_NextChargeReusesThePaymentIntent(t *test
 	if r.hold(inv.ID) != nil {
 		t.Fatal("hold kept after a 429 on the create: no money can have moved")
 	}
+	if got := r.get(inv.ID).ChargeAttemptSeq; got != inv.ChargeAttemptSeq {
+		t.Fatalf("counter %d after a 429 on the create, want %d: the next charge must send the same key", got, inv.ChargeAttemptSeq)
+	}
 	if _, err := r.chargeAs(r.ctx, autoCharge, inv.ID, "pm_card_1"); err != nil {
 		t.Fatalf("the next charge: %v", err)
+	}
+	if want := ChargeIdempotencyKey(inv.ID, inv.ChargeAttemptSeq, ""); r.fake.onlyPI().key != want {
+		t.Errorf("the next charge's key = %q, want the 429's %q", r.fake.onlyPI().key, want)
 	}
 	if ids := r.succeededFor(inv.ID); len(ids) != 1 {
 		t.Fatalf("succeeded PaymentIntents = %v, want one", ids)

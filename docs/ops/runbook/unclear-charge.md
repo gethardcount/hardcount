@@ -42,15 +42,18 @@ Where a charge stops decides what it leaves:
 
 - **Before step 2:** nothing was confirmed, so the charge moved no money,
   and the invoice was never `unknown`.
-  - A crash, or an unclear answer to the create (a 5xx, a 409, a timeout or
-    a network error), leaves the invoice `pending` or `failed` with its
-    charge hold set. The reconciler clears the hold on the first billing run
-    at least 10 minutes after the hold ends. It asks Stripe nothing, and the
-    next charge uses a new idempotency key
+  - An unclear answer to the create (a 5xx, a 409, a timeout or a network
+    error), or step 2 not applying because the invoice changed or was paid
+    meanwhile, frees the charge hold at once, and the next charge uses a new
+    idempotency key.
+  - Unreadable Stripe credentials, a 429 or a refused key free the charge
+    hold at once, and the next charge sends the same key.
+  - A crash, or a database error while freeing the hold, leaves the invoice
+    `pending` or `failed` with its charge hold set. The reconciler clears
+    the hold on the first billing run at least 10 minutes after the hold
+    ends. It asks Stripe nothing, and the next charge uses a new idempotency
+    key
     ([A charge hold that does not clear](#a-charge-hold-that-does-not-clear)).
-  - Any other failure frees the charge hold at once: unreadable Stripe
-    credentials, a 429, a refused key, or step 2 not applying because the
-    invoice changed or was paid meanwhile.
 - **After step 2, with no definite answer to the confirm:** the invoice
   already says `unknown` on that PI, so nothing more needs saving. That covers
   a crash, a timeout, a 5xx, a 409, a 429, a key Stripe refuses and a
