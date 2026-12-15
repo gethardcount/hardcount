@@ -669,42 +669,14 @@ func (s *PostgresStore) StampChargeOutcome(ctx context.Context, tenantID, id str
 		// amounts and emits the paid events.
 		return domain.Invoice{}, false, fmt.Errorf("stamp charge outcome: %q is not a charge outcome", paymentStatus)
 	}
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return domain.Invoice{}, false, err
-	}
-	defer postgres.Rollback(tx)
-
-	now := clock.Now(ctx)
-	var inv domain.Invoice
-	applied := true
-	err = tx.QueryRowContext(ctx, `
+	return s.updateOrReread(ctx, tenantID, id, `
 		UPDATE invoices SET payment_status = $1, stripe_payment_intent_id = $2,
 			last_payment_error = $3, updated_at = $4, below_minimum_at = NULL,
 			charge_attempt_seq = charge_attempt_seq + 1
 		WHERE id = $5 AND charge_attempt_seq = $6
 		RETURNING `+invCols,
 		paymentStatus, postgres.NullableString(stripePaymentIntentID),
-		postgres.NullableString(lastPaymentError), now, id, attemptSeq,
-	).Scan(s.scanInvDest(&inv)...)
-
-	if err == sql.ErrNoRows {
-		// Refused, or no such invoice: the re-read tells which.
-		applied = false
-		if err := tx.QueryRowContext(ctx, `SELECT `+invCols+` FROM invoices WHERE id = $1`, id).
-			Scan(s.scanInvDest(&inv)...); err != nil {
-			if err == sql.ErrNoRows {
-				return domain.Invoice{}, false, errs.ErrNotFound
-			}
-			return domain.Invoice{}, false, fmt.Errorf("re-read invoice after refused charge-outcome stamp: %w", err)
-		}
-	} else if err != nil {
-		return domain.Invoice{}, false, err
-	}
-	if err := tx.Commit(); err != nil {
-		return domain.Invoice{}, false, err
-	}
-	return inv, applied, nil
+		postgres.NullableString(lastPaymentError), clock.Now(ctx), id, attemptSeq)
 }
 
 // StampBelowMinimum records a charge Stripe refused because the invoice's
@@ -727,33 +699,36 @@ func (s *PostgresStore) StampChargeOutcome(ctx context.Context, tenantID, id str
 // applied=false with the row as it stands, when another outcome was recorded
 // during the call. Nothing moves an invoice no longer open for payment.
 func (s *PostgresStore) StampBelowMinimum(ctx context.Context, tenantID, id string, attemptSeq int64, lastPaymentError string) (domain.Invoice, bool, error) {
+	return s.updateOrReread(ctx, tenantID, id, `
+		UPDATE invoices SET payment_status = 'pending', stripe_payment_intent_id = NULL,
+			last_payment_error = $1, auto_charge_pending = FALSE, below_minimum_at = $2, updated_at = $2,
+			charge_attempt_seq = charge_attempt_seq + 1
+		WHERE id = $3 AND charge_attempt_seq = $4 AND `+openForPaymentSQL+`
+		RETURNING `+invCols,
+		postgres.NullableString(lastPaymentError), clock.Now(ctx), id, attemptSeq)
+}
+
+// updateOrReread runs updateSQL with args on a new tenant transaction.
+// updateSQL is an UPDATE of invoice id alone that ends in RETURNING invCols.
+// When it changes the row, updateOrReread returns the updated invoice and true.
+// When its WHERE refuses the row, updateOrReread reads invoice id in the same
+// transaction and returns the invoice as it now stands and false.
+// A missing invoice returns errs.ErrNotFound.
+func (s *PostgresStore) updateOrReread(ctx context.Context, tenantID, id, updateSQL string, args ...any) (domain.Invoice, bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return domain.Invoice{}, false, err
 	}
 	defer postgres.Rollback(tx)
 
-	now := clock.Now(ctx)
 	var inv domain.Invoice
 	applied := true
-	err = tx.QueryRowContext(ctx, `
-		UPDATE invoices SET payment_status = 'pending', stripe_payment_intent_id = NULL,
-			last_payment_error = $1, auto_charge_pending = FALSE, below_minimum_at = $2, updated_at = $2,
-			charge_attempt_seq = charge_attempt_seq + 1
-		WHERE id = $3 AND charge_attempt_seq = $4 AND `+openForPaymentSQL+`
-		RETURNING `+invCols,
-		postgres.NullableString(lastPaymentError), now, id, attemptSeq,
-	).Scan(s.scanInvDest(&inv)...)
+	err = tx.QueryRowContext(ctx, updateSQL, args...).Scan(s.scanInvDest(&inv)...)
 	if err == sql.ErrNoRows {
 		applied = false
-		if err := tx.QueryRowContext(ctx, `SELECT `+invCols+` FROM invoices WHERE id = $1`, id).
-			Scan(s.scanInvDest(&inv)...); err != nil {
-			if err == sql.ErrNoRows {
-				return domain.Invoice{}, false, errs.ErrNotFound
-			}
-			return domain.Invoice{}, false, fmt.Errorf("re-read invoice after refused below-minimum stamp: %w", err)
-		}
-	} else if err != nil {
+		inv, err = s.GetTx(ctx, tx, tenantID, id)
+	}
+	if err != nil {
 		return domain.Invoice{}, false, err
 	}
 	if err := tx.Commit(); err != nil {
