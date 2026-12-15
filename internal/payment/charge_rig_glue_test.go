@@ -17,7 +17,7 @@ type chargeClaim struct{ hold domain.ChargeHold }
 
 func (c chargeClaim) ok() bool { return c.hold.Held() }
 
-func (r *shRig) claim(kind chargeKind, invoiceID string) (chargeClaim, error) {
+func (r *chargeRig) claim(kind chargeKind, invoiceID string) (chargeClaim, error) {
 	var h domain.ChargeHold
 	var err error
 	switch kind {
@@ -29,11 +29,11 @@ func (r *shRig) claim(kind chargeKind, invoiceID string) (chargeClaim, error) {
 	return chargeClaim{hold: h}, err
 }
 
-func (r *shRig) chargeUnder(ctx context.Context, c chargeClaim, inv domain.Invoice, card string) (domain.Invoice, error) {
+func (r *chargeRig) chargeUnder(ctx context.Context, c chargeClaim, inv domain.Invoice, card string) (domain.Invoice, error) {
 	return r.stripe.ChargeInvoice(ctx, r.tenantID, inv, c.hold, stripeCustomerOf(inv), card)
 }
 
-func (r *shRig) release(c chargeClaim, invoiceID string) error {
+func (r *chargeRig) release(c chargeClaim, invoiceID string) error {
 	return r.invoices.ReleaseChargeHold(r.ctx, r.tenantID, invoiceID, c.hold)
 }
 

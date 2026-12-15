@@ -211,8 +211,8 @@ func TestTwoStep_AmountFallsBeforeTheStamp_NothingConfirmed_ThenTheNewAmountOnce
 	}
 	first := r.fake.onlyPI()
 	got := r.get(inv.ID)
-	if got.PaymentStatus != domain.PaymentPending || got.StripePaymentIntentID != "" || got.AmountDueCents != shDue-credit {
-		t.Fatalf("after charge 1: %s on %q with %d due, want pending on no PaymentIntent with %d due", got.PaymentStatus, got.StripePaymentIntentID, got.AmountDueCents, shDue-credit)
+	if got.PaymentStatus != domain.PaymentPending || got.StripePaymentIntentID != "" || got.AmountDueCents != rigDue-credit {
+		t.Fatalf("after charge 1: %s on %q with %d due, want pending on no PaymentIntent with %d due", got.PaymentStatus, got.StripePaymentIntentID, got.AmountDueCents, rigDue-credit)
 	}
 	if h := r.hold(inv.ID); h != nil {
 		t.Fatalf("the hold of an attempt that confirmed nothing is still set (%v): the next charge waits for it to end", h)
@@ -232,8 +232,8 @@ func TestTwoStep_AmountFallsBeforeTheStamp_NothingConfirmed_ThenTheNewAmountOnce
 		t.Fatalf("creates = %d, PaymentIntents = %d, want 2 and 2: one create per key", r.fake.creates, r.fake.countPIs())
 	}
 	second := r.fake.pi(paid.StripePaymentIntentID)
-	if second.id == first.id || second.amount != shDue-credit || second.status != "succeeded" {
-		t.Fatalf("the paying PaymentIntent is %s for %d (%s), want a new one for %d, succeeded", second.id, second.amount, second.status, shDue-credit)
+	if second.id == first.id || second.amount != rigDue-credit || second.status != "succeeded" {
+		t.Fatalf("the paying PaymentIntent is %s for %d (%s), want a new one for %d, succeeded", second.id, second.amount, second.status, rigDue-credit)
 	}
 	if st := r.fake.pi(first.id).status; st != "requires_confirmation" {
 		t.Fatalf("the first PaymentIntent is %s, want it never confirmed", st)

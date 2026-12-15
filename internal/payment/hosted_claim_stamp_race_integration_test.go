@@ -27,7 +27,7 @@ import (
 // Mutation: remove StampPendingConfirm's row lock (its SELECT ... FOR NO KEY
 // UPDATE) → the stamp applies and the page's claim opens.
 func TestStampAndHostedClaim_NeverBoth(t *testing.T) {
-	r := newSHRig(t, "Stamp Hosted Claim Race")
+	r := newChargeRig(t, "Stamp Hosted Claim Race")
 	inv := r.seed("INV-STAMP-HOSTED")
 	r.exec(`UPDATE invoices SET auto_charge_claimed_until = clock_timestamp() + interval '2 seconds' WHERE id = $1`, inv.ID)
 	h := r.hold(inv.ID)
@@ -56,7 +56,7 @@ func TestStampAndHostedClaim_NeverBoth(t *testing.T) {
 	go func() {
 		_, ok, err := r.invoices.StampPendingConfirm(r.ctx, r.tenantID, domain.InvoiceChargeAttempt{
 			InvoiceID: inv.ID, StripePaymentIntentID: "pi_race", Trigger: domain.ChargeTriggerAutoCharge,
-			Outcome: domain.ChargeAttemptPending, StripePaymentMethodID: "pm_card_1", AmountCents: shDue,
+			Outcome: domain.ChargeAttemptPending, StripePaymentMethodID: "pm_card_1", AmountCents: rigDue,
 			OccurredAt: time.Now().UTC(),
 		}, domain.ChargeHold{Until: *h}, seq)
 		stamped <- stampResult{ok, err}
@@ -75,7 +75,7 @@ func TestStampAndHostedClaim_NeverBoth(t *testing.T) {
 	}
 	claimed := make(chan claimResult, 1)
 	go func() {
-		_, opened, err := r.checkout.ClaimOpen(r.ctx, r.tenantID, inv.ID, shDue, "USD", false)
+		_, opened, err := r.checkout.ClaimOpen(r.ctx, r.tenantID, inv.ID, rigDue, "USD", false)
 		claimed <- claimResult{opened, err}
 	}()
 	var claim claimResult

@@ -15,9 +15,9 @@ import (
 // store, webhook and email outboxes, the reconciler as router.go wires it).
 // two_step_safety_integration_test.go holds the review's break attempts.
 
-func newTwoStepRig(t *testing.T, name string) *shRig {
+func newTwoStepRig(t *testing.T, name string) *chargeRig {
 	t.Helper()
-	return newSHRig(t, name)
+	return newChargeRig(t, name)
 }
 
 // ageUpdated moves the invoice's last update into the past, past the
@@ -26,7 +26,7 @@ func newTwoStepRig(t *testing.T, name string) *shRig {
 // updated_at, and its charge hold if it has one, move back by age. The unknown
 // sweep reads an invoice once its last write is a minute old and no charge
 // holds it any more.
-func (r *shRig) ageUpdated(invoiceID string, age time.Duration) {
+func (r *chargeRig) ageUpdated(invoiceID string, age time.Duration) {
 	r.exec(`UPDATE invoices SET updated_at = now() - make_interval(secs => $2),
 			auto_charge_claimed_until = auto_charge_claimed_until - make_interval(secs => $2)
 		WHERE id = $1`, invoiceID, age.Seconds())
@@ -35,7 +35,7 @@ func (r *shRig) ageUpdated(invoiceID string, age time.Duration) {
 // assertPaidAndHoldFreed: the reconciler's settle pays the invoice at once
 // and frees the charge hold an unclear outcome kept, in the same write. A
 // later reconciler run changes nothing.
-func (r *shRig) assertPaidAndHoldFreed(invoiceID, piID string) {
+func (r *chargeRig) assertPaidAndHoldFreed(invoiceID, piID string) {
 	r.t.Helper()
 	got := r.get(invoiceID)
 	if got.Status != domain.InvoicePaid || got.PaymentStatus != domain.PaymentSucceeded || got.StripePaymentIntentID != piID {
@@ -52,7 +52,7 @@ func (r *shRig) assertPaidAndHoldFreed(invoiceID, piID string) {
 	r.assertPaidOnce(invoiceID, piID)
 }
 
-func (r *shRig) attemptsOf(invoiceID string) []domain.InvoiceChargeAttempt {
+func (r *chargeRig) attemptsOf(invoiceID string) []domain.InvoiceChargeAttempt {
 	r.t.Helper()
 	a, err := r.invoices.ListChargeAttemptsByInvoice(r.ctx, r.tenantID, invoiceID)
 	if err != nil {
@@ -187,7 +187,7 @@ func TestTwoStep_CreateUnclear_EndsTheAttemptAtOnce(t *testing.T) {
 }
 
 // paymentFailedEmails counts the payment-failed emails queued for the tenant.
-func (r *shRig) paymentFailedEmails() int {
+func (r *chargeRig) paymentFailedEmails() int {
 	r.t.Helper()
 	return r.count(`SELECT count(*) FROM email_outbox WHERE tenant_id = $1 AND email_type = $2`, r.tenantID, email.TypePaymentFailed)
 }
@@ -265,7 +265,7 @@ func TestTwoStep_CanceledWithNoCharge_EndsWithNoEmail(t *testing.T) {
 // the counter moved. Then the next charge takes exactly one payment on a new
 // PaymentIntent. The unconfirmed PaymentIntent stays where it is and can take
 // no money: only one stamped on the invoice is ever confirmed.
-func (r *shRig) failedBeforeConfirm(inv domain.Invoice) {
+func (r *chargeRig) failedBeforeConfirm(inv domain.Invoice) {
 	r.t.Helper()
 	orphan := r.fake.onlyPI()
 	if orphan.status != "requires_confirmation" {

@@ -36,14 +36,14 @@ func (c *r3CancelRefuser) CancelPaymentIntent(ctx context.Context, id string) er
 // every tick, as the failed read did before this change stamped it. With a
 // page of them, no newer unclear charge is ever read.
 func TestReconcile_CancelRefused_RowRotates_QueueNotStarved(t *testing.T) {
-	r := newSHRig(t, "R3 Cancel Refused Starves")
+	r := newChargeRig(t, "R3 Cancel Refused Starves")
 	stuck := r.seed("INV-R3-STUCK")
-	stuckPI := r.fake.addPI(stripeCustomerOf(stuck), stuck.ID, "", "requires_confirmation", shDue)
+	stuckPI := r.fake.addPI(stripeCustomerOf(stuck), stuck.ID, "", "requires_confirmation", rigDue)
 	r.exec(`UPDATE invoices SET payment_status = 'unknown', stripe_payment_intent_id = $2,
 		updated_at = now() - interval '20 minutes', provider_synced_at = NULL WHERE id = $1`, stuck.ID, stuckPI.id)
 
 	newer := r.seed("INV-R3-NEWER")
-	newerPI := r.fake.addPI(stripeCustomerOf(newer), newer.ID, "", "succeeded", shDue)
+	newerPI := r.fake.addPI(stripeCustomerOf(newer), newer.ID, "", "succeeded", rigDue)
 	r.exec(`UPDATE invoices SET payment_status = 'unknown', stripe_payment_intent_id = $2,
 		updated_at = now() - interval '10 minutes', provider_synced_at = NULL WHERE id = $1`, newer.ID, newerPI.id)
 
@@ -66,7 +66,7 @@ func TestReconcile_CancelRefused_RowRotates_QueueNotStarved(t *testing.T) {
 // the hold still live on the database clock. Review 3 found the earlier form
 // of this save could land after the sweep's list (it wrote another table).
 func TestStamp_AfterTheHoldEnded_Refused(t *testing.T) {
-	r := newSHRig(t, "Stamp After Hold")
+	r := newChargeRig(t, "Stamp After Hold")
 	inv := r.seed("INV-STAMP-LATE")
 	c, err := r.claim(autoCharge, inv.ID)
 	if err != nil || !c.ok() {
@@ -74,7 +74,7 @@ func TestStamp_AfterTheHoldEnded_Refused(t *testing.T) {
 	}
 	attempt := domain.InvoiceChargeAttempt{
 		InvoiceID: inv.ID, StripePaymentIntentID: "pi_late", Trigger: domain.ChargeTriggerAutoCharge,
-		Outcome: domain.ChargeAttemptPending, StripePaymentMethodID: "pm_card_1", AmountCents: shDue,
+		Outcome: domain.ChargeAttemptPending, StripePaymentMethodID: "pm_card_1", AmountCents: rigDue,
 		OccurredAt: time.Now().UTC(),
 	}
 	held := r.hold(inv.ID)
@@ -122,7 +122,7 @@ func (c *r3DeclineThenCancel) CancelPaymentIntent(ctx context.Context, id string
 // recorded as never sent: no decline code, and the same tick's auto-charge
 // charges the same hard-declined card again.
 func TestReconcile_DeclineBeforeCancel_RecordedAsTheDecline(t *testing.T) {
-	r := newSHRig(t, "R3 Decline Then Cancel")
+	r := newChargeRig(t, "R3 Decline Then Cancel")
 	inv := r.seed("INV-R3-DECLCANCEL")
 	r.fake.queueConfirm(fakeMode{kind: fakeConfirmNeverArrived})
 	if _, err := r.chargeAs(r.ctx, autoCharge, inv.ID, "pm_card_1"); err == nil {

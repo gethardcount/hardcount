@@ -48,8 +48,8 @@ func (c *confirmFailer) ConfirmPaymentIntent(ctx context.Context, id string, p P
 	return res, err
 }
 
-// rewire rebuilds r.stripe (as newSHRig does) on client c.
-func (r *shRig) rewire(c StripeClient) {
+// rewire rebuilds r.stripe (as newChargeRig does) on client c.
+func (r *chargeRig) rewire(c StripeClient) {
 	sender := email.NewOutboxSender(email.NewOutboxStore(r.db))
 	emails := shEmails{store: r.customers}
 	r.stripe = NewStripe(c, r.invoices, NewPostgresWebhookStore(r.db), nil)
@@ -61,7 +61,7 @@ func (r *shRig) rewire(c StripeClient) {
 }
 
 // succeededFor lists the invoice's PaymentIntents at Stripe that took money.
-func (r *shRig) succeededFor(invoiceID string) []string {
+func (r *chargeRig) succeededFor(invoiceID string) []string {
 	r.fake.mu.Lock()
 	defer r.fake.mu.Unlock()
 	var ids []string
@@ -88,7 +88,7 @@ func (failPendingSave) StampPendingConfirm(context.Context, string, domain.Invoi
 // failed, and a key whose amount has changed since is answered by Stripe as
 // an unclear charge.)
 func TestTwoStep_PendingSaveFails_NoConfirmSent(t *testing.T) {
-	r := newSHRig(t, "TS Save Fails")
+	r := newChargeRig(t, "TS Save Fails")
 	inv := r.seed("INV-TS-SAVEFAIL")
 	r.stripe.invoices = failPendingSave{InvoiceUpdater: r.invoices}
 	_, err := r.chargeAs(r.ctx, autoCharge, inv.ID, "pm_card_1")
@@ -114,7 +114,7 @@ func TestTwoStep_PendingSaveFails_NoConfirmSent(t *testing.T) {
 		t.Fatalf("the first PaymentIntent is %s, want it never confirmed", st)
 	}
 	got := r.get(inv.ID)
-	if got.Status != domain.InvoicePaid || got.AmountPaidCents != shDue || r.hold(inv.ID) != nil {
+	if got.Status != domain.InvoicePaid || got.AmountPaidCents != rigDue || r.hold(inv.ID) != nil {
 		t.Fatalf("after the retry: %s with %d paid, hold %v; want paid in full and no hold", got.Status, got.AmountPaidCents, r.hold(inv.ID))
 	}
 	if ids := r.succeededFor(inv.ID); len(ids) != 1 || ids[0] != paid.StripePaymentIntentID {
@@ -134,7 +134,7 @@ func TestTwoStep_PendingSaveFails_NoConfirmSent(t *testing.T) {
 // double charges of review 1.
 func TestTwoStep_ConfirmFails_ResolvedByReadingTheStampedPaymentIntent(t *testing.T) {
 	t.Run("never sent: credentials unreadable", func(t *testing.T) {
-		r := newSHRig(t, "TS Confirm Not Sent")
+		r := newChargeRig(t, "TS Confirm Not Sent")
 		r.rewire(&confirmFailer{fakeStripe: r.fake, confirmErrs: []error{ErrStripeCredentialsUnavailable}})
 		inv := r.seed("INV-TS-NOTSENT")
 		_, err := r.chargeAs(r.ctx, autoCharge, inv.ID, "pm_card_1")
@@ -162,7 +162,7 @@ func TestTwoStep_ConfirmFails_ResolvedByReadingTheStampedPaymentIntent(t *testin
 		}
 	})
 	t.Run("charged, then a 429 on the resend", func(t *testing.T) {
-		r := newSHRig(t, "TS Confirm 429")
+		r := newChargeRig(t, "TS Confirm 429")
 		r.rewire(&confirmFailer{fakeStripe: r.fake, chargedThen: fmt.Errorf("%w: stripe rate limit: Request rate limit exceeded", ErrPaymentTransient)})
 		inv := r.seed("INV-TS-429")
 		_, err := r.chargeAs(r.ctx, autoCharge, inv.ID, "pm_card_1")
@@ -187,7 +187,7 @@ func TestTwoStep_ConfirmFails_ResolvedByReadingTheStampedPaymentIntent(t *testin
 // confirm went through), the invoice stays unknown on its payment and is then
 // recorded paid.
 func TestTwoStep_Reconciler_CancelRefused_DoesNotEndTheAttempt(t *testing.T) {
-	r := newSHRig(t, "TS Reconciler Cancel Refused")
+	r := newChargeRig(t, "TS Reconciler Cancel Refused")
 	inv := r.seed("INV-TS-RECCANCEL")
 	r.fake.queueConfirm(fakeMode{kind: fakeConfirmNeverArrived})
 	if _, err := r.chargeAs(r.ctx, autoCharge, inv.ID, "pm_card_1"); err == nil {
@@ -214,7 +214,7 @@ func TestTwoStep_Reconciler_CancelRefused_DoesNotEndTheAttempt(t *testing.T) {
 // unknown on it, so nothing charges it again, the check is stamped so it
 // rotates, and void is the exit.
 func TestUnknown_PaymentIntentGoneFromAccount_KeptAndStamped(t *testing.T) {
-	r := newSHRig(t, "SH PI Gone")
+	r := newChargeRig(t, "SH PI Gone")
 	inv := r.seed("INV-SH-PIGONE")
 	charged := r.crashAfterCharge(inv, autoCharge, "")
 	r.fake.mu.Lock()
@@ -243,7 +243,7 @@ func TestUnknown_PaymentIntentGoneFromAccount_KeptAndStamped(t *testing.T) {
 // sweep reads the attempt's PaymentIntent and records the payment. Main
 // released the hold here and relied on the webhook.
 func TestTwoStep_ConfirmKeyRefusedAfterCharge_HoldKept_NoSecondCharge(t *testing.T) {
-	r := newSHRig(t, "TS Confirm 401")
+	r := newChargeRig(t, "TS Confirm 401")
 	cf := &confirmFailer{fakeStripe: r.fake, chargedThen: &StripeKeyError{Reason: StripeKeyRejected, Message: "Invalid API Key provided"}}
 	r.rewire(cf)
 	inv := r.seed("INV-TS-401")
@@ -270,7 +270,7 @@ func TestTwoStep_ConfirmKeyRefusedAfterCharge_HoldKept_NoSecondCharge(t *testing
 // The same refusal on the create moves no money: the hold is released and
 // the next charge goes ahead once the key works.
 func TestTwoStep_CreateKeyRefused_HoldReleased(t *testing.T) {
-	r := newSHRig(t, "TS Create 401")
+	r := newChargeRig(t, "TS Create 401")
 	r.rewire(&createFailer{fakeStripe: r.fake, err: &StripeKeyError{Reason: StripeKeyRejected, Message: "Invalid API Key provided"}})
 	inv := r.seed("INV-TS-C401")
 	var ke *StripeKeyError
@@ -308,7 +308,7 @@ func (c *createFailer) CreateUnconfirmedPaymentIntent(ctx context.Context, p Pay
 // unknown sweep's queue instead of heading it every tick and starving newer
 // unclear charges.
 func TestReconcile_ReadFails_StampedSoTheQueueRotates(t *testing.T) {
-	r := newSHRig(t, "Reconcile Read Fails")
+	r := newChargeRig(t, "Reconcile Read Fails")
 	inv := r.seed("INV-RC-READFAIL")
 	r.exec(`UPDATE invoices SET payment_status = 'unknown', stripe_payment_intent_id = 'pi_not_in_this_account',
 		updated_at = now() - interval '10 minutes', provider_synced_at = NULL WHERE id = $1`, inv.ID)
@@ -329,7 +329,7 @@ func TestReconcile_ReadFails_StampedSoTheQueueRotates(t *testing.T) {
 // kept: the next charge sends the same key, which hands it the PaymentIntent
 // the first create made if Stripe made one, and pays once.
 func TestTwoStep_Create429_HoldReleased_NextChargeSendsTheSameKey(t *testing.T) {
-	r := newSHRig(t, "TS Create 429")
+	r := newChargeRig(t, "TS Create 429")
 	r.rewire(&createFailer{fakeStripe: r.fake, err: fmt.Errorf("%w: stripe rate limit: Request rate limit exceeded", ErrPaymentTransient)})
 	inv := r.seed("INV-TS-C429")
 	if _, err := r.chargeAs(r.ctx, autoCharge, inv.ID, "pm_card_1"); !errors.Is(err, ErrPaymentTransient) {
