@@ -50,9 +50,9 @@ original text.
 
 ### Fixed
 
-- **When the tax provider is Stripe Tax and Stripe is not connected, a refused finalize and the invoice's notice also offer choosing another tax provider in Settings.** They named only connecting Stripe. **Settings → Tax** no longer says a draft whose tax failed waits until it resolves: it waits until you finalize it again.
-- **The Put on a plan and Move to another plan dialogs say the plan bills usage from now,** not from the start of today.
-- **A credit note refused because it names no refund now says what to do for an invoice paid outside Stripe, other than a top-up:** record the refund in your own books.
+- **When the tax provider is Stripe Tax and Stripe is not connected, a refused finalize and the invoice's notice also offer choosing another tax provider in Settings.** They named only connecting Stripe. **Settings → Tax** no longer says a draft whose tax failed waits until it resolves: it waits until you finalize it again. ([#2116](https://github.com/gethardcount/hardcount/pull/2116))
+- **The Put on a plan and Move to another plan dialogs say the plan bills usage from now,** not from the start of today. ([#2116](https://github.com/gethardcount/hardcount/pull/2116))
+- **A credit note refused because it names no refund now says what to do for an invoice paid outside Stripe, other than a top-up:** record the refund in your own books. ([#2116](https://github.com/gethardcount/hardcount/pull/2116))
 - **A long invoice memo or tax-exempt reason now wraps on the PDF,** and so does the tax-exempt reason on a credit note. Each printed on one line and ran past the right edge. A newline in either now starts a new line, as in the invoice footer. Nothing to do. ([#2114](https://github.com/gethardcount/hardcount/pull/2114))
 - **A credit note whose closing text is taller than a page now continues on the next page.** ([#2113](https://github.com/gethardcount/hardcount/pull/2113))
 - **The dashboard's Finalize button is enabled while an invoice's tax is pending.** Finalize works the tax out again, so it goes through once tax can be calculated. A refused finalize now shows the invoice's new tax error. The row "Tax first failed", which showed the latest failure, reads "Tax last failed". ([#2108](https://github.com/gethardcount/hardcount/pull/2108))
