@@ -66,17 +66,10 @@ func TestStampChargeOutcome_OutcomeRecordedDuringTheCallWins(t *testing.T) {
 
 	type step func(t *testing.T, id string)
 	none := func(*testing.T, string) {}
-	// markPaid pays by card with PaymentIntent pi, or with no PaymentIntent
-	// (credit covered it) when pi is "".
+	// markPaid pays by card with PaymentIntent pi.
 	markPaid := func(pi string) step {
 		return func(t *testing.T, id string) {
-			var err error
-			if pi == "" {
-				_, err = store.MarkPaid(ctx, tenantID, id, paidAt)
-			} else {
-				_, _, err = store.MarkPaidCardSettlementTransition(ctx, tenantID, id, pi, paidAt, 0, nil)
-			}
-			if err != nil {
+			if _, _, err := store.MarkPaidCardSettlementTransition(ctx, tenantID, id, pi, paidAt, 0, nil); err != nil {
 				t.Fatalf("mark paid: %v", err)
 			}
 		}
@@ -117,7 +110,7 @@ func TestStampChargeOutcome_OutcomeRecordedDuringTheCallWins(t *testing.T) {
 		{"own webhook paid, then processing with the PI", none, markPaid("pi_X"), domain.PaymentProcessing, "pi_X", false},
 		{"own webhook paid, then failed with no PI", none, markPaid("pi_X"), domain.PaymentFailed, "", false},
 		{"paid offline, then processing", none, markPaidOffline, domain.PaymentProcessing, "pi_X", false},
-		{"paid by credits (no PI), then failed with no PI", none, markPaid(""), domain.PaymentFailed, "", false},
+		{"paid offline (no PI), then failed with no PI", none, markPaidOffline, domain.PaymentFailed, "", false},
 		// Refused — a decline its own webhook already recorded stays recorded.
 		{"own decline webhook, then processing with the PI", none, markFailed("pi_X"), domain.PaymentProcessing, "pi_X", false},
 		{"own decline webhook, then failed with no PI (would drop a known decline's PaymentIntent)", none, markFailed("pi_X"), domain.PaymentFailed, "", false},

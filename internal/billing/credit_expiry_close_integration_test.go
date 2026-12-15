@@ -89,7 +89,7 @@ func newExpiryEnv(t *testing.T, name string) *expiryEnv {
 	}
 	e := billing.NewEngine(
 		&subStoreAdapter{env.subs}, &usageStoreAdapter{usage.NewPostgresStore(env.db)},
-		env.pricing, x.gap, x.credits, tenant.NewSettingsStore(env.db),
+		env.pricing, x.gap, creditCollector(env.db, env.invs.store, x.credits), tenant.NewSettingsStore(env.db),
 		testPaymentSetupsReady{}, x.charger, env.clock,
 	)
 	e.SetCoverageReader(env.subs)
@@ -513,7 +513,7 @@ func TestCycleClose_GrantValidThroughTheLastDay_PaysThePeriodInvoice(t *testing.
 // failFirstCredits fails the first credit draw, as a collect whose credit
 // store call fails does, and passes every later one to the real ledger.
 type failFirstCredits struct {
-	billing.CreditApplier
+	invoice.CreditApplier
 	failed atomic.Bool
 }
 
@@ -541,7 +541,7 @@ func TestFinalInvoice_FailedCollect_DrawsTheGrantLiveAtItsIssue(t *testing.T) {
 
 	failing := billing.NewEngine(
 		&subStoreAdapter{x.subs}, &usageStoreAdapter{usage.NewPostgresStore(x.db)},
-		x.pricing, x.gap, &failFirstCredits{CreditApplier: x.credits}, tenant.NewSettingsStore(x.db),
+		x.pricing, x.gap, creditCollector(x.db, x.gap.store, &failFirstCredits{CreditApplier: x.credits}), tenant.NewSettingsStore(x.db),
 		testPaymentSetupsReady{}, x.charger, x.clock,
 	)
 	failing.SetCoverageReader(x.subs)

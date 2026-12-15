@@ -568,8 +568,8 @@ type mockInvoices struct {
 	// collector's reload-failure arms without breaking the mock's
 	// other by-ID lookups (SetAutoChargePending still succeeds).
 	getErr error
-	// markPaidErr, when set, is returned by MarkPaid, which writes nothing.
-	markPaidErr error
+	// settleErr, when set, is returned by SettleZeroDue, which writes nothing.
+	settleErr error
 }
 
 // queuedAtBirth mirrors the store's collectionQueuedAtFinalize: an invoice
@@ -620,35 +620,64 @@ func (m *mockInvoices) GetInvoice(ctx context.Context, _, id string) (domain.Inv
 	return domain.Invoice{}, fmt.Errorf("not found")
 }
 
-func (m *mockInvoices) MarkPaid(_ context.Context, _, id string, paidAt time.Time) (domain.Invoice, error) {
-	if m.markPaidErr != nil {
-		return domain.Invoice{}, m.markPaidErr
+// SettleZeroDue refuses as the Postgres store does (zeroDueRefusal): a paid
+// invoice with invoice_already_paid, then anything not finalized, pending or
+// failed, with nothing due and tax ok. Otherwise it marks it paid.
+func (m *mockInvoices) SettleZeroDue(_ context.Context, _, id string, paidAt time.Time) (domain.Invoice, error) {
+	if m.settleErr != nil {
+		return domain.Invoice{}, m.settleErr
 	}
 	for i, inv := range m.invoices {
-		if inv.ID == id {
-			// Mirror PostgresStore.MarkPaid's state-machine guard:
-			// reject draft (finalize first) and voided (terminal).
-			// Tax_status must be ok — pending/failed means
-			// authoritative total isn't established.
-			switch inv.Status {
-			case domain.InvoiceFinalized, domain.InvoiceUncollectible, domain.InvoicePaid:
-				// ok
-			default:
-				return domain.Invoice{}, fmt.Errorf("cannot mark invoice paid from status %q", inv.Status)
-			}
-			if inv.TaxStatus != domain.InvoiceTaxOK {
-				return domain.Invoice{}, fmt.Errorf("cannot mark invoice paid with tax_status=%q", inv.TaxStatus)
-			}
-			m.invoices[i].Status = domain.InvoicePaid
-			m.invoices[i].PaymentStatus = domain.PaymentSucceeded
-			m.invoices[i].AmountPaidCents = m.invoices[i].AmountDueCents
-			m.invoices[i].AmountDueCents = 0
-			m.invoices[i].PaidAt = &paidAt
-			m.invoices[i].AutoChargePending = false
-			return m.invoices[i], nil
+		if inv.ID != id {
+			continue
 		}
+		switch {
+		case inv.Status == domain.InvoicePaid:
+			return domain.Invoice{}, errs.InvalidState("invoice is already paid").WithCode(domain.InvoiceAlreadyPaidCode)
+		case inv.Status != domain.InvoiceFinalized || inv.AmountDueCents != 0 || inv.TaxStatus != domain.InvoiceTaxOK ||
+			(inv.PaymentStatus != domain.PaymentPending && inv.PaymentStatus != domain.PaymentFailed):
+			return domain.Invoice{}, errs.InvalidState(fmt.Sprintf("not settled: %s, %s, %dc due, tax %s", inv.Status, inv.PaymentStatus, inv.AmountDueCents, inv.TaxStatus))
+		}
+		m.invoices[i].Status = domain.InvoicePaid
+		m.invoices[i].PaymentStatus = domain.PaymentSucceeded
+		m.invoices[i].PaidAt = &paidAt
+		m.invoices[i].AutoChargePending = false
+		return m.invoices[i], nil
 	}
 	return domain.Invoice{}, fmt.Errorf("not found")
+}
+
+// creditApplier is a credit step as invoice.CreditApplier: it applies credit
+// to an invoice and returns what it applied.
+type creditApplier interface {
+	ApplyToInvoiceAt(ctx context.Context, tenantID, customerID, invoiceID string, amountCents int64, at time.Time, invoiceNumber ...string) (int64, error)
+}
+
+// collectorOver is invoice.Service.CollectFromCredit over the mock store:
+// when something is due it applies credit, and reads the invoice again; when
+// nothing is due then, it settles it.
+type collectorOver struct {
+	inv     *mockInvoices
+	credits creditApplier
+}
+
+func (c collectorOver) CollectFromCredit(ctx context.Context, tenantID, id string, at time.Time) (domain.Invoice, error) {
+	inv, err := c.inv.GetInvoice(ctx, tenantID, id)
+	if err != nil {
+		return domain.Invoice{}, err
+	}
+	if inv.AmountDueCents > 0 {
+		if _, err := c.credits.ApplyToInvoiceAt(ctx, tenantID, inv.CustomerID, id, inv.AmountDueCents, at, inv.InvoiceNumber); err != nil {
+			return domain.Invoice{}, err
+		}
+		if inv, err = c.inv.GetInvoice(ctx, tenantID, id); err != nil {
+			return domain.Invoice{}, err
+		}
+	}
+	if inv.AmountDueCents > 0 {
+		return inv, nil
+	}
+	return c.inv.SettleZeroDue(ctx, tenantID, id, at)
 }
 
 // CreateInvoiceWithLineItemsTx stores the invoice and its lines, or returns

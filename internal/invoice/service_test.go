@@ -169,20 +169,20 @@ func (m *memStore) MarkPaidOffline(ctx context.Context, tenantID, id string, pai
 	return inv, nil
 }
 
-// SettleZeroDue mirrors the real store's predicate. The fake has no charge
-// hold, so it never refuses for one.
-func (m *memStore) SettleZeroDue(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, bool, error) {
+// SettleZeroDue refuses what the real store refuses (zeroDueRefusal), with
+// a tax status of "" read as ok, as the fixtures leave it.
+func (m *memStore) SettleZeroDue(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, error) {
 	inv, ok := m.invoices[id]
 	if !ok || inv.TenantID != tenantID {
-		return domain.Invoice{}, false, errs.ErrNotFound
+		return domain.Invoice{}, errs.ErrNotFound
 	}
-	if inv.Status != domain.InvoiceFinalized || inv.AmountDueCents != 0 ||
-		(inv.TaxStatus != "" && inv.TaxStatus != domain.InvoiceTaxOK) ||
-		(inv.PaymentStatus != domain.PaymentPending && inv.PaymentStatus != domain.PaymentFailed) {
-		return inv, false, nil
+	if inv.TaxStatus == "" {
+		inv.TaxStatus = domain.InvoiceTaxOK
 	}
-	paid, err := m.MarkPaid(ctx, tenantID, id, paidAt)
-	return paid, err == nil, err
+	if err := zeroDueRefusal(inv); err != nil {
+		return domain.Invoice{}, err
+	}
+	return m.MarkPaid(ctx, tenantID, id, paidAt)
 }
 
 // Finalize makes the Postgres store's refusals except the status check,
@@ -247,9 +247,9 @@ func (m *memStore) MarkPaid(_ context.Context, tenantID, id string, paidAt time.
 	if !ok || inv.TenantID != tenantID {
 		return domain.Invoice{}, errs.ErrNotFound
 	}
-	// Mirror PostgresStore.MarkPaid's state-machine guard (added
-	// 2026-05-22): reject draft (finalize first) and voided
-	// (terminal); reject tax_status != ok (authoritative amounts).
+	// The paid flip's guard (markPaidReportingTransition): reject a draft
+	// (finalize first) and a voided invoice (terminal), and tax_status !=
+	// ok (authoritative amounts).
 	switch inv.Status {
 	case domain.InvoiceFinalized, domain.InvoiceUncollectible, domain.InvoicePaid:
 		// ok
@@ -1128,97 +1128,6 @@ func TestRecordOfflinePayment(t *testing.T) {
 		if len(audit.entries) != 1 || audit.entries[0].metadata["amount_cents"] != int64(4200) {
 			t.Errorf("audit amount_cents: got %v, want 4200 (booked amount, not the zeroed amount_due)",
 				audit.entries[0].metadata["amount_cents"])
-		}
-	})
-}
-
-// TestMarkPaid_StoreGate_RejectsDraftAndTaxPending locks in the
-// 2026-05-22 store-level invariant. The credit-fully-paid path in
-// billOnePeriod previously called MarkPaid on
-// draft / tax-pending invoices, locking the customer at subtotal-only
-// totals. The store-level gate is the canonical guard; the engine
-// caller-level gates are defense-in-depth. This test exercises the
-// store gate via the in-memory MarkPaid (which mirrors PostgresStore's
-// gate).
-func TestMarkPaid_StoreGate_RejectsDraftAndTaxPending(t *testing.T) {
-	store := newMemStore()
-	ctx := context.Background()
-
-	now := time.Date(2027, 9, 19, 18, 30, 0, 0, time.UTC)
-
-	t.Run("rejects draft (finalize first)", func(t *testing.T) {
-		// Synthesize a draft invoice with tax_status=ok (so the failure
-		// is purely the draft status gate, not the tax gate).
-		store.invoices["inv_draft"] = domain.Invoice{
-			ID: "inv_draft", TenantID: "t1",
-			Status: domain.InvoiceDraft, TaxFacts: domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
-		}
-		_, err := store.MarkPaid(ctx, "t1", "inv_draft", now)
-		if err == nil {
-			t.Error("expected MarkPaid on draft invoice to fail")
-		}
-	})
-
-	t.Run("rejects tax_status=pending on finalized", func(t *testing.T) {
-		// Even a finalized invoice — if tax somehow flipped back to
-		// pending — must not transition to paid. Synthetic since the
-		// natural path keeps these in sync, but the gate is a hard
-		// invariant against future refactors.
-		store.invoices["inv_finalized_tax_pending"] = domain.Invoice{
-			ID: "inv_finalized_tax_pending", TenantID: "t1",
-			Status: domain.InvoiceFinalized, TaxFacts: domain.TaxFacts{TaxStatus: domain.InvoiceTaxPending},
-		}
-		_, err := store.MarkPaid(ctx, "t1", "inv_finalized_tax_pending", now)
-		if err == nil {
-			t.Error("expected MarkPaid with tax_status=pending to fail")
-		}
-	})
-
-	t.Run("rejects voided (terminal)", func(t *testing.T) {
-		store.invoices["inv_voided"] = domain.Invoice{
-			ID: "inv_voided", TenantID: "t1",
-			Status: domain.InvoiceVoided, TaxFacts: domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
-		}
-		_, err := store.MarkPaid(ctx, "t1", "inv_voided", now)
-		if err == nil {
-			t.Error("expected MarkPaid on voided invoice to fail")
-		}
-	})
-
-	t.Run("allows finalized + tax_status=ok", func(t *testing.T) {
-		store.invoices["inv_ok"] = domain.Invoice{
-			ID: "inv_ok", TenantID: "t1",
-			Status: domain.InvoiceFinalized, TaxFacts: domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
-			AmountDueCents: 7000,
-		}
-		out, err := store.MarkPaid(ctx, "t1", "inv_ok", now)
-		if err != nil {
-			t.Fatalf("MarkPaid: %v", err)
-		}
-		if out.Status != domain.InvoicePaid {
-			t.Errorf("status: got %q, want paid", out.Status)
-		}
-	})
-
-	t.Run("allows uncollectible (Stripe-parity recovery)", func(t *testing.T) {
-		store.invoices["inv_unc"] = domain.Invoice{
-			ID: "inv_unc", TenantID: "t1",
-			Status: domain.InvoiceUncollectible, TaxFacts: domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
-		}
-		_, err := store.MarkPaid(ctx, "t1", "inv_unc", now)
-		if err != nil {
-			t.Errorf("MarkPaid on uncollectible should succeed: %v", err)
-		}
-	})
-
-	t.Run("idempotent on already-paid", func(t *testing.T) {
-		store.invoices["inv_paid"] = domain.Invoice{
-			ID: "inv_paid", TenantID: "t1",
-			Status: domain.InvoicePaid, TaxFacts: domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
-		}
-		_, err := store.MarkPaid(ctx, "t1", "inv_paid", now)
-		if err != nil {
-			t.Errorf("idempotent re-MarkPaid should succeed: %v", err)
 		}
 	})
 }

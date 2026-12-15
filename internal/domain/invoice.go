@@ -148,6 +148,11 @@ func PaidFromCreditOnlySQL(i string) string {
 // the invoice's attention reason.
 const PaidFromCreditCode = "paid_from_credit"
 
+// InvoiceAlreadyPaidCode is the refusal of a payment or a settle on an
+// invoice that is already paid: Collect payment's 409 code, which the
+// collector reads as "another writer paid it first".
+const InvoiceAlreadyPaidCode = "invoice_already_paid"
+
 // UnpaidTopup reports whether the invoice is a top-up not yet paid: a draft
 // with no number that a payment issues and pays in one transaction. It is the
 // one draft a payment can be taken for, when its tax is ok (OpenForPayment).

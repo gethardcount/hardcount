@@ -126,7 +126,7 @@ func TestMarkPaymentFailedReportingTransition_FlagsTheRealNotification(t *testin
 	// Settle the invoice, then deliver a stale failure: the out-of-order guard
 	// must leave it paid and report no fresh notification.
 	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
-	if _, err := store.MarkPaid(ctx, tenantID, invID, now); err != nil {
+	if _, err := store.MarkPaidOffline(ctx, tenantID, invID, now, nil, nil); err != nil {
 		t.Fatalf("mark paid: %v", err)
 	}
 	stale, staleFirst, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, invID, failureReport("pi_stale", "late decline"), nil)
@@ -186,14 +186,14 @@ func TestMarkPaymentFailed_EnqueuesPaymentFailedInTx(t *testing.T) {
 
 		// Settle, then a stale out-of-order failure → guard returns before the
 		// enqueue; a paid invoice never emits payment.failed.
-		if _, err := store.MarkPaid(ctx, tenantID, invID, now); err != nil {
+		if _, err := store.MarkPaidOffline(ctx, tenantID, invID, now, nil, nil); err != nil {
 			t.Fatalf("mark paid: %v", err)
 		}
 		preStale := len(rec.events)
 		if _, staleFirst, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, invID, failureReport("pi_stale", "late decline"), nil); err != nil || staleFirst.FirstNotice || staleFirst.Recorded {
 			t.Fatalf("stale failure: first=%v err=%v", staleFirst, err)
 		}
-		// preStale includes the invoice.paid enqueue from MarkPaid.
+		// preStale includes the invoice.paid enqueue from the payment.
 		if len(rec.events) != preStale {
 			t.Errorf("stale failure on a paid invoice enqueued payment.failed: events=%v", rec.events)
 		}
@@ -357,12 +357,12 @@ func TestMarkPaidCardSettlement_RollsBackPaidFlipIfEventEnqueueFails(t *testing.
 	}
 }
 
-// TestMarkPaid_FiresInvoicePaidOnceOnTransition asserts invoice.paid is emitted
-// exactly once — on the real finalized→paid transition — and NOT on a duplicate
-// MarkPaid of an already-paid invoice (the already-paid branch returns before
-// the emit). Every settlement path (card, offline, nothing due) shares that
-// emit point, so none double-fires.
-func TestMarkPaid_FiresInvoicePaidOnceOnTransition(t *testing.T) {
+// TestPaidFlip_FiresInvoicePaidOnceOnTransition asserts invoice.paid is
+// emitted exactly once, on the real finalized→paid transition, and not when
+// an already-paid invoice is paid again (the already-paid branch returns
+// before the emit). Every settlement path (card, offline, nothing due) shares
+// that emit point, so none double-fires.
+func TestPaidFlip_FiresInvoicePaidOnceOnTransition(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 
@@ -371,23 +371,27 @@ func TestMarkPaid_FiresInvoicePaidOnceOnTransition(t *testing.T) {
 	store.SetOutboxEnqueuer(rec)
 	tenantID := testutil.CreateTestTenant(t, db, "MarkPaid InvoicePaid Event")
 	invID := seedFinalizedInvoice(t, db, ctx, tenantID)
+	paidEvents := func() (n int) {
+		for _, e := range rec.events {
+			if e == domain.EventInvoicePaid {
+				n++
+			}
+		}
+		return n
+	}
 
 	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
-
-	// Real transition → exactly one invoice.paid.
-	if _, err := store.MarkPaid(ctx, tenantID, invID, now); err != nil {
-		t.Fatalf("first MarkPaid: %v", err)
+	if _, err := store.MarkPaidOffline(ctx, tenantID, invID, now, nil, nil); err != nil {
+		t.Fatalf("first payment: %v", err)
 	}
-	if len(rec.events) != 1 || rec.events[0] != domain.EventInvoicePaid {
-		t.Fatalf("after transition: got events %v, want exactly [%s]", rec.events, domain.EventInvoicePaid)
+	if n := paidEvents(); n != 1 {
+		t.Fatalf("after the transition: events %v, want one %s", rec.events, domain.EventInvoicePaid)
 	}
-
-	// Duplicate MarkPaid (already paid) → no new event.
-	if _, err := store.MarkPaid(ctx, tenantID, invID, now.Add(time.Minute)); err != nil {
-		t.Fatalf("duplicate MarkPaid: %v", err)
+	if _, err := store.MarkPaidOffline(ctx, tenantID, invID, now.Add(time.Minute), nil, nil); err != nil {
+		t.Fatalf("second payment: %v", err)
 	}
-	if len(rec.events) != 1 {
-		t.Errorf("REGRESSION: duplicate MarkPaid re-emitted invoice.paid: got %v, want exactly one", rec.events)
+	if n := paidEvents(); n != 1 {
+		t.Errorf("paying the paid invoice again emitted invoice.paid: events %v, want one", rec.events)
 	}
 }
 

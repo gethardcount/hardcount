@@ -443,8 +443,8 @@ func TestIssuedInvoice_LaterTransitionsKeepIssueCopy(t *testing.T) {
 		{"void", func(t *testing.T, r *snapRig, id string) (domain.Invoice, error) {
 			return r.store.Void(r.ctx, r.tenantID, id, nil, nil)
 		}},
-		{"mark paid", func(t *testing.T, r *snapRig, id string) (domain.Invoice, error) {
-			return r.store.MarkPaid(r.ctx, r.tenantID, id, time.Now().UTC())
+		{"record payment", func(t *testing.T, r *snapRig, id string) (domain.Invoice, error) {
+			return r.store.MarkPaidOffline(r.ctx, r.tenantID, id, time.Now().UTC(), nil, nil)
 		}},
 	}
 	for _, c := range cases {

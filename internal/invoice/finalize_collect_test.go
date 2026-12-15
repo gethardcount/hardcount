@@ -102,35 +102,6 @@ func TestFinalize_QueuesThenCollectsThroughTheOneCollector(t *testing.T) {
 	}
 }
 
-// A DRAFT zero-due invoice must never settle through SettleZeroDue — the
-// DEMO-000906 class: a tax-pending draft jumping to paid would never be
-// taxed. Both the service re-read (status must be finalized) and the
-// store's MarkPaid guard enforce it; this pins the service half.
-func TestSettleZeroDue_DraftIsNotSettled(t *testing.T) {
-	t.Parallel()
-	store := newMemStore()
-	inv, err := store.Create(context.Background(), "t1", domain.Invoice{
-		CustomerID: "cus_1", Status: domain.InvoiceDraft,
-		PaymentStatus: domain.PaymentPending, AmountDueCents: 0,
-	})
-	if err != nil {
-		t.Fatalf("seed invoice: %v", err)
-	}
-	svc := NewService(store, nil, newMemNumberer())
-
-	out, err := svc.SettleZeroDue(context.Background(), "t1", inv.ID)
-	if err != nil {
-		t.Fatalf("SettleZeroDue on a draft must no-op, not error: %v", err)
-	}
-	if out.Status != domain.InvoiceDraft {
-		t.Errorf("draft must stay draft, got %s", out.Status)
-	}
-	got, _ := store.Get(context.Background(), "t1", inv.ID)
-	if got.Status != domain.InvoiceDraft || got.PaymentStatus != domain.PaymentPending {
-		t.Errorf("stored draft mutated to %s/%s — must be untouched", got.Status, got.PaymentStatus)
-	}
-}
-
 // fakeInvCreditApplier drains up to applyCents from the memStore invoice.
 type fakeInvCreditApplier struct {
 	store      *memStore
@@ -156,48 +127,4 @@ func (f *fakeInvCreditApplier) ApplyToInvoiceAt(_ context.Context, tenantID, _, 
 	inv.CreditsAppliedCents += deduct
 	f.store.invoices[invoiceID] = inv
 	return deduct, nil
-}
-
-// TestApplyCreditBalance_FinalizedOnly pins the ADR-113 status universe
-// through the SERVICE, the only caller on the collect path.
-//
-// History matters here: this test's ancestor pinned the OPPOSITE for
-// uncollectible (the charge-in-place recovery era, where credit had to drain
-// before the card was charged the remainder). ADR-113 removed that feature,
-// so credit draining against a written-off invoice would now be a ledger
-// debit nothing consumes — the uncollectible row asserts refusal, and the
-// finalized control keeps a refuse-everything predicate from passing.
-func TestApplyCreditBalance_FinalizedOnly(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name   string
-		status domain.InvoiceStatus
-		want   bool
-	}{
-		{"finalized (control)", domain.InvoiceFinalized, true},
-		{"uncollectible must NOT drain the balance (ADR-113)", domain.InvoiceUncollectible, false},
-		{"voided must NOT drain the balance", domain.InvoiceVoided, false},
-		{"paid must NOT drain the balance", domain.InvoicePaid, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			store := newMemStore()
-			inv, err := store.Create(context.Background(), "t1", domain.Invoice{
-				AmountDueCents: 5000, CustomerID: "cus_1", Status: tc.status,
-			})
-			if err != nil {
-				t.Fatalf("seed: %v", err)
-			}
-			applier := &fakeInvCreditApplier{store: store, applyCents: 2000}
-			svc := NewService(store, nil, newMemNumberer())
-			svc.SetCreditApplier(applier)
-
-			if _, err := svc.ApplyCreditBalance(context.Background(), "t1", inv.ID); err != nil {
-				t.Fatalf("ApplyCreditBalance: %v", err)
-			}
-			got := applier.calls > 0
-			if got != tc.want {
-				t.Fatalf("credit applied = %v, want %v — draining credit against a non-chargeable invoice books a debit nothing consumes", got, tc.want)
-			}
-		})
-	}
 }

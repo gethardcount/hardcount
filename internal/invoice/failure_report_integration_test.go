@@ -69,14 +69,14 @@ func TestFailureReport_MovesOnlyTheAttemptTheInvoiceWaitsOn(t *testing.T) {
 	stampFailedNoPI := func(t *testing.T, id string) {
 		stampOutcome(t, db, store, ctx, tenantID, id, domain.PaymentFailed, "", "stripe not configured")
 	}
-	// markPaidWith pays by card with PaymentIntent pi, or with no
-	// PaymentIntent (credit covered it) when pi is "".
+	// markPaidWith pays by card with PaymentIntent pi, or offline, with no
+	// PaymentIntent, when pi is "".
 	markPaidWith := func(pi string) step {
 		return func(t *testing.T, id string) {
 			at := time.Date(2026, 10, 11, 9, 0, 0, 0, time.UTC)
 			var err error
 			if pi == "" {
-				_, err = store.MarkPaid(ctx, tenantID, id, at)
+				_, err = store.MarkPaidOffline(ctx, tenantID, id, at, nil, nil)
 			} else {
 				_, _, err = store.MarkPaidCardSettlementTransition(ctx, tenantID, id, pid(pi), at, 0, nil)
 			}
@@ -134,7 +134,7 @@ func TestFailureReport_MovesOnlyTheAttemptTheInvoiceWaitsOn(t *testing.T) {
 		// A paid invoice is never moved, by any source.
 		{"webhook decline on a paid invoice", markPaid, none, webhookReport, "pi_X", false, false},
 		{"late failure for the PaymentIntent that then succeeded (3DS retry on one PI)", markPaidWith("pi_X"), none, webhookReport, "pi_X", false, false},
-		{"webhook decline on an invoice paid by credits (no PaymentIntent)", markPaidWith(""), none, webhookReport, "pi_X", false, false},
+		{"webhook decline on an invoice paid with no PaymentIntent", markPaidWith(""), none, webhookReport, "pi_X", false, false},
 		{"stale decline while the invoice waits on an attempt whose row was lost", steps(hardcountAttempt("pi_A"), decline("pi_A"), processing("pi_B")), none, webhookReport, "pi_A", false, false},
 		{"own decline on an invoice paid during the call", none, markPaid, ownDeclineReport, "pi_X", false, false},
 	}

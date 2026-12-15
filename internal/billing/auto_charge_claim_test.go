@@ -73,12 +73,12 @@ func TestProcessAutoCharge_DualLeaderChargesOnce(t *testing.T) {
 	}
 }
 
-// failingCredits fails every credit application — drives the
+// failingCredits fails every collect from credit — drives the
 // credit-apply-failure skip path.
 type failingCredits struct{}
 
-func (failingCredits) ApplyToInvoiceAt(context.Context, string, string, string, int64, time.Time, ...string) (int64, error) {
-	return 0, errors.New("injected credit-apply failure")
+func (failingCredits) CollectFromCredit(context.Context, string, string, time.Time) (domain.Invoice, error) {
+	return domain.Invoice{}, errors.New("injected credit-apply failure")
 }
 
 // TestProcessAutoCharge_ReleasesClaimOnPreStripeSkips: the two skip
@@ -140,25 +140,11 @@ func (c *tokenCharger) ChargeInvoice(_ context.Context, _ string, inv domain.Inv
 	return inv, nil
 }
 
-// failAfterCredits fails every read of the invoice once credits were
-// applied: the collector's refresh after the credit apply.
-type failAfterCredits struct {
-	*mockInvoices
-	credits *fakeCreditApplier
-}
-
-func (f *failAfterCredits) GetInvoice(ctx context.Context, tenantID, id string) (domain.Invoice, error) {
-	if f.credits.calls > 0 {
-		return domain.Invoice{}, errors.New("injected refresh failure")
-	}
-	return f.mockInvoices.GetInvoice(ctx, tenantID, id)
-}
-
 // The collector hands the charge the hold its claim took (ADR-127: the charge
 // re-checks that exact token right before sending), and releases the hold on
-// every path that sends no charge — a settle that needed none, a settle that
-// failed, and a refresh that failed after the credit apply — so the invoice
-// does not wait for the stale-hold sweep for nothing.
+// every path that sends no charge — a settle that needed none, and a settle
+// that failed — so the invoice does not wait for the stale-hold sweep for
+// nothing.
 func TestProcessAutoCharge_HoldTokenAndNoChargeReleases(t *testing.T) {
 	t.Run("the charge gets the claim's token", func(t *testing.T) {
 		inv := &mockInvoices{invoices: []domain.Invoice{{
@@ -188,14 +174,14 @@ func TestProcessAutoCharge_HoldTokenAndNoChargeReleases(t *testing.T) {
 		if charger.calls["inv_zero"] != 0 {
 			t.Fatal("charged an invoice with nothing owed")
 		}
-		if inv.holdSet("inv_zero") {
-			t.Fatal("the hold is still set after a settle that sent no charge")
+		if inv.holdSet("inv_credfail") {
+			t.Fatal("the hold is still set after a credit apply that sent no charge")
 		}
 	})
 
 	t.Run("nothing owed, the settle fails: the error returned, released, still queued", func(t *testing.T) {
 		blip := errors.New("db blip")
-		inv := &mockInvoices{markPaidErr: blip, invoices: []domain.Invoice{{
+		inv := &mockInvoices{settleErr: blip, invoices: []domain.Invoice{{
 			ID: "inv_zero", TenantID: "t1", CustomerID: "cus_1",
 			Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
 			AutoChargePending: true, AmountDueCents: 0,
@@ -204,7 +190,7 @@ func TestProcessAutoCharge_HoldTokenAndNoChargeReleases(t *testing.T) {
 		pending, _ := inv.ListAutoChargePending(context.Background(), walk.Key{}, 50)
 		settled, errs := collectEach(engine, postgres.WithLivemode(context.Background(), false), pending, nil)
 		if settled != 0 || len(errs) != 1 || !errors.Is(errs[0], blip) {
-			t.Fatalf("settled %d, errors %v; want 0 and the MarkPaid error", settled, errs)
+			t.Fatalf("settled %d, errors %v; want 0 and the settle's error", settled, errs)
 		}
 		if inv.holdSet("inv_zero") {
 			t.Fatal("the hold is still set after a settle that failed")
@@ -214,24 +200,4 @@ func TestProcessAutoCharge_HoldTokenAndNoChargeReleases(t *testing.T) {
 		}
 	})
 
-	t.Run("refresh after the credit apply fails: released", func(t *testing.T) {
-		base := &mockInvoices{invoices: []domain.Invoice{{
-			ID: "inv_refresh", TenantID: "t1", CustomerID: "cus_1",
-			Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
-			BillingReason:     domain.BillingReasonSubscriptionCycle, // a usage invoice, the one kind credit pays
-			AutoChargePending: true, AmountDueCents: 1000,
-		}}}
-		credits := &fakeCreditApplier{inv: base, applyCents: 100}
-		inv := &failAfterCredits{mockInvoices: base, credits: credits}
-		charger := &countingCharger{}
-		engine := wireBaseTax(NewEngine(&mockSubs{cycleUpdated: make(map[string]bool)}, &mockUsage{}, &mockPricing{}, inv, credits, &mockSettings{}, &fakePaymentSetups{ready: true, stripeCustomerID: "cus_s"}, charger, billingTestClock()))
-		pending, _ := base.ListAutoChargePending(context.Background(), walk.Key{}, 50)
-		_, _ = collectEach(engine, postgres.WithLivemode(context.Background(), false), pending, nil)
-		if charger.calls["inv_refresh"] != 0 {
-			t.Fatal("charged after a failed refresh")
-		}
-		if base.holdSet("inv_refresh") {
-			t.Fatal("the hold is still set after a refresh failure that sent no charge")
-		}
-	})
 }

@@ -37,9 +37,8 @@ import (
 // stops to break a deadlock.
 //
 // Mutation-verify: drop respond.ConcurrentChangeAsConflict from recordOfflinePayment
-// (record_payment), from collectPayment's credit-covered branch
-// (collect_zero_due) or from its settle of an invoice open with nothing due
-// (collect_open_at_zero): the first answer is a 500, and the same key replays
+// (record_payment) or from Collect's collect from credit (collect_zero_due,
+// collect_open_at_zero): the first answer is a 500, and the same key replays
 // it. Send collectPayment's nothing-due branch back to a refusal: the resend in
 // collect_zero_due is refused and the invoice stays open.
 
@@ -50,11 +49,10 @@ func errPaidFlipDeadlock() error {
 }
 
 // deadlockOnceInvoices is the real store, except that the first offline paid
-// flip, the first MarkPaid or the first SettleZeroDue, whichever is armed,
-// loses a deadlock.
+// flip or the first SettleZeroDue, whichever is armed, loses a deadlock.
 type deadlockOnceInvoices struct {
 	*invoice.PostgresStore
-	offline, markPaid, settleZeroDue atomic.Bool
+	offline, settleZeroDue atomic.Bool
 }
 
 // MarkPaidOffline runs the real transaction. When armed, it fails under the
@@ -66,16 +64,9 @@ func (s *deadlockOnceInvoices) MarkPaidOffline(ctx context.Context, tenantID, id
 	return s.PostgresStore.MarkPaidOffline(ctx, tenantID, id, paidAt, check, record)
 }
 
-func (s *deadlockOnceInvoices) MarkPaid(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, error) {
-	if s.markPaid.CompareAndSwap(true, false) {
-		return domain.Invoice{}, errPaidFlipDeadlock()
-	}
-	return s.PostgresStore.MarkPaid(ctx, tenantID, id, paidAt)
-}
-
-func (s *deadlockOnceInvoices) SettleZeroDue(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, bool, error) {
+func (s *deadlockOnceInvoices) SettleZeroDue(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, error) {
 	if s.settleZeroDue.CompareAndSwap(true, false) {
-		return domain.Invoice{}, false, errPaidFlipDeadlock()
+		return domain.Invoice{}, errPaidFlipDeadlock()
 	}
 	return s.PostgresStore.SettleZeroDue(ctx, tenantID, id, paidAt)
 }
@@ -210,7 +201,7 @@ func TestDeadlockLoss_AnswersConflict_NotStored(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("grant credit: %v", err)
 		}
-		r.store.markPaid.Store(true)
+		r.store.settleZeroDue.Store(true)
 
 		wantInvoiceConcurrentChange(t, r.post("collect", "idem-deadlock-collect", ""))
 		got := r.invoice()

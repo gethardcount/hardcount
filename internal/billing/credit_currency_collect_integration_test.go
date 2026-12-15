@@ -102,7 +102,7 @@ func TestCollect_CreditInAnotherCurrencyIsNotApplied(t *testing.T) {
 	e := billing.NewEngine(
 		&subStoreAdapter{subStore}, &usageStoreAdapter{usageStore},
 		&pricingStoreAdapter{store: pricingStore}, &invoiceStoreAdapter{invoiceStore},
-		creditSvc, tenant.NewSettingsStore(db), ccyPaymentSetups{}, charger,
+		creditCollector(db, invoiceStore, creditSvc), tenant.NewSettingsStore(db), ccyPaymentSetups{}, charger,
 		clock.NewFake(periodEnd.Add(time.Hour)),
 	)
 	e.SetCoverageReader(subStore)

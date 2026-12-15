@@ -169,7 +169,7 @@ func TestCollect_WhatTheOperatorReads(t *testing.T) {
 			// No card is charged for a usage invoice: its Warn says it was
 			// not paid, and only its Warn does.
 			usage := c.credits != nil // credit is applied to a usage invoice only
-			const wantText = "Invoice HC-1 was not paid: the customer's credit could not be applied. A later run tries again."
+			const wantText = "Invoice HC-1 was not paid: collecting it from the customer's credit failed. A later run tries again."
 			if usage && !strings.Contains(logs.String(), wantText) {
 				t.Errorf("the Warn does not say %q; logs:\n%s", wantText, logs.String())
 			}

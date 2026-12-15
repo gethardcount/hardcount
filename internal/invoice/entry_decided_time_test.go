@@ -63,18 +63,16 @@ func TestEntryPoints_RunOnTheDecidedTime(t *testing.T) {
 		}
 	}
 
-	t.Run("a zero-due settle is paid at the decided time", func(t *testing.T) {
+	t.Run("credit is applied and the invoice paid at the decided time", func(t *testing.T) {
 		svc, store, res := newSvc()
-		inv := seed(t, store, domain.Invoice{Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending})
-		got, err := svc.SettleZeroDue(atDecidedTime(), "t1", inv.ID)
+		inv := seed(t, store, domain.Invoice{Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending, AmountDueCents: 5000})
+		applier := &atRecordingApplier{fakeInvCreditApplier: &fakeInvCreditApplier{store: store.memStore, applyCents: 5000}}
+		svc.SetCreditApplier(applier)
+		got, err := svc.CollectFromCredit(atDecidedTime(), "t1", inv.ID, entryDecidedAt)
 		paidAt(t, store, got, err, res)
-	})
-
-	t.Run("a zero-due settle with no charge claim is paid at the decided time", func(t *testing.T) {
-		svc, store, res := newSvc()
-		inv := seed(t, store, domain.Invoice{Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending})
-		got, _, err := svc.SettleZeroDueWithoutClaim(atDecidedTime(), "t1", inv.ID)
-		paidAt(t, store, got, err, res)
+		if !applier.at.Equal(entryDecidedAt) || !applier.ctxAt.Equal(entryDecidedAt) {
+			t.Errorf("credit applied at %v, its write at %v; want both %v", applier.at, applier.ctxAt, entryDecidedAt)
+		}
 	})
 
 	t.Run("an offline payment is recorded at the decided time", func(t *testing.T) {
@@ -109,19 +107,6 @@ func TestEntryPoints_RunOnTheDecidedTime(t *testing.T) {
 		// The fake settings' Net 30, counted from the issue date.
 		if want := domain.AddDaysIn(entryDecidedAt, 30, time.UTC); final.DueAt == nil || !final.DueAt.Equal(want) {
 			t.Errorf("due_at %v; want %v, 30 days from the issue date", final.DueAt, want)
-		}
-	})
-
-	t.Run("credit is applied at the decided time", func(t *testing.T) {
-		svc, store, res := newSvc()
-		inv := seed(t, store, domain.Invoice{Status: domain.InvoiceFinalized, AmountDueCents: 5000})
-		applier := &atRecordingApplier{fakeInvCreditApplier: &fakeInvCreditApplier{store: store.memStore, applyCents: 2000}}
-		svc.SetCreditApplier(applier)
-		if _, err := svc.ApplyCreditBalance(atDecidedTime(), "t1", inv.ID); err != nil {
-			t.Fatalf("ApplyCreditBalance: %v", err)
-		}
-		if !applier.at.Equal(entryDecidedAt) || !applier.ctxAt.Equal(entryDecidedAt) || res.reads != 0 {
-			t.Errorf("credit applied at %v, its write at %v, clock reads %d; want both %v, none", applier.at, applier.ctxAt, res.reads, entryDecidedAt)
 		}
 	})
 
@@ -185,7 +170,7 @@ type instantStore struct {
 	at time.Time
 }
 
-func (s *instantStore) SettleZeroDue(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, bool, error) {
+func (s *instantStore) SettleZeroDue(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, error) {
 	s.at, _ = clock.EffectiveNow(ctx)
 	return s.memStore.SettleZeroDue(ctx, tenantID, id, paidAt)
 }
@@ -193,11 +178,6 @@ func (s *instantStore) SettleZeroDue(ctx context.Context, tenantID, id string, p
 func (s *instantStore) MarkPaidOffline(ctx context.Context, tenantID, id string, paidAt time.Time, check func(tx *sql.Tx, locked domain.Invoice) error, record func(tx *sql.Tx, paid domain.Invoice) error) (domain.Invoice, error) {
 	s.at, _ = clock.EffectiveNow(ctx)
 	return s.memStore.MarkPaidOffline(ctx, tenantID, id, paidAt, check, record)
-}
-
-func (s *instantStore) MarkPaid(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, error) {
-	s.at, _ = clock.EffectiveNow(ctx)
-	return s.memStore.MarkPaid(ctx, tenantID, id, paidAt)
 }
 
 func (s *instantStore) AddLineItemAtomicAudited(ctx context.Context, tenantID, invoiceID string, item domain.InvoiceLineItem, emit func(tx *sql.Tx, item domain.InvoiceLineItem, inv domain.Invoice) error) (domain.InvoiceLineItem, domain.Invoice, error) {

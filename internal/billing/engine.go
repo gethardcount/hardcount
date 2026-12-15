@@ -48,7 +48,7 @@ type Engine struct {
 	usage         UsageAggregator
 	pricing       PricingReader
 	invoices      InvoiceWriter
-	credits       CreditApplier
+	credits       CreditCollector
 	settings      SettingsReader
 	paymentSetups PaymentReadiness
 	charger       InvoiceCharger
@@ -187,12 +187,14 @@ type InvoiceEmailer interface {
 	EmailInvoice(ctx context.Context, tenantID, invoiceID string) (domain.NotifyOutcome, error)
 }
 
-// CreditApplier applies customer credits to an invoice before it is charged.
-// ApplyToInvoiceAt stamps the invoice's updated_at with at; the ledger's
-// usage entry is dated when it is written. The engine passes the
-// collection's instant.
-type CreditApplier interface {
-	ApplyToInvoiceAt(ctx context.Context, tenantID, customerID, invoiceID string, amountCents int64, at time.Time, invoiceNumber ...string) (int64, error)
+// CreditCollector collects a usage invoice from its customer's credit
+// (invoice.Service.CollectFromCredit): it applies the credit at at, and marks
+// the invoice paid at at when nothing is left due. It returns the paid row,
+// the row with money still due, or the settle's refusal. The engine passes
+// the collection's instant; the ledger's usage entry is dated when it is
+// written.
+type CreditCollector interface {
+	CollectFromCredit(ctx context.Context, tenantID, id string, at time.Time) (domain.Invoice, error)
 }
 
 // BillingProfileReader reads customer billing profiles: invoiceCurrency takes
@@ -318,7 +320,10 @@ type InvoiceWriter interface {
 	CreateInvoiceWithLineItemsTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error)
 	GetInvoice(ctx context.Context, tenantID, id string) (domain.Invoice, error)
 	ListLineItems(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceLineItem, error)
-	MarkPaid(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, error)
+	// SettleZeroDue marks paid at paidAt an invoice with exactly nothing due,
+	// under its row lock, or refuses with an error that says why
+	// (invoice.PostgresStore.SettleZeroDue).
+	SettleZeroDue(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, error)
 	// SetInvoiceEmailedAt stamps the send-once marker for the invoice email
 	// the collector sends when no card can pay the invoice, so it goes once,
 	// not on every sweep.
@@ -389,7 +394,7 @@ func (e *Engine) MustValidate() {
 	}
 }
 
-func NewEngine(subs SubscriptionReader, usage UsageAggregator, pricing PricingReader, invoices InvoiceWriter, credits CreditApplier, settings SettingsReader, paymentSetups PaymentReadiness, charger InvoiceCharger, clk clock.Clock, profiles ...BillingProfileReader) *Engine {
+func NewEngine(subs SubscriptionReader, usage UsageAggregator, pricing PricingReader, invoices InvoiceWriter, credits CreditCollector, settings SettingsReader, paymentSetups PaymentReadiness, charger InvoiceCharger, clk clock.Clock, profiles ...BillingProfileReader) *Engine {
 	if clk == nil {
 		clk = clock.Real()
 	}
@@ -1773,52 +1778,57 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 }
 
 // collectFromCredit collects a usage invoice. Only credit pays it (ADR-088's
-// 2026-12-09 amendment): no card is charged for it.
-//   - It applies the customer's credit. If the apply fails, the invoice is
-//     left for the next run (domain.ErrLeftForNextRun); if the re-read after
-//     it fails, the error is returned.
-//   - Nothing left due: settleZeroDue marks it paid.
-//   - Something left: the customer is emailed the invoice once, and it stays
-//     queued, so a later visit applies the credit of their next purchase.
+// 2026-12-09 amendment): no card is charged for it. The collector
+// (invoice.Service.CollectFromCredit) applies the customer's credit and
+// marks the invoice paid when nothing is left due. Then:
+//   - paid by this call: collected;
+//   - paid by another writer first: not collected, and nothing more;
+//   - money still due: the customer is emailed the invoice once, and it
+//     stays queued, so a later visit applies the credit of their next
+//     purchase;
+//   - any other error: chargeNotMadeFor, which leaves the invoice for the
+//     next run while it can still be collected.
 //
-// It releases the hold on every path.
+// It releases the hold on every path. An engine built with no collector
+// applies no credit, and settles an invoice with nothing due.
 func (e *Engine) collectFromCredit(ctx context.Context, inv domain.Invoice, release func(), settleAt time.Time) (bool, error) {
-	// ApplyToInvoiceAt is safe to re-run: it takes min(amount_due, current
-	// balance), so an invoice already applied or an empty balance applies
-	// nothing.
-	if e.credits != nil && inv.AmountDueCents > 0 {
-		if _, err := e.credits.ApplyToInvoiceAt(ctx, inv.TenantID, inv.CustomerID, inv.ID, inv.AmountDueCents, settleAt, inv.InvoiceNumber); err != nil {
-			// Release the hold so a later run can claim the invoice at once.
-			release()
-			return false, e.chargeNotMadeFor(ctx, inv, "the customer's credit could not be applied", fmt.Errorf("apply credits: %w", err))
+	if e.credits == nil {
+		if inv.AmountDueCents <= 0 {
+			return e.settleZeroDue(ctx, inv, release, settleAt)
 		}
-		// Refresh: credits may have reduced (or fully covered) amount_due.
-		refreshed, err := e.invoices.GetInvoice(ctx, inv.TenantID, inv.ID)
-		if err != nil {
-			release()
-			return false, fmt.Errorf("refresh invoice %s after credit apply: %w", inv.ID, err)
-		}
-		inv = refreshed
+		e.emailInvoiceOnce(ctx, inv)
+		release()
+		return false, nil
 	}
-	if inv.AmountDueCents <= 0 {
-		return e.settleZeroDue(ctx, inv, release, settleAt)
-	}
-	e.emailInvoiceOnce(ctx, inv)
+	collected, err := e.credits.CollectFromCredit(ctx, inv.TenantID, inv.ID, settleAt)
 	release()
+	switch {
+	case errs.Code(err) == domain.InvoiceAlreadyPaidCode:
+		slog.InfoContext(ctx, "auto-charge: not collected, another writer paid the invoice first", "invoice_id", inv.ID)
+		return false, nil
+	case err != nil:
+		return false, e.chargeNotMadeFor(ctx, inv, "collecting it from the customer's credit failed", fmt.Errorf("collect from credit: %w", err))
+	case collected.Status == domain.InvoicePaid:
+		slog.Info("auto-charge: paid from credit", "invoice_id", inv.ID)
+		return true, nil
+	case collected.Status == domain.InvoiceFinalized && collected.AmountDueCents > 0:
+		e.emailInvoiceOnce(ctx, collected)
+	}
 	return false, nil
 }
 
-// settleZeroDue marks a $0-due invoice paid at settleAt, with no charge: one
-// born at $0, or brought to $0 by credit or a credit note. Stripe does the
-// same with a zero-amount invoice. It releases the hold whether MarkPaid
-// succeeds or not.
+// settleZeroDue marks a $0-due invoice paid at settleAt, with no charge: an
+// operator's invoice born at $0. Stripe does the same with a zero-amount
+// invoice. It releases the hold either way. An invoice another writer paid
+// first is not collected, and is no error.
 func (e *Engine) settleZeroDue(ctx context.Context, inv domain.Invoice, release func(), settleAt time.Time) (bool, error) {
-	// MarkPaid settles only a finalized row (it re-checks status and
-	// tax_status under FOR UPDATE), so a draft is never settled here. It also
-	// clears auto_charge_pending.
-	_, err := e.invoices.MarkPaid(ctx, inv.TenantID, inv.ID, settleAt)
+	_, err := e.invoices.SettleZeroDue(ctx, inv.TenantID, inv.ID, settleAt)
 	release()
-	if err != nil {
+	switch {
+	case errs.Code(err) == domain.InvoiceAlreadyPaidCode:
+		slog.InfoContext(ctx, "auto-charge: not collected, another writer paid the invoice first", "invoice_id", inv.ID)
+		return false, nil
+	case err != nil:
 		return false, fmt.Errorf("settle zero-due invoice %s: %w", inv.ID, err)
 	}
 	slog.Info("auto-charge: nothing owed, marked paid", "invoice_id", inv.ID)

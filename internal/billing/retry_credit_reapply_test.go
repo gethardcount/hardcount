@@ -15,11 +15,12 @@ import (
 // mirroring ApplyToInvoiceAtomic's min(due, balance) semantics; err simulates
 // a failed application (DB blip).
 type fakeCreditApplier struct {
-	inv        *mockInvoices
-	applyCents int64
-	err        error
-	calls      int
-	at         []time.Time // the instant of each apply
+	inv           *mockInvoices
+	applyCents    int64
+	err           error
+	paidByAnother bool // another writer pays the invoice right after the apply
+	calls         int
+	at            []time.Time // the instant of each apply
 }
 
 func (f *fakeCreditApplier) ApplyToInvoiceAt(_ context.Context, _, _, invoiceID string, amountCents int64, at time.Time, _ ...string) (int64, error) {
@@ -32,9 +33,17 @@ func (f *fakeCreditApplier) ApplyToInvoiceAt(_ context.Context, _, _, invoiceID 
 	for i, inv := range f.inv.invoices {
 		if inv.ID == invoiceID {
 			f.inv.invoices[i].AmountDueCents -= deduct
+			if f.paidByAnother {
+				f.inv.invoices[i].Status, f.inv.invoices[i].PaymentStatus = domain.InvoicePaid, domain.PaymentSucceeded
+			}
 		}
 	}
 	return deduct, nil
+}
+
+// CollectFromCredit collects with this credit step over the mock store.
+func (f *fakeCreditApplier) CollectFromCredit(ctx context.Context, tenantID, id string, at time.Time) (domain.Invoice, error) {
+	return collectorOver{inv: f.inv, credits: f}.CollectFromCredit(ctx, tenantID, id, at)
 }
 
 // recordingCharger records each invoice it is asked to charge. With store set
@@ -68,7 +77,7 @@ func retryHarness(t *testing.T, applier *fakeCreditApplier) (*mockInvoices, *rec
 	}
 	charger := &recordingCharger{}
 	pms := &fakePaymentSetups{ready: true, stripeCustomerID: "cus_stripe_1"}
-	var credits CreditApplier
+	var credits CreditCollector
 	if applier != nil {
 		credits = applier
 	}
@@ -77,7 +86,7 @@ func retryHarness(t *testing.T, applier *fakeCreditApplier) (*mockInvoices, *rec
 }
 
 // TestRetrySweep_FullyCreditCovered_MarksPaidWithoutCharge: when credits cover
-// a usage invoice's whole amount due, it settles from the balance — MarkPaid,
+// a usage invoice's whole amount due, it settles from the balance — paid,
 // flag cleared, no card charge at all.
 func TestRetrySweep_FullyCreditCovered_MarksPaidWithoutCharge(t *testing.T) {
 	applier := &fakeCreditApplier{applyCents: 1000}

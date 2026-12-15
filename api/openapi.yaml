@@ -17750,10 +17750,9 @@ paths:
             off. Code `topup_too_old`: it is a top-up made more than 60 days
             ago; withdraw it and sell the credit again. Code `no_payment_method`: the customer has no card set up.
             Code `payment_in_progress`: another payment is under way, on the
-            hosted page for example. Code `no_amount_due`: the invoice has
-            nothing due and was not marked paid: credit covered it while the
-            request ran, or a payment is processing. Send Collect again; if
-            it answers the same, read the invoice.
+            hosted page for example. Code `no_amount_due`: credit covered
+            the invoice while the request ran, so it has nothing due and was
+            not marked paid. Send Collect again: it marks the invoice paid.
             Code `payment_in_flight`: a charge on the invoice is running, or its
             result is not known yet and Hardcount is reading the payment from
             Stripe (within about an hour). Code `paid_from_credit`: a usage
@@ -17768,13 +17767,12 @@ paths:
             invoice (a hard decline such as `lost_card`), so Hardcount does
             not charge it again and nothing reached Stripe; the customer needs
             a different card, or can pay on the hosted invoice page. Code
-            `concurrent_change`: the customer's credit covered a usage invoice,
-            and Postgres stopped the settle because of another change to the
-            same records (it broke a deadlock, or ended a wait for a lock).
-            Nothing was charged, and any credit
-            the request applied stays applied, so the invoice is open with
-            nothing due. Collect sent again, with the same `Idempotency-Key`,
-            marks it paid and applies no credit twice.
+            `concurrent_change`: Postgres stopped the credit apply, or the
+            settle of an invoice with nothing due, because of another change
+            to the same records (it broke a deadlock, or ended a wait for a
+            lock). Nothing was charged, and any credit the request applied
+            stays applied. Collect sent again, with the same
+            `Idempotency-Key`, finishes it and applies no credit twice.
           content:
             application/json:
               schema:
