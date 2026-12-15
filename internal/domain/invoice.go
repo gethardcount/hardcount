@@ -465,11 +465,13 @@ type Invoice struct {
 	// (payment.ChargeIdempotencyKey). Three kinds of write move it:
 	//   - every write of stripe_payment_intent_id, including one that sets it
 	//     to none: each records a charge attempt's outcome;
-	//   - ending an attempt that confirmed nothing (EndUnstampedAttempt);
+	//   - ending an attempt that took no payment (EndUnstampedAttempt,
+	//     EndAttemptWithoutPayment);
 	//   - a claim that takes an ended charge hold.
 	//
 	// Nothing else moves it. So the charge after a recorded decline, or after
-	// an attempt that confirmed nothing, sends a fresh key. It is never
+	// an attempt that took no payment, sends a fresh key, and an ended
+	// attempt's late write of its outcome is refused. It is never
 	// serialized, because it is a payment-protocol detail, not invoice data
 	// an operator reads.
 	ChargeAttemptSeq int64 `json:"-"`

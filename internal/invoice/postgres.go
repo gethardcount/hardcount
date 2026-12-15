@@ -637,9 +637,9 @@ func errTopupFinalize() error {
 // exactly "nothing was recorded since this attempt began". That one CAS covers
 // a named and an unnamed attempt alike, which no comparison of state or
 // PaymentIntent id can: a failure with no id cannot tell its own attempt from
-// someone else's. One writer records an outcome without moving the counter:
-// EndAttemptWithoutPayment, which ends an attempt whose counter
-// StampPendingConfirm already moved.
+// someone else's. Ending an attempt that took no payment moves the counter
+// too (EndUnstampedAttempt, EndAttemptWithoutPayment), so that attempt's own
+// late stamp is refused.
 //
 // Writes that do not record an outcome leave the seq alone and so do not
 // block the stamp: a void that lands mid-charge still gets it, and on that
@@ -2765,9 +2765,12 @@ func (s *PostgresStore) ClaimChargeForManualCollect(ctx context.Context, tenantI
 // (failure_notified_pi), or it is open and out of the queue, as after Stripe
 // refused a charge outright. Home lists a failed open invoice; a pending one
 // that nothing charges would sit unseen. No payment-failed email: that is for
-// a bank's answer. The hold and last_payment_error are cleared. The counter is left: it moved
-// when this PaymentIntent was stamped on the invoice (ADR-105), so the next
-// charge already sends a new key.
+// a bank's answer. The hold and last_payment_error are cleared.
+//
+// The counter moves past the value the attempt's stamp returned. Its charger
+// may have stalled in its confirm and still hold that value: its late
+// "processing" or failure (StampChargeOutcome) is then refused, and cannot
+// put the ended invoice back in flight on a canceled PaymentIntent.
 //
 // A voided invoice takes it too: an operator may void an unknown invoice
 // once its hold has ended, and the void cancels the PaymentIntent. It ends
@@ -2789,6 +2792,7 @@ func (s *PostgresStore) EndAttemptWithoutPayment(ctx context.Context, tenantID, 
 	err = tx.QueryRowContext(ctx, `
 		UPDATE invoices SET
 			auto_charge_claimed_until = NULL,
+			charge_attempt_seq = charge_attempt_seq + 1,
 			last_payment_error = NULL,
 			updated_at = now(),
 			payment_status = CASE

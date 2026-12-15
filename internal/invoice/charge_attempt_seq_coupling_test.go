@@ -30,16 +30,19 @@ import (
 // unrelated write is re-seeding the key, which is the exact drift this column
 // was introduced to end (#677 → #678).
 //
-// Two writes move the seq with no PaymentIntent. Each ends an attempt that
-// confirmed nothing (ADR-105, amendments 2026-10-19 and 2026-12-15).
-// "Nothing was confirmed" is that attempt's recorded outcome, and the next
-// charge needs a fresh key: Stripe may have saved a 500 under the old one,
-// or the amount changed. The scanner admits each by what else it sets, and
-// requires exactly one of each:
-//   - EndUnstampedAttempt, which a charger calls when its attempt ends before
-//     the stamp applied. It clears the hold (auto_charge_claimed_until = NULL).
-//   - A claim that takes an ended hold (chargeClaimEndedHoldSQL). It writes
-//     the claim's new hold (auto_charge_claimed_until = now() + make_interval).
+// Three writes move the seq with no PaymentIntent. Each ends an attempt that
+// took no payment (ADR-105, amendments 2026-10-19 and 2026-12-15).
+// "No payment" is that attempt's recorded outcome, and the next charge needs
+// a fresh key: Stripe may have saved a 500 under the old one, or the amount
+// changed. The scanner admits each by what else it sets:
+//   - Two clear the hold (auto_charge_claimed_until = NULL). A charger calls
+//     EndUnstampedAttempt when its attempt ends before the stamp applied. The
+//     reconciler calls EndAttemptWithoutPayment when the stamped
+//     PaymentIntent took nothing; its move also refuses the attempt's late
+//     stamp.
+//   - One writes a new hold (auto_charge_claimed_until = now() +
+//     make_interval): a claim that takes an ended hold
+//     (chargeClaimEndedHoldSQL).
 //
 // The scan covers every non-test .go file of this package, not one file: a
 // writer added in a new file would otherwise escape it.
@@ -112,15 +115,15 @@ func TestChargeAttemptSeqBumpedByEveryPIStamp(t *testing.T) {
 		t.Errorf("expected at least 3 PI-stamping UPDATEs (StampChargeOutcome, MarkPaymentFailedReportingTransition, "+
 			"markPaidReportingTransition), found %d — did the scanner stop matching?", stamps)
 	}
-	if clears != 1 {
-		t.Errorf("found %d UPDATEs that move the seq and clear the charge hold, want exactly 1: "+
-			"EndUnstampedAttempt's is the only UPDATE of this shape", clears)
+	if clears != 2 {
+		t.Errorf("found %d UPDATEs that move the seq and clear the charge hold, want exactly 2: "+
+			"EndUnstampedAttempt's and EndAttemptWithoutPayment's", clears)
 	}
 	if claims != 1 {
 		t.Errorf("found %d UPDATEs that move the seq and take the charge hold, want exactly 1: "+
 			"chargeClaimEndedHoldSQL's is the only UPDATE of this shape", claims)
 	}
 	if bumps != stamps+clears+claims {
-		t.Errorf("seq bumps (%d) are not PI stamps (%d) plus EndUnstampedAttempt's clear (%d) plus the ended-hold claim (%d)", bumps, stamps, clears, claims)
+		t.Errorf("seq bumps (%d) are not PI stamps (%d) plus the two ends' clears (%d) plus the ended-hold claim (%d)", bumps, stamps, clears, claims)
 	}
 }

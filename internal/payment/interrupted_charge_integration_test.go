@@ -538,10 +538,11 @@ func TestInterruptedCharge_WhatTheUnknownSweepFinds(t *testing.T) {
 		if got := r.fake.pi(pi.id); got.status != "canceled" {
 			t.Fatalf("PaymentIntent is %q at Stripe, want canceled (an off-session one never ends on its own)", got.status)
 		}
+		// The stamp, then the end: each moves the counter.
 		got := r.get(inv.ID)
-		if r.hold(inv.ID) != nil || got.ChargeAttemptSeq != inv.ChargeAttemptSeq+1 || got.PaymentStatus != domain.PaymentPending {
+		if r.hold(inv.ID) != nil || got.ChargeAttemptSeq != inv.ChargeAttemptSeq+2 || got.PaymentStatus != domain.PaymentPending {
 			t.Fatalf("after the run: hold %v, %s seq %d; want cleared, pending, seq %d (canceled, it can take nothing)",
-				r.hold(inv.ID), got.PaymentStatus, got.ChargeAttemptSeq, inv.ChargeAttemptSeq+1)
+				r.hold(inv.ID), got.PaymentStatus, got.ChargeAttemptSeq, inv.ChargeAttemptSeq+2)
 		}
 	})
 
