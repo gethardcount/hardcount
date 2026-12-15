@@ -1734,9 +1734,9 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 	// The claim is also refused while a charge's result is unknown (the
 	// payment reconciler asks Stripe) and while another charge's hold is live
 	// (ADR-127): charging now could take a second payment. An ended hold is
-	// taken: a charge that put its payment on the invoice left it unknown,
-	// and one that did not can no longer stamp, because its stamp needs a
-	// live hold.
+	// taken: a charge that wrote its PaymentIntent on the invoice left
+	// payment_status unknown, which this claim refuses; one that did not can
+	// no longer write it, as that write needs a live hold.
 	hold, cerr := e.invoices.ClaimAutoCharge(ctx, inv.TenantID, inv.ID)
 	if cerr != nil {
 		return false, fmt.Errorf("claim auto-charge %s: %w", inv.ID, cerr)

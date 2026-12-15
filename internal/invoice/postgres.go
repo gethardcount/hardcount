@@ -2361,9 +2361,10 @@ var chargeHoldTTLSecs = domain.ChargeHoldTTL.Seconds()
 // When a hold is set, the claim can take it only if it has ended, and then
 // it also moves charge_attempt_seq (chargeClaimEndedHoldSQL). The attempt
 // that held it confirmed nothing: a stamp would have left the invoice
-// unknown, which the predicate refuses. So the next charge needs a fresh
-// idempotency key. A caller reads the invoice again after its claim, so the
-// key it builds uses the moved counter.
+// unknown, which the predicate refuses. The next charge needs a fresh
+// idempotency key, as Stripe may have saved an error under the old one. A
+// caller reads the invoice again after its claim, so the key it builds uses
+// the moved counter.
 func (s *PostgresStore) claimChargeHold(ctx context.Context, tenantID, id, where string, args ...any) (domain.ChargeHold, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -2524,14 +2525,14 @@ func (s *PostgresStore) ChargeClaimStateOf(ctx context.Context, tenantID, id str
 // ReleaseChargeHold clears the hold its owner took, and only that hold: the
 // UPDATE compares the value the owner's claim wrote (ADR-127). An owner that
 // stalled past its hold, while another owner took the ended hold, would
-// otherwise erase that owner's live hold: void and offline payment would go
-// through while that owner's charge may be confirming.
+// otherwise erase the second owner's live hold: void and offline payment
+// would go through while its charge may be confirming.
 //
 // Owners call it on paths that can have taken no money (credit-apply
 // failure, no payment method, a settle that needed no charge, the charge's
 // re-check refusing, the breaker open, unreadable credentials, a 429 or a
-// refused key on the create), after a DEFINITE outcome (a decline, a settled
-// success). An unclear outcome of the confirm (timeout,
+// refused key on the create), and after a definite outcome (a decline, a
+// settled success). An unclear outcome of the confirm (timeout,
 // unknown, 429) never releases: the confirm may be running at Stripe, and the
 // unknown sweep leaves the invoice alone until the hold has ended. No
 // updated_at write (see ClaimAutoCharge).
@@ -2586,9 +2587,10 @@ func (s *PostgresStore) ReleaseChargeHold(ctx context.Context, tenantID, id stri
 // if it is still the caller's (ReleaseChargeHold). When a write fails, the
 // error is returned and the hold stays, unless the failure hid a commit that
 // applied. The hold then ends on its own, and the next claim moves the
-// counter (claimChargeHold). It does not fall back to ReleaseChargeHold: the
-// counter would stay, and the next charge would send the old key at once. Like ReleaseChargeHold it runs to
-// completion after the caller's context has ended.
+// counter (claimChargeHold). A failed write does not fall back to
+// ReleaseChargeHold: the counter would stay, and the next charge would send
+// the old key at once. Like ReleaseChargeHold, it runs to completion after
+// the caller's context has ended.
 func (s *PostgresStore) EndUnstampedAttempt(ctx context.Context, tenantID, id string, hold domain.ChargeHold, attemptSeq int64) error {
 	if !hold.Held() {
 		return nil
@@ -3928,14 +3930,14 @@ func (s *PostgresStore) RecordChargeAttempt(ctx context.Context, tenantID string
 // One UPDATE, compare-and-set on everything the charger read: the hold it
 // wrote, not yet ended (clock_timestamp, not the transaction's start, so a
 // charger paused after BEGIN does not pass on an ended hold), the counter its
-// idempotency key was built from, the invoice still finalized and open for a
-// charge, and the amount due still the PaymentIntent's. Nothing but the
-// settle that pays it changes the amount due of an invoice being charged
-// today; the amount check means a writer added later cannot get a stale
-// amount charged. Once the hold has ended, the stamp is refused, and a claim
-// that takes the hold writes a new value, so a charger that stalled past its
-// hold confirms nothing. A stamp that applied first leaves the invoice
-// unknown, which every claim refuses.
+// idempotency key was built from, the invoice still open for payment and
+// pending or failed, and the amount due still the PaymentIntent's. Nothing
+// but the settle that pays it changes the amount due of an invoice being
+// charged today; the amount check means a writer added later cannot get a
+// stale amount charged. Once the hold has ended, the stamp is refused, and a
+// claim that takes the hold writes a new value, so a charger that stalled
+// past its hold confirms nothing. A stamp that applied first leaves the
+// invoice unknown, which every claim refuses.
 //
 // The counter moves, as on every write that puts a PaymentIntent on the
 // invoice (ADR-105). It returns the invoice as stamped; false when nothing was

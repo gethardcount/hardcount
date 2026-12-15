@@ -12,23 +12,29 @@ import (
 //   - Free (NULL, or set and ended): no charge holds the invoice.
 //
 // An ended hold is free because a charge confirms only a PaymentIntent it
-// stamped on the invoice while its hold was live (ADR-137). So the attempt
-// that held an ended hold did one of two things:
-//   - it stamped, and the invoice is unknown or settled;
+// wrote on the invoice (StampPendingConfirm) while its hold was live
+// (ADR-137). So the attempt that held an ended hold did one of two things:
+//   - it wrote its PaymentIntent, and payment_status is unknown or settled;
 //   - it did not, and it never will, so it confirms nothing.
 //
 // A claim that takes an ended hold moves the charge counter
-// (charge_attempt_seq), so the next charge sends a fresh idempotency key
-// (ADR-127, amendment 2026-12-15).
+// (charge_attempt_seq), so the next charge sends a fresh idempotency key:
+// Stripe may have saved an error under the old one (ADR-127, amendment
+// 2026-12-15).
 //
-// The charge that took the hold clears it, by comparing the value it wrote. A
-// settle clears it too. One that marks the invoice paid clears any hold:
-// nothing can charge a paid invoice, and a charger that has claimed and not
-// yet stamped finds its stamp refused. One that marks it failed clears the
-// hold only when the invoice was in flight (unknown or processing) on that
-// PaymentIntent: no claim admits an in-flight invoice, so that hold is the
-// attempt's own. A void is refused while a hold is live, and clears an ended
-// one. A hold nobody clears simply ends.
+// These writes clear a hold:
+//   - the charge that took it, by comparing the value it wrote;
+//   - marking the invoice paid, which clears any hold: nothing can charge a
+//     paid invoice, and a charger that has claimed and not yet written its
+//     PaymentIntent finds that write refused;
+//   - marking it failed, only when it was in flight (unknown or processing)
+//     on that PaymentIntent: no claim admits an in-flight invoice, so that
+//     hold is the attempt's own;
+//   - ending an unknown attempt whose PaymentIntent took nothing
+//     (EndAttemptWithoutPayment);
+//   - a void, which is refused while a hold is live.
+//
+// A hold nobody clears simply ends.
 
 // ChargeHold is one owner's hold on an invoice: the exact
 // auto_charge_claimed_until value its claim wrote. It is the owner's token.
@@ -60,7 +66,9 @@ const (
 //     ChargeSendBudget. ChargeSendBudget <= ChargeSendMargin, so no request
 //     for an attempt can start after its hold ends.
 //
-// The reconciler reads a payment left unknown only once its hold has ended.
+// The reconciler reads a payment left unknown only once the invoice's hold
+// has ended, so it never reads a PaymentIntent whose confirm may still be
+// sent.
 const (
 	ChargeHoldTTL    = 5 * time.Minute
 	ChargeSendMargin = 2 * time.Minute

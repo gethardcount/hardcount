@@ -546,7 +546,7 @@ func (s *Stripe) ChargeInvoiceNow(ctx context.Context, tenantID string, inv doma
 //     fixes their card isn't handed the declined PI forever (no liveness sink);
 //   - a charge whose result was lost (a crash, a shutdown) does NOT
 //     rely on the key to avoid a second charge. The key only dedupes the same
-//     initiator, same card and same amount within Stripe's 24 hours; another
+//     invoice, counter, card and amount within Stripe's 24 hours; another
 //     charge kind, a changed card, a pruned key or the hosted page all go
 //     around it (#976). The invoice names the charge's PaymentIntent before
 //     the confirm (ADR-137), so no claim admits it until the unknown sweep has
@@ -558,7 +558,8 @@ func (s *Stripe) ChargeInvoiceNow(ctx context.Context, tenantID string, inv doma
 //     keep the seq.
 //
 // charge_attempt_seq is that signal directly. Three kinds of write move it:
-//   - the writes that stamp stripe_payment_intent_id;
+//   - every write of stripe_payment_intent_id, including one that sets it to
+//     none;
 //   - ending an attempt that confirmed nothing (EndUnstampedAttempt);
 //   - a claim that takes an ended hold.
 //
@@ -1105,9 +1106,9 @@ func (s *Stripe) markBelowMinimum(ctx context.Context, tenantID string, inv doma
 // persistChargeOutcomeWithRetry. A retry after a commit-ambiguous error is
 // refused by the first attempt's own seq bump; a refused retry whose row
 // carries this stamp at seq+1 is that first attempt, and counts as applied.
-// This check can also match after a claim that took this attempt's ended
-// hold moved the seq, on a row an earlier refusal had stamped. It then counts
-// a refused retry as applied; only the log line differs.
+// One case fools the check: an earlier refusal left below_minimum_at set, and
+// a claim that took this attempt's ended hold moved the seq. A retry that did
+// not apply then counts as applied; only the log line differs.
 func stampBelowMinimumWithRetry(ctx context.Context, invoices InvoiceUpdater, tenantID string, inv domain.Invoice, message string) (domain.Invoice, bool, error) {
 	delays := []time.Duration{0, 100 * time.Millisecond, 500 * time.Millisecond}
 	var lastErr error
@@ -1133,11 +1134,12 @@ func stampBelowMinimumWithRetry(ctx context.Context, invoices InvoiceUpdater, te
 	return domain.Invoice{}, false, fmt.Errorf("record below-minimum refusal failed after %d attempts: %w", len(delays), lastErr)
 }
 
-// releaseUnsentHold frees the hold of a charge that can have taken no money
-// and keeps the counter, so the next charge sends the same key without
-// waiting for the hold to end. The store runs the release even after the
-// caller's context has ended. After a failed release, the claim that takes
-// the ended hold moves the counter, so that charge sends a new key.
+// releaseUnsentHold frees the hold of a charge that cannot have taken any
+// money, so the next charge need not wait for it to end. It keeps
+// charge_attempt_seq, so that charge sends the same key. The store runs the
+// release even after the caller's context has ended. If the release fails,
+// the claim that takes the ended hold moves the seq, and that charge sends
+// a new key.
 func (s *Stripe) releaseUnsentHold(ctx context.Context, tenantID, invoiceID string, hold domain.ChargeHold, why string) {
 	if err := s.invoices.ReleaseChargeHold(ctx, tenantID, invoiceID, hold); err != nil {
 		slog.WarnContext(ctx, "release charge hold of a charge that took no money failed — the invoice waits until its hold ends, within 5 minutes",
@@ -1287,10 +1289,9 @@ func (s *Stripe) settleDeclineWithRetry(ctx context.Context, tenantID string, in
 // and the returned row is the invoice as it now stands. A retry after a
 // commit-ambiguous error is refused by the first attempt's own seq bump; a
 // refused retry whose row holds exactly this outcome at seq+1 is that first
-// attempt, and counts as applied. This check can also match after a claim
-// that took this attempt's ended hold moved the seq, on a row that already
-// held this outcome. It then counts a refused retry as applied; only the log
-// line differs.
+// attempt, and counts as applied. One case fools the check: the row already
+// held this outcome, and a claim that took this attempt's ended hold moved
+// the seq. Only the log line differs.
 //
 // It writes on the ctx it is handed. An unclear outcome needs no save here:
 // StampPendingConfirm, the one writer of payment_status 'unknown', stamped

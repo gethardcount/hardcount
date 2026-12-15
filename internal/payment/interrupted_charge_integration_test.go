@@ -20,17 +20,18 @@ import (
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
-// Interrupt a charge on a real database, then check two things. Each test
-// stops the charge at one point — a crash before the request leaves, a crash
-// after Stripe charged, the caller's deadline ending during the call — or
-// gives Stripe's unclear answers. Only Stripe is faked (fakeStripe).
+// Each test interrupts a charge on a real database, with only Stripe faked
+// (fakeStripe): a crash before the request leaves, a crash after Stripe
+// charged, the caller's deadline ending during the call, or an unclear
+// answer from Stripe. Then it checks:
 //
 //   - No path charges the invoice a second time while its earlier charge may
 //     have taken money (#976, ADR-127): the PaymentIntents at Stripe are
 //     counted, not only the invoice's state.
-//   - The charge ends the way Stripe says: the reconciler's unknown sweep
-//     records what a stamped charge did, and the next claim takes the ended
-//     hold of one that never stamped.
+//   - The charge ends the way Stripe says. For a charge whose PaymentIntent
+//     is on the invoice, the reconciler records what that payment did; the
+//     next claim takes the ended hold of one whose PaymentIntent never got
+//     there.
 
 const rigDue = int64(5000)
 
