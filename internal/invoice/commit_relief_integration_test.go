@@ -83,6 +83,8 @@ type stripeRefunds struct {
 	// holdSearch, when set, holds the next search for a refund (Retry
 	// refund's first Stripe call) until released.
 	holdSearch atomic.Pointer[pause]
+	// connectedErr is StripeConnected's answer; nil: connected.
+	connectedErr error
 }
 
 // refundRefused is a refund Stripe answered with a clear no.
@@ -113,7 +115,7 @@ func (r *stripeRefunds) FindRefundForCreditNote(context.Context, string, string)
 	return "", "", nil
 }
 
-func (r *stripeRefunds) StripeConnected(context.Context) error { return nil }
+func (r *stripeRefunds) StripeConnected(context.Context) error { return r.connectedErr }
 
 func (r *stripeRefunds) refuseNext(code string) { r.refuse.Store(&code) }
 
@@ -308,6 +310,42 @@ func TestCommitRelief_Gates(t *testing.T) {
 		if n := len(reliefNotes(t, ctx, cnSvc, h.tenantID, id)); n != 0 {
 			t.Errorf("%s: %d credit notes, want none", name, n)
 		}
+	}
+}
+
+// TestCommitRelief_RefusedWhileStripeIsNotConnected: while Stripe is not
+// connected, a relief that refunds the card is refused with
+// stripe_not_connected, by the preview and by relief before it takes back
+// credit or writes a note. A relief returned another way needs no Stripe and
+// still runs.
+func TestCommitRelief_RefusedWhileStripeIsNotConnected(t *testing.T) {
+	h, ctx := newCommitHarness(t, "Relief Stripe Not Connected")
+	refunds := &stripeRefunds{connectedErr: errs.StripeNotConnected()}
+	cnSvc := newCardReliefService(h, refunds)
+	inv := h.createTopup(t, ctx, "USD", 9000, 10000)
+	payByCard(t, h, ctx, inv.ID, "pi_relief_not_connected")
+	before := h.balance(t, ctx)
+
+	_, err := cnSvc.CreateAndIssueCommitRelief(ctx, h.tenantID, creditnote.CommitReliefInput{InvoiceID: inv.ID, RetireCents: 6000})
+	if errs.Code(err) != errs.CodeStripeNotConnected {
+		t.Fatalf("relief to the card: err = %v, want stripe_not_connected", err)
+	}
+	if n, after := len(reliefNotes(t, ctx, cnSvc, h.tenantID, inv.ID)), h.balance(t, ctx); n != 0 || after != before || refunds.n.Load() != 0 {
+		t.Fatalf("refused relief changed something: %d notes, balance %d (was %d), %d refunds asked", n, after, before, refunds.n.Load())
+	}
+
+	preview, err := cnSvc.PreviewCommitRelief(ctx, h.tenantID, inv.ID, domain.TopupRefundAsk{RetireCents: 6000})
+	if err != nil || preview.Refused == nil || preview.Refused.Code != errs.CodeStripeNotConnected {
+		t.Fatalf("preview: refused %+v, err %v; want stripe_not_connected", preview.Refused, err)
+	}
+
+	// $90 paid for $100 of credit: $60 of it is worth $54.
+	oob := int64(5400)
+	cn, err := cnSvc.CreateAndIssueCommitRelief(ctx, h.tenantID, creditnote.CommitReliefInput{
+		InvoiceID: inv.ID, RetireCents: 6000, OutOfBandAmountCents: &oob,
+	})
+	if err != nil || cn.OutOfBandAmountCents != oob {
+		t.Fatalf("relief returned another way: out_of_band %d, err %v; want %d, nil", cn.OutOfBandAmountCents, err, oob)
 	}
 }
 

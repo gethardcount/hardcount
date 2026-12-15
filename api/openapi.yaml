@@ -12032,9 +12032,11 @@ paths:
             not written yet; write it with
             `POST /v1/invoices/{id}/disputes/{dispute_id}/record-loss` first.
             Code `payment_in_flight`: a charge on the invoice is unresolved.
-            Code `stripe_not_connected`: a `stripe_refund_id` on a paid invoice
-            while Stripe is not connected for this mode; connect it under
-            Settings, then retry.
+            Code `stripe_not_connected`: a `stripe_refund_id` on a paid
+            invoice, or a relief that refunds the card, while Stripe is not
+            connected for this mode; connect it under Settings, then retry. A
+            relief returned in full another way (all of it in
+            `out_of_band_amount_cents`) needs no Stripe.
           content:
             application/json:
               schema:
