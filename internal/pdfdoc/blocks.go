@@ -294,7 +294,9 @@ type Legend struct {
 	ExemptReason  string   // the customer's exemption, or ""
 }
 
-// DrawLegend draws l on one page, or nothing when l is empty.
+// DrawLegend draws l on one page, or nothing when l is empty. The exempt
+// reason wraps to the page width, and a newline in it starts a new line. A
+// legend taller than a page breaks between the reason's lines.
 func (d *Doc) DrawLegend(l Legend) {
 	if l.ReverseCharge == "" && len(l.Exemptions) == 0 && l.ExemptReason == "" {
 		return
@@ -321,8 +323,15 @@ func (d *Doc) DrawLegend(l Legend) {
 			}
 		}
 		if l.ExemptReason != "" {
-			d.Text(Margin, d.Y, "Tax-exempt: "+l.ExemptReason)
-			d.Y += 12
+			for _, line := range d.wrap("Tax-exempt: "+l.ExemptReason, contentW) {
+				// Need may start a page, whose "(continued)" line leaves
+				// another font and color set.
+				d.Need(12)
+				d.SetFont(false, 8)
+				d.SetColor(100, 100, 100)
+				d.Text(Margin, d.Y, line)
+				d.Y += 12
+			}
 		}
 	})
 }
@@ -338,9 +347,9 @@ type Footer struct {
 }
 
 // DrawFooter draws f on one page: the status line, the memo, the tenant's
-// footer text and support link, and when the file was made. The footer text
-// and link wrap to the page width, and break between their lines when the
-// footer is taller than a page.
+// footer text and support link, and when the file was made. The memo, the
+// footer text and the link wrap to the page width, and a newline in them
+// starts a new line. A footer taller than a page breaks between these lines.
 func (d *Doc) DrawFooter(f Footer) {
 	d.Keep(func() {
 		d.Y += 16
@@ -352,9 +361,15 @@ func (d *Doc) DrawFooter(f Footer) {
 		d.Text(Margin, d.Y, f.Status)
 
 		if f.Memo != "" {
-			d.Y += 12
-			d.SetColor(120, 120, 120)
-			d.Text(Margin, d.Y, f.Memo)
+			for _, line := range d.wrap(f.Memo, contentW) {
+				d.Y += 12
+				// Need may start a page, whose "(continued)" line leaves
+				// another font and color set.
+				d.Need(12)
+				d.SetFont(false, 9)
+				d.SetColor(120, 120, 120)
+				d.Text(Margin, d.Y, line)
+			}
 		}
 
 		d.SetFont(false, 8)
@@ -379,7 +394,7 @@ func (d *Doc) DrawFooter(f Footer) {
 		d.Need(10)
 		d.SetFont(false, 7)
 		d.SetColor(170, 170, 170)
-		generated := time.Now().UTC() // wall-clock: the footer says when the file was made, not a document date
+		generated := time.Now().UTC() //nolint:forbidigo // wall-clock: the footer says when the file was made, not a document date
 		line := fmt.Sprintf("Generated on %s  |  %s", generated.Format("Jan 2, 2006 15:04 UTC"), f.DocID)
 		w, _ := d.pdf.MeasureTextWidth(line)
 		d.Text((pageW-w)/2, d.Y, line)

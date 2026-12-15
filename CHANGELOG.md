@@ -50,6 +50,7 @@ original text.
 
 ### Fixed
 
+- **A long invoice memo or tax-exempt reason now wraps on the PDF,** and so does the tax-exempt reason on a credit note. Each printed on one line and ran past the right edge. A newline in either now starts a new line, as in the invoice footer. Nothing to do. ([#2114](https://github.com/gethardcount/hardcount/pull/2114))
 - **A credit note whose closing text is taller than a page now continues on the next page.** ([#2113](https://github.com/gethardcount/hardcount/pull/2113))
 - **The dashboard's Finalize button is enabled while an invoice's tax is pending.** Finalize works the tax out again, so it goes through once tax can be calculated. A refused finalize now shows the invoice's new tax error. The row "Tax first failed", which showed the latest failure, reads "Tax last failed". ([#2108](https://github.com/gethardcount/hardcount/pull/2108))
 - **A voided draft invoice is no longer recorded as a sale at Stripe Tax and then reversed,** and `hardcount doctor` no longer lists one as never committed. This hit a draft voided after its tax was calculated. A voided invoice issued before v0.7.0 and never recorded is skipped too: its sale and reversal would net to nothing. ([#2107](https://github.com/gethardcount/hardcount/pull/2107))
