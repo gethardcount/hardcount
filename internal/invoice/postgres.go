@@ -1278,10 +1278,11 @@ func (s *PostgresStore) issueAndPayTopupLockedTx(ctx context.Context, tx *sql.Tx
 	if err != nil {
 		return domain.Invoice{}, fmt.Errorf("pay top-up %s: number it: %v", id, err)
 	}
+	// The caller read the row as an unpaid top-up under its row lock.
 	var inv domain.Invoice
 	if err := tx.QueryRowContext(ctx, `
 		UPDATE invoices SET status = 'finalized', invoice_number = $1, issued_at = $2, updated_at = $3
-		WHERE id = $4 AND status = 'draft' AND billing_reason = 'topup'
+		WHERE id = $4
 		RETURNING `+invCols,
 		number, paidAt, clock.Now(ctx), id,
 	).Scan(s.scanInvDest(&inv)...); err != nil {
@@ -2739,7 +2740,7 @@ func (s *PostgresStore) ConfirmChargeHold(ctx context.Context, tenantID, id stri
 // may have succeeded is the reconciler's, never charged again blind.
 //
 // It admits an invoice open for payment (domain.Invoice.OpenForPayment): a
-// finalized one, or an unpaid top-up whose tax is ok, which its payment issues. An uncollectible
+// finalized one, or an unpaid top-up, which its payment issues. An uncollectible
 // invoice is excluded (ADR-113): a written-off invoice is settled only by a
 // recorded payment, never by a charge Hardcount starts. So is a top-up past
 // its pay window, at the request's instant (domain.TopupPayableSQL).
