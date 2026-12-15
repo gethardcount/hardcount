@@ -412,13 +412,12 @@ func (s *Service) ReverseForInvoiceTx(ctx context.Context, tx *sql.Tx, tenantID,
 	}
 
 	_, res, err := s.store.ReturnCreditTx(ctx, tx, tenantID, ReturnEntry{
-		CustomerID:              customerID,
-		InvoiceID:               invoiceID,
-		Currency:                used.Currency,
-		AmountCents:             totalUsed,
-		Description:             desc,
-		SourceInvoiceReversalID: invoiceID,
-		At:                      clock.Now(ctx),
+		CustomerID:  customerID,
+		InvoiceID:   invoiceID,
+		Currency:    used.Currency,
+		AmountCents: totalUsed,
+		Description: desc,
+		At:          clock.Now(ctx),
 	})
 	if err != nil {
 		return domain.CreditReturn{}, err

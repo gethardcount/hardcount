@@ -16,12 +16,17 @@ func PaymentNotInFlightSQL(alias string) string {
 }
 
 // ChargeHoldFreeSQL holds when the invoice has no live charge hold: none is
-// set, or it has ended on the database clock. It is the exact complement of
-// the live-hold condition, COALESCE(auto_charge_claimed_until > now(),
-// false). Why an ended hold is free: see charge_hold.go.
+// set, or it has ended on the database clock. Why an ended hold is free: see
+// charge_hold.go.
 func ChargeHoldFreeSQL(alias string) string {
 	c := column(alias, "auto_charge_claimed_until")
 	return "(" + c + " IS NULL OR " + c + " <= now())"
+}
+
+// ChargeHoldLiveSQL holds when a charge hold is set and has not ended on the
+// database clock: the exact complement of ChargeHoldFreeSQL, never NULL.
+func ChargeHoldLiveSQL(alias string) string {
+	return "NOT " + ChargeHoldFreeSQL(alias)
 }
 
 // NoLiveHostedPageSQL holds unless the customer may be paying on the hosted

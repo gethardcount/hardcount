@@ -13,11 +13,11 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// A second ledger entry for the same source (here, one credit note) is "already
-// exists" only when its amount matches — callers treat that as done. A
-// DIFFERENT amount means two computations disagree; it used to hit the same
-// dedup index and be swallowed, hiding the bug. Now it is a distinct, loud
-// error that no caller mistakes for a replay.
+// A second ledger entry for the same source (here, one top-up's commit grant)
+// with the same amount hits the source's unique index: "already exists". A
+// different amount means two computations disagree, so it gets its own error
+// (credit_source_amount_mismatch), which no caller can take for "already
+// exists".
 func TestAppendEntry_SameSourceDifferentAmountIsRefused(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -30,7 +30,7 @@ func TestAppendEntry_SameSourceDifferentAmountIsRefused(t *testing.T) {
 	entry := func(amount int64) domain.CreditLedgerEntry {
 		return domain.CreditLedgerEntry{
 			CustomerID: cust.ID, EntryType: domain.CreditGrant, Currency: "USD", AmountCents: amount,
-			Description: "credit note CN-1", SourceCreditNoteID: "hc_cn_same_source",
+			Description: "Top-up — invoice INV-1", GrantKind: domain.GrantKindCommit, SourceInvoiceID: "hc_inv_same_source",
 		}
 	}
 
@@ -38,8 +38,8 @@ func TestAppendEntry_SameSourceDifferentAmountIsRefused(t *testing.T) {
 		t.Fatalf("first entry: %v", err)
 	}
 	_, err = store.AppendEntry(ctx, tenantID, entry(5000))
-	if !errors.Is(err, errs.ErrAlreadyExists) || errs.Code(err) != "credit_note_source_taken" {
-		t.Fatalf("same amount again: err = %v (code %q), want the usual already-exists replay", err, errs.Code(err))
+	if !errors.Is(err, errs.ErrAlreadyExists) || errs.Code(err) != "credit_commit_fund_taken" {
+		t.Fatalf("same amount again: err = %v (code %q), want already exists", err, errs.Code(err))
 	}
 	_, err = store.AppendEntry(ctx, tenantID, entry(7000))
 	if errs.Code(err) != "credit_source_amount_mismatch" {

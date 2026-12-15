@@ -42,6 +42,9 @@ func DrawsCreditAsOfIssue(reason InvoiceBillingReason) bool {
 //   - (ii) A period invoice or a cancel's final invoice of the customer,
 //     issued at or before the grant expires, is a draft or is queued for
 //     collection. Its collection draws on the grant (DrawsCreditAsOfIssue).
+//     A voided invoice is left out only because a void clears
+//     auto_charge_pending in the same write: the rule does not test for
+//     the voided status.
 //
 // Both cases compare with `<=`, because a block is live at t when
 // t <= expires_at, which is the rule the drain uses. With `<`, a sweep that

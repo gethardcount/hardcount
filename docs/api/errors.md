@@ -229,7 +229,6 @@ billing run. A request rarely gets one. Do not retry; read the invoice or
 the credit ledger, and report it if the state looks wrong:
 `invoice_number_taken`, `invoice_billing_period_taken`,
 `invoice_public_token_collision`, `invoice_unique_violation`,
-`credit_note_source_taken`,
 `credit_reversal_source_taken`,
 `credit_commit_fund_taken`, `credit_unique_violation` and
 `credit_source_amount_mismatch`.

@@ -189,7 +189,7 @@ func TestReverseForInvoiceTx_ReturnsWhatIsStillApplied(t *testing.T) {
 		t.Fatalf("returns = %d, want 1", len(store.returns))
 	}
 	got := store.returns[0]
-	if got.AmountCents != 7000 || got.Currency != "EUR" || got.SourceInvoiceReversalID != "inv_1" ||
+	if got.AmountCents != 7000 || got.Currency != "EUR" ||
 		got.InvoiceID != "inv_1" || got.CustomerID != "cus_1" || got.At.IsZero() {
 		t.Errorf("return entry = %+v", got)
 	}

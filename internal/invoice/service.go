@@ -1006,11 +1006,11 @@ func (s *Service) ClaimChargeForManualCollect(ctx context.Context, tenantID, id 
 	return s.store.ClaimChargeForManualCollect(ctx, tenantID, id)
 }
 
-// ReleaseChargeClaim frees the hold Collect took, on paths that never sent a
-// charge (claim taken, then a gate failed, or credits settled the invoice,
-// BEFORE ChargeInvoice was called). Never call it after a charge attempt — an
-// unclear outcome must keep the hold, because the call may have reached Stripe
-// (see Store.ReleaseChargeHold).
+// ReleaseChargeClaim frees the hold Collect took, on Collect's paths that
+// sent no charge: a gate failed after the claim, or credits settled the
+// invoice, before ChargeInvoiceNow was called. Once ChargeInvoiceNow is
+// called, the charger owns the hold: it keeps it after an unclear outcome,
+// because the call may have reached Stripe (see Store.ReleaseChargeHold).
 func (s *Service) ReleaseChargeClaim(ctx context.Context, tenantID, id string, hold domain.ChargeHold) error {
 	return s.store.ReleaseChargeHold(ctx, tenantID, id, hold)
 }
@@ -1888,8 +1888,9 @@ const recordOnUsageInvoice = "A usage invoice is paid from the customer's prepai
 // or any out-of-band collection. Mirrors Stripe's "Pay outside of
 // Stripe" / paid_out_of_band=true affordance.
 //
-// Allowed source states: finalized, and uncollectible (an invoice written
-// off before write-offs were removed, whose customer paid after all).
+// Allowed source states: finalized; an unpaid top-up, a draft that the
+// payment recorded here issues; and uncollectible (an invoice written off
+// before write-offs were removed, whose customer paid after all).
 // Rejects paid (nothing to do), voided (terminal), a processing payment,
 // a charge that holds the invoice, and a top-up past its pay window
 // (TopupPayRefusal). It also rejects a finalized usage

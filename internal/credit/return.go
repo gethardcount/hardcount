@@ -35,10 +35,6 @@ type ReturnEntry struct {
 	// its blocks and its usage rows from before 2026-07-05 can take back.
 	AmountCents int64
 	Description string
-	// SourceInvoiceReversalID is the voided invoice's id, the same as
-	// InvoiceID. The return row stores it as its source;
-	// idx_credit_ledger_reversal_dedup allows one such row per invoice.
-	SourceInvoiceReversalID string
 	// At is the return's instant; zero means clock.Now(ctx). The return is
 	// dated at it, or just after the customer's latest entry when that is
 	// later, and that date decides which source grants are past their expiry.
@@ -208,8 +204,6 @@ func (s *PostgresStore) ReturnCreditTx(ctx context.Context, tx *sql.Tx, tenantID
 		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, fmt.Errorf("credit return needs a customer and an invoice (customer %q, invoice %q)", in.CustomerID, in.InvoiceID)
 	case in.AmountCents <= 0:
 		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, fmt.Errorf("credit return for invoice %s: amount %d is not positive", in.InvoiceID, in.AmountCents)
-	case in.SourceInvoiceReversalID == "":
-		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, fmt.Errorf("credit return for invoice %s needs its source, the voided invoice", in.InvoiceID)
 	}
 	at := in.At
 	if at.IsZero() {
@@ -244,7 +238,7 @@ func (s *PostgresStore) ReturnCreditTx(ctx context.Context, tx *sql.Tx, tenantID
 		AmountCents:             in.AmountCents,
 		Description:             in.Description,
 		InvoiceID:               in.InvoiceID,
-		SourceInvoiceReversalID: in.SourceInvoiceReversalID,
+		SourceInvoiceReversalID: in.InvoiceID, // the voided invoice is the source
 		CreatedAt:               at,
 	}
 	// One return per voided invoice (idx_credit_ledger_reversal_dedup). It is

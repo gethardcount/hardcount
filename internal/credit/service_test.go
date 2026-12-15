@@ -348,7 +348,7 @@ func (m *memStore) ReturnCreditTx(ctx context.Context, _ *sql.Tx, tenantID strin
 		AmountCents:             in.AmountCents,
 		Description:             in.Description,
 		InvoiceID:               in.InvoiceID,
-		SourceInvoiceReversalID: in.SourceInvoiceReversalID,
+		SourceInvoiceReversalID: in.InvoiceID,
 		CreatedAt:               in.At,
 	})
 	if err != nil {

@@ -292,7 +292,7 @@ func (s *Stripe) SettleFailed(ctx context.Context, tenantID string, inv domain.I
 
 // settleFailed is SettleFailed returning the invoice as it now stands and what
 // the report did, for the charge call, which logs a refused report and
-// releases its lease from them.
+// releases its hold from them.
 func (s *Stripe) settleFailed(ctx context.Context, tenantID string, inv domain.Invoice, f PaymentFailure, source SettlementSource) (domain.Invoice, domain.PaymentFailureResult, error) {
 	// Ignore an out-of-order failure for an already-settled invoice. Webhooks
 	// arrive at-least-once and without ordering guarantees, so a stale

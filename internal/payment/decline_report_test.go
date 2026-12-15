@@ -106,8 +106,9 @@ func TestChargeFailure_NoPaymentIntent_StampedNotAnnounced(t *testing.T) {
 	}
 }
 
-// A void can land during the charge (it does not take the charge lease). The decline is recorded, but the customer is not asked to pay an
-// invoice that is no longer owed.
+// A void is refused while a charge hold is live, not once it has ended, so it
+// can land during a charge that stalled past its hold. The decline is recorded, but the customer is not
+// asked to pay an invoice that is no longer owed.
 func TestChargeDecline_InvoiceVoidedDuringCall_NoEmail(t *testing.T) {
 	invoices := newMockInvoiceUpdater()
 	snapshot := pendingSnapshot()

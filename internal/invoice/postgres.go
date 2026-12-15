@@ -931,8 +931,9 @@ func (s *PostgresStore) MarkPaymentFailedReportingTransition(ctx context.Context
 
 // hardcountAttemptStandingTx says where PaymentIntent pi stands among the
 // attempts Hardcount itself made on the invoice (domain.AttemptStanding). Hardcount's
-// charge call writes its attempt row when Stripe answers, before it reports
-// the outcome, and its charges are serialized by the charge lease, so the
+// charge writes its attempt row when it puts the PaymentIntent on the invoice,
+// before the confirm (a create Stripe refused writes one when Stripe answers),
+// and its charges are serialized by the charge hold, so the
 // newest Hardcount-made row is the attempt the invoice is waiting on. Rows for
 // attempts Hardcount did not make (hosted Checkout, inserted 'external' by a
 // report) do not count. Empty-PI rows (a create Stripe refused) do: an older
@@ -2436,9 +2437,10 @@ func chargeClaimWhere(eligibility string) string {
 		  AND ` + noLiveHostedPageSQL
 }
 
-// ClaimAutoCharge takes the per-invoice charge hold (HA hazard #1,
-// migration 0141) for the auto-charge sweep: a 5-minute claim that admits
-// exactly one collector into the charge leg per invoice. The full
+// ClaimAutoCharge takes the invoice's charge hold (migration 0141) for
+// automatic collection, the collect sweep and the collect after a finalize:
+// a 5-minute hold that lets exactly one run at a time collect the invoice,
+// from credit, by settling it at $0, or with a card charge. The full
 // eligibility predicate is re-asserted so the claim doubles as a freshness
 // gate — under READ COMMITTED the UPDATE re-evaluates against the latest
 // committed row, so an invoice settled by a webhook (or marked failed/unknown
@@ -2635,7 +2637,7 @@ func (s *PostgresStore) EndUnstampedAttempt(ctx context.Context, tenantID, id st
 func (s *PostgresStore) ChargeHeldTx(ctx context.Context, tx *sql.Tx, id string) (domain.ChargeHoldState, error) {
 	var live bool
 	if err := tx.QueryRowContext(ctx,
-		`SELECT COALESCE(auto_charge_claimed_until > now(), false) FROM invoices WHERE id = $1`, id,
+		`SELECT `+domain.ChargeHoldLiveSQL("invoices")+` FROM invoices WHERE id = $1`, id,
 	).Scan(&live); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return domain.ChargeHoldNone, errs.ErrNotFound
@@ -2674,7 +2676,7 @@ func (s *PostgresStore) ChargesHeld(ctx context.Context, tenantID string, invoic
 	}
 	defer postgres.Rollback(tx)
 	rows, err := tx.QueryContext(ctx,
-		`SELECT id FROM invoices WHERE id = ANY($1::text[]) AND auto_charge_claimed_until > now()`, invoiceIDs)
+		`SELECT id FROM invoices WHERE id = ANY($1::text[]) AND `+domain.ChargeHoldLiveSQL("invoices"), invoiceIDs)
 	if err != nil {
 		return nil, fmt.Errorf("charges held: %w", err)
 	}
@@ -3083,7 +3085,7 @@ func (s *PostgresStore) listInflightPayments(ctx context.Context, status domain.
 		  -- the invoice unknown before confirming (ADR-137) and may be waiting
 		  -- for Stripe's answer, and a check now would cancel a payment that
 		  -- is about to succeed. The hold ends within minutes.
-		  AND (auto_charge_claimed_until IS NULL OR auto_charge_claimed_until <= now())
+		  AND `+domain.ChargeHoldFreeSQL("invoices")+`
 		  -- Not a voided invoice whose charge has been flagged as a payment to
 		  -- refund (payment.received_on_voided_invoice): its outcome is known,
 		  -- and it stays unknown because a voided invoice is never paid.

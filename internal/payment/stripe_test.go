@@ -113,8 +113,8 @@ type mockInvoiceUpdater struct {
 	// chargeAttempts records every ADR-102 attempt-fact write (chokepoint
 	// insert + settle-path upserts), in call order.
 	chargeAttempts []domain.InvoiceChargeAttempt
-	// leaseReleases records ReleaseAutoChargeClaim calls — the
-	// definitive-outcome lease release (declines + inline settles).
+	// leaseReleases records each invoice whose hold the charge freed
+	// (ReleaseChargeHold or EndUnstampedAttempt).
 	leaseReleases []string
 	// confirms counts the charge's re-checks; confirmRefused makes them
 	// answer "no longer yours" (ADR-127).

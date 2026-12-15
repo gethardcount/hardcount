@@ -1648,10 +1648,10 @@ func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID, id str
 
 // RetryRefund re-attempts the Stripe refund for an already-issued
 // credit note whose refund_status landed at `failed` (Stripe refused),
-// `unknown` (Stripe gave no clear answer, #965) or `pending` (no refunder
-// configured / no PI at issue time, e.g. Stripe was wired up
-// afterwards). The credit-note itself stays issued — only the Stripe-
-// refund leg retries.
+// `unknown` (Stripe gave no clear answer, #965) or `pending` (Stripe has
+// not finished the refund, or an earlier retry stopped before Stripe
+// answered). The credit-note itself stays issued — only the Stripe-refund
+// leg retries.
 //
 // Industry parity: Stripe's own `credit_notes.refunds` array is
 // append-only; refunds have their own status independent of the CN's

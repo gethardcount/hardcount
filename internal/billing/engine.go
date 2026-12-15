@@ -334,11 +334,11 @@ type InvoiceWriter interface {
 	// not on every sweep.
 	SetInvoiceEmailedAt(ctx context.Context, tenantID, invoiceID string, at time.Time) error
 	// ClaimAutoCharge takes the invoice's charge hold (ADR-127), which lets
-	// one collector at a time charge it. Its UPDATE re-checks every condition
-	// for an auto-charge and refuses while a hold is live; it takes an ended
-	// one and moves the charge counter. A zero ChargeHold means skip, never
-	// charge: another owner holds the invoice, or the invoice's state moved
-	// on.
+	// one run at a time collect it: from credit, by settling a $0 invoice, or
+	// with a card charge. Its UPDATE re-checks every condition for automatic
+	// collection and refuses while a hold is live; it takes an ended one and
+	// moves the charge counter. A zero ChargeHold means skip, never collect:
+	// another owner holds the invoice, or the invoice's state moved on.
 	ClaimAutoCharge(ctx context.Context, tenantID, id string) (domain.ChargeHold, error)
 	// ReleaseChargeHold clears this owner's hold, matched by its token, on
 	// paths that sent no charge. The next tick can then claim the invoice at
@@ -1726,7 +1726,7 @@ func (e *Engine) processAutoCharge(ctx context.Context, inv domain.Invoice, at *
 		return false, nil
 	}
 	// Claim the invoice's charge hold (ClaimAutoCharge, for 5 minutes), so
-	// one run at a time charges it. The claim re-checks that the invoice can
+	// one run at a time collects it. The claim re-checks that the invoice can
 	// still be charged, so an invoice another run charged, or a webhook
 	// settled, after the list fails here: before credits are applied and the
 	// invoice re-read, which could send Stripe a different idempotency key.

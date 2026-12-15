@@ -132,9 +132,9 @@ func TestChargeClaims_SkipInvoiceWithLiveHostedPage(t *testing.T) {
 }
 
 // TestClaimOpen_RefusedWhileHardcountChargesOrAfterAnUnrecordedPayment is the
-// other direction: no hosted page while a Hardcount charge holds the lease
-// (payment_status is still pending until the call returns), and no second
-// page once the customer has paid one whose payment is not recorded.
+// other direction: no hosted page while a Hardcount charge holds the invoice
+// (before its stamp, the payment status is still pending or failed), and no
+// second page once the customer has paid one whose payment is not recorded.
 func TestClaimOpen_RefusedWhileHardcountChargesOrAfterAnUnrecordedPayment(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -142,16 +142,16 @@ func TestClaimOpen_RefusedWhileHardcountChargesOrAfterAnUnrecordedPayment(t *tes
 	sessions := NewCheckoutSessionStore(db)
 	invoices := invoice.NewPostgresStore(db)
 
-	t.Run("charge lease held", func(t *testing.T) {
+	t.Run("charge hold live", func(t *testing.T) {
 		invID := seedClaimInvoice(t, db, ctx, tenantID, "finalized", "failed", 5000)
 		held, err := invoices.ClaimChargeForManualCollect(ctx, tenantID, invID)
 		if err != nil || !held.Held() {
-			t.Fatalf("take lease: held=%v err=%v", held.Held(), err)
+			t.Fatalf("take the hold: held=%v err=%v", held.Held(), err)
 		}
 		if _, _, err := sessions.ClaimOpen(ctx, tenantID, invID, 5000, "USD", false); !errors.Is(err, ErrChargeInFlight) {
 			t.Fatalf("err = %v, want ErrChargeInFlight", err)
 		}
-		// Negative control: the charge finished and released the lease.
+		// Negative control: the charge finished and released the hold.
 		if err := invoices.ReleaseChargeHold(ctx, tenantID, invID, held); err != nil {
 			t.Fatalf("release: %v", err)
 		}
@@ -193,7 +193,7 @@ func TestClaimOpen_RefusedWhileHardcountChargesOrAfterAnUnrecordedPayment(t *tes
 // while it inserts the session and commits without changing the invoice
 // row. A charge claim that started meanwhile waits on that lock; it must then
 // see the new session and refuse. As a single UPDATE it would proceed on its
-// pre-commit snapshot and take the lease: both payers live.
+// pre-commit snapshot and take the hold: both payers live.
 func TestChargeClaim_SeesHostedClaimCommittedWhileItWaited(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -239,7 +239,7 @@ func TestChargeClaim_SeesHostedClaimCommittedWhileItWaited(t *testing.T) {
 			t.Fatalf("claim: %v", r.err)
 		}
 		if r.ok {
-			t.Fatal("charge claim took the lease although a hosted page committed while it waited: both payers live")
+			t.Fatal("charge claim took the hold although a hosted page committed while it waited: both payers live")
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("charge claim did not finish after the hosted claim committed")
