@@ -117,7 +117,7 @@ func TestOfflinePayment_RacedWithCardChargeAtTheStripeCall(t *testing.T) {
 	charge := func(t *testing.T, name string, beforeStamp bool, onCreate func(tenantID, invoiceID string), res payment.PaymentIntentResult, cerr error) (string, domain.Invoice, domain.Invoice, error) {
 		t.Helper()
 		tenantID, inv := rig.seed(t, name)
-		hold, err := invStore.ClaimChargeForManualCollect(ctx, tenantID, inv.ID)
+		hold, err := invStore.ClaimManualCollect(ctx, tenantID, inv.ID)
 		if err != nil || !hold.Held() {
 			t.Fatalf("claim: held=%v err=%v", hold.Held(), err)
 		}

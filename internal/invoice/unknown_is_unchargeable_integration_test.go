@@ -42,17 +42,17 @@ func TestUnknownPaymentIsUnchargeableByEveryClaimPath(t *testing.T) {
 		claim func(inv domain.Invoice) (domain.ChargeHold, error)
 	}{
 		{
-			name: "ClaimAutoCharge",
+			name: "ClaimAutoCollect",
 			what: "automatic collection (the collect sweep, and the collect after a finalize)",
 			claim: func(inv domain.Invoice) (domain.ChargeHold, error) {
-				return store.ClaimAutoCharge(ctx, tenantID, inv.ID)
+				return store.ClaimAutoCollect(ctx, tenantID, inv.ID)
 			},
 		},
 		{
-			name: "ClaimChargeForManualCollect",
+			name: "ClaimManualCollect",
 			what: "an operator pressing Collect payment",
 			claim: func(inv domain.Invoice) (domain.ChargeHold, error) {
-				return store.ClaimChargeForManualCollect(ctx, tenantID, inv.ID)
+				return store.ClaimManualCollect(ctx, tenantID, inv.ID)
 			},
 		},
 	}
@@ -83,7 +83,7 @@ func TestUnknownPaymentIsUnchargeableByEveryClaimPath(t *testing.T) {
 				if !h.Held() {
 					t.Fatalf("%s refused a claimable invoice — the negative result below would be meaningless", c.name)
 				}
-				releaseClaim(t, db, inv.ID)
+				releaseHold(t, db, inv.ID)
 
 				shape.make(t, inv)
 
@@ -102,9 +102,9 @@ func TestUnknownPaymentIsUnchargeableByEveryClaimPath(t *testing.T) {
 	}
 }
 
-// releaseClaim clears the charge hold so the next claim in the table is
+// releaseHold clears the charge hold so the next claim in the table is
 // testing the payment_status predicate rather than the hold.
-func releaseClaim(t *testing.T, db *postgres.DB, invoiceID string) {
+func releaseHold(t *testing.T, db *postgres.DB, invoiceID string) {
 	t.Helper()
 	tx, err := db.BeginTx(context.Background(), postgres.TxBypass, "")
 	if err != nil {

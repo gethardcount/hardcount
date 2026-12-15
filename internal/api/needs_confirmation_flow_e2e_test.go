@@ -343,7 +343,7 @@ func TestE2E_OffSessionCharge_BankNeedsCustomerToConfirm(t *testing.T) {
 	// The automatic charge leaves both declined invoices alone: each waits
 	// for the operator or the customer.
 	sweep := leadertest.Token(t, testutil.AdminPool(t), clock.WithoutInstant(postgres.WithLivemode(t.Context(), false)), leader.RoleBilling)
-	if _, errs := srv.BillingEngine.RetryPendingCharges(sweep, 50, nil); len(errs) != 0 {
+	if _, errs := srv.BillingEngine.CollectQueuedInvoices(sweep, 50, nil); len(errs) != 0 {
 		t.Fatalf("auto-charge sweep: %v", errs)
 	}
 	if charged := stripe.chargedCards()[chargesBefore:]; len(charged) != 0 {

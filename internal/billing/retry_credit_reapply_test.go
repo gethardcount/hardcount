@@ -93,7 +93,7 @@ func TestRetrySweep_FullyCreditCovered_MarksPaidWithoutCharge(t *testing.T) {
 	inv, charger, engine := retryHarness(t, applier)
 	inv.invoices[0].BillingReason = domain.BillingReasonSubscriptionCycle
 
-	charged, errs := engine.RetryPendingCharges(postgres.WithLivemode(context.Background(), true), 50, nil)
+	charged, errs := engine.CollectQueuedInvoices(postgres.WithLivemode(context.Background(), true), 50, nil)
 	if len(errs) != 0 {
 		t.Fatalf("errors: %v", errs)
 	}
@@ -122,7 +122,7 @@ func TestRetrySweep_CreditApplyFailure_LeavesItQueued(t *testing.T) {
 	// What the store answers after the hold is released: still queued.
 	inv.claimState = map[string]domain.ChargeClaimState{"inv_1": domain.ChargeClaimable}
 
-	charged, errs := engine.RetryPendingCharges(postgres.WithLivemode(context.Background(), true), 50, nil)
+	charged, errs := engine.CollectQueuedInvoices(postgres.WithLivemode(context.Background(), true), 50, nil)
 	if len(errs) != 0 {
 		t.Fatalf("a credit-apply failure is a skip, not an escalated error: %v", errs)
 	}
@@ -142,7 +142,7 @@ func TestRetrySweep_CreditApplyFailure_LeavesItQueued(t *testing.T) {
 func TestRetrySweep_NoCreditsWired_ChargesAsBefore(t *testing.T) {
 	_, charger, engine := retryHarness(t, nil)
 
-	charged, errs := engine.RetryPendingCharges(postgres.WithLivemode(context.Background(), true), 50, nil)
+	charged, errs := engine.CollectQueuedInvoices(postgres.WithLivemode(context.Background(), true), 50, nil)
 	if len(errs) != 0 || charged != 1 {
 		t.Fatalf("charged/errs: got %d/%v, want 1/none", charged, errs)
 	}
@@ -156,7 +156,7 @@ func TestRetrySweep_NoCreditsWired_ChargesAsBefore(t *testing.T) {
 func TestCollect_LiveZeroDueInvoiceIsPaidNow(t *testing.T) {
 	inv, _, engine := retryHarness(t, nil)
 	inv.invoices[0].AmountDueCents = 0
-	charged, errs := engine.RetryPendingCharges(postgres.WithLivemode(context.Background(), true), 50, nil)
+	charged, errs := engine.CollectQueuedInvoices(postgres.WithLivemode(context.Background(), true), 50, nil)
 	if len(errs) != 0 {
 		t.Fatalf("errors: %v", errs)
 	}

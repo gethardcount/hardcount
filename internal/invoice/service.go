@@ -995,23 +995,23 @@ func (s *Service) CollectFromCredit(ctx context.Context, tenantID, id string, at
 	return s.store.SettleZeroDue(ctx, tenantID, id, at)
 }
 
-// ClaimChargeForManualCollect takes the per-invoice charge hold for the
+// ClaimManualCollect takes the per-invoice charge hold for the
 // operator's Collect Payment action — the same hold the auto-charge sweep
 // takes, so no two initiators charge one invoice
 // concurrently (2026-07-21 snapshot-race audit). The zero ChargeHold = the
 // claim was refused: another charge's hold is live (ADR-127), a hosted page
 // is live, or the invoice left the chargeable state. It takes an ended hold
 // and moves the charge counter.
-func (s *Service) ClaimChargeForManualCollect(ctx context.Context, tenantID, id string) (domain.ChargeHold, error) {
-	return s.store.ClaimChargeForManualCollect(ctx, tenantID, id)
+func (s *Service) ClaimManualCollect(ctx context.Context, tenantID, id string) (domain.ChargeHold, error) {
+	return s.store.ClaimManualCollect(ctx, tenantID, id)
 }
 
-// ReleaseChargeClaim frees the hold Collect took, on Collect's paths that
+// ReleaseChargeHold frees the hold Collect took, on Collect's paths that
 // sent no charge: a gate failed after the claim, or credits settled the
 // invoice, before ChargeInvoiceNow was called. Once ChargeInvoiceNow is
 // called, the charger owns the hold: it keeps it after an unclear outcome,
 // because the call may have reached Stripe (see Store.ReleaseChargeHold).
-func (s *Service) ReleaseChargeClaim(ctx context.Context, tenantID, id string, hold domain.ChargeHold) error {
+func (s *Service) ReleaseChargeHold(ctx context.Context, tenantID, id string, hold domain.ChargeHold) error {
 	return s.store.ReleaseChargeHold(ctx, tenantID, id, hold)
 }
 
@@ -2255,7 +2255,7 @@ func (s *Service) RetryPendingTaxCommit(ctx context.Context, batch int) (int, []
 	recovered := 0
 	for _, inv := range orphans {
 		// Shutdown or a lost lease: stop before the next row. No error, as in
-		// processAutoCharge, so one stop is not counted as a failed row per
+		// collectOne, so one stop is not counted as a failed row per
 		// remaining row: the next tick lists them again.
 		if ctx.Err() != nil {
 			return recovered, errsOut

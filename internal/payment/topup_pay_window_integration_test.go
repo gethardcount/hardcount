@@ -44,7 +44,7 @@ func TestTopup_PastItsPayWindow_NoPaymentStarts(t *testing.T) {
 	sessions := payment.NewCheckoutSessionStore(r.db)
 
 	r.madeAgo(t, inv.ID, "59 days")
-	hold, err := r.invStore.ClaimChargeForManualCollect(r.ctx, r.tenantID, inv.ID)
+	hold, err := r.invStore.ClaimManualCollect(r.ctx, r.tenantID, inv.ID)
 	if err != nil || !hold.Held() {
 		t.Fatalf("Collect's claim on day 59: %v, held %v; want held", err, hold.Held())
 	}
@@ -61,7 +61,7 @@ func TestTopup_PastItsPayWindow_NoPaymentStarts(t *testing.T) {
 		t.Fatal("the refused charge left its hold set")
 	}
 
-	if hold, err := r.invStore.ClaimChargeForManualCollect(r.ctx, r.tenantID, inv.ID); err != nil || hold.Held() {
+	if hold, err := r.invStore.ClaimManualCollect(r.ctx, r.tenantID, inv.ID); err != nil || hold.Held() {
 		t.Errorf("Collect's claim on day 61: %v, held %v; want refused", err, hold.Held())
 	}
 	if _, _, err := sessions.ClaimOpen(r.ctx, r.tenantID, inv.ID, inv.AmountDueCents, "USD", false); errs.Code(err) != domain.TopupTooOldCode {

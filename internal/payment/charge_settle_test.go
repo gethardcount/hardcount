@@ -222,28 +222,28 @@ func TestChargeLease_ReleasedOnDefinitiveOutcomes(t *testing.T) {
 	inv := charge(&mockStripeClient{shouldFail: true, failErr: &PaymentError{
 		Message: "Your card was declined.", DeclineCode: "card_declined", PaymentIntentID: "pi_x",
 	}})
-	if len(inv.leaseReleases) != 1 {
-		t.Fatalf("definite decline: %d hold releases, want 1", len(inv.leaseReleases))
+	if len(inv.holdReleases) != 1 {
+		t.Fatalf("definite decline: %d hold releases, want 1", len(inv.holdReleases))
 	}
 
 	// Inline settle success → released.
 	inv = charge(&mockStripeClient{piID: "pi_ok", chargeStatus: "succeeded"})
-	if len(inv.leaseReleases) != 1 {
-		t.Fatalf("inline settle: %d hold releases, want 1", len(inv.leaseReleases))
+	if len(inv.holdReleases) != 1 {
+		t.Fatalf("inline settle: %d hold releases, want 1", len(inv.holdReleases))
 	}
 
 	// Unclear confirm → the hold stays, for the unknown sweep.
 	inv = charge(&mockStripeClient{shouldFail: true, failErr: &PaymentError{
 		Message: "connection reset", Unknown: true,
 	}})
-	if len(inv.leaseReleases) != 0 {
-		t.Fatalf("unclear confirm: %d hold releases, want 0 (the hold must stay until it ends)", len(inv.leaseReleases))
+	if len(inv.holdReleases) != 0 {
+		t.Fatalf("unclear confirm: %d hold releases, want 0 (the hold must stay until it ends)", len(inv.holdReleases))
 	}
 
 	// Processing → the hold stays (the charge is in flight).
 	inv = charge(&mockStripeClient{piID: "pi_async", chargeStatus: "processing"})
-	if len(inv.leaseReleases) != 0 {
-		t.Fatalf("processing: %d hold releases, want 0", len(inv.leaseReleases))
+	if len(inv.holdReleases) != 0 {
+		t.Fatalf("processing: %d hold releases, want 0", len(inv.holdReleases))
 	}
 }
 

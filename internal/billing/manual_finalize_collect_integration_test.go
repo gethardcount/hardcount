@@ -46,7 +46,7 @@ func (c *amountCharger) ChargeInvoice(_ context.Context, _ string, inv domain.In
 // with their credit left alone, as credit pays only a usage invoice (ADR-088's
 // 2026-12-09 amendment).
 //
-// Mutation: send every invoice to collectFromCredit in processAutoCharge;
+// Mutation: send every invoice to collectFromCredit in collectOne;
 // the store refuses the apply, and the collector charges nothing.
 func TestManualFinalize_CollectsThroughTheEngine_E2E(t *testing.T) {
 	db := testutil.SetupTestDB(t)

@@ -83,8 +83,8 @@ func RunCycleWithin(e *Engine, ctx context.Context, limit time.Duration) (int, [
 	return e.runCycle(ctx, 50, nil, limit)
 }
 
-// RetryPendingChargesWithin is RetryPendingCharges with each invoice limited to
+// CollectQueuedInvoicesWithin is CollectQueuedInvoices with each invoice limited to
 // limit.
-func RetryPendingChargesWithin(e *Engine, ctx context.Context, limit time.Duration) (int, []error) {
+func CollectQueuedInvoicesWithin(e *Engine, ctx context.Context, limit time.Duration) (int, []error) {
 	return e.retryPendingCharges(ctx, 50, nil, limit)
 }

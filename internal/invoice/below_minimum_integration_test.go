@@ -39,7 +39,7 @@ func TestStampBelowMinimum(t *testing.T) {
 			}
 		}
 		// The sweep's claim no longer takes it.
-		if hold, err := store.ClaimAutoCharge(ctx, tenantID, inv.ID); err != nil || hold.Held() {
+		if hold, err := store.ClaimAutoCollect(ctx, tenantID, inv.ID); err != nil || hold.Held() {
 			t.Errorf("auto-charge claim after the stamp: held=%v err=%v, want refused", hold.Held(), err)
 		}
 		// A replay of the same attempt (its seq) is refused and moves nothing.

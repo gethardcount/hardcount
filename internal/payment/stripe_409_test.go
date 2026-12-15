@@ -252,8 +252,8 @@ func TestChargeInvoice_NetworkErrorThenKeyInUse_IsNotADecline(t *testing.T) {
 				t.Errorf("API error code = %q, want payment_outcome_unknown", got)
 			}
 
-			if len(invoices.leaseReleases) != 0 {
-				t.Errorf("charge hold released %d times, want 0: an unclear confirm keeps the hold", len(invoices.leaseReleases))
+			if len(invoices.holdReleases) != 0 {
+				t.Errorf("charge hold released %d times, want 0: an unclear confirm keeps the hold", len(invoices.holdReleases))
 			}
 			if len(invoices.failureReports) != 0 {
 				t.Errorf("failure reports = %d, want 0", len(invoices.failureReports))

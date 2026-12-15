@@ -78,7 +78,7 @@ func TestCollectPayment_RefusesACardRefusedForGood(t *testing.T) {
 				}
 			}
 			// The hold was released: the next charge can claim the invoice.
-			if hold, err := svc.ClaimChargeForManualCollect(ctx, "t1", inv.ID); err != nil || !hold.Held() {
+			if hold, err := svc.ClaimManualCollect(ctx, "t1", inv.ID); err != nil || !hold.Held() {
 				t.Errorf("claim after the refusal: held %v err %v; the refusal left the charge hold set", hold.Held(), err)
 			}
 		})

@@ -38,7 +38,7 @@ func chargeKey(t *testing.T, store *invoice.PostgresStore, ctx context.Context, 
 // fixed it).
 //
 // Mutation check: re-seed the key from inv.UpdatedAt and the tax-stamp
-// assertion fails; add `updated_at = now()` to ClaimAutoCharge and nothing
+// assertion fails; add `updated_at = now()` to ClaimAutoCollect and nothing
 // fails, which is the point — the seq seed is immune to it by construction.
 func TestChargeKey_StableUntilAnOutcomeIsRecorded(t *testing.T) {
 	db := testutil.SetupTestDB(t)
@@ -60,12 +60,12 @@ func TestChargeKey_StableUntilAnOutcomeIsRecorded(t *testing.T) {
 	// A leader claims and is still charging: its hold is live, a second
 	// claim is refused, and neither touches the counter. (A claim that takes
 	// an ended hold moves the counter on purpose: that attempt confirmed
-	// nothing. TestClaimAutoCharge_LeaseExpiryAndRelease pins it.)
-	first, _ := store.ClaimAutoCharge(ctx, tenantID, inv.ID)
+	// nothing. TestClaimAutoCollect_HoldEndAndRelease pins it.)
+	first, _ := store.ClaimAutoCollect(ctx, tenantID, inv.ID)
 	if !first.Held() {
 		t.Fatal("first claim must succeed")
 	}
-	if h, _ := store.ClaimAutoCharge(ctx, tenantID, inv.ID); h.Held() {
+	if h, _ := store.ClaimAutoCollect(ctx, tenantID, inv.ID); h.Held() {
 		t.Fatal("a second claim under a live hold must be refused")
 	}
 	assertKeyUnchanged("a second claim under a live hold")
@@ -73,7 +73,7 @@ func TestChargeKey_StableUntilAnOutcomeIsRecorded(t *testing.T) {
 	// A leader that provably sent nothing releases its own hold, and the next
 	// sweep re-claims under the same key.
 	clearHoldForTest(t, db, inv.ID)
-	if h, _ := store.ClaimAutoCharge(ctx, tenantID, inv.ID); !h.Held() {
+	if h, _ := store.ClaimAutoCollect(ctx, tenantID, inv.ID); !h.Held() {
 		t.Fatal("claim after the hold was cleared must succeed")
 	}
 	assertKeyUnchanged("re-claiming after the hold was cleared")

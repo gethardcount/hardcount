@@ -54,9 +54,9 @@ func (e *chargeNotMade) Unwrap() []error { return []error{domain.ErrLeftForNextR
 // chargeNotMadeFor is what a run that did not collect inv returns, the same at
 // every exit that sends no charge: the refused claim, credits that could not
 // be applied, a transient answer. It asks the invoice store whether the charge
-// hold on inv (the per-invoice hold a run takes with ClaimAutoCharge before it
+// hold on inv (the per-invoice hold a run takes with ClaimAutoCollect before it
 // collects) could be taken now, and if not, why not (ChargeClaimStateOf, from
-// ClaimAutoCharge's predicate). The error that stopped the charge cannot
+// ClaimAutoCollect's predicate). The error that stopped the charge cannot
 // tell this alone: a charger can keep its hold on the invoice, or fail to
 // release it.
 //   - Nothing to charge, or the customer paying on the hosted page: nil.

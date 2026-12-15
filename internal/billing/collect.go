@@ -21,7 +21,7 @@ const collectBudget = 5 * time.Minute
 //
 // It is a nudge, not a second collector. The finalize write already queued
 // the invoice (auto_charge_pending is set in the same statement that makes it
-// finalized), and this runs the sweep's own processAutoCharge on that one row,
+// finalized), and this runs the sweep's own collectOne on that one row,
 // which takes the invoice's charge hold as the sweep does. So a crash before
 // or during this call loses nothing: the sweep finds the flag on its next
 // tick and finishes the job. Errors are logged, never returned, for the same
@@ -41,7 +41,7 @@ const collectBudget = 5 * time.Minute
 //
 // A draft (an operator's, or a usage draft an earlier release left) is not
 // collected: the call returns at once for an invoice that is not finalized,
-// and taking the charge hold (ClaimAutoCharge) requires status=finalized
+// and taking the charge hold (ClaimAutoCollect) requires status=finalized
 // too.
 //
 // Collection is not abortable by the caller's cancellation. Request-time
@@ -63,7 +63,7 @@ func (e *Engine) CollectInvoice(ctx context.Context, tenantID, invoiceID string,
 	if inv.Status != domain.InvoiceFinalized {
 		return
 	}
-	_, err = e.processAutoCharge(ctx, inv, at)
+	_, err = e.collectOne(ctx, inv, at)
 	switch {
 	case err == nil:
 	case refusedClaim(err):
@@ -77,7 +77,7 @@ func (e *Engine) CollectInvoice(ctx context.Context, tenantID, invoiceID string,
 // collectFailureNext says what happens next to an invoice the finalize-time
 // collect did not finish. "The auto-charge sweep will retry" is true only
 // while the invoice is still queued: a definite refusal took it out of the
-// queue (ClaimAutoCharge needs payment_status 'pending', and chargeCard
+// queue (ClaimAutoCollect needs payment_status 'pending', and chargeCard
 // cleared the flag), and an unclear answer, or a payment whose settle failed,
 // left it 'unknown'. Saying it for those sent the reader to a sweep that would never touch the invoice
 // (min-charge check 2026-10-22, finding 4.2).

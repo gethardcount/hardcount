@@ -72,10 +72,10 @@ func TestManualCollectClaim_RefusesWrittenOff(t *testing.T) {
 	// no gate condition set). If the claim ever re-admits uncollectible,
 	// this is the row that slips through.
 	writtenOff := seedWrittenOff(t, db, ctx, tenantID, "INV-113-A", "")
-	if got, err := store.ClaimChargeForManualCollect(ctx, tenantID, writtenOff.ID); err != nil {
+	if got, err := store.ClaimManualCollect(ctx, tenantID, writtenOff.ID); err != nil {
 		t.Fatalf("claim: %v", err)
 	} else if got.Held() {
-		t.Fatal("ClaimChargeForManualCollect admitted a WRITTEN-OFF invoice — ADR-113 removed charge-in-place recovery; a written-off invoice is settled by recording writers only")
+		t.Fatal("ClaimManualCollect admitted a WRITTEN-OFF invoice — ADR-113 removed charge-in-place recovery; a written-off invoice is settled by recording writers only")
 	}
 
 	// Positive control: the same claim still serves its actual job — an
@@ -98,7 +98,7 @@ func TestManualCollectClaim_RefusesWrittenOff(t *testing.T) {
 			t.Fatalf("commit flip: %v", err)
 		}
 	}
-	if got, err := store.ClaimChargeForManualCollect(ctx, tenantID, finalized.ID); err != nil {
+	if got, err := store.ClaimManualCollect(ctx, tenantID, finalized.ID); err != nil {
 		t.Fatalf("claim finalized: %v", err)
 	} else if !got.Held() {
 		t.Fatal("claim refused a finalized/failed invoice — the operator retry path must survive the ADR-113 narrowing")
@@ -124,7 +124,7 @@ func TestManualCollectClaim_RefusalIsStatusNotGates(t *testing.T) {
 		{"INV-113-F", ", payment_status='unknown'"},   // unclear charge
 	} {
 		inv := seedWrittenOff(t, db, ctx, tenantID, tc.num, tc.mutate)
-		if got, err := store.ClaimChargeForManualCollect(ctx, tenantID, inv.ID); err != nil {
+		if got, err := store.ClaimManualCollect(ctx, tenantID, inv.ID); err != nil {
 			t.Fatalf("%s: %v", tc.num, err)
 		} else if got.Held() {
 			t.Errorf("%s (mutate %q): claim admitted a written-off invoice", tc.num, tc.mutate)

@@ -7,7 +7,7 @@ import (
 
 // A claim's UPDATE adds nothing to the predicate it is given: its WHERE is
 // the invoice and that predicate, in both of its forms. ChargeClaimStateOf
-// reads ClaimAutoCharge's predicate, autoChargeClaim, so a condition added
+// reads ClaimAutoCollect's predicate, autoCollectClaim, so a condition added
 // here and not to the list would refuse claims the read calls claimable.
 func TestChargeClaimSQL_WhereIsThePredicateAlone(t *testing.T) {
 	const pred = "<the claim's predicate>"
@@ -28,9 +28,9 @@ func TestChargeClaimSQL_WhereIsThePredicateAlone(t *testing.T) {
 // The claim and the read are one list: the WHERE has every condition, and the
 // read has a branch for each, in order, with its answer.
 func TestAutoChargeClaim_ClaimAndReadAreOneList(t *testing.T) {
-	where, state := autoChargeClaim.where(), autoChargeClaim.state()
+	where, state := autoCollectClaim.where(), autoCollectClaim.state()
 	at := 0
-	for _, c := range autoChargeClaim {
+	for _, c := range autoCollectClaim {
 		if !strings.Contains(where, "("+c.sql+")") {
 			t.Errorf("the claim's WHERE lacks %q", c.sql)
 		}

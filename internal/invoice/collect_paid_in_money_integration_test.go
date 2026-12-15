@@ -77,7 +77,7 @@ type amountFallsAtTheClaim struct {
 	db *postgres.DB
 }
 
-func (s *amountFallsAtTheClaim) ClaimChargeForManualCollect(ctx context.Context, tenantID, id string) (domain.ChargeHold, error) {
+func (s *amountFallsAtTheClaim) ClaimManualCollect(ctx context.Context, tenantID, id string) (domain.ChargeHold, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return domain.ChargeHold{}, err
@@ -89,7 +89,7 @@ func (s *amountFallsAtTheClaim) ClaimChargeForManualCollect(ctx context.Context,
 	if err := tx.Commit(); err != nil {
 		return domain.ChargeHold{}, err
 	}
-	return s.PostgresStore.ClaimChargeForManualCollect(ctx, tenantID, id)
+	return s.PostgresStore.ClaimManualCollect(ctx, tenantID, id)
 }
 
 // Collect charges the card the amount due as it is once the charge hold is

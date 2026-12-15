@@ -24,7 +24,7 @@ func TestReleaseChargeHold_CallerContextEnded_StillReleases(t *testing.T) {
 	tenantID := testutil.CreateTestTenant(t, db, "Release Ended Ctx")
 	inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-REL-ENDED")
 	store := invoice.NewPostgresStore(db)
-	hold, err := store.ClaimAutoCharge(ctx, tenantID, inv.ID)
+	hold, err := store.ClaimAutoCollect(ctx, tenantID, inv.ID)
 	if err != nil || !hold.Held() {
 		t.Fatalf("claim: held=%v err=%v", hold.Held(), err)
 	}
@@ -47,7 +47,7 @@ func TestEndUnstampedAttempt_CallerContextEnded_ClearsTheHoldAndMovesTheCounter(
 	tenantID := testutil.CreateTestTenant(t, db, "End Unstamped Ended Ctx")
 	inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-END-ENDED")
 	store := invoice.NewPostgresStore(db)
-	hold, err := store.ClaimAutoCharge(ctx, tenantID, inv.ID)
+	hold, err := store.ClaimAutoCollect(ctx, tenantID, inv.ID)
 	if err != nil || !hold.Held() {
 		t.Fatalf("claim: held=%v err=%v", hold.Held(), err)
 	}
@@ -81,7 +81,7 @@ func TestEndUnstampedAttempt_WriteFails_KeepsTheHold(t *testing.T) {
 	tenantID := testutil.CreateTestTenant(t, db, "End Unstamped Write Fails")
 	inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-END-FAULT")
 	store := invoice.NewPostgresStore(db)
-	hold, err := store.ClaimAutoCharge(ctx, tenantID, inv.ID)
+	hold, err := store.ClaimAutoCollect(ctx, tenantID, inv.ID)
 	if err != nil || !hold.Held() {
 		t.Fatalf("claim: held=%v err=%v", hold.Held(), err)
 	}

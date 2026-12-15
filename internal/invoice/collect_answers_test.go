@@ -59,7 +59,7 @@ func (s *answersStore) anotherWriter(tenantID, id string) {
 	}
 }
 
-func (s *answersStore) ClaimChargeForManualCollect(ctx context.Context, tenantID, id string) (domain.ChargeHold, error) {
+func (s *answersStore) ClaimManualCollect(ctx context.Context, tenantID, id string) (domain.ChargeHold, error) {
 	if s.claimErr != nil {
 		return domain.ChargeHold{}, s.claimErr
 	}
@@ -68,7 +68,7 @@ func (s *answersStore) ClaimChargeForManualCollect(ctx context.Context, tenantID
 	if s.refuseClaim {
 		return domain.ChargeHold{}, nil
 	}
-	return s.memStore.ClaimChargeForManualCollect(ctx, tenantID, id)
+	return s.memStore.ClaimManualCollect(ctx, tenantID, id)
 }
 
 func (s *answersStore) SettleZeroDue(ctx context.Context, tenantID, id string, at time.Time) (domain.Invoice, error) {

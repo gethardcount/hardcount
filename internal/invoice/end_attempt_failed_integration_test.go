@@ -76,7 +76,7 @@ func TestEndAttemptWithoutPayment_LeavesFailedWhatOnlyTheOperatorCharges(t *test
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			inv := seedClaimableInvoice(t, db, ctx, tenantID, tc.num)
-			hold, err := store.ClaimAutoCharge(ctx, tenantID, inv.ID)
+			hold, err := store.ClaimAutoCollect(ctx, tenantID, inv.ID)
 			if err != nil || !hold.Held() {
 				t.Fatalf("first claim: held=%v err=%v", hold.Held(), err)
 			}
@@ -84,7 +84,7 @@ func TestEndAttemptWithoutPayment_LeavesFailedWhatOnlyTheOperatorCharges(t *test
 
 			// Collect payment gets no answer, and the reconciler finds its
 			// PaymentIntent took no payment.
-			if hold, err := store.ClaimChargeForManualCollect(ctx, tenantID, inv.ID); err != nil || !hold.Held() {
+			if hold, err := store.ClaimManualCollect(ctx, tenantID, inv.ID); err != nil || !hold.Held() {
 				t.Fatalf("collect claim: held=%v err=%v", hold.Held(), err)
 			}
 			stamp(t, inv.ID, domain.PaymentProcessing, "pi_collect", "")
@@ -93,7 +93,7 @@ func TestEndAttemptWithoutPayment_LeavesFailedWhatOnlyTheOperatorCharges(t *test
 			if err != nil || !ended || status != domain.PaymentFailed {
 				t.Fatalf("end the attempt: status %q ended %v err %v, want failed, ended", status, ended, err)
 			}
-			if hold, err := store.ClaimAutoCharge(ctx, tenantID, inv.ID); err != nil || hold.Held() {
+			if hold, err := store.ClaimAutoCollect(ctx, tenantID, inv.ID); err != nil || hold.Held() {
 				t.Errorf("the automatic charge claimed it: held=%v err=%v", hold.Held(), err)
 			}
 		})
@@ -122,7 +122,7 @@ func TestEndAttemptWithoutPayment_RefusesTheEndedAttemptsLateWrite(t *testing.T)
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			inv := seedClaimableInvoice(t, db, ctx, tenantID, tc.num)
-			hold, err := store.ClaimAutoCharge(ctx, tenantID, inv.ID)
+			hold, err := store.ClaimAutoCollect(ctx, tenantID, inv.ID)
 			if err != nil || !hold.Held() {
 				t.Fatalf("claim: held=%v err=%v", hold.Held(), err)
 			}

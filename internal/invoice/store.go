@@ -73,13 +73,13 @@ type Store interface {
 	// outside any lock for the attention notice.
 	ChargesHeld(ctx context.Context, tenantID string, invoiceIDs []string) (map[string]bool, error)
 
-	// ClaimChargeForManualCollect / ReleaseChargeHold: the per-invoice charge
+	// ClaimManualCollect / ReleaseChargeHold: the per-invoice charge
 	// hold (HA hazard #1, ADR-127) — exactly one owner enters the charge leg
 	// per invoice. The operator-collect claim shares the auto-charge sweep's
 	// hold — see postgres.go (2026-07-21 snapshot-race audit). A claim
 	// returns its token (the zero ChargeHold = refused); the release compares
 	// it.
-	ClaimChargeForManualCollect(ctx context.Context, tenantID, id string) (domain.ChargeHold, error)
+	ClaimManualCollect(ctx context.Context, tenantID, id string) (domain.ChargeHold, error)
 	ReleaseChargeHold(ctx context.Context, tenantID, id string, hold domain.ChargeHold) error
 
 	ListLineItems(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceLineItem, error)
