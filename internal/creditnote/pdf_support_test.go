@@ -39,7 +39,10 @@ func TestCreditNotePDF_PrintsSupportURL(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			cn, items := longCreditNote(2, domain.CreditNoteIssued)
 			cn.SupplierSnapshot = c.snapshot
-			bt, ci, orig := h.assemblePDFContext(context.Background(), "t1", cn)
+			bt, ci, orig, err := h.assemblePDFContext(context.Background(), "t1", cn)
+			if err != nil {
+				t.Fatalf("assemble: %v", err)
+			}
 			out, err := RenderPDF(context.Background(), cn, items, orig, bt, ci)
 			if err != nil {
 				t.Fatalf("render: %v", err)

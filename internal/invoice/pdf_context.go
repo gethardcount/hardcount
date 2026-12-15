@@ -2,6 +2,7 @@ package invoice
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/pdfdoc"
@@ -24,9 +25,10 @@ import (
 // Brand color, the support URL and the period timezone are read live either
 // way: they are not part of the issued document's content.
 //
-// Every dependency is optional (nil-tolerant) and every lookup is
-// best-effort: a missing profile or settings row degrades that block,
-// never the render. inv comes from a Service read (GetWithLineItems or
+// Every dependency is optional (nil-tolerant). A failed read of the customer,
+// the billing profile or the settings leaves that block thin. A failed read
+// of the credit notes is an error, because without them the totals would not
+// add up. inv comes from a Service read (GetWithLineItems or
 // GetByPublicToken), which has already set BillingPeriodDisplay.
 func BuildPDFContext(
 	ctx context.Context,
@@ -35,7 +37,7 @@ func BuildPDFContext(
 	creditNotes IssuedCreditNoteLister,
 	tenantID string,
 	inv domain.Invoice,
-) (BillToInfo, CompanyInfo, []CreditNoteInfo) {
+) (BillToInfo, CompanyInfo, []CreditNoteInfo, error) {
 	p := pdfdoc.ReadParties(ctx, customers, settings, tenantID, inv.CustomerID, inv.BillToSnapshot, inv.SupplierSnapshot)
 	bt := billToInfo(p.BillTo)
 	var ci CompanyInfo
@@ -57,23 +59,25 @@ func BuildPDFContext(
 
 	var cnInfos []CreditNoteInfo
 	if creditNotes != nil {
-		if notes, err := creditNotes.ListIssued(ctx, tenantID, inv.ID); err == nil {
-			for _, cn := range notes {
-				cnInfos = append(cnInfos, CreditNoteInfo{
-					Number:               cn.CreditNoteNumber,
-					Reason:               cn.Reason,
-					Amount:               cn.TotalCents,
-					RefundAmountCents:    cn.RefundAmountCents,
-					CreditAmountCents:    cn.CreditAmountCents,
-					OutOfBandAmountCents: cn.OutOfBandAmountCents,
-					TaxAmountCents:       cn.TaxAmountCents,
-					RefundStatus:         string(cn.RefundStatus),
-				})
-			}
+		notes, err := creditNotes.ListIssued(ctx, tenantID, inv.ID)
+		if err != nil {
+			return BillToInfo{}, CompanyInfo{}, nil, fmt.Errorf("read the invoice's credit notes: %w", err)
+		}
+		for _, cn := range notes {
+			cnInfos = append(cnInfos, CreditNoteInfo{
+				Number:               cn.CreditNoteNumber,
+				Reason:               cn.Reason,
+				Amount:               cn.TotalCents,
+				RefundAmountCents:    cn.RefundAmountCents,
+				CreditAmountCents:    cn.CreditAmountCents,
+				OutOfBandAmountCents: cn.OutOfBandAmountCents,
+				TaxAmountCents:       cn.TaxAmountCents,
+				RefundStatus:         string(cn.RefundStatus),
+			})
 		}
 	}
 
-	return bt, ci, cnInfos
+	return bt, ci, cnInfos, nil
 }
 
 // billToInfo maps the bill-to block, issued copy or live, onto what the PDF
@@ -94,7 +98,7 @@ func billToInfo(b domain.DocumentBillTo) BillToInfo {
 
 // companyInfo maps the supplier block onto the PDF header. The tax-ID type is
 // derived from the supplier country, which is itself part of the block, so
-// the label and the reverse-charge wording are fixed on an issued invoice.
+// the label is fixed on an issued invoice.
 func companyInfo(s domain.DocumentSupplier) CompanyInfo {
 	return CompanyInfo{
 		Name:         s.Name,

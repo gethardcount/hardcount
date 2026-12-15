@@ -9,6 +9,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/pdfdoc"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/crypto"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
@@ -147,7 +148,10 @@ func (r *snapRig) pdfParties(t *testing.T, id string) (domain.Invoice, BillToInf
 	if err != nil {
 		t.Fatalf("get %s: %v", id, err)
 	}
-	bt, ci, _ := BuildPDFContext(r.ctx, r.customers, r.settings, nil, r.tenantID, inv)
+	bt, ci, _, err := BuildPDFContext(r.ctx, r.customers, r.settings, nil, r.tenantID, inv)
+	if err != nil {
+		t.Fatalf("pdf context %s: %v", id, err)
+	}
 	return inv, bt, ci
 }
 
@@ -259,7 +263,7 @@ func TestIssuedInvoice_ReverseChargeLegendUsesSnapshot(t *testing.T) {
 	r.applyEra(t, eraAfter) // buyer country IN: the live wording would flip to GST
 
 	inv, bt, ci := r.pdfParties(t, issued.ID)
-	got := reverseChargeLegend(inv, ci, bt, nil)
+	got := pdfdoc.ReverseChargeSentence(inv, ci.Country, bt.Country, nil)
 	if !strings.HasPrefix(got, "Reverse charge — VAT") {
 		t.Errorf("legend after the buyer moved to IN = %q, want the EU wording it was issued with", got)
 	}

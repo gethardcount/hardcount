@@ -42,9 +42,8 @@ type CompanyInfo struct {
 	Footer string
 	// TaxIDType is the canonical kind of TaxID: "gstin" / "in_gst" /
 	// "in_gstin" for India, "vat" / "eu_vat" for EU, "abn" / "au_abn" for
-	// Australia. Drives both the header label ("GSTIN: ..." vs "VAT: ...")
-	// and the reverse-charge legend wording. Unknown/empty values fall back
-	// to a generic "Tax ID:" label.
+	// Australia. Drives the header label ("GSTIN: ..." vs "VAT: ...").
+	// Unknown/empty values fall back to a generic "Tax ID:" label.
 	TaxIDType string
 }
 
@@ -89,55 +88,6 @@ func supplierTaxIDLabel(taxIDType string) string {
 	default:
 		return "Tax ID"
 	}
-}
-
-// reverseChargeLegend resolves the statutory disclosure text for a
-// reverse-charge invoice. India GST (Rule 46(p), CGST §9(3)/9(4)) and EU
-// VAT (Art. 196 of the VAT Directive) carry materially different mandated
-// wording, so the legend branches on jurisdiction. Pure helper —
-// unit-testable without rendering a PDF.
-func reverseChargeLegend(inv domain.Invoice, supplier CompanyInfo, billTo BillToInfo, lineItems []domain.InvoiceLineItem) string {
-	indian := isIndianContext(supplier, billTo.Country) ||
-		lineItemsAreIndian(lineItems) ||
-		strings.EqualFold(strings.TrimSpace(inv.TaxCountry), "IN")
-	if indian {
-		return "Tax payable on reverse charge basis: YES — recipient is liable to pay GST under section 9(3)/9(4) of the CGST Act."
-	}
-	return "Reverse charge — VAT to be accounted for by the recipient."
-}
-
-// lineItemsAreIndian reports whether any line item carries an Indian
-// tax jurisdiction code. The tax engine stamps line-item TaxJurisdiction
-// like "IN-MH" (state-coded) or "IN" — used as a fallback signal when
-// neither supplier nor billing-country tells us the legend should be
-// India-flavoured.
-func lineItemsAreIndian(lineItems []domain.InvoiceLineItem) bool {
-	for _, li := range lineItems {
-		j := strings.ToUpper(strings.TrimSpace(li.TaxJurisdiction))
-		if j == "IN" || strings.HasPrefix(j, "IN-") {
-			return true
-		}
-	}
-	return false
-}
-
-// isIndianContext returns true when the invoice is plausibly an Indian tax
-// invoice — supplier registered in India, supplier carrying a GSTIN, or
-// recipient billed to India. Drives the reverse-charge legend wording so
-// Indian invoices use GST terminology and EU/other invoices keep the VAT
-// Directive language they had before.
-func isIndianContext(company CompanyInfo, customerCountry string) bool {
-	if strings.EqualFold(company.Country, "IN") || strings.EqualFold(company.Country, "India") {
-		return true
-	}
-	t := strings.ToLower(strings.TrimSpace(company.TaxIDType))
-	if t == "gstin" || t == "in_gst" || t == "in_gstin" {
-		return true
-	}
-	if strings.EqualFold(customerCountry, "IN") || strings.EqualFold(customerCountry, "India") {
-		return true
-	}
-	return false
 }
 
 // parseBrandColor converts a #rrggbb string to RGB. Returns ok=false for
@@ -512,19 +462,16 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 		// Tax treatment legend. Compliance-sensitive disclosure: reverse-charge
 		// invoices must state who accounts for the tax, and exempt invoices
 		// must carry the reason text (EU OSS, nonprofit certificate, etc.).
-		// The per-line `taxability_reason` data persisted from Stripe Tax
-		// (issue #4) lets us distinguish customer-exempt and product-exempt
-		// lines from reverse-charge lines and append a separate legend; the
-		// reverse-charge wording itself still comes from the calc-level
-		// inv.TaxReverseCharge so issue #9's India/EU split is preserved
-		// untouched.
-		legend := pdfdoc.Legend{ExemptReason: inv.TaxExemptReason}
-		if inv.TaxReverseCharge {
-			var supplier CompanyInfo
-			if len(company) > 0 {
-				supplier = company[0]
-			}
-			legend.ReverseCharge = reverseChargeLegend(inv, supplier, billTo, lineItems)
+		// The reverse-charge sentence is the one its credit notes print too
+		// (pdfdoc.ReverseChargeSentence). The exemption sentences come from
+		// each line's taxability_reason.
+		var supplierCountry string
+		if len(company) > 0 {
+			supplierCountry = company[0].Country
+		}
+		legend := pdfdoc.Legend{
+			ReverseCharge: pdfdoc.ReverseChargeSentence(inv, supplierCountry, billTo.Country, lineItems),
+			ExemptReason:  inv.TaxExemptReason,
 		}
 		if exemption := exemptionLegend(lineItems); exemption != "" {
 			legend.Exemptions = strings.Split(exemption, "\n")

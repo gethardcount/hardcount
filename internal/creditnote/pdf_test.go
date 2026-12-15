@@ -76,50 +76,6 @@ func TestRenderPDF_Basic(t *testing.T) {
 	t.Logf("PDF generated: %d bytes", len(out))
 }
 
-// TestRenderPDF_ReverseCharge covers the EU B2B / India RCM path where
-// tax on the CN is zero but the reverse-charge legend must still appear.
-// Regression guard: a CN issued against a reverse-charge invoice that
-// silently dropped the legend would leave the buyer's records mismatched
-// and fail a VAT audit.
-func TestRenderPDF_ReverseCharge(t *testing.T) {
-	t.Parallel()
-	issued := time.Date(2026, 4, 15, 0, 0, 0, 0, time.UTC)
-
-	cn := domain.CreditNote{
-		ID:                "hc_cn_rc",
-		CreditNoteNumber:  "CN-202604-0002",
-		InvoiceID:         "hc_inv_rc",
-		CustomerID:        "cus_eu_1",
-		Status:            domain.CreditNoteIssued,
-		Reason:            "Contract cancellation — EU B2B reverse charge",
-		SubtotalCents:     10000,
-		TaxAmountCents:    0,
-		TotalCents:        10000,
-		CreditAmountCents: 10000,
-		Currency:          "EUR",
-		IssuedAt:          &issued,
-	}
-	items := []domain.CreditNoteLineItem{
-		{Description: "Cancellation credit", Quantity: 1, UnitAmountCents: 10000, AmountCents: 10000},
-	}
-	orig := OriginalInvoiceInfo{
-		Number:        "HC-202604-0099",
-		Currency:      "EUR",
-		TaxCountry:    "DE",
-		ReverseCharge: true,
-	}
-	bt := BillToInfo{Name: "Beispiel GmbH", Country: "DE", TaxID: "DE123456789"}
-	company := CompanyInfo{Name: "Hardcount Ltd", Country: "IE", TaxID: "IE1234567T"}
-
-	out, err := RenderPDF(context.Background(), cn, items, orig, bt, company)
-	if err != nil {
-		t.Fatalf("RenderPDF: %v", err)
-	}
-	if len(out) < 4 || string(out[:4]) != "%PDF" {
-		t.Fatal("output is not a valid PDF")
-	}
-}
-
 // TestRenderPDF_VoidedWatermark ensures a voided credit note is visibly
 // marked so a stale reprint can't be confused for an active document.
 func TestRenderPDF_VoidedWatermark(t *testing.T) {

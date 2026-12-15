@@ -41,10 +41,18 @@ func (s cnStaticCustomers) GetBillingProfile(context.Context, string, string) (d
 	return domain.CustomerBillingProfile{}, nil
 }
 
-type cnStaticInvoices struct{ inv domain.Invoice }
+type cnStaticInvoices struct {
+	inv   domain.Invoice
+	lines []domain.InvoiceLineItem
+	err   error // returned by Get
+}
 
 func (s cnStaticInvoices) Get(context.Context, string, string) (domain.Invoice, error) {
-	return s.inv, nil
+	return s.inv, s.err
+}
+
+func (s cnStaticInvoices) ListLineItems(context.Context, string, string) ([]domain.InvoiceLineItem, error) {
+	return s.lines, nil
 }
 
 // cnSendReq sends a credit note's email through the handler, on base when one

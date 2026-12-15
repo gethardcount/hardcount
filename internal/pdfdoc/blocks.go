@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/gethardcount/hardcount/internal/domain"
 )
 
 // Header is the top of the first page: the seller on the left, the
@@ -292,6 +294,36 @@ type Legend struct {
 	ReverseCharge string   // the reverse-charge sentence, or ""
 	Exemptions    []string // the lines' exemption sentences
 	ExemptReason  string   // the customer's exemption, or ""
+}
+
+// ReverseChargeSentence is the reverse-charge sentence of inv, or "" when its
+// tax is not reverse-charged. The invoice and each of its credit notes print
+// it, both from the invoice's facts, so the two documents state the same
+// treatment. supplierCountry and buyerCountry are the countries of the
+// invoice's parties (ReadParties); lines are the invoice's lines.
+//
+// India's GST (Rule 46(p), CGST §9(3)/9(4)) and EU VAT (Art. 196 of the VAT
+// Directive) require different words. The GST sentence is printed when the
+// seller or the buyer is in India, the tax was reported under India, or a
+// line was taxed in an Indian jurisdiction ("IN" or "IN-<state>").
+func ReverseChargeSentence(inv domain.Invoice, supplierCountry, buyerCountry string, lines []domain.InvoiceLineItem) string {
+	if !inv.TaxReverseCharge {
+		return ""
+	}
+	indian := isIndia(supplierCountry) || isIndia(buyerCountry) || isIndia(inv.TaxCountry)
+	for _, li := range lines {
+		j := strings.ToUpper(strings.TrimSpace(li.TaxJurisdiction))
+		indian = indian || j == "IN" || strings.HasPrefix(j, "IN-")
+	}
+	if indian {
+		return "Tax payable on reverse charge basis: YES — recipient is liable to pay GST under section 9(3)/9(4) of the CGST Act."
+	}
+	return "Reverse charge — VAT to be accounted for by the recipient."
+}
+
+func isIndia(country string) bool {
+	c := strings.ToUpper(strings.TrimSpace(country))
+	return c == "IN" || c == "INDIA"
 }
 
 // DrawLegend draws l on one page, or nothing when l is empty. The exempt

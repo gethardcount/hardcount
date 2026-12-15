@@ -24,7 +24,10 @@ import (
 func renderedText(t *testing.T, inv domain.Invoice, items []domain.InvoiceLineItem, ts domain.TenantSettings) []pdftest.Page {
 	t.Helper()
 	customers := &fakePDFCustomers{cust: domain.Customer{DisplayName: "Acme Corp"}}
-	bt, ci, cns := BuildPDFContext(context.Background(), customers, &fakePDFSettings{ts: ts}, nil, "t1", inv)
+	bt, ci, cns, err := BuildPDFContext(context.Background(), customers, &fakePDFSettings{ts: ts}, nil, "t1", inv)
+	if err != nil {
+		t.Fatalf("pdf context: %v", err)
+	}
 	out, err := RenderPDF(context.Background(), inv, items, bt, cns, ci)
 	if err != nil {
 		t.Fatalf("render: %v", err)
@@ -183,7 +186,10 @@ func TestRenderPDF_GeneratedOnIsMachineTime(t *testing.T) {
 	inv, items := longInvoice(2, domain.InvoiceFinalized)
 	ctx := clock.WithEffectiveNow(context.Background(), time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC))
 	customers := &fakePDFCustomers{cust: domain.Customer{DisplayName: "Acme Corp"}}
-	bt, ci, cns := BuildPDFContext(ctx, customers, &fakePDFSettings{}, nil, "t1", inv)
+	bt, ci, cns, err := BuildPDFContext(ctx, customers, &fakePDFSettings{}, nil, "t1", inv)
+	if err != nil {
+		t.Fatalf("pdf context: %v", err)
+	}
 	out, err := RenderPDF(ctx, inv, items, bt, cns, ci)
 	if err != nil {
 		t.Fatalf("render: %v", err)
