@@ -3,6 +3,7 @@ package credit_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -59,7 +60,8 @@ func TestReverseForInvoiceTx_SecondReversalRefused(t *testing.T) {
 	inv, err := invoiceStore.CreateWithLineItems(ctx, tenantID, domain.Invoice{
 		BillingReason:      domain.BillingReasonSubscriptionCancel,
 		CustomerID:         cust.ID,
-		Status:             domain.InvoiceDraft,
+		InvoiceNumber:      fmt.Sprintf("REVERSE-%d", invoiceSeq.Add(1)),
+		Status:             domain.InvoiceFinalized,
 		PaymentStatus:      domain.PaymentPending,
 		Currency:           "USD",
 		SubtotalCents:      4000,

@@ -776,8 +776,9 @@ func drainMetadataJSON(drainedFrom []drainedBlock) []byte {
 // credit ledger entry could be created but the invoice's denormalized
 // amount_due fail to update, leaving the customer double-billed.
 //
-// Returns the amount deducted (0 if balance is zero or invoice is free). An
-// invoice that is not a usage invoice is refused (errs.ErrInvalidState).
+// Returns the amount deducted: 0 if the balance is zero, nothing is due or
+// the invoice is not finalized. An invoice that is not a usage invoice is
+// refused (errs.ErrInvalidState).
 // Writes across two tables (customer_credit_ledger + invoices) inside one
 // tenant-scoped tx — intentional: the invoice's credit fields are a cache of
 // the ledger's source of truth, and they must stay in lockstep.
@@ -844,18 +845,14 @@ func (s *PostgresStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, cust
 	if !(domain.Invoice{BillingReason: domain.InvoiceBillingReason(billingReason.String)}).PaidFromCreditOnly() {
 		return 0, errs.InvalidState(fmt.Sprintf("credit pays only usage invoices; invoice %s is paid in money", invoiceID))
 	}
-	switch domain.InvoiceStatus(invStatus) {
-	case domain.InvoiceDraft, domain.InvoiceFinalized:
-		// Payable. A draft is admitted, but no caller applies credits to
-		// one: processAutoCharge and ApplyCreditBalance each act on a
-		// finalized invoice.
-	default:
-		// Paid / voided / uncollectible: nothing to cover — uncollectible
-		// lands here since ADR-113 (no charge path admits it, so credit
-		// must not drain against it either). Also the caller's
-		// pre-read went stale (e.g. the customer settled via checkout while
-		// the auto-charge sweep was in flight).
-		slog.DebugContext(ctx, "credit apply skipped: invoice no longer payable",
+	// Draw credit only on a finalized invoice; any other status draws nothing:
+	//   - draft: its lines and tax can still change, so credit waits for
+	//     finalize;
+	//   - paid or voided: nothing is due; the caller read the invoice before
+	//     it changed;
+	//   - uncollectible: nothing charges a written-off invoice (ADR-113).
+	if domain.InvoiceStatus(invStatus) != domain.InvoiceFinalized {
+		slog.DebugContext(ctx, "credit apply skipped: invoice not finalized",
 			"invoice_id", invoiceID, "status", invStatus)
 		return 0, nil
 	}

@@ -71,6 +71,36 @@ func TestApplyTax_LineBelowZeroRefusedBeforeTheProvider(t *testing.T) {
 	}
 }
 
+// TestRecomputeTax_TotalBelowZeroRefused: a total below zero is refused and
+// the invoice is not written. Only a provider's wrong answer gives one, as here: a
+// tax of -2000 on a 1000 line.
+func TestRecomputeTax_TotalBelowZeroRefused(t *testing.T) {
+	invoices := &mockInvoices{
+		invoices: []domain.Invoice{{
+			ID: "inv_1", TenantID: "t1", CustomerID: "cus_1", Currency: "USD",
+			Status: domain.InvoiceDraft, BillingReason: domain.BillingReasonManual,
+			SubtotalCents: 1000, TotalAmountCents: 1000, AmountDueCents: 1000,
+		}},
+		lineItems: []domain.InvoiceLineItem{{ID: "li_1", InvoiceID: "inv_1", AmountCents: 1000, Quantity: 1, TotalAmountCents: 1000}},
+	}
+	e := &Engine{
+		settings: &taxSettings{provider: "stripe_tax", name: "Sales Tax"},
+		taxProviders: stubResolver(&stubProvider{result: &tax.Result{
+			Provider: "stub", TotalTaxCents: -2000,
+			Lines: []tax.ResultLine{{Ref: "line_0", NetAmountCents: 1000, TaxAmountCents: -2000}},
+		}}),
+		invoices: invoices,
+	}
+
+	_, err := e.ComputeTaxForInvoice(context.Background(), "t1", "inv_1")
+	if !errors.Is(err, errTotalBelowZero) {
+		t.Fatalf("err = %v, want the total below zero refused", err)
+	}
+	if got := invoices.invoices[0]; got.TotalAmountCents != 1000 || got.TaxAmountCents != 0 {
+		t.Errorf("invoice written: total=%d tax=%d, want 1000 and 0 as they were", got.TotalAmountCents, got.TaxAmountCents)
+	}
+}
+
 // TestApplyTax_LineWithNoResultLeftUntouched: result lines map back by
 // position, and a line the provider returned no result for, or one with an
 // empty Ref, keeps its amounts.

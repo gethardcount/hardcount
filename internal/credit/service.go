@@ -326,8 +326,8 @@ func topupGrant(st commitGrantState) TopupGrant {
 // the same amount twice: once from the ledger, once more when the invoice is
 // paid).
 //
-// Returns the amount deducted. If balance is 0 or invoice amount is 0,
-// returns 0 without any writes. Credit pays only a usage invoice: any other
+// Returns the amount deducted. If the balance is 0, the invoice amount is 0
+// or the invoice is not finalized, it returns 0 without any writes. Credit pays only a usage invoice: any other
 // is refused.
 func (s *Service) ApplyToInvoice(ctx context.Context, tenantID, customerID, invoiceID string, invoiceAmountCents int64, invoiceNumber ...string) (int64, error) {
 	return s.ApplyToInvoiceAt(ctx, tenantID, customerID, invoiceID, invoiceAmountCents, time.Time{}, invoiceNumber...)
