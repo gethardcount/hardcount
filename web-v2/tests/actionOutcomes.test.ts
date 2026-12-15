@@ -170,3 +170,4 @@ test('Retry refund refused over an unrecorded refund made in Stripe is told apar
   assert.equal(isStripeRefundUnresolved({ code: 'invalid_state' }), false)
   assert.equal(isStripeRefundUnresolved(null), false)
 })
+
