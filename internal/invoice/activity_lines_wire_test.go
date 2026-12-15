@@ -362,10 +362,11 @@ func TestActivityLines_InvoiceWire(t *testing.T) {
 	t.Run("lifecycle rows: words, amounts and who did it", func(t *testing.T) {
 		created := at.Add(-time.Hour)
 		voided := at.Add(time.Hour)
+		// Finalized, then voided: it has the BillToSnapshot issuing writes.
 		events := fetchWire(t, wireCase{
 			inv: domain.Invoice{
 				Status: domain.InvoiceVoided, AmountDueCents: 4900, TotalAmountCents: 4900, IssuedAt: &at, VoidedAt: &voided,
-				BillingReason: domain.BillingReasonManual, CreatedAt: created,
+				BillingReason: domain.BillingReasonManual, CreatedAt: created, BillToSnapshot: &domain.DocumentBillTo{DisplayName: "Acme Corp"},
 			},
 			audit: map[string][]domain.AuditEntry{"invoice:{inv}": {
 				{Action: domain.AuditActionVoid, ActorType: "api_key", ActorName: "billing-sync", CreatedAt: voided},
@@ -472,4 +473,23 @@ func TestActivityLines_InvoiceWire(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A draft has IssuedAt from creation, so a draft voided before it was issued
+// showed "Invoice finalized" in its Activity. One voided after issue keeps
+// the row.
+func TestActivityLines_VoidedDraftWasNeverFinalized(t *testing.T) {
+	made := time.Date(2026, 10, 16, 12, 0, 0, 0, time.UTC)
+	voided := made.Add(time.Hour)
+	draft := domain.Invoice{Status: domain.InvoiceVoided, BillingReason: domain.BillingReasonManual, CreatedAt: made, IssuedAt: &made, VoidedAt: &voided, TotalAmountCents: 15000}
+
+	events := fetchWire(t, wireCase{inv: draft})
+	if rows := rowsOf(events, "invoice.finalized"); len(rows) != 0 {
+		t.Fatalf("voided draft has finalized rows: %+v", rows)
+	}
+	oneRow(t, events, "invoice.voided")
+
+	issued := draft
+	issued.BillToSnapshot = &domain.DocumentBillTo{DisplayName: "Acme Corp"}
+	oneRow(t, fetchWire(t, wireCase{inv: issued}), "invoice.finalized")
 }

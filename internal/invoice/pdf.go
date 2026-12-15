@@ -589,7 +589,12 @@ func sellerName(company ...CompanyInfo) string {
 // cycle invoice held as a draft) keeps the due date it was built with, so
 // that date is printed. An engine draft with no due date prints the terms,
 // as the page does (lib/invoiceDocument issueDates), rather than no due row.
+// An invoice voided before it was issued prints "Never issued" in place of
+// the dates every draft has from creation.
 func issueDateRows(inv domain.Invoice, loc *time.Location) [][2]string {
+	if inv.VoidedBeforeIssue() {
+		return [][2]string{{"Status", "Never issued"}}
+	}
 	if inv.Status == domain.InvoiceDraft {
 		rows := [][2]string{{"Status", "Draft — not issued"}}
 		if isOperatorComposed(inv) || inv.DueAt == nil {

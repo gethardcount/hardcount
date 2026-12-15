@@ -9,7 +9,8 @@
 //   seller details are missing, with a link to Settings.
 // - A draft is not issued. Its issue (and, for a composed invoice, due) date
 //   is set when it is finalized, so the page says "Draft — not issued"
-//   instead of a date the customer will never see.
+//   instead of a date the customer will never see. A draft voided before
+//   it was issued says "Never issued", for the same reason.
 import { formatInvoiceDate } from './dates'
 import type { EffectiveNow } from './effectiveNow'
 
@@ -116,14 +117,29 @@ export interface IssueDates {
 // the server's isOperatorComposed: billing_reason 'manual', or none at all
 // (drafts written before the reason was stamped). A top-up has no due date
 // and is issued by its payment; one withdrawn unpaid was never issued.
+// A voided invoice with no bill_to_snapshot (written only on issue) was
+// voided as a draft, and shows "Never issued", not the dates a draft has
+// from creation. One issued before migration 0177 shows the same. The PDF
+// prints the same words (issueDateRows).
 export function issueDates(
-  inv: { status: string; issued_at?: string | null; created_at?: string; due_at?: string | null; billing_reason?: string; net_payment_term_days?: number | null },
+  inv: {
+    status: string
+    issued_at?: string | null
+    created_at?: string
+    due_at?: string | null
+    billing_reason?: string
+    net_payment_term_days?: number | null
+    bill_to_snapshot?: object | null
+  },
   fmt: (iso: string) => string,
 ): IssueDates {
   if (inv.billing_reason === 'topup' && !inv.issued_at) {
     return inv.status === 'draft'
       ? { issued: 'Issued when paid', due: '—', dueHint: 'No due date' }
       : { issued: 'Never issued', due: '—' }
+  }
+  if (inv.status === 'voided' && !inv.bill_to_snapshot) {
+    return { issued: 'Never issued', due: '—' }
   }
   if (inv.status === 'draft') {
     const net = inv.net_payment_term_days

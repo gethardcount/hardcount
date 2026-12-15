@@ -50,6 +50,7 @@ original text.
 
 ### Fixed
 
+- **A draft invoice voided before it was issued no longer shows issue and due dates on its page or PDF, or "Invoice finalized" in its Activity.** It says "Never issued" instead. An invoice issued before v0.7.0 and voided later reads the same way. ([#2119](https://github.com/gethardcount/hardcount/pull/2119))
 - **Creating a credit note with a `stripe_refund_id`, or attaching a refund made in Stripe to one, answers `409` `stripe_not_connected` while Stripe is not connected for the mode.** It answered `502` `provider_error` and said to retry, which could not help. Connect Stripe under Settings, then try again. ([#2117](https://github.com/gethardcount/hardcount/pull/2117))
 - **With email not set up on the server, the dashboard no longer offers to email an invoice, a credit note or a card-setup link.** Save & send reads Save & finalize and says the invoice is not emailed. Email invoice, Email payment link, a credit note's Send and the setup link's Send email are disabled, with the reason. ([#2118](https://github.com/gethardcount/hardcount/pull/2118))
 - **When the tax provider is Stripe Tax and Stripe is not connected, a refused finalize and the invoice's notice also offer choosing another tax provider in Settings, which changes both live and test.** They named only connecting Stripe. **Settings → Tax** no longer says a draft whose tax failed waits until it resolves: it waits until you finalize it again. ([#2116](https://github.com/gethardcount/hardcount/pull/2116))

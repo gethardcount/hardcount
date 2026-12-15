@@ -60,6 +60,14 @@ test('a top-up has no due date, is issued by its payment, and one withdrawn was 
     { issued: '2026-10-16', due: '—' })
 })
 
+// A voided invoice with no bill_to_snapshot was never issued: no issue or
+// due date. One voided after issue keeps both.
+test('a draft voided before it was issued shows no issue or due date', () => {
+  const draft = { status: 'voided', billing_reason: 'manual', issued_at: '2026-10-16T00:00:00Z', due_at: '2026-11-15T00:00:00Z', net_payment_term_days: 30 }
+  assert.deepEqual(issueDates(draft, fmt), { issued: 'Never issued', due: '—' })
+  assert.deepEqual(issueDates({ ...draft, bill_to_snapshot: { display_name: 'Acme' } }, fmt), { issued: '2026-10-16', due: '2026-11-15' })
+})
+
 // The server refuses the PDF of a top-up not issued, and its timeline answers
 // for an unpaid one: the page offers the PDF and shows Activity by the same rules.
 test('a top-up has a PDF only once paid, and Activity while unpaid', () => {
