@@ -76,9 +76,9 @@ func seedExpiredGrant(t *testing.T, db *postgres.DB, ctx context.Context, svc *c
 
 var invoiceSeq atomic.Int64
 
-// createOpenInvoice makes a draft usage invoice that tests grant expiry at
-// the instant credit is applied, not at its issue: a threshold invoice an
-// earlier release left.
+// createOpenInvoice makes a finalized threshold invoice (a usage invoice only
+// earlier releases made). Credit drawn on it checks grant expiry when it is
+// applied, not at its issued_at.
 func createOpenInvoice(t *testing.T, ctx context.Context, invoiceStore *invoice.PostgresStore, tenantID, customerID string, amountCents int64) domain.Invoice {
 	t.Helper()
 	now := time.Now().UTC().Truncate(time.Microsecond)
@@ -88,7 +88,7 @@ func createOpenInvoice(t *testing.T, ctx context.Context, invoiceStore *invoice.
 		BillingReason:      domain.BillingReasonThreshold,
 		InvoiceNumber:      fmt.Sprintf("EXP-%d", invoiceSeq.Add(1)),
 		CustomerID:         customerID,
-		Status:             domain.InvoiceDraft,
+		Status:             domain.InvoiceFinalized,
 		PaymentStatus:      domain.PaymentPending,
 		Currency:           "USD",
 		SubtotalCents:      amountCents,
