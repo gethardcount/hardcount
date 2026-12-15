@@ -225,7 +225,7 @@ a PaymentIntent it stamped on the invoice while its hold was live
 ([ADR-137](137-charge-stamps-invoice-before-confirming.md)), and the claim
 admits no invoice a stamp has made `unknown`. The next charge needs a fresh
 key, as the sweep's clear gave it: under the old key Stripe may answer with a
-500 it saved, or with a 409 once the amount changed.
+500 it saved, or with a 409 once the card changed.
 
 So three kinds of write move the counter:
 

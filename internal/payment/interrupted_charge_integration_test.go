@@ -101,21 +101,14 @@ func newChargeRig(t *testing.T, name string) *chargeRig {
 // from.
 func (r *chargeRig) seed(num string) domain.Invoice {
 	r.t.Helper()
-	return r.seedFor(num, true)
-}
-
-func (r *chargeRig) seedFor(num string, withStripeCustomer bool) domain.Invoice {
-	r.t.Helper()
 	cust, err := r.customers.Create(r.ctx, r.tenantID, domain.Customer{
 		ExternalID: "ext_" + num, DisplayName: num, Email: "billing@" + num + ".test",
 	})
 	if err != nil {
 		r.t.Fatalf("create customer: %v", err)
 	}
-	if withStripeCustomer {
-		if err := r.customers.SetStripeCustomerID(r.ctx, r.tenantID, cust.ID, "cus_stripe_"+num); err != nil {
-			r.t.Fatalf("set stripe customer: %v", err)
-		}
+	if err := r.customers.SetStripeCustomerID(r.ctx, r.tenantID, cust.ID, "cus_stripe_"+num); err != nil {
+		r.t.Fatalf("set stripe customer: %v", err)
 	}
 	now := time.Now().UTC()
 	inv, err := r.invoices.CreateWithLineItems(r.ctx, r.tenantID, domain.Invoice{

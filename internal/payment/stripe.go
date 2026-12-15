@@ -894,13 +894,18 @@ func (s *Stripe) beforeConfirmError(ctx context.Context, tenantID string, inv do
 			slog.InfoContext(ctx, "charge stopped before its confirm; nothing was charged", "invoice_id", inv.ID, "error", err)
 			return &notConfirmedError{err: err} // its text names the cause
 		}
-		// Anything else, an unclear create (a 5xx, any 409, a timeout, a
-		// network error) or a stamp that did not apply, ends the attempt: the
-		// hold is cleared and the counter moved together, so the next charge
-		// sends a new idempotency key and is not handed a 500 Stripe saved
-		// under the old one. A PaymentIntent the create made can then never
-		// be stamped, so it is never confirmed: it stays incomplete at Stripe
-		// and takes no money.
+		// Any other error ends the attempt: an unclear answer to the create
+		// (a 5xx, a 409, a timeout, a network error), or a stamp that did not
+		// apply. EndUnstampedAttempt clears the hold and moves the counter in
+		// one write, so the next charge sends a new idempotency key. Under the
+		// old key, Stripe could answer with the 500 it saved for it. Nothing
+		// confirms a PaymentIntent this create made: this charge stops here,
+		// and a charge confirms only the PaymentIntent it created and
+		// stamped. So it takes no money.
+		//
+		// If EndUnstampedAttempt fails, the hold stays until it ends, at most
+		// 5 minutes after the claim. The claim that then takes the ended hold
+		// moves the counter itself, so the next charge still sends a new key.
 		if eerr := s.invoices.EndUnstampedAttempt(ctx, tenantID, inv.ID, hold, inv.ChargeAttemptSeq); eerr != nil {
 			slog.WarnContext(ctx, "could not end a charge attempt that confirmed nothing — the next charge takes the invoice once its hold ends, within 5 minutes",
 				"invoice_id", inv.ID, "error", eerr)
@@ -913,7 +918,10 @@ func (s *Stripe) beforeConfirmError(ctx context.Context, tenantID string, inv do
 		} else {
 			slog.InfoContext(ctx, "charge stopped before its confirm; nothing was charged", "invoice_id", inv.ID, "error", err)
 		}
-		return &notConfirmedError{err: ErrPaymentTransient}
+		// Its text says what stopped the charge. It matches ErrPaymentTransient
+		// and domain.ErrChargeNotConfirmed only, not what err matched, so no
+		// caller reads it as a decline.
+		return &notConfirmedError{err: errors.New(errs.Scrub(err.Error()))}
 	}
 	// Stripe refused the key, or none is connected: the charge is paused, not
 	// failed, until a person fixes the key. The error goes back as it is so
@@ -2263,9 +2271,11 @@ func (s *Stripe) RecordCheckoutCard(ctx context.Context, tenantID, customerID, s
 			return nil
 		}
 		// The customer is already linked to a different Stripe customer, and
-		// that link is never replaced (customer.SetStripeCustomerID, ADR-127).
-		// A retry cannot change it, so ACK, loudly: a card saved on this other
-		// Stripe customer will not be charged by Hardcount.
+		// that link is never replaced (customer.SetStripeCustomerID says why).
+		// A retry cannot change it, so ACK, loudly. The card above is recorded
+		// all the same, though not as the default. Every session Hardcount
+		// makes today is on the stored Stripe customer (EnsureStripeCustomer),
+		// so only a session made another way reaches this.
 		if errors.Is(err, errs.ErrInvalidState) {
 			slog.ErrorContext(ctx, "checkout.session.completed: the customer is already linked to a different Stripe customer; this session's Stripe customer was not recorded — acking event",
 				"customer_id", customerID, "stripe_customer_id", stripeCustomerID, "error", err)

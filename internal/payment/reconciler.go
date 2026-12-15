@@ -461,7 +461,6 @@ func (r *Reconciler) recordSync(ctx context.Context, inv domain.Invoice, provide
 // during the GetPaymentIntent round-trip) and routes the terminal transition
 // through the settlement primitive so it fires the full side-effects (event,
 // email, card stamp) — identical to the webhook (ADR-049 Phase 2).
-// Falls back to legacy bare writes when no settler is wired (test-only).
 func (r *Reconciler) settle(ctx context.Context, inv domain.Invoice, piID string, capturedCents int64, purpose, failMsg string, kind terminalKind, providerStatus, declineCode, declinedCard, cardMessage string) (bool, error) {
 	// Fresh re-read so a webhook that won the race during the round-trip is
 	// observed (the sweep-list snapshot may be stale). On read error, proceed

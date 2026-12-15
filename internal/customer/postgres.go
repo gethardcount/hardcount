@@ -327,8 +327,13 @@ func (s *PostgresStore) GetMany(ctx context.Context, tenantID string, ids []stri
 // SetStripeCustomerID writes (or backfills) the Stripe Customer ID
 // against this Hardcount customer. It is set ONCE: a re-write of the same value
 // is a no-op, and a write of a different value to a row that already has one
-// is refused with ErrStripeCustomerAlreadySet, so callers read the existing
-// value rather than blow it away.
+// is refused with ErrStripeCustomerAlreadySet. Two things rest on that:
+//   - Two first card actions at once (a setup link and the hosted page) can
+//     each create a Stripe customer. The second write is refused, and its
+//     caller reads the stored id and uses the first one's customer.
+//   - A saved card belongs to the Stripe customer it was attached on, and a
+//     charge sends the stored id with the card. A replaced id would make
+//     every charge of a card saved earlier fail at Stripe.
 //
 // Single writer for customers.stripe_customer_id since the
 // customer_payment_setups summary table was retired (migration

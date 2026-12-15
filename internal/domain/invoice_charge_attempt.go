@@ -130,7 +130,7 @@ type PaymentFailureResult struct {
 // made itself (auto_charge, charge_now, and dunning_retry before migration
 // 00278). Hardcount writes that
 // row when its charge call returns, before it reports the outcome. The
-// charge lease makes Hardcount's charges run one at a time, so the row order
+// charge hold makes Hardcount's charges run one at a time, so the row order
 // is the attempt order.
 type AttemptStanding int
 

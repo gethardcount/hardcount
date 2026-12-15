@@ -113,8 +113,8 @@ type mockInvoiceUpdater struct {
 	// chargeAttempts records every ADR-102 attempt-fact write (chokepoint
 	// insert + settle-path upserts), in call order.
 	chargeAttempts []domain.InvoiceChargeAttempt
-	// leaseReleases records ReleaseAutoChargeClaim calls — the
-	// definitive-outcome lease release (declines + inline settles).
+	// leaseReleases records each invoice whose hold the charge freed
+	// (ReleaseChargeHold or EndUnstampedAttempt).
 	leaseReleases []string
 	// confirms counts the charge's re-checks; confirmRefused makes them
 	// answer "no longer yours" (ADR-127).
@@ -313,9 +313,13 @@ func (m *mockInvoiceUpdater) EndUnstampedAttempt(_ context.Context, _, id string
 	return nil
 }
 
-func (m *mockInvoiceUpdater) ConfirmChargeHold(_ context.Context, _, _ string, hold domain.ChargeHold, _ int64) (bool, error) {
+// ConfirmChargeHold mirrors the store: the hold is still the charger's
+// (confirmRefused says it no longer is) and the counter is the one the charge
+// read.
+func (m *mockInvoiceUpdater) ConfirmChargeHold(_ context.Context, _, id string, hold domain.ChargeHold, attemptSeq int64) (bool, error) {
 	m.confirms++
-	return hold.Held() && !m.confirmRefused, nil
+	inv, ok := m.invoices[id]
+	return ok && hold.Held() && !m.confirmRefused && inv.ChargeAttemptSeq == attemptSeq, nil
 }
 
 // StampPendingConfirm mirrors the store: it applies only while the hold is

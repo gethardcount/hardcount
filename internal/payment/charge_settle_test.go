@@ -201,12 +201,12 @@ func TestChargeAttemptFacts_RecordedAtChokepoint(t *testing.T) {
 	}
 }
 
-// TestChargeLease_ReleasedOnDefinitiveOutcomes: the chokepoint frees the
-// per-invoice charge lease when Stripe ANSWERS (definite decline, or inline
-// settle) — the round-trip is complete and a held lease only starves the
-// next initiator, such as the operator's Collect payment. Ambiguous outcomes
-// (unknown create error, async processing) must NOT release — the charge may
-// be live at Stripe and the lease window is the anti-double-charge guard.
+// TestChargeLease_ReleasedOnDefinitiveOutcomes: the charge frees the
+// invoice's charge hold when Stripe answers the confirm (a decline, or an
+// inline settle): the call is over, and keeping the hold would only block the
+// next charge, such as the operator's Collect payment. An unclear confirm or a
+// processing payment keeps the hold: the charge may still be taking money at
+// Stripe, and the hold stops a second charge until it ends.
 func TestChargeLease_ReleasedOnDefinitiveOutcomes(t *testing.T) {
 	charge := func(client *mockStripeClient) *mockInvoiceUpdater {
 		t.Helper()
@@ -222,27 +222,27 @@ func TestChargeLease_ReleasedOnDefinitiveOutcomes(t *testing.T) {
 		Message: "Your card was declined.", DeclineCode: "card_declined", PaymentIntentID: "pi_x",
 	}})
 	if len(inv.leaseReleases) != 1 {
-		t.Fatalf("definite decline: %d lease releases, want 1", len(inv.leaseReleases))
+		t.Fatalf("definite decline: %d hold releases, want 1", len(inv.leaseReleases))
 	}
 
 	// Inline settle success → released.
 	inv = charge(&mockStripeClient{piID: "pi_ok", chargeStatus: "succeeded"})
 	if len(inv.leaseReleases) != 1 {
-		t.Fatalf("inline settle: %d lease releases, want 1", len(inv.leaseReleases))
+		t.Fatalf("inline settle: %d hold releases, want 1", len(inv.leaseReleases))
 	}
 
-	// Unknown outcome → lease HELD for the reconciler.
+	// Unclear confirm → the hold stays, for the unknown sweep.
 	inv = charge(&mockStripeClient{shouldFail: true, failErr: &PaymentError{
 		Message: "connection reset", Unknown: true,
 	}})
 	if len(inv.leaseReleases) != 0 {
-		t.Fatalf("unknown outcome: %d lease releases, want 0 (lease must wait out the window)", len(inv.leaseReleases))
+		t.Fatalf("unclear confirm: %d hold releases, want 0 (the hold must stay until it ends)", len(inv.leaseReleases))
 	}
 
-	// Async processing → lease HELD (charge genuinely in flight).
+	// Processing → the hold stays (the charge is in flight).
 	inv = charge(&mockStripeClient{piID: "pi_async", chargeStatus: "processing"})
 	if len(inv.leaseReleases) != 0 {
-		t.Fatalf("processing: %d lease releases, want 0", len(inv.leaseReleases))
+		t.Fatalf("processing: %d hold releases, want 0", len(inv.leaseReleases))
 	}
 }
 

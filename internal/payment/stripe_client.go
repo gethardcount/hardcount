@@ -193,7 +193,8 @@ func (e *notSentError) Unwrap() error { return e.err }
 
 // notConfirmedError is a charge that stopped before its confirm, at a point
 // where its create may have reached Stripe. It keeps err's text and what err
-// matches, and errors.Is also finds domain.ErrChargeNotConfirmed in it.
+// matches, and errors.Is also finds domain.ErrChargeNotConfirmed and
+// ErrPaymentTransient in it.
 type notConfirmedError struct{ err error }
 
 func (e *notConfirmedError) Error() string { return e.err.Error() }
@@ -201,7 +202,7 @@ func (e *notConfirmedError) Error() string { return e.err.Error() }
 func (e *notConfirmedError) Unwrap() error { return e.err }
 
 func (e *notConfirmedError) Is(target error) bool {
-	return target == domain.ErrChargeNotConfirmed //nolint:errorlint // Is compares the sentinel itself
+	return target == domain.ErrChargeNotConfirmed || target == ErrPaymentTransient //nolint:errorlint // Is compares the sentinels themselves
 }
 
 // ErrStripeCredentialsUnavailable is the ErrPaymentTransient for a request

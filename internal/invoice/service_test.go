@@ -121,7 +121,7 @@ func (m *memStore) Void(_ context.Context, tenantID, id string, check, fn func(t
 	return inv, nil
 }
 
-// ChargeHeldTx: the fake does not model the charge lease (its claims ignore
+// ChargeHeldTx: the fake does not model the charge hold (its claims ignore
 // it too), so no charge ever holds an invoice here. The hold is pinned
 // against real Postgres in charge_hold_guard_integration_test.go.
 func (m *memStore) ChargeHeldTx(_ context.Context, _ *sql.Tx, _ string) (domain.ChargeHoldState, error) {

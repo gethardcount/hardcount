@@ -280,9 +280,6 @@ func (s *PostgresStore) insertEntryInTx(ctx context.Context, tx *sql.Tx, tenantI
 			// caller can recover inside it: each one returns the error
 			// and its tx rolls back.
 			switch postgres.UniqueViolationConstraint(err) {
-			case "idx_credit_ledger_credit_note_dedup":
-				return domain.CreditLedgerEntry{}, 0, errs.AlreadyExists("credit_note_source",
-					"credit ledger entry already exists for this credit note").WithCode("credit_note_source_taken")
 			case "idx_credit_ledger_reversal_dedup":
 				return domain.CreditLedgerEntry{}, 0, errs.AlreadyExists("invoice_reversal_source",
 					"credit ledger reversal already exists for this invoice").WithCode("credit_reversal_source_taken")

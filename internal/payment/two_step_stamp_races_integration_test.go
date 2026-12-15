@@ -83,12 +83,12 @@ func TestTwoStep_ChargerStallsPastItsHoldBeforeConfirm_OnePayment(t *testing.T) 
 		r.fake.beforeConfirm = nil
 		r.fake.mu.Unlock()
 		firstID = r.fake.onlyPI().id
-		// The stall: sixteen minutes pass, a billing tick runs, then an
+		// The stall: the hold ends, the reconciler runs, then an
 		// auto-charge.
-		r.timePasses(inv.ID, 16*time.Minute)
+		r.timePasses(inv.ID, domain.ChargeHoldTTL+time.Minute)
 		r.runClean()
 		if got := r.get(inv.ID); got.PaymentStatus != domain.PaymentPending {
-			t.Errorf("during the stall, after the sweep: %s, want pending", got.PaymentStatus)
+			t.Errorf("during the stall: %s, want pending", got.PaymentStatus)
 		}
 		if _, err := r.chargeAs(r.ctx, autoCharge, inv.ID, "pm_card_1"); err != nil {
 			t.Errorf("the second charger: %v", err)
@@ -134,7 +134,7 @@ func TestTwoStep_StalledChargersLateNote_DoesNotReopenAClosedAttempt(t *testing.
 		r.fake.beforeConfirm = nil
 		r.fake.mu.Unlock()
 		firstID = r.fake.onlyPI().id
-		r.timePasses(inv.ID, 16*time.Minute)
+		r.timePasses(inv.ID, domain.ChargeHoldTTL+time.Minute)
 		r.runClean()
 	}
 	r.fake.mu.Unlock()

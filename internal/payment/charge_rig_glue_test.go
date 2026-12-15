@@ -7,7 +7,7 @@ import (
 )
 
 // The seams the interrupted-charge tests (#976, ADR-127) reach production
-// through: taking a claim, charging under it, releasing it, and what the read
+// through: taking the hold, charging under it, releasing it, and what the read
 // by id returns. This is the only test file written against the API's current
 // shape; the scenarios in interrupted_charge_integration_test.go do not
 // change when it does.

@@ -322,13 +322,13 @@ func TestCollect_Credits(t *testing.T) {
 }
 
 // TestCollect_ZeroDueSettles pins G4: an invoice owing nothing — born $0, or
-// brought to $0 by a credit note — is settled paid by the collector with no
+// brought to $0 by credits — is settled paid by the collector with no
 // charge. Pre-fix every collection path required amount_due > 0, so these sat
 // finalized and "awaiting payment" forever.
 func TestCollect_ZeroDueSettles(t *testing.T) {
 	ctx := postgres.WithLivemode(context.Background(), false)
 	e, invoices, notifier, inv := collectFixture()
-	invoices.invoices[0].AmountDueCents = 0 // e.g. a credit note covered it
+	invoices.invoices[0].AmountDueCents = 0 // e.g. credits covered it
 	e.paymentSetups = &fakePaymentSetups{ready: true, stripeCustomerID: "cus_stripe"}
 	charger := &recordingCharger{}
 	e.charger = charger

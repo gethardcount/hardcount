@@ -1888,8 +1888,9 @@ const recordOnUsageInvoice = "A usage invoice is paid from the customer's prepai
 // or any out-of-band collection. Mirrors Stripe's "Pay outside of
 // Stripe" / paid_out_of_band=true affordance.
 //
-// Allowed source states: finalized, and uncollectible (an invoice written
-// off before write-offs were removed, whose customer paid after all).
+// Allowed source states: finalized; an unpaid top-up, a draft that the
+// payment recorded here issues; and uncollectible (an invoice written off
+// before write-offs were removed, whose customer paid after all).
 // Rejects paid (nothing to do), voided (terminal), a processing payment,
 // a charge that holds the invoice, and a top-up past its pay window
 // (TopupPayRefusal). It also rejects a finalized usage

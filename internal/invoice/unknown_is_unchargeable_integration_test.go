@@ -102,8 +102,8 @@ func TestUnknownPaymentIsUnchargeableByEveryClaimPath(t *testing.T) {
 	}
 }
 
-// releaseClaim clears the shared charge lease so the next claim in the table is
-// testing the payment_status predicate rather than the lease.
+// releaseClaim clears the charge hold so the next claim in the table is
+// testing the payment_status predicate rather than the hold.
 func releaseClaim(t *testing.T, db *postgres.DB, invoiceID string) {
 	t.Helper()
 	tx, err := db.BeginTx(context.Background(), postgres.TxBypass, "")
@@ -113,7 +113,7 @@ func releaseClaim(t *testing.T, db *postgres.DB, invoiceID string) {
 	defer postgres.Rollback(tx)
 	if _, err := tx.Exec(
 		`UPDATE invoices SET auto_charge_claimed_until = NULL WHERE id = $1`, invoiceID); err != nil {
-		t.Fatalf("release lease: %v", err)
+		t.Fatalf("release hold: %v", err)
 	}
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("commit: %v", err)

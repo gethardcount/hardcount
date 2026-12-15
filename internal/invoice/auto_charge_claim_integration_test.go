@@ -154,9 +154,9 @@ func TestCollection_UnqueuedInvoiceWaitsForTheOperator(t *testing.T) {
 }
 
 // TestClaimAutoCharge_CollisionExactlyOne is the real-Postgres CAS pin
-// (HA hazard #1): N racing claimers on one invoice — exactly one wins
-// the lease window. Remove the claim's WHERE lease predicate and this
-// fails (mutation-verify).
+// (HA hazard #1): N racing claimers on one invoice — exactly one takes
+// the hold. Remove the claim's free-hold predicate and this fails
+// (mutation-verify).
 func TestClaimAutoCharge_CollisionExactlyOne(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -188,7 +188,7 @@ func TestClaimAutoCharge_CollisionExactlyOne(t *testing.T) {
 		}
 	}
 	if won != 1 {
-		t.Fatalf("claim winners: got %d, want exactly 1 — the charge leg must admit one leader per lease window", won)
+		t.Fatalf("claim winners: got %d, want exactly 1 — one charge at a time holds the invoice", won)
 	}
 }
 
@@ -199,8 +199,8 @@ func TestClaimAutoCharge_CollisionExactlyOne(t *testing.T) {
 func TestClaimAutoCharge_LeaseExpiryAndRelease(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
-	tenantID := testutil.CreateTestTenant(t, db, "Claim Lease")
-	inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-CLAIM-LEASE")
+	tenantID := testutil.CreateTestTenant(t, db, "Claim Hold")
+	inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-CLAIM-HOLD")
 	store := invoice.NewPostgresStore(db)
 
 	first, _ := store.ClaimAutoCharge(ctx, tenantID, inv.ID)
@@ -208,7 +208,7 @@ func TestClaimAutoCharge_LeaseExpiryAndRelease(t *testing.T) {
 		t.Fatal("first claim must succeed")
 	}
 	if h, _ := store.ClaimAutoCharge(ctx, tenantID, inv.ID); h.Held() {
-		t.Fatal("second claim inside the lease must fail")
+		t.Fatal("second claim while the hold is live must fail")
 	}
 
 	// A release with another owner's token clears nothing: a late owner
@@ -268,7 +268,7 @@ func expireLease(t *testing.T, db *postgres.DB, invoiceID string) {
 	if _, err := tx.Exec(
 		`UPDATE invoices SET auto_charge_claimed_until = now() - interval '1 second' WHERE id = $1`,
 		invoiceID); err != nil {
-		t.Fatalf("expire lease: %v", err)
+		t.Fatalf("end the hold: %v", err)
 	}
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("commit: %v", err)
@@ -364,12 +364,13 @@ func TestClaimAutoCharge_ZeroDueIsClaimable(t *testing.T) {
 // touch updated_at.
 //
 // The original reason — "the Stripe idempotency key derives from it" — expired
-// with #678: the key is now seeded from charge_attempt_seq, which the lease
-// cannot reach, and TestChargeKey_StableUntilAnOutcomeIsRecorded owns that
-// property. What remains is still worth pinning: the sweep lists order by
-// `updated_at ASC`, so a lease that bumped it would send an invoice to the back
-// of the queue on every claim — an invoice that fails to complete its charge
-// could be starved indefinitely behind newer arrivals.
+// with #678: the key is now seeded from charge_attempt_seq, which a claim
+// moves only when it takes an ended hold, and
+// TestChargeKey_StableUntilAnOutcomeIsRecorded owns that property. What
+// remains is still worth pinning: the sweep lists order by `updated_at ASC`,
+// so a claim that bumped it would send an invoice to the back of the queue on
+// every claim — an invoice that fails to complete its charge could be starved
+// indefinitely behind newer arrivals.
 func TestClaimAutoCharge_UpdatedAtStable(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -400,8 +401,8 @@ func TestClaimAutoCharge_UpdatedAtStable(t *testing.T) {
 	}
 }
 
-// TestClaimAutoCharge_ListsStayClaimBlind: a held claim must NOT hide the
-// invoice from the sweep's list — only the claim consults the lease, so the
+// TestClaimAutoCharge_ListsStayClaimBlind: a live hold must NOT hide the
+// invoice from the sweep's list — only the claim consults the hold, so the
 // list stays a plain read of the queue and the CAS is the single gate.
 func TestClaimAutoCharge_ListsStayClaimBlind(t *testing.T) {
 	db := testutil.SetupTestDB(t)
@@ -430,10 +431,10 @@ func TestClaimAutoCharge_ListsStayClaimBlind(t *testing.T) {
 
 // TestClaimChargeForManualCollect_SharedLeaseAndPredicate pins the
 // operator-collect claim added by the 2026-07-21 snapshot-race audit:
-// manual collect was the one charge initiator outside the lease ring —
+// manual collect was the one charge initiator outside the charge hold —
 // it charged a handler snapshot with no mutual exclusion against the
-// sweep and no post-credit reload. The claim shares the
-// auto_charge_claimed_until lease, so holding it excludes every other
+// sweep and no post-credit reload. The claim shares the charge hold
+// (auto_charge_claimed_until), so holding it excludes every other
 // initiator; 'unknown' is rejected (reconciler-owned); release frees it.
 func TestClaimChargeForManualCollect_SharedLeaseAndPredicate(t *testing.T) {
 	db := testutil.SetupTestDB(t)
@@ -443,7 +444,7 @@ func TestClaimChargeForManualCollect_SharedLeaseAndPredicate(t *testing.T) {
 
 	inv := seedClaimableInvoice(t, db, ctx, tenantID, "MCC-1")
 
-	// Sweep holds the lease → manual collect must lose.
+	// Sweep holds the invoice → manual collect must lose.
 	claimed, err := store.ClaimAutoCharge(ctx, tenantID, inv.ID)
 	if err != nil || !claimed.Held() {
 		t.Fatalf("sweep claim: claimed=%v err=%v", claimed.Held(), err)
@@ -453,7 +454,7 @@ func TestClaimChargeForManualCollect_SharedLeaseAndPredicate(t *testing.T) {
 		t.Fatalf("manual claim: %v", err)
 	}
 	if manual.Held() {
-		t.Fatal("manual collect must NOT claim while the sweep holds the lease")
+		t.Fatal("manual collect must NOT claim while the sweep holds the invoice")
 	}
 
 	// Released → manual collect wins; a second manual claim then loses.
@@ -469,7 +470,7 @@ func TestClaimChargeForManualCollect_SharedLeaseAndPredicate(t *testing.T) {
 		t.Fatalf("second manual claim: %v", err)
 	}
 	if second.Held() {
-		t.Fatal("second manual claim must lose while the first holds the lease")
+		t.Fatal("second manual claim must lose while the first holds the invoice")
 	}
 
 	// 'unknown' payment status is never claimable — the reconciler owns it.
