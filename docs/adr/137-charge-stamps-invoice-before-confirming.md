@@ -1,7 +1,7 @@
 # ADR-137: A charge puts its PaymentIntent on the invoice before confirming it
 
 **Date:** 2026-11-10
-**Status:** Accepted (amended 2026-12-07: void and a recorded payment are the exits of an unclear charge; amended 2026-12-15: an unclear create ends its attempt, and Collect answers a stop before the confirm `503`; amended 2026-12-15, later: an ended hold is free)
+**Status:** Accepted (amended 2026-12-07: void and a recorded payment are the exits of an unclear charge; amended 2026-12-15: an unclear create ends its attempt, and Collect answers a stop before the confirm `503`; amended 2026-12-15, later: an ended hold is free; amended 2026-12-15, last: the stamp checks the hold and the counter only)
 **Supersedes:** [ADR-107](107-unknown-is-terminal-until-a-human.md)'s parked
 state and [ADR-127](127-a-lost-charge-result-is-resolved-by-asking-stripe.md)'s customer-list
 check, for charges this version makes.
@@ -64,18 +64,15 @@ which is why the hold stays.
    money moves.
 2. `StampPendingConfirm` (internal/invoice/postgres.go): one UPDATE that sets
    the invoice to `unknown` on the PaymentIntent and moves the counter, only
-   if the hold is still the caller's and not yet ended (`clock_timestamp()`),
-   the counter is the one the key was built from, the invoice is finalized
-   and pending or failed, and the amount due is the PaymentIntent's. The
-   attempt row is written in the same transaction.
+   if the hold is still the caller's and not yet ended (`clock_timestamp()`)
+   and the counter is the one the key was built from. The attempt row is
+   written in the same transaction.
 3. `ConfirmPaymentIntent` only if the stamp applied.
 
 A stamp that does not apply ends the attempt (`EndUnstampedAttempt`): the
 hold is cleared and the counter moved in one compare-and-set, so the next
-charge sends a new key. The stamp is refused when the amount due changed
-since the charge read the invoice, and Stripe answers the old key with a new
-amount as an idempotency error, which reads as an unclear charge. The
-PaymentIntent the create made stays unconfirmed at Stripe.
+charge sends a new key. The PaymentIntent the create made stays unconfirmed
+at Stripe.
 
 After the confirm: a success settles the invoice; a decline (a card error)
 is reported through the settlement primitive; a confirm request Stripe
@@ -401,3 +398,27 @@ with its own preconditions:
 
 The upgrade notes say to stop every old copy before the first new one
 starts.
+
+## Amendment 2026-12-15, last: the stamp checks the hold and the counter only
+
+`StampPendingConfirm` checks three things: the hold is the caller's, the hold
+has not ended, and the counter is the one the key was built from. It no
+longer checks that the invoice is open for payment, that its payment is
+pending or failed, or that its amount due is the PaymentIntent's.
+`ConfirmChargeHold` drops the same status checks. `EndUnstampedAttempt`
+drops its status check, and `EndAttemptWithoutPayment` its check of the
+invoice's status.
+
+The cut rests on one rule: a write that changes the status, payment status or
+amount due of an invoice a card can pay clears the hold or moves the counter
+in the same statement. So while a charger's own hold is live and the counter
+is unchanged, none of the three can have changed since the charge read them.
+The upgrade to this version stops every old copy first (amendment above), so
+no older writer runs beside it.
+
+`EndAttemptWithoutPayment` needs no status check for another reason: only the
+stamp writes `unknown`, under a live hold on an invoice open for payment, and
+the write that pays an invoice sets `succeeded`. v0.10.0 wrote `unknown` the
+same way. A row an earlier release left `unknown` on a paid invoice or a
+draft, if one exists, is now ended with no money moved and no email; the
+reconciler used to list it again on every pass.
