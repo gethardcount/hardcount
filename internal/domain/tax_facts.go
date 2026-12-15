@@ -30,12 +30,11 @@ type TaxFacts struct {
 	TaxName        string  `json:"tax_name,omitempty"`
 	TaxCountry     string  `json:"tax_country,omitempty"`
 	TaxID          string  `json:"tax_id,omitempty"`
-	// These fields are a durable audit snapshot of the tax decision. They are
-	// written once, when the invoice is built, and never changed. So a
-	// finalized invoice can still be reconstructed after the provider's
-	// tax_calculation expires (90 days for Stripe Tax). TaxCalculationID is the
-	// provider reference that Commit uses to create a tax_transaction at
-	// finalize.
+	// These fields are a durable audit snapshot of the tax decision, written
+	// each time the tax is calculated. So a finalized invoice can still be
+	// reconstructed after the provider's tax_calculation expires (90 days
+	// for Stripe Tax). TaxCalculationID is the provider reference that
+	// Commit uses to create a tax_transaction at finalize.
 	TaxProvider      string `json:"tax_provider,omitempty"`
 	TaxCalculationID string `json:"tax_calculation_id,omitempty"`
 	TaxReverseCharge bool   `json:"tax_reverse_charge,omitempty"`

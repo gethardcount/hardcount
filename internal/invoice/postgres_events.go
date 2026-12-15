@@ -95,7 +95,7 @@ func taxRefusalMessage(code string) string {
 	case tax.ErrCodeProviderAuth:
 		return "Tax could not be calculated: the tax provider rejected the API key." + stays + "update the key in Settings, then finalize again."
 	case tax.ErrCodeProviderNotConfigured:
-		return "Tax could not be calculated: Stripe is not connected in this mode." + stays + "connect Stripe for this mode, or choose another tax provider in Settings, then finalize again."
+		return "Tax could not be calculated: Stripe is not connected in this mode." + stays + "connect Stripe or choose another tax provider in Settings, then finalize again."
 	case tax.ErrCodeCustomerDataInvalid:
 		return "Tax could not be calculated: the customer's address or tax ID is missing or invalid." + stays + "fix it, then finalize again."
 	case tax.ErrCodeJurisdictionUnsupported:

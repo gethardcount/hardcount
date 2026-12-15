@@ -996,8 +996,8 @@ export default function SettingsPage() {
                       <p className="text-xs text-blue-800 dark:text-blue-300 flex items-start gap-2">
                         <AlertCircle size={14} className="shrink-0 mt-0.5" />
                         <span>
-                          Tax is calculated per invoice via Stripe. If a calculation fails, the invoice stays a draft, and its
-                          notice says what to fix before you finalize it again. Turn on Stripe Tax in your Stripe dashboard first; tax is collected only in the
+                          Tax is calculated per invoice via Stripe. If a calculation fails on a draft, it stays a draft, and its
+                          notice says why and what to do before you finalize it again. Turn on Stripe Tax in your Stripe dashboard first; tax is collected only in the
                           places where you add a tax registration there.
                         </span>
                       </p>

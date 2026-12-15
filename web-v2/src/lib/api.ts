@@ -707,9 +707,8 @@ export interface Invoice {
   tax_transaction_id?: string
   tax_reverse_charge?: boolean
   tax_exempt_reason?: string
-  // Tax state: 'pending' when the last calculation failed, which the
-  // operator context card explains; Finalize works the tax out again.
-  // 'ok' is the happy path.
+  // Tax state: 'ok' once calculated; 'pending' when the last calculation
+  // failed. The invoice's notice says why; Finalize calculates it again.
   tax_status?: 'ok' | 'pending'
   tax_pending_reason?: string
   tax_deferred_at?: string
