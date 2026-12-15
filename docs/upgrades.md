@@ -73,6 +73,32 @@ Then go on one of two ways:
 
 These sections apply on the way to the release after v0.14.0.
 
+### Before you upgrade to this release
+
+Three migrations stop the upgrade while the database holds rows that an
+earlier release, or a change by hand, left. Each one's section below has a
+query that lists those rows, and a step for each row. Run them on v0.14.0,
+as the database owner, in this order:
+
+1. **Run [00308's query](#migration-00308-a-subscription-is-due-at-its-period-end)**
+   and do its step for each row it lists.
+2. **Run [00311's two queries](#migration-00311-usage-counts-from-the-plans-start)**
+   and do their steps. The first lists usage the upgrade stops billing, for
+   you to charge another way; the second lists the plans that stop the
+   upgrade.
+3. **Run [00312's query](#migration-00312-a-subscription-is-billed-on-its-one-plan)**
+   and do its step for each row it lists.
+4. **Stop every copy of v0.14.0,** even a single copy whose deploy starts
+   the new process before it stops the old one
+   ([why](#a-charge-hold-ends-on-its-own)).
+5. **Take the backup** ([step 2](#before-you-upgrade)), then run 00308's
+   query, 00311's second query and 00312's query once more.
+
+   **You see:** no rows from any of them. With every copy stopped first,
+   nothing is recorded after the backup, so a restore loses nothing.
+6. **Upgrade,** as [Upgrade on one VM](#upgrade-on-one-vm) or
+   [Upgrade two or more copies](#upgrade-two-or-more-copies) says.
+
 ### Migration 00308: a subscription is due at its period end
 
 A subscription's `next_billing_at` is removed: from the API, the
@@ -154,8 +180,8 @@ UPDATE subscriptions SET next_billing_at = current_billing_period_end
 WHERE id = '<id>' AND status = 'active';
 ```
 
-**You see:** `UPDATE 1`. When the query shows no rows, stop every copy of
-v0.14.0 and upgrade.
+**You see:** `UPDATE 1`. When the query shows no rows, go on to
+[00311's queries](#migration-00311-usage-counts-from-the-plans-start).
 
 **If the upgrade stopped here,** with `migration 00308 bills a subscription
 at its period end, and these active subscriptions are due at another time`,
@@ -301,10 +327,8 @@ A test-mode plan stops the upgrade too. For each one, do either:
 - **Wait for its period's invoice:** once the billing run has billed the
   period that ends at `period_end`, the row is gone.
 
-When the query shows no rows, stop every copy of v0.14.0, take the backup
-([step 2](#before-you-upgrade)), run the query once more, and upgrade.
-With every copy stopped first, nothing is recorded after the backup, so a
-restore loses nothing.
+When the query shows no rows, go on to
+[00312's query](#migration-00312-a-subscription-is-billed-on-its-one-plan).
 
 **If the upgrade stopped here,** with `migration 00311 bills a plan's usage
 from the instant it started`, it changed nothing. The migrations before it
@@ -387,9 +411,10 @@ row:
   **You see:** `UPDATE` and the number of rows the query listed as
   `canceled with an open row`.
 
-When the query shows no rows, stop every copy of the release you run, take
-the backup ([step 2](#before-you-upgrade)), run the query once more, and
-upgrade.
+When the query shows no rows, the checks are done: do steps 4 to 6 of
+[Before you upgrade to this release](#before-you-upgrade-to-this-release).
+Stop every copy of the release you run, take the backup, run the three
+queries once more, and upgrade.
 
 **If the upgrade stopped here,** with `migration 00312 reads each
 subscription's billing intervals as one plan's`, it changed nothing. The migrations before it
