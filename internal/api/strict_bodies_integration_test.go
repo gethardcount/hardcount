@@ -37,8 +37,8 @@ func newStrictRig(t *testing.T) *strictRig {
 	t.Setenv("HARDCOUNT_BOOTSTRAP_TOKEN", "strict-bodies-bootstrap")
 	t.Setenv("DASHBOARD_BASE_URL", "http://dash.strict-bodies.test")
 	t.Setenv("SMTP_HOST", "smtp.strict-bodies.invalid")
-	// Setup links need the dashboard address before they can reach Stripe;
-	// TestSetupSession_StripeNotConnected checks the Stripe refusal after it.
+	// Set CUSTOMER_PORTAL_URL so the setup-link routes get past it to the
+	// Stripe check TestStripeNotConnected_Answers409 asserts.
 	t.Setenv("CUSTOMER_PORTAL_URL", "http://dash.strict-bodies.test")
 	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
 	t.Cleanup(ts.Close)
@@ -291,28 +291,39 @@ func TestStrictBodies_PatchRefusesFieldsItCannotChange(t *testing.T) {
 	}
 }
 
-// TestSetupSession_StripeNotConnected: with no Stripe account connected for
-// the mode, asking for a card-setup link is the caller's state to fix, not a
-// server fault. Both operator routes that mint one answer 409
-// stripe_not_connected with a sentence that says what to do, for a customer
-// Hardcount has never sent to Stripe (the path that answered 500).
-func TestSetupSession_StripeNotConnected(t *testing.T) {
+// TestStripeNotConnected_Answers409: with no Stripe account connected for the
+// mode, a route that needs Stripe answers 409 stripe_not_connected with a
+// sentence that says what to do. The routes: both card-setup link routes,
+// for a customer never sent to Stripe, and a credit-note create that names a
+// stripe_refund_id.
+func TestStripeNotConnected_Answers409(t *testing.T) {
 	r := newStrictRig(t)
 	cus := flowStr(r.call("POST", "/v1/customers", map[string]any{
 		"external_id": "no-stripe-cus", "display_name": "No Stripe", "email": "ap@no-stripe.test",
 	}).want(t, 201, "create customer").body, "id")
+	inv := flowStr(r.call("POST", "/v1/invoices", map[string]any{
+		"customer_id": cus,
+		"line_items":  []map[string]any{{"description": "Paid by wire", "quantity": 1, "unit_amount_cents": 4900}},
+	}).want(t, 201, "create invoice").body, "id")
+	// The create reads the refund from Stripe only on a paid invoice.
+	r.call("POST", "/v1/invoices/"+inv+"/finalize", map[string]any{}).want(t, 200, "finalize")
+	r.call("POST", "/v1/invoices/"+inv+"/record-payment", map[string]any{"note": "Wire 1042"}).want(t, 200, "record payment")
 
-	for _, path := range []string{
-		"/v1/customers/" + cus + "/payment-methods/setup-session",
-		"/v1/customers/" + cus + "/payment-methods/send-setup-email",
+	for _, tc := range []struct {
+		path string
+		body map[string]any
+	}{
+		{"/v1/customers/" + cus + "/payment-methods/setup-session", map[string]any{}},
+		{"/v1/customers/" + cus + "/payment-methods/send-setup-email", map[string]any{}},
+		{"/v1/credit-notes", map[string]any{"invoice_id": inv, "stripe_refund_id": "re_no_stripe"}},
 	} {
-		res := r.call("POST", path, map[string]any{})
+		res := r.call("POST", tc.path, tc.body)
 		if res.status != http.StatusConflict || res.errCode() != "stripe_not_connected" {
-			t.Errorf("POST %s without Stripe: %d %s, want 409 stripe_not_connected", path, res.status, res.raw)
+			t.Errorf("POST %s without Stripe: %d %s, want 409 stripe_not_connected", tc.path, res.status, res.raw)
 			continue
 		}
 		if msg := flowStr(res.body, "error", "message"); msg != "Stripe is not connected for this mode. Connect it under Settings, then try again." {
-			t.Errorf("POST %s without Stripe: message %q, want it to say Stripe is not connected and where to connect it", path, msg)
+			t.Errorf("POST %s without Stripe: message %q, want it to say Stripe is not connected and where to connect it", tc.path, msg)
 		}
 	}
 }

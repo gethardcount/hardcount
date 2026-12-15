@@ -12016,7 +12016,8 @@ paths:
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "409":
           description: |
-            The invoice's state refuses the note. Code `invalid_state`: the
+            The invoice's state, or the account's Stripe connection, refuses
+            the note. Code `invalid_state`: the
             invoice is already fully credited; a relief on an unpaid or
             withdrawn top-up, one with no unused
             credit, one whose payment is already returned in full, or one of
@@ -12031,6 +12032,9 @@ paths:
             not written yet; write it with
             `POST /v1/invoices/{id}/disputes/{dispute_id}/record-loss` first.
             Code `payment_in_flight`: a charge on the invoice is unresolved.
+            Code `stripe_not_connected`: a `stripe_refund_id` on a paid invoice
+            while Stripe is not connected for this mode; connect it under
+            Settings, then retry.
           content:
             application/json:
               schema:
@@ -12076,21 +12080,6 @@ paths:
                   param: allocation
         "429":
           $ref: "#/components/responses/RateLimited"
-        "502":
-          description: |
-            Code `provider_error`. Stripe could not be asked about the
-            `stripe_refund_id`, for example because Stripe is not connected
-            for this mode. Nothing was created.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: api_error
-                  code: provider_error
-                  message: Payment provider rejected the request. Please retry; if the problem persists, contact support.
-                  request_id: req_dbjg652q3gpgqfoq5cd0
         "503":
           description: |
             Code `unbilled_usage_unavailable`, with `stripe_refund_id` on a
@@ -18762,7 +18751,7 @@ paths:
                   message: credit note not found
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "409":
-          description: Code `invalid_state`. The note is not issued or its refund did not fail, another note already holds the refund, its row was decided another way, or the note changed since it was read.
+          description: Code `invalid_state`. The note is not issued or its refund did not fail, another note already holds the refund, its row was decided another way, or the note changed since it was read. Code `stripe_not_connected`. Stripe is not connected for this mode; connect it under Settings, then retry.
           content:
             application/json:
               schema:
@@ -18790,21 +18779,6 @@ paths:
                   param: stripe_refund_id
         "429":
           $ref: "#/components/responses/RateLimited"
-        "502":
-          description: |
-            Code `provider_error`. Stripe could not be asked about the
-            refund, for example because Stripe is not connected for this
-            mode. Nothing changed.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: api_error
-                  code: provider_error
-                  message: Payment provider rejected the request. Please retry; if the problem persists, contact support.
-                  request_id: req_dbjg652q3gpgqfoq5cd0
 
   /v1/credit-notes/{id}/retry-refund:
     post:
