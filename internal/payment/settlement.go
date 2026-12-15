@@ -38,11 +38,12 @@ const settleBudget = 5 * time.Minute
 
 // SettleSucceeded transitions an invoice to PAID and fires the complete
 // success side-effect set, at the time its result arrived (clock.AtArrival):
-// MarkPaid (zero amount_due, record PI + paid_at), stamp the charged card for
-// the activity timeline, fire payment.succeeded, and enqueue the receipt email.
+// MarkPaidCardSettlementTransition (zero amount_due, record PI + paid_at),
+// stamp the charged card for the activity timeline, fire payment.succeeded,
+// and enqueue the receipt email.
 //
 // Idempotent and safe to call from any entry point (ADR-049 discover-then-
-// settle): MarkPaid is a no-op on an already-paid invoice, an anomaly is
+// settle): MarkPaidCardSettlementTransition is a no-op on an already-paid invoice, an anomaly is
 // recorded once per kind and charge, and the card stamp is best-effort
 // (log-only), so a duplicate call — e.g. the webhook arriving after the
 // reconciler already settled — does not fail and sends nothing twice. A
@@ -71,9 +72,9 @@ func (s *Stripe) SettleSucceeded(ctx context.Context, tenantID string, inv domai
 	// skip if the invoice is already settled paid. The webhook path resolves a
 	// `processing` invoice (guard passes), but a non-webhook source — the
 	// reconciler recovering a success the webhook already delivered — would
-	// otherwise re-fire the receipt email + payment.succeeded event. MarkPaid
-	// itself is a no-op on a paid invoice; this guard additionally suppresses
-	// the duplicate side-effects.
+	// otherwise re-fire the receipt email + payment.succeeded event.
+	// MarkPaidCardSettlementTransition itself is a no-op on a paid invoice;
+	// this guard additionally suppresses the duplicate side-effects.
 	if inv.Status == domain.InvoicePaid || inv.PaymentStatus == domain.PaymentSucceeded {
 		if paymentIntentID != "" && inv.StripePaymentIntentID != paymentIntentID {
 			// A SECOND, different PaymentIntent succeeded against an

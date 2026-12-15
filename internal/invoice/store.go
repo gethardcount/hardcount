@@ -116,7 +116,7 @@ type Store interface {
 	// (90 days after it is made), not while a failed commit waits for its
 	// next try (DeferTaxWork). Powers the commit reconciler.
 	ListPendingTaxCommit(ctx context.Context, batch int, livemode bool) ([]domain.Invoice, error)
-	// ListPendingTaxReversal finds voided/uncollectible stripe_tax invoices that
+	// ListPendingTaxReversal finds voided stripe_tax invoices that
 	// still carry a tax_transaction_id but have tax_reversed_at NULL — a tax
 	// reversal that failed (or never completed) at Stripe, leaving the tenant
 	// over-remitting. Powers the reversal recovery sweep (symmetric sibling of

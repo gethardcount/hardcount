@@ -486,7 +486,7 @@ func (h *Handler) viewInvoice(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// A page without its credit notes shows totals that don't add up, so a
+	// A page without its credit notes reads as if the invoice had none, so a
 	// failed read is an error, not an empty list.
 	if h.creditNotes == nil {
 		slog.ErrorContext(r.Context(), "hostedinvoice: no credit note lister wired")

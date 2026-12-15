@@ -27,8 +27,8 @@ import (
 //
 // Every dependency is optional (nil-tolerant). A failed read of the customer,
 // the billing profile or the settings leaves that block thin. A failed read
-// of the credit notes is an error, because without them the totals would not
-// add up. inv comes from a Service read (GetWithLineItems or
+// of the credit notes is an error: without them the PDF would print as if the
+// invoice had none. inv comes from a Service read (GetWithLineItems or
 // GetByPublicToken), which has already set BillingPeriodDisplay.
 func BuildPDFContext(
 	ctx context.Context,

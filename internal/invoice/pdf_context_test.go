@@ -157,8 +157,8 @@ func (failingCreditNotes) ListIssued(context.Context, string, string) ([]domain.
 }
 
 // A failed read of an invoice's credit notes refuses its PDF: the download
-// answers 500 and the email sends nothing. Without the notes the PDF's totals
-// would not add up.
+// answers 500 and the email sends nothing. Without the notes the PDF would
+// read as if the invoice had none.
 func TestBuildPDFContext_FailedCreditNoteReadRefusesDownloadAndEmail(t *testing.T) {
 	h, sender, _, inv := emailerFixture(t, domain.InvoiceFinalized, domain.Customer{ID: "cus_auto", Email: "ap@acme.test"})
 	h.pdfCreditNotes = failingCreditNotes{}
