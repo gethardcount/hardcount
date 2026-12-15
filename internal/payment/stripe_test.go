@@ -313,13 +313,9 @@ func (m *mockInvoiceUpdater) EndUnstampedAttempt(_ context.Context, _, id string
 	return nil
 }
 
-// ConfirmChargeHold mirrors the store: the hold is still the charger's
-// (confirmRefused says it no longer is) and the counter is the one the charge
-// read.
-func (m *mockInvoiceUpdater) ConfirmChargeHold(_ context.Context, _, id string, hold domain.ChargeHold, attemptSeq int64) (bool, error) {
+func (m *mockInvoiceUpdater) ConfirmChargeHold(_ context.Context, _, _ string, hold domain.ChargeHold, _ int64) (bool, error) {
 	m.confirms++
-	inv, ok := m.invoices[id]
-	return ok && hold.Held() && !m.confirmRefused && inv.ChargeAttemptSeq == attemptSeq, nil
+	return hold.Held() && !m.confirmRefused, nil
 }
 
 // StampPendingConfirm mirrors the store: it applies only while the hold is

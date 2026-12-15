@@ -903,8 +903,8 @@ func (s *Stripe) beforeConfirmError(ctx context.Context, tenantID string, inv do
 		// and a charge confirms only the PaymentIntent it created and
 		// stamped. So it takes no money.
 		//
-		// If EndUnstampedAttempt fails, the hold stays until it ends, at most
-		// 5 minutes after the claim. The claim that then takes the ended hold
+		// If EndUnstampedAttempt fails, the hold may stay until it ends, at
+		// most 5 minutes after the claim. The claim that then takes the ended hold
 		// moves the counter itself, so the next charge still sends a new key.
 		if eerr := s.invoices.EndUnstampedAttempt(ctx, tenantID, inv.ID, hold, inv.ChargeAttemptSeq); eerr != nil {
 			slog.WarnContext(ctx, "could not end a charge attempt that confirmed nothing — the next charge takes the invoice once its hold ends, within 5 minutes",
@@ -2273,9 +2273,12 @@ func (s *Stripe) RecordCheckoutCard(ctx context.Context, tenantID, customerID, s
 		// The customer is already linked to a different Stripe customer, and
 		// that link is never replaced (customer.SetStripeCustomerID says why).
 		// A retry cannot change it, so ACK, loudly. The card above is recorded
-		// all the same, though not as the default. Every session Hardcount
-		// makes today is on the stored Stripe customer (EnsureStripeCustomer),
-		// so only a session made another way reaches this.
+		// all the same, and the store's rule can make it the default (the
+		// customer's first card, or one replacing a refused default). It is on
+		// the other Stripe customer, so a charge of it would fail at Stripe.
+		// Every session Hardcount makes today is on the stored Stripe customer
+		// (EnsureStripeCustomer), so only a session made another way reaches
+		// this.
 		if errors.Is(err, errs.ErrInvalidState) {
 			slog.ErrorContext(ctx, "checkout.session.completed: the customer is already linked to a different Stripe customer; this session's Stripe customer was not recorded — acking event",
 				"customer_id", customerID, "stripe_customer_id", stripeCustomerID, "error", err)

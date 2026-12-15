@@ -128,9 +128,9 @@ type PaymentFailureResult struct {
 // AttemptStanding is where a reported PaymentIntent sits in the invoice's
 // own attempt history (invoice_charge_attempts), among the attempts Hardcount
 // made itself (auto_charge, charge_now, and dunning_retry before migration
-// 00278). Hardcount writes that
-// row when its charge call returns, before it reports the outcome. The
-// charge hold makes Hardcount's charges run one at a time, so the row order
+// 00278). Hardcount's charge writes that row when it puts the
+// PaymentIntent on the invoice, before the confirm (a create Stripe refused
+// writes one when Stripe answers). The charge hold makes Hardcount's charges run one at a time, so the row order
 // is the attempt order.
 type AttemptStanding int
 

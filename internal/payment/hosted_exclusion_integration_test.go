@@ -133,8 +133,8 @@ func TestChargeClaims_SkipInvoiceWithLiveHostedPage(t *testing.T) {
 
 // TestClaimOpen_RefusedWhileHardcountChargesOrAfterAnUnrecordedPayment is the
 // other direction: no hosted page while a Hardcount charge holds the invoice
-// (payment_status is still pending until the call returns), and no second
-// page once the customer has paid one whose payment is not recorded.
+// (before its stamp, the payment status is still pending or failed), and no
+// second page once the customer has paid one whose payment is not recorded.
 func TestClaimOpen_RefusedWhileHardcountChargesOrAfterAnUnrecordedPayment(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)

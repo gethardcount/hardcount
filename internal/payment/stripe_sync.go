@@ -80,11 +80,10 @@ func (s *StripeBillingSync) SyncBillingProfile(ctx context.Context, stripeCustom
 		}
 	}
 
-	// Tax exempt status: Stripe's customer object accepts {none, exempt,
-	// reverse}. It is set from the customer's tax status so the Stripe
-	// customer shows what Hardcount holds. Nothing reads it back: Hardcount's
-	// tax calculation sends the customer's details inline, never this
-	// customer.
+	// Set tax_exempt (none, exempt or reverse) from the customer's tax
+	// status, so the Stripe customer shows what Hardcount holds. Nothing
+	// reads it back: Hardcount's tax calculation sends the customer's
+	// details inline, never this customer.
 	switch bp.TaxStatus {
 	case tax.StatusExempt:
 		params.TaxExempt = stripe.String(string(stripe.CustomerTaxExemptExempt))

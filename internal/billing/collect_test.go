@@ -321,7 +321,7 @@ func TestCollect_Credits(t *testing.T) {
 	})
 }
 
-// TestCollect_ZeroDueSettles pins G4: an invoice owing nothing — born $0, or
+// TestCollect_ZeroDueSettles: an invoice owing nothing — born $0, or
 // brought to $0 by credits — is settled paid by the collector with no
 // charge. Pre-fix every collection path required amount_due > 0, so these sat
 // finalized and "awaiting payment" forever.

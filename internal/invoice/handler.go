@@ -816,7 +816,7 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if ps.SetupStatus != domain.PaymentSetupReady || ps.StripeCustomerID == "" {
-		// Provably pre-Stripe — free the hold so the sweep isn't
+		// Nothing was sent to Stripe: free the hold so the sweep isn't
 		// locked out until it ends.
 		h.releaseCollectHold(r.Context(), tenantID, id, hold)
 		respond.ConflictCoded(w, r, "", "no_payment_method", "customer has no payment method set up")

@@ -206,7 +206,8 @@ func TestChargeAttemptFacts_RecordedAtChokepoint(t *testing.T) {
 // inline settle): the call is over, and keeping the hold would only block the
 // next charge, such as the operator's Collect payment. An unclear confirm or a
 // processing payment keeps the hold: the charge may still be taking money at
-// Stripe, and the hold stops a second charge until it ends.
+// Stripe, and until the hold ends the unknown sweep leaves its PaymentIntent
+// alone and a void or an offline payment is refused.
 func TestChargeLease_ReleasedOnDefinitiveOutcomes(t *testing.T) {
 	charge := func(client *mockStripeClient) *mockInvoiceUpdater {
 		t.Helper()

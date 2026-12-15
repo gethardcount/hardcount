@@ -931,8 +931,9 @@ func (s *PostgresStore) MarkPaymentFailedReportingTransition(ctx context.Context
 
 // hardcountAttemptStandingTx says where PaymentIntent pi stands among the
 // attempts Hardcount itself made on the invoice (domain.AttemptStanding). Hardcount's
-// charge call writes its attempt row when Stripe answers, before it reports
-// the outcome, and its charges are serialized by the charge hold, so the
+// charge writes its attempt row when it puts the PaymentIntent on the invoice,
+// before the confirm (a create Stripe refused writes one when Stripe answers),
+// and its charges are serialized by the charge hold, so the
 // newest Hardcount-made row is the attempt the invoice is waiting on. Rows for
 // attempts Hardcount did not make (hosted Checkout, inserted 'external' by a
 // report) do not count. Empty-PI rows (a create Stripe refused) do: an older

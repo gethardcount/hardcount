@@ -153,10 +153,9 @@ func TestCollection_UnqueuedInvoiceWaitsForTheOperator(t *testing.T) {
 	}
 }
 
-// TestClaimAutoCharge_CollisionExactlyOne is the real-Postgres CAS pin
-// (HA hazard #1): N racing claimers on one invoice — exactly one takes
-// the hold. Remove the claim's free-hold predicate and this fails
-// (mutation-verify).
+// TestClaimAutoCharge_CollisionExactlyOne: N claims race on one invoice on
+// real Postgres, and exactly one takes the hold. It fails if the claim's
+// free-hold condition is removed.
 func TestClaimAutoCharge_CollisionExactlyOne(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -397,7 +396,7 @@ func TestClaimAutoCharge_UpdatedAtStable(t *testing.T) {
 		t.Fatalf("get after: %v", err)
 	}
 	if !after.UpdatedAt.Equal(before.UpdatedAt) {
-		t.Fatalf("updated_at moved across claim/release/re-claim (%v → %v) — this DIVERGES the Stripe idempotency key and re-opens the dual-leader double charge", before.UpdatedAt, after.UpdatedAt)
+		t.Fatalf("updated_at moved across claim/release/re-claim (%v → %v): the sweep lists order by it, so every claim would send the invoice to the back of the queue", before.UpdatedAt, after.UpdatedAt)
 	}
 }
 
@@ -429,13 +428,10 @@ func TestClaimAutoCharge_ListsStayClaimBlind(t *testing.T) {
 	}
 }
 
-// TestClaimChargeForManualCollect_SharedLeaseAndPredicate pins the
-// operator-collect claim added by the 2026-07-21 snapshot-race audit:
-// manual collect was the one charge initiator outside the charge hold —
-// it charged a handler snapshot with no mutual exclusion against the
-// sweep and no post-credit reload. The claim shares the charge hold
-// (auto_charge_claimed_until), so holding it excludes every other
-// initiator; 'unknown' is rejected (reconciler-owned); release frees it.
+// TestClaimChargeForManualCollect_SharedLeaseAndPredicate: the operator's
+// Collect payment takes the same charge hold as the sweep, so holding it
+// excludes every other charge. An 'unknown' payment is refused (the unknown
+// sweep resolves it), and a release frees the hold.
 func TestClaimChargeForManualCollect_SharedLeaseAndPredicate(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
