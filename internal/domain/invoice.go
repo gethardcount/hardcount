@@ -462,13 +462,16 @@ type Invoice struct {
 	// API's view of it.
 	BelowMinimumAt *time.Time `json:"-"`
 	// ChargeAttemptSeq seeds the Stripe charge idempotency key
-	// (payment.ChargeIdempotencyKey). It moves only when a charge attempt's
-	// outcome is recorded: every UPDATE that stamps stripe_payment_intent_id
-	// bumps it, and nothing else touches it. A crash records no outcome, so
-	// the seq and the key stay the same, and the retry of a crashed attempt
-	// lands on the same PaymentIntent. A retry after a recorded decline gets
-	// a fresh one. It is never serialized, because it is a payment-protocol
-	// detail, not invoice data an operator reads.
+	// (payment.ChargeIdempotencyKey). Three kinds of write move it:
+	//   - every write of stripe_payment_intent_id, including one that sets it
+	//     to none: each records a charge attempt's outcome;
+	//   - ending an attempt that confirmed nothing (EndUnstampedAttempt);
+	//   - a claim that takes an ended charge hold.
+	//
+	// Nothing else moves it. So the charge after a recorded decline, or after
+	// an attempt that confirmed nothing, sends a fresh key. It is never
+	// serialized, because it is a payment-protocol detail, not invoice data
+	// an operator reads.
 	ChargeAttemptSeq int64 `json:"-"`
 
 	// ProviderPaymentStatus is Stripe's verbatim PaymentIntent status at the

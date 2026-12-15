@@ -399,5 +399,5 @@ with its own preconditions:
 - a second click on **Pay** after the hold has ended and before the stamp
   commits.
 
-The upgrade notes say to stop the old version's replicas before the new one
-takes hosted payments, or to accept the window for the length of the deploy.
+The upgrade notes say to stop every old copy before the first new one
+starts.

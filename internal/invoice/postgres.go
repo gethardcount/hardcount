@@ -2391,6 +2391,11 @@ func (s *PostgresStore) claimChargeHold(ctx context.Context, tenantID, id, where
 	if err := tx.Commit(); err != nil {
 		return domain.ChargeHold{}, err
 	}
+	if holdSet {
+		// Logs the taking of an ended hold, which leaves no other trace.
+		slog.InfoContext(ctx, "charge claim took an ended hold: the earlier attempt confirmed nothing, and the charge counter moved",
+			"invoice_id", id)
+	}
 	return domain.ChargeHold{Until: until}, nil
 }
 

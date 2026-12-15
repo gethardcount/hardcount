@@ -482,21 +482,19 @@ A charge holds its invoice for 5 minutes. Once that hold has ended, the
 next charge takes the invoice, and void, offline payment and the hosted page
 work again. The reconciler no longer clears ended holds, and the metric
 `hardcount_stale_charge_hold_resolutions_total` is gone: remove alerts and
-dashboards that read it. With one replica, there is nothing to do before
-you upgrade.
+dashboards that read it.
 
-**If you run more than one replica,** stop every replica of the release you
-ran before, then start this one, so the two never run at once. While both
-run, a charge on a replica of the old release and a hosted-page payment on a
-replica of this one can, rarely, both take the money for one invoice. It
-needs three things at once: a charge on an old replica that stalls while it
-records its payment, across the moment its hold ends; a click on **Pay**
-whose request is still running at that moment; and a second click on **Pay**
-after the hold has ended, before that charge has recorded its payment.
-Hardcount flags the second payment
-(`payment.duplicate_charge`) for you to refund in Stripe. If you roll
-replicas one at a time instead, that window stays open until the last old
-replica stops.
+**Stop every old copy before the first new one starts**
+([Upgrade two or more copies](#upgrade-two-or-more-copies)). That holds for
+a single copy too, when your deploy starts the new process before it stops
+the old one. While an old copy and a new one run at once, a charge on the
+old one and a hosted-page payment on the new one can, rarely, both take the
+money for one invoice. It needs three things at once: a charge on the old
+copy that stalls while it records its payment, across the moment its hold
+ends; a click on **Pay** whose request is still running at that moment; and
+a second click on **Pay** after the hold has ended, before that charge has
+recorded its payment. Hardcount flags the second payment
+(`payment.duplicate_charge`) for you to refund in Stripe.
 
 ## Upgrade to v0.14.0
 
