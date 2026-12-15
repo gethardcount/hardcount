@@ -506,6 +506,11 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
 
+      # Playwright's apt-get update fails on a 403 from this unused Microsoft source.
+      - name: Remove the runner's Microsoft apt sources
+        run: |
+          for f in $(grep -rl packages.microsoft.com /etc/apt/sources.list.d || true); do sudo rm -v "$f"; done
+
       - name: Install Chromium
         run: cd web-v2 && npx playwright install --with-deps chromium
 
