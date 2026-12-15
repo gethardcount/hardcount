@@ -123,7 +123,7 @@ func TestApplyToInvoice_PeriodInTheTenantZone(t *testing.T) {
 	issuedAt := time.Date(2026, 4, 1, 0, 0, 0, 0, kolkata)
 	inv, err := invoice.NewPostgresStore(db).CreateWithLineItems(ctx, tenantID, domain.Invoice{
 		BillingReason: domain.BillingReasonSubscriptionCycle, InvoiceNumber: "ZONE-1", CustomerID: cust.ID,
-		Status: domain.InvoiceDraft, PaymentStatus: domain.PaymentPending, Currency: "USD",
+		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending, Currency: "USD",
 		SubtotalCents: 500, TotalAmountCents: 500, AmountDueCents: 500,
 		BillingPeriodStart: time.Date(2026, 3, 1, 0, 0, 0, 0, kolkata), BillingPeriodEnd: issuedAt, IssuedAt: &issuedAt,
 	}, nil)

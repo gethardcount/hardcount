@@ -2,6 +2,7 @@ package credit_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -12,6 +13,33 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
+
+// TestApplyToInvoiceAtomic_DrawsNothingFromADraft: credit is drawn only on a
+// finalized invoice. Applied to a draft usage invoice, it draws nothing and
+// the customer keeps the credit.
+func TestApplyToInvoiceAtomic_DrawsNothingFromADraft(t *testing.T) {
+	r := newReturnRig(t, "Credit Apply Draft")
+	cust := r.customer("apply_draft")
+	r.grant(cust, 5000, nil, "")
+	now := time.Now().UTC()
+	inv, err := r.invoices.CreateWithLineItems(r.ctx, r.tenantID, domain.Invoice{
+		BillingReason: domain.BillingReasonSubscriptionCycle,
+		CustomerID:    cust, Status: domain.InvoiceDraft, PaymentStatus: domain.PaymentPending, Currency: "USD",
+		SubtotalCents: 3000, TotalAmountCents: 3000, AmountDueCents: 3000,
+		BillingPeriodStart: now.Add(-30 * 24 * time.Hour), BillingPeriodEnd: now,
+	}, nil)
+	if err != nil {
+		t.Fatalf("create invoice: %v", err)
+	}
+
+	got, err := r.svc.ApplyToInvoice(r.ctx, r.tenantID, cust, inv.ID, 3000)
+	if err != nil || got != 0 {
+		t.Fatalf("apply to a draft: got %d, err %v; want 0, nil", got, err)
+	}
+	if b := r.balance(cust); b != 5000 {
+		t.Errorf("balance = %d, want 5000 (nothing drawn)", b)
+	}
+}
 
 // TestApplyToInvoiceAtomic_CapsAtCurrentBalance reproduces the
 // over-draw bug caught 2026-05-24: a customer with $30 actual balance
@@ -75,7 +103,8 @@ func TestApplyToInvoiceAtomic_CapsAtCurrentBalance(t *testing.T) {
 	inv, err := invoiceStore.CreateWithLineItems(ctx, tenantID, domain.Invoice{
 		BillingReason:      domain.BillingReasonSubscriptionCancel,
 		CustomerID:         cust.ID,
-		Status:             domain.InvoiceDraft,
+		InvoiceNumber:      fmt.Sprintf("APPLY-%d", invoiceSeq.Add(1)),
+		Status:             domain.InvoiceFinalized,
 		PaymentStatus:      domain.PaymentPending,
 		Currency:           "USD",
 		SubtotalCents:      8000,
@@ -209,7 +238,8 @@ func TestApplyToInvoiceAtomic_DriftIsCappedNotNegative(t *testing.T) {
 	inv, err := invoiceStore.CreateWithLineItems(ctx, tenantID, domain.Invoice{
 		BillingReason:      domain.BillingReasonSubscriptionCancel,
 		CustomerID:         cust.ID,
-		Status:             domain.InvoiceDraft,
+		InvoiceNumber:      fmt.Sprintf("APPLY-%d", invoiceSeq.Add(1)),
+		Status:             domain.InvoiceFinalized,
 		PaymentStatus:      domain.PaymentPending,
 		Currency:           "USD",
 		SubtotalCents:      8000,
@@ -381,7 +411,8 @@ func TestApplyToInvoiceAtomic_DrainsPositiveAdjustments(t *testing.T) {
 	inv, err := invoiceStore.CreateWithLineItems(ctx, tenantID, domain.Invoice{
 		BillingReason:      domain.BillingReasonSubscriptionCancel,
 		CustomerID:         cust.ID,
-		Status:             domain.InvoiceDraft,
+		InvoiceNumber:      fmt.Sprintf("APPLY-%d", invoiceSeq.Add(1)),
+		Status:             domain.InvoiceFinalized,
 		PaymentStatus:      domain.PaymentPending,
 		Currency:           "USD",
 		SubtotalCents:      3000,

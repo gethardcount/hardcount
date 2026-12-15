@@ -705,6 +705,10 @@ func (e *Engine) ComputeTaxForInvoice(ctx context.Context, tenantID, invoiceID s
 	return e.computeAndPersistInvoiceTax(ctx, tenantID, invoiceID, inv)
 }
 
+// errTotalBelowZero is the cause computeAndPersistInvoiceTax gives when the
+// provider's answer makes the total below zero.
+var errTotalBelowZero = errors.New("the total with tax is below zero")
+
 // computeAndPersistInvoiceTax recomputes tax on the invoice's current line
 // items and writes the decision atomically with UpdateTaxAtomic. inv is the
 // invoice ComputeTaxForInvoice loaded to check it is a draft, passed in to
@@ -752,8 +756,13 @@ func (e *Engine) computeAndPersistInvoiceTax(ctx context.Context, tenantID, invo
 	// Persisting the net subtotal/discount keeps subtotal − discount + tax
 	// == gross.
 	totalWithTax := taxApp.SubtotalCents - taxApp.DiscountCents + taxApp.TaxAmountCents
+	// Refuse a total below zero: no invoice or line is written. Every line is
+	// zero or above (taxRequestLines), so only a tax provider's net or tax
+	// below zero gives one, and the none and manual providers never return
+	// one.
 	if totalWithTax < 0 {
-		totalWithTax = 0
+		return domain.Invoice{}, fmt.Errorf("recompute tax on %s: %w: %d cents (subtotal %d - discount %d + tax %d from %s)",
+			invoiceID, errTotalBelowZero, totalWithTax, taxApp.SubtotalCents, taxApp.DiscountCents, taxApp.TaxAmountCents, taxApp.TaxProvider)
 	}
 
 	update := domain.InvoiceTaxUpdate{
