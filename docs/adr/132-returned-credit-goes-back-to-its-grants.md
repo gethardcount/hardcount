@@ -1,24 +1,23 @@
 # ADR-132: Returned credit goes back to the grants it came from
 
 **Date:** 2026-10-30
-**Status:** Accepted
+**Status:** Accepted (amended 2026-12-14, 2026-12-15)
 
 ## Summary
 
-When a void, or a credit note on an unpaid invoice, hands back credit the
-invoice drew from the customer's balance, that credit goes back to the
-grants it was drawn from. It keeps their expiry and their kind (promotional,
+When a void hands back credit the invoice drew from the customer's
+balance, that credit goes back to the grants it was drawn from. It keeps their expiry and their kind (promotional,
 commit or paid). A share whose grant is already past its expiry expires at
 once, by the expiry sweep's rule. A share of a commit whose funding invoice
 is voided was retired again; that rule is gone, since a commit's funding
 invoice is paid when the credit is granted and can't be voided
-([ADR-078's amendment of 2026-11-24](078-prepaid-commits-phase-1.md#amendment-2026-11-24--the-credit-is-granted-when-a-top-up-is-paid)). A credit note on a paid invoice follows one more
-rule: it never gives the customer less than it says. Its drawn share goes
-back to its grants only while they stay spendable, and the rest is new
-credit. Before this, every return was a new grant with no expiry and no
-kind, so expiring or promotional credit came back as never-expiring paid
-credit. On a void this is what Stripe does. On a credit note Stripe restores
-nothing; Hardcount restores, a deliberate difference stated below.
+([ADR-078's amendment of 2026-11-24](078-prepaid-commits-phase-1.md#amendment-2026-11-24--the-credit-is-granted-when-a-top-up-is-paid)). Before this, every return was a
+new grant with no expiry and no kind, so expiring or promotional credit
+came back as never-expiring paid credit. On a void this is what Stripe
+does. Until cut 8 (2026-12-07) a credit note handed credit back the same
+way, and on a paid invoice never less than it said; credit notes no longer
+add to the balance, and a void is the only writer (amendment of
+2026-12-15).
 
 ## Context
 
@@ -64,7 +63,8 @@ usage row.
 
 1. **One primitive.** `PostgresStore.ReturnCreditTx` writes every return, on
    the caller's transaction. Its callers are the void reversal and the
-   credit-note grant (`GrantForCreditNoteTx`, both branches).
+   credit-note grant (`GrantForCreditNoteTx`, both branches). *(Since the
+   amendment of 2026-12-15 the void is the only caller.)*
 2. **Restore to the source blocks, last drawn first.** The return reads the
    invoice's usage rows newest first (by id, which sorts by creation time)
    and each row's `drained_blocks` in reverse. It skips what earlier returns
@@ -72,7 +72,8 @@ usage row.
    lowers each source block's `consumed_cents` by its share.
 3. **One row per source.** The whole amount is still one grant row, with the
    source id the dedup indexes key on (`source_invoice_reversal_id`, 0106;
-   `source_credit_note_id`, 0093). The row is written with
+   `source_credit_note_id`, 0093; since 2026-12-15 only the reversal source
+   is written). The row is written with
    `consumed_cents` = the restored part and metadata `restored_blocks` and
    `restored_cents`. So it adds the whole amount to the balance, but only
    the unattributed rest to drainable capacity. `InvoiceCreditsTx` and the
@@ -86,7 +87,9 @@ usage row.
    (`domain.CreditDrawOwedSQL`) is not expired. Its share stays live for
    that draw, and the sweep retires it later. The invoice the credit is
    returned for never counts as that draw (`CreditDrawOwedExceptSQL`): it
-   is the draw being undone, even while it is still queued for collection. As in ADR-071 §2, retirement
+   is the draw being undone. *(A void takes the invoice out of the
+   collection queue before it returns the credit, so since 2026-12-15 this
+   matters only to a caller that has not.)* As in ADR-071 §2, retirement
    wins: a grant the sweep already wrote off is expired again even if a
    draw is now owed. A grant past expiry that the sweep has not written off
    yet is written off first, its remainder stamped at `expires_at`, exactly
@@ -98,7 +101,9 @@ usage row.
    grant fully drawn and retired nothing. *(Removed by
    [ADR-078's amendment of 2026-11-24](078-prepaid-commits-phase-1.md#amendment-2026-11-24--the-credit-is-granted-when-a-top-up-is-paid): no
    commit grant's funding invoice can be voided.)*
-6. **Credit note on a paid invoice: never less than it says.** The
+6. **Credit note on a paid invoice: never less than it says.** *(Removed by
+   the amendment of 2026-12-15: credit notes stopped adding to the balance
+   in cut 8.)* The
    customer's balance rises by exactly the note's credit amount, the figure
    the note's PDF, hosted page and audit row state.
    - The note is split pro rata to how the invoice was paid. Its drawn share
@@ -117,12 +122,14 @@ usage row.
 7. **Legacy rows.** A usage row from before 2026-07-05 has no
    `drained_blocks`. Its part goes back as new credit with no expiry, with a
    WARN naming the invoice. The amount handed back that way is
-   (amount still applied) − (attributed and not yet restored). On a void or
-   an unpaid note, every cent of the return is drawn credit. Such a return
+   (amount still applied) − (attributed and not yet restored). On a void
+   (or, before cut 8, an unpaid note), every cent of the return is drawn
+   credit. Such a return
    larger than the attributed outstanding plus the legacy rows is refused
    as corrupt, not minted.
 8. **Locks.** The return's immediate caller holds the invoice row (the
-   void, the credit note's issue, finalize's held relief). The return then
+   void, the credit note's issue, finalize's held relief; since 2026-12-15
+   only the void). The return then
    takes the customer advisory lock, then the customer's ledger rows
    `FOR UPDATE`, then reads. Every restore is a CAS on the `consumed_cents`
    it read (`credit_block_changed` when it does not apply). The engine's
@@ -154,13 +161,15 @@ not create credit. Restoring the blocks puts the customer exactly where they
 would be had the invoice never drawn, which is Stripe's void rule. A share
 of an expired grant would have expired, so it does.
 
-**Credit notes restore too, unlike Stripe.** Taking the credit away, as
+**Credit notes restore too, unlike Stripe.** *(Moot since cut 8: credit
+notes no longer return credit.)* Taking the credit away, as
 Stripe does on a credit note, would be a new money rule against the customer.
 Minting it all fresh is the bug. On an unpaid invoice the note relieves
 applied credit, so restoring it gives back exactly the credit the customer
 had, on its terms.
 
-**A paid-invoice note never gives less than it says.** The note's documents
+**A paid-invoice note never gives less than it says.** *(Removed with
+point 6 on 2026-12-15.)* The note's documents
 state an amount added to the balance. If that credit went back to a grant
 that is expired, or to a commit whose funding invoice is voided, it would
 vanish at once, and the customer would get less than the note says. A review
@@ -199,8 +208,8 @@ there is still one expiry write and one commit-retire core.
 
 ### Positive
 
-- A void or a credit note no longer turns expiring or promotional credit
-  into never-expiring paid credit.
+- A void (and, before cut 8, a credit note) no longer turns expiring or
+  promotional credit into never-expiring paid credit.
 - The ledger stays balanced: balance equals block capacity after every
   return, and no written-off grant gets headroom back (the
   `balance_exceeds_block_capacity` and `expired_grant_headroom_reopened`
@@ -213,12 +222,14 @@ there is still one expiry write and one commit-retire core.
   invoice drew from it. Consumed never falls below `cn_retired_cents`
   (relief retires only remaining credit), so relief cash stays bounded by
   what was paid.
-- **Rounding and legacy draws on the paid branch.** The drawn share counts
+- **Rounding and legacy draws on the paid branch.** *(Removed with point 6
+  on 2026-12-15.)* The drawn share counts
   only attributed draws, so on an invoice with draws from before 2026-07-05
   more of the note is new credit than the invoice's payment implies. With
   legacy draws, refunds plus new credit can also exceed the cash paid; that
   was true before ADR-132 too.
-- **A refused return blocks its writer.** A void or credit note whose
+- **A refused return blocks its writer.** A void (or, before cut 8, a
+  credit note) whose
   attribution does not add up fails loudly instead of minting credit; an
   operator has to look at the ledger. No such ledger is known.
 - **Restore order within one second.** Usage-row ids are xids, ordered by
@@ -238,10 +249,11 @@ there is still one expiry write and one commit-retire core.
 - ADR-078: prepaid commits, and its listed limitation.
 - ADR-080: commit relief, and its ratio-integrity line.
 - ADR-129: credit carries its own currency.
-- Migrations 0093 (credit-note dedup index), 0106 (reversal dedup index).
-  No new migration.
+- Migrations 0093 (credit-note dedup index), 0106 (reversal dedup index),
+  both now in baseline 00259 as `idx_credit_ledger_credit_note_dedup` and
+  `idx_credit_ledger_reversal_dedup`. No new migration.
 - `internal/credit/return.go` (`ReturnCreditTx`, `planRestore`,
-  `paidDrawnShare`, `spendableAt`, `classifyRestore`),
+  `classifyRestore`; `paidDrawnShare` and `spendableAt` until 2026-12-15),
   `internal/credit/postgres.go`
   (`expireGrantRemainderTx`, `retireCommitSliceTx`, `ListGrantSummaries`,
   `balanceGrantedUsedColumns`).
@@ -257,3 +269,19 @@ share could come back live to a grant that expired in between, and the
 sweep's expiry entry, dated at the expiry, listed before the return.
 Every other entry but an expiry is dated the same way
 (`credit.entryDateTx`).
+
+## Amendment 2026-12-15: a void is the only writer
+
+Since cut 8 (2026-12-07, #2016) credit notes no longer add to the balance,
+so a void is the only writer of a credit return. `ReturnCreditTx` takes only
+a voided invoice as its source. The credit-note source and point 6's
+paid-invoice rule are removed, with `paidDrawnShare`, `paidReturnedTx` and
+`spendableAt`. No new row carries `source_credit_note_id`, `paid_invoice`
+or `drawn_share_cents`.
+
+Rows an earlier release wrote stay as they are, and no reader of them
+changes. A void still counts the credit-note returns on its invoice: it
+hands back only what the invoice still has applied after them
+(`InvoiceCreditsTx`), and puts back on each block only what they did not
+already restore to it (`invoiceRestoredTx`). The `source_credit_note_id`
+column and `idx_credit_ledger_credit_note_dedup` stay.

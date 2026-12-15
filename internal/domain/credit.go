@@ -43,8 +43,8 @@ type CreditLedgerEntry struct {
 	// transaction as its -remaining ledger entry (ExpireGrantAtomic,
 	// ADR-071). So a backdated apply can never drain a retired grant again.
 	//
-	// A return row (a void or a credit note handing back drawn credit,
-	// ADR-132) is written with consumed_cents set to the part it restored to
+	// A return row (a void handing back drawn credit, ADR-132; a credit note
+	// wrote them too before cut 8, 2026-12-07) is written with consumed_cents set to the part it restored to
 	// the blocks the invoice drew from. That part is spendable on those
 	// blocks, not on the return row. Its metadata names them
 	// (restored_blocks).
@@ -100,8 +100,8 @@ const (
 	GrantKindPromotional GrantKind = "promotional"
 )
 
-// CreditReturn is what one hand-back of an invoice's drawn credit did
-// (ADR-132): a void, or a credit note on the invoice. The whole amount is one
+// CreditReturn is what a void's hand-back of an invoice's drawn credit did
+// (ADR-132). The whole amount is one
 // grant row on the ledger. The part the invoice drew from credit blocks goes
 // back to those blocks, with their expiry and kind. The rest stays on the row
 // as new credit with no expiry.
@@ -115,8 +115,8 @@ type CreditReturn struct {
 	// because its block was already past its expiry.
 	ExpiredOnReturnCents int64
 	// UnattributedCents is the part handed back as new credit with no expiry.
-	// It is credit drawn before drains recorded their blocks (2026-07-05),
-	// and, on a paid invoice, the part the customer paid in cash.
+	// It is credit the invoice drew before drains recorded their blocks
+	// (2026-07-05).
 	UnattributedCents int64
 }
 

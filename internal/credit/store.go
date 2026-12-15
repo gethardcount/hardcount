@@ -65,8 +65,8 @@ type Store interface {
 	CountEntries(ctx context.Context, filter ListFilter) (int, error)
 	// InvoiceCreditsTx adds up the invoice's credit rows per currency, on
 	// the caller's transaction, with no LIMIT: what the invoice drew from
-	// the balance (its usage rows) and what issued credit notes already
-	// handed back for it (grants on the invoice with a credit-note source,
+	// the balance (its usage rows) and what credit notes handed back for it
+	// before cut 8, 2026-12-07 (grants on the invoice with a credit-note source,
 	// each at its whole amount, including what it restored to other
 	// blocks). The void reversal reads it under the void's invoice lock and
 	// hands back the difference.
@@ -75,7 +75,8 @@ type Store interface {
 	// (ADR-132): the part the invoice drew from credit blocks goes back to
 	// those blocks, last drawn first, keeping their expiry and kind; a share
 	// whose grant is past expiry expires at once, by the expiry sweep's
-	// rule. The whole amount is one grant row for the entry's source.
+	// rule. The whole amount is one grant row with the voided invoice as its
+	// source.
 	ReturnCreditTx(ctx context.Context, tx *sql.Tx, tenantID string, in ReturnEntry) (domain.CreditLedgerEntry, domain.CreditReturn, error)
 
 	// ExpireGrantAtomic retires one expired grant — flips its
