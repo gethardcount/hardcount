@@ -234,3 +234,92 @@ func TestRenderPDF_TotalsDoNotOverlap(t *testing.T) {
 		})
 	}
 }
+
+// TestRenderPDF_MemoAndExemptReasonWrap: a memo and a tax-exempt reason
+// longer than a line wrap to the page width, and no text ends past the
+// right margin; each printed on one line and ran past it. A newline in
+// either starts a new line, as in the invoice footer. Of a "\r\n", the
+// "\r" stays at the end of its line, where it prints blank.
+func TestRenderPDF_MemoAndExemptReasonWrap(t *testing.T) {
+	const memo = "Paid by bank transfer to the account on file, quoting reference HC-202604-0042 on the payment."
+	const reason = "Registered charity 1180042, exempt under section 501(c)(3); certificate on file since 2024."
+	cases := []struct{ name, sep string }{{"one paragraph", " "}, {"newline", "\n"}, {"CRLF", "\r\n"}}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			inv, items := longInvoice(3, domain.InvoiceFinalized)
+			inv.Memo = memo + c.sep + memo
+			inv.TaxExemptReason = reason + c.sep + reason
+			out, err := RenderPDF(context.Background(), inv, items, BillToInfo{Name: "Acme Corp"}, nil, CompanyInfo{Name: "Seller Ltd"})
+			if err != nil {
+				t.Fatalf("render: %v", err)
+			}
+			// The right margin, where the amounts end. Not p.Width - Margin:
+			// the file's page box rounds A4's 595.28pt width to 595.
+			const rightMargin = 595.28 - pdfdoc.Margin
+			pages := pdftest.Read(t, out)
+			for pi, p := range pages {
+				for _, r := range p.Runs {
+					if end := r.X + r.W; end > rightMargin+0.01 {
+						t.Errorf("page %d: %q ends at %.1f, past the right margin at %.2f", pi+1, r.Text, end, rightMargin)
+					}
+				}
+			}
+			for _, m := range pdftest.Overlapping(pages, textGap, isWatermark) {
+				t.Error(m)
+			}
+			// The reason (in the tax legend) prints above the memo (in the
+			// footer). Each part between newlines starts its own line at
+			// the margin.
+			texts := append(strings.Split("Tax-exempt: "+inv.TaxExemptReason, "\n"), strings.Split(inv.Memo, "\n")...)
+			pdftest.FindWrapped(t, pages, pdfdoc.Margin, texts, func(pdftest.Run) bool { return false })
+		})
+	}
+}
+
+// TestRenderPDF_MemoAndExemptReasonTallerThanPage: a memo and a reason of
+// 80 lines each break across pages between their lines. Every line prints
+// once, in order, in its own size (a page break draws "(continued)" at
+// 8pt), and nothing is drawn past the bottom or over the page number.
+func TestRenderPDF_MemoAndExemptReasonTallerThanPage(t *testing.T) {
+	var memo, reason []string
+	for i := 1; i <= 80; i++ {
+		memo = append(memo, fmt.Sprintf("Memo line %02d", i))
+		reason = append(reason, fmt.Sprintf("Reason line %02d", i))
+	}
+	inv, items := longInvoice(3, domain.InvoiceFinalized)
+	inv.Memo = strings.Join(memo, "\n")
+	inv.TaxExemptReason = strings.Join(reason, "\n")
+	out, err := RenderPDF(context.Background(), inv, items, BillToInfo{Name: "Acme Corp"}, nil, CompanyInfo{Name: "Seller Ltd"})
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	pages := pdftest.Read(t, out)
+	for _, m := range pdftest.Misplaced(pages, edgeGap, bodyFloor, isPageNumber) {
+		t.Error(m)
+	}
+	for _, m := range pdftest.Overlapping(pages, textGap, isWatermark) {
+		t.Error(m)
+	}
+	var got []string
+	for _, p := range pages {
+		for _, r := range p.Runs {
+			size := 0.0
+			switch {
+			case strings.Contains(r.Text, "Reason line"):
+				size = 8
+			case strings.HasPrefix(r.Text, "Memo line"):
+				size = 9
+			default:
+				continue
+			}
+			got = append(got, r.Text)
+			if r.Size != size {
+				t.Errorf("%q drawn at %gpt, want %gpt", r.Text, r.Size, size)
+			}
+		}
+	}
+	want := append([]string{"Tax-exempt: " + reason[0]}, reason[1:]...)
+	if g, w := strings.Join(got, "|"), strings.Join(append(want, memo...), "|"); g != w {
+		t.Errorf("printed %q, want every line once, in order: %q", g, w)
+	}
+}
