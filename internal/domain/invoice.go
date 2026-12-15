@@ -158,7 +158,8 @@ func (i Invoice) UnpaidTopup() bool {
 // VoidedBeforeIssue reports whether a voided invoice was voided as a draft:
 // it has no BillToSnapshot, which only issuing writes. Its IssuedAt and DueAt,
 // if it has them, are a draft's: an operator's draft gets both when it is
-// made, a top-up none. The PDF shows neither.
+// made, a top-up none. The PDF prints "Never issued" in place of both, and
+// Activity shows no "finalized" row.
 // An invoice issued before migration 0177 and voided later has no
 // BillToSnapshot either, and reads the same.
 func (i Invoice) VoidedBeforeIssue() bool {
@@ -285,12 +286,12 @@ const (
 	ProviderPICanceled              = "canceled"
 )
 
-// InvoiceTaxStatus tracks whether an invoice's tax waits on a calculation.
-// The normal case is ok: nothing waits. A draft starts ok before finalize
-// calculates its tax, and stays ok when the calculation succeeds, including
-// the zero-tax outcomes of none, manual, exempt and reverse-charge. Pending means the
-// calculation failed; tax_error_code says why. Finalize calculates it again
-// and is refused while it still fails.
+// InvoiceTaxStatus says whether an invoice's tax calculation failed and must
+// run again. ok is the normal case: a draft starts ok, and stays ok when
+// finalize's calculation succeeds, whatever the provider (none, manual or
+// stripe_tax), a $0 exempt or reverse-charge result included. pending means
+// the calculation failed; tax_error_code says why. Finalize calculates it
+// again and is refused while it still fails.
 //
 // Sending a wrong tax amount creates audit and compliance exposure, so the
 // invoice stays a draft and never silently falls back to an incorrect rate.

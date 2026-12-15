@@ -336,7 +336,7 @@ func (s *Service) SetTaxReverser(tr TaxReverser) {
 }
 
 // SetCreditNoteTotaler wires the credit-note totals that the tax reversal of
-// a void or an uncollectible invoice subtracts. Unset, the reversal uses
+// a voided invoice subtracts. Unset, the reversal uses
 // amount paid plus amount due, which reverses too little when customer credit
 // was applied; wire.go always sets it.
 func (s *Service) SetCreditNoteTotaler(c CreditNoteTotaler) {
@@ -783,10 +783,10 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 		periodEnd = now
 	}
 
-	// A draft carries an issue and a due date from the moment it is made, and
-	// Finalize sets both again at issue (OperatorFinalize). So issued_at does
-	// not tell a draft from an issued invoice; bill_to_snapshot does
-	// (VoidedBeforeIssue). A top-up gets neither date until it is paid.
+	// An operator's draft gets an issue and a due date now; Finalize replaces
+	// both at issue (OperatorFinalize). So on a voided invoice issued_at does
+	// not say it was ever issued: bill_to_snapshot does (VoidedBeforeIssue).
+	// A top-up (createTopup) gets no due date, and issued_at only when paid.
 	issuedAt := now
 	// Net N runs on the tenant's civil calendar, so the due date stays the
 	// same wall-clock time across a DST change.
@@ -991,13 +991,14 @@ func (s *Service) ApplyCreditBalance(ctx context.Context, tenantID, id string) (
 
 // SettleZeroDue marks a finalized invoice with nothing left to pay as PAID —
 // the ADR-066 terminal for zero-due invoices (Stripe parity: zero-amount
-// invoices auto-mark paid with no payment attempt). Called by the operator's
-// Collect when credit leaves nothing due (Handler.collectFromCredit), inside
-// its charge claim; the engine's collector has its own (Engine.settleZeroDue). Defensive re-read: only a FINALIZED,
-// still-pending, zero-due invoice settles — the store's MarkPaid guard
-// additionally rejects drafts and non-ok tax (the DEMO-000906 class), so a
-// racing tax-pending draft can never jump to paid through here. paid_at is
-// the instant bound on ctx.
+// invoices auto-mark paid with no payment attempt).
+//
+// The operator's Collect calls it inside its charge claim when credit leaves
+// nothing due (Handler.collectFromCredit). The engine's collector has its
+// own, Engine.settleZeroDue. It re-reads the invoice and settles only a
+// finalized, zero-due invoice whose payment is pending or failed; MarkPaid
+// also refuses a draft and tax that is not ok. paid_at is the instant bound
+// on ctx.
 func (s *Service) SettleZeroDue(ctx context.Context, tenantID, id string) (domain.Invoice, error) {
 	inv, err := s.store.Get(ctx, tenantID, id)
 	if err != nil {
@@ -1464,8 +1465,8 @@ func (s *Service) List(ctx context.Context, filter ListFilter) ([]domain.Invoice
 
 // Finalize issues a draft (POST /v1/invoices/{id}/finalize): an operator's
 // draft, dated now, or a usage draft left from a release before v0.13.0,
-// which keeps its dates. An unpaid top-up is a draft too, but only its
-// payment issues it.
+// which keeps its dates. It refuses an unpaid top-up, which is a draft too:
+// only its payment issues it.
 func (s *Service) Finalize(ctx context.Context, tenantID, id string) (domain.Invoice, error) {
 	inv, err := s.store.Get(ctx, tenantID, id)
 	if err != nil {

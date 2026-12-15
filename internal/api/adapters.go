@@ -199,7 +199,7 @@ func (a *paymentReadinessAdapter) ResolveForCharge(ctx context.Context, tenantID
 
 // invoiceWriterAdapter adapts invoice.PostgresStore to billing.InvoiceWriter.
 // The embedded store supplies every method whose name already matches the
-// engine's. The two below exist only because the engine names them
+// engine's. The methods below exist only because the engine names them
 // differently.
 type invoiceWriterAdapter struct {
 	*invoice.PostgresStore

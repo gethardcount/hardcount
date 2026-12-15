@@ -1051,9 +1051,8 @@ func (s *PostgresStore) MarkPaidCardSettlementTransition(ctx context.Context, te
 type settleKind int
 
 const (
-	// settleOther: nothing is left due, because credit covered it or none
-	// was owed (MarkPaid, settleZeroDueTx). No PaymentIntent; invoice.paid
-	// only.
+	// settleOther: nothing is left due, so no money moves (MarkPaid,
+	// settleZeroDueTx). No PaymentIntent; invoice.paid only.
 	settleOther settleKind = iota
 	// settleCard: SettleSucceeded. Adds payment.succeeded in the same tx.
 	settleCard
@@ -1141,13 +1140,14 @@ func (s *PostgresStore) markPaidReportingTransition(ctx context.Context, tenantI
 		// Already paid: re-marking is a legitimate idempotent event. The
 		// payment_intent.succeeded webhook and the ambiguous-charge reconciler
 		// can resolve the SAME charge under different Stripe event ids (the
-		// reconciler never goes through event-id dedup), so the card settle
-		// runs more than once on the unknown-charge recovery path. Return the
+		// reconciler never goes through event-id dedup), so
+		// MarkPaidCardSettlementTransition runs more than once on the
+		// unknown-charge recovery path. Return the
 		// existing row UNCHANGED rather than re-running the money UPDATE.
 		//
 		// The money UPDATE is NOT idempotent: `amount_paid_cents =
 		// amount_due_cents` reads the row's CURRENT amount_due_cents, which the
-		// first MarkPaid already zeroed — so a second call set
+		// first settle already zeroed — so a second call set
 		// amount_paid_cents = 0, corrupting the recorded paid amount and
 		// blocking card refunds (refunds size against amount_paid_cents).
 		// (audit: velox-ops MarkPaid finding)
@@ -1456,7 +1456,8 @@ func (s *PostgresStore) markPaidLockedTx(ctx context.Context, tx *sql.Tx, tenant
 }
 
 // SetPaymentCard stamps the card brand + last4 used to settle an
-// invoice. SettleSucceeded calls it after the card settle commits.
+// invoice. SettleSucceeded calls it after MarkPaidCardSettlementTransition
+// commits.
 // Best-effort: card resolution failure leaves the columns empty, which
 // renders no sub-line in the timeline.
 // Migration 0077 / ADR-020.
@@ -1550,8 +1551,7 @@ func (s *PostgresStore) settleZeroDueTx(ctx context.Context, tx *sql.Tx, tenantI
 
 // SettleZeroDue is settleZeroDueTx in a transaction of its own, which locks
 // the invoice row first. The operator's Collect calls it, through
-// Service.SettleZeroDueWithoutClaim, on an invoice an earlier credit apply
-// left open with nothing due.
+// Service.SettleZeroDueWithoutClaim, on an open invoice with nothing due.
 func (s *PostgresStore) SettleZeroDue(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -2072,15 +2072,16 @@ func (s *PostgresStore) UpdateTaxAtomic(
 // transaction, unaudited. Only tests call it: Service.Create inserts through
 // CreateNumberedAudited, and billing through CreateWithLineItemsTx. The
 // unique index on (tenant_id, subscription_id, billing_period_start,
-// billing_period_end) refuses a second usage invoice for one period; it
-// leaves out manual, subscription_update and voided invoices.
+// billing_period_end), idx_invoices_billing_period_dedup, refuses a second
+// invoice for one subscription period, except manual, subscription_update
+// and voided ones.
 func (s *PostgresStore) CreateWithLineItems(ctx context.Context, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error) {
 	return s.CreateWithLineItemsAudited(ctx, tenantID, inv, items, nil)
 }
 
 // CreateWithLineItemsAudited is CreateNumberedAudited with no numbering step:
 // inv already carries its invoice number. nil emit means an unaudited write.
-// Only tests call it.
+// Only tests call it, directly or through CreateWithLineItems.
 func (s *PostgresStore) CreateWithLineItemsAudited(
 	ctx context.Context, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem,
 	emit func(tx *sql.Tx, out domain.Invoice) error,
@@ -2317,9 +2318,10 @@ func (s *PostgresStore) createWithLineItemsInTx(ctx context.Context, tx *sql.Tx,
 }
 
 // collectionQueuedAtFinalize is the auto_charge_pending value of an invoice
-// inserted finalized and owed (createWithLineItemsInTx). PostgresStore.Finalize
-// writes the same rule in its UPDATE. Recording the intent
-// there, not after the commit, is what makes collection crash-safe: an invoice
+// inserted finalized with its payment pending (createWithLineItemsInTx).
+// PostgresStore.Finalize's UPDATE sets the flag by the same rule, and keeps
+// one already set. Setting the flag in the write that finalizes the invoice,
+// not after the commit, is what makes collection crash-safe: an invoice
 // can't be finalized and unpaid without the auto-charge sweep seeing it. Before
 // this, every finalize path committed with the flag off and set it only when
 // its inline charge failed, so a crash between the commit and the charge left

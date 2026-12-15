@@ -1516,8 +1516,8 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 	}
 	addLifecycle("created", "invoice.created", inv.CreatedAt, rankInvoiceCreated,
 		createdLine(inv, lifecycleActor("invoice.created"), sub))
-	// A draft has IssuedAt from creation; one voided before issue was never
-	// finalized.
+	// An operator's draft has IssuedAt from creation; one voided before issue
+	// was never finalized.
 	if inv.IssuedAt != nil && !inv.VoidedBeforeIssue() {
 		addLifecycle("finalized", "invoice.finalized", *inv.IssuedAt, rankInvoiceFinalized,
 			finalizedLine(inv, lifecycleActor("invoice.finalized")))

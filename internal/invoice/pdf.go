@@ -307,12 +307,15 @@ func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.Invoi
 	dark := [3]uint8{30, 30, 30}
 	amountDue := pdfdoc.Style{Bold: true, Size: 12, H: 20, Label: dark, Value: dark}
 
-	// Credit notes split by when they apply. A CN is "post-payment" if any
-	// of the three channels is populated — refund-to-PM, credit-balance,
-	// or out-of-band — and is listed under "Refunds and credits". The rest
-	// are pre-payment, listed under Total. Neither list changes an amount
-	// printed above it. An out-of-band-only CN is post-payment: the
-	// operator already handled the refund outside Hardcount.
+	// Split the credit notes by when they apply. A note with a refund,
+	// credit-balance or out-of-band amount came after payment: it is listed
+	// under "Refunds and credits" once settled, unless the invoice is voided.
+	// The rest came before payment and are listed under Total. Since
+	// ADR-038's amendment (7 December 2026) every note records a refund or an
+	// out-of-band amount, so only older notes are listed there. The lists
+	// only show the notes: Total and Amount Due print the invoice's stored
+	// amounts. An out-of-band-only note counts as after payment: the operator
+	// refunded it outside Hardcount.
 	var prePaymentCNs, postPaymentCNs []CreditNoteInfo
 	for _, cn := range creditNotes {
 		if cn.RefundAmountCents > 0 || cn.CreditAmountCents > 0 || cn.OutOfBandAmountCents > 0 {
