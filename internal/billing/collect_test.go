@@ -285,9 +285,9 @@ func TestCollect_Credits(t *testing.T) {
 		}
 	})
 
-	// A settle that fails after the credit covered the invoice is not a
-	// failed apply: the run counts it.
-	t.Run("a usage invoice credit covers, the settle fails → the run counts the error", func(t *testing.T) {
+	// A failure after the credit apply, here the settle's, is not a failed
+	// apply: the run counts it, and the hold is released.
+	t.Run("a usage invoice credit covers, the settle fails → the run counts the error, released", func(t *testing.T) {
 		e, invoices, _, inv := usageCollectFixture()
 		e.paymentSetups = &fakePaymentSetups{ready: true, stripeCustomerID: "cus_stripe"}
 		blip := errors.New("outbox blip")
@@ -298,6 +298,9 @@ func TestCollect_Credits(t *testing.T) {
 		settled, errs := collectEach(e, ctx, []domain.Invoice{inv}, nil)
 		if settled != 0 || len(errs) != 1 || !errors.Is(errs[0], blip) || errors.Is(errs[0], domain.ErrLeftForNextRun) {
 			t.Fatalf("settled %d, errors %v; want 0 and the settle's error, not left for the next run", settled, errs)
+		}
+		if invoices.holdSet(inv.ID) {
+			t.Fatal("the hold is still set after a failed settle that sent no charge")
 		}
 	})
 
