@@ -4,7 +4,7 @@
 // the customer pays, so that confirm is the one place money or an email
 // moves.
 
-import { EMAIL_OFF_NOTE } from './actionOutcomes'
+import { EMAIL_OFF_NOTE } from './emailOffNotices'
 import { dollarsToWholeCents } from './priceInput'
 
 // creditValidityText is how long the credit lasts, in the words the

@@ -7,7 +7,6 @@ import assert from 'node:assert/strict'
 import {
   attachStripeRefundOutcome,
   collectOutcome,
-  emailActionState,
   emailStepAfterFinalize,
   isEmailNotConfigured,
   invoicePageOutcome,
@@ -170,11 +169,4 @@ test('Retry refund refused over an unrecorded refund made in Stripe is told apar
   assert.equal(isStripeRefundUnresolved({ code: 'stripe_refund_unresolved' }), true)
   assert.equal(isStripeRefundUnresolved({ code: 'invalid_state' }), false)
   assert.equal(isStripeRefundUnresolved(null), false)
-})
-
-
-test('an email action is shown unavailable, with the reason, while email is off', () => {
-  assert.deepEqual(emailActionState(false), { disabled: true, note: "Email isn't set up on this server." })
-  assert.deepEqual(emailActionState(true), { disabled: false })
-  assert.deepEqual(emailActionState(undefined), { disabled: false })
 })

@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { showApiError } from '@/lib/formErrors'
-import { emailActionState } from '@/lib/actionOutcomes'
+import { emailActionState } from '@/lib/emailOffNotices'
 import { authApi } from '@/lib/auth'
 
 import { Button } from '@/components/ui/button'
@@ -27,8 +27,9 @@ import {
 //     custom channels.
 //
 // The customer's email is pre-filled from the customer record.
-// When absent, Send Email is disabled with a tooltip hint; with no
-// email on the server, it is disabled with that note. Copy Link stays
+// When absent, Send Email is disabled with a tooltip hint. With email
+// not set up on the server, it and the note (which only the email
+// carries) are disabled, with EMAIL_OFF_NOTE below. Copy Link stays
 // usable.
 //
 // PCI: card capture happens browser → Stripe-hosted iframe →
@@ -130,6 +131,7 @@ export function SendSetupLinkDialog({ open, onOpenChange, customerId, customerEm
               placeholder="e.g. Your card on file expired last week — here's a link to update it."
               maxLength={2000}
               rows={3}
+              disabled={emailOff.disabled}
               className="w-full text-sm px-3 py-2 border border-input rounded-md bg-background resize-none"
             />
             <Button

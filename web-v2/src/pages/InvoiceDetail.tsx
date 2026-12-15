@@ -22,7 +22,8 @@ import { refundOutcome } from '@/lib/topupRefund'
 import { newRetryKeys } from '@/lib/retryKeys'
 import { pollIntervalForInvoice } from '@/lib/invoicePolling'
 import { amountInputError, dollarsToWholeCents, wholeUnits } from '@/lib/priceInput'
-import { collectOutcome, emailActionState, invoicePageOutcome } from '@/lib/actionOutcomes'
+import { collectOutcome, invoicePageOutcome } from '@/lib/actionOutcomes'
+import { emailActionState } from '@/lib/emailOffNotices'
 import { showOutcome } from '@/lib/outcomeToast'
 import { arrivalConfirm } from '@/lib/sellCredit'
 import { InvoiceAttention } from '@/components/InvoiceAttention'
@@ -924,6 +925,7 @@ export default function InvoiceDetailPage() {
           // send_reminder opens the email dialog to send the hosted-invoice
           // "pay" link, where the operator confirms the recipient.
           onSendReminder={() => setShowEmailModal(true)}
+          sendReminderOff={emailItem.note}
           // Reuses the page's existing void confirmation rather than voiding
           // straight from the notice: void is irreversible, and the dialog is
           // where the consequences are spelled out.

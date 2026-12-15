@@ -50,7 +50,7 @@ original text.
 
 ### Fixed
 
-- **With email not set up on the server, the dashboard no longer offers to email an invoice, a credit note or a card-setup link.** Save & send's confirmation says the invoice is not emailed, and its button is Finalize. Email invoice, a credit note's Send and the setup link's Send email are shown unavailable with the reason. Each promised an email and failed after it was tried.
+- **With email not set up on the server, the dashboard no longer offers to email an invoice, a credit note or a card-setup link.** Save & send reads Save & finalize and says the invoice is not emailed. Email invoice, Email payment link, a credit note's Send and the setup link's Send email are disabled, with the reason.
 - **When the tax provider is Stripe Tax and Stripe is not connected, a refused finalize and the invoice's notice also offer choosing another tax provider in Settings, which changes both live and test.** They named only connecting Stripe. **Settings → Tax** no longer says a draft whose tax failed waits until it resolves: it waits until you finalize it again. ([#2116](https://github.com/gethardcount/hardcount/pull/2116))
 - **The Put on a plan and Move to another plan dialogs say the plan bills usage from now,** not from the start of today. ([#2116](https://github.com/gethardcount/hardcount/pull/2116))
 - **A credit note refused because it names no refund now says what to do for an invoice paid outside Stripe, other than a top-up:** record the refund in your own books. ([#2116](https://github.com/gethardcount/hardcount/pull/2116))

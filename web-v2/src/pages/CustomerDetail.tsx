@@ -9,7 +9,7 @@ import { useNavigate, useParams, Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { authApi } from '@/lib/auth'
 import { useAuth } from '@/contexts/AuthContext'
-import { finalizeConfirmLines, sendConfirmWords } from '@/lib/invoiceNotice'
+import { sendConfirm } from '@/lib/invoiceNotice'
 import { dollarsToWholeCents, wholeUnits } from '@/lib/priceInput'
 import { useForm, Controller } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -1771,7 +1771,10 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
         // Without Stripe the finalize already emailed the customer the
         // invoice; sending again would email it twice.
         const step = emailStepAfterFinalize(invoice, recipient)
-        if (step === 'already_emailed') {
+        if (step === 'send' && recipient && whoami?.smtp_configured === false) {
+          // The confirmation said no email goes; the send would answer 409.
+          result = { kind: 'email_not_configured' }
+        } else if (step === 'already_emailed') {
           result = { kind: 'sent' }
         } else if (step === 'send' && recipient) {
           try {
@@ -1812,7 +1815,7 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
   })
 
   const isBusy = submitting !== null
-  const sendWords = sendConfirmWords({ email: customer.email, canSendEmail: whoami?.smtp_configured })
+  const send = sendConfirm({ email: customer.email, canSendEmail: whoami?.smtp_configured, stripeConnected, hasCard })
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !isBusy) onClose() }}>
@@ -2093,7 +2096,7 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
           <Button type="button" onClick={askToSend} disabled={isBusy || paymentTermDays === undefined}>
             {submitting === 'send'
               ? <><Loader2 size={14} className="animate-spin mr-2" />Finalizing...</>
-              : 'Save & send'}
+              : send.button}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -2101,25 +2104,18 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
       <AlertDialog open={confirmSend} onOpenChange={(open) => { if (!open && !isBusy) setConfirmSend(false) }}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{sendWords.title}</AlertDialogTitle>
+            <AlertDialogTitle>{send.title}</AlertDialogTitle>
             <AlertDialogDescription>
               {formatCents(subtotalCents, currency)} before tax to {customer.display_name}.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <div className="space-y-2 text-sm text-muted-foreground">
-            {finalizeConfirmLines({
-              stripeConnected,
-              hasCard,
-              hasEmail: !!customer.email,
-              canSendEmail: whoami?.smtp_configured,
-              taxAtFinalize: true,
-            }).map(line => <p key={line}>{line}</p>)}
-            <p>{sendWords.emailLine}</p>
+            {send.lines.map(line => <p key={line}>{line}</p>)}
           </div>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={isBusy}>Back</AlertDialogCancel>
             <AlertDialogAction onClick={() => submit('send')} disabled={isBusy}>
-              {submitting === 'send' ? <><Loader2 size={14} className="animate-spin mr-1.5" />Finalizing…</> : sendWords.action}
+              {submitting === 'send' ? <><Loader2 size={14} className="animate-spin mr-1.5" />Finalizing…</> : send.action}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

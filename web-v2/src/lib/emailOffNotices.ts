@@ -1,7 +1,7 @@
-// The two places where the dashboard depends on the server being able to send
-// email links: Settings → Team invites and Forgot password. Each has two
-// versions, email set up or not; both versions live here so a test covers
-// each one.
+// The places where the dashboard depends on the server being able to send
+// email: Settings → Team invites, Forgot password, and the actions that email
+// a customer. Each has two versions, email set up or not; both versions live
+// here so a test covers each one.
 //
 // Dependency-free so the unit tests can load it.
 
@@ -59,4 +59,15 @@ export function resetSentNotice(emailDelivery: string | undefined, email: string
     body: `If an account exists for ${email}, a reset link is on its way. It works for 1 hour, and we send at most 3 an hour.`,
     operatorDetails: false,
   }
+}
+
+// The note under an email action that is disabled because the server has no
+// SMTP.
+export const EMAIL_OFF_NOTE = "Email isn't set up on this server."
+
+// Disable an email action, with EMAIL_OFF_NOTE, while the server has no SMTP
+// (whoami.smtp_configured); the send would answer 409 email_not_configured.
+// Unknown (whoami loading) counts as available.
+export function emailActionState(canSendEmail: boolean | undefined): { disabled: boolean; note?: string } {
+  return canSendEmail === false ? { disabled: true, note: EMAIL_OFF_NOTE } : { disabled: false }
 }

@@ -195,8 +195,9 @@ test('a one-off invoice: save a draft from the customer page, add a line, finali
   await expect((await invoiceActions(page)).getByRole('menuitem', { name: 'Email invoice' })).toBeVisible()
   await page.keyboard.press('Escape')
 
-  // Save & send: the invoice is finalized either way. Without SMTP (the CI
-  // server has none) the toast says the email was not sent, never "sent".
+  // Save & send: the invoice is finalized either way. Without SMTP (CI runs
+  // Mailpit, a local run may have none) the button, its confirmation and the
+  // toast say no email goes, never "sent".
   const email = await api<{ smtp_configured: boolean }>('GET', '/settings/email')
   await page.goto(`/customers/${customer.id}`)
   await page.getByRole('button', { name: 'New invoice' }).click()
@@ -204,12 +205,18 @@ test('a one-off invoice: save a draft from the customer page, add a line, finali
   await composer.getByLabel('Line 1 unit price in USD').fill('99')
   // Finalizing collects payment at once, so Save & send asks first, with the
   // amount, and creates nothing until the answer.
-  await composer.getByRole('button', { name: 'Save & send' }).click()
-  const sendConfirm = page.getByRole('alertdialog', { name: 'Finalize and send this invoice?' })
+  await composer.getByRole('button', { name: email.smtp_configured ? 'Save & send' : 'Save & finalize' }).click()
+  const sendConfirm = page.getByRole('alertdialog', {
+    name: email.smtp_configured ? 'Finalize and send this invoice?' : 'Finalize this invoice without emailing it?',
+  })
   await expect(sendConfirm).toContainText(`$99.00 before tax to ${customer.display_name}.`)
-  await expect(sendConfirm).toContainText(`Then the invoice is emailed to ${customer.email}.`)
+  if (email.smtp_configured) {
+    await expect(sendConfirm).toContainText(`Then the invoice is emailed to ${customer.email}.`)
+  } else {
+    await expect(sendConfirm).not.toContainText('Then the invoice is emailed')
+  }
   expect(await invoicesFor(customer.id)).toHaveLength(1)
-  await sendConfirm.getByRole('button', { name: 'Finalize and send' }).click()
+  await sendConfirm.getByRole('button', { name: email.smtp_configured ? 'Finalize and send' : 'Finalize', exact: true }).click()
   await expect(composer).toBeHidden()
   const outcome = page.getByText(email.smtp_configured ? /^Invoice \S+ sent$/ : /^Invoice \S+ finalized, email not sent$/)
   await expect(outcome).toBeVisible()
@@ -581,6 +588,8 @@ test('Collect payment asks first, naming the amount and the card, and is not off
 // (B-06). It used to swap the whole page for an error screen. An open
 // invoice polls every 10 seconds, so the failed poll arrives on its own.
 test('a failed refresh keeps the invoice page and an open dialog, and Retry recovers', async ({ page }) => {
+  const email = await api<{ smtp_configured: boolean }>('GET', '/settings/email')
+  test.skip(!email.smtp_configured, 'Email invoice is disabled while the server has no email')
   const { invoice } = await billedCustomer()
   await page.goto(`/invoices/${invoice.id}`)
   await expect(page.getByRole('heading', { level: 1, name: invoice.invoice_number, exact: true })).toBeVisible()

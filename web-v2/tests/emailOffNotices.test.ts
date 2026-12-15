@@ -3,7 +3,7 @@
 // show a warning.
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
-import { inviteFormState, resetSentNotice } from '../src/lib/emailOffNotices.ts'
+import { emailActionState, inviteFormState, resetSentNotice } from '../src/lib/emailOffNotices.ts'
 
 test('invites off: form disabled, amber notice, no promise of an email', () => {
   const s = inviteFormState(false)
@@ -44,4 +44,10 @@ test('reset with email on: conditional, names the address, the 1-hour life and t
 
 test('reset with an older server that sends no email_delivery reads as sent', () => {
   assert.equal(resetSentNotice(undefined, 'x@y.z').title, 'Check your email')
+})
+
+test('an email action is disabled, with the reason, while email is off', () => {
+  assert.deepEqual(emailActionState(false), { disabled: true, note: "Email isn't set up on this server." })
+  assert.deepEqual(emailActionState(true), { disabled: false })
+  assert.deepEqual(emailActionState(undefined), { disabled: false })
 })

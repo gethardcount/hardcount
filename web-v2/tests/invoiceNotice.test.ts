@@ -9,7 +9,7 @@ import {
   messageLines,
   pickInvoiceNotice,
   stripePaymentUrl,
-  sendConfirmWords,
+  sendConfirm,
   writtenOffPlanLine,
 } from '../src/lib/invoiceNotice.ts'
 
@@ -172,14 +172,22 @@ test('the due-by line is left out where the message names the date', () => {
   assert.equal(dueByShown({ reason: 'awaiting_payment' }), false)
 })
 
-test('Save & send promises an email only when one can be sent', () => {
-  assert.deepEqual(sendConfirmWords({ email: 'ap@globex.test', canSendEmail: true }), {
-    title: 'Finalize and send this invoice?', action: 'Finalize and send', emailLine: 'Then the invoice is emailed to ap@globex.test.',
-  })
-  assert.deepEqual(sendConfirmWords({ email: 'ap@globex.test', canSendEmail: false }), {
-    title: 'Finalize this invoice?', action: 'Finalize', emailLine: "Email isn't set up on this server, so the invoice is not emailed.",
-  })
-  assert.deepEqual(sendConfirmWords({ email: '', canSendEmail: true }), {
-    title: 'Finalize this invoice?', action: 'Finalize', emailLine: 'The customer has no email address, so the invoice is not emailed.',
-  })
+test('Save & send promises an email only when one can be sent, and says why not once', () => {
+  const card = { stripeConnected: true, hasCard: true }
+  const sends = sendConfirm({ email: 'ap@globex.test', canSendEmail: true, ...card })
+  assert.deepEqual([sends.button, sends.title, sends.action], ['Save & send', 'Finalize and send this invoice?', 'Finalize and send'])
+  assert.equal(sends.lines.at(-1), 'Then the invoice is emailed to ap@globex.test.')
+
+  const off = sendConfirm({ email: 'ap@globex.test', canSendEmail: false, ...card })
+  assert.deepEqual([off.button, off.title, off.action], ['Save & finalize', 'Finalize this invoice without emailing it?', 'Finalize'])
+  assert.equal(off.lines.at(-1), "Email isn't set up on this server, so the invoice is not emailed.")
+
+  const noAddress = sendConfirm({ email: '', canSendEmail: true, ...card })
+  assert.equal(noAddress.button, 'Save & finalize')
+  assert.equal(noAddress.lines.at(-1), 'The customer has no email address, so the invoice is not emailed.')
+
+  // A card-less customer with Stripe connected: the collect line already says
+  // the server can't send email.
+  const noCard = sendConfirm({ email: 'ap@globex.test', canSendEmail: false, stripeConnected: true, hasCard: false })
+  assert.equal(noCard.lines.filter(l => /send email|Email isn't set up/.test(l)).length, 1)
 })
