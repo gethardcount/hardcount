@@ -129,73 +129,6 @@ func TestPlanRestore_RefusesCorruptAttribution(t *testing.T) {
 	}
 }
 
-// paidDrawnShare splits a paid-invoice note pro rata to how the invoice was
-// paid, cumulatively, so rounding never gives back more drawn credit than the
-// notes' share of it.
-//
-// Mutation-verify: compute each note's share on its own (amount×drawn/total)
-// → "three one-cent notes" red (3 instead of 2).
-func TestPaidDrawnShare(t *testing.T) {
-	cases := []struct {
-		name                          string
-		earlier, amount, drawn, total int64
-		want                          int64
-	}{
-		{"scenario A: 6000 of 10000, 4000 drawn", 0, 6000, 4000, 10000, 2400},
-		{"nothing drawn", 0, 5000, 0, 10000, 0},
-		{"all drawn", 0, 5000, 10000, 10000, 5000},
-		{"second note continues the first", 6000, 4000, 4000, 10000, 1600},
-		{"drawn above the total is capped at the note", 0, 100, 500, 200, 100},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := paidDrawnShare(tc.earlier, tc.amount, tc.drawn, tc.total)
-			if err != nil || got != tc.want {
-				t.Errorf("paidDrawnShare = %d, %v; want %d", got, err, tc.want)
-			}
-		})
-	}
-	t.Run("three one-cent notes telescope", func(t *testing.T) {
-		var sum, earlier int64
-		for i := 0; i < 3; i++ {
-			got, err := paidDrawnShare(earlier, 1, 2, 3)
-			if err != nil {
-				t.Fatal(err)
-			}
-			sum += got
-			earlier++
-		}
-		if sum != 2 {
-			t.Errorf("three one-cent notes on 2 drawn of 3: shares sum to %d, want 2 (floor(3×2/3))", sum)
-		}
-	})
-	if _, err := paidDrawnShare(0, 100, 50, 0); err == nil {
-		t.Error("total 0: no error")
-	}
-}
-
-// spendableAt is the paid branch's test: a share goes back to its block only
-// while the block is not past expiry (the boundary is live).
-func TestSpendableAt(t *testing.T) {
-	at := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
-	past, future := at.Add(-time.Second), at.Add(time.Second)
-	for _, tc := range []struct {
-		name string
-		b    blockState
-		want bool
-	}{
-		{"no expiry", blockState{}, true},
-		{"not yet expired", blockState{ExpiresAt: &future}, true},
-		{"at the boundary", blockState{ExpiresAt: &at}, true},
-		{"past expiry", blockState{ExpiresAt: &past}, false},
-		{"past expiry but held: still not spendable now", blockState{ExpiresAt: &past, Held: true}, false},
-	} {
-		if got := spendableAt(tc.b, at); got != tc.want {
-			t.Errorf("%s: spendableAt = %v, want %v", tc.name, got, tc.want)
-		}
-	}
-}
-
 // classifyRestore applies the expiry sweep's rule: expired when
 // expires_at < at (the boundary instant is live), not while an owed draw holds
 // the grant, and retirement wins once the sweep wrote the grant off.
@@ -231,9 +164,8 @@ func TestClassifyRestore_FollowsTheSweepRule(t *testing.T) {
 	}
 }
 
-// The void reversal asks the store to return what is still applied (drawn
-// minus what credit notes already returned), for its own source, with every
-// cent drawn credit.
+// The void reversal asks the store to return what is still applied: drawn,
+// minus what an earlier release's credit notes returned.
 func TestReverseForInvoiceTx_ReturnsWhatIsStillApplied(t *testing.T) {
 	store := newMemStore()
 	svc := NewService(store)
@@ -257,8 +189,8 @@ func TestReverseForInvoiceTx_ReturnsWhatIsStillApplied(t *testing.T) {
 		t.Fatalf("returns = %d, want 1", len(store.returns))
 	}
 	got := store.returns[0]
-	if got.AmountCents != 7000 || got.Currency != "EUR" || got.SourceInvoiceReversalID != "inv_1" || got.SourceCreditNoteID != "" ||
-		got.PaidInvoice || got.InvoiceID != "inv_1" || got.CustomerID != "cus_1" || got.At.IsZero() {
+	if got.AmountCents != 7000 || got.Currency != "EUR" || got.SourceInvoiceReversalID != "inv_1" ||
+		got.InvoiceID != "inv_1" || got.CustomerID != "cus_1" || got.At.IsZero() {
 		t.Errorf("return entry = %+v", got)
 	}
 	if got.Description != "Reversed — invoice INV-1 voided" {

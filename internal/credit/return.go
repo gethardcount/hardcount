@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"math/big"
 	"strings"
 	"time"
 
@@ -16,39 +15,30 @@ import (
 )
 
 // A credit return hands back credit an invoice drew from the customer's
-// balance (ADR-132): a void (ReverseForInvoiceTx). A credit note on the
-// invoice wrote one too, until credit notes stopped adding to the balance;
-// the credit-note source and the paid-invoice share below are for that kind,
-// which no caller writes now. The part the invoice drew from credit
-// blocks goes back to those blocks, so it keeps their expiry and their kind.
-// The whole amount is still one grant row on the ledger, with the source id
-// the dedup indexes key on; that row is written with consumed_cents = the
-// restored part, so it adds the amount to the balance but only the
-// unattributed rest to drainable capacity.
+// balance (ADR-132). Only a void writes one (ReverseForInvoiceTx). The part
+// the invoice drew from credit blocks goes back to those blocks, so it keeps
+// their expiry and kind. The whole amount is one grant row with the voided
+// invoice as its source. Its consumed_cents is the restored part, so the row
+// adds the whole amount to the balance but only the unattributed rest to
+// drainable capacity.
+//
+// Until cut 8 (2026-12-07) a credit note on the invoice wrote returns too.
+// Those rows stay, and a void counts them: what they returned
+// (InvoiceCreditsTx) and the blocks they restored (invoiceRestoredTx).
 
 // ReturnEntry is one hand-back of an invoice's drawn credit.
 type ReturnEntry struct {
-	CustomerID  string
-	InvoiceID   string
-	Currency    string
+	CustomerID string
+	InvoiceID  string
+	Currency   string
+	// AmountCents is credit the invoice drew. The return refuses more than
+	// its blocks and its usage rows from before 2026-07-05 can take back.
 	AmountCents int64
 	Description string
-	// Exactly one source: the voided invoice, or the credit note.
+	// SourceInvoiceReversalID is the voided invoice's id, the same as
+	// InvoiceID. The return row stores it as its source;
+	// idx_credit_ledger_reversal_dedup allows one such row per invoice.
 	SourceInvoiceReversalID string
-	SourceCreditNoteID      string
-	// PaidInvoice is set when the amount is a credit note's credit channel on
-	// a paid invoice. Then the customer's balance rises by exactly the amount:
-	// a credit note never gives less than it says. The note is split pro rata
-	// to how the invoice was paid (paidDrawnShare); the drawn share goes back
-	// to the blocks it came from where it stays spendable, and everything
-	// else, including a share whose block is past expiry, is new credit with
-	// no expiry. When unset (a
-	// void, or a credit note on an unpaid invoice) every cent of the amount
-	// is drawn credit.
-	PaidInvoice bool
-	// InvoiceTotalCents is the paid invoice's total, the base of the pro-rata
-	// split. Required when PaidInvoice is set.
-	InvoiceTotalCents int64
 	// At is the return's instant; zero means clock.Now(ctx). The return is
 	// dated at it, or just after the customer's latest entry when that is
 	// later, and that date decides which source grants are past their expiry.
@@ -157,37 +147,6 @@ func planRestore(draws []usageDraw, restored map[string]int64, amount int64) (re
 	return plan, nil
 }
 
-// paidDrawnShare is the part of a credit note on a paid invoice that stands
-// for credit the invoice drew, rather than cash the customer paid: the note
-// split pro rata to how the invoice was paid, drawn / total of it.
-//
-// It is cumulative over the invoice's earlier paid-branch notes (`earlier`
-// is the sum of their amounts): this note's share is
-// floor((earlier+amount)×drawn/total) − floor(earlier×drawn/total). The
-// rounding therefore telescopes, and the notes' shares together never pass
-// the drawn credit's share of what was credited. The result is within
-// [0, amount].
-func paidDrawnShare(earlier, amount, drawn, total int64) (int64, error) {
-	switch {
-	case total <= 0:
-		return 0, fmt.Errorf("invoice total %d is not positive", total)
-	case earlier < 0 || amount <= 0 || drawn < 0:
-		return 0, fmt.Errorf("paid share inputs out of range (earlier %d, amount %d, drawn %d)", earlier, amount, drawn)
-	}
-	f := func(x int64) *big.Int {
-		v := new(big.Int).Mul(big.NewInt(x), big.NewInt(drawn))
-		return v.Quo(v, big.NewInt(total)) // all non-negative: Quo is floor
-	}
-	share := new(big.Int).Sub(f(earlier+amount), f(earlier))
-	if share.Sign() < 0 {
-		return 0, nil
-	}
-	if share.Cmp(big.NewInt(amount)) > 0 {
-		return amount, nil // drawn > total: a corrupt invoice, never more than the note
-	}
-	return share.Int64(), nil
-}
-
 // blockState is a source block as the return reads it under the locks.
 type blockState struct {
 	ID            string
@@ -226,20 +185,11 @@ func classifyRestore(b blockState, at time.Time) restoreAction {
 	return restoreLive
 }
 
-// spendableAt reports whether a share restored to b would be spendable at
-// `at`: not past its expiry (expires_at >= at, the drain's rule). On a paid
-// invoice only such shares go back to their block (ADR-132): a credit note
-// never gives less than it says, so a share that would expire is new credit
-// instead.
-func spendableAt(b blockState, at time.Time) bool {
-	return b.ExpiresAt == nil || !b.ExpiresAt.Before(at)
-}
-
 // ReturnCreditTx writes one credit return on the caller's tx (ADR-132).
 //
-// Locks, in the house order: the caller already holds the invoice row (the
-// void, the credit note's issue); this takes the customer advisory lock, then
-// the customer's ledger rows FOR UPDATE, before it reads anything. Every
+// Locks, in the house order: the caller, the void, already holds the invoice
+// row; this takes the customer advisory lock, then the customer's ledger rows
+// FOR UPDATE, before it reads anything. Every
 // write to a source block is a CAS on the consumed_cents read under those
 // locks, so a change the locks failed to keep out aborts the return instead
 // of restoring on a stale read.
@@ -258,10 +208,8 @@ func (s *PostgresStore) ReturnCreditTx(ctx context.Context, tx *sql.Tx, tenantID
 		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, fmt.Errorf("credit return needs a customer and an invoice (customer %q, invoice %q)", in.CustomerID, in.InvoiceID)
 	case in.AmountCents <= 0:
 		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, fmt.Errorf("credit return for invoice %s: amount %d is not positive", in.InvoiceID, in.AmountCents)
-	case (in.SourceInvoiceReversalID == "") == (in.SourceCreditNoteID == ""):
-		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, fmt.Errorf("credit return for invoice %s needs exactly one source", in.InvoiceID)
-	case in.PaidInvoice && (in.SourceCreditNoteID == "" || in.InvoiceTotalCents <= 0):
-		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, fmt.Errorf("credit return on paid invoice %s needs a credit note and the invoice total (%d)", in.InvoiceID, in.InvoiceTotalCents)
+	case in.SourceInvoiceReversalID == "":
+		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, fmt.Errorf("credit return for invoice %s needs its source, the voided invoice", in.InvoiceID)
 	}
 	at := in.At
 	if at.IsZero() {
@@ -297,13 +245,12 @@ func (s *PostgresStore) ReturnCreditTx(ctx context.Context, tx *sql.Tx, tenantID
 		Description:             in.Description,
 		InvoiceID:               in.InvoiceID,
 		SourceInvoiceReversalID: in.SourceInvoiceReversalID,
-		SourceCreditNoteID:      in.SourceCreditNoteID,
 		CreatedAt:               at,
 	}
-	// One return per source (the 0093 and 0106 indexes). It is checked
-	// before the restores: a second return would otherwise read the first
-	// one's restores as earlier returns and fail on the arithmetic, not on
-	// the source.
+	// One return per voided invoice (idx_credit_ledger_reversal_dedup). It is
+	// checked before the restores: a second return would otherwise read the
+	// first one's restores as earlier returns and fail on the arithmetic, not
+	// on the source.
 	if err := refuseTakenSource(ctx, tx, tenantID, row); err != nil {
 		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, err
 	}
@@ -320,25 +267,11 @@ func (s *PostgresStore) ReturnCreditTx(ctx context.Context, tx *sql.Tx, tenantID
 	if err != nil {
 		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, err
 	}
-	// What goes back to blocks: on a void or an unpaid note, all of it; on a
-	// paid invoice, the note's drawn share (paidDrawnShare).
-	toPlace := in.AmountCents
-	var drawnShare int64
-	if in.PaidInvoice {
-		earlier, err := paidReturnedTx(ctx, tx, tenantID, in.CustomerID, in.InvoiceID)
-		if err != nil {
-			return domain.CreditLedgerEntry{}, domain.CreditReturn{}, err
-		}
-		if drawnShare, err = paidDrawnShare(earlier, in.AmountCents, attributedCents(draws), in.InvoiceTotalCents); err != nil {
-			return domain.CreditLedgerEntry{}, domain.CreditReturn{}, fmt.Errorf("credit return for invoice %s: %w", in.InvoiceID, err)
-		}
-		toPlace = drawnShare
-	}
-	plan, err := planRestore(draws, restored, toPlace)
+	plan, err := planRestore(draws, restored, in.AmountCents)
 	if err != nil {
 		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, fmt.Errorf("credit return for invoice %s: %w", in.InvoiceID, err)
 	}
-	if !in.PaidInvoice && in.AmountCents-plan.RestoredCents > plan.LegacyCents {
+	if in.AmountCents-plan.RestoredCents > plan.LegacyCents {
 		// Every cent of this return is credit the invoice drew. More of it
 		// than the unattributed rows drew has no block to go back to.
 		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, fmt.Errorf(
@@ -365,47 +298,29 @@ func (s *PostgresStore) ReturnCreditTx(ctx context.Context, tx *sql.Tx, tenantID
 			return domain.CreditLedgerEntry{}, domain.CreditReturn{}, fmt.Errorf("credit return for invoice %s: block %s has %d of %d consumed, less than the %d to restore", in.InvoiceID, b.ID, b.ConsumedCents, b.AmountCents, leg.TakeCents)
 		}
 	}
-	// On a paid invoice a share goes back to its block only where it stays
-	// spendable; the rest is new credit, so the balance rises by the note's
-	// whole amount.
-	legs := plan.Legs
-	restoredCents := plan.RestoredCents
-	if in.PaidInvoice {
-		legs = nil
-		for _, leg := range plan.Legs {
-			if spendableAt(states[leg.BlockID], at) {
-				legs = append(legs, leg)
-			} else {
-				restoredCents -= leg.TakeCents
-			}
-		}
-	}
-	unattributed := in.AmountCents - restoredCents
+	unattributed := in.AmountCents - plan.RestoredCents
 	if unattributed > 0 && plan.LegacyCents > 0 {
 		// No silent fallback: name the invoice whose credit could not be
 		// traced to its blocks.
 		slog.WarnContext(ctx, "credit return: part of the credit goes back as new credit with no expiry, because the invoice drew it before drains recorded their blocks (2026-07-05)",
 			"invoice_id", in.InvoiceID, "customer_id", in.CustomerID, "currency", currency,
-			"returned_cents", in.AmountCents, "restored_cents", restoredCents,
-			"unattributed_cents", unattributed, "paid_invoice", in.PaidInvoice)
+			"returned_cents", in.AmountCents, "restored_cents", plan.RestoredCents,
+			"unattributed_cents", unattributed)
 	}
 	if s.beforeRestore != nil {
 		s.beforeRestore(ctx, tx)
 	}
 
-	result := domain.CreditReturn{ReturnedCents: in.AmountCents, RestoredCents: restoredCents, UnattributedCents: unattributed}
+	result := domain.CreditReturn{ReturnedCents: in.AmountCents, RestoredCents: plan.RestoredCents, UnattributedCents: unattributed}
 	type followUp struct {
 		block  blockState
 		take   int64
 		action restoreAction
 	}
-	followUps := make([]followUp, 0, len(legs))
-	for _, leg := range legs {
+	followUps := make([]followUp, 0, len(plan.Legs))
+	for _, leg := range plan.Legs {
 		b := states[leg.BlockID]
 		action := classifyRestore(b, at)
-		if in.PaidInvoice {
-			action = restoreLive // spendableAt held above
-		}
 		consumed := b.ConsumedCents
 		if action == restoreThenExpire && b.AmountCents > consumed {
 			// The sweep has not written off this grant's remainder yet. It
@@ -438,18 +353,9 @@ func (s *PostgresStore) ReturnCreditTx(ctx context.Context, tx *sql.Tx, tenantID
 		followUps = append(followUps, followUp{block: b, take: leg.TakeCents, action: action})
 	}
 
-	row.ConsumedCents = restoredCents
-	switch {
-	case in.PaidInvoice:
-		// paid_invoice marks the row for paidReturnedTx: the base of the
-		// next paid note's cumulative share.
-		row.Metadata = map[string]any{"paid_invoice": true, "drawn_share_cents": drawnShare}
-		if len(legs) > 0 {
-			row.Metadata["restored_blocks"] = legs
-			row.Metadata["restored_cents"] = restoredCents
-		}
-	case len(legs) > 0:
-		row.Metadata = map[string]any{"restored_blocks": legs, "restored_cents": restoredCents}
+	row.ConsumedCents = plan.RestoredCents
+	if len(plan.Legs) > 0 {
+		row.Metadata = map[string]any{"restored_blocks": plan.Legs, "restored_cents": plan.RestoredCents}
 	}
 	out, _, err := s.insertEntryInTx(ctx, tx, tenantID, row)
 	if err != nil {
@@ -482,26 +388,14 @@ func (s *PostgresStore) ReturnCreditTx(ctx context.Context, tx *sql.Tx, tenantID
 	return out, result, nil
 }
 
-// refuseTakenSource returns the dedup error the insert would hit when a row
-// for this source already exists, and the amount-mismatch error first when
-// that row's amount or currency differs (checkSameSourceAmount).
+// refuseTakenSource returns the dedup error the insert would hit when the
+// voided invoice already has a return, and the amount-mismatch error first
+// when that row's amount or currency differs (checkSameSourceAmount).
 func refuseTakenSource(ctx context.Context, tx *sql.Tx, tenantID string, row domain.CreditLedgerEntry) error {
 	if err := checkSameSourceAmount(ctx, tx, tenantID, row); err != nil {
 		return err
 	}
 	var exists bool
-	if row.SourceCreditNoteID != "" {
-		if err := tx.QueryRowContext(ctx,
-			`SELECT EXISTS (SELECT 1 FROM customer_credit_ledger WHERE tenant_id = $1 AND source_credit_note_id = $2)`,
-			tenantID, row.SourceCreditNoteID).Scan(&exists); err != nil {
-			return fmt.Errorf("check credit note %s for a return: %w", row.SourceCreditNoteID, err)
-		}
-		if exists {
-			return errs.AlreadyExists("credit_note_source",
-				"credit ledger entry already exists for this credit note").WithCode("credit_note_source_taken")
-		}
-		return nil
-	}
 	if err := tx.QueryRowContext(ctx,
 		`SELECT EXISTS (SELECT 1 FROM customer_credit_ledger WHERE tenant_id = $1 AND source_invoice_reversal_id = $2)`,
 		tenantID, row.SourceInvoiceReversalID).Scan(&exists); err != nil {
@@ -568,32 +462,6 @@ func invoiceDrawsTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, invoi
 	return out, nil
 }
 
-// attributedCents is what the invoice's usage rows with a block record drew.
-// planRestore checked each such row's blocks against its amount.
-func attributedCents(draws []usageDraw) int64 {
-	var sum int64
-	for _, d := range draws {
-		if d.Blocks != nil {
-			sum += d.AmountCents
-		}
-	}
-	return sum
-}
-
-// paidReturnedTx adds up the earlier paid-branch credit-note returns on the
-// invoice (metadata paid_invoice), the base of paidDrawnShare.
-func paidReturnedTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, invoiceID string) (int64, error) {
-	var sum int64
-	if err := tx.QueryRowContext(ctx, `
-		SELECT COALESCE(SUM(amount_cents), 0)::bigint FROM customer_credit_ledger
-		WHERE tenant_id = $1 AND customer_id = $2 AND invoice_id = $3 AND entry_type = $4
-		  AND source_credit_note_id IS NOT NULL AND metadata->>'paid_invoice' = 'true'
-	`, tenantID, customerID, invoiceID, domain.CreditGrant).Scan(&sum); err != nil {
-		return 0, fmt.Errorf("read earlier credit notes on paid invoice %s: %w", invoiceID, err)
-	}
-	return sum, nil
-}
-
 // invoiceRestoredTx adds up, per block, what earlier returns on the invoice
 // restored (their restored_blocks).
 func invoiceRestoredTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, invoiceID string) (map[string]int64, error) {
@@ -631,8 +499,9 @@ func invoiceRestoredTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, in
 // the sweep already retired it.
 //
 // The hold leaves out invoiceID, the invoice the credit is being returned
-// for: it is the draw being undone (an unpaid one may still be queued for
-// collection), never a draw the returned credit is owed to.
+// for: it is the draw being undone, never a draw the returned credit is owed
+// to. The void has already set it voided and taken it out of the collection
+// queue, so this only guards a caller that has not.
 func blockStatesTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, invoiceID string, ids []string) (map[string]blockState, error) {
 	out := make(map[string]blockState, len(ids))
 	if len(ids) == 0 {

@@ -1804,10 +1804,10 @@ func creditEntryOrderBy(sort, dir string) (string, error) {
 //     AdjustAtomicAudited) drew from this block.
 //
 // Used credit — what invoices drew — is consumed - expired - retired -
-// deducted. Credit an invoice drew and a void or credit note handed back
-// (ADR-132) is no longer counted as used: it is back on the block it came
-// from, which shows it as remaining again (or as expired, when the block
-// was past its expiry).
+// deducted. Credit an invoice drew and a void handed back (ADR-132; a credit
+// note did too before cut 8, 2026-12-07) is no longer counted as used: it is
+// back on the block it came from, which shows it as remaining again (or as
+// expired, when the block was past its expiry).
 type GrantSummary struct {
 	ID              string     `json:"id"`
 	EntryType       string     `json:"entry_type"`
@@ -1843,8 +1843,8 @@ func (s *PostgresStore) ListGrantSummaries(ctx context.Context, tenantID, custom
 	if !includeExhausted {
 		exhausted = " AND g.consumed_cents < g.amount_cents"
 	}
-	// A return row (a void or a credit note handing back drawn credit,
-	// ADR-132) carries the part it restored to the blocks the invoice drew
+	// A return row (a void handing back drawn credit, ADR-132; a credit note
+	// wrote them too before cut 8, 2026-12-07) carries the part it restored to the blocks the invoice drew
 	// from as consumed_cents, and as metadata restored_cents. That part is
 	// spendable on those blocks and reported there, so it is taken off the
 	// row's amount and consumed here: the row is a block only for its

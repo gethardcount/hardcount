@@ -338,7 +338,7 @@ func (m *memStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, customerI
 // ReturnCreditTx records the return and appends its row. It does not model
 // the restore to source blocks: that is proven against Postgres
 // (credit_return_integration_test.go); the fake serves the service's own
-// rules (what it asks to return, with which source and mode).
+// rules (what it asks to return, and for which voided invoice).
 func (m *memStore) ReturnCreditTx(ctx context.Context, _ *sql.Tx, tenantID string, in ReturnEntry) (domain.CreditLedgerEntry, domain.CreditReturn, error) {
 	m.returns = append(m.returns, in)
 	out, err := m.AppendEntry(ctx, tenantID, domain.CreditLedgerEntry{
@@ -348,7 +348,6 @@ func (m *memStore) ReturnCreditTx(ctx context.Context, _ *sql.Tx, tenantID strin
 		AmountCents:             in.AmountCents,
 		Description:             in.Description,
 		InvoiceID:               in.InvoiceID,
-		SourceCreditNoteID:      in.SourceCreditNoteID,
 		SourceInvoiceReversalID: in.SourceInvoiceReversalID,
 		CreatedAt:               in.At,
 	})

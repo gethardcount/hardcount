@@ -20,11 +20,11 @@ import (
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
-// ADR-132: credit an invoice drew from grants that is handed back, by a void
-// or by a credit note, goes back to the grants it came from, with their
-// expiry and kind. Before it, the return was a new grant with no expiry and
-// no kind: credit due to expire next week, or promotional credit, came back
-// as never-expiring paid-class credit.
+// ADR-132: when a void hands back credit an invoice drew from grants, the
+// credit goes back to those grants, with their expiry and kind. Before
+// ADR-132 the return was a new grant with no expiry and no kind: credit due
+// to expire next week, or promotional credit, came back as never-expiring
+// paid-class credit.
 
 type returnRig struct {
 	t        *testing.T
@@ -94,34 +94,44 @@ func (r *returnRig) void(ctx context.Context, cust, inv string) domain.CreditRet
 	return res
 }
 
-// creditNote writes a credit note's return on its own transaction, as a
-// note's issue did before credit notes stopped adding to the balance. The
-// store still reads and refuses such returns, which earlier releases wrote.
-// A paid note needs invoiceTotal, the base of its pro-rata split; pass 0 for
-// an unpaid one.
-func (r *returnRig) creditNote(cust, inv, cnID string, cents int64, paid bool, invoiceTotal int64) (domain.CreditReturn, error) {
-	r.t.Helper()
-	return r.creditNoteAt(r.ctx, cust, inv, cnID, cents, paid, invoiceTotal)
+// restoredBlock is one entry of a return row's restored_blocks.
+type restoredBlock struct {
+	BlockID   string `json:"block_id"`
+	TakeCents int64  `json:"take_cents"`
 }
 
-func (r *returnRig) creditNoteAt(ctx context.Context, cust, inv, cnID string, cents int64, paid bool, invoiceTotal int64) (domain.CreditReturn, error) {
+// oldNoteReturn writes what a credit note on an unpaid invoice wrote before
+// cut 8 (2026-12-07): it lowers each restored block's consumed_cents by its
+// take, and adds a grant of `cents` on the invoice with a credit note as its
+// source and the restores in its metadata. Credit notes no longer return
+// credit; a void still counts these rows.
+func (r *returnRig) oldNoteReturn(cust, inv string, cents int64, restored ...restoredBlock) {
 	r.t.Helper()
-	tx, err := r.db.BeginTx(ctx, postgres.TxTenant, r.tenantID)
+	var sum int64
+	for _, b := range restored {
+		sum += b.TakeCents
+		bypassExec(r.t, r.db, r.ctx, `UPDATE customer_credit_ledger SET consumed_cents = consumed_cents - $1 WHERE id = $2`, b.TakeCents, b.BlockID)
+	}
+	r.oldNoteRow(cust, inv, cents, sum, restored)
+}
+
+// oldNoteRow inserts only the old note's grant row, with consumed_cents set
+// to `consumed`. It leaves the blocks as they are, so a test can make the row
+// and the blocks disagree.
+func (r *returnRig) oldNoteRow(cust, inv string, cents, consumed int64, restored []restoredBlock) {
+	r.t.Helper()
+	var restoredCents int64
+	for _, b := range restored {
+		restoredCents += b.TakeCents
+	}
+	meta, err := json.Marshal(map[string]any{"restored_blocks": restored, "restored_cents": restoredCents})
 	if err != nil {
-		r.t.Fatalf("begin: %v", err)
+		r.t.Fatal(err)
 	}
-	defer postgres.Rollback(tx)
-	_, res, err := r.store.ReturnCreditTx(ctx, tx, r.tenantID, credit.ReturnEntry{
-		CustomerID: cust, Currency: "USD", AmountCents: cents, Description: "Credit note " + cnID, InvoiceID: inv,
-		SourceCreditNoteID: cnID, PaidInvoice: paid, InvoiceTotalCents: invoiceTotal,
-	})
-	if err != nil {
-		return domain.CreditReturn{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		r.t.Fatalf("commit: %v", err)
-	}
-	return res, nil
+	bypassExec(r.t, r.db, r.ctx, `INSERT INTO customer_credit_ledger
+			(id, tenant_id, customer_id, entry_type, currency, amount_cents, consumed_cents, balance_after, description, invoice_id, source_credit_note_id, metadata)
+		VALUES ($1, $2, $3, 'grant', 'USD', $4, $5, 0, 'old credit note', $6, $7, $8)`,
+		postgres.NewID("hc_ccl"), r.tenantID, cust, cents, consumed, inv, postgres.NewID("hc_cn"), meta)
 }
 
 func (r *returnRig) backdate(blockID string, at time.Time) {
@@ -567,28 +577,25 @@ func TestCreditReturn_PastExpiryExpiresAtOnce(t *testing.T) {
 	})
 }
 
-// A partial credit note on an unpaid invoice restores the last-drawn block
-// first; the void then returns the rest to the block drawn first.
-func TestCreditReturn_PartialCreditNoteRestoresLastDrawnFirst(t *testing.T) {
-	r := newReturnRig(t, "Return Partial CN")
-	cust := r.customer("ret_partial")
+// A credit note from before cut 8 returned 2500 of the 5000 the invoice drew,
+// last-drawn block first. The void counts that return in two places: it hands
+// back only the 2500 still applied, and puts it only where the note did not
+// already restore.
+//
+// Mutation: leave the note rows out of InvoiceCreditsTx (the void asks to
+// return 5000 and is refused), or out of invoiceRestoredTx (it tries to put
+// 2000 back on the second block, which has nothing consumed, and is
+// refused).
+func TestCreditReturn_VoidCountsAnOldCreditNotesReturn(t *testing.T) {
+	r := newReturnRig(t, "Return Old CN")
+	cust := r.customer("ret_old_cn")
 	nextWeek := time.Now().UTC().Add(7 * 24 * time.Hour)
 	first := r.grant(cust, 3000, &nextWeek, "")
 	second := r.grant(cust, 3000, nil, "")
 	inv := r.invoice(cust, 5000)
 	r.apply(cust, inv, 5000) // first 3000, second 2000
-
-	res, err := r.creditNote(cust, inv, "hc_cn_partial", 2500, false, 0)
-	if err != nil {
-		t.Fatalf("credit note: %v", err)
-	}
-	if res.RestoredCents != 2500 {
-		t.Errorf("credit note restored %d, want 2500", res.RestoredCents)
-	}
-	if a, b := r.block(first).Consumed, r.block(second).Consumed; a != 2500 || b != 0 {
-		t.Errorf("after the note: first consumed %d, second %d; want 2500 0 (second drawn last, restored first)", a, b)
-	}
-	r.checkLedger(cust)
+	// The note returned 2500: second's 2000, then 500 of first.
+	r.oldNoteReturn(cust, inv, 2500, restoredBlock{second, 2000}, restoredBlock{first, 500})
 
 	vres := r.void(r.ctx, cust, inv)
 	if vres.ReturnedCents != 2500 || vres.RestoredCents != 2500 {
@@ -601,86 +608,6 @@ func TestCreditReturn_PartialCreditNoteRestoresLastDrawnFirst(t *testing.T) {
 		t.Errorf("balance %d, want 6000", got)
 	}
 	r.checkLedger(cust)
-}
-
-// A credit note on a paid invoice never gives the customer less than it says
-// (ADR-132): the balance rises by exactly the note's credit amount. The note
-// is split pro rata to how the invoice was paid; the drawn share goes back to
-// the grant it came from while that grant is spendable, and everything else
-// is new credit with no expiry.
-//
-// Mutation-verify (CI, PR #1498): treat every block as spendable → "expired
-// grant" puts 2400 of live credit back on the expired grant (return red);
-// place the whole note drawn first → "spendable grant" restores 3000 (red).
-func TestCreditReturn_PaidInvoiceNeverGivesLessThanTheNote(t *testing.T) {
-	r := newReturnRig(t, "Return Paid CN")
-
-	t.Run("spendable grant: the drawn share goes back to it", func(t *testing.T) {
-		r.t = t
-		cust := r.customer("ret_paid_live")
-		nextWeek := time.Now().UTC().Add(7 * 24 * time.Hour)
-		promo := r.grant(cust, 3000, &nextWeek, domain.GrantKindPromotional)
-		inv := r.invoice(cust, 10000)
-		r.apply(cust, inv, 3000) // credit pays 3000; the card paid the other 7000
-
-		res, err := r.creditNote(cust, inv, "hc_cn_paid_1", 5000, true, 10000)
-		if err != nil {
-			t.Fatalf("credit note: %v", err)
-		}
-		// 5000 × 3000/10000 = 1500 drawn share, back on the promotional grant.
-		if res != (domain.CreditReturn{ReturnedCents: 5000, RestoredCents: 1500, UnattributedCents: 3500}) {
-			t.Errorf("return = %+v, want 1500 back to the grant and 3500 new credit", res)
-		}
-		if b := r.block(promo); b.Consumed != 1500 || b.Kind != string(domain.GrantKindPromotional) {
-			t.Errorf("promotional grant = %+v, want consumed 1500 with its kind", b)
-		}
-		if got := r.balance(cust); got != 5000 {
-			t.Errorf("balance %d, want 5000: exactly the note's credit", got)
-		}
-		resp := r.summaries(cust, false)
-		if got := resp.RemainingByCurrency[0]; got.PromotionalRemainingCents != 1500 || got.OtherRemainingCents != 3500 {
-			t.Errorf("remaining = %+v, want promotional 1500, other 3500", got)
-		}
-		r.checkLedger(cust)
-
-		// The second note continues the first: (5000+4000) × 0.3 − 1500 = 1200.
-		res, err = r.creditNote(cust, inv, "hc_cn_paid_2", 4000, true, 10000)
-		if err != nil {
-			t.Fatalf("second credit note: %v", err)
-		}
-		if res != (domain.CreditReturn{ReturnedCents: 4000, RestoredCents: 1200, UnattributedCents: 2800}) {
-			t.Errorf("second return = %+v, want 1200 restored and 2800 new credit", res)
-		}
-		if got := r.balance(cust); got != 9000 {
-			t.Errorf("balance %d, want 9000", got)
-		}
-		r.checkLedger(cust)
-	})
-
-	t.Run("expired grant: the whole note is new credit", func(t *testing.T) {
-		r.t = t
-		cust := r.customer("ret_paid_expired")
-		later := time.Now().UTC().Add(time.Hour)
-		promo := r.grant(cust, 4000, &later, domain.GrantKindPromotional)
-		inv := r.invoice(cust, 10000)
-		r.apply(cust, inv, 4000)
-		r.backdate(promo, time.Now().UTC().Add(-24*time.Hour)) // expired yesterday
-
-		res, err := r.creditNote(cust, inv, "hc_cn_paid_exp", 6000, true, 10000)
-		if err != nil {
-			t.Fatalf("credit note: %v", err)
-		}
-		if res != (domain.CreditReturn{ReturnedCents: 6000, UnattributedCents: 6000}) {
-			t.Errorf("return = %+v, want all 6000 new credit", res)
-		}
-		if got := r.balance(cust); got != 6000 {
-			t.Errorf("balance %d, want 6000: the note says 6000 added", got)
-		}
-		if ex := r.expiries(cust, promo); len(ex) != 0 {
-			t.Errorf("expiry entries = %+v, want none", ex)
-		}
-		r.checkLedger(cust)
-	})
 }
 
 // A usage row written before drains recorded their blocks (2026-07-05) has no
@@ -744,17 +671,29 @@ func TestCreditReturn_LegacyRowsTakeTheLegacyPath(t *testing.T) {
 		r.checkLedger(cust)
 	})
 
-	t.Run("more than was drawn, with no legacy rows: refused", func(t *testing.T) {
+	t.Run("more than can go back to the blocks, with no legacy rows: refused", func(t *testing.T) {
 		r.t = t
 		cust := r.customer("ret_legacy_refused")
-		r.grant(cust, 5000, nil, "")
+		g := r.grant(cust, 5000, nil, "")
 		inv := r.invoice(cust, 3000)
 		r.apply(cust, inv, 3000)
+		// A ledger that disagrees with itself: an old note returned 1000 but
+		// its row says it restored 2000 to the grant. The void has 2000 to
+		// return, but only 1000 of the grant is still drawn (3000 drawn, 2000
+		// already restored).
+		bypassExec(t, r.db, r.ctx, `UPDATE customer_credit_ledger SET consumed_cents = consumed_cents - 2000 WHERE id = $1`, g)
+		r.oldNoteRow(cust, inv, 1000, 1000, []restoredBlock{{g, 2000}})
 		before := r.balance(cust)
 
-		if _, err := r.creditNote(cust, inv, "hc_cn_too_much", 4000, false, 0); err == nil {
-			t.Fatal("a credit note returning 4000 of 3000 drawn: accepted, want a refusal")
+		tx, err := r.db.BeginTx(r.ctx, postgres.TxTenant, r.tenantID)
+		if err != nil {
+			t.Fatalf("begin: %v", err)
 		}
+		defer postgres.Rollback(tx)
+		if _, err := r.svc.ReverseForInvoiceTx(r.ctx, tx, r.tenantID, cust, inv, ""); err == nil || !strings.Contains(err.Error(), "refusing to mint the difference") {
+			t.Fatalf("void: %v, want the refusal to mint credit with no block", err)
+		}
+		postgres.Rollback(tx)
 		if got := r.balance(cust); got != before {
 			t.Errorf("balance %d after the refusal, want %d", got, before)
 		}
@@ -933,14 +872,14 @@ func TestCreditReturn_RestoreIsACAS(t *testing.T) {
 	}
 }
 
-// The owed-draw hold leaves out the invoice the credit is returned for. An
-// unpaid period invoice stays queued for collection while a credit note
-// relieves it, and it is the draw being undone, not a draw the credit is
-// still owed to: a share of its expired grant expires at once.
+// The owed-draw hold leaves out the invoice the credit is returned for: it is
+// the draw being undone. This test reverses an invoice still queued for
+// collection (a real void takes it out of the queue first), so only that
+// exception lets a share of its expired grant expire at once.
 //
-// Mutation-verify (CI, PR #1498): count the invoice itself in the hold → the
-// share stays live on the expired grant (red).
-func TestCreditReturn_HoldLeavesOutTheInvoiceBeingCredited(t *testing.T) {
+// Mutation: count the invoice itself in the hold → the share stays live on
+// the expired grant.
+func TestCreditReturn_HoldLeavesOutTheInvoiceBeingVoided(t *testing.T) {
 	r := newReturnRig(t, "Return Hold Self")
 	cust := r.customer("ret_hold_self")
 	later := time.Now().UTC().Add(time.Hour)
@@ -953,12 +892,9 @@ func TestCreditReturn_HoldLeavesOutTheInvoiceBeingCredited(t *testing.T) {
 	r.apply(cust, inv.ID, 3000)
 	r.backdate(g, time.Now().UTC().Add(-time.Hour)) // after the issue, before now
 
-	res, err := r.creditNote(cust, inv.ID, "hc_cn_hold_self", 3000, false, 0)
-	if err != nil {
-		t.Fatalf("credit note: %v", err)
-	}
+	res := r.void(r.ctx, cust, inv.ID)
 	if res.ExpiredOnReturnCents != 3000 {
-		t.Errorf("return = %+v, want the 3000 expired at once: the invoice being credited does not hold its own grant", res)
+		t.Errorf("return = %+v, want the 3000 expired at once: the invoice being voided does not hold its own grant", res)
 	}
 	if got := r.balance(cust); got != 0 {
 		t.Errorf("balance %d, want 0", got)
@@ -1087,31 +1023,6 @@ func TestCreditReturn_JudgedAndDatedAfterTheLatestEntry(t *testing.T) {
 	}
 	if want := "grant 5000 5000; usage -5000 0; grant 1000 1000; grant 5000 6000; expiry -5000 1000"; strings.Join(got, "; ") != want {
 		t.Errorf("ledger = %s, want %s", strings.Join(got, "; "), want)
-	}
-	r.checkLedger(cust)
-}
-
-// The credit-note path: a note on an unpaid invoice judges its grant's
-// expiry at the instant its caller bound, and stamps there.
-func TestCreditReturn_CreditNoteJudgesExpiryAtTheBoundInstant(t *testing.T) {
-	r := newReturnRig(t, "Return CN Bound Instant")
-	now := time.Now().UTC().Truncate(time.Microsecond)
-	at := now.Add(60 * 24 * time.Hour)
-	cust := r.customer("ret_cn_later")
-	expires := now.Add(30 * 24 * time.Hour)
-	g := r.grant(cust, 5000, &expires, "")
-	inv := r.invoice(cust, 5000)
-	r.apply(cust, inv, 5000)
-
-	res, err := r.creditNoteAt(clock.WithEffectiveNow(r.ctx, at), cust, inv, "hc_cn_later", 2000, false, 0)
-	if err != nil {
-		t.Fatalf("credit note: %v", err)
-	}
-	if res.ExpiredOnReturnCents != 2000 {
-		t.Errorf("return = %+v, want the 2000 expired at once at the bound instant", res)
-	}
-	if ex := r.expiries(cust, g); len(ex) != 1 || ex[0].Amount != -2000 || !ex[0].CreatedAt.Equal(at) {
-		t.Errorf("expiry entries = %+v, want one -2000 stamped at the bound %v", ex, at)
 	}
 	r.checkLedger(cust)
 }
