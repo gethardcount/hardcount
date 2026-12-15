@@ -141,6 +141,14 @@ export const EMAIL_NOT_CONFIGURED_MESSAGE = "Email isn't set up on this server, 
 // it is tried, because whoami says the server has no SMTP.
 export const EMAIL_OFF_NOTE = "Email isn't set up on this server."
 
+// emailActionState: an action that emails (Email invoice, a credit note's
+// Send, a setup link's Send email) is shown unavailable, with EMAIL_OFF_NOTE,
+// while the server has no SMTP (canSendEmail: whoami.smtp_configured). The
+// send would answer 409 email_not_configured. Unknown counts as available.
+export function emailActionState(canSendEmail: boolean | undefined): { disabled: boolean; note?: string } {
+  return canSendEmail === false ? { disabled: true, note: EMAIL_OFF_NOTE } : { disabled: false }
+}
+
 export function isEmailNotConfigured(err: unknown): boolean {
   return typeof err === 'object' && err !== null && (err as { code?: unknown }).code === EMAIL_NOT_CONFIGURED
 }

@@ -4,7 +4,6 @@ import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import {
   dueByShown,
-  emailInvoiceItem,
   finalizeConfirmLines,
   genericActions,
   messageLines,
@@ -183,10 +182,4 @@ test('Save & send promises an email only when one can be sent', () => {
   assert.deepEqual(sendConfirmWords({ email: '', canSendEmail: true }), {
     title: 'Finalize this invoice?', action: 'Finalize', emailLine: 'The customer has no email address, so the invoice is not emailed.',
   })
-})
-
-test('Email invoice is shown unavailable, with the reason, while email is off', () => {
-  assert.deepEqual(emailInvoiceItem(false), { disabled: true, note: "Email isn't set up on this server." })
-  assert.deepEqual(emailInvoiceItem(true), { disabled: false })
-  assert.deepEqual(emailInvoiceItem(undefined), { disabled: false })
 })

@@ -22,7 +22,7 @@ import { refundOutcome } from '@/lib/topupRefund'
 import { newRetryKeys } from '@/lib/retryKeys'
 import { pollIntervalForInvoice } from '@/lib/invoicePolling'
 import { amountInputError, dollarsToWholeCents, wholeUnits } from '@/lib/priceInput'
-import { collectOutcome, invoicePageOutcome } from '@/lib/actionOutcomes'
+import { collectOutcome, emailActionState, invoicePageOutcome } from '@/lib/actionOutcomes'
 import { showOutcome } from '@/lib/outcomeToast'
 import { arrivalConfirm } from '@/lib/sellCredit'
 import { InvoiceAttention } from '@/components/InvoiceAttention'
@@ -30,7 +30,7 @@ import { RecordedFromStripeTag, StripeRefundActions, StripeRefundLine } from '@/
 import { flaggedStripeRefunds } from '@/lib/stripeRefunds'
 import { ActivityList, ActivityZone } from '@/components/ActivityList'
 import { Callout } from '@/components/Callout'
-import { emailInvoiceItem, finalizeConfirmLines, genericActions, pickInvoiceNotice, writtenOffPlanLine } from '@/lib/invoiceNotice'
+import { finalizeConfirmLines, genericActions, pickInvoiceNotice, writtenOffPlanLine } from '@/lib/invoiceNotice'
 import { creditLastsText, hasDocument, invoiceActionWords, invoiceLabel, isUnpaidTopup, menuOffersLink, issueDates, paidCreditLastsText, sellerBlock, sellerMissing, showsActivity, topupCredit, SELLER_SETTINGS_PATH } from '@/lib/invoiceDocument'
 import { authApi } from '@/lib/auth'
 import { useAuth } from '@/contexts/AuthContext'
@@ -580,7 +580,7 @@ export default function InvoiceDetailPage() {
   const sendable = invoice.status !== 'draft' || openForPayment(invoice)
   // An unpaid top-up's menu offers the payment link only when its notice does.
   const showEmailInvoice = sendable && invoice.status !== 'voided' && invoicePaymentInFlight(invoice) === null && menuOffersLink(invoice, 'send_reminder')
-  const emailItem = emailInvoiceItem(whoami?.smtp_configured)
+  const emailItem = emailActionState(whoami?.smtp_configured)
   const showCopyLink = !!invoice.public_token && sendable && menuOffersLink(invoice, 'copy_payment_link')
   // An unpaid top-up is a draft its payment issues. Voiding it withdraws the
   // offer (same request, its own words), and it has no PDF until it is paid.

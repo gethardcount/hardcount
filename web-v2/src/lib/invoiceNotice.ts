@@ -3,7 +3,6 @@
 // out, so the unit tests can check every branch without rendering.
 
 import type { SubscriptionStatus } from '@/lib/gen/schemas/subscriptionStatus'
-import { EMAIL_OFF_NOTE } from './actionOutcomes'
 
 // The page shows at most one notice above the invoice (the most urgent one).
 // Two can apply:
@@ -132,13 +131,6 @@ export function sendConfirmWords(o: { email: string | undefined; canSendEmail: b
   if (!o.email) return finalizeOnly('The customer has no email address, so the invoice is not emailed.')
   if (o.canSendEmail === false) return finalizeOnly("Email isn't set up on this server, so the invoice is not emailed.")
   return { title: 'Finalize and send this invoice?', action: 'Finalize and send', emailLine: `Then the invoice is emailed to ${o.email}.` }
-}
-
-// emailInvoiceItem: the invoice menu's Email invoice item is shown
-// unavailable, with Sell credit's note, while the server has no SMTP (the
-// send would answer 409 email_not_configured). Unknown counts as available.
-export function emailInvoiceItem(canSendEmail: boolean | undefined): { disabled: boolean; note?: string } {
-  return canSendEmail === false ? { disabled: true, note: EMAIL_OFF_NOTE } : { disabled: false }
 }
 
 // The record actions name a refund made in Stripe or a lost dispute that the

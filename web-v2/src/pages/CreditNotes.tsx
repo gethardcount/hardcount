@@ -11,6 +11,8 @@ import type { CreditNote, Invoice, Customer } from '@/lib/api'
 import { wallClockNow } from '@/lib/effectiveNow'
 import { creditNoteChannelLabel, refundUnconfirmed, returnedAnotherWayBadge } from '@/lib/creditNoteRefunds'
 import { showApiError } from '@/lib/formErrors'
+import { emailActionState } from '@/lib/actionOutcomes'
+import { authApi } from '@/lib/auth'
 import { RecordedFromStripeTag } from '@/components/StripeRefundActions'
 import { useCardRefundActions } from '@/components/CardRefundActions'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -532,6 +534,8 @@ function CreditNoteRowMenu({ note, onSend, onChanged, onOpenInvoice }: {
   onOpenInvoice: () => void
 }) {
   const refund = useCardRefundActions(note, { onChanged, onOpenInvoice })
+  const { data: whoami } = useQuery({ queryKey: ['whoami'], queryFn: () => authApi.whoami(), staleTime: Infinity })
+  const send = emailActionState(whoami?.smtp_configured)
   if (note.status !== 'issued') return null
   const downloadPDF = async () => {
     try {
@@ -563,9 +567,12 @@ function CreditNoteRowMenu({ note, onSend, onChanged, onOpenInvoice }: {
             <Download size={14} className="mr-2" />
             Download PDF
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={onSend}>
-            <Mail size={14} className="mr-2" />
-            Send
+          <DropdownMenuItem onClick={onSend} disabled={send.disabled}>
+            <Mail size={14} className="mr-2 self-start mt-0.5" />
+            <span>
+              Send
+              {send.note && <span className="block text-xs text-muted-foreground">{send.note}</span>}
+            </span>
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
