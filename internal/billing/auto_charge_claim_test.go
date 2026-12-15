@@ -171,9 +171,9 @@ func TestProcessAutoCharge_HoldTokenAndNoChargeReleases(t *testing.T) {
 		charger := &countingCharger{}
 		engine := wireBaseTax(NewEngine(&mockSubs{cycleUpdated: make(map[string]bool)}, &mockUsage{}, &mockPricing{}, inv, nil, &mockSettings{}, &fakePaymentSetups{ready: true, stripeCustomerID: "cus_s"}, charger, billingTestClock()))
 		pending, _ := inv.ListAutoChargePending(context.Background(), walk.Key{}, 50)
-		_, _ = collectEach(engine, postgres.WithLivemode(context.Background(), false), pending, nil)
-		if charger.calls["inv_zero"] != 0 {
-			t.Fatal("charged an invoice with nothing owed")
+		settled, errs := collectEach(engine, postgres.WithLivemode(context.Background(), false), pending, nil)
+		if settled != 1 || len(errs) != 0 || charger.calls["inv_zero"] != 0 {
+			t.Fatalf("settled %d, errors %v, charges %d; want 1, none, 0", settled, errs, charger.calls["inv_zero"])
 		}
 		if inv.holdSet("inv_zero") {
 			t.Fatal("the hold is still set after a settle that sent no charge")

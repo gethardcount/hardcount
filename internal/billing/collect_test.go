@@ -292,11 +292,12 @@ func TestCollect_Credits(t *testing.T) {
 		e.paymentSetups = &fakePaymentSetups{ready: true, stripeCustomerID: "cus_stripe"}
 		blip := errors.New("outbox blip")
 		invoices.settleErr = blip
+		invoices.claimState = map[string]domain.ChargeClaimState{inv.ID: domain.ChargeClaimable} // a later run could take it
 		e.credits = &fakeCreditApplier{inv: invoices, applyCents: 5000}
 
 		settled, errs := collectEach(e, ctx, []domain.Invoice{inv}, nil)
-		if settled != 0 || len(errs) != 1 || !errors.Is(errs[0], blip) {
-			t.Fatalf("settled %d, errors %v; want 0 and the settle's error", settled, errs)
+		if settled != 0 || len(errs) != 1 || !errors.Is(errs[0], blip) || errors.Is(errs[0], domain.ErrLeftForNextRun) {
+			t.Fatalf("settled %d, errors %v; want 0 and the settle's error, not left for the next run", settled, errs)
 		}
 	})
 

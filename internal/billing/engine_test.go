@@ -621,8 +621,9 @@ func (m *mockInvoices) GetInvoice(ctx context.Context, _, id string) (domain.Inv
 }
 
 // SettleZeroDue pays a finalized invoice with nothing due, tax ok and payment
-// pending or failed. It refuses a paid one with invoice_already_paid, as the
-// store does, and anything else with a plain invalid state.
+// pending or failed; a tax status of "" reads as ok, as the fixtures leave it.
+// It refuses a paid one with invoice_already_paid, as the store does, and
+// anything else with a plain invalid state.
 func (m *mockInvoices) SettleZeroDue(_ context.Context, _, id string, paidAt time.Time) (domain.Invoice, error) {
 	if m.settleErr != nil {
 		return domain.Invoice{}, m.settleErr
@@ -634,7 +635,7 @@ func (m *mockInvoices) SettleZeroDue(_ context.Context, _, id string, paidAt tim
 		switch {
 		case inv.Status == domain.InvoicePaid:
 			return domain.Invoice{}, errs.InvalidState("invoice is already paid").WithCode(domain.InvoiceAlreadyPaidCode)
-		case inv.Status != domain.InvoiceFinalized || inv.AmountDueCents != 0 || inv.TaxStatus != domain.InvoiceTaxOK ||
+		case inv.Status != domain.InvoiceFinalized || inv.AmountDueCents != 0 || (inv.TaxStatus != "" && inv.TaxStatus != domain.InvoiceTaxOK) ||
 			(inv.PaymentStatus != domain.PaymentPending && inv.PaymentStatus != domain.PaymentFailed):
 			return domain.Invoice{}, errs.InvalidState(fmt.Sprintf("not settled: %s, %s, %dc due, tax %s", inv.Status, inv.PaymentStatus, inv.AmountDueCents, inv.TaxStatus))
 		}
