@@ -318,11 +318,10 @@ func (s *PostgresStore) CancelTx(ctx context.Context, tx *sql.Tx, id string, exp
 		SET status = 'canceled', canceled_at = $1, updated_at = $1
 		WHERE id = $2
 		  AND status = 'active'
-		  AND status = $3
-		  AND current_billing_period_start IS NOT DISTINCT FROM $4
-		  AND current_billing_period_end   IS NOT DISTINCT FROM $5
+		  AND current_billing_period_start IS NOT DISTINCT FROM $3
+		  AND current_billing_period_end   IS NOT DISTINCT FROM $4
 		RETURNING `+subCols,
-		at, id, string(expected.Status), expected.Start, expected.End,
+		at, id, expected.Start, expected.End,
 	), &canceled)
 	if err == sql.ErrNoRows {
 		var current string

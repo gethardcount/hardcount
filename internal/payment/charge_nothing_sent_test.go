@@ -34,7 +34,6 @@ func TestChargeInvoice_NothingSent_ReleasesTheHold(t *testing.T) {
 	}{
 		{name: "the invoice is not open", change: func(i *domain.Invoice) { i.Status = domain.InvoiceVoided }, customer: "cus_stripe", pm: "pm_test"},
 		{name: "no amount due", change: func(i *domain.Invoice) { i.AmountDueCents = 0 }, customer: "cus_stripe", pm: "pm_test"},
-		{name: "no Stripe customer", pm: "pm_test"},
 		{name: "no payment method", customer: "cus_stripe"},
 		{name: "no mode", customer: "cus_stripe", pm: "pm_test", noMode: true},
 	} {

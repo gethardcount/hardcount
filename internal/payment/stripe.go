@@ -670,7 +670,7 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 		s.releaseUnsentHold(ctx, tenantID, inv.ID, hold, why)
 		return domain.Invoice{}, err
 	}
-	// Finalized, or an unpaid top-up whose tax is ok (ADR-113: nothing
+	// Finalized, or an unpaid top-up (ADR-113: nothing
 	// initiates money against a written-off or voided invoice). This belt gate is not redundant with
 	// the claims: every claim reads BEFORE the handler re-reads the invoice,
 	// and a void refuses only while the charge hold is live (#975), so a void
@@ -690,9 +690,6 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 	}
 	if inv.AmountDueCents <= 0 {
 		return notSent("no amount due", fmt.Errorf("invoice has no amount due"))
-	}
-	if stripeCustomerID == "" {
-		return notSent("no Stripe customer", fmt.Errorf("stripe customer ID is required"))
 	}
 	// The exact card to charge is resolved upstream from Hardcount's
 	// payment_methods table and passed in explicitly — the charge never

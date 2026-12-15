@@ -121,8 +121,8 @@ type Store interface {
 	// later.
 	//
 	// Its first statement is an UPDATE that matches only an active row that
-	// still holds `expected` (status, period start, period end), the
-	// row the caller priced the bill from (ADR-115, ADR-139). When it
+	// still holds `expected`'s period start and end, the row the caller
+	// priced the bill from (ADR-115, ADR-139). When it
 	// matches no row:
 	//   - the row is gone: ErrNotFound;
 	//   - the row is canceled: InvalidState "already terminated";

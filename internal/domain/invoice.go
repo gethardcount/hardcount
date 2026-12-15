@@ -162,7 +162,7 @@ var ErrCreditNotApplied = errors.New("the customer's credit could not be applied
 
 // UnpaidTopup reports whether the invoice is a top-up not yet paid: a draft
 // with no number that a payment issues and pays in one transaction. It is the
-// one draft a payment can be taken for, when its tax is ok (OpenForPayment).
+// one draft a payment can be taken for (OpenForPayment).
 func (i Invoice) UnpaidTopup() bool {
 	return i.Status == InvoiceDraft && i.BillingReason == BillingReasonTopup
 }
@@ -179,17 +179,16 @@ func (i Invoice) VoidedBeforeIssue() bool {
 }
 
 // OpenForPayment reports whether a payment may be taken for the invoice:
-// a finalized one, or an unpaid top-up whose tax is ok. The settle refuses
-// tax that is not ok, so a payment taken for a top-up with tax pending would
-// grant no credit.
+// a finalized one, or an unpaid top-up. A top-up's tax is always ok: the
+// constraint invoices_topup_tax_ok holds it.
 func (i Invoice) OpenForPayment() bool {
-	return i.Status == InvoiceFinalized || (i.UnpaidTopup() && i.TaxStatus == InvoiceTaxOK)
+	return i.Status == InvoiceFinalized || i.UnpaidTopup()
 }
 
 // OpenForPaymentSQL is OpenForPayment as a predicate on the invoices table
 // under alias, for the charge claims and their re-checks.
 func OpenForPaymentSQL(alias string) string {
-	return "(" + alias + ".status = 'finalized' OR (" + alias + ".status = 'draft' AND " + alias + ".billing_reason = 'topup' AND " + alias + ".tax_status = 'ok'))"
+	return "(" + alias + ".status = 'finalized' OR (" + alias + ".status = 'draft' AND " + alias + ".billing_reason = 'topup'))"
 }
 
 // TopupPayWindow is how long after it was made an unpaid top-up can be paid.
