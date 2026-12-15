@@ -20,6 +20,7 @@ import {
   invoicePaymentSucceeded,
   invoiceRowAmount,
   paidFromCredit,
+  awaitingCredit,
 } from '../src/lib/invoiceTerminal.ts'
 
 test('uncollectible is terminal — the miss this module exists for', () => {
@@ -190,4 +191,12 @@ test('Collect payment is offered only with a card to charge', () => {
 test('a usage invoice is one a subscription made, as the server says', () => {
   for (const reason of ['subscription_cycle', 'subscription_cancel', 'threshold']) assert.equal(paidFromCredit({ billing_reason: reason }), true, reason)
   for (const reason of ['manual', 'topup', '', undefined, null]) assert.equal(paidFromCredit({ billing_reason: reason }), false, String(reason))
+})
+
+test('credit does not cover a usage invoice yet while it is open with an amount due, as the server says', () => {
+  const owed = { status: 'finalized', billing_reason: 'subscription_cycle', amount_due_cents: 400 }
+  assert.equal(awaitingCredit(owed), true)
+  assert.equal(awaitingCredit({ ...owed, amount_due_cents: 0 }), false)
+  assert.equal(awaitingCredit({ ...owed, status: 'voided' }), false)
+  assert.equal(awaitingCredit({ ...owed, billing_reason: 'manual' }), false)
 })

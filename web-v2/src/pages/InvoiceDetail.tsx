@@ -48,7 +48,7 @@ import { StatusBadge } from '@/components/StatusBadge'
 import { cn } from '@/lib/utils'
 import { creditNoteReasonLabel } from '@/lib/status'
 import { cardLabel } from '@/lib/paymentMethodCopy'
-import { hasUnclearCharge, invoiceAwaitingPayment, invoiceCanCollect, invoiceDueCents, invoicePaymentInFlight, invoiceShowsCollect, openForPayment, paidFromCredit } from '@/lib/invoiceTerminal'
+import { awaitingCredit, hasUnclearCharge, invoiceAwaitingPayment, invoiceCanCollect, invoiceDueCents, invoicePaymentInFlight, invoiceShowsCollect, openForPayment, paidFromCredit } from '@/lib/invoiceTerminal'
 import { UnclearChargeWarning } from '@/components/UnclearChargeWarning'
 
 import { Button } from '@/components/ui/button'
@@ -565,7 +565,8 @@ export default function InvoiceDetailPage() {
   // Void and Record payment are the exits of a card charge Stripe has not
   // answered; their confirms say that a payment Stripe takes after all is
   // flagged to refund (UnclearChargeWarning).
-  const ownLegends = ownReasonLegends(lineItems.map(l => l.tax_reason))
+  const owedToCredit = awaitingCredit(invoice)
+  const ownLegends = ownReasonLegends(lineItems.map(l => l.tax_reason), owedToCredit)
   const unclearCharge = hasUnclearCharge(invoice)
   // Record payment also serves an invoice written off on v0.12.0 or earlier
   // (ADR-110: money that already arrived is recorded). Never on a usage
@@ -1152,7 +1153,7 @@ export default function InvoiceDetailPage() {
                   // when it's non-trivial (issue #4). standard_rated and
                   // empty reasons would just be noise — the Tax column
                   // already conveys the default-path case.
-                  const reasonLabel = taxReasonLabel(item.tax_reason)
+                  const reasonLabel = taxReasonLabel(item.tax_reason, owedToCredit)
                   // Operators occasionally see "prorated 20/31 days" and
                   // wonder why the count is what it is. The tooltip
                   // surfaces the day-grade math: period boundaries snap

@@ -529,7 +529,7 @@ func (h *Handler) viewInvoice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	belowMinimum := inv.BelowStripeMinimum()
-	fromCredit := inv.PaidFromCreditOnly() && inv.OpenForPayment() && inv.AmountDueCents > 0
+	fromCredit := inv.AwaitingCredit()
 	respond.JSON(w, r, http.StatusOK, HostedInvoicePayload{
 		Invoice:              toViewInvoice(inv),
 		LineItems:            toViewLineItems(items),

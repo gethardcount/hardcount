@@ -101,11 +101,13 @@ export function CustomerCreditsSection({ customer, currency, readOnly }: {
                     {totals && <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">{totals}</p>}
                     {r && (r.commit_remaining_cents > 0 || r.promotional_remaining_cents > 0) && (
                       // Kind split of the balance: money-backed commit must not
-                      // read as one number with free promotional credit.
+                      // read as one number with free promotional credit. Both
+                      // are what is left, so they add up to the balance, not to
+                      // the granted total above.
                       <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
-                        {r.commit_remaining_cents > 0 && <>Bought {formatCents(r.commit_remaining_cents, f.currency)}</>}
+                        {r.commit_remaining_cents > 0 && <>Bought credit left {formatCents(r.commit_remaining_cents, f.currency)}</>}
                         {r.commit_remaining_cents > 0 && r.promotional_remaining_cents > 0 && ' · '}
-                        {r.promotional_remaining_cents > 0 && <>Promotional {formatCents(r.promotional_remaining_cents, f.currency)}</>}
+                        {r.promotional_remaining_cents > 0 && <>Promotional credit left {formatCents(r.promotional_remaining_cents, f.currency)}</>}
                       </p>
                     )}
                   </div>

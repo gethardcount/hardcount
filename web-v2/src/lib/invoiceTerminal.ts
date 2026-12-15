@@ -169,6 +169,15 @@ export function paidFromCredit(inv: { billing_reason?: string | null }): boolean
   return !!inv.billing_reason && inv.billing_reason !== 'manual' && inv.billing_reason !== 'topup'
 }
 
+/**
+ * Whether credit does not cover a usage invoice yet, the server's rule
+ * (domain.Invoice.AwaitingCredit): open with an amount due, which the
+ * customer's next credit purchase pays first.
+ */
+export function awaitingCredit(inv: { status?: string | null; billing_reason?: string; tax_status?: string; amount_due_cents: number }): boolean {
+  return paidFromCredit(inv) && openForPayment(inv) && inv.amount_due_cents > 0
+}
+
 /** Open, something due, and no payment succeeded or unresolved: a charge can start. */
 export function invoiceCanCollect(inv: InvoiceMoneyInput): boolean {
   return openForPayment(inv) &&
