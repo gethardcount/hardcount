@@ -29,8 +29,8 @@ func NewResolver(stripeClients StripeClientResolver) *Resolver {
 //   - 'none' / ” → NoneProvider (a legitimate "we don't collect tax" choice).
 //   - 'manual'    → ManualProvider at the tenant's flat rate.
 //   - 'stripe_tax' with a wired client → StripeTaxProvider; without one,
-//     returns an error (defers the invoice per ADR-041, never substitutes
-//     manual or zero).
+//     returns an error, which fails the finalize or the top-up (ADR-041:
+//     never substitutes manual or zero).
 //   - any OTHER string → error. tax_provider is constrained to the known set
 //     by validateSettings at write time, so an unrecognized value means a
 //     corrupted/hand-edited settings row. Failing loud is correct: a stuck

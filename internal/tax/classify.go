@@ -23,7 +23,7 @@ const (
 	// ErrCodeCustomerDataInvalid: the customer's billing profile is
 	// missing or malformed in a way the provider needs (no postal_code
 	// for US, invalid tax_id, ambiguous country). Operator remediation
-	// is "edit billing profile + retry."
+	// is "fix the billing profile, then finalize again."
 	ErrCodeCustomerDataInvalid ErrorCode = "customer_data_invalid"
 
 	// ErrCodeJurisdictionUnsupported: the provider can't compute tax
@@ -33,9 +33,8 @@ const (
 	// manually."
 	ErrCodeJurisdictionUnsupported ErrorCode = "jurisdiction_unsupported"
 
-	// ErrCodeProviderOutage: 5xx, timeout, network unreachable. Self-
-	// resolves when the provider recovers; operator remediation is
-	// "wait or retry."
+	// ErrCodeProviderOutage: 5xx, timeout, network unreachable. Operator
+	// remediation is "finalize again once the provider is back."
 	ErrCodeProviderOutage ErrorCode = "provider_outage"
 
 	// ErrCodeProviderAuth: invalid / revoked / mis-scoped Stripe key
@@ -47,8 +46,9 @@ const (
 	// settings (e.g. tax_provider='stripe_tax') but no credentials
 	// exist for the active mode. Distinct from ErrCodeProviderAuth —
 	// here there's nothing to rotate, the connection has never been
-	// made. Operator remediation is "Connect Stripe in Settings →
-	// Payments for this mode (test or live)." Common surface point
+	// made. Operator remediation is "connect Stripe for this mode (test
+	// or live), or choose another tax provider", which is one setting for
+	// both modes. Common surface point
 	// for tenants who turned on Stripe Tax in test mode without
 	// connecting their Stripe test keys first.
 	ErrCodeProviderNotConfigured ErrorCode = "provider_not_configured"

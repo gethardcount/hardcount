@@ -60,7 +60,7 @@ This happens only with Stripe Tax. A top-up is then not created, and the create 
 | The customer's address or tax ID is missing or invalid | Fix the customer's billing profile, then click **Finalize** |
 | The tax provider couldn't be reached | Check [status.stripe.com](https://status.stripe.com), then click **Finalize** once it is back |
 | The tax provider rejected the API key | Update the Stripe keys under **Settings → Payments**, then click **Finalize** |
-| Stripe isn't connected in this mode | Connect Stripe for this mode (test or live), then click **Finalize** |
+| Stripe isn't connected in this mode | Connect Stripe for this mode (test or live), or choose another tax provider under **Settings → Tax**, which changes both live and test; then click **Finalize** |
 | The tax provider can't calculate tax for this customer's region | Add a tax registration for that region in Stripe, then click **Finalize** |
 | Tax calculation failed for an unknown reason | Click **Finalize** again. If it keeps failing, check the server log. |
 
@@ -108,7 +108,7 @@ ORDER BY i.tenant_id, i.created_at;
 
 The query lists every invoice of the shapes above, and some that are right:
 
-- A draft whose tax failed when billing built it, and succeeded on a later retry, stores its lines the same way. Its total is right unless a refresh at a new rate followed.
+- A draft whose tax failed when billing built it, and whose tax was calculated later, stores its lines the same way. Its total is right unless a refresh at a new rate followed.
 - A draft that waits for tax since billing built it is listed with the failed refreshes.
 - `s.tax_inclusive` is the account's setting today. If an account turned tax-inclusive pricing off since then, remove that condition to list its invoices too.
 
@@ -224,7 +224,7 @@ Hardcount counts every tax calculation that fails on the metric `hardcount_tax_o
 | `credentials_unreadable` | Hardcount could not read the stored Stripe keys for that mode, for example a database error or a key it cannot decrypt |
 | `api_error` | Stripe Tax returned an error |
 
-Each one also logs a WARN line, `stripe tax failed, deferring invoice for retry`, with the reason. Nothing retries it: the invoice waits until it is finalized again. Alert on the metric, not the log.
+Each one also logs a WARN line, `stripe tax failed, deferring invoice for retry`, with the reason. Nothing retries it: a draft waits until it is finalized again, and a top-up is refused. Alert on the metric, not the log.
 
 | Pattern | Likely cause | What to do |
 |---|---|---|

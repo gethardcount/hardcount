@@ -21,6 +21,7 @@ func TestRequireTaxOK_NamesTheCause(t *testing.T) {
 		{"provider_outage", "tax_provider_outage", "finalize again once it is back"},
 		{"", "tax_unknown", "finalize again later"},
 		{"customer_data_invalid", "tax_customer_data_invalid", "fix it, then finalize again"},
+		{"provider_not_configured", "tax_provider_not_configured", "connect Stripe, or choose another tax provider in Settings, which changes both live and test; then finalize again"},
 	} {
 		err := requireTaxOK(domain.Invoice{TaxFacts: domain.TaxFacts{TaxStatus: domain.InvoiceTaxPending, TaxErrorCode: tc.code}})
 		if !errors.Is(err, errs.ErrInvalidState) || errs.Code(err) != tc.wantCode || !strings.Contains(err.Error(), tc.want) {
