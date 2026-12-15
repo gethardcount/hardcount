@@ -109,7 +109,7 @@ func TestSettle_FreesTheChargeHoldOfTheAttemptItEnds(t *testing.T) {
 
 	t.Run("a payment that succeeds frees the hold", func(t *testing.T) {
 		inv := inFlight(t, "INV-SFH-paid", domain.PaymentUnknown, "5 minutes")
-		if _, err := store.MarkPaid(ctx, tenantID, inv.ID, "pi_slow", time.Now().UTC()); err != nil {
+		if _, _, err := store.MarkPaidCardSettlementTransition(ctx, tenantID, inv.ID, "pi_slow", time.Now().UTC(), 0, nil); err != nil {
 			t.Fatalf("mark paid: %v", err)
 		}
 		if held(t, inv.ID) {

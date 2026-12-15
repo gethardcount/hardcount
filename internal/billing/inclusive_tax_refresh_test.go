@@ -11,16 +11,11 @@ import (
 )
 
 // With tax-inclusive prices, the price a customer is charged already holds
-// the tax, and tax is carved out of it. The engine's build paths store each
-// line at its net: the carve rewrites the line amount to what is left after
-// the tax. A recomputation of a draft's tax (the finalize-time compute)
-// reads the stored invoice back, so it must tax the price the
-// customer is charged, not that stored net. Taxed from the net, the tax was
-// carved out a second time and the invoice total fell by the tax.
-//
-// After the recomputation, a line on a draft billing made stores the new
-// net, as its build does. A line on a draft an operator made keeps the
-// amount entered.
+// the tax, and tax is carved out of it. A recomputation of an operator's
+// draft (the finalize-time compute) reads the stored invoice back, so it
+// must tax the price the customer is charged, not the stored net subtotal.
+// Taxed from the net, the tax was carved out a second time and the invoice
+// total fell by the tax. Each line keeps the amount entered.
 //
 // The fake is Stripe Tax over HTTP (stripeTaxFake), so the real provider
 // reads the inclusive response. A line priced 12000, tax-inclusive at 20%,
@@ -60,46 +55,16 @@ func sumAmounts(lines []domain.InvoiceLineItem) int64 {
 	return sum
 }
 
-// engineDraft stores a draft the way billing's build paths do: tax applied
-// to the lines at their price, then the lines and the header saved as they
-// come out. A draft like this still open a day later is one an earlier
-// release kept open while collection was paused on its subscription.
-func engineDraft(reason domain.InvoiceBillingReason, lines ...domain.InvoiceLineItem) draftBuild {
-	return func(t *testing.T, e *Engine, fake *stripeTaxFake) {
-		t.Helper()
-		ctx := postgres.WithLivemode(t.Context(), false)
-		lines := slices.Clone(lines)
-		app, err := e.taxLines(ctx, "t1", "cus_1", "USD", sumAmounts(lines), lines)
-		if err != nil {
-			t.Fatalf("build-time tax: %v", err)
-		}
-		total := app.SubtotalCents - app.DiscountCents + app.TaxAmountCents
-		e.invoices = &mockInvoices{
-			invoices: []domain.Invoice{{
-				ID: "inv_1", TenantID: "t1", CustomerID: "cus_1", Currency: "USD",
-				Status: domain.InvoiceDraft, BillingReason: reason,
-				SubtotalCents: app.SubtotalCents, DiscountCents: app.DiscountCents, TaxFacts: app.TaxFacts,
-				TotalAmountCents: total, AmountDueCents: total,
-				// What the build stamps: the terms the lines were priced in.
-				TaxInclusive: app.TaxInclusive,
-			}},
-			lineItems: lines,
-		}
-		if len(fake.Requests()) != 1 {
-			t.Fatalf("build-time calculations = %d, want 1", len(fake.Requests()))
-		}
-	}
-}
-
-// pendingDraft is engineDraft with the provider down, so the draft waits for
-// tax with its lines at their price. Billing's drafts get there at the
-// build, an operator's at a finalize: the stored draft is the same.
-func pendingDraft(reason domain.InvoiceBillingReason, lines ...domain.InvoiceLineItem) draftBuild {
-	build := engineDraft(reason, lines...)
+// pendingDraft is an operator's draft whose finalize found the provider
+// down: it waits for tax with its lines at their price.
+func pendingDraft(lines ...domain.InvoiceLineItem) draftBuild {
 	return func(t *testing.T, e *Engine, fake *stripeTaxFake) {
 		t.Helper()
 		fake.FailNext()
-		build(t, e, fake)
+		operatorDraft(lines...)(t, e, fake)
+		if got := e.invoices.(*mockInvoices).invoices[0].TaxStatus; got != domain.InvoiceTaxPending {
+			t.Fatalf("tax_status after the failed finalize = %s, want pending", got)
+		}
 	}
 }
 
@@ -155,7 +120,6 @@ func rateTo(bp int64) func(*stripeTaxFake) {
 // The finalize-time compute runs computeAndPersistInvoiceTax with no
 // tax_status check.
 func TestRecomputeTax_TaxInclusiveDraft_TaxesTheGross(t *testing.T) {
-	cycle := domain.BillingReasonSubscriptionCycle
 	for _, tc := range []struct {
 		name      string
 		inclusive bool
@@ -177,13 +141,11 @@ func TestRecomputeTax_TaxInclusiveDraft_TaxesTheGross(t *testing.T) {
 			wantLines: []lineWant{{linePrice, 2400, linePrice}},
 		},
 		{
-			// The line had no tax at the build. The retry stores it as a
-			// successful build does: net, tax, and the price as the total.
-			name: "engine draft pending since the build", inclusive: true,
-			build:       pendingDraft(cycle, grossLine("li_base", linePrice)),
+			name: "operator draft pending since a failed finalize", inclusive: true,
+			build:       pendingDraft(grossLine("li_fee", linePrice)),
 			wantRequest: []int64{linePrice}, wantStatus: domain.InvoiceTaxOK,
 			wantSubtotal: 10000, wantTax: 2000, wantTotal: linePrice,
-			wantLines: []lineWant{{10000, 2000, linePrice}},
+			wantLines: []lineWant{{linePrice, 2000, linePrice}},
 		},
 		{
 			// The second line came after the failed finalize, untaxed. Both
@@ -228,44 +190,6 @@ func TestRecomputeTax_TaxInclusiveDraft_TaxesTheGross(t *testing.T) {
 				t.Errorf("tax_status = %s, want %s", inv.TaxStatus, tc.wantStatus)
 			}
 			assertTaxedDraft(t, e, inv, tc.wantSubtotal, tc.wantTax, tc.wantTotal, tc.wantLines)
-		})
-	}
-}
-
-// Who made a draft decides the amount its lines keep after a
-// recomputation. Billing builds its drafts with each line at its net, and
-// the recomputation stores the new net. An operator's lines keep the
-// amount entered: that is the price, and the subtotal of a line added
-// later sums those amounts. A draft with no billing reason was written
-// before the reason was recorded; it counts as an operator's, as for
-// finalize.
-func TestComputeTax_TaxInclusive_LineAmountFollowsWhoMadeTheDraft(t *testing.T) {
-	for _, tc := range []struct {
-		reason     domain.InvoiceBillingReason
-		wantAmount int64
-	}{
-		{domain.BillingReasonSubscriptionCycle, 10000},
-		{domain.BillingReasonSubscriptionCreate, 10000},
-		{domain.BillingReasonSubscriptionCancel, 10000},
-		{domain.BillingReasonSubscriptionUpdate, 10000},
-		{domain.BillingReasonThreshold, 10000},
-		{domain.BillingReasonManual, linePrice},
-		{"", linePrice},
-	} {
-		name := string(tc.reason)
-		if name == "" {
-			name = "no reason"
-		}
-		t.Run(name, func(t *testing.T) {
-			fake := newStripeTaxFake(t, 2000)
-			e := newStripeTaxEngine(fake, true)
-			pendingDraft(tc.reason, grossLine("li_1", linePrice))(t, e, fake)
-
-			inv, err := e.ComputeTaxForInvoice(postgres.WithLivemode(t.Context(), false), "t1", "inv_1")
-			if err != nil {
-				t.Fatalf("compute tax: %v", err)
-			}
-			assertTaxedDraft(t, e, inv, 10000, 2000, linePrice, []lineWant{{tc.wantAmount, 2000, linePrice}})
 		})
 	}
 }

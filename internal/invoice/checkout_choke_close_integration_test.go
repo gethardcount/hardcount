@@ -59,16 +59,16 @@ func TestChokePointCloses(t *testing.T) {
 	ctx := postgres.WithLivemode(context.Background(), false)
 	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 
-	t.Run("mark paid settles claims", func(t *testing.T) {
-		tenantID := testutil.CreateTestTenant(t, db, "Choke MarkPaid")
+	t.Run("card settle settles claims", func(t *testing.T) {
+		tenantID := testutil.CreateTestTenant(t, db, "Choke Card Settle")
 		store := invoice.NewPostgresStore(db)
 		invID := seedFinalizedInvoice(t, db, ctx, tenantID)
 		claimID := seedOpenClaim(t, db, ctx, tenantID, invID)
-		if _, err := store.MarkPaid(ctx, tenantID, invID, "pi_x", now); err != nil {
-			t.Fatalf("mark paid: %v", err)
+		if _, _, err := store.MarkPaidCardSettlementTransition(ctx, tenantID, invID, "pi_x", now, 0, nil); err != nil {
+			t.Fatalf("card settle: %v", err)
 		}
 		if got := claimStatus(t, db, ctx, tenantID, claimID); got != "invoice_settled" {
-			t.Fatalf("claim after MarkPaid = %q, want invoice_settled (in-tx choke close)", got)
+			t.Fatalf("claim after the card settle = %q, want invoice_settled (in-tx choke close)", got)
 		}
 	})
 

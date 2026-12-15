@@ -176,8 +176,8 @@ func TestVoid_RefusesAPaidInvoice(t *testing.T) {
 	h, ctx := newCommitHarness(t, "CAS Paid To Void")
 
 	inv := h.createTopup(t, ctx, "USD", 10000, 10000)
-	if _, err := h.invStore.MarkPaid(ctx, h.tenantID, inv.ID, "pi_cas_test", time.Now()); err != nil {
-		t.Fatalf("mark paid: %v", err)
+	if _, _, err := h.invStore.MarkPaidCardSettlementTransition(ctx, h.tenantID, inv.ID, "pi_cas_test", time.Now(), 0, nil); err != nil {
+		t.Fatalf("pay by card: %v", err)
 	}
 
 	// Direct store-level flip, simulating a Void whose service guard passed

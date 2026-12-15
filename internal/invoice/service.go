@@ -881,7 +881,6 @@ func (s *Service) createTopup(ctx context.Context, tenantID string, input Create
 	}
 	inv := domain.Invoice{
 		CustomerID:         input.CustomerID,
-		SubscriptionID:     input.SubscriptionID,
 		BillingTimezone:    billingLoc.String(),
 		Status:             domain.InvoiceDraft,
 		PaymentStatus:      domain.PaymentPending,
@@ -1014,12 +1013,12 @@ func (s *Service) SettleZeroDue(ctx context.Context, tenantID, id string) (domai
 		(inv.PaymentStatus != domain.PaymentPending && inv.PaymentStatus != domain.PaymentFailed) {
 		return inv, nil // nothing to settle — not an error, the caller keeps the invoice as-is
 	}
-	return s.store.MarkPaid(ctx, tenantID, id, "", s.clock.Now(ctx))
+	return s.store.MarkPaid(ctx, tenantID, id, s.clock.Now(ctx))
 }
 
 // SettleZeroDueWithoutClaim is SettleZeroDue for a caller that holds no
 // charge claim: Collect on an invoice that an earlier credit apply left open
-// with nothing due (ADR-136). SettleZeroDue calls MarkPaid, which reads
+// with nothing due (ADR-136). SettleZeroDue calls MarkPaid, which checks
 // neither the amount due nor the charge hold under its lock; that is safe
 // only inside the caller's own claim. This settle re-reads both under the
 // row lock and refuses while any hold is set, because that charge may have
@@ -1768,7 +1767,7 @@ func (s *Service) Void(ctx context.Context, tenantID, id string) (domain.Invoice
 		if err := s.refuseWhileChargeHeld(ctx, tx, locked, domain.ActionVoid); err != nil {
 			return err
 		}
-		return s.voidEffectsTx(ctx, tx, tenantID, locked, locked.Status)
+		return s.voidEffectsTx(ctx, tx, tenantID, locked)
 	})
 	if err != nil {
 		return domain.Invoice{}, err
@@ -1825,8 +1824,10 @@ func (s *Service) refuseWhileChargeHeld(ctx context.Context, tx *sql.Tx, locked 
 }
 
 // voidEffectsTx is the in-tx half of Void: hand back the consumed customer
-// credits and write the audit row, both on the void's transaction.
-func (s *Service) voidEffectsTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, prior domain.InvoiceStatus) error {
+// credits and write the audit row, both on the void's transaction. inv is the
+// row as locked before the void, so its status is the one the void moved
+// from.
+func (s *Service) voidEffectsTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice) error {
 	var reversed domain.CreditReturn
 	if s.creditReverser != nil && inv.CustomerID != "" {
 		var rerr error
@@ -1844,7 +1845,7 @@ func (s *Service) voidEffectsTx(ctx context.Context, tx *sql.Tx, tenantID string
 			"customer_id":        inv.CustomerID,
 			"total_amount_cents": inv.TotalAmountCents,
 			"currency":           inv.Currency,
-			"status_before":      string(prior),
+			"status_before":      string(inv.Status),
 		}
 		if inv.BillingReason == domain.BillingReasonTopup {
 			// A voided top-up was withdrawn unpaid, and has no number: the

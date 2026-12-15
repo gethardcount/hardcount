@@ -71,11 +71,11 @@ func (s *answersStore) ClaimChargeForManualCollect(ctx context.Context, tenantID
 	return s.memStore.ClaimChargeForManualCollect(ctx, tenantID, id)
 }
 
-func (s *answersStore) MarkPaid(ctx context.Context, tenantID, id, pi string, at time.Time) (domain.Invoice, error) {
+func (s *answersStore) MarkPaid(ctx context.Context, tenantID, id string, at time.Time) (domain.Invoice, error) {
 	if s.settleErr != nil {
 		return domain.Invoice{}, s.settleErr
 	}
-	return s.memStore.MarkPaid(ctx, tenantID, id, pi, at)
+	return s.memStore.MarkPaid(ctx, tenantID, id, at)
 }
 
 func (s *answersStore) SettleZeroDue(ctx context.Context, tenantID, id string, at time.Time) (domain.Invoice, bool, error) {

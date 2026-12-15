@@ -94,28 +94,19 @@ func commitInvoiceSubtotal(lineItems []domain.InvoiceLineItem, subtotal int64) (
 	return sum, nil
 }
 
-// storedTaxBasis is what a recomputation of a stored invoice's tax asks the
-// provider to tax: each line's price, and their sum as the subtotal. It
-// returns copies; the stored lines are not changed. The invoice's own
-// TaxInclusive decides how its lines are read, never the tenant's setting
-// now: the invoice was priced in those terms.
+// storedTaxBasis is what a recomputation of an operator's draft asks the
+// provider to tax: copies of the lines at their stored amount, the price
+// entered (no tax write changes it: keepEnteredAmounts), and a subtotal.
+// The copies are what the calculation rewrites. The invoice's own
+// TaxInclusive picks the subtotal, never the tenant's setting now:
 //
-//   - An invoice priced before tax: the price is the stored amount, which
-//     tax never changes, and the subtotal is the stored header's.
-//   - An invoice priced with tax included, an operator's
-//     (inv.OperatorComposed): the price is the stored amount, which is what
-//     was entered. No tax write changes it (keepEnteredAmounts). The line
-//     total is not used: an earlier version rounded a line's net apart from
-//     its tax, so the total it stored can be a cent off the price.
-//   - An invoice priced with tax included, made by billing for a
-//     subscription: the price is the line total. A taxed line stores the
-//     price less its tax in the amount, and the price in the total. An
-//     untaxed line stores its price in both.
+//   - priced before tax: the stored header subtotal;
+//   - tax included: the sum of the line amounts. The header holds the net
+//     after any earlier calculation, and taxing it would take the tax out
+//     twice.
 //
-// With tax included, the stored header subtotal is the net after any
-// successful calculation. So the subtotal returned is the sum of the line
-// prices. Taxing the stored net would take the tax out a second time, and
-// the invoice total would fall by the tax.
+// The line total is never read: an earlier version rounded a line's net
+// apart from its tax, so its stored total can be a cent off the price.
 func storedTaxBasis(inv domain.Invoice, items []domain.InvoiceLineItem) ([]domain.InvoiceLineItem, int64, error) {
 	basis := slices.Clone(items)
 	if !inv.TaxInclusive {
@@ -123,9 +114,6 @@ func storedTaxBasis(inv domain.Invoice, items []domain.InvoiceLineItem) ([]domai
 	}
 	var subtotal int64
 	for i := range basis {
-		if !inv.OperatorComposed() {
-			basis[i].AmountCents = basis[i].TotalAmountCents
-		}
 		var err error
 		if subtotal, err = addCents(subtotal, basis[i].AmountCents); err != nil {
 			return nil, 0, fmt.Errorf("invoice line prices sum: %w", err)
@@ -134,24 +122,14 @@ func storedTaxBasis(inv domain.Invoice, items []domain.InvoiceLineItem) ([]domai
 	return basis, subtotal, nil
 }
 
-// keepEnteredAmounts sets the amount each recomputed line is saved with. Who
-// made the invoice decides it, not the line's numbers:
-//
-//   - Billing (a subscription's draft): the net the calculation returned,
-//     which computed already holds. A build saves its lines that way, so
-//     every line's amount, tax and total add up, also after a rate change
-//     or on a line that had no tax before.
-//   - An operator (inv.OperatorComposed): the amount entered, which is the
-//     price. The subtotal of a line added later sums these amounts
-//     (AddLineItemAtomicAudited), and commitInvoiceSubtotal and
-//     storedTaxBasis read them.
-//
-// In tax-exclusive mode the calculation returns every amount as stored, so
-// both give the stored amount there.
-func keepEnteredAmounts(inv domain.Invoice, computed, stored []domain.InvoiceLineItem) {
-	if !inv.OperatorComposed() {
-		return
-	}
+// keepEnteredAmounts sets each computed line's amount back to the stored
+// one, the price the operator entered: with tax included the calculation
+// returned the net there. The
+// subtotal of a line added later sums these amounts
+// (AddLineItemAtomicAudited), and commitInvoiceSubtotal and storedTaxBasis
+// read them. In tax-exclusive mode the calculation returns every amount as
+// stored, so nothing changes there.
+func keepEnteredAmounts(computed, stored []domain.InvoiceLineItem) {
 	for i := range computed {
 		computed[i].AmountCents = stored[i].AmountCents
 	}

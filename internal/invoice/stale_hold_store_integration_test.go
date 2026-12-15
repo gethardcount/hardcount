@@ -81,7 +81,7 @@ func TestListStaleChargeHolds_OpenInvoicesFirst(t *testing.T) {
 	store := invoice.NewPostgresStore(db)
 	open := seedClaimableInvoice(t, db, ctx, tenantID, "INV-STALE-OPEN")
 	paid := seedClaimableInvoice(t, db, ctx, tenantID, "INV-STALE-PAID")
-	if _, err := store.MarkPaid(ctx, tenantID, paid.ID, "pi_paid", time.Now().UTC()); err != nil {
+	if _, err := store.MarkPaid(ctx, tenantID, paid.ID, time.Now().UTC()); err != nil {
 		t.Fatalf("pay: %v", err)
 	}
 	setHoldAgo(t, db, paid.ID, 3*time.Hour)

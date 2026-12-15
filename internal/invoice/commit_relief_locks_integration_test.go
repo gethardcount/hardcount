@@ -325,7 +325,7 @@ func (r *lockRig) sweep(ctx context.Context) error {
 
 func (r *lockRig) payment(invoiceID, pi string) func(context.Context) error {
 	return func(ctx context.Context) error {
-		_, err := r.h.invStore.MarkPaid(ctx, r.h.tenantID, invoiceID, pi, time.Now().UTC())
+		_, _, err := r.h.invStore.MarkPaidCardSettlementTransition(ctx, r.h.tenantID, invoiceID, pi, time.Now().UTC(), 0, nil)
 		return err
 	}
 }

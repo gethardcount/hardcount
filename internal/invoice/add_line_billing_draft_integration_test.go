@@ -3,12 +3,14 @@ package invoice
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
@@ -99,5 +101,49 @@ func TestAddLineItem_RefusedOnBillingDraft(t *testing.T) {
 				t.Errorf("subtotal = %d, want 7000", after.SubtotalCents)
 			}
 		})
+	}
+}
+
+// A manual draft that sold credit before v0.11.0 (one commit line, reason
+// manual) can still be open after an upgrade from v0.10.0. It takes no other
+// line: the add is refused and the draft keeps its one line.
+//
+// Mutation: drop the commit-line EXISTS check from AddLineItemAtomicAudited,
+// and the line is added beside the commit line.
+func TestAddLineItem_RefusedBesideAnOldCommitLine(t *testing.T) {
+	r := newSnapRig(t, "Add Line Old Commit Draft")
+	p := r.protoInvoice("", domain.InvoiceDraft, domain.BillingReasonTopup)
+	credit := int64(5000)
+	d, err := r.store.CreateWithLineItems(r.ctx, r.tenantID, p, []domain.InvoiceLineItem{{
+		LineType: domain.LineTypeAddOn, Description: "Prepaid credit", Quantity: 1, UnitAmountCents: 5000,
+		AmountCents: 5000, TotalAmountCents: 5000, Currency: "EUR", CommitGrantedCents: &credit,
+	}})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	// Raw SQL: no release since v0.11.0 writes this shape. Before it, credit
+	// was sold on a manual draft, numbered at create
+	// (invoices_invoice_number_check needs the number).
+	tx, err := r.db.BeginTx(r.ctx, postgres.TxTenant, r.tenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer postgres.Rollback(tx)
+	if _, err := tx.ExecContext(r.ctx, `UPDATE invoices SET billing_reason = 'manual', invoice_number = 'ALB-OLD-1' WHERE id = $1`, d.ID); err != nil {
+		t.Fatalf("seed old shape: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	_, _, err = r.store.AddLineItemAtomicAudited(r.ctx, r.tenantID, d.ID, domain.InvoiceLineItem{
+		LineType: domain.LineTypeBaseFee, Description: "Extra seat", Quantity: 1, UnitAmountCents: 2000,
+		AmountCents: 2000, TotalAmountCents: 2000,
+	}, nil)
+	if !errors.Is(err, errs.ErrValidation) || errs.Field(err) != "commit_granted_cents" {
+		t.Fatalf("add beside the commit line: err %v; want the commit-line-alone refusal", err)
+	}
+	if lines, err := r.store.ListLineItems(r.ctx, r.tenantID, d.ID); err != nil || len(lines) != 1 {
+		t.Errorf("draft has %d lines (err %v), want 1", len(lines), err)
 	}
 }

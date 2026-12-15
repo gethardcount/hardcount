@@ -685,9 +685,10 @@ func (e *Engine) TaxTopup(ctx context.Context, tenantID, customerID, currency st
 //
 // The invoice service calls it at finalize for an invoice an operator made
 // (domain.Invoice.OperatorComposed: BillingReason "" or manual). An invoice
-// billing builds carries no tax (untaxedUsage). An operator's draft takes
-// its lines one at a time and has no tax until it is finalized, as in
-// Stripe, which computes tax at finalize.
+// billing builds carries no tax (untaxedUsage). An operator's draft has no
+// tax until it is finalized, as in Stripe, which computes tax at finalize.
+// It reads every draft as an operator's: each line's amount is the price
+// entered (storedTaxBasis, keepEnteredAmounts).
 //
 // It runs on a fresh draft, whose tax_status is still the create-time
 // default ('ok'), and on a draft whose tax is pending after a finalize that
@@ -709,9 +710,9 @@ func (e *Engine) ComputeTaxForInvoice(ctx context.Context, tenantID, invoiceID s
 // invoice ComputeTaxForInvoice loaded to check it is a draft, passed in to
 // save a second read.
 //
-// The calculation taxes each line's price, not what the line stores
-// (storedTaxBasis): with tax-inclusive prices, a line taxed at build stores
-// its net, and taxing that net again would take the tax out twice.
+// The calculation taxes the sum of the line prices (storedTaxBasis), not the
+// stored subtotal: with tax-inclusive prices that subtotal is the net after
+// an earlier calculation, and taxing it again would take the tax out twice.
 //
 // The calculation runs on the caller's ctx. The write runs on a ctx the
 // caller cannot cancel, for commitBudget, or until the caller's run
@@ -739,7 +740,7 @@ func (e *Engine) computeAndPersistInvoiceTax(ctx context.Context, tenantID, invo
 	if err != nil {
 		return domain.Invoice{}, fmt.Errorf("recompute tax: %w", err)
 	}
-	keepEnteredAmounts(inv, basis, items)
+	keepEnteredAmounts(basis, items)
 
 	// Read the net subtotal/discount OFF the taxApp result. In tax-INCLUSIVE
 	// mode the calculation carves tax OUT of the line prices, so

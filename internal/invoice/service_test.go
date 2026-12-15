@@ -154,7 +154,7 @@ func (m *memStore) MarkPaidOffline(ctx context.Context, tenantID, id string, pai
 		}
 	}
 	prev := m.invoices[id]
-	inv, err := m.MarkPaid(ctx, tenantID, id, "", paidAt)
+	inv, err := m.MarkPaid(ctx, tenantID, id, paidAt)
 	if err != nil || prev.Status == domain.InvoicePaid {
 		return inv, err
 	}
@@ -181,7 +181,7 @@ func (m *memStore) SettleZeroDue(ctx context.Context, tenantID, id string, paidA
 		(inv.PaymentStatus != domain.PaymentPending && inv.PaymentStatus != domain.PaymentFailed) {
 		return inv, false, nil
 	}
-	paid, err := m.MarkPaid(ctx, tenantID, id, "", paidAt)
+	paid, err := m.MarkPaid(ctx, tenantID, id, paidAt)
 	return paid, err == nil, err
 }
 
@@ -242,7 +242,7 @@ func (m *memStore) mintToken(id string) domain.Invoice {
 	return inv
 }
 
-func (m *memStore) MarkPaid(_ context.Context, tenantID, id, stripeID string, paidAt time.Time) (domain.Invoice, error) {
+func (m *memStore) MarkPaid(_ context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, error) {
 	inv, ok := m.invoices[id]
 	if !ok || inv.TenantID != tenantID {
 		return domain.Invoice{}, errs.ErrNotFound
@@ -262,7 +262,7 @@ func (m *memStore) MarkPaid(_ context.Context, tenantID, id, stripeID string, pa
 	inv.AutoChargePending = false // mirrors markPaidReportingTransition
 	inv.Status = domain.InvoicePaid
 	inv.PaymentStatus = domain.PaymentSucceeded
-	inv.StripePaymentIntentID = stripeID
+	inv.StripePaymentIntentID = ""
 	inv.AmountPaidCents = inv.AmountDueCents
 	inv.AmountDueCents = 0
 	inv.PaidAt = &paidAt
@@ -1153,7 +1153,7 @@ func TestMarkPaid_StoreGate_RejectsDraftAndTaxPending(t *testing.T) {
 			ID: "inv_draft", TenantID: "t1",
 			Status: domain.InvoiceDraft, TaxFacts: domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
 		}
-		_, err := store.MarkPaid(ctx, "t1", "inv_draft", "", now)
+		_, err := store.MarkPaid(ctx, "t1", "inv_draft", now)
 		if err == nil {
 			t.Error("expected MarkPaid on draft invoice to fail")
 		}
@@ -1168,7 +1168,7 @@ func TestMarkPaid_StoreGate_RejectsDraftAndTaxPending(t *testing.T) {
 			ID: "inv_finalized_tax_pending", TenantID: "t1",
 			Status: domain.InvoiceFinalized, TaxFacts: domain.TaxFacts{TaxStatus: domain.InvoiceTaxPending},
 		}
-		_, err := store.MarkPaid(ctx, "t1", "inv_finalized_tax_pending", "", now)
+		_, err := store.MarkPaid(ctx, "t1", "inv_finalized_tax_pending", now)
 		if err == nil {
 			t.Error("expected MarkPaid with tax_status=pending to fail")
 		}
@@ -1179,7 +1179,7 @@ func TestMarkPaid_StoreGate_RejectsDraftAndTaxPending(t *testing.T) {
 			ID: "inv_voided", TenantID: "t1",
 			Status: domain.InvoiceVoided, TaxFacts: domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
 		}
-		_, err := store.MarkPaid(ctx, "t1", "inv_voided", "", now)
+		_, err := store.MarkPaid(ctx, "t1", "inv_voided", now)
 		if err == nil {
 			t.Error("expected MarkPaid on voided invoice to fail")
 		}
@@ -1191,7 +1191,7 @@ func TestMarkPaid_StoreGate_RejectsDraftAndTaxPending(t *testing.T) {
 			Status: domain.InvoiceFinalized, TaxFacts: domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
 			AmountDueCents: 7000,
 		}
-		out, err := store.MarkPaid(ctx, "t1", "inv_ok", "", now)
+		out, err := store.MarkPaid(ctx, "t1", "inv_ok", now)
 		if err != nil {
 			t.Fatalf("MarkPaid: %v", err)
 		}
@@ -1205,7 +1205,7 @@ func TestMarkPaid_StoreGate_RejectsDraftAndTaxPending(t *testing.T) {
 			ID: "inv_unc", TenantID: "t1",
 			Status: domain.InvoiceUncollectible, TaxFacts: domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
 		}
-		_, err := store.MarkPaid(ctx, "t1", "inv_unc", "", now)
+		_, err := store.MarkPaid(ctx, "t1", "inv_unc", now)
 		if err != nil {
 			t.Errorf("MarkPaid on uncollectible should succeed: %v", err)
 		}
@@ -1216,7 +1216,7 @@ func TestMarkPaid_StoreGate_RejectsDraftAndTaxPending(t *testing.T) {
 			ID: "inv_paid", TenantID: "t1",
 			Status: domain.InvoicePaid, TaxFacts: domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
 		}
-		_, err := store.MarkPaid(ctx, "t1", "inv_paid", "", now)
+		_, err := store.MarkPaid(ctx, "t1", "inv_paid", now)
 		if err != nil {
 			t.Errorf("idempotent re-MarkPaid should succeed: %v", err)
 		}

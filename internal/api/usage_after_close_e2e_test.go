@@ -380,7 +380,7 @@ func TestUsageAfterClose_StoredThresholdInvoiceLeavesThePeriodOpen(t *testing.T)
 	thr := r.storedThresholdInvoice(lagP0, thrEnd, 100)
 	// Marked paid through the store, as the earlier release left it:
 	// record-payment refuses a usage invoice.
-	if _, err := invoice.NewPostgresStore(r.db).MarkPaid(postgres.WithLivemode(context.Background(), true), r.tenantID, thr, "", thrEnd.Add(30*time.Minute)); err != nil {
+	if _, err := invoice.NewPostgresStore(r.db).MarkPaid(postgres.WithLivemode(context.Background(), true), r.tenantID, thr, thrEnd.Add(30*time.Minute)); err != nil {
 		t.Fatalf("mark the threshold invoice paid: %v", err)
 	}
 

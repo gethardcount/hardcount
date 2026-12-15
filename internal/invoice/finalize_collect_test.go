@@ -54,7 +54,7 @@ func (c *recordingCollector) CollectInvoice(ctx context.Context, tenantID, invoi
 	inv, _ := c.store.Get(ctx, tenantID, invoiceID)
 	c.sawQueued = inv.AutoChargePending
 	c.sawStatus = inv.Status
-	_, _ = c.store.MarkPaid(ctx, tenantID, invoiceID, "pi_test", time.Now().UTC())
+	_, _ = c.store.MarkPaid(ctx, tenantID, invoiceID, time.Now().UTC())
 }
 
 // Manual finalize records the collection intent in the finalize write, then

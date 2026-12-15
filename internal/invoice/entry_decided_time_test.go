@@ -195,9 +195,9 @@ func (s *instantStore) MarkPaidOffline(ctx context.Context, tenantID, id string,
 	return s.memStore.MarkPaidOffline(ctx, tenantID, id, paidAt, check, record)
 }
 
-func (s *instantStore) MarkPaid(ctx context.Context, tenantID, id, stripeID string, paidAt time.Time) (domain.Invoice, error) {
+func (s *instantStore) MarkPaid(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, error) {
 	s.at, _ = clock.EffectiveNow(ctx)
-	return s.memStore.MarkPaid(ctx, tenantID, id, stripeID, paidAt)
+	return s.memStore.MarkPaid(ctx, tenantID, id, paidAt)
 }
 
 func (s *instantStore) AddLineItemAtomicAudited(ctx context.Context, tenantID, invoiceID string, item domain.InvoiceLineItem, emit func(tx *sql.Tx, item domain.InvoiceLineItem, inv domain.Invoice) error) (domain.InvoiceLineItem, domain.Invoice, error) {

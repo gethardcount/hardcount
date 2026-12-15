@@ -57,8 +57,8 @@ func (staticCustomerEmail) GetCustomerEmail(_ context.Context, _, _ string) (str
 // stale snapshot that slips past the fast-path already-paid guard — must settle
 // the invoice once and fire the side-effects EXACTLY once: payment.succeeded is
 // now enqueued IN-TX by the card-settlement transition, the receipt email
-// post-commit — both gated on the transition winner. MarkPaid's SELECT … FOR
-// UPDATE serializes the two; only the transition-winner fires them. Pre-fix both
+// post-commit — both gated on the transition winner. The card settle's SELECT …
+// FOR UPDATE serializes the two; only the transition-winner fires them. Pre-fix both
 // fired, double-emailing the customer and double-firing the outbound webhook.
 func TestSettleSucceeded_ConcurrentRedeliveryFiresSideEffectsOnce(t *testing.T) {
 	invoices := newMockInvoiceUpdater()
@@ -76,7 +76,7 @@ func TestSettleSucceeded_ConcurrentRedeliveryFiresSideEffectsOnce(t *testing.T) 
 	// The stale snapshot both racing deliveries hold: invoice still
 	// `processing`, so it passes SettleSucceeded's already-paid
 	// fast-path guard (the Status/PaymentStatus check at the top) each time. The
-	// transition gate (MarkPaidReportingTransition) is what de-dupes them.
+	// transition gate (MarkPaidCardSettlementTransition) is what de-dupes them.
 	stale := invoices.invoices["inv_1"]
 	for i := 0; i < 2; i++ {
 		if err := s.SettleSucceeded(context.Background(), "t1", stale, "pi_abc", 0, SourceWebhook); err != nil {

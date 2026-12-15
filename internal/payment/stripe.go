@@ -265,18 +265,12 @@ type InvoiceUpdater interface {
 	// auto-charge queue cleared, below_minimum_at and Stripe's sentence, under
 	// the same seq CAS as StampChargeOutcome.
 	StampBelowMinimum(ctx context.Context, tenantID, id string, attemptSeq int64, lastPaymentError string) (domain.Invoice, bool, error)
-	MarkPaid(ctx context.Context, tenantID, id string, stripePaymentIntentID string, paidAt time.Time) (domain.Invoice, error)
-	// MarkPaidReportingTransition is MarkPaid plus a `transitioned` flag —
-	// true only when THIS call moved the invoice into paid (false on the
-	// already-paid no-op). SettleSucceeded gates its post-paid side-effects
-	// on it so a concurrent redelivery of the same charge doesn't double-
-	// fire the receipt email / payment.succeeded event.
-	MarkPaidReportingTransition(ctx context.Context, tenantID, id string, stripePaymentIntentID string, paidAt time.Time) (domain.Invoice, bool, error)
-	// MarkPaidCardSettlementTransition is MarkPaidReportingTransition for the
-	// card path: it also enqueues payment.succeeded in the SAME tx as the
-	// paid-flip, so that event (the only one bearing the Stripe payment_intent_id)
-	// is crash-safe instead of fire-and-forget post-commit. SettleSucceeded uses
-	// this; non-card settlement paths keep MarkPaidReportingTransition.
+	// MarkPaidCardSettlementTransition marks the invoice paid by a card and
+	// enqueues payment.succeeded in the same tx as the paid-flip, so that event
+	// (the only one bearing the Stripe payment_intent_id) is crash-safe.
+	// transitioned is true only when this call moved the invoice into paid:
+	// SettleSucceeded gates its post-paid side-effects on it, so a concurrent
+	// redelivery of the same charge doesn't fire the receipt email twice.
 	// capturedCents is the amount Stripe captured (0 = unknown): when it
 	// differs from the amount due, the same transaction records the anomaly
 	// and queues payment.amount_mismatch (ADR-068).

@@ -444,7 +444,7 @@ func TestIssuedInvoice_LaterTransitionsKeepIssueCopy(t *testing.T) {
 			return r.store.Void(r.ctx, r.tenantID, id, nil, nil)
 		}},
 		{"mark paid", func(t *testing.T, r *snapRig, id string) (domain.Invoice, error) {
-			return r.store.MarkPaid(r.ctx, r.tenantID, id, "", time.Now().UTC())
+			return r.store.MarkPaid(r.ctx, r.tenantID, id, time.Now().UTC())
 		}},
 	}
 	for _, c := range cases {

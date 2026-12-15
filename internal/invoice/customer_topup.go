@@ -241,7 +241,7 @@ func (s *Service) withdrawAbandoned(ctx context.Context, tenantID, id string, ma
 		return nil
 	}
 	effects := func(tx *sql.Tx, locked domain.Invoice) error {
-		return s.voidEffectsTx(ctx, tx, tenantID, locked, locked.Status)
+		return s.voidEffectsTx(ctx, tx, tenantID, locked)
 	}
 	voided, err := s.store.Void(ctx, tenantID, id, check, effects)
 	if err != nil {
