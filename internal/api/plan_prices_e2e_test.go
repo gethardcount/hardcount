@@ -28,8 +28,8 @@ import (
 // the invoices to the cent.
 //
 // Time. A price version on a used plan takes effect at the database's wall
-// clock when it is saved (clock_timestamp()), so the rig works in real time:
-// a subscription starts now, its first period P0 started at midnight UTC
+// clock when it is saved (clock_timestamp()), so the rig works in real time,
+// read on that clock (ppRig.now): a subscription starts now, its first period P0 started at midnight UTC
 // today, and a price written during the test is written inside P0. The
 // subscription bills usage from its start, not from midnight (ADR-012), so
 // the tests send their P0 usage after it (recent). The period closes are run
@@ -57,11 +57,12 @@ func newPPRig(t *testing.T, name string) *ppRig {
 	return r
 }
 
-// do serves one request at `at` (the zero time is real now).
+// do serves one request at `at` (the zero time is r.now, the database's
+// clock).
 func (r *ppRig) do(at time.Time, method, path string, body any) (int, map[string]any, []byte) {
 	r.t.Helper()
 	if at.IsZero() {
-		at = time.Now().UTC()
+		at = r.now()
 	}
 	r.clk.Set(at)
 	var buf bytes.Buffer
@@ -77,6 +78,39 @@ func (r *ppRig) do(at time.Time, method, path string, body any) (int, map[string
 	out := map[string]any{}
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)
 	return rec.Code, out, rec.Body.Bytes()
+}
+
+// now reads the database's clock, the clock valid_from is stamped on. A
+// subscription's start is its request's instant, so requests served at now
+// compare with valid_from in the order the test made them, whatever the skew
+// between this machine's clock and the database's.
+func (r *ppRig) now() time.Time {
+	r.t.Helper()
+	return r.instant(`SELECT clock_timestamp()`)
+}
+
+// validFrom is when the price's latest version takes effect, on the
+// database's clock.
+func (r *ppRig) validFrom(priceID string) time.Time {
+	r.t.Helper()
+	return r.instant(`SELECT max(valid_from) FROM plan_price_versions WHERE price_id = $1`, priceID)
+}
+
+// instant reads one timestamp outside tenant scope, as count reads one
+// number.
+func (r *ppRig) instant(query string, args ...any) time.Time {
+	r.t.Helper()
+	ctx := context.Background()
+	tx, err := r.db.BeginTx(ctx, postgres.TxBypass, "")
+	if err != nil {
+		r.t.Fatalf("begin: %v", err)
+	}
+	defer postgres.Rollback(tx)
+	var at time.Time
+	if err := tx.QueryRowContext(ctx, query, args...).Scan(&at); err != nil {
+		r.t.Fatalf("%s: %v", query, err)
+	}
+	return at.UTC()
 }
 
 func (r *ppRig) must(at time.Time, method, path string, body any, want int) map[string]any {
@@ -150,7 +184,7 @@ func (r *ppRig) editTo(planID, priceID, cents, effective string) {
 	}
 }
 
-// subscribe puts the customer on planID now (at, or real now). It returns
+// subscribe puts the customer on planID at at (zero: now). It returns
 // the new subscription's id and its first period, which ends on the first of
 // the next month.
 func (r *ppRig) subscribe(at time.Time, customerID, planID string) (string, time.Time, time.Time) {
@@ -331,7 +365,7 @@ func monthAfter(p time.Time) time.Time {
 
 // recent is an instant halfway between start, the instant a subscription
 // started, and now: in its first window, and before every later write.
-func recent(start time.Time) time.Time { return midpoint(start, time.Now().UTC()) }
+func (r *ppRig) recent(start time.Time) time.Time { return midpoint(start, r.now()) }
 
 // TestE2E_PlanPrices_TwoPlansPriceOneMeterDifferently is pricing shape 3 of
 // the design (§4.17): Pro and Enterprise price the same token events at
@@ -351,7 +385,7 @@ func TestE2E_PlanPrices_TwoPlansPriceOneMeterDifferently(t *testing.T) {
 	custA, custB := r.customer("pp-a"), r.customer("pp-b")
 	subA, p0, p1 := r.subscribe(time.Time{}, custA, pro)
 	subB, _, _ := r.subscribe(time.Time{}, custB, ent)
-	at := recent(r.started(subB))
+	at := r.recent(r.started(subB))
 	for _, ext := range []string{"pp-a", "pp-b"} {
 		r.ingest(time.Time{}, ext, "tokens", 100, at, map[string]string{"model": "a"})
 		r.ingest(time.Time{}, ext, "tokens", 10, at, map[string]string{"model": "b"})
@@ -376,7 +410,7 @@ func TestE2E_PlanPrices_MostSpecificWins(t *testing.T) {
 		perUnit(tokens, "5", map[string]string{"model": "a", "token_type": "input"}))
 	cust := r.customer("pp-ms")
 	sub, p0, p1 := r.subscribe(time.Time{}, cust, plan)
-	at := recent(r.started(sub))
+	at := r.recent(r.started(sub))
 	r.ingest(time.Time{}, "pp-ms", "tokens", 10, at, map[string]string{"model": "a", "token_type": "input"})
 	r.ingest(time.Time{}, "pp-ms", "tokens", 10, at, map[string]string{"model": "a", "token_type": "output"})
 	r.ingest(time.Time{}, "pp-ms", "tokens", 10, at, map[string]string{"model": "b"})
@@ -501,7 +535,7 @@ func TestE2E_PlanPrices_NeverUsedPlanAppliesAtOnce(t *testing.T) {
 
 	cust := r.customer("pp-nu")
 	sub, p0, p1 := r.subscribe(time.Time{}, cust, plan)
-	r.ingest(time.Time{}, "pp-nu", "calls", 10, recent(r.started(sub)), nil)
+	r.ingest(time.Time{}, "pp-nu", "calls", 10, r.recent(r.started(sub)), nil)
 	r.run(p1.Add(time.Hour))
 	wantUsage(t, "first period", r.cycle(sub, p0), map[string]int64{ids[0]: 60})
 }
@@ -573,7 +607,7 @@ func TestE2E_PlanPrices_NeverUsedAgainForgetsVersionsWrittenWhileUsed(t *testing
 	}
 
 	newSub, p0, p1 := r.subscribe(time.Time{}, r.customer("pp-new-on-pending"), plan)
-	at := recent(r.started(newSub))
+	at := r.recent(r.started(newSub))
 	r.ingest(time.Time{}, "pp-new-on-pending", "tokens", 10, at, map[string]string{"model": "a", "token_type": "input"})
 	r.ingest(time.Time{}, "pp-new-on-pending", "calls", 10, at, nil)
 	r.run(p1.Add(time.Hour))
@@ -595,7 +629,7 @@ func TestE2E_PlanPrices_UsedPlanAppliesNextPeriod(t *testing.T) {
 	cust := r.customer("pp-used")
 	sub, p0, p1 := r.subscribe(time.Time{}, cust, plan)
 	p2 := monthAfter(p1)
-	r.ingest(time.Time{}, "pp-used", "tokens", 10, recent(r.started(sub)), map[string]string{"model": "a"})
+	r.ingest(time.Time{}, "pp-used", "tokens", 10, r.recent(r.started(sub)), map[string]string{"model": "a"})
 
 	edit := r.must(time.Time{}, http.MethodPatch, "/v1/plans/"+plan+"/prices/"+catchAll, map[string]any{"unit_amount_cents": "2"}, http.StatusOK)
 	if flowStr(edit, "effective") != "next_period" {
@@ -653,10 +687,10 @@ func TestE2E_PlanPrices_FromNowCountsInTheOpenPeriod(t *testing.T) {
 	catchAll, modelB := ids[0], ids[1]
 	cust := r.customer("pp-from-now")
 	// Bob joined two seconds ago, so his first tokens are a second before
-	// the writes, on the database's clock too. The plan was never used
-	// then: its prices hold from the beginning of time.
-	sub, p0, p1 := r.subscribe(time.Now().UTC().Add(-2*time.Second), cust, plan)
-	r.ingest(time.Time{}, "pp-from-now", "tokens", 2000, recent(r.started(sub)), nil)
+	// the writes. The plan was never used then: its prices hold from the
+	// beginning of time.
+	sub, p0, p1 := r.subscribe(r.now().Add(-2*time.Second), cust, plan)
+	r.ingest(time.Time{}, "pp-from-now", "tokens", 2000, r.recent(r.started(sub)), nil)
 
 	edit := r.must(time.Time{}, http.MethodPatch, "/v1/plans/"+plan+"/prices/"+catchAll, map[string]any{"unit_amount_cents": "3", "effective": "from_now"}, http.StatusOK)
 	removed := r.must(time.Time{}, http.MethodDelete, "/v1/plans/"+plan+"/prices/"+modelB+"?effective=from_now", nil, http.StatusOK)
@@ -666,8 +700,7 @@ func TestE2E_PlanPrices_FromNowCountsInTheOpenPeriod(t *testing.T) {
 	if flowStr(edit, "effective") != "from_now" || flowStr(removed, "effective") != "from_now" || removed["removed"] != true || flowStr(added, "effective") != "from_now" {
 		t.Fatalf("edit %v, removal %v, add %v; want effective from_now on each", edit, removed, added)
 	}
-	// A second after the write, so the database's clock has passed it too.
-	after := time.Now().UTC().Add(time.Second)
+	after := r.now()
 	r.ingest(time.Time{}, "pp-from-now", "tokens", 1990, after, map[string]string{"model": "a"})
 	r.ingest(time.Time{}, "pp-from-now", "tokens", 10, after, map[string]string{"model": "b"})
 	r.ingest(time.Time{}, "pp-from-now", "tokens", 10, after, map[string]string{"model": "c"})
@@ -752,11 +785,10 @@ func TestE2E_PlanPrices_AJoinBeforeAFromNowChangeIsRefused(t *testing.T) {
 	r.subscribe(time.Time{}, bob, plan)
 	r.must(time.Time{}, http.MethodDelete, "/v1/customers/"+bob+"/plan", nil, http.StatusOK)
 	carol := r.customer("pp-join-carol")
-	r.subscribe(time.Now().UTC().Add(-time.Hour), carol, other)
-	r.ingest(time.Time{}, "pp-join-carol", "tokens", 100, time.Now().UTC().Add(-30*time.Minute), nil)
+	r.subscribe(r.now().Add(-time.Hour), carol, other)
+	r.ingest(time.Time{}, "pp-join-carol", "tokens", 100, r.now().Add(-30*time.Minute), nil)
 
-	// A second before the writes, so the database's clock is past it too.
-	joinAt := time.Now().UTC().Add(-time.Second)
+	joinAt := r.now() // before the writes
 	if out := r.must(time.Time{}, http.MethodDelete, "/v1/plans/"+plan+"/prices/"+ids[0], nil, http.StatusOK); flowStr(out, "effective") != "next_period" {
 		t.Fatalf("removal of model a: %v, want next_period", out)
 	}
@@ -827,7 +859,7 @@ func TestE2E_PlanPrices_AJoinBeforeAFromNowChangeIsRefused(t *testing.T) {
 
 	// Sent again, each starts after the change; the create would be 409
 	// customer exists had the refused one written its customer.
-	later := time.Now().UTC().Add(time.Second)
+	later := r.now()
 	r.must(later, http.MethodPost, "/v1/customers/"+carol+"/plan", move, http.StatusOK)
 	r.must(later, http.MethodPost, "/v1/customers", dave, http.StatusCreated)
 	if n := r.count(invoices, carol); n != 1 {

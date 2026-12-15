@@ -53,11 +53,13 @@ type ppResp struct {
 	raw  []byte
 }
 
-// async serves a request in a goroutine at real now.
+// async serves a request in a goroutine at now, read here: now can call
+// t.Fatalf, which must run on the test's goroutine.
 func (r *ppRig) async(method, path string, body any) <-chan ppResp {
+	at := r.now()
 	out := make(chan ppResp, 1)
 	go func() {
-		code, b, raw := r.do(time.Time{}, method, path, body)
+		code, b, raw := r.do(at, method, path, body)
 		out <- ppResp{code, b, raw}
 	}()
 	return out
@@ -205,7 +207,7 @@ func TestE2E_PlanPrices_PriceWriteAgainstFirstSubscription(t *testing.T) {
 			t.Fatalf("subscribe: %d %s", s.code, s.raw)
 		}
 		subID, p0, p1 := r.activeSub(cust)
-		r.ingest(time.Time{}, "pp-c3w", "calls", 10, recent(r.started(subID)), nil)
+		r.ingest(time.Time{}, "pp-c3w", "calls", 10, r.recent(r.started(subID)), nil)
 		r.run(p1.Add(time.Hour))
 		wantUsage(t, "first period", r.cycle(subID, p0), map[string]int64{ids[0]: 50})
 	})
@@ -237,7 +239,7 @@ func TestE2E_PlanPrices_PriceWriteAgainstFirstSubscription(t *testing.T) {
 			t.Fatalf("edit: %d %s, want 200 effective next_period", e.code, e.raw)
 		}
 		subID, _, p1 := r.activeSub(cust)
-		r.ingest(time.Time{}, "pp-c3s", "calls", 10, recent(r.started(subID)), nil)
+		r.ingest(time.Time{}, "pp-c3s", "calls", 10, r.recent(r.started(subID)), nil)
 		r.run(p1.Add(time.Hour))
 		var usage int64
 		for _, i := range r.invoices(subID) {
