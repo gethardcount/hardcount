@@ -79,13 +79,12 @@ type Sender struct {
 	stripeReady StripeReadiness
 }
 
-// StripeReadiness reports whether a tenant has Stripe connected for a mode:
-// the check the hosted invoice page makes before it offers Pay. Implemented
-// by *payment.StripeClients (HasFor), the same reader the auto-charge
-// collector uses. A read error is an error, never
-// "not connected".
+// StripeReadiness reports whether a tenant's Stripe key for a mode can take a
+// card: the check the hosted invoice page makes before it offers Pay.
+// Implemented by *payment.StripeClients (KeyStateFor). A read error is an
+// error, never "not connected".
 type StripeReadiness interface {
-	HasFor(ctx context.Context, tenantID string, livemode bool) (bool, error)
+	KeyStateFor(ctx context.Context, tenantID string, livemode bool) (domain.StripeKeyState, error)
 }
 
 // ErrNoStripeCheck is the send error when no StripeReadiness is wired. An
@@ -186,9 +185,9 @@ func (s *Sender) SetSettingsGetter(g SettingsGetter) { s.settings = g }
 func (s *Sender) SetStripeReadiness(r StripeReadiness) { s.stripeReady = r }
 
 // canPayOnline reports whether the customer can pay tenantID's invoice on the
-// hosted page: Stripe is connected for the mode on ctx. Callers ask only when
-// the email has a hosted link, so HOSTED_INVOICE_BASE_URL, the page's other
-// condition, is already set. The dispatcher pins
+// hosted page: a key Stripe has not refused is connected for the mode on ctx.
+// Callers ask only when the email has a hosted link, so
+// HOSTED_INVOICE_BASE_URL, the page's other condition, is already set. The dispatcher pins
 // the outbox row's mode on ctx, which is the invoice's. It is read when the
 // email is rendered, the moment closest to the customer's click. A missing
 // check, a ctx with no mode, or a failed read is an error: the send fails and
@@ -201,7 +200,8 @@ func (s *Sender) canPayOnline(ctx context.Context, tenantID string) (bool, error
 	if err != nil {
 		return false, err
 	}
-	return s.stripeReady.HasFor(ctx, tenantID, live)
+	state, err := s.stripeReady.KeyStateFor(ctx, tenantID, live)
+	return state == domain.StripeKeyConnected, err
 }
 
 // ErrInvalidRecipient marks a send whose To or Cc address is not one bare

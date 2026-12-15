@@ -20,7 +20,16 @@ func (s settingsWith) Get(context.Context, string) (domain.TenantSettings, error
 
 type stripeIs bool
 
-func (c stripeIs) HasFor(context.Context, string, bool) (bool, error) { return bool(c), nil }
+func (c stripeIs) KeyStateFor(context.Context, string, bool) (domain.StripeKeyState, error) {
+	return c.state(), nil
+}
+
+func (c stripeIs) state() domain.StripeKeyState {
+	if c {
+		return domain.StripeKeyConnected
+	}
+	return domain.StripeKeyNone
+}
 
 // countingTaxer answers err, or the line with no tax, and counts its calls.
 type countingTaxer struct {
@@ -76,6 +85,23 @@ func TestStartCustomerTopup_RefusesBeforeTheTaxCall(t *testing.T) {
 				t.Errorf("tax provider asked %d times, want 0", taxer.calls)
 			}
 		})
+	}
+}
+
+// With a key Stripe refused, credit can't be bought online either. The
+// customer is told before any tax call, with the same code as with no key.
+func TestStartCustomerTopup_RefusedKey(t *testing.T) {
+	ctx := postgres.WithLivemode(context.Background(), false)
+	smallest := int64(500)
+	taxer := &countingTaxer{}
+	svc := newPurchaseService(domain.TenantSettings{DefaultCurrency: "USD", CustomerTopupMinCents: &smallest}, true, true, taxer)
+	svc.SetStripeChecker(&countingStripe{state: domain.StripeKeyRefused})
+	_, err := svc.StartCustomerTopup(ctx, "t1", "cus_1", 2000)
+	if errs.Code(err) != errs.CodeOnlinePaymentUnavailable || !strings.Contains(err.Error(), "isn't taking test payments") {
+		t.Errorf("err = %v (code %q), want %s saying the seller isn't taking test payments", err, errs.Code(err), errs.CodeOnlinePaymentUnavailable)
+	}
+	if taxer.calls != 0 {
+		t.Errorf("tax provider asked %d times, want 0", taxer.calls)
 	}
 }
 
@@ -171,6 +197,6 @@ func TestCustomerTopupOfferFor(t *testing.T) {
 // stripeUnread is a Stripe checker whose read fails.
 type stripeUnread struct{}
 
-func (stripeUnread) HasFor(context.Context, string, bool) (bool, error) {
-	return false, errors.New("decrypt the Stripe key")
+func (stripeUnread) KeyStateFor(context.Context, string, bool) (domain.StripeKeyState, error) {
+	return "", errors.New("decrypt the Stripe key")
 }

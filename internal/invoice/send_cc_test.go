@@ -45,7 +45,9 @@ func (c *ccCapturingSender) SendInvoice(_ context.Context, _, to string, cc []st
 // stripeConnection answers whether Stripe is connected, for every mode.
 type stripeConnection bool
 
-func (c stripeConnection) HasFor(context.Context, string, bool) (bool, error) { return bool(c), nil }
+func (c stripeConnection) KeyStateFor(context.Context, string, bool) (domain.StripeKeyState, error) {
+	return stripeIs(c).state(), nil
+}
 
 // staticCustomerGetter serves one customer with a stored CC list.
 type staticCustomerGetter struct{ cust domain.Customer }
@@ -237,8 +239,8 @@ func TestSendEmail_RefusesDraftAndVoided(t *testing.T) {
 	cases := []struct {
 		status domain.InvoiceStatus
 		// topupWithout is "" for an ordinary invoice, else an unpaid top-up
-		// on a server without its pay link ("link") or without Stripe in
-		// the mode ("stripe").
+		// on a server without its pay link ("link"), without Stripe in the
+		// mode ("stripe"), or with a key Stripe refused ("key").
 		topupWithout string
 		wantCode     int
 		wantText     string
@@ -246,6 +248,7 @@ func TestSendEmail_RefusesDraftAndVoided(t *testing.T) {
 		{domain.InvoiceDraft, "", http.StatusConflict, `"code":"invoice_not_sendable"`},
 		{domain.InvoiceDraft, "link", http.StatusConflict, "HOSTED_INVOICE_BASE_URL"},
 		{domain.InvoiceDraft, "stripe", http.StatusConflict, "Stripe isn't connected in this mode"},
+		{domain.InvoiceDraft, "key", http.StatusConflict, "Stripe refused this mode's API key"},
 		{domain.InvoiceVoided, "", http.StatusConflict, `"code":"invoice_not_sendable"`},
 		{domain.InvoiceFinalized, "", http.StatusOK, ""},
 		{domain.InvoicePaid, "", http.StatusOK, ""},
@@ -269,7 +272,11 @@ func TestSendEmail_RefusesDraftAndVoided(t *testing.T) {
 			sender := &ccCapturingSender{}
 			h := &Handler{svc: NewService(store, nil, newMemNumberer()), emailSender: sender, emailConfigured: true}
 			h.svc.SetHostedPayConfigured(tc.topupWithout != "link")
-			h.svc.SetStripeChecker(stripeConnection(tc.topupWithout != "stripe"))
+			var checker StripeChecker = stripeConnection(tc.topupWithout != "stripe")
+			if tc.topupWithout == "key" {
+				checker = &countingStripe{state: domain.StripeKeyRefused}
+			}
+			h.svc.SetStripeChecker(checker)
 			h.customers = staticCustomerGetter{cust: domain.Customer{ID: "cus_cc", DisplayName: "CC Co", Email: "ap@acme.test"}}
 
 			rr := sendReq(t, h, inv.ID, `{"email":"ap@acme.test"}`)

@@ -178,3 +178,19 @@ type StripeProviderCredentials struct {
 	CreatedAt             time.Time `json:"created_at"`
 	UpdatedAt             time.Time `json:"updated_at"`
 }
+
+// StripeKeyState is what a tenant's stored Stripe key can do in one mode. The
+// dashboard's stripeKeyState (web-v2/src/lib/stripeVerify.ts) reads the same
+// columns the same way.
+type StripeKeyState string
+
+const (
+	// StripeKeyNone: no key is stored for the mode.
+	StripeKeyNone StripeKeyState = "none"
+	// StripeKeyRefused: Stripe refused the stored key, when it was saved or
+	// when a charge used it. Saving a key Stripe accepts, or a charge that
+	// goes through, clears it.
+	StripeKeyRefused StripeKeyState = "refused"
+	// StripeKeyConnected: a key is stored and Stripe has not refused it.
+	StripeKeyConnected StripeKeyState = "connected"
+)

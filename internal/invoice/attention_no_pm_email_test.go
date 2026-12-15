@@ -65,6 +65,20 @@ func finalizedUnpaidNoPM() domain.Invoice {
 	}
 }
 
+// The service reads the Stripe key's state for the notices: with a key Stripe
+// refused, the no-card notice says so rather than promising a charge.
+func TestAttachAttention_RefusedKey(t *testing.T) {
+	ctx := postgres.WithLivemode(context.Background(), false)
+	svc := NewService(newMemStore(), nil, newMemNumberer())
+	svc.SetCustomerReader(&spyCustomerReader{cust: domain.Customer{Email: "ops@acme.test"}})
+	svc.SetStripeChecker(&countingStripe{state: domain.StripeKeyRefused})
+
+	inv := svc.attachAttention(ctx, finalizedUnpaidNoPM())
+	if inv.Attention == nil || !strings.HasPrefix(inv.Attention.Message, "Stripe refused this mode's API key") {
+		t.Fatalf("attention = %+v, want the refused-key no-card notice", inv.Attention)
+	}
+}
+
 // TestAttachAttention_NoPaymentMethod_EmailVariant pins the real service
 // wiring end to end: attachAttention reads the customer's email presence and
 // the classifier says what happened to the invoice email — the collector's

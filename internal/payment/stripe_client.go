@@ -233,6 +233,10 @@ type StripeKeyError struct {
 	// collecting again is refused until the unknown sweep has read that
 	// PaymentIntent, which needs a working key.
 	AtConfirm bool
+	// NotACharge: the key was refused on a call that charges nothing, such
+	// as making the customer's Stripe customer or a card setup page, so the
+	// answer says to try again rather than to collect again.
+	NotACharge bool
 }
 
 // Reasons of a StripeKeyError; also the label of
@@ -246,6 +250,9 @@ func (e *StripeKeyError) Error() string {
 	if e.Reason == StripeKeyNotConfigured {
 		return "payment attempt skipped: stripe not configured for this mode"
 	}
+	if e.NotACharge {
+		return "stripe rejected the API key: " + e.Message
+	}
 	return "payment attempt skipped: stripe rejected the API key: " + e.Message
 }
 
@@ -258,11 +265,24 @@ func (e *StripeKeyError) OperatorSafeMessage() string {
 	if e.AtConfirm {
 		return "Stripe refused this account's API key while the payment was being confirmed, so its outcome is not known yet. Update the key under Settings → Payments. Hardcount then reads the payment from Stripe and records the result; collecting again is refused until it has."
 	}
+	if e.NotACharge {
+		return "Stripe refused this account's API key. Update the key under Settings → Payments, then try again."
+	}
 	return "Stripe refused this account's API key (or none is connected for this mode). Nothing was charged. Update the key under Settings → Payments, then collect again."
 }
 
 // OperatorErrorCode names the fault so a caller can tell it from a decline.
 func (e *StripeKeyError) OperatorErrorCode() string { return "stripe_key_unusable" }
+
+// KeyRefusal is Stripe refusing the key itself (401, or 403 for a restricted
+// key without the permission) as a StripeKeyError, or nil for any other error.
+func KeyRefusal(err error) *StripeKeyError {
+	var se *stripe.Error
+	if errors.As(err, &se) && (se.HTTPStatusCode == http.StatusUnauthorized || se.HTTPStatusCode == http.StatusForbidden) {
+		return &StripeKeyError{Reason: StripeKeyRejected, Message: errs.Scrub(se.Msg)}
+	}
+	return nil
+}
 
 // BelowMinimumError is Stripe refusing a charge, or a payment-mode Checkout
 // Session, because the amount is below Stripe's minimum charge: HTTP 400,
@@ -605,9 +625,8 @@ func classifyPaymentIntentWriteError(err error) error {
 	if isRateLimited(err) {
 		return fmt.Errorf("%w: stripe rate limit: %v", ErrPaymentTransient, errs.Scrub(err.Error()))
 	}
-	var se *stripe.Error
-	if errors.As(err, &se) && (se.HTTPStatusCode == http.StatusUnauthorized || se.HTTPStatusCode == http.StatusForbidden) {
-		return &StripeKeyError{Reason: StripeKeyRejected, Message: errs.Scrub(se.Msg)}
+	if ke := KeyRefusal(err); ke != nil {
+		return ke
 	}
 	if bm := belowMinimumOf(err); bm != nil {
 		return bm

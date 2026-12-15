@@ -79,6 +79,9 @@ type UpsertInput struct {
 type PlaintextSecrets struct {
 	SecretKey     string
 	WebhookSecret string
+	// KeyRefused: Stripe refused this key (domain.StripeKeyRefused). A check
+	// that never reached Stripe ("unavailable") is not a refusal.
+	KeyRefused bool
 }
 
 // Upsert writes a new credential row or updates the existing one for
@@ -323,11 +326,14 @@ func (s *Store) GetPlaintext(ctx context.Context, tenantID string, livemode bool
 
 	var secretEnc string
 	var webhookEnc sql.NullString
+	var refused bool
 	err = tx.QueryRowContext(ctx, `
-		SELECT secret_key_encrypted, webhook_secret_encrypted
+		SELECT secret_key_encrypted, webhook_secret_encrypted,
+		       COALESCE(last_verified_error, '') <> ''
+		         AND last_verified_error_kind IS DISTINCT FROM 'unavailable'
 		FROM stripe_provider_credentials
 		WHERE tenant_id = $1 AND livemode = $2
-	`, tenantID, livemode).Scan(&secretEnc, &webhookEnc)
+	`, tenantID, livemode).Scan(&secretEnc, &webhookEnc, &refused)
 	if errors.Is(err, sql.ErrNoRows) {
 		return PlaintextSecrets{}, errs.ErrNotFound
 	}
@@ -335,7 +341,7 @@ func (s *Store) GetPlaintext(ctx context.Context, tenantID string, livemode bool
 		return PlaintextSecrets{}, fmt.Errorf("load stripe credentials: %w", err)
 	}
 
-	out := PlaintextSecrets{}
+	out := PlaintextSecrets{KeyRefused: refused}
 	if out.SecretKey, err = s.enc.Decrypt(secretEnc); err != nil {
 		return PlaintextSecrets{}, fmt.Errorf("decrypt secret key: %w", err)
 	}

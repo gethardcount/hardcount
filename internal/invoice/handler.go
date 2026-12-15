@@ -20,6 +20,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/activity"
+	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/timeline"
 )
 
@@ -819,7 +820,18 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 		// Nothing was sent to Stripe: free the hold so the sweep isn't
 		// locked out until it ends.
 		h.releaseCollectHold(r.Context(), tenantID, id, hold)
-		respond.ConflictCoded(w, r, "", "no_payment_method", "customer has no payment method set up")
+		// With no Stripe key, a card can't be added either, so the answer
+		// names the blocker to fix first.
+		connected, err := h.stripeKeyStored(r.Context(), tenantID)
+		if err != nil {
+			respond.FromError(w, r, collectUnavailable(err), "invoice")
+			return
+		}
+		if !connected {
+			respond.FromError(w, r, errs.StripeNotConnected(), "invoice")
+			return
+		}
+		respond.ConflictCoded(w, r, "", "no_payment_method", "Customer has no payment method set up.")
 		return
 	}
 
@@ -1036,6 +1048,21 @@ func (h *Handler) auditNoChargeCollect(ctx context.Context, tenantID string, set
 		"currency":              settled.Currency,
 		"paid_with":             paidWith,
 	})
+}
+
+// stripeKeyStored reports whether a Stripe key is stored for ctx's mode, as the
+// collect sweep reads it: a key Stripe refused still counts. With no checker
+// wired, it says yes, so the answer is the card's.
+func (h *Handler) stripeKeyStored(ctx context.Context, tenantID string) (bool, error) {
+	if h.svc.stripeChecker == nil {
+		return true, nil
+	}
+	live, err := postgres.Livemode(ctx)
+	if err != nil {
+		return false, err
+	}
+	key, err := h.svc.stripeChecker.KeyStateFor(ctx, tenantID, live)
+	return key != domain.StripeKeyNone, err
 }
 
 // releaseCollectHold frees Collect's charge hold on a path that sent no

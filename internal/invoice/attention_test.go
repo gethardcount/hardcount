@@ -1659,6 +1659,41 @@ func unpaidTopup() domain.Invoice {
 	return inv
 }
 
+// With a key Stripe refused, no card can be added or taken online. The no-card
+// and unpaid top-up notices say so and name the fix, as they do with no key,
+// and offer nothing that needs a card. Both promised one before (the
+// new-user walk, 2026-12-15).
+func TestNoCardNotices_RefusedKey(t *testing.T) {
+	refused := attentionContext{StripeConnected: true, StripeKeyRefused: true, CustomerHasEmail: true}
+	cases := []struct {
+		name    string
+		inv     domain.Invoice
+		message string
+	}{
+		{"no card", noPMInvoice(), "Stripe refused this mode's API key, so no card can be added online.\nThe invoice is emailed to the customer once."},
+		{"unpaid top-up", unpaidTopup(), "Stripe refused this mode's API key, so the payment page can't take a card."},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			att := classifyInvoiceAttention(tc.inv, refused)
+			if att == nil {
+				t.Fatal("no notice")
+			}
+			if att.Message != tc.message {
+				t.Errorf("message =\n%q\nwant\n%q", att.Message, tc.message)
+			}
+			if !strings.Contains(att.Detail, "update the key under Settings → Payments") {
+				t.Errorf("detail %q does not name the fix", att.Detail)
+			}
+			for _, a := range actionCodes(att) {
+				if a == domain.AttentionActionCopyPaymentLink || a == domain.AttentionActionSendReminder {
+					t.Errorf("actions %v offer a payment link that can't work", actionCodes(att))
+				}
+			}
+		})
+	}
+}
+
 // An unpaid top-up says what to do next, and offers only what can work on
 // this server and mode: the payment link needs the hosted page, its token and
 // Stripe; emailing it also needs SMTP. Record a payment is offered in each.

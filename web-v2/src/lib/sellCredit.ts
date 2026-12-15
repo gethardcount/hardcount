@@ -123,11 +123,16 @@ export function payOptions(f: PayFacts): PayOption[] {
     card = { ...card, state: 'checking', note: pick }
   }
 
+  // The top-up's page offers its link only when the page can take a card.
+  const later = f.stripeConnected === false || f.paymentPageSet === false
+    ? 'The top-up waits on its page, where you can record a payment you receive.'
+    : 'The top-up waits on its page, where you can copy its link.'
+
   return [
     link,
     card,
     { value: 'received', label: 'I already received the payment', state: 'available', note: 'Next, you record the payment, such as a bank transfer.' },
-    { value: 'later', label: 'Decide later', state: 'available', note: 'The top-up waits on its page, where you can copy its link.' },
+    { value: 'later', label: 'Decide later', state: 'available', note: later },
   ]
 }
 
