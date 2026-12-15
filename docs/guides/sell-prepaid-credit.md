@@ -412,7 +412,9 @@ and no usage reported):
   before any chargeback, does not stop a refund. Also refused with `409`
   `stripe_refund_unresolved` while a refund made in Stripe on the top-up is
   in flight or flagged: it may be the same money. Record it or dismiss it
-  first.
+  first. Refused with `409` `stripe_not_connected` while Stripe is not
+  connected for the mode and the refund goes to the card; connect Stripe
+  under Settings, or send the money as `out_of_band_amount_cents`.
 - **After the bank won a dispute,** Hardcount has already recorded the loss
   and taken back the credit that money paid for
   ([Card disputes](../ops/runbook/card-disputes.md)). A refund of what is

@@ -54,7 +54,8 @@ func (g ledgerGranter) RetireForTopupNoteTx(ctx context.Context, tx *sql.Tx, ten
 // refund as failed.
 //
 // The real Stripe refunder runs with Stripe's API stubbed. The request ends
-// as the refunder starts reading the credentials, its first step.
+// as the refund starts reading the credentials, its first step after the
+// commit.
 func TestCommitRelief_RequestEndsAfterTheCommit_TheRefundIsStillSent(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -122,8 +123,8 @@ func TestCommitRelief_RequestEndsAfterTheCommit_TheRefundIsStillSent(t *testing.
 			rec := httptest.NewRecorder()
 			creditnote.NewHandler(svc, creditnote.HandlerDeps{}).Routes().ServeHTTP(rec, req.WithContext(auth.WithTenantID(reqCtx, tenantID)))
 
-			if !creds.ended.Load() {
-				t.Fatalf("the refunder never read the Stripe credentials: %d %s", rec.Code, rec.Body.String())
+			if creds.reads.Load() < 2 {
+				t.Fatalf("the refund never read the Stripe credentials: %d %s", rec.Code, rec.Body.String())
 			}
 			notes, err := svc.List(ctx, creditnote.ListFilter{TenantID: tenantID, InvoiceID: topup.ID})
 			if err != nil || len(notes) != 1 {
@@ -140,16 +141,18 @@ func TestCommitRelief_RequestEndsAfterTheCommit_TheRefundIsStillSent(t *testing.
 	}
 }
 
-// endingCreds ends the request as the refunder starts reading the Stripe
-// credentials, then reads them on the context it was given.
+// endingCreds ends the request at the second read of the Stripe
+// credentials, then reads them on the context it was given. The first read
+// is relief's check that Stripe is connected, before anything changes; the
+// second is the refund's, after the commit.
 type endingCreds struct {
 	inner payment.StripeCredentials
 	end   func()
-	ended atomic.Bool
+	reads atomic.Int32
 }
 
 func (c *endingCreds) GetPlaintext(ctx context.Context, tenantID string, livemode bool) (tenantstripe.PlaintextSecrets, error) {
-	if c.ended.CompareAndSwap(false, true) {
+	if c.reads.Add(1) == 2 {
 		c.end()
 	}
 	return c.inner.GetPlaintext(ctx, tenantID, livemode)
