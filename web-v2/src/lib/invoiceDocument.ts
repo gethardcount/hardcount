@@ -9,7 +9,8 @@
 //   seller details are missing, with a link to Settings.
 // - A draft is not issued. Its issue (and, for a composed invoice, due) date
 //   is set when it is finalized, so the page says "Draft — not issued"
-//   instead of a date the customer will never see.
+//   instead of a date the customer will never see. A draft voided before
+//   it was issued says that, for the same reason.
 import { formatInvoiceDate } from './dates'
 import type { EffectiveNow } from './effectiveNow'
 
