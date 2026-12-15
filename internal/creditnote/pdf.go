@@ -1,17 +1,13 @@
 package creditnote
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"strings"
 	"time"
 
-	"github.com/signintech/gopdf"
-
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/pdfdoc"
-	"github.com/gethardcount/hardcount/internal/pdffonts"
 )
 
 // CompanyInfo holds the seller's registered-business details printed at
@@ -118,305 +114,61 @@ func RenderPDF(
 	// UTC when unknown — never the raw process zone (ADR-075 audit).
 	docLoc := domain.LoadLocationOrUTC(orig.BillingTimezone)
 
-	pdf := &gopdf.GoPdf{}
-	pdf.Start(gopdf.Config{PageSize: *gopdf.PageSizeA4})
-	pdf.AddPage()
-
-	if err := pdffonts.RegisterNotoSans(pdf); err != nil {
-		return nil, err
-	}
-
-	// measuring is true while keep (below) works out how tall a block is:
-	// the block runs with drawing switched off and only y moves.
-	measuring := false
-
-	setFont := func(bold bool, size int) {
-		name := pdffonts.FamilyRegular
-		if bold {
-			name = pdffonts.FamilyBold
-		}
-		_ = pdf.SetFont(name, "", size)
-	}
-	setColor := func(r, g, b uint8) {
-		pdf.SetTextColor(r, g, b)
-	}
-	textAt := func(x, y float64, text string) {
-		if measuring {
-			return
-		}
-		pdf.SetXY(x, y)
-		_ = pdf.Cell(nil, text)
-	}
-	rightAlignAt := func(x, y, width float64, text string) {
-		if measuring {
-			return
-		}
-		tw, _ := pdf.MeasureTextWidth(text)
-		pdf.SetXY(x+width-tw, y)
-		_ = pdf.Cell(nil, text)
-	}
-	hline := func(x1, x2, y float64) {
-		if measuring {
-			return
-		}
-		pdf.Line(x1, y, x2, y)
-	}
-
-	// wrap splits text into lines no wider than width in the current font.
-	// If it cannot, the render fails rather than print a line that runs
-	// out of its column.
-	var wrapErr error
-	wrap := func(text string, width float64) []string {
-		lines, err := pdffonts.WrapText(pdf, text, width)
-		if err != nil {
-			if wrapErr == nil {
-				wrapErr = err
-			}
-			return []string{text}
-		}
-		return lines
-	}
-
-	// ── VOID watermark ── on every page.
-	drawWatermark := func() {
-		if cn.Status == domain.CreditNoteVoided {
-			setFont(true, 72)
-			setColor(230, 230, 230)
-			textAt(55, 400, "VOID")
-		}
-	}
-	drawWatermark()
-
-	pageW := 595.28 // A4 width in points
-	pageH := 841.89 // A4 height in points
-	margin := 40.0
-	contentW := pageW - margin*2
-	// Content stops here; below it is the band that holds "Page N of M".
-	bottomLimit := pageH - 44
-	y := 40.0
-	// pageTop is where content starts on the current page. A block that
-	// does not fit is moved to a new page only when it is not already at
-	// the top of one; a block taller than a whole page then flows row by row.
-	pageTop := y
-
-	// ── Header: company (left), "CREDIT NOTE" label (right) ──
-	// Only what the tenant entered: an unset company name prints no name,
-	// never a made-up "Hardcount" seller (same rule as the invoice PDF).
-	companyName := strings.TrimSpace(company.Name)
-	var companyAddrLines []string
-	companyContact := ""
-	{
-		if company.AddressLine1 != "" {
-			companyAddrLines = append(companyAddrLines, company.AddressLine1)
-		}
-		if company.AddressLine2 != "" {
-			companyAddrLines = append(companyAddrLines, company.AddressLine2)
-		}
-		if cityLine := pdfdoc.CityStatePostal(company.City, company.State, company.PostalCode); cityLine != "" {
-			companyAddrLines = append(companyAddrLines, cityLine)
-		}
-		if company.Country != "" {
-			companyAddrLines = append(companyAddrLines, company.Country)
-		}
-		parts := []string{}
-		if company.Email != "" {
-			parts = append(parts, company.Email)
-		}
-		if company.Phone != "" {
-			parts = append(parts, company.Phone)
-		}
-		if len(parts) > 0 {
-			companyContact = strings.Join(parts, "  |  ")
-		}
-	}
-
-	setFont(true, 18)
-	setColor(30, 30, 30)
-	if companyName != "" {
-		textAt(margin, y, companyName)
-	}
-
-	setFont(true, 18)
-	setColor(100, 100, 100)
-	rightAlignAt(margin, y, contentW, "CREDIT NOTE")
-	y += 24
-
-	if len(companyAddrLines) > 0 {
-		setFont(false, 8)
-		setColor(100, 100, 100)
-		for _, line := range companyAddrLines {
-			textAt(margin, y, line)
-			y += 11
-		}
-	}
-	if companyContact != "" {
-		setFont(false, 8)
-		setColor(120, 120, 120)
-		textAt(margin, y, companyContact)
-		y += 11
-	}
-	if company.TaxID != "" {
-		setFont(false, 8)
-		setColor(120, 120, 120)
-		textAt(margin, y, "Tax ID: "+company.TaxID)
-		y += 11
-	}
-
-	y += 16
-
-	// ── Credit Note Details (left) + Bill-To (right) ──
-	detailStartY := y
-
-	setFont(true, 9)
-	setColor(100, 100, 100)
-	textAt(margin, y, "CREDIT NOTE DETAILS")
-	y += 14
-
-	detailRow := func(label, value string) {
-		setFont(false, 9)
-		setColor(100, 100, 100)
-		textAt(margin, y, label)
-		setColor(40, 40, 40)
-		textAt(margin+100, y, value)
-		y += 14
-	}
-
-	detailRow("Number", cn.CreditNoteNumber)
-	if cn.IssuedAt != nil {
-		detailRow("Issued", cn.IssuedAt.In(docLoc).Format("January 2, 2006"))
-	} else {
-		detailRow("Status", string(cn.Status))
-	}
-	if orig.Number != "" {
-		detailRow("Original Invoice", orig.Number)
-	}
-	if orig.IssuedAt != nil {
-		detailRow("Invoice Date", orig.IssuedAt.In(docLoc).Format("January 2, 2006"))
-	}
-	detailRow("Currency", strings.ToUpper(currency))
-
-	leftBottom := y
-
-	// Bill-To (right column)
-	rightX := 340.0
-	by := detailStartY
-
-	setFont(true, 9)
-	setColor(100, 100, 100)
-	textAt(rightX, by, "BILL TO")
-	by += 14
-
-	setFont(true, 10)
-	setColor(40, 40, 40)
-	textAt(rightX, by, billTo.Name)
-	by += 14
-
-	setFont(false, 9)
-	setColor(80, 80, 80)
-	if billTo.AddressLine1 != "" {
-		textAt(rightX, by, billTo.AddressLine1)
-		by += 12
-	}
-	if billTo.AddressLine2 != "" {
-		textAt(rightX, by, billTo.AddressLine2)
-		by += 12
-	}
-	cityLine := pdfdoc.CityStatePostal(billTo.City, billTo.State, billTo.PostalCode)
-	if cityLine != "" {
-		textAt(rightX, by, cityLine)
-		by += 12
-	}
-	if billTo.Country != "" {
-		textAt(rightX, by, billTo.Country)
-		by += 12
-	}
-	if billTo.Email != "" {
-		setFont(false, 8)
-		setColor(100, 100, 100)
-		textAt(rightX, by, billTo.Email)
-		by += 12
-	}
-	if billTo.TaxID != "" {
-		setFont(false, 8)
-		setColor(100, 100, 100)
-		textAt(rightX, by, "Tax ID: "+billTo.TaxID)
-		by += 12
-	}
-
-	if by > leftBottom {
-		y = by
-	} else {
-		y = leftBottom
-	}
-	y += 16
-
-	// ── Line items table ──
-	colX := []float64{margin, margin + 240, margin + 320, margin + 400}
-	colEnd := margin + contentW
-	// A description wraps inside its column, which stops a gap short of
-	// the Qty column, and is never cut (#1228). Each extra line adds
-	// descLineH to its row. Same as the invoice PDF.
-	descW := colX[1] - colX[0] - 8
-	const descLineH = 12.0
-
-	drawTableHeader := func() {
-		setFont(true, 9)
-		setColor(80, 80, 80)
-		pdf.SetFillColor(245, 245, 245)
-		pdf.RectFromUpperLeftWithStyle(margin, y-2, contentW, 20, "F")
-
-		textAt(colX[0], y, "Description")
-		rightAlignAt(colX[1], y, colX[2]-colX[1], "Qty")
-		rightAlignAt(colX[2], y, colX[3]-colX[2], "Unit Price")
-		rightAlignAt(colX[3], y, colEnd-colX[3], "Amount")
-		y += 22
-	}
-
-	// ── Page breaks ── (the invoice PDF does the same)
 	// Every page after the first opens with "Credit note <number>
-	// (continued)"; a page that carries more line items repeats the table
-	// header too.
+	// (continued)"; a voided note carries VOID behind every page.
 	continued := "Credit note"
 	if cn.CreditNoteNumber != "" {
 		continued += " " + cn.CreditNoteNumber
 	}
 	continued += " (continued)"
-	newPage := func(withTableHeader bool) {
-		pdf.AddPage()
-		drawWatermark()
-		setFont(false, 8)
-		setColor(150, 150, 150)
-		textAt(margin, margin, continued)
-		y = margin + 20
-		pageTop = y
-		if withTableHeader {
-			drawTableHeader()
-		}
+	watermark := ""
+	if cn.Status == domain.CreditNoteVoided {
+		watermark = "VOID"
 	}
-	// need starts a new page when the next h points would cross bottomLimit.
-	need := func(h float64, withTableHeader bool) {
-		if measuring || y+h <= bottomLimit || y <= pageTop {
-			return
-		}
-		newPage(withTableHeader)
+	d, err := pdfdoc.New(watermark, continued)
+	if err != nil {
+		return nil, err
 	}
-	// keep draws a block on one page: it measures the block with drawing
-	// switched off, starts a new page if the block does not fit in what is
-	// left of this one, then draws it.
-	keep := func(draw func()) {
-		if measuring {
-			draw()
-			return
-		}
-		start := y
-		measuring = true
-		draw()
-		measuring = false
-		h := y - start
-		y = start
-		need(h, false)
-		draw()
+
+	// ── Header ──
+	// Only what the tenant entered: an unset company name prints no name.
+	header := pdfdoc.Header{
+		Label:        "CREDIT NOTE",
+		SellerName:   strings.TrimSpace(company.Name),
+		AddressLines: pdfdoc.AddressLines(company.AddressLine1, company.AddressLine2, company.City, company.State, company.PostalCode, company.Country),
+		Contact:      pdfdoc.Contact(company.Email, company.Phone),
 	}
+	if company.TaxID != "" {
+		header.TaxIDLine = "Tax ID: " + company.TaxID
+	}
+	d.DrawHeader(header)
+
+	// ── Credit note details (left) + bill-to (right) ──
+	rows := [][2]string{{"Number", cn.CreditNoteNumber}}
+	if cn.IssuedAt != nil {
+		rows = append(rows, [2]string{"Issued", cn.IssuedAt.In(docLoc).Format("January 2, 2006")})
+	} else {
+		rows = append(rows, [2]string{"Status", string(cn.Status)})
+	}
+	if orig.Number != "" {
+		rows = append(rows, [2]string{"Original Invoice", orig.Number})
+	}
+	if orig.IssuedAt != nil {
+		rows = append(rows, [2]string{"Invoice Date", orig.IssuedAt.In(docLoc).Format("January 2, 2006")})
+	}
+	rows = append(rows, [2]string{"Currency", strings.ToUpper(currency)})
+
+	buyer := pdfdoc.BillToColumn{
+		Name:    billTo.Name,
+		Address: pdfdoc.AddressLines(billTo.AddressLine1, billTo.AddressLine2, billTo.City, billTo.State, billTo.PostalCode, billTo.Country),
+	}
+	if billTo.Email != "" {
+		buyer.Lines = append(buyer.Lines, pdfdoc.BillToLine{Text: billTo.Email, Small: true})
+	}
+	if billTo.TaxID != "" {
+		buyer.Lines = append(buyer.Lines, pdfdoc.BillToLine{Text: "Tax ID: " + billTo.TaxID, Small: true})
+	}
+	d.DrawDetailsAndBillTo(pdfdoc.Details{Title: "CREDIT NOTE DETAILS", ValueX: 100, Rows: rows}, buyer)
 
 	// ── Reason block ──
 	// Credit notes carry a mandatory reason on every jurisdiction's compliance
@@ -425,111 +177,45 @@ func RenderPDF(
 	// auditor both see it without scrolling. The reason has no length limit,
 	// so a long one breaks across pages line by line.
 	if strings.TrimSpace(cn.Reason) != "" {
-		need(14+14, false)
-		setFont(true, 9)
-		setColor(100, 100, 100)
-		textAt(margin, y, "REASON FOR CREDIT")
-		y += 14
+		d.Need(14 + 14)
+		d.SetFont(true, 9)
+		d.SetColor(100, 100, 100)
+		d.Text(pdfdoc.Margin, d.Y, "REASON FOR CREDIT")
+		d.Y += 14
 		reasonLines := wrapText(cn.Reason, 90)
 		for _, line := range reasonLines {
-			need(14, false)
-			setFont(false, 10)
-			setColor(40, 40, 40)
-			textAt(margin, y, line)
-			y += 14
+			d.Need(14)
+			d.SetFont(false, 10)
+			d.SetColor(40, 40, 40)
+			d.Text(pdfdoc.Margin, d.Y, line)
+			d.Y += 14
 		}
-		y += 6
+		d.Y += 6
 	}
 
-	// descLines is a line's description as it prints.
-	descLines := func(item domain.CreditNoteLineItem) []string {
-		setFont(false, 9)
-		return wrap(item.Description, descW)
-	}
-	// rowHeight is the height a row of n description lines needs on one
-	// page. A row taller than a continued page holds under its table
-	// header cannot stay on one page, so it needs only its first line's
-	// room: it starts where it is and breaks between its lines.
-	rowHeight := func(n int) float64 {
-		h := 18 + float64(n-1)*descLineH
-		if h > bottomLimit-(margin+20+22) {
-			return 18
+	// ── Line items table ──
+	tableRows := make([]pdfdoc.Row, len(lineItems))
+	for i, item := range lineItems {
+		tableRows[i] = pdfdoc.Row{
+			Description: item.Description,
+			Qty:         pdfdoc.FormatNumber(item.Quantity),
+			UnitPrice:   pdfdoc.FormatCents(symbol, item.UnitAmountCents),
+			Amount:      pdfdoc.FormatCents(symbol, item.AmountCents),
 		}
-		return h
 	}
-
-	// Header row, kept with the first line item.
-	firstRow := 18.0
-	if len(lineItems) > 0 {
-		firstRow = rowHeight(len(descLines(lineItems[0])))
-	}
-	need(22+firstRow, false)
-	drawTableHeader()
-
-	for _, item := range lineItems {
-		lines := descLines(item)
-		need(rowHeight(len(lines)), true)
-		setFont(false, 9)
-		setColor(40, 40, 40)
-		textAt(colX[0], y, lines[0])
-		rightAlignAt(colX[1], y, colX[2]-colX[1], pdfdoc.FormatNumber(item.Quantity))
-		rightAlignAt(colX[2], y, colX[3]-colX[2], pdfdoc.FormatCents(symbol, item.UnitAmountCents))
-		rightAlignAt(colX[3], y, colEnd-colX[3], pdfdoc.FormatCents(symbol, item.AmountCents))
-		for _, line := range lines[1:] {
-			// Only a row taller than a page reaches the foot of one here.
-			if y+descLineH+18 > bottomLimit {
-				newPage(true)
-				setFont(false, 9)
-				setColor(40, 40, 40)
-			} else {
-				y += descLineH
-			}
-			textAt(colX[0], y, line)
-		}
-		y += 18
-	}
+	d.DrawLineTable(tableRows)
 
 	// ── Totals ──
-	// Amounts right-align with the Amount column. A label stops totalsGap
-	// short of its amount and wraps onto more lines when longer, so no
-	// amount runs into its label however large (#1178).
-	totalsX := 340.0
-	totalsEnd := colEnd
-	const totalsGap = 12.0
-
-	totalsRow := func(label string, amount string, bold bool, labelR, labelG, labelB, valR, valG, valB uint8) {
-		setFont(bold, 10)
-		vw, _ := pdf.MeasureTextWidth(amount)
-		lines := wrap(label, totalsEnd-totalsGap-vw-totalsX)
-		setColor(labelR, labelG, labelB)
-		for i, line := range lines {
-			textAt(totalsX, y+float64(i)*13, line)
-		}
-		setColor(valR, valG, valB)
-		rightAlignAt(totalsX, y, totalsEnd-totalsX, amount)
-		y += 16 + float64(len(lines)-1)*13
-	}
-
-	// Line amounts above are GROSS (tax-inclusive — ADR-048 anchors the
-	// reversal on the gross the customer paid), so they sum to Credit Total,
-	// not to this net figure. "Subtotal" implied sum-of-lines and made the
-	// document look like it didn't add up ($110.00 line vs $100.00
-	// "Subtotal"); label the net row for what it is instead — and only
-	// render it when there IS tax to exclude (or a reverse-charge row to
-	// explain). On a zero-tax CN net == gross, and printing the same figure
-	// twice ("Total excluding tax" then "Credit Total") reads as a bug.
-	//
 	// Everything below the table (totals, settlement, legend, footer) goes
-	// on one page. It is at most about 15 short rows, so it always fits.
-	keep(func() {
-		y += 4
-		pdf.SetLineWidth(0.5)
-		pdf.SetStrokeColor(200, 200, 200)
-		hline(margin, margin+contentW, y)
-		y += 8
+	// on one page, or continues on the next when taller than a page.
+	d.Keep(func() {
+		d.Separator()
 
+		// The net row prints only when there is tax or a reverse charge.
+		// The lines are gross (ADR-048) and add up to Credit Total, so on a
+		// note with no tax this row would repeat it.
 		if cn.TaxAmountCents > 0 || orig.ReverseCharge {
-			totalsRow("Total excluding tax", pdfdoc.FormatCents(symbol, cn.SubtotalCents), false, 80, 80, 80, 40, 40, 40)
+			d.TotalsRow("Total excluding tax", pdfdoc.FormatCents(symbol, cn.SubtotalCents))
 		}
 
 		if cn.TaxAmountCents > 0 {
@@ -543,17 +229,14 @@ func RenderPDF(
 			if orig.TaxCountry != "" {
 				taxLabel = fmt.Sprintf("%s [%s]", taxLabel, orig.TaxCountry)
 			}
-			totalsRow(taxLabel, pdfdoc.FormatCents(symbol, cn.TaxAmountCents), false, 80, 80, 80, 40, 40, 40)
+			d.TotalsRow(taxLabel, pdfdoc.FormatCents(symbol, cn.TaxAmountCents))
 		} else if orig.ReverseCharge {
 			// Even with zero-amount tax, surface the reverse-charge row so
 			// the CN reads as a deliberate treatment, not a bug.
-			totalsRow("Tax (reverse charge)", pdfdoc.FormatCents(symbol, 0), false, 80, 80, 80, 120, 120, 120)
+			d.TotalsLine(pdfdoc.TotalsX, "Tax (reverse charge)", pdfdoc.FormatCents(symbol, 0), pdfdoc.Style{Size: 10, H: 16, Label: [3]uint8{80, 80, 80}, Value: [3]uint8{120, 120, 120}})
 		}
 
-		pdf.SetStrokeColor(220, 220, 220)
-		hline(totalsX, totalsEnd, y-4)
-		y += 2
-		totalsRow("Credit Total", pdfdoc.FormatCents(symbol, cn.TotalCents), true, 30, 30, 30, 30, 30, 30)
+		d.DrawTotal("Credit Total", pdfdoc.FormatCents(symbol, cn.TotalCents))
 
 		// ── Refund destination ──
 		// Tells the reader where the money went. Three cases map to the three
@@ -563,16 +246,18 @@ func RenderPDF(
 		//   - refund_amount > 0:  Stripe refund back to the original payment
 		//   - credit_amount > 0:  Added to the customer's prepaid balance
 		//   - both zero:          Applied to an unpaid invoice's amount_due
-		y += 8
-		setFont(true, 9)
-		setColor(100, 100, 100)
-		textAt(margin, y, "SETTLEMENT")
-		y += 14
-		setFont(false, 9)
-		setColor(60, 60, 60)
-		for _, line := range settlementLines(cn, symbol) {
-			textAt(margin, y, line)
-			y += 12
+		settlement := settlementLines(cn, symbol)
+		d.Need(8 + 14 + 12*float64(len(settlement)))
+		d.Y += 8
+		d.SetFont(true, 9)
+		d.SetColor(100, 100, 100)
+		d.Text(pdfdoc.Margin, d.Y, "SETTLEMENT")
+		d.Y += 14
+		d.SetFont(false, 9)
+		d.SetColor(60, 60, 60)
+		for _, line := range settlement {
+			d.Text(pdfdoc.Margin, d.Y, line)
+			d.Y += 12
 		}
 
 		// ── Compliance legend ──
@@ -580,70 +265,29 @@ func RenderPDF(
 		// disclosures. Required for reverse-charge and exempt treatments; any
 		// mismatch between the invoice and its credit note flags a compliance
 		// error on the buyer's side.
-		if orig.ReverseCharge || orig.ExemptReason != "" {
-			y += 8
-			setFont(true, 8)
-			setColor(80, 80, 80)
-			if orig.ReverseCharge {
-				textAt(margin, y, "Reverse charge — VAT to be accounted for by the recipient.")
-				y += 12
-			}
-			if orig.ExemptReason != "" {
-				setFont(false, 8)
-				setColor(100, 100, 100)
-				textAt(margin, y, "Tax-exempt: "+orig.ExemptReason)
-				y += 12
-			}
+		legend := pdfdoc.Legend{ExemptReason: orig.ExemptReason}
+		if orig.ReverseCharge {
+			legend.ReverseCharge = "Reverse charge — VAT to be accounted for by the recipient."
 		}
+		d.DrawLegend(legend)
 
 		// ── Footer ──
-		y += 16
-		setFont(false, 9)
-		setColor(120, 120, 120)
-		switch cn.Status {
-		case domain.CreditNoteVoided:
+		footer := pdfdoc.Footer{
+			Status:     "This credit note reduces the taxable supply originally invoiced above. Retain for your records.",
+			SupportURL: strings.TrimSpace(company.SupportURL),
+			DocID:      cn.ID,
+		}
+		if cn.Status == domain.CreditNoteVoided {
 			voidDate := "N/A"
 			if cn.VoidedAt != nil {
 				voidDate = cn.VoidedAt.In(docLoc).Format("January 2, 2006")
 			}
-			setColor(200, 80, 80)
-			textAt(margin, y, fmt.Sprintf("This credit note was voided on %s.", voidDate))
-		default:
-			textAt(margin, y, "This credit note reduces the taxable supply originally invoiced above. Retain for your records.")
+			footer.Status, footer.Void = fmt.Sprintf("This credit note was voided on %s.", voidDate), true
 		}
-
-		if url := strings.TrimSpace(company.SupportURL); url != "" {
-			setFont(false, 8)
-			setColor(120, 120, 120)
-			y += 6
-			for _, line := range wrap("Need help? "+url, contentW) {
-				y += 11
-				textAt(margin, y, line)
-			}
-		}
-
-		y += 24
-		setFont(false, 7)
-		setColor(170, 170, 170)
-		generated := time.Now().UTC() //nolint:forbidigo // wall-clock: the footer says when the file was made, not a credit note date
-		footer := fmt.Sprintf("Generated on %s  |  %s", generated.Format("Jan 2, 2006 15:04 UTC"), cn.ID)
-		fw, _ := pdf.MeasureTextWidth(footer)
-		textAt((pageW-fw)/2, y, footer)
-		y += 10 // the 7pt line's height, so keep measures the whole footer
+		d.DrawFooter(footer)
 	})
 
-	if wrapErr != nil {
-		return nil, fmt.Errorf("render pdf: %w", wrapErr)
-	}
-	if err := pdfdoc.StampPageNumbers(pdf, margin, contentW, pageH-34); err != nil {
-		return nil, err
-	}
-
-	var buf bytes.Buffer
-	if _, err := pdf.WriteTo(&buf); err != nil {
-		return nil, fmt.Errorf("render pdf: %w", err)
-	}
-	return buf.Bytes(), nil
+	return d.Finish()
 }
 
 // settlementLines describes where the credited amount went, one line per

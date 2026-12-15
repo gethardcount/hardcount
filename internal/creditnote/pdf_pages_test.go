@@ -285,6 +285,43 @@ func TestRenderPDF_PageBreaks_LongReason(t *testing.T) {
 	}
 }
 
+// TestRenderPDF_PageBreaks_TallClosingBlock: a closing block taller than a
+// page continues on the next page and prints nothing over the page number.
+// A support link saved before the 500-character cap makes it that tall, and
+// so does a long tax name: up to 340 words, the longest label that fits on
+// one page.
+func TestRenderPDF_PageBreaks_TallClosingBlock(t *testing.T) {
+	t.Parallel()
+	type tall struct {
+		name    string
+		orig    OriginalInvoiceInfo
+		company CompanyInfo
+	}
+	cases := []tall{{"support link", longOrig, CompanyInfo{Name: "Seller Ltd", SupportURL: "https://help.seller.example/ " + words(1500)}}}
+	for n := 260; n <= 340; n++ {
+		orig := longOrig
+		orig.TaxName = words(n)
+		cases = append(cases, tall{fmt.Sprintf("tax name of %d words", n), orig, CompanyInfo{Name: "Seller Ltd"}})
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			cn, items := longCreditNote(5, domain.CreditNoteIssued)
+			out, err := RenderPDF(context.Background(), cn, items, c.orig, BillToInfo{Name: "Acme Corp"}, c.company)
+			if err != nil {
+				t.Fatalf("render: %v", err)
+			}
+			pages := pdftest.Read(t, out)
+			for _, m := range pdftest.Misplaced(pages, edgeGap, bodyFloor, isPageNumber) {
+				t.Error(m)
+			}
+			for _, m := range pdftest.Overlapping(pages, textGap, isWatermark) {
+				t.Error(m)
+			}
+		})
+	}
+}
+
 // TestRenderPDF_PageBreaks_VoidEveryPage: a voided credit note carries its
 // watermark on every page.
 func TestRenderPDF_PageBreaks_VoidEveryPage(t *testing.T) {
