@@ -279,6 +279,55 @@ func TestApplyToInvoice_SkipsSettledInvoice(t *testing.T) {
 	}
 }
 
+// TestApplyToInvoice_DrawsNothingUnlessFinalized pins the store's status
+// check: credit is drawn only on a finalized invoice. A draft, a voided and a
+// written-off invoice with money still due draw nothing and leave the balance
+// as it was. invoice.Service.CollectFromCredit leaves this check to the store.
+//
+// Mutation: drop the InvoiceFinalized check in ApplyToInvoiceAtomic.
+func TestApplyToInvoice_DrawsNothingUnlessFinalized(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	ctx := postgres.WithLivemode(context.Background(), false)
+
+	svc := credit.NewService(credit.NewPostgresStore(db))
+	tenantID := testutil.CreateTestTenant(t, db, "Apply Only Finalized")
+	custID := seedCustomer(t, db, ctx, tenantID, "cus_apply_finalized")
+	if _, err := svc.Grant(ctx, tenantID, credit.GrantInput{
+		Currency: "USD", CustomerID: custID, AmountCents: 30000, Description: "balance",
+	}); err != nil {
+		t.Fatalf("grant: %v", err)
+	}
+
+	for _, status := range []domain.InvoiceStatus{domain.InvoiceDraft, domain.InvoiceVoided, domain.InvoiceUncollectible} {
+		number := "HC-APPLY-" + string(status)
+		invID := seedPayableInvoice(t, db, ctx, tenantID, custID, 10000, number)
+		// Set the status directly: the test needs each one with money due.
+		tx, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
+		if err != nil {
+			t.Fatalf("begin: %v", err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE invoices SET status = $1 WHERE id = $2`, string(status), invID); err != nil {
+			postgres.Rollback(tx)
+			t.Fatalf("%s: set status: %v", status, err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatalf("commit: %v", err)
+		}
+
+		applied, err := svc.ApplyToInvoice(ctx, tenantID, custID, invID, 10000, number)
+		if applied != 0 || err != nil {
+			t.Errorf("%s: applied %d, err %v; want 0 and no error", status, applied, err)
+		}
+	}
+	bal, err := testutil.BalanceUSD(svc.GetBalance(ctx, tenantID, custID))
+	if err != nil {
+		t.Fatalf("balance: %v", err)
+	}
+	if bal.BalanceCents != 30000 {
+		t.Errorf("balance = %d, want 30000 (untouched)", bal.BalanceCents)
+	}
+}
+
 // outboxEvents returns the event_types enqueued for the tenant, oldest first.
 func outboxEvents(t *testing.T, db *postgres.DB, ctx context.Context, tenantID, eventType string) []map[string]any {
 	t.Helper()
