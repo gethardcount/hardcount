@@ -560,7 +560,8 @@ func (s *Stripe) ChargeInvoiceNow(ctx context.Context, tenantID string, inv doma
 // charge_attempt_seq is that signal directly. Three kinds of write move it:
 //   - every write of stripe_payment_intent_id, including one that sets it to
 //     none;
-//   - ending an attempt that confirmed nothing (EndUnstampedAttempt);
+//   - ending an attempt that took no payment (EndUnstampedAttempt,
+//     EndAttemptWithoutPayment);
 //   - a claim that takes an ended hold.
 //
 // Nothing else moves it (migration 0165, ADR-105 amendments, CI-enforced by

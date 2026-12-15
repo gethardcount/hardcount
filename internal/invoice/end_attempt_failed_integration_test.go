@@ -3,6 +3,7 @@ package invoice_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/invoice"
@@ -94,6 +95,54 @@ func TestEndAttemptWithoutPayment_LeavesFailedWhatOnlyTheOperatorCharges(t *test
 			}
 			if hold, err := store.ClaimAutoCharge(ctx, tenantID, inv.ID); err != nil || hold.Held() {
 				t.Errorf("the automatic charge claimed it: held=%v err=%v", hold.Held(), err)
+			}
+		})
+	}
+}
+
+// Once the reconciler ends an attempt whose PaymentIntent took no payment,
+// that attempt's charger can no longer write its outcome. A charger that
+// stalled in its confirm still holds the counter its stamp returned. Its late
+// "processing" on the canceled PaymentIntent, or its failure with no
+// PaymentIntent, would put the ended invoice back in flight, or over the next
+// charge's attempt.
+func TestEndAttemptWithoutPayment_RefusesTheEndedAttemptsLateWrite(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	ctx := postgres.WithLivemode(context.Background(), false)
+	tenantID := testutil.CreateTestTenant(t, db, "End Attempt Late Write")
+	store := invoice.NewPostgresStore(db)
+
+	for _, tc := range []struct {
+		name, num string
+		status    domain.InvoicePaymentStatus
+		pi        string
+	}{
+		{"processing on its PaymentIntent", "INV-EAF-LATE-PROCESSING", domain.PaymentProcessing, "pi_A"},
+		{"a failure with no PaymentIntent", "INV-EAF-LATE-FAILED", domain.PaymentFailed, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inv := seedClaimableInvoice(t, db, ctx, tenantID, tc.num)
+			hold, err := store.ClaimAutoCharge(ctx, tenantID, inv.ID)
+			if err != nil || !hold.Held() {
+				t.Fatalf("claim: held=%v err=%v", hold.Held(), err)
+			}
+			stamped, ok, err := store.StampPendingConfirm(ctx, tenantID, domain.InvoiceChargeAttempt{
+				InvoiceID: inv.ID, StripePaymentIntentID: "pi_A", Trigger: domain.ChargeTriggerAutoCharge,
+				Outcome: domain.ChargeAttemptPending, AmountCents: inv.AmountDueCents, OccurredAt: time.Now().UTC(),
+			}, hold, inv.ChargeAttemptSeq)
+			if err != nil || !ok {
+				t.Fatalf("stamp: ok=%v err=%v", ok, err)
+			}
+			if _, ended, err := store.EndAttemptWithoutPayment(ctx, tenantID, inv.ID, "pi_A", domain.AttemptReasonNeverConfirmed); err != nil || !ended {
+				t.Fatalf("end the attempt: ended=%v err=%v", ended, err)
+			}
+
+			got, applied, err := store.StampChargeOutcome(ctx, tenantID, inv.ID, stamped.ChargeAttemptSeq, tc.status, tc.pi, "late")
+			if err != nil {
+				t.Fatalf("late write: %v", err)
+			}
+			if applied || got.PaymentStatus != domain.PaymentPending {
+				t.Errorf("the ended attempt's late %s applied=%v, invoice %s; want refused, invoice pending", tc.status, applied, got.PaymentStatus)
 			}
 		})
 	}
