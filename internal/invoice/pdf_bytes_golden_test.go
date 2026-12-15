@@ -45,8 +45,8 @@ func TestRenderPDF_WholeFileUnchanged(t *testing.T) {
 		}},
 		{name: "voided over pages", pages: 2, mark: "VOID", want: "662f3b6e3e66bd91be56b40d16a5edc36039bce12ab963b6e3992c50d6f0c07c", build: func() (domain.Invoice, []domain.InvoiceLineItem, BillToInfo, []CreditNoteInfo, CompanyInfo) {
 			// Reverse charge with no tax: the zero tax row and India's legend.
-			// Voided after issue, so it has the issue copy; RenderPDF reads only
-			// whether it is there.
+			// Voided after issue, so it has a BillToSnapshot. RenderPDF reads
+			// only whether it is set.
 			inv, items := longInvoice(60, domain.InvoiceVoided)
 			voided := time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC)
 			inv.VoidedAt = &voided

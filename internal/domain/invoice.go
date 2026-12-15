@@ -155,6 +155,15 @@ func (i Invoice) UnpaidTopup() bool {
 	return i.Status == InvoiceDraft && i.BillingReason == BillingReasonTopup
 }
 
+// VoidedBeforeIssue reports whether a voided invoice was voided as a draft:
+// it has no BillToSnapshot, which only issuing writes. Its IssuedAt and DueAt
+// are a draft's, set when it was made, so the PDF and Activity show neither.
+// An invoice issued before migration 0177 and voided later has no
+// BillToSnapshot either, and reads the same.
+func (i Invoice) VoidedBeforeIssue() bool {
+	return i.Status == InvoiceVoided && i.BillToSnapshot == nil
+}
+
 // OpenForPayment reports whether a payment may be taken for the invoice:
 // a finalized one, or an unpaid top-up whose tax is ok. The settle refuses
 // tax that is not ok, so a payment taken for a top-up with tax pending would
