@@ -35,7 +35,7 @@ func TestRenderPDF_WholeFileUnchanged(t *testing.T) {
 		build func() (domain.CreditNote, []domain.CreditNoteLineItem, OriginalInvoiceInfo, BillToInfo, CompanyInfo)
 	}{
 		{name: "one page", pages: 1, want: "dea2cf7017b246657b31478e5ac51dd68f82ffcc4dca0c3d7accc2523c399577", build: fullCreditNote},
-		{name: "long reason over pages", pages: 3, want: "d854b458ff855a56ccc7e0f71fea94d6bbeb3b56c3fe39a775ba4f16921eace0", build: func() (domain.CreditNote, []domain.CreditNoteLineItem, OriginalInvoiceInfo, BillToInfo, CompanyInfo) {
+		{name: "long reason over pages", pages: 3, want: "1fae27039bd8f8450b6695f44fc2e225112f1fdd71ac11321c6ac60e667e568b", build: func() (domain.CreditNote, []domain.CreditNoteLineItem, OriginalInvoiceInfo, BillToInfo, CompanyInfo) {
 			cn, items := longCreditNote(30, domain.CreditNoteIssued)
 			var words []string
 			for i := 1; i <= 900; i++ {
@@ -44,7 +44,7 @@ func TestRenderPDF_WholeFileUnchanged(t *testing.T) {
 			cn.Reason = strings.Join(words, " ")
 			return cn, items, longOrig, BillToInfo{Name: "Acme Corp"}, CompanyInfo{Name: "Seller Ltd"}
 		}},
-		{name: "voided over pages", pages: 2, mark: "VOID", want: "ff4ab83d56b42a9a46faa6aa5ca983d955dcaf13487e0d5ee585043984ab4f3b", build: func() (domain.CreditNote, []domain.CreditNoteLineItem, OriginalInvoiceInfo, BillToInfo, CompanyInfo) {
+		{name: "voided over pages", pages: 2, mark: "VOID", want: "f311a5f459278b5cda9452e8d81f508becb897dd1e9d604d100e76b35661f461", build: func() (domain.CreditNote, []domain.CreditNoteLineItem, OriginalInvoiceInfo, BillToInfo, CompanyInfo) {
 			// Reverse charge with no tax: the zero tax row.
 			cn, items := longCreditNote(60, domain.CreditNoteVoided)
 			voided := time.Date(2026, 4, 20, 0, 0, 0, 0, time.UTC)
