@@ -53,7 +53,7 @@ func (c *countingCharger) ChargeInvoice(ctx context.Context, tenantID string, in
 	}
 	c.n[inv.ID]++
 	if c.store != nil {
-		paid, err := c.store.MarkPaid(ctx, tenantID, inv.ID, "pi_test_"+inv.ID, time.Now().UTC())
+		paid, _, err := c.store.MarkPaidCardSettlementTransition(ctx, tenantID, inv.ID, "pi_test_"+inv.ID, time.Now().UTC(), 0, nil)
 		if err != nil {
 			return inv, err
 		}

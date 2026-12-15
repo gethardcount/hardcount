@@ -14,129 +14,50 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// TestMarkPaid_IdempotentPreservesAmountPaid is the regression for the audit
-// MarkPaid finding (velox-ops): a DUPLICATE MarkPaid must not corrupt the
-// recorded paid amount.
-//
-// The unknown-charge recovery path can settle the same charge twice under
-// different Stripe event ids — the reconciler resolves a PaymentUnknown by
-// querying Stripe and calling MarkPaid, and the real payment_intent.succeeded
-// webhook then lands with a new event id (so event-id dedup does not catch it)
-// and calls MarkPaid again. The buggy UPDATE set
-// `amount_paid_cents = amount_due_cents`, and on the second call
-// amount_due_cents was already 0, so it zeroed amount_paid_cents — corrupting
-// the paid amount and blocking card refunds (refunds size against
-// amount_paid_cents). The fix makes a re-mark on an already-paid invoice a
-// true no-op on the money fields.
-func TestMarkPaid_IdempotentPreservesAmountPaid(t *testing.T) {
+// A second card settle of a paid invoice leaves amount_paid_cents as the
+// first set it. The reconciler (resolving a PaymentUnknown) and the late
+// payment_intent.succeeded webhook can each settle one charge under
+// different event ids. The paid flip sets amount_paid_cents =
+// amount_due_cents, which is 0 after the first settle, so a rerun would zero
+// the paid amount and block card refunds (they size against it).
+func TestMarkPaidCardSettlement_DuplicateKeepsAmountPaid(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 
 	store := invoice.NewPostgresStore(db)
-	tenantID := testutil.CreateTestTenant(t, db, "MarkPaid Idempotency")
-	invID := seedDraftInvoice(t, db, tenantID)
-
-	// Give the invoice a positive balance and a resolved tax status so it can
-	// be finalized and then marked paid.
-	tx, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		t.Fatalf("begin seed tx: %v", err)
-	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE invoices
-		    SET subtotal_cents = 1000, total_amount_cents = 1000,
-		        amount_due_cents = 1000, tax_status = 'ok'
-		  WHERE id = $1`, invID); err != nil {
-		t.Fatalf("seed amounts: %v", err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatalf("commit seed tx: %v", err)
-	}
-
-	if _, err := store.Finalize(ctx, tenantID, invID, nil, nil); err != nil {
-		t.Fatalf("finalize: %v", err)
-	}
+	tenantID := testutil.CreateTestTenant(t, db, "Card Settle Duplicate")
+	invID := seedFinalizedInvoice(t, db, ctx, tenantID)
 
 	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 
-	first, err := store.MarkPaid(ctx, tenantID, invID, "pi_reconciler", now)
+	first, _, err := store.MarkPaidCardSettlementTransition(ctx, tenantID, invID, "pi_reconciler", now, 0, nil)
 	if err != nil {
-		t.Fatalf("first MarkPaid: %v", err)
+		t.Fatalf("first settle: %v", err)
 	}
 	if first.AmountPaidCents != 1000 || first.AmountDueCents != 0 {
-		t.Fatalf("after first MarkPaid: amount_paid=%d amount_due=%d, want 1000/0",
+		t.Fatalf("after the first settle: amount_paid=%d amount_due=%d, want 1000/0",
 			first.AmountPaidCents, first.AmountDueCents)
 	}
 	if first.Status != domain.InvoicePaid {
-		t.Fatalf("after first MarkPaid: status=%q, want paid", first.Status)
+		t.Fatalf("after the first settle: status=%q, want paid", first.Status)
 	}
 
-	// Duplicate MarkPaid — the late webhook with a different PI id resolving
+	// Duplicate settle — the late webhook with a different PI id resolving
 	// the same charge the reconciler already settled. Must be a no-op on the
 	// money fields.
-	second, err := store.MarkPaid(ctx, tenantID, invID, "pi_late_webhook", now.Add(time.Minute))
+	second, _, err := store.MarkPaidCardSettlementTransition(ctx, tenantID, invID, "pi_late_webhook", now.Add(time.Minute), 0, nil)
 	if err != nil {
-		t.Fatalf("second (duplicate) MarkPaid: %v", err)
+		t.Fatalf("second (duplicate) settle: %v", err)
 	}
 	if second.AmountPaidCents != 1000 {
-		t.Errorf("REGRESSION: duplicate MarkPaid zeroed amount_paid_cents: got %d, want 1000 — refunds would be blocked",
+		t.Errorf("the duplicate settle zeroed amount_paid_cents: got %d, want 1000 — refunds would be blocked",
 			second.AmountPaidCents)
 	}
 	if second.AmountDueCents != 0 {
-		t.Errorf("after duplicate MarkPaid: amount_due_cents=%d, want 0", second.AmountDueCents)
+		t.Errorf("after the duplicate settle: amount_due_cents=%d, want 0", second.AmountDueCents)
 	}
 	if second.Status != domain.InvoicePaid {
-		t.Errorf("after duplicate MarkPaid: status=%q, want paid", second.Status)
-	}
-}
-
-// TestMarkPaidReportingTransition_FlagsTheRealTransition locks the store-level
-// signal H7 relies on: the first MarkPaidReportingTransition on a finalized
-// invoice reports transitioned=true; a second call on the now-paid invoice
-// reports transitioned=false (the idempotent no-op branch). The SELECT … FOR
-// UPDATE serializes concurrent callers, so for two at-least-once webhook
-// deliveries of the same charge exactly one sees true — which is what lets
-// SettleSucceeded fire the receipt email / payment.succeeded event once.
-func TestMarkPaidReportingTransition_FlagsTheRealTransition(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	ctx := postgres.WithLivemode(context.Background(), false)
-
-	store := invoice.NewPostgresStore(db)
-	tenantID := testutil.CreateTestTenant(t, db, "MarkPaid Transition Flag")
-	invID := seedDraftInvoice(t, db, tenantID)
-
-	tx, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		t.Fatalf("begin seed tx: %v", err)
-	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE invoices SET subtotal_cents = 1000, total_amount_cents = 1000,
-		    amount_due_cents = 1000, tax_status = 'ok' WHERE id = $1`, invID); err != nil {
-		t.Fatalf("seed amounts: %v", err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatalf("commit seed tx: %v", err)
-	}
-	if _, err := store.Finalize(ctx, tenantID, invID, nil, nil); err != nil {
-		t.Fatalf("finalize: %v", err)
-	}
-
-	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
-
-	_, transitioned, err := store.MarkPaidReportingTransition(ctx, tenantID, invID, "pi_1", now)
-	if err != nil {
-		t.Fatalf("first MarkPaidReportingTransition: %v", err)
-	}
-	if !transitioned {
-		t.Error("first call on a finalized invoice must report transitioned=true")
-	}
-
-	_, transitioned2, err := store.MarkPaidReportingTransition(ctx, tenantID, invID, "pi_2", now.Add(time.Minute))
-	if err != nil {
-		t.Fatalf("second MarkPaidReportingTransition: %v", err)
-	}
-	if transitioned2 {
-		t.Error("second call on an already-paid invoice must report transitioned=false (idempotent no-op)")
+		t.Errorf("after the duplicate settle: status=%q, want paid", second.Status)
 	}
 }
 
@@ -205,7 +126,7 @@ func TestMarkPaymentFailedReportingTransition_FlagsTheRealNotification(t *testin
 	// Settle the invoice, then deliver a stale failure: the out-of-order guard
 	// must leave it paid and report no fresh notification.
 	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
-	if _, err := store.MarkPaid(ctx, tenantID, invID, "pi_b", now); err != nil {
+	if _, err := store.MarkPaid(ctx, tenantID, invID, now); err != nil {
 		t.Fatalf("mark paid: %v", err)
 	}
 	stale, staleFirst, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, invID, failureReport("pi_stale", "late decline"), nil)
@@ -265,7 +186,7 @@ func TestMarkPaymentFailed_EnqueuesPaymentFailedInTx(t *testing.T) {
 
 		// Settle, then a stale out-of-order failure → guard returns before the
 		// enqueue; a paid invoice never emits payment.failed.
-		if _, err := store.MarkPaid(ctx, tenantID, invID, "pi_b", now); err != nil {
+		if _, err := store.MarkPaid(ctx, tenantID, invID, now); err != nil {
 			t.Fatalf("mark paid: %v", err)
 		}
 		preStale := len(rec.events)
@@ -366,7 +287,7 @@ func markUsageInvoice(t *testing.T, db *postgres.DB, ctx context.Context, tenant
 // TestMarkPaidCardSettlement_EnqueuesPaymentSucceededInTx is the regression for
 // the 2026-06-22 hybrid fix: on the CARD path, payment.succeeded is enqueued
 // IN-TX alongside invoice.paid (so it's crash-safe with the paid-flip), exactly
-// once (gated on the transition); the non-card path emits ONLY invoice.paid.
+// once (gated on the transition).
 func TestMarkPaidCardSettlement_EnqueuesPaymentSucceededInTx(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -405,22 +326,6 @@ func TestMarkPaidCardSettlement_EnqueuesPaymentSucceededInTx(t *testing.T) {
 			t.Errorf("duplicate re-enqueued events: got %v, want unchanged %v", rec.events, want)
 		}
 	})
-
-	t.Run("non-card path enqueues ONLY invoice.paid", func(t *testing.T) {
-		tenantID := testutil.CreateTestTenant(t, db, "MarkPaid Card Settlement (non-card)")
-		store := invoice.NewPostgresStore(db)
-		rec := &recordingOutbox{}
-		store.SetOutboxEnqueuer(rec)
-		invID := seedFinalizedInvoice(t, db, ctx, tenantID)
-
-		if _, _, err := store.MarkPaidReportingTransition(ctx, tenantID, invID, "pi_noncard", now); err != nil {
-			t.Fatalf("MarkPaidReportingTransition: %v", err)
-		}
-		want := []string{domain.EventInvoicePaid}
-		if !reflect.DeepEqual(rec.events, want) {
-			t.Fatalf("non-card path events: got %v, want %v (payment.succeeded must NOT fire here)", rec.events, want)
-		}
-	})
 }
 
 // TestMarkPaidCardSettlement_RollsBackPaidFlipIfEventEnqueueFails proves the
@@ -455,9 +360,8 @@ func TestMarkPaidCardSettlement_RollsBackPaidFlipIfEventEnqueueFails(t *testing.
 // TestMarkPaid_FiresInvoicePaidOnceOnTransition asserts invoice.paid is emitted
 // exactly once — on the real finalized→paid transition — and NOT on a duplicate
 // MarkPaid of an already-paid invoice (the already-paid branch returns before
-// the emit). This is what lets the single MarkPaid emit point cover every
-// settlement path (card, credits, offline, reconciler fallback)
-// without double-firing.
+// the emit). Every settlement path (card, offline, nothing due) shares that
+// emit point, so none double-fires.
 func TestMarkPaid_FiresInvoicePaidOnceOnTransition(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -471,7 +375,7 @@ func TestMarkPaid_FiresInvoicePaidOnceOnTransition(t *testing.T) {
 	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 
 	// Real transition → exactly one invoice.paid.
-	if _, err := store.MarkPaid(ctx, tenantID, invID, "pi_1", now); err != nil {
+	if _, err := store.MarkPaid(ctx, tenantID, invID, now); err != nil {
 		t.Fatalf("first MarkPaid: %v", err)
 	}
 	if len(rec.events) != 1 || rec.events[0] != domain.EventInvoicePaid {
@@ -479,7 +383,7 @@ func TestMarkPaid_FiresInvoicePaidOnceOnTransition(t *testing.T) {
 	}
 
 	// Duplicate MarkPaid (already paid) → no new event.
-	if _, err := store.MarkPaid(ctx, tenantID, invID, "pi_2", now.Add(time.Minute)); err != nil {
+	if _, err := store.MarkPaid(ctx, tenantID, invID, now.Add(time.Minute)); err != nil {
 		t.Fatalf("duplicate MarkPaid: %v", err)
 	}
 	if len(rec.events) != 1 {

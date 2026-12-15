@@ -66,10 +66,18 @@ func TestStampChargeOutcome_OutcomeRecordedDuringTheCallWins(t *testing.T) {
 
 	type step func(t *testing.T, id string)
 	none := func(*testing.T, string) {}
+	// markPaid pays by card with PaymentIntent pi, or with no PaymentIntent
+	// (credit covered it) when pi is "".
 	markPaid := func(pi string) step {
 		return func(t *testing.T, id string) {
-			if _, err := store.MarkPaid(ctx, tenantID, id, pi, paidAt); err != nil {
-				t.Fatalf("MarkPaid: %v", err)
+			var err error
+			if pi == "" {
+				_, err = store.MarkPaid(ctx, tenantID, id, paidAt)
+			} else {
+				_, _, err = store.MarkPaidCardSettlementTransition(ctx, tenantID, id, pi, paidAt, 0, nil)
+			}
+			if err != nil {
+				t.Fatalf("mark paid: %v", err)
 			}
 		}
 	}

@@ -318,7 +318,7 @@ type InvoiceWriter interface {
 	CreateInvoiceWithLineItemsTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error)
 	GetInvoice(ctx context.Context, tenantID, id string) (domain.Invoice, error)
 	ListLineItems(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceLineItem, error)
-	MarkPaid(ctx context.Context, tenantID, id string, stripePaymentIntentID string, paidAt time.Time) (domain.Invoice, error)
+	MarkPaid(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, error)
 	// SetInvoiceEmailedAt stamps the send-once marker for the invoice email
 	// the collector sends when no card can pay the invoice, so it goes once,
 	// not on every sweep.
@@ -1816,7 +1816,7 @@ func (e *Engine) settleZeroDue(ctx context.Context, inv domain.Invoice, release 
 	// MarkPaid settles only a finalized row (it re-checks status and
 	// tax_status under FOR UPDATE), so a draft is never settled here. It also
 	// clears auto_charge_pending.
-	_, err := e.invoices.MarkPaid(ctx, inv.TenantID, inv.ID, "", settleAt)
+	_, err := e.invoices.MarkPaid(ctx, inv.TenantID, inv.ID, settleAt)
 	release()
 	if err != nil {
 		return false, fmt.Errorf("settle zero-due invoice %s: %w", inv.ID, err)

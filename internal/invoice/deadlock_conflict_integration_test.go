@@ -66,11 +66,11 @@ func (s *deadlockOnceInvoices) MarkPaidOffline(ctx context.Context, tenantID, id
 	return s.PostgresStore.MarkPaidOffline(ctx, tenantID, id, paidAt, check, record)
 }
 
-func (s *deadlockOnceInvoices) MarkPaid(ctx context.Context, tenantID, id, paymentIntentID string, paidAt time.Time) (domain.Invoice, error) {
+func (s *deadlockOnceInvoices) MarkPaid(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, error) {
 	if s.markPaid.CompareAndSwap(true, false) {
 		return domain.Invoice{}, errPaidFlipDeadlock()
 	}
-	return s.PostgresStore.MarkPaid(ctx, tenantID, id, paymentIntentID, paidAt)
+	return s.PostgresStore.MarkPaid(ctx, tenantID, id, paidAt)
 }
 
 func (s *deadlockOnceInvoices) SettleZeroDue(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, bool, error) {

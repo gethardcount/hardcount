@@ -620,7 +620,7 @@ func (m *mockInvoices) GetInvoice(ctx context.Context, _, id string) (domain.Inv
 	return domain.Invoice{}, fmt.Errorf("not found")
 }
 
-func (m *mockInvoices) MarkPaid(_ context.Context, _, id string, stripePI string, paidAt time.Time) (domain.Invoice, error) {
+func (m *mockInvoices) MarkPaid(_ context.Context, _, id string, paidAt time.Time) (domain.Invoice, error) {
 	if m.markPaidErr != nil {
 		return domain.Invoice{}, m.markPaidErr
 	}

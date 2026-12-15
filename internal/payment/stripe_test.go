@@ -109,7 +109,7 @@ func (m *mockStripeClient) GetPaymentIntent(_ context.Context, piID string) (Pay
 }
 
 type mockInvoiceUpdater struct {
-	markPaidErr error // injected: MarkPaid*Transition returns this (voided-target shape)
+	markPaidErr error // injected: MarkPaidCardSettlementTransition returns this (voided-target shape)
 	// chargeAttempts records every ADR-102 attempt-fact write (chokepoint
 	// insert + settle-path upserts), in call order.
 	chargeAttempts []domain.InvoiceChargeAttempt
@@ -356,12 +356,9 @@ func (m *mockInvoiceUpdater) ListLineItems(context.Context, string, string) ([]d
 	return nil, nil
 }
 
-func (m *mockInvoiceUpdater) MarkPaid(ctx context.Context, tenantID, id string, stripePI string, paidAt time.Time) (domain.Invoice, error) {
-	inv, _, err := m.MarkPaidReportingTransition(ctx, tenantID, id, stripePI, paidAt)
-	return inv, err
-}
-
-func (m *mockInvoiceUpdater) MarkPaidReportingTransition(_ context.Context, _, id string, stripePI string, paidAt time.Time) (domain.Invoice, bool, error) {
+// markPaid is the paid flip the store's card settle makes, and reports
+// whether this call made it.
+func (m *mockInvoiceUpdater) markPaid(id string, stripePI string, paidAt time.Time) (domain.Invoice, bool, error) {
 	if m.markPaidErr != nil {
 		return domain.Invoice{}, false, m.markPaidErr
 	}
@@ -384,16 +381,16 @@ func (m *mockInvoiceUpdater) MarkPaidReportingTransition(_ context.Context, _, i
 	return inv, true, nil
 }
 
-// MarkPaidCardSettlementTransition mirrors the store's card path: same paid-flip
-// as MarkPaidReportingTransition PLUS an in-tx payment.succeeded enqueue, gated on
-// the transition. We record the enqueue count so tests can assert exactly-once.
+// MarkPaidCardSettlementTransition mirrors the store's card path: the paid
+// flip (markPaid) PLUS an in-tx payment.succeeded enqueue, gated on the
+// transition. We record the enqueue count so tests can assert exactly-once.
 // The hook is INVOKED when the transition is won, exactly as the real store
 // does inside its transaction (nil tx: these fakes have none). A fake that
 // accepted the hook and dropped it would make every settlement-email
 // assertion in this package read zero and pass forever.
 func (m *mockInvoiceUpdater) MarkPaidCardSettlementTransition(ctx context.Context, tenantID, id string, stripePI string, paidAt time.Time, capturedCents int64, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, bool, error) {
 	due := m.invoices[id].AmountDueCents
-	inv, transitioned, err := m.MarkPaidReportingTransition(ctx, tenantID, id, stripePI, paidAt)
+	inv, transitioned, err := m.markPaid(id, stripePI, paidAt)
 	if err == nil && transitioned {
 		m.cardEventEnqueues++
 		if capturedCents > 0 && capturedCents != due {
@@ -859,7 +856,7 @@ func TestHandleWebhook_UnhandledEvent(t *testing.T) {
 
 // TestHandleWebhook_TransientFailureNotConsumed is the unit-level regression
 // guard for the silent-drop bug. A transient processing failure (here: a DB
-// blip on MarkPaid surfaced via a missing-then-present invoice) must:
+// blip on the card settle surfaced via a missing-then-present invoice) must:
 //   - return the error to the caller (so the HTTP layer responds 5xx), and
 //   - NOT write the dedup row (so Stripe's redelivery re-processes).
 //
@@ -915,27 +912,15 @@ func TestHandleWebhook_TransientFailureNotConsumed(t *testing.T) {
 	}
 }
 
-// transientMarkPaidInvoices wraps the mock to make the settle write fail
-// with a transient (non-ErrNotFound) error. SettleSucceeded calls
-// MarkPaidReportingTransition, so that's the override that matters; the
-// plain MarkPaid is overridden too for any path that still uses it.
+// transientMarkPaidInvoices wraps the mock to make the settle write
+// (MarkPaidCardSettlementTransition, which SettleSucceeded calls) fail with a
+// transient (non-ErrNotFound) error.
 type transientMarkPaidInvoices struct {
 	*mockInvoiceUpdater
 }
 
-func (t *transientMarkPaidInvoices) MarkPaidReportingTransition(_ context.Context, _, _ string, _ string, _ time.Time) (domain.Invoice, bool, error) {
-	return domain.Invoice{}, false, fmt.Errorf("connection reset by peer")
-}
-
-// MarkPaidCardSettlementTransition must ALSO fail transiently — SettleSucceeded
-// now calls this variant, so the override has to be here too (else the embedded
-// mock's success path would run).
 func (t *transientMarkPaidInvoices) MarkPaidCardSettlementTransition(_ context.Context, _, _ string, _ string, _ time.Time, _ int64, _ func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, bool, error) {
 	return domain.Invoice{}, false, fmt.Errorf("connection reset by peer")
-}
-
-func (t *transientMarkPaidInvoices) MarkPaid(_ context.Context, _, _ string, _ string, _ time.Time) (domain.Invoice, error) {
-	return domain.Invoice{}, fmt.Errorf("connection reset by peer")
 }
 
 // TestHandleWebhook_PermanentFailureAcked verifies the other half of the

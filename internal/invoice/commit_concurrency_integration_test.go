@@ -58,7 +58,7 @@ func TestFinalize_ConcurrentDoubleFinalize(t *testing.T) {
 // deliveries of one payment for a top-up settle once. The first issues it,
 // pays it and grants the credit; the second waits on the invoice row, finds
 // it paid and grants nothing, so the ledger holds exactly one grant.
-func TestTopupMarkPaid_ConcurrentRedelivery_GrantsOnce(t *testing.T) {
+func TestTopupCardSettle_ConcurrentRedelivery_GrantsOnce(t *testing.T) {
 	h, ctx := newCommitHarness(t, "Topup Concurrent MarkPaid")
 
 	inv := h.createTopup(t, ctx, "USD", 9000, 10000)
@@ -70,7 +70,7 @@ func TestTopupMarkPaid_ConcurrentRedelivery_GrantsOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := h.invStore.MarkPaid(ctx, h.tenantID, inv.ID, "pi_concurrent_settle", time.Now())
+			_, _, err := h.invStore.MarkPaidCardSettlementTransition(ctx, h.tenantID, inv.ID, "pi_concurrent_settle", time.Now(), 0, nil)
 			errCh <- err
 		}()
 	}
@@ -78,7 +78,7 @@ func TestTopupMarkPaid_ConcurrentRedelivery_GrantsOnce(t *testing.T) {
 	close(errCh)
 	for err := range errCh {
 		if err != nil {
-			t.Fatalf("concurrent MarkPaid: %v", err)
+			t.Fatalf("concurrent settle: %v", err)
 		}
 	}
 

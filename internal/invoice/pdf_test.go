@@ -344,16 +344,9 @@ func TestSupplierTaxIDLabel(t *testing.T) {
 		want string
 	}{
 		{"gstin", "GSTIN"},
-		{"in_gst", "GSTIN"},
-		{"in_gstin", "GSTIN"},
-		{"GSTIN", "GSTIN"}, // case-insensitive
 		{"vat", "VAT"},
-		{"eu_vat", "VAT"},
 		{"abn", "ABN"},
-		{"au_abn", "ABN"},
 		{"", "Tax ID"},
-		{"us_ein", "Tax ID"},
-		{"  gstin  ", "GSTIN"}, // trims whitespace
 	}
 	for _, c := range cases {
 		if got := supplierTaxIDLabel(c.in); got != c.want {
@@ -362,8 +355,8 @@ func TestSupplierTaxIDLabel(t *testing.T) {
 	}
 }
 
-// TestSupplierTaxIDTypeFromCountry covers the country→type inference used
-// by handlers that build CompanyInfo from TenantSettings.
+// TestSupplierTaxIDTypeFromCountry covers the country→type inference
+// companyInfo uses.
 func TestSupplierTaxIDTypeFromCountry(t *testing.T) {
 	cases := []struct {
 		in   string

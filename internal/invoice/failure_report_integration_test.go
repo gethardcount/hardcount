@@ -69,22 +69,23 @@ func TestFailureReport_MovesOnlyTheAttemptTheInvoiceWaitsOn(t *testing.T) {
 	stampFailedNoPI := func(t *testing.T, id string) {
 		stampOutcome(t, db, store, ctx, tenantID, id, domain.PaymentFailed, "", "stripe not configured")
 	}
+	// markPaidWith pays by card with PaymentIntent pi, or with no
+	// PaymentIntent (credit covered it) when pi is "".
 	markPaidWith := func(pi string) step {
 		return func(t *testing.T, id string) {
-			piID := ""
-			if pi != "" {
-				piID = pid(pi)
+			at := time.Date(2026, 10, 11, 9, 0, 0, 0, time.UTC)
+			var err error
+			if pi == "" {
+				_, err = store.MarkPaid(ctx, tenantID, id, at)
+			} else {
+				_, _, err = store.MarkPaidCardSettlementTransition(ctx, tenantID, id, pid(pi), at, 0, nil)
 			}
-			if _, err := store.MarkPaid(ctx, tenantID, id, piID, time.Date(2026, 10, 11, 9, 0, 0, 0, time.UTC)); err != nil {
+			if err != nil {
 				t.Fatalf("mark paid: %v", err)
 			}
 		}
 	}
-	markPaid := func(t *testing.T, id string) {
-		if _, err := store.MarkPaid(ctx, tenantID, id, pid("pi_OK"), time.Date(2026, 10, 11, 9, 0, 0, 0, time.UTC)); err != nil {
-			t.Fatalf("mark paid: %v", err)
-		}
-	}
+	markPaid := markPaidWith("pi_OK")
 	steps := func(ss ...step) step {
 		return func(t *testing.T, id string) {
 			for _, s := range ss {

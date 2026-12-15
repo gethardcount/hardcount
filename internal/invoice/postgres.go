@@ -975,27 +975,14 @@ func hardcountAttemptStandingTx(ctx context.Context, tx *sql.Tx, invoiceID, pi s
 	}
 }
 
-// MarkPaid settles an invoice (status→paid, amount_due→0) and is the
-// single transactional outbox point for invoice.paid. Thin wrapper over
-// MarkPaidReportingTransition for the many callers that don't care
-// whether THIS call did the transition.
-func (s *PostgresStore) MarkPaid(ctx context.Context, tenantID, id string, stripePaymentIntentID string, paidAt time.Time) (domain.Invoice, error) {
-	inv, _, err := s.MarkPaidReportingTransition(ctx, tenantID, id, stripePaymentIntentID, paidAt)
+// MarkPaid marks an invoice paid (status→paid, amount_due→0), clears its
+// PaymentIntent and queues invoice.paid, in one transaction. It is for an
+// invoice with nothing left due, settled by a caller that holds the
+// invoice's charge claim: it checks neither the amount due nor the charge
+// hold under its lock. A caller with no claim uses PostgresStore.SettleZeroDue.
+func (s *PostgresStore) MarkPaid(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, error) {
+	inv, _, err := s.markPaidReportingTransition(ctx, tenantID, id, "", paidAt, settleOther, 0, nil, nil, nil)
 	return inv, err
-}
-
-// MarkPaidReportingTransition is MarkPaid plus a `transitioned` flag:
-// true when THIS call moved the invoice finalized/uncollectible → paid,
-// false when it was already paid (the idempotent no-op branch). The
-// row lock serializes concurrent callers, so for two
-// at-least-once webhook deliveries of the SAME charge exactly one gets
-// transitioned=true. SettleSucceeded gates its post-paid side-effects
-// (payment.succeeded event, receipt email, card stamp) on the flag so a
-// concurrent redelivery — which the stale-read fast-path guard can't
-// catch — fires them once, not twice. invoice.paid itself is already
-// once-only (enqueued inside this tx, after the no-op branch returns).
-func (s *PostgresStore) MarkPaidReportingTransition(ctx context.Context, tenantID, id string, stripePaymentIntentID string, paidAt time.Time) (domain.Invoice, bool, error) {
-	return s.markPaidReportingTransition(ctx, tenantID, id, stripePaymentIntentID, paidAt, settleOther, 0, nil, nil, nil)
 }
 
 // MarkPaidOffline is MarkPaid for an operator-recorded payment (cheque,
@@ -1016,17 +1003,21 @@ func (s *PostgresStore) MarkPaidOffline(ctx context.Context, tenantID, id string
 	return inv, err
 }
 
-// MarkPaidCardSettlementTransition is MarkPaidReportingTransition for the CARD
-// settlement path (SettleSucceeded): in addition to invoice.paid it enqueues
-// payment.succeeded in the SAME tx, so that event — the only one carrying the
-// Stripe payment_intent_id — is crash-safe with the paid-flip instead of the
-// old fire-and-forget post-commit dispatch. Non-card settlement paths
-// (credits-cover, offline record-payment) keep
-// calling MarkPaidReportingTransition and emit only invoice.paid (they never
-// fired payment.succeeded). ADR-040 transactional outbox; see the durability-
-// tiering note in payment/settlement.go.
-// then (nil = none) runs INSIDE this transition's transaction, after the
-// paid-flip and its payment.succeeded enqueue, only when THIS call won the
+// MarkPaidCardSettlementTransition settles a card payment (SettleSucceeded):
+// in addition to invoice.paid it enqueues payment.succeeded in the same tx, so
+// that event — the only one carrying the Stripe payment_intent_id — is
+// crash-safe with the paid-flip. The other settlements (MarkPaid,
+// MarkPaidOffline) emit no payment.succeeded. ADR-040 transactional outbox;
+// see the durability-tiering note in payment/settlement.go.
+//
+// transitioned is true when this call moved the invoice to paid, false when
+// it was already paid (the no-op branch). The row lock serializes concurrent
+// callers, so of two deliveries of the same charge exactly one gets true, and
+// SettleSucceeded fires its post-paid effects (receipt email, card stamp)
+// once.
+//
+// then (nil = none) runs inside this transition's transaction, after the
+// paid-flip and its payment.succeeded enqueue, only when this call won the
 // transition — and under a SAVEPOINT, so an email-side failure is logged and
 // skipped while the money write still commits (ADR-040's amendment: the
 // receipt used to be enqueued after this tx committed, and a process death or
@@ -1778,23 +1769,23 @@ func (s *PostgresStore) AddLineItemAtomicAudited(
 		return domain.InvoiceLineItem{}, domain.Invoice{}, errLinesOnBillingDraft()
 	}
 
-	// Invoice-level commit rules (ADR-078), enforced under the row lock so
-	// they can't race a concurrent add: a commit line lives only on a top-up,
-	// which is created with it and takes no line after, so the invoice buys
-	// credit and nothing else (the per-invoice fund-once index depends on one
-	// commit line).
-	if item.IsCommitLine() && domain.InvoiceBillingReason(billingReason.String) != domain.BillingReasonTopup {
+	// Refuse a commit line: one lives only on a top-up, created with it, and
+	// a top-up takes no line (refused above). The per-invoice fund-once index
+	// depends on one commit line (ADR-078).
+	if item.IsCommitLine() {
 		return domain.InvoiceLineItem{}, domain.Invoice{},
 			errs.Invalid("commit_granted_cents", "commit purchase lines are only supported on top-up invoices: create the top-up with its one commit line")
 	}
-	var hasLine, hasCommit bool
+	// Refuse any line beside a commit line. A release before v0.11.0 sold
+	// credit on a manual draft with one commit line, and an install upgraded
+	// from v0.10.0 can still hold one open. Read under the row lock above.
+	var hasCommit bool
 	if err := tx.QueryRowContext(ctx, `
-		SELECT EXISTS (SELECT 1 FROM invoice_line_items WHERE invoice_id = $1 AND tenant_id = $2),
-		       EXISTS (SELECT 1 FROM invoice_line_items WHERE invoice_id = $1 AND tenant_id = $2 AND commit_granted_cents IS NOT NULL)
-	`, invoiceID, tenantID).Scan(&hasLine, &hasCommit); err != nil {
+		SELECT EXISTS (SELECT 1 FROM invoice_line_items WHERE invoice_id = $1 AND tenant_id = $2 AND commit_granted_cents IS NOT NULL)
+	`, invoiceID, tenantID).Scan(&hasCommit); err != nil {
 		return domain.InvoiceLineItem{}, domain.Invoice{}, fmt.Errorf("check existing lines: %w", err)
 	}
-	if (item.IsCommitLine() && hasLine) || hasCommit {
+	if hasCommit {
 		return domain.InvoiceLineItem{}, domain.Invoice{}, errCommitLineAlone()
 	}
 
@@ -1938,11 +1929,10 @@ func errLinesChanged() error {
 // the invoice row and refuses unless the invoice is a draft. It rewrites each
 // line's amount and tax stamps and the invoice-level tax columns, and
 // recomputes total + amount_due. The engine passes the amount each line
-// keeps: on billing's draft the net of the new calculation, on an
-// operator's the amount entered. Returns errs.InvalidState when the invoice is not a draft
-// (caller surfaces 409), invoice_lines_changed when a line was added after
-// the computation read the invoice, and errs.ErrNotFound when the invoice
-// doesn't exist (caller surfaces 404).
+// keeps: the amount the operator entered. Returns errs.InvalidState when the
+// invoice is not a draft (caller surfaces 409), invoice_lines_changed when a
+// line was added after the computation read the invoice, and
+// errs.ErrNotFound when the invoice doesn't exist (caller surfaces 404).
 func (s *PostgresStore) UpdateTaxAtomic(
 	ctx context.Context, tenantID, invoiceID string,
 	update domain.InvoiceTaxUpdate, lineItems []domain.InvoiceLineItem,

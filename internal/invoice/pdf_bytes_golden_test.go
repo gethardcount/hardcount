@@ -124,7 +124,7 @@ func fullInvoice() (domain.Invoice, []domain.InvoiceLineItem, BillToInfo, []Cred
 	}
 	company := CompanyInfo{
 		Name: "Seller Ltd", Email: "billing@seller.example", AddressLine1: "1 High Street", City: "Dublin", PostalCode: "D02", Country: "IE",
-		BrandColor: "#1a73e8", TaxID: "IE1234567T", TaxIDType: "eu_vat",
+		BrandColor: "#1a73e8", TaxID: "IE1234567T", TaxIDType: "vat",
 		SupportURL: "https://help.seller.example", Footer: "Bank transfer: IE29 AIBK 9311 5212 3456 78",
 	}
 	return inv, items, bt, cns, company

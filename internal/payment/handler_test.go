@@ -412,7 +412,7 @@ func TestWebhookHandler_TransientFailureRedelivers(t *testing.T) {
 		paymentStatus: "processing", stripePI: "pi_test_abc", currency: "USD",
 	}
 	invoices.byPI["pi_test_abc"] = "inv_1"
-	// First delivery hits a transient DB blip on MarkPaid.
+	// First delivery hits a transient DB blip on the card settle.
 	invoices.markPaidErr = fmt.Errorf("connection reset by peer")
 
 	webhooks := newMockWebhookStoreHandler()
@@ -465,7 +465,7 @@ func TestWebhookHandler_TransientFailureRedelivers(t *testing.T) {
 		t.Fatalf("transient failure must not mark the event consumed (would block Stripe redelivery)")
 	}
 	if invoices.invoices["inv_1"].paymentStatus == "succeeded" {
-		t.Fatalf("invoice should not be paid after a failed MarkPaid")
+		t.Fatalf("invoice should not be paid after a failed settle")
 	}
 
 	// Stripe redelivers the SAME event_id; the blip has cleared.
@@ -512,7 +512,7 @@ type mockInvoiceUpdaterHandler struct {
 	invoices    map[string]mockInvoice
 	byPI        map[string]string
 	failNotedPI map[string]string // invoice ID -> PI whose failure notifications fired
-	markPaidErr error             // when set, MarkPaid returns this (simulates a transient DB failure)
+	markPaidErr error             // when set, MarkPaidCardSettlementTransition returns this (a transient DB failure)
 }
 
 func (m *mockInvoiceUpdaterHandler) StampPendingConfirm(_ context.Context, tenantID string, a domain.InvoiceChargeAttempt, hold domain.ChargeHold, _ int64) (domain.Invoice, bool, error) {
@@ -594,12 +594,9 @@ func (m *mockInvoiceUpdaterHandler) ListLineItems(context.Context, string, strin
 	return nil, nil
 }
 
-func (m *mockInvoiceUpdaterHandler) MarkPaid(ctx context.Context, tenantID, id string, piID string, paidAt time.Time) (domain.Invoice, error) {
-	inv, _, err := m.MarkPaidReportingTransition(ctx, tenantID, id, piID, paidAt)
-	return inv, err
-}
-
-func (m *mockInvoiceUpdaterHandler) MarkPaidReportingTransition(_ context.Context, _, id string, piID string, paidAt time.Time) (domain.Invoice, bool, error) {
+// markPaid is the paid flip the store's card settle makes, and reports
+// whether this call made it.
+func (m *mockInvoiceUpdaterHandler) markPaid(id string, piID string, paidAt time.Time) (domain.Invoice, bool, error) {
 	if m.markPaidErr != nil {
 		return domain.Invoice{}, false, m.markPaidErr
 	}
@@ -622,8 +619,8 @@ func (m *mockInvoiceUpdaterHandler) MarkPaidReportingTransition(_ context.Contex
 // does inside its transaction (nil tx: these fakes have none). A fake that
 // accepted the hook and dropped it would make every settlement-email
 // assertion in this package read zero and pass forever.
-func (m *mockInvoiceUpdaterHandler) MarkPaidCardSettlementTransition(ctx context.Context, tenantID, id, piID string, paidAt time.Time, _ int64, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, bool, error) {
-	inv, transitioned, err := m.MarkPaidReportingTransition(ctx, tenantID, id, piID, paidAt)
+func (m *mockInvoiceUpdaterHandler) MarkPaidCardSettlementTransition(_ context.Context, _, id, piID string, paidAt time.Time, _ int64, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, bool, error) {
+	inv, transitioned, err := m.markPaid(id, piID, paidAt)
 	if err == nil && transitioned && then != nil {
 		_ = then(nil, inv)
 	}

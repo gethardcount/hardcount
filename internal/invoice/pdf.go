@@ -40,24 +40,18 @@ type CompanyInfo struct {
 	// copy taken when it was issued, or the current setting on a draft
 	// (BuildPDFContext).
 	Footer string
-	// TaxIDType is the canonical kind of TaxID: "gstin" / "in_gst" /
-	// "in_gstin" for India, "vat" / "eu_vat" for EU, "abn" / "au_abn" for
-	// Australia. Drives the header label ("GSTIN: ..." vs "VAT: ...").
-	// Unknown/empty values fall back to a generic "Tax ID:" label.
+	// TaxIDType is the kind of TaxID, from SupplierTaxIDTypeFromCountry:
+	// "gstin" for India, "vat" for the EU and the UK, "abn" for Australia,
+	// else "". Drives the header label ("GSTIN: ..." vs "VAT: ..."); ""
+	// prints a generic "Tax ID:" label.
 	TaxIDType string
 }
 
-// SupplierTaxIDTypeFromCountry infers a TaxIDType from the supplier's
-// registered country when settings doesn't store the type explicitly. Used
-// by handlers that build CompanyInfo from TenantSettings (which currently
-// carries TaxID without a separate kind column). Returns the empty string
-// for countries we don't have an opinion on — the PDF then prints a
-// generic "Tax ID:" label rather than misrepresenting the scheme.
-//
-// Mapping is intentionally narrow: only India, Australia, and the EU/UK
-// have unambiguous single-scheme codes. Multi-scheme countries (US: EIN
-// vs SSN vs state IDs) require an explicit type from the operator and are
-// left unmapped here.
+// SupplierTaxIDTypeFromCountry is the TaxIDType for the seller's country:
+// the settings store the TaxID without its kind. Only India, Australia and
+// the EU/UK have one unambiguous scheme. Any other country, such as the US
+// (EIN, SSN, state IDs), gets "", and the PDF prints the generic "Tax ID:"
+// label rather than misrepresenting the scheme.
 func SupplierTaxIDTypeFromCountry(country string) string {
 	c := strings.ToUpper(strings.TrimSpace(country))
 	switch c {
@@ -74,16 +68,16 @@ func SupplierTaxIDTypeFromCountry(country string) string {
 	}
 }
 
-// supplierTaxIDLabel maps a TaxIDType to the in-PDF label prefix. Unknown or
-// empty kinds fall back to a generic "Tax ID" so the value still appears on
-// the invoice without misrepresenting the scheme.
+// supplierTaxIDLabel maps a TaxIDType to the in-PDF label prefix. An empty
+// kind falls back to a generic "Tax ID" so the value still appears on the
+// invoice without misrepresenting the scheme.
 func supplierTaxIDLabel(taxIDType string) string {
-	switch strings.ToLower(strings.TrimSpace(taxIDType)) {
-	case "gstin", "in_gst", "in_gstin":
+	switch taxIDType {
+	case "gstin":
 		return "GSTIN"
-	case "vat", "eu_vat":
+	case "vat":
 		return "VAT"
-	case "abn", "au_abn":
+	case "abn":
 		return "ABN"
 	default:
 		return "Tax ID"

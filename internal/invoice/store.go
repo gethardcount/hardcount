@@ -44,10 +44,10 @@ type Store interface {
 	// draft passes nil and keeps its dates. An unpaid top-up is refused.
 	Finalize(ctx context.Context, tenantID, id string, op *OperatorFinalize, onFinalized func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error)
 	// MarkPaid flips status='paid', payment_status='succeeded',
-	// amount_paid=amount_due, amount_due=0 in one transaction. Service uses
-	// it to settle an invoice with nothing left due (SettleZeroDue). Record
-	// Offline Payment uses MarkPaidOffline.
-	MarkPaid(ctx context.Context, tenantID, id string, stripePaymentIntentID string, paidAt time.Time) (domain.Invoice, error)
+	// amount_paid=amount_due, amount_due=0 in one transaction, with no
+	// PaymentIntent. Service uses it to settle an invoice with nothing left
+	// due (SettleZeroDue). Record Offline Payment uses MarkPaidOffline.
+	MarkPaid(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, error)
 	// MarkPaidOffline is MarkPaid for Record Offline Payment: it sets
 	// paid_out_of_band and writes no PaymentIntent, and check runs on the
 	// row under the lock and can refuse. record runs after the paid flip, in

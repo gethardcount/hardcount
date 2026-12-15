@@ -258,7 +258,7 @@ func TestApplyToInvoice_SkipsSettledInvoice(t *testing.T) {
 	}
 
 	invID := seedPayableInvoice(t, db, ctx, tenantID, custID, 10000, "HC-APPLY-SETTLED")
-	if _, err := invoice.NewPostgresStore(db).MarkPaid(ctx, tenantID, invID, "pi_settled", time.Now()); err != nil {
+	if _, err := invoice.NewPostgresStore(db).MarkPaid(ctx, tenantID, invID, time.Now()); err != nil {
 		t.Fatalf("mark paid: %v", err)
 	}
 

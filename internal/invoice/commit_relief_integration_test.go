@@ -117,10 +117,10 @@ func (r *stripeRefunds) StripeConnected(context.Context) error { return nil }
 
 func (r *stripeRefunds) refuseNext(code string) { r.refuse.Store(&code) }
 
-// payByCard pays the top-up by card, as the card settle does.
+// payByCard pays the invoice by card, as the card settle does.
 func payByCard(t *testing.T, h *commitHarness, ctx context.Context, invoiceID, pi string) {
 	t.Helper()
-	if _, err := h.invStore.MarkPaid(ctx, h.tenantID, invoiceID, pi, time.Now().UTC()); err != nil {
+	if _, _, err := h.invStore.MarkPaidCardSettlementTransition(ctx, h.tenantID, invoiceID, pi, time.Now().UTC(), 0, nil); err != nil {
 		t.Fatalf("pay by card: %v", err)
 	}
 }
@@ -826,9 +826,7 @@ func TestCommitRelief_FailedCardRefundReachesAnEnd(t *testing.T) {
 	earlier := func(t *testing.T, pi string) domain.CreditNote {
 		t.Helper()
 		invID := h.seedPayable(t, ctx, h.custID, 5000, 100)
-		if _, err := h.invStore.MarkPaid(ctx, h.tenantID, invID, pi, time.Now().UTC()); err != nil {
-			t.Fatalf("pay: %v", err)
-		}
+		payByCard(t, h, ctx, invID, pi)
 		cn, err := cnSvc.Get(ctx, h.tenantID, testutil.EarlierReleaseRefundNote(t, ctx, h.db, h.tenantID, invID, "CN-END", 5000, domain.RefundFailed, ""))
 		if err != nil {
 			t.Fatalf("get: %v", err)

@@ -51,10 +51,10 @@ func TestManualInvoice_TaxInclusiveManual_FinalizeAgainChargesThePrices(t *testi
 			if _, err := r.engine.ComputeTaxForInvoice(r.ctx, r.tenantID, inv.ID); err != nil {
 				t.Fatalf("compute tax: %v", err)
 			}
-			first := assertChargesThePrices(t, r.ctx, r.invoices, r.tenantID, inv.ID, tc.prices, false)
+			first := assertChargesThePrices(t, r.ctx, r.invoices, r.tenantID, inv.ID, tc.prices)
 
 			r.finalize(t, inv.ID)
-			if again := assertChargesThePrices(t, r.ctx, r.invoices, r.tenantID, inv.ID, tc.prices, false); !slices.Equal(again, first) {
+			if again := assertChargesThePrices(t, r.ctx, r.invoices, r.tenantID, inv.ID, tc.prices); !slices.Equal(again, first) {
 				t.Errorf("after the finalize, lines (amount, tax, total) = %v, want %v as first taxed", again, first)
 			}
 		})
@@ -98,7 +98,7 @@ func TestManualInvoice_TaxInclusiveManual_DraftAnEarlierVersionTaxedChargesThePr
 			storeEarlierTax(t, r.ctx, db, r.tenantID, inv.ID, tc.lines, tc.subtotal, tc.discount, tc.tax, tc.total)
 
 			r.finalize(t, inv.ID)
-			assertChargesThePrices(t, r.ctx, r.invoices, r.tenantID, inv.ID, tc.prices, false)
+			assertChargesThePrices(t, r.ctx, r.invoices, r.tenantID, inv.ID, tc.prices)
 		})
 	}
 }
@@ -209,10 +209,9 @@ func setInclusiveManualTax(t *testing.T, ctx context.Context, settings *tenant.S
 // assertChargesThePrices checks that the stored invoice charges the prices:
 // each line's total is one of them, the header's total is their sum with no
 // discount, and its subtotal and tax are the lines' amounts and taxes. A line
-// billing made stores its net (amount + tax = total); a line an operator
-// entered keeps its price as its amount. It returns each line's (amount, tax,
-// total), sorted.
-func assertChargesThePrices(t *testing.T, ctx context.Context, invoices *invoice.PostgresStore, tenantID, invoiceID string, prices []int64, netAmounts bool) []lineWant {
+// an operator entered keeps its price as its amount. It returns each line's
+// (amount, tax, total), sorted.
+func assertChargesThePrices(t *testing.T, ctx context.Context, invoices *invoice.PostgresStore, tenantID, invoiceID string, prices []int64) []lineWant {
 	t.Helper()
 	inv, err := invoices.Get(ctx, tenantID, invoiceID)
 	if err != nil {
@@ -234,10 +233,7 @@ func assertChargesThePrices(t *testing.T, ctx context.Context, invoices *invoice
 		taxes += li.TaxAmountCents
 		net := li.TotalAmountCents - li.TaxAmountCents
 		nets += net
-		switch {
-		case netAmounts && li.AmountCents != net:
-			t.Errorf("line %q: amount %d, want its net %d (total %d less tax %d)", li.Description, li.AmountCents, net, li.TotalAmountCents, li.TaxAmountCents)
-		case !netAmounts && li.AmountCents != li.TotalAmountCents:
+		if li.AmountCents != li.TotalAmountCents {
 			t.Errorf("line %q: amount %d, want the price entered (total %d)", li.Description, li.AmountCents, li.TotalAmountCents)
 		}
 	}

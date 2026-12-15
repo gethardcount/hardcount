@@ -111,8 +111,8 @@ func (a *invoiceStoreAdapter) GetInvoice(ctx context.Context, tenantID, id strin
 	return a.store.Get(ctx, tenantID, id)
 }
 
-func (a *invoiceStoreAdapter) MarkPaid(ctx context.Context, tenantID, id string, stripePaymentIntentID string, paidAt time.Time) (domain.Invoice, error) {
-	return a.store.MarkPaid(ctx, tenantID, id, stripePaymentIntentID, paidAt)
+func (a *invoiceStoreAdapter) MarkPaid(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, error) {
+	return a.store.MarkPaid(ctx, tenantID, id, paidAt)
 }
 
 func (a *invoiceStoreAdapter) CreateInvoiceWithLineItemsTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error) {

@@ -230,7 +230,7 @@ func TestExpireCredits_HoldsAGrantWhileAPeriodInvoiceIsUncollected(t *testing.T)
 	}
 
 	// Settled: nothing owed draws on the grant any more.
-	if _, err := invoiceStore.MarkPaid(ctx, tenantID, draft.ID, "", now); err != nil {
+	if _, err := invoiceStore.MarkPaid(ctx, tenantID, draft.ID, now); err != nil {
 		t.Fatalf("mark paid: %v", err)
 	}
 	expireAll(t, ctx, svc)
@@ -375,7 +375,7 @@ func TestExpireCredits_HoldsAGrantExpiringAtAPeriodInvoiceIssue(t *testing.T) {
 		t.Fatalf("grant consumed=%d while the finalized invoice is queued, want 0 (held)", got)
 	}
 
-	if _, err := invoiceStore.MarkPaid(ctx, tenantID, draft.ID, "", now); err != nil {
+	if _, err := invoiceStore.MarkPaid(ctx, tenantID, draft.ID, now); err != nil {
 		t.Fatalf("mark paid: %v", err)
 	}
 	expireAll(t, ctx, svc)

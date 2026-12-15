@@ -202,7 +202,7 @@ func newUsageCancelRig(t *testing.T, db *postgres.DB, name string, o cancelRigOp
 	}
 	ingest(lastPeriodCents, lastStart.AddDate(0, 0, 2))
 	last := closeLastPeriod(t, ctx, e, invStore, tenantID, sub.ID, periodStart.Add(time.Hour))
-	if _, err := invStore.MarkPaid(ctx, tenantID, last.ID, "pi_last_paid", periodStart.Add(time.Hour)); err != nil {
+	if _, _, err := invStore.MarkPaidCardSettlementTransition(ctx, tenantID, last.ID, "pi_last_paid", periodStart.Add(time.Hour), 0, nil); err != nil {
 		t.Fatalf("pay the May invoice: %v", err)
 	}
 	ingest(o.usageUnits, periodStart.AddDate(0, 0, 2))
