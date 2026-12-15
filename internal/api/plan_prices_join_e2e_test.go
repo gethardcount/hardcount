@@ -26,7 +26,7 @@ func newJoinRig(t *testing.T, name string) *joinRig {
 }
 
 // soon is an instant after every write so far, inside the open period.
-func (j *joinRig) soon() time.Time { return time.Now().UTC().Add(time.Minute) }
+func (j *joinRig) soon() time.Time { return j.now().Add(time.Minute) }
 
 // agreeOpen checks that the open period's readers price the customer's usage
 // at want cents: the preview of the next invoice, customer usage and the live
@@ -101,34 +101,54 @@ func TestE2E_PlanPrices_SubscribeAfterAChange(t *testing.T) {
 // TestE2E_PlanPrices_SubscribeAgainIsANewJoin: the pin belongs to the
 // subscription, not the customer. A customer cancels its subscription to a
 // plan, the plan's price is edited, and the customer subscribes to the plan
-// again the same day. The new subscription pays the plan as it stands then
-// from its start; the canceled one billed the old price.
+// again the same day. The new subscription pays the plan as it stands at
+// its start: a start before the edit's valid_from pays the old price, a
+// start at it or after pays the edited price. The canceled subscription
+// billed the old price.
 //
-// Mutation: pin every plan at the period start, where the customer's
-// earlier subscription joined it, and the new subscription bills the old
-// price.
+// valid_from is stamped on the database's clock and a start on the
+// server's, two clocks. Each case starts the new subscription at a fixed
+// offset from valid_from (validFrom); a microsecond is the smallest step a
+// timestamptz stores.
+//
+// Mutations: pin every plan at the period start, where the customer's
+// earlier subscription joined it, and the cases at and after valid_from
+// bill the old price; take only a version from before the pin
+// (valid_from < pin), and the case at valid_from bills the old price.
 func TestE2E_PlanPrices_SubscribeAgainIsANewJoin(t *testing.T) {
-	j := newJoinRig(t, "subscribe again")
-	calls := j.meter("calls")
-	plan, ids := j.plan("pro", perUnit(calls, "10", nil))
-	cust := j.customer("pp-again-edit")
-	first, p0, _ := j.subscribe(time.Time{}, cust, plan)
-	j.ingest(time.Time{}, "pp-again-edit", "calls", 10, recent(j.started(first)), nil)
-	j.must(time.Time{}, http.MethodDelete, "/v1/customers/"+cust+"/plan", nil, http.StatusOK)
-	if got := j.usageOn(first, "subscription_cancel"); got != 100 {
-		t.Errorf("canceled subscription: cancel usage %dc, want 100c (the old price) [%+v]", got, j.invoices(first))
-	}
+	for _, c := range []struct {
+		name   string
+		offset time.Duration // the new subscription's start minus the edit's valid_from
+		want   int64
+	}{
+		{"a microsecond before valid_from", -time.Microsecond, 100},
+		{"at valid_from", 0, 200},
+		{"a microsecond after valid_from", time.Microsecond, 200},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			j := newJoinRig(t, "subscribe again "+c.name)
+			calls := j.meter("calls")
+			plan, ids := j.plan("pro", perUnit(calls, "10", nil))
+			cust := j.customer("pp-again-edit")
+			first, p0, _ := j.subscribe(time.Time{}, cust, plan)
+			j.ingest(time.Time{}, "pp-again-edit", "calls", 10, j.recent(j.started(first)), nil)
+			j.must(time.Time{}, http.MethodDelete, "/v1/customers/"+cust+"/plan", nil, http.StatusOK)
+			if got := j.usageOn(first, "subscription_cancel"); got != 100 {
+				t.Errorf("canceled subscription: cancel usage %dc, want 100c (the old price) [%+v]", got, j.invoices(first))
+			}
 
-	j.editTo(plan, ids[0], "20", "next_period")
-	again, q0, q1 := j.subscribe(time.Time{}, cust, plan)
-	if !q0.Equal(p0) {
-		t.Fatalf("the new subscription's first period starts %v, want %v (the same day)", q0, p0)
-	}
-	j.ingest(time.Time{}, "pp-again-edit", "calls", 10, j.soon(), nil)
+			j.editTo(plan, ids[0], "20", "next_period")
+			again, q0, q1 := j.subscribe(j.validFrom(ids[0]).Add(c.offset), cust, plan)
+			if !q0.Equal(p0) {
+				t.Fatalf("the new subscription's first period starts %v, want %v (the same day)", q0, p0)
+			}
+			j.ingest(time.Time{}, "pp-again-edit", "calls", 10, j.soon(), nil)
 
-	j.agreeOpen("subscribed again after an edit", cust, again, 200)
-	j.run(q1.Add(time.Hour))
-	wantUsage(t, "subscribed again after an edit: the edited price", j.cycle(again, q0), map[string]int64{ids[0]: 200})
+			j.agreeOpen("subscribed again", cust, again, c.want)
+			j.run(q1.Add(time.Hour))
+			wantUsage(t, "subscribed again", j.cycle(again, q0), map[string]int64{ids[0]: c.want})
+		})
+	}
 }
 
 // lateJoiner is the shared start of the stories below: a subscriber on the
@@ -158,7 +178,7 @@ func newLateJoiner(t *testing.T, name string) *lateJoiner {
 	if !lateP0.Equal(l.p0) {
 		t.Fatalf("late subscriber's first period starts %v, want %v (the same day)", lateP0, l.p0)
 	}
-	first := recent(j.started(l.lateSub))
+	first := j.recent(j.started(l.lateSub))
 	j.ingest(time.Time{}, "pp-late-early", "calls", 10, first, nil)
 	j.ingest(time.Time{}, "pp-late-late", "calls", 10, first, nil)
 	return l
