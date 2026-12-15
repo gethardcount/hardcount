@@ -50,6 +50,7 @@ original text.
 
 ### Fixed
 
+- **A draft invoice voided before it was issued no longer shows an issue date and a due date,** on its page or its PDF. Both say "Voided before it was issued". A draft has both dates from the moment it is made, so it read as issued. An invoice issued before v0.7.0 and voided later reads the same way: nothing records that it was issued.
 - **Creating a credit note with a `stripe_refund_id`, or attaching a refund made in Stripe to one, answers `409` `stripe_not_connected` while Stripe is not connected for the mode.** It answered `502` `provider_error` and said to retry, which could not help. Connect Stripe under Settings, then try again. ([#2117](https://github.com/gethardcount/hardcount/pull/2117))
 - **When the tax provider is Stripe Tax and Stripe is not connected, a refused finalize and the invoice's notice also offer choosing another tax provider in Settings, which changes both live and test.** They named only connecting Stripe. **Settings → Tax** no longer says a draft whose tax failed waits until it resolves: it waits until you finalize it again. ([#2116](https://github.com/gethardcount/hardcount/pull/2116))
 - **The Put on a plan and Move to another plan dialogs say the plan bills usage from now,** not from the start of today. ([#2116](https://github.com/gethardcount/hardcount/pull/2116))

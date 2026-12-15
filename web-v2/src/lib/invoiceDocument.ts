@@ -116,14 +116,28 @@ export interface IssueDates {
 // the server's isOperatorComposed: billing_reason 'manual', or none at all
 // (drafts written before the reason was stamped). A top-up has no due date
 // and is issued by its payment; one withdrawn unpaid was never issued.
+// Any other voided invoice without the issue copy (bill_to_snapshot) was
+// voided as a draft, so it shows that, not the dates a draft has from the
+// moment it is made; the PDF prints the same (issueDateRows).
 export function issueDates(
-  inv: { status: string; issued_at?: string | null; created_at?: string; due_at?: string | null; billing_reason?: string; net_payment_term_days?: number | null },
+  inv: {
+    status: string
+    issued_at?: string | null
+    created_at?: string
+    due_at?: string | null
+    billing_reason?: string
+    net_payment_term_days?: number | null
+    bill_to_snapshot?: object | null
+  },
   fmt: (iso: string) => string,
 ): IssueDates {
   if (inv.billing_reason === 'topup' && !inv.issued_at) {
     return inv.status === 'draft'
       ? { issued: 'Issued when paid', due: '—', dueHint: 'No due date' }
       : { issued: 'Never issued', due: '—' }
+  }
+  if (inv.status === 'voided' && !inv.bill_to_snapshot) {
+    return { issued: 'Voided before it was issued', due: '—' }
   }
   if (inv.status === 'draft') {
     const net = inv.net_payment_term_days

@@ -60,6 +60,16 @@ test('a top-up has no due date, is issued by its payment, and one withdrawn was 
     { issued: '2026-10-16', due: '—' })
 })
 
+// A draft has issued_at and due_at from the moment it is made, so a draft
+// voided before it was issued used to show both. The issue copy
+// (bill_to_snapshot) says whether it was ever issued, as in the tax-commit
+// sweep.
+test('a draft voided before it was issued shows no issue or due date', () => {
+  const draft = { status: 'voided', billing_reason: 'manual', issued_at: '2026-10-16T00:00:00Z', due_at: '2026-11-15T00:00:00Z', net_payment_term_days: 30 }
+  assert.deepEqual(issueDates(draft, fmt), { issued: 'Voided before it was issued', due: '—' })
+  assert.deepEqual(issueDates({ ...draft, bill_to_snapshot: { display_name: 'Acme' } }, fmt), { issued: '2026-10-16', due: '2026-11-15' })
+})
+
 // The server refuses the PDF of a top-up not issued, and its timeline answers
 // for an unpaid one: the page offers the PDF and shows Activity by the same rules.
 test('a top-up has a PDF only once paid, and Activity while unpaid', () => {

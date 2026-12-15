@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/testutil/pdftest"
 )
 
 // A draft is a preview: the PDF prints "Draft — not issued" in place of the
@@ -47,6 +48,44 @@ func TestIssueDateRows_DraftIsNotIssued(t *testing.T) {
 	want = [][2]string{{"Issued", "October 16, 2026"}, {"Due Date", "November 15, 2026"}}
 	if rows := issueDateRows(open, time.UTC); !equalRows(rows, want) {
 		t.Fatalf("finalized rows = %v, want %v", rows, want)
+	}
+}
+
+// A draft has IssuedAt and DueAt from the moment it is made, so a draft
+// voided before it was issued printed both. The issue copy (BillToSnapshot)
+// says whether it was ever issued, as in the tax-commit sweep: without it
+// the PDF says the invoice was voided before it was issued, and prints no
+// issue or due date.
+func TestRenderPDF_VoidedDraftWasNeverIssued(t *testing.T) {
+	render := func(inv domain.Invoice, items []domain.InvoiceLineItem) pdftest.Page {
+		t.Helper()
+		out, err := RenderPDF(context.Background(), inv, items, BillToInfo{Name: "Acme Corp"}, nil, CompanyInfo{Name: "Seller Ltd"})
+		if err != nil {
+			t.Fatalf("render: %v", err)
+		}
+		return pdftest.Read(t, out)[0]
+	}
+	draft, items := longInvoice(2, domain.InvoiceVoided)
+	voided := time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC)
+	draft.VoidedAt = &voided
+
+	p := render(draft, items)
+	for _, s := range []string{"Voided before it was issued", "This invoice was voided on April 10, 2026. No payment is due."} {
+		if !p.Has(s) {
+			t.Errorf("voided draft prints no %q", s)
+		}
+	}
+	for _, s := range []string{"Issued", "Due Date", "Due"} {
+		if p.Has(s) {
+			t.Errorf("voided draft prints %q", s)
+		}
+	}
+
+	issued := draft
+	issued.BillToSnapshot = &domain.DocumentBillTo{DisplayName: "Acme Corp"}
+	p = render(issued, items)
+	if !p.Has("Issued") || !p.Has("Due Date") || p.Has("Voided before it was issued") {
+		t.Error("an invoice voided after issue must print its issue and due dates")
 	}
 }
 
