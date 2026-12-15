@@ -4,11 +4,13 @@ import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import {
   dueByShown,
+  emailInvoiceItem,
   finalizeConfirmLines,
   genericActions,
   messageLines,
   pickInvoiceNotice,
   stripePaymentUrl,
+  sendConfirmWords,
   writtenOffPlanLine,
 } from '../src/lib/invoiceNotice.ts'
 
@@ -169,4 +171,22 @@ test('the due-by line is left out where the message names the date', () => {
   assert.equal(dueByShown({ reason: 'dispute_open', due_by: '2026-12-01T00:00:00Z' }), false)
   assert.equal(dueByShown({ reason: 'awaiting_payment', due_by: '2026-12-01T00:00:00Z' }), true)
   assert.equal(dueByShown({ reason: 'awaiting_payment' }), false)
+})
+
+test('Save & send promises an email only when one can be sent', () => {
+  assert.deepEqual(sendConfirmWords({ email: 'ap@globex.test', canSendEmail: true }), {
+    title: 'Finalize and send this invoice?', action: 'Finalize and send', emailLine: 'Then the invoice is emailed to ap@globex.test.',
+  })
+  assert.deepEqual(sendConfirmWords({ email: 'ap@globex.test', canSendEmail: false }), {
+    title: 'Finalize this invoice?', action: 'Finalize', emailLine: "Email isn't set up on this server, so the invoice is not emailed.",
+  })
+  assert.deepEqual(sendConfirmWords({ email: '', canSendEmail: true }), {
+    title: 'Finalize this invoice?', action: 'Finalize', emailLine: 'The customer has no email address, so the invoice is not emailed.',
+  })
+})
+
+test('Email invoice is shown unavailable, with the reason, while email is off', () => {
+  assert.deepEqual(emailInvoiceItem(false), { disabled: true, note: "Email isn't set up on this server." })
+  assert.deepEqual(emailInvoiceItem(true), { disabled: false })
+  assert.deepEqual(emailInvoiceItem(undefined), { disabled: false })
 })

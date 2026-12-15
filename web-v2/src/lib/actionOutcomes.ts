@@ -137,6 +137,10 @@ export function newInvoiceOutcome(invoiceNumber: string, result: NewInvoiceResul
 export const EMAIL_NOT_CONFIGURED = 'email_not_configured'
 export const EMAIL_NOT_CONFIGURED_MESSAGE = "Email isn't set up on this server, so nothing was sent."
 
+// EMAIL_OFF_NOTE is the note beside an email action shown unavailable before
+// it is tried, because whoami says the server has no SMTP.
+export const EMAIL_OFF_NOTE = "Email isn't set up on this server."
+
 export function isEmailNotConfigured(err: unknown): boolean {
   return typeof err === 'object' && err !== null && (err as { code?: unknown }).code === EMAIL_NOT_CONFIGURED
 }

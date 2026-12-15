@@ -30,7 +30,7 @@ import { RecordedFromStripeTag, StripeRefundActions, StripeRefundLine } from '@/
 import { flaggedStripeRefunds } from '@/lib/stripeRefunds'
 import { ActivityList, ActivityZone } from '@/components/ActivityList'
 import { Callout } from '@/components/Callout'
-import { finalizeConfirmLines, genericActions, pickInvoiceNotice, writtenOffPlanLine } from '@/lib/invoiceNotice'
+import { emailInvoiceItem, finalizeConfirmLines, genericActions, pickInvoiceNotice, writtenOffPlanLine } from '@/lib/invoiceNotice'
 import { creditLastsText, hasDocument, invoiceActionWords, invoiceLabel, isUnpaidTopup, menuOffersLink, issueDates, paidCreditLastsText, sellerBlock, sellerMissing, showsActivity, topupCredit, SELLER_SETTINGS_PATH } from '@/lib/invoiceDocument'
 import { authApi } from '@/lib/auth'
 import { useAuth } from '@/contexts/AuthContext'
@@ -369,11 +369,11 @@ export default function InvoiceDetailPage() {
   const { data: settings, isSuccess: settingsLoaded } = useTenantSettings()
 
   // Server config (SMTP): whether the Finalize confirmation on a draft may
-  // promise the no-card invoice email. Read only for a draft.
+  // promise the no-card invoice email, and whether Email invoice is offered.
   const { data: whoami } = useQuery({
     queryKey: ['whoami'],
     queryFn: () => authApi.whoami(),
-    enabled: invoice?.status === 'draft',
+    enabled: !!invoice,
     staleTime: Infinity,
   })
 
@@ -580,6 +580,7 @@ export default function InvoiceDetailPage() {
   const sendable = invoice.status !== 'draft' || openForPayment(invoice)
   // An unpaid top-up's menu offers the payment link only when its notice does.
   const showEmailInvoice = sendable && invoice.status !== 'voided' && invoicePaymentInFlight(invoice) === null && menuOffersLink(invoice, 'send_reminder')
+  const emailItem = emailInvoiceItem(whoami?.smtp_configured)
   const showCopyLink = !!invoice.public_token && sendable && menuOffersLink(invoice, 'copy_payment_link')
   // An unpaid top-up is a draft its payment issues. Voiding it withdraws the
   // offer (same request, its own words), and it has no PDF until it is paid.
@@ -712,9 +713,12 @@ export default function InvoiceDetailPage() {
               {showRecordOffline && <DropdownMenuSeparator />}
 
               {showEmailInvoice && (
-                <DropdownMenuItem onClick={() => setShowEmailModal(true)} disabled={acting}>
-                  <Mail size={14} className="mr-2" />
-                  {words.emailLink}
+                <DropdownMenuItem onClick={() => setShowEmailModal(true)} disabled={acting || emailItem.disabled}>
+                  <Mail size={14} className="mr-2 self-start mt-0.5" />
+                  <span>
+                    {words.emailLink}
+                    {emailItem.note && <span className="block text-xs text-muted-foreground">{emailItem.note}</span>}
+                  </span>
                 </DropdownMenuItem>
               )}
               {showCopyLink && (

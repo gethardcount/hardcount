@@ -9,7 +9,7 @@ import { useNavigate, useParams, Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { authApi } from '@/lib/auth'
 import { useAuth } from '@/contexts/AuthContext'
-import { finalizeConfirmLines } from '@/lib/invoiceNotice'
+import { finalizeConfirmLines, sendConfirmWords } from '@/lib/invoiceNotice'
 import { dollarsToWholeCents, wholeUnits } from '@/lib/priceInput'
 import { useForm, Controller } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -1812,6 +1812,7 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
   })
 
   const isBusy = submitting !== null
+  const sendWords = sendConfirmWords({ email: customer.email, canSendEmail: whoami?.smtp_configured })
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !isBusy) onClose() }}>
@@ -2100,7 +2101,7 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
       <AlertDialog open={confirmSend} onOpenChange={(open) => { if (!open && !isBusy) setConfirmSend(false) }}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Finalize and send this invoice?</AlertDialogTitle>
+            <AlertDialogTitle>{sendWords.title}</AlertDialogTitle>
             <AlertDialogDescription>
               {formatCents(subtotalCents, currency)} before tax to {customer.display_name}.
             </AlertDialogDescription>
@@ -2113,16 +2114,12 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
               canSendEmail: whoami?.smtp_configured,
               taxAtFinalize: true,
             }).map(line => <p key={line}>{line}</p>)}
-            <p>
-              {customer.email
-                ? `Then the invoice is emailed to ${customer.email}.`
-                : 'The customer has no email address, so the invoice is not emailed.'}
-            </p>
+            <p>{sendWords.emailLine}</p>
           </div>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={isBusy}>Back</AlertDialogCancel>
             <AlertDialogAction onClick={() => submit('send')} disabled={isBusy}>
-              {submitting === 'send' ? <><Loader2 size={14} className="animate-spin mr-1.5" />Finalizing…</> : 'Finalize and send'}
+              {submitting === 'send' ? <><Loader2 size={14} className="animate-spin mr-1.5" />Finalizing…</> : sendWords.action}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
