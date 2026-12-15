@@ -53,7 +53,7 @@ original text.
 - **Breaking for API callers: a draft credit note in the API.** None has existed since v0.13.0 (migration 00281), which made every note issued when it is made. `GET /v1/credit-notes/stats` no longer returns `draft_count`, `status=draft` on `GET /v1/credit-notes` answers `422`, and a credit note's `status` is `issued` or `voided`. ([#2076](https://github.com/gethardcount/hardcount/pull/2076))
 - **`POST /v1/credit-notes` no longer lists `auto_issue`.** Every credit note is issued when it is made, so the field had no use: leave it out. `true` is still accepted. `false` now answers `422` on every create: before, only a refund made in Stripe refused it, and a commit relief ignored it. ([#2105](https://github.com/gethardcount/hardcount/pull/2105))
 - **The metric `hardcount_stale_charge_hold_resolutions_total`.** A charge hold ends on its own, so the reconciler no longer clears one. Remove alerts and dashboards that read it. ([#2133](https://github.com/gethardcount/hardcount/pull/2133))
-- **The error code `credit_note_source_taken`.** No request could get it since v0.13.0, when credit notes stopped adding credit, so it leaves the errors page. (PRLINK)
+- **The error code `credit_note_source_taken`.** No request could get it since v0.13.0, when credit notes stopped adding credit, so it leaves the errors page. ([#2137](https://github.com/gethardcount/hardcount/pull/2137))
 
 ### Fixed
 
