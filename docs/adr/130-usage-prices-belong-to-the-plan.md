@@ -506,7 +506,8 @@ twice.
   number row, invoices, credit notes, the credit ledger lock and the
   payment-method lock. A holder takes no subscription row other than its
   own. No transaction that holds a lock of a later step
-  asks for it. So it adds no cycle.
+  asks for it, except a holder's own second take, which does not wait (a
+  move's plan start; amended 2026-12-17). So it adds no cycle.
 - **Teardown** (removed 2026-11-24, section 7). A create waits for it
   holding no row. A customer update and a profile write hold their row
   only for their last statement.
