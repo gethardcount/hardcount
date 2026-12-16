@@ -25,6 +25,7 @@ original text.
 
 ### Fixed
 
+- **A usage invoice is emailed to the customer once, not twice.** When credit did not cover a usage invoice, the collect right after the billing run and the collection sweep could both email it, because each sent the email after releasing the invoice. Now the email is sent while the collect still holds the invoice: a second collect at that moment leaves the invoice alone, and the next one finds the email sent. ([#2158](https://github.com/gethardcount/hardcount/pull/2158))
 - **A card saved under one customer is no longer attached to another.** A Stripe SetupIntent or Checkout session made outside Hardcount with Hardcount's metadata could name another customer for a saved card. That customer could be left with no default card, so Hardcount stopped charging it, or the webhook failed for three days. Now the event is acknowledged with a warning and changes nothing. ([#2152](https://github.com/gethardcount/hardcount/pull/2152))
 - **Every transaction runs at READ COMMITTED, whatever the database's default:** on a database or role set to REPEATABLE READ or SERIALIZABLE, two credit changes for one customer at the same moment could record a wrong running balance on a ledger entry, or fail with a serialization error. ([#2153](https://github.com/gethardcount/hardcount/pull/2153))
 

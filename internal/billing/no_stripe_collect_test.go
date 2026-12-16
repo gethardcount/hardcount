@@ -32,11 +32,13 @@ func (f *switchableStripeReadiness) HasFor(_ context.Context, _ string, livemode
 }
 
 // fakeInvoiceEmailer records each invoice email the collector sends and
-// answers with outcome (NotifySent when empty) or err.
+// answers with outcome (NotifySent when empty) or err. during, when set, runs
+// once inside the first send, before it returns.
 type fakeInvoiceEmailer struct {
 	sent    []string
 	outcome domain.NotifyOutcome
 	err     error
+	during  func()
 }
 
 func (f *fakeInvoiceEmailer) EmailInvoice(_ context.Context, _, invoiceID string) (domain.NotifyOutcome, error) {
@@ -44,6 +46,10 @@ func (f *fakeInvoiceEmailer) EmailInvoice(_ context.Context, _, invoiceID string
 		return "", f.err
 	}
 	f.sent = append(f.sent, invoiceID)
+	if during := f.during; during != nil {
+		f.during = nil
+		during()
+	}
 	if f.outcome == "" {
 		return domain.NotifySent, nil
 	}
