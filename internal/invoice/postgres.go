@@ -3148,9 +3148,9 @@ var openAttemptInvCols = func() string {
 // reason and the bank's decline code, if any. The invoice is left as it is.
 // It reports whether an open attempt was closed.
 //
-// It locks only the attempt row, not the invoice (recordChargeAttemptTx's
-// order): it waits on nothing after that lock, so a settle holding the
-// invoice and waiting for this row cannot deadlock with it.
+// It locks only the attempt row, not the invoice: it waits on nothing after
+// that lock, so a settle holding the invoice and waiting for this row cannot
+// deadlock with it.
 func (s *PostgresStore) EndAttemptAfterOfflinePayment(ctx context.Context, tenantID, invoiceID, paymentIntentID string, outcome domain.ChargeAttemptOutcome, reason, declineCode string) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -3935,6 +3935,11 @@ func upsertChargeAttemptTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID,
 // so (auto_charge, user) and (auto_charge, api_key) are valid pairs. The
 // actor follows trigger_source: kept once written, and filled in on a row a
 // report inserted first, which has none.
+//
+// It takes no lock on the invoice. With a PaymentIntent it is called only
+// after the charge's stamp applied, as a charge confirms only a PaymentIntent
+// it stamped (ADR-137), so it updates the row the stamp wrote. With none it
+// inserts a row no unique index covers, so no settle can wait for it.
 func (s *PostgresStore) RecordChargeAttempt(ctx context.Context, tenantID string, a domain.InvoiceChargeAttempt) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -4002,7 +4007,10 @@ func (s *PostgresStore) StampPendingConfirm(ctx context.Context, tenantID string
 	// clock_timestamp() is read: if it saw the hold ended, the stamp sees it
 	// ended too and refuses. The UPDATE alone would not do: it reads the
 	// clock before it waits for the share lock, and a share lock changes
-	// nothing on the row, so PostgreSQL does not check the WHERE again.
+	// nothing on the row, so PostgreSQL does not check the WHERE again. The
+	// lock is held to the commit, so the attempt row below is written after
+	// the invoice row, the order a settle keeps: the other order deadlocks
+	// against it (#989).
 	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM invoices WHERE id = $1 FOR NO KEY UPDATE`, a.InvoiceID); err != nil {
 		return domain.Invoice{}, false, fmt.Errorf("stamp pending confirm: lock the invoice: %w", err)
 	}
@@ -4037,22 +4045,6 @@ func recordChargeAttemptTx(ctx context.Context, tx *sql.Tx, tenantID string, a d
 	actorType, actorID := audit.ResolveActor(ctx)
 	effectiveAt := clock.Now(ctx).UTC()
 	var err error
-
-	// Lock order: the invoice row first, then the attempt row. A settle for
-	// the same PaymentIntent (webhook, reconciler) locks the invoice FOR
-	// UPDATE and then upserts this attempt row. Inserting first instead takes
-	// the attempt's unique slot and then waits on the invoice for the foreign
-	// key check, which deadlocks against that settle (#989).
-	//
-	// When StampPendingConfirm calls this, it already holds the row FOR NO KEY
-	// UPDATE, and this upgrades the lock to FOR UPDATE. The upgrade also waits
-	// for every transaction holding the row FOR KEY SHARE, which a foreign key
-	// check on an insert that references the invoice takes too. Such a
-	// transaction must not take a stronger lock on the invoice afterwards, or
-	// it and this one can deadlock.
-	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM invoices WHERE id = $1 FOR UPDATE`, a.InvoiceID); err != nil {
-		return err
-	}
 
 	if a.StripePaymentIntentID == "" {
 		_, err = tx.ExecContext(ctx, `
