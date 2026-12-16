@@ -164,20 +164,18 @@ func humanizeDeclineCode(code string) string {
 //     the re-check found the charge hold gone or unreadable);
 //   - notConfirmedError: the charge stopped after a create that may have
 //     reached Stripe, before the confirm;
-//   - a 429 from Stripe;
+//   - a 429 from Stripe to the create, which leaves at most an unconfirmed
+//     PaymentIntent;
 //   - StripeKeyError: Stripe refused the key, or none is connected.
 //
-// At the confirm, a 429 comes back as an unknown outcome instead (a
-// *PaymentError with Unknown set), and a refused key as a StripeKeyError
-// with AtConfirm set. Either way the invoice stays 'unknown' on the
-// PaymentIntent StampPendingConfirm stamped, and the Reconciler reads the
-// outcome from Stripe.
-//
-// A 429 speaks only for the request it answers. When stripe-go resent a
-// confirm after a network error, the first send under the same key may still
-// be running at Stripe and charge the card (#976). The invoice already names
-// the PaymentIntent, so the Reconciler reads what it did. A 429 to the
-// create is harmless: at most an unconfirmed PaymentIntent exists.
+// At the confirm the invoice is already 'unknown' on its PaymentIntent
+// (StampPendingConfirm), and the Reconciler reads the outcome from Stripe:
+//   - a refused key still matches this error, as a StripeKeyError with
+//     AtConfirm set;
+//   - a 429 does not: it comes back as an unknown outcome (a *PaymentError
+//     with Unknown set). When stripe-go resent the confirm after a network
+//     error, the first send may still be running at Stripe and charge the
+//     card.
 var ErrPaymentTransient = errors.New("payment attempt skipped; upstream breaker open, timeout before Stripe, or Stripe rate limit")
 
 // notSentError is a charge that stopped before its first request to Stripe.

@@ -349,11 +349,12 @@ func entryDateTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string, a
 //     hole persists forever for that grant. Flip-then-entry split: the
 //     remainder is excluded from draining but never deducted from the
 //     balance — permanently inflated, unspendable, undrainable.
-//   - The flip's `consumed_cents = amount_cents - remaining` predicate
-//     (expireGrantRemainderTx) is the exactly-once gate for the expiry
-//     entry: duplicate/overlapping sweeps
-//     serialize on the row lock, the loser re-reads remaining == 0 and
-//     no-ops.
+//   - The expiry entry is appended once. When two expiry runs of one grant
+//     overlap, the second waits for the first on the customer advisory
+//     lock, then reads no remainder and returns 0 without writing. The
+//     UPDATE in expireGrantRemainderTx would refuse it anyway: it sets
+//     consumed_cents to amount_cents only while consumed_cents still equals
+//     amount_cents minus the remainder this run read.
 //
 // Lock order is advisory → ledger rows, matching every other writer;
 // pg_advisory_xact_lock is reentrant within the tx, so appendEntryInTx
@@ -1580,18 +1581,16 @@ func (s *PostgresStore) ListExpiredGrants(ctx context.Context) ([]domain.CreditL
 	}
 	defer postgres.Rollback(tx)
 
-	// This lists candidates only: ExpireGrantAtomic re-reads each grant and
-	// gates it under the row lock, so a stale row here no-ops. Two terms
-	// leave a grant out:
-	//   - consumed_cents < amount_cents: retirement flips consumed_cents to
-	//     amount_cents, which takes the grant off this list and out of
-	//     drainPositiveBlocks (migration 0127 retired the grants that expired
-	//     before the flip existed);
-	//   - domain.CreditDrawOwedSQL: a draw that can still use the grant is
-	//     owed, so the grant must not be retired yet.
-	//
-	// The query does not filter on description: ExpireGrantAtomic's row lock
-	// stops a second expiry.
+	// This lists candidates only. ExpireGrantAtomic re-reads each grant's
+	// remainder under its locks and expires that, so a grant used up since
+	// this read writes nothing; it does not test the second term again. Two
+	// terms leave a grant out:
+	//   - consumed_cents < amount_cents: a grant used up, or already retired.
+	//     Retiring an expired grant sets its consumed_cents to amount_cents.
+	//   - domain.CreditDrawOwedSQL: a draw still owed. An active subscription
+	//     due by the grant's expiry, or a period or cancel invoice issued by
+	//     then and still a draft or queued for collection, may draw on the
+	//     grant, so it must not be retired yet.
 	rows, err := tx.QueryContext(ctx, `
 		SELECT g.id, g.tenant_id, g.customer_id, g.amount_cents, g.consumed_cents, g.expires_at
 		FROM customer_credit_ledger g

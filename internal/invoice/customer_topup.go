@@ -181,12 +181,18 @@ func customerTopupRefusal(err error, seller string) error {
 //
 // The list leaves out a top-up whose payment may be under way, and
 // withdrawAbandoned checks that again on the locked row. Both use
-// domain.HostedPaymentUnsettledSQL. It holds, however old the page, while
-// the invoice has a Checkout session that is open or superseded, or
-// completed with its payment not recorded yet; a claim with no session yet
-// holds for 65 minutes. A charge uses domain.HostedCheckoutLiveSQL instead,
-// which stops waiting on a session 24 hours after it expired. A void cannot
-// be undone, so the withdrawal waits as long as the page may take money.
+// domain.HostedPaymentUnsettledSQL, which keeps a top-up while it has:
+//   - a Checkout session that is open, or superseded (replaced by a newer
+//     page, but perhaps still live at Stripe), until Hardcount records how
+//     it ended, however old it is;
+//   - a completed session: the customer paid, and the payment is not
+//     recorded yet;
+//   - a claim, the row a Pay press writes before Stripe creates its
+//     session, for 65 minutes.
+//
+// A void cannot be undone, so the withdrawal waits as long as the page may
+// take money. A charge uses domain.HostedCheckoutLiveSQL instead, which
+// stops waiting on a session 24 hours after it expired.
 //
 // Void itself does not check for a payment page: an operator's void closes
 // the page on purpose, but here the customer may be paying.

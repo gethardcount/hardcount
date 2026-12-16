@@ -2755,23 +2755,27 @@ func (s *PostgresStore) ClaimManualCollect(ctx context.Context, tenantID, id str
 // canceled at Stripe. payment.Reconciler calls it for an invoice left unknown
 // on that PaymentIntent.
 //
-// It sets payment_status to 'failed' when a bank declined an earlier attempt
-// (failure_notified_pi is set), or the invoice is finalized and out of the
-// automatic charge's queue (auto_charge_pending false), as after Stripe
-// refused a charge outright. Only the operator's Collect payment charges it
-// then. The dashboard's Home page lists a failed open invoice; a pending one
-// that nothing charges would sit unseen.
+// It sets payment_status to 'failed' in two cases, and Collect payment is
+// then the only charge an open invoice gets:
+//   - a bank declined an earlier attempt (failure_notified_pi is set);
+//   - the invoice is finalized and out of the automatic charge's queue
+//     (auto_charge_pending false), as after Stripe refused a charge
+//     outright.
+//
+// The dashboard's Home page lists a failed open invoice; a pending one that
+// nothing charges would sit unseen.
 //
 // It sets 'pending' in every other case:
 //   - a finalized invoice still queued, which the automatic charge takes;
 //   - an unpaid top-up, which the customer pays on its hosted page or an
 //     operator charges with Collect payment;
-//   - a voided invoice. An operator may void an unknown invoice once its
-//     hold has ended, and the void cancels the PaymentIntent. This call then
-//     ends the attempt, so the Reconciler stops reading the invoice.
+//   - a voided invoice that no bank declined before. An operator may void
+//     an unknown invoice once its charge hold has ended, and the void
+//     cancels the PaymentIntent. This call then ends the attempt, so the
+//     Reconciler stops reading the invoice.
 //
-// No payment-failed email: that is for a bank's answer. The hold and
-// last_payment_error are cleared.
+// No payment-failed email: that is for a bank's answer. The charge hold
+// (auto_charge_claimed_until) and last_payment_error are cleared.
 //
 // The counter moves past the value the attempt's stamp returned. Its charger
 // may have stalled in its confirm and still hold that value: its late
@@ -3871,14 +3875,15 @@ func (s *PostgresStore) StreamForExport(ctx context.Context, tenantID string, fr
 //
 // Two functions upsert an attempt row, with different conflict rules:
 //   - This one records Stripe's answer, succeeded or failed, from a settle
-//     (a webhook, the Reconciler, or the charge's own answer). It keeps a
-//     recorded success and replaces any other outcome. On an existing row
-//     it leaves trigger, actor and date as they are.
+//     (a webhook, the Reconciler, or the charge's own answer). It never
+//     replaces a recorded success, and replaces any other outcome. On an
+//     existing row it leaves trigger, actor and date as they are.
 //   - recordChargeAttemptTx records Hardcount's own charge request, which
-//     may write 'pending' or 'unknown'. It keeps a recorded success, and a
-//     recorded failure over a later 'pending' or 'unknown'. On a row a
-//     report inserted (trigger 'external') it writes its own trigger, actor
-//     and date, since its caller made the attempt.
+//     may write 'pending' or 'unknown'. It never replaces a recorded
+//     success, and never replaces a recorded failure with 'pending' or
+//     'unknown'. On a row upsertChargeAttemptTx inserted (trigger
+//     'external') it writes its own trigger, actor and date, since its
+//     caller made the attempt.
 func upsertChargeAttemptTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, piID string, outcome domain.ChargeAttemptOutcome, reason string, amountCents int64, declineCode, paymentMethodID string) error {
 	if piID == "" {
 		return nil

@@ -657,10 +657,11 @@ func taxRefusal(err error) error {
 //
 // When the provider cannot work out the tax, it returns the provider's
 // refusal (taxRefusal: a 422 or a 503) and stores nothing. A top-up is never
-// stored with its tax unknown: the customer could pay it and get no credit.
-// The constraint invoices_topup_tax_ok refuses one too. Any other failure is
-// a 503 unless it carries its own status, and the same request can be sent
-// again.
+// stored with its tax unknown: the write that records a payment refuses an
+// invoice whose tax_status is not 'ok', so a customer who paid such a top-up
+// would get no credit. The constraint invoices_topup_tax_ok refuses one too.
+// Any other failure is a 503 unless it carries its own status, and the same
+// request can be sent again.
 func (e *Engine) TaxTopup(ctx context.Context, tenantID, customerID, currency string, line domain.InvoiceLineItem) (domain.TopupTax, error) {
 	ctx, ts, err := e.loadTaxSettings(ctx, tenantID)
 	if err != nil {
