@@ -636,21 +636,19 @@ func (a *hostedInvoiceStripeAdapter) CreateInvoicePaymentSession(
 			}
 		}
 		// Supersede with a compare-and-set, so exactly one concurrent
-		// caller wins the right to create the new session.
-		if won, sErr := a.sessions.Supersede(ctx, tenantID, claim.ID); sErr != nil {
+		// caller wins the right to create the new session. A caller that
+		// loses falls through to ClaimOpen, which returns the winner's new
+		// claim (the loser protocol).
+		if _, sErr := a.sessions.Supersede(ctx, tenantID, claim.ID); sErr != nil {
 			return "", fmt.Errorf("supersede stale claim: %w", sErr)
-		} else if !won {
-			// Another caller superseded and is creating the session. Fall
-			// through to ClaimOpen, which returns that caller's new claim
-			// (the loser protocol).
-			_ = won
 		}
 	case errors.Is(err, errs.ErrNotFound):
-		// No open claim. Claim fresh below, after closing any session that
-		// a credit apply superseded. A credit apply changes the row in its
-		// own transaction and never reaches Stripe. So the old session can
-		// still take payment, and a new one beside it would leave the
-		// customer two live pages.
+		// No open claim. Claim fresh below, after closing any superseded
+		// session still live at Stripe. The supersede above can leave one:
+		// it supersedes a pending claim without calling Stripe, and a racing
+		// create then records its session on that row and may fail to expire
+		// it (mintForClaim). A new page beside it would leave the customer
+		// two live pages.
 		if cerr := a.expireSupersededSessions(ctx, sc, tenantID, inv.ID); cerr != nil {
 			return "", cerr
 		}
@@ -836,7 +834,7 @@ func (a *hostedInvoiceStripeAdapter) mintForClaim(
 	}
 	if status != "open" {
 		// The claim was replaced while this create was in flight, by a
-		// credit apply, a settle or the pending-claim supersede. A newer
+		// settle, a void or the pending-claim supersede. A newer
 		// claim owns the invoice, so handing out this URL would leave two
 		// live pages. Close this session. If this expire fails, the
 		// recorded id lets the sweeps finish the job.

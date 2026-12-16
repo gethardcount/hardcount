@@ -157,15 +157,25 @@ type Deps struct {
 	// TopupGrants reads the grant a paid top-up funded, whose expiry the
 	// page states. Required. Satisfied by credit.PostgresStore.
 	TopupGrants TopupGrantReader
-	Stripe      CheckoutSessionCreator
-	// StripeReady is optional; nil treats a wired Stripe adapter as ready.
+	// Stripe creates the payment page behind Pay. Required.
+	Stripe CheckoutSessionCreator
+	// StripeReady says whether the seller's Stripe key for the invoice's
+	// mode is connected; Pay is offered only then. Required.
 	StripeReady StripeReadiness
 	BaseURL     string
 }
 
+// New builds the handler. It panics on a missing required part, so a wiring
+// mistake stops start-up instead of failing a customer's page.
 func New(deps Deps) *Handler {
 	if deps.TopupGrants == nil {
 		panic("hostedinvoice.New: TopupGrants is required: a paid top-up's page states its grant's expiry")
+	}
+	if deps.Stripe == nil {
+		panic("hostedinvoice.New: Stripe is required: Pay creates a Stripe payment page")
+	}
+	if deps.StripeReady == nil {
+		panic("hostedinvoice.New: StripeReady is required: Pay is offered only with the seller's Stripe key connected")
 	}
 	return &Handler{
 		invoices:    deps.Invoices,
@@ -580,14 +590,6 @@ func (h *Handler) createCheckoutSession(w http.ResponseWriter, r *http.Request) 
 		respond.FromError(w, r, domain.ErrBelowMinimumCharge, "invoice")
 		return
 	}
-	if h.stripe == nil {
-		// Deployed without Stripe (dev / staging without keys). Surface
-		// a 503 rather than 500: the state is a known operator misconfig,
-		// not a bug.
-		respond.Error(w, r, http.StatusServiceUnavailable, "stripe_unavailable",
-			"payment processing is not configured")
-		return
-	}
 	online, err := h.onlinePaymentReady(r.Context(), inv)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "hostedinvoice: read Stripe connection", "error", err)
@@ -730,22 +732,16 @@ func payEnabled(inv domain.Invoice) bool {
 }
 
 // onlinePaymentReady reports whether the seller can take this invoice's
-// payment online. That needs a Stripe adapter, a hosted invoice address for
-// Stripe to send the customer back to, and Stripe keys for the invoice's
-// mode (pinned on ctx by resolveInvoice).
+// payment online. That needs a hosted invoice address for Stripe to send the
+// customer back to, and Stripe keys for the invoice's mode (pinned on ctx by
+// resolveInvoice).
 func (h *Handler) onlinePaymentReady(ctx context.Context, inv domain.Invoice) (bool, error) {
-	if h.stripe == nil {
-		return false, nil
-	}
 	if h.baseURL == "" {
 		h.noBaseWarned.Do(func() {
 			slog.WarnContext(ctx, "HOSTED_INVOICE_BASE_URL NOT SET — a customer opened a hosted invoice page, and it offers no Pay button, because Stripe would have no page to send them back to. Set it to the hosted invoice page's address (e.g. https://billing.example.com) and restart.",
 				"tenant_id", inv.TenantID)
 		})
 		return false, nil
-	}
-	if h.stripeReady == nil {
-		return true, nil
 	}
 	live, err := postgres.Livemode(ctx)
 	if err != nil {

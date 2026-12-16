@@ -5,8 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gethardcount/hardcount/internal/credit"
-	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
@@ -52,7 +50,7 @@ func claimStatus(t *testing.T, db *postgres.DB, ctx context.Context, tenantID, c
 // TestChokePointCloses locks the ADR-068 rule that EVERY exit from the
 // payable state closes open checkout claims IN the exiting transaction —
 // at the store choke points, not per-call-site hooks. Mutation seam: strip
-// any of the three close statements and its subtest fails with status
+// either close statement and its subtest fails with status
 // 'open' (the pre-fix "stored open session for a settled invoice" race).
 func TestChokePointCloses(t *testing.T) {
 	db := testutil.SetupTestDB(t)
@@ -82,47 +80,6 @@ func TestChokePointCloses(t *testing.T) {
 		}
 		if got := claimStatus(t, db, ctx, tenantID, claimID); got != "invoice_settled" {
 			t.Fatalf("claim after void = %q, want invoice_settled", got)
-		}
-	})
-
-	t.Run("credit application supersedes claims", func(t *testing.T) {
-		tenantID := testutil.CreateTestTenant(t, db, "Choke Credit")
-		store := invoice.NewPostgresStore(db)
-		invID := seedFinalizedInvoice(t, db, ctx, tenantID)
-		claimID := seedOpenClaim(t, db, ctx, tenantID, invID)
-		// Credit pays only a usage invoice. An open claim on one is a payment
-		// page opened before usage invoices stopped taking cards.
-		markUsageInvoice(t, db, ctx, tenantID, invID)
-
-		// Partial credit through the LIVE balance-credit writer
-		// (credit.ApplyToInvoiceAtomic): the open claim's minted amount is
-		// now stale — it must supersede in the same tx (ADR-068). Pre-fix
-		// (2026-07-21 derived-data audit) the supersede lived only on the
-		// CN-issue writer and the since-deleted invoice.ApplyCredits, so a
-		// customer paying the stale session after a credit overpaid.
-		inv, err := store.Get(ctx, tenantID, invID)
-		if err != nil {
-			t.Fatalf("get invoice: %v", err)
-		}
-		creditStore := credit.NewPostgresStore(db)
-		if _, err := creditStore.AppendEntry(ctx, tenantID, domain.CreditLedgerEntry{
-			Currency:    "USD",
-			CustomerID:  inv.CustomerID,
-			EntryType:   domain.CreditGrant,
-			AmountCents: 400,
-			Description: "choke-close test grant",
-		}); err != nil {
-			t.Fatalf("grant credit: %v", err)
-		}
-		applied, err := creditStore.ApplyToInvoiceAtomic(ctx, tenantID, inv.CustomerID, invID, inv.InvoiceNumber, inv.AmountDueCents, time.Now())
-		if err != nil {
-			t.Fatalf("apply credits: %v", err)
-		}
-		if applied != 400 {
-			t.Fatalf("applied = %d, want 400 (full balance)", applied)
-		}
-		if got := claimStatus(t, db, ctx, tenantID, claimID); got != "superseded" {
-			t.Fatalf("claim after partial credit = %q, want superseded", got)
 		}
 	})
 }

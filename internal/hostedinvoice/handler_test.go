@@ -198,6 +198,7 @@ func newTestHandler(fi InvoiceResolver, fc CustomerGetter, fs SettingsGetter, st
 		CreditNotes: fakeCreditNotes{},
 		TopupGrants: fixedGrant{},
 		Stripe:      stripe,
+		StripeReady: &fakeReady{ready: true},
 		BaseURL:     "https://app.hardcount.dev",
 	})
 }
@@ -418,25 +419,6 @@ func TestCheckout_Paid_Conflict(t *testing.T) {
 
 	if w.Code != http.StatusConflict {
 		t.Fatalf("got %d, want 409", w.Code)
-	}
-}
-
-func TestCheckout_NoStripe_ServiceUnavailable(t *testing.T) {
-	fi := newFakeInvoices()
-	fc := newFakeCustomers()
-	fs := newFakeSettings()
-	seedFinalized(t, fi, fc, fs, "hc_pinv_noStripe")
-
-	// Stripe intentionally nil — dev environment without Stripe creds.
-	h := newTestHandler(fi, fc, fs, nil)
-	r := mountRouter(h)
-
-	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/hc_pinv_noStripe/checkout", nil)
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusServiceUnavailable {
-		t.Fatalf("got %d, want 503", w.Code)
 	}
 }
 

@@ -1718,9 +1718,6 @@ func (s *Service) RetryRefund(ctx context.Context, tenantID, id string) (domain.
 		// exact lost-response class the adoption machinery exists for.
 		// The first request may also still be running, so the create is a
 		// resend of it, under its key (see below).
-		if cn.RefundAmountCents <= 0 {
-			return domain.CreditNote{}, errs.InvalidState("credit-only credit note has no refund leg to retry")
-		}
 	case domain.RefundSucceeded:
 		return domain.CreditNote{}, errs.InvalidState("refund already succeeded — nothing to retry")
 	default:

@@ -764,13 +764,8 @@ type RefundStatusWrite struct {
 	UnknownKey string
 }
 
-func (s *PostgresStore) UpdateRefundStatus(ctx context.Context, tenantID, id string, status domain.RefundStatus, stripeRefundID string) error {
-	// Seed/back-compat wrapper: writes onto rows with no prior identity.
-	return s.UpdateRefundStatusAudited(ctx, tenantID, id, RefundStatusWrite{Status: status, StripeRefundID: stripeRefundID}, nil)
-}
-
-// UpdateRefundStatusAudited is UpdateRefundStatus with an in-tx audit emission
-// (ADR-090), used by the operator refund RETRY (POST /credit-notes/{id}/retry-refund).
+// UpdateRefundStatusAudited writes a credit note's refund status with an
+// in-tx audit emission (ADR-090).
 //
 // The prior refund state is read UNDER THE ROW LOCK inside this transaction —
 // not from a pre-tx snapshot — so `prior` is the state the write actually

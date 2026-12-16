@@ -194,9 +194,7 @@ func TestCollect_EachRefusalHasItsOwnCode(t *testing.T) {
 			if tc.pageLive {
 				svc.SetPaymentPageReader(&countingPages{live: map[string]bool{inv.ID: true}})
 			}
-			if tc.key != "" {
-				svc.SetStripeChecker(&countingStripe{state: tc.key})
-			}
+			svc.SetStripeChecker(&countingStripe{state: tc.key}) // "" answers connected
 			h := &Handler{svc: svc, charger: charger, paymentSetups: &fakePaymentSetups{setup: setup}}
 			rr := collectOnce(t, h, inv.ID)
 			if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), `"code":"`+tc.wantCode+`"`) {

@@ -32,7 +32,7 @@ func TestViewInvoice_PaidTopupStatesItsGrantsExpiry(t *testing.T) {
 		Quantity: 1, UnitAmountCents: 9000, AmountCents: 9000, TotalAmountCents: 9000, CommitGrantedCents: &granted}}
 	expires := time.Now().UTC().AddDate(1, 0, 0)
 	h := New(Deps{Invoices: fi, Customers: fc, Settings: fs, CreditNotes: fakeCreditNotes{}, TopupGrants: fixedGrant{&expires},
-		Stripe: &fakeCheckout{}, BaseURL: "https://app.hardcount.dev"})
+		Stripe: &fakeCheckout{}, StripeReady: &fakeReady{ready: true}, BaseURL: "https://app.hardcount.dev"})
 	w := httptest.NewRecorder()
 	mountRouter(h).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/"+token, nil))
 	var resp struct {
@@ -48,14 +48,28 @@ func TestViewInvoice_PaidTopupStatesItsGrantsExpiry(t *testing.T) {
 	}
 }
 
-// A missing grant reader stops start-up with a sentence, instead of failing
-// the first paid top-up someone opens.
-func TestNew_RefusesWithoutTopupGrants(t *testing.T) {
-	defer func() {
-		got, _ := recover().(string)
-		if !strings.Contains(got, "TopupGrants is required") {
-			t.Fatalf("New without TopupGrants: recovered %q, want the required-part sentence", got)
-		}
-	}()
-	New(Deps{Invoices: &fakeInvoices{}, Customers: &fakeCustomers{}, Settings: &fakeSettings{}, CreditNotes: fakeCreditNotes{}})
+// A missing required part stops start-up with a sentence, instead of failing
+// the first customer page that needs it.
+func TestNew_RefusesWithoutARequiredPart(t *testing.T) {
+	full := func() Deps {
+		return Deps{Invoices: &fakeInvoices{}, Customers: &fakeCustomers{}, Settings: &fakeSettings{}, CreditNotes: fakeCreditNotes{},
+			TopupGrants: fixedGrant{}, Stripe: &fakeCheckout{}, StripeReady: &fakeReady{}}
+	}
+	for part, drop := range map[string]func(*Deps){
+		"TopupGrants": func(d *Deps) { d.TopupGrants = nil },
+		"Stripe":      func(d *Deps) { d.Stripe = nil },
+		"StripeReady": func(d *Deps) { d.StripeReady = nil },
+	} {
+		t.Run(part, func(t *testing.T) {
+			defer func() {
+				got, _ := recover().(string)
+				if !strings.Contains(got, part+" is required") {
+					t.Fatalf("New without %s: recovered %q, want the required-part sentence", part, got)
+				}
+			}()
+			deps := full()
+			drop(&deps)
+			New(deps)
+		})
+	}
 }

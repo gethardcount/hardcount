@@ -264,7 +264,7 @@ func TestRetryRefundAudit_SharedFate(t *testing.T) {
 			RefundStatus:      domain.RefundNone,
 		})
 		// Stamp the starting refund leg state (the create does not set the id).
-		if err := store.UpdateRefundStatus(ctx, tenantID, cn.ID, status, refundID); err != nil {
+		if err := store.UpdateRefundStatusAudited(ctx, tenantID, cn.ID, creditnote.RefundStatusWrite{Status: status, StripeRefundID: refundID}, nil); err != nil {
 			t.Fatalf("stamp refund state: %v", err)
 		}
 		got, err := store.Get(ctx, tenantID, cn.ID)

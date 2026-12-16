@@ -225,3 +225,18 @@ Migration 00281 ends the credit note that lowered an open invoice, so a
 credit note no longer expires its open Checkout session. An offline payment
 and a void still do. The notes that remain are on paid invoices, which have
 no open session.
+
+## Amendment 2026-12-16: credit no longer supersedes the page
+
+`credit.ApplyToInvoiceAtomic` no longer marks an open claim `superseded`.
+Credit pays only a usage invoice (ADR-088's 2026-12-09 amendment), and the
+hosted page offers no Pay on one, so no claim is open on an invoice credit
+is drawn on. Only a page opened before v0.13.0 could be. For that row,
+staying `open` changes nothing: every reader treats `open` and `superseded`
+alike, except the Pay path, which a usage invoice never reaches. The write
+never called Stripe, so the old page could take the old amount either way.
+
+Superseded rows now come only from the pending-claim supersede on the Pay
+path. A Pay press with no open claim expires any of them still live at
+Stripe before it opens a new page. `TestChokePointCloses` covers the settle
+and the void.

@@ -28,7 +28,6 @@ const (
 	SourceWebhook        SettlementSource = "webhook"         // inbound payment_intent.* event
 	SourceReconciler     SettlementSource = "reconciler"      // GetPaymentIntent backstop sweep (Phase 2)
 	SourceChargeResponse SettlementSource = "charge_response" // synchronous Confirm:true create response (Phase 3)
-	SourceManual         SettlementSource = "manual"          // operator on-demand "Check provider" (Phase 4)
 )
 
 // settleBudget bounds one settle, from its transaction to the steps after it:

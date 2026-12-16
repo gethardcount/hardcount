@@ -784,22 +784,22 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 		periodEnd = now
 	}
 
+	// One commit line and nothing else is a top-up (the store refuses a
+	// commit line beside another line). A top-up (createTopup) gets no due
+	// date, and issued_at only when paid.
+	if len(items) == 1 && items[0].IsCommitLine() {
+		return s.createTopup(ctx, tenantID, input, ts, billingLoc, periodStart, periodEnd, items[0])
+	}
+
 	// An operator's draft gets an issue and a due date now; Finalize replaces
 	// both at issue (OperatorFinalize). So on a voided invoice issued_at does
 	// not say it was ever issued: bill_to_snapshot does (VoidedBeforeIssue).
-	// A top-up (createTopup) gets no due date, and issued_at only when paid.
 	issuedAt := now
 	// Net N runs on the tenant's civil calendar, so the due date stays the
 	// same wall-clock time across a DST change.
 	// The zone stamped on the invoice: its due date and its zone come from
 	// the same settings read.
 	dueAt := domain.AddDaysIn(now, netDays, billingLoc)
-
-	// One commit line and nothing else is a top-up (the store refuses a
-	// commit line beside another line).
-	if len(items) == 1 && items[0].IsCommitLine() {
-		return s.createTopup(ctx, tenantID, input, ts, billingLoc, periodStart, periodEnd, items[0])
-	}
 
 	inv := domain.Invoice{
 		CustomerID:         input.CustomerID,

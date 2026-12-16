@@ -1981,10 +1981,13 @@ func (e *Engine) chargeCard(ctx context.Context, inv domain.Invoice, hold domain
 		return false, fmt.Errorf("charge invoice %s: %w", inv.ID, err)
 	}
 
+	// The charge settled the invoice, whose paid write already cleared the
+	// flag, or left it processing, where no paid write has run. Clear it so
+	// the invoice no longer reads as queued for the automatic charge
+	// (auto_charge_pending in the API).
 	if err := e.invoices.SetAutoChargePending(ctx, inv.TenantID, inv.ID, false); err != nil {
-		// Log and go on: a flag left set does no harm once the charger
-		// recorded the outcome, as the sweep lists and claims only invoices
-		// whose payment is pending.
+		// Log and go on: a flag left set does no harm to a charge, as the
+		// sweep lists and claims only invoices whose payment is pending.
 		slog.Warn("failed to clear auto_charge_pending", "invoice_id", inv.ID, "error", err)
 	}
 	slog.Info("auto-charge retry succeeded", "invoice_id", inv.ID)

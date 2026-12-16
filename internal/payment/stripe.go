@@ -815,15 +815,13 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 	recordPaymentCharge("succeeded")
 
 	// If already succeeded (the common off-session case), settle through the
-	// settlement primitive NOW, without waiting for the webhook. If this write
-	// fails the invoice stays unknown on the PaymentIntent, and its webhook or
-	// the unknown sweep settles it.
+	// settlement primitive NOW, without waiting for the webhook. The paid
+	// write frees the charge hold. If this write fails the invoice stays
+	// unknown on the PaymentIntent, and its webhook or the unknown sweep
+	// settles it.
 	if result.Status == "succeeded" {
 		if serr := s.SettleSucceeded(ctx, tenantID, stamped, result.ID, inv.AmountDueCents, SourceChargeResponse); serr != nil {
 			return domain.Invoice{}, &ChargedNotSavedError{PaymentIntentID: result.ID, Cause: serr}
-		}
-		if rerr := s.invoices.ReleaseChargeHold(ctx, tenantID, inv.ID, hold); rerr != nil {
-			slog.Warn("release charge hold after inline settle failed — the hold ends on its own within 5 minutes", "invoice_id", inv.ID, "error", rerr)
 		}
 		settled, gerr := s.invoices.Get(ctx, tenantID, inv.ID)
 		if gerr != nil {

@@ -76,8 +76,8 @@ test('a server fault offers Copy ID and replaces the bare internal-error text', 
 })
 
 test('a coded 5xx keeps its own sentence (it explains something)', () => {
-  const err = new FakeApiError('Stripe is unavailable right now', 503, { code: 'stripe_unavailable', requestId: 'req_2' })
-  assert.equal(errorSentence(err), 'Stripe is unavailable right now.')
+  const err = new FakeApiError('the payment could not be started, and no card was charged — retry the request', 503, { code: 'collect_unavailable', requestId: 'req_2' })
+  assert.equal(errorSentence(err), 'The payment could not be started, and no card was charged — retry the request.')
   assert.equal(errorRequestId(err), 'req_2')
 })
 
