@@ -270,9 +270,9 @@ func (m *memStore) UpdateRefundStatusAudited(ctx context.Context, tenantID, id s
 	priorRefundID := cn.StripeRefundID
 	priorUnknownKey := cn.RefundUnknownKey
 	priorSeq := cn.RefundAttemptSeq
-	skip := false
+	skip, stale := false, false
 	if cn.StripeRefundID != w.ExpectedPriorRefundID || cn.RefundAttemptSeq != w.ExpectedSeq {
-		skip = true // stale writer: identity or counter moved
+		skip, stale = true, true // stale writer: identity or counter moved
 	} else {
 		newID := cn.StripeRefundID
 		if w.StripeRefundID != "" {
@@ -307,6 +307,9 @@ func (m *memStore) UpdateRefundStatusAudited(ctx context.Context, tenantID, id s
 			m.notes[id] = cn
 			return err
 		}
+	}
+	if stale {
+		return refundNotRecorded(ctx, id, w, cn.StripeRefundID)
 	}
 	return nil
 }
@@ -408,15 +411,15 @@ func (m *memStore) StripeRefundedOutsideNotesTx(context.Context, *sql.Tx, string
 	return 0, nil
 }
 
-// ClaimFailedRefundForRetry mirrors the real store's CAS: failed to pending
-// while the refund id and counter are the ones read.
-func (m *memStore) ClaimFailedRefundForRetry(_ context.Context, tenantID, id, refundID string, seq int64) (bool, error) {
+// ClaimRefundForRetry mirrors the real store's CAS: status to unknown with
+// key, while the status, refund id and counter are the ones read.
+func (m *memStore) ClaimRefundForRetry(_ context.Context, tenantID, id, refundID string, status domain.RefundStatus, seq int64, key string) (bool, error) {
 	cn, ok := m.notes[id]
-	if !ok || cn.TenantID != tenantID || cn.Status != domain.CreditNoteIssued || cn.RefundStatus != domain.RefundFailed ||
+	if !ok || cn.TenantID != tenantID || cn.Status != domain.CreditNoteIssued || cn.RefundStatus != status ||
 		cn.RefundAmountCents <= 0 || cn.StripeRefundID != refundID || cn.RefundAttemptSeq != seq {
 		return false, nil
 	}
-	cn.RefundStatus = domain.RefundPending
+	cn.RefundStatus, cn.RefundUnknownKey = domain.RefundUnknown, key
 	m.notes[id] = cn
 	return true, nil
 }

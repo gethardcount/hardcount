@@ -42,7 +42,24 @@ type fakeRefunder struct {
 	// afterAnswer runs once Stripe has made the refund and answered, just
 	// before CreateRefund returns: the caller's context can end right then.
 	afterAnswer func()
+
+	// Stripe's idempotency keys: a request under a key Stripe answered gets
+	// that answer and makes nothing, and one under a key whose request is
+	// still running gets a 409. Stripe keeps the answers of requests it ran,
+	// a refund made or a refusal, and no other.
+	answered map[string]fakeAnswer
+	running  map[string]bool
 }
+
+type fakeAnswer struct {
+	refundID string
+	status   domain.RefundStatus
+	err      error
+}
+
+// errRefundKeyInUse is Stripe's 409 for a request under a key whose first
+// request is still running: an unclear answer.
+var errRefundKeyInUse = &outcomeErr{msg: "stripe refund: There is currently another in-progress request using this Stripe API Key", unknown: true}
 
 type fakeRefundCall struct {
 	paymentIntentID string
@@ -63,6 +80,17 @@ func (f *fakeRefunder) CreateRefund(ctx context.Context, paymentIntentID string,
 		idempotencyKey:  idempotencyKey,
 		creditNoteID:    creditNoteID,
 	})
+	if a, ok := f.answered[idempotencyKey]; ok {
+		return a.refundID, a.status, a.err
+	}
+	if f.running[idempotencyKey] {
+		return "", "", errRefundKeyInUse
+	}
+	if f.running == nil {
+		f.running, f.answered = map[string]bool{}, map[string]fakeAnswer{}
+	}
+	f.running[idempotencyKey] = true
+	defer delete(f.running, idempotencyKey)
 	if f.duringCreate != nil {
 		f.duringCreate()
 		// stripe-go gives up when the caller's context ends, with no answer
@@ -73,16 +101,21 @@ func (f *fakeRefunder) CreateRefund(ctx context.Context, paymentIntentID string,
 		}
 	}
 	if f.failWith != nil {
+		if oe, ok := f.failWith.(*outcomeErr); ok && !oe.unknown && !oe.notRun {
+			f.answered[idempotencyKey] = fakeAnswer{err: f.failWith}
+		}
 		return "", "", f.failWith
 	}
 	status := f.returnStatus
 	if status == "" {
 		status = domain.RefundSucceeded
 	}
+	id := fmt.Sprintf("re_fake_%d", len(f.calls))
+	f.answered[idempotencyKey] = fakeAnswer{refundID: id, status: status}
 	if f.afterAnswer != nil {
 		f.afterAnswer()
 	}
-	return fmt.Sprintf("re_fake_%d", len(f.calls)), status, nil
+	return id, status, nil
 }
 
 func (f *fakeRefunder) GetRefund(_ context.Context, refundID string) (domain.RefundStatus, string, error) {

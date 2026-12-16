@@ -785,8 +785,9 @@ func (s *PostgresStore) UpdateRefundStatus(ctx context.Context, tenantID, id str
 // as one of the two callers here, which sent the reader to the wrong function for
 // the rule it was looking for.
 //
-// The row is still touched (updated_at) on a no-op so the "stuck pending >72h"
-// attention window keeps its existing semantics.
+// A write that changes nothing leaves updated_at alone (rule 2 below), so
+// the "stuck pending >72h" attention window measures time since the last
+// real change.
 //
 // An emission failure aborts the write (shared fate) — the refund state and its
 // evidence commit together or not at all.
@@ -850,7 +851,10 @@ func (s *PostgresStore) UpdateRefundStatusAudited(ctx context.Context, tenantID,
 				return fmt.Errorf("audit emission: %w", err)
 			}
 		}
-		return tx.Commit()
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		return refundNotRecorded(ctx, id, w, cur.StripeRefundID)
 	}
 	newID := cur.StripeRefundID
 	if w.StripeRefundID != "" {
@@ -906,6 +910,41 @@ func (s *PostgresStore) UpdateRefundStatusAudited(ctx context.Context, tenantID,
 		}
 	}
 	return tx.Commit()
+}
+
+// RefundNotRecordedError is a refund Stripe made that no credit note holds:
+// the write that would record it was skipped, because the note moved to
+// another refund or answer while the request ran.
+type RefundNotRecordedError struct {
+	CreditNoteID string
+	RefundID     string // the refund Stripe returned
+	HeldRefundID string // the refund the note holds instead, if any
+}
+
+func (e *RefundNotRecordedError) Error() string {
+	return fmt.Sprintf("Stripe made refund %s for credit note %s, but the note moved to refund %q while the request ran, so no credit note records it: look the refund up in Stripe",
+		e.RefundID, e.CreditNoteID, e.HeldRefundID)
+}
+
+// refundNotRecorded checks a skipped write. When it carried a new refund
+// Stripe returned, which the row does not hold, that refund is on no note:
+// it logs at ERROR and returns *RefundNotRecordedError, never only a log
+// line.
+//
+// Nothing should reach it. Retry refund's claim puts the note in unknown,
+// which no refund webhook, mark or Attach moves, and presses that read one
+// counter send one key. What is left: Stripe runs a request again under a
+// key whose answer it did not keep (a refusal it did not save, or a key
+// older than 24 hours), for a press that read the note before another
+// press's answer was recorded.
+func refundNotRecorded(ctx context.Context, id string, w RefundStatusWrite, held string) error {
+	if !w.Answer || w.StripeRefundID == "" || w.StripeRefundID == w.ExpectedPriorRefundID || w.StripeRefundID == held {
+		return nil
+	}
+	err := &RefundNotRecordedError{CreditNoteID: id, RefundID: w.StripeRefundID, HeldRefundID: held}
+	slog.ErrorContext(ctx, "a refund Stripe made is on no credit note", "credit_note_id", id,
+		"stripe_refund_id", w.StripeRefundID, "held_refund_id", held, "error", err)
+	return err
 }
 
 // validate enforces UnknownKey's rule: present exactly with RefundUnknown. A

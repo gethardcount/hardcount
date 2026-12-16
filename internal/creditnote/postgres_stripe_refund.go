@@ -253,22 +253,23 @@ func (s *PostgresStore) ReturnRefundAnotherWayTx(ctx context.Context, tx *sql.Tx
 	return n == 1, nil
 }
 
-// ClaimFailedRefundForRetry moves an issued note's failed card refund to
-// pending while its refund id and counter (refund_attempt_seq) equal
-// refundID and seq; false otherwise. Retry refund claims its attempt this
-// way just before it asks Stripe for the refund, so "returned another way",
-// which needs the refund failed, loses while a retry runs.
-func (s *PostgresStore) ClaimFailedRefundForRetry(ctx context.Context, tenantID, creditNoteID, refundID string, seq int64) (bool, error) {
+// ClaimRefundForRetry moves an issued note's card refund from status to
+// unknown, storing key as refund_unknown_key, while its status, refund id
+// and counter (refund_attempt_seq) are the ones the caller read; false
+// otherwise. Retry refund claims its attempt this way just before it asks
+// Stripe for the refund. The refund id stays and the counter does not move:
+// only the write of Stripe's answer moves it.
+func (s *PostgresStore) ClaimRefundForRetry(ctx context.Context, tenantID, creditNoteID, refundID string, status domain.RefundStatus, seq int64, key string) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return false, err
 	}
 	defer postgres.Rollback(tx)
 	res, err := tx.ExecContext(ctx, `
-		UPDATE credit_notes SET refund_status = 'pending', updated_at = $2
-		WHERE id = $1 AND status = 'issued' AND refund_status = 'failed' AND refund_amount_cents > 0
+		UPDATE credit_notes SET refund_status = 'unknown', refund_unknown_key = $6, updated_at = $2
+		WHERE id = $1 AND status = 'issued' AND refund_status = $5 AND refund_amount_cents > 0
 			AND COALESCE(stripe_refund_id, '') = $3 AND refund_attempt_seq = $4`,
-		creditNoteID, clock.Now(ctx), refundID, seq)
+		creditNoteID, clock.Now(ctx), refundID, seq, status, key)
 	if err != nil {
 		return false, fmt.Errorf("claim the refund retry of credit note %s: %w", creditNoteID, err)
 	}

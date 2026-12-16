@@ -1505,6 +1505,8 @@ func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID, id str
 	// With no PaymentIntent there is nothing to hand Stripe, and the leg could
 	// never succeed. Validation refuses such an allocation up front; this
 	// keeps rows written before that guard from reaching Stripe.
+	// notRecorded is a refund Stripe made that the leg's write could not record.
+	var notRecorded *RefundNotRecordedError
 	if inv.PaymentStatus == domain.PaymentSucceeded && cn.RefundAmountCents > 0 && cn.StripeRefundID == "" {
 		unknownKey := ""
 		// answer is true when Stripe answered (a refund or a refusal); the
@@ -1593,7 +1595,10 @@ func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID, id str
 			}
 			// The write compares the counter of the note just issued, so it
 			// loses to an answer a Retry refund recorded meanwhile.
-			if err := s.store.UpdateRefundStatusAudited(wctx, tenantID, id, RefundStatusWrite{Status: cn.RefundStatus, StripeRefundID: cn.StripeRefundID, ExpectedPriorRefundID: "", ExpectedSeq: cn.RefundAttemptSeq, Answer: answer, UnknownKey: unknownKey}, emit); err != nil {
+			if err := s.store.UpdateRefundStatusAudited(wctx, tenantID, id, RefundStatusWrite{Status: cn.RefundStatus, StripeRefundID: cn.StripeRefundID, ExpectedPriorRefundID: "", ExpectedSeq: cn.RefundAttemptSeq, Answer: answer, UnknownKey: unknownKey}, emit); errors.As(err, &notRecorded) {
+				// The store logged it at ERROR; the call answers it after the
+				// tax leg below.
+			} else if err != nil {
 				// The note is issued (committed) and the refund leg already ran, so
 				// failing the request now would only confuse its callers. The row stays
 				// refund_status='none' with a refund amount, which the needs-attention
@@ -1641,6 +1646,11 @@ func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID, id str
 					"error", err)
 			}
 		}
+	}
+
+	// A refund Stripe made that no note records is never only logged.
+	if notRecorded != nil {
+		return domain.CreditNote{}, notRecorded
 	}
 
 	// Status was already flipped to issued by the CAS; return the current row
@@ -1770,21 +1780,21 @@ func (s *Service) RetryRefund(ctx context.Context, tenantID, id string) (domain.
 	// This is deliberately the OPPOSITE of ApplyRefundWebhook's gate: there, a
 	// no-op redelivery is a non-event Stripe happened to send twice, so
 	// recording it would fabricate a transition that never occurred.
-	// retryEmit builds the per-persist emission, merging call-site extras —
-	// which is where provider failure reasons finally get a durable home:
-	// before this, Stripe's rejection reason lived only in process logs, so
-	// "why did last quarter's refunds fail" was unanswerable retroactively.
-	// ectx is the context of the write it rides.
+	// retryEmit builds the per-persist emission, merging call-site extras, such
+	// as Stripe's error for a refusal (provider_error). ectx is the context of
+	// the write it rides.
 	retryEmit := func(ectx context.Context, extra map[string]any) func(tx *sql.Tx, updated domain.CreditNote, prior domain.RefundStatus, changed bool) error {
 		if s.audit == nil {
 			return nil
 		}
 		return func(tx *sql.Tx, updated domain.CreditNote, prior domain.RefundStatus, changed bool) error {
-			// The claim's own pending is not where the retry started. A
-			// skipped write (changed=false) reports the row as it is.
-			if claimed && changed && prior == domain.RefundPending {
-				prior = domain.RefundFailed
-				changed = updated.RefundStatus != domain.RefundFailed || updated.StripeRefundID != cn.StripeRefundID
+			// The claim's own unknown is not where the retry started, so the
+			// row reports the status this press read. A write that did not
+			// land is left as the row is: it changed nothing, and the row's
+			// counter has moved past the one this press read.
+			if claimed && prior == domain.RefundUnknown && (changed || updated.RefundAttemptSeq == cn.RefundAttemptSeq) {
+				prior = cn.RefundStatus
+				changed = updated.RefundStatus != cn.RefundStatus || updated.StripeRefundID != cn.StripeRefundID
 			}
 			md := map[string]any{
 				"action":              "refund_retried",
@@ -1844,7 +1854,7 @@ func (s *Service) RetryRefund(ctx context.Context, tenantID, id string) (domain.
 	// "failed", which says nothing about the later request, and writing it
 	// would put back the false "failed" that `unknown` replaced.
 	if cn.StripeRefundID != "" && cn.RefundStatus != domain.RefundUnknown {
-		provStatus, provReason, gerr := s.refunder.GetRefund(ctx, cn.StripeRefundID)
+		provStatus, _, gerr := s.refunder.GetRefund(ctx, cn.StripeRefundID)
 		if gerr != nil {
 			return domain.CreditNote{}, fmt.Errorf("reconcile refund with provider: %w", gerr)
 		}
@@ -1853,7 +1863,7 @@ func (s *Service) RetryRefund(ctx context.Context, tenantID, id string) (domain.
 		// stopped, it would let "returned another way" land while this
 		// press's request runs.
 		if provStatus != domain.RefundFailed {
-			reconcileEmit := retryEmit(ctx, map[string]any{"reconciled_from_provider": true, "provider_failure_reason": provReason})
+			reconcileEmit := retryEmit(ctx, map[string]any{"reconciled_from_provider": true})
 			if perr := s.store.UpdateRefundStatusAudited(ctx, tenantID, id, RefundStatusWrite{Status: provStatus, StripeRefundID: cn.StripeRefundID, ExpectedPriorRefundID: cn.StripeRefundID, ExpectedSeq: cn.RefundAttemptSeq, ProviderRead: true}, reconcileEmit); perr != nil {
 				return domain.CreditNote{}, fmt.Errorf("persist reconciled refund status: %w", perr)
 			}
@@ -1915,15 +1925,19 @@ func (s *Service) RetryRefund(ctx context.Context, tenantID, id string) (domain.
 		idempotencyKey = cn.RefundUnknownKey
 	case domain.RefundNone:
 		idempotencyKey = issueRefundKey(cn.ID)
-	case domain.RefundFailed:
-		// Claim the failed refund just before the request: it moves to
-		// pending, so "returned another way", which needs it failed, cannot
-		// land while this request runs and its refund then succeed on a note
-		// moved to out_of_band. The claim compares the refund id and counter
-		// read, so a press that read before another's answer was recorded
-		// loses. A press that stops leaves it pending, and the next press
-		// sends this key again.
-		if claimed, err = s.store.ClaimFailedRefundForRetry(ctx, tenantID, cn.ID, cn.StripeRefundID, cn.RefundAttemptSeq); err != nil {
+	case domain.RefundFailed, domain.RefundPending:
+		// Claim the attempt just before the request: the note moves to
+		// unknown with this request's key, which is its true state until
+		// Stripe's answer is recorded. While it is unknown:
+		//   - no refund webhook moves it, so a late event for the old refund
+		//     cannot end the claim;
+		//   - "returned another way" and Attach, which need it failed,
+		//     refuse it, so neither lands while this refund may be made;
+		//   - a second press resends this key, so Stripe makes one refund;
+		//   - a press that stops leaves it unknown with this key.
+		// The claim compares the status, refund id and counter read, so a
+		// press that read before another's answer was recorded loses.
+		if claimed, err = s.store.ClaimRefundForRetry(ctx, tenantID, cn.ID, cn.StripeRefundID, cn.RefundStatus, cn.RefundAttemptSeq, idempotencyKey); err != nil {
 			return domain.CreditNote{}, err
 		}
 		if !claimed {
