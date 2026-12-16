@@ -151,7 +151,7 @@ type heldWrite struct {
 // commits, and check reads what the writer did.
 func (r *lockRig) runHeld(t *testing.T, invoiceID, table string, w heldWrite) {
 	t.Helper()
-	holder, holderPID := r.holdInvoiceRow(t, invoiceID)
+	holder, holderPID := r.holdInvoiceRow(t, invoiceID, "FOR SHARE")
 	run := start(r.ctx, w.write)
 	if pid := r.blockedBy(t, holderPID, run.done); pid == 0 {
 		t.Errorf("the writer finished while the invoice row was held: %v", run.err)
@@ -174,9 +174,9 @@ func (r *lockRig) runHeld(t *testing.T, invoiceID, table string, w heldWrite) {
 	w.check(t, run.err)
 }
 
-// holdInvoiceRow locks the invoice row FOR SHARE on a tenant transaction and
-// returns it with its backend's process id.
-func (r *lockRig) holdInvoiceRow(t *testing.T, invoiceID string) (*sql.Tx, int) {
+// holdInvoiceRow locks the invoice row with lock (FOR SHARE, FOR KEY SHARE)
+// on a tenant transaction and returns it with its backend's process id.
+func (r *lockRig) holdInvoiceRow(t *testing.T, invoiceID, lock string) (*sql.Tx, int) {
 	t.Helper()
 	tx, err := r.h.db.BeginTx(r.ctx, postgres.TxTenant, r.h.tenantID)
 	if err != nil {
@@ -185,7 +185,7 @@ func (r *lockRig) holdInvoiceRow(t *testing.T, invoiceID string) (*sql.Tx, int) 
 	t.Cleanup(func() { postgres.Rollback(tx) })
 	var pid int
 	if err := tx.QueryRowContext(r.ctx,
-		`SELECT pg_backend_pid() FROM invoices WHERE id = $1 FOR SHARE`, invoiceID).Scan(&pid); err != nil {
+		`SELECT pg_backend_pid() FROM invoices WHERE id = $1 `+lock, invoiceID).Scan(&pid); err != nil {
 		t.Fatalf("hold the invoice row: %v", err)
 	}
 	return tx, pid
