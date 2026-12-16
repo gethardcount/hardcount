@@ -479,13 +479,13 @@ func (r *Reconciler) settle(ctx context.Context, inv domain.Invoice, piID string
 	if fresh.StripePaymentIntentID == piID && (fresh.Status == domain.InvoicePaid ||
 		fresh.PaymentStatus == domain.PaymentSucceeded ||
 		fresh.PaymentStatus == domain.PaymentFailed) {
-		// Record the observation even though nothing settles. The list is
-		// LIMITed and ordered by when a row was last looked at, so a row never
-		// stamped stays first in it for good. Ordinarily the winner's settle
-		// removes the row from the sweep's list and this stamp is a one-off. A
-		// row whose invoice status is terminal while payment_status stays in
-		// flight hits this branch every tick: rows written before
-		// StampChargeOutcome refused a late outcome write can have that shape.
+		// Stamp the row as looked at (provider_synced_at), though nothing
+		// settles. The sweep's list is LIMITed and ordered by that stamp,
+		// oldest first, so a row never stamped would stay first for good.
+		// Usually the settle that recorded this PaymentIntent also took the
+		// row off the list, and this stamp happens once. A row whose invoice
+		// is paid while its payment_status stays in flight stays on the list
+		// and comes here every tick; the stamp keeps it from heading the list.
 		r.recordSync(ctx, inv, providerStatus)
 		slog.Info("reconcile: invoice already settled by another path, skipping",
 			"invoice_id", inv.ID, "payment_status", fresh.PaymentStatus, "invoice_status", fresh.Status)

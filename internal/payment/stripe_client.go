@@ -155,26 +155,28 @@ func humanizeDeclineCode(code string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-// ErrPaymentTransient signals that this charge request charged nothing and
-// was not a decline. A caller treats it as "skip this tick" and does not
-// mark the invoice failed, unlike a real payment failure. errors.Is matches
-// it in these errors, more than its message names:
-//   - a charge stopped before its first request (notSentError): the circuit
-//     breaker was open, the credentials could not be read, or the re-check
-//     found the charge hold gone or unreadable;
-//   - a charge stopped before its confirm, after a create that may have
-//     reached Stripe (notConfirmedError);
-//   - Stripe refused the request with 429;
-//   - Stripe refused the key, or none is connected (StripeKeyError).
+// ErrPaymentTransient means this charge request took no money and was not a
+// decline. No caller marks the invoice failed for it: the automatic charge
+// leaves the invoice for a later run, and Collect payment answers 503 (502
+// for a refused key). errors.Is finds it in:
+//   - notSentError: the charge stopped before its first request to Stripe
+//     (the circuit breaker was open, the credentials could not be read, or
+//     the re-check found the charge hold gone or unreadable);
+//   - notConfirmedError: the charge stopped after a create that may have
+//     reached Stripe, before the confirm;
+//   - a 429 from Stripe;
+//   - StripeKeyError: Stripe refused the key, or none is connected.
 //
-// One of these from the confirm (a 429, a refused key) leaves the invoice
-// unknown on its PaymentIntent, which it was stamped with before the
-// confirm.
+// At the confirm, a 429 comes back as an unknown outcome instead (a
+// *PaymentError with Unknown set), and a refused key as a StripeKeyError
+// with AtConfirm set. Either way the invoice stays 'unknown' on the
+// PaymentIntent StampPendingConfirm stamped, and the Reconciler reads the
+// outcome from Stripe.
 //
 // A 429 speaks only for the request it answers. When stripe-go resent a
 // confirm after a network error, the first send under the same key may still
 // be running at Stripe and charge the card (#976). The invoice already names
-// the PaymentIntent, so the unknown sweep reads what it did. A 429 to the
+// the PaymentIntent, so the Reconciler reads what it did. A 429 to the
 // create is harmless: at most an unconfirmed PaymentIntent exists.
 var ErrPaymentTransient = errors.New("payment attempt skipped; upstream breaker open, timeout before Stripe, or Stripe rate limit")
 

@@ -751,18 +751,14 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Open for payment only: a finalized invoice, or an unpaid top-up
-	// (collectRefusal). A written-off invoice is deliberately not chargeable
-	// here (ADR-113): charge-the-written-off-object is a Stripe-only pattern,
-	// and its three refusal gates existed only because the charged object
-	// carried stale state. Recovery of a returned customer runs on normal
-	// rails — a fresh recovery invoice — and a written-off invoice is settled
-	// by recording writers only (offline payment, or the settle of a payment
-	// Stripe reports).
-	// A top-up stays a draft until it is paid, and paying it issues it, so
-	// Collect takes an unpaid one too. A team's own code may call this route
-	// for a top-up; its Idempotency-Key replays the first answer, so a retry
-	// never charges twice.
+	// Collect takes only an invoice open for payment (collectRefusal): a
+	// finalized invoice, or an unpaid top-up, which stays a draft until it is
+	// paid. A written-off invoice is not charged here (ADR-113): its debt comes
+	// back through a new recovery invoice, or is settled by recording an
+	// offline payment or a payment Stripe reports.
+	//
+	// A team's own code may call this route for a top-up; its Idempotency-Key
+	// replays the first answer, so a retry never charges twice.
 	if err := collectRefusal(inv); err != nil {
 		respond.FromError(w, r, err, "invoice")
 		return

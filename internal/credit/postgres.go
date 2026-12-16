@@ -353,9 +353,7 @@ func entryDateTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string, a
 //     (expireGrantRemainderTx) is the exactly-once gate for the expiry
 //     entry: duplicate/overlapping sweeps
 //     serialize on the row lock, the loser re-reads remaining == 0 and
-//     no-ops. This gate does not read the description column. Other
-//     readers do pair an expiry entry with its grant by its description:
-//     see the Description in expireGrantRemainderTx.
+//     no-ops.
 //
 // Lock order is advisory → ledger rows, matching every other writer;
 // pg_advisory_xact_lock is reentrant within the tx, so appendEntryInTx
@@ -1582,15 +1580,18 @@ func (s *PostgresStore) ListExpiredGrants(ctx context.Context) ([]domain.CreditL
 	}
 	defer postgres.Rollback(tx)
 
-	// This is candidate DISCOVERY only — ExpireGrantAtomic re-reads and
-	// gates under the row lock, so a stale row here is harmless (it
-	// no-ops). `consumed_cents < amount_cents` is the single exclusion:
-	// retirement flips consumed_cents to amount_cents, which both
-	// removes the grant from this list AND from drainPositiveBlocks
-	// (migration 0127 retro-retired grants expired before the flip
-	// existed). The query does not filter on description: ExpireGrantAtomic's
-	// row lock stops a second expiry. Other readers do pair an expiry entry
-	// with its grant by its description (expireGrantRemainderTx).
+	// This lists candidates only: ExpireGrantAtomic re-reads each grant and
+	// gates it under the row lock, so a stale row here no-ops. Two terms
+	// leave a grant out:
+	//   - consumed_cents < amount_cents: retirement flips consumed_cents to
+	//     amount_cents, which takes the grant off this list and out of
+	//     drainPositiveBlocks (migration 0127 retired the grants that expired
+	//     before the flip existed);
+	//   - domain.CreditDrawOwedSQL: a draw that can still use the grant is
+	//     owed, so the grant must not be retired yet.
+	//
+	// The query does not filter on description: ExpireGrantAtomic's row lock
+	// stops a second expiry.
 	rows, err := tx.QueryContext(ctx, `
 		SELECT g.id, g.tenant_id, g.customer_id, g.amount_cents, g.consumed_cents, g.expires_at
 		FROM customer_credit_ledger g

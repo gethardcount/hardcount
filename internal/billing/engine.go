@@ -1846,9 +1846,10 @@ func (e *Engine) settleZeroDue(ctx context.Context, inv domain.Invoice, release 
 	return true, nil
 }
 
-// collectInMoney collects an operator's invoice, which is paid in money, not
-// credit. A top-up never gets here: ClaimAutoCollect takes only a finalized
-// invoice, and a top-up stays a draft until it is paid. In order:
+// collectInMoney collects an invoice paid in money, not credit: one the
+// operator made (domain.Invoice.OperatorComposed). A top-up is paid in money
+// too, but never gets here: ClaimAutoCollect takes only a finalized invoice,
+// and a top-up stays a draft until it is paid. In order:
 //   - nothing owed: settleZeroDue marks it paid;
 //   - the card or the Stripe connection cannot be read: the error, and no
 //     email;
@@ -1941,13 +1942,16 @@ func (e *Engine) chargeCard(ctx context.Context, inv domain.Invoice, hold domain
 		// Clear auto_charge_pending: the sweep never charges a declined
 		// invoice again (ADR-116). The operator's Collect payment does.
 		//
-		// Cleared even if the charger could not record 'failed':
-		//   - A decline, or a refused confirm, leaves payment_status
-		//     'unknown' with its PaymentIntent, and ClaimAutoCollect never
-		//     takes such an invoice. The decline's payment_failed webhook, or
-		//     the unknown sweep, records it.
-		//   - A refused create leaves the invoice as it was. Left queued, the
-		//     next run would send the refused charge again.
+		// Clear it even when the charger could not record 'failed':
+		//   - After a decline or a refused confirm, payment_status stays
+		//     'unknown' with the PaymentIntent on the invoice, which
+		//     ClaimAutoCollect never takes. The payment_failed webhook, or the
+		//     Reconciler, records the outcome later. When the Reconciler ends
+		//     the attempt without a payment (EndAttemptWithoutPayment), the
+		//     cleared flag makes the invoice 'failed', so the automatic charge
+		//     does not take it again.
+		//   - After a refused create the invoice is as it was. Left queued, the
+		//     next run would send the same refused charge again.
 		var pe *payment.PaymentError
 		if errors.As(err, &pe) && !pe.Unknown {
 			if err := e.invoices.SetAutoChargePending(ctx, inv.TenantID, inv.ID, false); err != nil {
