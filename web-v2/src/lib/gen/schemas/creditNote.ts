@@ -118,7 +118,8 @@ export interface CreditNote {
      * was not recorded. `pending`: Stripe has not finished it.
      * `succeeded` and `failed`: Stripe's answer. `unknown`: Stripe gave
      * no clear answer (a timeout, a network error, a Stripe 5xx, a 409
-     * or a 429), so the customer may already be refunded. Don't refund it
+     * or a 429), or did not run the request (an invalid Stripe API
+     * key), so the customer may already be refunded. Don't refund it
      * again in the Stripe Dashboard. Retry it with
      * `POST /v1/credit-notes/{id}/retry-refund`, which looks for the
      * refund at Stripe first and then resends the same request with

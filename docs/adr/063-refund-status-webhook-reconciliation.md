@@ -1,7 +1,7 @@
 # ADR-063: Refund status is reconciled from Stripe webhooks (async truth)
 
 **Date:** 2026-06-28
-**Status:** Accepted (amended 2026-08-04, 2026-10-30)
+**Status:** Accepted (amended 2026-08-04, 2026-10-30, 2026-12-16)
 
 ## Summary
 
@@ -175,3 +175,15 @@ Decision 2 acknowledged a refund with no matching credit note and never created 
 - **A refund without that metadata goes to `creditnote.Service.RecordStripeRefund`.** That records it as an issued credit note whose refund is already done, when it plainly fits the invoice, or flags it on the invoice (`invoice_stripe_refunds`, migration 00222). It also moves the status of a note that already holds the refund id, with this ADR's monotonic rule, on its own transaction under the invoice lock.
 - **The refund stays a leg of its credit note.** The new table is an inbound log of facts from Stripe, like `invoice_disputes`; the freestanding refunds model this ADR rejected stays rejected.
 
+## Amendment 2026-12-16: the retry key is built from an attempt counter
+
+The state-generation key above stayed the same after a refusal. A retry Stripe refused left the note `failed` with the same refund id, so every later press sent the same key, and Stripe answered with its saved refusal for at least 24 hours.
+
+It did not keep two presses to one key either. A retry claims a failed refund before it asks Stripe: it moves the note from `failed` to `pending`, so "returned another way", which needs `failed`, cannot land meanwhile. A second press that read `pending` hashed another status. The reconcile also wrote the old refund's `failed` back, which ended the claim before the create.
+
+- **The key from `failed` or `pending` is `hardcount_cn_<id>_r<refund_attempt_seq>`** (migration 00317), built from the counter the press read. Until Stripe's next answer is recorded, every press sends one key, and Stripe makes one refund: 409 while the first request runs, its saved answer after. `unknown` and `none` keep their keys.
+- **The counter moves only in the write that records Stripe's answer to a request:** a refund Stripe returned, a refusal Stripe ran, or a refund found by its metadata and adopted. The request sent when the note is issued follows the same rule. Marking the refund returned another way moves it too, so a retry that read the note before the mark records nothing on it. A request Stripe did not run (an invalid API key, missing credentials), or an unclear answer, is no answer: the note is `unknown` with that key.
+- **Every refund-status write of Retry refund, and of the request sent at issue, compares the counter it read,** beside the refund id, and is skipped when it moved. A stale press, or a second press's 409 written as `unknown`, never lands over a newer answer.
+- **A refund Retry refund gets back is read fresh before it is recorded,** on every retry, since any retry can get a saved answer.
+- **The claim compares the status, refund id and counter, and runs just before the request.** The reconcile never writes `failed`: the failed stored refund is what the retry replaces.
+- **A late webhook for the old refund can still end a claim.** The webhook guard lets `pending` move to `failed` or `succeeded`. "Returned another way" or Attach can then land while the retry's request runs, and the retry's refund is recorded on a note marked returned another way, or on none: the customer could be paid twice. A press after that webhook carries the same counter, so it sends the same key and makes no second card refund.

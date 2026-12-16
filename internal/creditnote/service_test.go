@@ -249,8 +249,9 @@ func (m *memStore) UpdateRefundStatus(ctx context.Context, tenantID, id string, 
 }
 
 // UpdateRefundStatusAudited mirrors the REAL store's attempt-scoped write
-// rules — identity CAS, same-value no-op, same-identity regression guard with
-// the ProviderRead bypass — not just its happy path. The fake-fidelity rule:
+// rules — identity and counter CAS, the answer's counter move, same-value
+// no-op, same-identity regression guard with the ProviderRead bypass — not
+// just its happy path. The fake-fidelity rule:
 // a service test passing against a laxer fake would assert nothing about the
 // paths that matter (retry_guard_integration_test.go pins the real SQL).
 func (m *memStore) UpdateRefundStatusAudited(ctx context.Context, tenantID, id string, w RefundStatusWrite, emit func(tx *sql.Tx, updated domain.CreditNote, prior domain.RefundStatus, changed bool) error) error {
@@ -268,20 +269,24 @@ func (m *memStore) UpdateRefundStatusAudited(ctx context.Context, tenantID, id s
 	prior := cn.RefundStatus
 	priorRefundID := cn.StripeRefundID
 	priorUnknownKey := cn.RefundUnknownKey
+	priorSeq := cn.RefundAttemptSeq
 	skip := false
-	if cn.StripeRefundID != w.ExpectedPriorRefundID {
-		skip = true // stale writer: identity moved
+	if cn.StripeRefundID != w.ExpectedPriorRefundID || cn.RefundAttemptSeq != w.ExpectedSeq {
+		skip = true // stale writer: identity or counter moved
 	} else {
 		newID := cn.StripeRefundID
 		if w.StripeRefundID != "" {
 			newID = w.StripeRefundID
 		}
 		sameIdentity := newID == cn.StripeRefundID
-		if sameIdentity && (w.Status == prior || (!w.ProviderRead && refundStatusRegression(prior, w.Status))) {
+		if sameIdentity && ((w.Status == prior && !w.Answer) || (!w.ProviderRead && refundStatusRegression(prior, w.Status))) {
 			skip = true
 		}
 	}
 	if !skip {
+		if w.Answer {
+			cn.RefundAttemptSeq++
+		}
 		cn.RefundStatus = w.Status
 		if w.StripeRefundID != "" {
 			cn.StripeRefundID = w.StripeRefundID
@@ -298,6 +303,7 @@ func (m *memStore) UpdateRefundStatusAudited(ctx context.Context, tenantID, id s
 			cn.RefundStatus = prior
 			cn.StripeRefundID = priorRefundID
 			cn.RefundUnknownKey = priorUnknownKey
+			cn.RefundAttemptSeq = priorSeq
 			m.notes[id] = cn
 			return err
 		}
@@ -402,8 +408,16 @@ func (m *memStore) StripeRefundedOutsideNotesTx(context.Context, *sql.Tx, string
 	return 0, nil
 }
 
-// The retry's claim is a CAS proven on the real store; here it always wins.
-func (m *memStore) ClaimFailedRefundForRetry(context.Context, string, string) (bool, error) {
+// ClaimFailedRefundForRetry mirrors the real store's CAS: failed to pending
+// while the refund id and counter are the ones read.
+func (m *memStore) ClaimFailedRefundForRetry(_ context.Context, tenantID, id, refundID string, seq int64) (bool, error) {
+	cn, ok := m.notes[id]
+	if !ok || cn.TenantID != tenantID || cn.Status != domain.CreditNoteIssued || cn.RefundStatus != domain.RefundFailed ||
+		cn.RefundAmountCents <= 0 || cn.StripeRefundID != refundID || cn.RefundAttemptSeq != seq {
+		return false, nil
+	}
+	cn.RefundStatus = domain.RefundPending
+	m.notes[id] = cn
 	return true, nil
 }
 

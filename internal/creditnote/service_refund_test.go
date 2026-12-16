@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -244,7 +243,7 @@ func TestIssue_PassesIdempotencyKeyToStripe(t *testing.T) {
 // within the horizon a key replay returns the SAVED first response, stale
 // against webhook-recorded truth. Convergence now rests on metadata
 // adoption + a pre-create provider reconcile; the key only dedups
-// transport-level races within one state generation.
+// presses between two recorded answers.
 func TestRetryRefund(t *testing.T) {
 	t.Run("failed (create never reached Stripe) → search finds nothing → fresh create succeeds", func(t *testing.T) {
 		svc, store, _, refunder := setupRefundSvc(t)
@@ -291,13 +290,12 @@ func TestRetryRefund(t *testing.T) {
 		if refunder.findCalls[0].creditNoteID != cn.ID {
 			t.Errorf("search: got %+v, want cn=%s", refunder.findCalls[0], cn.ID)
 		}
-		// The key scopes to the CN's state generation — deliberately NOT
+		// The key is built from the note's attempt counter — deliberately NOT
 		// the issue's eternal key (expired keys can't dedup; a replayed saved
 		// response would be stale) — and the create must stamp the CN id as
 		// metadata, which is what future adoption converges on.
-		key := refunder.calls[0].idempotencyKey
-		if !strings.HasPrefix(key, "hardcount_cn_"+cn.ID+"_r_") {
-			t.Errorf("idempotency_key: got %q, want state-generation key hardcount_cn_%s_r_<gen>", key, cn.ID)
+		if key := refunder.calls[0].idempotencyKey; key != "hardcount_cn_"+cn.ID+"_r0" {
+			t.Errorf("idempotency_key: got %q, want hardcount_cn_%s_r0", key, cn.ID)
 		}
 		if refunder.calls[0].creditNoteID != cn.ID {
 			t.Errorf("create must stamp hardcount_cn_id metadata: got %q want %q", refunder.calls[0].creditNoteID, cn.ID)
@@ -413,7 +411,7 @@ func TestRetryRefund(t *testing.T) {
 
 	t.Run("provider-confirmed-failed id → live-only search finds nothing, creates anew", func(t *testing.T) {
 		svc, store, _, refunder := setupRefundSvc(t)
-		refunder.getStatus = domain.RefundFailed
+		refunder.getStatusOf = map[string]domain.RefundStatus{"re_dead_1": domain.RefundFailed}
 		refunder.getReason = "expired_or_canceled_card"
 		cn, _ := store.insert(context.Background(), "t1", domain.CreditNote{
 			TenantID: "t1", InvoiceID: "inv_paid", CustomerID: "cus_1",

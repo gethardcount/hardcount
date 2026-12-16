@@ -44,8 +44,9 @@ type Store interface {
 	// out_of_band, as a CAS on the refund amount read; false when it moved.
 	ReturnRefundAnotherWayTx(ctx context.Context, tx *sql.Tx, creditNoteID string, refundCents int64) (bool, error)
 	// ClaimFailedRefundForRetry moves an issued note's failed card refund to
-	// pending, as a CAS; false when it is no longer failed.
-	ClaimFailedRefundForRetry(ctx context.Context, tenantID, creditNoteID string) (bool, error)
+	// pending while its refund id and counter equal refundID and seq; false
+	// otherwise.
+	ClaimFailedRefundForRetry(ctx context.Context, tenantID, creditNoteID, refundID string, seq int64) (bool, error)
 	// BeginTx opens the RLS-scoped coordinator tx a note's create-and-issue
 	// owns (ADR-056/061): the note, its issue and its money effect commit
 	// together.
