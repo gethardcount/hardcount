@@ -271,8 +271,9 @@ func (m *memStore) UpdateRefundStatusAudited(ctx context.Context, tenantID, id s
 	priorUnknownKey := cn.RefundUnknownKey
 	priorSeq := cn.RefundAttemptSeq
 	skip, stale := false, false
-	if cn.StripeRefundID != w.ExpectedPriorRefundID || cn.RefundAttemptSeq != w.ExpectedSeq {
-		skip, stale = true, true // stale writer: identity or counter moved
+	if cn.StripeRefundID != w.ExpectedPriorRefundID || cn.RefundAttemptSeq != w.ExpectedSeq ||
+		(w.ExpectedStatus != "" && cn.RefundStatus != w.ExpectedStatus) {
+		skip, stale = true, true // stale writer: identity, counter or status moved
 	} else {
 		newID := cn.StripeRefundID
 		if w.StripeRefundID != "" {

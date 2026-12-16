@@ -253,12 +253,21 @@ func (s *PostgresStore) ReturnRefundAnotherWayTx(ctx context.Context, tx *sql.Tx
 	return n == 1, nil
 }
 
-// ClaimRefundForRetry moves an issued note's card refund from status to
-// unknown, storing key as refund_unknown_key, while its status, refund id
-// and counter (refund_attempt_seq) are the ones the caller read; false
-// otherwise. Retry refund claims its attempt this way just before it asks
-// Stripe for the refund. The refund id stays and the counter does not move:
-// only the write of Stripe's answer moves it.
+// ClaimRefundForRetry moves an issued note's card refund to unknown and
+// stores key as refund_unknown_key, in its own transaction. Retry refund
+// calls it just before it asks Stripe for the refund. It reports false, and
+// writes nothing, unless all of these still hold:
+//   - the note is issued and has a card refund to send;
+//   - refund_status is status: a webhook, a mark or an Attach since the
+//     read makes the claim lose;
+//   - stripe_refund_id is refundID: a refund recorded since the read makes
+//     it lose;
+//   - refund_attempt_seq is seq: a press that read the note before another
+//     press's answer was recorded loses, so it sends no key past that
+//     answer.
+//
+// The refund id and the counter stay as they are: only the write of
+// Stripe's answer moves the counter.
 func (s *PostgresStore) ClaimRefundForRetry(ctx context.Context, tenantID, creditNoteID, refundID string, status domain.RefundStatus, seq int64, key string) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {

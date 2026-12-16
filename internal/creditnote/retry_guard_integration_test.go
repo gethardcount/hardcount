@@ -8,6 +8,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/creditnote"
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
@@ -217,14 +218,25 @@ func TestUpdateRefundStatusAudited_AttemptScopedWrites(t *testing.T) {
 			t.Fatalf("after the mark and a retry's write from before it: (%q, counter %d), want (none, 4)", after.RefundStatus, after.RefundAttemptSeq)
 		}
 
+		// A write that read another status is refused, though its refund id
+		// and counter match.
+		if err := store.UpdateRefundStatusAudited(ctx, tenantID, cn.ID, creditnote.RefundStatusWrite{
+			Status: domain.RefundPending, ExpectedPriorRefundID: "re_seq_1", ExpectedSeq: 4, ExpectedStatus: domain.RefundFailed, ProviderRead: true,
+		}, nil); err != nil {
+			t.Fatalf("UpdateRefundStatusAudited: %v", err)
+		}
+		if after := read(t); after.RefundStatus != domain.RefundNone {
+			t.Fatalf("a write that read failed changed the row to %q", after.RefundStatus)
+		}
+
 		// A skipped answer that carries a refund the note does not hold is
 		// never silent: the write returns an error naming it.
 		err = store.UpdateRefundStatusAudited(ctx, tenantID, cn.ID, creditnote.RefundStatusWrite{
 			Status: domain.RefundSucceeded, StripeRefundID: "re_seq_new", ExpectedPriorRefundID: "re_seq_1", ExpectedSeq: 3, Answer: true, ProviderRead: true,
 		}, nil)
 		var notRecorded *creditnote.RefundNotRecordedError
-		if !errors.As(err, &notRecorded) || notRecorded.RefundID != "re_seq_new" {
-			t.Fatalf("skipped answer with a new refund: err = %v, want RefundNotRecordedError for re_seq_new", err)
+		if !errors.As(err, &notRecorded) || notRecorded.RefundID != "re_seq_new" || !errors.Is(err, errs.ErrInvalidState) {
+			t.Fatalf("skipped answer with a new refund: err = %v, want RefundNotRecordedError for re_seq_new, answered as invalid state", err)
 		}
 	})
 

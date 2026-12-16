@@ -42,6 +42,8 @@ type fakeRefunder struct {
 	// afterAnswer runs once Stripe has made the refund and answered, just
 	// before CreateRefund returns: the caller's context can end right then.
 	afterAnswer func()
+	// duringGet runs inside GetRefund, while the read is "at Stripe".
+	duringGet func()
 
 	// Stripe's idempotency keys: a request under a key Stripe answered gets
 	// that answer and makes nothing, and one under a key whose request is
@@ -120,6 +122,9 @@ func (f *fakeRefunder) CreateRefund(ctx context.Context, paymentIntentID string,
 
 func (f *fakeRefunder) GetRefund(_ context.Context, refundID string) (domain.RefundStatus, string, error) {
 	f.getCalls = append(f.getCalls, refundID)
+	if f.duringGet != nil {
+		f.duringGet()
+	}
 	if f.getErr != nil {
 		return "", "", f.getErr
 	}

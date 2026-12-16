@@ -85,9 +85,36 @@ func TestRetryRefund_ClaimHoldsTheRequestsKey(t *testing.T) {
 	}
 }
 
-// TestRetryRefund_WebhookFailedRefundGetsANewKey: a refund a webhook reports
-// failed was an answer already recorded, so the next press sends a new key.
-// The issue's key would get Stripe's saved answer, the refund that failed.
+// TestRetryRefund_StaleReadDoesNotEndAClaim: a press whose read of the
+// stored refund comes back after another press claimed the note writes
+// nothing. The claim keeps the refund id and counter, so the write compares
+// the status it read.
+func TestRetryRefund_StaleReadDoesNotEndAClaim(t *testing.T) {
+	t.Parallel()
+	svc, store, _, refunder := setupRefundSvc(t)
+	refunder.returnStatus = domain.RefundPending
+	cn := issueFullRefund(t, svc)
+	refunder.getStatus = domain.RefundPending
+	refunder.duringGet = func() {
+		refunder.duringGet = nil
+		n := store.notes[cn.ID]
+		if ok, err := store.ClaimRefundForRetry(context.Background(), "t1", n.ID, n.StripeRefundID, n.RefundStatus, n.RefundAttemptSeq, "key_other_press"); err != nil || !ok {
+			t.Fatalf("the other press's claim: %v, %v", ok, err)
+		}
+	}
+
+	if _, err := svc.RetryRefund(context.Background(), "t1", cn.ID); err == nil {
+		t.Fatal("RetryRefund returned no error for a refund Stripe still has pending")
+	}
+	if got := store.notes[cn.ID]; got.RefundStatus != domain.RefundUnknown || got.RefundUnknownKey != "key_other_press" {
+		t.Errorf("note = (%q, key %q), want the other press's claim (unknown, key_other_press)", got.RefundStatus, got.RefundUnknownKey)
+	}
+}
+
+// TestRetryRefund_WebhookFailedRefundGetsANewKey: the issue recorded
+// Stripe's refund as an answer, which moved the counter, so a retry after a
+// webhook reports that refund failed sends a new key. The issue's key would
+// get Stripe's saved answer: the refund that failed.
 func TestRetryRefund_WebhookFailedRefundGetsANewKey(t *testing.T) {
 	t.Parallel()
 	svc, store, _, refunder := setupRefundSvc(t)

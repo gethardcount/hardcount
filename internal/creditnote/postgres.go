@@ -745,6 +745,12 @@ type RefundStatusWrite struct {
 	// If the row's counter has moved since, the write is skipped, as when
 	// ExpectedPriorRefundID differs: a newer answer was recorded.
 	ExpectedSeq int64
+	// ExpectedStatus, when set, is the refund_status the writer read. If the
+	// row's status has moved since, the write is skipped. Retry refund's
+	// read of its stored refund sets it: Retry refund's claim keeps the
+	// refund id and counter, so only the status shows a claim made after
+	// that read.
+	ExpectedStatus domain.RefundStatus
 	// Answer marks a write that records Stripe's answer to a refund request:
 	// a refund Stripe returned, a refusal Stripe ran, or a refund the search
 	// adopted. It moves refund_attempt_seq by one, so the next request goes
@@ -785,9 +791,9 @@ func (s *PostgresStore) UpdateRefundStatus(ctx context.Context, tenantID, id str
 // as one of the two callers here, which sent the reader to the wrong function for
 // the rule it was looking for.
 //
-// A write that changes nothing leaves updated_at alone (rule 2 below), so
-// the "stuck pending >72h" attention window measures time since the last
-// real change.
+// A write that changes nothing leaves updated_at alone (rule 2 below).
+// domain.CreditNoteRefundNeedsAttentionSQL flags a refund pending over 72
+// hours by updated_at, so that time runs from the last real change.
 //
 // An emission failure aborts the write (shared fate) — the refund state and its
 // evidence commit together or not at all.
@@ -817,11 +823,12 @@ func (s *PostgresStore) UpdateRefundStatusAudited(ctx context.Context, tenantID,
 	// after the finder review caught three ways the first cut still lost):
 	//
 	// 1. Skip a write whose refund id or refund_attempt_seq differs from
-	//    the row: a newer refund or answer was recorded since the writer
-	//    read it. A slow reconcile about a dead re_A must not stamp over a
-	//    later retry's live re_B, and a stale press must not overwrite a
-	//    newer answer. A skipped write still calls emit with
-	//    changed=false: the action happened.
+	//    the row, or whose ExpectedStatus does: a newer refund, answer or
+	//    claim was recorded since the writer read it. A slow reconcile about
+	//    a dead re_A must not stamp over a later retry's live re_B or its
+	//    claim, and a stale press must not overwrite a newer answer. A
+	//    skipped write still calls emit with changed=false: the action
+	//    happened.
 	//
 	// 2. SAME-VALUE writes skip the UPDATE entirely, so updated_at does NOT
 	//    move. An Answer write is never skipped: it moves the counter, and
@@ -841,11 +848,13 @@ func (s *PostgresStore) UpdateRefundStatusAudited(ctx context.Context, tenantID,
 	//
 	// 4. An identity CHANGE that passed the CAS may write any status: a
 	//    fresh attempt legitimately restarts the lifecycle.
-	if cur.StripeRefundID != w.ExpectedPriorRefundID || cur.RefundAttemptSeq != w.ExpectedSeq {
-		slog.WarnContext(ctx, "refused stale refund-status write (identity or counter moved)",
+	if cur.StripeRefundID != w.ExpectedPriorRefundID || cur.RefundAttemptSeq != w.ExpectedSeq ||
+		(w.ExpectedStatus != "" && cur.RefundStatus != w.ExpectedStatus) {
+		slog.WarnContext(ctx, "refused stale refund-status write (identity, counter or status moved)",
 			"credit_note_id", id, "row_refund_id", cur.StripeRefundID,
 			"writer_expected", w.ExpectedPriorRefundID, "row_seq", cur.RefundAttemptSeq,
-			"writer_seq", w.ExpectedSeq, "attempted", string(w.Status))
+			"writer_seq", w.ExpectedSeq, "row_status", string(cur.RefundStatus),
+			"writer_status", string(w.ExpectedStatus), "attempted", string(w.Status))
 		if emit != nil {
 			if err := emit(tx, cur, cur.RefundStatus, false); err != nil {
 				return fmt.Errorf("audit emission: %w", err)
@@ -912,31 +921,43 @@ func (s *PostgresStore) UpdateRefundStatusAudited(ctx context.Context, tenantID,
 	return tx.Commit()
 }
 
-// RefundNotRecordedError is a refund Stripe made that no credit note holds:
-// the write that would record it was skipped, because the note moved to
-// another refund or answer while the request ran.
+// RefundNotRecordedError reports a refund Stripe made that no credit note
+// holds: the write that would record it was skipped, because the note
+// recorded another refund or answer while the request ran.
 type RefundNotRecordedError struct {
 	CreditNoteID string
 	RefundID     string // the refund Stripe returned
 	HeldRefundID string // the refund the note holds instead, if any
 }
 
+// Error is the message the operator reads.
 func (e *RefundNotRecordedError) Error() string {
-	return fmt.Sprintf("Stripe made refund %s for credit note %s, but the note moved to refund %q while the request ran, so no credit note records it: look the refund up in Stripe",
-		e.RefundID, e.CreditNoteID, e.HeldRefundID)
+	held := "no refund"
+	if e.HeldRefundID != "" {
+		held = "refund " + e.HeldRefundID
+	}
+	return fmt.Sprintf("Stripe made refund %s for this credit note, but the note recorded another answer while the request ran and holds %s, so no credit note records %s. Look %s up in Stripe before you refund this payment again.",
+		e.RefundID, held, e.RefundID, e.RefundID)
 }
 
-// refundNotRecorded checks a skipped write. When it carried a new refund
-// Stripe returned, which the row does not hold, that refund is on no note:
-// it logs at ERROR and returns *RefundNotRecordedError, never only a log
-// line.
+// Is makes the API answer it 409 invalid_state with its message. A 409 is
+// not stored under an Idempotency-Key, so a request that sent one can be
+// sent again.
+func (e *RefundNotRecordedError) Is(target error) bool { return target == errs.ErrInvalidState }
+
+// refundNotRecorded checks a write that was skipped because the note
+// recorded another answer. When the write carried a refund Stripe returned
+// that the note does not hold, that refund is on no credit note: it logs it
+// at ERROR, with the credit note's id, and returns *RefundNotRecordedError.
+// Otherwise it returns nil.
 //
-// Nothing should reach it. Retry refund's claim puts the note in unknown,
-// which no refund webhook, mark or Attach moves, and presses that read one
-// counter send one key. What is left: Stripe runs a request again under a
-// key whose answer it did not keep (a refusal it did not save, or a key
-// older than 24 hours), for a press that read the note before another
-// press's answer was recorded.
+// No path should reach the error, except one. Retry refund's claim leaves
+// the note unknown, which no refund webhook, MarkRefundReturnedAnotherWay or
+// AttachStripeRefund changes, and presses that read one counter send one
+// key. The one case left: a press reads the note before another press's
+// answer is recorded. It then resends a key whose answer Stripe did not
+// keep: a refusal Stripe did not save, or a key older than 24 hours. Stripe
+// runs the request again and can make a refund.
 func refundNotRecorded(ctx context.Context, id string, w RefundStatusWrite, held string) error {
 	if !w.Answer || w.StripeRefundID == "" || w.StripeRefundID == w.ExpectedPriorRefundID || w.StripeRefundID == held {
 		return nil
