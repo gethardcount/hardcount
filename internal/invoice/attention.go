@@ -1046,7 +1046,7 @@ func classifyTopupDisputeLost(inv domain.Invoice, d domain.InvoiceDispute, atc a
 		if atc.LossRoomCents != nil {
 			att.Message += twice(d.AmountCents - *atc.LossRoomCents)
 		}
-		att.Detail = detail + " Hardcount could not read the customer's credit when the loss arrived. Record the loss to write its credit note and take back the unused credit."
+		att.Detail = detail + " Hardcount could not work out the customer's unused credit when the loss arrived. Record the loss to write its credit note and take back the unused credit."
 		att.Actions = []domain.AttentionActionItem{{Code: domain.AttentionActionRecordDisputeLoss, TargetID: d.ID}}
 	}
 	return att
