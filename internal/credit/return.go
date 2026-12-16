@@ -22,7 +22,8 @@ import (
 // adds the whole amount to the balance but only the unattributed rest to
 // drainable capacity.
 //
-// Until cut 8 (2026-12-07) a credit note on the invoice wrote returns too.
+// Releases before v0.13.0 also wrote returns when a credit note was issued
+// on the invoice.
 // Those rows stay, and a void counts them: what they returned
 // (InvoiceCreditsTx) and the blocks they restored (invoiceRestoredTx).
 

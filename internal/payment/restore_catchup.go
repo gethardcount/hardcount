@@ -24,8 +24,8 @@ import (
 // none of what Stripe did after the backup. Before Hardcount serves it
 // again, `hardcount restore catch-up` closes Hardcount's open payment pages
 // at Stripe, then reads every Stripe event since the backup and applies it
-// through HandleWebhook, the code that applies a webhook delivery. Applying
-// adds no logic of its own, and HandleWebhook's dedup makes a rerun safe.
+// through HandleWebhook, the code that applies a webhook delivery.
+// HandleWebhook's dedup makes a rerun safe.
 //
 // Some events HandleWebhook cannot apply, or would apply wrongly on a
 // restored database. The catch-up lists them for the operator instead, and

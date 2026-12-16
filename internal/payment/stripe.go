@@ -674,8 +674,7 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 	// the claims: every claim reads BEFORE the handler re-reads the invoice,
 	// and a void refuses only while the charge hold is live (#975), so a void
 	// that lands after the hold lapsed (a charger stalled past five minutes)
-	// arrives here. Until 2026-08-06 this line admitted a written-off
-	// invoice, which would have minted a PaymentIntent against a dead debt.
+	// arrives here.
 	if !inv.OpenForPayment() {
 		return notSent("invoice not open", errs.InvalidState(fmt.Sprintf("can only charge a finalized invoice, current status: %s", inv.Status)).WithCode("not_payable"))
 	}
@@ -728,13 +727,13 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 	if purpose != "" {
 		metadata["hardcount_purpose"] = purpose
 	}
-	// Per-attempt idempotency key — see ChargeIdempotencyKey, the single
-	// source. inv.ChargeAttemptSeq advances on every write that records an
-	// attempt outcome, so each genuine retry gets a fresh key and Stripe
-	// creates a new PI rather than returning the cached declined one. Within
-	// a single attempt, two concurrent callers (scheduler + operator click)
-	// read the same seq and dedupe correctly: Stripe returns the same PI to
-	// both, no double-charge.
+	// Per-attempt idempotency key, built by ChargeIdempotencyKey, which
+	// lists the writes that move inv.ChargeAttemptSeq. Each retry after a
+	// recorded outcome gets a fresh key, so Stripe creates a new PI rather
+	// than returning the cached declined one. The key does not keep two
+	// callers (the scheduler and an operator's Collect) from charging one
+	// invoice at once. The charge hold does: only the caller holding it may
+	// call StampPendingConfirm and then confirm.
 	//
 	// The `purpose` suffix keeps two charges with different metadata apart
 	// when they read the same seq (see ChargeIdempotencyKey).
@@ -973,6 +972,8 @@ func (s *Stripe) afterConfirmError(ctx context.Context, tenantID string, ce *con
 	if errors.As(ce.Err, &pe) && !pe.Unknown {
 		recordChargeAttempt(ctx, s.invoices, tenantID, inv, pi, trigger, domain.ChargeAttemptFailed, pe.Message,
 			chargedCard{paymentMethodID: stripePaymentMethodID, declineCode: pe.DeclineCode})
+		// ConfirmPaymentIntent names the PaymentIntent only on a card error:
+		// set, the bank declined; empty, Stripe refused the request itself.
 		if pe.PaymentIntentID != "" {
 			seq := inv.ChargeAttemptSeq
 			current, res, serr := s.settleDeclineWithRetry(ctx, tenantID, inv, PaymentFailure{

@@ -1059,12 +1059,10 @@ func (s *PostgresStore) markPaidReportingTransition(ctx context.Context, tenantI
 	// Also reject when tax_status is pending: the total would lack the tax.
 	// A finalize refuses such an invoice too (requireTaxOK).
 	//
-	// Pre-fix bug (caught 2026-05-22): billOnePeriod's "credits cover
-	// 100%, mark paid immediately" branch called MarkPaid on a draft
-	// + tax_status=pending invoice, transitioning draft→paid directly
-	// and bypassing the finalize gate. Customer charged subtotal-only
-	// (tax=0), and the tax could never be worked out again: only a draft's
-	// tax can change.
+	// Without these checks, a draft that credit covers in full could be
+	// marked paid before its tax was worked out. The customer would pay
+	// the subtotal alone. The tax could then never be worked out, since
+	// only a draft's tax can change.
 	//
 	// Re-paying an already-paid invoice is allowed (idempotent — the
 	// PaymentSucceeded webhook can fire twice on legitimate retries).
@@ -1120,7 +1118,6 @@ func (s *PostgresStore) markPaidReportingTransition(ctx context.Context, tenantI
 		// first settle already zeroed — so a second call set
 		// amount_paid_cents = 0, corrupting the recorded paid amount and
 		// blocking card refunds (refunds size against amount_paid_cents).
-		// (audit: velox-ops MarkPaid finding)
 		var inv domain.Invoice
 		if err := tx.QueryRowContext(ctx,
 			`SELECT `+invCols+` FROM invoices WHERE id = $1`, id,
@@ -2755,26 +2752,35 @@ func (s *PostgresStore) ClaimManualCollect(ctx context.Context, tenantID, id str
 
 // EndAttemptWithoutPayment ends a charge attempt whose PaymentIntent took no
 // payment and never will: no confirm got an answer from a bank, and it is
-// canceled at Stripe. The reconciler calls it for an invoice left unknown on
-// that PaymentIntent.
+// canceled at Stripe. payment.Reconciler calls it for an invoice left unknown
+// on that PaymentIntent.
 //
-// The invoice goes back where a charge picks it up. 'pending' while the
-// automatic charge will take it: it is still queued and no bank declined it.
-// 'failed' when only the operator will: a bank declined it before
-// (failure_notified_pi), or it is open and out of the queue, as after Stripe
-// refused a charge outright. Home lists a failed open invoice; a pending one
-// that nothing charges would sit unseen. No payment-failed email: that is for
-// a bank's answer. The hold and last_payment_error are cleared.
+// It sets payment_status to 'failed' in two cases, and Collect payment is
+// then the only charge an open invoice gets:
+//   - a bank declined an earlier attempt (failure_notified_pi is set);
+//   - the invoice is finalized and out of the automatic charge's queue
+//     (auto_charge_pending false), as after Stripe refused a charge
+//     outright.
+//
+// The dashboard's Home page lists a failed open invoice; a pending one that
+// nothing charges would sit unseen.
+//
+// It sets 'pending' in every other case:
+//   - a finalized invoice still queued, which the automatic charge takes;
+//   - an unpaid top-up, which the customer pays on its hosted page or an
+//     operator charges with Collect payment;
+//   - a voided invoice that no bank declined before. An operator may void
+//     an unknown invoice once its charge hold has ended, and the void
+//     cancels the PaymentIntent. This call then ends the attempt, so the
+//     Reconciler stops reading the invoice.
+//
+// No payment-failed email: that is for a bank's answer. The charge hold
+// (auto_charge_claimed_until) and last_payment_error are cleared.
 //
 // The counter moves past the value the attempt's stamp returned. Its charger
 // may have stalled in its confirm and still hold that value: its late
 // "processing" or failure (StampChargeOutcome) is then refused, and cannot
 // put the ended invoice back in flight on a canceled PaymentIntent.
-//
-// A voided invoice takes it too: an operator may void an unknown invoice
-// once its hold has ended, and the void cancels the PaymentIntent. It ends
-// 'pending' (or 'failed' after an earlier decline), as any voided invoice,
-// so the unknown sweep stops reading it.
 //
 // A compare-and-set on the invoice still being unknown on this PaymentIntent:
 // a webhook or another sweep that settled it since makes this a no-op
@@ -3525,10 +3531,11 @@ func (s *PostgresStore) SetInvoiceEmailedAt(ctx context.Context, tenantID, invoi
 	return tx.Commit()
 }
 
-// SetPublicToken writes (or overwrites) the hosted-invoice-URL token for a
-// non-draft invoice. The token is the URL — non-guessable by design — so a
-// rotation just swaps the column value. Drafts never carry a token, hence
-// the status guard; callers that try to set one on a draft get ErrNotFound.
+// SetPublicToken writes (or overwrites) the hosted-invoice-URL token of an
+// invoice that is not a draft, or of a top-up. The token is the URL,
+// non-guessable by design, so a rotation just swaps the column value. Other
+// drafts carry no token: the status guard matches no row for one, and the
+// caller gets ErrNotFound.
 func (s *PostgresStore) SetPublicToken(ctx context.Context, tenantID, invoiceID, token string) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -3865,6 +3872,18 @@ func (s *PostgresStore) StreamForExport(ctx context.Context, tenantID string, fr
 // (#966); an empty value keeps what an earlier writer recorded, so a source
 // that did not say (a reconciler read, a success) never erases a hard
 // decline another source put on record.
+//
+// Two functions upsert an attempt row, with different conflict rules:
+//   - This one records Stripe's answer, succeeded or failed, from a settle
+//     (a webhook, the Reconciler, or the charge's own answer). It never
+//     replaces a recorded success, and replaces any other outcome. On an
+//     existing row it leaves trigger, actor and date as they are.
+//   - recordChargeAttemptTx records Hardcount's own charge request, which
+//     may write 'pending' or 'unknown'. It never replaces a recorded
+//     success, and never replaces a recorded failure with 'pending' or
+//     'unknown'. On a row upsertChargeAttemptTx inserted (trigger
+//     'external') it writes its own trigger, actor and date, since its
+//     caller made the attempt.
 func upsertChargeAttemptTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, piID string, outcome domain.ChargeAttemptOutcome, reason string, amountCents int64, declineCode, paymentMethodID string) error {
 	if piID == "" {
 		return nil
@@ -4024,6 +4043,13 @@ func recordChargeAttemptTx(ctx context.Context, tx *sql.Tx, tenantID string, a d
 	// UPDATE and then upserts this attempt row. Inserting first instead takes
 	// the attempt's unique slot and then waits on the invoice for the foreign
 	// key check, which deadlocks against that settle (#989).
+	//
+	// When StampPendingConfirm calls this, it already holds the row FOR NO KEY
+	// UPDATE, and this upgrades the lock to FOR UPDATE. The upgrade also waits
+	// for every transaction holding the row FOR KEY SHARE, which a foreign key
+	// check on an insert that references the invoice takes too. Such a
+	// transaction must not take a stronger lock on the invoice afterwards, or
+	// it and this one can deadlock.
 	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM invoices WHERE id = $1 FOR UPDATE`, a.InvoiceID); err != nil {
 		return err
 	}
@@ -4051,8 +4077,8 @@ func recordChargeAttemptTx(ctx context.Context, tx *sql.Tx, tenantID string, a d
 			DO UPDATE SET
 				-- A row that recorded success keeps it. A row a sweep closed
 				-- as failed keeps that too against a late "pending" or
-				-- "unknown" note from a charger that stalled past its hold
-				-- (review 4): the note knows less than the close.
+				-- "unknown" note from a charger that stalled past its hold:
+				-- the sweep's 'failed' knows more than that note.
 				outcome = CASE WHEN invoice_charge_attempts.outcome = 'succeeded'
 						OR (invoice_charge_attempts.outcome = 'failed' AND EXCLUDED.outcome IN ('pending', 'unknown'))
 					THEN invoice_charge_attempts.outcome ELSE EXCLUDED.outcome END,

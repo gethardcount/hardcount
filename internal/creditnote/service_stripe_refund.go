@@ -334,8 +334,9 @@ type stripeRefundDecision struct {
 //
 // A top-up is no exception: its note also takes back the credit the refund
 // paid for (recordRefundCreditNoteTx). A refund of the invoice's own payment
-// that fails 3 while it is young asks for redelivery: the payment may be
-// recorded in a moment.
+// that fails condition 3 (the invoice is not paid yet) while the refund is
+// new (snap.Young) asks for redelivery: the payment may be recorded in a
+// moment.
 func decideStripeRefund(inv domain.Invoice, snap domain.StripeRefundSnapshot, firstSeen time.Time, existing []domain.CreditNote, card cardRoom) (stripeRefundDecision, error) {
 	review := func(r domain.StripeRefundReviewReason) (stripeRefundDecision, error) {
 		return stripeRefundDecision{outcome: domain.StripeRefundNeedsReview, reviewReason: r}, nil

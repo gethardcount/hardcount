@@ -26,9 +26,9 @@ type SettlementSource string
 
 const (
 	SourceWebhook        SettlementSource = "webhook"         // inbound payment_intent.* event
-	SourceReconciler     SettlementSource = "reconciler"      // GetPaymentIntent backstop sweep (Phase 2)
-	SourceChargeResponse SettlementSource = "charge_response" // synchronous Confirm:true create response (Phase 3)
-	SourceManual         SettlementSource = "manual"          // operator on-demand "Check provider" (Phase 4)
+	SourceReconciler     SettlementSource = "reconciler"      // the Reconciler's GetPaymentIntent read
+	SourceChargeResponse SettlementSource = "charge_response" // the charge's own confirm reply
+	SourceManual         SettlementSource = "manual"          // not used: the on-demand "Check provider" was never built
 )
 
 // settleBudget bounds one settle, from its transaction to the steps after it:
@@ -54,8 +54,15 @@ const settleBudget = 5 * time.Minute
 // This is the consolidated implementation of what handlePaymentSucceeded did
 // inline (ADR-049 Phase 1); the webhook handler now resolves the invoice and
 // delegates here.
-// capturedCents is the amount Stripe actually captured (0 = unknown/legacy
-// caller): the settle transaction compares it against the amount due it
+//
+// capturedCents is the amount paid, as the caller knows it:
+//   - the webhook passes the PaymentIntent's amount;
+//   - the Reconciler passes what Stripe reports as received;
+//   - the charge's own success passes the amount due it asked for, since
+//     Stripe's confirm reply carries no amount;
+//   - 0 means the caller does not know.
+//
+// The settle transaction compares it against the amount due it
 // books and records payment.amount_mismatch on drift (ADR-068), since silent
 // wrong books would corrupt the refund cap. The amount due of an invoice a
 // card or Checkout pays does not change while it can be paid. The one case
@@ -104,9 +111,9 @@ func (s *Stripe) SettleSucceeded(ctx context.Context, tenantID string, inv domai
 	// Single atomic operation: mark paid, zero amount_due, record PI + paid_at,
 	// AND enqueue invoice.paid + payment.succeeded in the SAME tx (the card path).
 	// transitioned reports whether THIS call did the finalized→paid move.
-	// The line-47 guard is a fast path that catches the SERIAL redelivery
-	// (re-read sees paid); a truly CONCURRENT redelivery of the same charge
-	// slips past it because both readers saw `processing`. The
+	// The already-paid check at the top is a fast path that catches the
+	// serial redelivery (re-read sees paid); a truly concurrent redelivery of
+	// the same charge slips past it because both readers saw `processing`. The
 	// SELECT … FOR UPDATE serializes those two, and exactly one gets
 	// transitioned=true — the once-only gate for both the in-tx events and
 	// receipt, and the post-commit best-effort side-effects below (session
