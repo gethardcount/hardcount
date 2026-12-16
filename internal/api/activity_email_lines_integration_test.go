@@ -12,6 +12,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/email"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/leader"
+	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenantstripe"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
@@ -176,6 +177,85 @@ func TestActivityLines_SkippedEmailSaysWhy(t *testing.T) {
 	sent := flowList(call("GET", "/v1/customers/"+customerID+"/sent-emails", flowReq{}).want(t, 200, "sent emails").body, "data")
 	if got := linkLine(sent); !strings.HasPrefix(got, want) {
 		t.Errorf("Sent emails card: %q, want it to start %q", got, want)
+	}
+}
+
+// TestActivityLines_ReceiptWithNoSMTP: the test queues a receipt as a card
+// payment's settle does on a server with no SMTP_HOST. The dispatcher marks
+// it failed at its first send, and both cards that show it say email sending
+// is not set up. A retried receipt would read "queued" for about 52 hours.
+func TestActivityLines_ReceiptWithNoSMTP(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	t.Setenv("SMTP_HOST", "")
+	srv := NewServer(db, clock.Real(), nil)
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+
+	tenantID := testutil.CreateTestTenant(t, db, "No SMTP Co")
+	key := createAPIKeyWithMode(t, db, tenantID, false)
+	call := func(method, path string, req flowReq) flowResp {
+		t.Helper()
+		req.bearer = key
+		return flowDo(t, ts, method, path, req)
+	}
+	customerID := flowStr(call("POST", "/v1/customers", flowReq{body: map[string]any{
+		"external_id": "no-smtp", "display_name": "No SMTP", "email": "billing@no-smtp.test",
+	}}).want(t, 201, "create customer").body, "id")
+	invoiceID := flowStr(call("POST", "/v1/invoices", flowReq{body: map[string]any{
+		"customer_id": customerID,
+		"line_items":  []map[string]any{{"description": "No SMTP", "quantity": 1, "unit_amount_cents": 4900}},
+	}}).want(t, 201, "create invoice").body, "id")
+	number := flowStr(call("POST", "/v1/invoices/"+invoiceID+"/finalize", flowReq{}).want(t, 200, "finalize").body, "invoice_number")
+
+	// Queue the receipt as a card payment's settle does, on its transaction
+	// (payment/settlement.go).
+	ctx := callerCtx(tenantID, false)
+	tx, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	defer postgres.Rollback(tx)
+	if err := email.NewOutboxSender(srv.EmailOutboxStore).SendPaymentReceiptTx(ctx, tx, tenantID,
+		"billing@no-smtp.test", nil, "No SMTP", number, 4900, "USD", "", nil); err != nil {
+		t.Fatalf("queue the receipt: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+
+	receiptLine := func(rows []map[string]any) map[string]any {
+		t.Helper()
+		for _, l := range linesOf(t, rows) {
+			if l["kind"] == "email.payment_receipt" {
+				return l
+			}
+		}
+		t.Fatal("no receipt line")
+		return nil
+	}
+
+	runCtx, cancel := context.WithCancel(context.Background())
+	d := email.NewDispatcher(srv.EmailOutboxStore, srv.EmailSender, email.DispatcherConfig{Interval: 50 * time.Millisecond}, leader.New(db.Pool, nil))
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); d.Start(runCtx) }()
+	failedOnce := `SELECT count(*) FROM email_outbox WHERE tenant_id = $1 AND email_type = 'payment_receipt' AND status = 'failed' AND attempts = 1`
+	for deadline := time.Now().Add(15 * time.Second); flowCount(t, db, failedOnce, tenantID) == 0 && time.Now().Before(deadline); {
+		time.Sleep(50 * time.Millisecond)
+	}
+	cancel()
+	<-stopped
+	if n := flowCount(t, db, failedOnce, tenantID); n != 1 {
+		t.Fatalf("receipt rows failed at their first send: %d, want 1 (still queued and retried?)", n)
+	}
+
+	const title, problem = "Receipt email couldn't be sent", "Email sending is not set up on this server."
+	for card, l := range map[string]map[string]any{
+		"invoice Activity card": receiptLine(flowList(call("GET", "/v1/invoices/"+invoiceID+"/payment-timeline", flowReq{}).want(t, 200, "invoice timeline").body, "events")),
+		"Sent emails card":      receiptLine(flowList(call("GET", "/v1/customers/"+customerID+"/sent-emails", flowReq{}).want(t, 200, "sent emails").body, "data")),
+	} {
+		if l["title"] != title || l["problem"] != problem {
+			t.Errorf("%s: %q / %q, want %q / %q", card, l["title"], l["problem"], title, problem)
+		}
 	}
 }
 

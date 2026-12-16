@@ -99,9 +99,10 @@ func ClaimLease(batchSize int) time.Duration {
 	return time.Duration(batchSize)*PerRowBudget + claimLeaseMargin
 }
 
-// IsPermanentSendError classifies handler failures that can NEVER succeed
-// on retry: riding the ~52h backoff ramp on these wastes 15 cycles before
-// an operator sees 'failed'. ProcessBatch DLQs these immediately.
+// IsPermanentSendError classifies handler failures that retrying in this
+// process cannot fix: riding the ~52h backoff ramp on these wastes 15
+// cycles before an operator sees 'failed'. ProcessBatch DLQs these
+// immediately.
 func IsPermanentSendError(err error) bool {
 	// Classification statement, not a second guard: an email_type this
 	// binary does not know is RETRYABLE (rolling-deploy skew — a newer
@@ -110,7 +111,11 @@ func IsPermanentSendError(err error) bool {
 	if errors.Is(err, ErrUnknownEmailType) {
 		return false
 	}
-	if errors.Is(err, ErrInvalidRecipient) || errors.Is(err, ErrPayloadDecode) {
+	// A missing SMTP_HOST is permanent too: the sender reads it only at
+	// start-up, so every retry in this process fails the same way. The mark
+	// holds for every replica, so each one needs SMTP_HOST; after a restart
+	// that adds it, the runbook's Fix step 4 sends these emails again.
+	if errors.Is(err, ErrInvalidRecipient) || errors.Is(err, ErrPayloadDecode) || errors.Is(err, ErrSMTPNotConfigured) {
 		return true
 	}
 	permanent, _ := isPermanentSMTPBounce(err)

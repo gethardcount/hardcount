@@ -150,8 +150,8 @@ services:
       # turns 503 (empty = 5s, or 0 with APP_ENV=local). Keep
       # stop_grace_period above it plus 60s.
       SHUTDOWN_DRAIN_DELAY: ${SHUTDOWN_DRAIN_DELAY:-}
-      # Optional — outbound email (SMTP). Hardcount enqueues to email_outbox
-      # regardless; sends DLQ when SMTP_HOST is unset.
+      # Optional — outbound email (SMTP). Without SMTP_HOST no email is
+      # sent: docs/ops/email-setup.md.
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_TLS: ${SMTP_TLS:-starttls}
