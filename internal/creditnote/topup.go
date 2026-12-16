@@ -277,7 +277,7 @@ const disputeLossReason = "Payment reversed in a dispute"
 // already return all of it.
 var errNothingToRecord = errors.New("the payment's credit notes already return all of it")
 
-// TakeBackForLostDisputeTx records, on the dispute recorder's transaction, a
+// TakeBackForLostDisputeTx records, on the caller's transaction, a
 // dispute lost on a top-up's own payment (domain.InvoiceDispute
 // .LossTakesCredit): one issued credit note for what the bank returned, no
 // more than the payment's documents still allow, as money returned out of

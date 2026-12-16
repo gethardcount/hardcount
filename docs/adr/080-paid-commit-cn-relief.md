@@ -298,20 +298,23 @@ the grant without it (`readTopupHoldTx`).
 ## Amendment 2026-12-16: no row lock on the dispute
 
 The dispute recorder and record-loss no longer lock the dispute row
-`FOR UPDATE` before they read it. Every write to `invoice_disputes` locks
-the dispute's own invoice row `FOR NO KEY UPDATE` first, on the same
-transaction, and reads the dispute row after that lock (the rule at
-`invoice.PostgresStore.RecordStripeDispute`). So the row lock only added a
-wait. The lock order of every note on a top-up (2026-11-25 (2)) loses "and
-the dispute recorder the dispute row FOR UPDATE". The recorders and the
-linked create take the invoice row `FOR NO KEY UPDATE` first, then the
-credit-note lock.
+`FOR UPDATE` before they read it. Every value a write to `invoice_disputes`
+compares or sets comes from a read made after the dispute's invoice row is
+locked `FOR NO KEY UPDATE`, on the same transaction (the rule at
+`invoice.PostgresStore.RecordStripeDispute`). The lookup before the lock
+only finds the invoice. Only holders of the invoice row ever locked the
+dispute row, so that lock could not wait and prevented nothing. The lock
+order of every note on a top-up (2026-11-25 (2)) loses "and the dispute
+recorder the dispute row FOR UPDATE". The recorders and the linked create
+take the invoice row `FOR NO KEY UPDATE` first, then the credit-note lock.
 
 The dispute row is still locked where it is written: by the recorder's
 insert or update, before the credit-note lock, and by the naming of a lost
 dispute's note, last. Only a holder of the invoice row writes the dispute
 row, so these locks add no wait.
 
-The naming keeps its `credit_note_id IS NULL` condition. Without it a second
-note would overwrite the only link between a loss and its note, and the
-first would stop counting as returned by the bank.
+The naming keeps its `credit_note_id IS NULL` condition. A second note for
+one loss needs a writer that skips the invoice lock. If one ever did, the
+condition makes its naming fail. Without it the second note would overwrite
+the only link between the loss and its note, and the first note would stop
+counting as returned by the bank.

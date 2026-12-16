@@ -17,21 +17,23 @@ import (
 )
 
 // Every writer of a dispute's row waits for the dispute's invoice row, and
-// reads the dispute row after that lock (the rule at
+// reads every value it compares or sets after that lock (the rule at
 // invoice.PostgresStore.RecordStripeDispute). The test holds the invoice row
-// FOR NO KEY UPDATE on a transaction of its own, and starts one writer. The
+// FOR SHARE on a transaction of its own, and starts one writer. The
 // writer must be found waiting for that transaction, holding no write lock on
 // any table and no row lock on invoice_disputes. The test's transaction then
 // changes the dispute row and commits. The writer must act on the changed
 // row: a writer that read the row before the lock acts on the old one.
 //
-// The test holds FOR NO KEY UPDATE, not FOR UPDATE: the writers' later locks
-// on the invoice are FOR KEY SHARE, which it lets through, so a writer waits
-// only at its own invoice lock.
+// The test holds FOR SHARE, the weakest lock that FOR NO KEY UPDATE must wait
+// for. A writer weakened to FOR SHARE does not wait for it, so it fails here;
+// two such writers of one dispute would run together. The writers' later
+// locks on the invoice are FOR KEY SHARE, which FOR SHARE lets through, so a
+// writer waits only at its own invoice lock.
 //
 // Mutation-verify: in RecordStripeDispute or RecordDisputeLoss, delete the
-// invoice lock's FOR NO KEY UPDATE, or move the dispute row's read above the
-// lock → that writer's cases fail.
+// invoice lock's FOR NO KEY UPDATE, weaken it to FOR SHARE, or move the
+// dispute row's read above the lock → that writer's cases fail.
 func TestDisputeWriters_WaitForTheInvoiceRowFirst(t *testing.T) {
 	r := newLockRig(t)
 	store := invoice.NewPostgresStore(r.h.db)
@@ -163,8 +165,8 @@ type disputeWrite struct {
 	check func(t *testing.T, err error)
 }
 
-// holdInvoiceRow locks the invoice row FOR NO KEY UPDATE on a tenant
-// transaction and returns it with its backend's process id.
+// holdInvoiceRow locks the invoice row FOR SHARE on a tenant transaction and
+// returns it with its backend's process id.
 func (r *lockRig) holdInvoiceRow(t *testing.T, invoiceID string) (*sql.Tx, int) {
 	t.Helper()
 	tx, err := r.h.db.BeginTx(r.ctx, postgres.TxTenant, r.h.tenantID)
@@ -174,7 +176,7 @@ func (r *lockRig) holdInvoiceRow(t *testing.T, invoiceID string) (*sql.Tx, int) 
 	t.Cleanup(func() { postgres.Rollback(tx) })
 	var pid int
 	if err := tx.QueryRowContext(r.ctx,
-		`SELECT pg_backend_pid() FROM invoices WHERE id = $1 FOR NO KEY UPDATE`, invoiceID).Scan(&pid); err != nil {
+		`SELECT pg_backend_pid() FROM invoices WHERE id = $1 FOR SHARE`, invoiceID).Scan(&pid); err != nil {
 		t.Fatalf("hold the invoice row: %v", err)
 	}
 	return tx, pid
