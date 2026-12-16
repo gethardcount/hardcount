@@ -115,7 +115,7 @@ func TestRefundLookups_ATieOnCreatedAtSortsByID(t *testing.T) {
 			SubtotalCents: 5000, TotalCents: 5000, RefundAmountCents: 5000, Currency: "USD",
 			RefundStatus: domain.RefundNone,
 		})
-		if err := r.store.UpdateRefundStatus(r.ctx, r.tenantID, cn.ID, domain.RefundPending, refundID); err != nil {
+		if err := r.store.UpdateRefundStatusAudited(r.ctx, r.tenantID, cn.ID, creditnote.RefundStatusWrite{Status: domain.RefundPending, StripeRefundID: refundID}, nil); err != nil {
 			t.Fatalf("stamp the refund id: %v", err)
 		}
 		got, err := r.store.Get(r.ctx, r.tenantID, cn.ID)

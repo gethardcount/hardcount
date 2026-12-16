@@ -202,12 +202,13 @@ func TestChargeAttemptFacts_RecordedAtChokepoint(t *testing.T) {
 }
 
 // TestChargeHold_ReleasedOnDefinitiveOutcomes: the charge frees the
-// invoice's charge hold when Stripe answers the confirm (a decline, or an
-// inline settle): the call is over, and keeping the hold would only block the
-// next charge, such as the operator's Collect payment. An unclear confirm or a
-// processing payment keeps the hold: the charge may still be taking money at
-// Stripe, and until the hold ends the unknown sweep leaves its PaymentIntent
-// alone and a void or an offline payment is refused.
+// invoice's charge hold when Stripe declines the confirm: the call is over,
+// and keeping the hold would only block the next charge, such as the
+// operator's Collect payment. An inline settle needs no release: its paid
+// write frees the hold (TestSettle_FreesTheChargeHoldOfTheAttemptItEnds). An
+// unclear confirm or a processing payment keeps the hold: the charge may
+// still be taking money at Stripe, and until the hold ends the unknown sweep
+// leaves its PaymentIntent alone and a void or an offline payment is refused.
 func TestChargeHold_ReleasedOnDefinitiveOutcomes(t *testing.T) {
 	charge := func(client *mockStripeClient) *mockInvoiceUpdater {
 		t.Helper()
@@ -226,10 +227,10 @@ func TestChargeHold_ReleasedOnDefinitiveOutcomes(t *testing.T) {
 		t.Fatalf("definite decline: %d hold releases, want 1", len(inv.holdReleases))
 	}
 
-	// Inline settle success → released.
+	// Inline settle success → no separate release.
 	inv = charge(&mockStripeClient{piID: "pi_ok", chargeStatus: "succeeded"})
-	if len(inv.holdReleases) != 1 {
-		t.Fatalf("inline settle: %d hold releases, want 1", len(inv.holdReleases))
+	if len(inv.holdReleases) != 0 {
+		t.Fatalf("inline settle: %d hold releases, want 0 (the paid write frees the hold)", len(inv.holdReleases))
 	}
 
 	// Unclear confirm → the hold stays, for the unknown sweep.

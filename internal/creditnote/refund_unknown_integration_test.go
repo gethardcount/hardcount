@@ -120,7 +120,7 @@ func TestRefundUnknown_RealStore(t *testing.T) {
 			Currency: "USD", RefundStatus: domain.RefundNone,
 		})
 		if status != domain.RefundNone {
-			if err := store.UpdateRefundStatus(ctx, tenantID, cn.ID, status, refundID); err != nil {
+			if err := store.UpdateRefundStatusAudited(ctx, tenantID, cn.ID, creditnote.RefundStatusWrite{Status: status, StripeRefundID: refundID}, nil); err != nil {
 				t.Fatalf("stamp refund leg: %v", err)
 			}
 		}

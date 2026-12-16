@@ -1,11 +1,11 @@
 # ADR-068: Checkout session dedup — claim-first ledger, choke-point closes, loud anomaly settlement
 
 **Date:** 2026-07-02
-**Status:** Accepted (shipped in P2b-a; two build-time adversarial panels — 3 lenses each — amended the plan's sketch, see plan §4.2; amended by [ADR-100](100-currency-coherence-guard-ring.md) on 2026-07-26, on 2026-10-11, on 2026-11-09, on 2026-11-12 and on 2026-12-07: no credit note expires the page, see the [amendment](#amendment-2026-12-07-no-credit-note-expires-the-page))
+**Status:** Accepted (shipped in P2b-a; two build-time adversarial panels — 3 lenses each — amended the plan's sketch, see plan §4.2; amended by [ADR-100](100-currency-coherence-guard-ring.md) on 2026-07-26, on 2026-10-11, on 2026-11-09, on 2026-11-12, on 2026-12-07: no credit note expires the page, see the [amendment](#amendment-2026-12-07-no-credit-note-expires-the-page), and on 2026-12-16: credit no longer supersedes a claim, see the [amendment](#amendment-2026-12-16-credit-no-longer-supersedes-a-claim))
 
 ## Summary
 
-Hardcount records a hosted Stripe Checkout session (the customer's payment page) in `checkout_sessions` before creating it, so an invoice has at most one open session. The Stripe call uses an idempotency key from that record and a 1-hour expiry, and paying, voiding or reducing the amount due closes the record in the same transaction. A second charge on a paid invoice, a captured amount that differs from the amount due, or a payment on a voided invoice raises a critical alert; the operator does any refund. Amended 2026-10-11: a hosted session and a Hardcount charge (auto-charge, dunning retry or Collect) now exclude each other, and a reconciler sweep records how each session ended. Status: active, amended 2026-10-11 and 2026-11-09 (each alert's record and its webhook event are saved together, once per charge); [ADR-100](100-currency-coherence-guard-ring.md) added a currency-mismatch alert at settle.
+Hardcount records a hosted Stripe Checkout session (the customer's payment page) in `checkout_sessions` before creating it, so an invoice has at most one open session. The Stripe call uses an idempotency key from that record and a 1-hour expiry, and paying or voiding closes the record in the same transaction. A second charge on a paid invoice, a captured amount that differs from the amount due, or a payment on a voided invoice raises a critical alert; the operator does any refund. Amended 2026-10-11: a hosted session and a Hardcount charge (auto-charge, dunning retry or Collect) now exclude each other, and a reconciler sweep records how each session ended. Status: active, amended 2026-10-11 and 2026-11-09 (each alert's record and its webhook event are saved together, once per charge); [ADR-100](100-currency-coherence-guard-ring.md) added a currency-mismatch alert at settle.
 
 ## Context
 
@@ -225,3 +225,24 @@ Migration 00281 ends the credit note that lowered an open invoice, so a
 credit note no longer expires its open Checkout session. An offline payment
 and a void still do. The notes that remain are on paid invoices, which have
 no open session.
+
+## Amendment 2026-12-16: credit no longer supersedes a claim
+
+`credit.ApplyToInvoiceAtomic` no longer marks an open claim `superseded`.
+Credit is applied only under a charge claim (`ClaimAutoCollect` or
+`ClaimManualCollect`), and both refuse while `domain.HostedCheckoutLiveSQL`
+holds. So a claim still `open` when credit is applied has lapsed: an
+unfilled claim more than 65 minutes old, or a session more than 24 hours
+past its expiry. A lapsed row blocks no charge and can take no payment,
+whether it reads `open` or `superseded`. Credit also pays only a usage
+invoice (ADR-088's 2026-12-09 amendment), where the page offers no Pay, so
+only a page opened before v0.13.0 could leave such a row. The removed write
+never called Stripe either.
+
+The Pay path is now the only writer of `superseded`. It supersedes a stale
+claim before it opens a new page, and expires a recorded claim's session at
+Stripe first. It supersedes a pending claim without calling Stripe, so a
+create still in flight can record a live session on the superseded row. A
+Pay press with no open claim expires any such session before it opens a new
+page. `TestChokePointCloses` lost its credit subtest and covers the two
+closes left: the settle and the void.

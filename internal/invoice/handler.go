@@ -1049,12 +1049,8 @@ func (h *Handler) auditNoChargeCollect(ctx context.Context, tenantID string, set
 }
 
 // stripeKeyStored reports whether a Stripe key is stored for ctx's mode, as the
-// collect sweep reads it: a key Stripe refused still counts. With no checker
-// wired, it says yes, so the answer is the card's.
+// collect sweep reads it: a key Stripe refused still counts.
 func (h *Handler) stripeKeyStored(ctx context.Context, tenantID string) (bool, error) {
-	if h.svc.stripeChecker == nil {
-		return true, nil
-	}
 	live, err := postgres.Livemode(ctx)
 	if err != nil {
 		return false, err

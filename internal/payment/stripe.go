@@ -302,15 +302,15 @@ type InvoiceUpdater interface {
 	// write degrades display, never money.
 	RecordChargeAttempt(ctx context.Context, tenantID string, a domain.InvoiceChargeAttempt) error
 	// ReleaseChargeHold frees the charge hold the caller's claim took,
-	// comparing its token (ADR-127). The chokepoint calls it on DEFINITIVE
-	// outcomes (Stripe answered: declined, or settled) — the round-trip is
-	// complete, so no charge is in flight and holding it adds no protection
-	// — and when the charge can have taken no money: its re-check refused,
+	// comparing its token (ADR-127). The chokepoint calls it on a decline —
+	// Stripe answered, so no charge is in flight and holding it adds no
+	// protection — and when the charge can have taken no money: its re-check refused,
 	// the breaker was open, the credentials could not be read, or the create
 	// got a 429 or a refused key. An unclear outcome of the confirm (unknown
 	// / timeout / still-processing / 429) never releases: the confirm may be
 	// running at Stripe, and the unknown sweep leaves the invoice alone until
-	// the hold has ended.
+	// the hold has ended. A settle needs no call: its paid write clears the
+	// hold.
 	ReleaseChargeHold(ctx context.Context, tenantID, id string, hold domain.ChargeHold) error
 	// EndUnstampedAttempt ends an attempt that put no PaymentIntent on the
 	// invoice. While the hold is the caller's and the counter is the one it
@@ -814,15 +814,13 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 	recordPaymentCharge("succeeded")
 
 	// If already succeeded (the common off-session case), settle through the
-	// settlement primitive NOW, without waiting for the webhook. If this write
-	// fails the invoice stays unknown on the PaymentIntent, and its webhook or
-	// the unknown sweep settles it.
+	// settlement primitive NOW, without waiting for the webhook. The paid
+	// write frees the charge hold. If this write fails the invoice stays
+	// unknown on the PaymentIntent, and its webhook or the unknown sweep
+	// settles it.
 	if result.Status == "succeeded" {
 		if serr := s.SettleSucceeded(ctx, tenantID, stamped, result.ID, inv.AmountDueCents, SourceChargeResponse); serr != nil {
 			return domain.Invoice{}, &ChargedNotSavedError{PaymentIntentID: result.ID, Cause: serr}
-		}
-		if rerr := s.invoices.ReleaseChargeHold(ctx, tenantID, inv.ID, hold); rerr != nil {
-			slog.Warn("release charge hold after inline settle failed — the hold ends on its own within 5 minutes", "invoice_id", inv.ID, "error", rerr)
 		}
 		settled, gerr := s.invoices.Get(ctx, tenantID, inv.ID)
 		if gerr != nil {

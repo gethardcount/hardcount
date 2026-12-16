@@ -702,20 +702,30 @@ func (s *Service) linkUnderLockTx(ctx context.Context, tx *sql.Tx, invoiceID str
 	if err != nil || !found {
 		return nil, err
 	}
+	if err := linkableRow(row, invoiceID); err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// linkableRow refuses a refund row that a credit note on invoiceID cannot
+// record. It allows only a row recorded against invoiceID whose outcome is
+// StripeRefundNeedsReview or StripeRefundDismissed.
+func linkableRow(row domain.InvoiceStripeRefund, invoiceID string) error {
 	if row.InvoiceID != invoiceID {
-		return nil, errs.Invalid("stripe_refund_id", "this refund was recorded against another invoice")
+		return errs.Invalid("stripe_refund_id", "this refund was recorded against another invoice")
 	}
 	switch row.Outcome {
 	case domain.StripeRefundNeedsReview, domain.StripeRefundDismissed:
-		return &row, nil
+		return nil
 	case domain.StripeRefundAwaiting:
-		return nil, errs.InvalidState("this refund is still in flight at Stripe; Hardcount records it once it succeeds")
+		return errs.InvalidState("this refund is still in flight at Stripe; Hardcount records it once it succeeds")
 	case domain.StripeRefundOtherPayment:
-		return nil, errs.Invalid("stripe_refund_id", "this refund is of a payment that did not pay this invoice")
+		return errs.Invalid("stripe_refund_id", "this refund is of a payment that did not pay this invoice")
 	case domain.StripeRefundNotRefunded:
-		return nil, errs.Invalid("stripe_refund_id", "this refund moved no money")
+		return errs.Invalid("stripe_refund_id", "this refund moved no money")
 	default:
-		return nil, errs.InvalidState("this refund is already recorded as a credit note")
+		return errs.InvalidState("this refund is already recorded as a credit note")
 	}
 }
 
@@ -900,7 +910,7 @@ func (s *Service) AttachStripeRefund(ctx context.Context, tenantID, creditNoteID
 		return domain.CreditNote{}, err
 	}
 	if rowFound {
-		if _, err := s.linkUnderLockTx(ctx, tx, cn.InvoiceID, &linkedStripeRefund{facts: facts}, nil); err != nil {
+		if err := linkableRow(row, cn.InvoiceID); err != nil {
 			return domain.CreditNote{}, err
 		}
 	}

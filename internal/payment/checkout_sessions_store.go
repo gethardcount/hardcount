@@ -264,9 +264,10 @@ func (s *CheckoutSessionStore) FillSession(ctx context.Context, tenantID, claimI
 	return status, tx.Commit()
 }
 
-// Supersede CAS-flips an open claim to superseded (amount drift or
-// time-expiry). Exactly one concurrent caller wins (rowcount=1) and
-// proceeds to remint; losers re-read and follow the loser protocol.
+// Supersede flips an open claim to superseded with a compare-and-set, and
+// reports whether this call flipped it. The Pay path supersedes a stale
+// claim (expired, its amount changed, or pending too long to re-drive) and
+// then claims fresh; the one-open-claim index lets one new claim win.
 func (s *CheckoutSessionStore) Supersede(ctx context.Context, tenantID, claimID string) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {

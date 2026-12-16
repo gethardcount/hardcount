@@ -83,7 +83,7 @@ export function errorSentence(err: unknown): string {
     case 'rate':
       return 'Too many requests. Wait a moment, then try again.'
     case 'server':
-      // A 5xx with its own code ("stripe_unavailable", "provider_error")
+      // A 5xx with its own code ("collect_unavailable", "provider_error")
       // carries a sentence worth reading; the bare internal error does not.
       if (!api || api.code === 'internal_error' || !api.code || !api.message) {
         return 'Something went wrong on the server. Try again; if it keeps happening, copy the error ID for support.'

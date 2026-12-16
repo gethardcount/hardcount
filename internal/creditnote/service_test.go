@@ -244,10 +244,6 @@ func (m *memStore) transition(ctx context.Context, tenantID, id string, from, to
 	return true, nil
 }
 
-func (m *memStore) UpdateRefundStatus(ctx context.Context, tenantID, id string, status domain.RefundStatus, stripeRefundID string) error {
-	return m.UpdateRefundStatusAudited(ctx, tenantID, id, RefundStatusWrite{Status: status, StripeRefundID: stripeRefundID}, nil)
-}
-
 // UpdateRefundStatusAudited mirrors the REAL store's attempt-scoped write
 // rules — identity and counter CAS, the answer's counter move, same-value
 // no-op, same-identity regression guard with the ProviderRead bypass — not

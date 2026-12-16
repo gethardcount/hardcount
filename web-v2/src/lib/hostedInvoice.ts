@@ -153,7 +153,6 @@ export function payErrorCopy(code: string | undefined, seller: string, status = 
   }
   switch (code) {
     case 'online_payment_unavailable':
-    case 'stripe_unavailable':
       return `Online payment isn't available for this ${it}. Contact ${who} to pay another way.`
     case 'not_payable':
       return `This ${it} can no longer be paid online. Refresh the page to see its current status.`

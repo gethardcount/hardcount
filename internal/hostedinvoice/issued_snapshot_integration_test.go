@@ -81,7 +81,8 @@ func TestHostedView_IssuedInvoiceKeepsIssueTimeParties(t *testing.T) {
 	setParties("After AG", "Neue Strasse 9", "AT", "Seller After Inc", "2 New Avenue", "#222222")
 
 	// Production wires the invoice service here (router.go).
-	h := New(Deps{Invoices: invoice.NewService(invoices, nil, settings), Customers: customers, Settings: settings, CreditNotes: fakeCreditNotes{}, TopupGrants: fixedGrant{}})
+	h := New(Deps{Invoices: invoice.NewService(invoices, nil, settings), Customers: customers, Settings: settings, CreditNotes: fakeCreditNotes{}, TopupGrants: fixedGrant{},
+		Stripe: &fakeCheckout{}, StripeReady: &fakeReady{ready: true}})
 	w := httptest.NewRecorder()
 	mountRouter(h).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/"+inv.PublicToken, nil))
 	if w.Code != http.StatusOK {

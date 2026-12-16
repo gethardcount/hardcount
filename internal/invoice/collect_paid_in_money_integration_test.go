@@ -50,6 +50,7 @@ func TestCollect_AnInvoiceYouMakeIsPaidInMoney(t *testing.T) {
 				t.Fatalf("grant credit: %v", err)
 			}
 			svc := invoice.NewService(r.store, nil, tenant.NewSettingsStore(db))
+			svc.SetStripeChecker(stripeConnected{})
 			svc.SetCreditApplier(credits)
 			charger := &chargedCents{}
 			h := invoice.NewHandler(svc, nil, nil, invoice.HandlerDeps{Charger: charger, PaymentSetups: tc.setups})

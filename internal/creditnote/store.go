@@ -75,12 +75,13 @@ type Store interface {
 	// writes. reverseTax false issues the note without marking it as owing a
 	// tax reversal: a lost dispute's note, which reverses no tax.
 	TransitionStatusTx(ctx context.Context, tx *sql.Tx, tenantID, id string, from, to domain.CreditNoteStatus, reverseTax bool) (bool, error)
-	UpdateRefundStatus(ctx context.Context, tenantID, id string, status domain.RefundStatus, stripeRefundID string) error
-	// UpdateRefundStatusAudited is UpdateRefundStatus with the ADR-090 in-tx
-	// emission for the operator refund RETRY: `prior` is read under the row
-	// lock in the write's own tx, and emit fires ONLY when the persisted refund
-	// state actually moves — an idempotent retry that gets the same 'pending'
-	// back from Stripe records nothing.
+	// UpdateRefundStatusAudited writes a credit note's refund status by the
+	// rules on RefundStatusWrite. A non-nil emit runs in the same
+	// transaction, also when the rules leave the row as it was, and gets:
+	//   - the row after the write;
+	//   - the refund status before it, read under the row lock;
+	//   - whether the row changed.
+	// The caller decides what to audit (ADR-090).
 	UpdateRefundStatusAudited(ctx context.Context, tenantID, id string, w RefundStatusWrite, emit func(tx *sql.Tx, updated domain.CreditNote, prior domain.RefundStatus, changed bool) error) error
 	// ApplyRefundWebhookStatus monotonically applies an async refund-webhook
 	// status to the credit note carrying stripeRefundID: terminal

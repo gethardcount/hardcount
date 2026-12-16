@@ -2536,11 +2536,11 @@ func (s *PostgresStore) ChargeClaimStateOf(ctx context.Context, tenantID, id str
 // Owners call it on paths that can have taken no money (credit-apply
 // failure, no payment method, a settle that needed no charge, the charge's
 // re-check refusing, the breaker open, unreadable credentials, a 429 or a
-// refused key on the create), and after a definite outcome (a decline, a
-// settled success). An unclear outcome of the confirm (timeout,
-// unknown, 429) never releases: the confirm may be running at Stripe, and the
-// unknown sweep leaves the invoice alone until the hold has ended. No
-// updated_at write (see ClaimAutoCollect).
+// refused key on the create), and after a decline. A settled charge needs no
+// call: its paid write (markPaidLockedTx) clears the hold. An unclear outcome
+// of the confirm (timeout, unknown, 429) never releases: the confirm may be
+// running at Stripe, and the unknown sweep leaves the invoice alone until the
+// hold has ended. No updated_at write (see ClaimAutoCollect).
 //
 // It runs to completion even when the caller's context has ended: Collect
 // releases on the request's context (an operator closing the tab) and the

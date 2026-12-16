@@ -28,7 +28,6 @@ const (
 	SourceWebhook        SettlementSource = "webhook"         // inbound payment_intent.* event
 	SourceReconciler     SettlementSource = "reconciler"      // the Reconciler's GetPaymentIntent read
 	SourceChargeResponse SettlementSource = "charge_response" // the charge's own confirm reply
-	SourceManual         SettlementSource = "manual"          // not used: the on-demand "Check provider" was never built
 )
 
 // settleBudget bounds one settle, from its transaction to the steps after it:
