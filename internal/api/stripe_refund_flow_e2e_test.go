@@ -39,7 +39,8 @@ type refundFlow struct {
 	customerID string
 
 	mu sync.Mutex
-	// stripeRefunds are the refunds the stub's GET /v1/refunds/{id} returns.
+	// stripeRefunds are the refunds the stub's GET /v1/refunds/{id} returns:
+	// those a test sets, and those the stub made.
 	stripeRefunds map[string]string
 	// madeRefunds counts the refunds Hardcount asked the stub to make.
 	madeRefunds int
@@ -125,8 +126,13 @@ func (f *refundFlow) answer(call string, form url.Values) (int, string, bool) {
 			status = "succeeded"
 		}
 		amount, _ := strconv.ParseInt(form.Get("amount"), 10, 64)
-		return 200, refundJSON(id, form.Get("payment_intent"), amount, status,
-			map[string]string{"hardcount_cn_id": form.Get("metadata[hardcount_cn_id]")}), true
+		body := refundJSON(id, form.Get("payment_intent"), amount, status,
+			map[string]string{"hardcount_cn_id": form.Get("metadata[hardcount_cn_id]")})
+		// As at Stripe, the refund made can be read back.
+		f.mu.Lock()
+		f.stripeRefunds[id] = body
+		f.mu.Unlock()
+		return 200, body, true
 	case call == "GET /v1/refunds":
 		// Retry refund looks for an earlier attempt of the note's refund.
 		return 200, `{"object":"list","data":[],"has_more":false,"url":"/v1/refunds"}`, true

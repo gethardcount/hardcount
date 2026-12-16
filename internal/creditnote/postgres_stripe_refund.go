@@ -234,12 +234,13 @@ func (s *PostgresStore) CardRefundsTx(ctx context.Context, tx *sql.Tx, invoiceID
 // ReturnRefundAnotherWayTx moves an issued note's failed card refund to
 // out_of_band on tx, as a CAS on the refund amount the caller read: false when
 // the note moved since. The refund id stays on the note, as the record of the
-// refund that failed.
+// refund that failed. It moves refund_attempt_seq, so a Retry refund that read
+// the note before the mark cannot then record a refund on it.
 func (s *PostgresStore) ReturnRefundAnotherWayTx(ctx context.Context, tx *sql.Tx, creditNoteID string, refundCents int64) (bool, error) {
 	res, err := tx.ExecContext(ctx, `
 		UPDATE credit_notes SET out_of_band_amount_cents = out_of_band_amount_cents + refund_amount_cents,
 			refund_amount_cents = 0, refund_status = 'none', refund_unknown_key = NULL,
-			returned_another_way_at = $3, updated_at = $3
+			refund_attempt_seq = refund_attempt_seq + 1, returned_another_way_at = $3, updated_at = $3
 		WHERE id = $1 AND status = 'issued' AND refund_status = 'failed' AND refund_amount_cents = $2 AND refund_amount_cents > 0`,
 		creditNoteID, refundCents, clock.Now(ctx))
 	if err != nil {
@@ -252,20 +253,32 @@ func (s *PostgresStore) ReturnRefundAnotherWayTx(ctx context.Context, tx *sql.Tx
 	return n == 1, nil
 }
 
-// ClaimFailedRefundForRetry moves an issued note's failed card refund to
-// pending, as a CAS: false when the refund is no longer failed. Retry refund
-// claims its attempt this way before it calls Stripe, so "returned another
-// way", whose CAS needs the refund failed, loses while a retry runs.
-func (s *PostgresStore) ClaimFailedRefundForRetry(ctx context.Context, tenantID, creditNoteID string) (bool, error) {
+// ClaimRefundForRetry moves an issued note's card refund to unknown and
+// stores key as refund_unknown_key, in its own transaction. Retry refund
+// calls it just before it asks Stripe for the refund. It reports false, and
+// writes nothing, unless all of these still hold:
+//   - the note is issued and has a card refund to send;
+//   - refund_status is status: a webhook, a mark or an Attach since the
+//     read makes the claim lose;
+//   - stripe_refund_id is refundID: a refund recorded since the read makes
+//     it lose;
+//   - refund_attempt_seq is seq: a press that read the note before another
+//     press's answer was recorded loses, so it sends no key past that
+//     answer.
+//
+// The refund id and the counter stay as they are: only the write of
+// Stripe's answer moves the counter.
+func (s *PostgresStore) ClaimRefundForRetry(ctx context.Context, tenantID, creditNoteID, refundID string, status domain.RefundStatus, seq int64, key string) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return false, err
 	}
 	defer postgres.Rollback(tx)
 	res, err := tx.ExecContext(ctx, `
-		UPDATE credit_notes SET refund_status = 'pending', updated_at = $2
-		WHERE id = $1 AND status = 'issued' AND refund_status = 'failed' AND refund_amount_cents > 0`,
-		creditNoteID, clock.Now(ctx))
+		UPDATE credit_notes SET refund_status = 'unknown', refund_unknown_key = $6, updated_at = $2
+		WHERE id = $1 AND status = 'issued' AND refund_status = $5 AND refund_amount_cents > 0
+			AND COALESCE(stripe_refund_id, '') = $3 AND refund_attempt_seq = $4`,
+		creditNoteID, clock.Now(ctx), refundID, seq, status, key)
 	if err != nil {
 		return false, fmt.Errorf("claim the refund retry of credit note %s: %w", creditNoteID, err)
 	}

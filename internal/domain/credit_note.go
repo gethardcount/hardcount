@@ -76,6 +76,13 @@ type CreditNote struct {
 	// RefundUnknown, and Retry refund resends that request with it. It is
 	// internal and never sent to API callers.
 	RefundUnknownKey string `json:"-"`
+	// RefundAttemptSeq seeds Retry refund's idempotency key
+	// (hardcount_cn_<id>_r<seq>). The write that records Stripe's answer to
+	// a refund request moves it, and so does marking the refund returned
+	// another way. Retry refund's writes and the issue-time
+	// request's write are skipped when it moved since their read. It is
+	// internal and never sent to API callers.
+	RefundAttemptSeq int64 `json:"-"`
 	// BillToSnapshot and SupplierSnapshot are the buyer and seller details
 	// this credit note was issued with (ADR-109). They are taken from the
 	// live customer and company rows in the transaction that issued it. They

@@ -3,10 +3,12 @@ package creditnote_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/creditnote"
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
@@ -30,6 +32,10 @@ import (
 //     came from a FRESH provider read, which (unlike a webhook delivery)
 //     cannot be stale and may correct a locally-misstamped `failed`.
 //   - The refusals still EMIT (changed=false): the action is the fact.
+//   - COUNTER CAS: a write that records Stripe's answer moves
+//     refund_attempt_seq, and a write or a retry's claim from a snapshot
+//     with an older counter is refused, so a stale press never lands over a
+//     newer answer and Retry refund's next key is new.
 func TestUpdateRefundStatusAudited_AttemptScopedWrites(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -131,6 +137,106 @@ func TestUpdateRefundStatusAudited_AttemptScopedWrites(t *testing.T) {
 		}
 		if !changed {
 			t.Fatal("identity swap must report changed=true")
+		}
+	})
+
+	t.Run("counter: an answer moves it, and a write or claim that read an older one is refused", func(t *testing.T) {
+		cn := seedRefundableCN(t, db, tenantID, "seq1", "re_seq_1", domain.RefundFailed)
+		read := func(t *testing.T) domain.CreditNote {
+			t.Helper()
+			n, err := store.Get(ctx, tenantID, cn.ID)
+			if err != nil {
+				t.Fatalf("get: %v", err)
+			}
+			return n
+		}
+		claim := func(refundID string, status domain.RefundStatus, seq int64) bool {
+			t.Helper()
+			ok, err := store.ClaimRefundForRetry(ctx, tenantID, cn.ID, refundID, status, seq, "key_claim")
+			if err != nil {
+				t.Fatalf("claim: %v", err)
+			}
+			return ok
+		}
+		write := func(status domain.RefundStatus, seq int64, answer bool) {
+			t.Helper()
+			if err := store.UpdateRefundStatusAudited(ctx, tenantID, cn.ID, creditnote.RefundStatusWrite{
+				Status: status, ExpectedPriorRefundID: "re_seq_1", ExpectedSeq: seq, Answer: answer, ProviderRead: true,
+			}, nil); err != nil {
+				t.Fatalf("UpdateRefundStatusAudited: %v", err)
+			}
+		}
+		if !claim("re_seq_1", domain.RefundFailed, 0) {
+			t.Fatal("claim at the status and counter read lost")
+		}
+		if got := read(t); got.RefundStatus != domain.RefundUnknown || got.RefundUnknownKey != "key_claim" || got.StripeRefundID != "re_seq_1" || got.RefundAttemptSeq != 0 {
+			t.Fatalf("claimed note = (%q, key %q, refund %q, counter %d), want (unknown, key_claim, re_seq_1, 0)", got.RefundStatus, got.RefundUnknownKey, got.StripeRefundID, got.RefundAttemptSeq)
+		}
+		// No refund webhook moves a claimed note: a late event for its old
+		// refund leaves the claim as it is.
+		for _, status := range []domain.RefundStatus{domain.RefundFailed, domain.RefundSucceeded} {
+			if err := store.ApplyRefundWebhookStatusAudited(ctx, tenantID, "re_seq_1", status, nil); err != nil {
+				t.Fatalf("webhook %s: %v", status, err)
+			}
+		}
+		if got := read(t); got.RefundStatus != domain.RefundUnknown || got.RefundUnknownKey != "key_claim" {
+			t.Fatalf("after late webhooks: (%q, key %q), want the claim's (unknown, key_claim)", got.RefundStatus, got.RefundUnknownKey)
+		}
+		write(domain.RefundFailed, 0, true) // Stripe refused the request
+		write(domain.RefundSucceeded, 0, false)
+		got, _ := store.Get(ctx, tenantID, cn.ID)
+		if got.RefundStatus != domain.RefundFailed || got.RefundAttemptSeq != 1 {
+			t.Fatalf("after the refusal and a stale write: (%q, counter %d), want (failed, 1)", got.RefundStatus, got.RefundAttemptSeq)
+		}
+		if claim("re_seq_1", domain.RefundFailed, 0) || claim("re_other", domain.RefundFailed, 1) || claim("re_seq_1", domain.RefundPending, 1) {
+			t.Fatal("a claim that read an older counter, another refund or another status won")
+		}
+		if !claim("re_seq_1", domain.RefundFailed, 1) {
+			t.Fatal("claim at the current counter lost")
+		}
+		// An answer moves the counter even when its status is the row's.
+		write(domain.RefundFailed, 1, true)
+		write(domain.RefundFailed, 2, true)
+		if n := read(t).RefundAttemptSeq; n != 3 {
+			t.Fatalf("counter after a same-status answer = %d, want 3", n)
+		}
+
+		// Marking the refund returned another way moves it too, so a retry
+		// that read the note before the mark records nothing on it.
+		tx, err := store.BeginTx(ctx, tenantID)
+		if err != nil {
+			t.Fatalf("begin: %v", err)
+		}
+		if ok, err := store.ReturnRefundAnotherWayTx(ctx, tx, cn.ID, read(t).RefundAmountCents); err != nil || !ok {
+			t.Fatalf("mark returned another way: %v, %v", ok, err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatalf("commit: %v", err)
+		}
+		write(domain.RefundSucceeded, 3, true)
+		if after := read(t); after.RefundStatus != domain.RefundNone || after.RefundAttemptSeq != 4 {
+			t.Fatalf("after the mark and a retry's write from before it: (%q, counter %d), want (none, 4)", after.RefundStatus, after.RefundAttemptSeq)
+		}
+
+		// A write that read another status is refused, though its refund id
+		// and counter match.
+		if err := store.UpdateRefundStatusAudited(ctx, tenantID, cn.ID, creditnote.RefundStatusWrite{
+			Status: domain.RefundPending, ExpectedPriorRefundID: "re_seq_1", ExpectedSeq: 4, ExpectedStatus: domain.RefundFailed, ProviderRead: true,
+		}, nil); err != nil {
+			t.Fatalf("UpdateRefundStatusAudited: %v", err)
+		}
+		if after := read(t); after.RefundStatus != domain.RefundNone {
+			t.Fatalf("a write that read failed changed the row to %q", after.RefundStatus)
+		}
+
+		// A skipped answer that carries a refund the note does not hold is
+		// never silent: the write returns an error naming it.
+		err = store.UpdateRefundStatusAudited(ctx, tenantID, cn.ID, creditnote.RefundStatusWrite{
+			Status: domain.RefundSucceeded, StripeRefundID: "re_seq_new", ExpectedPriorRefundID: "re_seq_1", ExpectedSeq: 3, Answer: true, ProviderRead: true,
+		}, nil)
+		var notRecorded *creditnote.RefundNotRecordedError
+		if !errors.As(err, &notRecorded) || notRecorded.RefundID != "re_seq_new" || !errors.Is(err, errs.ErrInvalidState) {
+			t.Fatalf("skipped answer with a new refund: err = %v, want RefundNotRecordedError for re_seq_new, answered as invalid state", err)
 		}
 	})
 
