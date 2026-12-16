@@ -277,15 +277,15 @@ const disputeLossReason = "Payment reversed in a dispute"
 // already return all of it.
 var errNothingToRecord = errors.New("the payment's credit notes already return all of it")
 
-// TakeBackForLostDisputeTx records, on the dispute recorder's transaction, a
+// TakeBackForLostDisputeTx records, on the caller's transaction, a
 // dispute lost on a top-up's own payment (domain.InvoiceDispute
 // .LossTakesCredit): one issued credit note for what the bank returned, no
 // more than the payment's documents still allow, as money returned out of
 // band (the bank returned it: not a card refund, and Hardcount emails it to
 // no one), taking back the unused credit that money paid for. It returns the
 // note's id, or "" when the documents have no room left. The caller holds the
-// invoice row and the dispute row, and read unbilledCents (UnbilledUsageCents)
-// before its transaction.
+// dispute's invoice row, and read unbilledCents (UnbilledUsageCents) before
+// its transaction.
 //
 // The note has no tax and is issued with no tax reversal owed, so the tax on
 // the payment stays reported, as Stripe does (ADR-080's 2026-12-09
