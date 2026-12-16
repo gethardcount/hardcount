@@ -69,9 +69,14 @@ Then go on one of two ways:
 2. **Restore the backup** taken before the upgrade, start the previous
    release, do the steps the section gives, and upgrade again.
 
-## Upgrade to the next release
+## Upgrade to v0.15.0
 
-These sections apply on the way to the release after v0.14.0.
+v0.15.0 has ten migrations, 00308 to 00317, and no setting change. Three of
+them can stop the upgrade: start with
+[Before you upgrade to this release](#before-you-upgrade-to-this-release).
+The previous release does not run on the upgraded database: 00308 and 00313
+drop columns it reads. To go back, restore the backup
+([Going back](#going-back)).
 
 ### Before you upgrade to this release
 
@@ -291,7 +296,8 @@ v0.14.0 and earlier releases: a plan v0.12.0 canceled to pass
 [00282](#migration-00282-a-customer-has-one-plan) while another kept
 running, a plan that started while an end was being written, which this
 release refuses, or a plan with no `started_at`, which
-`hardcount-doctor` reports under `live_sub_cycle_stamps_complete`. Run this
+`hardcount-doctor` on v0.14.0 reports under
+`live_sub_cycle_stamps_complete_and_watermark_aligned`. Run this
 query on v0.14.0 too:
 
 ```sql
@@ -3002,7 +3008,7 @@ that keeps running fails on every subscription it reads: the migration drops
 
 These steps follow [Production on one VM](production-one-vm.md), with
 Hardcount in `/opt/hardcount`. Database changes run by themselves as the new
-release starts. This example moves to `v0.14.0`.
+release starts. This example moves to `v0.15.0`.
 
 1. Do the three steps in [Before you upgrade](#before-you-upgrade). If you
    came from [Before you upgrade to this release](#before-you-upgrade-to-this-release),
@@ -3011,7 +3017,7 @@ release starts. This example moves to `v0.14.0`.
 2. Get the new release's files and point `.env` at its images.
 
    ```bash
-   HARDCOUNT_VERSION=v0.14.0
+   HARDCOUNT_VERSION=v0.15.0
    cd /opt/hardcount
    git fetch --tags
    git checkout "$HARDCOUNT_VERSION"
@@ -3047,7 +3053,7 @@ release starts. This example moves to `v0.14.0`.
    docker compose exec hardcount-api /usr/local/bin/hardcount version
    ```
 
-   **You see:** `hardcount v0.14.0`, and
+   **You see:** `hardcount v0.15.0`, and
    `curl -fsS http://localhost:8080/health/ready` answers `"status":"ok"`
    again.
 
@@ -3149,7 +3155,7 @@ On one VM:
 
    **You see:** `All critical tables present.`, a "Restore Summary" block
    whose `Migration:` line is the backup's newest migration, such as `307`
-   for v0.13.2, and
+   for v0.14.0, and
    `Restore complete.` The limited database user keeps its access. The backup
    carries its access rights, including the rights to tables that a later
    upgrade creates.
@@ -3158,10 +3164,10 @@ On one VM:
    the release. The restore marked the database as restored and paused
    billing, so the old release will not start until the catch-up has run.
    - Put back the old release's files and images, and see its plan. This
-     example goes back to `v0.13.2`.
+     example goes back to `v0.14.0`.
 
      ```bash
-     HARDCOUNT_VERSION=v0.13.2
+     HARDCOUNT_VERSION=v0.14.0
      cd /opt/hardcount
      git checkout "$HARDCOUNT_VERSION"
      cd deploy/compose
@@ -3203,7 +3209,7 @@ On one VM:
      docker compose exec hardcount-api /usr/local/bin/hardcount version
      ```
 
-     **You see:** `hardcount v0.13.2`, and
+     **You see:** `hardcount v0.14.0`, and
      `curl -fsS http://localhost:8080/health/ready` answers
      `"status":"ok"`.
 
