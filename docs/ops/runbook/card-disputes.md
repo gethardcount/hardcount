@@ -121,7 +121,8 @@ The status tells you where the dispute is:
      the notice says how much the customer has been paid twice: bill them
      again or record the loss in your own books. It is critical while the note is not written
      yet. That happens when Hardcount could not read the customer's usage
-     not invoiced yet as the loss arrived (the log line `lost dispute on a
+     not invoiced yet as the loss arrived, or when the top-up became paid
+     while the loss was being recorded (the log line `lost dispute on a
      top-up recorded without its credit note`). Until it is written, commit
      relief on the top-up answers `409` `dispute_loss_unrecorded`. Write it
      then:

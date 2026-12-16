@@ -1400,7 +1400,7 @@ func TestClassifyDisputeLost_OnATopup(t *testing.T) {
 			[]string{"no credit", "EUR"}, []string{"commit relief", "out_of_band_amount_cents", "the bank returned it"}, nil, 0},
 		{"not recorded yet", lost(9000, "USD", ""), nil, room(9000), domain.AttentionSeverityCritical,
 			[]string{domain.FormatMoneyMinor(9000, "USD"), "not recorded"},
-			[]string{"Hardcount could not read the customer's credit when the loss arrived. Record the loss to write its credit note and take back the unused credit."},
+			[]string{"Hardcount could not work out the customer's unused credit when the loss arrived. Record the loss to write its credit note and take back the unused credit."},
 			[]string{"twice", "POST", "/v1/"}, 0},
 		{"not recorded yet, after a refund", lost(9000, "USD", ""), nil, room(4000), domain.AttentionSeverityCritical,
 			[]string{"not recorded", twice(5000)}, nil, nil, 0},
