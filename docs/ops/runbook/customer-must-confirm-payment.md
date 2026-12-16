@@ -82,7 +82,8 @@ The codes in the list are Stripe's hard declines (`internal/domain/hard_decline.
 
 - **Send the customer the payment link.** Use **Email payment link** on the
   notice. The customer pays on the hosted invoice page and confirms with
-  their bank there.
+  their bank there. When the server can't send email, the notice offers
+  **Copy payment link** instead: send the link yourself.
 - **Or ask for a different card.** **Add payment method** on the customer
   page sends a setup link; the card saved on it becomes the default, and
   **Collect payment** charges it.

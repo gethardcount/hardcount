@@ -192,8 +192,8 @@ type Service struct {
 	collectionStopper PaymentCanceler
 	// invoiceEmailOff is true when this server cannot send email at all
 	// (SMTP_HOST unset), so the collector's invoice email for an invoice no
-	// card can pay is refused. Read by the no-payment-method notice. Zero
-	// value: sending works.
+	// card can pay is refused. Read by the no-payment-method, unpaid top-up
+	// and customer-must-confirm notices. Zero value: sending works.
 	invoiceEmailOff bool
 	// hostedPayOff is true when this server has no HOSTED_INVOICE_BASE_URL,
 	// so the hosted invoice page takes no payment. Read only by the
@@ -206,8 +206,7 @@ type Service struct {
 }
 
 // SetInvoiceEmailConfigured records whether this server can send email
-// (SMTP), so the no-payment-method notice says "the invoice is emailed to the
-// customer once" only when it can be.
+// (SMTP), so a notice offers or promises an email only when it can be sent.
 func (s *Service) SetInvoiceEmailConfigured(configured bool) { s.invoiceEmailOff = !configured }
 
 // SetHostedPayConfigured records whether the hosted invoice page can take

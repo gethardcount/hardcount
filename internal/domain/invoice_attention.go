@@ -81,10 +81,9 @@ const (
 
 	// AttentionReasonPaymentScheduled: invoice is finalized and unpaid
 	// with auto_charge_pending=true (every unpaid invoice is queued by its
-	// finalize write, ADR-116) — the auto-charge sweep will collect it on
-	// its next tick. Operators can short-circuit with
-	// "Charge now". Mirrors Stripe's "Awaiting payment" with auto-retry
-	// scheduled state.
+	// finalize write, ADR-116), with a card on file. With a usable Stripe key
+	// the next billing run charges it, and Charge now collects it at once.
+	// Its code names a missing or refused key, which charges nothing now.
 	AttentionReasonPaymentScheduled AttentionReason = "payment_scheduled"
 
 	// AttentionReasonAwaitingPayment: invoice is finalized and unpaid but
@@ -206,9 +205,9 @@ const (
 	// hosted setup themselves; nothing opens in the operator's tab.
 	AttentionActionUpdatePaymentMethod AttentionAction = "update_payment_method"
 	// AttentionActionConnectTaxProvider deep-links the dashboard to
-	// Settings → Payments so the operator can connect the tax
-	// provider's credentials. Distinct from RotateAPIKey: nothing
-	// to rotate, the connection has never been made.
+	// Settings → Payments, to connect Stripe or update a key Stripe
+	// refused. Offered on a tax notice and on an invoice queued for the
+	// automatic charge with no usable Stripe key.
 	AttentionActionConnectTaxProvider AttentionAction = "connect_tax_provider"
 	// AttentionActionVoidInvoice opens the invoice's void confirmation.
 	// Offered only on an amount below Stripe's minimum charge (which Stripe
