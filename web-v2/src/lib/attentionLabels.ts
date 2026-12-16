@@ -54,6 +54,11 @@ export function attentionReasonLabel(reason: string, code?: string): string {
   // A failed payment the customer's bank wants them to confirm (3-D Secure):
   // the card is not refused, the customer has to act.
   if (code === 'payment.authentication_required') return 'Customer must confirm payment'
+  // A queued invoice the automatic charge can't charge now is titled by its
+  // cause, not "Payment scheduled": no Stripe key in this mode, or a key
+  // Stripe refused.
+  if (code === 'payment.stripe_not_connected') return 'Stripe not connected'
+  if (code === 'payment.stripe_key_refused') return 'Stripe key refused'
   return REASON_LABELS[reason] ?? 'Needs attention'
 }
 

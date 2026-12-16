@@ -387,7 +387,7 @@ func TestTwoStep_CrashBetweenStampAndConfirm(t *testing.T) {
 	}
 	for _, a := range r.attemptsOf(inv.ID) {
 		if a.StripePaymentIntentID == pi.id && (a.Outcome != domain.ChargeAttemptFailed || a.ProviderReason != domain.AttemptReasonNeverConfirmed) {
-			t.Errorf("the canceled PaymentIntent's attempt row is %q (%q), want failed: never reached Stripe", a.Outcome, a.ProviderReason)
+			t.Errorf("the canceled PaymentIntent's attempt row is %q (%q), want failed: canceled before it was confirmed", a.Outcome, a.ProviderReason)
 		}
 	}
 	if n := r.paymentFailedEmails(); n != 0 {

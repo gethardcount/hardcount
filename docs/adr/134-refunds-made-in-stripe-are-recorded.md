@@ -130,3 +130,14 @@ its card part is the Stripe refund, and the rest of its total may go out of
 band. A body with neither answers `422`, naming what to do instead: grant
 credit, void and remake an unpaid invoice, or refund in Stripe. A linked
 create that loses a deadlock answers `500`.
+
+## Amendment 2026-12-16: a top-up's note takes back only unused credit
+
+The amendment of 2026-11-25 says a top-up's note "takes back the unused credit
+the refund paid for". What it takes back is the smaller of two amounts: the
+credit the refund's amount buys at the price paid, and what is left unused of
+the top-up's credit at the note's instant. A note that returns all that the
+payment's documents still allow takes all the unused credit, so none outlives
+a payment returned in full. Once the customer has spent that credit, the note
+takes back none: it records the refund, and no credit ledger entry is written.
+The behaviour is unchanged; only this sentence is.

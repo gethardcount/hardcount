@@ -121,7 +121,7 @@ func TestTwoStep_ChargerStallsPastItsHoldBeforeConfirm_OnePayment(t *testing.T) 
 
 // Minor (timeline only): the stalled charger's late confirm is refused, and
 // afterConfirmError then writes its "unknown" note on the attempt row the
-// sweep had already closed as "never reached Stripe". Correct: a closed
+// sweep had already closed as canceled before it was confirmed. Correct: a closed
 // attempt keeps its outcome; nothing later reads that PaymentIntent again, so
 // the row would say "result unknown" for good on a paid invoice.
 func TestTwoStep_StalledChargersLateNote_DoesNotReopenAClosedAttempt(t *testing.T) {

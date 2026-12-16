@@ -40,7 +40,9 @@ type attentionContext struct {
 	// The no-payment-method notices read it too (ADR-060 amendment
 	// 2026-10-30): without Stripe no card can be added online. The unpaid top-up
 	// notice reads it as well: without Stripe its payment page can't take a
-	// card, so it offers no payment link. Unlike the other fields, its zero
+	// card, so it offers no payment link. So does the notice on an invoice
+	// queued for the automatic charge: without Stripe the card on file is not
+	// charged. Unlike the other fields, its zero
 	// value (false) is not the old behaviour: it selects the no-Stripe copy. The invoice service reads it for every page; a
 	// read error leaves it false (logged), display only.
 	StripeConnected bool
@@ -48,7 +50,8 @@ type attentionContext struct {
 	// StripeKeyRefused: a key is stored, so StripeConnected is true, but
 	// Stripe refused it. No card can be added or taken online, so the
 	// no-payment-method and unpaid top-up notices say so and name the fix,
-	// as they do with no key.
+	// as they do with no key. The notice on an invoice queued for the
+	// automatic charge says each billing run tries the card again.
 	StripeKeyRefused bool
 
 	// HostedPayOff is true when this server has no HOSTED_INVOICE_BASE_URL: the
@@ -69,7 +72,8 @@ type attentionContext struct {
 	// is not set up). Read by the no-payment-method notices: the collector
 	// emails the customer the invoice no card can pay, and refuses without
 	// SMTP. Read by the unpaid top-up notice too, which then offers no Email
-	// payment link. Zero value (false) means sending works.
+	// payment link, and by the notice asking the customer to confirm a payment,
+	// which then offers the link to copy. Zero value (false) means sending works.
 	InvoiceEmailOff bool
 
 	// Now is wall-clock now, used only to age the in-flight payment banner
@@ -293,7 +297,7 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 	case queuedWithNoCard(inv, atc.HasPaymentMethod):
 		return classifyNoPaymentMethod(inv, atc)
 	case inv.Status == domain.InvoiceFinalized && inv.PaymentStatus == domain.PaymentPending && inv.AutoChargePending:
-		return classifyPaymentScheduled(inv)
+		return classifyPaymentScheduled(inv, atc)
 	// Not queued: nothing charges it on its own, with a card or without.
 	case inv.Status == domain.InvoiceFinalized && inv.PaymentStatus == domain.PaymentPending:
 		return classifyAwaitingPayment(inv)
@@ -466,7 +470,7 @@ func classifyPaymentFailure(inv domain.Invoice, atc attentionContext) *domain.At
 	case domain.IsHardDecline(code):
 		return classifyRefusedCard(inv, code, atc.HostedPayOff, since)
 	case domain.IsAuthenticationRequired(code):
-		return classifyNeedsConfirmation(inv, atc.HostedPayOff, since)
+		return classifyNeedsConfirmation(inv, atc, since)
 	}
 	// The notice below offers Retry, which a charge hold refuses.
 	if atc.ChargeHeld {
@@ -540,17 +544,19 @@ func classifyRefusedCard(inv domain.Invoice, declineCode string, hostedPayOff bo
 // the customer to confirm the last charge of their default card on this
 // invoice (authentication_required, usually 3-D Secure). The card is not
 // refused: the customer confirms the payment on the hosted invoice page,
-// where Stripe runs 3-D Secure. So the one action is emailing them the
-// payment link. Retry payment is not offered: it charges without the
-// customer, and the bank asks again.
+// where Stripe runs 3-D Secure. So the one action sends them the payment
+// link: by email, or copied when the server can't send email. Retry payment
+// is not offered: it charges without the customer, and the bank asks again.
 //
 // Warning, not Critical: nothing is broken, the customer has to act, as on
 // the no-payment-method notice.
 //
-// With hostedPayOff the hosted invoice page takes no payment and the payment
+// With HostedPayOff the hosted invoice page takes no payment and the payment
 // email carries no link, so the notice says to set the address first and
-// offers no email action.
-func classifyNeedsConfirmation(inv domain.Invoice, hostedPayOff bool, since time.Time) *domain.Attention {
+// offers no email action. With InvoiceEmailOff the server can't send the
+// email, so the notice offers the invoice's link to copy instead, in the
+// words of the unpaid top-up notice.
+func classifyNeedsConfirmation(inv domain.Invoice, atc attentionContext, since time.Time) *domain.Attention {
 	const (
 		why     = "Stripe's code is authentication_required: the bank wants the customer to confirm this payment, usually with 3-D Secure, and a charge made without the customer can't do that. "
 		newCard = "A different card the customer saves through a setup or update link becomes the default; "
@@ -560,10 +566,17 @@ func classifyNeedsConfirmation(inv domain.Invoice, hostedPayOff bool, since time
 	actions := []domain.AttentionActionItem{
 		{Code: domain.AttentionActionSendReminder, Label: "Email payment link"},
 	}
-	if hostedPayOff {
+	switch {
+	case atc.HostedPayOff:
 		howPay = "The customer confirms on the hosted invoice page, but this server has no HOSTED_INVOICE_BASE_URL, so that page offers no Pay button and the payment email has no link. Set it to the page's address and restart, then email them the payment link. "
 		message = "The customer's bank needs them to confirm this payment on the hosted invoice page, which this server can't offer until HOSTED_INVOICE_BASE_URL is set."
 		actions = nil
+	case atc.InvoiceEmailOff && inv.PublicToken != "":
+		message = "The customer's bank needs them to confirm this payment; send them the payment link to pay and confirm it.\n" +
+			"This server can't send email, so copy the link and send it yourself."
+		actions = []domain.AttentionActionItem{
+			{Code: domain.AttentionActionCopyPaymentLink, Label: "Copy payment link"},
+		}
 	}
 	detail := why + howPay + "No automatic retry is scheduled. " +
 		newCard + "Collect payment charges it."
@@ -705,20 +718,25 @@ func classifyPaidFromCredit(inv domain.Invoice) *domain.Attention {
 	}
 }
 
-// classifyPaymentScheduled surfaces the scheduler-will-retry state.
-// Auto-charge is queued; the engine will fire on its next sweep. The
-// operator can short-circuit with "Charge now" if they don't want to
-// wait the scheduler interval.
-func classifyPaymentScheduled(inv domain.Invoice) *domain.Attention {
+// classifyPaymentScheduled is the notice on an invoice queued for the
+// automatic charge, with a card on file. The sweep runs on the billing tick,
+// hourly by default (every 5 minutes in local dev, cmd/hardcount/main.go), and
+// no precise time is shown. Charge now collects it at once.
+//
+// Without a Stripe key for the invoice's mode, each billing run emails the
+// customer the invoice once and charges nothing (Engine.collectInMoney). With
+// a key Stripe refused, each billing run sends the charge, Stripe refuses it,
+// and the invoice stays queued: the first charge Stripe takes collects it.
+// Neither notice offers Charge now: without a key Stripe takes, it charges
+// nothing either (502 stripe_key_unusable). Both send the operator to
+// Settings → Payments.
+//
+// StripeConnected is false also when its read failed (logged); the notice
+// then says Stripe isn't connected, which is display only: the billing run
+// reads the connection again and charges nothing on an error.
+func classifyPaymentScheduled(inv domain.Invoice, atc attentionContext) *domain.Attention {
 	since := inv.UpdatedAt
-	// payment_scheduled fires when auto_charge_pending=true and the
-	// invoice is still unpaid: the finalize-time collection didn't finish
-	// (a transient failure, or the process stopped), and the auto-charge
-	// sweep will pick it up on its next run. We don't surface a precise
-	// next_attempt_at; "usually within an hour" is honest because the
-	// sweep runs on the billing tick, hourly by default (every 5 minutes in
-	// local dev, cmd/hardcount/main.go).
-	return &domain.Attention{
+	att := &domain.Attention{
 		Severity: domain.AttentionSeverityInfo,
 		Reason:   domain.AttentionReasonPaymentScheduled,
 		Code:     "payment.scheduled",
@@ -731,6 +749,22 @@ func classifyPaymentScheduled(inv domain.Invoice) *domain.Attention {
 		Since: &since,
 		DueBy: inv.DueAt,
 	}
+	switch {
+	case atc.StripeKeyRefused:
+		att.Severity = domain.AttentionSeverityWarning
+		att.Code = "payment.stripe_key_refused"
+		att.Message = "Stripe refused this mode's API key, so the card on file can't be charged now; each billing run tries again and charges it once Stripe takes the key."
+		att.Detail = "Update the key under Settings → Payments. When the customer pays another way, record the payment on this invoice."
+		att.Actions = []domain.AttentionActionItem{{Code: domain.AttentionActionConnectTaxProvider, Label: "Update Stripe key"}}
+	case !atc.StripeConnected:
+		att.Severity = domain.AttentionSeverityWarning
+		att.Code = "payment.stripe_not_connected"
+		att.Message = "Stripe isn't connected in this mode, so the card on file can't be charged."
+		att.Detail = "To collect by card, connect Stripe under Settings. " +
+			"When the customer pays another way, record the payment on this invoice. Hardcount emails the customer the invoice once, if it can; the invoice's activity shows whether it was sent."
+		att.Actions = []domain.AttentionActionItem{{Code: domain.AttentionActionConnectTaxProvider, Label: "Connect Stripe"}}
+	}
+	return att
 }
 
 // classifyAwaitingPayment surfaces a finalized, unpaid invoice with a

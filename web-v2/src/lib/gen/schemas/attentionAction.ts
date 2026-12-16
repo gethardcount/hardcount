@@ -30,7 +30,8 @@
  * - `add_payment_method`: add a card for the customer.
  * - `update_payment_method`: send the customer a link to replace a
  *   card that was declined.
- * - `connect_tax_provider`: connect the tax provider under Settings.
+ * - `connect_tax_provider`: open Settings → Payments, to connect
+ *   Stripe or update a key Stripe refused.
  * - `void_invoice`: `POST /v1/invoices/{id}/void`. Offered only on
  *   `amount_below_minimum`.
  * - `record_dispute_loss`:

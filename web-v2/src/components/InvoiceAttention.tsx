@@ -51,7 +51,8 @@ export function InvoiceAttention({
   // amount below Stripe's minimum charge, which Stripe will never charge.
   onVoidInvoice?: () => void
   // The page's own copy-link and record-payment actions, the ones its menu
-  // calls (offered on an unpaid top-up).
+  // calls (offered on an unpaid top-up; copy-link also on a payment the
+  // customer must confirm when the server can't send email).
   onCopyPaymentLink?: () => void
   onRecordPayment?: () => void
   // True while the page runs an action: the notice's buttons wait, as the

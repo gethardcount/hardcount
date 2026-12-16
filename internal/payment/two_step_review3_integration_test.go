@@ -115,8 +115,8 @@ func (c *r3DeclineThenCancel) CancelPaymentIntent(ctx context.Context, id string
 }
 
 // The reconciler's requires_confirmation branch reads the PaymentIntent,
-// cancels it, and on a successful cancel ends the attempt as "never reached
-// Stripe; nothing was charged" without looking at what the cancel found. A
+// cancels it, and on a successful cancel ends the attempt as canceled before
+// it was confirmed, without looking at what the cancel found. A
 // cancel succeeds on a declined (requires_payment_method) PaymentIntent too,
 // so a confirm that reached the bank between the read and the cancel is
 // recorded as never sent: no decline code, and the same tick's auto-charge
