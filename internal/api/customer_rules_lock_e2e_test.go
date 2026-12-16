@@ -199,8 +199,8 @@ func TestE2E_CustomerLock_ArchiveRacesPlanSet(t *testing.T) {
 	// The archive holds the lock while it waits at its UPDATE. The plan set
 	// reads the status under the lock and refuses.
 	//
-	// Mutation-verify: drop the archived refusals from MovePlan and from
-	// createInTx → the plan set answers 200.
+	// Mutation-verify: drop the archived refusal from MovePlan → the plan set
+	// answers 200.
 	t.Run("archive_first", func(t *testing.T) {
 		r := newLagRigBare(t, 0)
 		ctx := t.Context()
