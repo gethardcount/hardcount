@@ -182,7 +182,8 @@ func TestActivityLines_SkippedEmailSaysWhy(t *testing.T) {
 
 // TestActivityLines_ReceiptWithNoSMTP: the test queues a receipt as a card
 // payment's settle does on a server with no SMTP_HOST. The dispatcher marks
-// it failed at its first send, and both endpoints that list it say email
+// it failed at its first send, and both endpoints that list it, the
+// invoice's payment timeline and the customer's sent emails, say email
 // sending is not set up. A retried receipt would read "queued" for about 52
 // hours.
 func TestActivityLines_ReceiptWithNoSMTP(t *testing.T) {

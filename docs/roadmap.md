@@ -130,7 +130,7 @@ Some of these were removed later: [Now](#now) lists what.
 
 December 2026, v0.15.0:
 
-- **A plan bills usage from the instant it starts,** and a stalled charge lets go of its invoice after 5 minutes on its own ([upgrade notes](upgrades.md#upgrade-to-v0150)).
+- **A plan bills usage from the instant it starts,** not from 00:00 that day. A charge that stopped before it asked Stripe to take the money holds its invoice for 5 minutes at most ([upgrade notes](upgrades.md#upgrade-to-v0150)).
 
 December 2026, v0.14.0:
 

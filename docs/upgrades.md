@@ -72,8 +72,7 @@ Then go on one of two ways:
 ## Upgrade to v0.15.0
 
 v0.15.0 has ten migrations, 00308 to 00317, and no setting change. Three of
-them stop the upgrade on rows that an earlier release, or a change by hand,
-left, so start with
+them can stop the upgrade: start with
 [Before you upgrade to this release](#before-you-upgrade-to-this-release).
 The previous release does not run on the upgraded database: 00308 and 00313
 drop columns it reads. To go back, restore the backup
@@ -297,8 +296,9 @@ v0.14.0 and earlier releases: a plan v0.12.0 canceled to pass
 [00282](#migration-00282-a-customer-has-one-plan) while another kept
 running, a plan that started while an end was being written, which this
 release refuses, or a plan with no `started_at`, which
-`hardcount-doctor` reports under `live_sub_cycle_stamps_complete`. Run this
-query on v0.14.0 too:
+`hardcount-doctor` on v0.14.0 reports under
+`live_sub_cycle_stamps_complete_and_watermark_aligned`. Run this query on
+v0.14.0 too:
 
 ```sql
 SET app.bypass_rls = 'on';
