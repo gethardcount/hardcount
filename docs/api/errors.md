@@ -277,7 +277,7 @@ Each sends a `Retry-After` header with the seconds to wait.
 | `code` | When | What to do |
 |---|---|---|
 | `provider_error` | Stripe refused the request itself, such as a payment method it does not know. Nothing was charged. A declined card is a `402`. | Do not retry blindly. On Collect, the invoice's `last_payment_error` gives Stripe's reason. |
-| `payment_outcome_unknown` | Stripe never answered. The charge or refund may have gone through. | Check the invoice before you retry |
+| `payment_outcome_unknown` | Stripe never answered, or did not run a Retry refund request (an invalid Stripe API key) after an earlier request under the same key. The charge or refund may have gone through. | Check the invoice before you retry |
 | `stripe_key_unusable` | Stripe refused the account's key, or no key is connected for this mode. Nothing was charged. If Stripe refused the key on the confirm, the invoice shows `unknown` until the first scheduled run after the key works again. A card setup link answers it too when Stripe refuses the key. | Fix the Stripe key under **Settings** |
 | `stripe_error` | The hosted page could not start a Stripe Checkout session | Try again later |
 | `smtp_error` | The email server refused the test email. The message says what it answered. | Fix the email settings |

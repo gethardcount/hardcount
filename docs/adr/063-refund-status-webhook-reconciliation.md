@@ -1,11 +1,11 @@
 # ADR-063: Refund status is reconciled from Stripe webhooks (async truth)
 
 **Date:** 2026-06-28
-**Status:** Accepted (amended 2026-08-04, 2026-10-30)
+**Status:** Accepted (amended 2026-08-04, 2026-10-30, 2026-12-16)
 
 ## Summary
 
-Stripe webhooks decide a refund's final status, because Stripe refunds settle later and a `pending` refund can still fail. Hardcount records the status Stripe returns at creation, and the refund webhooks then move it to `succeeded` or `failed`; Stripe's `canceled` counts as `failed`. A late `pending` never overwrites a final status, and the dashboard flags a refund that failed or has been pending over 72 hours. Amended 2026-08-04: because Stripe idempotency keys expire after about 24 hours, a retry first looks the refund up at Stripe and creates a new one only when none is live. Status: active, amended 2026-08-04; refunds are retried only by the operator. Amended 2026-10-30 ([ADR-134](134-refunds-made-in-stripe-are-recorded.md)): a refund made in Stripe outside Hardcount, told apart by its missing `hardcount_cn_id` metadata, is recorded as an issued credit note when it plainly fits the invoice, and flagged otherwise; `refund.created` joins the refund events.
+Stripe webhooks decide a refund's final status, because Stripe refunds settle later and a `pending` refund can still fail. Hardcount records the status Stripe returns at creation, and the refund webhooks then move it to `succeeded` or `failed`; Stripe's `canceled` counts as `failed`. A late `pending` never overwrites a final status, and the dashboard flags a refund that failed or has been pending over 72 hours. Amended 2026-08-04: because Stripe idempotency keys expire after about 24 hours, a retry first looks the refund up at Stripe and creates a new one only when none is live. Status: active, amended 2026-08-04; refunds are retried only by the operator. Amended 2026-10-30 ([ADR-134](134-refunds-made-in-stripe-are-recorded.md)): a refund made in Stripe outside Hardcount, told apart by its missing `hardcount_cn_id` metadata, is recorded as an issued credit note when it plainly fits the invoice, and flagged otherwise; `refund.created` joins the refund events. Amended 2026-12-16: Retry refund builds its idempotency key from an attempt counter that moves only when Stripe's answer is recorded, and the refund reads `unknown` with that key while the request runs.
 
 ## Context
 
@@ -175,3 +175,28 @@ Decision 2 acknowledged a refund with no matching credit note and never created 
 - **A refund without that metadata goes to `creditnote.Service.RecordStripeRefund`.** That records it as an issued credit note whose refund is already done, when it plainly fits the invoice, or flags it on the invoice (`invoice_stripe_refunds`, migration 00222). It also moves the status of a note that already holds the refund id, with this ADR's monotonic rule, on its own transaction under the invoice lock.
 - **The refund stays a leg of its credit note.** The new table is an inbound log of facts from Stripe, like `invoice_disputes`; the freestanding refunds model this ADR rejected stays rejected.
 
+## Amendment 2026-12-16: the retry key is built from an attempt counter
+
+The state-generation key above stayed the same after a refusal. A retry Stripe refused left the note `failed` with the same refund id, so every later press sent the same key, and Stripe answered with its saved refusal for at least 24 hours.
+
+It did not keep two presses to one key either. A retry claimed a failed refund before it asked Stripe, moving the note from `failed` to `pending`, so "returned another way", which needs `failed`, could not land meanwhile. A second press that read `pending` hashed another status. The reconcile wrote the old refund's `failed` back, which ended the claim before the create, and a late webhook for the old refund could end it too.
+
+- **The key from `failed` or `pending` is `hardcount_cn_<id>_r<refund_attempt_seq>`** (migration 00317), built from the counter the press read. Until Stripe's next answer is recorded, every press sends one key, and Stripe makes one refund: 409 while the first request runs, its saved answer after. `unknown` and `none` keep their keys.
+- **The counter moves only in the write that records Stripe's answer to a request:** a refund Stripe returned, a refusal Stripe ran, or a refund found by its metadata and adopted. The request sent when the note is issued follows the same rule. Marking the refund returned another way moves it too, so a retry that read the note before the mark records nothing on it. A request Stripe did not run (an invalid API key, missing credentials), or an unclear answer, is no answer: the note is `unknown` with that key.
+- **Every refund-status write of Retry refund, and of the request sent at issue, compares the counter it read,** beside the refund id, and is skipped when it moved. A stale press, or a second press's 409 written as `unknown`, never lands over a newer answer.
+- **A refund Retry refund gets back is read fresh before it is recorded,** on every retry, since any retry can get a saved answer.
+- **The claim runs just before the request, from `failed` or `pending`.** A press's write of the stored refund's status, read from Stripe before the claim, compares the status it read, so it cannot end the claim either. It compares the status, refund id and counter the press read, and writes `unknown` with the key about to be sent; the refund id stays and the counter does not move. `unknown` is the note's true state until Stripe's answer is recorded:
+  - no refund webhook moves it, so a late event for the old refund cannot end the claim;
+  - "returned another way" and Attach need `failed`, so neither lands while the retry's refund may be made;
+  - a second press resends the claim's key, so Stripe makes one refund;
+  - a press that stops leaves it `unknown` with the key.
+
+  The reconcile never writes `failed`: the failed stored refund is what the retry replaces.
+- **While a retry's request from `failed` or `pending` runs, readers see `unknown`:**
+  - the home page counts it in refunds needing attention at once;
+  - the invoice's activity line says the payment provider did not say whether the card refund went through;
+  - the invoice page shows "refund not confirmed", and the Credit notes list shows "refund pending";
+  - the PDF reads "Refund of X scheduled";
+  - "returned another way" refuses it: only a failed refund can be marked.
+- **A refund that no note records is never silent.** When Hardcount skips the write of Stripe's answer, and the refund in it is not the one the note holds, it logs the refund at ERROR. Retry refund then fails with `RefundNotRecordedError`, which the API answers `409 invalid_state` with a message that names the refund. An Idempotency-Key does not keep a 409, and the next press finds the refund in Stripe. The issue that sent the request returns the issued note instead: an error there would let a client resend it under its key and issue a second note.
+- **Three cases reach that error.** A press reads the note before another press's answer is recorded, then resends a key whose answer Stripe did not keep (a refusal Stripe did not save, or a key older than 24 hours), so Stripe runs it again. An old and a new copy run at once during an upgrade, and the old copy records its refund first. And a false alarm: while a request's answer waits on its read, another press records that refund, it fails, and a newer refund is recorded.

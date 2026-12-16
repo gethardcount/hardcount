@@ -80,9 +80,9 @@ type stripeRefunds struct {
 	lastAmount atomic.Int64        // the amount of the last refund asked for
 	status     domain.RefundStatus // zero: succeeded
 	refuse     atomic.Pointer[string]
-	// holdSearch, when set, holds the next search for a refund (Retry
-	// refund's first Stripe call) until released.
-	holdSearch atomic.Pointer[pause]
+	// holdCreate, when set, holds the next refund request until released:
+	// the request is at Stripe.
+	holdCreate atomic.Pointer[pause]
 	// connectedErr is StripeConnected's answer; nil: connected.
 	connectedErr error
 }
@@ -94,6 +94,9 @@ func (e refundRefused) Error() string      { return string(e) }
 func (refundRefused) OutcomeUnknown() bool { return false }
 
 func (r *stripeRefunds) CreateRefund(_ context.Context, _ string, amount int64, _, _ string) (string, domain.RefundStatus, error) {
+	if p := r.holdCreate.Swap(nil); p != nil {
+		p.hold()
+	}
 	r.lastAmount.Store(amount)
 	if code := r.refuse.Swap(nil); code != nil {
 		return "", "", refundRefused(*code)
@@ -104,14 +107,19 @@ func (r *stripeRefunds) CreateRefund(_ context.Context, _ string, amount int64, 
 	return fmt.Sprintf("re_relief_%d", r.n.Add(1)), domain.RefundSucceeded, nil
 }
 
-func (r *stripeRefunds) GetRefund(context.Context, string) (domain.RefundStatus, string, error) {
+// GetRefund answers a refund this fake made as it made it, and any other as
+// failed.
+func (r *stripeRefunds) GetRefund(_ context.Context, refundID string) (domain.RefundStatus, string, error) {
+	if strings.HasPrefix(refundID, "re_relief_") {
+		if r.status != "" {
+			return r.status, "", nil
+		}
+		return domain.RefundSucceeded, "", nil
+	}
 	return domain.RefundFailed, "charge_disputed", nil
 }
 
 func (r *stripeRefunds) FindRefundForCreditNote(context.Context, string, string) (string, domain.RefundStatus, error) {
-	if p := r.holdSearch.Swap(nil); p != nil {
-		p.hold()
-	}
 	return "", "", nil
 }
 
@@ -933,14 +941,15 @@ func TestCommitRelief_FailedCardRefundReachesAnEnd(t *testing.T) {
 		})
 	}
 
-	// Retry refund claims the attempt before it calls Stripe, so a mark that
-	// arrives while the retry is running is refused: otherwise the retry's
-	// refund could succeed on a note already moved to out_of_band.
+	// Retry refund claims the attempt just before it asks Stripe for the
+	// refund, so a mark that arrives while the request is at Stripe is
+	// refused: otherwise the retry's refund could succeed on a note already
+	// moved to out_of_band.
 	t.Run("refused while a retry is running", func(t *testing.T) {
 		refunds.refuseNext("charge_disputed")
 		cn := relief(t, "pi_end_retry")
 		hold := newPause()
-		refunds.holdSearch.Store(hold)
+		refunds.holdCreate.Store(hold)
 		retry := start(ctx, func(c context.Context) error { _, err := cnSvc.RetryRefund(c, h.tenantID, cn.ID); return err })
 		<-hold.reached
 		_, markErr := cnSvc.MarkRefundReturnedAnotherWay(ctx, h.tenantID, cn.ID)

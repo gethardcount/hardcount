@@ -521,6 +521,12 @@ a second click on **Pay** after the hold has ended, before that charge has
 recorded its payment. Hardcount flags the second payment
 (`payment.duplicate_charge`) for you to refund in Stripe.
 
+The same overlap can refund a customer twice. Two presses of **Retry
+refund** on one credit note, one served by an old copy and one by a new
+copy, send its card refund under two idempotency keys, and Stripe can make
+both refunds. The second one may not be flagged: check the payment's refunds in
+Stripe for any credit note retried during the upgrade.
+
 ## Upgrade to v0.14.0
 
 v0.14.0 has no migration and no setting change: from v0.13.2 it is a change

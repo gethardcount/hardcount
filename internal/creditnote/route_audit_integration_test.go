@@ -60,7 +60,10 @@ func (r *stubRefunder) CreateRefund(_ context.Context, _ string, _ int64, _, _ s
 	return r.refundID, r.status, nil
 }
 
-func (r *stubRefunder) GetRefund(_ context.Context, _ string) (domain.RefundStatus, string, error) {
+func (r *stubRefunder) GetRefund(_ context.Context, refundID string) (domain.RefundStatus, string, error) {
+	if refundID == r.refundID && r.refundID != "" {
+		return r.status, "", nil // the refund this stub made, read back
+	}
 	if r.getStatus == "" {
 		return domain.RefundFailed, "expired_or_canceled_card", nil
 	}
@@ -395,12 +398,12 @@ func TestRetryRefundAudit_SharedFate(t *testing.T) {
 		}
 		// The persist rolls back with its failed emission: the Stripe refund id
 		// is NOT stamped, and refund_status is the claim the retry committed
-		// before it called Stripe (pending), not succeeded. The next retry
+		// before it called Stripe (unknown), not succeeded. The next retry
 		// finds the refund at Stripe by its metadata and adopts it, so no cash
 		// is at risk — but the log never claims a state the database doesn't
 		// hold.
-		if got.RefundStatus != domain.RefundPending {
-			t.Fatalf("refund_status: got %q, want the retry's claim (pending) — the persist must roll back with its failed audit emission", got.RefundStatus)
+		if got.RefundStatus != domain.RefundUnknown {
+			t.Fatalf("refund_status: got %q, want the retry's claim (unknown) — the persist must roll back with its failed audit emission", got.RefundStatus)
 		}
 		if got.StripeRefundID != "" {
 			t.Errorf("stripe_refund_id must not be stamped by a rolled-back persist; got %q", got.StripeRefundID)
@@ -410,17 +413,15 @@ func TestRetryRefundAudit_SharedFate(t *testing.T) {
 		}
 	})
 
-	t.Run("stripe error records both facts: the reconcile move and the failed create", func(t *testing.T) {
+	t.Run("stripe error records the failed create", func(t *testing.T) {
 		cn := seedIssuedRefundCN(t, "retry-stripefail", domain.RefundPending, "re_retry_stripefail")
 
-		// Provider says the stored refund is dead (stub GetRefund defaults to
-		// failed) → the reconcile persists pending→failed with the provider's
-		// reason; the re-drive create then errors. TWO audit rows, each a real
-		// fact: the state move the provider reported, and the operator's
-		// create attempt that failed. The old single-row expectation encoded
-		// the pre-reconcile flow.
-		// A refusal, so the create records failed. An unclear answer
-		// records unknown instead (#965, refund_unknown_integration_test.go).
+		// Stripe says the stored refund is dead (stub GetRefund defaults to
+		// failed). The reconcile writes nothing for it: that refund is what
+		// the retry replaces. The new request is refused, so the create
+		// records failed, one audit row for the operator's attempt. An
+		// unclear answer records unknown instead (#965,
+		// refund_unknown_integration_test.go).
 		refunder := &stubRefunder{err: refusedRefundErr{msg: "stripe: card_declined"}}
 		svc := creditnote.NewService(store, invStore, refunder)
 		svc.SetStripeRefundRecording(store, invStore, nil)
@@ -440,25 +441,17 @@ func TestRetryRefundAudit_SharedFate(t *testing.T) {
 		}
 
 		rows := cnAuditRows(ctx, t, logger, tenantID, cn.ID)
-		if len(rows) != 2 {
-			t.Fatalf("want two audit rows (reconcile move + failed create attempt); got %+v", rows)
+		if len(rows) != 1 {
+			t.Fatalf("want one audit row (the failed create attempt); got %+v", rows)
 		}
-		// cnAuditRows returns newest-first: rows[1] is the reconcile, rows[0]
-		// the create failure.
-		if rec, _ := rows[1].Metadata["reconciled_from_provider"].(bool); !rec {
-			t.Errorf("first row must be the provider reconcile; got %+v", rows[1].Metadata)
-		}
-		if rows[1].Metadata["prior_refund_status"] != string(domain.RefundPending) {
-			t.Errorf("reconcile prior: got %v, want pending", rows[1].Metadata["prior_refund_status"])
-		}
-		if rows[1].Metadata["provider_failure_reason"] != "expired_or_canceled_card" {
-			t.Errorf("reconcile must carry the provider failure reason; got %v", rows[1].Metadata["provider_failure_reason"])
+		if rows[0].Metadata["prior_refund_status"] != string(domain.RefundPending) {
+			t.Errorf("prior: got %v, want pending", rows[0].Metadata["prior_refund_status"])
 		}
 		if rows[0].Metadata["provider_error"] != "stripe: card_declined" {
 			t.Errorf("create-failure row must carry provider_error; got %v", rows[0].Metadata["provider_error"])
 		}
-		if changed, _ := rows[0].Metadata["status_changed"].(bool); changed {
-			t.Errorf("failed→failed create record: status_changed must be false")
+		if changed, _ := rows[0].Metadata["status_changed"].(bool); !changed {
+			t.Errorf("pending→failed create record: status_changed must be true")
 		}
 	})
 }

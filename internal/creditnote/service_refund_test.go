@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -43,7 +42,26 @@ type fakeRefunder struct {
 	// afterAnswer runs once Stripe has made the refund and answered, just
 	// before CreateRefund returns: the caller's context can end right then.
 	afterAnswer func()
+	// duringGet runs inside GetRefund, while the read is "at Stripe".
+	duringGet func()
+
+	// Stripe's idempotency keys: a request under a key Stripe answered gets
+	// that answer and makes nothing, and one under a key whose request is
+	// still running gets a 409. Stripe keeps the answers of requests it ran,
+	// a refund made or a refusal, and no other.
+	answered map[string]fakeAnswer
+	running  map[string]bool
 }
+
+type fakeAnswer struct {
+	refundID string
+	status   domain.RefundStatus
+	err      error
+}
+
+// errRefundKeyInUse is Stripe's 409 for a request under a key whose first
+// request is still running: an unclear answer.
+var errRefundKeyInUse = &outcomeErr{msg: "stripe refund: There is currently another in-progress request using this Stripe API Key", unknown: true}
 
 type fakeRefundCall struct {
 	paymentIntentID string
@@ -64,6 +82,17 @@ func (f *fakeRefunder) CreateRefund(ctx context.Context, paymentIntentID string,
 		idempotencyKey:  idempotencyKey,
 		creditNoteID:    creditNoteID,
 	})
+	if a, ok := f.answered[idempotencyKey]; ok {
+		return a.refundID, a.status, a.err
+	}
+	if f.running[idempotencyKey] {
+		return "", "", errRefundKeyInUse
+	}
+	if f.running == nil {
+		f.running, f.answered = map[string]bool{}, map[string]fakeAnswer{}
+	}
+	f.running[idempotencyKey] = true
+	defer delete(f.running, idempotencyKey)
 	if f.duringCreate != nil {
 		f.duringCreate()
 		// stripe-go gives up when the caller's context ends, with no answer
@@ -74,20 +103,28 @@ func (f *fakeRefunder) CreateRefund(ctx context.Context, paymentIntentID string,
 		}
 	}
 	if f.failWith != nil {
+		if oe, ok := f.failWith.(*outcomeErr); ok && !oe.unknown && !oe.notRun {
+			f.answered[idempotencyKey] = fakeAnswer{err: f.failWith}
+		}
 		return "", "", f.failWith
 	}
 	status := f.returnStatus
 	if status == "" {
 		status = domain.RefundSucceeded
 	}
+	id := fmt.Sprintf("re_fake_%d", len(f.calls))
+	f.answered[idempotencyKey] = fakeAnswer{refundID: id, status: status}
 	if f.afterAnswer != nil {
 		f.afterAnswer()
 	}
-	return fmt.Sprintf("re_fake_%d", len(f.calls)), status, nil
+	return id, status, nil
 }
 
 func (f *fakeRefunder) GetRefund(_ context.Context, refundID string) (domain.RefundStatus, string, error) {
 	f.getCalls = append(f.getCalls, refundID)
+	if f.duringGet != nil {
+		f.duringGet()
+	}
 	if f.getErr != nil {
 		return "", "", f.getErr
 	}
@@ -244,7 +281,7 @@ func TestIssue_PassesIdempotencyKeyToStripe(t *testing.T) {
 // within the horizon a key replay returns the SAVED first response, stale
 // against webhook-recorded truth. Convergence now rests on metadata
 // adoption + a pre-create provider reconcile; the key only dedups
-// transport-level races within one state generation.
+// presses between two recorded answers.
 func TestRetryRefund(t *testing.T) {
 	t.Run("failed (create never reached Stripe) → search finds nothing → fresh create succeeds", func(t *testing.T) {
 		svc, store, _, refunder := setupRefundSvc(t)
@@ -291,13 +328,12 @@ func TestRetryRefund(t *testing.T) {
 		if refunder.findCalls[0].creditNoteID != cn.ID {
 			t.Errorf("search: got %+v, want cn=%s", refunder.findCalls[0], cn.ID)
 		}
-		// The key scopes to the CN's state generation — deliberately NOT
+		// The key is built from the note's attempt counter — deliberately NOT
 		// the issue's eternal key (expired keys can't dedup; a replayed saved
 		// response would be stale) — and the create must stamp the CN id as
 		// metadata, which is what future adoption converges on.
-		key := refunder.calls[0].idempotencyKey
-		if !strings.HasPrefix(key, "hardcount_cn_"+cn.ID+"_r_") {
-			t.Errorf("idempotency_key: got %q, want state-generation key hardcount_cn_%s_r_<gen>", key, cn.ID)
+		if key := refunder.calls[0].idempotencyKey; key != "hardcount_cn_"+cn.ID+"_r0" {
+			t.Errorf("idempotency_key: got %q, want hardcount_cn_%s_r0", key, cn.ID)
 		}
 		if refunder.calls[0].creditNoteID != cn.ID {
 			t.Errorf("create must stamp hardcount_cn_id metadata: got %q want %q", refunder.calls[0].creditNoteID, cn.ID)
@@ -413,7 +449,7 @@ func TestRetryRefund(t *testing.T) {
 
 	t.Run("provider-confirmed-failed id → live-only search finds nothing, creates anew", func(t *testing.T) {
 		svc, store, _, refunder := setupRefundSvc(t)
-		refunder.getStatus = domain.RefundFailed
+		refunder.getStatusOf = map[string]domain.RefundStatus{"re_dead_1": domain.RefundFailed}
 		refunder.getReason = "expired_or_canceled_card"
 		cn, _ := store.insert(context.Background(), "t1", domain.CreditNote{
 			TenantID: "t1", InvoiceID: "inv_paid", CustomerID: "cus_1",

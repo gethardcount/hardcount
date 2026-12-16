@@ -229,10 +229,11 @@ func TestRetryRefund_UnknownAfterADeadRefund(t *testing.T) {
 	}
 }
 
-// A resend can be answered from Stripe's saved response to the first request,
-// which may be days old: the refund it names may have failed since. Retry
-// records the refund's current status, read fresh, never the saved one.
-func TestRetryRefund_ResendRecordsTheRefundsCurrentStatus(t *testing.T) {
+// Any request can be answered from Stripe's saved response to an earlier
+// one under its key, which may be days old: the refund it names may have
+// failed since. Retry records the refund's current status, read fresh, never
+// the saved one, whether it resent an unclear request or sent a new one.
+func TestRetryRefund_RecordsTheRefundsCurrentStatus(t *testing.T) {
 	t.Parallel()
 	svc, _, _, refunder := setupRefundSvc(t)
 	cn := issueUnknownRefund(t, svc, refunder)
@@ -248,26 +249,39 @@ func TestRetryRefund_ResendRecordsTheRefundsCurrentStatus(t *testing.T) {
 		t.Fatalf("refund leg = (%q, %q), want (re_fake_2, failed): the saved response is stale", out.StripeRefundID, out.RefundStatus)
 	}
 
-	// If the read fails, nothing is recorded: the note stays unknown.
+	// From failed, the retry's new key gets an answer that may be saved too.
+	svc3, _, _, refunder3 := setupRefundSvc(t)
+	refunder3.failWith = errRefundRefused
+	cn3 := issueFullRefund(t, svc3)
+	refunder3.failWith = nil
+	refunder3.getStatusOf = map[string]domain.RefundStatus{"re_fake_2": domain.RefundFailed}
+	if out, err := svc3.RetryRefund(context.Background(), "t1", cn3.ID); err != nil || out.RefundStatus != domain.RefundFailed {
+		t.Fatalf("retry from failed = (%q, %v), want failed: the saved response is stale", out.RefundStatus, err)
+	}
+
+	// If the read fails, the note is unknown with the request's key, which
+	// the next retry sends again.
 	svc2, store2, _, refunder2 := setupRefundSvc(t)
-	cn2 := issueUnknownRefund(t, svc2, refunder2)
+	refunder2.failWith = errRefundRefused
+	cn2 := issueFullRefund(t, svc2)
+	refunder2.failWith = nil
 	refunder2.getErr = errors.New("stripe get refund: timeout")
 	if _, err := svc2.RetryRefund(context.Background(), "t1", cn2.ID); err == nil {
 		t.Fatal("RetryRefund returned no error when the status read failed")
 	}
-	if got := store2.notes[cn2.ID]; got.RefundStatus != refundUnknown || got.StripeRefundID != "" {
-		t.Fatalf("after a failed status read: (%q, %q), want (unknown, \"\")", got.RefundStatus, got.StripeRefundID)
+	if got, sent := store2.notes[cn2.ID], "hardcount_cn_"+cn2.ID+"_r1"; got.RefundStatus != refundUnknown || got.RefundUnknownKey != sent {
+		t.Fatalf("after a failed status read: (%q, key %q), want unknown with the key sent, %q", got.RefundStatus, got.RefundUnknownKey, sent)
 	}
 }
 
-// On a resend, an error Stripe raised before running it (an invalid API key,
-// a key without refund permission) is about that resend only: Stripe saved no
-// result for the key, so the earlier request's result is still unknown. The
-// note stays unknown with the same key, the caller is told the result is
-// unknown (never "not refunded"), and the next retry resends the same request
-// again. On a first request the same error is a refusal: nothing ran, so
-// nothing was refunded.
-func TestRetryRefund_ResendStripeDidNotRunStaysUnknown(t *testing.T) {
+// An error Stripe raised before running a request (an invalid API key, a key
+// without refund permission) is about that request only: Stripe saved no
+// result for the key, and another request under it may have run. The note
+// stays unknown with the same key, the caller is told the result is unknown
+// (never "not refunded"), and the next retry resends the same request again.
+// A note's first request, and a retry from failed, are no different: the note
+// is unknown with that request's key.
+func TestRetryRefund_StripeDidNotRunStaysUnknown(t *testing.T) {
 	t.Parallel()
 	svc, store, _, refunder := setupRefundSvc(t)
 	cn := issueUnknownRefund(t, svc, refunder)
@@ -302,12 +316,22 @@ func TestRetryRefund_ResendStripeDidNotRunStaysUnknown(t *testing.T) {
 		t.Fatalf("refund_status = %q, want succeeded", out.RefundStatus)
 	}
 
-	// Control: the same error on the first request is "failed".
-	svc2, _, _, refunder2 := setupRefundSvc(t)
+	svc2, store2, _, refunder2 := setupRefundSvc(t)
 	refunder2.failWith = errRefundNotRun
 	cn2 := issueFullRefund(t, svc2)
-	if cn2.RefundStatus != domain.RefundFailed {
-		t.Fatalf("refund_status after a first request Stripe did not run = %q, want failed", cn2.RefundStatus)
+	if got := store2.notes[cn2.ID]; got.RefundStatus != refundUnknown || got.RefundUnknownKey != issueRefundKey(cn2.ID) {
+		t.Fatalf("after a first request Stripe did not run: (%q, key %q), want unknown with %q", got.RefundStatus, got.RefundUnknownKey, issueRefundKey(cn2.ID))
+	}
+
+	svc3, store3, _, refunder3 := setupRefundSvc(t)
+	refunder3.failWith = errRefundRefused
+	cn3 := issueFullRefund(t, svc3)
+	refunder3.failWith = errRefundNotRun
+	if _, err := svc3.RetryRefund(context.Background(), "t1", cn3.ID); err == nil {
+		t.Fatal("RetryRefund returned no error when Stripe did not run it")
+	}
+	if got, want := store3.notes[cn3.ID], "hardcount_cn_"+cn3.ID+"_r1"; got.RefundStatus != refundUnknown || got.RefundUnknownKey != want {
+		t.Fatalf("after a retry from failed Stripe did not run: (%q, key %q), want unknown with %q", got.RefundStatus, got.RefundUnknownKey, want)
 	}
 }
 
@@ -484,8 +508,9 @@ func TestRetryRefund_NoneResendsTheIssueRequest(t *testing.T) {
 }
 
 // A refund Stripe ran nothing for (no Stripe credentials could be read, or
-// Stripe refused the API key) is logged as a refund not made, never as one
-// Stripe refused: Stripe saw no refund to refuse. A refusal is logged as one.
+// Stripe refused the API key) is logged as a request Stripe did not run,
+// never as one Stripe refused: Stripe saw no refund to refuse. A refusal is
+// logged as one.
 // Not parallel: it swaps the default logger.
 func TestIssue_RefundNotRun_IsNotLoggedAsRefused(t *testing.T) {
 	var logs bytes.Buffer
@@ -503,9 +528,7 @@ func TestIssue_RefundNotRun_IsNotLoggedAsRefused(t *testing.T) {
 		logs.Reset()
 		svc, _, _, refunder := setupRefundSvc(t)
 		refunder.failWith = tc.err
-		if cn := issueFullRefund(t, svc); cn.RefundStatus != domain.RefundFailed {
-			t.Fatalf("%v: note %q; want the note issued with its refund failed", tc.err, cn.RefundStatus)
-		}
+		issueFullRefund(t, svc)
 		if !strings.Contains(logs.String(), "level=ERROR msg=\""+tc.said) || strings.Contains(logs.String(), tc.not) {
 			t.Errorf("%v: logged %q, want %q at ERROR and not %q", tc.err, logs.String(), tc.said, tc.not)
 		}

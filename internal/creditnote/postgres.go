@@ -48,7 +48,7 @@ const cnReadCols = `id, tenant_id, invoice_id, customer_id, credit_note_number,
 	status, reason, subtotal_cents, tax_amount_cents, total_cents,
 	refund_amount_cents, credit_amount_cents, out_of_band_amount_cents,
 	currency, issued_at, voided_at, refund_status, COALESCE(stripe_refund_id,''),
-	COALESCE(refund_unknown_key,''), recorded_from_stripe,
+	COALESCE(refund_unknown_key,''), refund_attempt_seq, recorded_from_stripe,
 	COALESCE(tax_transaction_id,''),
 	tax_reversal_pending, commit_retired_cents, returned_another_way_at,
 	metadata, created_at, updated_at, recorded_at,
@@ -64,7 +64,7 @@ func (s *PostgresStore) cnScanDest(cn *domain.CreditNote, metaJSON *[]byte) []an
 		&cn.Status, &cn.Reason, &cn.SubtotalCents, &cn.TaxAmountCents, &cn.TotalCents,
 		&cn.RefundAmountCents, &cn.CreditAmountCents, &cn.OutOfBandAmountCents,
 		&cn.Currency, &cn.IssuedAt, &cn.VoidedAt, &cn.RefundStatus, &cn.StripeRefundID,
-		&cn.RefundUnknownKey, &cn.RecordedFromStripe,
+		&cn.RefundUnknownKey, &cn.RefundAttemptSeq, &cn.RecordedFromStripe,
 		&cn.TaxTransactionID,
 		&cn.TaxReversalPending, &cn.CommitRetiredCents, &cn.ReturnedAnotherWayAt,
 		metaJSON, &cn.CreatedAt, &cn.UpdatedAt, &cn.RecordedAt,
@@ -741,6 +741,21 @@ type RefundStatusWrite struct {
 	// upward to `succeeded` (a locally-misstamped failure); webhook writes
 	// never can.
 	ProviderRead bool
+	// ExpectedSeq is the refund_attempt_seq the writer's row snapshot held.
+	// If the row's counter has moved since, the write is skipped, as when
+	// ExpectedPriorRefundID differs: a newer answer was recorded.
+	ExpectedSeq int64
+	// ExpectedStatus, when set, is the refund_status the writer read. If the
+	// row's status has moved since, the write is skipped. Retry refund's
+	// read of its stored refund sets it: Retry refund's claim keeps the
+	// refund id and counter, so only the status shows a claim made after
+	// that read.
+	ExpectedStatus domain.RefundStatus
+	// Answer marks a write that records Stripe's answer to a refund request:
+	// a refund Stripe returned, a refusal Stripe ran, or a refund the search
+	// adopted. It moves refund_attempt_seq by one, so the next request goes
+	// under a new key and every write from before it is refused.
+	Answer bool
 	// UnknownKey is the idempotency key of the request whose result is
 	// unknown. Required with Status RefundUnknown and forbidden otherwise, so
 	// the stored key is always the one Retry refund must resend (#965). Every
@@ -776,8 +791,9 @@ func (s *PostgresStore) UpdateRefundStatus(ctx context.Context, tenantID, id str
 // as one of the two callers here, which sent the reader to the wrong function for
 // the rule it was looking for.
 //
-// The row is still touched (updated_at) on a no-op so the "stuck pending >72h"
-// attention window keeps its existing semantics.
+// A write that changes nothing leaves updated_at alone (rule 2 below).
+// domain.CreditNoteRefundNeedsAttentionSQL flags a refund pending over 72
+// hours by updated_at, so that time runs from the last real change.
 //
 // An emission failure aborts the write (shared fate) — the refund state and its
 // evidence commit together or not at all.
@@ -793,9 +809,9 @@ func (s *PostgresStore) UpdateRefundStatusAudited(ctx context.Context, tenantID,
 
 	var cur domain.CreditNote
 	err = tx.QueryRowContext(ctx, `
-		SELECT id, credit_note_number, customer_id, invoice_id, refund_status, COALESCE(stripe_refund_id,'')
+		SELECT id, credit_note_number, customer_id, invoice_id, refund_status, COALESCE(stripe_refund_id,''), refund_attempt_seq
 		FROM credit_notes WHERE id=$1 FOR UPDATE`, id).
-		Scan(&cur.ID, &cur.CreditNoteNumber, &cur.CustomerID, &cur.InvoiceID, &cur.RefundStatus, &cur.StripeRefundID)
+		Scan(&cur.ID, &cur.CreditNoteNumber, &cur.CustomerID, &cur.InvoiceID, &cur.RefundStatus, &cur.StripeRefundID, &cur.RefundAttemptSeq)
 	if errors.Is(err, sql.ErrNoRows) {
 		return errs.ErrNotFound
 	}
@@ -806,15 +822,17 @@ func (s *PostgresStore) UpdateRefundStatusAudited(ctx context.Context, tenantID,
 	// Attempt-scoped write rules (ADR-063 amendment, 2026-08-04; tightened
 	// after the finder review caught three ways the first cut still lost):
 	//
-	// 1. IDENTITY CAS. The writer names the refund id its snapshot held;
-	//    if the row has moved to a different identity, this writer is
-	//    stale — a slow reconcile about a dead re_A must not stamp over a
-	//    completed re-drive's live re_B, and a create-error persist that
-	//    raced a concurrent success must not mark the live refund failed.
-	//    Refused writes still EMIT (changed=false): the action happened.
+	// 1. Skip a write whose refund id or refund_attempt_seq differs from
+	//    the row, or whose ExpectedStatus does: a newer refund, answer or
+	//    claim was recorded since the writer read it. A slow reconcile about
+	//    a dead re_A must not stamp over a later retry's live re_B or its
+	//    claim, and a stale press must not overwrite a newer answer. A
+	//    skipped write still calls emit with changed=false: the action
+	//    happened.
 	//
-	// 2. SAME-VALUE writes skip the UPDATE entirely, so updated_at does
-	//    NOT move. The needs-attention window measures time since the last
+	// 2. SAME-VALUE writes skip the UPDATE entirely, so updated_at does NOT
+	//    move. An Answer write is never skipped: it moves the counter, and
+	//    updated_at with it. The needs-attention window measures time since the last
 	//    real state change; a provider re-confirming "still pending" is
 	//    CONTINUED stuckness, and resetting the clock on the operator's
 	//    own reconcile poke would hide exactly the rows the alert exists
@@ -830,23 +848,29 @@ func (s *PostgresStore) UpdateRefundStatusAudited(ctx context.Context, tenantID,
 	//
 	// 4. An identity CHANGE that passed the CAS may write any status: a
 	//    fresh attempt legitimately restarts the lifecycle.
-	if cur.StripeRefundID != w.ExpectedPriorRefundID {
-		slog.WarnContext(ctx, "refused stale refund-status write (identity moved)",
+	if cur.StripeRefundID != w.ExpectedPriorRefundID || cur.RefundAttemptSeq != w.ExpectedSeq ||
+		(w.ExpectedStatus != "" && cur.RefundStatus != w.ExpectedStatus) {
+		slog.WarnContext(ctx, "refused stale refund-status write (identity, counter or status moved)",
 			"credit_note_id", id, "row_refund_id", cur.StripeRefundID,
-			"writer_expected", w.ExpectedPriorRefundID, "attempted", string(w.Status))
+			"writer_expected", w.ExpectedPriorRefundID, "row_seq", cur.RefundAttemptSeq,
+			"writer_seq", w.ExpectedSeq, "row_status", string(cur.RefundStatus),
+			"writer_status", string(w.ExpectedStatus), "attempted", string(w.Status))
 		if emit != nil {
 			if err := emit(tx, cur, cur.RefundStatus, false); err != nil {
 				return fmt.Errorf("audit emission: %w", err)
 			}
 		}
-		return tx.Commit()
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		return refundNotRecorded(ctx, id, w, cur.StripeRefundID)
 	}
 	newID := cur.StripeRefundID
 	if w.StripeRefundID != "" {
 		newID = w.StripeRefundID
 	}
 	sameIdentity := newID == cur.StripeRefundID
-	if sameIdentity && w.Status == cur.RefundStatus {
+	if sameIdentity && w.Status == cur.RefundStatus && !w.Answer {
 		if emit != nil {
 			if err := emit(tx, cur, cur.RefundStatus, false); err != nil {
 				return fmt.Errorf("audit emission: %w", err)
@@ -866,15 +890,20 @@ func (s *PostgresStore) UpdateRefundStatusAudited(ctx context.Context, tenantID,
 		return tx.Commit()
 	}
 
+	var seqStep int64
+	if w.Answer {
+		seqStep = 1
+	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE credit_notes SET refund_status=$1, stripe_refund_id=COALESCE(NULLIF($2,''), stripe_refund_id),
-			refund_unknown_key=NULLIF($3,''), updated_at=$4
-		WHERE id=$5`,
-		w.Status, w.StripeRefundID, w.UnknownKey, clock.Now(ctx), id); err != nil {
+			refund_unknown_key=NULLIF($3,''), refund_attempt_seq=refund_attempt_seq+$4, updated_at=$5
+		WHERE id=$6`,
+		w.Status, w.StripeRefundID, w.UnknownKey, seqStep, clock.Now(ctx), id); err != nil {
 		return err
 	}
 
 	updated := cur
+	updated.RefundAttemptSeq += seqStep
 	updated.RefundStatus = w.Status
 	updated.StripeRefundID = newID
 	updated.RefundUnknownKey = w.UnknownKey
@@ -890,6 +919,58 @@ func (s *PostgresStore) UpdateRefundStatusAudited(ctx context.Context, tenantID,
 		}
 	}
 	return tx.Commit()
+}
+
+// RefundNotRecordedError reports a refund Stripe made that no credit note
+// holds: the write that would record it was skipped, because the note
+// recorded another refund or answer while the request ran.
+type RefundNotRecordedError struct {
+	CreditNoteID string
+	RefundID     string // the refund Stripe returned
+	HeldRefundID string // the refund the note holds instead, if any
+}
+
+// Error is the message the operator reads.
+func (e *RefundNotRecordedError) Error() string {
+	held := "no refund"
+	if e.HeldRefundID != "" {
+		held = "refund " + e.HeldRefundID
+	}
+	return fmt.Sprintf("Stripe made refund %s for this credit note, but the note recorded another answer while the request ran and holds %s, so no credit note records %s. Look %s up in Stripe before you refund this payment again.",
+		e.RefundID, held, e.RefundID, e.RefundID)
+}
+
+// Is makes the API answer it 409 invalid_state with its message. Only Retry
+// refund returns it. A 409 is not stored under an Idempotency-Key, so the
+// press can be sent again, and the next press finds the refund in Stripe.
+func (e *RefundNotRecordedError) Is(target error) bool { return target == errs.ErrInvalidState }
+
+// refundNotRecorded checks a write that was skipped because the note
+// recorded another answer. When the write carried a refund Stripe returned
+// that the note does not hold, that refund is on no credit note: it logs it
+// at ERROR, with the credit note's id, and returns *RefundNotRecordedError.
+// Otherwise it returns nil.
+//
+// Retry refund's claim leaves the note unknown, which no refund webhook,
+// MarkRefundReturnedAnotherWay or AttachStripeRefund changes, and presses
+// that read one counter send one key. Three cases still reach the error:
+//   - A press reads the note before another press's answer is recorded,
+//     then resends a key whose answer Stripe did not keep: a refusal Stripe
+//     did not save, or a key older than 24 hours. Stripe runs the request
+//     again and can make a refund.
+//   - An old and a new copy run at once during an upgrade, and the old copy,
+//     which sends other keys, records its refund first.
+//   - A false alarm: while a request's answer waits on its read, another
+//     press records that same refund, the refund fails, and a newer refund
+//     is recorded. The error then names a refund the audit trail holds.
+func refundNotRecorded(ctx context.Context, id string, w RefundStatusWrite, held string) error {
+	if !w.Answer || w.StripeRefundID == "" || w.StripeRefundID == w.ExpectedPriorRefundID || w.StripeRefundID == held {
+		return nil
+	}
+	err := &RefundNotRecordedError{CreditNoteID: id, RefundID: w.StripeRefundID, HeldRefundID: held}
+	slog.ErrorContext(ctx, "a refund Stripe made is on no credit note", "credit_note_id", id,
+		"stripe_refund_id", w.StripeRefundID, "held_refund_id", held, "error", err)
+	return err
 }
 
 // validate enforces UnknownKey's rule: present exactly with RefundUnknown. A
