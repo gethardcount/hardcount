@@ -23,7 +23,7 @@ original text.
 
 A charge that stops partway now holds its invoice for 5 minutes, then lets go of it on its own. A plan bills usage from the instant it starts, and a draft's failed tax is worked out again only when you finalize it. Retry refund can no longer refund a customer twice.
 
-Not checked live before this release: hosted invoice Pay and the two-step card charge on a Stripe account registered in India; going back to v0.14.0 by restoring the backup; a refund made in Stripe that Hardcount flags, and attaching it to a credit note; and a lost dispute on a top-up whose credit is partly spent.
+Not checked live before this release: hosted invoice Pay and the two-step card charge on a Stripe account registered in India, and going back to v0.14.0 by restoring the backup. Also not checked live: a refund made in Stripe that Hardcount flags, attaching it to a credit note, and a lost dispute on a top-up whose credit is partly spent.
 
 **Before upgrading:** follow the upgrade notes' [six steps](docs/upgrades.md#before-you-upgrade-to-this-release), in their order.
 
