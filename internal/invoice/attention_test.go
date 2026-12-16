@@ -290,38 +290,38 @@ func TestClassifyInvoiceAttention_PaymentProcessing(t *testing.T) {
 	}
 }
 
-func TestClassifyInvoiceAttention_PaymentScheduled(t *testing.T) {
+// A queued invoice with a card on file, and Stripe not connected in its mode
+// or its key refused: the automatic charge does not charge it now, so the
+// notice promises no charge now, offers no Charge now, and sends the operator
+// to Settings → Payments.
+func TestClassifyInvoiceAttention_PaymentScheduled_NoStripeKey(t *testing.T) {
 	inv := draft()
 	inv.Status = domain.InvoiceFinalized
 	inv.PaymentStatus = domain.PaymentPending
 	inv.AutoChargePending = true
-	inv.UpdatedAt = time.Now()
-
-	// payment_scheduled requires HasPaymentMethod=true: when both
-	// auto_charge_pending AND no PM, no_payment_method wins (the
-	// scheduler retry would skip again until PM is attached, so
-	// "engine will retry" would lie to the operator). See
-	// TestClassifyInvoiceAttention_NoPaymentMethod_BeatsScheduled.
-	att := classifyInvoiceAttention(inv, attentionContext{HasPaymentMethod: true})
-	if att == nil {
-		t.Fatalf("expected attention")
-	}
-	if att.Severity != domain.AttentionSeverityInfo {
-		t.Errorf("severity = %s, want info", att.Severity)
-	}
-	if att.Reason != domain.AttentionReasonPaymentScheduled {
-		t.Errorf("reason = %s, want %s", att.Reason, domain.AttentionReasonPaymentScheduled)
-	}
-	if len(att.Actions) == 0 || att.Actions[0].Code != domain.AttentionActionChargeNow {
-		t.Errorf("expected primary action charge_now, got %+v", att.Actions)
-	}
-	// The sweep runs on the billing tick, hourly by default, so the sentence
-	// promises "within an hour".
-	if !strings.Contains(att.Message, "usually within an hour") {
-		t.Errorf("message = %q, want the hourly-schedule promise", att.Message)
-	}
-	if !strings.Contains(att.Detail, "hourly") {
-		t.Errorf("detail = %q, want the schedule explained", att.Detail)
+	for _, tc := range []struct {
+		name, code, msg, label string
+		atc                    attentionContext
+	}{
+		{"no key", "payment.stripe_not_connected",
+			"Stripe isn't connected in this mode, so the card on file can't be charged.", "Connect Stripe",
+			attentionContext{HasPaymentMethod: true}},
+		{"key refused", "payment.stripe_key_refused",
+			"Stripe refused this mode's API key, so the card on file can't be charged now; each billing run tries again and charges it once Stripe takes the key.", "Update Stripe key",
+			attentionContext{HasPaymentMethod: true, StripeConnected: true, StripeKeyRefused: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			att := classifyInvoiceAttention(inv, tc.atc)
+			if att == nil || att.Reason != domain.AttentionReasonPaymentScheduled || att.Code != tc.code {
+				t.Fatalf("attention %+v, want payment_scheduled / %s", att, tc.code)
+			}
+			if att.Severity != domain.AttentionSeverityWarning || att.Message != tc.msg {
+				t.Errorf("got %s %q, want warning %q", att.Severity, att.Message, tc.msg)
+			}
+			if len(att.Actions) != 1 || att.Actions[0].Code != domain.AttentionActionConnectTaxProvider || att.Actions[0].Label != tc.label {
+				t.Errorf("actions = %+v, want only %q to Settings → Payments", att.Actions, tc.label)
+			}
+		})
 	}
 }
 
@@ -680,7 +680,7 @@ func noPMInvoice() domain.Invoice {
 // TestPaymentStateCopy_EveryBranch covers the remaining payment notices.
 func TestPaymentStateCopy_EveryBranch(t *testing.T) {
 	now := time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)
-	withCard := attentionContext{HasPaymentMethod: true, Now: now}
+	withCard := attentionContext{HasPaymentMethod: true, StripeConnected: true, Now: now}
 	queued := func() domain.Invoice {
 		inv := noPMInvoice()
 		inv.UpdatedAt = now
@@ -864,6 +864,29 @@ func TestNeedsConfirmationAttention_HostedPayOff(t *testing.T) {
 	}
 	if len(att.Actions) != 0 {
 		t.Errorf("actions = %v, want none (the payment email would carry no link)", actionCodes(att))
+	}
+}
+
+// With no SMTP the server can't email the payment link, so the
+// authentication_required notice offers the link to copy, with the unpaid
+// top-up notice's sentence, and no email button.
+func TestNeedsConfirmationAttention_EmailOff(t *testing.T) {
+	failed := domain.Invoice{
+		ID: "inv_1", Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentFailed,
+		LastPaymentError: "This payment requires authentication.", PublicToken: "tok",
+		UpdatedAt: time.Date(2026, 11, 4, 9, 0, 0, 0, time.UTC),
+	}
+	att := classifyInvoiceAttention(failed, attentionContext{
+		HasPaymentMethod: true, RetryBlockingDeclineCode: domain.AuthenticationRequiredCode, InvoiceEmailOff: true,
+	})
+	if att == nil || att.Code != "payment.authentication_required" {
+		t.Fatalf("attention %+v, want payment.authentication_required", att)
+	}
+	if !strings.HasSuffix(att.Message, "\nThis server can't send email, so copy the link and send it yourself.") || strings.Contains(att.Message, "email them") {
+		t.Errorf("message = %q, want the copy-the-link sentence and no ask to email", att.Message)
+	}
+	if !sameActions(actionCodes(att), domain.AttentionActionCopyPaymentLink) {
+		t.Errorf("actions = %v, want only copy_payment_link", actionCodes(att))
 	}
 }
 

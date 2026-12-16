@@ -41,8 +41,12 @@
  *   failed invoice is being confirmed with Stripe, and nothing can be
  *   done to it until that ends; `payment.recovery_processing`, a charge
  *   is in progress on a written-off invoice.
- * - `payment_scheduled`: the invoice is queued, and the automatic
- *   charge collects it on its next run.
+ * - `payment_scheduled`: the invoice is queued for the automatic
+ *   charge, with a card on file. `code` is `payment.scheduled` when the
+ *   next run charges it. It is `payment.stripe_not_connected` when no
+ *   Stripe key is set in this mode, so nothing is charged, and
+ *   `payment.stripe_key_refused` when Stripe refused the key: each run
+ *   tries again, and charges the card once Stripe takes the key.
  * - `awaiting_payment`: the invoice is unpaid and not queued for an
  *   automatic charge, so the automatic charge skips it. Collect it
  *   with Charge now (`POST /v1/invoices/{id}/collect`), or email the

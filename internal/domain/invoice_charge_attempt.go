@@ -23,8 +23,10 @@ const (
 
 // AttemptReasonNeverConfirmed is the reason an attempt's row records when its
 // PaymentIntent was created, no confirm reached Stripe, and it was canceled
-// there (ADR-137).
-const AttemptReasonNeverConfirmed = "The charge never reached Stripe; nothing was charged."
+// there (ADR-137). Rows written by earlier releases keep the old text, "The
+// charge never reached Stripe; nothing was charged.", which was false: the
+// PaymentIntent was at Stripe.
+const AttemptReasonNeverConfirmed = "The charge was canceled at Stripe before it was confirmed; nothing was charged."
 
 // ChargeAttemptTrigger names the writer that made the attempt.
 type ChargeAttemptTrigger string

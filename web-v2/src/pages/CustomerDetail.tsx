@@ -1020,7 +1020,7 @@ export default function CustomerDetailPage() {
                     <CreditCard size={18} className="text-muted-foreground" />
                   </div>
                   <p className="text-sm text-foreground">No billing profile</p>
-                  <p className="text-sm text-muted-foreground mt-1 max-w-xs mx-auto">Set up billing details to enable invoicing and payments for this customer</p>
+                  <p className="text-sm text-muted-foreground mt-1 max-w-xs mx-auto">A billing profile holds the legal name, address and tax ID printed under Bill to on invoices and credit notes, the tax status, and the currency of plan invoices. Stripe Tax needs its address. Without one, documents print the customer&apos;s name and email.</p>
                   {!isArchived && (
                     <Button size="sm" className="mt-4" onClick={() => setShowEditBilling(true)}>
                       Set up billing profile

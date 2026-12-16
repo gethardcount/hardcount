@@ -932,7 +932,8 @@ export default function InvoiceDetailPage() {
           // where the consequences are spelled out.
           onVoidInvoice={() => setShowVoidConfirm(true)}
           // An unpaid top-up's notice offers the menu's own copy-link and
-          // record-payment actions.
+          // record-payment actions; a payment the customer must confirm
+          // offers copy-link when the server can't send email.
           onCopyPaymentLink={copyPublicLink}
           onRecordPayment={() => setShowRecordPaymentDialog(true)}
           // Record as credit note / Attach / Dismiss for each refund made in

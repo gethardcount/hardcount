@@ -134,7 +134,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if req.StripeRefundID != "" {
-			respond.ValidationField(w, r, "stripe_refund_id", "stripe_refund_id can't be sent with commit_relief; to record a refund made in Stripe on a top-up, send stripe_refund_id without commit_relief: its credit note takes back the credit that refund paid for.")
+			respond.ValidationField(w, r, "stripe_refund_id", "stripe_refund_id can't be sent with commit_relief; to record a refund made in Stripe on a top-up, send stripe_refund_id without commit_relief: its credit note takes back what is left unused of the credit that refund paid for.")
 			return
 		}
 		if req.CreditAmountCents > 0 {

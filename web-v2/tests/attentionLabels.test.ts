@@ -37,6 +37,11 @@ test('the payment_processing cases are told apart by code', () => {
   assert.equal(attentionReasonLabel('payment_scheduled', 'payment.scheduled'), 'Payment scheduled')
 })
 
+test('a queued charge with no usable Stripe key is titled by its cause, not Payment scheduled', () => {
+  assert.equal(attentionReasonLabel('payment_scheduled', 'payment.stripe_not_connected'), 'Stripe not connected')
+  assert.equal(attentionReasonLabel('payment_scheduled', 'payment.stripe_key_refused'), 'Stripe key refused')
+})
+
 test('a payment the customer must confirm is told apart from a decline by its code', () => {
   assert.equal(attentionReasonLabel('payment_failed', 'payment.authentication_required'), 'Customer must confirm payment')
   assert.equal(attentionReasonLabel('payment_failed', 'payment.declined'), 'Payment failed')

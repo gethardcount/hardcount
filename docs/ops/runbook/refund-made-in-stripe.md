@@ -109,7 +109,7 @@ The same steps through the API follow. Act on a `needs_review` refund by its
 | `invoice_not_paid` | Check the invoice's payments in Stripe. Once the invoice is paid, record it (step 1); otherwise dismiss it. |
 | `exceeds_card_refundable` | The refund is more than the card payment had left after the card refunds of the invoice's credit notes and the refunds made in Stripe that no credit note holds. Check the payment in Stripe, record the difference in your own books, and dismiss it. |
 | `exceeds_creditable` | An earlier credit note already gave part of the invoice back another way: money returned outside Stripe or, before migration 00281, account credit. If that was not meant as well, take it back from the customer, for account credit with `POST /v1/credits/adjust`. Then dismiss it. |
-| `credit_note_not_written` | Hardcount has not written this refund's credit note yet; record it as a credit note (step 1). On a top-up it takes back the credit the refund paid for, which the customer can spend until then, so the notice is critical. It happens when Hardcount could not read the customer's usage not invoiced yet as the refund arrived (the log line `refund made in Stripe on a top-up recorded without its credit note`). A refund of a top-up is otherwise recorded by Hardcount itself. |
+| `credit_note_not_written` | Hardcount has not written this refund's credit note yet; record it as a credit note (step 1). On a top-up it takes back what is left unused of the credit the refund paid for, which the customer can spend until then, so the notice is critical. It happens when Hardcount could not read the customer's usage not invoiced yet as the refund arrived (the log line `refund made in Stripe on a top-up recorded without its credit note`). A refund of a top-up is otherwise recorded by Hardcount itself. |
 | `currency_mismatch` | Record it in your own books and dismiss it. |
 
 1. **Record it with a credit note that names the refund.** Send the refund's
@@ -212,6 +212,7 @@ the [webhook events](../../api/webhook-events.md#paymentrefunded_in_stripe), and
   the customer's credit in the order invoices do, promotional credit first.
 - **A partial refund meant as goodwill takes credit.** Hardcount cannot
   tell a goodwill refund from a refund of credit, so every refund of a
-  top-up's payment takes back the credit it paid for. For goodwill, grant
-  credit (`POST /v1/credits/grant`) or pay the customer another way; don't
-  refund the top-up's payment. If you did, grant the credit again.
+  top-up's payment takes back what is left unused of the credit it paid
+  for. For goodwill, grant credit (`POST /v1/credits/grant`) or pay the
+  customer another way; don't refund the top-up's payment. If you did,
+  grant the credit again.

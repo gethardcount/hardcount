@@ -3004,7 +3004,10 @@ These steps follow [Production on one VM](production-one-vm.md), with
 Hardcount in `/opt/hardcount`. Database changes run by themselves as the new
 release starts. This example moves to `v0.14.0`.
 
-1. Do the three steps in [Before you upgrade](#before-you-upgrade).
+1. Do the three steps in [Before you upgrade](#before-you-upgrade). If you
+   came from [Before you upgrade to this release](#before-you-upgrade-to-this-release),
+   which had you take the backup with every copy stopped, don't take it
+   again.
 2. Get the new release's files and point `.env` at its images.
 
    ```bash
