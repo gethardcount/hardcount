@@ -850,13 +850,13 @@ func (a *hostedInvoiceStripeAdapter) mintForClaim(
 }
 
 // checkoutPendingRedriveLimit bounds how long a claim whose Stripe create
-// never landed may be re-driven. Stripe requires expires_at at least 30
-// minutes ahead, and the expiry is fixed when the claim is created. So past
-// this age, a create that never reached Stripe can no longer succeed. Such a
-// claim's URL was never handed out, because mintForClaim returns a URL only
-// once it is recorded. So superseding the claim leaves nothing payable
-// behind.
-const checkoutPendingRedriveLimit = 25 * time.Minute
+// never landed may be re-driven: 25 minutes for a one-hour session. Stripe
+// requires expires_at at least 30 minutes ahead, and the expiry is fixed when
+// the claim is created, so the limit stops 5 minutes short of that. Past it,
+// a create that never reached Stripe can no longer succeed. Such a claim's
+// URL was never handed out, because mintForClaim returns a URL only once it
+// is recorded. So superseding the claim leaves nothing payable behind.
+const checkoutPendingRedriveLimit = domain.CheckoutSessionTTL - 30*time.Minute - 5*time.Minute
 
 func checkoutSessionExpiry(claim payment.CheckoutClaim) time.Time {
 	return claim.CreatedAt.Add(domain.CheckoutSessionTTL)
