@@ -284,11 +284,13 @@ func (s *PostgresStore) insertEntryInTx(ctx context.Context, tx *sql.Tx, tenantI
 				return domain.CreditLedgerEntry{}, 0, errs.AlreadyExists("invoice_reversal_source",
 					"credit ledger reversal already exists for this invoice").WithCode("credit_reversal_source_taken")
 			case "idx_credit_ledger_commit_fund_dedup":
-				// ADR-078 fund-once backstop. The finalize CAS already
-				// guarantees the commit granter runs at most once per
-				// invoice, so hitting this index means an invariant broke —
-				// and inside the finalize coordinator tx the violation has
-				// poisoned the tx anyway (never catch-and-continue here).
+				// A second credit grant for one top-up (ADR-078). The
+				// grant runs in the transaction that pays the top-up,
+				// which moves it from unpaid to paid under its row lock
+				// (invoice.issueAndPayTopupLockedTx), so it runs once.
+				// If this index fires, that broke. The violation has
+				// aborted the transaction anyway: never catch-and-continue
+				// here.
 				return domain.CreditLedgerEntry{}, 0, errs.AlreadyExists("commit_fund_source",
 					"commit grant already exists for this funding invoice").WithCode("credit_commit_fund_taken")
 			}
@@ -347,12 +349,12 @@ func entryDateTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string, a
 //     hole persists forever for that grant. Flip-then-entry split: the
 //     remainder is excluded from draining but never deducted from the
 //     balance — permanently inflated, unspendable, undrainable.
-//   - The flip's `consumed_cents = amount_cents - remaining` predicate
-//     (expireGrantRemainderTx) is the exactly-once gate for the expiry
-//     entry: duplicate/overlapping sweeps
-//     serialize on the row lock, the loser re-reads remaining == 0 and
-//     no-ops. No description-matching dedup needed (the old LIKE filter was
-//     operator-visible display copy doubling as an idempotency key).
+//   - The expiry entry is appended once. When two expiry runs of one grant
+//     overlap, the second waits for the first on the customer advisory
+//     lock, then reads no remainder and returns 0 without writing. The
+//     UPDATE in expireGrantRemainderTx would refuse it anyway: it sets
+//     consumed_cents to amount_cents only while consumed_cents still equals
+//     amount_cents minus the remainder this run read.
 //
 // Lock order is advisory → ledger rows, matching every other writer;
 // pg_advisory_xact_lock is reentrant within the tx, so appendEntryInTx
@@ -460,12 +462,14 @@ func (s *PostgresStore) expireGrantRemainderTx(ctx context.Context, tx *sql.Tx, 
 		EntryType:   domain.CreditExpiry,
 		Currency:    currency, // the grant's own (ADR-129)
 		AmountCents: -remaining,
-		// hardcount-doctor's expired_grant_headroom_reopened check and
-		// ListGrantSummaries' expired_cents JOIN on this exact string
-		// ('Expired grant ' || grant id) to pair expiry entries with their
-		// grants — change the format and both go silently blind. Change
-		// them together (internal/doctor/checks.go). A credit return
-		// (ADR-132) pairs its at-once expiry entries the same way.
+		// These readers pair an expiry entry with its grant by this exact
+		// string ('Expired grant ' || grant id):
+		//   - hardcount-doctor's expired_grant_headroom_reopened check
+		//     (internal/doctor/checks.go);
+		//   - ListGrantSummaries' expired_cents;
+		//   - a credit return (blockStatesTx in return.go, ADR-132).
+		// Change the format and they all go silently blind: change them
+		// together.
 		Description: fmt.Sprintf("Expired grant %s", grantID),
 		CreatedAt:   stampAt,
 	})
@@ -1566,15 +1570,16 @@ func (s *PostgresStore) ListExpiredGrants(ctx context.Context) ([]domain.CreditL
 	}
 	defer postgres.Rollback(tx)
 
-	// This is candidate DISCOVERY only — ExpireGrantAtomic re-reads and
-	// gates under the row lock, so a stale row here is harmless (it
-	// no-ops). `consumed_cents < amount_cents` is the single exclusion:
-	// retirement flips consumed_cents to amount_cents, which both
-	// removes the grant from this list AND from drainPositiveBlocks
-	// (migration 0127 retro-retired grants expired before the flip
-	// existed). The pre-0127 description-LIKE NOT EXISTS dedup is gone —
-	// it was operator-visible display copy doubling as an idempotency
-	// key, and it was check-then-act across transactions anyway.
+	// This lists candidates only. ExpireGrantAtomic re-reads each grant's
+	// remainder under its locks and expires that, so a grant used up since
+	// this read writes nothing; it does not test the second term again. Two
+	// terms leave a grant out:
+	//   - consumed_cents < amount_cents: a grant used up, or already retired.
+	//     Retiring an expired grant sets its consumed_cents to amount_cents.
+	//   - domain.CreditDrawOwedSQL: a draw still owed. An active subscription
+	//     due by the grant's expiry, or a period or cancel invoice issued by
+	//     then and still a draft or queued for collection, may draw on the
+	//     grant, so it must not be retired yet.
 	rows, err := tx.QueryContext(ctx, `
 		SELECT g.id, g.tenant_id, g.customer_id, g.amount_cents, g.consumed_cents, g.expires_at
 		FROM customer_credit_ledger g

@@ -603,8 +603,8 @@ func (h *Handler) recordOfflinePayment(w http.ResponseWriter, r *http.Request) {
 // invalidating the previous one. Defensive rotation for the case where the
 // public URL is ever shared where it shouldn't be (accidentally cc'd on a
 // wider thread, pasted into a ticketing system, scraped from an email
-// archive leak). Only finalized/paid/voided invoices carry tokens — draft
-// invoices return 422, matching the store-level guard in SetPublicToken.
+// archive leak). A draft answers 422, unless it is an unpaid top-up, which
+// has its token from create. SetPublicToken's guard is the same rule.
 func (h *Handler) rotatePublicToken(w http.ResponseWriter, r *http.Request) {
 	if !respond.NoBody(w, r) {
 		return
@@ -751,16 +751,14 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// finalized only. A written-off invoice is deliberately NOT chargeable
-	// here (ADR-113): charge-the-written-off-object is a Stripe-only pattern,
-	// and its three refusal gates existed only because the charged object
-	// carried stale state. Recovery of a returned customer runs on NORMAL
-	// rails — a fresh recovery invoice — and a written-off invoice is settled
-	// by RECORDING writers only (offline payment, or the settle of a payment
-	// Stripe reports).
-	// An unpaid top-up is charged too: its payment issues it. A team's own
-	// code may call this route for a top-up; its Idempotency-Key replays the
-	// first answer, so a retry never charges twice.
+	// Collect takes only an invoice open for payment (collectRefusal): a
+	// finalized invoice, or an unpaid top-up, which stays a draft until it is
+	// paid. A written-off invoice is not charged here (ADR-113): its debt comes
+	// back through a new recovery invoice, or is settled by recording an
+	// offline payment or a payment Stripe reports.
+	//
+	// A team's own code may call this route for a top-up; its Idempotency-Key
+	// replays the first answer, so a retry never charges twice.
 	if err := collectRefusal(inv); err != nil {
 		respond.FromError(w, r, err, "invoice")
 		return
@@ -907,7 +905,7 @@ func collectRefusal(inv domain.Invoice) error {
 // for one no payment may be taken for. The zero-due settle answers them too.
 var (
 	errAlreadyPaid = errs.InvalidState("invoice is already paid").WithCode(domain.InvoiceAlreadyPaidCode)
-	errNotPayable  = errs.InvalidState("can only collect payment on a finalized invoice — for a written-off debt, issue a recovery invoice or record an offline payment").WithCode("not_payable")
+	errNotPayable  = errs.InvalidState("can only collect payment on a finalized invoice or an unpaid top-up — for a written-off debt, issue a recovery invoice or record an offline payment").WithCode("not_payable")
 )
 
 // paymentInFlightRefusal is the 409 for a payment whose result is not known

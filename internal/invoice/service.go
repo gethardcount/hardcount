@@ -2038,15 +2038,6 @@ func (s *Service) logPaymentRecorded(ctx context.Context, tx *sql.Tx, paid domai
 	return nil
 }
 
-// RecordPayment and RecordPaymentFailure were DELETED here (ADR-107). They wrote
-// payment_status with no state guard whatsoever and had zero production callers
-// — they existed only to be wired up by someone later. Under ADR-107 the
-// no-double-charge invariant rests on an invoice at payment_status='unknown'
-// being unreachable by every writer that could make it claimable again, and
-// these two were the easiest possible way to reopen that hole by accident:
-// convenient names, obvious signatures, no guard. Anything that needs to record
-// a payment outcome goes through the settle primitives, which carry the guards.
-
 // ListChargeAttempts returns the invoice's ADR-102 charge-attempt
 // facts, oldest first — the timeline's billing-axis payment rows.
 func (s *Service) ListChargeAttempts(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceChargeAttempt, error) {
@@ -2187,11 +2178,10 @@ func buildLineItem(input AddLineItemInput, currency string) (domain.InvoiceLineI
 		return domain.InvoiceLineItem{}, errs.Invalid("amount", "quantity × unit_amount_cents overflows — split the charge across multiple line items")
 	}
 
-	// Commit purchase lines (ADR-078): line-local rules here; the
-	// invoice-level rules (manual invoices only, the commit line alone on
-	// its invoice) are enforced in the store under the invoice row lock,
-	// covering both this path's consumers (AddLineItemAtomicAudited and
-	// CreateNumberedAudited).
+	// A line that buys credit (CommitGrantedCents set, ADR-078): its own
+	// rules are checked here. The rules about its invoice (a top-up only,
+	// and the line alone on it) are checked in the store under the invoice
+	// row lock, by AddLineItemAtomicAudited and CreateNumberedAudited.
 	if input.CommitGrantedCents != nil {
 		if *input.CommitGrantedCents <= 0 {
 			return domain.InvoiceLineItem{}, errs.Invalid("commit_granted_cents", "must be greater than 0")

@@ -504,10 +504,12 @@ type Invoice struct {
 	ProviderSyncedAt      *time.Time `json:"provider_synced_at,omitempty"`
 
 	// PublicToken is the credential in the hosted invoice URL, like Stripe's
-	// hosted_invoice_url. It is generated at finalize, and drafts have an
-	// empty token. The rotate-public-token endpoint replaces it if the URL
-	// ever leaks. It is left out of the JSON when empty, so list responses
-	// stay clean on older invoices that were never given one.
+	// hosted_invoice_url. An invoice gets it when it is finalized. An unpaid
+	// top-up gets it when it is created, since its hosted page is how the
+	// customer pays it. Other drafts have an empty token. The
+	// rotate-public-token endpoint replaces it if the URL ever leaks. It is
+	// left out of the JSON when empty, so list responses stay clean on older
+	// invoices that were never given one.
 	PublicToken        string `json:"public_token,omitempty"`
 	NetPaymentTermDays int    `json:"net_payment_term_days"`
 	Memo               string `json:"memo,omitempty"`

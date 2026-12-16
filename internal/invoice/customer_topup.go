@@ -31,7 +31,7 @@ const maxCommitGrantCents = 100_000_000
 //
 // It refuses before the tax call, in this order:
 //   - the account has not turned purchases on (customer_topup_min_cents);
-//   - Stripe is not connected in this mode;
+//   - Stripe is not connected in this mode, or Stripe refused its key;
 //   - the server has no payment page address (HOSTED_INVOICE_BASE_URL);
 //   - amountCents is under customer_topup_min_cents, or over the grant cap.
 //
@@ -180,11 +180,22 @@ func customerTopupRefusal(err error, seller string) error {
 // every tick.
 //
 // The list leaves out a top-up whose payment may be under way, and
-// withdrawAbandoned checks that again on the locked row. Void itself does
-// not check for a payment page: an operator's void closes the page on
-// purpose, but here the customer may be paying. The page check has no time
-// limit, unlike a charge's (domain.HostedPaymentUnsettledSQL): a payment the
-// sweep cannot record keeps its top-up rather than see it voided.
+// withdrawAbandoned checks that again on the locked row. Both use
+// domain.HostedPaymentUnsettledSQL, which keeps a top-up while it has:
+//   - a Checkout session that is open, or superseded (replaced by a newer
+//     page, but perhaps still live at Stripe), until Hardcount records how
+//     it ended, however old it is;
+//   - a completed session: the customer paid, and the payment is not
+//     recorded yet;
+//   - a claim, the row a Pay press writes before Stripe creates its
+//     session, for 65 minutes.
+//
+// A void cannot be undone, so the withdrawal waits as long as the page may
+// take money. A charge uses domain.HostedCheckoutLiveSQL instead, which
+// stops waiting on a session 24 hours after it expired.
+//
+// Void itself does not check for a payment page: an operator's void closes
+// the page on purpose, but here the customer may be paying.
 //
 // It reads the whole list with a cursor, so a top-up it cannot withdraw
 // never holds back the ones after it. It returns how many it withdrew, and
