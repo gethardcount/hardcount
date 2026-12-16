@@ -19,6 +19,10 @@ original text.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Every transaction runs at READ COMMITTED, whatever the database's default:** on a database or role set to REPEATABLE READ or SERIALIZABLE, two credit changes for one customer at the same moment could record a wrong running balance on a ledger entry, or fail with a serialization error.
+
 ## [0.15.0] - 2026-12-16
 
 A charge that stopped before it asked Stripe to take the money, such as at a crash, holds its invoice for 5 minutes at most. A plan bills usage from the instant it starts, not from 00:00 that day. Hardcount no longer works out a draft's failed tax again by itself: Finalize does. Two presses of Retry refund can no longer refund a customer twice, once every copy runs v0.15.0.

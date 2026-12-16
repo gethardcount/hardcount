@@ -106,7 +106,12 @@ func (db *DB) BeginTx(ctx context.Context, mode TxMode, tenantID string) (*sql.T
 		}
 	}
 
-	tx, err := db.Pool.BeginTx(ctx, nil)
+	// Every transaction runs at READ COMMITTED, whatever the server's or the
+	// role's default. Each statement then sees every transaction committed
+	// before it started. The credit ledger relies on this: a write reads the
+	// balance after it takes the customer's credit lock, and must see the
+	// commit of the transaction that held the lock before it.
+	tx, err := db.Pool.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return nil, err
 	}
