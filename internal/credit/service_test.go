@@ -59,7 +59,7 @@ func (m *memStore) ListGrantSummaries(_ context.Context, tenantID, customerID st
 }
 
 // Relief-pair stubs: the in-tx relief path is proven against real
-// Postgres (commit_cn_relief tests); unit fakes don't model row locks.
+// Postgres (commit_cn_relief tests); unit fakes don't model the credit lock.
 func (m *memStore) LockCommitGrantTx(_ context.Context, _ *sql.Tx, tenantID, invoiceID string, _ time.Time) (commitGrantState, bool, error) {
 	for _, e := range m.entries {
 		if e.TenantID == tenantID && e.SourceInvoiceID == invoiceID && e.GrantKind == domain.GrantKindCommit {

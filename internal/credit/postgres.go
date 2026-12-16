@@ -22,8 +22,9 @@ type PostgresStore struct {
 	db     *postgres.DB
 	outbox OutboxEnqueuer
 	// beforeRestore, when set (tests only, export_test.go), runs inside
-	// ReturnCreditTx after the source blocks are read under the locks and
-	// before the first restore write: the concurrent-resolver seam.
+	// ReturnCreditTx after the source blocks are read under the customer's
+	// credit lock and before the first restore write: the
+	// concurrent-resolver seam.
 	beforeRestore func(ctx context.Context, tx *sql.Tx)
 }
 
@@ -130,11 +131,26 @@ func (s *PostgresStore) AppendEntryTx(ctx context.Context, tx *sql.Tx, tenantID 
 	return s.appendEntryInTx(ctx, tx, tenantID, entry, domain.CreditBalanceAdjustment)
 }
 
-// LockCustomerCreditTx takes the customer's credit lock on tx: the
-// transaction-scoped advisory lock every balance writer takes before its
-// ledger rows (insertEntryInTx). A transaction that must hold it before
-// another lock takes it here first. It is re-entrant within tx, so the
-// writer's own take of it later is free.
+// LockCustomerCreditTx takes the customer's credit lock on tx: an advisory
+// lock on the tenant and customer, held until tx ends. It is the one lock
+// that orders the writes to customer_credit_ledger, so every write keeps
+// this rule:
+//   - it runs under this lock, taken within the exported function that
+//     reaches the write, on the tx it writes on, for the customer of the
+//     rows it writes;
+//   - every ledger figure it uses is read after the lock;
+//   - its other inputs are the caller's, or frozen by a lock of their own,
+//     such as the invoice row a drain locks first;
+//   - a row's columns that no write changes, such as its id, customer and
+//     currency, may be read before the lock, to find the customer.
+//
+// Otherwise two writers could read the same balance or block and both write
+// from it: two deductions could both pass the balance check, two drains
+// could draw the same credit. The reads after the lock see every earlier
+// holder's commit because each transaction runs at READ COMMITTED
+// (postgres.DB.BeginTx). The lock is re-entrant: a second take in the same
+// tx is free. TestLedgerWriters_TakeTheCreditLock (internal/arch) lists the
+// functions whose SQL writes the ledger.
 func (s *PostgresStore) LockCustomerCreditTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string) error {
 	if _, err := tx.ExecContext(ctx,
 		`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
@@ -181,23 +197,10 @@ func (s *PostgresStore) insertEntryInTx(ctx context.Context, tx *sql.Tx, tenantI
 	if entry.ConsumedCents < 0 || (entry.ConsumedCents > 0 && entry.ConsumedCents > entry.AmountCents) {
 		return domain.CreditLedgerEntry{}, 0, fmt.Errorf("credit ledger entry for customer %s: consumed %d is outside its amount %d", entry.CustomerID, entry.ConsumedCents, entry.AmountCents)
 	}
-	// Serialize concurrent AppendEntry-path writers for this customer so two
-	// grants can't compute the same balance_after off a stale snapshot. A
-	// `SELECT ... FOR UPDATE` over customer_credit_ledger only locks EXISTING
-	// rows — for a customer with an empty ledger (the very first grant) it
-	// matches zero rows and acquires no lock, so the first concurrent appends
-	// raced. A per-customer transaction advisory lock always serializes,
-	// regardless of ledger state; it releases automatically on commit/rollback.
-	//
-	// Since ADR-078 this advisory lock is the UNIVERSAL per-customer
-	// serializer: ApplyToInvoiceAtomic and AdjustAtomic acquire it too
-	// (before their row locks), so every balance writer is mutually
-	// serialized — which is what makes balance_after snapshots and the
-	// emitBalanceCrossings before/after computations well-ordered per
-	// customer. Global lock order: invoice-row → advisory → ledger-rows.
-	//
-	// tenant_id is folded into the lock key as defense-in-depth (RLS already
-	// scopes the tx to this tenant).
+	// Take the customer's credit lock before the balance read below, so two
+	// appends cannot write the same balance_after. A row lock would not do:
+	// on a customer's first entry there is no row to lock. A caller that
+	// holds the lock already takes it again for free.
 	if err := s.LockCustomerCreditTx(ctx, tx, tenantID, entry.CustomerID); err != nil {
 		return domain.CreditLedgerEntry{}, 0, err
 	}
@@ -334,15 +337,14 @@ func entryDateTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string, a
 // the grant was already fully consumed or retired by the time the lock was
 // held (clean no-op — nothing written).
 //
-// Why one tx, and why the locks (P14, plan §4.4):
+// Why one tx, and why the lock (P14, plan §4.4):
 //
 //   - The caller's candidate snapshot (ListExpiredGrants*) is stale by
 //     construction — it was read on a different, already-closed tx. A
 //     backdated ApplyToInvoiceAtomic (at <= expires_at passes the eligibility
 //     filter on a not-yet-retired grant) can drain the grant between the
 //     list read and this call. `remaining` is therefore recomputed HERE,
-//     under the customer advisory lock that every balance writer takes
-//     first (apply, adjust, relief and the append path).
+//     under the customer's credit lock (LockCustomerCreditTx).
 //   - The consumed_cents flip and the expiry entry must commit together.
 //     Entry-then-flip split: a crash in between leaves phantom headroom on
 //     a grant the candidate queries no longer re-list — the backdated-apply
@@ -350,15 +352,11 @@ func entryDateTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string, a
 //     remainder is excluded from draining but never deducted from the
 //     balance — permanently inflated, unspendable, undrainable.
 //   - The expiry entry is appended once. When two expiry runs of one grant
-//     overlap, the second waits for the first on the customer advisory
+//     overlap, the second waits for the first on the customer's credit
 //     lock, then reads no remainder and returns 0 without writing. The
 //     UPDATE in expireGrantRemainderTx would refuse it anyway: it sets
 //     consumed_cents to amount_cents only while consumed_cents still equals
 //     amount_cents minus the remainder this run read.
-//
-// Lock order is advisory → ledger rows, matching every other writer;
-// pg_advisory_xact_lock is reentrant within the tx, so appendEntryInTx
-// re-acquiring it below is a no-op.
 func (s *PostgresStore) ExpireGrantAtomic(ctx context.Context, tenantID, customerID, grantID string) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -366,17 +364,8 @@ func (s *PostgresStore) ExpireGrantAtomic(ctx context.Context, tenantID, custome
 	}
 	defer postgres.Rollback(tx)
 
-	if _, err := tx.ExecContext(ctx,
-		`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
-		tenantID+":"+customerID,
-	); err != nil {
-		return 0, fmt.Errorf("acquire credit ledger lock: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx,
-		`SELECT 1 FROM customer_credit_ledger WHERE tenant_id = $1 AND customer_id = $2 FOR UPDATE`,
-		tenantID, customerID,
-	); err != nil {
-		return 0, fmt.Errorf("lock credit ledger: %w", err)
+	if err := s.LockCustomerCreditTx(ctx, tx, tenantID, customerID); err != nil {
+		return 0, err
 	}
 
 	var amount, consumed int64
@@ -433,8 +422,7 @@ func (s *PostgresStore) ExpireGrantAtomic(ctx context.Context, tenantID, custome
 // (ExpireGrantAtomic) and a credit return that hands credit back to a grant
 // already past its expiry (ADR-132): it marks the grant fully used and
 // appends the -remaining expiry entry stamped at stampAt, on the caller's tx.
-// The caller holds the customer advisory lock and the ledger row locks and
-// read `remaining` under them.
+// The caller holds the customer's credit lock and read `remaining` under it.
 //
 // The UPDATE applies only while the grant still has exactly `remaining` left
 // (CAS); expired=false, with nothing written, when it does not. The entry's
@@ -479,9 +467,9 @@ func (s *PostgresStore) expireGrantRemainderTx(ctx context.Context, tx *sql.Tx, 
 	return true, entry, before, nil
 }
 
-// AdjustAtomic inserts a manual adjustment entry while holding a row lock on
-// the customer's ledger, so the balance check and the insert observe the same
-// snapshot. Without the lock, two concurrent deductions can each read the
+// AdjustAtomic inserts a manual adjustment entry while holding the
+// customer's credit lock, so the balance check and the insert see the same
+// balance. Without the lock, two concurrent deductions could each read the
 // full balance, each pass "balance + amount >= 0", and both commit — driving
 // the ledger negative.
 //
@@ -518,26 +506,10 @@ func (s *PostgresStore) AdjustAtomicAudited(
 	}
 	defer postgres.Rollback(tx)
 
-	// Per-customer advisory lock BEFORE the row locks (ADR-078 global lock
-	// order: invoice-row → advisory → ledger-rows; AdjustAtomic takes no
-	// invoice locks, so its order starts at the advisory). This closes the
-	// grant-vs-adjust unserialized window — grants take the advisory lock
-	// but no row locks, so before ADR-078 the two writers shared no lock at
-	// all and balance_after / crossing computations could interleave.
-	if _, err := tx.ExecContext(ctx,
-		`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
-		tenantID+":"+customerID,
-	); err != nil {
-		return domain.CreditLedgerEntry{}, fmt.Errorf("acquire credit ledger lock: %w", err)
-	}
-
-	// Lock customer's ledger rows (defense-in-depth: tenant_id predicate in
-	// addition to RLS — see AppendEntry).
-	if _, err := tx.ExecContext(ctx,
-		`SELECT 1 FROM customer_credit_ledger WHERE tenant_id = $1 AND customer_id = $2 FOR UPDATE`,
-		tenantID, customerID,
-	); err != nil {
-		return domain.CreditLedgerEntry{}, fmt.Errorf("lock credit ledger: %w", err)
+	// Take the customer's credit lock before the balance read: two
+	// deductions would otherwise both pass the balance check below.
+	if err := s.LockCustomerCreditTx(ctx, tx, tenantID, customerID); err != nil {
+		return domain.CreditLedgerEntry{}, err
 	}
 
 	var currentBalance int64
@@ -664,7 +636,7 @@ func (s *PostgresStore) AdjustAtomicAudited(
 // Only blocks in `currency` drain (ADR-129): a credit pays only what is in its
 // own currency, never converted.
 //
-// Caller MUST hold a FOR UPDATE lock on the customer's ledger rows.
+// The caller holds the customer's credit lock (LockCustomerCreditTx).
 // In a clean ledger `available` equals the SUM(amount_cents) balance of the
 // currency (every negative ledger entry attributes via this path).
 // ApplyToInvoiceAtomic compares the two to detect drift and caps its drain at
@@ -798,8 +770,8 @@ func (s *PostgresStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, cust
 	}
 	defer postgres.Rollback(tx)
 
-	// ADR-078 global lock order: invoice-row → customer advisory → ledger
-	// rows. The invoice row is locked FIRST and its state re-read IN-TX —
+	// Lock order (ADR-078): the invoice row, then the customer's credit
+	// lock. The invoice row is locked FIRST and its state re-read IN-TX —
 	// the caller's invoiceAmountCents is a stale pre-read (the auto-charge
 	// sweep or Collect read it on an earlier connection), and before
 	// ADR-078 a settle racing this apply silently burned credits into an
@@ -861,26 +833,11 @@ func (s *PostgresStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, cust
 		return 0, nil
 	}
 
-	// Per-customer advisory lock (ADR-078): serializes this drain against
-	// grant-path writers (which take the advisory lock but no row locks),
-	// making balance_after snapshots and alert crossings well-ordered.
-	if _, err := tx.ExecContext(ctx,
-		`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
-		tenantID+":"+customerID,
-	); err != nil {
-		return 0, fmt.Errorf("acquire credit ledger lock: %w", err)
-	}
-
-	// Lock the customer's ledger rows to serialize concurrent applications —
-	// without this, two simultaneous billing runs on the same customer could
-	// each see the full balance and over-deduct.
-	//
-	// tenant_id included in predicate as defense-in-depth (see AppendEntry).
-	if _, err := tx.ExecContext(ctx,
-		`SELECT 1 FROM customer_credit_ledger WHERE tenant_id = $1 AND customer_id = $2 FOR UPDATE`,
-		tenantID, customerID,
-	); err != nil {
-		return 0, fmt.Errorf("lock credit ledger: %w", err)
+	// Take the customer's credit lock before the balance and block reads:
+	// two billing runs on one customer would otherwise each see the full
+	// balance and over-deduct.
+	if err := s.LockCustomerCreditTx(ctx, tx, tenantID, customerID); err != nil {
+		return 0, err
 	}
 
 	var currentBalance int64
@@ -1005,8 +962,8 @@ func (s *PostgresStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, cust
 }
 
 // commitGrantState is the funded grant's live drawdown state, read under
-// the customer advisory lock + grant row FOR UPDATE — one lock freezes
-// every input of the relief cap formula (ADR-080).
+// the customer's credit lock, which freezes every input of the relief cap
+// formula (ADR-080).
 type commitGrantState struct {
 	GrantID        string
 	CustomerID     string
@@ -1025,29 +982,23 @@ type commitGrantState struct {
 
 func (g commitGrantState) Remaining() int64 { return g.AmountCents - g.ConsumedCents }
 
-// LockCommitGrantTx locates the commit grant funded by invoiceID and
-// returns its state under the ADR-078 lock discipline (customer advisory
-// lock, then grant row FOR UPDATE re-read), with Live judged at `at` and
-// PendingDraw read in the same statement.
+// LockCommitGrantTx locates the commit grant funded by invoiceID, takes its
+// customer's credit lock and returns its state read after the lock, with
+// Live judged at `at` and PendingDraw read in the same statement.
 // found=false when the invoice funded no grant; the relief callers treat
 // that as corruption, since cash is about to move.
 func (s *PostgresStore) LockCommitGrantTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (commitGrantState, bool, error) {
+	// Find the grant first, to learn whose credit lock to take.
 	g, found, err := findCommitGrantTx(ctx, tx, tenantID, invoiceID)
 	if err != nil || !found {
 		return commitGrantState{}, found, err
 	}
-	// The advisory lock comes before the row lock: grant-path writers
-	// serialize on it, not on row locks.
-	if _, err := tx.ExecContext(ctx,
-		`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
-		tenantID+":"+g.CustomerID,
-	); err != nil {
-		return commitGrantState{}, false, fmt.Errorf("acquire credit ledger lock: %w", err)
+	if err := s.LockCustomerCreditTx(ctx, tx, tenantID, g.CustomerID); err != nil {
+		return commitGrantState{}, false, err
 	}
-	// Re-read under the row lock — the pre-lock snapshot is stale by
-	// construction (a concurrent drain can bump consumed_cents between
-	// the lookup and the lock).
-	if err := readCommitGrantStateTx(ctx, tx, commitGrantStateSQL+` FOR UPDATE OF g`, tenantID, at, &g); err != nil {
+	// Read the figures again after the lock: a drain may have changed
+	// consumed_cents since the lookup.
+	if err := readCommitGrantStateTx(ctx, tx, tenantID, at, &g); err != nil {
 		return commitGrantState{}, false, err
 	}
 	return g, true, nil
@@ -1072,8 +1023,7 @@ func findCommitGrantTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID stri
 }
 
 // commitGrantStateSQL reads a grant's figures, its liveness at $3 and the
-// oldest issued invoice still to draw on it. LockCommitGrantTx adds the row
-// lock to its end.
+// oldest issued invoice still to draw on it.
 var commitGrantStateSQL = `
 		SELECT g.amount_cents, g.consumed_cents, g.cn_retired_cents, (g.expires_at IS NULL OR g.expires_at >= $3),
 		       d.*
@@ -1081,15 +1031,14 @@ var commitGrantStateSQL = `
 		LEFT JOIN LATERAL (` + domain.CreditDrawPendingInvoiceSQL("g") + `) d ON true
 		WHERE g.tenant_id = $1 AND g.id = $2`
 
-// readCommitGrantStateTx runs query, commitGrantStateSQL with or without the
-// row lock at its end, for grant g, filling its figures, Live and
-// PendingDraw.
-func readCommitGrantStateTx(ctx context.Context, tx *sql.Tx, query, tenantID string, at time.Time, g *commitGrantState) error {
+// readCommitGrantStateTx runs commitGrantStateSQL for grant g, filling its
+// figures, Live and PendingDraw.
+func readCommitGrantStateTx(ctx context.Context, tx *sql.Tx, tenantID string, at time.Time, g *commitGrantState) error {
 	var (
 		drawNumber, drawStatus, drawTZ sql.NullString
 		drawStart, drawEnd             sql.NullTime
 	)
-	if err := tx.QueryRowContext(ctx, query, tenantID, g.GrantID, at).Scan(&g.AmountCents, &g.ConsumedCents, &g.CNRetiredCents, &g.Live,
+	if err := tx.QueryRowContext(ctx, commitGrantStateSQL, tenantID, g.GrantID, at).Scan(&g.AmountCents, &g.ConsumedCents, &g.CNRetiredCents, &g.Live,
 		&drawNumber, &drawStatus, &drawStart, &drawEnd, &drawTZ); err != nil {
 		return fmt.Errorf("read commit grant %s: %w", g.GrantID, err)
 	}
@@ -1106,15 +1055,15 @@ func readCommitGrantStateTx(ctx context.Context, tx *sql.Tx, query, tenantID str
 // top-up invoiceID funded and the customer's spendable balance in its
 // currency, both at `at` (liveness and the pending draw as in
 // LockCommitGrantTx). It is a read for display and the refund's preview, so
-// it takes neither the customer's lock nor the row lock and can be a moment
-// stale beside a draw; every path that moves the credit reads it under them.
+// it does not take the customer's credit lock and can be a moment stale
+// beside a draw; every path that moves the credit reads it under that lock.
 // found=false when the invoice funded no grant.
 func (s *PostgresStore) ReadTopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (commitGrantState, int64, bool, error) {
 	g, found, err := findCommitGrantTx(ctx, tx, tenantID, invoiceID)
 	if err != nil || !found {
 		return commitGrantState{}, 0, found, err
 	}
-	if err := readCommitGrantStateTx(ctx, tx, commitGrantStateSQL, tenantID, at, &g); err != nil {
+	if err := readCommitGrantStateTx(ctx, tx, tenantID, at, &g); err != nil {
 		return commitGrantState{}, 0, false, err
 	}
 	spendable, err := s.GetSpendableBalanceTx(ctx, tx, tenantID, g.CustomerID, at)
@@ -1154,11 +1103,11 @@ func (s *PostgresStore) TopupGrant(ctx context.Context, tenantID, invoiceID stri
 	return amountCents, expiresAt, true, nil
 }
 
-// retireCommitSliceTx retires exactly `slice` credits from the locked grant
+// retireCommitSliceTx retires exactly `slice` credits from grant g
 // for a credit note's relief (ADR-080), the one commit-unwind writer: a
 // CAS-guarded bump of consumed_cents and of cn_retired_cents (the relief
-// anchor K), and ONE negative adjustment ledger entry. Caller holds the locks
-// via LockCommitGrantTx.
+// anchor K), and ONE negative adjustment ledger entry. The caller holds the
+// customer's credit lock and read g after it (LockCommitGrantTx).
 //
 // ListGrantSummaries pairs the entry with its grant by meta "grant_id" and
 // recognises it by meta "reason" (commit_refund_retire) to report
@@ -1209,6 +1158,10 @@ func (s *PostgresStore) retireCommitSliceTx(ctx context.Context, tx *sql.Tx, ten
 // number, and says the credit was taken back rather than refunded when the
 // note records a lost dispute (lostDispute). Returns the post-retire state so
 // the caller can surface remaining/K without a re-read.
+//
+// It takes the customer's credit lock itself (LockCommitGrantTx), so the
+// retire never depends on its caller for the lock. The take is free when
+// the caller took the lock already.
 func (s *PostgresStore) RetireForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, creditNoteID, creditNoteNumber string, slice, refundedGrossCents, grossPaidCents int64, lostDispute bool) (commitGrantState, error) {
 	g, found, err := s.LockCommitGrantTx(ctx, tx, tenantID, invoiceID, clock.Now(ctx))
 	if err != nil {

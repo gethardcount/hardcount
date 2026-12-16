@@ -239,7 +239,7 @@ func (s *Service) GrantCommitForInvoiceTx(ctx context.Context, tx *sql.Tx, tenan
 }
 
 // LockCustomerCreditTx takes the customer's credit lock on the caller's tx,
-// the lock every balance write takes before its ledger rows. A top-up's
+// the lock every ledger write takes before it reads the ledger. A top-up's
 // settle takes it before the tenant's number row, the order every other
 // writer of both keeps. Re-entrant within tx.
 func (s *Service) LockCustomerCreditTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string) error {
@@ -283,10 +283,9 @@ type TopupGrant struct {
 
 // LockTopupGrantAndBalanceTx reads, on the caller's tx, the grant the top-up
 // invoiceID funded and the customer's spendable balance in its currency,
-// both at `at`, under the customer's credit lock and the grant's row lock.
-// The figures stay as read until the tx commits, because every balance
-// writer takes the customer's lock first. found=false when the invoice
-// funded no grant.
+// both at `at`, under the customer's credit lock. The figures stay as read
+// until the tx commits, because every ledger writer takes that lock first.
+// found=false when the invoice funded no grant.
 func (s *Service) LockTopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (g TopupGrant, spendableCents int64, found bool, err error) {
 	st, found, err := s.store.LockCommitGrantTx(ctx, tx, tenantID, invoiceID, at)
 	if err != nil || !found {
@@ -355,10 +354,11 @@ func (s *Service) ApplyToInvoiceAt(ctx context.Context, tenantID, customerID, in
 // back) atomically with the invoice status flip that drives the void. invoice.Service.Void
 // threads its coordinator tx through here — a reversal failure rolls the void
 // back, so the invoice never lands voided with the customer's applied credits
-// still consumed. The credits are added up on that tx too, in one SQL sum
-// over every usage row of the invoice (no page). The void holds the invoice
-// row lock, and a credit application takes that lock first, so no application
-// can land between the sum and the grant.
+// still consumed. The credits are added up on that tx too, after the
+// customer's credit lock, in one SQL sum over every usage row of the invoice
+// (no page). The void holds the invoice row lock, and a credit application
+// takes that lock first, so no application can land between the sum and the
+// grant.
 //
 // The 0106 dedup index allows one reversal per invoice. The void refuses an
 // invoice that is already voided, on the locked row, so a second reversal is
@@ -371,6 +371,13 @@ func (s *Service) ApplyToInvoiceAt(ctx context.Context, tenantID, customerID, in
 // ctx, or just after the customer's latest entry when that is later; that
 // date decides which source grants are past their expiry.
 func (s *Service) ReverseForInvoiceTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, invoiceID, invoiceNumber string) (domain.CreditReturn, error) {
+	// Take the customer's credit lock before the sum below, which decides the
+	// amount returned: a ledger writer reads what it uses after the lock
+	// (LockCustomerCreditTx). The void locked the invoice row first. So every
+	// void of a customer's invoice takes the lock, credit or none.
+	if err := s.store.LockCustomerCreditTx(ctx, tx, tenantID, customerID); err != nil {
+		return domain.CreditReturn{}, err
+	}
 	sums, err := s.store.InvoiceCreditsTx(ctx, tx, tenantID, customerID, invoiceID)
 	if err != nil {
 		return domain.CreditReturn{}, fmt.Errorf("reverse credits for invoice %s: %w", invoiceID, err)
@@ -445,18 +452,18 @@ func (s *Service) ExpireCredits(ctx context.Context) (int, []error) {
 }
 
 // rowBudget bounds one grant of an expiry: its transaction, with the wait for
-// the customer's ledger. The sweep goes on with the next grant.
+// the customer's credit lock. The sweep goes on with the next grant.
 const rowBudget = 5 * time.Minute
 
 // processExpiry retires each listed grant, each within limit.
 //
 // The candidate list is DISCOVERY only. All money decisions happen
 // inside store.ExpireGrantAtomic: it recomputes the remaining
-// (un-drained) portion under the same row lock the apply/adjust paths
-// hold — the list's snapshot here is stale by construction (a
-// backdated ApplyToInvoiceAt can drain a candidate between the list
-// read and the retirement) — flips consumed_cents to amount_cents,
-// and appends the -remaining expiry entry, all in one tx. A grant
+// (un-drained) portion under the customer's credit lock, which the
+// apply/adjust paths take too — the list's snapshot here is stale by
+// construction (a backdated ApplyToInvoiceAt can drain a candidate
+// between the list read and the retirement) — flips consumed_cents to
+// amount_cents, and appends the -remaining expiry entry, all in one tx. A grant
 // that turns out fully consumed under the lock is a silent no-op
 // (retired == 0), so replayed or overlapping sweeps converge on
 // exactly one expiry entry per grant. Expiry entries are stamped at

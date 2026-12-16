@@ -3,6 +3,7 @@ package testutil
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"testing"
 	"time"
 )
@@ -70,6 +71,46 @@ func WaitForLockWaitersOrDone(t *testing.T, ctx context.Context, admin *sql.DB, 
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("%d of %d backends blocked on a lock in a statement matching %q within %s", waiting, n, queryLike, lockWaitTimeout)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// WaitForAdvisoryLockWaiter returns the process id of the backend waiting
+// for the transaction advisory lock on hashtextextended(key, 0), the way the
+// code takes one with pg_advisory_xact_lock. It returns 0 as soon as done is
+// closed: the code under test finished without waiting.
+//
+// It finds the backend by the lock's key in pg_locks, not by its statement:
+// every advisory lock is taken by the same statement text, so
+// WaitForLockWaiter cannot tell them apart. Postgres shows a bigint key's
+// high half in classid and its low half in objid, with objsubid 1. Pass
+// AdminPool(t) as admin.
+//
+// If no backend waits within 15 seconds, the test fails.
+func WaitForAdvisoryLockWaiter(t *testing.T, ctx context.Context, admin *sql.DB, key string, done <-chan struct{}) int {
+	t.Helper()
+	deadline := time.Now().Add(lockWaitTimeout)
+	for {
+		select {
+		case <-done:
+			return 0
+		default:
+		}
+		var pid int
+		err := admin.QueryRowContext(ctx, `
+			SELECT pid FROM pg_locks
+			WHERE locktype = 'advisory' AND NOT granted AND objsubid = 1
+			  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+			  AND ((classid::bigint << 32) | objid::bigint) = hashtextextended($1, 0)`, key).Scan(&pid)
+		if err == nil {
+			return pid
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("WaitForAdvisoryLockWaiter: read pg_locks: %v", err)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no backend waited for the advisory lock on %q within %s", key, lockWaitTimeout)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}

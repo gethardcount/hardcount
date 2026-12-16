@@ -1,7 +1,7 @@
 # ADR-006: Background Scheduler vs. Message Queue
 
 **Date:** 2026-04-15
-**Status:** Accepted (amended 2026-10-10, 2026-10-12)
+**Status:** Accepted (amended 2026-10-10, 2026-10-12, 2026-12-16)
 
 ## Status
 Accepted
@@ -100,3 +100,10 @@ operator calls `POST /v1/subscriptions/{id}/retry-billing`.
 - **"No circuit breaker" still holds for the run.** A run does not stop after
   N consecutive failures. The bound is per subscription: eight failed attempts
   on one piece of due work. A broad fault parks nothing before 3 days 17 hours.
+
+## Amendment 2026-12-16: the credit ledger's lock
+
+The Decision's line on credit ledger writes no longer holds. Writes for one
+customer wait on the customer's credit lock, a transaction-scoped advisory
+lock ([ADR-004](004-event-sourced-credit-ledger.md)), and no longer lock the
+customer's ledger rows `FOR UPDATE`.

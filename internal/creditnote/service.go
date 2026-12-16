@@ -187,7 +187,7 @@ func afterRefundCall(ctx context.Context) (context.Context, context.CancelFunc) 
 type CreditGranter interface {
 	// LockTopupGrantAndBalanceTx reads, on the caller's tx, the grant the
 	// top-up funded and the customer's spendable balance in its currency at
-	// `at`, under the customer's credit lock and the grant's row lock.
+	// `at`, under the customer's credit lock.
 	// RetireForTopupNoteTx takes `slice` of the grant back for a note
 	// on the top-up, bumps K, names the note in the ledger entry, and queues
 	// credit.commit_retired, in the same tx.
@@ -880,8 +880,8 @@ func unusedCredit(g TopupGrant, spendableCents, unbilledCents int64) int64 {
 // dispute before its webhook reaches Hardcount.
 //
 // Lock order (issueNoteTx): the per-invoice credit-note lock, the
-// invoice row FOR KEY SHARE, the customer's credit lock and the grant row,
-// then the tenant's number row.
+// invoice row FOR KEY SHARE, the customer's credit lock, then the tenant's
+// number row.
 func (s *Service) CreateAndIssueCommitRelief(ctx context.Context, tenantID string, input CommitReliefInput) (domain.CreditNote, error) {
 	ctx, inv, unbilled, err := s.reliefPrecheck(ctx, tenantID, input)
 	if err != nil {
@@ -980,9 +980,9 @@ func (s *Service) reliefPrecheck(ctx context.Context, tenantID string, input Com
 	}
 	// Status gates. A paid top-up stays paid (void-of-paid is blocked), so
 	// these pre-tx reads cannot regress under us; the money inputs are frozen
-	// later by the grant row lock. An unpaid top-up is a draft that granted
-	// nothing. A top-up was never written off: it goes from draft to paid,
-	// and only a finalized invoice could be marked uncollectible.
+	// later by the customer's credit lock. An unpaid top-up is a draft that
+	// granted nothing. A top-up was never written off: it goes from draft to
+	// paid, and only a finalized invoice could be marked uncollectible.
 	switch {
 	case inv.Status == domain.InvoiceVoided:
 		return ctx, domain.Invoice{}, 0, errs.InvalidState("This top-up was withdrawn before it was paid, so it granted no credit to refund.")
@@ -1017,10 +1017,10 @@ type reliefPlan struct {
 // planReliefTx runs relief's steps on tx: the dispute and unsettled-refund
 // guards, the card, the pending draw, the documents' room, the unrecorded
 // loss, and the credit and cash. hold is the top-up's grant, which relief
-// reads under its locks and the preview with none. Relief now takes that
-// hold (the customer's lock and the grant row) before these reads, not after
-// the card: no new lock and fresher reads, but a refusal for an open dispute
-// now waits for the customer's lock. It returns the plan as far as it got
+// reads under its locks and the preview with none. Relief takes that hold
+// (the customer's credit lock) before these reads, not after the card: no
+// new lock and fresher reads, but a refusal for an open dispute waits for
+// the customer's lock. It returns the plan as far as it got
 // and the first refusal.
 func (s *Service) planReliefTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, input CommitReliefInput, existing []domain.CreditNote, hold topupHold) (reliefPlan, error) {
 	plan := reliefPlan{hold: hold}
@@ -1069,7 +1069,10 @@ func (s *Service) PreviewCommitRelief(ctx context.Context, tenantID, invoiceID s
 	}
 	defer postgres.Rollback(tx)
 	// Read-only after the tenant setting: Postgres refuses any write or row
-	// lock a step of relief's might take here.
+	// lock a step of relief's might take here. It does not refuse the
+	// customer's credit lock, an advisory lock. So the preview reads the
+	// grant with readTopupHoldTx, never holdTopupGrantTx, which takes that
+	// lock and would make the preview wait for the customer's ledger writers.
 	if _, err := tx.ExecContext(ctx, `SET TRANSACTION READ ONLY`); err != nil {
 		return domain.TopupRefundPreview{}, err
 	}

@@ -34,7 +34,7 @@ import (
 // first would deadlock with the payment of the customer's other top-up.
 
 // topupHold is a top-up's grant as a note on it reads it, under the
-// customer's credit lock and the grant's row lock.
+// customer's credit lock.
 type topupHold struct {
 	TopupGrant
 	grossPaid int64 // what the top-up was paid

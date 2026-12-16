@@ -23,8 +23,8 @@ import (
 // between the candidate list and the append made the sweep over-expire
 // — negative ledger — and (b) a backdated apply arriving AFTER the
 // expiry could re-drain the "expired" grant's still-open headroom.
-// ExpireGrantAtomic recomputes remaining under the same FOR UPDATE row
-// lock the apply/adjust paths hold and flips consumed_cents =
+// ExpireGrantAtomic recomputes remaining under the customer's credit
+// lock, which the apply/adjust paths take too, and flips consumed_cents =
 // amount_cents atomically with the entry.
 
 // expirySetup seeds a tenant + customer and returns the stores.
@@ -144,8 +144,8 @@ func grantConsumed(t *testing.T, db *postgres.DB, ctx context.Context, grantID s
 // mechanism): candidates are listed showing remaining=$100, a
 // backdated apply then drains $60, and the retirement runs against the
 // stale snapshot. The pre-fix sweep appended -$100 → SUM = -$60. The
-// fix recomputes remaining under the row lock → expiry entry is
-// exactly -$40 and the ledger lands at $0.
+// fix recomputes remaining under the customer's credit lock → expiry
+// entry is exactly -$40 and the ledger lands at $0.
 //
 // Mutation-verify: make ExpireGrantAtomic use the caller snapshot's
 // remaining (or the pre-fix AppendEntry shape) — this test fails.
@@ -310,11 +310,11 @@ func TestExpireCredits_ReplayAndConcurrentSweeps(t *testing.T) {
 
 // TestExpireGrant_ConcurrentBackdatedApply is the playbook collision
 // test: a sweep and a backdated apply race on the same grant across
-// repeated rounds. Whichever side wins the row lock, the money
-// invariants hold: the ledger SUM never goes negative, the expired
-// grant ends fully retired, block attribution equals the balance (no
-// drift), and expiry+usage+remaining always account for exactly the
-// granted total.
+// repeated rounds. Whichever side takes the customer's credit lock
+// first, the money invariants hold: the ledger SUM never goes negative,
+// the expired grant ends fully retired, block attribution equals the
+// balance (no drift), and expiry+usage+remaining always account for
+// exactly the granted total.
 func TestExpireGrant_ConcurrentBackdatedApply(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -459,9 +459,9 @@ func TestAdjust_CapsPositiveAmount(t *testing.T) {
 	}
 }
 
-// On real Postgres: a grant whose customer's ledger stays locked ends at its
-// limit, the lock still held, and the next customer's grant is retired. The
-// next sweep retires the first.
+// On real Postgres: a grant whose customer's credit lock stays held ends at
+// its limit, the lock still held, and the next customer's grant is retired.
+// The next sweep retires the first.
 func TestExpireCredits_LockedLedger_TheNextIsRetired(t *testing.T) {
 	db, ctx, tenantID, cust, store, svc, _ := expirySetup(t, "ExpiryLocked")
 	other := holdCustomer(t, ctx, db, tenantID, "expiry_next")
@@ -472,7 +472,7 @@ func TestExpireCredits_LockedLedger_TheNextIsRetired(t *testing.T) {
 	if err != nil || len(grants) != 2 || grants[0].ID != stuck {
 		t.Fatalf("listed %+v, %v; want the two grants, the locked one first", grants, err)
 	}
-	release := testutil.HoldLock(t, testutil.AdminPool(t), `SELECT 1 FROM customer_credit_ledger WHERE customer_id = $1 FOR UPDATE`, cust.ID)
+	release := testutil.HoldLock(t, testutil.AdminPool(t), `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, tenantID+":"+cust.ID)
 
 	sweep, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
