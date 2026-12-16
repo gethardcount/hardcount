@@ -351,3 +351,8 @@ paths take that lock first too, so the row lock only added a wait. The rule
 every writer of the ledger keeps is written once, at
 `credit.PostgresStore.LockCustomerCreditTx`, and
 `TestLedgerWriters_WaitForTheCreditLockFirst` checks each writer against it.
+
+The flip of `consumed_cents` (§1) no longer compares it first. The credit
+lock and the re-read after it are the exactly-once gate: a second run of
+the same grant waits for the first, then reads no remainder and writes
+nothing. The flip still fails unless it changes exactly one row.

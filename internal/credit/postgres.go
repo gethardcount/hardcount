@@ -353,10 +353,7 @@ func entryDateTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string, a
 //     balance — permanently inflated, unspendable, undrainable.
 //   - The expiry entry is appended once. When two expiry runs of one grant
 //     overlap, the second waits for the first on the customer's credit
-//     lock, then reads no remainder and returns 0 without writing. The
-//     UPDATE in expireGrantRemainderTx would refuse it anyway: it sets
-//     consumed_cents to amount_cents only while consumed_cents still equals
-//     amount_cents minus the remainder this run read.
+//     lock, then reads no remainder and returns 0 without writing.
 func (s *PostgresStore) ExpireGrantAtomic(ctx context.Context, tenantID, customerID, grantID string) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -398,15 +395,9 @@ func (s *PostgresStore) ExpireGrantAtomic(ctx context.Context, tenantID, custome
 	// Stamp the expiry entry at the grant's own expires_at, the instant it
 	// expired, so the customer's Credits timeline shows per-fact
 	// chronology, not the sweep tick time.
-	expired, entry, before, err := s.expireGrantRemainderTx(ctx, tx, tenantID, customerID, grantID, currency, remaining, expiresAt.Time)
+	entry, before, err := s.expireGrantRemainderTx(ctx, tx, tenantID, customerID, grantID, currency, remaining, expiresAt.Time)
 	if err != nil {
 		return 0, err
-	}
-	if !expired {
-		// Unreachable after the locked re-read above; the CAS inside is kept
-		// as the structural exactly-once gate so the entry can never
-		// double-append.
-		return 0, nil
 	}
 	if err := s.emitBalanceCrossings(ctx, tx, tenantID, customerID, currency, before, entry.BalanceAfter, domain.CreditBalanceExpiry); err != nil {
 		return 0, err
@@ -422,28 +413,24 @@ func (s *PostgresStore) ExpireGrantAtomic(ctx context.Context, tenantID, custome
 // (ExpireGrantAtomic) and a credit return that hands credit back to a grant
 // already past its expiry (ADR-132): it marks the grant fully used and
 // appends the -remaining expiry entry stamped at stampAt, on the caller's tx.
-// The caller holds the customer's credit lock and read `remaining` under it.
-//
-// The UPDATE applies only while the grant still has exactly `remaining` left
-// (CAS); expired=false, with nothing written, when it does not. The entry's
-// balance crossings are the caller's to emit: the sweep emits them for this
-// entry, a return emits them once for its net change.
-func (s *PostgresStore) expireGrantRemainderTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, grantID, currency string, remaining int64, stampAt time.Time) (expired bool, entry domain.CreditLedgerEntry, before int64, err error) {
+// The caller holds the customer's credit lock and worked `remaining` out
+// from figures read after it, so no other writer has moved the grant since. The entry's balance
+// crossings are the caller's to emit: the sweep emits them for this entry, a
+// return emits them once for its net change.
+func (s *PostgresStore) expireGrantRemainderTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, grantID, currency string, remaining int64, stampAt time.Time) (entry domain.CreditLedgerEntry, before int64, err error) {
 	if remaining <= 0 {
-		return false, domain.CreditLedgerEntry{}, 0, fmt.Errorf("expire grant %s: remaining %d is not positive", grantID, remaining)
+		return domain.CreditLedgerEntry{}, 0, fmt.Errorf("expire grant %s: remaining %d is not positive", grantID, remaining)
 	}
 	res, err := tx.ExecContext(ctx, `
 		UPDATE customer_credit_ledger
 		SET consumed_cents = amount_cents
-		WHERE tenant_id = $1 AND id = $2 AND consumed_cents = amount_cents - $3
-	`, tenantID, grantID, remaining)
+		WHERE tenant_id = $1 AND id = $2
+	`, tenantID, grantID)
 	if err != nil {
-		return false, domain.CreditLedgerEntry{}, 0, fmt.Errorf("retire grant %s: %w", grantID, err)
+		return domain.CreditLedgerEntry{}, 0, fmt.Errorf("retire grant %s: %w", grantID, err)
 	}
-	if n, err := res.RowsAffected(); err != nil {
-		return false, domain.CreditLedgerEntry{}, 0, fmt.Errorf("retire grant %s: rows affected: %w", grantID, err)
-	} else if n == 0 {
-		return false, domain.CreditLedgerEntry{}, 0, nil
+	if err := oneRowUpdated(res); err != nil {
+		return domain.CreditLedgerEntry{}, 0, fmt.Errorf("retire grant %s: %w", grantID, err)
 	}
 	entry, before, err = s.insertEntryInTx(ctx, tx, tenantID, domain.CreditLedgerEntry{
 		CustomerID:  customerID,
@@ -462,9 +449,24 @@ func (s *PostgresStore) expireGrantRemainderTx(ctx context.Context, tx *sql.Tx, 
 		CreatedAt:   stampAt,
 	})
 	if err != nil {
-		return false, domain.CreditLedgerEntry{}, 0, fmt.Errorf("append expiry entry for grant %s: %w", grantID, err)
+		return domain.CreditLedgerEntry{}, 0, fmt.Errorf("append expiry entry for grant %s: %w", grantID, err)
 	}
-	return true, entry, before, nil
+	return entry, before, nil
+}
+
+// oneRowUpdated fails unless res changed exactly one row. The expiry, the
+// commit retire and a return's restore check it after they update a block:
+// each also writes a ledger entry, which would still move the balance had
+// the update matched no row.
+func oneRowUpdated(res sql.Result) error {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("rows affected: %w", err)
+	}
+	if n != 1 {
+		return fmt.Errorf("updated %d rows, want 1", n)
+	}
+	return nil
 }
 
 // AdjustAtomic inserts a manual adjustment entry while holding the
@@ -1105,9 +1107,10 @@ func (s *PostgresStore) TopupGrant(ctx context.Context, tenantID, invoiceID stri
 
 // retireCommitSliceTx retires exactly `slice` credits from grant g
 // for a credit note's relief (ADR-080), the one commit-unwind writer: a
-// CAS-guarded bump of consumed_cents and of cn_retired_cents (the relief
-// anchor K), and ONE negative adjustment ledger entry. The caller holds the
-// customer's credit lock and read g after it (LockCommitGrantTx).
+// bump of consumed_cents and of cn_retired_cents (the relief anchor K), and
+// ONE negative adjustment ledger entry. The caller holds the customer's
+// credit lock and read g after it (LockCommitGrantTx), so the slice is
+// checked against figures no other writer can move.
 //
 // ListGrantSummaries pairs the entry with its grant by meta "grant_id" and
 // recognises it by meta "reason" (commit_refund_retire) to report
@@ -1122,17 +1125,13 @@ func (s *PostgresStore) retireCommitSliceTx(ctx context.Context, tx *sql.Tx, ten
 		UPDATE customer_credit_ledger
 		SET consumed_cents = consumed_cents + $1,
 		    cn_retired_cents = cn_retired_cents + $1
-		WHERE tenant_id = $2 AND id = $3 AND consumed_cents + $1 <= amount_cents
+		WHERE tenant_id = $2 AND id = $3
 	`, slice, tenantID, g.GrantID)
 	if err != nil {
 		return fmt.Errorf("retire commit grant %s: %w", g.GrantID, err)
 	}
-	if n, err := res.RowsAffected(); err != nil {
-		return fmt.Errorf("retire commit grant %s: rows affected: %w", g.GrantID, err)
-	} else if n == 0 {
-		// Unreachable after the locked re-read; kept as the structural
-		// exactly-once gate so the entry below can never double-append.
-		return fmt.Errorf("retire commit grant %s: concurrent drain won the CAS", g.GrantID)
+	if err := oneRowUpdated(res); err != nil {
+		return fmt.Errorf("retire commit grant %s: %w", g.GrantID, err)
 	}
 
 	if _, err := s.appendEntryInTx(ctx, tx, tenantID, domain.CreditLedgerEntry{

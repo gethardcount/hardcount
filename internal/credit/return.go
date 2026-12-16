@@ -187,9 +187,8 @@ func classifyRestore(b blockState, at time.Time) restoreAction {
 //
 // Locks, in the house order: the caller, the void, already holds the invoice
 // row; this takes the customer's credit lock before it reads anything. Every
-// write to a source block is a CAS on the consumed_cents read under that
-// lock, so a change the lock failed to keep out aborts the return instead
-// of restoring on a stale read.
+// writer of a block's consumed_cents takes that lock first, so the blocks
+// stay as read here until the return commits.
 //
 // Order of writes: for a grant past expiry with a remainder the sweep has not
 // written off yet, that remainder's expiry entry (the sweep's own write,
@@ -307,34 +306,24 @@ func (s *PostgresStore) ReturnCreditTx(ctx context.Context, tx *sql.Tx, tenantID
 	for _, leg := range plan.Legs {
 		b := states[leg.BlockID]
 		action := classifyRestore(b, at)
-		consumed := b.ConsumedCents
-		if action == restoreThenExpire && b.AmountCents > consumed {
+		if action == restoreThenExpire && b.AmountCents > b.ConsumedCents {
 			// The sweep has not written off this grant's remainder yet. It
 			// would at its next run; write it off now, as the sweep does, so
 			// the grant is never left with an expiry entry and live headroom.
-			ok, _, _, err := s.expireGrantRemainderTx(ctx, tx, tenantID, in.CustomerID, b.ID, b.Currency, b.AmountCents-consumed, *b.ExpiresAt)
-			if err != nil {
+			if _, _, err := s.expireGrantRemainderTx(ctx, tx, tenantID, in.CustomerID, b.ID, b.Currency, b.AmountCents-b.ConsumedCents, *b.ExpiresAt); err != nil {
 				return domain.CreditLedgerEntry{}, domain.CreditReturn{}, err
 			}
-			if !ok {
-				return domain.CreditLedgerEntry{}, domain.CreditReturn{}, fmt.Errorf("credit return for invoice %s: grant %s changed under the ledger locks", in.InvoiceID, b.ID)
-			}
-			consumed = b.AmountCents
 		}
 		res, err := tx.ExecContext(ctx, `
 			UPDATE customer_credit_ledger
 			SET consumed_cents = consumed_cents - $1
-			WHERE tenant_id = $2 AND id = $3 AND consumed_cents = $4
-		`, leg.TakeCents, tenantID, b.ID, consumed)
+			WHERE tenant_id = $2 AND id = $3
+		`, leg.TakeCents, tenantID, b.ID)
 		if err != nil {
 			return domain.CreditLedgerEntry{}, domain.CreditReturn{}, fmt.Errorf("restore %d to block %s: %w", leg.TakeCents, b.ID, err)
 		}
-		if n, err := res.RowsAffected(); err != nil {
-			return domain.CreditLedgerEntry{}, domain.CreditReturn{}, fmt.Errorf("restore %d to block %s: rows affected: %w", leg.TakeCents, b.ID, err)
-		} else if n != 1 {
-			return domain.CreditLedgerEntry{}, domain.CreditReturn{}, errs.InvalidState(fmt.Sprintf(
-				"credit return for invoice %s: block %s changed between the read and the restore; retry", in.InvoiceID, b.ID)).
-				WithCode("credit_block_changed")
+		if err := oneRowUpdated(res); err != nil {
+			return domain.CreditLedgerEntry{}, domain.CreditReturn{}, fmt.Errorf("restore %d to block %s: %w", leg.TakeCents, b.ID, err)
 		}
 		followUps = append(followUps, followUp{block: b, take: leg.TakeCents, action: action})
 	}
@@ -351,12 +340,8 @@ func (s *PostgresStore) ReturnCreditTx(ctx context.Context, tx *sql.Tx, tenantID
 	for _, f := range followUps {
 		switch f.action {
 		case restoreThenExpire:
-			ok, _, _, err := s.expireGrantRemainderTx(ctx, tx, tenantID, in.CustomerID, f.block.ID, f.block.Currency, f.take, at)
-			if err != nil {
+			if _, _, err := s.expireGrantRemainderTx(ctx, tx, tenantID, in.CustomerID, f.block.ID, f.block.Currency, f.take, at); err != nil {
 				return domain.CreditLedgerEntry{}, domain.CreditReturn{}, err
-			}
-			if !ok {
-				return domain.CreditLedgerEntry{}, domain.CreditReturn{}, fmt.Errorf("credit return for invoice %s: grant %s changed under the ledger locks", in.InvoiceID, f.block.ID)
 			}
 			result.ExpiredOnReturnCents += f.take
 		}

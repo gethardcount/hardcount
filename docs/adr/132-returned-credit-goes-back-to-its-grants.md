@@ -303,5 +303,10 @@ draws (`InvoiceCreditsTx`), so the amount it returns is read after the lock
 too. So every void of a customer's invoice takes the lock, whether the
 invoice drew credit or not; a void waits while another writer of that
 customer's ledger is mid-transaction. The order is still the invoice row,
-then the credit lock. Each restore is still a compare-and-set on the
-`consumed_cents` it read.
+then the credit lock.
+
+Point 8's compare-and-set is gone too. A restore, and the expiry a return
+writes, update the block by its id alone: nothing else can move
+`consumed_cents` while the return holds the credit lock, so the compare
+never failed. `credit_block_changed` is gone with it. Each of those
+updates still fails, as a plain error, unless it changes exactly one row.
