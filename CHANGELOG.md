@@ -21,6 +21,7 @@ original text.
 
 ### Fixed
 
+- **A card saved under one customer is no longer attached to another.** A Stripe SetupIntent or Checkout session made outside Hardcount with Hardcount's metadata could name another customer for a saved card. That customer could be left with no default card, so Hardcount stopped charging it, or the webhook failed for three days. Now the event is acknowledged with a warning and changes nothing. ([#2152](https://github.com/gethardcount/hardcount/pull/2152))
 - **Every transaction runs at READ COMMITTED, whatever the database's default:** on a database or role set to REPEATABLE READ or SERIALIZABLE, two credit changes for one customer at the same moment could record a wrong running balance on a ledger entry, or fail with a serialization error. ([#2153](https://github.com/gethardcount/hardcount/pull/2153))
 
 ## [0.15.0] - 2026-12-16
