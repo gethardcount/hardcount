@@ -19,6 +19,10 @@ original text.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A card saved under one customer is no longer attached to another.** A Stripe SetupIntent or Checkout session made outside Hardcount with Hardcount's metadata could name another customer for a saved card. That customer could be left with no default card, so Hardcount stopped charging it, or the webhook failed for three days. Now the event is acknowledged with a warning and changes nothing. ([#2152](https://github.com/gethardcount/hardcount/pull/2152))
+
 ## [0.15.0] - 2026-12-16
 
 A charge that stopped before it asked Stripe to take the money, such as at a crash, holds its invoice for 5 minutes at most. A plan bills usage from the instant it starts, not from 00:00 that day. Hardcount no longer works out a draft's failed tax again by itself: Finalize does. Two presses of Retry refund can no longer refund a customer twice, once every copy runs v0.15.0.

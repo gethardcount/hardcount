@@ -1563,6 +1563,15 @@ func (s *Stripe) handleSetupIntentSucceeded(ctx context.Context, tenantID string
 	// card as it commits, when the attach changed the card (ADR-040, ADR-131).
 	pm, err := s.pmAttacher.AttachForWebhook(ctx, tenantID, customerID, pmID, fromHardcountSetup,
 		domain.EventPaymentMethodAttached, map[string]any{"stripe_payment_method_id": pmID})
+	if errors.Is(err, domain.ErrCardOfAnotherCustomer) {
+		// The SetupIntent names this customer for a card another customer
+		// owns, which only a SetupIntent made outside Hardcount can do.
+		// Nothing was written, and a redelivery would be refused the same
+		// way, so the event is acknowledged.
+		slog.WarnContext(ctx, "setup_intent.succeeded: the card is saved under another customer, not attached — acking event",
+			"stripe_event_id", event.StripeEventID, "customer_id", customerID, "stripe_pm_id", pmID, "error", err)
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("attach payment method: %w", err)
 	}
@@ -2124,7 +2133,18 @@ func (s *Stripe) handleCheckoutCompleted(ctx context.Context, tenantID string, e
 	}
 	ctx = s.bindEvent(ctx)
 
-	return s.RecordCheckoutCard(ctx, tenantID, customerID, event.CustomerExternalID, hardcountPurpose)
+	err := s.RecordCheckoutCard(ctx, tenantID, customerID, event.CustomerExternalID, hardcountPurpose)
+	if errors.Is(err, domain.ErrCardOfAnotherCustomer) {
+		// The session names this customer, but its Stripe customer's card is
+		// another customer's: a session made outside Hardcount. Nothing was
+		// written, and a redelivery would be refused the same way, so the
+		// event is acknowledged.
+		slog.WarnContext(ctx, "checkout.session.completed: the card is saved under another customer, not recorded — acking event",
+			"stripe_event_id", event.StripeEventID, "customer_id", customerID,
+			"stripe_customer_id", event.CustomerExternalID, "error", err)
+		return nil
+	}
+	return err
 }
 
 // RecordCheckoutCard records the card a finished Checkout session saved to the

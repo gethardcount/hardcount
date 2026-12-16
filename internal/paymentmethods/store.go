@@ -213,6 +213,10 @@ func (s *PostgresStore) Get(ctx context.Context, tenantID, pmID string) (Payment
 // and nothing else is touched: bringing it back, above all as the default,
 // would point every retry at a card Stripe refuses.
 //
+// A card saved under another customer is never written. The attach writes
+// nothing, for either customer, and returns domain.ErrCardOfAnotherCustomer
+// naming the card's owner.
+//
 // replacedDefault is true when another card was the customer's default and
 // this attach moved the default to this card (a setup flow, or a refused
 // default replaced). The first card, a card added beside, a same-card
@@ -404,18 +408,33 @@ func (s *PostgresStore) Upsert(ctx context.Context, tenantID string, pm PaymentM
 		    -- left with none.
 		    is_default       = payment_methods.is_default OR $11,
 		    updated_at       = now()
-		-- A removed row is never updated back to active. Every removal takes
-		-- the customer's card lock, so none commits after the removed-card
-		-- check above. If one ever did, no row is updated: the attach fails
-		-- and rolls back, and the webhook's retry finds the card removed.
+		-- The saved row is updated only when both hold:
+		--   - it is not removed: a removed card is never made active again;
+		--   - it is this customer's: this attach holds only this customer's
+		--     card lock, and without the check it would rewrite the owner's
+		--     row, and could leave this customer, whose default it cleared
+		--     above, with no default card.
+		-- Otherwise no row is returned, and the attach rolls back.
 		WHERE payment_methods.detached_at IS NULL
+		  AND payment_methods.customer_id = EXCLUDED.customer_id
 		RETURNING `+pmSelectCols,
 		tenantID, pm.CustomerID, pm.StripePaymentMethodID, pm.Type,
 		pm.CardBrand, pm.CardLast4, pm.CardExpMonth, pm.CardExpYear,
 		pm.CardFingerprint,
 		promote, force), &out); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return PaymentMethod{}, false, fmt.Errorf("upsert payment method: card %s was removed while it was being saved", pm.StripePaymentMethodID)
+			// No row means the card is another customer's. This customer's own
+			// removed card returned at the removed-card check, and no removal
+			// of it commits since: every removal takes this customer's card lock.
+			var owner string
+			if err := tx.QueryRowContext(ctx, `
+				SELECT customer_id FROM payment_methods
+				WHERE tenant_id = $1 AND stripe_payment_method_id = $2`,
+				tenantID, pm.StripePaymentMethodID).Scan(&owner); err != nil {
+				return PaymentMethod{}, false, fmt.Errorf("read the owner of card %s: %w", pm.StripePaymentMethodID, err)
+			}
+			return PaymentMethod{}, false, fmt.Errorf("%w (card %s, owner %s)",
+				domain.ErrCardOfAnotherCustomer, pm.StripePaymentMethodID, owner)
 		}
 		return PaymentMethod{}, false, fmt.Errorf("upsert payment method: %w", err)
 	}
