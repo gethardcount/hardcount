@@ -39,12 +39,12 @@ import (
 // test mode. Observed 2026-10-28 (v0.9.0 walk, two concurrent
 // POST /v1/payment_intents with one key): HTTP 409, code
 // idempotency_key_in_use, type invalid_request_error; the same again on
-// 2026-12-10 (v0.13.0 release checks). That is the type the old
-// classifier read as "no charge occurred", and the other request under the key
-// went on to charge the card. The classifier now keys on the status, so the
-// type cannot change the result. Stripe's live message differs from the one
-// below ("There is currently another in-progress request using this Idempotent
-// Key ..."); the classifier does not read the message.
+// 2026-12-10 and 2026-12-16 (v0.13.0 and v0.15.0 release checks). That is the
+// type the old classifier read as "no charge occurred", and the other request
+// under the key went on to charge the card. The classifier now keys on the
+// status, so the type cannot change the result. Stripe's live message differs
+// from the one below ("There is currently another in-progress request using
+// this Idempotent Key ..."); the classifier does not read the message.
 const stripe409KeyInUse = `{"error":{"code":"idempotency_key_in_use","doc_url":"https://stripe.com/docs/error-codes/idempotency-key-in-use","message":"The idempotency key provided is currently being used in another request. This occurs if your integration is making duplicate requests simultaneously.","type":"invalid_request_error"}}`
 
 // stripe409NoCode is a 409 of type invalid_request_error with no code, so the

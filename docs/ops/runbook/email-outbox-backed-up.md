@@ -46,9 +46,10 @@ sends them through your SMTP relay. Back to the [runbook index](index.md).
     resets are still queued. So is any email queued before a restart that
     dropped `SMTP_HOST`.
   - A receipt or payment-failed notice shows on the invoice's Activity card
-    and the customer's Sent emails card as couldn't be sent: "Email sending
-    is not set up on this server." A password reset shows on no card; the
-    **Forgot password?** page says email is not set up.
+    as "couldn't be sent · Email sending is not set up on this server.", and
+    on the customer's Sent emails card as Failed, with the stored error
+    `email: SMTP not configured (SMTP_HOST unset)`. A password reset shows
+    on no card; the **Forgot password?** page says email is not set up.
   - Only the replica that leads the `email_outbox` role sends, and its mark
     holds for every replica. Set `SMTP_HOST` on every replica. After a
     restart or rollout that sets it, run step 4 of the fix.

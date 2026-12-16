@@ -25,7 +25,7 @@ Steps 1 to 5 send usage, and Hardcount bills it. The stop at zero is step 6,
 and it needs steps 1 to 4 too: the credit goes down only as usage arrives.
 After step 6 the page is reference, and you can stop there.
 
-**LiteLLM versions:** tested with 1.83.9 on each change, and with 1.111.0.
+**LiteLLM versions:** tested with 1.83.9 on each change, and with 1.111.0 and 1.112.0.
 From 1.84.0 the callback's retry settings take effect (step 3). From 1.109.1,
 install LiteLLM's database client too, or a refused batch call answers `500`
 ([below](#before-you-start)).
@@ -514,7 +514,7 @@ Not tested:
 - A proxy with several workers.
 - Python below 3.13.
 
-Tested with LiteLLM 1.83.9, on each change, and with 1.111.0, both on Python 3.13.
+Tested with LiteLLM 1.83.9, on each change, and with 1.111.0 and 1.112.0, all on Python 3.13.
 
 ---
 

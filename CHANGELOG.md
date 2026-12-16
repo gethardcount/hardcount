@@ -19,12 +19,32 @@ original text.
 
 ## [Unreleased]
 
-**Before upgrading:**
+## [0.15.0] - 2026-12-16
+
+A charge that stops partway now holds its invoice for 5 minutes, then lets go of it on its own. A plan bills usage from the instant it starts, and a draft's tax is worked out only when you finalize it. Retry refund can no longer refund a customer twice.
+
+Not checked live before this release: hosted invoice Pay and the two-step card charge on a Stripe account registered in India; going back to v0.14.0 by restoring the backup; a refund made in Stripe that Hardcount flags, and attaching it to a credit note; and a lost dispute on a top-up whose credit is partly spent.
+
+**Before upgrading:** follow the upgrade notes' [six steps](docs/upgrades.md#before-you-upgrade-to-this-release), in their order.
 
 - **Migration 00308 stops the upgrade while an active subscription's `next_billing_at` is not its period end.** Only a row changed by hand can be one. On v0.14.0, run the [upgrade notes' query](docs/upgrades.md#migration-00308-a-subscription-is-due-at-its-period-end) and do its step for each row. ([#2082](https://github.com/gethardcount/hardcount/pull/2082))
 - **Migration 00311 stops the upgrade while an active plan has time not invoiced yet that another plan of the customer billed.** v0.14.0 and earlier can rarely make one, and a stop leaves a database v0.14.0 cannot run on. On v0.14.0, run the [upgrade notes' queries](docs/upgrades.md#migration-00311-usage-counts-from-the-plans-start): one lists the usage no longer billed, the other the plans that stop the upgrade. ([#2092](https://github.com/gethardcount/hardcount/pull/2092))
 - **Migration 00312 stops the upgrade while a period not invoiced yet holds a plan change or split an earlier release made,** or a canceled plan's billing interval is still open. Releases before v0.13.0 could make the first; wait for that period's invoice. On the release you run, run the [upgrade notes' query](docs/upgrades.md#migration-00312-a-subscription-is-billed-on-its-one-plan). ([#2095](https://github.com/gethardcount/hardcount/pull/2095))
 - **Stop every copy of the release you ran before, then start this one,** even a single copy whose deploy starts the new process first. While an old and a new copy run at once, a stalled charge on the old one and a hosted-page payment on the new one can, rarely, both take the money for one invoice, and Retry refund on each can refund one credit note twice ([upgrade notes](docs/upgrades.md#a-charge-hold-ends-on-its-own)). ([#2133](https://github.com/gethardcount/hardcount/pull/2133), [#2145](https://github.com/gethardcount/hardcount/pull/2145))
+- **Ten migrations, 00308 to 00317, and going back needs the backup.** v0.14.0 does not run on the upgraded database: 00308 drops `subscriptions.next_billing_at` and 00313 drops `invoices.tax_retry_count`, which it reads. 00309 and 00310 build their indexes without blocking writes ([going back](docs/upgrades.md#going-back)).
+- **Breaking for API callers,** each under Changed or Removed below:
+  - `POST /v1/invoices/{id}/retry-tax` answers `404`, and `retry_tax` leaves a notice's action codes ([upgrade notes](docs/upgrades.md#retry-tax-is-removed-finalize-works-the-tax-out));
+  - `tax_retry_count` leaves the invoice ([upgrade notes](docs/upgrades.md#migration-00313-tax_retry_count-is-removed)), and `attention.next_attempt_at` leaves its notice ([upgrade notes](docs/upgrades.md#an-invoices-notice-has-no-next_attempt_at));
+  - `POST /v1/settings/stripe` no longer answers `retries_queued` ([upgrade notes](docs/upgrades.md#connecting-stripe-or-saving-a-billing-profile-retries-no-tax));
+  - a finalize refused for tax answers a code that starts `tax_`, not `invalid_state` ([upgrade notes](docs/upgrades.md#finalizes-tax-refusal-names-the-cause));
+  - `GET /v1/subscriptions/{id}/timeline` is removed ([#2081](https://github.com/gethardcount/hardcount/pull/2081));
+  - `next_billing_at` leaves the subscription API, its webhook payloads and its CSV export ([#2082](https://github.com/gethardcount/hardcount/pull/2082));
+  - no credit note is a draft: `draft_count` and `status=draft` go ([#2076](https://github.com/gethardcount/hardcount/pull/2076)), and `auto_issue: false` answers `422` ([#2105](https://github.com/gethardcount/hardcount/pull/2105));
+  - the error code `credit_note_source_taken` is gone ([#2137](https://github.com/gethardcount/hardcount/pull/2137)).
+- **Two metric series end: remove alerts and dashboards that read them.** `hardcount_stale_charge_hold_resolutions_total`, since a charge hold ends on its own, and `hardcount_reconciler_sweeps_total{reconciler="tax_retry"}`, since nothing retries a draft's tax by itself.
+- **A card refund's `refund_status` reads `unknown` in two new cases:** a refund Stripe did not run, such as on an invalid API key (was `failed`), and a Retry refund in progress or stopped before Stripe answered (was `pending`). Each shows on the home page at once ([#2145](https://github.com/gethardcount/hardcount/pull/2145)).
+- **No setting change, and nothing to add in Stripe.**
+- **On the Compose install,** follow [Upgrade on one VM](docs/upgrades.md#upgrade-on-one-vm), or [Build from source instead](deploy/compose/README.md#build-from-source-instead) for a stack you build. From v0.14.0, `docker compose run --rm hardcount-api migrate status` says `behind, 10 migrations to apply` and lists 00308 to 00317.
 
 ### Changed
 
@@ -6312,7 +6332,8 @@ Documentation only: the README heading "Fewer dependencies" uses typographic quo
 
 ---
 
-[Unreleased]: https://github.com/gethardcount/hardcount/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/gethardcount/hardcount/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/gethardcount/hardcount/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/gethardcount/hardcount/compare/v0.13.2...v0.14.0
 [0.13.2]: https://github.com/gethardcount/hardcount/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/gethardcount/hardcount/compare/v0.13.0...v0.13.1

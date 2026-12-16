@@ -50,7 +50,7 @@ You need git and Docker 24 or newer with the Compose plugin. On Windows, run it 
 **1. Start Hardcount**
 
 ```bash
-git clone --branch v0.14.0 https://github.com/gethardcount/hardcount.git
+git clone --branch v0.15.0 https://github.com/gethardcount/hardcount.git
 cd hardcount/deploy/compose
 ./quickstart.sh
 ```
