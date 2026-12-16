@@ -413,10 +413,12 @@ func (s *PostgresStore) ExpireGrantAtomic(ctx context.Context, tenantID, custome
 // (ExpireGrantAtomic) and a credit return that hands credit back to a grant
 // already past its expiry (ADR-132): it marks the grant fully used and
 // appends the -remaining expiry entry stamped at stampAt, on the caller's tx.
-// The caller holds the customer's credit lock and worked `remaining` out
-// from figures read after it, so no other writer has moved the grant since. The entry's balance
-// crossings are the caller's to emit: the sweep emits them for this entry, a
-// return emits them once for its net change.
+// The caller holds the customer's credit lock, so no other writer has moved
+// the grant since `remaining` was known: the sweep and a return's first
+// expiry read it after the lock, and a return's second expiry passes the
+// share it has just restored on this tx. The entry's balance crossings are
+// the caller's to emit: the sweep emits them for this entry, a return emits
+// them once for its net change.
 func (s *PostgresStore) expireGrantRemainderTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, grantID, currency string, remaining int64, stampAt time.Time) (entry domain.CreditLedgerEntry, before int64, err error) {
 	if remaining <= 0 {
 		return domain.CreditLedgerEntry{}, 0, fmt.Errorf("expire grant %s: remaining %d is not positive", grantID, remaining)
@@ -454,10 +456,10 @@ func (s *PostgresStore) expireGrantRemainderTx(ctx context.Context, tx *sql.Tx, 
 	return entry, before, nil
 }
 
-// oneRowUpdated fails unless res changed exactly one row. The expiry, the
-// commit retire and a return's restore check it after they update a block:
-// each also writes a ledger entry, which would still move the balance had
-// the update matched no row.
+// oneRowUpdated fails unless res changed exactly one row. The drain, the
+// expiry, the commit retire and a return's restore check it after they
+// update a block: each also writes a ledger entry, which would still move
+// the balance had the update matched no row.
 func oneRowUpdated(res sql.Result) error {
 	n, err := res.RowsAffected()
 	if err != nil {
@@ -699,11 +701,15 @@ func (s *PostgresStore) drainPositiveBlocks(
 		if take <= 0 {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `
+		res, err := tx.ExecContext(ctx, `
 			UPDATE customer_credit_ledger
 			SET consumed_cents = consumed_cents + $1
 			WHERE id = $2 AND tenant_id = $3
-		`, take, b.id, tenantID); err != nil {
+		`, take, b.id, tenantID)
+		if err != nil {
+			return 0, 0, nil, fmt.Errorf("update block %s consumed_cents: %w", b.id, err)
+		}
+		if err := oneRowUpdated(res); err != nil {
 			return 0, 0, nil, fmt.Errorf("update block %s consumed_cents: %w", b.id, err)
 		}
 		drainedFrom = append(drainedFrom, drainedBlock{BlockID: b.id, TakeCents: take})
