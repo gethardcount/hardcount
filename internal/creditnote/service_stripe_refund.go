@@ -25,6 +25,25 @@ import (
 // records such a refund: as an issued credit note whose card refund is that
 // refund, when the refund is plainly a refund of the invoice's own payment,
 // and otherwise as a flagged row the operator acts on.
+//
+// The rule for every write to invoice_stripe_refunds but the operator's
+// Dismiss: the write runs after the refund's invoice row is locked FOR NO
+// KEY UPDATE, on the same transaction, and every value it compares or sets
+// from the refund's row comes from a read made after that lock. Those
+// writers are RecordStripeRefund, AttachStripeRefund and the operator's link
+// at create (linkUnderLockTx, then createLinkedTx in service.go). The lookup
+// before the lock only finds the invoice: a refund's row names its invoice,
+// and invoice_id is never rewritten. The same writers take the invoice's
+// credit-note lock next, as every writer of its credit notes does; the
+// double-refund guard reads refund rows under that lock
+// (refundBlockedByStripeRefund).
+//
+// DismissStripeRefund takes no invoice lock. It writes only the operator's
+// decision on a flagged refund, as one conditional update from needs_review,
+// and no other writer's decision tells needs_review from dismissed. Its
+// update changes no key column, so it never waits for an invoice row, and a
+// writer that holds one and meets the refund's row waits only until the
+// Dismiss commits (playbook item 8).
 
 // PaymentIntentInvoiceFinder finds the invoice a Stripe PaymentIntent paid or
 // was charged for, on the caller's tx. invoice.PostgresStore implements it
@@ -72,9 +91,9 @@ var errRefundInvoiceNotPaidYet = errors.New("refund of a payment on an invoice n
 //     that holds the refund id, else by the refund's PaymentIntent (the
 //     invoice's charge attempts, its own payment, its anomaly marker). No
 //     invoice holds it: errs.ErrNotFound, the charge was not Hardcount's;
-//   - the invoice row is locked, then the per-invoice credit-note lock, then
-//     the refund's row (lock order, playbook item 8), and every check
-//     below reads under them;
+//   - the invoice row is locked, then the per-invoice credit-note lock (lock
+//     order, playbook item 8); the refund's row and every check below read
+//     after them (the rule at the top of this file);
 //   - a credit note already holds the refund id (a refund Hardcount made
 //     before refunds carried hardcount_cn_id, a note this recorded, or one the
 //     operator linked or attached): its refund status moves monotonically,
@@ -153,7 +172,7 @@ func (s *Service) RecordStripeRefund(ctx context.Context, tenantID string, snap 
 	if err != nil {
 		return domain.StripeRefundRecordResult{}, err
 	}
-	row, rowFound, err := s.refunds.LockStripeRefundTx(ctx, tx, snap.StripeRefundID)
+	row, rowFound, err := s.refunds.StripeRefundTx(ctx, tx, snap.StripeRefundID)
 	if err != nil {
 		return domain.StripeRefundRecordResult{}, err
 	}
@@ -549,7 +568,8 @@ const maxDismissNoteLen = 1000
 // review outside Hardcount, with their note. Only a needs_review refund can
 // be dismissed; the attention notice clears. The row and its audit row
 // commit together. The refund is named by its Stripe id, on the invoice the
-// caller names.
+// caller names. It takes no invoice lock: its conditional update decides
+// against the other writers (the rule at the top of this file).
 func (s *Service) DismissStripeRefund(ctx context.Context, tenantID, invoiceID, stripeRefundID, note string) (domain.InvoiceStripeRefund, error) {
 	if s.refunds == nil {
 		return domain.InvoiceStripeRefund{}, fmt.Errorf("recording refunds made in Stripe is not wired (call SetStripeRefundRecording)")
@@ -567,7 +587,7 @@ func (s *Service) DismissStripeRefund(ctx context.Context, tenantID, invoiceID, 
 	}
 	defer postgres.Rollback(tx)
 
-	row, found, err := s.refunds.LockStripeRefundTx(ctx, tx, stripeRefundID)
+	row, found, err := s.refunds.StripeRefundTx(ctx, tx, stripeRefundID)
 	if err != nil {
 		return domain.InvoiceStripeRefund{}, err
 	}
@@ -690,7 +710,8 @@ func checkStripeRefundFacts(facts domain.StripeRefundFacts, inv domain.Invoice) 
 // linkUnderLockTx runs in createLinkedTx's build, under the credit-note lock: no note
 // on the invoice holds the refund yet, and its row, if any, is one the
 // operator may still record. It returns the row to link once the note is
-// inserted, nil when there is none.
+// inserted, nil when there is none. It reads the row after the invoice row
+// lock, as the rule at the top of this file asks.
 func (s *Service) linkUnderLockTx(ctx context.Context, tx *sql.Tx, invoiceID string, link *linkedStripeRefund, existingCNs []domain.CreditNote) (*domain.InvoiceStripeRefund, error) {
 	id := link.facts.ID
 	for _, cn := range existingCNs {
@@ -698,7 +719,7 @@ func (s *Service) linkUnderLockTx(ctx context.Context, tx *sql.Tx, invoiceID str
 			return nil, errs.InvalidState("credit note " + cn.CreditNoteNumber + " already records this refund")
 		}
 	}
-	row, found, err := s.refunds.LockStripeRefundTx(ctx, tx, id)
+	row, found, err := s.refunds.StripeRefundTx(ctx, tx, id)
 	if err != nil || !found {
 		return nil, err
 	}
@@ -736,9 +757,10 @@ func linkableRow(row domain.InvoiceStripeRefund, invoiceID string) error {
 // and a failed issue would leave the refund hidden in it while its flagged
 // row read recorded. Here the note, its issue, the row's link and the audit
 // rows commit together or not at all. Locks: the invoice row, then the
-// credit-note lock (in createLinkedTx), then the refund's row, as RecordStripeRefund
-// takes them. After the commit the shared external legs run: no refund call
-// (the note holds the refund id), and the tax reversal.
+// credit-note lock (in createLinkedTx), as RecordStripeRefund takes them;
+// the refund's row is read after them. After the commit the shared external
+// legs run: no refund call (the note holds the refund id), and the tax
+// reversal.
 func (s *Service) createAndIssueLinked(ctx context.Context, tenantID string, input CreateInput) (domain.CreditNote, error) {
 	// On a top-up the note takes back the credit the refund paid for, which
 	// needs the usage not invoiced yet, read before the transaction.
@@ -851,12 +873,12 @@ func (s *Service) refundBlockedByStripeRefund(ctx context.Context, tx *sql.Tx, t
 // what the note's refund was for. The refund is read from Stripe first and
 // must be of the invoice's payment, not made by Hardcount, succeeded, and of
 // exactly the note's refund amount. Under the invoice row lock and the
-// credit-note lock, no note may hold it yet and its row, if any, must be
-// flagged or dismissed; the note then holds the refund (CAS on the failed
-// refund it held), its row is marked recorded, and the audit row is written,
-// in one transaction. No new note, no second tax reversal (the note reversed
-// its tax when it was issued), no Stripe call. Hardcount never matches a
-// refund to a note by amount by itself.
+// credit-note lock, no note may hold it yet, and its row, read after them,
+// must be flagged or dismissed if there is one; the note then holds the
+// refund (CAS on the failed refund it held), its row is marked recorded, and
+// the audit row is written, in one transaction. No new note, no second tax
+// reversal (the note reversed its tax when it was issued), no Stripe call.
+// Hardcount never matches a refund to a note by amount by itself.
 func (s *Service) AttachStripeRefund(ctx context.Context, tenantID, creditNoteID, stripeRefundID string) (domain.CreditNote, error) {
 	stripeRefundID = strings.TrimSpace(stripeRefundID)
 	if stripeRefundID == "" {
@@ -905,7 +927,7 @@ func (s *Service) AttachStripeRefund(ctx context.Context, tenantID, creditNoteID
 	} else if found {
 		return domain.CreditNote{}, errs.InvalidState("credit note " + holder.CreditNoteNumber + " already records this refund")
 	}
-	row, rowFound, err := s.refunds.LockStripeRefundTx(ctx, tx, stripeRefundID)
+	row, rowFound, err := s.refunds.StripeRefundTx(ctx, tx, stripeRefundID)
 	if err != nil {
 		return domain.CreditNote{}, err
 	}

@@ -384,7 +384,8 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 // the refund made in Stripe input.linked names. inv is the paid invoice as
 // the caller locked it. The invoice's lines are read on tx too (ADR-139):
 // the caller holds its locks while this runs, and a read on another
-// connection would hold them while it waits for one.
+// connection would hold them while it waits for one. Its write to the
+// refund's row keeps the rule in service_stripe_refund.go.
 func (s *Service) createLinkedTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, input CreateInput) (domain.CreditNote, error) {
 	if strings.TrimSpace(input.Reason) == "" {
 		return domain.CreditNote{}, errs.Required("reason")

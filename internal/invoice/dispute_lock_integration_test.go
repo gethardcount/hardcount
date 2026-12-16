@@ -52,11 +52,11 @@ func TestDisputeWriters_WaitForTheInvoiceRowFirst(t *testing.T) {
 
 	cases := []struct {
 		name  string
-		setup func(t *testing.T, inv domain.Invoice, pi string) disputeWrite
+		setup func(t *testing.T, inv domain.Invoice, pi string) heldWrite
 	}{
-		{"the recorder on a new dispute", func(t *testing.T, inv domain.Invoice, pi string) disputeWrite {
+		{"the recorder on a new dispute", func(t *testing.T, inv domain.Invoice, pi string) heldWrite {
 			du := "du_first_" + inv.ID
-			return disputeWrite{
+			return heldWrite{
 				write: record(du, pi, domain.DisputeUnderReview, at),
 				held: func(tx *sql.Tx) error {
 					_, err := tx.ExecContext(r.ctx, `
@@ -79,12 +79,12 @@ func TestDisputeWriters_WaitForTheInvoiceRowFirst(t *testing.T) {
 				},
 			}
 		}},
-		{"the recorder on a newer snapshot", func(t *testing.T, inv domain.Invoice, pi string) disputeWrite {
+		{"the recorder on a newer snapshot", func(t *testing.T, inv domain.Invoice, pi string) heldWrite {
 			du := "du_newer_" + inv.ID
 			if err := record(du, pi, domain.DisputeNeedsResponse, at)(r.ctx); err != nil {
 				t.Fatalf("first event: %v", err)
 			}
-			return disputeWrite{
+			return heldWrite{
 				write: record(du, pi, domain.DisputeWon, at.Add(time.Minute)),
 				held: func(tx *sql.Tx) error {
 					_, err := tx.ExecContext(r.ctx, `
@@ -105,9 +105,9 @@ func TestDisputeWriters_WaitForTheInvoiceRowFirst(t *testing.T) {
 				},
 			}
 		}},
-		{"record-loss", func(t *testing.T, inv domain.Invoice, pi string) disputeWrite {
+		{"record-loss", func(t *testing.T, inv domain.Invoice, pi string) heldWrite {
 			id := r.unrecordedLoss(t, inv, pi)
-			return disputeWrite{
+			return heldWrite{
 				write: func(ctx context.Context) error {
 					_, err := store.RecordDisputeLoss(ctx, r.h.tenantID, inv.ID, id)
 					return err
@@ -130,39 +130,48 @@ func TestDisputeWriters_WaitForTheInvoiceRowFirst(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			inv, pi := r.paidTopup(t)
-			dw := tc.setup(t, inv, pi)
-			holder, holderPID := r.holdInvoiceRow(t, inv.ID)
-			w := start(r.ctx, dw.write)
-			if pid := r.blockedBy(t, holderPID, w.done); pid == 0 {
-				t.Errorf("the writer finished while the invoice row was held: %v", w.err)
-			} else {
-				for _, l := range r.tableLocks(t, pid) {
-					if l.mode == "RowExclusiveLock" || (l.table == "invoice_disputes" && l.mode == "RowShareLock") {
-						t.Errorf("the writer holds %s on %s while it waits for the invoice row", l.mode, l.table)
-					}
-				}
-			}
-			if err := dw.held(holder); err != nil {
-				t.Fatalf("change the dispute row while holding the invoice row: %v", err)
-			}
-			if err := holder.Commit(); err != nil {
-				t.Fatalf("commit the holder: %v", err)
-			}
-			if !w.finishedWithin(30 * time.Second) {
-				t.Fatalf("the writer never ended")
-			}
-			dw.check(t, w.err)
+			r.runHeld(t, inv.ID, "invoice_disputes", tc.setup(t, inv, pi))
 		})
 	}
 }
 
-// disputeWrite is one writer of a dispute's row, as a case sets it up.
-type disputeWrite struct {
+// heldWrite is one writer of a row that belongs to an invoice, as a case sets
+// it up.
+type heldWrite struct {
 	write func(context.Context) error
-	// held changes the dispute row on the transaction that holds the invoice
-	// row, after the writer is seen waiting.
+	// held changes the row on the transaction that holds the invoice row,
+	// after the writer is seen waiting.
 	held  func(tx *sql.Tx) error
 	check func(t *testing.T, err error)
+}
+
+// runHeld holds the invoice row FOR SHARE and starts w's writer. The writer
+// must be found waiting for the hold, holding no write lock on any table and
+// no row lock on table, the writer's table. The hold then changes the row and
+// commits, and check reads what the writer did.
+func (r *lockRig) runHeld(t *testing.T, invoiceID, table string, w heldWrite) {
+	t.Helper()
+	holder, holderPID := r.holdInvoiceRow(t, invoiceID)
+	run := start(r.ctx, w.write)
+	if pid := r.blockedBy(t, holderPID, run.done); pid == 0 {
+		t.Errorf("the writer finished while the invoice row was held: %v", run.err)
+	} else {
+		for _, l := range r.tableLocks(t, pid) {
+			if l.mode == "RowExclusiveLock" || (l.table == table && l.mode == "RowShareLock") {
+				t.Errorf("the writer holds %s on %s while it waits for the invoice row", l.mode, l.table)
+			}
+		}
+	}
+	if err := w.held(holder); err != nil {
+		t.Fatalf("change the %s row while holding the invoice row: %v", table, err)
+	}
+	if err := holder.Commit(); err != nil {
+		t.Fatalf("commit the holder: %v", err)
+	}
+	if !run.finishedWithin(30 * time.Second) {
+		t.Fatalf("the writer never ended")
+	}
+	w.check(t, run.err)
 }
 
 // holdInvoiceRow locks the invoice row FOR SHARE on a tenant transaction and
