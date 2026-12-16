@@ -284,8 +284,8 @@ var errNothingToRecord = errors.New("the payment's credit notes already return a
 // band (the bank returned it: not a card refund, and Hardcount emails it to
 // no one), taking back the unused credit that money paid for. It returns the
 // note's id, or "" when the documents have no room left. The caller holds the
-// invoice row and the dispute row, and read unbilledCents (UnbilledUsageCents)
-// before its transaction.
+// dispute's invoice row, and read unbilledCents (UnbilledUsageCents) before
+// its transaction.
 //
 // The note has no tax and is issued with no tax reversal owed, so the tax on
 // the payment stays reported, as Stripe does (ADR-080's 2026-12-09

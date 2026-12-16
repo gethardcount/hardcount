@@ -1147,7 +1147,7 @@ func refusedPreview(p domain.TopupRefundPreview, err error) (domain.TopupRefundP
 // (ADR-134, no path refunds a customer twice). A lost dispute does not stop
 // it: the note's room and the card's say what is left. The dispute read is a
 // plain read: FOR SHARE here, under the credit-note lock, would cycle with
-// the dispute recorder, which takes its row before that lock.
+// the dispute recorder, which writes its row before that lock.
 func (s *Service) reliefMayRunTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice) error {
 	open, _, err := s.disputeStateTx(ctx, tx, inv.ID, inv.StripePaymentIntentID)
 	if err != nil {

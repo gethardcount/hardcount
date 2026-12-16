@@ -372,8 +372,10 @@ func TestCommitRelief_LockOrder(t *testing.T) {
 			<-p.reached
 			return func() { close(p.release) }, w
 		}},
-		// The loss then writes its note on the same top-up, so the recorder
-		// takes the credit-note lock relief holds.
+		// The test holds the dispute's row, so the recorder waits at its
+		// update of that row, holding the invoice row. The loss then writes
+		// its note on the same top-up, so the recorder takes the credit-note
+		// lock relief holds.
 		{"the dispute recorder recording a loss, holding the invoice row", false, true, func(t *testing.T, inv domain.Invoice, pi string) (func(), *run) {
 			du := "du_lock_" + inv.ID
 			if err := r.dispute(du, pi, domain.DisputeWarningNeedsResponse, 0)(r.ctx); err != nil {
