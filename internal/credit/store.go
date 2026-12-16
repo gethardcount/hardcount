@@ -86,8 +86,10 @@ type Store interface {
 	// Returns the expired cents; 0 with nil error when the grant was
 	// already fully consumed or retired by the time the lock was acquired
 	// (clean no-op — the caller's candidate snapshot is expected to go
-	// stale). The consumed_cents flip is the exactly-once gate: replayed
-	// and concurrent sweeps converge on one expiry entry per grant.
+	// stale). The credit lock and the re-read after it are the
+	// exactly-once gate: a replayed or concurrent sweep of the grant waits,
+	// reads no remainder and writes nothing, so each grant gets one expiry
+	// entry.
 	ExpireGrantAtomic(ctx context.Context, tenantID, customerID, grantID string) (int64, error)
 	// ListExpiredGrants lists the grants past expires_at, on the database's
 	// clock, that the sweep may retire: not one that an owed period close, or

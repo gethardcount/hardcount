@@ -839,40 +839,6 @@ func TestCreditReturn_ConcurrentWritersWaitForTheReturn(t *testing.T) {
 	r.checkLedger(cust)
 }
 
-// The restore is a CAS on the consumed_cents read under the customer's
-// credit lock. A change to the block between that read and the write (here
-// made on the return's own transaction, standing in for a writer the lock
-// failed to keep out) aborts the return; nothing is written.
-//
-// Mutation-verify: drop `AND consumed_cents = $4` from the restore UPDATE →
-// the return succeeds on the stale read (red).
-func TestCreditReturn_RestoreIsACAS(t *testing.T) {
-	r := newReturnRig(t, "Return CAS")
-	cust := r.customer("ret_cas")
-	g := r.grant(cust, 10000, nil, "")
-	inv := r.invoice(cust, 6000)
-	r.apply(cust, inv, 6000)
-	credit.SetBeforeRestoreHook(r.store, func(ctx context.Context, tx *sql.Tx) {
-		if _, err := tx.ExecContext(ctx, `UPDATE customer_credit_ledger SET consumed_cents = consumed_cents + 1 WHERE id = $1`, g); err != nil {
-			t.Errorf("bump consumed: %v", err)
-		}
-	})
-	defer credit.SetBeforeRestoreHook(r.store, nil)
-
-	tx, err := r.db.BeginTx(r.ctx, postgres.TxTenant, r.tenantID)
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
-	_, err = r.svc.ReverseForInvoiceTx(r.ctx, tx, r.tenantID, cust, inv, "")
-	postgres.Rollback(tx)
-	if errs.Code(err) != "credit_block_changed" {
-		t.Fatalf("err = %v (code %q), want credit_block_changed", err, errs.Code(err))
-	}
-	if b := r.block(g); b.Consumed != 6000 {
-		t.Errorf("grant consumed %d, want 6000 (rolled back)", b.Consumed)
-	}
-}
-
 // Voiding an invoice with auto_charge_pending set returns its credit, and the
 // credit expires at once when its grant has expired since. Void clears
 // auto_charge_pending in the write that sets the invoice voided. The return

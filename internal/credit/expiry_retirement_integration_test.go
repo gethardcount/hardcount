@@ -251,10 +251,47 @@ func TestExpireGrant_RetirementWinsOverBackdatedApply(t *testing.T) {
 	}
 }
 
-// TestExpireCredits_ReplayAndConcurrentSweeps: the consumed_cents flip
-// is the exactly-once gate — a replayed sweep and two racing sweeps
-// converge on ONE expiry entry per grant with no zero-amount entries.
-// Also exercises the candidate queries after the description-LIKE
+// An expiry whose update matches no grant fails and appends no entry. The
+// entry alone would lower the balance with no grant behind it.
+//
+// Mutation-verify: drop the oneRowUpdated check from expireGrantRemainderTx
+// → the expiry entry is appended and no error comes back (red).
+func TestExpireGrantRemainder_NoGrantUpdatedAppendsNothing(t *testing.T) {
+	db, ctx, tenantID, cust, store, svc, _ := expirySetup(t, "ExpiryNoRow")
+	// A live balance, so that without the check the append would succeed.
+	if _, err := svc.Grant(ctx, tenantID, credit.GrantInput{
+		Currency: "USD", CustomerID: cust.ID, AmountCents: 10000, Description: "live grant",
+	}); err != nil {
+		t.Fatalf("grant: %v", err)
+	}
+	tx, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer postgres.Rollback(tx)
+	if err := store.LockCustomerCreditTx(ctx, tx, tenantID, cust.ID); err != nil {
+		t.Fatalf("lock: %v", err)
+	}
+
+	_, _, err = store.ExpireGrantRemainderTx(ctx, tx, tenantID, cust.ID, "ccl_does_not_exist", "USD", 500, time.Now().UTC())
+	if err == nil {
+		t.Fatal("the expiry of a grant that does not exist succeeded")
+	}
+	var entries int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM customer_credit_ledger WHERE customer_id = $1`, cust.ID,
+	).Scan(&entries); err != nil {
+		t.Fatalf("count entries: %v", err)
+	}
+	if entries != 1 {
+		t.Errorf("%d ledger entries on the expiry's tx, want 1 (the grant)", entries)
+	}
+}
+
+// TestExpireCredits_ReplayAndConcurrentSweeps: the credit lock and the
+// re-read after it are the exactly-once gate — a replayed sweep and two
+// racing sweeps converge on ONE expiry entry per grant with no zero-amount
+// entries. Also exercises the candidate queries after the description-LIKE
 // dedup removal: a retired grant (consumed == amount) is structurally
 // excluded from re-listing.
 func TestExpireCredits_ReplayAndConcurrentSweeps(t *testing.T) {

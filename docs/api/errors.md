@@ -209,7 +209,6 @@ first:
 | `customer_currency_conflict` | A one-off invoice's currency is not the customer's billing currency | Use the customer's currency |
 | `stripe_refund_unresolved` | Retrying a credit note's refund, refunding a top-up's unused credit (commit relief), or marking a refund as returned another way, while a refund made in Stripe for this invoice is not recorded yet, or is still in progress at Stripe | If it is not recorded: record it, attach it or dismiss it on the invoice. If it is in progress: wait for Stripe to settle it. Then send the request again. |
 | `dispute_loss_unrecorded` | Refunding a top-up's unused credit (commit relief) while a dispute the customer's bank won on its payment has no credit note yet | Write it with `POST /v1/invoices/{id}/disputes/{dispute_id}/record-loss`, then refund what is left |
-| `credit_block_changed` | The customer's credit changed while it was being returned | Retry |
 | `payment_disputed` | Refunding a top-up's unused credit (commit relief), or marking a credit note's refund returned another way, while the customer's bank disputes the payment | Answer the dispute in Stripe and wait for its outcome. For unused credit: refund it if you win. For a credit note's refund: retry it if you win, or mark it returned another way if you lose. |
 | `stripe_customer_already_set` | Two first card actions for the same customer ran at once, and each made a Stripe customer. The other one's was recorded, and Hardcount could not read it back. | Retry: it uses the Stripe customer recorded |
 
