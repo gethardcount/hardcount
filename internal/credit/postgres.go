@@ -284,11 +284,13 @@ func (s *PostgresStore) insertEntryInTx(ctx context.Context, tx *sql.Tx, tenantI
 				return domain.CreditLedgerEntry{}, 0, errs.AlreadyExists("invoice_reversal_source",
 					"credit ledger reversal already exists for this invoice").WithCode("credit_reversal_source_taken")
 			case "idx_credit_ledger_commit_fund_dedup":
-				// ADR-078 fund-once backstop. The finalize CAS already
-				// guarantees the commit granter runs at most once per
-				// invoice, so hitting this index means an invariant broke —
-				// and inside the finalize coordinator tx the violation has
-				// poisoned the tx anyway (never catch-and-continue here).
+				// A second credit grant for one top-up (ADR-078). The
+				// grant runs in the transaction that pays the top-up,
+				// which moves it from unpaid to paid under its row lock
+				// (invoice.issueAndPayTopupLockedTx), so it runs once.
+				// If this index fires, that broke. The violation has
+				// aborted the transaction anyway: never catch-and-continue
+				// here.
 				return domain.CreditLedgerEntry{}, 0, errs.AlreadyExists("commit_fund_source",
 					"commit grant already exists for this funding invoice").WithCode("credit_commit_fund_taken")
 			}
@@ -351,8 +353,9 @@ func entryDateTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string, a
 //     (expireGrantRemainderTx) is the exactly-once gate for the expiry
 //     entry: duplicate/overlapping sweeps
 //     serialize on the row lock, the loser re-reads remaining == 0 and
-//     no-ops. No description-matching dedup needed (the old LIKE filter was
-//     operator-visible display copy doubling as an idempotency key).
+//     no-ops. This gate does not read the description column. Other
+//     readers do pair an expiry entry with its grant by its description:
+//     see the Description in expireGrantRemainderTx.
 //
 // Lock order is advisory → ledger rows, matching every other writer;
 // pg_advisory_xact_lock is reentrant within the tx, so appendEntryInTx
@@ -460,12 +463,14 @@ func (s *PostgresStore) expireGrantRemainderTx(ctx context.Context, tx *sql.Tx, 
 		EntryType:   domain.CreditExpiry,
 		Currency:    currency, // the grant's own (ADR-129)
 		AmountCents: -remaining,
-		// hardcount-doctor's expired_grant_headroom_reopened check and
-		// ListGrantSummaries' expired_cents JOIN on this exact string
-		// ('Expired grant ' || grant id) to pair expiry entries with their
-		// grants — change the format and both go silently blind. Change
-		// them together (internal/doctor/checks.go). A credit return
-		// (ADR-132) pairs its at-once expiry entries the same way.
+		// These readers pair an expiry entry with its grant by this exact
+		// string ('Expired grant ' || grant id):
+		//   - hardcount-doctor's expired_grant_headroom_reopened check
+		//     (internal/doctor/checks.go);
+		//   - ListGrantSummaries' expired_cents;
+		//   - a credit return (blockStatesTx in return.go, ADR-132).
+		// Change the format and they all go silently blind: change them
+		// together.
 		Description: fmt.Sprintf("Expired grant %s", grantID),
 		CreatedAt:   stampAt,
 	})
@@ -1583,9 +1588,9 @@ func (s *PostgresStore) ListExpiredGrants(ctx context.Context) ([]domain.CreditL
 	// retirement flips consumed_cents to amount_cents, which both
 	// removes the grant from this list AND from drainPositiveBlocks
 	// (migration 0127 retro-retired grants expired before the flip
-	// existed). The pre-0127 description-LIKE NOT EXISTS dedup is gone —
-	// it was operator-visible display copy doubling as an idempotency
-	// key, and it was check-then-act across transactions anyway.
+	// existed). The query does not filter on description: ExpireGrantAtomic's
+	// row lock stops a second expiry. Other readers do pair an expiry entry
+	// with its grant by its description (expireGrantRemainderTx).
 	rows, err := tx.QueryContext(ctx, `
 		SELECT g.id, g.tenant_id, g.customer_id, g.amount_cents, g.consumed_cents, g.expires_at
 		FROM customer_credit_ledger g

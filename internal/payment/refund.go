@@ -161,29 +161,24 @@ func (r *StripeRefunder) StripeConnected(ctx context.Context) error {
 	return nil
 }
 
-// CreateRefund creates a Stripe refund for the given PaymentIntent.
+// CreateRefund asks Stripe to refund amountCents of a PaymentIntent. It
+// returns the refund id and Stripe's status at creation, as a Hardcount
+// refund_status. A card refund on a healthy balance returns `succeeded` at
+// once; an ACH or balance-constrained refund returns `pending`, and a refund
+// webhook brings its end. So the caller records what Stripe said, not a
+// blanket success.
 //
-// `idempotencyKey` is mandatory in production — same key + same params
-// returns the existing refund without creating a duplicate. Hardcount passes
-// `hardcount_cn_<credit_note_id>` so that a retry of a credit note's refund
-// after a partial failure hits Stripe's cache and gets back the original
-// refund_id, not a second refund.
+// idempotencyKey makes a resend with the same parameters return the same
+// refund instead of a second one. Every caller passes one: issuing a credit
+// note sends `hardcount_cn_<credit_note_id>`, and Retry refund resends an
+// earlier key or builds a new one (creditnote.Service.RetryRefund). An empty
+// key sends none.
 //
-// Without this protection, the pre-fix shape was: Stripe refund
-// succeeds → in-memory refund_id set → credit grant fails → function
-// returns error → CN stays draft → operator retries → Stripe called
-// again with no idempotency key → DUPLICATE refund → customer over-
-// refunded (caught 2026-05-22).
-// Returns the refund id AND Stripe's create-time status (mapped to a Hardcount
-// refund_status). A card refund on a healthy balance returns `succeeded`
-// synchronously; ACH/balance-constrained refunds legitimately return `pending`,
-// whose terminal outcome (succeeded/failed) lands later via a refund webhook —
-// so the caller must record what Stripe actually said, not a blanket success.
-// creditNoteID stamps metadata hardcount_cn_id on the refund. That metadata is
-// the ADOPTION key: Stripe v1 idempotency keys expire after ~24h, so the key
-// alone cannot make a late retry converge on an earlier attempt — but a
-// metadata-stamped refund can always be found again by FindRefundForCreditNote
-// and adopted instead of duplicated.
+// Stripe may forget a key after 24 hours, so a key alone cannot match a
+// late retry to an earlier refund. creditNoteID is stamped on the refund as
+// metadata hardcount_cn_id, so FindRefundForCreditNote can find it again and
+// a retry adopts it instead of making a second one.
+//
 // Every error is a *RefundError, which says whether Stripe may have made the
 // refund anyway.
 func (r *StripeRefunder) CreateRefund(ctx context.Context, paymentIntentID string, amountCents int64, idempotencyKey, creditNoteID string) (string, domain.RefundStatus, error) {

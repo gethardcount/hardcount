@@ -31,7 +31,7 @@ const maxCommitGrantCents = 100_000_000
 //
 // It refuses before the tax call, in this order:
 //   - the account has not turned purchases on (customer_topup_min_cents);
-//   - Stripe is not connected in this mode;
+//   - Stripe is not connected in this mode, or Stripe refused its key;
 //   - the server has no payment page address (HOSTED_INVOICE_BASE_URL);
 //   - amountCents is under customer_topup_min_cents, or over the grant cap.
 //
@@ -182,9 +182,10 @@ func customerTopupRefusal(err error, seller string) error {
 // The list leaves out a top-up whose payment may be under way, and
 // withdrawAbandoned checks that again on the locked row. Void itself does
 // not check for a payment page: an operator's void closes the page on
-// purpose, but here the customer may be paying. The page check has no time
-// limit, unlike a charge's (domain.HostedPaymentUnsettledSQL): a payment the
-// sweep cannot record keeps its top-up rather than see it voided.
+// purpose, but here the customer may be paying.
+// domain.HostedPaymentUnsettledSQL has no 24-hour lapse, unlike the
+// domain.HostedCheckoutLiveSQL a charge checks, so a page payment the
+// hosted sweep has not recorded keeps its top-up from being voided.
 //
 // It reads the whole list with a cursor, so a top-up it cannot withdraw
 // never holds back the ones after it. It returns how many it withdrew, and

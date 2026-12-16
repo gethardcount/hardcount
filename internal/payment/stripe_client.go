@@ -156,11 +156,20 @@ func humanizeDeclineCode(code string) string {
 }
 
 // ErrPaymentTransient signals that this charge request charged nothing and
-// was not a decline, so the invoice's payment status is unchanged: the
-// circuit breaker was open, the credentials could not be read, Stripe refused
-// the request with 429, Stripe refused the key (StripeKeyError), or the
-// charge stopped before its confirm. A caller treats it as "skip this tick"
-// and does not mark the invoice failed, unlike a real payment failure.
+// was not a decline. A caller treats it as "skip this tick" and does not
+// mark the invoice failed, unlike a real payment failure. errors.Is matches
+// it in these errors, more than its message names:
+//   - a charge stopped before its first request (notSentError): the circuit
+//     breaker was open, the credentials could not be read, or the re-check
+//     found the charge hold gone or unreadable;
+//   - a charge stopped before its confirm, after a create that may have
+//     reached Stripe (notConfirmedError);
+//   - Stripe refused the request with 429;
+//   - Stripe refused the key, or none is connected (StripeKeyError).
+//
+// One of these from the confirm (a 429, a refused key) leaves the invoice
+// unknown on its PaymentIntent, which it was stamped with before the
+// confirm.
 //
 // A 429 speaks only for the request it answers. When stripe-go resent a
 // confirm after a network error, the first send under the same key may still
@@ -565,8 +574,10 @@ func (c *LiveStripeClient) CreateUnconfirmedPaymentIntent(ctx context.Context, p
 }
 
 // ConfirmPaymentIntent confirms a PaymentIntent that CreateUnconfirmedPaymentIntent
-// made: the step where money moves. Every error it returns names the
-// PaymentIntent, so an unclear answer is never one Hardcount cannot look up.
+// made: the step where money moves. The invoice names the PaymentIntent
+// before this call (StampPendingConfirm), so after an unclear answer the
+// Reconciler can always read it. A refusal's *PaymentError names the
+// PaymentIntent only when it is a card error (below).
 //
 // A confirm Stripe refuses as payment_intent_unexpected_state is not a
 // decline: an earlier confirm of the same PaymentIntent already moved it on
