@@ -21,7 +21,7 @@ original text.
 
 ### Fixed
 
-- **Every transaction runs at READ COMMITTED, whatever the database's default:** on a database or role set to REPEATABLE READ or SERIALIZABLE, two credit changes for one customer at the same moment could record a wrong running balance on a ledger entry, or fail with a serialization error.
+- **Every transaction runs at READ COMMITTED, whatever the database's default:** on a database or role set to REPEATABLE READ or SERIALIZABLE, two credit changes for one customer at the same moment could record a wrong running balance on a ledger entry, or fail with a serialization error. ([#2153](https://github.com/gethardcount/hardcount/pull/2153))
 
 ## [0.15.0] - 2026-12-16
 
