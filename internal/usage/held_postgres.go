@@ -631,11 +631,15 @@ func (s *PostgresStore) ingestCallTx(ctx context.Context, tenantID string, call 
 // markHeldReleased marks one held row released for this customer. eventID
 // is the usage_events row written for it, or nil when usage_events already
 // bills it.
+//
+// It checks no status. The caller read the row as held under lockHeldKeys'
+// row lock, which every writer of a held row's status takes, and a call's
+// idempotency keys are distinct, so no call marks one row twice.
 func markHeldReleased(ctx context.Context, tx *sql.Tx, heldID, customerID string, eventID *string) error {
 	_, err := tx.ExecContext(ctx, `
 		UPDATE usage_held_events SET status = 'released', resolved_at = now(),
 			released_customer_id = $2, released_event_id = $3
-		WHERE id = $1 AND status = 'held'
+		WHERE id = $1
 	`, heldID, customerID, eventID)
 	return err
 }

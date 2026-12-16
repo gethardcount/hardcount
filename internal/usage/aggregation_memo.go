@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -29,8 +28,11 @@ import (
 //
 // Never put one on a ctx that outlives a request: a memoized result does not
 // see usage that arrives later.
+//
+// It is not safe for concurrent use. One request's readers call it one after
+// the other. Two goroutines writing it at once would stop the process
+// (concurrent map writes).
 type AggregationMemo struct {
-	mu      sync.Mutex
 	results map[string][]domain.ClaimedUsage
 	queries int
 	hits    int
@@ -51,15 +53,11 @@ func WithAggregationMemo(ctx context.Context) (context.Context, *AggregationMemo
 
 // Queries is how many aggregations reached the database.
 func (m *AggregationMemo) Queries() int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	return m.queries
 }
 
 // Hits is how many aggregations were answered from the memo.
 func (m *AggregationMemo) Hits() int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	return m.hits
 }
 
@@ -67,22 +65,17 @@ func (m *AggregationMemo) Hits() int {
 // Errors are not remembered. Results are copied in and out so a caller that
 // rewrites its slice cannot change what the next reader gets.
 func (m *AggregationMemo) through(key string, query func() ([]domain.ClaimedUsage, error)) ([]domain.ClaimedUsage, error) {
-	m.mu.Lock()
 	if got, ok := m.results[key]; ok {
 		m.hits++
-		m.mu.Unlock()
 		return slices.Clone(got), nil
 	}
-	m.mu.Unlock()
 
 	got, err := query()
 	if err != nil {
 		return nil, err
 	}
-	m.mu.Lock()
 	m.queries++
 	m.results[key] = slices.Clone(got)
-	m.mu.Unlock()
 	return got, nil
 }
 
