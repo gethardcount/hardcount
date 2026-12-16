@@ -299,6 +299,27 @@ func dropAllTablesErr(pool *sql.DB) error {
 	return err
 }
 
+// AdminPoolWithSettings is AdminPool with server settings sent when each
+// connection opens, such as default_transaction_isolation. It connects
+// directly: PgBouncer refuses a setting it does not know at connect time.
+func AdminPoolWithSettings(t *testing.T, settings map[string]string) *sql.DB {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("skipping integration test (use -short=false)")
+	}
+	cfg, err := pgx.ParseConfig(envOr("TEST_ADMIN_DATABASE_URL", defaultAdminDBURL))
+	if err != nil {
+		t.Fatalf("parse admin db url: %v", err)
+	}
+	for k, v := range settings {
+		cfg.RuntimeParams[k] = v
+	}
+	pool := stdlib.OpenDB(*cfg)
+	pool.SetMaxOpenConns(2)
+	t.Cleanup(func() { _ = pool.Close() })
+	return pool
+}
+
 // AdminPool opens the owner-role connection, the same role that runs
 // migrations. It is for tests that must run DDL, for example to replay a
 // shipped migration's data transform against a seeded pre-migration shape.
