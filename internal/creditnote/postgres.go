@@ -940,9 +940,9 @@ func (e *RefundNotRecordedError) Error() string {
 		e.RefundID, held, e.RefundID, e.RefundID)
 }
 
-// Is makes the API answer it 409 invalid_state with its message. A 409 is
-// not stored under an Idempotency-Key, so a request that sent one can be
-// sent again.
+// Is makes the API answer it 409 invalid_state with its message. Only Retry
+// refund returns it. A 409 is not stored under an Idempotency-Key, so the
+// press can be sent again, and the next press finds the refund in Stripe.
 func (e *RefundNotRecordedError) Is(target error) bool { return target == errs.ErrInvalidState }
 
 // refundNotRecorded checks a write that was skipped because the note
@@ -951,13 +951,18 @@ func (e *RefundNotRecordedError) Is(target error) bool { return target == errs.E
 // at ERROR, with the credit note's id, and returns *RefundNotRecordedError.
 // Otherwise it returns nil.
 //
-// No path should reach the error, except one. Retry refund's claim leaves
-// the note unknown, which no refund webhook, MarkRefundReturnedAnotherWay or
-// AttachStripeRefund changes, and presses that read one counter send one
-// key. The one case left: a press reads the note before another press's
-// answer is recorded. It then resends a key whose answer Stripe did not
-// keep: a refusal Stripe did not save, or a key older than 24 hours. Stripe
-// runs the request again and can make a refund.
+// Retry refund's claim leaves the note unknown, which no refund webhook,
+// MarkRefundReturnedAnotherWay or AttachStripeRefund changes, and presses
+// that read one counter send one key. Three cases still reach the error:
+//   - A press reads the note before another press's answer is recorded,
+//     then resends a key whose answer Stripe did not keep: a refusal Stripe
+//     did not save, or a key older than 24 hours. Stripe runs the request
+//     again and can make a refund.
+//   - An old and a new copy run at once during an upgrade, and the old copy,
+//     which sends other keys, records its refund first.
+//   - A false alarm: while a request's answer waits on its read, another
+//     press records that same refund, the refund fails, and a newer refund
+//     is recorded. The error then names a refund the audit trail holds.
 func refundNotRecorded(ctx context.Context, id string, w RefundStatusWrite, held string) error {
 	if !w.Answer || w.StripeRefundID == "" || w.StripeRefundID == w.ExpectedPriorRefundID || w.StripeRefundID == held {
 		return nil

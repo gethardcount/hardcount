@@ -2,10 +2,12 @@ package creditnote
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/errs"
 )
 
 // TestRetryRefund_PressAfterARefusalSendsANewKey: a refusal Stripe ran is an
@@ -200,5 +202,67 @@ func TestIssue_LateRefundWriteLosesToARetrysAnswer(t *testing.T) {
 	got := store.notes[noteID]
 	if got.RefundStatus != domain.RefundSucceeded || got.RefundAttemptSeq != 1 || got.StripeRefundID != "re_fake_1" {
 		t.Errorf("note = (%q, counter %d, refund %q), want the one refund re_fake_1 recorded once, at counter 1", got.RefundStatus, got.RefundAttemptSeq, got.StripeRefundID)
+	}
+}
+
+// recordNewerRefund stages, inside a request's wait for its answer, the chain
+// that leaves that answer on no note: another press records the request's
+// refund, the refund fails, and a third press records a new one.
+func recordNewerRefund(t *testing.T, svc *Service, store *memStore, refunder *fakeRefunder, noteID string) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := svc.RetryRefund(ctx, "t1", noteID); err != nil {
+		t.Errorf("the press that records the request's refund: %v", err)
+	}
+	refundID := store.notes[noteID].StripeRefundID
+	if err := svc.ApplyRefundWebhook(ctx, "t1", refundID, domain.RefundFailed, "lost_or_stolen_card"); err != nil {
+		t.Errorf("webhook: %v", err)
+	}
+	refunder.getStatusOf = map[string]domain.RefundStatus{refundID: domain.RefundFailed}
+	if _, err := svc.RetryRefund(ctx, "t1", noteID); err != nil {
+		t.Errorf("the press that records a new refund: %v", err)
+	}
+}
+
+// TestIssue_RefundOnNoNoteReturnsTheIssuedNote: when the issue's own refund
+// answer lands on no note, the issue still returns the issued note. An error
+// would free the request's Idempotency-Key, and a resend would issue a second
+// note.
+func TestIssue_RefundOnNoNoteReturnsTheIssuedNote(t *testing.T) {
+	t.Parallel()
+	svc, store, _, refunder := setupRefundSvc(t)
+	refunder.afterAnswer = func() {
+		refunder.afterAnswer = nil
+		for id := range store.notes { // the note just issued, the store's only one
+			recordNewerRefund(t, svc, store, refunder, id)
+		}
+	}
+	cn := issueFullRefund(t, svc) // fails the test on an error
+	if held := store.notes[cn.ID]; cn.Status != domain.CreditNoteIssued || cn.StripeRefundID != held.StripeRefundID || held.RefundAttemptSeq != 2 {
+		t.Errorf("returned note = (%q, refund %q), want the issued note holding the newer refund %q at counter 2 (counter %d)", cn.Status, cn.StripeRefundID, held.StripeRefundID, held.RefundAttemptSeq)
+	}
+}
+
+// TestRetryRefund_RefundOnNoNoteAnswersInvalidState: when a press's answer
+// lands on no note, Retry refund returns RefundNotRecordedError naming that
+// refund, which the API answers 409 invalid_state.
+func TestRetryRefund_RefundOnNoNoteAnswersInvalidState(t *testing.T) {
+	t.Parallel()
+	svc, store, _, refunder := setupRefundSvc(t)
+	refunder.failWith = errRefundRefused
+	cn := issueFullRefund(t, svc)
+	refunder.failWith = nil
+	refunder.afterAnswer = func() {
+		refunder.afterAnswer = nil
+		recordNewerRefund(t, svc, store, refunder, cn.ID)
+	}
+
+	_, err := svc.RetryRefund(context.Background(), "t1", cn.ID)
+	var notRecorded *RefundNotRecordedError
+	if !errors.As(err, &notRecorded) || !errors.Is(err, errs.ErrInvalidState) {
+		t.Fatalf("err = %v, want RefundNotRecordedError answered as invalid state", err)
+	}
+	if held := store.notes[cn.ID].StripeRefundID; notRecorded.RefundID == held || notRecorded.HeldRefundID != held {
+		t.Errorf("error names refund %q holding %q; the note holds %q", notRecorded.RefundID, notRecorded.HeldRefundID, held)
 	}
 }

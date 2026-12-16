@@ -1497,10 +1497,6 @@ func (s *Service) auditIssuedTx(ctx context.Context, tx *sql.Tx, cn domain.Credi
 // current row with the leg statuses.
 func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID, id string, cn domain.CreditNote, inv domain.Invoice) (domain.CreditNote, error) {
 
-	// notRecorded holds a refund Stripe made that the refund write below could
-	// not record. It is returned after the tax reversal.
-	var notRecorded *RefundNotRecordedError
-
 	// Paid-branch Stripe refund (EXTERNAL — cannot share the DB tx, per "no
 	// network I/O in a DB transaction"). Idempotency contract: the deterministic
 	// `hardcount_cn_<cn_id>` key makes a retry after a partial failure return the
@@ -1596,11 +1592,14 @@ func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID, id str
 				}
 			}
 			// The write compares the counter of the note just issued, so it
-			// loses to an answer a Retry refund recorded meanwhile.
-			if err := s.store.UpdateRefundStatusAudited(wctx, tenantID, id, RefundStatusWrite{Status: cn.RefundStatus, StripeRefundID: cn.StripeRefundID, ExpectedPriorRefundID: "", ExpectedSeq: cn.RefundAttemptSeq, Answer: answer, UnknownKey: unknownKey}, emit); errors.As(err, &notRecorded) {
-				// The store has logged it at ERROR. Return it after the tax
-				// reversal below, which still runs.
-			} else if err != nil {
+			// loses to an answer a Retry refund recorded meanwhile. If it then
+			// skips a refund Stripe made that no note records, the store logs
+			// that refund at ERROR (RefundNotRecordedError), and the request
+			// still returns the issued note: an error would let a client
+			// resend the request under its Idempotency-Key and issue a second
+			// note.
+			werr := s.store.UpdateRefundStatusAudited(wctx, tenantID, id, RefundStatusWrite{Status: cn.RefundStatus, StripeRefundID: cn.StripeRefundID, ExpectedPriorRefundID: "", ExpectedSeq: cn.RefundAttemptSeq, Answer: answer, UnknownKey: unknownKey}, emit)
+			if _, notRecorded := errors.AsType[*RefundNotRecordedError](werr); werr != nil && !notRecorded {
 				// The note is issued (committed) and the refund leg already ran, so
 				// failing the request now would only confuse its callers. The row stays
 				// refund_status='none' with a refund amount, which the needs-attention
@@ -1608,7 +1607,7 @@ func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID, id str
 				// Stripe minted (metadata search) instead of creating a second one.
 				slog.ErrorContext(ctx, "failed to persist refund status after the refund leg ran; the credit note will show in refunds needing attention — retry the refund",
 					"credit_note_id", cn.ID, "refund_status", cn.RefundStatus,
-					"stripe_refund_id", cn.StripeRefundID, "error", err)
+					"stripe_refund_id", cn.StripeRefundID, "error", werr)
 			}
 		}
 	}
@@ -1648,15 +1647,6 @@ func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID, id str
 					"error", err)
 			}
 		}
-	}
-
-	// Return the refund Stripe made that no note records, so the caller sees
-	// it as well as the log. Unlike a write that failed, this refund is on no
-	// note, and no needs-attention list shows it, so the request fails though
-	// the note is issued. It answers 409, which an Idempotency-Key does not
-	// keep.
-	if notRecorded != nil {
-		return domain.CreditNote{}, notRecorded
 	}
 
 	// Status was already flipped to issued by the CAS; return the current row
