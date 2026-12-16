@@ -305,7 +305,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	emailSender.SetSettingsGetter(settingsStore)
 	emailSender.SetStripeReadiness(stripeClients)
 	if !emailSender.IsConfigured() {
-		slog.Warn("SMTP NOT CONFIGURED — every customer-facing email (invoices, receipts, payment-failed notices, payment-setup links, password resets, team invites) will fail with ErrSMTPNotConfigured. Set SMTP_HOST + credentials. See docs/ops/email-setup.md.")
+		slog.Warn("SMTP NOT CONFIGURED — no email is sent: sending an invoice, credit note, setup link or invite is refused, and receipts, payment-failed notices and password resets fail at their first try. Set SMTP_HOST and its credentials on every replica. See docs/ops/email-setup.md.")
 	} else {
 		slog.Info("SMTP configured", "host", emailSender.SMTPHost())
 	}

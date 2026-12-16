@@ -150,7 +150,7 @@ func registerQueueDepthGauges(reg prometheus.Registerer, invoiceGrace time.Durat
 				`SELECT COALESCE(EXTRACT(EPOCH FROM now() - MIN(next_attempt_at)), 0) FROM email_outbox
 					WHERE status = 'pending' AND next_attempt_at <= now() AND livemode = %t`},
 			{"hardcount_email_outbox_failing_emails",
-				"Emails still pending after 3 or more tries and queued more than 30 minutes ago: their sends keep failing and they are retrying. Usually the SMTP relay refuses the sender or the credentials, or SMTP_HOST is unset. Left alone they are dead-lettered after about 52 hours. -1 = metric query failed.",
+				"Emails still pending after 3 or more tries and queued more than 30 minutes ago: their sends keep failing and they are retrying. Usually the SMTP relay refuses the sender or the credentials. Left alone they are dead-lettered after about 52 hours. -1 = metric query failed.",
 				`SELECT COUNT(*) FROM email_outbox
 					WHERE status = 'pending' AND attempts >= 3 AND created_at < now() - interval '30 minutes' AND livemode = %t`},
 			// Its rows are marked dispatched in the transaction that writes the

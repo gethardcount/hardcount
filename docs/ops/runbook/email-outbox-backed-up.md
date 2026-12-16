@@ -28,7 +28,6 @@ sends them through your SMTP relay. Back to the [runbook index](index.md).
     credential rotation.
   - `454`: the relay's sending quota or rate is used up, as in the SES
     sandbox.
-  - `email: SMTP not configured (SMTP_HOST unset)`: Hardcount has no relay.
 
   Hardcount retries these for about 52 hours (15 tries), then dead-letters them
   with `cause="max_attempts"`.
@@ -37,6 +36,22 @@ sends them through your SMTP relay. Back to the [runbook index](index.md).
   recipient address: 550 to 553 without a `5.7.x` status, or any 5xx with
   a `5.1.x` or `5.2.x` status. A refusal of the sender or of the message
   is retried, whatever its code.
+- **Hardcount has no relay.** `SMTP_HOST` is not set, and `last_error` is
+  `email: SMTP not configured (SMTP_HOST unset)`. Hardcount reads the setting
+  only at start-up, so a retry cannot succeed until it restarts with it set.
+  Each email is dead-lettered at its first try, with `cause="permanent"`, and
+  `failing_emails` and the oldest due age stay near 0.
+  - On such a server the dashboard refuses to send email. Receipts,
+    payment-failed notices and, with `DASHBOARD_BASE_URL` set, password
+    resets are still queued. So is any email queued before a restart that
+    dropped `SMTP_HOST`.
+  - A receipt or payment-failed notice shows on the invoice's Activity card
+    and the customer's Sent emails card as couldn't be sent: "Email sending
+    is not set up on this server." A password reset shows on no card; the
+    **Forgot password?** page says email is not set up.
+  - Only the replica that leads the `email_outbox` role sends, and its mark
+    holds for every replica. Set `SMTP_HOST` on every replica. After a
+    restart or rollout that sets it, run step 4 of the fix.
 - **The sending job is stopped or behind.** Due emails wait, and the oldest
   due age grows. Hardcount sends about 20 to 30 emails a minute, from one
   replica at a time, so a
@@ -141,22 +156,24 @@ new reset, or you send a new setup link.
    ```sql
    SET app.bypass_rls = 'on';
    -- status = 'failed' keeps this off emails that are being sent or were sent.
-   -- attempts >= 15 keeps it to emails that ran out of tries.
+   -- It takes emails that ran out of tries, and emails that failed because
+   -- SMTP_HOST was not set.
    UPDATE email_outbox
    SET status = 'pending', attempts = 0, next_attempt_at = now()
-   WHERE status = 'failed' AND attempts >= 15
+   WHERE status = 'failed'
+     AND (attempts >= 15 OR last_error LIKE '%SMTP not configured (SMTP_HOST unset)%')
      AND email_type NOT IN ('password_reset', 'payment_setup_link', 'payment_setup_request')
      AND created_at > now() - interval '7 days';
    ```
 
    - A failed row keeps its links and PDF, so it can be sent again.
-   - Emails that failed at once are left out: a bounce, or an invalid
+   - Other emails that failed at once are left out: a bounce, or an invalid
      address. A requeued email goes to the address saved in it, so
      it would fail again. Fix the customer's email, then send the email
      again from the dashboard.
    - Password resets and payment setup emails are left out: their links
-     expired before the emails ran out of tries (a reset link after 1 hour,
-     a setup link after 24 hours). The user asks for a new reset with
+     expire (a reset link after 1 hour, a setup link after 24 hours), so a
+     requeued one may carry a dead link. The user asks for a new reset with
      **Forgot password?**; send a new setup link from the customer's page.
    - To accept the loss instead, tell the affected customers.
 
