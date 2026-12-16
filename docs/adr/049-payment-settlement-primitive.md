@@ -123,7 +123,7 @@ Why not reverse the payment, as a counter-booking would:
 
 What Hardcount does instead:
 
-- **One record per Stripe dispute** (`invoice_disputes`, migration 00185), with one writer: `invoice.PostgresStore.RecordStripeDispute`. The `charge.dispute.created`, `.updated` and `.closed` webhooks all call it.
+- **One record per Stripe dispute** (`invoice_disputes`, migration 00185), with one writer: `invoice.PostgresStore.RecordStripeDispute`. The `charge.dispute.created`, `.updated` and `.closed` webhooks all call it. *Amended 2026-12-16: two writers. Record-loss (`RecordDisputeLoss`) also writes the row, naming a lost dispute's credit note. Both lock the dispute's invoice row first and read the dispute row after it; the rule is written at `RecordStripeDispute`.*
 - **Matched by payment, not metadata.** A Dispute has its own metadata, which is empty, so the events are admitted on the endpoint's tenant (`endpointAuthoritativeEvent`). The invoice is the one holding the disputed PaymentIntent in its charge attempts, its own payment, or its anomaly marker. A PaymentIntent no invoice holds is acknowledged as not Hardcount's.
 - **Any delivery order.** Each event carries the whole dispute. The row keeps the snapshot whose event was created last; within one second, the later stage of the dispute's life wins (`InvoiceDispute.SupersededBy`). A redelivery or an older event writes nothing.
 - **Reported in the same transaction.** `payment.dispute_opened` is queued when the row is created, and `payment.dispute_closed` when the dispute reaches a closed status it did not have, a late win included. The invoice row is locked first, so concurrent events serialize.

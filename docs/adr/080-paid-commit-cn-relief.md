@@ -1,7 +1,7 @@
 # ADR-080: Paid-commit credit-note relief (ADR-078 phase 2)
 
 Date: 2026-07-06
-Status: Accepted. Amended 2026-11-30: a threshold invoice no longer blocks relief ([amendment](#amendment-2026-11-30-only-a-period-invoice-blocks-relief)). Amended 2026-12-09: tax on a top-up's notes ([amendment](#amendment-2026-12-09-tax-on-a-top-ups-notes)). Amended 2026-12-16: no row lock on the grant ([amendment](#amendment-2026-12-16-no-row-lock-on-the-grant)).
+Status: Accepted. Amended 2026-11-30: a threshold invoice no longer blocks relief ([amendment](#amendment-2026-11-30-only-a-period-invoice-blocks-relief)). Amended 2026-12-09: tax on a top-up's notes ([amendment](#amendment-2026-12-09-tax-on-a-top-ups-notes)). Amended 2026-12-16: no row lock on the grant ([amendment](#amendment-2026-12-16-no-row-lock-on-the-grant)), and none on the dispute ([amendment](#amendment-2026-12-16-no-row-lock-on-the-dispute)).
 Supplements: ADR-078 (prepaid commits phase 1), ADR-061 (atomic CN issue)
 Design basis: docs/dev/design/commit-cn-relief.md (3-lens divergent panel +
 adversarial judge; the cap arithmetic was mechanically verified against
@@ -294,3 +294,24 @@ The retire still takes the credit lock itself, through `LockCommitGrantTx`.
 The relief preview's `READ ONLY` transaction would have refused the grant's
 row lock. It does not refuse the advisory lock, so the preview keeps reading
 the grant without it (`readTopupHoldTx`).
+
+## Amendment 2026-12-16: no row lock on the dispute
+
+The dispute recorder and record-loss no longer lock the dispute row
+`FOR UPDATE` before they read it. Every write to `invoice_disputes` locks
+the dispute's own invoice row `FOR NO KEY UPDATE` first, on the same
+transaction, and reads the dispute row after that lock (the rule at
+`invoice.PostgresStore.RecordStripeDispute`). So the row lock only added a
+wait. The lock order of every note on a top-up (2026-11-25 (2)) loses "and
+the dispute recorder the dispute row FOR UPDATE". The recorders and the
+linked create take the invoice row `FOR NO KEY UPDATE` first, then the
+credit-note lock.
+
+The dispute row is still locked where it is written: by the recorder's
+insert or update, before the credit-note lock, and by the naming of a lost
+dispute's note, last. Only a holder of the invoice row writes the dispute
+row, so these locks add no wait.
+
+The naming keeps its `credit_note_id IS NULL` condition. Without it a second
+note would overwrite the only link between a loss and its note, and the
+first would stop counting as returned by the bank.
