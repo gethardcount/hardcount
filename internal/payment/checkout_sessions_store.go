@@ -129,7 +129,7 @@ func (s *CheckoutSessionStore) ClaimOpenAudited(ctx context.Context, tenantID, i
 		SELECT EXISTS (
 			SELECT 1 FROM checkout_sessions
 			WHERE invoice_id = $1 AND status = 'completed'
-			  AND COALESCE(expires_at, created_at + interval '1 hour') + interval '24 hours' > now()
+			  AND `+domain.RecordedSessionWithinLapseSQL("")+`
 		)
 	`, invoiceID).Scan(&paidUnrecorded); err != nil {
 		return CheckoutClaim{}, false, fmt.Errorf("completed session check: %w", err)
