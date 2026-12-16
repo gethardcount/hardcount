@@ -18,7 +18,7 @@ type rowStore struct {
 	reads int
 }
 
-func (r *rowStore) LockStripeRefundTx(context.Context, *sql.Tx, string) (domain.InvoiceStripeRefund, bool, error) {
+func (r *rowStore) StripeRefundTx(context.Context, *sql.Tx, string) (domain.InvoiceStripeRefund, bool, error) {
 	r.reads++
 	if r.row == nil {
 		return domain.InvoiceStripeRefund{}, false, nil

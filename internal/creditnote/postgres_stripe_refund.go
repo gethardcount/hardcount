@@ -26,9 +26,11 @@ type StripeRefundStore interface {
 	// to: the one its row names, else the one whose credit note holds it.
 	// errs.ErrNotFound when neither exists.
 	InvoiceForStripeRefundTx(ctx context.Context, tx *sql.Tx, stripeRefundID string) (string, error)
-	// LockStripeRefundTx reads the refund's row FOR UPDATE; found is false
-	// when there is none.
-	LockStripeRefundTx(ctx context.Context, tx *sql.Tx, stripeRefundID string) (row domain.InvoiceStripeRefund, found bool, err error)
+	// StripeRefundTx reads the refund's row on tx; found is false when there
+	// is none. It takes no lock: every writer of the row but Dismiss reads it
+	// after locking the refund's invoice row (the rule in
+	// service_stripe_refund.go).
+	StripeRefundTx(ctx context.Context, tx *sql.Tx, stripeRefundID string) (row domain.InvoiceStripeRefund, found bool, err error)
 	// CreditNoteByStripeRefundTx returns the credit note holding the refund
 	// id, if any.
 	CreditNoteByStripeRefundTx(ctx context.Context, tx *sql.Tx, stripeRefundID string) (cn domain.CreditNote, found bool, err error)
@@ -102,16 +104,16 @@ func (s *PostgresStore) InvoiceForStripeRefundTx(ctx context.Context, tx *sql.Tx
 	return id, nil
 }
 
-func (s *PostgresStore) LockStripeRefundTx(ctx context.Context, tx *sql.Tx, stripeRefundID string) (domain.InvoiceStripeRefund, bool, error) {
+func (s *PostgresStore) StripeRefundTx(ctx context.Context, tx *sql.Tx, stripeRefundID string) (domain.InvoiceStripeRefund, bool, error) {
 	var r domain.InvoiceStripeRefund
 	err := tx.QueryRowContext(ctx,
-		`SELECT `+stripeRefundCols+` FROM invoice_stripe_refunds WHERE stripe_refund_id = $1 FOR UPDATE`, stripeRefundID,
+		`SELECT `+stripeRefundCols+` FROM invoice_stripe_refunds WHERE stripe_refund_id = $1`, stripeRefundID,
 	).Scan(scanStripeRefundDest(&r)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.InvoiceStripeRefund{}, false, nil
 	}
 	if err != nil {
-		return domain.InvoiceStripeRefund{}, false, fmt.Errorf("lock refund %s: %w", stripeRefundID, err)
+		return domain.InvoiceStripeRefund{}, false, fmt.Errorf("read refund %s: %w", stripeRefundID, err)
 	}
 	return r, true, nil
 }
@@ -172,6 +174,8 @@ func (s *PostgresStore) UpdateStripeRefundSnapshotTx(ctx context.Context, tx *sq
 
 func (s *PostgresStore) DecideStripeRefundTx(ctx context.Context, tx *sql.Tx, id string, snap domain.StripeRefundSnapshot, outcome domain.StripeRefundOutcome, reason domain.StripeRefundReviewReason, creditNoteID string) (domain.InvoiceStripeRefund, error) {
 	var out domain.InvoiceStripeRefund
+	// The update decides only an awaiting row. A second decision of one refund
+	// would issue a second note for it, and no unique index stops that.
 	err := tx.QueryRowContext(ctx, `
 		UPDATE invoice_stripe_refunds SET
 			status = $2, reason = $3, failure_reason = $4,

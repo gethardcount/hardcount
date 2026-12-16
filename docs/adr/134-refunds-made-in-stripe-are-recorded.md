@@ -1,7 +1,7 @@
 # ADR-134: Refunds made in Stripe are recorded as credit notes, or flagged
 
 **Date:** 2026-10-30
-**Status:** Accepted (amended 2026-12-07: the operator's create only links a refund, see the [amendment](#amendment-2026-12-07-the-operators-create-only-links-a-refund))
+**Status:** Accepted (amended 2026-12-07: the operator's create only links a refund, see the [amendment](#amendment-2026-12-07-the-operators-create-only-links-a-refund); amended 2026-12-17: the refund's row is read, not locked, see the [amendment](#amendment-2026-12-17-the-refunds-row-is-read-not-locked))
 
 ## Summary
 
@@ -141,3 +141,28 @@ payment's documents still allow takes all the unused credit, so none outlives
 a payment returned in full. Once the customer has spent that credit, the note
 takes back none: it records the refund, and no credit ledger entry is written.
 The behaviour is unchanged; only this sentence is.
+
+## Amendment 2026-12-17: the refund's row is read, not locked
+
+The writer of decision 3 no longer locks the refund's row `FOR UPDATE`, and
+neither do the operator's link at create, attach and dismiss. Every write to
+`invoice_stripe_refunds` but dismiss runs after the refund's invoice row is
+locked `FOR NO KEY UPDATE`, on the same transaction, and every value it
+compares or sets from the refund's row comes from a read made after that
+lock (the rule at the top of `internal/creditnote/service_stripe_refund.go`).
+The lookup before the lock only finds the invoice. These writers still take
+the credit-note lock next, as every writer of the invoice's notes does; the
+double-refund guard reads refund rows under it.
+
+Dismiss takes no invoice lock. It writes only the operator's decision on a
+flagged refund, as one conditional update from `needs_review`, and no other
+writer's decision tells `needs_review` from `dismissed`. Its update changes
+no key column, so it never waits for an invoice row. One answer changes: a
+dismiss sent while the writer is deciding an `awaiting` row answers `409` at
+once, where before it waited for the decision and answered `200`. A dismiss
+sent a moment earlier gets the same `409`, a retry succeeds, and the
+dashboard offers dismiss only on a flagged refund.
+
+The decision keeps its `outcome = 'awaiting'` condition. Without it, a second
+decision of one refund would issue a second note for it, and no unique index
+on `credit_notes` stops that.
