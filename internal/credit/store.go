@@ -82,12 +82,12 @@ type Store interface {
 	// ExpireGrantAtomic retires one expired grant — flips its
 	// consumed_cents to amount_cents and appends the -remaining expiry
 	// entry in a SINGLE transaction, recomputing `remaining` under the
-	// same row lock the apply/adjust paths hold. Returns the expired
-	// cents; 0 with nil error when the grant was already fully consumed
-	// or retired by the time the lock was acquired (clean no-op — the
-	// caller's candidate snapshot is expected to go stale). The
-	// consumed_cents flip is the exactly-once gate: replayed and
-	// concurrent sweeps converge on one expiry entry per grant.
+	// customer's credit lock, which the apply/adjust paths take too.
+	// Returns the expired cents; 0 with nil error when the grant was
+	// already fully consumed or retired by the time the lock was acquired
+	// (clean no-op — the caller's candidate snapshot is expected to go
+	// stale). The consumed_cents flip is the exactly-once gate: replayed
+	// and concurrent sweeps converge on one expiry entry per grant.
 	ExpireGrantAtomic(ctx context.Context, tenantID, customerID, grantID string) (int64, error)
 	// ListExpiredGrants lists the grants past expires_at, on the database's
 	// clock, that the sweep may retire: not one that an owed period close, or

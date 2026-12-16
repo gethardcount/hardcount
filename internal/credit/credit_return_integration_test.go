@@ -736,16 +736,14 @@ func TestCreditReturn_JudgesExpiryAtTheBoundInstant(t *testing.T) {
 	r.checkLedger(wall)
 }
 
-// Concurrent-resolver: while the return holds the customer's ledger locks,
+// Concurrent-resolver: while the return holds the customer's credit lock,
 // between reading the blocks and writing the first restore, a drain on the
 // same customer and an operator grant both start. Neither may commit until
 // the return does: the drain then draws on the restored capacity.
 //
-// Mutation-verify (CI, PR #1498): drop the return's advisory lock and its
-// FOR UPDATE → the drain and the grant commit inside the window ("finished
-// while the return held its locks", red). The grant takes only the advisory
-// lock, so dropping that lock alone would let it through (not run); the drain takes the
-// advisory lock first, so dropping only the FOR UPDATE changes nothing here.
+// Mutation-verify (CI, PR #1498): drop the return's advisory lock → the
+// drain and the grant commit inside the window ("finished while the return
+// held its locks", red).
 func TestCreditReturn_ConcurrentWritersWaitForTheReturn(t *testing.T) {
 	r := newReturnRig(t, "Return Concurrent")
 	admin := testutil.AdminPool(t)
@@ -910,13 +908,13 @@ func TestCreditReturn_VoidedInvoiceDoesNotHoldItsGrant(t *testing.T) {
 }
 
 // Concurrent-resolver: the expiry sweep runs on the same grant while the
-// return holds the customer's ledger locks, between reading the blocks and
+// return holds the customer's credit lock, between reading the blocks and
 // the first write. It must wait; then it finds nothing left to expire, so the
 // grant has exactly one write-off of its remainder.
 //
-// Mutation-verify (CI, PR #1498): drop the return's advisory lock and its
-// FOR UPDATE → the sweep expires the remainder inside the window
-// ("finished while the return held its locks", red).
+// Mutation-verify (CI, PR #1498): drop the return's advisory lock → the
+// sweep expires the remainder inside the window ("finished while the return
+// held its locks", red).
 func TestCreditReturn_ExpirySweepWaitsForTheReturn(t *testing.T) {
 	r := newReturnRig(t, "Return Sweep Race")
 	admin := testutil.AdminPool(t)

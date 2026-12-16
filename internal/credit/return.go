@@ -185,10 +185,9 @@ func classifyRestore(b blockState, at time.Time) restoreAction {
 // ReturnCreditTx writes one credit return on the caller's tx (ADR-132).
 //
 // Locks, in the house order: the caller, the void, already holds the invoice
-// row; this takes the customer advisory lock, then the customer's ledger rows
-// FOR UPDATE, before it reads anything. Every
-// write to a source block is a CAS on the consumed_cents read under those
-// locks, so a change the locks failed to keep out aborts the return instead
+// row; this takes the customer's credit lock before it reads anything. Every
+// write to a source block is a CAS on the consumed_cents read under that
+// lock, so a change the lock failed to keep out aborts the return instead
 // of restoring on a stale read.
 //
 // Order of writes: for a grant past expiry with a remainder the sweep has not
@@ -211,17 +210,8 @@ func (s *PostgresStore) ReturnCreditTx(ctx context.Context, tx *sql.Tx, tenantID
 		at = clock.Now(ctx)
 	}
 
-	if _, err := tx.ExecContext(ctx,
-		`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
-		tenantID+":"+in.CustomerID,
-	); err != nil {
-		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, fmt.Errorf("acquire credit ledger lock: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx,
-		`SELECT 1 FROM customer_credit_ledger WHERE tenant_id = $1 AND customer_id = $2 FOR UPDATE`,
-		tenantID, in.CustomerID,
-	); err != nil {
-		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, fmt.Errorf("lock credit ledger: %w", err)
+	if err := s.LockCustomerCreditTx(ctx, tx, tenantID, in.CustomerID); err != nil {
+		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, err
 	}
 	// Judge and date the return at one instant, after the customer's latest
 	// entry (entryDateTx). Dated later than it was judged, a share returned
@@ -489,9 +479,9 @@ func invoiceRestoredTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, in
 	return out, nil
 }
 
-// blockStatesTx reads the source blocks under the ledger locks, with what the
-// expiry sweep's rule needs: whether an owed draw holds the grant, and whether
-// the sweep already retired it.
+// blockStatesTx reads the source blocks under the customer's credit lock,
+// with what the expiry sweep's rule needs: whether an owed draw holds the
+// grant, and whether the sweep already retired it.
 //
 // domain.CreditDrawOwedSQL never counts the invoice the credit is returned
 // for. invoice.PostgresStore.Void sets that invoice voided and clears its

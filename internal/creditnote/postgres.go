@@ -218,12 +218,12 @@ func (s *PostgresStore) createUnderInvoiceLockInTx(ctx context.Context, tx *sql.
 
 // CreateUnderInvoiceLockDynamicTx is CreateUnderInvoiceLockTxAudited for a note
 // whose amounts depend on state read under locks build takes: a note on a
-// top-up takes the customer's credit lock and the grant's row to work out
-// the credit it takes back. It takes the per-invoice credit-note lock and the
-// invoice row FOR KEY SHARE, runs build, and only then numbers the note on
-// the tenant's number row and inserts it. So the order is invoice row →
-// customer's credit lock → grant row → number row, the order a top-up's
-// payment keeps; build never numbers. It returns the header AND its lines.
+// top-up takes the customer's credit lock to work out the credit it takes
+// back. It takes the per-invoice credit-note lock and the invoice row FOR
+// KEY SHARE, runs build, and only then numbers the note on the tenant's
+// number row and inserts it. So the order is invoice row → customer's
+// credit lock → number row, the order a top-up's payment keeps; build never
+// numbers. It returns the header AND its lines.
 func (s *PostgresStore) CreateUnderInvoiceLockDynamicTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, numbers NumberGenerator, build func(existing []domain.CreditNote) (domain.CreditNote, []domain.CreditNoteLineItem, error)) (domain.CreditNote, error) {
 	if err := lockInvoiceForNoteTx(ctx, tx, tenantID, invoiceID); err != nil {
 		return domain.CreditNote{}, err

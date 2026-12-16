@@ -1,6 +1,6 @@
 # ADR-078: Prepaid commits + drawdown, phase 1
 
-**Status:** Accepted (2026-07-05; amended 2026-08-04, 2026-10-19, 2026-11-23, 2026-11-24 and 2026-12-09; supplemented by [ADR-080](080-paid-commit-cn-relief.md) on 2026-07-06)
+**Status:** Accepted (2026-07-05; amended 2026-08-04, 2026-10-19, 2026-11-23, 2026-11-24, 2026-12-09, 2026-12-10 and 2026-12-16; supplemented by [ADR-080](080-paid-commit-cn-relief.md) on 2026-07-06)
 **Context:** `docs/dev/design/prepaid-commits.md` (the locked design — peer-swept
 across Metronome/Lago/Stripe/AI-infra with adversarial quote-verification,
 then a 6-lens adversarial design panel; this ADR records the decisions, the
@@ -520,3 +520,13 @@ code acting on it was too late to keep the customer served.
   the settled balance.
 - Not built: a level per customer, a recovered event for the live figure, an
   email to the customer, warning from the gate's own reads.
+
+## Amendment 2026-12-16 — the lock order ends at the customer's credit lock
+
+Decision 7's order is now the invoice row, then the customer's credit lock
+(the advisory lock). After it, the drawdown, a deduction, the expiry and a
+credit return no longer lock all of the customer's ledger rows
+`FOR UPDATE`, and the hold on a top-up's grant no longer locks the grant
+row. Every writer of the ledger takes the credit lock before it reads what
+it writes, so those row locks only added waits. Each write still locks the
+rows it changes. The credit lock alone keeps balance crossings in order.

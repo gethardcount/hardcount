@@ -1,7 +1,7 @@
 # ADR-080: Paid-commit credit-note relief (ADR-078 phase 2)
 
 Date: 2026-07-06
-Status: Accepted. Amended 2026-11-30: a threshold invoice no longer blocks relief ([amendment](#amendment-2026-11-30-only-a-period-invoice-blocks-relief)). Amended 2026-12-09: tax on a top-up's notes ([amendment](#amendment-2026-12-09-tax-on-a-top-ups-notes)).
+Status: Accepted. Amended 2026-11-30: a threshold invoice no longer blocks relief ([amendment](#amendment-2026-11-30-only-a-period-invoice-blocks-relief)). Amended 2026-12-09: tax on a top-up's notes ([amendment](#amendment-2026-12-09-tax-on-a-top-ups-notes)). Amended 2026-12-16: no row lock on the grant ([amendment](#amendment-2026-12-16-no-row-lock-on-the-grant)).
 Supplements: ADR-078 (prepaid commits phase 1), ADR-061 (atomic CN issue)
 Design basis: docs/dev/design/commit-cn-relief.md (3-lens divergent panel +
 adversarial judge; the cap arithmetic was mechanically verified against
@@ -273,3 +273,17 @@ still owing its reversal keeps the mark, and the sweep still makes it.
 A note's total must be the money returned, and its subtotal plus tax must
 equal its total. The part that pays for credit already used would need a new
 column, a changed identity and a new field on every credit note.
+
+## Amendment 2026-12-16: no row lock on the grant
+
+A note on a top-up reads the grant after the customer's credit lock, with
+no `FOR UPDATE` on the grant row. Every writer of the grant's figures
+(`consumed_cents`, `cn_retired_cents`) takes that lock first, so the row
+lock only added a wait. The lock order of the first 2026-11-25 amendment is
+now the credit-note lock, the invoice row `FOR KEY SHARE`, the customer's
+credit lock, then the tenant's number row. The retire still takes the
+credit lock itself, through `LockCommitGrantTx`.
+
+The relief preview's `READ ONLY` transaction refused the grant's row lock.
+It does not refuse the advisory lock, so the preview keeps reading the
+grant without it (`readTopupHoldTx`).

@@ -358,7 +358,7 @@ func TestCommitRelief_RefusedWhileStripeIsNotConnected(t *testing.T) {
 }
 
 // TestCommitRelief_ConcurrentDrawdown: requirement (c) — a drawdown racing
-// the relief serializes on the customer advisory lock + grant row lock;
+// the relief serializes on the customer's credit lock;
 // invariants hold in both interleavings (consumed never exceeds amount,
 // relief cash always matches the f-slice of what was actually retired).
 func TestCommitRelief_ConcurrentDrawdown(t *testing.T) {

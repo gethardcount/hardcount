@@ -316,6 +316,22 @@ func (r *lockRig) expiredGrant(t *testing.T) string {
 	return g.ID
 }
 
+// firstBlock is a live promotional grant of 100, a drawdown's due. A drain
+// takes promotional credit first, and every other promotional grant here is
+// past its expiry or used up, so a drawdown's first write is to this grant,
+// and the drawdown uses all of it.
+func (r *lockRig) firstBlock(t *testing.T) string {
+	t.Helper()
+	later := time.Now().Add(time.Hour)
+	g, err := r.h.creditSvc.Grant(r.ctx, r.h.tenantID, credit.GrantInput{
+		CustomerID: r.h.custID, Currency: "USD", AmountCents: 100, Description: "promo", ExpiresAt: &later, GrantKind: domain.GrantKindPromotional,
+	})
+	if err != nil {
+		t.Fatalf("grant: %v", err)
+	}
+	return g.ID
+}
+
 func (r *lockRig) sweep(ctx context.Context) error {
 	if _, errsList := r.h.creditSvc.ExpireCredits(ctx); len(errsList) > 0 {
 		return errsList[0]
@@ -376,7 +392,7 @@ func TestCommitRelief_LockOrder(t *testing.T) {
 			return release, w
 		}},
 		{"a drawdown, holding its invoice and the customer's credit lock", true, false, func(t *testing.T, _ domain.Invoice, _ string) (func(), *run) {
-			gate := r.expiredGrant(t)
+			gate := r.firstBlock(t)
 			release := holdLock(t, r.h, r.ctx, `SELECT 1 FROM customer_credit_ledger WHERE id = $1 FOR UPDATE`, gate)
 			w := start(r.ctx, r.drawdown(t))
 			testutil.WaitForLockWaiter(t, r.ctx, r.admin, "customer_credit_ledger")
