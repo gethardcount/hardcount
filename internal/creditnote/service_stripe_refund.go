@@ -707,9 +707,9 @@ func (s *Service) linkUnderLockTx(ctx context.Context, tx *sql.Tx, invoiceID str
 	return &row, nil
 }
 
-// linkableRow refuses a refund row that a note on invoiceID cannot record:
-// one recorded against another invoice, or one whose outcome is not needs
-// review or dismissed.
+// linkableRow refuses a refund row that a credit note on invoiceID cannot
+// record. It allows only a row recorded against invoiceID whose outcome is
+// StripeRefundNeedsReview or StripeRefundDismissed.
 func linkableRow(row domain.InvoiceStripeRefund, invoiceID string) error {
 	if row.InvoiceID != invoiceID {
 		return errs.Invalid("stripe_refund_id", "this refund was recorded against another invoice")

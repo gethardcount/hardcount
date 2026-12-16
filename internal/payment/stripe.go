@@ -302,15 +302,15 @@ type InvoiceUpdater interface {
 	// write degrades display, never money.
 	RecordChargeAttempt(ctx context.Context, tenantID string, a domain.InvoiceChargeAttempt) error
 	// ReleaseChargeHold frees the charge hold the caller's claim took,
-	// comparing its token (ADR-127). The chokepoint calls it on DEFINITIVE
-	// outcomes (Stripe answered: declined, or settled) — the round-trip is
-	// complete, so no charge is in flight and holding it adds no protection
-	// — and when the charge can have taken no money: its re-check refused,
+	// comparing its token (ADR-127). The chokepoint calls it on a decline —
+	// Stripe answered, so no charge is in flight and holding it adds no
+	// protection — and when the charge can have taken no money: its re-check refused,
 	// the breaker was open, the credentials could not be read, or the create
 	// got a 429 or a refused key. An unclear outcome of the confirm (unknown
 	// / timeout / still-processing / 429) never releases: the confirm may be
 	// running at Stripe, and the unknown sweep leaves the invoice alone until
-	// the hold has ended.
+	// the hold has ended. A settle needs no call: its paid write clears the
+	// hold.
 	ReleaseChargeHold(ctx context.Context, tenantID, id string, hold domain.ChargeHold) error
 	// EndUnstampedAttempt ends an attempt that put no PaymentIntent on the
 	// invoice. While the hold is the caller's and the counter is the one it

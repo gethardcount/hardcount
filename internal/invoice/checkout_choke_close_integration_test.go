@@ -47,11 +47,10 @@ func claimStatus(t *testing.T, db *postgres.DB, ctx context.Context, tenantID, c
 	return status
 }
 
-// TestChokePointCloses locks the ADR-068 rule that EVERY exit from the
-// payable state closes open checkout claims IN the exiting transaction —
-// at the store choke points, not per-call-site hooks. Mutation seam: strip
-// either close statement and its subtest fails with status
-// 'open' (the pre-fix "stored open session for a settled invoice" race).
+// TestChokePointCloses checks that each exit from payable, the settle and
+// the void, closes the invoice's open checkout claims in its own
+// transaction (ADR-068). Each subtest fails with status 'open' if its close
+// statement is removed.
 func TestChokePointCloses(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)

@@ -648,7 +648,8 @@ func (s *Service) requireSubscription(ctx context.Context, tenantID, customerID,
 	return nil
 }
 
-// SetStripeChecker wires the StripeChecker. Production wires it (api/wire.go).
+// SetStripeChecker wires the StripeChecker. Production always wires it
+// (api/wire.go), and Collect's answers need it (stripeKeyStored).
 func (s *Service) SetStripeChecker(c StripeChecker) {
 	s.stripeChecker = c
 }

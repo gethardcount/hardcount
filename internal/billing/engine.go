@@ -1981,10 +1981,9 @@ func (e *Engine) chargeCard(ctx context.Context, inv domain.Invoice, hold domain
 		return false, fmt.Errorf("charge invoice %s: %w", inv.ID, err)
 	}
 
-	// The charge settled the invoice, whose paid write already cleared the
-	// flag, or left it processing, where no paid write has run. Clear it so
-	// the invoice no longer reads as queued for the automatic charge
-	// (auto_charge_pending in the API).
+	// Clear auto_charge_pending, so the API stops showing the invoice as
+	// queued for the automatic charge. A settled charge's paid write has
+	// already cleared it; a charge left processing has had no paid write.
 	if err := e.invoices.SetAutoChargePending(ctx, inv.TenantID, inv.ID, false); err != nil {
 		// Log and go on: a flag left set does no harm to a charge, as the
 		// sweep lists and claims only invoices whose payment is pending.
