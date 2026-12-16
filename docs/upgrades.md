@@ -297,8 +297,8 @@ v0.14.0 and earlier releases: a plan v0.12.0 canceled to pass
 running, a plan that started while an end was being written, which this
 release refuses, or a plan with no `started_at`, which
 `hardcount-doctor` on v0.14.0 reports under
-`live_sub_cycle_stamps_complete_and_watermark_aligned`. Run this query on
-v0.14.0 too:
+`live_sub_cycle_stamps_complete_and_watermark_aligned`. Run this
+query on v0.14.0 too:
 
 ```sql
 SET app.bypass_rls = 'on';
