@@ -321,6 +321,26 @@ func TestCollect_Credits(t *testing.T) {
 	})
 }
 
+// A usage invoice that credit does not cover is emailed once. A second
+// collect that starts while the first is sending (the collect after a
+// finalize and the sweep) finds the invoice held and sends nothing: the email
+// goes out before the hold is released.
+func TestCollect_UsageInvoiceEmailedOnceUnderTheHold(t *testing.T) {
+	ctx := postgres.WithLivemode(context.Background(), false)
+	e, invoices, emailer, inv := usageCollectFixture()
+	e.credits = &fakeCreditApplier{inv: invoices, applyCents: 1000}
+	invoices.claimState = map[string]domain.ChargeClaimState{inv.ID: domain.ChargeHeldByAttempt}
+	emailer.during = func() { e.CollectInvoice(ctx, "t1", inv.ID, nil) }
+
+	e.CollectInvoice(ctx, "t1", inv.ID, nil)
+	if len(emailer.sent) != 1 {
+		t.Fatalf("invoice emails %v, want one", emailer.sent)
+	}
+	if invoices.holdSet(inv.ID) || !autoChargePending(t, invoices, inv.ID) {
+		t.Fatal("want the hold released and the invoice still queued")
+	}
+}
+
 // TestCollect_ZeroDueSettles: an invoice owing nothing — born $0, or
 // brought to $0 by credits — is settled paid by the collector with no
 // charge. Pre-fix every collection path required amount_due > 0, so these sat

@@ -1789,9 +1789,9 @@ func (e *Engine) collectOne(ctx context.Context, inv domain.Invoice, at *time.Ti
 // and marks the invoice paid when nothing is left due. Then:
 //   - paid by this call: collected;
 //   - paid by another writer first: not collected, and nothing more;
-//   - money still due: the customer is emailed the invoice once, and it
-//     stays queued, so a later visit applies the credit of their next
-//     purchase;
+//   - money still due: the customer is emailed the invoice once, before the
+//     hold is released, and it stays queued, so a later visit applies the
+//     credit of their next purchase;
 //   - the credit apply failed: notCollectedFor, which leaves the invoice for
 //     the next run while it can still be collected;
 //   - any other error, a refused settle included: returned, so the run
@@ -1810,6 +1810,11 @@ func (e *Engine) collectFromCredit(ctx context.Context, inv domain.Invoice, rele
 		return false, nil
 	}
 	collected, err := e.credits.CollectFromCredit(ctx, inv.TenantID, inv.ID, settleAt)
+	// The email goes out before the release: while this run holds the
+	// invoice, no other run can send it too.
+	if err == nil && collected.Status == domain.InvoiceFinalized && collected.AmountDueCents > 0 {
+		e.emailInvoiceOnce(ctx, collected)
+	}
 	release()
 	switch {
 	case errs.Code(err) == domain.InvoiceAlreadyPaidCode:
@@ -1822,8 +1827,6 @@ func (e *Engine) collectFromCredit(ctx context.Context, inv domain.Invoice, rele
 	case collected.Status == domain.InvoicePaid:
 		slog.Info("auto-charge: paid from credit", "invoice_id", inv.ID)
 		return true, nil
-	case collected.Status == domain.InvoiceFinalized && collected.AmountDueCents > 0:
-		e.emailInvoiceOnce(ctx, collected)
 	}
 	return false, nil
 }
