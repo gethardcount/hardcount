@@ -741,9 +741,11 @@ func TestCreditReturn_JudgesExpiryAtTheBoundInstant(t *testing.T) {
 // same customer and an operator grant both start. Neither may commit until
 // the return does: the drain then draws on the restored capacity.
 //
-// Mutation-verify (CI, PR #1498): drop the return's advisory lock → the
-// drain and the grant commit inside the window ("finished while the return
-// held its locks", red).
+// Mutation-verify: drop the credit lock in both ReverseForInvoiceTx and
+// ReturnCreditTx → the drain and the grant commit inside the window
+// ("finished while the return held its locks", red). Either lock alone keeps
+// them out; TestLedgerWriters_WaitForTheCreditLockFirst catches each one
+// dropped on its own.
 func TestCreditReturn_ConcurrentWritersWaitForTheReturn(t *testing.T) {
 	r := newReturnRig(t, "Return Concurrent")
 	admin := testutil.AdminPool(t)
@@ -837,10 +839,10 @@ func TestCreditReturn_ConcurrentWritersWaitForTheReturn(t *testing.T) {
 	r.checkLedger(cust)
 }
 
-// The restore is a CAS on the consumed_cents read under the locks. A change
-// to the block between that read and the write (here made on the return's
-// own transaction, standing in for a writer the locks failed to keep out)
-// aborts the return; nothing is written.
+// The restore is a CAS on the consumed_cents read under the customer's
+// credit lock. A change to the block between that read and the write (here
+// made on the return's own transaction, standing in for a writer the lock
+// failed to keep out) aborts the return; nothing is written.
 //
 // Mutation-verify: drop `AND consumed_cents = $4` from the restore UPDATE →
 // the return succeeds on the stale read (red).
@@ -912,9 +914,11 @@ func TestCreditReturn_VoidedInvoiceDoesNotHoldItsGrant(t *testing.T) {
 // the first write. It must wait; then it finds nothing left to expire, so the
 // grant has exactly one write-off of its remainder.
 //
-// Mutation-verify (CI, PR #1498): drop the return's advisory lock → the
-// sweep expires the remainder inside the window ("finished while the return
-// held its locks", red).
+// Mutation-verify: drop the credit lock in both ReverseForInvoiceTx and
+// ReturnCreditTx → the sweep expires the remainder inside the window
+// ("finished while the return held its locks", red). Either lock alone keeps
+// it out; TestLedgerWriters_WaitForTheCreditLockFirst catches each one
+// dropped on its own.
 func TestCreditReturn_ExpirySweepWaitsForTheReturn(t *testing.T) {
 	r := newReturnRig(t, "Return Sweep Race")
 	admin := testutil.AdminPool(t)

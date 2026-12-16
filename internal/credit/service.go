@@ -373,7 +373,8 @@ func (s *Service) ApplyToInvoiceAt(ctx context.Context, tenantID, customerID, in
 func (s *Service) ReverseForInvoiceTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, invoiceID, invoiceNumber string) (domain.CreditReturn, error) {
 	// Take the customer's credit lock before the sum below, which decides the
 	// amount returned: a ledger writer reads what it uses after the lock
-	// (LockCustomerCreditTx). The void locked the invoice row first.
+	// (LockCustomerCreditTx). The void locked the invoice row first. So every
+	// void of a customer's invoice takes the lock, credit or none.
 	if err := s.store.LockCustomerCreditTx(ctx, tx, tenantID, customerID); err != nil {
 		return domain.CreditReturn{}, err
 	}

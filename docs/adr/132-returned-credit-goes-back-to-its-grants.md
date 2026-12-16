@@ -300,5 +300,8 @@ Point 8: the return takes the customer's credit lock, then reads, with no
 takes that lock before it reads what it writes, so the row lock only added
 a wait. The void now takes the credit lock before it adds up the invoice's
 draws (`InvoiceCreditsTx`), so the amount it returns is read after the lock
-too. The order is still the invoice row, then the credit lock. Each restore
-is still a compare-and-set on the `consumed_cents` it read.
+too. So every void of a customer's invoice takes the lock, whether the
+invoice drew credit or not; a void waits while another writer of that
+customer's ledger is mid-transaction. The order is still the invoice row,
+then the credit lock. Each restore is still a compare-and-set on the
+`consumed_cents` it read.

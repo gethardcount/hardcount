@@ -144,7 +144,8 @@ func planRestore(draws []usageDraw, restored map[string]int64, amount int64) (re
 	return plan, nil
 }
 
-// blockState is a source block as the return reads it under the locks.
+// blockState is a source block as the return reads it under the customer's
+// credit lock.
 type blockState struct {
 	ID            string
 	EntryType     domain.CreditEntryType

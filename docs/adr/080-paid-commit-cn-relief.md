@@ -279,11 +279,18 @@ column, a changed identity and a new field on every credit note.
 A note on a top-up reads the grant after the customer's credit lock, with
 no `FOR UPDATE` on the grant row. Every writer of the grant's figures
 (`consumed_cents`, `cn_retired_cents`) takes that lock first, so the row
-lock only added a wait. The lock order of the first 2026-11-25 amendment is
-now the credit-note lock, the invoice row `FOR KEY SHARE`, the customer's
-credit lock, then the tenant's number row. The retire still takes the
-credit lock itself, through `LockCommitGrantTx`.
+lock only added a wait. Both 2026-11-25 amendments give a lock order with
+"the customer's credit lock and the grant row"; each now has the customer's
+credit lock alone in that place:
 
-The relief preview's `READ ONLY` transaction refused the grant's row lock.
-It does not refuse the advisory lock, so the preview keeps reading the
-grant without it (`readTopupHoldTx`).
+- relief: the credit-note lock, the invoice row `FOR KEY SHARE`, the
+  customer's credit lock, then the tenant's number row;
+- every note on a top-up: the recorders' and the linked create's first
+  locks as before, then the customer's credit lock, then the tenant's number
+  row and the insert.
+
+The retire still takes the credit lock itself, through `LockCommitGrantTx`.
+
+The relief preview's `READ ONLY` transaction would have refused the grant's
+row lock. It does not refuse the advisory lock, so the preview keeps reading
+the grant without it (`readTopupHoldTx`).

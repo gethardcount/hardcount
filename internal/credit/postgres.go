@@ -22,8 +22,9 @@ type PostgresStore struct {
 	db     *postgres.DB
 	outbox OutboxEnqueuer
 	// beforeRestore, when set (tests only, export_test.go), runs inside
-	// ReturnCreditTx after the source blocks are read under the locks and
-	// before the first restore write: the concurrent-resolver seam.
+	// ReturnCreditTx after the source blocks are read under the customer's
+	// credit lock and before the first restore write: the
+	// concurrent-resolver seam.
 	beforeRestore func(ctx context.Context, tx *sql.Tx)
 }
 
@@ -134,19 +135,22 @@ func (s *PostgresStore) AppendEntryTx(ctx context.Context, tx *sql.Tx, tenantID 
 // lock on the tenant and customer, held until tx ends. It is the one lock
 // that orders the writes to customer_credit_ledger, so every write keeps
 // this rule:
-//   - the function that writes takes this lock itself, on the tx it writes
-//     on, for the customer of the rows it writes;
-//   - every value a write compares, adds or sets is read after the lock;
-//   - only a row's id and customer_id, which no write changes, may be read
-//     before it, to find the customer.
+//   - it runs under this lock, taken within the exported function that
+//     reaches the write, on the tx it writes on, for the customer of the
+//     rows it writes;
+//   - every ledger figure it uses is read after the lock;
+//   - its other inputs are the caller's, or frozen by a lock of their own,
+//     such as the invoice row a drain locks first;
+//   - a row's columns that no write changes, such as its id, customer and
+//     currency, may be read before the lock, to find the customer.
 //
 // Otherwise two writers could read the same balance or block and both write
 // from it: two deductions could both pass the balance check, two drains
 // could draw the same credit. The reads after the lock see every earlier
 // holder's commit because each transaction runs at READ COMMITTED
 // (postgres.DB.BeginTx). The lock is re-entrant: a second take in the same
-// tx is free. internal/arch lists every writer
-// (TestLedgerWriters_TakeTheCreditLock).
+// tx is free. TestLedgerWriters_TakeTheCreditLock (internal/arch) lists the
+// functions whose SQL writes the ledger.
 func (s *PostgresStore) LockCustomerCreditTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string) error {
 	if _, err := tx.ExecContext(ctx,
 		`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
@@ -1099,7 +1103,7 @@ func (s *PostgresStore) TopupGrant(ctx context.Context, tenantID, invoiceID stri
 	return amountCents, expiresAt, true, nil
 }
 
-// retireCommitSliceTx retires exactly `slice` credits from the locked grant
+// retireCommitSliceTx retires exactly `slice` credits from grant g
 // for a credit note's relief (ADR-080), the one commit-unwind writer: a
 // CAS-guarded bump of consumed_cents and of cn_retired_cents (the relief
 // anchor K), and ONE negative adjustment ledger entry. The caller holds the

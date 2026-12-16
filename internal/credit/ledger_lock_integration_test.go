@@ -3,7 +3,6 @@ package credit_test
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -14,122 +13,131 @@ import (
 )
 
 // Every writer of customer_credit_ledger waits for the customer's credit
-// lock before it writes the ledger or reads a value it writes
-// (credit.PostgresStore.LockCustomerCreditTx). The test holds that lock on
-// another connection, starts one writer, and finds the writer's backend
+// lock before it writes the ledger or reads a ledger figure it uses
+// (credit.PostgresStore.LockCustomerCreditTx). The test holds that lock on a
+// transaction of its own, starts one writer, and finds the writer's backend
 // waiting for the lock's key. That backend must hold no lock on the ledger
 // table yet: a read leaves AccessShareLock and a write RowExclusiveLock until
-// the transaction ends. The top-up hold and the retire look the grant up by
-// the top-up that funded it before the lock, which the rule allows, so for
-// them only a write fails. Then the test lets the lock go and checks the
-// balance.
+// the transaction ends. Then the test commits its transaction, which lets
+// the lock go, and checks what the writer wrote.
+//
+// The top-up hold and the retire look the grant up by the top-up that funded
+// it before the lock, which the rule allows, so for them only a lock other
+// than AccessShareLock fails. What shows that they read the grant's figures
+// after the lock: the test's transaction takes 100 of the grant while it
+// holds the lock, and each checks that its figures count those 100.
 //
 // "It waits" alone would not do: the expiry, the return and the retire
 // append through insertEntryInTx, which takes the lock again, so one whose
 // own lock is gone would write first and then wait there.
 //
 // Mutation-verify: delete the LockCustomerCreditTx call in one writer → its
-// case fails, holding a lock on the ledger or not waiting at all.
+// case fails, holding a lock on the ledger or not waiting at all. Move
+// LockCommitGrantTx's re-read above its lock, or delete it → the top-up hold
+// and the retire fail on their figures.
 func TestLedgerWriters_WaitForTheCreditLockFirst(t *testing.T) {
 	rig := newReturnRig(t, "Ledger Lock")
 	admin := testutil.AdminPool(t)
 	writers := []struct {
 		name       string
-		readsFirst bool // finds its row before the lock: only a write is refused
-		// setup seeds the customer and returns the writer and the balance
-		// it leaves.
-		setup func(r *returnRig, cust string) (write func() error, balance int64)
+		readsFirst bool // finds its row before the lock: only a read is allowed
+		setup      func(r *returnRig, cust string) ledgerWrite
 	}{
-		{"grant", false, func(r *returnRig, cust string) (func() error, int64) {
-			return func() error {
+		{"grant", false, func(r *returnRig, cust string) ledgerWrite {
+			return ledgerWrite{balance: 1000, write: func() error {
 				_, err := r.svc.Grant(r.ctx, r.tenantID, credit.GrantInput{Currency: "USD", CustomerID: cust, AmountCents: 1000, Description: "grant"})
 				return err
-			}, 1000
+			}}
 		}},
-		{"deduction", false, func(r *returnRig, cust string) (func() error, int64) {
+		{"deduction", false, func(r *returnRig, cust string) ledgerWrite {
 			r.grant(cust, 1000, nil, "")
-			return func() error {
+			return ledgerWrite{balance: 700, write: func() error {
 				_, err := r.store.AdjustAtomic(r.ctx, r.tenantID, cust, "USD", "deduction", -300)
 				return err
-			}, 700
+			}}
 		}},
-		{"drain", false, func(r *returnRig, cust string) (func() error, int64) {
+		{"drain", false, func(r *returnRig, cust string) ledgerWrite {
 			r.grant(cust, 1000, nil, "")
 			inv := r.invoice(cust, 400)
-			return func() error {
+			return ledgerWrite{balance: 600, write: func() error {
 				n, err := r.store.ApplyToInvoiceAtomic(r.ctx, r.tenantID, cust, inv, "drain", 400, time.Time{})
 				if err == nil && n != 400 {
 					err = fmt.Errorf("drew %d, want 400", n)
 				}
 				return err
-			}, 600
+			}}
 		}},
-		{"expiry", false, func(r *returnRig, cust string) (func() error, int64) {
+		{"expiry", false, func(r *returnRig, cust string) ledgerWrite {
 			later := time.Now().Add(time.Hour)
 			g := r.grant(cust, 1000, &later, "")
 			r.backdate(g, time.Now().Add(-time.Hour))
-			return func() error {
+			return ledgerWrite{balance: 0, write: func() error {
 				n, err := r.store.ExpireGrantAtomic(r.ctx, r.tenantID, cust, g)
 				if err == nil && n != 1000 {
 					err = fmt.Errorf("expired %d, want 1000", n)
 				}
 				return err
-			}, 0
+			}}
 		}},
-		{"void", false, func(r *returnRig, cust string) (func() error, int64) {
+		{"void", false, func(r *returnRig, cust string) ledgerWrite {
 			r.grant(cust, 1000, nil, "")
 			inv := r.invoice(cust, 600)
 			r.apply(cust, inv, 600)
-			return r.txWriter(func(tx *sql.Tx) error {
+			return ledgerWrite{balance: 1000, write: r.txWriter(func(tx *sql.Tx) error {
 				_, err := r.svc.ReverseForInvoiceTx(r.ctx, tx, r.tenantID, cust, inv, "")
 				return err
-			}), 1000
+			})}
 		}},
-		{"return", false, func(r *returnRig, cust string) (func() error, int64) {
+		{"return", false, func(r *returnRig, cust string) ledgerWrite {
 			r.grant(cust, 1000, nil, "")
 			inv := r.invoice(cust, 600)
 			r.apply(cust, inv, 600)
-			return r.txWriter(func(tx *sql.Tx) error {
+			return ledgerWrite{balance: 1000, write: r.txWriter(func(tx *sql.Tx) error {
 				_, _, err := r.store.ReturnCreditTx(r.ctx, tx, r.tenantID, credit.ReturnEntry{
 					CustomerID: cust, InvoiceID: inv, Currency: "USD", AmountCents: 600, Description: "return"})
 				return err
-			}), 1000
+			})}
 		}},
-		{"top-up hold", true, func(r *returnRig, cust string) (func() error, int64) {
+		{"top-up hold", true, func(r *returnRig, cust string) ledgerWrite {
 			topup := r.topupGrant(cust)
-			return r.txWriter(func(tx *sql.Tx) error {
-				_, _, found, err := r.svc.LockTopupGrantAndBalanceTx(r.ctx, tx, r.tenantID, topup, time.Now())
-				if err == nil && !found {
-					err = errors.New("no grant found")
+			return ledgerWrite{balance: 900, held: r.takeBack100(topup), write: r.txWriter(func(tx *sql.Tx) error {
+				g, _, found, err := r.svc.LockTopupGrantAndBalanceTx(r.ctx, tx, r.tenantID, topup, time.Now())
+				if err == nil && (!found || g.LiveRemainingCents != 900) {
+					err = fmt.Errorf("found %v, remaining %d; want 900, without the 100 taken while the lock was held", found, g.LiveRemainingCents)
 				}
 				return err
-			}), 1000
+			})}
 		}},
-		{"retire", true, func(r *returnRig, cust string) (func() error, int64) {
+		{"retire", true, func(r *returnRig, cust string) ledgerWrite {
 			topup := r.topupGrant(cust)
-			return r.txWriter(func(tx *sql.Tx) error {
-				_, err := r.svc.RetireForTopupNoteTx(r.ctx, tx, r.tenantID, topup, "hc_cn_lock", "CN-LOCK", 300, 270, 900, false)
+			return ledgerWrite{balance: 600, held: r.takeBack100(topup), write: r.txWriter(func(tx *sql.Tx) error {
+				res, err := r.svc.RetireForTopupNoteTx(r.ctx, tx, r.tenantID, topup, "hc_cn_lock", "CN-LOCK", 300, 270, 900, false)
+				if err == nil && (res.RemainingAfterCents != 600 || res.CNRetiredCents != 400) {
+					err = fmt.Errorf("remaining %d, retired %d; want 600 and 400, counting the 100 taken while the lock was held", res.RemainingAfterCents, res.CNRetiredCents)
+				}
 				return err
-			}), 700
+			})}
 		}},
 	}
 	for i, w := range writers {
 		t.Run(w.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(rig.ctx, time.Minute)
+			defer cancel()
 			r := *rig
-			r.t = t
+			r.t, r.ctx = t, ctx
 			cust := r.customer(fmt.Sprintf("ledger_lock_%d", i))
-			write, balance := w.setup(&r, cust)
+			lw := w.setup(&r, cust)
 			key := r.tenantID + ":" + cust
-			release := testutil.HoldLock(t, admin, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, key)
+			release := r.holdCreditLock(key, lw.held)
 			result := make(chan error, 1)
 			finished := make(chan struct{})
-			go func() { result <- write(); close(finished) }()
+			go func() { result <- lw.write(); close(finished) }()
 
-			if pid := creditLockWaiter(t, r.ctx, admin, key, finished); pid == 0 {
+			if pid := testutil.WaitForAdvisoryLockWaiter(t, ctx, admin, key, finished); pid == 0 {
 				t.Errorf("%s finished while the credit lock was held", w.name)
 			} else {
-				for _, mode := range ledgerLocks(t, r.ctx, admin, pid) {
-					if !w.readsFirst || mode == "RowExclusiveLock" {
+				for _, mode := range ledgerLocks(t, ctx, admin, pid) {
+					if !w.readsFirst || mode != "AccessShareLock" {
 						t.Errorf("%s holds %s on customer_credit_ledger while it waits for the credit lock", w.name, mode)
 					}
 				}
@@ -140,47 +148,56 @@ func TestLedgerWriters_WaitForTheCreditLockFirst(t *testing.T) {
 				if err != nil {
 					t.Fatalf("%s: %v", w.name, err)
 				}
-			case <-time.After(15 * time.Second):
+			case <-ctx.Done():
 				t.Fatalf("%s did not finish after the credit lock was released", w.name)
 			}
-			if got := r.balance(cust); got != balance {
-				t.Errorf("balance %d, want %d", got, balance)
+			if got := r.balance(cust); got != lw.balance {
+				t.Errorf("balance %d, want %d", got, lw.balance)
 			}
 			r.checkLedger(cust)
 		})
 	}
 }
 
-// creditLockWaiter returns the backend waiting for the credit lock with key,
-// or 0 when the writer finished first. It finds the backend by the lock's key
-// in pg_locks, not by its statement: every advisory lock has the same text.
-// Postgres shows a bigint key's high half in classid and its low half in
-// objid, with objsubid 1.
-func creditLockWaiter(t *testing.T, ctx context.Context, admin *sql.DB, key string, finished <-chan struct{}) int {
-	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for {
-		select {
-		case <-finished:
-			return 0
-		default:
+// ledgerWrite is one writer of the ledger, as a case sets it up.
+type ledgerWrite struct {
+	write   func() error
+	balance int64 // the balance after write
+	// held, when set, writes on the transaction that holds the credit lock,
+	// before the writer starts. It commits when the lock is released.
+	held func(tx *sql.Tx) error
+}
+
+// holdCreditLock takes the credit lock with key on a tenant transaction,
+// runs held on it when set, and returns a func that commits it.
+func (r *returnRig) holdCreditLock(key string, held func(tx *sql.Tx) error) (release func()) {
+	r.t.Helper()
+	tx, err := r.db.BeginTx(r.ctx, postgres.TxTenant, r.tenantID)
+	if err != nil {
+		r.t.Fatalf("begin: %v", err)
+	}
+	r.t.Cleanup(func() { postgres.Rollback(tx) })
+	if _, err := tx.ExecContext(r.ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, key); err != nil {
+		r.t.Fatalf("hold the credit lock: %v", err)
+	}
+	if held != nil {
+		if err := held(tx); err != nil {
+			r.t.Fatalf("write while holding the credit lock: %v", err)
 		}
-		var pid int
-		err := admin.QueryRowContext(ctx, `
-			SELECT pid FROM pg_locks
-			WHERE locktype = 'advisory' AND NOT granted AND objsubid = 1
-			  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-			  AND ((classid::bigint << 32) | objid::bigint) = hashtextextended($1, 0)`, key).Scan(&pid)
-		if err == nil {
-			return pid
+	}
+	return func() {
+		if err := tx.Commit(); err != nil {
+			r.t.Errorf("commit the lock's holder: %v", err)
 		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			t.Fatalf("read pg_locks: %v", err)
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("no backend waited for the credit lock within 15s")
-		}
-		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// takeBack100 takes 100 of the credit the top-up granted, on the caller's
+// transaction, as a note on the top-up does.
+func (r *returnRig) takeBack100(topup string) func(tx *sql.Tx) error {
+	return func(tx *sql.Tx) error {
+		_, err := r.svc.RetireForTopupNoteTx(r.ctx, tx, r.tenantID, topup, "hc_cn_held", "CN-HELD", 100, 90, 900, false)
+		return err
 	}
 }
 
