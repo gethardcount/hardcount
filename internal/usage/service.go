@@ -28,7 +28,7 @@ type Service struct {
 	// engine bills by.
 	clock clock.Clock
 	audit AuditEmitter
-	// held keeps usage rows that could not be ingested yet (#1044). Taken
+	// held keeps usage rows that could not be ingested yet. Taken
 	// from the store when it implements HeldStore (PostgresStore does).
 	held HeldStore
 	// periods reads the customer's open periods, to answer an event with
@@ -69,17 +69,17 @@ type IngestInput struct {
 	Dimensions     map[string]any  `json:"dimensions,omitempty"`
 	IdempotencyKey string          `json:"idempotency_key,omitempty"`
 	Timestamp      *time.Time      `json:"timestamp,omitempty"`
-	// ObservedCostMicros is the provider's OWN reported cost for this one
-	// event, in micro-dollars — the ADR-079 D4 fast-follow. When set it wins
-	// over rate-table inference and stamps provider_cost_source='observed';
-	// when nil the table path is unchanged.
+	// ObservedCostMicros is the provider's own cost of this one event's
+	// tokens, in micro-dollars. When set, it is the event's provider cost
+	// (provider_cost_source 'observed'); when nil, the provider_cost_rates
+	// table prices the event.
 	//
-	// The caller must have already applied D4's rule, because this layer
-	// cannot re-derive it: only a PER-HALF figure may arrive here
-	// (input_cost onto the input event, output_cost onto the output event).
-	// A whole-call figure must never reach this field — it would be stamped
-	// onto each half and multi-count COGS, which is exactly why phase 1
-	// stamped nothing at all.
+	// The caller gives the cost of this event's tokens only. For LiteLLM,
+	// roleCosts does that: the input event gets input_cost minus the cache
+	// reads and writes, the cache_read event cache_read_cost, and so on.
+	// This layer cannot tell a whole-call figure from one event's, and a
+	// whole-call figure here would be stamped on every event of the call,
+	// counting the cost several times.
 	ObservedCostMicros *int64 `json:"observed_cost_micros,omitempty"`
 }
 
@@ -94,11 +94,11 @@ func (s *Service) Ingest(ctx context.Context, tenantID string, input IngestInput
 //
 // Billing semantics: backfilled events count toward any period whose
 // [start, end) contains the event's timestamp, but only until that period's
-// invoice is built (INVOICE_GRACE_PERIOD after its end, ADR-120). A built
+// invoice is built (INVOICE_GRACE_PERIOD after its end). A built
 // invoice keeps the quantities it copied into its line items, and nothing
 // re-aggregates a closed period, so a backfill into one is stored but not
-// billed, the same outcome as a late live event (see KNOWN BEHAVIOR in
-// prepare), and its 201 says so (billing_status "after_close"). The
+// billed, the same outcome as a late live event (see the late-usage note
+// in build), and its 201 says so (billing_status "after_close"). The
 // operator bills it with a one-off invoice.
 func (s *Service) Backfill(ctx context.Context, tenantID string, input IngestInput) (domain.UsageEvent, error) {
 	if input.Timestamp == nil {
@@ -206,21 +206,18 @@ func checkEvent(ctx context.Context, key string, dims map[string]any, quantity d
 	if err := validateDimensions(dims); err != nil {
 		return quantity, err
 	}
-	// quantity == 0 stays 0 — PRESENCE semantics (the HTTP doors refuse a
-	// missing quantity; parseQuantity).
-	// The old code silently coerced it to 1: an integrator emitting
-	// zero-usage heartbeats ("request happened, zero tokens billed") was
-	// billed one unit per event — a money bug invisible until the invoice.
-	// (Stripe parity: meter events carry an explicit value; there is no
-	// silent default.) A negative value is a correction, which only some
-	// callers may send (below).
+	// A quantity of 0 stays 0: an event may record that a request happened
+	// with nothing to bill. Turning 0 into 1 would bill one unit for every
+	// such event. A missing quantity is refused at the HTTP doors
+	// (parseQuantity), so 0 here was sent as 0. A negative value is a
+	// correction, which only some callers may send (below).
 	q, err := checkQuantity(quantity)
 	if err != nil {
 		return quantity, err
 	}
 	// A correction lowers what the customer is billed, so only a caller that
 	// may move money sends one: a dashboard session or a secret key. A
-	// usage-only key cannot (ADR-133), nor can a caller of any other kind.
+	// usage-only key cannot, nor can a caller of any other kind.
 	if c := auth.CallerOf(ctx); q.IsNegative() && !c.IsSession() && c.KeyType != auth.KeyTypeSecret {
 		return quantity, errs.Invalid("quantity", "quantity is negative, a correction, which a usage-only key cannot send: send corrections with a secret key")
 	}
@@ -229,9 +226,9 @@ func checkEvent(ctx context.Context, key string, dims map[string]any, quantity d
 
 // checkQuantity refuses a quantity the NUMERIC(38,12) column cannot store
 // exactly (domain.QuantityLimits: under 10^26, at most 12 decimal places), and
-// returns the value to store. Before B5 the column rounded a 13th decimal
-// place away, so the event billed a quantity the caller never sent, and a
-// value too large made Postgres reject the INSERT, a 500.
+// returns the value to store. Without the check, the column would round a
+// 13th decimal place away, billing a quantity the caller never sent, and a
+// value too large would fail the INSERT with a 500.
 func checkQuantity(q decimal.Decimal) (decimal.Decimal, error) {
 	return domain.CheckDecimal("quantity", q, domain.QuantityLimits)
 }
@@ -306,7 +303,7 @@ func (s *Service) ingestAudited(ctx context.Context, tenantID string, input Inge
 // counted, and a 25h-old event in a period that is still open is. The exact
 // per-event signal is billing_status "after_close" and
 // hardcount_usage_unbilled_total{reason="after_close"} (open_period.go); a
-// per-customer list of those events is deferred (ADR-120). Backfill-origin events are
+// per-customer list of those events is not built. Backfill-origin events are
 // excluded: an operator posting history on purpose is not the silent leak
 // this counter exists to surface.
 var lateUsageEvents *prometheus.CounterVec
@@ -327,11 +324,10 @@ func init() {
 	}
 }
 
-// prepare runs the full per-event validation + timestamp resolution and
-// composes the domain row, WITHOUT writing it, then records the event as
-// late if it is. Split from ingest so BatchIngest can validate every event
-// up front and then hand the whole slice to one store transaction
-// (all-or-nothing).
+// prepare composes the event's row without writing it (build), then
+// records the event as late if it is. Its caller has run checkInput. It is
+// split from ingest so BatchIngest can prepare every event first and then
+// write them all in one store transaction.
 func (s *Service) prepare(ctx context.Context, tenantID string, input IngestInput, origin domain.UsageEventOrigin) (domain.UsageEvent, error) {
 	ev, late, err := s.build(ctx, tenantID, input, origin)
 	if err != nil {
@@ -354,11 +350,12 @@ func recordLate(ctx context.Context, ev domain.UsageEvent) {
 	)
 }
 
-// build is prepare without recording anything. Its caller has run checkInput
-// and runs on the request's instant, so build checks nothing: it resolves the event's timestamp, refuses one in the
-// future, composes the row, and reports whether the row is late. A caller
-// that builds rows it may not write (IngestCall builds a call's two mappings
-// and writes one) records only the rows it wrote.
+// build is prepare without recording anything. Its caller has run
+// checkInput. build resolves the event's timestamp, refuses one more than
+// usageFutureSkew after the request's instant or before the year 1,
+// composes the row, and reports whether the row is late. A caller that
+// builds rows it may not write (IngestCall builds a call's two mappings and
+// writes one) records only the rows it wrote.
 func (s *Service) build(ctx context.Context, tenantID string, input IngestInput, origin domain.UsageEventOrigin) (domain.UsageEvent, bool, error) {
 	// "Now" is the instant ctx carries, the request's; with none, a read of
 	// the clock. An event with no timestamp lands at that time, and the
@@ -382,7 +379,7 @@ func (s *Service) build(ctx context.Context, tenantID string, input IngestInput,
 		ts = input.Timestamp.UTC()
 	}
 
-	// KNOWN BEHAVIOR, the late-usage policy (ADR-120). Hardcount accepts an
+	// Late usage. Hardcount accepts an
 	// event with any past timestamp; there is no lower bound. The event
 	// counts toward the period its timestamp falls in, and the billing run
 	// builds that period's invoice INVOICE_GRACE_PERIOD (default 1h) after
@@ -404,9 +401,9 @@ func (s *Service) build(ctx context.Context, tenantID string, input IngestInput,
 		IdempotencyKey: input.IdempotencyKey,
 		Timestamp:      ts,
 		Origin:         origin,
-		// Carries the observed cost INTO the INSERT, where it either wins
-		// over the rate table or is replaced by the table's figure on
-		// RETURNING. Nil leaves the phase-1 behaviour untouched.
+		// Carries the provider's own cost into the INSERT, where it wins
+		// over the provider_cost_rates table. Nil leaves the table to price
+		// the event.
 		ProviderCostMicros: input.ObservedCostMicros,
 	}, late, nil
 }
@@ -438,13 +435,11 @@ type BatchEventResult struct {
 	BillingStatus string `json:"billing_status,omitempty"`
 }
 
-// BatchIngest validates every event, then writes them ALL in one store
-// transaction — all-or-nothing. Pre-fix each event committed in its own
-// tx: a mid-batch abort (client timeout, dropped connection) left a
-// committed prefix, and the standard retry-the-batch response re-ingested
-// that prefix. Now either the whole batch lands or none of it does. A
-// retry of a batch that did commit is deduped only by the events' keys,
-// which the HTTP door requires (#980).
+// BatchIngest checks every event, then writes them all in one store
+// transaction, so a batch cut off part-way (a client timeout, a dropped
+// connection) leaves no part of itself behind. A resend of a batch that did
+// commit, and lost its response, is deduplicated only by the events' keys,
+// which the HTTP door requires on every event.
 //
 // Validation failures are collected for EVERY failing index (a bare
 // "quantity too large" across a 500-event batch was undebuggable) and

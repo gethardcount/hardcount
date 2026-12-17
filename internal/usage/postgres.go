@@ -32,7 +32,7 @@ func (s *PostgresStore) Ingest(ctx context.Context, tenantID string, event domai
 // after the insert, only when the row was written. An emit error rolls the
 // write back.
 //
-// Only BACKFILL passes a hook, which writes an audit row (ADR-090):
+// Only BACKFILL passes a hook, which writes an audit row:
 // live ingest (POST /v1/usage-events, /batch, the LiteLLM spend callback) is
 // machine metering at up to ~1000/s, usage_events IS the record, and a row
 // per event would double the write volume of the hottest path for no
@@ -63,14 +63,12 @@ func (s *PostgresStore) IngestAudited(ctx context.Context, tenantID string, even
 	return event, nil
 }
 
-// IngestBatch writes every event in ONE transaction — all-or-nothing.
-// Pre-fix, BatchIngest looped one tx per event: a mid-batch abort (client
-// timeout, connection drop, crash) left a COMMITTED PREFIX, and the
-// standard client response — retry the whole batch — re-ingested that
-// prefix. Atomic batches rule out the committed prefix. They do not make a
-// retry safe by themselves: a batch that committed and lost its response is
-// written again unless its events carry keys, which is why the HTTP door
-// requires one on every event (#980).
+// IngestBatch writes every event in one transaction, all or nothing, so a
+// batch cut off part-way (a client timeout, a dropped connection, a crash)
+// leaves no part of itself behind. That does not make a resend safe by
+// itself: a batch that committed and lost its response is written again
+// unless its events carry keys, which is why the HTTP door requires one on
+// every event.
 //
 // Keyed duplicates (replay of a fully-committed batch, or the same key
 // twice within one batch) are counted in deduped, not errors — matching
@@ -169,14 +167,13 @@ func ingestOneTx(ctx context.Context, tx *sql.Tx, tenantID string, event domain.
 		return domain.UsageEvent{}, err
 	}
 
-	// Provider-cost stamp (ADR-079): COGS attaches at INGEST — the
-	// universal verified snapshot semantic; later rate edits are
-	// non-retroactive by construction. Resolution runs as a scalar
+	// Provider-cost stamp: the provider's cost is fixed when the event is
+	// stored, so a later rate edit does not change it. Resolution runs as a scalar
 	// subquery INSIDE this INSERT (every ingest path — live POST, batch,
 	// backfill, LiteLLM — funnels through here, so the site-set is closed
 	// by construction, and it adds zero extra round trips on the hottest
 	// write path; an empty rate table costs ~nothing via the unique
-	// index). Key order per ADR-079 D3: model_raw exact first (raw ids
+	// index). Key order: model_raw exact first (raw ids
 	// price per snapshot), then the canonical model family token. Micros
 	// = unit_cost_cents × quantity × 1e4 (cents to micro-dollars), ROUND
 	// HALF UP. Source semantics:
@@ -193,7 +190,7 @@ func ingestOneTx(ctx context.Context, tx *sql.Tx, tenantID string, event domain.
 	// lower case (PUT /v1/provider-costs lower-cases them), so the event's
 	// are lower-cased for the compare. An event labelled "Anthropic" or
 	// "Input" matched no rate the operator could save. model stays exact,
-	// as it is stored (ADR-079 D3).
+	// as it is stored.
 	err = tx.QueryRowContext(ctx, `
 		WITH rate AS (
 			SELECT r.unit_cost_cents
@@ -234,9 +231,9 @@ func ingestOneTx(ctx context.Context, tx *sql.Tx, tenantID string, event domain.
 		event.Quantity,
 		props, postgres.NullableString(event.IdempotencyKey),
 		event.Timestamp, origin,
-		// $10 — the provider's own per-half cost when the caller supplied
-		// one (ADR-079 D4). NULL keeps the rate-table path exactly as it
-		// was; non-NULL short-circuits both CASEs above.
+		// $10: the provider's own cost of this event's tokens, when the
+		// caller gave one. Non-NULL wins over both CASEs above; NULL leaves
+		// the provider_cost_rates table to price the event.
 		event.ProviderCostMicros,
 		// $11, $12 — what the door found before the write (Service.flag).
 		event.BillingStatus, postgres.NullableString(event.PlanID),
@@ -440,8 +437,8 @@ func (s *PostgresStore) AggregateForBillingPeriod(ctx context.Context, tenantID,
 		// A zero sum is absent from the map, the same as a meter with no
 		// events in the period (no row at all). A total below zero
 		// (corrections larger than the usage) is returned as it is: the
-		// billing engine bills it 0 and records it (#1193). Dropping it
-		// here hid it.
+		// billing engine bills it 0 and records it. Dropping it here would
+		// hide it.
 		if !total.IsZero() {
 			result[meterID] = total
 		}
@@ -693,7 +690,7 @@ func (s propertiesScanner) Scan(src any) error {
 
 // StreamForExport walks EVERY usage event in the [from,to] window in ONE
 // snapshot transaction. See customer.PostgresStore.StreamForExport for the
-// general reason (issue #475); usage is the case that made it urgent. This
+// general reason; usage is the case that made it urgent. This
 // table is the hottest write path in the product, and the export is given a
 // five-minute timeout PRECISELY because it streams a lot of rows — which is
 // exactly the window in which concurrent ingest is guaranteed. Under the old

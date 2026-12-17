@@ -1,6 +1,6 @@
 // Package gate answers whether a customer may be served: the read a gateway
 // such as a LiteLLM proxy makes before each call. The rule is decided here, so
-// a gateway holds none of its own (ADR-142).
+// a gateway holds none of its own.
 package gate
 
 import (
@@ -21,30 +21,51 @@ import (
 )
 
 const (
-	// maxWait is how long one ask takes at most.
+	// maxWait is the most one ask takes, so the most it adds to a gateway's
+	// call. It is a judgment: longer would give a fresh figure after a change
+	// more often, and slow the call by as much.
 	maxWait = 2 * time.Second
-	// maxAge is the oldest figure given.
+	// maxAge is the oldest figure given, and how long a customer nobody asks
+	// about is kept. It is a judgment: a customer can pass zero by up to this
+	// long's usage, and a shorter age answers 503 more often while the
+	// database is slow.
 	maxAge = 5 * time.Minute
-	// readLimit ends one read of a figure.
+	// readLimit ends one read of a figure, so a slow read does not hold a
+	// connection, and one of the maxFigures slots, for long. It is a
+	// judgment: a customer whose read takes longer is always answered 503.
 	readLimit = 30 * time.Second
-	// A held figure is read again after refreshTimes as long as its read took,
-	// between refreshFloor and maxRefresh. So one customer's reads take at most
-	// a tenth of one connection's time, and a read ends before the figure it
-	// replaces is too old.
+	// A held figure, the one this process keeps for a customer between asks
+	// (not held usage), is read again after refreshTimes as long as its read
+	// took, between refreshFloor and maxRefresh. So one customer's reads take at
+	// most a tenth of one connection's time.
+	//
+	// maxRefresh leaves room for two reads inside maxAge. A figure's age
+	// counts from the start of its read (young). Its next read is due
+	// counted from that read's end, at most readLimit later, and can itself
+	// take readLimit. So while reads succeed, a new figure arrives before the
+	// held one is too old to give.
 	refreshFloor = 5 * time.Second
 	refreshTimes = 10
 	maxRefresh   = maxAge - 2*readLimit
-	// maxBackoff is the longest wait after a failed read. It starts at
-	// refreshFloor and doubles.
+	// maxBackoff is the longest wait after a failed read. The wait starts at
+	// refreshFloor and doubles. It is a judgment: a read that keeps failing
+	// takes a slot at most once a minute per customer, and a database that
+	// recovers is read again within a minute.
 	maxBackoff = time.Minute
-	// maxFigures is how many figures are read at once, so that asking about
-	// many customers leaves connections for the other requests.
+	// maxFigures is how many figures one process reads at once, so that
+	// asking about many customers leaves connections for the other requests.
+	// A process has 20 by default (DB_MAX_OPEN_CONNS), and the warning job
+	// reads up to five of its own. It is a judgment: past it, figures are
+	// read later than they are due.
 	maxFigures = 5
-	// maxReads is how often one read starts over because the customer changed
-	// under it.
+	// maxReads is how many times one read reads the figure at most: once,
+	// and again each time the marks changed under it, up to two more. A
+	// customer who changes under every read then gets the last figure, or
+	// 503, instead of a read without end.
 	maxReads = 3
 	// maxIDLength is the longest external ID a customer can have, in
-	// characters.
+	// characters: the limit customer.Service.Create checks. A longer ID is
+	// answered unknown_customer without a read.
 	maxIDLength = 255
 )
 
@@ -206,7 +227,11 @@ func (s *Service) Ask(ctx context.Context, tenantID, externalID string) (Decisio
 		if r.err != nil {
 			return s.older(k, externalID, r.err)
 		}
-		// A read from before this ask may not have seen what the marks say.
+		// Take the read's answer when it was read under the marks this ask
+		// read, or when the read started no earlier than this ask: it then
+		// read its own marks after this ask's, so it saw at least what they
+		// say. A read that started before this ask may not have seen the
+		// change these marks show, so go round for a newer one.
 		if r.answer.marks == m || !r.started.Before(started) {
 			return r.answer.decision(externalID, time.Now()), nil
 		}

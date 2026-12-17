@@ -14,7 +14,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// Plan prices (ADR-130). A price is a row on a plan: a meter, the events it
+// Plan prices. A price is a row on a plan: a meter, the events it
 // takes (dimension_match) and its rate. Every write goes through the store's
 // one chokepoint (PostgresStore.WritePrice), which decides whether it applies
 // at once (a plan no subscription has used) or from each subscriber's next
@@ -58,7 +58,7 @@ func priceAdd(prefix string, p PriceInput) (PriceChange, error) {
 	return PriceChange{Op: PriceAdd, MeterID: meterID, Match: match, Shape: shape}, nil
 }
 
-// checkMatch checks a dimension_match against ADR-130 §1: at most 16 labels,
+// checkMatch checks a dimension_match: at most 16 labels,
 // each key and value a string of 1 to 100 characters. Values are strings
 // only: a number would compare one way in Go and another in Postgres.
 func checkMatch(field string, m map[string]string) (map[string]string, error) {
@@ -102,7 +102,8 @@ func prefixField(prefix string, err error) error {
 }
 
 // AddPrice adds a price to the plan. On a plan no subscription has used it
-// applies at once; on a used plan, from each subscriber's next period. A
+// applies at once. On a used plan it applies from each subscriber's next
+// period, or with fromNow from now, inside the running periods. A
 // price that names a removed price's meter and dimension_match adds that
 // price back under its id.
 func (s *Service) AddPrice(ctx context.Context, tenantID, planID string, in PriceInput, fromNow bool) (PriceWrite, error) {
@@ -113,8 +114,10 @@ func (s *Service) AddPrice(ctx context.Context, tenantID, planID string, in Pric
 	return s.store.WritePrice(ctx, tenantID, planID, ch, fromNow, s.priceEmission(ctx, planID))
 }
 
-// EditPrice changes a price's content. Its meter and dimension_match are its
-// identity: to price other events, add a price.
+// EditPrice changes a price's content, with the same timing as AddPrice: at
+// once on a never-used plan, else from each subscriber's next period, or
+// with fromNow from now. Its meter and dimension_match are its identity: to
+// price other events, add a price.
 func (s *Service) EditPrice(ctx context.Context, tenantID, planID, priceID string, shape domain.PriceShape, fromNow bool) (PriceWrite, error) {
 	checked, err := checkShape("", shape)
 	if err != nil {
@@ -124,7 +127,7 @@ func (s *Service) EditPrice(ctx context.Context, tenantID, planID, priceID strin
 }
 
 // RemovePrice removes a price from the plan: on a used plan from each
-// subscriber's next period (ADR-130 §5), or from now with fromNow.
+// subscriber's next period, or from now with fromNow.
 func (s *Service) RemovePrice(ctx context.Context, tenantID, planID, priceID string, fromNow bool) (PriceWrite, error) {
 	return s.store.WritePrice(ctx, tenantID, planID, PriceChange{Op: PriceRemove, PriceID: priceID}, fromNow, s.priceEmission(ctx, planID))
 }
@@ -185,8 +188,7 @@ func (s *Service) ListPrices(ctx context.Context, tenantID string, planIDs []str
 
 // PlanPricesFrom returns the plan's prices over a span from its pin to
 // until: the prices in force at the pin and the from_now versions after it.
-// It is the one price read every reader of a billing period shares
-// (ADR-130 §4).
+// It is the one price read every reader of a billing period shares.
 func (s *Service) PlanPricesFrom(ctx context.Context, tenantID, planID string, pin, until time.Time) (domain.PricesFromPin, error) {
 	return s.store.PlanPricesFrom(ctx, tenantID, planID, pin, until)
 }
@@ -203,7 +205,7 @@ func (s *Service) LatestFromNowTx(ctx context.Context, tx *sql.Tx, planID string
 	return s.store.LatestFromNowTx(ctx, tx, planID, until)
 }
 
-// priceEmission builds the in-tx audit row of a price write (ADR-090): the
+// priceEmission builds the in-tx audit row of a price write: the
 // content before and after, and when it applies. A never-used plan's write
 // replaces the earlier content, so the audit row is the only record of it.
 func (s *Service) priceEmission(ctx context.Context, planID string) func(tx *sql.Tx, r PriceWrite) error {

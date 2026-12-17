@@ -14,7 +14,7 @@ import (
 )
 
 // HeldStore keeps usage rows that could not be ingested yet because their
-// customer or meter did not exist (#1044, ADR-122). PostgresStore
+// customer or meter did not exist: held usage (held.go). PostgresStore
 // implements it; NewService picks it up from the Store it is given.
 type HeldStore interface {
 	// ListHeldSummary groups the rows still held, for the most recent
@@ -455,7 +455,7 @@ func callKeys(groups ...[]string) []string {
 // made from it — in ONE transaction, so a crash or a store failure leaves
 // all of the call or none of it, and a LiteLLM resend finds the call whole.
 //
-// Each key follows the held rules (#1044, ADR-122), read under the held
+// Each key follows the held-usage rules, read under the held
 // row's lock (lockHeldKeys), the lock ReleaseHeld's and DiscardHeld's
 // UPDATEs take, so whichever runs second sees the first one's status:
 //
@@ -467,33 +467,36 @@ func callKeys(groups ...[]string) []string {
 //     usage is already in usage_events.
 //   - already in usage_events: deduplicated.
 //
-// The replay guard (when call.Legacy is set): the call's input key may
-// already be stored by the mapper before the cache-write split, whose input
-// quantity includes the writes. Writing the split mapping on top would add
-// the write rows on new keys while :input dedups: the writes billed twice.
-// So the input key decides, from the row already stored under it:
+// The replay guard, when call.Legacy is set: the quantity already stored
+// under the call's input key decides which mapping is written. The
+// pre-split input quantity means the call was first stored before cache
+// writes were split off input, so it is written as call.Legacy. Any other
+// quantity, or none, means the split mapping. Writing the split mapping on
+// top of a pre-split :input would add the write rows on new keys while
+// :input deduplicates, billing the writes twice.
 //
-//   - a usage_events row decides whenever there is one: it is what bills.
-//     With a held row for the key, that row's lock (taken above) is the one
-//     every LiteLLM writer of the key takes first — this release, the
-//     previous one's per-event ingest, ReleaseHeld's claim — so a plain
-//     read now sees any such write that committed.
+// Where the deciding quantity is read:
+//
+//   - a usage_events row under the key decides whenever there is one: it is
+//     what bills. With a held row for the key, that row's lock (taken
+//     above) is the one every LiteLLM writer of the key takes first: this
+//     function, the per-event ingest of a Hardcount version from before
+//     calls were written whole, and ReleaseHeld's claim. So a plain read
+//     now sees any such write that committed.
 //   - with a held row and no usage_events row, the held row's quantity
-//     decides (any status: a discarded row is never written).
-//   - with neither, the split :input is INSERTed first. That insert is the
+//     decides, whatever its status (a discarded row is never written).
+//   - with neither, the split :input is inserted first. That insert is the
 //     claim: ON CONFLICT on the (tenant_id, livemode, idempotency_key)
-//     UNIQUE waits for an uncommitted insert of the same key — such as a
-//     copy of the previous release writing the old :input during a rolling
-//     deploy — and then sees it. A SELECT-then-INSERT would not see the
-//     uncommitted row and would double-bill. On conflict the stored row's
-//     quantity decides.
+//     unique index waits for an uncommitted insert of the same key, such as
+//     a server running a Hardcount version from before the split writing
+//     the old :input during a rolling deploy, and then sees it. A SELECT
+//     then an INSERT would not see the uncommitted row, and would bill
+//     twice. On conflict the stored row's quantity decides.
 //
-// A deciding quantity equal to the pre-split input quantity means the call
-// was first recorded the old way: it is written as call.Legacy (no write
-// rows, the old input quantity and cost), so every key of it dedups or
-// releases its held row, and any held write row of the call is marked
-// released with no event: its tokens are already billed inside :input. Any
-// other quantity, or none, means the split mapping.
+// Written as call.Legacy (no write rows, the old input quantity and cost),
+// every key of the call deduplicates or releases its held row, and any held
+// write row of the call is marked released with no event: its tokens are
+// already billed inside :input.
 //
 // A deadlock (another transaction locking the call's held rows in another
 // order, such as ReleaseHeld's claim) aborts the transaction; it is run
@@ -683,14 +686,14 @@ func writesBilledInInput(ctx context.Context, tx *sql.Tx, tenantID, inputKey str
 // decides. A stored pre-split input quantity holds the call as call.Legacy,
 // so the held list shows no write rows for it.
 //
-// Held write rows can still meet a pre-split :input: this release holds
-// the call split, then a copy of the previous release writes the old
-// :input once the customer exists (a rolling deploy, a rollback, a replay
-// it serves). Billing is guarded where the write rows would be written:
-// ReleaseHeld and IngestCallResolvingHeld read the stored :input and bill
-// no write row on top of it. Only a release run by the previous release's
-// code would; the CHANGELOG says not to release held LiteLLM usage while
-// copies of the previous release serve.
+// Held write rows can still meet a pre-split :input. This code holds the
+// call split; then, once the customer exists, a server running a Hardcount
+// version from before the split can write the old :input (in a rolling
+// deploy, after a rollback, or on a replay it serves). ReleaseHeld and
+// IngestCallResolvingHeld read the stored :input and write no write row on
+// top of it, so the writes are not billed twice. A release run by such an
+// older version would bill them; the CHANGELOG says not to release held
+// LiteLLM usage while servers of an older version are running.
 //
 // HoldCall takes no row locks (its inserts wait only on an uncommitted
 // insert of the same key, and every hold of a call inserts :input first),

@@ -16,13 +16,14 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// Held usage (#1044, ADR-122).
+// Held usage.
 //
 // The LiteLLM callback must answer 200 for a row whose customer or meter
-// does not exist, or LiteLLM resends the whole batch forever. Before this,
-// such a row was then lost. Now it is held: kept in usage_held_events with
-// the idempotency key it would have had, shown to the operator, and
-// released into usage_events at most once when the operator says so.
+// does not exist, or LiteLLM resends the whole batch forever. A 200 alone
+// would lose the row, so it is held: kept unbilled in usage_held_events
+// with the idempotency key it would have had, shown to the operator, and
+// released into usage_events at most once when the operator says so, or
+// discarded.
 
 // HoldInput is one usage row the caller could not ingest.
 type HoldInput struct {
@@ -162,6 +163,11 @@ type ReleaseResult struct {
 	// MoreToRelease counts rows left held only because one release takes at
 	// most 5,000 rows. Release again to take them.
 	MoreToRelease int `json:"more_to_release"`
+	// The four counts below are not the four billing statuses
+	// (countReleased): InOpenPeriod also counts rows Hardcount does not
+	// check, and OutsideOpenPeriod counts both outside_subscription and
+	// after_close rows.
+	//
 	// InOpenPeriod counts released rows whose time falls in an active
 	// subscription's current billing period and that a price of the plan the
 	// subscription was on then takes. Rows Hardcount does not check count here
@@ -181,7 +187,7 @@ type ReleaseResult struct {
 	// subscription's time), and rows in a period whose
 	// invoice is already built. Bill them with a one-off invoice if they
 	// should be charged.
-	// Hardcount never moves usage onto a later invoice (ADR-120).
+	// Hardcount never moves usage onto a later invoice.
 	OutsideOpenPeriod int `json:"outside_open_period"`
 }
 
@@ -341,7 +347,7 @@ func (s *Service) releasePeriod(ctx context.Context, tenantID string, in Release
 //     plan does not price the meter.
 //   - OutsideOpenPeriod (Outside, AfterClose): everything else, including a
 //     time before the plan started, a time in a period whose invoice is
-//     already built (Hardcount never re-opens a built invoice, ADR-120), and
+//     already built (Hardcount never re-opens a built invoice), and
 //     after the end of a subscription that ends there.
 func countReleased(out *ReleaseResult, rows []ReleasedUsage, period *OpenPeriod) {
 	for _, row := range rows {

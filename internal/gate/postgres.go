@@ -27,9 +27,9 @@ func NewPostgresStore(db *postgres.DB) *PostgresStore { return &PostgresStore{db
 // gate does not take a tie for a change. Each active subscription carries the
 // instant of its plan's latest from_now version (plans.latest_from_now_at,
 // kept by the price writer): that price change counts inside the running
-// period (ADR-130 §4, amendment 2026-12-08), so it changes the figure. A plan
-// with none adds nothing (concat_ws skips NULL). tenant_id and livemode are
-// named for the index; row-level security already fences both.
+// period, so it changes the figure. A plan with none adds nothing (concat_ws
+// skips NULL). tenant_id and livemode are named for the index; row-level
+// security already fences both.
 var marksSQL = `
 	SELECT c.id, c.status = '` + string(domain.CustomerStatusArchived) + `', c.stop_when_credit_runs_out,
 		COALESCE((SELECT string_agg(newest.id, ',' ORDER BY newest.id)
@@ -151,11 +151,14 @@ func (s *PostgresStore) Candidates(ctx context.Context, tenantID string, since, 
 	return out, rows.Err()
 }
 
-// Warn sets the customer's warning mark and runs send on the same transaction,
-// so the event is queued once per crossing whatever restarts or takes over.
-// It does neither, and reports false, when the mark is already set, when the
-// customer never held credit in currency, or when this process no longer
-// leads the credit_warning job (ADR-114).
+// Warn sets the customer's warning mark (credit_low_warned_at; not the
+// gate's marks) and runs send on the same transaction, so the event is
+// queued once per crossing whatever restarts or takes over. It does neither,
+// and reports false, when the mark is already set, when the customer never
+// held credit in currency, or when this process no longer leads the
+// credit_warning job. That last check is leader_fence: the job's lease
+// carries a token that rises with every takeover, and the write applies
+// only while this process's token is still the lease's.
 func (s *PostgresStore) Warn(ctx context.Context, tenantID, customerID, currency string, send func(*sql.Tx) error) (bool, error) {
 	token, err := leader.Fence(ctx, leader.RoleCreditWarning)
 	if err != nil {

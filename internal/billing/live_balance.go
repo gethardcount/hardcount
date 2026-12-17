@@ -34,9 +34,9 @@ func (e *Engine) SetLiveBalanceReaders(credits CreditBalanceReader, subs ActiveS
 	e.customerSubs = subs
 }
 
-// LiveCreditBalance computes a customer's live credit figure, per currency
-// (ADR-129). Every reader of the figure calls it, the gate through
-// InvoicedCredit, so no two disagree. In each currency:
+// LiveCreditBalance computes a customer's live credit figure in each
+// currency the customer holds credit in. Every reader of the figure calls
+// it, the gate through InvoicedCredit, so no two disagree. In each currency:
 //
 //	left = spendable balance - waiting for credit - unbilled usage
 //	estimated remaining = max(left, 0), past zero = max(-left, 0)
@@ -79,7 +79,9 @@ func (e *Engine) LiveCreditBalance(ctx context.Context, tenantID, customerID str
 
 // InvoicedCredit is LiveCreditBalance's entry in the currency the customer's
 // close invoice is issued in, the one whose credit it draws. false: no active
-// subscription, so no invoice. The gate (GET /v1/gate) refuses on it.
+// subscription, so no invoice. The gate (GET /v1/gate) does not use it: it
+// answers no_plan from its marks before it reads a figure. The warning job
+// skips a customer it is false for.
 //
 // Its reads are separate transactions, as LiveCreditBalance's are: the gate
 // reads the customer's marks before and after, and a period that closed in

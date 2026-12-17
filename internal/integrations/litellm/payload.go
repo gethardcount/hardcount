@@ -3,7 +3,7 @@
 // self-hosted LLM stacks (Anthropic / OpenAI / Bedrock / etc.) — this
 // adapter is the wedge integration: drop a `generic_api` callback in
 // LiteLLM, get per-call token + cost tracking in Hardcount out of the
-// box. See docs/integrations/litellm.md + ADR-033.
+// box. See docs/integrations/litellm.md.
 package litellm
 
 import (
@@ -67,9 +67,11 @@ type StandardLoggingPayload struct {
 	// hand-built and older payloads; callerID picks whichever is set.
 	EndUser string `json:"end_user"`
 
-	// Usage carries the token counts the adapter maps to two
-	// usage events (input + output). Embedding calls carry only
-	// prompt_tokens; the output event is skipped when 0.
+	// Usage carries the token counts the mapper turns into usage events,
+	// one per token role: input, cache_read, a cache_write_* type per cache
+	// lifetime, and output. A role with no tokens gets no event (except
+	// input, when writes are split off), so an embedding call, which carries
+	// only prompt_tokens, has no output event.
 	Usage *Usage `json:"usage,omitempty"`
 
 	// PromptTokens / CompletionTokens / TotalTokens are the token counts as a
@@ -129,7 +131,7 @@ type StandardLoggingPayload struct {
 
 // Usage is LiteLLM's token-count subset (OpenAI-compatible shape).
 //
-// Prompt-cache fields (ADR-044 cache roles): LiteLLM normalizes every
+// Prompt-cache fields: LiteLLM normalizes every
 // provider's cache accounting into this OpenAI-compatible shape. What the
 // mapper relies on, checked against LiteLLM 1.83.9 and, for OpenAI's
 // writes, 1.111.0:

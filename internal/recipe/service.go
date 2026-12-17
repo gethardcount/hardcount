@@ -348,10 +348,11 @@ func (s *Service) Instantiate(
 	// a second plan: the badge is the idempotency gate. The badge is scoped
 	// to the mode, like the objects it records. RLS partitions this read by
 	// app.livemode, so a test-mode install never gates a live-mode one.
-	// Additive re-apply of a newer template version is deferred (ADR-085).
-	// v1 ships one version per recipe, so a re-apply at the same version is
-	// a pure no-op. An install of a list this one replaces counts as its
-	// install too, and is returned the same way.
+	// So a second install of this list is not installed again: the first
+	// install is returned. An install of a list this one replaces counts as
+	// its install too, and is returned the same way. A newer version of a
+	// list reaches an installed plan through update-prices (ApplyUpdate),
+	// never through a second install.
 	for _, key := range installKeys(r) {
 		existing, err := s.store.GetByKeyTx(ctx, tx, tenantID, key)
 		if errors.Is(err, errs.ErrNotFound) {
