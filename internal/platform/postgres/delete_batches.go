@@ -12,7 +12,8 @@ const deleteBatch = 5000
 // DeleteInBatches deletes the rows of table that where selects, in committed
 // batches, until none is left or ctx ends, and returns how many it deleted. A
 // backlog that takes longer than ctx is shorter the next time. A row another
-// transaction holds is left for the next call. where takes args from $1; both
+// transaction holds is left for the next call, so a clean-up never waits
+// behind a row a request holds. where takes args from $1; both
 // are the caller's constants. It bypasses row-level security (TxBypass).
 func (db *DB) DeleteInBatches(ctx context.Context, table, where string, args ...any) (int, error) {
 	return db.deleteInBatches(ctx, deleteBatch, table, where, args...)

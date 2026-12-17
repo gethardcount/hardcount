@@ -57,7 +57,7 @@ The common practice is that the invoice stays paid and a credit note carries the
 
 7. **A refund larger than what is left to credit is flagged only.** Example: $100 paid by card, a $50 note to the credit balance, then $100 refunded in Stripe. Hardcount never writes a partial note, and never takes the credit back by itself: that would be a new money rule. The operator decides and dismisses it.
 
-8. **One table, `invoice_stripe_refunds`** (migration 00222), one row per refund, owned by the credit-note domain. It keeps the newest snapshot by Stripe's event time. Its unique `(tenant_id, stripe_refund_id)` index is the backstop for two deliveries at once; the invoice row lock is what serializes them. It forces row-level security by tenant and mode, and cascades with its invoice for test-clock teardown, which deletes it before the clock's credit notes.
+8. **One table, `invoice_stripe_refunds`** (migration 00222), one row per refund, owned by the credit-note domain. It keeps the newest snapshot by Stripe's event time. Its unique `(tenant_id, stripe_refund_id)` index is the backstop for two deliveries at once; the invoice row lock is what serializes them. It forces row-level security by tenant and mode, and cascades with its invoice for test-clock teardown, which deletes it before the clock's credit notes. *Amended 2026-12-17: test clocks and their teardown were removed in v0.11.0, and no code deletes an invoice now, so the cascade does not run.*
 
 9. **One event, `payment.refunded_in_stripe`,** queued in the transaction that decides the refund's outcome, with the invoice and the refund. A later change to the refund sends nothing more. A recorded note's refund status follows it as for any refund, and a later failure follows the existing refund-failure path (the refunds needing attention list).
 
@@ -99,7 +99,7 @@ The common practice is that the invoice stays paid and a credit note carries the
 ## Related
 
 - [ADR-063](063-refund-status-webhook-reconciliation.md): refund status from webhooks; this ADR adds refunds Hardcount did not make.
-- [ADR-049](049-payment-settlement-primitive.md): the disputes amendment is the precedent (`invoice_disputes`, one writer, any delivery order).
+- [ADR-049](049-payment-settlement-primitive.md): the disputes amendment is the precedent (`invoice_disputes`, one writer, any delivery order). *Amended 2026-12-17: `invoice_disputes` has two writers since 2026-12-16, as ADR-049 now says.*
 - [A refund made in Stripe](../ops/runbook/refund-made-in-stripe.md) and [Card disputes](../ops/runbook/card-disputes.md) for operators.
 
 ## Amendment 2026-11-25

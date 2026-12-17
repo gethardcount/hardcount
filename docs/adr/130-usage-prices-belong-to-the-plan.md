@@ -510,7 +510,9 @@ twice.
   move's plan start; amended 2026-12-17). So it adds no cycle.
 - **Teardown** (removed 2026-11-24, section 7). A create waits for it
   holding no row. A customer update and a profile write hold their row
-  only for their last statement.
+  only for their last statement. *Amended 2026-12-17: these sentences
+  were about teardown. A customer create takes the lock holding the
+  customer row it inserted, which no other transaction can see.*
 - **Who does not wait.** Bounce and complaint marks, the other single-row
   customer writes, usage ingest and foreign-key checks on the customer row.
 - **The cost.** Quantity changes and removals take it too, because they

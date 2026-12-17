@@ -67,6 +67,9 @@ Ship the prepaid-commit primitive on the existing credit-block ledger:
    with the other dunning terminals), which also makes the
    uncollectible→paid recovery correct with no restore leg (voided→paid
    is rejected, so a retired grant can never be paid for).
+   *Amended 2026-12-17: removed by the amendment of 2026-11-24; a top-up
+   has no grant before it is paid, and `RetireCommitGrantForInvoiceTx` is
+   gone.*
 5. **Commit invoices are cash instruments.**
    - Credit balance never pays a commit funding invoice —
      `ApplyToInvoiceAtomic` no-ops on invoices carrying a commit line

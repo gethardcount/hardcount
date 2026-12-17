@@ -312,7 +312,9 @@ func (s *Service) RotateKey(ctx context.Context, tenantID, id string, input Rota
 	err := s.db.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
 		// Row-level security finds the key only in the caller's mode, so
 		// old.Livemode is the transaction's mode, and the replacement, minted
-		// on the same transaction, is in it.
+		// on the same transaction, is in it. The row lock makes a rotation
+		// that loses to a revoke answer "cannot rotate a revoked key", not a
+		// not-found from its own write below, which would match no row.
 		old, err := s.store.getForUpdate(ctx, tx, id)
 		if err != nil {
 			return err
