@@ -124,9 +124,8 @@ func (f *dedupeFakeStripe) SetDefaultPaymentMethod(_ context.Context, _, _, _ st
 // TestDetachAndRebalance_AtomicPromote verifies the real-Postgres path:
 // detaching the default promotes the newest remaining active card and
 // exactly one default survives — all in one transaction (no committed
-// "active cards but no default" window). Exercises the FOR UPDATE +
-// promote-subquery + partial-unique-index interaction the in-memory store
-// can't model.
+// "active cards but no default" window). Exercises the promote subquery and
+// the partial unique index, which the in-memory store can't model.
 func TestDetachAndRebalance_AtomicPromote(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 20*time.Second)

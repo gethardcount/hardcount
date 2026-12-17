@@ -536,17 +536,18 @@ func (s *PostgresStore) DetachAndRebalance(ctx context.Context, tenantID, custom
 	}
 
 	// Read whether the target is the default before the UPDATE clears the
-	// flag (RETURNING gives the value after it). FOR UPDATE locks only this
-	// row; it does not order removals of the customer's other cards.
+	// flag (RETURNING gives the value after it). A plain read: every writer
+	// of a card row holds its customer's card lock, taken above, and writes
+	// only its own customer's rows.
 	var wasDefault bool
 	if err := tx.QueryRowContext(ctx, `
 		SELECT is_default FROM payment_methods
-		WHERE tenant_id = $1 AND customer_id = $2 AND id = $3
-		FOR UPDATE`, tenantID, customerID, pmID).Scan(&wasDefault); err != nil {
+		WHERE tenant_id = $1 AND customer_id = $2 AND id = $3`,
+		tenantID, customerID, pmID).Scan(&wasDefault); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return PaymentMethod{}, nil, errs.ErrNotFound
 		}
-		return PaymentMethod{}, nil, fmt.Errorf("lock payment method: %w", err)
+		return PaymentMethod{}, nil, fmt.Errorf("read payment method: %w", err)
 	}
 
 	var detached PaymentMethod

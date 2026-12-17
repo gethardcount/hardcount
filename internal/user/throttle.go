@@ -214,11 +214,15 @@ func (t *LoginThrottle) Reserve(r *http.Request, email string) (ThrottleVerdict,
 	knownBrowser := false
 	if tok := deviceToken(r); tok != "" {
 		browser := t.subject("browser", tok, email)
+		// A plain read: the upsert below locks this row before any count is
+		// read. When the cleanup deletes the row in the instant its 180 days
+		// run out, between the clock read above and this read, the browser
+		// still reads as known: the upsert adds the row again, and that one
+		// attempt counts under the browser alone, not the pair and account.
 		var one int
 		err := tx.QueryRowContext(ctx, `
 			SELECT 1 FROM login_throttle
-			 WHERE subject = $1 AND signed_in_at > $2
-			   FOR UPDATE`, browser, now.Add(-knownBrowserFor)).Scan(&one)
+			 WHERE subject = $1 AND signed_in_at > $2`, browser, now.Add(-knownBrowserFor)).Scan(&one)
 		switch {
 		case err == nil:
 			knownBrowser = true
