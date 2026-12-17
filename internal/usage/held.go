@@ -158,7 +158,7 @@ type ReleaseResult struct {
 	Deduplicated int `json:"deduplicated"`
 	// StillHeld counts rows for this external id left held that a release
 	// cannot take yet: their meter does not exist, or their time is after
-	// the customer's current time.
+	// the release request's instant.
 	StillHeld int `json:"still_held"`
 	// MoreToRelease counts rows left held only because one release takes at
 	// most 5,000 rows. Release again to take them.

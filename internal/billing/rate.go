@@ -81,8 +81,9 @@ func WindowOf(sub domain.Subscription, cov domain.Coverage, from, to time.Time) 
 // PinOf returns the pin of sub's plan for the period that starts at
 // periodStart, with w the subscription's window in that period:
 //   - At is the later of periodStart and sub's started_at: a first period
-//     starts at 00:00 of the day, before the plan started. A price change
-//     made after At applies from the next period.
+//     starts at 00:00 of the day, before the plan started. A next_period
+//     price change made after At applies from the next period; a from_now
+//     one takes effect inside it (Pin).
 //   - Until is where w ends. With no window, it is At, and no from_now
 //     version is read.
 func PinOf(sub domain.Subscription, periodStart time.Time, w UsageWindow) Pin {
@@ -346,15 +347,17 @@ func (r rater) readParts(ctx context.Context, w rateWindow, pp domain.PricesFrom
 // (readParts). It works in three steps:
 //  1. qty: each price's quantity in each part. A part in which the price
 //     was not in force has none.
-//  2. For each price, in the order it was first read: runs are the parts in
-//     a row in which one version of it was in force, and q is its quantity
-//     in each of those parts, in run order. takeNegatives moves corrections
-//     between the parts, so the price bills max(0, its net), as with one
-//     part. If the net is below zero, one bucket over the whole span
-//     records it. Otherwise each run takes its own parts' quantities from
-//     the front of q and bills one line, priced and rounded once. So a
-//     price no from_now version changed keeps one line, and a window of
-//     one part bills each bucket as it was read.
+//  2. For each price, in the order it was first read: runs are the parts in a
+//     row in which one version of it was in force, and q is its quantity in
+//     each of those parts, in run order. q and runs are built in one pass over
+//     the parts in which the price is in force, so each run's parts are the
+//     next run.parts entries of q. takeNegatives moves corrections between the
+//     parts, so the price bills max(0, its net), as with one part. If the net
+//     is below zero, one bucket over the whole span records it. Otherwise each
+//     run takes its own parts' quantities from the front of q and bills one
+//     line, priced and rounded once. So a price no from_now version changed
+//     keeps one line, and a window of one part bills each bucket as it was
+//     read.
 //  3. The usage no price took is added over the parts into one bucket.
 //
 // Buckets come in the order their prices were first read, versions in
