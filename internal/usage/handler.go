@@ -615,12 +615,9 @@ type BatchResponse struct {
 }
 
 // respondBatchRejected writes the batch 422 the spec documents: every
-// failing index in one errors[] array ("event[i]: reason") plus an
-// explicit ingested:0 marker that the all-or-nothing batch wrote nothing.
-// Shared by the resolve and ingest validation stages so both produce the
-// same shape — pre-fix the resolve stage returned a bare first-error 422
-// with no errors[], the exact undebuggable-batch failure the ingest
-// stage's accumulation exists to prevent.
+// failing event in one errors[] array ("event[i]: reason"), and ingested: 0
+// to say the batch wrote nothing. The resolve stage and the ingest stage both
+// answer with it, and each lists every event it refused, not only the first.
 func respondBatchRejected(w http.ResponseWriter, r *http.Request, errStrings []string, total int) {
 	respond.ErrorWith(w, r, http.StatusUnprocessableEntity, "batch_rejected",
 		"batch rejected — nothing was ingested; fix the listed events and retry the whole batch",

@@ -690,7 +690,7 @@ func (s propertiesScanner) Scan(src any) error {
 
 // StreamForExport walks EVERY usage event in the [from,to] window in ONE
 // snapshot transaction. See customer.PostgresStore.StreamForExport for the
-// general reason (issue #475); usage is the case that made it urgent. This
+// general reason; usage is the case that made it urgent. This
 // table is the hottest write path in the product, and the export is given a
 // five-minute timeout PRECISELY because it streams a lot of rows — which is
 // exactly the window in which concurrent ingest is guaranteed. Under the old
