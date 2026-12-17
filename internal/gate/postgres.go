@@ -21,7 +21,10 @@ func NewPostgresStore(db *postgres.DB) *PostgresStore { return &PostgresStore{db
 // marksSQL reads a customer's marks in one statement, so they are of one
 // instant. The ledger is its newest 20 entries, not the newest one: an expiry
 // is dated when its grant expired, so it may be dated before entries written
-// earlier. Each active subscription carries the
+// earlier. Expiries can share a date: a credit return writes one for each
+// expired grant it restores, all at the return's instant. The id breaks such
+// ties, so two reads of the same ledger list the same 20 entries, and the
+// gate does not take a tie for a change. Each active subscription carries the
 // instant of its plan's latest from_now version (plans.latest_from_now_at,
 // kept by the price writer): that price change counts inside the running
 // period (ADR-130 §4, amendment 2026-12-08), so it changes the figure. A plan
@@ -32,7 +35,7 @@ var marksSQL = `
 		COALESCE((SELECT string_agg(newest.id, ',' ORDER BY newest.id)
 		   FROM (SELECT l.id FROM customer_credit_ledger l
 		          WHERE l.tenant_id = c.tenant_id AND l.customer_id = c.id
-		          ORDER BY l.created_at DESC LIMIT 20) newest), ''),
+		          ORDER BY l.created_at DESC, l.id DESC LIMIT 20) newest), ''),
 		COALESCE((SELECT string_agg(concat_ws(' ', s.id, s.plan_id, s.current_billing_period_start, s.current_billing_period_end,
 		     (SELECT pl.latest_from_now_at FROM plans pl WHERE pl.id = s.plan_id)), ',' ORDER BY s.id)
 		   FROM subscriptions s
