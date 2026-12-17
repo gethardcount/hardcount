@@ -39,9 +39,9 @@ import (
 //
 // Three spans place an event:
 //   - coverage (domain.Coverage): the time the subscription's plan bills,
-//     read from its billing_intervals row (subscription.PostgresStore's
-//     Coverage, which OpenPeriod in api/adapters.go calls). It starts when
-//     the plan started. A billing interval written before v0.15.0 starts at
+//     from the earliest start to the latest end of its billing_intervals
+//     rows (coverageOf, read by subscription.PostgresStore's Coverage, which
+//     OpenPeriod in api/adapters.go calls). It starts when the plan started. A billing interval written before v0.15.0 starts at
 //     00:00 of the plan's first day instead.
 //   - the window (billing.WindowOf): the current period cut to the coverage,
 //     the time the plan bills usage in this period.
@@ -65,10 +65,11 @@ import (
 // release. Ingest reads the open period, with its plan's prices from its pin,
 // BEFORE it writes the event, and that order is what keeps after_close true.
 // Every writer of a period start (the cycle close, BillDueNow) reads the
-// period's usage and then moves the subscription's period start past it
-// (subscription.ClosePeriodTx), on one transaction. So when ingest's read
-// already shows the new period start, that usage read was made before this
-// event was written, and nothing counted the event.
+// period's usage first, and only then moves the period start past it, in the
+// transaction that commits the close (billing's commitPeriodClose, whose
+// first statement is subscription.ClosePeriodTx). So when ingest's read
+// already shows the new period start, the close's usage read came before this
+// event was written, and nothing counted it.
 //
 // The read is not a lock. A subscription created or canceled between the read
 // and the write can make a flag wrong: a new one can bill the event. The
