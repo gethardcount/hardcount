@@ -96,22 +96,19 @@ type StandardLoggingPayload struct {
 	// provider. Decoded so the field is named here; it is never a cost.
 	SavedCacheCost float64 `json:"saved_cache_cost,omitempty"`
 
-	// ResponseCost is LiteLLM's pre-computed dollar cost for this
-	// call (legacy single-field; cost_breakdown is the newer
-	// per-component shape). NOTE (ADR-079 census correction): this is
-	// accepted on the wire and stamped into the mapper's in-memory
-	// metadata, but the ingest path DROPS it — usage_events has no
-	// metadata column and IngestInput carries none, so it is never
-	// persisted. It is also a WHOLE-CALL figure: a call maps to up to
-	// five per-role events, so stamping it per event would multi-count
-	// COGS. Hardcount's COGS comes from the operator's provider_cost_rates
-	// table at ingest (ADR-079), or per role from CostBreakdown (never
-	// from this field; see observedCostMicros).
+	// ResponseCost is LiteLLM's dollar cost for the whole call: the older
+	// single figure, where cost_breakdown splits it by part. It is logged,
+	// and a failed call that carries it is counted as a skip, as one with
+	// tokens is. It is never an event's cost: a call maps to up to five
+	// events, so a whole-call figure on each would count the cost up to
+	// five times. An event's provider cost comes from CostBreakdown
+	// (roleCosts) or from the provider_cost_rates table.
 	ResponseCost float64 `json:"response_cost,omitempty"`
 
-	// CostBreakdown is LiteLLM's per-component cost split. Same
-	// audit-only role as ResponseCost — informs the operator,
-	// doesn't drive billing.
+	// CostBreakdown is LiteLLM's cost split by part. roleCosts makes each
+	// event's provider cost from it when the parts can be matched to the
+	// events' roles; otherwise the provider_cost_rates table prices the
+	// event. It never sets what a customer is billed.
 	CostBreakdown *CostBreakdown `json:"cost_breakdown,omitempty"`
 
 	// StartTime / EndTime are unix-seconds floats (LiteLLM's
@@ -122,12 +119,11 @@ type StandardLoggingPayload struct {
 	StartTime float64 `json:"startTime,omitempty"`
 	EndTime   float64 `json:"endTime,omitempty"`
 
-	// Metadata is a free-form map LiteLLM passes through from the
-	// caller. team_id and request_tags are promoted into event
-	// DIMENSIONS (the mapper's dims block); the rest is currently
-	// dropped at ingest — usage_events has no metadata column
-	// (ADR-079 census; an earlier version of this comment claimed
-	// otherwise).
+	// Metadata is the free-form map LiteLLM passes through from the
+	// caller, with LiteLLM's own keys. A few are read: team_id and
+	// request_tags become dimensions (MapPayload), and this file reads the
+	// end user, the usage object and the request route from it. The rest is
+	// not kept: a usage event has no metadata column.
 	Metadata map[string]any `json:"metadata,omitempty"`
 }
 
@@ -352,11 +348,10 @@ func (u *Usage) cachedReadTokens() int64 {
 	return read
 }
 
-// CostBreakdown is LiteLLM's per-component cost split (cents NOT
-// supported upstream — dollars-as-float, per their wire). Hardcount
-// stores the value verbatim on the usage event metadata; billing
-// math runs through the operator's plan prices, not
-// these floats.
+// CostBreakdown is LiteLLM's cost split by part, in dollars as floats, as
+// LiteLLM sends it. roleCosts turns it into each event's provider cost, in
+// micro-dollars. What a customer is billed comes from the plan's prices,
+// never from these figures.
 type CostBreakdown struct {
 	// InputCost is the cost of the whole prompt: fresh input, cache reads
 	// and cache writes. LiteLLM's logging spec reports cache_read_cost and
@@ -404,20 +399,6 @@ func (f *looseFloat) UnmarshalJSON(b []byte) error {
 	}
 	*f = looseFloat(v)
 	return nil
-}
-
-// SpendRequest is the wire shape POSTed to /v1/integrations/litellm/spend.
-// Accepts either a single payload (LiteLLM's default callback shape)
-// or a batch (some self-hosted setups buffer + flush). The handler
-// normalizes both into a slice before mapping.
-type SpendRequest struct {
-	// Single is set when LiteLLM POSTs one call per request.
-	// Single and Batch are mutually exclusive — the handler picks
-	// whichever is non-empty.
-	Single *StandardLoggingPayload `json:",inline,omitempty"`
-	// Batch is set when LiteLLM (or a downstream buffer) sends
-	// multiple calls per request.
-	Batch []StandardLoggingPayload `json:"events,omitempty"`
 }
 
 // skipLabel reports whether the record is skipped for its kind, and the

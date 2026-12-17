@@ -491,7 +491,7 @@ func (s *PostgresStore) writeOneTx(ctx context.Context, tx *sql.Tx, tenantID, pl
 	if ch.Op == PriceRemove {
 		shape = target.price.PriceShape
 	}
-	v, err := writeVersionTx(ctx, tx, tenantID, target.price.ID, at, ch.Op == PriceRemove, fromNow, ch.Shape)
+	v, err := writeVersionTx(ctx, tx, tenantID, target.price.ID, at, ch.Op == PriceRemove, fromNow, shape)
 	if err != nil {
 		return PriceWrite{}, err
 	}
