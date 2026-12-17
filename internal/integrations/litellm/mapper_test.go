@@ -253,31 +253,6 @@ func TestMapPayload_EmbeddingOnlyPromptTokens(t *testing.T) {
 	}
 }
 
-func TestMapPayload_CostBreakdownSurfaced(t *testing.T) {
-	p := StandardLoggingPayload{
-		ID: "x", CallType: "completion", User: "cus_x",
-		Usage: &Usage{PromptTokens: 100, CompletionTokens: 50},
-		CostBreakdown: &CostBreakdown{
-			InputCost:  0.012,
-			OutputCost: 0.045,
-			TotalCost:  0.057,
-		},
-	}
-	out, _ := mapEvents(p)
-	if len(out) != 2 {
-		t.Fatalf("expected 2 events, got %d", len(out))
-	}
-	if got := out[0].Metadata["hardcount.litellm_cost_usd"]; got != 0.012 {
-		t.Errorf("input event input_cost: got %v, want 0.012", got)
-	}
-	if got := out[1].Metadata["hardcount.litellm_cost_usd"]; got != 0.045 {
-		t.Errorf("output event output_cost: got %v, want 0.045", got)
-	}
-	if got := out[0].Metadata["hardcount.source"]; got != "litellm" {
-		t.Errorf("hardcount.source: got %v", got)
-	}
-}
-
 func TestMapPayload_TimestampFromEndTime(t *testing.T) {
 	p := StandardLoggingPayload{
 		ID: "x", CallType: "completion", User: "cus_x",

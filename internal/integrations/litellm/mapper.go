@@ -568,11 +568,10 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 	if tier, ok := promptTiers[fam.recipeToken]; known && ok {
 		dims[DimContextTier] = tier.of(u)
 	}
-	// Forward useful operator-set metadata into dimensions, where a
-	// price's dimension_match can name them. We promote `team_id` and `tags`
-	// specifically because LiteLLM's spend page uses them as the
-	// primary slice axes; everything else stays in the event's
-	// metadata column for audit.
+	// Copy team_id and request_tags from the caller's metadata into
+	// dimensions, where a price's dimension_match can name them. LiteLLM's
+	// spend page slices spend by these two. Nothing else in the metadata is
+	// kept: a usage event has no metadata column.
 	if p.Metadata != nil {
 		if v, ok := p.Metadata["team_id"]; ok {
 			dims["team_id"] = v
@@ -649,7 +648,6 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 			Dimensions:         dimsWithTokenType(dims, tokenType),
 			IdempotencyKey:     prefix + ":" + keyRole(tokenType),
 			Timestamp:          ts,
-			Metadata:           buildEventMetadata(p, tokenType),
 			ObservedCostMicros: cost,
 		}
 	}
@@ -788,49 +786,10 @@ type ExternalIngest struct {
 	Dimensions         map[string]any  `json:"dimensions,omitempty"`
 	IdempotencyKey     string          `json:"idempotency_key,omitempty"`
 	Timestamp          *time.Time      `json:"timestamp,omitempty"`
-	Metadata           map[string]any  `json:"metadata,omitempty"`
 	// ObservedCostMicros is LiteLLM's OWN cost for this one half, in
 	// micro-dollars — the ADR-079 D4 fast-follow, set only where D4 permits
 	// (see observedCostMicros). nil means "fall to rate-table inference".
 	ObservedCostMicros *int64 `json:"observed_cost_micros,omitempty"`
-}
-
-// buildEventMetadata composes the per-event metadata blob: LiteLLM's
-// own metadata + a hardcount.* namespace for adapter-injected context
-// (cost figures, source identifier). Operator can query usage events
-// by metadata in the audit dashboard.
-func buildEventMetadata(p StandardLoggingPayload, half string) map[string]any {
-	out := map[string]any{
-		"hardcount.source":     "litellm",
-		"hardcount.litellm_id": p.ID,
-		"hardcount.call_type":  p.CallType,
-		"hardcount.token_half": half, // the token_type
-	}
-	if p.ResponseCost > 0 {
-		out["hardcount.litellm_response_cost_usd"] = p.ResponseCost
-	}
-	if p.CostBreakdown != nil {
-		// Surface the relevant half's cost. LiteLLM reports dollars-
-		// as-float; we store verbatim so cost reconciliation against
-		// the provider invoice is trivial.
-		switch half {
-		case "input":
-			if p.CostBreakdown.InputCost > 0 {
-				out["hardcount.litellm_cost_usd"] = p.CostBreakdown.InputCost
-			}
-		case "output":
-			if p.CostBreakdown.OutputCost > 0 {
-				out["hardcount.litellm_cost_usd"] = p.CostBreakdown.OutputCost
-			}
-		}
-	}
-	// Forward LiteLLM's own metadata under a namespaced key so it
-	// doesn't collide with our hardcount.* keys. Operators can still
-	// query by `metadata->litellm_metadata->>team_id` etc.
-	if len(p.Metadata) > 0 {
-		out["litellm_metadata"] = p.Metadata
-	}
-	return out
 }
 
 func unixSecondsToTime(secs float64) time.Time {
