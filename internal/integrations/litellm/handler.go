@@ -26,33 +26,37 @@ type CustomerLookup interface {
 	GetByExternalID(ctx context.Context, tenantID, externalID string) (domain.Customer, error)
 }
 
-// MeterLookup is the narrow surface the adapter uses to resolve the
-// event_name ("tokens_input" / "tokens_output") to a Hardcount internal
-// meter_id. Implemented by *pricing.Service.
+// MeterLookup is the narrow surface the adapter uses to resolve the event
+// name every call's events carry, `tokens` (EventNameTokens), to a Hardcount
+// meter id. Implemented by *pricing.Service.
 type MeterLookup interface {
 	GetMeterByEventName(ctx context.Context, tenantID, key string) (domain.Meter, error)
 }
 
-// Ingester is the narrow surface the adapter calls to persist one call's
-// resolved events. Implemented by *usage.Service. It writes the call in ONE
-// transaction: a key held and then discarded is not written, a key still
-// held is written and marked released (#1044), and a call first recorded
-// before the cache-write split is written the old way (see
-// usage.PostgresStore.IngestCallResolvingHeld).
+// Ingester is the narrow surface the adapter calls to write one call's
+// events, once its customer and meter are found. Implemented by
+// *usage.Service. It writes the call in one transaction
+// (usage.PostgresStore.IngestCallResolvingHeld). Held usage is a call kept
+// unbilled in usage_held_events because its customer or meter did not exist
+// when it arrived. So:
+//   - a key held and then discarded by an operator is not written;
+//   - a key still held is written, and its held row is marked released;
+//   - a call first stored before cache writes were split off input is
+//     written in that earlier shape again.
 type Ingester interface {
 	IngestCall(ctx context.Context, tenantID string, in usage.CallInput) (usage.CallResult, error)
 }
 
-// Holder keeps a call whose customer or meter does not exist yet, so it is
-// not lost (#1044, ADR-122), in one transaction. Implemented by
+// Holder keeps a call whose customer or meter does not exist yet as held
+// usage, in one transaction, so it is not lost. Implemented by
 // *usage.Service. A key already held is counted as deduplicated.
 type Holder interface {
 	HoldCall(ctx context.Context, tenantID string, in usage.HoldCallInput) (usage.CallResult, error)
 }
 
 // Handler exposes POST /v1/integrations/litellm/spend. Auth is a Bearer
-// API key holding usage:ingest: the operator creates a usage-only key
-// (ADR-133) and puts it in the proxy's callback headers as
+// API key holding usage:ingest: the operator creates a key that may only
+// send usage, and puts it in the proxy's callback headers as
 // `Authorization: Bearer <hc_ingest_…>`. A secret key works too.
 type Handler struct {
 	customers CustomerLookup
@@ -97,15 +101,15 @@ func (h *Handler) Routes() chi.Router {
 //
 // held counts rows whose customer or meter does not exist yet. They are
 // kept in usage_held_events, not billed, and shown to the operator, who
-// releases them once the customer exists (#1044, ADR-122). Before this they
-// were listed in errors[] and lost: LiteLLM reads a 200 as delivered.
+// releases them once the customer or meter exists. They are not errors[]:
+// LiteLLM reads a 200 as delivered, so a row listed there is never sent
+// again.
 //
-// accepted counts rows the store NEWLY recorded. Deduplicated counts rows
-// it already held — a success, since LiteLLM redelivering a batch is the
-// happy path, but not new usage. They were previously summed into
-// accepted, so a pure replay reported the same number as the original
-// delivery and an operator reconciling spend could not tell a retry from
-// fresh consumption. /v1/usage-events/batch already separated the two.
+// accepted counts rows the store newly recorded. deduplicated counts rows
+// it already had, or already held: a success, since LiteLLM sending a batch
+// again is normal, but not new usage. The two are kept apart so an operator
+// reconciling spend can tell a resend from new usage: a pure resend
+// reports no accepted rows.
 //
 // skipped counts CALLS that bill nothing: a call type on the skip list
 // (image generation, moderation, ...), a call with zero tokens, a failed
@@ -128,8 +132,9 @@ type SpendResponse struct {
 // keeps the rest of the batch: LiteLLM reads any 2xx as delivered.
 // LiteLLM 1.83.9 never sends a batch again once Hardcount has answered;
 // 1.84.0 and later send it again, when max_retries is set, only after a
-// timeout, a connection error or a 5xx — never after a 4xx. A row-level verdict answered as a 4xx or
-// 5xx would therefore lose the whole batch or resend it to no end.
+// timeout, a connection error or a 5xx, never after a 4xx. So a row's
+// verdict answered as a 4xx would lose the whole batch, and one answered
+// as a 5xx would have it sent again without end.
 type SpendRowError struct {
 	ID    string `json:"id"`
 	Error string `json:"error"`
@@ -151,24 +156,22 @@ type SpendRowError struct {
 //     suffixes the key per token type
 //  5. Tally accepted / deduplicated / held / skipped / errors; return 200
 //
-// The status code answers ONE question: did Hardcount reach a verdict on
-// this batch? Per-row verdicts — a customer or meter that does not exist
-// yet (the row is HELD, counted in held, #1044), a payload that fails
-// validation, a row the store already has — stay 200 with held / errors[]
-// / deduplicated, so one misconfigured call never fails the batch and
-// never makes LiteLLM retry it. A
-// NON-verdict — the usage store could not be reached or could not
-// commit (managed-Postgres failover, a replica losing its pool during
-// a rolling restart, a stalled connection) — aborts the batch fail-fast
-// with 503 api_error/ingest_unavailable so LiteLLM's retry (configure
-// max_retries > 0; docs/integrations/litellm.md) re-sends it. Before
-// 2026-08-30 this path returned 200 with the failure filed as a
-// customer-not-found row; LiteLLM's generic logger treats any 2xx as
-// delivered and clears its queue, so every completion in the outage
-// window was silently lost (ADR-033 amendment 2026-08-30). Whole-batch
-// retry is safe by construction: every row is idempotency-keyed and the
-// store dedups on (tenant_id, livemode, idempotency_key), so rows
-// committed before the abort come back as deduplicated.
+// The status code answers one question: did Hardcount reach a verdict on
+// this batch? A verdict on one row stays 200, counted in held, errors[] or
+// deduplicated: a customer or meter that does not exist yet (the row is
+// held), a payload that fails validation, a row the store already has. So
+// one misconfigured call never fails the batch, and never makes LiteLLM
+// send it again.
+//
+// When the usage store cannot be reached or cannot commit (a database
+// failover, a replica losing its pool in a rolling restart, a stalled
+// connection), there is no verdict. The batch stops at once with 503
+// api_error/ingest_unavailable, so LiteLLM's retry (max_retries > 0;
+// docs/integrations/litellm.md) sends it again. A 200 there would lose
+// the batch: LiteLLM treats any 2xx as delivered and clears its queue.
+// Sending the whole batch again is safe: the store keeps each row once
+// per (tenant_id, livemode, idempotency_key), so rows committed before
+// the stop come back as deduplicated.
 func (h *Handler) spend(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 
@@ -230,15 +233,13 @@ func (h *Handler) spend(w http.ResponseWriter, r *http.Request) {
 				resp.Accepted += res.Inserted
 				resp.UnbilledCounts = resp.Plus(res.Unbilled)
 			}
-			// Rows the store already had, or already held. Still a
-			// success — LiteLLM retrying a delivered batch is the happy
-			// path — but counting them as accepted told an operator
-			// reconciling spend that a replay had recorded fresh usage.
+			// Rows the store already had, or already held: a success, but
+			// not new usage, so not counted as accepted.
 			resp.Deduplicated += res.Deduplicated
 		case errors.Is(err, errs.ErrUnavailable):
-			// Non-verdict: abort the whole batch for client retry. The log
-			// line carries the error with the counts so far; the body never
-			// does (ADR-026).
+			// No verdict: stop the whole batch, so LiteLLM sends it again.
+			// The log line carries the error with the counts so far; the
+			// response body never carries an internal error.
 			respond.FromError(w, r, fmt.Errorf("batch aborted after %d accepted and %d deduplicated: %w", resp.Accepted, resp.Deduplicated, err), "usage_event")
 			return
 		default:
@@ -274,10 +275,9 @@ type callOutcome struct {
 // and the same `tokens` meter, so a call is ingested whole or held whole.
 // It classifies every error into a VERDICT (returned as a per-row error:
 // a validation failure) or a NON-VERDICT (storeUnavailable: the store could
-// not be reached or could not commit). Both lookup stores
-// return errs.ErrNotFound only on sql.ErrNoRows and the raw driver error
-// otherwise, which is what makes this split honest — a BeginTx failure
-// used to be reported as "customer not found".
+// not be reached or could not commit). Both lookup stores return
+// errs.ErrNotFound only on sql.ErrNoRows and the driver's error otherwise,
+// so a database failure is never taken for a customer that does not exist.
 func (h *Handler) persist(ctx context.Context, tenantID string, m Mapping) (callOutcome, error) {
 	first := m.Events[0]
 	cust, err := h.customers.GetByExternalID(ctx, tenantID, first.ExternalCustomerID)
@@ -317,8 +317,8 @@ func (h *Handler) persist(ctx context.Context, tenantID string, m Mapping) (call
 	return callOutcome{CallResult: res}, nil
 }
 
-// hold keeps a call whose customer or meter does not exist yet (#1044,
-// ADR-122). The rows keep their idempotency keys, so a release later writes
+// hold keeps a call whose customer or meter does not exist yet as held
+// usage. The rows keep their idempotency keys, so a release later writes
 // each at most once, and a LiteLLM resend of a call already held is counted
 // as deduplicated. A hold that cannot be written is a NON-verdict: 503, so
 // LiteLLM resends the batch rather than reading a 200 as delivered.
@@ -357,9 +357,9 @@ func callEvents(in []ExternalIngest) []usage.CallEvent {
 			Dimensions:     e.Dimensions,
 			IdempotencyKey: e.IdempotencyKey,
 			Timestamp:      e.Timestamp,
-			// ADR-079 D4: the provider's own per-role cost, already
-			// filtered by observedCostMicros to the roles D4 allows. nil
-			// leaves rate-table inference in charge.
+			// LiteLLM's own cost of this role's tokens, where roleCosts
+			// could split it out. nil leaves the provider_cost_rates
+			// table to price the event.
 			ObservedCostMicros: e.ObservedCostMicros,
 		})
 	}
@@ -373,7 +373,8 @@ const spendUnavailableMessage = "usage store temporarily unavailable — retry t
 // storeUnavailable is err, from step, as a NON-verdict: the usage store could
 // not be reached or could not commit. spend aborts the batch with it, and
 // respond.FromError answers 503 ingest_unavailable with Retry-After and
-// spendUnavailableMessage; err is logged, never sent (ADR-026).
+// spendUnavailableMessage. err is logged, never sent: a response body
+// carries no internal error.
 func storeUnavailable(step string, err error) error {
 	return errs.Unavailable("ingest_unavailable", spendUnavailableMessage, fmt.Errorf("%s: %w", step, err))
 }

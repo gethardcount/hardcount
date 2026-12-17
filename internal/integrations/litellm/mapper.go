@@ -18,17 +18,17 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// EventNameTokens is the single canonical meter every provider mapper writes
-// to (ADR-044). Token ROLE rides on the `token_type` dimension, NOT on the
-// event name — so the ai_models price list (and the cost dashboard) sees one
+// EventNameTokens is the single meter every provider mapper writes to. A
+// token's role rides on the `token_type` dimension, not on the event name,
+// so the ai_models price list (and the cost dashboard) sees one
 // `tokens` meter grouped by {model, token_type}, and a new provider never
 // re-opens a meter-shape mismatch.
 const EventNameTokens = "tokens"
 
-// Canonical token-role values for the `token_type` dimension (ADR-044). The
-// vocabulary is shared by the recipes and every provider mapper. The LiteLLM
-// mapper emits input, cache_read, output, and a cache_write_* type per
-// cache lifetime: 5m and 1h for Anthropic, 30m and 12h for OpenAI.
+// Token-role values for the `token_type` dimension. The vocabulary is shared
+// by the recipes and every provider mapper. The LiteLLM mapper emits input,
+// cache_read, output, and a cache_write_* type per cache lifetime: 5m and 1h
+// for Anthropic, 30m and 12h for OpenAI.
 const (
 	TokenTypeInput         = "input"
 	TokenTypeOutput        = "output"
@@ -39,12 +39,14 @@ const (
 	TokenTypeCacheWrite12h = "cache_write_12h"
 )
 
-// keyRole is the ending of an event's key after the call id: its token
-// type, except for OpenAI's writes, which end in write_30m and write_12h.
-// Their token types are one character longer than cache_write_5m, so an id
-// kept whole by keyPrefix could no longer fit; moving keyPrefix's limit
-// instead would change the keys of calls already stored, and a resend of
-// one would bill twice.
+// keyRole is the ending of an event's key after the call id and a colon:
+// its token type, except for OpenAI's writes, which end in write_30m and
+// write_12h. keyPrefix keeps an id whole up to maxKeyPrefix characters,
+// which leaves room for ":cache_write_5m" (15 characters) within the
+// 255-character key limit. ":cache_write_30m" and ":cache_write_12h" are 16,
+// so a whole id at the limit would not fit; ":write_30m" is 10. Lowering
+// keyPrefix's limit instead would change the keys of calls already stored,
+// and a resend of one would bill twice.
 func keyRole(tokenType string) string {
 	switch tokenType {
 	case TokenTypeCacheWrite30m:
@@ -142,11 +144,11 @@ var billedByIDBefore = map[string]struct{}{
 // vertexLiveRoute is the proxy route of Vertex AI Live, a WebSocket
 // pass-through whose record adds text and audio tokens together under the
 // call type pass_through_endpoint. Audio is priced unlike text, so those
-// records are skipped like _arealtime (open decision D7).
+// records are skipped like _arealtime.
 const vertexLiveRoute = "/vertex_ai/live"
 
 // maxKeyPrefix is the longest key prefix that leaves room for the longest
-// role suffix (":cache_write_5m") within domain.MaxIdempotencyKeyLen.
+// role suffix (":cache_write_5m") within domain.MaxIdempotencyKeyLen (255).
 const maxKeyPrefix = domain.MaxIdempotencyKeyLen - len(":"+TokenTypeCacheWrite5m)
 
 // SkipReason says why a record maps to no events. The handler counts every
@@ -176,24 +178,21 @@ type Mapping struct {
 	Events []ExternalIngest
 	// Legacy is the same call with its cache writes left inside the input
 	// event: input = prompt − cache_read, no write events, and that input's
-	// cost. Set only when the call has cache writes that Events splits off.
-	// A resend of a call first stored that way must be stored that way
-	// again, or the writes bill twice; the store decides which applies from
-	// the row already under LegacyKey
+	// cost. It is set only when Events splits writes off.
+	//
+	// A resend is stored in the shape the call was first stored in, or its
+	// writes would bill twice. The row already under LegacyKey decides which
 	// (usage.PostgresStore.IngestCallResolvingHeld).
 	//
-	// This is not only the shape the mapper wrote before the cache-write
-	// split (2026-10-22, and 2026-12-13 for OpenAI's writes). MapPayload
-	// still writes it today for any record whose cache writes it cannot
-	// split by lifetime (the len(writes) == 0 return below: Events is then
-	// this same mapping). One call can arrive both ways: a record with flat
-	// cache counts, such as one rebuilt by hand for a replay, and the full
-	// record with the split. So the pair must stay even though no supported
-	// database predates the split.
-	// Removing it bills the writes twice on such a resend (checked
-	// 2026-11-10: the hand-built record maps to [input, output], the full
-	// one to [input, cache_write_5m, cache_write_1h, output], and Legacy of
-	// the second equals the first).
+	// The unsplit shape is still made today, in two ways:
+	//   - when MapPayload cannot split a record's writes by lifetime, Events
+	//     itself is this shape (the len(writes) == 0 return below);
+	//   - one call can arrive both ways. A record with flat cache counts,
+	//     such as one rebuilt by hand for a replay, maps to [input, output].
+	//     The full record maps to [input, cache_write_5m, cache_write_1h,
+	//     output], and its Legacy equals the first.
+	// So Legacy is needed even on a database with no row stored before the
+	// split.
 	Legacy []ExternalIngest
 	// LegacyKey is the call's input key, which Events and Legacy both
 	// carry with different quantities. Set with Legacy.
@@ -205,14 +204,15 @@ type Mapping struct {
 
 // modelFamilies maps a normalized model id (lower-cased, provider-prefix
 // stripped) to the canonical FAMILY token that the pricing recipes key their
-// rules on (ADR-044: model normalization lives in the provider mapper, never
-// the matcher). LiteLLM forwards the model string verbatim — a dated snapshot
-// (claude-3-5-sonnet-20241022), a provider-prefixed string (azure/gpt-4o-mini),
-// or a friendly alias — and the matcher does exact `properties @> dimension_match`
-// (the industry-standard primitive: Orb/Lago/OpenMeter/Metronome all match
-// exact strings, none family-match). So we canonicalize HERE: match the
-// normalized id to a family, then emit the family on the `model` dimension
-// (and the raw string on `model_raw` for audit).
+// rules on. The model is made canonical here, in the provider mapper, and
+// never in the matcher. LiteLLM forwards the model string verbatim — a dated
+// snapshot (claude-3-5-sonnet-20241022), a provider-prefixed string
+// (azure/gpt-4o-mini), or a friendly alias — and the matcher does exact
+// `properties @> dimension_match` (the industry-standard primitive:
+// Orb/Lago/OpenMeter/Metronome all match exact strings, none family-match). So
+// we canonicalize HERE: match the normalized id to a family, then emit the
+// family on the `model` dimension (and the raw string on `model_raw` for
+// audit).
 //
 // Entries are id → recipe-token. The id is in real (dashed) API form; the
 // recipe token is whatever the list's price uses (note the anthropic block
@@ -251,7 +251,7 @@ var modelFamilies = []modelFamily{
 	// rule matches). claude-3-7-sonnet is deliberately ABSENT: retired
 	// 2026-02-19 with no published price, so a recipe rule for it would
 	// carry an invented rate — its traffic keeps the raw id and surfaces
-	// as unmatched usage on the operator card instead (post-#551 loud).
+	// as unmatched usage on the operator card instead.
 	{"claude-opus-4-1", "claude-opus-4.1"},
 	// claude-opus-4-0 and claude-sonnet-4-0 are Anthropic's aliases for
 	// Opus 4 and Sonnet 4. "-0" is not a snapshot ending, so each needs
@@ -462,8 +462,8 @@ func lookupFamily(raw string) (modelFamily, bool) {
 // MapPayload converts a single LiteLLM StandardLoggingPayload into the
 // call's usage events.
 //
-// Mapping (per ADR-044, superseding ADR-033's two-meter shape), all on the
-// `tokens` meter with the role on the token_type dimension:
+// The mapping, all on the `tokens` meter with the role on the token_type
+// dimension:
 //
 //	prompt − cache_read − cache writes → input
 //	prompt_tokens_details.cached_tokens → cache_read
@@ -547,12 +547,12 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 		ts = &t
 	}
 
-	// Canonical model family on `model` (what recipe rules match), raw string
-	// preserved on `model_raw` for audit/reconciliation (ADR-044 model
-	// normalization in the mapper). An unknown model keeps its raw string on
-	// `model` and is logged loudly — we never invent a family, which would
-	// mis-price; it has no price until a rule for that name exists, and shows
-	// as unpriced usage meanwhile.
+	// Canonical model family on `model` (what recipe rules match), raw
+	// string preserved on `model_raw` for audit and reconciliation. An
+	// unknown model keeps its raw string on `model` and is logged loudly —
+	// we never invent a family, which would mis-price; it has no price
+	// until a rule for that name exists, and shows as unpriced usage
+	// meanwhile.
 	fam, known := lookupFamily(p.Model)
 	modelDim := fam.recipeToken
 	if !known {
@@ -576,12 +576,12 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 		if v, ok := p.Metadata["team_id"]; ok {
 			dims["team_id"] = v
 		}
-		// request_tags is list-typed on LiteLLM's wire ([]any after JSON
-		// decode), but usage ingest accepts scalar dimension values only
-		// (validateDimensions) — passing the array through rejected EVERY
-		// token event on tagged calls, silently unbilling that traffic
-		// (front-door audit 2026-07-05). Join to a stable comma-separated
-		// string; scalars pass through unchanged.
+		// request_tags is a list on LiteLLM's wire ([]any after JSON
+		// decode), and usage ingest accepts only scalar dimension values
+		// (validateDimensions). So the list is joined, sorted, into one
+		// comma-separated string; a scalar passes through unchanged. Passed
+		// as a list, it would have every token event of a tagged call
+		// refused, and the call would go unbilled.
 		if v, ok := p.Metadata["request_tags"]; ok {
 			if tags, isList := v.([]any); isList {
 				parts := make([]string, 0, len(tags))
@@ -597,7 +597,7 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 	}
 
 	// One event per present role on the single `tokens` meter, role carried as
-	// the `token_type` dimension (ADR-044). Roles are ADDITIVE-DISJOINT:
+	// the `token_type` dimension. The roles do not overlap:
 	// prompt_tokens INCLUDES cache-read tokens and, for Anthropic, cache-write
 	// tokens, so the uncached input is the remainder. The mapper does this
 	// split (the engine never does role math).
@@ -627,9 +627,9 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 	}
 	if split && reason == "" && written == 0 && p.hasHiddenCacheWrites() {
 		// LiteLLM priced cache writes the usage does not count: the bridged
-		// /v1/responses record a post_call guardrail makes the proxy log
-		// (open decision D3). The writes are inside input, as before; this
-		// makes that visible.
+		// /v1/responses record a post_call guardrail makes the proxy log.
+		// The writes stay inside input, unsplit; the counter and the log
+		// line below make that visible.
 		reason = UnsplitNoCount
 	}
 	if reason != "" {
@@ -716,7 +716,7 @@ func (p *StandardLoggingPayload) countSkippedWithTokens(label string, u *Usage, 
 // On a streamed /v1/messages or Gemini stream record LiteLLM 1.83.9 sets the
 // id to the client's x-litellm-call-id header, so two calls that send the
 // same header share an id. The second deduplicates, as it does in LiteLLM's
-// own spend log (decision D6, 2026-10-23: never bill twice).
+// own spend log: Hardcount never bills one id twice.
 //
 // For the call types first billed on 2026-10-22, an id that would push a key
 // past 255 characters (a non-streamed /v1/responses id is 400+) is replaced
@@ -775,10 +775,9 @@ var ErrMissingID = fmt.Errorf("litellm: payload.id is required (each event's ded
 
 var ErrMissingUser = fmt.Errorf("litellm: payload.user is required (set user=<external_customer_id> on the litellm call)")
 
-// ExternalIngest is the adapter's intermediate shape — uses the
-// EXTERNAL customer id and event name. The handler resolves these to
-// internal IDs via the existing usage ingest path. Mirrors the
-// existing usage.IngestRequest body shape so the resolver is shared.
+// ExternalIngest is one event as the mapper makes it, with the customer's
+// external id and the event name. persist looks both up once for the call
+// and writes the events as usage.CallEvent (callEvents).
 type ExternalIngest struct {
 	ExternalCustomerID string          `json:"external_customer_id"`
 	EventName          string          `json:"event_name"`
@@ -786,9 +785,9 @@ type ExternalIngest struct {
 	Dimensions         map[string]any  `json:"dimensions,omitempty"`
 	IdempotencyKey     string          `json:"idempotency_key,omitempty"`
 	Timestamp          *time.Time      `json:"timestamp,omitempty"`
-	// ObservedCostMicros is LiteLLM's OWN cost for this one half, in
-	// micro-dollars — the ADR-079 D4 fast-follow, set only where D4 permits
-	// (see observedCostMicros). nil means "fall to rate-table inference".
+	// ObservedCostMicros is LiteLLM's own cost of this event's tokens, in
+	// micro-dollars, set where roleCosts could split it out. nil leaves the
+	// provider_cost_rates table to price the event.
 	ObservedCostMicros *int64 `json:"observed_cost_micros,omitempty"`
 }
 
@@ -814,7 +813,7 @@ type callCosts struct {
 // call, from cost_breakdown. cacheRead and writes are what the mapper split
 // off the prompt (none when it did not split).
 //
-// It encodes ADR-079 D4, and every clause is load-bearing:
+// Every rule below is needed:
 //
 //   - Only CostBreakdown is eligible, and each event gets the cost of its own
 //     tokens. A single call fans out to up to five events, so stamping any
@@ -826,10 +825,9 @@ type callCosts struct {
 //     cache_creation_cost are "reported as a subset of input_cost"). So the
 //     cache_read event gets cache_read_cost, the write event of a call that
 //     wrote one lifetime other than 1h gets cache_creation_cost, and the
-//     input event gets input_cost minus both.
-//     Before 2026-10-14 the input event took all of input_cost while the
-//     cache_read event was costed again from the rate table, which counted
-//     cache reads twice.
+//     input event gets input_cost minus both. Giving the input event all of
+//     input_cost would count the cache reads twice: there, and again on
+//     the cache_read event.
 //   - When cache reads happened but cache_read_cost is absent, input_cost
 //     cannot be split, so both input-side events fall to the rate table. The
 //     same holds for split-off writes without cache_creation_cost, and for

@@ -20,22 +20,29 @@ import (
 )
 
 const (
-	// warnEvery is how often the credit_warning job runs.
+	// warnEvery is how often the credit_warning job runs. It is a judgment: a
+	// warning goes out about a minute after the figure falls, and running
+	// more often would read the same customers' figures more often.
 	warnEvery = time.Minute
 	// warnLookBack widens each search for customers whose usage or ledger
 	// moved. A row is dated by its event or by the request that wrote it,
 	// which can be minutes before the row is there to find: a gateway's batch
 	// of usage, a long transaction. A row dated further back is found at the
-	// customer's next one.
+	// customer's next one. Five minutes is a judgment, like the usage.unpriced
+	// report's margin: a wider look-back reads more customers on every run.
 	warnLookBack = 5 * time.Minute
-	// warnMostBack is the furthest a search starts back: a process's first,
-	// or one after no process ran the job for that long. It covers the runs
-	// other servers made while they held the job.
+	// warnMostBack is the furthest a search starts back before warnLookBack
+	// widens it, so a search goes back 65 minutes at most: on a process's
+	// first run, or after no process ran the job for that long. It covers
+	// the runs other servers made while they held the job.
 	warnMostBack = time.Hour
-	// warnReads is how many figures a run reads at once. The gate's own
-	// reads have maxFigures more.
+	// warnReads is how many figures a run reads at once, beside the gate's own
+	// maxFigures. It is a judgment, as maxFigures is: it leaves connections
+	// for requests, and a run with many customers to check takes longer.
 	warnReads = 5
-	// warnCheckLimit ends one customer's check: its reads and its write.
+	// warnCheckLimit ends one customer's check: its reads and its write. It is
+	// a judgment: it stops a stuck check from holding one of the warnReads
+	// slots for good.
 	warnCheckLimit = time.Minute
 )
 

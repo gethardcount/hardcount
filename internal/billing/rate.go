@@ -12,8 +12,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// This file prices a subscription period's usage, one way for every caller
-// (ADR-130):
+// This file prices a subscription period's usage, one way for every caller:
 //   - the period close (buildLineItems) and a cancel's final invoice
 //     (buildCancelLineItems);
 //   - the previews (previewWindow, previewAsClose);
@@ -26,7 +25,7 @@ import (
 //
 // A window (UsageWindow) is the span of a period the subscription's plan
 // bills its usage over. A subscription has one plan, so every meter the plan
-// prices is billed over the same window, at that plan's prices (ADR-130 §9).
+// prices is billed over the same window, at that plan's prices.
 
 // PriceSource reads the meters and plan prices that rateUsageWindows prices
 // usage with. It is declared here, where it is used. planPrices implements
@@ -37,19 +36,18 @@ type PriceSource interface {
 	// PlanPrices returns the plan's prices over the period from its pin
 	// (domain.PricesFromPin): those in force at pin.At (the instant the
 	// plan's prices are read at for the period), in claim order, and each
-	// from_now version after it and before pin.Until (ADR-130 §4).
+	// from_now version after it and before pin.Until.
 	PlanPrices(ctx context.Context, tenantID, planID string, pin Pin) (domain.PricesFromPin, error)
 }
 
 // Pin is a plan's pin: the instant At its prices are read at for one
 // billing period of a subscription (PinOf). Every window of the period, and
 // every caller that prices the period, usage ingest included, reads the
-// plan's prices at this one instant, so they all agree (ADR-130 §4 step 3,
-// amendment 2026-12-14 (third)).
+// plan's prices at this one instant, so they all agree.
 //
 // Until is where the subscription's window in the period ends. A from_now
 // version that takes effect after At and before Until splits its meter's
-// window there (ADR-130 §4, amendment 2026-12-08; readParts). A version that
+// window there (readParts). A version that
 // takes effect after Until is outside the window. When Until is not after
 // At, no from_now version is read.
 type Pin struct {
@@ -131,8 +129,8 @@ func (p *planPrices) PlanPrices(ctx context.Context, tenantID, planID string, pi
 	return got, nil
 }
 
-// readMeters reads each of meterIDs. An unreadable meter is an error
-// (retried per ADR-119).
+// readMeters reads each of meterIDs. An unreadable meter is an error: the
+// billing run saves the failure on the subscription and tries again later.
 func (e *Engine) readMeters(ctx context.Context, tenantID string, meterIDs []string) (map[string]domain.Meter, error) {
 	meters := make(map[string]domain.Meter, len(meterIDs))
 	for _, meterID := range meterIDs {
@@ -343,14 +341,21 @@ func (r rater) readParts(ctx context.Context, w rateWindow, pp domain.PricesFrom
 	return out, nil
 }
 
-// rateParts prices the buckets of window w's parts (ADR-130 amendment
-// 2026-12-08):
-//   - Each price's quantity per part goes through takeNegatives, so the
-//     quantity it bills over its parts is max(0, its net), as with one part.
-//   - Each version bills one line over the parts it was in force, priced
-//     and rounded once. So a price no from_now version changed keeps one
-//     line, and a window of one part bills each bucket as it was read.
-//   - The usage no price took is added over the parts into one bucket.
+// rateParts prices the buckets of window w's parts. A part is a span of the
+// window with one set of prices; a from_now price change starts a new part
+// (readParts). It works in three steps:
+//  1. qty: each price's quantity in each part. A part in which the price
+//     was not in force has none.
+//  2. For each price, in the order it was first read: runs are the parts in
+//     a row in which one version of it was in force, and q is its quantity
+//     in each of those parts, in run order. takeNegatives moves corrections
+//     between the parts, so the price bills max(0, its net), as with one
+//     part. If the net is below zero, one bucket over the whole span
+//     records it. Otherwise each run takes its own parts' quantities from
+//     the front of q and bills one line, priced and rounded once. So a
+//     price no from_now version changed keeps one line, and a window of
+//     one part bills each bucket as it was read.
+//  3. The usage no price took is added over the parts into one bucket.
 //
 // Buckets come in the order their prices were first read, versions in
 // time order, the usage no price took last.
@@ -442,9 +447,10 @@ type versionRun struct {
 // takeNegatives moves corrections between one price's quantities in its
 // parts, in time order, and returns their total. A part below zero
 // (corrections larger than its usage) takes from the same price's nearest
-// earlier part, then its nearest later one, until it is at zero. The total is unchanged, so when it
-// is not below zero no part is left below zero, and the price bills its net
-// over the window, as with no part; only the rates of the parts differ.
+// earlier part, then its nearest later one, until it is at zero. The total
+// is unchanged, so when it is not below zero no part is left below zero, and
+// the price bills its net over the window, as with no part; only the rates
+// of the parts differ.
 func takeNegatives(q []decimal.Decimal) decimal.Decimal {
 	take := func(i, j int) {
 		if !q[j].IsPositive() {
@@ -482,8 +488,7 @@ func (r rater) rateBucket(w rateWindow, meter domain.Meter, price domain.PlanPri
 	if qty.IsNegative() {
 		return b, true, nil
 	}
-	// Return the usage no price of the plan took as left out, with no price
-	// (ADR-130 §4 step 7).
+	// Return the usage no price of the plan took as left out, with no price.
 	if agg.PriceID == "" {
 		return b, true, nil
 	}

@@ -11,8 +11,7 @@ import (
 )
 
 // A written usage row carries a billing_status when Hardcount finds a reason no
-// invoice bills it (ADR-120 amendments 2026-10-22 and 2026-10-27; ADR-130,
-// PR-6, which builds D07). The status is what Hardcount found when the row
+// invoice bills it. The status is what Hardcount found when the row
 // arrived, checked against the customer's subscription, its plan's
 // prices in force, and the invoices already built at that moment. A present
 // status was true then. No status means Hardcount found no reason then; it is
@@ -42,8 +41,8 @@ import (
 // the time its plan bills usage in the period (billing.WindowOf), not by the
 // period. A subscription's window starts where its billing interval does.
 // That is when its plan started, so usage from before then is
-// outside_subscription; on a row an earlier release wrote, it is 00:00 of
-// the first day.
+// outside_subscription. A billing interval written before v0.15.0 starts at
+// 00:00 of the plan's first day instead.
 //
 // Before the current period, an event from where the close began to bill the
 // subscription (the start of its billing interval) is after_close.
@@ -53,8 +52,9 @@ import (
 // the current period's close has not run, and the close can be behind by
 // more than one period.
 //
-// If such an event's plan prices the meter but no price takes it, the close
-// logs its unpriced-usage WARN.
+// If the plan of an event at or after the current period's end prices the
+// meter but no price takes the event, that period's close logs its
+// unpriced-usage WARN.
 //
 // The rule is one function, classify, shared by ingest and the held-usage
 // release. Ingest reads the open period, with its plan's prices from its pin,
@@ -71,7 +71,7 @@ import (
 //
 // An event is checked against the prices in force at its own time
 // (PriceSet.at): those at its plan's pin, changed by each from_now version
-// read with them (ADR-130, amendment 2026-12-08). no_price holds for the
+// read with them. no_price holds for the
 // same reason the close's price does: a price set is fixed at its pin, and
 // a next_period price written later is in force from the next period. That
 // needs the pin to have passed when the prices are read. A pin still ahead
@@ -79,7 +79,7 @@ import (
 // (PriceSet.Ahead).
 //
 // Two price writes can still make a no_price or not_on_plan flag wrong,
-// and both are stated instead of closed (ADR-120 amendments). Closing them
+// and both are stated here instead of closed. Closing them
 // would take a lock on the plan on every ingest, or drop the flag for every
 // event a sender stamps ahead of the database's clock.
 //   - A write whose transaction started before this read and commits after
@@ -150,10 +150,9 @@ type PriceSet struct {
 	// ByMeter holds, by meter id, the dimension_match of each price of the
 	// meter at the pin. A meter missing from it is not priced then.
 	ByMeter map[string][]map[string]string
-	// Changes holds the plan's prices from each instant inside the period at
-	// which a from_now version takes effect (ADR-130 §4, amendment
-	// 2026-12-08), in time order. From a change's From, its ByMeter is the
-	// plan's prices.
+	// Changes holds the plan's prices from each instant inside the period
+	// at which a from_now version takes effect, in time order. From a
+	// change's From, its ByMeter is the plan's prices.
 	Changes []PricesFrom
 }
 
@@ -176,12 +175,12 @@ func (ps PriceSet) at(t time.Time) map[string][]map[string]string {
 	return by
 }
 
-// takes reports whether a price whose dimension_match is match takes an
-// event with labels: every key of match is a label whose value is the same
-// string. It is the close's `properties @> dimension_match` (usage
-// AggregateClaims) for string match values, which are the only kind
-// (ADR-130 §1): a number or boolean label never equals a string, and labels
-// the match does not name do not matter.
+// takes reports whether a price whose dimension_match is match takes an event
+// with labels: every key of match is a label whose value is the same string.
+// It is the close's `properties @> dimension_match` (usage AggregateClaims)
+// for string match values, which are the only kind a price's match holds: a
+// number or boolean label never equals a string, and labels the match does not
+// name do not matter.
 func takes(match map[string]string, labels map[string]any) bool {
 	for k, want := range match {
 		got, ok := labels[k].(string)

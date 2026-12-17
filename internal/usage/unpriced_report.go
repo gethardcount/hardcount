@@ -15,13 +15,22 @@ import (
 // one event per account with usage no price bills that arrived since the
 // account's last report: Home's lines (unpriced.go), read by arrival time
 // (ingested_at). usage_unpriced_reports keeps where each account's next
-// report starts; a report moves that mark in the transaction that queues its
-// event, only from the value it read, so each hour is reported once across
-// restarts and servers.
+// report starts: its report mark, reported_to. A report moves the mark in
+// the transaction that queues its event, and only from the value it read,
+// so each hour is reported once across restarts and servers. The billing
+// tick runs under the billing leader lease, but this write does not check
+// the lease's fencing token (leader_fence), so a server that has just lost
+// the lease may still run a report. The compare-and-set keeps the two
+// servers from reporting one hour twice.
 
 // unpricedReportMargin is how long after an hour ends it waits to be
 // reported. A row's ingested_at is the start of the transaction that wrote
 // it, so a request that starts before the hour ends can commit after it.
+// Five minutes is a judgment. An ingest transaction usually commits within
+// seconds, but one that takes longer than the margin (a large batch, or a
+// call waiting on a release's locks) lands in an hour already reported, and
+// its rows miss the webhook; Home's list still shows them. A longer margin
+// delays every report by as much.
 const unpricedReportMargin = 5 * time.Minute
 
 // UnpricedReportStore keeps how far each account has reported
@@ -31,15 +40,17 @@ type UnpricedReportStore interface {
 	// unpricedReportTo, and, in the ctx's mode, each account with a flagged
 	// row that arrived before it and not yet reported.
 	UnpricedReportsDue(ctx context.Context, now time.Time) (time.Time, []UnpricedReportDue, error)
-	// ClaimUnpricedReport moves the account's mark from was (nil: none) to
+	// ClaimUnpricedReport moves the account's report mark from was (nil:
+	// none) to
 	// to and runs queue on the same transaction. It returns false, with
 	// nothing written, when another run moved the mark first.
 	ClaimUnpricedReport(ctx context.Context, tenantID string, was *time.Time, to time.Time, queue func(*sql.Tx) error) (bool, error)
 }
 
 // UnpricedReportDue is an account with usage to report. From is where its
-// span starts: its mark, or, on its first report, the hour its first such
-// row arrived. ReportedTo is its mark, nil before its first report.
+// span starts: its report mark, or, on its first report, the hour its first
+// such row arrived. ReportedTo is its report mark, nil before its first
+// report.
 type UnpricedReportDue struct {
 	TenantID   string
 	From       time.Time
@@ -49,7 +60,8 @@ type UnpricedReportDue struct {
 // unpricedReportTo is the end of the span a run reports: the last whole hour
 // that ended at least unpricedReportMargin ago, by the server's clock or the
 // database's, whichever is behind. ingested_at is the database's time, so a
-// server clock ahead of it must not move a mark past rows still to come.
+// server clock ahead of it must not move a report mark past rows still to
+// come.
 func unpricedReportTo(now, dbNow time.Time) time.Time {
 	if dbNow.Before(now) {
 		now = dbNow

@@ -16,7 +16,8 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// The plan price store (ADR-130 §1, §4-§8).
+// The plan price store. Its rules are recorded in
+// docs/adr/130-usage-prices-belong-to-the-plan.md.
 //
 // A price is a plan_prices row, its identity, and a list of versions, its
 // content over time. Which version prices a billing period depends on
@@ -33,12 +34,11 @@ import (
 //     on a plan take effect in the order their writes commit.
 //
 // A plan is priced at its pin of the period: the period start, or the first
-// instant in the period the subscription joined the plan (ADR-130 §4 step
-// 3). A version is in force at the pin when valid_from <= pin, and the
-// latest such version wins. A price whose winning version is a removal takes
-// no part.
+// instant in the period the subscription joined the plan. A version is in
+// force at the pin when valid_from <= pin, and the latest such version wins. A
+// price whose winning version is a removal takes no part.
 //
-// A from_now version (ADR-130 §4, amendment 2026-12-08) also counts inside
+// A from_now version, written with "from now", also counts inside
 // the period, from its valid_from. It splits its meter's windows into parts,
 // and a part is priced by the versions in force at its start: valid_from <=
 // pin, or from_now and valid_from <= the part's start (the part rule,
@@ -384,7 +384,7 @@ func (s *PostgresStore) WritePrice(ctx context.Context, tenantID, planID string,
 	}
 	defer postgres.Rollback(tx)
 
-	// Lock order (ADR-130 §8): the plan, FOR UPDATE as a writer of plan
+	// Lock order: the plan, FOR UPDATE as a writer of plan
 	// content; then the meter, FOR KEY SHARE through the new price's foreign
 	// key.
 	if _, err := lockPlanTx(ctx, tx, planID); err != nil {
@@ -552,7 +552,7 @@ func (s *PostgresStore) changedPriceTx(ctx context.Context, tx *sql.Tx, planID s
 }
 
 // addIdentityTx finds or makes the price row an add writes to, after the
-// checks of ADR-130 §4: an identical dimension_match on the plan and meter is
+// price checks: an identical dimension_match on the plan and meter is
 // price_exists while that price takes part, and is added back (the same row,
 // the same id) when it was removed; a price that ties with one that takes
 // part is price_conflict. A from_now add also counts the prices still in
@@ -593,14 +593,14 @@ func (s *PostgresStore) addIdentityTx(ctx context.Context, tx *sql.Tx, tenantID,
 }
 
 // checkAdd checks a match that a write leaves in force against the plan's
-// other prices on its meter (rows, each with its latest version): an
-// identical match is 409 price_exists, a tie 409 price_conflict (ADR-130
-// §4). A price whose latest version takes part counts. A removed one does
-// not count for a next_period write: versions take effect in the order
-// their writes commit, so the two are never in force at one pin. For a
-// from_now write it counts when inForce holds it: an active subscription
-// may still bill it in the running period. A removed price with the same
-// match is the one an add brings back, so it ties with nothing.
+// other prices on its meter (rows, each with its latest version): an identical
+// match is 409 price_exists, a tie 409 price_conflict. A price whose latest
+// version takes part counts. A removed one does not count for a next_period
+// write: versions take effect in the order their writes commit, so the two are
+// never in force at one pin. For a from_now write it counts when inForce holds
+// it: an active subscription may still bill it in the running period. A
+// removed price with the same match is the one an add brings back, so it ties
+// with nothing.
 func checkAdd(rows []priceRow, match map[string]string, inForce map[string]bool) error {
 	for _, r := range rows {
 		same := domain.SameMatch(r.price.DimensionMatch, match)
@@ -636,15 +636,20 @@ func inForceOfTx(ctx context.Context, tx *sql.Tx, planID string, rows []priceRow
 }
 
 // inForceTx returns which of the removed prices ids an active subscription
-// of the plan may still bill. A price counts for a subscription when it is
-// in force at some instant from the subscription's pin to now: its latest
-// version at or before that instant, or written from now, is not a
-// removal. The pin is the later of the period start and the subscription's
-// start (ADR-130 §4). The instants after the pin count because a close that
-// runs late leaves the period start behind. So a price added and removed
-// after the pin counts too, which errs toward refusing a tie. Only a
-// subscription pinned before the price's removal can bill it, so the others
-// are not read.
+// of the plan may still bill. For each price, the statement:
+//  1. takes the active subscriptions pinned before the price's removal. A
+//     subscription's pin is the later of its period start and its start;
+//     one pinned after the removal can never bill the price.
+//  2. takes, for each, the instants to check: its pin, and the instant of
+//     every version of the price written after the pin that is not a
+//     removal.
+//  3. counts the price in force at an instant when the latest of its
+//     versions that are at or before the instant, or from_now, is not a
+//     removal.
+//
+// The instants after the pin count because a close that runs late leaves
+// the period start behind. So a price added and removed after the pin
+// counts too, which errs toward refusing a tie.
 func inForceTx(ctx context.Context, tx *sql.Tx, planID string, ids []string) (map[string]bool, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT p.id FROM plan_prices p
@@ -719,16 +724,26 @@ func insertPriceTx(ctx context.Context, tx *sql.Tx, tenantID, planID, meterID st
 }
 
 // settleNeverUsedTx puts every price of a never-used plan at its latest
-// version from the beginning of time (ADR-130 §5). A plan whose only
-// references were plan changes an earlier release scheduled onto it, canceled
-// before they applied, is never-used again, and can hold versions written
-// while it was used. A write to a never-used plan applies
-// at once, so no older version may stay in force at an earlier pin: a price
-// removed while the plan was used would otherwise still take events at those
-// pins, beside a price added now that ties with it. No period of the plan
-// has been priced, so nothing billed read the versions it drops. A version
-// it keeps loses from_now: from the beginning of time, it counts everywhere.
-// So the plan has no from_now instant (latest_from_now_at) either.
+// version, from the beginning of time, and clears the plan's from_now
+// instant (latest_from_now_at).
+//
+// A write to a never-used plan applies at once, so no older version may
+// stay in force at an earlier pin. Otherwise a price removed while the plan
+// was used would still take events at those pins, beside a price added now
+// that ties with it.
+//
+// Older versions exist only on a plan that was used and is never-used
+// again. Before v0.13.0 a plan change scheduled onto a plan made it used;
+// when the change was canceled or replaced before it applied, or its
+// subscription ended first, the plan was never-used again, with the
+// versions written meanwhile. Migration 00260
+// (v0.12.0), which deleted billing intervals and scheduled changes, did the
+// same. Since v0.13.0 nothing makes a used plan never-used again.
+//
+// No period of the plan has been priced, so nothing billed read the
+// versions it drops. A version it keeps loses from_now: from the beginning
+// of time, it counts everywhere, so the plan has no from_now instant
+// either.
 func settleNeverUsedTx(ctx context.Context, tx *sql.Tx, planID string) error {
 	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM plan_price_versions v
@@ -756,7 +771,7 @@ func settleNeverUsedTx(ctx context.Context, tx *sql.Tx, planID string) error {
 // transaction's start, so of two racing writes the one saved last could get
 // the earlier time and never apply. Read after the plan lock, and at least 1
 // microsecond after the plan's latest version, so versions on a plan take
-// effect in the order their writes commit (ADR-130 §7).
+// effect in the order their writes commit.
 func nextVersionInstantTx(ctx context.Context, tx *sql.Tx, planID string) (time.Time, error) {
 	var at time.Time
 	if err := tx.QueryRowContext(ctx, `

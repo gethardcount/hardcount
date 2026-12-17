@@ -10,12 +10,12 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// A LiteLLM call is written whole (#1044 held semantics per key, one
-// transaction per call). The mapper turns one call into up to five events
-// that share a customer and a meter: input, cache_read, the cache writes of
-// each lifetime, and output. Writing them in one transaction means a crash
-// or a store failure leaves all of the call or none of it, which the replay
-// guard below depends on.
+// A LiteLLM call is written whole, in one transaction, with the held-usage
+// rules applied to each key (IngestCallResolvingHeld). The mapper turns one
+// call into up to five events that share a customer and a meter: input,
+// cache_read, the cache writes of each lifetime, and output. Writing them in
+// one transaction means a crash or a store failure leaves all of the call or
+// none of it, which the replay guard below depends on.
 
 // CallEvent is one usage row of a call. The customer and meter are the
 // call's.
@@ -26,8 +26,8 @@ type CallEvent struct {
 	// Timestamp nil means the instant ctx carries (the request's), as for
 	// Ingest.
 	Timestamp *time.Time
-	// ObservedCostMicros is the provider's own cost for this row (ADR-079
-	// D4); nil falls to the rate table.
+	// ObservedCostMicros is the provider's own cost of this row's tokens;
+	// nil leaves the provider_cost_rates table to price the row.
 	ObservedCostMicros *int64
 }
 
@@ -132,8 +132,10 @@ func (s *Service) IngestCall(ctx context.Context, tenantID string, in CallInput)
 	if err != nil {
 		return CallResult{}, err
 	}
-	// Both mappings are built, the store writes one, and only that one is
-	// recorded as late: a replay would otherwise count rows never written.
+	// Both mappings are built and the store writes one. Only the late rows of
+	// the mapping it chose are recorded as late, so the other mapping's rows,
+	// never written, are not counted. A resend is counted again, as the
+	// counter's help says.
 	prep := func(inputs []IngestInput) ([]domain.UsageEvent, []domain.UsageEvent, error) {
 		if inputs == nil {
 			return nil, nil, nil

@@ -40,8 +40,8 @@ func (s *Service) ApplyUpdate(ctx context.Context, tenantID, planID string, opts
 	}
 	defer postgres.Rollback(tx)
 
-	// The plan's lock comes first (ADR-130 §8): its prices and its record
-	// hold still until commit.
+	// The plan's lock comes first, as for every price write: its prices and
+	// its record hold still until commit.
 	plan, err := s.pricing.LockPlanTx(ctx, tx, planID)
 	if errors.Is(err, errs.ErrNotFound) {
 		return UpdatePreview{}, errs.NotFound("plan")
@@ -62,8 +62,8 @@ func (s *Service) ApplyUpdate(ctx context.Context, tenantID, planID string, opts
 		audit.MarkSkip(ctx)
 		return preview, nil
 	}
-	// On a used plan, fromNow makes the prices count from now (ADR-130 §4,
-	// amendment 2026-12-08); the answer and the audit row say so. A plan no
+	// On a used plan, fromNow makes the prices count from now, inside the
+	// running periods; the answer and the audit row say so. A plan no
 	// one has used takes them at once either way.
 	if fromNow && preview.Effective == "next_period" {
 		preview.Effective = "from_now"

@@ -36,7 +36,7 @@ type Handler struct {
 	svc       *Service
 	customers CustomerResolver
 	meters    MeterResolver
-	// Held-usage routes only (#1044); see SetHeldDeps.
+	// Held-usage routes only; see SetHeldDeps.
 	heldCustomers CustomerLookup
 }
 
@@ -46,7 +46,7 @@ func NewHandler(svc *Service, customers CustomerResolver, meters MeterResolver) 
 
 // Routes serves /v1/usage-events. Each route's permission is in the API's
 // route table: sending events (single and batch) needs only usage:ingest, the
-// one permission an ingest key holds (ADR-133).
+// one permission an ingest key holds.
 func (h *Handler) Routes() chi.Router {
 	r := chi.NewRouter()
 	r.Post("/", h.ingest)
@@ -58,7 +58,7 @@ func (h *Handler) Routes() chi.Router {
 	// semantics match the list query exactly. See internal/usage/store.go
 	// (Aggregate type) for the response shape.
 	r.Get("/aggregate", h.aggregate)
-	// Held usage (#1044, ADR-122): rows the LiteLLM callback could not
+	// Held usage: rows the LiteLLM callback could not
 	// ingest because their customer or meter did not exist.
 	r.Get("/held", h.listHeld)
 	r.Post("/held/release", h.releaseHeld)
@@ -199,8 +199,8 @@ func (h *Handler) resolve(ctx context.Context, tenantID string, evt APIEvent, ca
 		return IngestInput{}, err
 	}
 	// Without a key Hardcount cannot tell a retry from new usage, so a client
-	// that missed the response and sent the event again was billed twice
-	// (#980). Checked before the lookups so a keyless event never costs a
+	// that missed the response and sent the event again would be billed
+	// twice. Checked before the lookups so a keyless event never costs a
 	// store round trip or turns into a 503. The key is stored as sent, not
 	// trimmed, so existing keys keep their meaning. LiteLLM does not come
 	// through here: it builds its own keys (litellm/mapper.go).
@@ -318,7 +318,7 @@ const ingestUnavailableMessage = "usage store temporarily unavailable — retry 
 // write (storeFailure) that the store could not answer (failover, a lost pool,
 // a cancelled request). respond.FromError answers it 503 ingest_unavailable
 // with Retry-After and ingestUnavailableMessage, and logs err, which never
-// reaches the body (ADR-026).
+// reaches the body: a response carries no internal error.
 func storeUnavailable(step string, err error) error {
 	return errs.Unavailable("ingest_unavailable", ingestUnavailableMessage, fmt.Errorf("%s: %w", step, err))
 }
@@ -326,11 +326,10 @@ func storeUnavailable(step string, err error) error {
 // respondIngestError translates ingest failures, treating an idempotency
 // replay as SUCCESS: 200 + the ORIGINAL event + Idempotent-Replayed
 // header (Stripe idempotency shape, and the same header the API-wide
-// Idempotency-Key middleware sets). Pre-fix a replay got a bare 409 with
-// no fetch-original — retry middleware doing at-least-once delivery read
-// healthy dedup as failure, inconsistent with the LiteLLM door's
-// silent-success contract. Falls back to the plain error mapping if the
-// original row can't be read.
+// Idempotency-Key middleware sets). So a client that delivers at least once
+// reads its resend as the success it is, as the LiteLLM door answers it.
+// Falls back to the plain error mapping if the original row can't be
+// read.
 func (h *Handler) respondIngestError(w http.ResponseWriter, r *http.Request, tenantID, idempotencyKey string, err error) {
 	if errors.Is(err, errDuplicateKey) && idempotencyKey != "" {
 		if original, gerr := h.svc.GetByIdempotencyKey(r.Context(), tenantID, idempotencyKey); gerr == nil {
@@ -483,13 +482,11 @@ func (h *Handler) aggregate(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, r, http.StatusOK, agg)
 }
 
-// batchIngest is ALL-OR-NOTHING: every event validates, then the whole
-// batch commits in one transaction. Pre-fix each event committed in its
-// own tx and a mid-batch abort (client timeout, dropped connection) left
-// a committed prefix. Atomicity rules out that prefix; it does not make a
-// retry safe on its own, because a batch that committed and lost its
-// response is written again unless its events carry keys. That is why
-// resolve requires a key on every event (#980). Replays of
+// batchIngest is all or nothing: every event is checked, then the whole
+// batch commits in one transaction (Service.BatchIngest). That does not
+// make a resend safe on its own: a batch that committed and lost its
+// response is written again unless its events carry keys, so resolve
+// requires a key on every event. Replays of
 // already-ingested keys are SUCCESS (counted in "deduplicated"), not
 // error rows — an at-least-once delivery pipeline retrying a committed
 // batch must not trip its alerting on HTTP 206 + 1000 'duplicate key'
