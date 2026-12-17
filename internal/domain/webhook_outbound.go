@@ -124,10 +124,9 @@ const (
 	// automatically (ADR-068).
 	EventPaymentDuplicateCharge = "payment.duplicate_charge"
 	// EventPaymentAmountMismatch fires when a charge settles for an amount
-	// other than the invoice's amount_due at settle time. The one known case
-	// is a Checkout session a release before v0.13.0 opened on a usage
-	// invoice, paid after credit lowered the amount due, in the hour the
-	// session lives after the upgrade. It only reports: the books show the
+	// other than the invoice's amount_due at settle time. It can happen only
+	// through a hosted page a release before v0.13.0 opened (payment's
+	// SettleSucceeded lists the cases). It only reports: the books show the
 	// difference, and the operator reconciles it (ADR-068).
 	EventPaymentAmountMismatch = "payment.amount_mismatch"
 	// EventPaymentCurrencyMismatch fires when a charge settles in a currency

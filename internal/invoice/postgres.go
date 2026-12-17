@@ -1147,9 +1147,9 @@ func (s *PostgresStore) markPaidReportingTransition(ctx context.Context, tenantI
 	}
 
 	// Amount truth-check (ADR-068): the paid flip books amount_paid =
-	// amount_due, so a card charge that captured another amount (a Checkout
-	// session an older release opened on a usage invoice, paid after credit
-	// lowered its amount due) is recorded as an anomaly in this transaction.
+	// amount_due, so a card charge that captured another amount (only through
+	// a hosted page a release before v0.13.0 opened; payment's SettleSucceeded
+	// lists the cases) is recorded as an anomaly in this transaction.
 	// Nothing checks it again: a redelivery of the charge finds the invoice
 	// paid. The marker goes first, so the paid flip's RETURNING row, which
 	// every event below carries, includes it.
@@ -1380,8 +1380,10 @@ func (s *PostgresStore) markPaidLockedTx(ctx context.Context, tx *sql.Tx, tenant
 	// each expires the session at Stripe after its commit: SettleSucceeded
 	// and RecordOfflinePayment. (Before migration 00281 a credit note that
 	// left nothing due was a third.) The zero-due settle needs nothing: no
-	// page is opened for an invoice with nothing due, or for a usage
-	// invoice, which only credit pays. The session's own ExpiresAt is the
+	// page is opened for an invoice with nothing due, or, since v0.13.0, for
+	// a usage invoice, which only credit pays. Credit is applied only under a
+	// charge claim, which refuses while an older page may take payment
+	// (domain.HostedCheckoutLiveSQL). The session's own ExpiresAt is the
 	// backstop.
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE checkout_sessions SET status = 'invoice_settled', updated_at = now()
@@ -1486,8 +1488,10 @@ func (s *PostgresStore) LockForCreditNoteTx(ctx context.Context, tx *sql.Tx, ten
 // can take money for an invoice with nothing due (ADR-136, amended
 // 2026-12-15). A card charge needs something due and sets the payment status
 // to unknown before it asks Stripe (ADR-137); a hosted page needs something
-// due, and only credit lowers it, on a usage invoice, which gets no page. The
-// paid write clears any hold.
+// due, and only credit lowers it, on a usage invoice. No page is opened for
+// one since v0.13.0, and credit is applied only under a charge claim, which
+// refuses while an older page may take payment. The paid write clears any
+// hold.
 //
 // Otherwise it writes nothing and returns zeroDueRefusal's error, which says
 // why.
@@ -3939,7 +3943,8 @@ func upsertChargeAttemptTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID,
 // It takes no lock on the invoice. With a PaymentIntent it is called only
 // after the charge's stamp applied, as a charge confirms only a PaymentIntent
 // it stamped (ADR-137), so it updates the row the stamp wrote. With none it
-// inserts a row no unique index covers, so no settle can wait for it.
+// inserts a row the PaymentIntent's unique index (invoice_charge_attempts_pi)
+// leaves out, so no settle can wait for it.
 func (s *PostgresStore) RecordChargeAttempt(ctx context.Context, tenantID string, a domain.InvoiceChargeAttempt) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {

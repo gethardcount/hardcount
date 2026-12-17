@@ -141,7 +141,9 @@ type OutboxHandler func(ctx context.Context, row OutboxRow) error
 //  1. CLAIM: one short tx bumps attempts and pushes next_attempt_at out by
 //     the claim lease. FOR UPDATE SKIP LOCKED keeps concurrent claimers
 //     disjoint, and the locks end at its commit; the lease, not a lock,
-//     keeps another dispatcher off a claimed row.
+//     keeps another dispatcher off a claimed row. Two claimers exist only
+//     while the leader lease changes hands; without the lock both could
+//     claim one row and count one try as two toward MaxOutboxAttempts.
 //  2. HANDLE: each row under its own per-row budget, panic-recovered. No
 //     new row starts once the batch ctx is nearly spent; the rest wait out
 //     their lease.

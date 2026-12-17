@@ -63,11 +63,16 @@ const settleBudget = 5 * time.Minute
 //
 // The settle transaction compares it against the amount due it
 // books and records payment.amount_mismatch on drift (ADR-068), since silent
-// wrong books would corrupt the refund cap. The amount due of an invoice a
-// card or Checkout pays does not change while it can be paid. The one case
-// left is a Checkout session a release before v0.13.0 opened on a usage
-// invoice, paid after credit lowered its amount due, in the hour the session
-// lives after the upgrade.
+// wrong books would corrupt the refund cap. Today the amount due of an
+// invoice a card or Checkout pays does not change while it can be paid. A
+// mismatch comes only through a hosted page a release before v0.13.0 opened:
+//   - that release lowered the amount due while the page was open, by credit
+//     or by a credit note whose expire at Stripe failed, and the customer
+//     paid in the hour the page lives;
+//   - or the payment is recorded more than 24 hours after the page expired,
+//     when the page no longer holds off credit (domain.HostedCheckoutLiveSQL)
+//     and credit has lowered the amount due. Credit pays only a usage
+//     invoice, and since v0.13.0 no page is opened for one.
 //
 // The fast-path duplicate check compares against the CALLER's inv snapshot —
 // the webhook and reconciler both pass freshly-read rows (documented

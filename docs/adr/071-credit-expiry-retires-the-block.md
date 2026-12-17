@@ -48,7 +48,9 @@ idempotency key, evaluated check-then-act across transactions.
    `created_at = expires_at`. Any two-transaction split strands money:
    entry-then-flip leaves phantom headroom the candidate queries never
    re-list; flip-then-entry leaves balance that can never drain or
-   expire.
+   expire. *Amended 2026-12-17: since the [amendment of 2026-12-16](#amendment-2026-12-16-the-customers-credit-lock-alone)
+   there is no row lock and no compare: the customer's credit lock and the
+   re-read after it are the exactly-once gate.*
 2. **Retirement wins over backdated apply.** Once the retirement
    commits, a backdated apply drains $0 from the grant for ANY `at` —
    there is no un-expire. Before retirement commits, a backdated apply
@@ -275,6 +277,9 @@ run, not only read.
 - No structured `source_expired_grant_id` column: with the CAS as the
   exactly-once gate, a dedup index would be a redundant second guard
   (no-belt-and-suspenders). The description remains display copy only.
+  *Amended 2026-12-17: the gate is now the credit lock and the re-read
+  after it (amendment of 2026-12-16); the index would still be a second
+  guard.*
 
 ## Test locks (all real-Postgres, mutation-verified 2026-07-03)
 
