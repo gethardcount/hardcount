@@ -366,10 +366,7 @@ func (s *PostgresStore) RecordDisputeLoss(ctx context.Context, tenantID, invoice
 
 // disputedInvoiceTx finds the invoice a dispute belongs to. A recorded
 // dispute keeps the invoice it was first recorded against. A new one is
-// matched by its PaymentIntent: every payment a settle path saw has a charge
-// attempt row (the success upserts it in the settle transaction), and the
-// invoice columns cover rows from before attempts were recorded and payments
-// flagged as anomalies.
+// matched by its PaymentIntent (invoiceForPaymentIntentTx).
 func disputedInvoiceTx(ctx context.Context, tx *sql.Tx, stripeDisputeID, paymentIntentID string) (string, error) {
 	var id string
 	err := tx.QueryRowContext(ctx,
@@ -393,10 +390,12 @@ func (s *PostgresStore) InvoiceForPaymentIntentTx(ctx context.Context, tx *sql.T
 	return invoiceForPaymentIntentTx(ctx, tx, paymentIntentID)
 }
 
-// invoiceForPaymentIntentTx matches an invoice by PaymentIntent: every
-// payment a settle path saw has a charge attempt row (the success upserts it
-// in the settle transaction), and the invoice columns cover rows from before
-// attempts were recorded and payments flagged as anomalies.
+// invoiceForPaymentIntentTx matches an invoice by PaymentIntent. Every
+// charge Stripe took for an invoice has a charge attempt row: a settle writes
+// it in its transaction, and a charge that paid nothing gets one when it is
+// reported as a payment anomaly (RecordPaymentAnomaly). The invoice's own
+// payment and anomaly columns cover charges from before those rows were
+// written.
 func invoiceForPaymentIntentTx(ctx context.Context, tx *sql.Tx, paymentIntentID string) (string, error) {
 	var id string
 	err := tx.QueryRowContext(ctx,
@@ -411,7 +410,7 @@ func invoiceForPaymentIntentTx(ctx context.Context, tx *sql.Tx, paymentIntentID 
 	err = tx.QueryRowContext(ctx, `
 		SELECT id FROM invoices
 		WHERE stripe_payment_intent_id = $1 OR payment_anomaly_payment_intent_id = $1
-		ORDER BY (stripe_payment_intent_id = $1) DESC, created_at
+		ORDER BY (stripe_payment_intent_id = $1) DESC NULLS LAST, created_at
 		LIMIT 1`, paymentIntentID,
 	).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {

@@ -1625,8 +1625,10 @@ const disputeWebhookRaceWindow = refundWebhookRaceWindow
 //   - no metadata, with a PaymentIntent: ExternalRefundRecorder records it.
 //     That also moves the status of a note that already holds the id (a
 //     Hardcount refund from before the metadata, or one this recorded). No
-//     invoice holds the PaymentIntent: young asks for redelivery, old is
-//     acknowledged (a charge made outside Hardcount on the same account);
+//     invoice holds the PaymentIntent: young asks for redelivery. Old is
+//     acknowledged when the PaymentIntent has no Hardcount metadata (a charge
+//     made outside Hardcount on the same account); with it, Stripe is asked
+//     to deliver it again (unmatchedRefund);
 //   - no metadata and no PaymentIntent, or no recorder wired: as the first
 //     case, by refund id only. Hardcount charges only through PaymentIntents
 //     (ADR-001), so such a refund is not of a Hardcount payment.

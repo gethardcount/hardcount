@@ -49,6 +49,11 @@ func TestRenderChargeAttempts(t *testing.T) {
 	if count(out, "payment") != 1 || out[0].Line.Title != "Payment succeeded" {
 		t.Fatalf("succeeded+unpaid is an anomaly and must render: %+v", out)
 	}
+	// A payment on a voided invoice: its refund notice owns it.
+	out = renderChargeAttempts(nil, []domain.InvoiceChargeAttempt{succ}, domain.Invoice{Status: domain.InvoiceVoided})
+	if count(out, "payment") != 0 {
+		t.Fatalf("succeeded+voided must not render: %+v", out)
+	}
 
 	// Pending never renders — the attention banner owns in-flight.
 	out = renderChargeAttempts(nil,

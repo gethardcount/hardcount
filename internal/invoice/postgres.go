@@ -3748,7 +3748,9 @@ func buildInvWhere(f ListFilter) (string, []any) {
 // RecordPaymentAnomaly stamps the durable payment-anomaly marker (ADR-068)
 // the dashboard attention banner reads, and queues the anomaly's webhook
 // event, kind, with data, in the same transaction. The marker is one slot:
-// the latest anomaly wins.
+// the latest anomaly wins. So the charge also gets a succeeded attempt row
+// when its PaymentIntent has none (recordExtraChargeTx): a later dispute or
+// refund of it finds the invoice by that row.
 //
 // It records each anomaly once per kind and charge: when the marker already
 // names this kind and this PaymentIntent, it writes nothing, queues nothing
@@ -3767,6 +3769,9 @@ func (s *PostgresStore) RecordPaymentAnomaly(ctx context.Context, tenantID, invo
 	defer postgres.Rollback(tx)
 	stamped, err := recordPaymentAnomalyTx(ctx, tx, invoiceID, kind, paymentIntentID, capturedCents)
 	if err != nil || !stamped {
+		return false, err
+	}
+	if err := recordExtraChargeTx(ctx, tx, tenantID, invoiceID, paymentIntentID, capturedCents); err != nil {
 		return false, err
 	}
 	if s.outbox != nil {
@@ -3805,6 +3810,31 @@ func recordPaymentAnomalyTx(ctx context.Context, tx *sql.Tx, invoiceID, kind, pa
 		return false, fmt.Errorf("record payment anomaly %s: %w", kind, err)
 	}
 	return true, nil
+}
+
+// recordExtraChargeTx inserts, on tx, a succeeded attempt row for a charge
+// reported as a payment anomaly, unless its PaymentIntent already has a row.
+// A charge that paid nothing (an extra charge on a paid invoice, a payment on
+// a voided invoice) has no other row, and the anomaly marker keeps only the
+// latest charge. This row is how the dispute and refund lookups find the
+// invoice (invoiceForPaymentIntentTx). A row already there is left as it is.
+func recordExtraChargeTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, piID string, capturedCents int64) error {
+	if piID == "" {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO invoice_charge_attempts
+			(tenant_id, invoice_id, stripe_payment_intent_id, trigger_source,
+			 outcome, amount_cents, occurred_at, effective_at)
+		VALUES ($1, $2, $3, 'external', 'succeeded', $4, now(), $5)
+		ON CONFLICT (tenant_id, stripe_payment_intent_id)
+			WHERE stripe_payment_intent_id <> ''
+		DO NOTHING`,
+		tenantID, invoiceID, piID, capturedCents, clock.Now(ctx).UTC())
+	if err != nil {
+		return fmt.Errorf("record extra charge %s: %w", piID, err)
+	}
+	return nil
 }
 
 // StreamForExport walks EVERY invoice in the date range in ONE snapshot

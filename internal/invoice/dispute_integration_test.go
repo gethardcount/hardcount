@@ -381,6 +381,36 @@ func TestRecordStripeDispute_FindsTheInvoiceByThePayment(t *testing.T) {
 	}
 }
 
+// TestRecordStripeDispute_EveryExtraChargeIsFound: a charge on an invoice
+// that is already paid writes the anomaly marker and nothing else
+// (payment.Stripe.SettleSucceeded), so the marker is its only link to the
+// invoice. A second extra charge must not cut the first one's link: a
+// dispute on either is recorded against the invoice.
+func TestRecordStripeDispute_EveryExtraChargeIsFound(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	h := newDisputeHarness(t, db, "Dispute Extra Charges")
+
+	extras := []string{"pi_dsp_extra_1", "pi_dsp_extra_2"}
+	for _, pi := range extras {
+		if _, err := h.store.RecordPaymentAnomaly(h.ctx, h.tenantID, h.invID, domain.EventPaymentDuplicateCharge, pi, 1000, nil); err != nil {
+			t.Fatalf("record the extra charge %s: %v", pi, err)
+		}
+	}
+
+	for _, pi := range extras {
+		s := h.snap("evt_extra_"+pi, "du_extra_"+pi, domain.DisputeNeedsResponse, h.t0)
+		s.StripePaymentIntentID = pi
+		res, err := h.store.RecordStripeDispute(h.ctx, h.tenantID, s)
+		if err != nil {
+			t.Errorf("dispute on extra charge %s: %v, want it recorded against %s", pi, err, h.invID)
+			continue
+		}
+		if res.Dispute.InvoiceID != h.invID {
+			t.Errorf("dispute on extra charge %s recorded against %q, want %s", pi, res.Dispute.InvoiceID, h.invID)
+		}
+	}
+}
+
 // TestDisputes_TenantAndModeIsolation: RLS, not the SQL, keeps one tenant's
 // disputes from another, and test mode from live mode (playbook test 2): the
 // count query has no WHERE. Another tenant cannot record against this

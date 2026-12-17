@@ -1209,7 +1209,8 @@ func (e *TimelineEvent) fillFromLine() {
 //
 // `pending` attempts never render (in flight; the attention banner owns
 // that), and a succeeded attempt on a NOT-paid invoice does render —
-// that shape is an anomaly worth seeing.
+// that shape is an anomaly worth seeing — unless the invoice is voided:
+// its refund notice owns a payment made on it.
 func renderChargeAttempts(events []TimelineEvent, attempts []domain.InvoiceChargeAttempt, inv domain.Invoice) []TimelineEvent {
 	sawSucceeded := false
 	for _, a := range attempts {
@@ -1221,6 +1222,11 @@ func renderChargeAttempts(events []TimelineEvent, attempts []domain.InvoiceCharg
 		case domain.ChargeAttemptSucceeded:
 			if inv.PaidAt != nil {
 				// The paid lifecycle row owns this success's story.
+				continue
+			}
+			if inv.Status == domain.InvoiceVoided {
+				// A voided invoice is never paid: its refund notice owns a
+				// payment made on it.
 				continue
 			}
 		default: // pending
