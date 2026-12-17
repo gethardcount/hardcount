@@ -409,6 +409,44 @@ func TestTopupLostDispute_RecordsOneNote(t *testing.T) {
 	}
 }
 
+// namesAnotherNoteFirst is the real loss recorder, except that it first
+// names another credit note on the dispute, on the same transaction: a
+// writer that got there first.
+type namesAnotherNoteFirst struct {
+	*creditnote.Service
+	other string
+}
+
+func (f namesAnotherNoteFirst) TakeBackForLostDisputeTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, d domain.InvoiceDispute, unbilledCents int64) (string, error) {
+	if _, err := tx.ExecContext(ctx, `UPDATE invoice_disputes SET credit_note_id = $2 WHERE id = $1`, d.ID, f.other); err != nil {
+		return "", err
+	}
+	return f.Service.TakeBackForLostDisputeTx(ctx, tx, tenantID, inv, d, unbilledCents)
+}
+
+// TestTopupLostDispute_NoteNamedFirstFailsTheEvent: a lost dispute names its
+// credit note only while it names none. When another note is named first,
+// the event fails, so Stripe sends it again, instead of the dispute's link
+// moving to the second note.
+func TestTopupLostDispute_NoteNamedFirstFailsTheEvent(t *testing.T) {
+	r := newOutsideRig(t, "Outside Lost Named First")
+	inv, pi := r.topup(t, 9000, 10000, 0)
+	other := r.refund(t, inv.ID, pi, 1000, domain.StripeRefundSucceeded)
+	if other.CreditNoteID == "" {
+		t.Fatalf("the refund made in Stripe wrote no note: %+v", other)
+	}
+	r.h.invStore.SetDisputeLossRecorder(namesAnotherNoteFirst{Service: r.svc, other: other.CreditNoteID})
+
+	at := r.next()
+	_, err := r.h.invStore.RecordStripeDispute(r.ctx, r.h.tenantID, domain.DisputeSnapshot{
+		StripeEventID: "evt_named_first", EventAt: at, StripeDisputeID: "du_named_first",
+		StripePaymentIntentID: pi, Status: domain.DisputeLost, AmountCents: 3600, Currency: "usd", OpenedAt: at,
+	})
+	if err == nil || errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("lost dispute whose note was named first: err=%v, want an error Stripe redelivers", err)
+	}
+}
+
 // TestCommitRelief_BoundedByTheDocumentCap: once money went back outside
 // Hardcount, relief refunds the smaller of the unused credit and what the
 // payment's documents still allow. "Already returned in full" is only for a

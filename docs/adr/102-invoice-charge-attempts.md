@@ -49,6 +49,13 @@ Writers (all best-effort — see Consequences):
    record, `trigger_source='external'`, deliberately wall-clock — an
    interactive act is a wall fact.
 
+*Amended 2026-12-17: a third writer. `RecordPaymentAnomaly` inserts a
+succeeded `external` row for a charge it reports when the PaymentIntent
+has none: an extra charge on a paid invoice, or a payment on a voided
+invoice, is never settled, so without it the charge has no row, and a
+dispute or refund of it cannot find its invoice. It inserts only; a row
+already there is left as it is.*
+
 > Reversed 2026-10-19 by [ADR-128](128-activity-line-standard.md): see
 > [Amendment 2026-10-19](#amendment-2026-10-19-hosted-page-attempts-follow-the-invoices-clock).
 > Built 2026-10-21: the settle path now dates these rows on the invoice's
