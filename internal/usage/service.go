@@ -164,9 +164,9 @@ func CheckNoNUL(field, value string) error {
 	return nil
 }
 
-// usageFutureSkew is how far ahead of wall-clock a live usage event timestamp
-// may be before it's rejected — absorbs minor client clock drift without
-// letting events be parked in a future billing period.
+// usageFutureSkew is how far ahead of the request's instant a live usage
+// event timestamp may be before it's rejected — absorbs minor client clock
+// drift without letting events be parked in a future billing period.
 const usageFutureSkew = 5 * time.Minute
 
 // checkInput is checkEvent, plus the customer and the meter the event is
@@ -311,7 +311,7 @@ var lateUsageEvents *prometheus.CounterVec
 func init() {
 	c := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "hardcount_usage_late_event_total",
-		Help: "Usage events, other than backfills, whose timestamp was more than 24h before the customer's current time when they arrived. An API event is counted when it is checked, before the write; a LiteLLM event after its call is written. Either way a resend counts again. Events left off an invoice are hardcount_usage_unbilled_total{reason=\"after_close\"}.",
+		Help: "Usage events, other than backfills, whose timestamp was more than 24h before the request's instant when they arrived. An API event is counted when it is checked, before the write; a LiteLLM event after its call is written. Either way a resend counts again. Events left off an invoice are hardcount_usage_unbilled_total{reason=\"after_close\"}.",
 	}, []string{"origin"})
 	if err := prometheus.DefaultRegisterer.Register(c); err != nil {
 		if are, ok := err.(prometheus.AlreadyRegisteredError); ok {

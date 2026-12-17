@@ -80,8 +80,9 @@ type ReleaseHeldInput struct {
 	// MeterIDs maps event name to meter id. Rows whose event name is absent
 	// stay held.
 	MeterIDs map[string]string
-	// NotAfter is the customer's current time. Rows stamped after it stay
-	// held: ingesting them would put usage in the customer's future.
+	// NotAfter is the release request's instant (clock.Now of its context).
+	// Rows stamped after it stay held: ingesting them would record usage
+	// dated in the future.
 	NotAfter time.Time
 	// Limit caps the rows claimed by one call.
 	Limit int
@@ -109,7 +110,8 @@ type ReleaseHeldResult struct {
 	Rows []ReleasedRow
 	// StillHeld counts rows for the external customer id that are still
 	// held after this release and that this release could not take: a meter
-	// that does not exist, or a time after the customer's current time.
+	// that does not exist, or a time after the release request's instant
+	// (NotAfter).
 	StillHeld int
 	// MoreToRelease counts rows still held that this release could have
 	// taken but did not, because it stopped at Limit. Another release takes
@@ -475,7 +477,9 @@ func callKeys(groups ...[]string) []string {
 // top of a pre-split :input would add the write rows on new keys while
 // :input deduplicates, billing the writes twice.
 //
-// Where the deciding quantity is read:
+// Where the deciding quantity is read. The older Hardcount versions named
+// below write a key beside this code only during a rolling deploy, while
+// both versions run:
 //
 //   - a usage_events row under the key decides whenever there is one: it is
 //     what bills. With a held row for the key, that row's lock (taken

@@ -37,15 +37,21 @@ import (
 //     customer has none, or the time is before its billing started or after
 //     it ends.
 //
-// Inside a current period an event is placed by the subscription's window,
-// the time its plan bills usage in the period (billing.WindowOf), not by the
-// period. A subscription's window starts where its billing interval does.
-// That is when its plan started, so usage from before then is
-// outside_subscription. A billing interval written before v0.15.0 starts at
-// 00:00 of the plan's first day instead.
+// Three spans place an event:
+//   - coverage (domain.Coverage): the time the subscription's plan bills,
+//     from the earliest start to the latest end of its billing_intervals
+//     rows (coverageOf, read by subscription.PostgresStore's Coverage, which
+//     OpenPeriod in api/adapters.go calls). It starts when the plan started.
+//     A billing interval written before v0.15.0 starts at 00:00 of the
+//     plan's first day instead.
+//   - the window (billing.WindowOf): the current period cut to the coverage,
+//     the time the plan bills usage in this period.
+//   - BilledFrom: the coverage's start, where the close began to bill the
+//     subscription. An empty coverage has none.
 //
-// Before the current period, an event from where the close began to bill the
-// subscription (the start of its billing interval) is after_close.
+// Inside a current period an event is placed by the window, not by the
+// period, so usage from before the plan started is outside_subscription.
+// Before the current period, an event at or after BilledFrom is after_close.
 //
 // Time at or after the current period's end is not checked (Later, no
 // billing_status): the prices at its own period's pin are not known while
@@ -59,10 +65,12 @@ import (
 // The rule is one function, classify, shared by ingest and the held-usage
 // release. Ingest reads the open period, with its plan's prices from its pin,
 // BEFORE it writes the event, and that order is what keeps after_close true.
-// Every writer of a period start (the cycle close, BillDueNow) commits in the
-// transaction that froze that window, after reading its usage. So when the
-// read shows the window frozen, it was frozen before this event existed, and
-// nothing counted it.
+// Every writer of a period start (the cycle close, BillDueNow) reads the
+// period's usage first, and only then moves the period start past it, in the
+// transaction that commits the close (billing's commitPeriodClose, whose
+// first statement is subscription.ClosePeriodTx). So when ingest's read
+// already shows the new period start, the close's usage read came before this
+// event was written, and nothing counted it.
 //
 // The read is not a lock. A subscription created or canceled between the read
 // and the write can make a flag wrong: a new one can bill the event. The
@@ -77,6 +85,16 @@ import (
 // needs the pin to have passed when the prices are read. A pin still ahead
 // can still get a price saved now, so no flag is drawn from its prices
 // (PriceSet.Ahead).
+//
+// The instants come from two clocks. The pin's are set by the server: a
+// subscription's started_at is the server's clock when the plan started, and a
+// period start is a calendar boundary the server works out. The clock the read
+// compares the pin with (PinsRead.ReadAt) and every price version's valid_from
+// are the database's: now() and clock_timestamp(). An event's time is its
+// sender's, or the request's instant when it has none. So a subscription whose
+// server-set start is ahead of the database's clock is Ahead until the
+// database catches up, and its events draw no no_price or not_on_plan flag
+// meanwhile.
 //
 // Two price writes can still make a no_price or not_on_plan flag wrong,
 // and both are stated here instead of closed. Closing them
