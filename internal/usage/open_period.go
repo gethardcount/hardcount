@@ -41,8 +41,9 @@ import (
 //   - coverage (domain.Coverage): the time the subscription's plan bills,
 //     from the earliest start to the latest end of its billing_intervals
 //     rows (coverageOf, read by subscription.PostgresStore's Coverage, which
-//     OpenPeriod in api/adapters.go calls). It starts when the plan started. A billing interval written before v0.15.0 starts at
-//     00:00 of the plan's first day instead.
+//     OpenPeriod in api/adapters.go calls). It starts when the plan started.
+//     A billing interval written before v0.15.0 starts at 00:00 of the
+//     plan's first day instead.
 //   - the window (billing.WindowOf): the current period cut to the coverage,
 //     the time the plan bills usage in this period.
 //   - BilledFrom: the coverage's start, where the close began to bill the
