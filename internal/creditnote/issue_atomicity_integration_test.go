@@ -243,21 +243,6 @@ func TestIssue_MarksTheTaxReversalOwed_InTheIssueStatement(t *testing.T) {
 			t.Fatal("a note of zero credits no tax, so it owes no reversal")
 		}
 	})
-
-	t.Run("a draft that is voided, not issued: not marked", func(t *testing.T) {
-		inv := f.invoice("INV-MARK-6", "stripe_tax", 1000, "tx_upstream_6")
-		cn := creditnote.CreateForTest(f.ctx, t, f.notes, f.tenantID, domain.CreditNote{
-			InvoiceID: inv.ID, CustomerID: f.custID, CreditNoteNumber: "CN-MARK-6",
-			Status: domain.CreditNoteDraft, Reason: "fraudulent",
-			SubtotalCents: 5500, TotalCents: 5500, Currency: "USD", RefundStatus: domain.RefundNone,
-		})
-		if won, err := creditnote.TransitionForTest(f.ctx, f.notes, f.tenantID, cn.ID, domain.CreditNoteDraft, domain.CreditNoteVoided); err != nil || !won {
-			t.Fatalf("void the draft: won=%v err=%v", won, err)
-		}
-		if f.note(cn.ID).TaxReversalPending {
-			t.Fatal("only issuing marks a note: a voided draft credited nothing")
-		}
-	})
 }
 
 // The recovery through a service issue path, on real Postgres. Recording a

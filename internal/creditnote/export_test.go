@@ -32,8 +32,7 @@ func CreateForTest(ctx context.Context, t testing.TB, s *PostgresStore, tenantID
 }
 
 // TransitionForTest moves a note from `from` to `to` on a transaction of its
-// own (TransitionStatusTx), as an issue or a void does, and reports whether
-// it won.
+// own (TransitionStatusTx), as an issue does, and reports whether it won.
 func TransitionForTest(ctx context.Context, s *PostgresStore, tenantID, id string, from, to domain.CreditNoteStatus) (bool, error) {
 	tx, err := s.BeginTx(ctx, tenantID)
 	if err != nil {

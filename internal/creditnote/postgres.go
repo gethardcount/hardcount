@@ -576,12 +576,9 @@ func (s *PostgresStore) BeginTx(ctx context.Context, tenantID string) (*sql.Tx, 
 // caller gets won=true.
 func (s *PostgresStore) TransitionStatusTx(ctx context.Context, tx *sql.Tx, tenantID, id string, from, to domain.CreditNoteStatus, reverseTax bool) (bool, error) {
 	now := clock.Now(ctx)
-	var issuedAt, voidedAt *time.Time
+	var issuedAt *time.Time
 	if to == domain.CreditNoteIssued {
 		issuedAt = &now
-	}
-	if to == domain.CreditNoteVoided {
-		voidedAt = &now
 	}
 
 	// Issuing records that a tax reversal is owed, in this statement:
@@ -604,10 +601,9 @@ func (s *PostgresStore) TransitionStatusTx(ctx context.Context, tx *sql.Tx, tena
 	// is false: a lost dispute's note reverses no tax (TakeBackForLostDisputeTx).
 	var customerID string
 	err := tx.QueryRowContext(ctx, `
-		UPDATE credit_notes SET status=$1, issued_at=COALESCE($2, issued_at),
-			voided_at=COALESCE($3, voided_at), updated_at=$4,
-			tax_reversal_pending = CASE WHEN $7 THEN (
-				$8 AND total_cents > 0 AND EXISTS (
+		UPDATE credit_notes SET status=$1, issued_at=COALESCE($2, issued_at), updated_at=$3,
+			tax_reversal_pending = CASE WHEN $6 THEN (
+				$7 AND total_cents > 0 AND EXISTS (
 					SELECT 1 FROM invoices i
 					WHERE i.id = credit_notes.invoice_id
 					  AND i.tenant_id = credit_notes.tenant_id
@@ -615,9 +611,9 @@ func (s *PostgresStore) TransitionStatusTx(ctx context.Context, tx *sql.Tx, tena
 					  AND (COALESCE(i.tax_calculation_id, '') <> ''
 					       OR COALESCE(i.tax_transaction_id, '') <> '')))
 				ELSE tax_reversal_pending END
-		WHERE id=$5 AND status=$6
+		WHERE id=$4 AND status=$5
 		RETURNING customer_id`,
-		to, postgres.NullableTime(issuedAt), postgres.NullableTime(voidedAt), now, id, from,
+		to, postgres.NullableTime(issuedAt), now, id, from,
 		to == domain.CreditNoteIssued, reverseTax).Scan(&customerID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
