@@ -100,7 +100,11 @@ var errRefundInvoiceNotPaidYet = errors.New("refund of a payment on an invoice n
 //     still in flight. decideAndRecord: the refund is new and settled, or
 //     its awaiting row gets a newer snapshot saying it succeeded, failed or
 //     was canceled (decideNow); the 24-hour rule is measured from
-//     Hardcount's first sighting.
+//     Hardcount's first sighting;
+//   - the transaction commits. A note decideAndRecord issued then gets its
+//     legs after the commit (runPostIssueExternalLegs): the refund leg skips,
+//     since the note holds the refund id, and the tax reversal runs,
+//     recovered by its sweep if it fails.
 //
 // The usage not invoiced yet, which a note on a top-up needs, is read before
 // the transaction. The invoice itself is never written. Nothing here writes
@@ -160,17 +164,38 @@ func (s *Service) RecordStripeRefund(ctx context.Context, tenantID string, snap 
 	}
 	decideNow := !noteHolds && rowFound && row.Outcome == domain.StripeRefundAwaiting &&
 		!snap.Status.InFlight() && row.SupersededBy(snap)
-	if (noteHolds || rowFound) && !decideNow {
-		return s.alreadyRecorded(ctx, tx, snap, row, rowFound, held, noteHolds)
-	}
 
-	// awaiting is the awaiting row this snapshot decides, nil on a first
-	// sighting; the 24-hour rule is measured from its first event.
-	var awaiting *domain.InvoiceStripeRefund
-	firstSeen := snap.EventAt
-	if decideNow {
-		awaiting, firstSeen = &row, row.FirstEventAt
+	var res domain.StripeRefundRecordResult
+	var issued domain.CreditNote
+	switch {
+	case (noteHolds || rowFound) && !decideNow:
+		res, err = s.alreadyRecorded(ctx, tx, snap, row, rowFound, held, noteHolds)
+	case !decideNow && snap.Status.InFlight():
+		res, err = s.firstSeenInFlight(ctx, tx, tenantID, stripeRefundRow(invoiceID, snap, snap.EventAt))
+	case decideNow:
+		// The 24-hour rule is measured from the awaiting row's first event.
+		res, issued, err = s.decideAndRecord(ctx, tx, tenantID, inv, snap, stripeRefundRow(invoiceID, snap, row.FirstEventAt), &row, unbilled, unbilledErr)
+	default:
+		res, issued, err = s.decideAndRecord(ctx, tx, tenantID, inv, snap, stripeRefundRow(invoiceID, snap, snap.EventAt), nil, unbilled, unbilledErr)
 	}
+	if err != nil {
+		return domain.StripeRefundRecordResult{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.StripeRefundRecordResult{}, err
+	}
+	if issued.ID != "" {
+		if _, err := s.runPostIssueExternalLegs(ctx, tenantID, issued.ID, issued, inv); err != nil {
+			slog.WarnContext(ctx, "refund made in Stripe recorded as a credit note; reading it back after its tax reversal failed",
+				"credit_note_id", issued.ID, "stripe_refund_id", snap.StripeRefundID, "error", err)
+		}
+	}
+	return res, nil
+}
+
+// stripeRefundRow is the row a refund's snapshot writes, first seen at
+// firstSeen. A snapshot with no creation time takes its event's.
+func stripeRefundRow(invoiceID string, snap domain.StripeRefundSnapshot, firstSeen time.Time) domain.InvoiceStripeRefund {
 	rec := domain.InvoiceStripeRefund{
 		InvoiceID:             invoiceID,
 		StripeRefundID:        snap.StripeRefundID,
@@ -189,11 +214,7 @@ func (s *Service) RecordStripeRefund(ctx context.Context, tenantID string, snap 
 	if rec.RefundCreatedAt.IsZero() {
 		rec.RefundCreatedAt = snap.EventAt
 	}
-
-	if awaiting == nil && snap.Status.InFlight() {
-		return s.firstSeenInFlight(ctx, tx, tenantID, rec)
-	}
-	return s.decideAndRecord(ctx, tx, tenantID, inv, snap, rec, awaiting, unbilled, unbilledErr)
+	return rec
 }
 
 // alreadyRecorded applies a snapshot of a refund a credit note holds, or whose
@@ -221,9 +242,6 @@ func (s *Service) alreadyRecorded(ctx context.Context, tx *sql.Tx, snap domain.S
 		}
 		res.Applied = res.Applied || flipped
 	}
-	if err := tx.Commit(); err != nil {
-		return domain.StripeRefundRecordResult{}, err
-	}
 	return res, nil
 }
 
@@ -235,9 +253,6 @@ func (s *Service) firstSeenInFlight(ctx context.Context, tx *sql.Tx, tenantID st
 	if err != nil {
 		return domain.StripeRefundRecordResult{}, err
 	}
-	if err := tx.Commit(); err != nil {
-		return domain.StripeRefundRecordResult{}, err
-	}
 	return domain.StripeRefundRecordResult{Refund: &rec, Applied: true}, nil
 }
 
@@ -246,24 +261,24 @@ func (s *Service) firstSeenInFlight(ctx context.Context, tx *sql.Tx, tenantID st
 // and the audit row. A credit_note outcome first inserts and issues the note,
 // no draft ever visible, with its refund already done; on a top-up it also
 // takes back the unused credit the refund paid for
-// (recordRefundCreditNoteTx). After the commit the note's external legs run:
-// the refund leg skips, since the note holds the refund id, and the tax
-// reversal runs, recovered by its sweep if it fails.
-func (s *Service) decideAndRecord(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, snap domain.StripeRefundSnapshot, rec domain.InvoiceStripeRefund, awaiting *domain.InvoiceStripeRefund, unbilled int64, unbilledErr error) (domain.StripeRefundRecordResult, error) {
+// (recordRefundCreditNoteTx), and returns the note, which is empty for any
+// other outcome. awaiting is the awaiting row this snapshot decides, nil on a
+// first sighting.
+func (s *Service) decideAndRecord(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, snap domain.StripeRefundSnapshot, rec domain.InvoiceStripeRefund, awaiting *domain.InvoiceStripeRefund, unbilled int64, unbilledErr error) (domain.StripeRefundRecordResult, domain.CreditNote, error) {
 	existing, err := s.refunds.ListByInvoiceTx(ctx, tx, inv.ID)
 	if err != nil {
-		return domain.StripeRefundRecordResult{}, err
+		return domain.StripeRefundRecordResult{}, domain.CreditNote{}, err
 	}
 	card, err := s.cardRoomTx(ctx, tx, inv, snap.StripeRefundID)
 	if err != nil {
-		return domain.StripeRefundRecordResult{}, err
+		return domain.StripeRefundRecordResult{}, domain.CreditNote{}, err
 	}
 	d, err := decideStripeRefund(inv, snap, rec.FirstEventAt, existing, card, unbilledErr != nil)
 	if err != nil {
-		return domain.StripeRefundRecordResult{}, err
+		return domain.StripeRefundRecordResult{}, domain.CreditNote{}, err
 	}
 	if d.retry {
-		return domain.StripeRefundRecordResult{}, fmt.Errorf("refund %s on invoice %s (%s, payment %s): %w",
+		return domain.StripeRefundRecordResult{}, domain.CreditNote{}, fmt.Errorf("refund %s on invoice %s (%s, payment %s): %w",
 			snap.StripeRefundID, inv.ID, inv.Status, inv.PaymentStatus, errRefundInvoiceNotPaidYet)
 	}
 	if d.reviewReason == domain.StripeRefundReviewCreditNoteNotWritten {
@@ -277,7 +292,7 @@ func (s *Service) decideAndRecord(ctx context.Context, tx *sql.Tx, tenantID stri
 	var cn domain.CreditNote
 	if d.outcome == domain.StripeRefundRecordedAsCreditNote {
 		if cn, err = s.recordRefundCreditNoteTx(ctx, tx, tenantID, inv, snap, card, unbilled); err != nil {
-			return domain.StripeRefundRecordResult{}, err
+			return domain.StripeRefundRecordResult{}, domain.CreditNote{}, err
 		}
 		rec.CreditNoteID = cn.ID
 	}
@@ -287,13 +302,13 @@ func (s *Service) decideAndRecord(ctx context.Context, tx *sql.Tx, tenantID stri
 		rec, err = s.refunds.DecideStripeRefundTx(ctx, tx, awaiting.ID, snap, rec.Outcome, rec.ReviewReason, rec.CreditNoteID)
 	}
 	if err != nil {
-		return domain.StripeRefundRecordResult{}, err
+		return domain.StripeRefundRecordResult{}, domain.CreditNote{}, err
 	}
 	// The event carries the invoice as locked: the refund leaves it as it was
 	// (ADR-131). It is sent once per refund, when its outcome is decided.
 	if _, err := s.outbox.Enqueue(ctx, tx, tenantID, domain.EventPaymentRefundedInStripe,
 		domain.InvoiceWebhookData(inv, map[string]any{"refund": rec})); err != nil {
-		return domain.StripeRefundRecordResult{}, fmt.Errorf("enqueue %s: %w", domain.EventPaymentRefundedInStripe, err)
+		return domain.StripeRefundRecordResult{}, domain.CreditNote{}, fmt.Errorf("enqueue %s: %w", domain.EventPaymentRefundedInStripe, err)
 	}
 	if s.audit != nil {
 		if err := s.audit.LogInTx(ctx, tx, audit.Entry{
@@ -314,23 +329,10 @@ func (s *Service) decideAndRecord(ctx context.Context, tx *sql.Tx, tenantID stri
 				"customer_id":              inv.CustomerID,
 			}),
 		}); err != nil {
-			return domain.StripeRefundRecordResult{}, fmt.Errorf("audit emission: %w", err)
+			return domain.StripeRefundRecordResult{}, domain.CreditNote{}, fmt.Errorf("audit emission: %w", err)
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return domain.StripeRefundRecordResult{}, err
-	}
-
-	res := domain.StripeRefundRecordResult{Refund: &rec, CreditNoteID: cn.ID, Recorded: true, Applied: true}
-	if cn.ID != "" {
-		// The note holds the refund id, so the refund leg makes no Stripe
-		// call; the tax reversal runs, and its sweep recovers a failure.
-		if _, err := s.runPostIssueExternalLegs(ctx, tenantID, cn.ID, cn, inv); err != nil {
-			slog.WarnContext(ctx, "refund made in Stripe recorded as a credit note; reading it back after its tax reversal failed",
-				"credit_note_id", cn.ID, "stripe_refund_id", rec.StripeRefundID, "error", err)
-		}
-	}
-	return res, nil
+	return domain.StripeRefundRecordResult{Refund: &rec, CreditNoteID: cn.ID, Recorded: true, Applied: true}, cn, nil
 }
 
 // stripeRefundDecision is what decideStripeRefund picked for a refund whose
