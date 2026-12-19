@@ -10,6 +10,29 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
+// TestRequestKey: the key each refund status calls for, as the issue leg and
+// Retry refund send it.
+func TestRequestKey(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		status domain.RefundStatus
+		want   string
+	}{
+		{domain.RefundNone, "hardcount_cn_cn1"},
+		{domain.RefundUnknown, "stored_key"},
+		{domain.RefundFailed, "hardcount_cn_cn1_r3"},
+		{domain.RefundPending, "hardcount_cn_cn1_r3"},
+	} {
+		cn := domain.CreditNote{ID: "cn1", RefundStatus: tc.status, RefundAttemptSeq: 3}
+		if tc.status == domain.RefundUnknown {
+			cn.RefundUnknownKey = "stored_key"
+		}
+		if got := requestKey(cn); got != tc.want {
+			t.Errorf("%s: key %q, want %q", tc.status, got, tc.want)
+		}
+	}
+}
+
 // TestRetryRefund_PressAfterARefusalSendsANewKey: a refusal Stripe ran is an
 // answer, which moves the note's attempt counter, so the next Retry refund
 // sends a new key. Stripe would answer the old key with the refusal it saved,
@@ -25,7 +48,7 @@ func TestRetryRefund_PressAfterARefusalSendsANewKey(t *testing.T) {
 			t.Fatal("RetryRefund returned no error for a refusal")
 		}
 	}
-	want := []string{issueRefundKey(cn.ID), "hardcount_cn_" + cn.ID + "_r1", "hardcount_cn_" + cn.ID + "_r2"}
+	want := []string{"hardcount_cn_" + cn.ID, "hardcount_cn_" + cn.ID + "_r1", "hardcount_cn_" + cn.ID + "_r2"}
 	if len(refunder.calls) != len(want) {
 		t.Fatalf("%d requests, want %d", len(refunder.calls), len(want))
 	}

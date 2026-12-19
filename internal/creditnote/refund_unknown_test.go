@@ -319,8 +319,8 @@ func TestRetryRefund_StripeDidNotRunStaysUnknown(t *testing.T) {
 	svc2, store2, _, refunder2 := setupRefundSvc(t)
 	refunder2.failWith = errRefundNotRun
 	cn2 := issueFullRefund(t, svc2)
-	if got := store2.notes[cn2.ID]; got.RefundStatus != refundUnknown || got.RefundUnknownKey != issueRefundKey(cn2.ID) {
-		t.Fatalf("after a first request Stripe did not run: (%q, key %q), want unknown with %q", got.RefundStatus, got.RefundUnknownKey, issueRefundKey(cn2.ID))
+	if got := store2.notes[cn2.ID]; got.RefundStatus != refundUnknown || got.RefundUnknownKey != "hardcount_cn_"+cn2.ID {
+		t.Fatalf("after a first request Stripe did not run: (%q, key %q), want unknown with %q", got.RefundStatus, got.RefundUnknownKey, "hardcount_cn_"+cn2.ID)
 	}
 
 	svc3, store3, _, refunder3 := setupRefundSvc(t)
