@@ -1422,11 +1422,11 @@ func TestClassifyDisputeLost_OnATopup(t *testing.T) {
 		{"in another currency", lost(9000, "EUR", ""), nil, nil, domain.AttentionSeverityWarning,
 			[]string{"no credit", "EUR"}, []string{"commit relief", "out_of_band_amount_cents", "the bank returned it"}, nil, 0},
 		{"not recorded yet", lost(9000, "USD", ""), nil, room(9000), domain.AttentionSeverityCritical,
-			[]string{domain.FormatMoneyMinor(9000, "USD"), "not recorded"},
+			[]string{domain.FormatMoneyMinor(9000, "USD"), "not recorded", "\nNo credit note has taken back credit for this loss yet."},
 			[]string{"Hardcount could not work out the customer's unused credit when the loss arrived. Record the loss to write its credit note and take back the unused credit."},
 			[]string{"twice", "POST", "/v1/"}, 0},
 		{"not recorded yet, after a refund", lost(9000, "USD", ""), nil, room(4000), domain.AttentionSeverityCritical,
-			[]string{"not recorded", twice(5000)}, nil, nil, 0},
+			[]string{"not recorded", "\nNo credit note has taken back credit for this loss yet.", twice(5000)}, nil, nil, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			inv := inv
@@ -1611,7 +1611,7 @@ func TestClassifyRefundedInStripe(t *testing.T) {
 		}
 		if reason == domain.StripeRefundReviewCreditNoteNotWritten {
 			// The notice's action records it; no API route in the words.
-			if want := "Stripe refund re_1 on payment pi_1. Record it as a credit note to take back the credit this refund paid for. The customer can spend it until then."; att.Detail != want {
+			if want := "Stripe refund re_1 on payment pi_1. Record it as a credit note to take back the credit this refund paid for."; att.Detail != want {
 				t.Errorf("%s: detail %q, want %q", reason, att.Detail, want)
 			}
 		} else if !strings.Contains(att.Detail, "re_1") || !strings.Contains(att.Detail, "/v1/invoices/inv_1/stripe-refunds/re_1/dismiss") {
@@ -1630,6 +1630,22 @@ func TestClassifyRefundedInStripe(t *testing.T) {
 		}
 		if att.Since == nil || !att.Since.Equal(r.RefundCreatedAt) {
 			t.Errorf("%s: since %v, want the refund's creation", reason, att.Since)
+		}
+		// On a paid top-up every reason is Critical and says why, in words
+		// still true once the credit is spent. A refund seen late may be
+		// recorded another way already, so its sentence is conditional.
+		urgent := "No credit note has taken back the credit this refund paid for."
+		if reason == domain.StripeRefundReviewSeenLate {
+			urgent = "If no credit note records it, none has taken back the credit this refund paid for."
+		}
+		if strings.Contains(att.Message, "taken back the credit") {
+			t.Errorf("%s: message %q on an invoice that is not a top-up speaks of its credit", reason, att.Message)
+		}
+		topup := inv
+		topup.BillingReason = domain.BillingReasonTopup
+		if att := classifyInvoiceAttention(topup, attentionContext{StripeRefundReview: &r}); att == nil ||
+			att.Severity != domain.AttentionSeverityCritical || !strings.HasSuffix(att.Message, ". "+urgent) {
+			t.Errorf("%s on a paid top-up: %+v, want Critical, the message ending %q", reason, att, urgent)
 		}
 	}
 	// A lost dispute is Critical and wins.

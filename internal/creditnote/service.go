@@ -1759,7 +1759,7 @@ func (s *Service) retryableRefund(ctx context.Context, tenantID, id string) (*re
 			"cannot retry refund with status %q (refund leg did not run on this CN)", cn.RefundStatus))
 	}
 	if cn.RefundAmountCents <= 0 {
-		return nil, errs.InvalidState("credit-only credit note has no refund leg to retry")
+		return nil, errs.InvalidState("this credit note has no card refund to retry")
 	}
 	if err := s.refunder.StripeConnected(ctx); err != nil {
 		return nil, err

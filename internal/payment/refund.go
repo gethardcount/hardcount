@@ -51,7 +51,7 @@ func (e *RefundError) RequestNotRun() bool { return e.NotRun }
 // curated sentence, never Stripe's raw text.
 func (e *RefundError) OperatorSafeMessage() string {
 	if e.Unknown {
-		return "Stripe didn't confirm whether the refund went through. Don't refund this payment in Stripe. Retry the refund later: Hardcount looks for the refund in Stripe first, then resends the same request."
+		return "Stripe didn't confirm whether the refund went through. Don't refund this payment in Stripe. Retry the refund later: Hardcount looks for the refund in Stripe first, then resends the same request. After an error on Stripe's side, Stripe gives that request the same answer for at least 24 hours."
 	}
 	return "Stripe didn't make the refund, so the customer was not refunded. Check the payment in Stripe and retry the refund; if the card can't take it and no dispute is open, pay the customer back another way and mark the refund as returned another way."
 }

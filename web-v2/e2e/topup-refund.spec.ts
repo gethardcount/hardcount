@@ -131,7 +131,7 @@ test('a lost dispute whose credit note is not written: Record the loss asks firs
       severity: 'critical',
       reason: 'dispute_lost',
       code: 'payment.dispute_lost',
-      message: "The customer's bank took back $90.00 after a lost dispute, and Hardcount has not recorded it yet.\nThe customer can still spend the credit it paid for.",
+      message: "The customer's bank took back $90.00 after a lost dispute, and Hardcount has not recorded it yet.\nNo credit note has taken back credit for this loss yet.",
       actions: [{ code: 'record_dispute_loss', target_id: disputeId }],
     }
     await route.fulfill({ response: answer, json: body })
