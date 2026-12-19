@@ -25,6 +25,7 @@ original text.
 
 ### Fixed
 
+- **A refund made in Stripe counts the other refunds made in Stripe that no credit note holds, dismissed or still in flight.** Before, a later note could return more than the invoice. Such a refund is now flagged `exceeds_creditable`, and the linked create refuses the note, naming those refunds. ([#2169](https://github.com/gethardcount/hardcount/pull/2169))
 - **The gate no longer takes credit expiries dated at one instant for a change to the customer.** When more than one expiry shared the date at the edge of the newest 20 ledger entries, two reads could list different entries. The gate then read again, and could answer from an older figure or with 503 `gate_unavailable`.
 - **A dispute or a refund made in Stripe on an extra payment is recorded when the invoice had more than one extra payment.** Only the latest extra payment on an invoice could be found: a dispute on an earlier one was acknowledged as not Hardcount's, and a refund of it was retried for three days and then dropped.
 - **A usage invoice is emailed to the customer once, not twice.** When credit did not cover a usage invoice, the collect right after the billing run and the collection sweep could both email it, because each sent the email after releasing the invoice. Now the email is sent while the collect still holds the invoice: a second collect at that moment leaves the invoice alone, and the next one finds the email sent. ([#2158](https://github.com/gethardcount/hardcount/pull/2158))

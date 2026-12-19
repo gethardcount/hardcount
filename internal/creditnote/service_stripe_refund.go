@@ -349,7 +349,8 @@ type stripeRefundDecision struct {
 //  6. no credit note on the invoice has a card refund that failed (the
 //     refund may replace it, and only the operator can say);
 //  7. it fits both caps: what can still go back to the card (cardRoom), and
-//     what the invoice has left to credit.
+//     what the invoice's documents leave (documentsRoom), which counts the
+//     other refunds made in Stripe that no note holds, in flight ones too.
 //
 // A top-up is no exception: its note also takes back the credit the refund
 // paid for (recordRefundCreditNoteTx). A refund of the invoice's own payment
@@ -389,14 +390,14 @@ func decideStripeRefund(inv domain.Invoice, snap domain.StripeRefundSnapshot, fi
 	case failedNote:
 		return review(domain.StripeRefundReviewCreditNoteRefundFailed)
 	}
-	credited, _, err := noteSums(inv.ID, existing)
+	room, err := documentsRoom(inv, existing, card)
 	if err != nil {
 		return stripeRefundDecision{}, err
 	}
 	if snap.AmountCents > card.refundable {
 		return review(domain.StripeRefundReviewExceedsCardRefundable)
 	}
-	if snap.AmountCents > inv.TotalAmountCents-credited { // never credited+amount: that sum can wrap
+	if snap.AmountCents > room {
 		return review(domain.StripeRefundReviewExceedsCreditable)
 	}
 	return stripeRefundDecision{outcome: domain.StripeRefundRecordedAsCreditNote}, nil

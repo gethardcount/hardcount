@@ -870,6 +870,61 @@ func TestTopupOutsideNote_DocumentsRoomCountsRefundsNoNoteHolds(t *testing.T) {
 	}
 }
 
+// TestStripeRefund_FitsWhatTheDocumentsLeave: a note that records a refund
+// made in Stripe fits what the payment's documents leave: the invoice's
+// total, less its notes, less the other refunds made in Stripe that no note
+// holds, dismissed or still in flight. In each row the note fits the card and
+// the notes alone. The linked create refuses it, naming those refunds; a
+// refund Hardcount records itself is flagged exceeds_creditable.
+func TestStripeRefund_FitsWhatTheDocumentsLeave(t *testing.T) {
+	dismiss := func(r *outsideRig, t *testing.T, invoiceID string, row domain.InvoiceStripeRefund) {
+		t.Helper()
+		if _, err := r.svc.DismissStripeRefund(r.ctx, r.h.tenantID, invoiceID, row.StripeRefundID, "handled by hand"); err != nil {
+			t.Fatalf("dismiss: %v", err)
+		}
+	}
+	t.Run("the linked create, after a refund dismissed", func(t *testing.T) {
+		// 100.00 paid by card, then 60.00 refunded in Stripe and dismissed.
+		// The note links a 30.00 refund Hardcount has not heard of yet and
+		// returns 50.00 another way: 80.00, where the documents leave 40.00.
+		r := newOutsideRig(t, "Room Linked")
+		id := r.h.seedPayable(t, r.ctx, r.h.custID, 10000, 900)
+		const pi = "pi_room_linked"
+		payByCard(t, r.h, r.ctx, id, pi)
+		dismiss(r, t, id, r.lateRefund(t, id, pi, 6000))
+		r.svc.SetRefundReader(fixedRefund{domain.StripeRefundFacts{ID: "re_room_unheard", PaymentIntentID: pi, AmountCents: 3000, Currency: "usd", Status: domain.StripeRefundSucceeded}})
+		_, err := r.svc.Create(r.ctx, r.h.tenantID, creditnote.CreateInput{
+			InvoiceID: id, Reason: "Refunded in Stripe", RefundAmountCents: 3000, OutOfBandAmountCents: 5000, StripeRefundID: "re_room_unheard",
+			Lines: []creditnote.CreditLineInput{{Description: "Refund made in Stripe, the rest by bank transfer", Quantity: 1, UnitAmountCents: 8000}},
+		})
+		if err == nil || !strings.Contains(err.Error(), "($40.00)") || !strings.Contains(err.Error(), "$60.00 by refunds made in Stripe that no credit note holds") {
+			t.Errorf("linked create: %v; want refused, with 40.00 left and the 60.00 no note holds", err)
+		}
+	})
+	for _, earlier := range []string{"dismissed", "still in flight"} {
+		t.Run("a refund Hardcount records, after one "+earlier, func(t *testing.T) {
+			// A top-up of 100.00 paid by card, a note of 50.00 returned another
+			// way, then 40.00 refunded in Stripe. A refund of 45.00 follows,
+			// where the documents leave 10.00.
+			r := newOutsideRig(t, "Room Recorded "+earlier)
+			inv, pi := r.topup(t, 10000, 10000, 0)
+			oob := int64(5000)
+			if _, err := r.relief(creditnote.CommitReliefInput{InvoiceID: inv.ID, RetireCents: 5000, OutOfBandAmountCents: &oob}); err != nil {
+				t.Fatalf("relief: %v", err)
+			}
+			if earlier == "dismissed" {
+				dismiss(r, t, inv.ID, r.lateRefund(t, inv.ID, pi, 4000))
+			} else {
+				r.refund(t, inv.ID, pi, 4000, domain.StripeRefundPending)
+			}
+			row := r.refund(t, inv.ID, pi, 4500, domain.StripeRefundSucceeded)
+			if row.Outcome != domain.StripeRefundNeedsReview || row.ReviewReason != domain.StripeRefundReviewExceedsCreditable {
+				t.Errorf("refund: %s (%s), want needs_review (exceeds_creditable)", row.Outcome, row.ReviewReason)
+			}
+		})
+	}
+}
+
 // TestCommitRelief_WaitsForAnUnrecordedLoss: while a lost dispute on the
 // payment has no credit note and record-loss can still write it, relief is
 // refused and names record-loss: relief paid out of band would record a
