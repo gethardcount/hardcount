@@ -1682,7 +1682,7 @@ func (s *Stripe) handleRefundUpdated(ctx context.Context, tenantID string, event
 			stripeObjectID(rf.Charge), pi, rf.Reason, rf.FailureReason, young)
 	}
 
-	status := mapStripeRefundStatus(rf.Status)
+	status := domain.StripeRefundStatus(rf.Status).CreditNoteRefundStatus()
 	err := s.refundUpdater.ApplyRefundWebhook(ctx, tenantID, rf.ID, status, rf.FailureReason)
 	if recordAbsent(err) {
 		// No credit note carries this refund id. For Hardcount's own refund

@@ -35,9 +35,12 @@ func (s StripeRefundStatus) MovedNoMoney() bool {
 }
 
 // CreditNoteRefundStatus is the credit note's refund_status for a refund in
-// this Stripe status, the mapping ADR-063 set. Canceled counts as failed,
-// because the money went back to the Stripe balance. requires_action counts
-// as pending.
+// this Stripe status, the mapping ADR-063 set, for every read of a refund's
+// status from Stripe. Canceled counts as failed, because the money went back
+// to the Stripe balance. requires_action counts as pending, and so does a
+// status Stripe adds later, until a webhook brings one Hardcount knows.
+// Succeeded means Stripe sent the refund to the card network; it reaches the
+// customer's statement days later, with no event of its own.
 func (s StripeRefundStatus) CreditNoteRefundStatus() RefundStatus {
 	switch s {
 	case StripeRefundSucceeded:

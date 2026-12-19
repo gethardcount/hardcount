@@ -251,6 +251,13 @@ func (i Invoice) IsPaidTopup() bool {
 	return i.BillingReason == BillingReasonTopup && i.Status == InvoicePaid
 }
 
+// PaidAndSucceeded reports whether the invoice is paid and its payment status
+// is succeeded: the paid test of the paths that record money given back
+// (relief, a refund made in Stripe and its linked create).
+func (i Invoice) PaidAndSucceeded() bool {
+	return i.Status == InvoicePaid && i.PaymentStatus == PaymentSucceeded
+}
+
 // CardRefundableCents is what the card that paid the invoice has left, in
 // arithmetic: what it settled, less committedCents, what has gone or may
 // still go back to it (CardRefundsSQL). It is zero when no card backs the
