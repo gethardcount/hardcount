@@ -246,7 +246,7 @@ func (m *memStore) transition(ctx context.Context, tenantID, id string, from, to
 
 // UpdateRefundStatusAudited mirrors the REAL store's attempt-scoped write
 // rules — identity and counter CAS, the answer's counter move, same-value
-// no-op, same-identity regression guard with the ProviderRead bypass — not
+// no-op, same-identity moves by the writer's row of domain.RefundMove — not
 // just its happy path. The fake-fidelity rule:
 // a service test passing against a laxer fake would assert nothing about the
 // paths that matter (retry_guard_integration_test.go pins the real SQL).
@@ -276,7 +276,7 @@ func (m *memStore) UpdateRefundStatusAudited(ctx context.Context, tenantID, id s
 			newID = w.StripeRefundID
 		}
 		sameIdentity := newID == cn.StripeRefundID
-		if sameIdentity && ((w.Status == prior && !w.Answer) || (!w.ProviderRead && refundStatusRegression(prior, w.Status))) {
+		if sameIdentity && ((w.Status == prior && !w.Answer) || (w.Status != prior && !domain.RefundMove(prior, w.Status, w.By))) {
 			skip = true
 		}
 	}

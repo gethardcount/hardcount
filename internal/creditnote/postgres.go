@@ -735,12 +735,13 @@ type RefundStatusWrite struct {
 	// snapshot held ("" for none). If the row has moved to a different
 	// identity since, the write is skipped (emit still fires, changed=false).
 	ExpectedPriorRefundID string
-	// ProviderRead marks a status obtained from a FRESH provider read
-	// (GetRefund / list), which — unlike a webhook delivery — cannot be a
-	// stale redelivery. It may therefore correct a same-identity `failed`
-	// upward to `succeeded` (a locally-misstamped failure); webhook writes
-	// never can.
-	ProviderRead bool
+	// By is who writes: the issue leg (domain.MoveByIssue, the zero value)
+	// or Retry refund (domain.MoveByRetry). For a write that keeps the refund
+	// id, domain.RefundMove says which status moves it may make: Retry
+	// refund records Stripe's own answer, which is never a stale
+	// redelivery, so it may correct a failed refund to succeeded; the issue
+	// leg may not.
+	By domain.RefundMover
 	// ExpectedSeq is the refund_attempt_seq the writer's row snapshot held.
 	// If the row's counter has moved since, the write is skipped, as when
 	// ExpectedPriorRefundID differs: a newer answer was recorded.
@@ -834,12 +835,10 @@ func (s *PostgresStore) UpdateRefundStatusAudited(ctx context.Context, tenantID,
 	//    to surface. (The first cut of this guard did the opposite, on a
 	//    misreading of the window's semantics.)
 	//
-	// 3. Same-identity REGRESSIONS (failed → anything, succeeded →
-	//    pending) are refused — unless the value comes from a FRESH
-	//    provider read (w.ProviderRead). A read can never be a stale
-	//    redelivery, so it may correct a locally-misstamped `failed`
-	//    upward; the webhook writer keeps failed absorbing because it
-	//    cannot make that distinction.
+	// 3. A same-identity move the writer may not make is refused
+	//    (domain.RefundMove with w.By): the issue leg never moves a failed
+	//    refund, and moves a succeeded one only to failed; Retry refund may
+	//    make any move, since it records Stripe's own answer.
 	//
 	// 4. An identity CHANGE that passed the CAS may write any status: a
 	//    fresh attempt legitimately restarts the lifecycle.
@@ -873,7 +872,7 @@ func (s *PostgresStore) UpdateRefundStatusAudited(ctx context.Context, tenantID,
 		}
 		return tx.Commit()
 	}
-	if sameIdentity && !w.ProviderRead && refundStatusRegression(cur.RefundStatus, w.Status) {
+	if sameIdentity && w.Status != cur.RefundStatus && !domain.RefundMove(cur.RefundStatus, w.Status, w.By) {
 		slog.WarnContext(ctx, "refused same-refund status regression",
 			"credit_note_id", id, "stripe_refund_id", cur.StripeRefundID,
 			"current", string(cur.RefundStatus), "attempted", string(w.Status))
@@ -978,26 +977,6 @@ func (w RefundStatusWrite) validate() error {
 	return nil
 }
 
-// refundStatusRegression reports whether writing next over prior — for the
-// SAME provider refund — would rewind provider truth. Mirrors the webhook
-// guard's precedence (failed absorbing > succeeded > pending) minus the
-// same-value case, which is a benign re-confirmation, not a regression.
-// unknown is not about any stored refund, so a move out of it is never a
-// regression; a move into it from failed or succeeded is, and only RetryRefund
-// makes one, as a fresh provider answer (ProviderRead).
-func refundStatusRegression(prior, next domain.RefundStatus) bool {
-	if prior == next {
-		return false
-	}
-	if prior == domain.RefundFailed {
-		return true // failed is absorbing for one refund id
-	}
-	if prior == domain.RefundSucceeded && next != domain.RefundFailed {
-		return true // succeeded yields only to failed (bank reject)
-	}
-	return false
-}
-
 func (s *PostgresStore) ApplyRefundWebhookStatus(ctx context.Context, tenantID, stripeRefundID string, status domain.RefundStatus) error {
 	return s.ApplyRefundWebhookStatusAudited(ctx, tenantID, stripeRefundID, status, nil)
 }
@@ -1014,7 +993,8 @@ func (s *PostgresStore) ApplyRefundWebhookStatusAudited(ctx context.Context, ten
 	}
 	defer postgres.Rollback(tx)
 
-	// Monotonic precedence (webhooks have no ordering guarantee):
+	// Monotonic precedence, the event row of domain.RefundMove (webhooks
+	// have no ordering guarantee):
 	//   failed  > succeeded > pending
 	//   - 'failed' is ABSORBING — once recorded it never changes (the customer
 	//     was not refunded; a stale 'succeeded' redelivery must not un-fail it).
