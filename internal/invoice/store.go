@@ -181,8 +181,9 @@ const (
 	AttentionDisputeOpen = "dispute_open"
 	// AttentionOutsideReturnUnrecorded: a top-up with money returned outside
 	// Hardcount whose credit note is not written yet, so its credit can still
-	// be spent: a refund made in Stripe flagged credit_note_not_written, or a
-	// lost dispute record-loss can still write (the Critical notices).
+	// be spent: a refund made in Stripe flagged for review, whatever the
+	// reason, or a lost dispute record-loss can still write (the Critical
+	// notices).
 	AttentionOutsideReturnUnrecorded = "outside_return_unrecorded"
 )
 

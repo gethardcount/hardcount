@@ -183,11 +183,11 @@ func docURL(slug string) string {
 //     rewrites its words);
 //  2. a lost dispute while its notice is Critical (on an ordinary invoice,
 //     or on a top-up whose loss is not recorded yet);
-//  3. a refund made in Stripe whose credit note on a top-up is not written
-//     (Critical: the customer can spend the credit it paid for);
+//  3. a flagged refund made in Stripe on a paid top-up (Critical: no note
+//     took back the credit it paid for, so the customer can spend it);
 //  4. a lost dispute's Warning;
 //  5. a chargeback open on a top-up's payment;
-//  6. any other flagged refund made in Stripe;
+//  6. a flagged refund made in Stripe on any other invoice;
 //  7. a bad-debt recovery charge in flight;
 //  8. nothing more on a paid, voided or written-off invoice; on the others,
 //     the payment and tax states in the switch at the end.
@@ -234,7 +234,7 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 	switch {
 	case lost != nil && lost.Severity == domain.AttentionSeverityCritical:
 		return lost
-	case refund != nil && refund.ReviewReason == domain.StripeRefundReviewCreditNoteNotWritten:
+	case refund != nil && inv.IsPaidTopup():
 		return classifyRefundedInStripe(inv, *refund)
 	case lost != nil:
 		return lost
@@ -1164,8 +1164,9 @@ func classifyOpenChargeback(inv domain.Invoice, d domain.InvoiceDispute, atc att
 // Stripe outside Hardcount that Hardcount flagged instead of recording
 // (ADR-134). Warning: the money already moved, the invoice is not wrong in a
 // way that loses more, but its documents and Stripe Tax say nothing was
-// refunded until the operator acts. Critical when its note on a top-up is
-// not written yet: the customer can still spend the credit it paid for. No action button yet: recording it is a
+// refunded until the operator acts. Critical on a paid top-up, whatever the
+// reason: no note took back the credit the refund paid for, so the customer
+// can still spend it. No action button yet: recording it is a
 // credit note linked to the refund (POST /v1/credit-notes with
 // stripe_refund_id), and dismissing it is POST
 // /v1/invoices/{id}/stripe-refunds/{stripe_refund_id}/dismiss; Detail names
@@ -1224,7 +1225,7 @@ func classifyRefundedInStripe(inv domain.Invoice, r domain.InvoiceStripeRefund) 
 		detail += " To attach it to the credit note whose refund failed: POST /v1/credit-notes/{id}/attach-stripe-refund with stripe_refund_id; the amounts must match."
 	}
 	severity := domain.AttentionSeverityWarning
-	if r.ReviewReason == domain.StripeRefundReviewCreditNoteNotWritten {
+	if inv.IsPaidTopup() {
 		severity = domain.AttentionSeverityCritical
 	}
 	return &domain.Attention{

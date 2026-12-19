@@ -1542,18 +1542,18 @@ func TestClassifyOpenChargeback_OnATopup(t *testing.T) {
 	}
 }
 
-// TestClassifyInvoiceAttention_TopupNoticeOrder: a refund made in Stripe
-// whose note on a top-up is not written comes before a lost dispute's
-// Warning and before an open chargeback, and after a lost dispute's
-// Critical notice.
+// TestClassifyInvoiceAttention_TopupNoticeOrder: a flagged refund made in
+// Stripe on a paid top-up, whatever its reason, is Critical: it comes before
+// a lost dispute's Warning and before an open chargeback, and after a lost
+// dispute's Critical notice.
 func TestClassifyInvoiceAttention_TopupNoticeOrder(t *testing.T) {
 	closedAt := time.Date(2026, 10, 3, 12, 0, 0, 0, time.UTC)
 	topup := domain.Invoice{
 		ID: "hc_inv_t", Status: domain.InvoicePaid, PaymentStatus: domain.PaymentSucceeded, Currency: "USD",
 		BillingReason: domain.BillingReasonTopup, StripePaymentIntentID: "pi_lost_1", TotalAmountCents: 9000,
 	}
-	notWritten := &domain.InvoiceStripeRefund{StripeRefundID: "re_1", StripePaymentIntentID: "pi_lost_1", AmountCents: 2700, Currency: "USD",
-		Outcome: domain.StripeRefundNeedsReview, ReviewReason: domain.StripeRefundReviewCreditNoteNotWritten}
+	flagged := &domain.InvoiceStripeRefund{StripeRefundID: "re_1", StripePaymentIntentID: "pi_lost_1", AmountCents: 2700, Currency: "USD",
+		Outcome: domain.StripeRefundNeedsReview, ReviewReason: domain.StripeRefundReviewSeenLate}
 	recorded := lostDispute(closedAt)
 	recorded.CreditNoteID = "cn_l"
 	unrecorded := lostDispute(closedAt)
@@ -1564,12 +1564,12 @@ func TestClassifyInvoiceAttention_TopupNoticeOrder(t *testing.T) {
 		atc  attentionContext
 		want domain.AttentionReason
 	}{
-		{"before a lost dispute's Warning", attentionContext{LostDispute: recorded, StripeRefundReview: notWritten}, domain.AttentionReasonRefundedInStripe},
-		{"before an open chargeback", attentionContext{OpenChargeback: open, UnusedCreditCents: &unused, StripeRefundReview: notWritten, Location: time.UTC}, domain.AttentionReasonRefundedInStripe},
-		{"after a lost dispute's Critical notice", attentionContext{LostDispute: unrecorded, LossRoomCents: &room, StripeRefundReview: notWritten}, domain.AttentionReasonDisputeLost},
+		{"before a lost dispute's Warning", attentionContext{LostDispute: recorded, StripeRefundReview: flagged}, domain.AttentionReasonRefundedInStripe},
+		{"before an open chargeback", attentionContext{OpenChargeback: open, UnusedCreditCents: &unused, StripeRefundReview: flagged, Location: time.UTC}, domain.AttentionReasonRefundedInStripe},
+		{"after a lost dispute's Critical notice", attentionContext{LostDispute: unrecorded, LossRoomCents: &room, StripeRefundReview: flagged}, domain.AttentionReasonDisputeLost},
 	} {
-		if att := classifyInvoiceAttention(topup, tc.atc); att == nil || att.Reason != tc.want {
-			t.Errorf("%s: attention %+v, want %s", tc.name, att, tc.want)
+		if att := classifyInvoiceAttention(topup, tc.atc); att == nil || att.Reason != tc.want || att.Severity != domain.AttentionSeverityCritical {
+			t.Errorf("%s: attention %+v, want a Critical %s", tc.name, att, tc.want)
 		}
 	}
 }
@@ -1600,14 +1600,8 @@ func TestClassifyRefundedInStripe(t *testing.T) {
 		if att == nil {
 			t.Fatalf("%s: no attention on a paid invoice", reason)
 		}
-		// A refund whose credit note is not written yet is Critical: the
-		// customer can still spend the credit it paid for.
-		severity := domain.AttentionSeverityWarning
-		if reason == domain.StripeRefundReviewCreditNoteNotWritten {
-			severity = domain.AttentionSeverityCritical
-		}
-		if att.Reason != domain.AttentionReasonRefundedInStripe || att.Severity != severity {
-			t.Errorf("%s: %s/%s, want refunded_in_stripe/%s", reason, att.Reason, att.Severity, severity)
+		if att.Reason != domain.AttentionReasonRefundedInStripe || att.Severity != domain.AttentionSeverityWarning {
+			t.Errorf("%s: %s/%s, want refunded_in_stripe/warning", reason, att.Reason, att.Severity)
 		}
 		if att.Code != "payment.refunded_in_stripe."+string(reason) {
 			t.Errorf("%s: code %q", reason, att.Code)

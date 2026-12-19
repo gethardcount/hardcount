@@ -3715,13 +3715,15 @@ func buildInvWhere(f ListFilter) (string, []any) {
 		args = append(args, openChargebackStatuses())
 		idx++
 	case AttentionOutsideReturnUnrecorded:
-		// A lost dispute counts while record-loss can still write its note:
-		// the payment's documents leave room, the rule creditnote's
-		// documentsRoom works out (what was paid, less the notes not voided,
-		// less the refunds made in Stripe that no note holds).
+		// A refund made in Stripe counts while it is flagged, whatever the
+		// reason: no note took back the credit it paid for. A lost dispute
+		// counts while record-loss can still write its note: the payment's
+		// documents leave room, the rule creditnote's documentsRoom works out
+		// (what was paid, less the notes not voided, less the refunds made in
+		// Stripe that no note holds).
 		clauses = append(clauses, `(billing_reason = 'topup' AND status = 'paid' AND (
 			EXISTS (SELECT 1 FROM invoice_stripe_refunds r WHERE r.invoice_id = invoices.id
-			  AND r.outcome = 'needs_review' AND r.review_reason = 'credit_note_not_written')
+			  AND r.outcome = 'needs_review')
 			OR EXISTS (SELECT 1 FROM invoice_disputes d WHERE d.invoice_id = invoices.id
 			  AND d.stripe_payment_intent_id = invoices.stripe_payment_intent_id
 			  AND d.status = 'lost' AND d.credit_note_id IS NULL AND upper(d.currency) = upper(invoices.currency)

@@ -11,12 +11,12 @@ import (
 // the paid top-ups that need one kind of action, and its total is what Home
 // counts. dispute_open: a chargeback held on the top-up's own payment, not an
 // inquiry, not an ordinary invoice. outside_return_unrecorded: a refund made
-// in Stripe flagged credit_note_not_written, or a lost dispute record-loss can
-// still write; not one whose note is written or whose payment is already
-// returned in full. Each invoice is in a filter exactly when its notice says
-// so: dispute_open, or the Critical refunded_in_stripe or dispute_lost. A
-// credit_note_not_written refund stays the notice's when a newer flagged
-// refund of another reason arrives.
+// in Stripe flagged for review, whatever the reason, or a lost dispute
+// record-loss can still write; not one whose note is written or whose payment
+// is already returned in full. Each invoice is in a filter exactly when its
+// notice says so: dispute_open, or the Critical refunded_in_stripe or
+// dispute_lost. A credit_note_not_written refund stays the notice's when a
+// newer flagged refund of another reason arrives.
 func TestListInvoices_AttentionFilter(t *testing.T) {
 	r := newOutsideRig(t, "Attention Filter")
 	r.h.invSvc.SetTopupCreditReader(r.svc)
@@ -47,8 +47,10 @@ func TestListInvoices_AttentionFilter(t *testing.T) {
 	}
 	recorded, recordedPI := r.topup(t, 9000, 10000, 0)
 	r.dispute(t, "du_af_recorded", recordedPI, domain.DisputeLost, 3000, "usd")
+	late, latePI := r.topup(t, 9000, 10000, 0)
+	r.lateRefund(t, late.ID, latePI, 4500)
 
-	all := []string{open.ID, inquiry.ID, ordinary, flagged.ID, mixed.ID, unrecorded.ID, full.ID, recorded.ID}
+	all := []string{open.ID, inquiry.ID, ordinary, flagged.ID, mixed.ID, unrecorded.ID, full.ID, recorded.ID, late.ID}
 	for _, tc := range []struct {
 		attention string
 		want      []string
@@ -57,7 +59,7 @@ func TestListInvoices_AttentionFilter(t *testing.T) {
 		{invoice.AttentionDisputeOpen, []string{open.ID}, func(a *domain.Attention) bool {
 			return a.Reason == domain.AttentionReasonDisputeOpen
 		}},
-		{invoice.AttentionOutsideReturnUnrecorded, []string{flagged.ID, mixed.ID, unrecorded.ID}, func(a *domain.Attention) bool {
+		{invoice.AttentionOutsideReturnUnrecorded, []string{flagged.ID, mixed.ID, unrecorded.ID, late.ID}, func(a *domain.Attention) bool {
 			return a.Severity == domain.AttentionSeverityCritical &&
 				(a.Reason == domain.AttentionReasonRefundedInStripe || a.Reason == domain.AttentionReasonDisputeLost)
 		}},

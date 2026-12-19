@@ -73,7 +73,7 @@ overdue?: boolean;
  * `outside_return_unrecorded`: a paid top-up with money returned
  * outside Hardcount whose credit note is not written yet, so the
  * customer can still spend its credit: a refund made in Stripe
- * flagged `credit_note_not_written`, or a lost dispute that
+ * flagged for review, whatever the reason, or a lost dispute that
  * `POST /v1/invoices/{id}/disputes/{dispute_id}/record-loss` can
  * still record.
  */

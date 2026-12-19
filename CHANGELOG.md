@@ -25,6 +25,7 @@ original text.
 
 ### Fixed
 
+- **A refund made in Stripe that Hardcount flags on a paid top-up is now critical and listed on the home page, whatever the reason.** Before, only `credit_note_not_written` was; the others showed as a warning on the invoice alone, though no credit note had taken back the credit the refund paid for. ([#2170](https://github.com/gethardcount/hardcount/pull/2170))
 - **A refund made in Stripe counts the other refunds made in Stripe that no credit note holds, dismissed or still in flight.** Before, a later note could return more than the invoice. Such a refund is now flagged `exceeds_creditable`, and the linked create refuses the note, naming those refunds. ([#2169](https://github.com/gethardcount/hardcount/pull/2169))
 - **The gate no longer takes credit expiries dated at one instant for a change to the customer.** When more than one expiry shared the date at the edge of the newest 20 ledger entries, two reads could list different entries. The gate then read again, and could answer from an older figure or with 503 `gate_unavailable`.
 - **A dispute or a refund made in Stripe on an extra payment is recorded when the invoice had more than one extra payment.** Only the latest extra payment on an invoice could be found: a dispute on an earlier one was acknowledged as not Hardcount's, and a refund of it was retried for three days and then dropped.
