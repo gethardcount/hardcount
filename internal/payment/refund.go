@@ -107,30 +107,6 @@ func classifyRefundError(err error) *RefundError {
 	return &RefundError{Message: "stripe refund: " + pe.Message, Unknown: pe.Unknown}
 }
 
-// mapStripeRefundStatus collapses Stripe's 5 refund states into 3 of Hardcount's
-// refund_status values (DB CHECK: none/pending/succeeded/failed/unknown; none
-// and unknown are Hardcount's own and never come from Stripe). canceled→failed (the
-// money returned to the platform balance, not the customer — operator-actionable);
-// requires_action→pending (still in-flight). Shared by CreateRefund (create-time)
-// and handleRefundUpdated (the async webhook truth) so both agree. Note: even
-// `succeeded` means "submitted to the card network", NOT "on the cardholder
-// statement" (5–10 business days, no confirming event).
-// Takes the raw Stripe status STRING (stable API values) so the webhook handler
-// in stripe.go — which abstracts stripe-go behind StripeClient and doesn't import
-// it — can share this exact mapping.
-func mapStripeRefundStatus(s string) domain.RefundStatus {
-	switch s {
-	case "succeeded":
-		return domain.RefundSucceeded
-	case "failed", "canceled":
-		return domain.RefundFailed
-	case "pending", "requires_action":
-		return domain.RefundPending
-	default:
-		return domain.RefundPending // a status Stripe adds later → in-flight; the webhook corrects it
-	}
-}
-
 // StripeRefunder processes refunds via the Stripe API.
 // Mode-aware: selects live/test client per ctx livemode.
 type StripeRefunder struct {
@@ -206,7 +182,7 @@ func (r *StripeRefunder) CreateRefund(ctx context.Context, paymentIntentID strin
 		return "", "", classifyRefundError(err)
 	}
 
-	return ref.ID, mapStripeRefundStatus(string(ref.Status)), nil
+	return ref.ID, domain.StripeRefundStatus(ref.Status).CreditNoteRefundStatus(), nil
 }
 
 // GetRefund reads a refund's CURRENT provider state. This is a plain read —
@@ -225,7 +201,7 @@ func (r *StripeRefunder) GetRefund(ctx context.Context, refundID string) (domain
 	if err != nil {
 		return "", "", fmt.Errorf("stripe get refund: %s", stripeErrorMessage(err))
 	}
-	return mapStripeRefundStatus(string(ref.Status)), string(ref.FailureReason), nil
+	return domain.StripeRefundStatus(ref.Status).CreditNoteRefundStatus(), string(ref.FailureReason), nil
 }
 
 // ReadRefund reads one refund's current state at Stripe: its PaymentIntent,
@@ -300,7 +276,7 @@ func (r *StripeRefunder) FindRefundForCreditNote(ctx context.Context, paymentInt
 		if ref.Metadata["hardcount_cn_id"] != creditNoteID {
 			continue
 		}
-		if status := mapStripeRefundStatus(string(ref.Status)); status != domain.RefundFailed {
+		if status := domain.StripeRefundStatus(ref.Status).CreditNoteRefundStatus(); status != domain.RefundFailed {
 			return ref.ID, status, nil
 		}
 	}

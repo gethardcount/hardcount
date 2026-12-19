@@ -362,7 +362,7 @@ func decideStripeRefund(inv domain.Invoice, snap domain.StripeRefundSnapshot, fi
 		return stripeRefundDecision{outcome: domain.StripeRefundNeedsReview, reviewReason: r}, nil
 	}
 	own := snap.StripePaymentIntentID == inv.StripePaymentIntentID
-	paid := inv.Status == domain.InvoicePaid && inv.PaymentStatus == domain.PaymentSucceeded
+	paid := inv.PaidAndSucceeded()
 	failedNote := false
 	for _, cn := range existing {
 		if cn.Status != domain.CreditNoteVoided && cn.RefundAmountCents > 0 && cn.RefundStatus == domain.RefundFailed {
@@ -666,7 +666,7 @@ func (s *Service) checkLinkedStripeRefund(ctx context.Context, tenantID string, 
 	if err != nil {
 		return nil, fmt.Errorf("invoice not found: %w", err)
 	}
-	if inv.Status != domain.InvoicePaid || inv.PaymentStatus != domain.PaymentSucceeded {
+	if !inv.PaidAndSucceeded() {
 		return nil, errs.Invalid("stripe_refund_id", "a refund made in Stripe can be linked only on a paid invoice")
 	}
 	facts, err := s.refundReader.ReadRefund(ctx, input.StripeRefundID)
@@ -784,7 +784,7 @@ func (s *Service) createAndIssueLinked(ctx context.Context, tenantID string, inp
 	if err != nil {
 		return domain.CreditNote{}, fmt.Errorf("lock invoice: %w", err)
 	}
-	if inv.Status != domain.InvoicePaid || inv.PaymentStatus != domain.PaymentSucceeded {
+	if !inv.PaidAndSucceeded() {
 		return domain.CreditNote{}, errs.Invalid("stripe_refund_id", "a refund made in Stripe can be linked only on a paid invoice")
 	}
 	input.linked.unbilledCents = unbilled

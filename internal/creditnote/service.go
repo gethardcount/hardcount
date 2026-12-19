@@ -999,7 +999,7 @@ func (s *Service) reliefPrecheck(ctx context.Context, tenantID string, input Com
 	case domain.PaymentBlocksAction(inv, domain.ActionIssueCreditNote).Blocked:
 		return ctx, domain.Invoice{}, 0, errs.InvalidState(domain.PaymentBlocksAction(inv, domain.ActionIssueCreditNote).Message).
 			WithCode(domain.PaymentBlocksAction(inv, domain.ActionIssueCreditNote).Code)
-	case inv.Status != domain.InvoicePaid || inv.PaymentStatus != domain.PaymentSucceeded:
+	case !inv.PaidAndSucceeded():
 		return ctx, domain.Invoice{}, 0, errs.InvalidState("This top-up is not paid, so it granted no credit to refund; withdraw it if it is no longer wanted.")
 	}
 	// A top-up's total is above zero (its line's price and quantity are), and it

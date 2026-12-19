@@ -8,23 +8,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-func TestMapStripeRefundStatus(t *testing.T) {
-	t.Parallel()
-	cases := map[string]domain.RefundStatus{
-		"succeeded":          domain.RefundSucceeded,
-		"failed":             domain.RefundFailed,
-		"canceled":           domain.RefundFailed, // money returned to platform → operator-actionable
-		"pending":            domain.RefundPending,
-		"requires_action":    domain.RefundPending,
-		"weird_future_value": domain.RefundPending, // unknown → in-flight; the webhook corrects later
-	}
-	for in, want := range cases {
-		if got := mapStripeRefundStatus(in); got != want {
-			t.Errorf("mapStripeRefundStatus(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 type fakeRefundUpdaterCall struct {
 	refundID string
 	status   domain.RefundStatus

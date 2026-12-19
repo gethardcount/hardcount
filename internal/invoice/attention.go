@@ -1217,7 +1217,7 @@ func classifyRefundedInStripe(inv domain.Invoice, r domain.InvoiceStripeRefund) 
 	case domain.StripeRefundReviewSeenLate, domain.StripeRefundReviewCreditNoteRefundFailed, domain.StripeRefundReviewCreditNoteNotWritten:
 		actions = []domain.AttentionActionItem{{Code: domain.AttentionActionRecordStripeRefund, TargetID: r.StripeRefundID}}
 	case domain.StripeRefundReviewInvoiceNotPaid:
-		if inv.Status == domain.InvoicePaid && inv.PaymentStatus == domain.PaymentSucceeded {
+		if inv.PaidAndSucceeded() {
 			actions = []domain.AttentionActionItem{{Code: domain.AttentionActionRecordStripeRefund, TargetID: r.StripeRefundID}}
 		}
 	}
