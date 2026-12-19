@@ -95,6 +95,11 @@ func linesApply(inv domain.Invoice, rec domain.InvoiceTaxRecord, existing []doma
 // Lines that get nothing are left out: Stripe refuses a line of 0 with tax 0.
 // ok is false when the earlier splits do not fit the lines or the note does
 // not fit what is left; the note then goes flat.
+//
+// Example: lines of 60.00 (6.00 tax included) and 40.00 (tax exempt), nothing
+// returned yet. A note of 50.00 shares 30.00 and 20.00. Its tax is
+// floor(30.00 × 6.00 ÷ 60.00) = 3.00 on the first line and 0 on the exempt
+// one: 3.00.
 func splitOverLines(lines []domain.TaxTransactionLine, existing []domain.CreditNote, total int64, rest bool) (split []domain.CreditNoteTaxLine, tax int64, ok bool) {
 	g, t, ok := leftOnLines(lines, existing)
 	if !ok {

@@ -264,6 +264,11 @@ func (i Invoice) PaidAndSucceeded() bool {
 // payment. It checks that a refund fits, one already made included; whether
 // Hardcount may send one more (not after a lost dispute) is the sending
 // path's own guard.
+//
+// Example: paid 100.00 by card; a note's card refund of 30.00 succeeded,
+// another's of 20.00 failed (it still counts, since a retry may send it), and
+// a refund of 15.00 made in Stripe is held by no note. The card has
+// 100.00 − (50.00 + 15.00) = 35.00 left.
 func (i Invoice) CardRefundableCents(committedCents int64) int64 {
 	if !i.HasCardPayment() {
 		return 0

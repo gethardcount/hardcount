@@ -3717,10 +3717,11 @@ func buildInvWhere(f ListFilter) (string, []any) {
 	case AttentionOutsideReturnUnrecorded:
 		// A refund made in Stripe counts while it is flagged, whatever the
 		// reason: no note took back the credit it paid for. A lost dispute
-		// counts while record-loss can still write its note: the payment's
-		// documents leave room, the rule creditnote's documentsRoom works out
-		// (what was paid, less the notes not voided, less the refunds made in
-		// Stripe that no note holds).
+		// counts while record-loss can still write its note: the invoice's
+		// documents leave room. This is creditnote's documentsRoom written out
+		// in SQL (the invoice's total, less the notes not voided, less the
+		// refunds made in Stripe that no note holds): a change to one is a
+		// change to the other.
 		clauses = append(clauses, `(billing_reason = 'topup' AND status = 'paid' AND (
 			EXISTS (SELECT 1 FROM invoice_stripe_refunds r WHERE r.invoice_id = invoices.id
 			  AND r.outcome = 'needs_review')
