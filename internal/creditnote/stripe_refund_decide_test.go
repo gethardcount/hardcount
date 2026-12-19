@@ -37,6 +37,7 @@ func TestDecideStripeRefund(t *testing.T) {
 		inv       func(*domain.Invoice)
 		snap      func(*domain.StripeRefundSnapshot)
 		lost      bool // the bank won a dispute on the payment
+		unread    bool // the usage not invoiced yet could not be read
 		existing  []domain.CreditNote
 		firstSeen func(domain.StripeRefundSnapshot) time.Time
 		want      stripeRefundDecision
@@ -119,6 +120,15 @@ func TestDecideStripeRefund(t *testing.T) {
 		{name: "after a credit-balance note: the card cap passes, the creditable cap fails",
 			existing: []domain.CreditNote{issued(5000, 0)},
 			want:     stripeRefundDecision{outcome: domain.StripeRefundNeedsReview, reviewReason: domain.StripeRefundReviewExceedsCreditable}},
+		{name: "a top-up whose usage could not be read: its note waits for the operator",
+			inv:    func(i *domain.Invoice) { i.BillingReason = domain.BillingReasonTopup },
+			unread: true,
+			want:   stripeRefundDecision{outcome: domain.StripeRefundNeedsReview, reviewReason: domain.StripeRefundReviewCreditNoteNotWritten}},
+		{name: "a top-up whose usage could not be read, over the card's room: the card's reason wins",
+			inv:    func(i *domain.Invoice) { i.BillingReason = domain.BillingReasonTopup },
+			snap:   func(s *domain.StripeRefundSnapshot) { s.AmountCents = 11000 },
+			unread: true,
+			want:   stripeRefundDecision{outcome: domain.StripeRefundNeedsReview, reviewReason: domain.StripeRefundReviewExceedsCardRefundable}},
 		{name: "partly paid by credits: the card part is all Stripe can refund",
 			inv:  func(i *domain.Invoice) { i.AmountPaidCents, i.CreditsAppliedCents = 6825, 4000 },
 			snap: func(s *domain.StripeRefundSnapshot) { s.AmountCents = 6825 },
@@ -147,7 +157,7 @@ func TestDecideStripeRefund(t *testing.T) {
 				}
 			}
 			card := cardRoom{CardRefunds: CardRefunds{NotesCents: notes}, lost: tc.lost, refundable: inv.CardRefundableCents(notes)}
-			got, err := decideStripeRefund(inv, snap, firstSeen, tc.existing, card)
+			got, err := decideStripeRefund(inv, snap, firstSeen, tc.existing, card, tc.unread)
 			if err != nil {
 				t.Fatalf("decide: %v", err)
 			}

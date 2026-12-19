@@ -248,7 +248,7 @@ func (s *Service) RecordStripeRefund(ctx context.Context, tenantID string, snap 
 	if err != nil {
 		return domain.StripeRefundRecordResult{}, err
 	}
-	d, err := decideStripeRefund(inv, snap, firstSeen, existing, card)
+	d, err := decideStripeRefund(inv, snap, firstSeen, existing, card, unbilledErr != nil)
 	if err != nil {
 		return domain.StripeRefundRecordResult{}, err
 	}
@@ -256,12 +256,11 @@ func (s *Service) RecordStripeRefund(ctx context.Context, tenantID string, snap 
 		return domain.StripeRefundRecordResult{}, fmt.Errorf("refund %s on invoice %s (%s, payment %s): %w",
 			snap.StripeRefundID, invoiceID, inv.Status, inv.PaymentStatus, errRefundInvoiceNotPaidYet)
 	}
-	if d.outcome == domain.StripeRefundRecordedAsCreditNote && inv.BillingReason == domain.BillingReasonTopup && unbilledErr != nil {
+	if d.reviewReason == domain.StripeRefundReviewCreditNoteNotWritten {
 		// The refund is recorded whatever the credit says; its note waits for
-		// the operator's linked create, and the notice is Critical.
+		// the operator's linked create.
 		slog.ErrorContext(ctx, "refund made in Stripe on a top-up recorded without its credit note: the usage not invoiced yet could not be read, so the credit the refund paid for could not be worked out; record it with a credit note linked to the refund",
 			"invoice_id", invoiceID, "stripe_refund_id", snap.StripeRefundID, "error", unbilledErr)
-		d = stripeRefundDecision{outcome: domain.StripeRefundNeedsReview, reviewReason: domain.StripeRefundReviewCreditNoteNotWritten}
 	}
 	rec.Outcome, rec.ReviewReason = d.outcome, d.reviewReason
 
@@ -332,73 +331,80 @@ type stripeRefundDecision struct {
 	retry        bool
 }
 
-// decideStripeRefund picks what a refund does once Stripe says how it ended
-// (ADR-134). inv is the invoice as locked, existing its credit notes under the
-// credit-note lock, card what can still go back to its card besides this
-// refund, firstSeen the creation time of the first event Hardcount saw for
-// the refund. The refund becomes a credit note only when all of these hold:
+// decideStripeRefund picks what a refund made in Stripe does once Stripe says
+// how it ended (ADR-134). inv is the invoice as locked, existing its credit
+// notes under the credit-note lock, card what can still go back to its card
+// besides this refund, firstSeen the creation time of the first event
+// Hardcount saw for the refund, usageUnread that the customer's usage not
+// invoiced yet could not be read before the transaction. The first row that
+// holds decides:
 //
-//  1. it succeeded (a refund still in flight waits; failed or canceled moved
-//     no money);
-//  2. its PaymentIntent is the invoice's own payment, not a second charge or
-//     money on a voided invoice;
-//  3. the invoice is paid, with payment status succeeded;
-//  4. its currency is the invoice's;
-//  5. Hardcount first saw it soon enough after its creation
-//     (domain.StripeRefundSeenLate);
-//  6. no credit note on the invoice has a card refund that failed (the
-//     refund may replace it, and only the operator can say);
-//  7. it fits both caps: what can still go back to the card (cardRoom), and
-//     what the invoice's documents leave (documentsRoom), which counts the
-//     other refunds made in Stripe that no note holds, in flight ones too.
+//	#   When                                                Outcome
+//	1   the refund failed or was canceled                   not_refunded: no money moved
+//	2   it has not succeeded yet                            awaiting (the caller decides only a
+//	                                                        settled refund; this row guards decide)
+//	3   otherPayment: the invoice is voided, or the refund  other_payment
+//	    is of another payment while the invoice is paid,
+//	    or of the invoice's anomaly payment
+//	4   the invoice is not paid                             a young refund (snap.Young) asks for
+//	                                                        redelivery, since the payment may be
+//	                                                        recorded in a moment; an old one is
+//	                                                        flagged invoice_not_paid
+//	5   its currency is not the invoice's                   flagged currency_mismatch
+//	6   Hardcount first saw it late                         flagged seen_late
+//	    (domain.StripeRefundSeenLate)
+//	7   a note on the invoice has a card refund that        flagged credit_note_refund_failed: this
+//	    failed (failedCardRefunds)                          refund may replace it, and only the
+//	                                                        operator can say
+//	8   it is more than the card has left (cardRoom)        flagged exceeds_card_refundable
+//	9   it is more than the documents leave                 flagged exceeds_creditable
+//	    (documentsRoom)
+//	9a  a top-up whose usage not invoiced yet could not     flagged credit_note_not_written: its note
+//	    be read (usageUnread)                               could not work out the credit to take back
+//	10  otherwise                                           credit_note; on a top-up the note also
+//	                                                        takes back the credit the refund paid for
 //
-// A top-up is no exception: its note also takes back the credit the refund
-// paid for (recordRefundCreditNoteTx). A refund of the invoice's own payment
-// that fails condition 3 (the invoice is not paid yet) while the refund is
-// new (snap.Young) asks for redelivery: the payment may be recorded in a
-// moment.
-func decideStripeRefund(inv domain.Invoice, snap domain.StripeRefundSnapshot, firstSeen time.Time, existing []domain.CreditNote, card cardRoom) (stripeRefundDecision, error) {
+// Rows 4 to 9a all flag the refund, and their order picks the reason the
+// operator reads when more than one holds.
+func decideStripeRefund(inv domain.Invoice, snap domain.StripeRefundSnapshot, firstSeen time.Time, existing []domain.CreditNote, card cardRoom, usageUnread bool) (stripeRefundDecision, error) {
 	review := func(r domain.StripeRefundReviewReason) (stripeRefundDecision, error) {
 		return stripeRefundDecision{outcome: domain.StripeRefundNeedsReview, reviewReason: r}, nil
 	}
-	own := snap.StripePaymentIntentID == inv.StripePaymentIntentID
 	paid := inv.PaidAndSucceeded()
-	failedNote := false
-	for _, cn := range existing {
-		if cn.Status != domain.CreditNoteVoided && cn.RefundAmountCents > 0 && cn.RefundStatus == domain.RefundFailed {
-			failedNote = true
-		}
-	}
+	// A voided invoice was never paid, so even the payment it still names (a
+	// charge that succeeded after the void) is another payment.
+	own := snap.StripePaymentIntentID == inv.StripePaymentIntentID
+	otherPayment := inv.Status == domain.InvoiceVoided || !own && (paid || snap.StripePaymentIntentID == inv.PaymentAnomalyPaymentIntentID)
+	failed, _ := failedCardRefunds(existing)
 	switch {
 	case snap.Status.MovedNoMoney():
 		return stripeRefundDecision{outcome: domain.StripeRefundNotRefunded}, nil
 	case snap.Status != domain.StripeRefundSucceeded:
 		return stripeRefundDecision{outcome: domain.StripeRefundAwaiting}, nil
-	// A voided invoice was never paid, so even the payment it still names
-	// (a charge that succeeded after the void) is another payment.
-	case inv.Status == domain.InvoiceVoided || !own && (paid || snap.StripePaymentIntentID == inv.PaymentAnomalyPaymentIntentID):
+	case otherPayment:
 		return stripeRefundDecision{outcome: domain.StripeRefundOtherPayment}, nil
+	case !paid && snap.Young:
+		return stripeRefundDecision{retry: true}, nil
 	case !paid:
-		if snap.Young {
-			return stripeRefundDecision{retry: true}, nil
-		}
 		return review(domain.StripeRefundReviewInvoiceNotPaid)
 	case !strings.EqualFold(snap.Currency, inv.Currency):
 		return review(domain.StripeRefundReviewCurrencyMismatch)
 	case domain.StripeRefundSeenLate(snap.CreatedAt, firstSeen):
 		return review(domain.StripeRefundReviewSeenLate)
-	case failedNote:
+	case len(failed) > 0:
 		return review(domain.StripeRefundReviewCreditNoteRefundFailed)
 	}
 	room, err := documentsRoom(inv, existing, card)
 	if err != nil {
 		return stripeRefundDecision{}, err
 	}
-	if snap.AmountCents > card.refundable {
+	switch {
+	case snap.AmountCents > card.refundable:
 		return review(domain.StripeRefundReviewExceedsCardRefundable)
-	}
-	if snap.AmountCents > room {
+	case snap.AmountCents > room:
 		return review(domain.StripeRefundReviewExceedsCreditable)
+	case inv.BillingReason == domain.BillingReasonTopup && usageUnread:
+		return review(domain.StripeRefundReviewCreditNoteNotWritten)
 	}
 	return stripeRefundDecision{outcome: domain.StripeRefundRecordedAsCreditNote}, nil
 }
