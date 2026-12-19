@@ -439,6 +439,10 @@ func (s *Service) createLinkedTx(ctx context.Context, tx *sql.Tx, tenantID strin
 		cn.StripeRefundID = input.linked.facts.ID
 		cn.RefundStatus = input.linked.facts.Status.CreditNoteRefundStatus()
 		cn.RecordedFromStripe = true
+		room, err := documentsRoom(inv, existingCNs, card)
+		if err != nil {
+			return domain.CreditNote{}, err
+		}
 		// On a top-up it takes back the unused credit the refund paid for,
 		// under the customer's credit lock.
 		if inv.BillingReason == domain.BillingReasonTopup {
@@ -446,11 +450,16 @@ func (s *Service) createLinkedTx(ctx context.Context, tx *sql.Tx, tenantID strin
 			if err != nil {
 				return domain.CreditNote{}, err
 			}
-			room, err := documentsRoom(inv, existingCNs, card)
-			if err != nil {
-				return domain.CreditNote{}, err
-			}
 			cn.CommitRetiredCents = hold.takesBackFor(subtotal, room)
+		}
+		// The note fits what the documents leave, which also counts the other
+		// refunds made in Stripe that no note holds. It is checked last, so a
+		// note an earlier check refuses keeps that answer.
+		if subtotal > room {
+			money := func(cents int64) string { return moneyText(cents, inv.Currency) }
+			return domain.CreditNote{}, errs.Invalid("lines", fmt.Sprintf(
+				"credit note amount (%s) exceeds remaining creditable amount (%s) — %s invoiced, %s already credited by credit notes, %s by refunds made in Stripe that no credit note holds",
+				money(subtotal), money(max(room, 0)), money(inv.TotalAmountCents), money(existingTotal), money(card.StripeCents)))
 		}
 		// The number row comes last before the insert, after the customer's
 		// credit lock a top-up's note takes (topup.go).
