@@ -190,11 +190,19 @@ func noteSums(invoiceID string, notes []domain.CreditNote) (total, tax int64, er
 	return total, tax, nil
 }
 
-// documentsRoom is what a payment's documents still leave to return: what
-// was paid, less the totals of its notes not voided, less the refunds made in
-// Stripe of the payment that no note holds, which returned money too. It is
-// the one room relief, both notes for money returned outside Hardcount and
-// the lost notice read, from notes and card read under the credit-note lock.
+// documentsRoom is the one room: what an invoice's documents still leave to
+// return. It is the invoice's total, less the totals of its notes not voided,
+// less the refunds made in Stripe of its payment that no note holds
+// (card.StripeCents), in flight ones too, since they returned or may return
+// money. Relief, decide, the linked create, a recorded note's take-back on a
+// top-up and a lost dispute's note read it, from notes and card read under
+// the credit-note lock; DocumentsRoom reads it for the lost notice. The
+// invoice list's outside_return_unrecorded filter writes the same figure in
+// SQL (invoice/postgres.go): a change to one is a change to the other.
+//
+// Example: a top-up of 100.00 paid by card, a note of 50.00 all out of band,
+// and a refund of 40.00 made in Stripe that was dismissed, so no note holds
+// it: 100.00 − 50.00 − 40.00 = 10.00 left.
 func documentsRoom(inv domain.Invoice, notes []domain.CreditNote, card cardRoom) (int64, error) {
 	returned, _, err := noteSums(inv.ID, notes)
 	if err != nil {
