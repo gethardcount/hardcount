@@ -55,9 +55,9 @@ One of these:
   Hardcount sees most card refunds only through their later `refund.updated`,
   more than a day after they were made, and flags them instead of recording
   them. If none of a refund's events reached Hardcount, it shows nothing.
-  Send its `refund.created` again from Stripe: **Resend** on the event in the
-  Stripe dashboard, up to 15 days after the event, or `stripe events resend
-  <event id> --webhook-endpoint=<endpoint id>`, up to 30 days after it
+  Send its `refund.created` again from Stripe within 15 days of the event:
+  **Resend** on the event in the Stripe dashboard, or `stripe events resend
+  <event id> --webhook-endpoint=<endpoint id>`
   ([Stripe: manual retries](https://docs.stripe.com/webhooks#manual-retries)).
   Hardcount then handles it as any refund made in Stripe, and flags it
   `seen_late` if it was made more than a day before.
