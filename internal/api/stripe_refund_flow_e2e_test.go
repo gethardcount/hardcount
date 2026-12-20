@@ -645,10 +645,8 @@ func TestE2E_StripeRefund_OverCreditedIsFlaggedAndDismissed(t *testing.T) {
 	f.mu.Lock()
 	f.stripeRefunds["re_over_first"] = refundJSON("re_over_first", pi, 1000, "succeeded", nil)
 	f.mu.Unlock()
-	// Sends auto_issue, which the API no longer lists, to check that the
-	// create still accepts true from older clients.
 	f.call("POST", "/v1/credit-notes", map[string]any{
-		"invoice_id": invID, "reason": "goodwill", "auto_issue": true, "stripe_refund_id": "re_over_first",
+		"invoice_id": invID, "reason": "goodwill", "stripe_refund_id": "re_over_first",
 		"refund_amount_cents": 1000, "out_of_band_amount_cents": 4000,
 		"lines": []map[string]any{{"description": "Goodwill", "quantity": 1, "unit_amount_cents": 5000}},
 	}).want(t, 201, "linked note")

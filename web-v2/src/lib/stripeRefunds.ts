@@ -122,15 +122,14 @@ export function stripeRefundNoteReason(stripeReason: string | undefined): string
 
 // recordStripeRefundRequest is the POST /v1/credit-notes body that records a
 // refund made in Stripe: one line for the refund's amount, all of it the card
-// refund, which is that refund (stripe_refund_id), issued at once, nothing to
-// the credit balance. The server reads the refund from Stripe and refuses any
-// other amount. Same line as the webhook path writes.
+// refund, which is that refund (stripe_refund_id), issued at once. The server
+// reads the refund from Stripe and refuses any other amount. Same line as the
+// webhook path writes.
 export function recordStripeRefundRequest(invoiceId: string, refund: StripeRefundRow) {
   return {
     invoice_id: invoiceId,
     reason: stripeRefundNoteReason(refund.reason),
     refund_amount_cents: refund.amount_cents,
-    credit_amount_cents: 0 as const,
     out_of_band_amount_cents: 0,
     stripe_refund_id: refund.stripe_refund_id,
     lines: [{

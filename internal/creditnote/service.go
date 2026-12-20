@@ -378,12 +378,7 @@ type CreateInput struct {
 	Reason               string            `json:"reason"`
 	Lines                []CreditLineInput `json:"lines"`
 	RefundAmountCents    int64             `json:"refund_amount_cents"`
-	CreditAmountCents    int64             `json:"credit_amount_cents"`
 	OutOfBandAmountCents int64             `json:"out_of_band_amount_cents"`
-	// RefundType is the old single-channel selector ("refund" | "credit").
-	// It is refused with stripe_refund_id, and at the top level with
-	// commit_relief.
-	RefundType string `json:"refund_type,omitempty"`
 	// StripeRefundID links a refund made in Stripe outside Hardcount as this
 	// note's card refund (ADR-134): refund_amount_cents must be the refund's
 	// amount, the refund must be of this invoice's payment and not made by
@@ -785,29 +780,25 @@ func reversalFor(cn domain.CreditNote, originalTxnID string) tax.ReversalRequest
 // read under the invoice's credit-note lock.
 func buildCreditNote(input CreateInput, inv domain.Invoice, subtotal int64, split noteTax, card cardRoom) (domain.CreditNote, error) {
 
-	// The total splits into refund_amount_cents (the refund made in Stripe),
-	// out_of_band_amount_cents (money returned another way) and
-	// credit_amount_cents, which every caller sends as 0 (the linked create
-	// refuses any other). Each part is 0 or more and they add up to the
-	// total. The card part fits what the card has left (cardRoom), or the
-	// notes would say the card got back more than it paid.
-	refundAmount, creditAmount, outOfBandAmount := input.RefundAmountCents, input.CreditAmountCents, input.OutOfBandAmountCents
-	if refundAmount < 0 || creditAmount < 0 || outOfBandAmount < 0 {
-		return domain.CreditNote{}, errs.Invalid("allocation", "refund_amount_cents, credit_amount_cents, and out_of_band_amount_cents must all be ≥ 0")
+	// The total splits into refund_amount_cents (the refund made in Stripe)
+	// and out_of_band_amount_cents (money returned another way). Each part
+	// is 0 or more and they add up to the total. The card part fits what the
+	// card has left (cardRoom), or the notes would say the card got back
+	// more than it paid.
+	refundAmount, outOfBandAmount := input.RefundAmountCents, input.OutOfBandAmountCents
+	if refundAmount < 0 || outOfBandAmount < 0 {
+		return domain.CreditNote{}, errs.Invalid("allocation", "refund_amount_cents and out_of_band_amount_cents must both be ≥ 0")
 	}
-	allocated, aerr := domain.SumCents(refundAmount, creditAmount)
-	if aerr == nil {
-		allocated, aerr = domain.SumCents(allocated, outOfBandAmount)
-	}
+	allocated, aerr := domain.SumCents(refundAmount, outOfBandAmount)
 	if aerr != nil {
 		return domain.CreditNote{}, errs.Invalid("allocation", fmt.Sprintf(
-			"refund_amount_cents + credit_amount_cents + out_of_band_amount_cents must equal credit note total %s",
+			"refund_amount_cents + out_of_band_amount_cents must equal credit note total %s",
 			moneyText(subtotal, inv.Currency)))
 	}
 	if allocated != subtotal {
 		return domain.CreditNote{}, errs.Invalid("allocation", fmt.Sprintf(
-			"refund_amount_cents (%s) + credit_amount_cents (%s) + out_of_band_amount_cents (%s) = %s, must equal credit note total %s",
-			moneyText(refundAmount, inv.Currency), moneyText(creditAmount, inv.Currency), moneyText(outOfBandAmount, inv.Currency),
+			"refund_amount_cents (%s) + out_of_band_amount_cents (%s) = %s, must equal credit note total %s",
+			moneyText(refundAmount, inv.Currency), moneyText(outOfBandAmount, inv.Currency),
 			moneyText(allocated, inv.Currency), moneyText(subtotal, inv.Currency)))
 	}
 	if refundAmount > card.refundable {
@@ -827,7 +818,6 @@ func buildCreditNote(input CreateInput, inv domain.Invoice, subtotal int64, spli
 		TaxLines:             split.lines,
 		TotalCents:           subtotal,
 		RefundAmountCents:    refundAmount,
-		CreditAmountCents:    creditAmount,
 		OutOfBandAmountCents: outOfBandAmount,
 		Currency:             inv.Currency,
 		RefundStatus:         domain.RefundNone,

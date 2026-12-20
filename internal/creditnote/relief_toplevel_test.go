@@ -21,7 +21,6 @@ func TestCreateCommitRelief_TopLevelSplitRefused(t *testing.T) {
 	for _, c := range []struct{ field, value string }{
 		{"out_of_band_amount_cents", `5000`},
 		{"refund_amount_cents", `5000`},
-		{"refund_type", `"refund"`},
 	} {
 		t.Run(c.field, func(t *testing.T) {
 			body := `{"invoice_id":"inv_1","reason":"Lost card dispute","commit_relief":{"retire_all":true},"` + c.field + `":` + c.value + `}`

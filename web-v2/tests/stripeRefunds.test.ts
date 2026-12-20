@@ -103,13 +103,12 @@ test('Attach is offered only for the reason the server flags it for', () => {
   assert.deepEqual(stripeRefundChoices(refund({ review_reason: 'seen_late' }), paid, [failedNote()]).attachTo, [])
 })
 
-test('Record sends the refund as the whole card refund of an issued note, nothing to the balance', () => {
+test('Record sends the refund as the whole card refund of an issued note', () => {
   const body = recordStripeRefundRequest('inv_1', refund({ reason: 'requested_by_customer' }))
   assert.deepEqual(body, {
     invoice_id: 'inv_1',
     reason: 'Refunded in Stripe: requested by customer',
     refund_amount_cents: 4000,
-    credit_amount_cents: 0,
     out_of_band_amount_cents: 0,
     stripe_refund_id: 're_1',
     lines: [{ description: 'Refund made in Stripe (re_1)', quantity: 1, unit_amount_cents: 4000 }],

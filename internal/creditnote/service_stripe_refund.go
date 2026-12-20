@@ -697,14 +697,9 @@ func (s *Service) checkLinkedStripeRefund(ctx context.Context, tenantID string, 
 	if err := checkStripeRefundFacts(facts, inv); err != nil {
 		return nil, err
 	}
-	switch {
-	case input.RefundType != "":
-		return nil, errs.Invalid("refund_type", "use refund_amount_cents with stripe_refund_id")
-	case input.RefundAmountCents != facts.AmountCents:
+	if input.RefundAmountCents != facts.AmountCents {
 		return nil, errs.Invalid("refund_amount_cents", fmt.Sprintf(
 			"must be the refund's amount, %s: the card part of this note is that refund", moneyText(facts.AmountCents, inv.Currency)))
-	case input.CreditAmountCents != 0:
-		return nil, errs.Invalid("credit_amount_cents", "a note that records a refund made in Stripe sends nothing to the credit balance; to give the customer credit, grant it (POST /v1/credits/grant)")
 	}
 	return &linkedStripeRefund{facts: facts}, nil
 }

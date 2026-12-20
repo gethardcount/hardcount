@@ -68,7 +68,6 @@ export * from './createApiKeyBodyKeyType';
 export * from './createCreditNoteBody';
 export * from './createCreditNoteBodyCommitRelief';
 export * from './createCreditNoteBodyLinesItem';
-export * from './createCreditNoteBodyRefundType';
 export * from './createCustomerBody';
 export * from './createCustomerPaymentSetupSession201';
 export * from './createCustomerPaymentSetupSessionBody';

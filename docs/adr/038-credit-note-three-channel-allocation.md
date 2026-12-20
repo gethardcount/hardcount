@@ -1,11 +1,11 @@
 # ADR-038: Credit notes use three explicit allocation channels (Stripe + Lago shape)
 
 **Date:** 2026-05-24
-**Status:** Accepted (amended 2026-12-07: a new note has no credit part, see the [amendment](#amendment-2026-12-07-a-new-note-has-no-credit-part))
+**Status:** Accepted (amended 2026-12-07: a new note has no credit part, see the [amendment](#amendment-2026-12-07-a-new-note-has-no-credit-part); amended 2026-12-21: three request fields are removed, see the [amendment](#amendment-2026-12-21-three-request-fields-are-removed))
 
 ## Summary
 
-A credit note (a document that reduces or refunds an invoice) on a paid invoice splits its amount across three channels that must add up to its total. `refund_amount_cents` goes back to the card through Stripe, `credit_amount_cents` goes to the customer's credit balance, and `out_of_band_amount_cents` records money refunded outside Hardcount. The refund part is capped at what was paid minus earlier refunds, and a note that names no channel goes wholly to credit balance. On an unpaid invoice the channels are ignored and the note reduces the amount due. Status: active; the older single-channel `refund_type` field still works.
+A credit note (a document that reduces or refunds an invoice) on a paid invoice splits its amount across three channels that must add up to its total. `refund_amount_cents` goes back to the card through Stripe, `credit_amount_cents` goes to the customer's credit balance, and `out_of_band_amount_cents` records money refunded outside Hardcount. The refund part is capped at what was paid minus earlier refunds, and a note that names no channel goes wholly to credit balance. On an unpaid invoice the channels are ignored and the note reduces the amount due. Status: active, amended: a new note has no credit part, and the request fields `refund_type`, `credit_amount_cents` and `auto_issue` are removed (2026-12-21).
 
 ## Context
 
@@ -91,7 +91,18 @@ Migration 00281 ends the hand-made credit note. A note now records a refund
 made in Stripe, a top-up's refund of unused credit, or a dispute lost on a
 top-up's payment, always on a paid invoice. Two channels remain:
 `refund_amount_cents` and `out_of_band_amount_cents`. `credit_amount_cents`
-is 0 on every new note, and `refund_type` is refused with a `422`. No note
+is 0 on every new note. The request fields `refund_type`,
+`credit_amount_cents` and `auto_issue` are removed (see the
+[amendment of 2026-12-21](#amendment-2026-12-21-three-request-fields-are-removed)). No note
 lowers an unpaid invoice. To give a customer credit, grant it
 (`POST /v1/credits/grant`). The over-refund cap is unchanged. Notes written
 before keep their credit part.
+
+## Amendment 2026-12-21: three request fields are removed
+
+`POST /v1/credit-notes` no longer takes `refund_type`, `credit_amount_cents`
+or `auto_issue`. Each was already refused, or had no effect. A request that sends one gets the `422` for an
+unknown field, as for any other field the API does not list. The note's
+split has two parts: `refund_amount_cents` and `out_of_band_amount_cents`.
+The stored column `credit_amount_cents`, its field in responses and its
+line on the PDF stay, for notes written before migration 00281.

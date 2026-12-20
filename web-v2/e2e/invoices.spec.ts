@@ -783,7 +783,6 @@ test('a refund made in Stripe: the notice records it as a credit note or dismiss
     invoice_id: invoice.id,
     reason: 'Refunded in Stripe: requested by customer',
     refund_amount_cents: 4000,
-    credit_amount_cents: 0,
     out_of_band_amount_cents: 0,
     stripe_refund_id: STRIPE_REFUND_ID,
     lines: [{ description: `Refund made in Stripe (${STRIPE_REFUND_ID})`, quantity: 1, unit_amount_cents: 4000 }],

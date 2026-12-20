@@ -102,18 +102,13 @@ func (h *Handler) Routes() chi.Router {
 	return r
 }
 
-// CreateRequest is CreateInput plus the ADR-080 commit-relief block and the
-// retired auto_issue. The two shapes are mutually exclusive: commit_relief
-// refunds a top-up's unused credit (its line is built by the server);
-// stripe_refund_id records a refund made in Stripe.
+// CreateRequest is CreateInput plus the ADR-080 commit-relief block. The two
+// shapes are mutually exclusive: commit_relief refunds a top-up's unused
+// credit (its line is built by the server); stripe_refund_id records a
+// refund made in Stripe.
 type CreateRequest struct {
 	CreateInput
 	CommitRelief *CommitReliefInput `json:"commit_relief,omitempty"`
-	// AutoIssue is decoded so that DecodeStrict does not refuse a client that
-	// still sends auto_issue. true asks for what every note does and is
-	// accepted; false is refused in create, because every credit note is
-	// issued when it is made. The API no longer lists it.
-	AutoIssue *bool `json:"auto_issue,omitempty"`
 }
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
@@ -123,11 +118,6 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	if !respond.DecodeStrict(w, r, &req) {
 		return
 	}
-	if req.AutoIssue != nil && !*req.AutoIssue {
-		respond.ValidationField(w, r, "auto_issue", "auto_issue can't be false: a credit note is issued when it is made, so it can't be left a draft. Leave auto_issue out.")
-		return
-	}
-
 	if req.CommitRelief != nil {
 		if len(req.Lines) > 0 {
 			respond.Validation(w, r, "commit_relief can't be sent with lines, because a refund of unused credit builds its own line; send commit_relief alone.")
@@ -135,10 +125,6 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.StripeRefundID != "" {
 			respond.ValidationField(w, r, "stripe_refund_id", "stripe_refund_id can't be sent with commit_relief; to record a refund made in Stripe on a top-up, send stripe_refund_id without commit_relief: its credit note takes back what is left unused of the credit that refund paid for.")
-			return
-		}
-		if req.CreditAmountCents > 0 {
-			respond.Validation(w, r, "credit_amount_cents can't be sent with commit_relief, because paying the refund into the credit balance would give back the credit it takes; use refund_amount_cents or out_of_band_amount_cents inside commit_relief.")
 			return
 		}
 		// The relief's split lives inside commit_relief. At the top level it
@@ -150,7 +136,6 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		}{
 			{"refund_amount_cents", req.RefundAmountCents != 0},
 			{"out_of_band_amount_cents", req.OutOfBandAmountCents != 0},
-			{"refund_type", req.RefundType != ""},
 		} {
 			if f.set {
 				respond.ValidationField(w, r, f.name, f.name+" goes inside commit_relief, for example {\"commit_relief\": {\"retire_all\": true, \"out_of_band_amount_cents\": 5000}}.")
