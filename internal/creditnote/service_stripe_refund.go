@@ -199,7 +199,7 @@ func (s *Service) RecordStripeRefund(ctx context.Context, tenantID string, snap 
 		return domain.StripeRefundRecordResult{}, err
 	}
 	if issued.ID != "" {
-		if _, err := s.runPostIssueExternalLegs(ctx, tenantID, issued.ID, issued, inv); err != nil {
+		if _, err := s.runPostIssueExternalLegs(ctx, tenantID, issued, inv); err != nil {
 			slog.WarnContext(ctx, "refund made in Stripe recorded as a credit note; reading it back after its tax reversal failed",
 				"credit_note_id", issued.ID, "stripe_refund_id", snap.StripeRefundID, "error", err)
 		}
@@ -826,7 +826,7 @@ func (s *Service) createAndIssueLinked(ctx context.Context, tenantID string, inp
 	if err := tx.Commit(); err != nil {
 		return domain.CreditNote{}, fmt.Errorf("commit linked credit note: %w", err)
 	}
-	return s.runPostIssueExternalLegs(ctx, tenantID, cn.ID, cn, inv)
+	return s.runPostIssueExternalLegs(ctx, tenantID, cn, inv)
 }
 
 // blockedAction words refundBlockedByStripeRefund's refusal for the action it

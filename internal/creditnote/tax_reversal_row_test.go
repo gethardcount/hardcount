@@ -55,3 +55,30 @@ func TestCreditNoteTaxReversal_AnsweredAtTheEnd_IsSaved(t *testing.T) {
 		}
 	})
 }
+
+// endsTheRequest is Stripe Tax answering a first try as the request ends.
+type endsTheRequest struct{ cancel context.CancelFunc }
+
+func (r endsTheRequest) ReverseTax(_ context.Context, _ string, req tax.ReversalRequest) (*tax.ReversalResult, error) {
+	r.cancel()
+	return &tax.ReversalResult{TransactionID: "tx_reversal_" + req.CreditNoteID}, nil
+}
+
+// The first try's reversal is stored also when the request ends as Stripe
+// Tax answers: Stripe has made it.
+func TestIssue_ReversalAnsweredAsTheRequestEnds_IsSaved(t *testing.T) {
+	store := newMemStore()
+	inv := domain.Invoice{ID: "inv_1", TenantID: "t1", TaxTransactionID: "tx_upstream"}
+	store.notes["cn_1"] = domain.CreditNote{ID: "cn_1", TenantID: "t1", InvoiceID: "inv_1", Status: domain.CreditNoteIssued,
+		TaxReversalPending: true, TotalCents: 1000, RefundAmountCents: 1000, StripeRefundID: "re_1"}
+	svc := NewService(liveStore{store}, &memInvoiceReader{invoices: map[string]domain.Invoice{"inv_1": inv}}, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	svc.SetTaxReverser(endsTheRequest{cancel})
+	if _, err := svc.runPostIssueExternalLegs(ctx, "t1", store.notes["cn_1"], inv); err != nil {
+		t.Fatalf("legs after the issue: %v", err)
+	}
+	if got := store.notes["cn_1"]; got.TaxTransactionID != "tx_reversal_cn_1" || got.TaxReversalPending {
+		t.Errorf("reversal %q, pending %v; want tx_reversal_cn_1 stored and the marker cleared", got.TaxTransactionID, got.TaxReversalPending)
+	}
+}

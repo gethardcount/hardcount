@@ -86,7 +86,7 @@ func spiedWrites() []spiedWrite {
 			svc := cnService(store, inv, nil)
 			rev := &instantReverser{}
 			svc.SetTaxReverser(rev)
-			if _, err := svc.runPostIssueExternalLegs(ctx, "t1", "hc_cn_recorded", store.notes["hc_cn_recorded"], inv); err != nil {
+			if _, err := svc.runPostIssueExternalLegs(ctx, "t1", store.notes["hc_cn_recorded"], inv); err != nil {
 				t.Fatalf("legs after the issue: %v", err)
 			}
 			return rev.at

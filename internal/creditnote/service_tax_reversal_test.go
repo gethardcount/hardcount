@@ -201,49 +201,58 @@ func TestIssue_NoReverserWiredDoesNotCall(t *testing.T) {
 	}
 }
 
-// TestIssue_ReversalFailureStillIssuesCN — parity with the Stripe-refund
-// failure policy: the CN is an accounting document, so a provider error
-// on the tax reversal is logged (warn) but the CN still transitions to
-// issued. Operators reconcile manually.
+// TestIssue_ReversalFailureStillIssuesCN: a first try of the tax reversal
+// that fails, or that the provider answers with no reversal, still issues
+// the note. The try is recorded with its message and next try, and the
+// marker stays for the sweep.
 func TestIssue_ReversalFailureStillIssuesCN(t *testing.T) {
 	t.Parallel()
-	store := newMemStore()
-	invoices := &memInvoiceReader{
-		invoices: map[string]domain.Invoice{
-			"inv_paid": {
-				ID: "inv_paid", TenantID: "t1", CustomerID: "cus_1",
-				Status: domain.InvoicePaid, PaymentStatus: domain.PaymentSucceeded,
-				Currency: "USD", SubtotalCents: 10000, TaxFacts: domain.TaxFacts{TaxAmountCents: 1800, TaxProvider: "stripe_tax"},
-				TotalAmountCents: 11800, AmountPaidCents: 11800,
-				StripePaymentIntentID: "pi_4",
-				TaxTransactionID:      "tx_upstream_2",
-			},
-		},
-	}
-	store.invoices = invoices
-	// Every separate marker write fails: the marker must not depend on one.
-	store.setPendingErr = errors.New("db: connection reset")
-	refunder := &fakeRefunder{}
-	rev := &fakeTaxReverser{failWith: errors.New("stripe: api error")}
-	svc := NewService(store, invoices, refunder, &fakeCreditGranter{})
-	svc.SetNumberGenerator(&fakeCNNumbers{})
-	svc.SetTaxReverser(rev)
+	for _, tc := range []struct {
+		name string
+		rev  *fakeTaxReverser
+		want string
+	}{
+		{"the provider refuses", &fakeTaxReverser{failWith: errors.New("stripe: api error")}, "stripe: api error"},
+		{"the provider returns no reversal", &fakeTaxReverser{emptyResult: true}, tax.FailureText(errNoReversal)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newMemStore()
+			invoices := &memInvoiceReader{
+				invoices: map[string]domain.Invoice{
+					"inv_paid": {
+						ID: "inv_paid", TenantID: "t1", CustomerID: "cus_1",
+						Status: domain.InvoicePaid, PaymentStatus: domain.PaymentSucceeded,
+						Currency: "USD", SubtotalCents: 10000, TaxFacts: domain.TaxFacts{TaxAmountCents: 1800, TaxProvider: "stripe_tax"},
+						TotalAmountCents: 11800, AmountPaidCents: 11800,
+						StripePaymentIntentID: "pi_4",
+						TaxTransactionID:      "tx_upstream_2",
+					},
+				},
+			}
+			store.invoices = invoices
+			// Every separate marker write fails: the marker must not depend on one.
+			store.setPendingErr = errors.New("db: connection reset")
+			svc := NewService(store, invoices, &fakeRefunder{}, &fakeCreditGranter{})
+			svc.SetNumberGenerator(&fakeCNNumbers{})
+			svc.SetTaxReverser(tc.rev)
 
-	cn := issueRecordedRefund(t, svc, invoices.invoices["inv_paid"], 0)
-	if cn.Status != domain.CreditNoteIssued {
-		t.Errorf("status: got %q, want issued (CN issues even on reversal failure)", cn.Status)
-	}
-	if cn.TaxTransactionID != "" {
-		t.Errorf("TaxTransactionID: got %q, want empty on failure", cn.TaxTransactionID)
-	}
-	if !cn.TaxReversalPending {
-		t.Error("TaxReversalPending: got false, want true — issuing marks the reversal as owed, so a failed reversal needs no second write for the sweep to re-drive it")
-	}
-	if cn.TaxReversalError != "stripe: api error" || cn.TaxReversalNextTryAt == nil {
-		t.Errorf("after the failed first try: error=%q next=%v, want the provider's words and a next try", cn.TaxReversalError, cn.TaxReversalNextTryAt)
-	}
-	if len(rev.calls) != 1 {
-		t.Errorf("reverse calls: got %d, want 1", len(rev.calls))
+			cn := issueRecordedRefund(t, svc, invoices.invoices["inv_paid"], 0)
+			if cn.Status != domain.CreditNoteIssued {
+				t.Errorf("status: got %q, want issued (CN issues even on reversal failure)", cn.Status)
+			}
+			if cn.TaxTransactionID != "" {
+				t.Errorf("TaxTransactionID: got %q, want empty on failure", cn.TaxTransactionID)
+			}
+			if !cn.TaxReversalPending {
+				t.Error("TaxReversalPending: got false, want true — issuing marks the reversal as owed, so a failed reversal needs no second write for the sweep to re-drive it")
+			}
+			if cn.TaxReversalError != tc.want || cn.TaxReversalNextTryAt == nil {
+				t.Errorf("after the failed first try: error=%q next=%v, want %q and a next try", cn.TaxReversalError, cn.TaxReversalNextTryAt, tc.want)
+			}
+			if len(tc.rev.calls) != 1 {
+				t.Errorf("reverse calls: got %d, want 1", len(tc.rev.calls))
+			}
+		})
 	}
 }
 
