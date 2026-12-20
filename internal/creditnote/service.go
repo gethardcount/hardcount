@@ -164,6 +164,27 @@ func (e *refundStillUnknownError) OperatorErrorCode() string { return "payment_o
 // outcome.
 func issueRefundKey(creditNoteID string) string { return "hardcount_cn_" + creditNoteID }
 
+// requestKey is the idempotency key of the refund request a note's refund
+// status calls for. It moves only after Stripe's answer is recorded, so every
+// press before that answer sends the same key and Stripe makes one refund:
+//   - none: the first request's key (issueRefundKey), which Retry refund
+//     resends while no outcome is recorded;
+//   - unknown: the stored key of the request that got no clear answer;
+//   - failed or pending: hardcount_cn_<id>_r<refund_attempt_seq>, new after
+//     each answer, so Stripe does not answer with a refusal it saved. A new
+//     key "can start a second operation"
+//     (https://docs.stripe.com/error-low-level#content-errors), so it comes
+//     only after an answer.
+func requestKey(cn domain.CreditNote) string {
+	switch cn.RefundStatus {
+	case domain.RefundUnknown:
+		return cn.RefundUnknownKey
+	case domain.RefundFailed, domain.RefundPending:
+		return fmt.Sprintf("hardcount_cn_%s_r%d", cn.ID, cn.RefundAttemptSeq)
+	}
+	return issueRefundKey(cn.ID)
+}
+
 // The two lines for a first refund request that made no refund: Stripe
 // refused it, or Stripe ran nothing for it.
 const (
@@ -1671,43 +1692,64 @@ func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID, id str
 	return s.store.Get(rctx, tenantID, id)
 }
 
-// RetryRefund re-attempts the Stripe refund for an already-issued
-// credit note whose refund_status landed at `failed` (Stripe refused),
-// `unknown` (Stripe gave no clear answer, #965, or a retry's request is
-// running or stopped before Stripe answered) or `pending` (Stripe has not
-// finished the refund). The credit-note itself stays issued — only the
-// Stripe-refund leg retries.
+// RetryRefund sends a credit note's card refund to Stripe again: after it
+// failed, got no clear answer (unknown), is still pending, or has no recorded
+// outcome (none). The note stays issued; only its refund moves. In order:
+//  1. refuse what cannot be retried (retryableRefund);
+//  2. read the refund the note holds, unless its last request got no clear
+//     answer (readStoredRefund);
+//  3. adopt a live refund Stripe made for this note (adoptFromStripe);
+//  4. choose the request's key and, after a failed or pending refund, claim
+//     the note (claimKey);
+//  5. send the request and record Stripe's answer (send).
 //
-// Industry parity: Stripe's own `credit_notes.refunds` array is
-// append-only; refunds have their own status independent of the CN's
-// status. Hardcount tracks a single refund per CN (no array), but the
-// retry contract matches: the CN is a financial document that stays
-// in its final state while the cash-back leg can be re-driven by the
-// operator.
-//
-// Idempotency: convergence rests on looking the refund up at Stripe
-// before any create (see the numbered contract below). The key moves
-// only after an answer is recorded: from `failed` and `pending` it is
-// hardcount_cn_<id>_r<refund_attempt_seq>; from `unknown`, the retry
-// resends the unclear request under its own key (refund_unknown_key);
-// from `none`, it resends the first request (hardcount_cn_<id>).
-//
-// Rejects when:
-//   - CN status != issued (a voided note has no refund to send)
-//   - refund_status not in (failed, unknown, pending, none) — succeeded is final
-//   - refund_amount_cents == 0 (credit-only CN; no Stripe leg exists)
-//   - Stripe is not connected for this mode (StripeConnected)
-//   - invoice has no PaymentIntent (paid via credits only)
+// Steps 2 and 3 run before any request, so a retry makes no second refund
+// while the first may exist: Stripe forgets a key after 24 hours, and the
+// search finds a refund made under any key.
 func (s *Service) RetryRefund(ctx context.Context, tenantID, id string) (domain.CreditNote, error) {
-	cn, err := s.store.Get(ctx, tenantID, id)
+	p, err := s.retryableRefund(ctx, tenantID, id)
 	if err != nil {
 		return domain.CreditNote{}, err
 	}
+	if cn, done, err := p.readStoredRefund(ctx); done || err != nil {
+		return cn, err
+	}
+	if cn, found, err := p.adoptFromStripe(ctx); found || err != nil {
+		return cn, err
+	}
+	if err := p.claimKey(ctx); err != nil {
+		return domain.CreditNote{}, err
+	}
+	return p.send(ctx)
+}
+
+// retryPress is one press of Retry refund: the note and invoice it read, the
+// key it sends, and whether it claimed the note.
+type retryPress struct {
+	s        *Service
+	tenantID string
+	cn       domain.CreditNote
+	inv      domain.Invoice
+	key      string
+	claimed  bool
+}
+
+// retryableRefund reads the note and its invoice, and refuses, in this order,
+// a refund that cannot be retried: returned another way; a note not issued;
+// a status that cannot be retried; no card refund; Stripe not connected; a
+// refund made in Stripe on the invoice not settled yet; a payment the bank
+// reversed in a dispute; an invoice not paid by card. A refusal leaves the
+// note as it was.
+func (s *Service) retryableRefund(ctx context.Context, tenantID, id string) (*retryPress, error) {
+	cn, err := s.store.Get(ctx, tenantID, id)
+	if err != nil {
+		return nil, err
+	}
 	if cn.ReturnedAnotherWayAt != nil {
-		return domain.CreditNote{}, errReturnedAnotherWay
+		return nil, errReturnedAnotherWay
 	}
 	if cn.Status != domain.CreditNoteIssued {
-		return domain.CreditNote{}, errs.InvalidState(fmt.Sprintf(
+		return nil, errs.InvalidState(fmt.Sprintf(
 			"can only retry refund on issued credit notes (current status: %s)", cn.Status))
 	}
 	switch cn.RefundStatus {
@@ -1715,263 +1757,160 @@ func (s *Service) RetryRefund(ctx context.Context, tenantID, id string) (domain.
 		// retry-eligible: the claim row of domain.RefundMove moves it to
 		// unknown before the request.
 	case domain.RefundUnknown:
-		// Stripe gave no clear answer to the last request. The steps below
-		// look for the refund first, then resend that same request.
+		// The store writes the key with the status, so a row without one
+		// was written outside it. Resending under any other key could start
+		// a second refund.
 		if cn.RefundUnknownKey == "" {
-			// The store writes the key with the status, so this is a row
-			// written outside it. Resending under any other key could start
-			// a second refund, so refuse.
-			return domain.CreditNote{}, fmt.Errorf("credit note %s: refund_status unknown with no stored request key; check the payment in Stripe before refunding", cn.ID)
+			return nil, fmt.Errorf("credit note %s: refund_status unknown with no stored request key; check the payment in Stripe before refunding", cn.ID)
 		}
 	case domain.RefundNone:
-		// An issued CN with a refund allocation but NO recorded outcome is
-		// the issue-crash window: the external leg ran (or was about to)
-		// and the process died before the persist. The metadata search
-		// below recovers a minted refund; finding none, a create is the
-		// leg running for the first time. Refusing this state stranded the
-		// exact lost-response class the adoption machinery exists for.
-		// The first request may also still be running, so the create is a
-		// resend of it, under its key (see below).
+		// No outcome is recorded for the first request: the process stopped
+		// after the issue, or the request is still running. The search finds
+		// a refund it made; otherwise the request is sent again, under its
+		// own key.
 	case domain.RefundSucceeded:
-		return domain.CreditNote{}, errs.InvalidState("refund already succeeded — nothing to retry")
+		return nil, errs.InvalidState("refund already succeeded — nothing to retry")
 	default:
-		return domain.CreditNote{}, errs.InvalidState(fmt.Sprintf(
+		return nil, errs.InvalidState(fmt.Sprintf(
 			"cannot retry refund with status %q (refund leg did not run on this CN)", cn.RefundStatus))
 	}
 	if cn.RefundAmountCents <= 0 {
-		return domain.CreditNote{}, errs.InvalidState("credit-only credit note has no refund leg to retry")
+		return nil, errs.InvalidState("credit-only credit note has no refund leg to retry")
 	}
-	// Refused before the claim below, so the credit note is unchanged.
 	if err := s.refunder.StripeConnected(ctx); err != nil {
-		return domain.CreditNote{}, err
+		return nil, err
 	}
 	inv, err := s.invoices.Get(ctx, tenantID, cn.InvoiceID)
 	if err != nil {
-		return domain.CreditNote{}, fmt.Errorf("get invoice: %w", err)
+		return nil, fmt.Errorf("get invoice: %w", err)
 	}
-	// No path may refund a customer twice: a refund made in Stripe on this
-	// invoice that is not settled yet may already be what this retry would
-	// send (ADR-134).
+	// A refund made in Stripe on this invoice that is not settled yet may
+	// already be what this retry would send (ADR-134).
 	if err := s.refundBlockedByStripeRefund(ctx, nil, tenantID, cn.InvoiceID, blockRetry); err != nil {
-		return domain.CreditNote{}, err
+		return nil, err
 	}
-	// After the bank won a dispute on the payment Hardcount sends nothing more
-	// to its card: the customer has the money, and Stripe would refuse it.
+	// After the bank won a dispute on the payment, the customer has the
+	// money, and Stripe would refuse a refund.
 	if lost, err := s.paymentLost(ctx, tenantID, inv); err != nil {
-		return domain.CreditNote{}, err
+		return nil, err
 	} else if lost {
-		return domain.CreditNote{}, errs.InvalidState("The customer's bank reversed this payment in a dispute, so nothing more can go back to the card; mark this refund as returned another way, since the bank returned the money.")
+		return nil, errs.InvalidState("The customer's bank reversed this payment in a dispute, so nothing more can go back to the card; mark this refund as returned another way, since the bank returned the money.")
 	}
-	// A refund leg written against an offline-paid invoice can never succeed,
-	// because no Stripe payment backs it. Answer it as the state it is, so the
-	// operator pays the customer back another way and marks the refund
-	// returned another way (MarkRefundReturnedAnotherWay), which ends it; an
-	// issued note cannot be voided.
+	// With no Stripe payment behind the invoice the refund can never
+	// succeed: the operator pays the customer back another way and marks it
+	// so (MarkRefundReturnedAnotherWay); an issued note cannot be voided.
 	if !inv.HasCardPayment() {
 		if !inv.PaidOutOfBand {
-			return domain.CreditNote{}, errs.InvalidState("invoice has no PaymentIntent — refund cannot be processed via Stripe")
+			return nil, errs.InvalidState("invoice has no PaymentIntent — refund cannot be processed via Stripe")
 		}
-		return domain.CreditNote{}, errs.InvalidState("This invoice was paid outside Stripe, so this card refund can never succeed. Once you have paid the customer back another way, mark the refund as returned another way.")
+		return nil, errs.InvalidState("This invoice was paid outside Stripe, so this card refund can never succeed. Once you have paid the customer back another way, mark the refund as returned another way.")
 	}
-	claimed := false
+	return &retryPress{s: s, tenantID: tenantID, cn: cn, inv: inv}, nil
+}
 
-	// ADR-090 in-tx emission for the operator retry. Emitted UNCONDITIONALLY —
-	// including when the persisted state doesn't move. The audit-worthy fact
-	// here is not the state transition but the OPERATOR ACTION: this call
-	// issues a real Stripe refund request against the customer's payment. An
-	// idempotent re-drive (Stripe returns the same refund id and status) still
-	// happened, and a compliance log that omits repeated cash-back attempts
-	// because they converged is lying by silence. `changed` rides the row so a
-	// reader can tell a state-moving retry from a converged one.
-	//
-	// This is deliberately the OPPOSITE of ApplyRefundWebhook's gate: there, a
-	// no-op redelivery is a non-event Stripe happened to send twice, so
-	// recording it would fabricate a transition that never occurred.
-	// retryEmit returns the audit emission for one refund-status write of this
-	// retry, with extra metadata keys, such as provider_error: Stripe's error
-	// when the request failed. ectx is the context of that write.
-	retryEmit := func(ectx context.Context, extra map[string]any) func(tx *sql.Tx, updated domain.CreditNote, prior domain.RefundStatus, changed bool) error {
-		if s.audit == nil {
-			return nil
-		}
-		return func(tx *sql.Tx, updated domain.CreditNote, prior domain.RefundStatus, changed bool) error {
-			// Report the status this press read as the prior one, not the
-			// claim's unknown. That holds for a write that landed, and for one
-			// that changed nothing because it equals the claim (unknown with
-			// this key). A write refused because another answer moved
-			// refund_attempt_seq is reported as the row is: this press changed
-			// nothing.
-			if claimed && prior == domain.RefundUnknown && (changed || updated.RefundAttemptSeq == cn.RefundAttemptSeq) {
-				prior = cn.RefundStatus
-				changed = updated.RefundStatus != cn.RefundStatus || updated.StripeRefundID != cn.StripeRefundID
-			}
-			md := map[string]any{
-				"action":              "refund_retried",
-				"refund_status":       string(updated.RefundStatus),
-				"prior_refund_status": string(prior),
-				"status_changed":      changed,
-				"stripe_refund_id":    updated.StripeRefundID,
-				"invoice_id":          updated.InvoiceID,
-				"customer_id":         updated.CustomerID,
-			}
-			for k, v := range extra {
-				if s, isStr := v.(string); isStr && s == "" {
-					continue // don't write empty reason keys
-				}
-				md[k] = v
-			}
-			return s.audit.LogInTx(ectx, tx, audit.Entry{
-				Action:        domain.AuditActionUpdate,
-				ResourceType:  "credit_note",
-				ResourceID:    updated.ID,
-				ResourceLabel: updated.CreditNoteNumber,
-				Metadata:      md,
-			})
+// readStoredRefund reads at Stripe the refund the note holds, and records its
+// status unless it failed: a failed refund is what this retry replaces, and
+// writing it would make the claim lose. succeeded ends the retry with the
+// note; pending is refused, so no second refund is made while one is in
+// flight; failed goes on to the search. It reads nothing when the note holds
+// no refund, or when its last request got no clear answer: the refund it
+// holds is then one Stripe already reported failed, and reading it would put
+// back the failed status that unknown replaced.
+func (p *retryPress) readStoredRefund(ctx context.Context) (domain.CreditNote, bool, error) {
+	cn := p.cn
+	if cn.StripeRefundID == "" || cn.RefundStatus == domain.RefundUnknown {
+		return domain.CreditNote{}, false, nil
+	}
+	provStatus, _, gerr := p.s.refunder.GetRefund(ctx, cn.StripeRefundID)
+	if gerr != nil {
+		return domain.CreditNote{}, false, fmt.Errorf("reconcile refund with provider: %w", gerr)
+	}
+	if provStatus != domain.RefundFailed {
+		// It compares the status read too: another press's claim since this
+		// read keeps the refund id and counter.
+		if perr := p.s.store.UpdateRefundStatusAudited(ctx, p.tenantID, cn.ID, RefundStatusWrite{Status: provStatus, StripeRefundID: cn.StripeRefundID, ExpectedPriorRefundID: cn.StripeRefundID, ExpectedSeq: cn.RefundAttemptSeq, ExpectedStatus: cn.RefundStatus, By: domain.MoveByRetry}, p.audit(ctx, map[string]any{"reconciled_from_provider": true})); perr != nil {
+			return domain.CreditNote{}, false, fmt.Errorf("persist reconciled refund status: %w", perr)
 		}
 	}
-
-	// ── Reconcile with provider truth BEFORE any create (ADR-063 amendment,
-	// 2026-08-04). The old contract — re-call Create with the eternal
-	// hardcount_cn_<id> key and let Stripe dedup — was broken twice over:
-	// Stripe v1 idempotency keys EXPIRE after ~24h, while our own
-	// needs-attention alert tells the operator to retry at 72h (a retried
-	// stuck PARTIAL refund past the horizon minted a second live refund);
-	// and within the horizon a key replay returns the SAVED create-time
-	// response, so a webhook-recorded terminal `failed` could be overwritten
-	// by a stale replayed `pending` that no webhook would ever correct.
-	//
-	// New contract, in order:
-	//   1. Known refund id  → GetRefund (a READ — always current, never a
-	//      replay) and persist what the provider says, except failed (that
-	//      refund is what the retry replaces). succeeded → done
-	//      (this also recovers a missed terminal webhook, the stand-in
-	//      ADR-063 deferred the poller for). pending → refuse to mint a
-	//      second refund while one is in flight. failed → fall through and
-	//      create a genuinely new refund.
-	//   2. No refund id (the create leg errored) → FindRefundForCreditNote
-	//      by metadata hardcount_cn_id: if Stripe DID mint one despite the
-	//      error, ADOPT it instead of duplicating (search-and-adopt,
-	//      ADR-108's pattern). Found → persist and stop; the operator sees
-	//      the adopted state and a second click walks path 1.
-	//   3. Only when the provider confirms nothing viable exists → create.
-	//      From `unknown` and `none`, the create is a resend of the last
-	//      request under its own key (#965).
-	//
-	// Path 1 is skipped for `unknown`. Its stored id, if any, is a refund
-	// Stripe already reported failed (a create runs only past a failed
-	// one); the unclear request came after it. Reading that refund answers
-	// "failed", which says nothing about the later request, and writing it
-	// would put back the false "failed" that `unknown` replaced.
-	if cn.StripeRefundID != "" && cn.RefundStatus != domain.RefundUnknown {
-		provStatus, _, gerr := s.refunder.GetRefund(ctx, cn.StripeRefundID)
-		if gerr != nil {
-			return domain.CreditNote{}, fmt.Errorf("reconcile refund with provider: %w", gerr)
-		}
-		// A failed stored refund is what this retry replaces, so its
-		// "failed" is not written: the claim below compares the status this
-		// press read, and the write would make it lose.
-		if provStatus != domain.RefundFailed {
-			reconcileEmit := retryEmit(ctx, map[string]any{"reconciled_from_provider": true})
-			// It compares the status read too: another press's claim
-			// since this read keeps the refund id and counter.
-			if perr := s.store.UpdateRefundStatusAudited(ctx, tenantID, id, RefundStatusWrite{Status: provStatus, StripeRefundID: cn.StripeRefundID, ExpectedPriorRefundID: cn.StripeRefundID, ExpectedSeq: cn.RefundAttemptSeq, ExpectedStatus: cn.RefundStatus, By: domain.MoveByRetry}, reconcileEmit); perr != nil {
-				return domain.CreditNote{}, fmt.Errorf("persist reconciled refund status: %w", perr)
-			}
-		}
-		switch provStatus {
-		case domain.RefundSucceeded:
-			return s.store.Get(ctx, tenantID, id)
-		case domain.RefundPending:
-			return domain.CreditNote{}, errs.InvalidState(fmt.Sprintf(
-				"refund %s is still processing at Stripe — no new refund was created; it settles via webhook, or retry later", cn.StripeRefundID))
-		}
-		// Provider-confirmed failed → a new refund is legitimate. Fall
-		// through to the search: a previous re-drive may have minted a
-		// LIVE refund whose response was lost, and the stored id would
-		// still point at the dead one. The search adopts live matches
-		// only, so the dead id (provider-failed, hence not live) can
-		// never be re-adopted — which is also what makes a pile of dead
-		// prior attempts unable to shadow the create leg (the finder
-		// review caught an exclude-one-id version of this livelocking
-		// between two dead twins).
+	switch provStatus {
+	case domain.RefundSucceeded:
+		cn, err := p.s.store.Get(ctx, p.tenantID, cn.ID)
+		return cn, true, err
+	case domain.RefundPending:
+		return domain.CreditNote{}, true, errs.InvalidState(fmt.Sprintf(
+			"refund %s is still processing at Stripe — no new refund was created; it settles via webhook, or retry later", cn.StripeRefundID))
 	}
+	return domain.CreditNote{}, false, nil
+}
 
-	// Search-and-adopt (ADR-108's pattern) before any create, in BOTH lanes:
-	// with no stored id (the create leg errored — Stripe may have minted one
-	// anyway) and past a dead stored id (a lost re-drive may have too). Every
-	// create stamps metadata hardcount_cn_id, so a lost refund is always
-	// findable; adopting it is what makes convergence independent of the
-	// idempotency key's 24h lifetime.
-	foundID, foundStatus, ferr := s.refunder.FindRefundForCreditNote(ctx, inv.StripePaymentIntentID, cn.ID)
+// adoptFromStripe looks at Stripe for a live refund made for this note (every
+// request stamps metadata hardcount_cn_id) and records it instead of making
+// another: a request whose answer was lost may have made one, under a key
+// Stripe has since forgotten (ADR-108's pattern). The search finds live
+// refunds only, so a failed refund the note holds is never adopted again.
+func (p *retryPress) adoptFromStripe(ctx context.Context) (domain.CreditNote, bool, error) {
+	cn := p.cn
+	foundID, foundStatus, ferr := p.s.refunder.FindRefundForCreditNote(ctx, p.inv.StripePaymentIntentID, cn.ID)
 	if ferr != nil {
-		return domain.CreditNote{}, fmt.Errorf("search provider refunds: %w", ferr)
+		return domain.CreditNote{}, false, fmt.Errorf("search provider refunds: %w", ferr)
 	}
-	if foundID != "" {
-		adoptEmit := retryEmit(ctx, map[string]any{"adopted_from_provider": true})
-		if perr := s.store.UpdateRefundStatusAudited(ctx, tenantID, id, RefundStatusWrite{Status: foundStatus, StripeRefundID: foundID, ExpectedPriorRefundID: cn.StripeRefundID, ExpectedSeq: cn.RefundAttemptSeq, Answer: true, By: domain.MoveByRetry}, adoptEmit); perr != nil {
-			if nr, ok := errors.AsType[*RefundNotRecordedError](perr); ok {
-				return domain.CreditNote{}, nr // its message is the operator's
-			}
-			return domain.CreditNote{}, fmt.Errorf("persist adopted refund: %w", perr)
+	if foundID == "" {
+		return domain.CreditNote{}, false, nil
+	}
+	if perr := p.s.store.UpdateRefundStatusAudited(ctx, p.tenantID, cn.ID, RefundStatusWrite{Status: foundStatus, StripeRefundID: foundID, ExpectedPriorRefundID: cn.StripeRefundID, ExpectedSeq: cn.RefundAttemptSeq, Answer: true, By: domain.MoveByRetry}, p.audit(ctx, map[string]any{"adopted_from_provider": true})); perr != nil {
+		if nr, ok := errors.AsType[*RefundNotRecordedError](perr); ok {
+			return domain.CreditNote{}, true, nr // its message is the operator's
 		}
-		return s.store.Get(ctx, tenantID, id)
+		return domain.CreditNote{}, true, fmt.Errorf("persist adopted refund: %w", perr)
 	}
+	cn, err := p.s.store.Get(ctx, p.tenantID, cn.ID)
+	return cn, true, err
+}
 
-	// The key from `failed` or `pending` is built from refund_attempt_seq,
-	// which only the write of Stripe's answer to a request moves:
-	//   - until the next answer is recorded, every press sends the same key,
-	//     and Stripe makes one refund: 409 while the first request runs, its
-	//     saved answer after;
-	//   - after an answer, such as a refusal, the next press sends a new key,
-	//     so Stripe does not answer it with the refusal it saved. A new key
-	//     "can start a second operation"
-	//     (https://docs.stripe.com/error-low-level#content-errors), so it
-	//     comes only after an answer.
-	// From `unknown` and `none` no answer is recorded for the last request,
-	// so that request is sent again under its own key: the stored one, or
-	// the first request's, issueRefundKey. The search above cannot see a
-	// refund Stripe is still making, which Stripe's incident recovery can
-	// do later; the same key covers that too.
-	idempotencyKey := fmt.Sprintf("hardcount_cn_%s_r%d", cn.ID, cn.RefundAttemptSeq)
-	switch cn.RefundStatus {
-	case domain.RefundUnknown:
-		idempotencyKey = cn.RefundUnknownKey
-	case domain.RefundNone:
-		idempotencyKey = issueRefundKey(cn.ID)
-	case domain.RefundFailed, domain.RefundPending:
-		// Claim the attempt just before the request (the claim row of
-		// domain.RefundMove): the note moves to unknown with this request's
-		// key, which is its true state until Stripe's answer is recorded.
-		// While it is unknown:
-		//   - no refund webhook moves it, so a late event for the old refund
-		//     cannot end the claim;
-		//   - "returned another way" and Attach, which need it failed,
-		//     refuse it, so neither lands while this refund may be made;
-		//   - a second press resends this key, so Stripe makes one refund;
-		//   - a press that stops leaves it unknown with this key.
-		// The claim compares the status, refund id and counter read, so a
-		// press that read before another's answer was recorded loses.
-		if claimed, err = s.store.ClaimRefundForRetry(ctx, tenantID, cn.ID, cn.StripeRefundID, cn.RefundStatus, cn.RefundAttemptSeq, idempotencyKey); err != nil {
-			return domain.CreditNote{}, err
-		}
-		if !claimed {
-			if cur, gerr := s.store.Get(ctx, tenantID, cn.ID); gerr == nil && cur.ReturnedAnotherWayAt != nil {
-				return domain.CreditNote{}, errReturnedAnotherWay
-			}
-			return domain.CreditNote{}, errs.InvalidState("The credit note's refund changed since it was read. Reload it and try again.")
-		}
+// claimKey chooses the request's key (requestKey) and, from failed or pending
+// (the claim row of domain.RefundMove), claims the note just before the
+// request: it moves to unknown with this key, its true state until Stripe's
+// answer is recorded. While it is unknown:
+//   - no refund webhook moves it, so a late event for the old refund cannot
+//     end the claim;
+//   - "returned another way" and Attach, which need it failed, refuse it;
+//   - a second press resends this key, so Stripe makes one refund;
+//   - a press that stops leaves it unknown with this key.
+//
+// The claim compares the status, refund id and counter this press read, so a
+// press that read before another's answer was recorded loses.
+func (p *retryPress) claimKey(ctx context.Context) error {
+	cn := p.cn
+	p.key = requestKey(cn)
+	if cn.RefundStatus != domain.RefundFailed && cn.RefundStatus != domain.RefundPending {
+		return nil
 	}
-	// Every write below records what this request did, so each compares the
-	// counter it was sent under; a write that records Stripe's answer moves
-	// it.
+	claimed, err := p.s.store.ClaimRefundForRetry(ctx, p.tenantID, cn.ID, cn.StripeRefundID, cn.RefundStatus, cn.RefundAttemptSeq, p.key)
+	if err != nil {
+		return err
+	}
+	if !claimed {
+		if cur, gerr := p.s.store.Get(ctx, p.tenantID, cn.ID); gerr == nil && cur.ReturnedAnotherWayAt != nil {
+			return errReturnedAnotherWay
+		}
+		return errs.InvalidState("The credit note's refund changed since it was read. Reload it and try again.")
+	}
+	p.claimed = true
+	return nil
+}
+
+// send asks Stripe for the refund under p.key and records what happened. It
+// records on afterRefundCall's context: Stripe may have refunded the customer,
+// and the caller's context may have ended during the call. Every write
+// compares the counter the request was sent under; a write that records
+// Stripe's answer moves it.
+func (p *retryPress) send(ctx context.Context) (domain.CreditNote, error) {
+	s, cn, id, idempotencyKey := p.s, p.cn, p.cn.ID, p.key
 	write := func(w RefundStatusWrite) RefundStatusWrite {
 		w.ExpectedPriorRefundID, w.ExpectedSeq = cn.StripeRefundID, cn.RefundAttemptSeq
 		return w
 	}
-	refundID, _, refundErr := s.refunder.CreateRefund(ctx, inv.StripePaymentIntentID, cn.RefundAmountCents, idempotencyKey, cn.ID)
-	// Stripe may have refunded the customer from here on, so what follows
-	// records it on afterRefundCall's context: the caller's may have ended
-	// during the call.
+	refundID, _, refundErr := s.refunder.CreateRefund(ctx, p.inv.StripePaymentIntentID, cn.RefundAmountCents, idempotencyKey, cn.ID)
 	wctx, cancel := afterRefundCall(ctx)
 	defer cancel()
 	if refundErr != nil {
@@ -1979,7 +1918,7 @@ func (s *Service) RetryRefund(ctx context.Context, tenantID, id string) (domain.
 		//   - a refusal Stripe ran is "failed", an answer that moves the
 		//     counter;
 		//   - no clear answer is "unknown", which keeps this request's key
-		//     for the next retry to resend (#965);
+		//     for the next retry to resend;
 		//   - an error Stripe raised before running this request (an invalid
 		//     API key, a key without refund permission) is "unknown" too:
 		//     another press may have sent the same key, and Stripe may have
@@ -1998,25 +1937,10 @@ func (s *Service) RetryRefund(ctx context.Context, tenantID, id string) (domain.
 			slog.WarnContext(ctx, "stripe did not run the refund request; another request with this idempotency key may have made the refund",
 				"credit_note_id", id, "idempotency_key", idempotencyKey, "error", refundErr)
 		}
-		// Persist the still-failed state so the next retry has the latest error
-		// context and the dashboard surfaces accurate status. It rides the same
-		// audited write, and that emission is UNCONDITIONAL — a failed→failed
-		// re-drive still records a row, carrying status_changed=false.
-		//
-		// That is deliberate, and it is the one place the "emit only on a
-		// genuinely-mutated path" rule is inverted on purpose: the operator's
-		// retry IS the fact. It hit Stripe. A row saying "the operator retried
-		// this refund and it failed again" is exactly the money-path evidence an
-		// auditor needs, and suppressing it because the STATUS did not move would
-		// erase a real operator action. (The opposite of a webhook no-op
-		// redelivery, which mutates nothing and must NOT emit.) The store REPORTS
-		// whether state moved; this caller DECIDES that the action is the fact —
-		// see the registry note on POST /v1/credit-notes/{id}/retry-refund.
-		//
-		// The persist error is LOGGED, never discarded, and the Stripe error stays
-		// primary.
-		failEmit := retryEmit(wctx, map[string]any{"provider_error": refundErr.Error()})
-		if perr := s.store.UpdateRefundStatusAudited(wctx, tenantID, id, write(RefundStatusWrite{Status: status, StripeRefundID: cn.StripeRefundID, By: domain.MoveByRetry, UnknownKey: unknownKey, Answer: answer}), failEmit); perr != nil {
+		// The audit row is written even when the status does not move: the
+		// press asked Stripe for a refund, and that is the fact. A failed
+		// write is logged, and Stripe's error stays the answer.
+		if perr := s.store.UpdateRefundStatusAudited(wctx, p.tenantID, id, write(RefundStatusWrite{Status: status, StripeRefundID: cn.StripeRefundID, By: domain.MoveByRetry, UnknownKey: unknownKey, Answer: answer}), p.audit(wctx, map[string]any{"provider_error": refundErr.Error()})); perr != nil {
 			slog.ErrorContext(ctx, "persist refund status after a failed retry",
 				"credit_note_id", id, "refund_status", status, "error", perr)
 		}
@@ -2032,28 +1956,68 @@ func (s *Service) RetryRefund(ctx context.Context, tenantID, id string) (domain.
 	// then.
 	refStatus, _, gerr := s.refunder.GetRefund(wctx, refundID)
 	if gerr != nil {
-		if perr := s.store.UpdateRefundStatusAudited(wctx, tenantID, id, write(RefundStatusWrite{Status: domain.RefundUnknown, StripeRefundID: cn.StripeRefundID, By: domain.MoveByRetry, UnknownKey: idempotencyKey}), retryEmit(wctx, nil)); perr != nil {
+		if perr := s.store.UpdateRefundStatusAudited(wctx, p.tenantID, id, write(RefundStatusWrite{Status: domain.RefundUnknown, StripeRefundID: cn.StripeRefundID, By: domain.MoveByRetry, UnknownKey: idempotencyKey}), p.audit(wctx, nil)); perr != nil {
 			slog.ErrorContext(ctx, "persist refund status after its read failed", "credit_note_id", id, "error", perr)
 		}
 		return domain.CreditNote{}, fmt.Errorf("refund %s exists at Stripe, but reading its status failed; retry again: %w", refundID, gerr)
 	}
 
-	// Record Stripe's actual status — a re-driven refund can come back `pending`
-	// (still settling), not necessarily succeeded; the refund webhook settles it.
-	// Recording a blanket succeeded here would re-introduce the false-success lie
-	// and permanently 409 a legitimate later retry.
-	if err := s.store.UpdateRefundStatusAudited(wctx, tenantID, id, write(RefundStatusWrite{Status: refStatus, StripeRefundID: refundID, By: domain.MoveByRetry, Answer: true}), retryEmit(wctx, nil)); err != nil {
+	// Record Stripe's status as read: a refund can still be pending, and its
+	// webhook settles it; recording succeeded would be false.
+	if err := s.store.UpdateRefundStatusAudited(wctx, p.tenantID, id, write(RefundStatusWrite{Status: refStatus, StripeRefundID: refundID, By: domain.MoveByRetry, Answer: true}), p.audit(wctx, nil)); err != nil {
 		if nr, ok := errors.AsType[*RefundNotRecordedError](err); ok {
 			return domain.CreditNote{}, nr // its message is the operator's
 		}
-		// Stripe call succeeded but local persist (or its audit emission —
-		// shared fate) failed. Convergence is the METADATA, not the key: the
-		// next retry's FindRefundForCreditNote finds this refund by
-		// hardcount_cn_id and adopts it — no duplicate even after the key ages out.
+		// Stripe made the refund but the write failed: the next retry's
+		// search finds it by hardcount_cn_id and adopts it.
 		return domain.CreditNote{}, fmt.Errorf("persist refund status: %w", err)
 	}
+	return s.store.Get(wctx, p.tenantID, id)
+}
 
-	return s.store.Get(wctx, tenantID, id)
+// audit is the audit emission for one refund-status write of this press, with
+// extra metadata keys, such as provider_error (Stripe's error when the request
+// failed); ectx is the write's context. Every write gets a row, even one that
+// moves nothing: the press asked Stripe for a refund, and that is the fact. A
+// webhook that moves nothing writes none (ApplyRefundWebhook).
+//
+// The row reports the status this press read as the prior one, not its own
+// claim's unknown: for a write that landed, and for one that changed nothing
+// because it equals the claim. A write refused because another answer moved
+// refund_attempt_seq is reported as the row is: this press changed nothing.
+func (p *retryPress) audit(ectx context.Context, extra map[string]any) func(tx *sql.Tx, updated domain.CreditNote, prior domain.RefundStatus, changed bool) error {
+	if p.s.audit == nil {
+		return nil
+	}
+	cn := p.cn
+	return func(tx *sql.Tx, updated domain.CreditNote, prior domain.RefundStatus, changed bool) error {
+		if p.claimed && prior == domain.RefundUnknown && (changed || updated.RefundAttemptSeq == cn.RefundAttemptSeq) {
+			prior = cn.RefundStatus
+			changed = updated.RefundStatus != cn.RefundStatus || updated.StripeRefundID != cn.StripeRefundID
+		}
+		md := map[string]any{
+			"action":              "refund_retried",
+			"refund_status":       string(updated.RefundStatus),
+			"prior_refund_status": string(prior),
+			"status_changed":      changed,
+			"stripe_refund_id":    updated.StripeRefundID,
+			"invoice_id":          updated.InvoiceID,
+			"customer_id":         updated.CustomerID,
+		}
+		for k, v := range extra {
+			if s, isStr := v.(string); isStr && s == "" {
+				continue // don't write empty reason keys
+			}
+			md[k] = v
+		}
+		return p.s.audit.LogInTx(ectx, tx, audit.Entry{
+			Action:        domain.AuditActionUpdate,
+			ResourceType:  "credit_note",
+			ResourceID:    updated.ID,
+			ResourceLabel: updated.CreditNoteNumber,
+			Metadata:      md,
+		})
+	}
 }
 
 // ApplyRefundWebhook applies an async refund-webhook status (already mapped to a
