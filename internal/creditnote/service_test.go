@@ -275,54 +275,6 @@ func (m *memStore) UpdateRefundStatusAudited(ctx context.Context, tenantID, id s
 
 // Audited fake mirrors the real store: emit fires only when the status
 // actually flipped; a nil tx is fine for content-level unit tests.
-func (m *memStore) ApplyRefundWebhookStatusAudited(ctx context.Context, tenantID, stripeRefundID string, status domain.RefundStatus, emit func(tx *sql.Tx, cn domain.CreditNote) error) error {
-	var before domain.RefundStatus
-	var match domain.CreditNote
-	found := false
-	for _, cn := range m.notes {
-		if cn.TenantID == tenantID && cn.StripeRefundID == stripeRefundID {
-			before, match, found = cn.RefundStatus, cn, true
-			break
-		}
-	}
-	if err := m.applyRefundWebhookStatus(tenantID, stripeRefundID, status); err != nil {
-		return err
-	}
-	if emit != nil && found {
-		for _, cn := range m.notes {
-			if cn.TenantID == tenantID && cn.StripeRefundID == stripeRefundID && cn.RefundStatus != before {
-				match.RefundStatus = cn.RefundStatus
-				if err := emit(nil, match); err != nil {
-					return err
-				}
-				break
-			}
-		}
-	}
-	return nil
-}
-
-func (m *memStore) applyRefundWebhookStatus(tenantID, stripeRefundID string, status domain.RefundStatus) error {
-	for id, cn := range m.notes {
-		if cn.TenantID != tenantID || cn.StripeRefundID != stripeRefundID {
-			continue
-		}
-		// failed-absorbing precedence (mirrors the ApplyRefundWebhookStatusTx SQL):
-		// failed never changes; succeeded yields only to failed; pending yields to any terminal.
-		// unknown is never moved by a webhook: its stored id is a dead refund.
-		if cn.RefundStatus == domain.RefundFailed || cn.RefundStatus == domain.RefundUnknown {
-			return nil
-		}
-		if cn.RefundStatus == domain.RefundSucceeded && status != domain.RefundFailed {
-			return nil
-		}
-		cn.RefundStatus = status
-		m.notes[id] = cn
-		return nil
-	}
-	return errs.ErrNotFound
-}
-
 func (m *memStore) SetTaxTransaction(_ context.Context, tenantID, id, taxTransactionID string) error {
 	cn, ok := m.notes[id]
 	if !ok || cn.TenantID != tenantID {

@@ -17,22 +17,6 @@ func cnAtDecidedTime() context.Context {
 	return clock.WithEffectiveNow(postgres.WithLivemode(context.Background(), false), cnDecidedAt)
 }
 
-// cnSteppingClock is a server clock that moves a second each time it answers
-// a read itself (no instant bound on ctx), and counts those reads.
-type cnSteppingClock struct {
-	at    time.Time
-	reads int
-}
-
-func (c *cnSteppingClock) Now(ctx context.Context) time.Time {
-	if t, ok := clock.EffectiveNow(ctx); ok {
-		return t
-	}
-	c.reads++
-	c.at = c.at.Add(time.Second)
-	return c.at
-}
-
 // cnService builds the service every time row uses: inv behind it, a number
 // generator, and clk as the server's clock when one is given (else the
 // default, the machine's).

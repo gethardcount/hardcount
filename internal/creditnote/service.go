@@ -1997,24 +1997,25 @@ func (p *retryPress) audit(ectx context.Context, extra map[string]any) func(tx *
 // errs.ErrNotFound when no note holds the refund id; the caller decides
 // whether to acknowledge the event or have Stripe send it again.
 func (s *Service) ApplyRefundWebhook(ctx context.Context, tenantID, stripeRefundID string, status domain.RefundStatus, failureReason string) error {
-	// Bind one instant for the write. If no note holds the refund, the
-	// store returns ErrNotFound.
-	ctx = clock.EnsureEffectiveNow(ctx, s.clock)
-	// The status and its audit row commit together. The store calls emit
-	// only when the status moved, so a repeated or late event writes no
-	// row. The row's metadata action is refund_status_changed, as the
-	// issue leg writes it.
-	emit := func(tx *sql.Tx, cn domain.CreditNote) error {
-		return s.auditNoteTx(ctx, tx, domain.AuditActionUpdate, cn, withoutEmpty(map[string]any{
-			"action":                  "refund_status_changed",
-			"refund_status":           string(status),
-			"stripe_refund_id":        stripeRefundID,
-			"invoice_id":              cn.InvoiceID,
-			"customer_id":             cn.CustomerID,
-			"provider_failure_reason": failureReason,
-		}))
+	if s.refunds == nil {
+		return fmt.Errorf("refund webhooks are not wired: they need the Stripe-refund store (call SetStripeRefundRecording)")
 	}
-	return s.store.ApplyRefundWebhookStatusAudited(ctx, tenantID, stripeRefundID, status, emit)
+	ctx = clock.EnsureEffectiveNow(ctx, s.clock)
+	tx, err := s.store.BeginTx(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	defer postgres.Rollback(tx)
+	_, found, err := s.applyNoteRefundStatusTx(ctx, tx, stripeRefundID, status, failureReason)
+	if err != nil {
+		return err
+	}
+	if !found {
+		// No credit note holds this refund id: a refund made outside
+		// Hardcount, or one whose note has not committed yet.
+		return errs.ErrNotFound
+	}
+	return tx.Commit()
 }
 
 // errReturnedAnotherWay answers an action on a card refund the operator

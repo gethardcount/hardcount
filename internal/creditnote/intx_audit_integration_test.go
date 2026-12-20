@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,7 +13,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/creditnote"
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
@@ -97,162 +98,125 @@ func cnAuditRows(ctx context.Context, t *testing.T, logger *audit.Logger, tenant
 	return rows
 }
 
-// TestApplyRefundWebhookStatusAudited_SharedFate pins the ADR-090 in-tx
-// emission hook on the async refund-webhook writer — a BACKGROUND path that
-// shipped with no audit coverage at all. The store fires emit ONLY when the
-// monotonic guard actually flipped a row, so a redelivery can never fabricate
-// a "refund_status_changed" record for a transition that didn't happen (the
-// `refund_status IS DISTINCT FROM $1` clause — a PR4 review finding), and an
-// emission failure rolls the flip back.
-func TestApplyRefundWebhookStatusAudited_SharedFate(t *testing.T) {
+// countingAudit counts the audit rows it is asked to write and answers each
+// with err.
+type countingAudit struct {
+	err   error
+	calls int
+}
+
+func (a *countingAudit) LogInTx(context.Context, *sql.Tx, audit.Entry) error {
+	a.calls++
+	return a.err
+}
+
+// TestApplyRefundWebhook_SharedFate pins a refund webhook's status write and
+// its audit row (ADR-090) on the real store: the row is written only when the
+// status moved, so a redelivery or a late event writes none, and when the row
+// cannot be written the status does not move either. A refund no note holds
+// is TestApplyRefundWebhook_NoNoteBindsOneReadAndWritesNothing's.
+func TestApplyRefundWebhook_SharedFate(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "CN Refund Webhook Audit")
 
 	store := creditnote.NewPostgresStore(db)
 	logger := audit.NewLogger(db)
-
-	// emitter mirrors the Service's real emission (audit.Entry shape from
-	// creditnote.Service.ApplyRefundWebhook) and counts its firings.
-	emitter := func(calls *int, status domain.RefundStatus, refundID string) func(*sql.Tx, domain.CreditNote) error {
-		return func(tx *sql.Tx, cn domain.CreditNote) error {
-			*calls++
-			return logger.LogInTx(ctx, tx, audit.Entry{
-				Action:        domain.AuditActionUpdate,
-				ResourceType:  "credit_note",
-				ResourceID:    cn.ID,
-				ResourceLabel: cn.CreditNoteNumber,
-				Metadata: map[string]any{
-					"action":           "refund_status_changed",
-					"refund_status":    string(status),
-					"stripe_refund_id": refundID,
-					"invoice_id":       cn.InvoiceID,
-					"customer_id":      cn.CustomerID,
-				},
-			})
+	newSvc := func(a creditnote.AuditEmitter) *creditnote.Service {
+		svc := creditnote.NewService(store, invoice.NewPostgresStore(db), nil)
+		svc.SetStripeRefundRecording(store, nil, nil)
+		svc.SetAuditLogger(a)
+		return svc
+	}
+	svc := newSvc(logger)
+	status := func(t *testing.T, cn domain.CreditNote) domain.RefundStatus {
+		t.Helper()
+		got, err := store.Get(ctx, tenantID, cn.ID)
+		if err != nil {
+			t.Fatalf("get credit note: %v", err)
 		}
+		return got.RefundStatus
 	}
 
-	t.Run("pending to succeeded emits once and commits the flip", func(t *testing.T) {
+	t.Run("pending to succeeded writes one audit row and commits the move", func(t *testing.T) {
 		cn := seedRefundableCN(t, db, tenantID, "ok", "re_audit_ok", domain.RefundPending)
-
-		calls := 0
-		if err := store.ApplyRefundWebhookStatusAudited(ctx, tenantID, "re_audit_ok",
-			domain.RefundSucceeded, emitter(&calls, domain.RefundSucceeded, "re_audit_ok")); err != nil {
-			t.Fatalf("ApplyRefundWebhookStatusAudited: %v", err)
+		if err := svc.ApplyRefundWebhook(ctx, tenantID, "re_audit_ok", domain.RefundSucceeded, ""); err != nil {
+			t.Fatalf("ApplyRefundWebhook: %v", err)
 		}
-		if calls != 1 {
-			t.Fatalf("emit fired %d times, want exactly 1", calls)
+		if got := status(t, cn); got != domain.RefundSucceeded {
+			t.Fatalf("refund_status: got %q, want succeeded", got)
 		}
-
-		got, err := store.Get(ctx, tenantID, cn.ID)
-		if err != nil {
-			t.Fatalf("get credit note: %v", err)
-		}
-		if got.RefundStatus != domain.RefundSucceeded {
-			t.Fatalf("refund_status: got %q, want succeeded", got.RefundStatus)
-		}
-
 		rows := cnAuditRows(ctx, t, logger, tenantID, cn.ID)
 		if len(rows) != 1 {
-			t.Fatalf("want exactly one audit row for the flip; got %+v", rows)
+			t.Fatalf("want exactly one audit row for the move; got %+v", rows)
 		}
-		if rows[0].Action != domain.AuditActionUpdate {
-			t.Errorf("action: got %q, want %q", rows[0].Action, domain.AuditActionUpdate)
+		want := map[string]any{
+			"action": "refund_status_changed", "refund_status": "succeeded", "stripe_refund_id": "re_audit_ok",
+			"invoice_id": cn.InvoiceID, "customer_id": cn.CustomerID,
 		}
-		if rows[0].Metadata["action"] != "refund_status_changed" {
-			t.Errorf("metadata action: got %v, want refund_status_changed", rows[0].Metadata["action"])
-		}
-		if rows[0].Metadata["refund_status"] != string(domain.RefundSucceeded) {
-			t.Errorf("metadata refund_status: got %v, want succeeded", rows[0].Metadata["refund_status"])
+		if rows[0].Action != domain.AuditActionUpdate || !reflect.DeepEqual(rows[0].Metadata, want) {
+			t.Errorf("audit row %q %v, want %q %v", rows[0].Action, rows[0].Metadata, domain.AuditActionUpdate, want)
 		}
 	})
 
-	t.Run("emit failure rolls the flip back and writes no audit row", func(t *testing.T) {
+	// failed wins over pending and over succeeded (a bank can reject a refund
+	// it accepted), and nothing an event says moves it back: a refund the
+	// customer never received must not read as paid.
+	t.Run("failed wins and is final", func(t *testing.T) {
+		for _, from := range []domain.RefundStatus{domain.RefundPending, domain.RefundSucceeded} {
+			refundID := "re_audit_final_" + string(from)
+			cn := seedRefundableCN(t, db, tenantID, "final-"+string(from), refundID, from)
+			if err := svc.ApplyRefundWebhook(ctx, tenantID, refundID, domain.RefundFailed, "lost_or_stolen_card"); err != nil {
+				t.Fatalf("from %s, failed: %v", from, err)
+			}
+			for _, late := range []domain.RefundStatus{domain.RefundSucceeded, domain.RefundPending} {
+				if err := svc.ApplyRefundWebhook(ctx, tenantID, refundID, late, ""); err != nil {
+					t.Fatalf("from %s, a late %s: %v", from, late, err)
+				}
+			}
+			if got := status(t, cn); got != domain.RefundFailed {
+				t.Errorf("from %s: refund_status %q after failed and two late events, want failed", from, got)
+			}
+			rows := cnAuditRows(ctx, t, logger, tenantID, cn.ID)
+			if len(rows) != 1 || rows[0].Metadata["refund_status"] != "failed" || rows[0].Metadata["provider_failure_reason"] != "lost_or_stolen_card" {
+				t.Errorf("from %s: audit rows %+v, want the one for failed, with its reason", from, rows)
+			}
+		}
+	})
+
+	t.Run("an audit row that cannot be written rolls the move back", func(t *testing.T) {
 		cn := seedRefundableCN(t, db, tenantID, "fail", "re_audit_fail", domain.RefundPending)
-
-		calls := 0
-		err := store.ApplyRefundWebhookStatusAudited(ctx, tenantID, "re_audit_fail", domain.RefundSucceeded,
-			func(tx *sql.Tx, _ domain.CreditNote) error {
-				calls++
-				return errInjectedEmit
-			})
-		if !errors.Is(err, errInjectedEmit) {
-			t.Fatalf("want the injected emission error surfaced (shared fate); got %v", err)
+		failing := &countingAudit{err: errInjectedEmit}
+		err := newSvc(failing).ApplyRefundWebhook(ctx, tenantID, "re_audit_fail", domain.RefundSucceeded, "")
+		if !errors.Is(err, errInjectedEmit) || failing.calls != 1 {
+			t.Fatalf("err %v after %d audit tries; want the injected error after one", err, failing.calls)
 		}
-		if calls != 1 {
-			t.Fatalf("emit fired %d times, want exactly 1 (the test is vacuous otherwise)", calls)
-		}
-
-		got, err := store.Get(ctx, tenantID, cn.ID)
-		if err != nil {
-			t.Fatalf("get credit note: %v", err)
-		}
-		if got.RefundStatus != domain.RefundPending {
-			t.Fatalf("refund_status: got %q, want pending — the flip must roll back with its failed audit emission", got.RefundStatus)
-		}
-		if rows := cnAuditRows(ctx, t, logger, tenantID, cn.ID); len(rows) != 0 {
-			t.Errorf("audit row leaked from a rolled-back flip: %+v", rows)
+		if got := status(t, cn); got != domain.RefundPending {
+			t.Fatalf("refund_status: got %q, want pending: the move must roll back with its audit row", got)
 		}
 	})
 
-	t.Run("same-value pending redelivery emits nothing and succeeds", func(t *testing.T) {
-		cn := seedRefundableCN(t, db, tenantID, "same", "re_audit_same", domain.RefundPending)
-
-		calls := 0
-		if err := store.ApplyRefundWebhookStatusAudited(ctx, tenantID, "re_audit_same",
-			domain.RefundPending, emitter(&calls, domain.RefundPending, "re_audit_same")); err != nil {
-			t.Fatalf("a same-value redelivery must be a successful no-op; got %v", err)
-		}
-		if calls != 0 {
-			t.Fatalf("emit fired %d times on a pending→pending non-change — the log must not fabricate a 'refund_status_changed' row", calls)
-		}
-		if rows := cnAuditRows(ctx, t, logger, tenantID, cn.ID); len(rows) != 0 {
-			t.Errorf("audit row fabricated for a non-transition: %+v", rows)
-		}
-
-		got, err := store.Get(ctx, tenantID, cn.ID)
-		if err != nil {
-			t.Fatalf("get credit note: %v", err)
-		}
-		if got.RefundStatus != domain.RefundPending {
-			t.Errorf("refund_status: got %q, want pending", got.RefundStatus)
-		}
-	})
-
-	t.Run("stale pending over succeeded emits nothing and succeeds", func(t *testing.T) {
-		cn := seedRefundableCN(t, db, tenantID, "stale", "re_audit_stale", domain.RefundSucceeded)
-
-		calls := 0
-		if err := store.ApplyRefundWebhookStatusAudited(ctx, tenantID, "re_audit_stale",
-			domain.RefundPending, emitter(&calls, domain.RefundPending, "re_audit_stale")); err != nil {
-			t.Fatalf("a stale redelivery must be a successful no-op; got %v", err)
-		}
-		if calls != 0 {
-			t.Fatalf("emit fired %d times on a monotonic-guard skip (succeeded→pending)", calls)
-		}
-		if rows := cnAuditRows(ctx, t, logger, tenantID, cn.ID); len(rows) != 0 {
-			t.Errorf("audit row emitted for a skipped stale write: %+v", rows)
-		}
-
-		got, err := store.Get(ctx, tenantID, cn.ID)
-		if err != nil {
-			t.Fatalf("get credit note: %v", err)
-		}
-		if got.RefundStatus != domain.RefundSucceeded {
-			t.Errorf("refund_status: got %q, want succeeded (the monotonic guard must hold)", got.RefundStatus)
-		}
-	})
-
-	t.Run("unknown refund id is ErrNotFound and emits nothing", func(t *testing.T) {
-		calls := 0
-		err := store.ApplyRefundWebhookStatusAudited(ctx, tenantID, "re_audit_unknown",
-			domain.RefundSucceeded, emitter(&calls, domain.RefundSucceeded, "re_audit_unknown"))
-		if !errors.Is(err, errs.ErrNotFound) {
-			t.Fatalf("unknown stripe_refund_id must return ErrNotFound (caller decides ack vs retry); got %v", err)
-		}
-		if calls != 0 {
-			t.Fatalf("emit fired %d times for an unknown refund id", calls)
+	t.Run("an event that moves nothing writes no audit row", func(t *testing.T) {
+		counter := &countingAudit{}
+		quiet := newSvc(counter)
+		for _, tc := range []struct {
+			name     string
+			from, to domain.RefundStatus
+		}{
+			{"same-value redelivery", domain.RefundPending, domain.RefundPending},
+			{"late pending over succeeded", domain.RefundSucceeded, domain.RefundPending},
+		} {
+			slug := strings.ReplaceAll(tc.name, " ", "-")
+			cn := seedRefundableCN(t, db, tenantID, slug, "re_audit_"+slug, tc.from)
+			if err := quiet.ApplyRefundWebhook(ctx, tenantID, "re_audit_"+slug, tc.to, ""); err != nil {
+				t.Fatalf("%s: %v, want nil", tc.name, err)
+			}
+			if got := status(t, cn); got != tc.from {
+				t.Errorf("%s: refund_status %q, want %q", tc.name, got, tc.from)
+			}
+			if counter.calls != 0 {
+				t.Errorf("%s: %d audit rows asked for, want none", tc.name, counter.calls)
+			}
 		}
 	})
 }

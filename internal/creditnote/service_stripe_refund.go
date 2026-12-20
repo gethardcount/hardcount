@@ -250,7 +250,7 @@ func (s *Service) alreadyRecorded(ctx context.Context, tx *sql.Tx, snap domain.S
 	}
 	if noteHolds {
 		res.CreditNoteID = held.ID
-		flipped, err := s.applyNoteRefundStatusTx(ctx, tx, snap)
+		flipped, _, err := s.applyNoteRefundStatusTx(ctx, tx, snap.StripeRefundID, snap.Status.CreditNoteRefundStatus(), snap.FailureReason)
 		if err != nil {
 			return domain.StripeRefundRecordResult{}, err
 		}
@@ -560,26 +560,27 @@ func errUsageUnread(err error) error {
 }
 
 // applyNoteRefundStatusTx moves the refund status of the credit note holding
-// the refund, with ApplyRefundWebhook's monotonic guard and audit row, on tx.
-func (s *Service) applyNoteRefundStatusTx(ctx context.Context, tx *sql.Tx, snap domain.StripeRefundSnapshot) (bool, error) {
-	status := snap.Status.CreditNoteRefundStatus()
-	cn, flipped, _, err := s.refunds.ApplyRefundWebhookStatusTx(ctx, tx, snap.StripeRefundID, status)
+// stripeRefundID as domain.RefundMove allows for MoveByEvent, on tx, and
+// writes its audit row only when the status moved: a repeated or late event
+// writes none. found is false when no note holds the refund id.
+func (s *Service) applyNoteRefundStatusTx(ctx context.Context, tx *sql.Tx, stripeRefundID string, status domain.RefundStatus, failureReason string) (flipped, found bool, err error) {
+	cn, flipped, found, err := s.refunds.ApplyRefundWebhookStatusTx(ctx, tx, stripeRefundID, status)
 	if err != nil {
-		return false, fmt.Errorf("apply refund status: %w", err)
+		return false, false, fmt.Errorf("apply refund status: %w", err)
 	}
 	if flipped {
 		if err := s.auditNoteTx(ctx, tx, domain.AuditActionUpdate, cn, withoutEmpty(map[string]any{
 			"action":                  "refund_status_changed",
 			"refund_status":           string(status),
-			"stripe_refund_id":        snap.StripeRefundID,
+			"stripe_refund_id":        stripeRefundID,
 			"invoice_id":              cn.InvoiceID,
 			"customer_id":             cn.CustomerID,
-			"provider_failure_reason": snap.FailureReason,
+			"provider_failure_reason": failureReason,
 		})); err != nil {
-			return false, fmt.Errorf("audit emission: %w", err)
+			return false, false, fmt.Errorf("audit emission: %w", err)
 		}
 	}
-	return flipped, nil
+	return flipped, found, nil
 }
 
 // maxDismissNoteLen bounds the operator's note on a dismissed refund.

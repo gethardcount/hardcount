@@ -711,8 +711,8 @@ type RefundStatusWrite struct {
 // emit always runs, with changed saying whether the row moved. The caller
 // decides whether a write that changes nothing gets an audit row: Retry
 // refund's does, since it asked Stripe. Refund webhooks call
-// ApplyRefundWebhookStatusAudited instead, which writes no audit row for an
-// event that moves nothing.
+// ApplyRefundWebhookStatusTx instead, and the service writes no audit row for
+// an event that moves nothing.
 //
 // A write that changes nothing leaves updated_at alone (rule 2 below):
 // domain.CreditNoteRefundNeedsAttentionSQL flags a refund pending over 72
@@ -884,42 +884,6 @@ func (w RefundStatusWrite) validate() error {
 		return fmt.Errorf("refund status write: status %q with unknown key %q: the key goes with status unknown and only with it", w.Status, w.UnknownKey)
 	}
 	return nil
-}
-
-// ApplyRefundWebhookStatusAudited writes a refund webhook's status to the
-// credit note holding stripeRefundID, and calls emit for the audit row on the
-// same transaction only when the row moved: a repeated or late event writes
-// no audit row. It returns errs.ErrNotFound when no credit note holds that
-// refund id.
-func (s *PostgresStore) ApplyRefundWebhookStatusAudited(ctx context.Context, tenantID, stripeRefundID string, status domain.RefundStatus, emit func(tx *sql.Tx, cn domain.CreditNote) error) error {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return err
-	}
-	defer postgres.Rollback(tx)
-
-	// The write moves the status only as domain.RefundMove allows for
-	// MoveByEvent, since events come in any order. An event with the status
-	// already stored changes nothing. An unknown status is never moved: the
-	// refund id it still holds is one Stripe already reported failed, and
-	// writing that would put back the failed status the claim replaced.
-	// Retry refund settles it.
-	cn, flipped, found, err := s.ApplyRefundWebhookStatusTx(ctx, tx, stripeRefundID, status)
-	if err != nil {
-		return err
-	}
-	if !found {
-		// No credit note carries this refund id: a refund made outside
-		// Hardcount, or one whose note has not committed yet. A skipped stale
-		// or same-value write is found and returns nil below.
-		return errs.ErrNotFound
-	}
-	if flipped && emit != nil {
-		if err := emit(tx, cn); err != nil {
-			return fmt.Errorf("audit emission: %w", err)
-		}
-	}
-	return tx.Commit()
 }
 
 // SetTaxReversalPending writes the marker for a credit note's upstream tax

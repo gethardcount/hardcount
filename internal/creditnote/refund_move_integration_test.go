@@ -8,13 +8,14 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/creditnote"
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
 // TestRefundMove_TheStoreFollowsTheTable runs every move of a credit note's
-// refund status through the store's guarded write for its mover, on the real
-// store, and checks that the write lands exactly when domain.RefundMove allows
+// refund status through the guarded write for its mover (for an event, the
+// service's webhook write), on the real store, and checks that the write lands exactly when domain.RefundMove allows
 // it. The claim's row is not here: Retry refund's lane for failed and pending
 // is the claim row, and the claim's SQL compares the exact status the press
 // read.
@@ -23,6 +24,8 @@ func TestRefundMove_TheStoreFollowsTheTable(t *testing.T) {
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "CN Refund Moves")
 	store := creditnote.NewPostgresStore(db)
+	events := creditnote.NewService(store, invoice.NewPostgresStore(db), nil)
+	events.SetStripeRefundRecording(store, nil, nil)
 	statuses := []domain.RefundStatus{domain.RefundNone, domain.RefundPending, domain.RefundSucceeded, domain.RefundFailed, domain.RefundUnknown}
 	keyFor := func(s domain.RefundStatus) string {
 		if s == domain.RefundUnknown {
@@ -57,7 +60,7 @@ func TestRefundMove_TheStoreFollowsTheTable(t *testing.T) {
 		{"issue", domain.MoveByIssue, statuses, storeWrite(domain.MoveByIssue)},
 		{"retry", domain.MoveByRetry, statuses, storeWrite(domain.MoveByRetry)},
 		{"event", domain.MoveByEvent, statuses, func(cn domain.CreditNote, to domain.RefundStatus) error {
-			return store.ApplyRefundWebhookStatusAudited(ctx, tenantID, cn.StripeRefundID, to, nil)
+			return events.ApplyRefundWebhook(ctx, tenantID, cn.StripeRefundID, to, "")
 		}},
 		{"mark", domain.MoveByMark, []domain.RefundStatus{domain.RefundNone}, func(cn domain.CreditNote, _ domain.RefundStatus) error {
 			return inTx(func(tx *sql.Tx) error {

@@ -52,9 +52,10 @@ type StripeRefundStore interface {
 	// DismissStripeRefundTx marks a needs_review row as handled outside
 	// Hardcount.
 	DismissStripeRefundTx(ctx context.Context, tx *sql.Tx, id, note string, at time.Time) (domain.InvoiceStripeRefund, error)
-	// ApplyRefundWebhookStatusTx is ApplyRefundWebhookStatus on the caller's
-	// tx, with the same monotonic guard. found is false when no credit note
-	// holds the refund id; flipped says whether the status moved.
+	// ApplyRefundWebhookStatusTx moves the refund status of the note holding
+	// the refund id as an event may (domain.RefundMove), on the caller's tx.
+	// found is false when no credit note holds the refund id; flipped says
+	// whether the status moved.
 	ApplyRefundWebhookStatusTx(ctx context.Context, tx *sql.Tx, stripeRefundID string, status domain.RefundStatus) (cn domain.CreditNote, flipped, found bool, err error)
 	ListStripeRefundsByInvoice(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceStripeRefund, error)
 	ListStripeRefundsByInvoiceTx(ctx context.Context, tx *sql.Tx, invoiceID string) ([]domain.InvoiceStripeRefund, error)
@@ -330,8 +331,9 @@ func (s *PostgresStore) DismissStripeRefundTx(ctx context.Context, tx *sql.Tx, i
 
 // ApplyRefundWebhookStatusTx moves the refund status of the note that holds
 // stripeRefundID as the event row of domain.RefundMove allows (failed >
-// succeeded > pending; an unknown row is never moved by a webhook), on the
-// caller's tx.
+// succeeded > pending), on the caller's tx. An event never moves an unknown
+// status: the refund id an unknown note still holds is one Stripe already
+// reported failed, so its events are old news, and Retry refund settles it.
 func (s *PostgresStore) ApplyRefundWebhookStatusTx(ctx context.Context, tx *sql.Tx, stripeRefundID string, status domain.RefundStatus) (domain.CreditNote, bool, bool, error) {
 	// A note with no card refund has no refund status to move: its failed
 	// refund was returned another way (ReturnRefundAnotherWayTx).
