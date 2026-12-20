@@ -496,21 +496,11 @@ func (s *Service) recordRefundCreditNoteTx(ctx context.Context, tx *sql.Tx, tena
 	if err != nil {
 		return domain.CreditNote{}, fmt.Errorf("record refund %s as a credit note: %w", snap.StripeRefundID, err)
 	}
-	if s.audit != nil {
-		if err := s.audit.LogInTx(ctx, tx, audit.Entry{
-			Action: domain.AuditActionCreate, ResourceType: "credit_note", ResourceID: cn.ID, ResourceLabel: cn.CreditNoteNumber,
-			Metadata: map[string]any{
-				"invoice_id":       cn.InvoiceID,
-				"customer_id":      cn.CustomerID,
-				"total_cents":      cn.TotalCents,
-				"reason":           cn.Reason,
-				"currency":         cn.Currency,
-				"origin":           "stripe_refund",
-				"stripe_refund_id": snap.StripeRefundID,
-			},
-		}); err != nil {
-			return domain.CreditNote{}, fmt.Errorf("audit emission: %w", err)
-		}
+	if err := s.auditNoteTx(ctx, tx, domain.AuditActionCreate, cn, createdMetadata(cn, map[string]any{
+		"origin":           "stripe_refund",
+		"stripe_refund_id": snap.StripeRefundID,
+	})); err != nil {
+		return domain.CreditNote{}, fmt.Errorf("audit emission: %w", err)
 	}
 	if err := s.auditIssuedTx(ctx, tx, cn, map[string]any{
 		"refund_amount_cents": cn.RefundAmountCents,
@@ -577,21 +567,15 @@ func (s *Service) applyNoteRefundStatusTx(ctx context.Context, tx *sql.Tx, snap 
 	if err != nil {
 		return false, fmt.Errorf("apply refund status: %w", err)
 	}
-	if flipped && s.audit != nil {
-		if err := s.audit.LogInTx(ctx, tx, audit.Entry{
-			Action:        domain.AuditActionUpdate,
-			ResourceType:  "credit_note",
-			ResourceID:    cn.ID,
-			ResourceLabel: cn.CreditNoteNumber,
-			Metadata: withoutEmpty(map[string]any{
-				"action":                  "refund_status_changed",
-				"refund_status":           string(status),
-				"stripe_refund_id":        snap.StripeRefundID,
-				"invoice_id":              cn.InvoiceID,
-				"customer_id":             cn.CustomerID,
-				"provider_failure_reason": snap.FailureReason,
-			}),
-		}); err != nil {
+	if flipped {
+		if err := s.auditNoteTx(ctx, tx, domain.AuditActionUpdate, cn, withoutEmpty(map[string]any{
+			"action":                  "refund_status_changed",
+			"refund_status":           string(status),
+			"stripe_refund_id":        snap.StripeRefundID,
+			"invoice_id":              cn.InvoiceID,
+			"customer_id":             cn.CustomerID,
+			"provider_failure_reason": snap.FailureReason,
+		})); err != nil {
 			return false, fmt.Errorf("audit emission: %w", err)
 		}
 	}
@@ -988,25 +972,17 @@ func (s *Service) AttachStripeRefund(ctx context.Context, tenantID, creditNoteID
 			return domain.CreditNote{}, err
 		}
 	}
-	if s.audit != nil {
-		if err := s.audit.LogInTx(ctx, tx, audit.Entry{
-			Action:        domain.AuditActionUpdate,
-			ResourceType:  "credit_note",
-			ResourceID:    cn.ID,
-			ResourceLabel: cn.CreditNoteNumber,
-			Metadata: withoutEmpty(map[string]any{
-				"action":                 "stripe_refund_attached",
-				"stripe_refund_id":       stripeRefundID,
-				"prior_stripe_refund_id": cn.StripeRefundID,
-				"refund_status":          string(status),
-				"prior_refund_status":    string(cn.RefundStatus),
-				"invoice_id":             cn.InvoiceID,
-				"customer_id":            cn.CustomerID,
-				"refund_amount_cents":    cn.RefundAmountCents,
-			}),
-		}); err != nil {
-			return domain.CreditNote{}, fmt.Errorf("audit emission: %w", err)
-		}
+	if err := s.auditNoteTx(ctx, tx, domain.AuditActionUpdate, cn, withoutEmpty(map[string]any{
+		"action":                 "stripe_refund_attached",
+		"stripe_refund_id":       stripeRefundID,
+		"prior_stripe_refund_id": cn.StripeRefundID,
+		"refund_status":          string(status),
+		"prior_refund_status":    string(cn.RefundStatus),
+		"invoice_id":             cn.InvoiceID,
+		"customer_id":            cn.CustomerID,
+		"refund_amount_cents":    cn.RefundAmountCents,
+	})); err != nil {
+		return domain.CreditNote{}, fmt.Errorf("audit emission: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return domain.CreditNote{}, err

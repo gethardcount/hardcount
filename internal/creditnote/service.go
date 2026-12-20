@@ -41,22 +41,53 @@ func moneyText(cents int64, currency string) string {
 	return activity.FormatMoney(activity.Money{Cents: cents, Currency: currency})
 }
 
-// createdMetadata is the create audit row of a note create wrote; a note on
-// a top-up (a linked refund made in Stripe) also states the credit it took
-// back.
-func createdMetadata(cn domain.CreditNote, inv domain.Invoice) map[string]any {
-	md := withoutEmpty(map[string]any{
-		"invoice_id":       cn.InvoiceID,
-		"customer_id":      cn.CustomerID,
-		"total_cents":      cn.TotalCents,
-		"reason":           cn.Reason,
-		"currency":         cn.Currency,
-		"stripe_refund_id": cn.StripeRefundID,
-	})
-	if inv.BillingReason == domain.BillingReasonTopup {
-		md["credit_taken_back_cents"] = cn.CommitRetiredCents
+// createdMetadata is the metadata of a note's create audit row: its invoice,
+// customer, total, reason and currency, with facts, the keys of the path
+// that wrote it. A key whose value is an empty string is left out.
+func createdMetadata(cn domain.CreditNote, facts map[string]any) map[string]any {
+	md := map[string]any{
+		"invoice_id":  cn.InvoiceID,
+		"customer_id": cn.CustomerID,
+		"total_cents": cn.TotalCents,
+		"reason":      cn.Reason,
+		"currency":    cn.Currency,
 	}
+	maps.Copy(md, facts)
+	return withoutEmpty(md)
+}
+
+// issuedMetadata is the metadata of a note's credit_note.issued audit row,
+// with facts, the keys of the path that issued it.
+func issuedMetadata(cn domain.CreditNote, facts map[string]any) map[string]any {
+	md := map[string]any{
+		"credit_note_number":       cn.CreditNoteNumber,
+		"invoice_id":               cn.InvoiceID,
+		"customer_id":              cn.CustomerID,
+		"total_cents":              cn.TotalCents,
+		"out_of_band_amount_cents": cn.OutOfBandAmountCents,
+		"credit_taken_back_cents":  cn.CommitRetiredCents,
+		"reason":                   cn.Reason,
+		"currency":                 cn.Currency,
+	}
+	maps.Copy(md, facts)
 	return md
+}
+
+// auditNoteTx writes one audit row on cn, on tx, so it commits with the
+// write it records (ADR-090). With no audit logger wired, which only unit
+// tests do, it writes nothing. It returns the logger's error as it is: a
+// store's emit callback returns it to the store, which wraps it.
+func (s *Service) auditNoteTx(ctx context.Context, tx *sql.Tx, action string, cn domain.CreditNote, md map[string]any) error {
+	if s.audit == nil {
+		return nil
+	}
+	return s.audit.LogInTx(ctx, tx, audit.Entry{
+		Action:        action,
+		ResourceType:  "credit_note",
+		ResourceID:    cn.ID,
+		ResourceLabel: cn.CreditNoteNumber,
+		Metadata:      md,
+	})
 }
 
 // InvoiceReader reads invoice data for credit note validation.
@@ -196,18 +227,6 @@ const (
 	refundNotMadeLog = "stripe did not run the refund request (no Stripe credentials could be read, or Stripe refused the API key); the credit note's refund is 'unknown' until Retry refund sends it again"
 )
 
-// afterRefundCall is the context for recording what a Stripe refund call did:
-// the database write and the read of the refund's current status at
-// Stripe. The caller's context can end during the call (a route's 30
-// seconds, the steps budget), and Stripe may have made the refund by then, so
-// the write must not run on it: the note would keep a status that says less,
-// or something false. The Stripe read is the one call in a record that is not
-// to the database. If the record's own limit runs out, nothing is recorded,
-// and the next retry settles it by search or by the same resend.
-func afterRefundCall(ctx context.Context) (context.Context, context.CancelFunc) {
-	return run.Record(ctx)
-}
-
 // CreditGranter is the credit ledger as a note on a top-up uses it.
 type CreditGranter interface {
 	// LockTopupGrantAndBalanceTx reads, on the caller's tx, the grant the
@@ -312,7 +331,9 @@ func (s *Service) SetClock(c clock.Clock) { s.clock = c }
 // service. Relief refuses to run without it.
 func (s *Service) SetUnbilledUsageReader(r UnbilledUsageReader) { s.unbilled = r }
 
-// SetNumberGenerator sets the sequential number generator (breaks circular dep).
+// SetNumberGenerator wires the tenant's credit-note numbering. Every note
+// needs it: a create without it returns an error, and MustRecordTopupReturns
+// refuses to boot without it.
 func (s *Service) SetNumberGenerator(ng NumberGenerator) {
 	s.numbers = ng
 }
@@ -503,16 +524,12 @@ func (s *Service) createLinkedTx(ctx context.Context, tx *sql.Tx, tenantID strin
 				return err
 			}
 		}
-		if s.audit == nil {
-			return nil
+		// A note on a top-up also states the credit it took back.
+		facts := map[string]any{"stripe_refund_id": created.StripeRefundID}
+		if inv.BillingReason == domain.BillingReasonTopup {
+			facts["credit_taken_back_cents"] = created.CommitRetiredCents
 		}
-		return s.audit.LogInTx(ctx, tx, audit.Entry{
-			Action:        domain.AuditActionCreate,
-			ResourceType:  "credit_note",
-			ResourceID:    created.ID,
-			ResourceLabel: created.CreditNoteNumber,
-			Metadata:      createdMetadata(created, inv),
-		})
+		return s.auditNoteTx(ctx, tx, domain.AuditActionCreate, created, createdMetadata(created, facts))
 	}
 	return s.store.CreateUnderInvoiceLockTxAudited(ctx, tx, tenantID, inv.ID, lineRows, buildFn, emit)
 }
@@ -1520,27 +1537,7 @@ func (s *Service) IssuedCreditedCents(ctx context.Context, tenantID, invoiceID s
 // writer of it: the figures every issue states, and the keys the issuing
 // path adds (facts), so each path's row keeps the keys it always had.
 func (s *Service) auditIssuedTx(ctx context.Context, tx *sql.Tx, cn domain.CreditNote, facts map[string]any) error {
-	if s.audit == nil {
-		return nil
-	}
-	md := map[string]any{
-		"credit_note_number":       cn.CreditNoteNumber,
-		"invoice_id":               cn.InvoiceID,
-		"customer_id":              cn.CustomerID,
-		"total_cents":              cn.TotalCents,
-		"out_of_band_amount_cents": cn.OutOfBandAmountCents,
-		"credit_taken_back_cents":  cn.CommitRetiredCents,
-		"reason":                   cn.Reason,
-		"currency":                 cn.Currency,
-	}
-	maps.Copy(md, facts)
-	if err := s.audit.LogInTx(ctx, tx, audit.Entry{
-		Action:        "credit_note.issued",
-		ResourceType:  "credit_note",
-		ResourceID:    cn.ID,
-		ResourceLabel: cn.CreditNoteNumber,
-		Metadata:      md,
-	}); err != nil {
+	if err := s.auditNoteTx(ctx, tx, "credit_note.issued", cn, issuedMetadata(cn, facts)); err != nil {
 		return fmt.Errorf("audit emission: %w", err)
 	}
 	return nil
@@ -1602,31 +1599,23 @@ func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID, id str
 		// credit_note.issued row has the refund's amount, but not whether
 		// the money went back.
 		//
-		// The write runs on afterRefundCall's context: the caller's
-		// context may have ended during the Stripe call.
-		wctx, cancel := afterRefundCall(ctx)
+		// The write runs on run.Record's context: the caller's context
+		// may have ended during the Stripe call, and Stripe may have made
+		// the refund by then.
+		wctx, cancel := run.Record(ctx)
 		defer cancel()
-		var emit func(tx *sql.Tx, updated domain.CreditNote, prior domain.RefundStatus, changed bool) error
-		if s.audit != nil {
-			emit = func(tx *sql.Tx, updated domain.CreditNote, prior domain.RefundStatus, changed bool) error {
-				if !changed {
-					return nil
-				}
-				return s.audit.LogInTx(wctx, tx, audit.Entry{
-					Action:        domain.AuditActionUpdate,
-					ResourceType:  "credit_note",
-					ResourceID:    updated.ID,
-					ResourceLabel: updated.CreditNoteNumber,
-					Metadata: map[string]any{
-						"action":              "refund_status_changed",
-						"refund_status":       string(updated.RefundStatus),
-						"prior_refund_status": string(prior),
-						"stripe_refund_id":    updated.StripeRefundID,
-						"invoice_id":          updated.InvoiceID,
-						"customer_id":         updated.CustomerID,
-					},
-				})
+		emit := func(tx *sql.Tx, updated domain.CreditNote, prior domain.RefundStatus, changed bool) error {
+			if !changed {
+				return nil
 			}
+			return s.auditNoteTx(wctx, tx, domain.AuditActionUpdate, updated, map[string]any{
+				"action":              "refund_status_changed",
+				"refund_status":       string(updated.RefundStatus),
+				"prior_refund_status": string(prior),
+				"stripe_refund_id":    updated.StripeRefundID,
+				"invoice_id":          updated.InvoiceID,
+				"customer_id":         updated.CustomerID,
+			})
 		}
 		// The write compares the counter of the note just issued, so it
 		// loses to an answer a Retry refund recorded meanwhile. If it then
@@ -1668,7 +1657,7 @@ func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID, id str
 			s.recordTaxReversalFailure(ctx, cn, err)
 		} else if res != nil && res.TransactionID != "" {
 			if err := s.store.SetTaxTransaction(ctx, tenantID, id, res.TransactionID); err != nil {
-				slog.Warn("tax reversal succeeded upstream but local persist failed",
+				slog.WarnContext(ctx, "tax reversal succeeded upstream but local persist failed",
 					"credit_note_id", cn.ID,
 					"reversal_transaction_id", res.TransactionID,
 					"error", err)
@@ -1676,10 +1665,10 @@ func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID, id str
 		}
 	}
 
-	// Return the note as stored now, read on afterRefundCall's context: the
+	// Return the note as stored now, read on run.Record's context: the
 	// note is issued and its refund recorded, so an error here must not
 	// tell the caller nothing happened.
-	rctx, cancel := afterRefundCall(ctx)
+	rctx, cancel := run.Record(ctx)
 	defer cancel()
 	return s.store.Get(rctx, tenantID, id)
 }
@@ -1897,10 +1886,12 @@ func (p *retryPress) claimKey(ctx context.Context) error {
 }
 
 // send asks Stripe for the refund under p.key and records what happened. It
-// records on afterRefundCall's context: Stripe may have refunded the customer,
-// and the caller's context may have ended during the call. Every write
-// compares the counter the request was sent under; a write that records
-// Stripe's answer moves it.
+// records on run.Record's context: Stripe may have refunded the customer,
+// and the caller's context may have ended during the call. The read of the
+// refund's status at Stripe runs on that context too. If the record's own
+// limit runs out, nothing is recorded, and the next retry settles it by
+// search or by the same resend. Every write compares the counter the
+// request was sent under; a write that records Stripe's answer moves it.
 func (p *retryPress) send(ctx context.Context) (domain.CreditNote, error) {
 	s, cn, id, idempotencyKey := p.s, p.cn, p.cn.ID, p.key
 	write := func(w RefundStatusWrite) RefundStatusWrite {
@@ -1908,7 +1899,7 @@ func (p *retryPress) send(ctx context.Context) (domain.CreditNote, error) {
 		return w
 	}
 	refundID, _, refundErr := s.refunder.CreateRefund(ctx, p.inv.StripePaymentIntentID, cn.RefundAmountCents, idempotencyKey, cn.ID)
-	wctx, cancel := afterRefundCall(ctx)
+	wctx, cancel := run.Record(ctx)
 	defer cancel()
 	if refundErr != nil {
 		// Record the error as:
@@ -1982,9 +1973,6 @@ func (p *retryPress) send(ctx context.Context) (domain.CreditNote, error) {
 // A write skipped because another answer moved refund_attempt_seq is
 // reported as the row stands: this press changed nothing.
 func (p *retryPress) audit(ectx context.Context, extra map[string]any) func(tx *sql.Tx, updated domain.CreditNote, prior domain.RefundStatus, changed bool) error {
-	if p.s.audit == nil {
-		return nil
-	}
 	cn := p.cn
 	return func(tx *sql.Tx, updated domain.CreditNote, prior domain.RefundStatus, changed bool) error {
 		if p.claimed && prior == domain.RefundUnknown && (changed || updated.RefundAttemptSeq == cn.RefundAttemptSeq) {
@@ -2000,19 +1988,8 @@ func (p *retryPress) audit(ectx context.Context, extra map[string]any) func(tx *
 			"invoice_id":          updated.InvoiceID,
 			"customer_id":         updated.CustomerID,
 		}
-		for k, v := range extra {
-			if s, isStr := v.(string); isStr && s == "" {
-				continue // don't write empty reason keys
-			}
-			md[k] = v
-		}
-		return p.s.audit.LogInTx(ectx, tx, audit.Entry{
-			Action:        domain.AuditActionUpdate,
-			ResourceType:  "credit_note",
-			ResourceID:    updated.ID,
-			ResourceLabel: updated.CreditNoteNumber,
-			Metadata:      md,
-		})
+		maps.Copy(md, withoutEmpty(extra))
+		return p.s.auditNoteTx(ectx, tx, domain.AuditActionUpdate, updated, md)
 	}
 }
 
@@ -2031,24 +2008,15 @@ func (s *Service) ApplyRefundWebhook(ctx context.Context, tenantID, stripeRefund
 	// only when the status moved, so a repeated or late event writes no
 	// row. The row's metadata action is refund_status_changed, as the
 	// issue leg writes it.
-	var emit func(tx *sql.Tx, cn domain.CreditNote) error
-	if s.audit != nil {
-		emit = func(tx *sql.Tx, cn domain.CreditNote) error {
-			return s.audit.LogInTx(ctx, tx, audit.Entry{
-				Action:        domain.AuditActionUpdate,
-				ResourceType:  "credit_note",
-				ResourceID:    cn.ID,
-				ResourceLabel: cn.CreditNoteNumber,
-				Metadata: withoutEmpty(map[string]any{
-					"action":                  "refund_status_changed",
-					"refund_status":           string(status),
-					"stripe_refund_id":        stripeRefundID,
-					"invoice_id":              cn.InvoiceID,
-					"customer_id":             cn.CustomerID,
-					"provider_failure_reason": failureReason,
-				}),
-			})
-		}
+	emit := func(tx *sql.Tx, cn domain.CreditNote) error {
+		return s.auditNoteTx(ctx, tx, domain.AuditActionUpdate, cn, withoutEmpty(map[string]any{
+			"action":                  "refund_status_changed",
+			"refund_status":           string(status),
+			"stripe_refund_id":        stripeRefundID,
+			"invoice_id":              cn.InvoiceID,
+			"customer_id":             cn.CustomerID,
+			"provider_failure_reason": failureReason,
+		}))
 	}
 	return s.store.ApplyRefundWebhookStatusAudited(ctx, tenantID, stripeRefundID, status, emit)
 }
@@ -2133,23 +2101,15 @@ func (s *Service) MarkRefundReturnedAnotherWay(ctx context.Context, tenantID, id
 		}
 		return domain.CreditNote{}, errs.InvalidState("The credit note's refund changed since it was read. Reload it and try again.")
 	}
-	if s.audit != nil {
-		if err := s.audit.LogInTx(ctx, tx, audit.Entry{
-			Action:        domain.AuditActionUpdate,
-			ResourceType:  "credit_note",
-			ResourceID:    cn.ID,
-			ResourceLabel: cn.CreditNoteNumber,
-			Metadata: withoutEmpty(map[string]any{
-				"action":              "refund_returned_another_way",
-				"refund_amount_cents": cn.RefundAmountCents,
-				"stripe_refund_id":    cn.StripeRefundID,
-				"invoice_id":          cn.InvoiceID,
-				"customer_id":         cn.CustomerID,
-				"currency":            cn.Currency,
-			}),
-		}); err != nil {
-			return domain.CreditNote{}, fmt.Errorf("audit emission: %w", err)
-		}
+	if err := s.auditNoteTx(ctx, tx, domain.AuditActionUpdate, cn, withoutEmpty(map[string]any{
+		"action":              "refund_returned_another_way",
+		"refund_amount_cents": cn.RefundAmountCents,
+		"stripe_refund_id":    cn.StripeRefundID,
+		"invoice_id":          cn.InvoiceID,
+		"customer_id":         cn.CustomerID,
+		"currency":            cn.Currency,
+	})); err != nil {
+		return domain.CreditNote{}, fmt.Errorf("audit emission: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return domain.CreditNote{}, err

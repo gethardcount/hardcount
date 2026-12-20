@@ -183,11 +183,12 @@ func TestRefundWebhook_RecorderAnswers(t *testing.T) {
 	}
 }
 
-// TestRefundWebhook_NoPaymentIntentOrNoRecorder: a refund on a charge with no
+// TestRefundWebhook_NoPaymentIntentOrNotWired: a refund on a charge with no
 // PaymentIntent is not of a Hardcount payment (Hardcount charges only through
-// PaymentIntents), and without a recorder wired a refund only reaches a note
-// that holds its id. Both take the status writer, as before ADR-134.
-func TestRefundWebhook_NoPaymentIntentOrNoRecorder(t *testing.T) {
+// PaymentIntents), so it takes the status writer, as before ADR-134. Without
+// both refund setters the delivery fails and nothing is written, so Stripe
+// sends it again.
+func TestRefundWebhook_NoPaymentIntentOrNotWired(t *testing.T) {
 	t.Run("no payment intent", func(t *testing.T) {
 		updater := &fakeRefundUpdater{}
 		rec := &fakeExternalRefunds{}
@@ -203,19 +204,43 @@ func TestRefundWebhook_NoPaymentIntentOrNoRecorder(t *testing.T) {
 			t.Errorf("recorder calls %d, status writer calls %d; want 0 and 1", len(rec.snaps), len(updater.calls))
 		}
 	})
-	t.Run("no recorder", func(t *testing.T) {
-		updater := &fakeRefundUpdater{}
-		s := refundAdapter(updater, nil)
-		if err := s.handleRefundUpdated(context.Background(), "t1", domain.StripeWebhookEvent{
-			StripeEventID: "evt_norec", EventType: "refund.created",
-			Payload: map[string]any{"raw": refundRaw(t, dashboardRefund(1000, nil))},
-		}); err != nil {
-			t.Fatalf("err = %v", err)
-		}
-		if len(updater.calls) != 1 {
-			t.Errorf("status writer calls = %d, want 1", len(updater.calls))
-		}
-	})
+	for name, wire := range map[string]func(*fakeRefundUpdater, *fakeExternalRefunds) *Stripe{
+		"no recorder": func(u *fakeRefundUpdater, _ *fakeExternalRefunds) *Stripe { return refundAdapter(u, nil) },
+		"no updater":  func(_ *fakeRefundUpdater, r *fakeExternalRefunds) *Stripe { return refundAdapter(nil, r) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			updater, rec := &fakeRefundUpdater{}, &fakeExternalRefunds{}
+			err := wire(updater, rec).handleRefundUpdated(context.Background(), "t1", domain.StripeWebhookEvent{
+				StripeEventID: "evt_nowire", EventType: "refund.created",
+				Payload: map[string]any{"raw": refundRaw(t, dashboardRefund(1000, nil))},
+			})
+			if err == nil || errors.Is(err, errs.ErrNotFound) {
+				t.Errorf("err = %v, want an error that fails the delivery", err)
+			}
+			if len(updater.calls) != 0 || len(rec.snaps) != 0 {
+				t.Errorf("status writer calls %d, recorder calls %d; want 0 and 0", len(updater.calls), len(rec.snaps))
+			}
+		})
+	}
+}
+
+// TestMustHandleRefunds: the boot check in internal/api/wire.go refuses an
+// adapter missing either refund setter and passes one that has both.
+func TestMustHandleRefunds(t *testing.T) {
+	for name, s := range map[string]*Stripe{
+		"no recorder": refundAdapter(&fakeRefundUpdater{}, nil),
+		"no updater":  refundAdapter(nil, &fakeExternalRefunds{}),
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: MustHandleRefunds passed; want a panic", name)
+				}
+			}()
+			s.MustHandleRefunds()
+		}()
+	}
+	refundAdapter(&fakeRefundUpdater{}, &fakeExternalRefunds{}).MustHandleRefunds()
 }
 
 // TestStripeWebhook_RefundCreatedThroughHandler drives a signed

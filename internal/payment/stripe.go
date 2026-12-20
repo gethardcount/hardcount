@@ -92,9 +92,9 @@ type Stripe struct {
 	breaker            *breaker.Breaker // optional; nil = no breaker
 	pmAttacher         PaymentMethodAttacher
 	customerResolver   CustomerByStripeIDResolver // optional; resolves SetupIntent.customer → hardcount id
-	refundUpdater      RefundStatusUpdater        // optional; applies async refund-webhook status to a CN
+	refundUpdater      RefundStatusUpdater        // required; applies async refund-webhook status to a CN (MustHandleRefunds)
 	disputes           DisputeRecorder            // optional; records charge.dispute.* against the invoice (#979)
-	externalRefunds    ExternalRefundRecorder     // optional; records refunds made in Stripe outside Hardcount (ADR-134)
+	externalRefunds    ExternalRefundRecorder     // required; records refunds made in Stripe outside Hardcount (ADR-134, MustHandleRefunds)
 	clock              clock.Clock                // the server's clock: an event's instant, and a result's time (clock.AtArrival)
 	anomalies          PaymentAnomalyRecorder     // required; writes the anomaly marker (ADR-068) and queues its webhook event (MustHaveAnomalyRecorder)
 	checkoutSessions   *CheckoutSessionStore      // optional; claim-ledger truth-sync + settle-time expire (ADR-068)
@@ -431,7 +431,7 @@ func (s *Stripe) SetCustomerResolver(r CustomerByStripeIDResolver) {
 // RefundStatusUpdater applies an async refund-webhook status (already mapped to a
 // Hardcount refund_status) to the credit note carrying stripeRefundID, monotonically.
 // Returns errs.ErrNotFound when no credit note matches (foreign/dashboard refund,
-// or the row hasn't committed yet). Optional — nil logs+acks refund events.
+// or the row hasn't committed yet).
 // payment imports nothing from creditnote; creditnote.Service satisfies this.
 type RefundStatusUpdater interface {
 	// failureReason is Stripe's failure_reason enum (empty unless failed) —
@@ -441,7 +441,8 @@ type RefundStatusUpdater interface {
 }
 
 // SetRefundStatusUpdater wires the async refund-status reconciler used by the
-// refund.* / charge.refund.updated webhook handlers.
+// refund.* / charge.refund.updated webhook handlers. Required:
+// MustHandleRefunds refuses to boot without it.
 func (s *Stripe) SetRefundStatusUpdater(u RefundStatusUpdater) {
 	s.refundUpdater = u
 }
@@ -474,10 +475,20 @@ type ExternalRefundRecorder interface {
 }
 
 // SetExternalRefundRecorder wires the recorder for refunds that carry no
-// hardcount_cn_id. Without it such a refund only reaches a credit note that
-// holds its id, as before ADR-134 (narrow tests).
+// hardcount_cn_id. Required: MustHandleRefunds refuses to boot without it.
 func (s *Stripe) SetExternalRefundRecorder(r ExternalRefundRecorder) {
 	s.externalRefunds = r
+}
+
+// MustHandleRefunds panics unless both refund setters were called. Without
+// them every refund webhook fails its delivery (handleRefundUpdated), so a
+// dropped wiring line would boot and leave refund statuses unmoved until
+// someone read Stripe's webhook page. The composition root calls it after
+// the wiring, as it does MustHaveAnomalyRecorder.
+func (s *Stripe) MustHandleRefunds() {
+	if s.refundUpdater == nil || s.externalRefunds == nil {
+		panic("payment.Stripe: refund webhooks are not wired (SetRefundStatusUpdater, SetExternalRefundRecorder), so no refund event would move a credit note or record a refund made in Stripe")
+	}
 }
 
 // IsUnknownPaymentFailure classifies an error returned from ChargeInvoice
@@ -1629,16 +1640,17 @@ const disputeWebhookRaceWindow = refundWebhookRaceWindow
 //     acknowledged when the PaymentIntent has no Hardcount metadata (a charge
 //     made outside Hardcount on the same account); with it, Stripe is asked
 //     to deliver it again (unmatchedRefund);
-//   - no metadata and no PaymentIntent, or no recorder wired: as the first
-//     case, by refund id only. Hardcount charges only through PaymentIntents
-//     (ADR-001), so such a refund is not of a Hardcount payment.
+//   - no metadata and no PaymentIntent: as the first case, by refund id
+//     only. Hardcount charges only through PaymentIntents (ADR-001), so such
+//     a refund is not of a Hardcount payment.
 //
 // Wall clock against Stripe's clock decides young (refundWebhookRaceWindow):
-// the refund's age is real time. An unknown age counts as young.
+// the refund's age is real time. An unknown age counts as young. Without the
+// two refund setters the delivery fails, so Stripe sends it again; boot
+// refuses that wiring (MustHandleRefunds).
 func (s *Stripe) handleRefundUpdated(ctx context.Context, tenantID string, event domain.StripeWebhookEvent) error {
-	if s.refundUpdater == nil {
-		slog.Debug("refund webhook: no RefundStatusUpdater wired, skipping", "type", event.EventType)
-		return nil
+	if s.refundUpdater == nil || s.externalRefunds == nil {
+		return fmt.Errorf("%s: refund webhooks are not wired (SetRefundStatusUpdater, SetExternalRefundRecorder)", event.EventType)
 	}
 	raw, ok := event.Payload["raw"].(string)
 	if !ok {
@@ -1675,9 +1687,26 @@ func (s *Stripe) handleRefundUpdated(ctx context.Context, tenantID string, event
 	ownCN := rf.Metadata["hardcount_cn_id"]
 	pi := stripeObjectID(rf.PaymentIntent)
 
-	if ownCN == "" && pi != "" && s.externalRefunds != nil {
-		return s.recordExternalRefund(ctx, tenantID, event, rf.ID, rf.Status, rf.Created, rf.Amount, rf.Currency,
-			stripeObjectID(rf.Charge), pi, rf.Reason, rf.FailureReason, young)
+	if ownCN == "" && pi != "" {
+		snap := domain.StripeRefundSnapshot{
+			StripeEventID:         event.StripeEventID,
+			EventAt:               event.OccurredAt,
+			StripeRefundID:        rf.ID,
+			StripePaymentIntentID: pi,
+			StripeChargeID:        stripeObjectID(rf.Charge),
+			AmountCents:           rf.Amount,
+			Currency:              rf.Currency,
+			Status:                domain.StripeRefundStatus(rf.Status),
+			FailureReason:         rf.FailureReason,
+			Young:                 young,
+		}
+		if rf.Reason != nil {
+			snap.Reason = *rf.Reason
+		}
+		if rf.Created > 0 {
+			snap.CreatedAt = time.Unix(rf.Created, 0).UTC()
+		}
+		return s.recordExternalRefund(ctx, tenantID, event, snap)
 	}
 
 	status := domain.StripeRefundStatus(rf.Status).CreditNoteRefundStatus()
@@ -1697,14 +1726,14 @@ func (s *Stripe) handleRefundUpdated(ctx context.Context, tenantID string, event
 				"refund_id", rf.ID, "credit_note_id", ownCN, "stripe_status", rf.Status, "type", event.EventType)
 			return nil
 		}
-		slog.Info("refund webhook acknowledged, no matching credit note (not a refund of a Hardcount payment)",
+		slog.InfoContext(ctx, "refund webhook acknowledged, no matching credit note (not a refund of a Hardcount payment)",
 			"refund_id", rf.ID, "stripe_status", rf.Status, "type", event.EventType)
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("%s: apply refund status: %w", event.EventType, err)
 	}
-	slog.Info("refund status reconciled from webhook",
+	slog.InfoContext(ctx, "refund status reconciled from webhook",
 		"refund_id", rf.ID, "stripe_status", rf.Status, "hardcount_status", status, "type", event.EventType)
 	return nil
 }
@@ -1753,42 +1782,21 @@ func (s *Stripe) unmatchedRefund(ctx context.Context, tenantID string, event dom
 // ExternalRefundRecorder (ADR-134). A status Hardcount does not know (Stripe
 // added one) fails the delivery so Stripe sends it again, which shows on
 // Stripe's webhook page, instead of the refund being dropped; the domain and
-// the column's CHECK are extended together.
-func (s *Stripe) recordExternalRefund(ctx context.Context, tenantID string, event domain.StripeWebhookEvent,
-	refundID, status string, created, amount int64, currency, chargeID, pi string, reason *string, failureReason string, young bool) error {
-	st := domain.StripeRefundStatus(status)
-	if !st.Valid() {
+// the column's CHECK are extended together. The recorder refuses a refund
+// with no amount or no currency, which fails the delivery too.
+func (s *Stripe) recordExternalRefund(ctx context.Context, tenantID string, event domain.StripeWebhookEvent, snap domain.StripeRefundSnapshot) error {
+	refundID, status := snap.StripeRefundID, string(snap.Status)
+	if !snap.Status.Valid() {
 		slog.ErrorContext(ctx, "refund webhook carries a status Hardcount does not know — failing the delivery so Stripe redelivers it; add the status to domain.StripeRefundStatus and the invoice_stripe_refunds CHECK",
 			"stripe_event_id", event.StripeEventID, "stripe_refund_id", refundID, "status", status)
 		return fmt.Errorf("%s: refund %s has unknown status %q", event.EventType, refundID, status)
 	}
-	if amount <= 0 || currency == "" {
-		return fmt.Errorf("%s: refund %s has no amount or no currency", event.EventType, refundID)
-	}
-	snap := domain.StripeRefundSnapshot{
-		StripeEventID:         event.StripeEventID,
-		EventAt:               event.OccurredAt,
-		StripeRefundID:        refundID,
-		StripePaymentIntentID: pi,
-		StripeChargeID:        chargeID,
-		AmountCents:           amount,
-		Currency:              currency,
-		Status:                st,
-		FailureReason:         failureReason,
-		Young:                 young,
-	}
-	if reason != nil {
-		snap.Reason = *reason
-	}
-	if created > 0 {
-		snap.CreatedAt = time.Unix(created, 0).UTC()
-	}
 	res, err := s.externalRefunds.RecordStripeRefund(ctx, tenantID, snap)
 	if recordAbsent(err) {
-		if young {
-			return fmt.Errorf("%s: refund %s: no invoice holds payment %s yet (recent refund — retry)", event.EventType, refundID, pi)
+		if snap.Young {
+			return fmt.Errorf("%s: refund %s: no invoice holds payment %s yet (recent refund — retry)", event.EventType, refundID, snap.StripePaymentIntentID)
 		}
-		return s.unmatchedRefund(ctx, tenantID, event, refundID, pi, status)
+		return s.unmatchedRefund(ctx, tenantID, event, refundID, snap.StripePaymentIntentID, status)
 	}
 	if err != nil {
 		return fmt.Errorf("%s: record refund %s: %w", event.EventType, refundID, err)

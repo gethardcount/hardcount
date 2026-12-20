@@ -56,9 +56,8 @@ const cnReadCols = `id, tenant_id, invoice_id, customer_id, credit_note_number,
 	COALESCE(tax_reversal_error,''), tax_reversal_next_try_at,
 	EXISTS (SELECT 1 FROM invoice_disputes d WHERE d.credit_note_id = credit_notes.id)`
 
-// cnScanDest returns Scan destinations in cnReadCols order. metaJSON is the
-// raw metadata bytes the caller unmarshals into cn.Metadata after Scan.
-func (s *PostgresStore) cnScanDest(cn *domain.CreditNote, metaJSON *[]byte) []any {
+// cnScanDest returns Scan destinations in cnReadCols order.
+func (s *PostgresStore) cnScanDest(cn *domain.CreditNote) []any {
 	return []any{
 		&cn.ID, &cn.TenantID, &cn.InvoiceID, &cn.CustomerID, &cn.CreditNoteNumber,
 		&cn.Status, &cn.Reason, &cn.SubtotalCents, &cn.TaxAmountCents, &cn.TotalCents,
@@ -67,23 +66,27 @@ func (s *PostgresStore) cnScanDest(cn *domain.CreditNote, metaJSON *[]byte) []an
 		&cn.RefundUnknownKey, &cn.RefundAttemptSeq, &cn.RecordedFromStripe,
 		&cn.TaxTransactionID,
 		&cn.TaxReversalPending, &cn.CommitRetiredCents, &cn.ReturnedAnotherWayAt,
-		metaJSON, &cn.CreatedAt, &cn.UpdatedAt, &cn.RecordedAt,
+		jsonScanner[map[string]any]{"metadata", &cn.Metadata}, &cn.CreatedAt, &cn.UpdatedAt, &cn.RecordedAt,
 		domain.SnapshotScanner[domain.DocumentBillTo]{Dst: &cn.BillToSnapshot, Open: func(b domain.DocumentBillTo) (domain.DocumentBillTo, error) {
 			return b.Open(s.enc)
 		}},
 		domain.SnapshotScanner[domain.DocumentSupplier]{Dst: &cn.SupplierSnapshot},
-		taxLinesScanner{&cn.TaxLines},
+		jsonScanner[[]domain.CreditNoteTaxLine]{"tax_lines", &cn.TaxLines},
 		&cn.TaxReversalError, &cn.TaxReversalNextTryAt,
 		&cn.ReturnedByBank,
 	}
 }
 
-// taxLinesScanner reads credit_notes.tax_lines into a note's split; NULL,
-// a note with no split, reads as nil.
-type taxLinesScanner struct{ dst *[]domain.CreditNoteTaxLine }
+// jsonScanner reads a JSONB column of credit_notes into dst: the metadata,
+// or tax_lines, the note's split. NULL, a note with no split, reads as nil.
+type jsonScanner[T any] struct {
+	column string
+	dst    *T
+}
 
-func (s taxLinesScanner) Scan(src any) error {
-	*s.dst = nil
+func (s jsonScanner[T]) Scan(src any) error {
+	var zero T
+	*s.dst = zero
 	if src == nil {
 		return nil
 	}
@@ -93,7 +96,22 @@ func (s taxLinesScanner) Scan(src any) error {
 	case string:
 		return json.Unmarshal([]byte(v), s.dst)
 	}
-	return fmt.Errorf("credit_notes.tax_lines: unexpected type %T", src)
+	return fmt.Errorf("credit_notes.%s: unexpected type %T", s.column, src)
+}
+
+// scanNotes reads every row of a query that selects cnReadCols, and closes
+// rows.
+func (s *PostgresStore) scanNotes(rows *sql.Rows) ([]domain.CreditNote, error) {
+	defer func() { _ = rows.Close() }()
+	var notes []domain.CreditNote
+	for rows.Next() {
+		var cn domain.CreditNote
+		if err := rows.Scan(s.cnScanDest(&cn)...); err != nil {
+			return nil, err
+		}
+		notes = append(notes, cn)
+	}
+	return notes, rows.Err()
 }
 
 // taxLinesValue is the column value of a note's split: NULL when it has none.
@@ -273,7 +291,10 @@ func nextNumberTx(ctx context.Context, tx *sql.Tx, tenantID string, numbers Numb
 func (s *PostgresStore) insertCreditNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, cn domain.CreditNote) (domain.CreditNote, error) {
 	id := postgres.NewID("hc_cn")
 	now := clock.Now(ctx)
-	metaJSON, _ := json.Marshal(cn.Metadata)
+	metaJSON, err := json.Marshal(cn.Metadata)
+	if err != nil {
+		return domain.CreditNote{}, fmt.Errorf("encode the credit note's metadata: %w", err)
+	}
 	if cn.Metadata == nil {
 		metaJSON = []byte("{}")
 	}
@@ -295,11 +316,10 @@ func (s *PostgresStore) insertCreditNoteTx(ctx context.Context, tx *sql.Tx, tena
 		cn.RefundAmountCents, cn.CreditAmountCents, cn.OutOfBandAmountCents,
 		cn.Currency, cn.RefundStatus, cn.CommitRetiredCents, metaJSON, now,
 		cn.StripeRefundID, cn.RecordedFromStripe, taxLines,
-	).Scan(s.cnScanDest(&cn, &metaJSON)...)
+	).Scan(s.cnScanDest(&cn)...)
 	if err != nil {
 		return domain.CreditNote{}, err
 	}
-	_ = json.Unmarshal(metaJSON, &cn.Metadata)
 	return cn, nil
 }
 
@@ -312,19 +332,7 @@ func (s *PostgresStore) listByInvoiceTx(ctx context.Context, tx *sql.Tx, invoice
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
-
-	var notes []domain.CreditNote
-	for rows.Next() {
-		var cn domain.CreditNote
-		var metaJSON []byte
-		if err := rows.Scan(s.cnScanDest(&cn, &metaJSON)...); err != nil {
-			return nil, err
-		}
-		_ = json.Unmarshal(metaJSON, &cn.Metadata)
-		notes = append(notes, cn)
-	}
-	return notes, rows.Err()
+	return s.scanNotes(rows)
 }
 
 func (s *PostgresStore) Get(ctx context.Context, tenantID, id string) (domain.CreditNote, error) {
@@ -335,17 +343,15 @@ func (s *PostgresStore) Get(ctx context.Context, tenantID, id string) (domain.Cr
 	defer postgres.Rollback(tx)
 
 	var cn domain.CreditNote
-	var metaJSON []byte
 	err = tx.QueryRowContext(ctx, `SELECT `+cnReadCols+`
 		FROM credit_notes WHERE id = $1
-	`, id).Scan(s.cnScanDest(&cn, &metaJSON)...)
-	if err == sql.ErrNoRows {
+	`, id).Scan(s.cnScanDest(&cn)...)
+	if errors.Is(err, sql.ErrNoRows) {
 		return domain.CreditNote{}, errs.ErrNotFound
 	}
 	if err != nil {
 		return domain.CreditNote{}, err
 	}
-	_ = json.Unmarshal(metaJSON, &cn.Metadata)
 	return cn, nil
 }
 
@@ -378,19 +384,7 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.C
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
-
-	var notes []domain.CreditNote
-	for rows.Next() {
-		var cn domain.CreditNote
-		var metaJSON []byte
-		if err := rows.Scan(s.cnScanDest(&cn, &metaJSON)...); err != nil {
-			return nil, err
-		}
-		_ = json.Unmarshal(metaJSON, &cn.Metadata)
-		notes = append(notes, cn)
-	}
-	return notes, rows.Err()
+	return s.scanNotes(rows)
 }
 
 // ListIssuedByInvoice reads every issued credit note on the invoice in one
@@ -410,19 +404,7 @@ func (s *PostgresStore) ListIssuedByInvoice(ctx context.Context, tenantID, invoi
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
-
-	var notes []domain.CreditNote
-	for rows.Next() {
-		var cn domain.CreditNote
-		var metaJSON []byte
-		if err := rows.Scan(s.cnScanDest(&cn, &metaJSON)...); err != nil {
-			return nil, err
-		}
-		_ = json.Unmarshal(metaJSON, &cn.Metadata)
-		notes = append(notes, cn)
-	}
-	return notes, rows.Err()
+	return s.scanNotes(rows)
 }
 
 // InvoiceSums adds up the issued credit notes on the invoice in one
@@ -1057,19 +1039,7 @@ func (s *PostgresStore) ListPendingCreditNoteTaxReversal(ctx context.Context, ba
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
-
-	var notes []domain.CreditNote
-	for rows.Next() {
-		var cn domain.CreditNote
-		var metaJSON []byte
-		if err := rows.Scan(s.cnScanDest(&cn, &metaJSON)...); err != nil {
-			return nil, err
-		}
-		_ = json.Unmarshal(metaJSON, &cn.Metadata)
-		notes = append(notes, cn)
-	}
-	return notes, rows.Err()
+	return s.scanNotes(rows)
 }
 
 // insertLineItemTx writes one line item inside the caller's transaction, with
