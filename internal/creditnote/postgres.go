@@ -676,6 +676,9 @@ func (s *PostgresStore) stampIssuedPartiesTx(ctx context.Context, tx *sql.Tx, id
 // failure's message and next try with it. Idempotency guard:
 // the credit note service checks for a non-empty value before calling
 // Provider.Reverse so a retried reversal does not create duplicate reversals.
+// It leaves updated_at alone: the refunds-needing-attention rule reads it as
+// the age of the note's refund, and a reversal the sweep stores late would
+// make a stuck refund look new.
 func (s *PostgresStore) SetTaxTransaction(ctx context.Context, tenantID, id string, taxTransactionID string) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -685,9 +688,9 @@ func (s *PostgresStore) SetTaxTransaction(ctx context.Context, tenantID, id stri
 
 	_, err = tx.ExecContext(ctx, `
 		UPDATE credit_notes SET tax_transaction_id = $1, tax_reversal_pending = false,
-			tax_reversal_error = NULL, tax_reversal_next_try_at = NULL, updated_at = $2
-		WHERE id = $3`,
-		taxTransactionID, clock.Now(ctx), id)
+			tax_reversal_error = NULL, tax_reversal_next_try_at = NULL
+		WHERE id = $2`,
+		taxTransactionID, id)
 	if err != nil {
 		return err
 	}
@@ -1031,9 +1034,9 @@ func (s *PostgresStore) ApplyRefundWebhookStatusAudited(ctx context.Context, ten
 // reversal on its own. The two writes that normally move it are elsewhere:
 // TransitionStatusTx sets it when the note is issued, and SetTaxTransaction
 // clears it when the reversal is stored. This one is the sweep's, to clear a
-// marker on a note with nothing to reverse. It stamps updated_at, so the
-// sweep must not call it on a note it only failed to re-drive: updated_at is
-// the note's age for the refunds-needing-attention rule.
+// marker on a note with nothing to reverse. It leaves updated_at alone, as
+// SetTaxTransaction does: the refunds-needing-attention rule reads it as the
+// age of the note's refund.
 func (s *PostgresStore) SetTaxReversalPending(ctx context.Context, tenantID, id string, pending bool) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -1042,8 +1045,8 @@ func (s *PostgresStore) SetTaxReversalPending(ctx context.Context, tenantID, id 
 	defer postgres.Rollback(tx)
 
 	_, err = tx.ExecContext(ctx, `
-		UPDATE credit_notes SET tax_reversal_pending=$1, updated_at=$2 WHERE id=$3`,
-		pending, clock.Now(ctx), id)
+		UPDATE credit_notes SET tax_reversal_pending=$1 WHERE id=$2`,
+		pending, id)
 	if err != nil {
 		return err
 	}

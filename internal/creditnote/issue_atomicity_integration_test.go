@@ -326,56 +326,53 @@ func (r *recordingReverser) ReverseTax(_ context.Context, _ string, req tax.Reve
 	return &tax.ReversalResult{TransactionID: r.id}, nil
 }
 
-// A note whose tax reversal keeps failing must still grow old for the
-// refunds-needing-attention rule, which reads credit_notes.updated_at as the
-// note's age (a refund pending for 72 hours is listed for the operator). A
-// re-drive that wrote the note on every failure kept it young for ever, and a
-// stuck refund on it was never listed.
-func TestCreditNoteTaxReversal_AFailedReDriveKeepsTheNotesAge(t *testing.T) {
-	f := newReversalFixture(t, "CN Reversal Keeps Age")
-	cn := f.issue("CN-AGE", f.invoice("INV-AGE", "stripe_tax", 1000, "tx_upstream_age"), 5500)
+// The tax sweep leaves a note's updated_at alone, whatever its try does: the
+// refunds-needing-attention rule reads it as the age of the note's refund (a
+// refund pending for 72 hours is listed for the operator). A sweep that wrote
+// it made a stuck refund look new: a failed try on every run, a stored
+// reversal or a cleared marker once, for another 72 hours.
+func TestCreditNoteTaxReversal_TheSweepKeepsTheRefundsAge(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		rev      creditnote.TaxReverser
+		stored   string // a reversal an earlier version stored, leaving the marker set
+		reversed int
+		failed   int
+	}{
+		{name: "the try fails", rev: failingReverser{}, failed: 1},
+		{name: "the reversal is stored", rev: &recordingReverser{id: "tx_reversal_age"}, reversed: 1},
+		{name: "a marker beside a stored reversal is cleared", rev: failingReverser{}, stored: "tx_reversal_earlier", reversed: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newReversalFixture(t, "CN Reversal Keeps Age")
+			cn := f.issue("CN-AGE", f.invoice("INV-AGE", "stripe_tax", 1000, "tx_upstream_age"), 5500)
+			// Its refund has been pending for 80 hours.
+			execBypassCN(t, f.db, `UPDATE credit_notes SET refund_status = 'pending', refund_amount_cents = 5500,
+				tax_transaction_id = NULLIF($2, ''), updated_at = now() - interval '80 hours' WHERE id = $1`, cn.ID, tc.stored)
+			needsAttention := func() bool {
+				t.Helper()
+				notes, err := f.notes.List(f.ctx, creditnote.ListFilter{TenantID: f.tenantID, RefundStatus: creditnote.RefundNeedsAttention})
+				if err != nil {
+					t.Fatalf("list the refunds needing attention: %v", err)
+				}
+				return len(notes) == 1 && notes[0].ID == cn.ID
+			}
+			if !needsAttention() {
+				t.Fatal("setup: a refund pending for 80 hours must need attention")
+			}
 
-	exec := func(sql string, args ...any) {
-		t.Helper()
-		tx, err := f.db.BeginTx(f.ctx, postgres.TxBypass, "")
-		if err != nil {
-			t.Fatalf("begin: %v", err)
-		}
-		defer postgres.Rollback(tx)
-		if _, err := tx.ExecContext(f.ctx, sql, args...); err != nil {
-			t.Fatalf("exec: %v", err)
-		}
-		if err := tx.Commit(); err != nil {
-			t.Fatalf("commit: %v", err)
-		}
-	}
-	needsAttention := func() bool {
-		t.Helper()
-		tx, err := f.db.BeginTx(f.ctx, postgres.TxBypass, "")
-		if err != nil {
-			t.Fatalf("begin: %v", err)
-		}
-		defer postgres.Rollback(tx)
-		var n int
-		if err := tx.QueryRowContext(f.ctx, `SELECT COUNT(*) FROM credit_notes WHERE id = $1 AND `+domain.CreditNoteRefundNeedsAttentionSQL, cn.ID).Scan(&n); err != nil {
-			t.Fatalf("needs-attention query: %v", err)
-		}
-		return n == 1
-	}
-
-	// Its refund has been pending for 80 hours.
-	exec(`UPDATE credit_notes SET refund_status = 'pending', refund_amount_cents = 5500, updated_at = now() - interval '80 hours' WHERE id = $1`, cn.ID)
-	if !needsAttention() {
-		t.Fatal("setup: a refund pending for 80 hours must be listed as needing attention")
-	}
-
-	svc := creditnote.NewService(f.notes, f.invoices, nil, nil)
-	svc.SetTaxReverser(failingReverser{})
-	if n, sweepErrs := svc.RetryPendingCreditNoteTaxReversal(f.ctx, 50); n != 0 || len(sweepErrs) != 1 {
-		t.Fatalf("sweep with the provider down: reversed=%d errs=%v, want 0 and the re-drive error", n, sweepErrs)
-	}
-	if !needsAttention() {
-		t.Fatal("a failed tax-reversal re-drive made the note young again: its stuck refund left the needs-attention list")
+			svc := creditnote.NewService(f.notes, f.invoices, nil, nil)
+			svc.SetTaxReverser(tc.rev)
+			if n, sweepErrs := svc.RetryPendingCreditNoteTaxReversal(f.ctx, 50); n != tc.reversed || len(sweepErrs) != tc.failed {
+				t.Fatalf("sweep: reversed=%d errs=%v, want %d and %d errors", n, sweepErrs, tc.reversed, tc.failed)
+			}
+			if got := f.note(cn.ID); got.TaxReversalPending != (tc.failed > 0) {
+				t.Fatalf("after the sweep: marker %v, want it cleared only when the try worked", got.TaxReversalPending)
+			}
+			if !needsAttention() {
+				t.Error("the sweep made the note's refund look new: it left the refunds needing attention")
+			}
+		})
 	}
 }
 
