@@ -43,7 +43,7 @@ export interface StripeRefundChoices {
 
 // Refunds the operator still has to act on, oldest first as the API sends
 // them, except that one whose credit note is not written yet comes first:
-// its customer can still spend the credit it paid for, and the notice shows
+// no credit note has taken back the credit it paid for, and the notice shows
 // it before a newer refund flagged for another reason.
 export function flaggedStripeRefunds<T extends StripeRefundRow>(refunds: readonly T[] | undefined): T[] {
   const flagged = (refunds ?? []).filter(r => r.outcome === 'needs_review')

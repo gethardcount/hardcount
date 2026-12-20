@@ -21,8 +21,8 @@ export const ATTENTION_LISTS = {
   outOfCredit: { query: 'balance=out', to: '/credits?balance=out' },
   lowOnCredit: { query: 'balance=low', to: '/credits?balance=low' },
   // Paid top-ups: the bank holds a chargeback on the payment, or money went
-  // back outside Hardcount with no credit note yet. Either way the customer
-  // can still spend the credit.
+  // back outside Hardcount with no credit note yet. Either way, no credit
+  // note has taken back credit for that money.
   disputedTopups: { query: 'attention=dispute_open', to: '/invoices?attention=dispute_open' },
   unrecordedReturns: { query: 'attention=outside_return_unrecorded', to: '/invoices?attention=outside_return_unrecorded' },
   failed: { query: 'status=finalized&payment_status=failed', to: '/invoices?status=finalized&payment_status=failed' },
