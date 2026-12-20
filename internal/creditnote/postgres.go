@@ -122,30 +122,6 @@ func taxLinesValue(lines []domain.CreditNoteTaxLine) ([]byte, error) {
 	return json.Marshal(lines)
 }
 
-// CreateUnderInvoiceLockTxAudited creates a credit note and its lines on the
-// CALLER's transaction (coordinator-owned *sql.Tx, ADR-056), serialized per
-// invoice. It takes the per-invoice advisory lock, lists the invoice's
-// existing credit notes on tx, hands them to build (which runs the
-// over-credit and over-refund cap checks and returns the note to insert),
-// and inserts the note and its lines. A concurrent create for the same
-// invoice waits on the lock until this transaction commits, then sees this
-// note in its own list, so the caps cannot be raced. The caller owns
-// Begin/Commit/Rollback, and the lock releases when it commits. emit writes
-// the create's audit row on tx (ADR-090), so an emission failure rolls the
-// caller's whole change back.
-func (s *PostgresStore) CreateUnderInvoiceLockTxAudited(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, lines []domain.CreditNoteLineItem, build func(tx *sql.Tx, existing []domain.CreditNote) (domain.CreditNote, error), emit func(tx *sql.Tx, created domain.CreditNote) error) (domain.CreditNote, error) {
-	created, err := s.createUnderInvoiceLockInTx(ctx, tx, tenantID, invoiceID, lines, build)
-	if err != nil {
-		return domain.CreditNote{}, err
-	}
-	if emit != nil {
-		if err := emit(tx, created); err != nil {
-			return domain.CreditNote{}, fmt.Errorf("audit emission: %w", err)
-		}
-	}
-	return created, nil
-}
-
 // lockInvoiceTx takes the per-invoice credit-note lock on tx. It is held to
 // commit and is reentrant within the transaction.
 func lockInvoiceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string) error {
@@ -209,39 +185,20 @@ func lockInvoiceForNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID s
 	return nil
 }
 
-func (s *PostgresStore) createUnderInvoiceLockInTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, lines []domain.CreditNoteLineItem, build func(tx *sql.Tx, existing []domain.CreditNote) (domain.CreditNote, error)) (domain.CreditNote, error) {
-	if err := lockInvoiceForNoteTx(ctx, tx, tenantID, invoiceID); err != nil {
-		return domain.CreditNote{}, err
-	}
-	existing, err := s.listByInvoiceTx(ctx, tx, invoiceID)
-	if err != nil {
-		return domain.CreditNote{}, err
-	}
-	cn, err := build(tx, existing)
-	if err != nil {
-		return domain.CreditNote{}, err
-	}
-	created, err := s.insertCreditNoteTx(ctx, tx, tenantID, cn)
-	if err != nil {
-		return domain.CreditNote{}, err
-	}
-	for i, line := range lines {
-		line.CreditNoteID = created.ID
-		if _, err := s.insertLineItemTx(ctx, tx, tenantID, line); err != nil {
-			return domain.CreditNote{}, fmt.Errorf("create line item %d: %w", i+1, err)
-		}
-	}
-	return created, nil
-}
-
-// CreateUnderInvoiceLockDynamicTx is CreateUnderInvoiceLockTxAudited for a note
-// whose amounts depend on state read under locks build takes: a note on a
-// top-up takes the customer's credit lock to work out the credit it takes
-// back. It takes the per-invoice credit-note lock and the invoice row FOR
-// KEY SHARE, runs build, and only then numbers the note on the tenant's
-// number row and inserts it. So the order is invoice row → customer's
-// credit lock → number row, the order a top-up's payment keeps; build never
-// numbers. It returns the header AND its lines.
+// CreateUnderInvoiceLockDynamicTx creates a credit note and its lines on the
+// caller's transaction (ADR-056), one create at a time per invoice. It takes
+// the per-invoice credit-note lock and the invoice row FOR KEY SHARE, lists
+// the invoice's notes on tx, and hands them to build, which checks the caps
+// and returns the note and its lines. A concurrent create on the same
+// invoice waits on the lock until this transaction commits, then sees this
+// note in its list, so the caps cannot be raced. The caller owns Begin,
+// Commit and Rollback, and the lock releases at commit.
+//
+// Dynamic: build works out the amounts under locks it takes itself (a note
+// on a top-up takes the customer's credit lock), so the store numbers the
+// note on the tenant's number row only after build returns, then inserts
+// it. The order is invoice row → customer's credit lock → number row, the
+// order a top-up's payment keeps; build never numbers.
 func (s *PostgresStore) CreateUnderInvoiceLockDynamicTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, numbers NumberGenerator, build func(existing []domain.CreditNote) (domain.CreditNote, []domain.CreditNoteLineItem, error)) (domain.CreditNote, error) {
 	if err := lockInvoiceForNoteTx(ctx, tx, tenantID, invoiceID); err != nil {
 		return domain.CreditNote{}, err
@@ -754,8 +711,8 @@ type RefundStatusWrite struct {
 // emit always runs, with changed saying whether the row moved. The caller
 // decides whether a write that changes nothing gets an audit row: Retry
 // refund's does, since it asked Stripe. Refund webhooks call
-// ApplyRefundWebhookStatusAudited instead, which writes no audit row for an
-// event that moves nothing.
+// ApplyRefundWebhookStatusTx instead, and the service writes no audit row for
+// an event that moves nothing.
 //
 // A write that changes nothing leaves updated_at alone (rule 2 below):
 // domain.CreditNoteRefundNeedsAttentionSQL flags a refund pending over 72
@@ -927,42 +884,6 @@ func (w RefundStatusWrite) validate() error {
 		return fmt.Errorf("refund status write: status %q with unknown key %q: the key goes with status unknown and only with it", w.Status, w.UnknownKey)
 	}
 	return nil
-}
-
-// ApplyRefundWebhookStatusAudited writes a refund webhook's status to the
-// credit note holding stripeRefundID, and calls emit for the audit row on the
-// same transaction only when the row moved: a repeated or late event writes
-// no audit row. It returns errs.ErrNotFound when no credit note holds that
-// refund id.
-func (s *PostgresStore) ApplyRefundWebhookStatusAudited(ctx context.Context, tenantID, stripeRefundID string, status domain.RefundStatus, emit func(tx *sql.Tx, cn domain.CreditNote) error) error {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return err
-	}
-	defer postgres.Rollback(tx)
-
-	// The write moves the status only as domain.RefundMove allows for
-	// MoveByEvent, since events come in any order. An event with the status
-	// already stored changes nothing. An unknown status is never moved: the
-	// refund id it still holds is one Stripe already reported failed, and
-	// writing that would put back the failed status the claim replaced.
-	// Retry refund settles it.
-	cn, flipped, found, err := s.ApplyRefundWebhookStatusTx(ctx, tx, stripeRefundID, status)
-	if err != nil {
-		return err
-	}
-	if !found {
-		// No credit note carries this refund id: a refund made outside
-		// Hardcount, or one whose note has not committed yet. A skipped stale
-		// or same-value write is found and returns nil below.
-		return errs.ErrNotFound
-	}
-	if flipped && emit != nil {
-		if err := emit(tx, cn); err != nil {
-			return fmt.Errorf("audit emission: %w", err)
-		}
-	}
-	return tx.Commit()
 }
 
 // SetTaxReversalPending writes the marker for a credit note's upstream tax

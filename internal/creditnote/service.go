@@ -390,9 +390,6 @@ type CreateInput struct {
 	// Hardcount. The note's refund is then done, and Hardcount calls nothing
 	// at Stripe for it.
 	StripeRefundID string `json:"stripe_refund_id,omitempty"`
-	// linked is the refund StripeRefundID names, as Stripe reported it; set by
-	// Create after reading it.
-	linked *linkedStripeRefund
 }
 
 type CreditLineInput struct {
@@ -422,18 +419,18 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 	if err != nil {
 		return domain.CreditNote{}, err
 	}
-	input.linked = link
-	return s.createAndIssueLinked(ctx, tenantID, input)
+	return s.createAndIssueLinked(ctx, tenantID, input, link)
 }
 
-// createLinkedTx inserts, on the caller's transaction, the note that records
-// the refund made in Stripe that input.linked names. inv is the paid invoice
-// as the caller locked it. The invoice's lines are read on tx too (ADR-139):
-// the caller holds its locks while this runs, and a read on a second
-// connection would keep them held while it waits for a free connection. It
-// writes the refund's row only after the caller has locked the invoice row
-// (the rule at the top of service_stripe_refund.go).
-func (s *Service) createLinkedTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, input CreateInput) (domain.CreditNote, error) {
+// issueLinkedTx makes and issues, on the caller's transaction, the note that
+// records the refund made in Stripe that link names (issueNoteTx), and
+// writes its create audit row. inv is the paid invoice as the caller locked
+// it. The invoice's lines are read on tx too (ADR-139): the caller holds its
+// locks while this runs, and a read on a second connection would keep them
+// held while it waits for a free connection. It writes the refund's row only
+// after the caller has locked the invoice row (the rule at the top of
+// service_stripe_refund.go).
+func (s *Service) issueLinkedTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, input CreateInput, link *linkedStripeRefund) (domain.CreditNote, error) {
 	if strings.TrimSpace(input.Reason) == "" {
 		return domain.CreditNote{}, errs.Required("reason")
 	}
@@ -452,50 +449,50 @@ func (s *Service) createLinkedTx(ctx context.Context, tx *sql.Tx, tenantID strin
 	// two notes created at once on one invoice cannot both fit a cap only
 	// one of them fits.
 	//
-	// linkRow is the refund's row the note records, set by buildFn when
+	// linkRow is the refund's row the note records, set by build when
 	// Hardcount flagged that refund.
 	var linkRow *domain.InvoiceStripeRefund
-	buildFn := func(lockTx *sql.Tx, existingCNs []domain.CreditNote) (domain.CreditNote, error) {
+	cn, err := s.issueNoteTx(ctx, tx, tenantID, inv, func(existing []domain.CreditNote) (domain.CreditNote, []domain.CreditNoteLineItem, error) {
 		// A refund that a note already records is refused as such, before
 		// the caps that note now fills.
 		var err error
-		if linkRow, err = s.linkUnderLockTx(ctx, lockTx, inv.ID, input.linked, existingCNs); err != nil {
-			return domain.CreditNote{}, err
+		if linkRow, err = s.linkUnderLockTx(ctx, tx, inv.ID, link, existing); err != nil {
+			return domain.CreditNote{}, nil, err
 		}
-		existingTotal, _, err := noteSums(inv.ID, existingCNs)
+		existingTotal, _, err := noteSums(inv.ID, existing)
 		if err != nil {
-			return domain.CreditNote{}, err
+			return domain.CreditNote{}, nil, err
 		}
 		if err := fitsCreditable(inv, subtotal, existingTotal); err != nil {
-			return domain.CreditNote{}, withFailedCardRefundWay(err, existingCNs)
+			return domain.CreditNote{}, nil, withFailedCardRefundWay(err, existing)
 		}
 		// The refund is counted once, as this note's card refund.
-		card, err := s.cardRoomTx(ctx, lockTx, inv, input.linked.facts.ID)
+		card, err := s.cardRoomTx(ctx, tx, inv, link.facts.ID)
 		if err != nil {
-			return domain.CreditNote{}, err
+			return domain.CreditNote{}, nil, err
 		}
-		split, err := s.noteTaxTx(ctx, lockTx, inv, subtotal, existingCNs)
+		split, err := s.noteTaxTx(ctx, tx, inv, subtotal, existing)
 		if err != nil {
-			return domain.CreditNote{}, err
+			return domain.CreditNote{}, nil, err
 		}
 		cn, err := buildCreditNote(input, inv, subtotal, split, card)
 		if err != nil {
-			return domain.CreditNote{}, err
+			return domain.CreditNote{}, nil, err
 		}
 		// Its card refund is that refund, already done.
-		cn.StripeRefundID = input.linked.facts.ID
-		cn.RefundStatus = input.linked.facts.Status.CreditNoteRefundStatus()
+		cn.StripeRefundID = link.facts.ID
+		cn.RefundStatus = link.facts.Status.CreditNoteRefundStatus()
 		cn.RecordedFromStripe = true
-		room, err := documentsRoom(inv, existingCNs, card)
+		room, err := documentsRoom(inv, existing, card)
 		if err != nil {
-			return domain.CreditNote{}, err
+			return domain.CreditNote{}, nil, err
 		}
 		// On a top-up it takes back the unused credit the refund paid for,
 		// under the customer's credit lock.
 		if inv.BillingReason == domain.BillingReasonTopup {
-			hold, err := s.holdTopupGrantTx(ctx, lockTx, tenantID, inv, input.linked.unbilledCents)
+			hold, err := s.holdTopupGrantTx(ctx, tx, tenantID, inv, link.unbilledCents)
 			if err != nil {
-				return domain.CreditNote{}, err
+				return domain.CreditNote{}, nil, err
 			}
 			cn.CommitRetiredCents = hold.takesBackFor(subtotal, room)
 		}
@@ -504,34 +501,33 @@ func (s *Service) createLinkedTx(ctx context.Context, tx *sql.Tx, tenantID strin
 		// note an earlier check refuses keeps that answer.
 		if subtotal > room {
 			money := func(cents int64) string { return moneyText(cents, inv.Currency) }
-			return domain.CreditNote{}, withFailedCardRefundWay(errs.Invalid("lines", fmt.Sprintf(
+			return domain.CreditNote{}, nil, withFailedCardRefundWay(errs.Invalid("lines", fmt.Sprintf(
 				"credit note amount (%s) exceeds remaining creditable amount (%s) — %s invoiced, %s already credited by credit notes, %s by refunds made in Stripe that no credit note holds",
-				money(subtotal), money(max(room, 0)), money(inv.TotalAmountCents), money(existingTotal), money(card.StripeCents))), existingCNs)
+				money(subtotal), money(max(room, 0)), money(inv.TotalAmountCents), money(existingTotal), money(card.StripeCents))), existing)
 		}
-		// The number row comes last before the insert, after the customer's
-		// credit lock a top-up's note takes (topup.go).
-		cn.CreditNoteNumber, err = nextNumberTx(ctx, lockTx, tenantID, s.numbers)
-		return cn, err
+		return cn, lineRows, nil
+	})
+	if err != nil {
+		return domain.CreditNote{}, err
 	}
 
-	// The insert writes the create audit row (ADR-090) and marks the flagged
-	// refund row recorded, on the same transaction, so none commits without
-	// the others. A build refusal returns before the insert and writes
-	// nothing.
-	emit := func(tx *sql.Tx, created domain.CreditNote) error {
-		if linkRow != nil {
-			if _, err := s.refunds.LinkStripeRefundTx(ctx, tx, linkRow.ID, created.ID); err != nil {
-				return err
-			}
+	// On the same transaction, mark the flagged refund row recorded and write
+	// the create audit row (ADR-090), so neither commits without the note. A
+	// build refusal returned above and wrote nothing.
+	if linkRow != nil {
+		if _, err := s.refunds.LinkStripeRefundTx(ctx, tx, linkRow.ID, cn.ID); err != nil {
+			return domain.CreditNote{}, err
 		}
-		// A note on a top-up also states the credit it took back.
-		facts := map[string]any{"stripe_refund_id": created.StripeRefundID}
-		if inv.BillingReason == domain.BillingReasonTopup {
-			facts["credit_taken_back_cents"] = created.CommitRetiredCents
-		}
-		return s.auditNoteTx(ctx, tx, domain.AuditActionCreate, created, createdMetadata(created, facts))
 	}
-	return s.store.CreateUnderInvoiceLockTxAudited(ctx, tx, tenantID, inv.ID, lineRows, buildFn, emit)
+	// A note on a top-up also states the credit it took back.
+	facts := map[string]any{"stripe_refund_id": cn.StripeRefundID}
+	if inv.BillingReason == domain.BillingReasonTopup {
+		facts["credit_taken_back_cents"] = cn.CommitRetiredCents
+	}
+	if err := s.auditNoteTx(ctx, tx, domain.AuditActionCreate, cn, createdMetadata(cn, facts)); err != nil {
+		return domain.CreditNote{}, fmt.Errorf("audit emission: %w", err)
+	}
+	return cn, nil
 }
 
 // checkLines refuses a note with no line, or a line with no quantity or no
@@ -2001,24 +1997,25 @@ func (p *retryPress) audit(ectx context.Context, extra map[string]any) func(tx *
 // errs.ErrNotFound when no note holds the refund id; the caller decides
 // whether to acknowledge the event or have Stripe send it again.
 func (s *Service) ApplyRefundWebhook(ctx context.Context, tenantID, stripeRefundID string, status domain.RefundStatus, failureReason string) error {
-	// Bind one instant for the write. If no note holds the refund, the
-	// store returns ErrNotFound.
-	ctx = clock.EnsureEffectiveNow(ctx, s.clock)
-	// The status and its audit row commit together. The store calls emit
-	// only when the status moved, so a repeated or late event writes no
-	// row. The row's metadata action is refund_status_changed, as the
-	// issue leg writes it.
-	emit := func(tx *sql.Tx, cn domain.CreditNote) error {
-		return s.auditNoteTx(ctx, tx, domain.AuditActionUpdate, cn, withoutEmpty(map[string]any{
-			"action":                  "refund_status_changed",
-			"refund_status":           string(status),
-			"stripe_refund_id":        stripeRefundID,
-			"invoice_id":              cn.InvoiceID,
-			"customer_id":             cn.CustomerID,
-			"provider_failure_reason": failureReason,
-		}))
+	if s.refunds == nil {
+		return fmt.Errorf("refund webhooks are not wired: they need the Stripe-refund store (call SetStripeRefundRecording)")
 	}
-	return s.store.ApplyRefundWebhookStatusAudited(ctx, tenantID, stripeRefundID, status, emit)
+	ctx = clock.EnsureEffectiveNow(ctx, s.clock)
+	tx, err := s.store.BeginTx(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	defer postgres.Rollback(tx)
+	_, found, err := s.applyNoteRefundStatusTx(ctx, tx, stripeRefundID, status, failureReason)
+	if err != nil {
+		return err
+	}
+	if !found {
+		// No credit note holds this refund id: a refund made outside
+		// Hardcount, or one whose note has not committed yet.
+		return errs.ErrNotFound
+	}
+	return tx.Commit()
 }
 
 // errReturnedAnotherWay answers an action on a card refund the operator

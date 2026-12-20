@@ -9,19 +9,14 @@ import (
 )
 
 type Store interface {
-	// CreateUnderInvoiceLockTxAudited serializes credit-note creation for one
-	// invoice on the CALLER's tx (coordinator-owned, ADR-056): it takes a
-	// per-invoice advisory lock, lists the invoice's existing credit notes,
-	// lets `build` run the cap checks against that locked snapshot and return
-	// the note to insert, and inserts the note AND its line items, so two
-	// creates cannot both pass the caps and a header never commits without
-	// its lines. The caller owns Begin/Commit/Rollback. emit writes the
-	// create row on that tx (ADR-090).
-	CreateUnderInvoiceLockTxAudited(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, lines []domain.CreditNoteLineItem, build func(tx *sql.Tx, existing []domain.CreditNote) (domain.CreditNote, error), emit func(tx *sql.Tx, created domain.CreditNote) error) (domain.CreditNote, error)
-	// CreateUnderInvoiceLockDynamicTx: build returns the header AND lines —
-	// for callers whose amounts derive from state read under locks taken
-	// inside build (a note on a top-up takes the customer's credit lock).
-	// The store numbers the note after build returns, then inserts it.
+	// CreateUnderInvoiceLockDynamicTx creates a note and its lines on the
+	// caller's tx, one create at a time per invoice: build gets the
+	// invoice's notes under the per-invoice lock, checks the caps, and
+	// returns the note and its lines, taking any further lock its amounts
+	// need (a note on a top-up takes the customer's credit lock). The store
+	// numbers the note after build returns, then inserts it with its lines,
+	// so two creates cannot both pass the caps and a note never commits
+	// without its lines.
 	CreateUnderInvoiceLockDynamicTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, numbers NumberGenerator, build func(existing []domain.CreditNote) (domain.CreditNote, []domain.CreditNoteLineItem, error)) (domain.CreditNote, error)
 	// ListPendingCreditNoteTaxReversal returns issued credit notes that still
 	// owe their upstream tax reversal (tax_reversal_pending), whose invoice
@@ -83,14 +78,6 @@ type Store interface {
 	//   - whether the row changed.
 	// The caller decides what to audit (ADR-090).
 	UpdateRefundStatusAudited(ctx context.Context, tenantID, id string, w RefundStatusWrite, emit func(tx *sql.Tx, updated domain.CreditNote, prior domain.RefundStatus, changed bool) error) error
-	// ApplyRefundWebhookStatusAudited applies a refund webhook's status to the
-	// credit note holding stripeRefundID, as the event row of
-	// domain.RefundMove allows. It runs the caller-supplied audit emission on
-	// the same tx, ONLY when the monotonic guard actually flipped a row
-	// (ADR-090) — stale redeliveries record nothing. Returns ErrNotFound when
-	// no credit note holds that refund id (a refund made outside Hardcount, or
-	// a note not committed yet).
-	ApplyRefundWebhookStatusAudited(ctx context.Context, tenantID, stripeRefundID string, status domain.RefundStatus, emit func(tx *sql.Tx, cn domain.CreditNote) error) error
 	// SetTaxTransaction persists the reversal transaction id returned by
 	// the tax provider once the note is issued.
 	SetTaxTransaction(ctx context.Context, tenantID, id string, taxTransactionID string) error

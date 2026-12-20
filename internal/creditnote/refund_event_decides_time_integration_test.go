@@ -2,6 +2,8 @@ package creditnote_test
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"testing"
 	"time"
 
@@ -9,6 +11,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/creditnote"
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
@@ -22,6 +25,7 @@ func TestApplyRefundWebhook_WritesAtRealTime(t *testing.T) {
 	tenantID := testutil.CreateTestTenant(t, db, "CN Refund Event Time")
 	store := creditnote.NewPostgresStore(db)
 	svc := creditnote.NewService(store, invoice.NewPostgresStore(db), nil)
+	svc.SetStripeRefundRecording(store, nil, nil)
 	svc.SetAuditLogger(audit.NewLogger(db))
 	for _, live := range []bool{false, true} {
 		ctx := postgres.WithLivemode(context.Background(), live)
@@ -41,9 +45,7 @@ func TestApplyRefundWebhook_WritesAtRealTime(t *testing.T) {
 }
 
 // refundServer is the server's clock: it moves a second each time it answers
-// a read itself (no instant bound), and counts those reads. It is this
-// file's own because the package's cnSteppingClock is in its internal tests,
-// which this external test package cannot see.
+// a read itself (no instant bound), and counts those reads.
 type refundServer struct {
 	at    time.Time
 	reads int
@@ -56,6 +58,64 @@ func (c *refundServer) Now(ctx context.Context) time.Time {
 	c.reads++
 	c.at = c.at.Add(time.Second)
 	return c.at
+}
+
+// instantAudit records the instant each audit row is written on (zero when
+// none is bound).
+type instantAudit struct{ at []time.Time }
+
+func (a *instantAudit) LogInTx(ctx context.Context, _ *sql.Tx, _ audit.Entry) error {
+	at, _ := clock.EffectiveNow(ctx)
+	a.at = append(a.at, at)
+	return nil
+}
+
+// refundEventService is the service a refund status event runs on: the real
+// store, the server's clock, and audit rows recorded by instant.
+func refundEventService(db *postgres.DB, server *refundServer) (*creditnote.Service, *instantAudit) {
+	store := creditnote.NewPostgresStore(db)
+	svc := creditnote.NewService(store, invoice.NewPostgresStore(db), nil)
+	svc.SetStripeRefundRecording(store, nil, nil)
+	svc.SetClock(server)
+	rows := &instantAudit{}
+	svc.SetAuditLogger(rows)
+	return svc, rows
+}
+
+// A refund's status event runs on one instant, one read of the server's
+// clock, in either mode. The status write's audit row shows it.
+func TestApplyRefundWebhook_RunsOnOneInstant(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	tenantID := testutil.CreateTestTenant(t, db, "CN Refund Event Instant")
+	past := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+	for _, live := range []bool{false, true} {
+		ctx := postgres.WithLivemode(context.Background(), live)
+		suffix := map[bool]string{false: "test", true: "live"}[live]
+		seedRefundableCNIn(t, db, ctx, tenantID, "inst-"+suffix, "re_inst_"+suffix, domain.RefundPending)
+		server := &refundServer{at: past}
+		svc, rows := refundEventService(db, server)
+		if err := svc.ApplyRefundWebhook(ctx, tenantID, "re_inst_"+suffix, domain.RefundSucceeded, ""); err != nil {
+			t.Fatalf("live %v: ApplyRefundWebhook: %v", live, err)
+		}
+		if len(rows.at) != 1 || !rows.at[0].Equal(past.Add(time.Second)) || server.reads != 1 {
+			t.Errorf("live %v: audit rows at %v after %d server reads; want one at %v after 1",
+				live, rows.at, server.reads, past.Add(time.Second))
+		}
+	}
+}
+
+// A refund status event that no note holds is answered not-found by the
+// write; it binds one read of the service's clock, and nothing is written or
+// audited.
+func TestApplyRefundWebhook_NoNoteBindsOneReadAndWritesNothing(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	tenantID := testutil.CreateTestTenant(t, db, "CN Refund Event No Note")
+	server := &refundServer{at: time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)}
+	svc, rows := refundEventService(db, server)
+	err := svc.ApplyRefundWebhook(postgres.WithLivemode(context.Background(), false), tenantID, "re_nobody", domain.RefundSucceeded, "")
+	if !errors.Is(err, errs.ErrNotFound) || server.reads != 1 || len(rows.at) != 0 {
+		t.Errorf("err %v, %d server reads, audit rows %v; want not-found, one, none", err, server.reads, rows.at)
+	}
 }
 
 // seedPaidInvoiceIn is a customer and a paid invoice holding paymentIntentID,

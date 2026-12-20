@@ -49,64 +49,26 @@ func (m *memStore) insert(ctx context.Context, tenantID string, cn domain.Credit
 	return cn, nil
 }
 
-// CreateUnderInvoiceLockTxAudited mirrors the real store: emit fires once,
-// with the CREATED row, only after a successful insert; an emit error fails
-// the create. The double has no real tx and cannot roll back; real shared
-// fate is pinned by the real-Postgres integration test.
-func (m *memStore) CreateUnderInvoiceLockTxAudited(ctx context.Context, _ *sql.Tx, tenantID, invoiceID string, lines []domain.CreditNoteLineItem, build func(tx *sql.Tx, existing []domain.CreditNote) (domain.CreditNote, error), emit func(tx *sql.Tx, created domain.CreditNote) error) (domain.CreditNote, error) {
-	created, err := m.createUnderInvoiceLock(ctx, tenantID, invoiceID, lines, build)
-	if err != nil {
-		return domain.CreditNote{}, err
-	}
-	if emit != nil {
-		if err := emit(nil, created); err != nil {
-			delete(m.notes, created.ID)
-			delete(m.lineItems, created.ID)
-			return domain.CreditNote{}, err
-		}
-	}
-	return created, nil
-}
-
-func (m *memStore) createUnderInvoiceLock(ctx context.Context, tenantID, invoiceID string, lines []domain.CreditNoteLineItem, build func(tx *sql.Tx, existing []domain.CreditNote) (domain.CreditNote, error)) (domain.CreditNote, error) {
+// CreateUnderInvoiceLockDynamicTx mirrors the real store on the in-memory
+// double: build gets the invoice's notes, the note is numbered after it,
+// and its lines land with it. The double has no locks and no real tx, so it
+// cannot roll back; the lock order and the shared fate are tested on
+// Postgres.
+func (m *memStore) CreateUnderInvoiceLockDynamicTx(ctx context.Context, _ *sql.Tx, tenantID, invoiceID string, numbers NumberGenerator, build func(existing []domain.CreditNote) (domain.CreditNote, []domain.CreditNoteLineItem, error)) (domain.CreditNote, error) {
 	var existing []domain.CreditNote
 	for _, cn := range m.notes {
 		if cn.TenantID == tenantID && cn.InvoiceID == invoiceID {
 			existing = append(existing, cn)
 		}
 	}
-	cn, err := build(nil, existing)
+	cn, lines, err := build(existing)
 	if err != nil {
+		return domain.CreditNote{}, err
+	}
+	if cn.CreditNoteNumber, err = nextNumberTx(ctx, nil, tenantID, numbers); err != nil {
 		return domain.CreditNote{}, err
 	}
 	created, err := m.insert(ctx, tenantID, cn)
-	if err != nil {
-		return domain.CreditNote{}, err
-	}
-	// Lines land with the header, mirroring the real store's single-tx write.
-	for _, line := range lines {
-		line.ID = fmt.Sprintf("hc_cnli_%d", len(m.lineItems[created.ID])+1)
-		line.TenantID = tenantID
-		line.CreditNoteID = created.ID
-		m.lineItems[created.ID] = append(m.lineItems[created.ID], line)
-	}
-	return created, nil
-}
-
-// CreateUnderInvoiceLockDynamicTx mirrors the real store's dynamic-lines
-// variant on the in-memory double (no real locks — the relief lock
-// discipline is proven against real Postgres).
-func (m *memStore) CreateUnderInvoiceLockDynamicTx(ctx context.Context, _ *sql.Tx, tenantID, invoiceID string, numbers NumberGenerator, build func(existing []domain.CreditNote) (domain.CreditNote, []domain.CreditNoteLineItem, error)) (domain.CreditNote, error) {
-	var lines []domain.CreditNoteLineItem
-	created, err := m.createUnderInvoiceLock(ctx, tenantID, invoiceID, nil, func(_ *sql.Tx, existing []domain.CreditNote) (domain.CreditNote, error) {
-		cn, ls, err := build(existing)
-		if err != nil {
-			return cn, err
-		}
-		lines = ls
-		cn.CreditNoteNumber, err = nextNumberTx(ctx, nil, tenantID, numbers)
-		return cn, err
-	})
 	if err != nil {
 		return domain.CreditNote{}, err
 	}
@@ -313,54 +275,6 @@ func (m *memStore) UpdateRefundStatusAudited(ctx context.Context, tenantID, id s
 
 // Audited fake mirrors the real store: emit fires only when the status
 // actually flipped; a nil tx is fine for content-level unit tests.
-func (m *memStore) ApplyRefundWebhookStatusAudited(ctx context.Context, tenantID, stripeRefundID string, status domain.RefundStatus, emit func(tx *sql.Tx, cn domain.CreditNote) error) error {
-	var before domain.RefundStatus
-	var match domain.CreditNote
-	found := false
-	for _, cn := range m.notes {
-		if cn.TenantID == tenantID && cn.StripeRefundID == stripeRefundID {
-			before, match, found = cn.RefundStatus, cn, true
-			break
-		}
-	}
-	if err := m.applyRefundWebhookStatus(tenantID, stripeRefundID, status); err != nil {
-		return err
-	}
-	if emit != nil && found {
-		for _, cn := range m.notes {
-			if cn.TenantID == tenantID && cn.StripeRefundID == stripeRefundID && cn.RefundStatus != before {
-				match.RefundStatus = cn.RefundStatus
-				if err := emit(nil, match); err != nil {
-					return err
-				}
-				break
-			}
-		}
-	}
-	return nil
-}
-
-func (m *memStore) applyRefundWebhookStatus(tenantID, stripeRefundID string, status domain.RefundStatus) error {
-	for id, cn := range m.notes {
-		if cn.TenantID != tenantID || cn.StripeRefundID != stripeRefundID {
-			continue
-		}
-		// failed-absorbing precedence (mirrors the ApplyRefundWebhookStatusTx SQL):
-		// failed never changes; succeeded yields only to failed; pending yields to any terminal.
-		// unknown is never moved by a webhook: its stored id is a dead refund.
-		if cn.RefundStatus == domain.RefundFailed || cn.RefundStatus == domain.RefundUnknown {
-			return nil
-		}
-		if cn.RefundStatus == domain.RefundSucceeded && status != domain.RefundFailed {
-			return nil
-		}
-		cn.RefundStatus = status
-		m.notes[id] = cn
-		return nil
-	}
-	return errs.ErrNotFound
-}
-
 func (m *memStore) SetTaxTransaction(_ context.Context, tenantID, id, taxTransactionID string) error {
 	cn, ok := m.notes[id]
 	if !ok || cn.TenantID != tenantID {

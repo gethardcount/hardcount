@@ -2,7 +2,6 @@ package creditnote_test
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/creditnote"
@@ -33,15 +32,14 @@ func TestCreditNoteNumber_RolledBackCreateLeavesNoGap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("begin: %v", err)
 	}
-	rolledBack, err := store.CreateUnderInvoiceLockTxAudited(ctx, tx, tenantID, inv.ID, nil,
-		func(lockTx *sql.Tx, _ []domain.CreditNote) (domain.CreditNote, error) {
-			number, err := settings.NextCreditNoteNumberTx(ctx, lockTx, tenantID)
+	rolledBack, err := store.CreateUnderInvoiceLockDynamicTx(ctx, tx, tenantID, inv.ID, settings,
+		func([]domain.CreditNote) (domain.CreditNote, []domain.CreditNoteLineItem, error) {
 			return domain.CreditNote{
-				InvoiceID: inv.ID, CustomerID: inv.CustomerID, CreditNoteNumber: number,
+				InvoiceID: inv.ID, CustomerID: inv.CustomerID,
 				Status: domain.CreditNoteDraft, Reason: "order_change",
 				SubtotalCents: 100, TotalCents: 100, Currency: "USD", RefundStatus: domain.RefundNone,
-			}, err
-		}, nil)
+			}, nil, nil
+		})
 	if err != nil {
 		t.Fatalf("create on the caller's tx: %v", err)
 	}

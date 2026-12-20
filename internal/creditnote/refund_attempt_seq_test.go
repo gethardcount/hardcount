@@ -146,9 +146,7 @@ func TestRetryRefund_WebhookFailedRefundGetsANewKey(t *testing.T) {
 	refunder.returnStatus = domain.RefundPending
 	cn := issueFullRefund(t, svc)
 	refunder.returnStatus = ""
-	if err := svc.ApplyRefundWebhook(context.Background(), "t1", cn.StripeRefundID, domain.RefundFailed, "lost_or_stolen_card"); err != nil {
-		t.Fatalf("webhook: %v", err)
-	}
+	failRefund(store, cn.ID)
 	refunder.getStatusOf = map[string]domain.RefundStatus{cn.StripeRefundID: domain.RefundFailed}
 
 	out, err := svc.RetryRefund(context.Background(), "t1", cn.ID)
@@ -228,6 +226,14 @@ func TestIssue_LateRefundWriteLosesToARetrysAnswer(t *testing.T) {
 	}
 }
 
+// failRefund moves a note's card refund to failed, as Stripe's webhook for a
+// failed refund does.
+func failRefund(store *memStore, noteID string) {
+	cn := store.notes[noteID]
+	cn.RefundStatus = domain.RefundFailed
+	store.notes[noteID] = cn
+}
+
 // recordNewerRefund stages, inside a request's wait for its answer, the chain
 // that leaves that answer on no note: another press records the request's
 // refund, the refund fails, and a third press records a new one.
@@ -238,9 +244,7 @@ func recordNewerRefund(t *testing.T, svc *Service, store *memStore, refunder *fa
 		t.Errorf("the press that records the request's refund: %v", err)
 	}
 	refundID := store.notes[noteID].StripeRefundID
-	if err := svc.ApplyRefundWebhook(ctx, "t1", refundID, domain.RefundFailed, "lost_or_stolen_card"); err != nil {
-		t.Errorf("webhook: %v", err)
-	}
+	failRefund(store, noteID)
 	refunder.getStatusOf = map[string]domain.RefundStatus{refundID: domain.RefundFailed}
 	if _, err := svc.RetryRefund(ctx, "t1", noteID); err != nil {
 		t.Errorf("the press that records a new refund: %v", err)

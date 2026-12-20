@@ -284,11 +284,12 @@ func TestRefundWebhook_OldUnmatchedRefundOfAHardcountPayment(t *testing.T) {
 	old := time.Now().Add(-48 * time.Hour).Unix()
 	for _, tc := range []struct {
 		name    string
-		client  *mockStripeClient
+		client  StripeClient
 		wantErr bool
 	}{
 		{"not Hardcount's", &mockStripeClient{}, false},
 		{"a Hardcount payment", &mockStripeClient{piStates: map[string]PaymentIntentResult{"pi_dash": {ID: "pi_dash", InvoiceID: "hc_inv_1"}}}, true},
+		{"no Stripe client", nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := NewStripe(tc.client, newMockInvoiceUpdater(), newMockWebhookStore(), nil)
