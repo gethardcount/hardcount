@@ -10,8 +10,8 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// TestRequestKey: the key each refund status calls for, as the issue leg and
-// Retry refund send it.
+// TestRequestKey: the key each refund status calls for, as Retry refund
+// sends it.
 func TestRequestKey(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -48,7 +48,7 @@ func TestRetryRefund_PressAfterARefusalSendsANewKey(t *testing.T) {
 			t.Fatal("RetryRefund returned no error for a refusal")
 		}
 	}
-	want := []string{"hardcount_cn_" + cn.ID, "hardcount_cn_" + cn.ID + "_r1", "hardcount_cn_" + cn.ID + "_r2"}
+	want := []string{issueRefundKey(cn.ID), "hardcount_cn_" + cn.ID + "_r1", "hardcount_cn_" + cn.ID + "_r2"}
 	if len(refunder.calls) != len(want) {
 		t.Fatalf("%d requests, want %d", len(refunder.calls), len(want))
 	}

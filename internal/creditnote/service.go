@@ -158,12 +158,17 @@ func (e *refundStillUnknownError) OperatorSafeMessage() string {
 }
 func (e *refundStillUnknownError) OperatorErrorCode() string { return "payment_outcome_unknown" }
 
+// issueRefundKey is the idempotency key of a note's first refund request,
+// sent once its issue commits (runPostIssueExternalLegs). That leg sends no
+// other, so RetryRefund resends it for a note whose refund has no recorded
+// outcome.
+func issueRefundKey(creditNoteID string) string { return "hardcount_cn_" + creditNoteID }
+
 // requestKey is the idempotency key of the refund request a note's refund
 // status calls for. It moves only after Stripe's answer is recorded, so every
 // press before that answer sends the same key and Stripe makes one refund:
-//   - none: the first request's, hardcount_cn_<id>, which the issue leg sends
-//     (runPostIssueExternalLegs) and Retry refund resends while no outcome
-//     is recorded;
+//   - none: the first request's key (issueRefundKey), which Retry refund
+//     resends while no outcome is recorded;
 //   - unknown: the stored key of the request that got no clear answer;
 //   - failed or pending: hardcount_cn_<id>_r<refund_attempt_seq>, new after
 //     each answer, so Stripe does not answer with a refusal it saved. A new
@@ -177,7 +182,7 @@ func requestKey(cn domain.CreditNote) string {
 	case domain.RefundFailed, domain.RefundPending:
 		return fmt.Sprintf("hardcount_cn_%s_r%d", cn.ID, cn.RefundAttemptSeq)
 	}
-	return "hardcount_cn_" + cn.ID
+	return issueRefundKey(cn.ID)
 }
 
 // The two lines for a first refund request that made no refund: Stripe
@@ -1540,7 +1545,7 @@ func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID, id str
 		// write then moves refund_attempt_seq.
 		answer := false
 		if s.refunder != nil && inv.HasCardPayment() {
-			idempotencyKey := requestKey(cn)
+			idempotencyKey := issueRefundKey(cn.ID)
 			refundID, refStatus, err := s.refunder.CreateRefund(ctx, inv.StripePaymentIntentID, cn.RefundAmountCents, idempotencyKey, cn.ID)
 			switch {
 			case err != nil && refundOutcomeUnknown(err):
