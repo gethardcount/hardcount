@@ -143,6 +143,6 @@ test('the Record and Dismiss dialogs say what happens to a top-up\'s credit', ()
     'The credit note is issued at once and can\u2019t be undone.',
   ])
   assert.ok(!recordConsequences('manual').some(l => l.includes('unused credit')))
-  assert.deepEqual(dismissConsequences('topup'), ['The customer keeps the credit this refund paid for.'])
+  assert.deepEqual(dismissConsequences('topup'), ['Hardcount does not take back the credit this refund paid for.'])
   assert.deepEqual(dismissConsequences('manual'), [])
 })

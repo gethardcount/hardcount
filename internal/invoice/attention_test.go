@@ -1576,7 +1576,9 @@ func TestClassifyInvoiceAttention_TopupNoticeOrder(t *testing.T) {
 
 // TestClassifyRefundedInStripe: a flagged refund made in Stripe pierces the
 // paid-invoice early return as a Warning, names the refund and the way to
-// record or dismiss it, and says why it was not recorded.
+// record or dismiss it, and says why it was not recorded. With several
+// flagged, it counts them. Beside a failed card refund, it gives the way
+// that pays nothing twice when the refund replaces part of it.
 func TestClassifyRefundedInStripe(t *testing.T) {
 	inv := domain.Invoice{ID: "inv_1", Status: domain.InvoicePaid, PaymentStatus: domain.PaymentSucceeded, Currency: "USD"}
 	if att := classifyInvoiceAttention(inv, attentionContext{}); att != nil {
@@ -1637,6 +1639,16 @@ func TestClassifyRefundedInStripe(t *testing.T) {
 		if att := classifyInvoiceAttention(topup, attentionContext{StripeRefundReview: &r}); att == nil || att.Severity != domain.AttentionSeverityCritical {
 			t.Errorf("%s on a paid top-up: %+v, want Critical", reason, att)
 		}
+	}
+	failed := domain.InvoiceStripeRefund{StripeRefundID: "re_2", AmountCents: 3000, Currency: "USD",
+		Outcome: domain.StripeRefundNeedsReview, ReviewReason: domain.StripeRefundReviewCreditNoteRefundFailed}
+	att := classifyInvoiceAttention(inv, attentionContext{StripeRefundReview: &failed})
+	if want := "If it replaces part of it, dismiss it, pay the customer the rest outside Stripe, then mark that credit note's refund as returned another way."; att == nil || !strings.Contains(att.Message, want) {
+		t.Errorf("failed card refund: message %+v, want %q", att, want)
+	}
+	att = classifyInvoiceAttention(inv, attentionContext{StripeRefundReview: &failed, StripeRefundsFlagged: 2})
+	if want := "2 refunds made in Stripe are not recorded here. The one of 30.00 USD was flagged because a credit note"; att == nil || !strings.HasPrefix(att.Message, want) {
+		t.Errorf("two flagged: message %+v, want it to start %q", att, want)
 	}
 	// A lost dispute is Critical and wins.
 	lost := domain.InvoiceDispute{StripeDisputeID: "du_1", Status: domain.DisputeLost, AmountCents: 100, Currency: "USD"}

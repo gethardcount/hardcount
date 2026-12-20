@@ -180,10 +180,9 @@ const (
 	// holds in a chargeback, an appeal included (the open-chargeback notice).
 	AttentionDisputeOpen = "dispute_open"
 	// AttentionOutsideReturnUnrecorded: a top-up with money returned outside
-	// Hardcount whose credit note is not written yet, so its credit can still
-	// be spent: a refund made in Stripe flagged for review, whatever the
-	// reason, or a lost dispute record-loss can still write (the Critical
-	// notices).
+	// Hardcount that no credit note records: a refund made in Stripe flagged
+	// for review, whatever the reason, or a lost dispute record-loss can still
+	// write (the Critical notices).
 	AttentionOutsideReturnUnrecorded = "outside_return_unrecorded"
 )
 

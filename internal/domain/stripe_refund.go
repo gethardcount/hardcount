@@ -190,6 +190,14 @@ type InvoiceStripeRefund struct {
 	UpdatedAt         time.Time `json:"updated_at"`
 }
 
+// FlaggedStripeRefunds is what an invoice's refunded_in_stripe notice reads:
+// the flagged refund it describes, and how many refunds made in Stripe on the
+// invoice are flagged, that one included.
+type FlaggedStripeRefunds struct {
+	Shown InvoiceStripeRefund
+	Count int
+}
+
 // StripeRefundSnapshot is a refund as one refund webhook carries it.
 type StripeRefundSnapshot struct {
 	StripeEventID string

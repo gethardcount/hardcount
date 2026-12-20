@@ -54,7 +54,13 @@ One of these:
   **Developers → Webhooks**, open the endpoint, and add it. Without it,
   Hardcount sees most card refunds only through their later `refund.updated`,
   more than a day after they were made, and flags them instead of recording
-  them.
+  them. If none of a refund's events reached Hardcount, it shows nothing.
+  Send its `refund.created` again from Stripe within 15 days of the event:
+  **Resend** on the event in the Stripe dashboard, or `stripe events resend
+  <event id> --webhook-endpoint=<endpoint id>`
+  ([Stripe: manual retries](https://docs.stripe.com/webhooks#manual-retries)).
+  Hardcount then handles it as any refund made in Stripe, and flags it
+  `seen_late` if it was made more than a day before.
 - **Hardcount sends the customer nothing.** Stripe emails a refund receipt
   if you turned on **Email customers for refunds** in Stripe. You can send
   the credit note yourself with **Send**.
@@ -107,7 +113,7 @@ The same steps through the API follow. Act on a `needs_review` refund by its
 
 | `review_reason` | Do this |
 |---|---|
-| `credit_note_refund_failed` | A credit note on the invoice has a card refund that failed. If this refund replaces it, attach it to that note (step 3). Otherwise record it (step 1) or dismiss it (step 2). **Retry refund** on that note is refused until then, so the customer is not refunded twice. |
+| `credit_note_refund_failed` | A credit note on the invoice has a card refund that failed. If this refund replaces all of that refund, attach it to that note (step 3). If it replaces part of it, dismiss it (step 2), pay the customer the rest outside Stripe, then mark that note's refund as returned another way (`POST /v1/credit-notes/{id}/mark-returned-another-way`). Do not record it: the record is usually refused, since that note still counts in what the invoice has left, and if it went through, **Retry refund** on that note would pay that part again. If it is a separate refund, record it (step 1). **Retry refund** on that note is refused until one of these is done, so the customer is not refunded twice. |
 | `seen_late` | If no credit note on the invoice records it yet, record it (step 1). If you already recorded it by hand, dismiss it (step 2). |
 | `invoice_not_paid` | Check the invoice's payments in Stripe. Once the invoice is paid, record it (step 1); otherwise dismiss it. |
 | `exceeds_card_refundable` | The refund is more than the card payment had left after the card refunds of the invoice's credit notes and the refunds made in Stripe that no credit note holds. Check the payment in Stripe, record the difference in your own books, and dismiss it. |

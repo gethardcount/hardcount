@@ -62,8 +62,8 @@ type StripeRefundStore interface {
 	ListStripeRefundsByInvoiceTx(ctx context.Context, tx *sql.Tx, invoiceID string) ([]domain.InvoiceStripeRefund, error)
 	// StripeRefundsNeedingReviewByInvoices returns, for a page of invoices,
 	// the needs_review refund a refunded_in_stripe notice would show on each
-	// (another notice can win): invoice id → row.
-	StripeRefundsNeedingReviewByInvoices(ctx context.Context, tenantID string, invoiceIDs []string) (map[string]domain.InvoiceStripeRefund, error)
+	// (another notice can win) and how many are flagged: invoice id → both.
+	StripeRefundsNeedingReviewByInvoices(ctx context.Context, tenantID string, invoiceIDs []string) (map[string]domain.FlaggedStripeRefunds, error)
 }
 
 const stripeRefundCols = `id, invoice_id, stripe_refund_id, stripe_payment_intent_id, stripe_charge_id,
@@ -417,8 +417,8 @@ func (s *PostgresStore) ListStripeRefundsByInvoiceTx(ctx context.Context, tx *sq
 	return out, rows.Err()
 }
 
-func (s *PostgresStore) StripeRefundsNeedingReviewByInvoices(ctx context.Context, tenantID string, invoiceIDs []string) (map[string]domain.InvoiceStripeRefund, error) {
-	out := make(map[string]domain.InvoiceStripeRefund)
+func (s *PostgresStore) StripeRefundsNeedingReviewByInvoices(ctx context.Context, tenantID string, invoiceIDs []string) (map[string]domain.FlaggedStripeRefunds, error) {
+	out := make(map[string]domain.FlaggedStripeRefunds)
 	if len(invoiceIDs) == 0 {
 		return out, nil
 	}
@@ -429,7 +429,7 @@ func (s *PostgresStore) StripeRefundsNeedingReviewByInvoices(ctx context.Context
 	defer postgres.Rollback(tx)
 
 	rows, err := tx.QueryContext(ctx, `
-		SELECT DISTINCT ON (invoice_id) `+stripeRefundCols+`
+		SELECT DISTINCT ON (invoice_id) `+stripeRefundCols+`, count(*) OVER (PARTITION BY invoice_id)
 		FROM invoice_stripe_refunds
 		WHERE invoice_id = ANY($1::text[]) AND outcome = $2
 		ORDER BY invoice_id, (review_reason = $3) DESC, refund_created_at DESC, id DESC`,
@@ -439,11 +439,11 @@ func (s *PostgresStore) StripeRefundsNeedingReviewByInvoices(ctx context.Context
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
-		var r domain.InvoiceStripeRefund
-		if err := rows.Scan(scanStripeRefundDest(&r)...); err != nil {
+		var f domain.FlaggedStripeRefunds
+		if err := rows.Scan(append(scanStripeRefundDest(&f.Shown), &f.Count)...); err != nil {
 			return nil, err
 		}
-		out[r.InvoiceID] = r
+		out[f.Shown.InvoiceID] = f
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

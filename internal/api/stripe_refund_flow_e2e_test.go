@@ -932,6 +932,51 @@ func TestE2E_StripeRefund_FailedHardcountRefundReplacedInStripe(t *testing.T) {
 	}
 }
 
+// TestE2E_StripeRefund_PartOfAFailedRefundReplacedInStripe: a note's card
+// refund of 50.00 failed, and 30.00 then 5.00 were refunded in the Stripe
+// dashboard. Both are flagged, and the notice counts them. Recording the
+// 30.00 is refused, since the failed note still fills the invoice; the
+// refusal names that note and the way that works, and that way works:
+// dismiss the refunds, then mark the note's refund as returned another way.
+func TestE2E_StripeRefund_PartOfAFailedRefundReplacedInStripe(t *testing.T) {
+	db, ts, _, register := newRefundServer(t)
+	f := newRefundFlow(t, db, ts, "Refund part replaced Co")
+	register(f)
+	invID, pi := f.paidInvoice("rf_part", 5000, 0)
+	cnID := f.earlierFailedNote(invID, "CN-RF-PART", 5000)
+
+	created := time.Now().Add(-time.Minute).Truncate(time.Second).UTC()
+	f.deliver(refundEvent("evt_rf_part", "refund.created", refundSpec{id: "re_part", pi: pi, status: "succeeded", amount: 3000, created: created}, created)).want(t, 200, "30.00 refund")
+	later := created.Add(time.Second)
+	f.deliver(refundEvent("evt_rf_part_b", "refund.created", refundSpec{id: "re_part_b", pi: pi, status: "succeeded", amount: 500, created: later}, later)).want(t, 200, "5.00 refund")
+	if msg := flowStr(flowObj(f.invoice(invID), "attention"), "message"); !strings.HasPrefix(msg, "2 refunds made in Stripe are not recorded here. The one of 5.00 USD was flagged because") {
+		t.Errorf("notice = %q, want it to count both refunds and name the newest", msg)
+	}
+
+	f.mu.Lock()
+	f.stripeRefunds["re_part"] = refundJSON("re_part", pi, 3000, "succeeded", nil)
+	f.mu.Unlock()
+	r := f.call("POST", "/v1/credit-notes", map[string]any{
+		"invoice_id": invID, "reason": "Refunded in Stripe", "stripe_refund_id": "re_part", "refund_amount_cents": 3000,
+		"lines": []map[string]any{{"description": "Refunded in Stripe", "quantity": 1, "unit_amount_cents": 3000}},
+	})
+	const way = "Credit note CN-RF-PART counts here although its card refund failed. If this refund replaces all of it, attach it to that credit note instead. If it replaces part of it, dismiss this refund, pay the customer the rest outside Stripe, then mark that credit note's refund as returned another way."
+	if r.status != 409 || !strings.HasSuffix(r.errMessage(), way) {
+		t.Errorf("recording the 30.00 answered %d %q, want 409 ending %q", r.status, r.errMessage(), way)
+	}
+
+	for _, id := range []string{"re_part", "re_part_b"} {
+		f.call("POST", "/v1/invoices/"+invID+"/stripe-refunds/"+id+"/dismiss", map[string]any{"note": "replaced part of CN-RF-PART"}).want(t, 200, "dismiss "+id)
+	}
+	f.call("POST", "/v1/credit-notes/"+cnID+"/mark-returned-another-way", nil).want(t, 200, "mark returned another way")
+	if att := f.invoice(invID)["attention"]; att != nil {
+		t.Errorf("attention after the way out = %v, want none", att)
+	}
+	if n := f.refundCalls(); n != 0 {
+		t.Errorf("refund calls at Stripe: %d, want 0", n)
+	}
+}
+
 // TestE2E_StripeRefund_LinkRacesFirstSighting: the operator links a refund
 // Hardcount has no row for while its first refund.created arrives (the
 // concurrent-resolver stub delivers it while the link reads the refund from
