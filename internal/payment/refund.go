@@ -246,20 +246,16 @@ func (r *StripeRefunder) ReadRefund(ctx context.Context, refundID string) (domai
 	return facts, nil
 }
 
-// FindRefundForCreditNote searches the PaymentIntent's refunds for a LIVE
-// (succeeded/pending) refund minted for this credit note (metadata
-// hardcount_cn_id). Returns ("", "", nil) when none exists. This is the search
-// half of search-and-adopt (ADR-108's pattern, applied to refunds): it
-// recovers the lost-response shapes — a create that errored on the wire
-// after Stripe minted the refund, in either the note's first refund leg (Hardcount
-// holds no id) or a later re-drive (Hardcount still holds a dead predecessor).
+// FindRefundForCreditNote searches the PaymentIntent's refunds for a
+// succeeded or pending refund made for this credit note (metadata
+// hardcount_cn_id), and returns ("", "", nil) when there is none. It finds a
+// refund whose create answer was lost after Stripe made it: from the note's
+// first request (the note holds no refund id) or from a later Retry refund
+// (the note still holds the failed one).
 //
-// Failed matches are deliberately NOT returned. Adopting a live twin is what
-// prevents a duplicate; a failed twin is a dead prior attempt, and returning
-// it would let a pile of dead attempts permanently shadow the create leg
-// (adopt returns early), livelocking the retry — the finder review caught
-// exactly that with an exclude-one-id variant. Dead attempts stay visible in
-// the audit trail, which records every id and failure reason as it happened.
+// It skips failed refunds: Retry refund takes a refund found here as the
+// note's, and a failed one would stop every later retry before it sends a
+// new request. The audit trail keeps every failed refund's id and reason.
 func (r *StripeRefunder) FindRefundForCreditNote(ctx context.Context, paymentIntentID, creditNoteID string) (string, domain.RefundStatus, error) {
 	sc, err := r.clients.ResolveCtx(ctx)
 	if err != nil {

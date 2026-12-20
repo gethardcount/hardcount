@@ -17,17 +17,18 @@ import (
 )
 
 // Every credit note on a paid top-up takes back the unused credit the money
-// it records paid for (ADR-080): the operator's relief, which works out the
-// cash from the credit, and money that went back outside Hardcount (a refund
-// made in Stripe, a lost dispute), which works out the credit from the cash.
-// Both run one core, issueNoteTx, whose steps each need the one before:
+// it records paid for. Relief works out the cash from the credit; a note for
+// money that went back outside Hardcount (a refund made in Stripe, a lost
+// dispute) works out the credit from the cash. Relief, a recorded refund and
+// a lost dispute run issueNoteTx; the linked create runs createLinkedTx,
+// then issueCreatedTx. Both make the same steps, each needing the one before:
 //
-//  1. under the per-invoice credit-note lock, build takes the customer's
-//     credit lock and the grant (holdTopupGrantTx) and works out the note's
-//     total and the credit it takes back (topupHold);
-//  2. the store numbers the note after build returns, then inserts it
-//     (CreateUnderInvoiceLockDynamicTx);
-//  3. the note is issued and the credit retired on the same transaction.
+//  1. under the invoice's credit-note lock, take the customer's credit lock
+//     and the grant (holdTopupGrantTx), and work out the note's total and
+//     the credit it takes back (topupHold);
+//  2. number the note, then insert it;
+//  3. issue the note and retire the credit on the same transaction
+//     (issueCreatedTx).
 //
 // The number row comes after the customer's lock, the order a top-up's
 // payment keeps (invoice FOR UPDATE, customer lock, number row): numbering
@@ -42,11 +43,11 @@ type topupHold struct {
 }
 
 // holdTopupGrantTx takes the customer's credit lock and the top-up's grant
-// on tx, with the unused credit at the note's instant. It does not refuse an
-// issued invoice still to draw on the grant (TopupGrant.PendingDraw); only
-// relief does, since for money returned outside Hardcount the money has
-// already gone back, and the invoice that was waiting to draw then goes to
-// the card, which is right.
+// on tx, with the unused credit at the note's instant. It does not refuse
+// when an issued invoice is still to draw on the grant
+// (TopupGrant.PendingDraw); only relief refuses then. Money returned outside
+// Hardcount has already gone back, so the waiting invoice is charged to the
+// card instead.
 func (s *Service) holdTopupGrantTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, unbilledCents int64) (topupHold, error) {
 	g, spendable, found, err := s.credits.LockTopupGrantAndBalanceTx(ctx, tx, tenantID, inv.ID, clock.Now(ctx))
 	if err != nil {
@@ -73,7 +74,11 @@ func (s *Service) readTopupHoldTx(ctx context.Context, tx *sql.Tx, tenantID stri
 }
 
 // newTopupHold is the hold of a top-up's grant g as read, with the
-// customer's spendable balance and the usage not invoiced yet.
+// customer's spendable balance and the usage not invoiced yet. grossPaid is
+// the top-up's total, which is above zero (its line's price and quantity
+// are) and is what was paid for the credit, tax included: a note's cash is a
+// share of it, and the note carries the top-up's tax on that share
+// (splitNote).
 func newTopupHold(inv domain.Invoice, g TopupGrant, spendable, unbilledCents int64) topupHold {
 	return topupHold{TopupGrant: g, grossPaid: inv.TotalAmountCents, unused: unusedCredit(g, spendable, unbilledCents)}
 }
@@ -128,11 +133,12 @@ func (h topupHold) takesBackFor(amount, room int64) int64 {
 	return h.takes(h.creditFor(amount), amount, room)
 }
 
-// issueNoteTx is the core: it inserts the note build returns on tx (build
-// runs under the credit-note lock, and on a top-up takes the customer's
-// lock), the store numbering it after build, issues it on tx, and retires the
-// credit it takes back from the top-up's grant (CommitRetiredCents). The
-// caller owns tx and writes the audit rows.
+// issueNoteTx makes a note for relief, a recorded refund or a lost dispute,
+// on tx. It calls build under the credit-note lock (on a top-up, build takes
+// the customer's lock); the store then numbers and inserts the note build
+// returned. It issues the note and retires the credit it takes back from the
+// top-up's grant (CommitRetiredCents). The caller owns tx and writes the
+// audit rows.
 func (s *Service) issueNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, build func(existing []domain.CreditNote) (domain.CreditNote, []domain.CreditNoteLineItem, error)) (domain.CreditNote, error) {
 	// A lost dispute's note is told apart by the dispute naming it, which
 	// happens after the insert, so the header's mark is carried here.
@@ -230,12 +236,13 @@ func (s *Service) DocumentsRoom(ctx context.Context, tenantID string, inv domain
 	return documentsRoom(inv, notes, card)
 }
 
-// cardRoom is what the card that paid an invoice has left, read under its
-// credit-note lock: the one figure every credit note's card refund fits
-// (domain.CardRefundsSQL). It checks that a refund fits, one already made in
-// Stripe included. lost says the bank won a dispute on the payment: a path
-// that sends a refund (relief's card leg, Retry refund) sends none then; a path that records one already made
-// (the Stripe-refund recorder, the linked create) does.
+// cardRoom is what the card that paid an invoice has left to refund, read
+// under its credit-note lock: the card payment less the credit notes' card
+// refunds and the refunds made in Stripe that no note holds
+// (domain.CardRefundsSQL). Every card refund a note records must fit it. lost
+// says the bank won a dispute on the payment. Relief then sends nothing to
+// the card (reliefSplit, sendable); a path that records a refund already
+// made (RecordStripeRefund, the linked create) still records it.
 type cardRoom struct {
 	CardRefunds
 	lost       bool

@@ -4,7 +4,8 @@ import "time"
 
 // StripeRefundStatus is Stripe's Refund.status, stored as Stripe sends it
 // (https://docs.stripe.com/api/refunds/object#refund_object-status). The
-// invoice_stripe_refunds CHECK lists the same five values (migration 00222).
+// invoice_stripe_refunds CHECK (invoice_stripe_refunds_status_check) lists
+// the same five values.
 // The webhook handler refuses, loudly, a status that Stripe adds later, until
 // both lists are extended together.
 type StripeRefundStatus string
@@ -37,8 +38,8 @@ func (s StripeRefundStatus) MovedNoMoney() bool {
 // CreditNoteRefundStatus is the credit note's refund_status for a refund in
 // this Stripe status, the mapping ADR-063 set, for every read of a refund's
 // status from Stripe. Canceled counts as failed, because the money went back
-// to the Stripe balance. requires_action counts as pending, and so does a
-// status Stripe adds later, until a webhook brings one Hardcount knows.
+// to the Stripe balance. requires_action and any status Stripe adds later
+// count as pending.
 // Succeeded means Stripe sent the refund to the card network; it reaches the
 // customer's statement days later, with no event of its own.
 func (s StripeRefundStatus) CreditNoteRefundStatus() RefundStatus {
@@ -78,9 +79,9 @@ const (
 	StripeRefundRecordedAsCreditNote StripeRefundOutcome = "credit_note"
 	// StripeRefundAwaiting: first seen pending or requiring action. Nothing is
 	// recorded until a later event shows that it succeeded, or that it failed
-	// or was canceled (not_refunded). A success is then decided as any first
-	// sighting is, with the 24-hour rule measured from Hardcount's first
-	// sighting.
+	// or was canceled (not_refunded). A success is then decided like any
+	// settled refund, except that seen_late (StripeRefundSeenLate) counts
+	// from the first event Hardcount saw for the refund.
 	StripeRefundAwaiting StripeRefundOutcome = "awaiting"
 	// StripeRefundOtherPayment: the refund is of a payment that did not pay
 	// the invoice (a second charge, or money on a voided invoice). That money
@@ -105,8 +106,8 @@ type StripeRefundReviewReason string
 
 const (
 	// StripeRefundReviewInvoiceNotPaid: the invoice was not paid in Hardcount
-	// when the refund was first seen, and the refund was older than the race
-	// window.
+	// when the refund was first seen, and the refund was over 15 minutes old
+	// (payment.refundWebhookRaceWindow), so the payment was not just late.
 	StripeRefundReviewInvoiceNotPaid StripeRefundReviewReason = "invoice_not_paid"
 	// StripeRefundReviewCurrencyMismatch: the refund's currency is not the
 	// invoice's.
@@ -119,8 +120,8 @@ const (
 	// has a card refund that failed, and the refund made in Stripe may
 	// replace it. The operator attaches the refund to that note
 	// (POST /v1/credit-notes/{id}/attach-stripe-refund), records it, or
-	// dismisses it. Meanwhile Retry refund on that note is refused, so the
-	// customer is never refunded twice.
+	// dismisses it. While it is flagged, Retry refund and "returned another
+	// way" on the invoice's notes are refused.
 	StripeRefundReviewCreditNoteRefundFailed StripeRefundReviewReason = "credit_note_refund_failed"
 	// StripeRefundReviewExceedsCardRefundable: the refund is more than the
 	// card payment has left to refund after the credit notes already on the
@@ -151,8 +152,9 @@ const stripeRefundLateAfter = 24 * time.Hour
 // the invoice's payments (ADR-134). There is one row per Stripe refund. Each
 // refund event carries the whole refund as it stood when the event was
 // created. The row keeps the newest one (SupersededBy), so events can arrive
-// in any order. The outcome is decided once, when Hardcount first sees the
-// refund. After that only the operator changes it, by recording it as a
+// in any order. The outcome is decided once: when Hardcount first sees the
+// refund, or for a refund first seen in flight, at the first event showing it
+// settled. After that only the operator changes it, by recording it as a
 // credit note or dismissing it.
 type InvoiceStripeRefund struct {
 	ID                    string `json:"id"`
@@ -215,10 +217,11 @@ type StripeRefundSnapshot struct {
 	FailureReason string
 	// CreatedAt is the refund's own creation time (Refund.created).
 	CreatedAt time.Time
-	// Young is true while the refund is younger than the webhook race window
-	// on the wall clock, or while its age is unknown. The invoice's own
-	// payment may not be recorded yet, so for an unpaid invoice Hardcount
-	// asks Stripe to deliver the event again instead of flagging it.
+	// Young is true while the refund is under 15 minutes old on the wall
+	// clock (payment.refundWebhookRaceWindow), or while its age is unknown.
+	// The invoice's own payment may not be recorded yet, so for an unpaid
+	// invoice Hardcount asks Stripe to deliver the event again instead of
+	// flagging it.
 	Young bool
 }
 
@@ -252,7 +255,8 @@ type StripeRefundRecordResult struct {
 	Refund *InvoiceStripeRefund
 	// CreditNoteID is the credit note that holds the refund, if any.
 	CreditNoteID string
-	// Recorded: this snapshot was the first sighting. The row was written and
+	// Recorded: this snapshot decided the refund's outcome. The row was
+	// written (inserted, or its awaiting row decided) and
 	// payment.refunded_in_stripe queued with it.
 	Recorded bool
 	// Applied: the snapshot changed something (the row or a credit note's

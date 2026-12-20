@@ -70,3 +70,28 @@ them to use Hardcount.
   one active record at a time: ending the plan cancels it, and a move to
   another plan cancels it and creates the next one
   (`internal/subscription/plan_change.go`).
+
+### Credit notes and refunds
+
+- **leg (of a note's issue)**: One of the two calls to Stripe made after a
+  credit note's issue commits: the card refund and the tax reversal
+  (`runPostIssueExternalLegs` in `internal/creditnote/service.go`). The
+  issue leg is the first of them, the note's first refund request.
+- **press (of Retry refund)**: One run of Retry refund on a credit note, from
+  the dashboard's button or the API (`retryPress`).
+- **claim (of a refund)**: The write Retry refund makes just before it sends
+  a new refund request. The note's refund moves to `unknown` with the
+  request's idempotency key, and of two presses that read the same note,
+  only one wins it (`ClaimRefundForRetry`).
+- **answer (from Stripe)**: A reply in which Stripe ran the refund request:
+  a refund, or a refusal. A timeout, a 5xx or a request Stripe never ran is
+  no answer. Recording an answer, or a refund the search at Stripe found,
+  moves `refund_attempt_seq`, so the next request goes under a new
+  idempotency key.
+- **room**: What can still go back on an invoice's payment. The invoice's
+  room is its total less what its credit notes, and the refunds made in
+  Stripe that no note holds, already returned (`documentsRoom`). The card's
+  is what the card payment has left to refund (`cardRoom`).
+- **take back (credit)**: What a credit note on a paid top-up does to the
+  unused credit the returned money paid for: the credit leaves the
+  customer's balance on the note's transaction (`topupHold.takes`).

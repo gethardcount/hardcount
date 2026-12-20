@@ -18,9 +18,8 @@ import (
 // StripeRefundStore is the store behind refunds made in Stripe outside
 // Hardcount (ADR-134): the invoice_stripe_refunds rows, and the credit-note
 // reads and writes RecordStripeRefund makes on the caller's transaction.
-// *PostgresStore implements it. It is its own interface, beside Store,
-// because only RecordStripeRefund, the operator's link at create and the
-// readers need it.
+// *PostgresStore implements it. It is its own interface beside Store, wired
+// by SetStripeRefundRecording.
 type StripeRefundStore interface {
 	// InvoiceForStripeRefundTx returns the invoice a refund already belongs
 	// to: the one its row names, else the one whose credit note holds it.
@@ -34,8 +33,8 @@ type StripeRefundStore interface {
 	// CreditNoteByStripeRefundTx returns the credit note holding the refund
 	// id, if any.
 	CreditNoteByStripeRefundTx(ctx context.Context, tx *sql.Tx, stripeRefundID string) (cn domain.CreditNote, found bool, err error)
-	// ListByInvoiceTx lists every credit note on the invoice on tx, under the
-	// caller's per-invoice credit-note lock.
+	// ListByInvoiceTx lists every credit note on the invoice on tx. A caller
+	// that checks what the invoice has left holds its credit-note lock.
 	ListByInvoiceTx(ctx context.Context, tx *sql.Tx, invoiceID string) ([]domain.CreditNote, error)
 	InsertStripeRefundTx(ctx context.Context, tx *sql.Tx, tenantID string, row domain.InvoiceStripeRefund) (domain.InvoiceStripeRefund, error)
 	// UpdateStripeRefundSnapshotTx writes a newer snapshot's status, reason,
@@ -45,8 +44,8 @@ type StripeRefundStore interface {
 	// a later event, with that event's snapshot.
 	DecideStripeRefundTx(ctx context.Context, tx *sql.Tx, id string, snap domain.StripeRefundSnapshot, outcome domain.StripeRefundOutcome, reason domain.StripeRefundReviewReason, creditNoteID string) (domain.InvoiceStripeRefund, error)
 	// AttachStripeRefundTx makes a refund made in Stripe the card refund of
-	// an issued credit note whose own refund failed, as a CAS on the refund
-	// id the caller read: found false when the note moved since.
+	// an issued credit note whose own refund failed. attached is false when
+	// the note's refund id or status moved since the caller read it.
 	AttachStripeRefundTx(ctx context.Context, tx *sql.Tx, creditNoteID, priorRefundID, stripeRefundID string, status domain.RefundStatus) (attached bool, err error)
 	// LinkStripeRefundTx marks a needs_review or dismissed row as recorded by
 	// the credit note.

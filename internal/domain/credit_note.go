@@ -22,14 +22,13 @@ const (
 	RefundPending   RefundStatus = "pending"
 	RefundSucceeded RefundStatus = "succeeded"
 	RefundFailed    RefundStatus = "failed"
-	// RefundUnknown: Hardcount asked Stripe for the refund and got no clear
+	// RefundUnknown: Hardcount sent a refund request, or is about to (Retry
+	// refund's claim), and has no answer recorded: the call got no clear
 	// answer (a timeout, a network error, a Stripe 5xx, a key already in use
-	// or a rate limit). So the customer may or may not have been refunded.
-	// No Stripe status maps to it. Retry refund settles it. It looks for the
-	// refund at Stripe, then resends the same request under the same
-	// idempotency key, so Stripe answers with the first request's result
-	// instead of making a second refund (#965). ADR-107 names the 24-hour
-	// limit on the key.
+	// or a rate limit), so the customer may or may not have been refunded.
+	// No Stripe status maps to it. Retry refund settles it: it looks for the
+	// refund at Stripe, then resends the request under the same idempotency
+	// key.
 	RefundUnknown RefundStatus = "unknown"
 )
 
@@ -37,7 +36,7 @@ const (
 type RefundMover int
 
 const (
-	MoveByIssue  RefundMover = iota // the issue leg, recording Stripe's answer to the note's first request
+	MoveByIssue  RefundMover = iota // the write of Stripe's answer to the note's first refund request
 	MoveByRetry                     // Retry refund, recording what it read, adopted, or was answered
 	MoveByEvent                     // a refund event for the refund the note holds
 	MoveByClaim                     // Retry refund, just before it sends a new request
@@ -46,13 +45,15 @@ const (
 )
 
 // RefundMove reports whether by may move refund_status from one value to
-// another. It is the one table of the status's moves; the store's guarded
-// writes take their conditions from it. A move to the same value is no move;
-// callers test that first.
+// another. It is the one table of the status's moves. The event, mark and
+// attach writes take their WHERE from it (RefundMovesInto);
+// UpdateRefundStatusAudited checks it when the refund id stays the same;
+// the claim compares the exact status its press read. A move to the same
+// value is no move; callers test that first.
 //
 //	issue   from none, pending or unknown: anything; succeeded only to failed
 //	        (a bank can reject a refund that succeeded); failed nowhere
-//	retry   anything: Stripe's own answer, never a stale redelivery
+//	retry   anything: a status Retry refund has just read from Stripe
 //	event   none to pending; none or pending to succeeded; none, pending or
 //	        succeeded to failed. Events come in any order, so failed is
 //	        final, and unknown waits for Retry refund
@@ -130,9 +131,9 @@ type CreditNote struct {
 	RefundStatus         RefundStatus `json:"refund_status"`
 	StripeRefundID       string       `json:"stripe_refund_id,omitempty"`
 	// RecordedFromStripe marks a credit note whose card refund is a refund
-	// made in Stripe outside Hardcount (ADR-134): recorded from the refund
-	// webhook, or linked by the operator at create. Hardcount made no refund
-	// call for it. StripeRefundID names the refund.
+	// someone made in Stripe outside Hardcount: recorded from its webhook,
+	// linked by the operator at create, or attached in place of a failed
+	// refund. StripeRefundID names the refund.
 	RecordedFromStripe bool `json:"recorded_from_stripe"`
 	// RefundUnknownKey is the idempotency key of the refund request whose
 	// result is unknown. It is set exactly while RefundStatus is
@@ -282,9 +283,9 @@ type TopupRefundPreview struct {
 	// or after a lost dispute.
 	CardCents  int64 `json:"card_cents"`
 	PaidByCard bool  `json:"paid_by_card"`
-	// RefundAmountCents and OutOfBandAmountCents split RefundCents as relief
-	// is then sent it: the smaller of the refund and CardCents to the card,
-	// the rest returned another way.
+	// RefundAmountCents and OutOfBandAmountCents are the split the preview
+	// proposes, which the dashboard sends with the relief: the card gets
+	// RefundCents up to CardCents, and the rest is returned another way.
 	RefundAmountCents    int64 `json:"refund_amount_cents"`
 	OutOfBandAmountCents int64 `json:"out_of_band_amount_cents"`
 	// AlreadyReturnedCents is what earlier notes and refunds made in Stripe
