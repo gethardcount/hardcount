@@ -17,16 +17,15 @@ import (
 // Every credit note on a paid top-up takes back the unused credit the money
 // it records paid for. Relief works out the cash from the credit; a note for
 // money that went back outside Hardcount (a refund made in Stripe, a lost
-// dispute) works out the credit from the cash. Relief, a recorded refund and
-// a lost dispute run issueNoteTx; the linked create runs createLinkedTx,
-// then issueCreatedTx. Both make the same steps, each needing the one before:
+// dispute) works out the credit from the cash. Relief, a recorded refund, a
+// lost dispute and the linked create run issueNoteTx, which makes these
+// steps, each needing the one before:
 //
 //  1. under the invoice's credit-note lock, take the customer's credit lock
 //     and the grant (holdTopupGrantTx), and work out the note's total and
 //     the credit it takes back (topupHold);
 //  2. number the note, then insert it;
-//  3. issue the note and retire the credit on the same transaction
-//     (issueCreatedTx).
+//  3. issue the note and retire the credit on the same transaction.
 //
 // The number row comes after the customer's lock, the order a top-up's
 // payment keeps (invoice FOR UPDATE, customer lock, number row): numbering
@@ -131,12 +130,12 @@ func (h topupHold) takesBackFor(amount, room int64) int64 {
 	return h.takes(h.creditFor(amount), amount, room)
 }
 
-// issueNoteTx makes a note for relief, a recorded refund or a lost dispute,
-// on tx. It calls build under the credit-note lock (on a top-up, build takes
-// the customer's lock); the store then numbers and inserts the note build
-// returned. It issues the note and retires the credit it takes back from the
-// top-up's grant (CommitRetiredCents). The caller owns tx and writes the
-// audit rows.
+// issueNoteTx makes a note for relief, a recorded refund, a lost dispute or
+// the linked create, on tx. It calls build under the credit-note lock (on a
+// top-up, build takes the customer's lock); the store then numbers and
+// inserts the note build returned. It issues the note and retires the credit
+// it takes back from the top-up's grant (CommitRetiredCents). The caller
+// owns tx and writes the audit rows.
 func (s *Service) issueNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, build func(existing []domain.CreditNote) (domain.CreditNote, []domain.CreditNoteLineItem, error)) (domain.CreditNote, error) {
 	// A lost dispute's note is told apart by the dispute naming it, which
 	// happens after the insert, so the header's mark is carried here.
@@ -150,14 +149,6 @@ func (s *Service) issueNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, 
 		return domain.CreditNote{}, err
 	}
 	cn.ReturnedByBank = byBank
-	return s.issueCreatedTx(ctx, tx, tenantID, inv, cn)
-}
-
-// issueCreatedTx issues, on tx, a note the same transaction created, and
-// retires the credit it takes back (CommitRetiredCents) from the top-up's
-// grant: the issue of every note that is issued as it is made (issueNoteTx,
-// the linked create).
-func (s *Service) issueCreatedTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, cn domain.CreditNote) (domain.CreditNote, error) {
 	// Trivially won on a row this transaction created, but the one writer of
 	// issued, and it stamps issued_at. A bank's return is issued with no tax
 	// reversal owed (TakeBackForLostDisputeTx).

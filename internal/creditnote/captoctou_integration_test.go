@@ -2,7 +2,6 @@ package creditnote_test
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"sync"
 	"testing"
@@ -13,21 +12,22 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// TestCreateUnderInvoiceLockTxAudited_SerializesCap covers the pass-3 medium
+// TestCreateUnderInvoiceLockDynamicTx_SerializesCap covers the pass-3 medium
 // audit finding: the credit-note total cap was a TOCTOU — two concurrent
 // creates both read the same pre-state (no existing CNs), both passed the
 // "existing + new ≤ invoice total" check, and both inserted, crediting beyond
-// the invoice total. CreateUnderInvoiceLockTxAudited takes a per-invoice
+// the invoice total. CreateUnderInvoiceLockDynamicTx takes a per-invoice
 // advisory lock, held to the caller's commit, so the second create sees the
 // first's row and is capped.
 //
 // Invoice total = 10000. Two goroutines each try to create a 6000 CN. With the
 // lock exactly one wins (6000 ≤ 10000); the other sees 6000 already and its cap
 // rejects 6000+6000 > 10000. Persisted total must be 6000, never 12000.
-func TestCreateUnderInvoiceLockTxAudited_SerializesCap(t *testing.T) {
+func TestCreateUnderInvoiceLockDynamicTx_SerializesCap(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 
@@ -59,43 +59,41 @@ func TestCreateUnderInvoiceLockTxAudited_SerializesCap(t *testing.T) {
 	}
 
 	store := creditnote.NewPostgresStore(db)
+	numbers := tenant.NewSettingsStore(db)
 
 	const amount = 6000
-	build := func(i int) func(_ *sql.Tx, existing []domain.CreditNote) (domain.CreditNote, error) {
-		return func(_ *sql.Tx, existing []domain.CreditNote) (domain.CreditNote, error) {
-			var existingTotal int64
-			for _, cn := range existing {
-				if cn.Status != domain.CreditNoteVoided {
-					existingTotal += cn.TotalCents
-				}
+	build := func(existing []domain.CreditNote) (domain.CreditNote, []domain.CreditNoteLineItem, error) {
+		var existingTotal int64
+		for _, cn := range existing {
+			if cn.Status != domain.CreditNoteVoided {
+				existingTotal += cn.TotalCents
 			}
-			if existingTotal+amount > inv.TotalAmountCents {
-				return domain.CreditNote{}, fmt.Errorf("over cap")
-			}
-			return domain.CreditNote{
-				InvoiceID:         inv.ID,
-				CustomerID:        cust.ID,
-				CreditNoteNumber:  fmt.Sprintf("CN-CAP-%d", i),
-				Status:            domain.CreditNoteDraft,
-				Reason:            "concurrent",
-				SubtotalCents:     amount,
-				TotalCents:        amount,
-				CreditAmountCents: amount,
-				Currency:          "USD",
-				RefundStatus:      domain.RefundNone,
-			}, nil
 		}
+		if existingTotal+amount > inv.TotalAmountCents {
+			return domain.CreditNote{}, nil, fmt.Errorf("over cap")
+		}
+		return domain.CreditNote{
+			InvoiceID:         inv.ID,
+			CustomerID:        cust.ID,
+			Status:            domain.CreditNoteDraft,
+			Reason:            "concurrent",
+			SubtotalCents:     amount,
+			TotalCents:        amount,
+			CreditAmountCents: amount,
+			Currency:          "USD",
+			RefundStatus:      domain.RefundNone,
+		}, nil, nil
 	}
 
 	// create runs one create as the service does: on a transaction of its
 	// own, committed only when the cap let it through.
-	create := func(i int) error {
+	create := func() error {
 		tx, err := store.BeginTx(ctx, tenantID)
 		if err != nil {
 			return err
 		}
 		defer postgres.Rollback(tx)
-		if _, err := store.CreateUnderInvoiceLockTxAudited(ctx, tx, tenantID, inv.ID, nil, build(i), nil); err != nil {
+		if _, err := store.CreateUnderInvoiceLockDynamicTx(ctx, tx, tenantID, inv.ID, numbers, build); err != nil {
 			return err
 		}
 		return tx.Commit()
@@ -103,16 +101,16 @@ func TestCreateUnderInvoiceLockTxAudited_SerializesCap(t *testing.T) {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	successes := 0
-	for i := range 2 {
+	for range 2 {
 		wg.Add(1)
-		go func(i int) {
+		go func() {
 			defer wg.Done()
-			if err := create(i); err == nil {
+			if err := create(); err == nil {
 				mu.Lock()
 				successes++
 				mu.Unlock()
 			}
-		}(i)
+		}()
 	}
 	wg.Wait()
 
