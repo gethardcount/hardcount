@@ -1656,11 +1656,9 @@ func (s *Stripe) handleRefundUpdated(ctx context.Context, tenantID string, event
 				Charge        json.RawMessage `json:"charge"`
 				PaymentIntent json.RawMessage `json:"payment_intent"`
 				Reason        *string         `json:"reason"`
-				// FailureReason is Stripe's enum for why a refund failed
-				// (lost_or_stolen_card, expired_or_canceled_card, …).
-				// Persisted into the audit row — before this it existed
-				// only in process logs, so "why did last quarter's
-				// refunds fail" was unanswerable retroactively.
+				// FailureReason is Stripe's reason a refund failed
+				// (lost_or_stolen_card, expired_or_canceled_card, …),
+				// kept in the audit row.
 				FailureReason string            `json:"failure_reason"`
 				Metadata      map[string]string `json:"metadata"`
 			} `json:"object"`

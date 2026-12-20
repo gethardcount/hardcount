@@ -83,33 +83,35 @@ type UnbilledUsageReader interface {
 	UnbilledUsage(ctx context.Context, tenantID, customerID string) (map[string]int64, error)
 }
 
-// Refunder processes refunds via the payment provider.
+// Refunder makes and reads card refunds at Stripe.
 //
-// Convergence contract (ADR-063 amendment, 2026-08-04): the idempotency key
-// protects only the individual request from transport-level duplication —
-// Stripe v1 keys EXPIRE after ~24h, so the key alone cannot make a late
-// retry converge on an earlier attempt. Durable exactly-once comes from the
-// other two methods: every create stamps metadata hardcount_cn_id, GetRefund
-// reads current provider truth (a read never replays a stale saved
-// response), and FindRefundForCreditNote recovers a refund Hardcount lost the
-// id of. Callers reconcile-then-create; they never blind-create on retry.
+// An idempotency key stops a resent request from making a second refund
+// only while Stripe keeps the key, which can be as little as 24 hours. So a
+// caller never creates a refund again without first looking for the one it
+// may have made: GetRefund reads a refund's current status, and
+// FindRefundForCreditNote finds one by the credit note id that CreateRefund
+// puts in its metadata.
 type Refunder interface {
-	// Returns the refund id + Stripe's create-time status (mapped to a Hardcount
-	// refund_status). A pending result settles later via a refund webhook.
-	// creditNoteID is stamped as metadata for later adoption.
+	// CreateRefund asks Stripe to refund amountCents of the payment, and
+	// returns the refund's id and the status Stripe gave it at once. A
+	// pending refund settles later, by a refund webhook. creditNoteID goes
+	// in the refund's metadata (hardcount_cn_id).
 	//
-	// An error says through OutcomeUnknown() (see refundOutcomeUnknown)
-	// whether Stripe may have made the refund anyway. Only an error that
-	// reports false records "failed"; any other records "unknown" (#965).
+	// An error reports through OutcomeUnknown() (see refundOutcomeUnknown)
+	// whether Stripe may have made the refund anyway. The caller records
+	// failed only for a refusal Stripe ran. For an error with no clear
+	// answer, or for a request Stripe never ran (refundRequestNotRun), it
+	// records unknown.
 	CreateRefund(ctx context.Context, paymentIntentID string, amountCents int64, idempotencyKey, creditNoteID string) (string, domain.RefundStatus, error)
-	// GetRefund returns the refund's CURRENT provider status plus the
-	// provider's failure reason (empty unless failed).
+	// GetRefund returns the refund's current status at Stripe and, when it
+	// failed, Stripe's reason.
 	GetRefund(ctx context.Context, refundID string) (domain.RefundStatus, string, error)
-	// FindRefundForCreditNote returns the id+status of a LIVE
-	// (succeeded/pending) refund carrying this credit note's metadata on
-	// the given PaymentIntent, or ("","",nil) when none exists. Failed
-	// matches are never returned — adoption exists to prevent duplicates,
-	// and a dead attempt returned here would shadow the create leg forever.
+	// FindRefundForCreditNote returns the id and status of a succeeded or
+	// pending refund on the PaymentIntent that was made for the credit note
+	// (its metadata hardcount_cn_id), or ("", "", nil) when there is none.
+	// It skips failed refunds:
+	// Retry refund takes a refund found here as the note's, and a failed
+	// one would stop it from ever sending a new request.
 	FindRefundForCreditNote(ctx context.Context, paymentIntentID, creditNoteID string) (string, domain.RefundStatus, error)
 	// StripeConnected returns errs.StripeNotConnected() when the account has
 	// no Stripe keys for ctx's mode.
@@ -117,9 +119,9 @@ type Refunder interface {
 }
 
 // refundOutcomeUnknown reports whether a CreateRefund error leaves open that
-// Stripe made the refund. The refunder's errors answer through
+// Stripe made the refund. The refunder's errors report it through
 // OutcomeUnknown(), declared here because this package may not import the
-// payment package. An error that does not answer counts as unknown: a refusal
+// payment package. An error without that method counts as unknown: a refusal
 // has to be proven, the way classifyStripeError treats charges, because
 // recording "failed" for a refund that went through invites a second refund
 // by hand.
@@ -165,17 +167,18 @@ func (e *refundStillUnknownError) OperatorErrorCode() string { return "payment_o
 // outcome.
 func issueRefundKey(creditNoteID string) string { return "hardcount_cn_" + creditNoteID }
 
-// requestKey is the idempotency key of the refund request a note's refund
-// status calls for. It moves only after Stripe's answer is recorded, so every
-// press before that answer sends the same key and Stripe makes one refund:
+// requestKey is the idempotency key of the next refund request, chosen by
+// the note's refund status. The key changes only after Stripe's answer is
+// recorded, so every request sent before that answer reuses one key and
+// Stripe makes one refund:
 //   - none: the first request's key (issueRefundKey), which Retry refund
 //     resends while no outcome is recorded;
 //   - unknown: the stored key of the request that got no clear answer;
-//   - failed or pending: hardcount_cn_<id>_r<refund_attempt_seq>, new after
-//     each answer, so Stripe does not answer with a refusal it saved. A new
-//     key "can start a second operation"
-//     (https://docs.stripe.com/error-low-level#content-errors), so it comes
-//     only after an answer.
+//   - failed or pending: hardcount_cn_<id>_r<refund_attempt_seq>. The
+//     counter moves with each recorded answer, so Stripe does not replay a
+//     refusal it saved under the old key. A new key "can start a second
+//     operation" (https://docs.stripe.com/error-low-level#content-errors),
+//     so it comes only after an answer.
 func requestKey(cn domain.CreditNote) string {
 	switch cn.RefundStatus {
 	case domain.RefundUnknown:
@@ -403,11 +406,12 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 }
 
 // createLinkedTx inserts, on the caller's transaction, the note that records
-// the refund made in Stripe input.linked names. inv is the paid invoice as
-// the caller locked it. The invoice's lines are read on tx too (ADR-139):
-// the caller holds its locks while this runs, and a read on another
-// connection would hold them while it waits for one. Its write to the
-// refund's row keeps the rule in service_stripe_refund.go.
+// the refund made in Stripe that input.linked names. inv is the paid invoice
+// as the caller locked it. The invoice's lines are read on tx too (ADR-139):
+// the caller holds its locks while this runs, and a read on a second
+// connection would keep them held while it waits for a free connection. It
+// writes the refund's row only after the caller has locked the invoice row
+// (the rule at the top of service_stripe_refund.go).
 func (s *Service) createLinkedTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, input CreateInput) (domain.CreditNote, error) {
 	if strings.TrimSpace(input.Reason) == "" {
 		return domain.CreditNote{}, errs.Required("reason")
@@ -576,11 +580,13 @@ func noteLines(input CreateInput, listLines func() ([]domain.InvoiceLineItem, er
 	return rows, subtotal, nil
 }
 
-// withFailedCardRefundWay adds the ways that can succeed to a linked note's
-// refusal for size, when a note on the invoice has a card refund that failed.
-// That note still counts in what the invoice has left to credit. When Stripe
-// refused its card refund because a refund made in Stripe had already taken
-// the room, that refund can never be recorded beside it.
+// withFailedCardRefundWay adds the ways that can succeed to the refusal of a
+// linked note larger than the invoice has left, when a note on the invoice
+// has a card refund that failed.
+// That note still counts against what the invoice has left to credit. If
+// Stripe refused its card refund because the refund made in Stripe had
+// already refunded what the card had left, the refund made in Stripe cannot
+// be recorded beside that note, only put in its place.
 func withFailedCardRefundWay(err error, notes []domain.CreditNote) error {
 	numbers, _ := failedCardRefunds(notes)
 	var refused *errs.DomainError
@@ -751,21 +757,18 @@ func reversalFor(cn domain.CreditNote, originalTxnID string) tax.ReversalRequest
 	return req
 }
 
-// buildCreditNote runs the three-channel allocation and the card refund cap
-// for a note that records a refund made in Stripe, returning the credit note
-// to insert, not numbered yet. split is the note's tax (noteTaxTx) and card
-// the invoice's cardRoom, both read under the invoice's credit-note lock.
+// buildCreditNote checks how a note that records a refund made in Stripe
+// splits its total, and returns the credit note to insert, not numbered yet.
+// split is the note's tax (noteTaxTx) and card the invoice's cardRoom, both
+// read under the invoice's credit-note lock.
 func buildCreditNote(input CreateInput, inv domain.Invoice, subtotal int64, split noteTax, card cardRoom) (domain.CreditNote, error) {
 
-	// Allocation (ADR-038, amended 2026-12-07). Every note now records a
-	// refund made in Stripe on a paid invoice, so its total splits between
-	// refund_amount_cents (that refund, to the card) and
-	// out_of_band_amount_cents (money returned another way).
-	// credit_amount_cents is summed too, so a caller that sends one is
-	// refused unless the parts still add up; the callers send 0. The parts
-	// must each be 0 or more and add up to the total, and the card part must
-	// fit what the card has left (cardRoom): Stripe refuses an over-refund
-	// too (`amount_too_large`), but only after the note exists.
+	// The total splits into refund_amount_cents (the refund made in Stripe),
+	// out_of_band_amount_cents (money returned another way) and
+	// credit_amount_cents, which every caller sends as 0 (the linked create
+	// refuses any other). Each part is 0 or more and they add up to the
+	// total. The card part fits what the card has left (cardRoom), or the
+	// notes would say the card got back more than it paid.
 	refundAmount, creditAmount, outOfBandAmount := input.RefundAmountCents, input.CreditAmountCents, input.OutOfBandAmountCents
 	if refundAmount < 0 || creditAmount < 0 || outOfBandAmount < 0 {
 		return domain.CreditNote{}, errs.Invalid("allocation", "refund_amount_cents, credit_amount_cents, and out_of_band_amount_cents must all be ≥ 0")
@@ -850,35 +853,33 @@ func hasBankReturn(notes []domain.CreditNote) bool {
 	return false
 }
 
-// CommitReliefInput is the operator request for a paid-commit refund
-// (ADR-080). Retirement is denominated in CREDITS; the cash is always
-// server-derived from the telescoping anchor — never operator-supplied.
+// CommitReliefInput is the operator's request to refund a paid top-up's
+// unused credit. It asks for credit; the cash follows from the price the
+// top-up was paid (topupNoteCash), never from the operator.
 type CommitReliefInput struct {
 	InvoiceID string `json:"invoice_id"`
-	// RetireCents: how much credit to retire, at most the unused credit.
-	// Ignored when RetireAll — which resolves to the unused credit inside
-	// the tx, so a racing drawdown shrinks the relief instead of failing it.
+	// RetireCents is the credit to take back, at most the unused credit.
+	// RetireAll takes back all the unused credit instead, worked out inside
+	// the transaction, so usage spent meanwhile makes the refund smaller
+	// instead of refused.
 	RetireCents int64  `json:"retire_cents"`
 	RetireAll   bool   `json:"retire_all"`
 	Reason      string `json:"reason"`
-	// Allocation across the two permitted channels. nil = default: full
-	// refund when the invoice has a PaymentIntent, else out_of_band
-	// (offline-paid commits — the migration-month norm). The credit
-	// channel is structurally forbidden: paying relief out of the
-	// customer's balance would refund the very block being retired.
+	// RefundAmountCents and OutOfBandAmountCents split the cash between the
+	// card and money paid back another way. With neither, all of it goes to
+	// the card that paid, or out of band for a top-up paid another way
+	// (reliefSplit). None goes to the credit balance: that would give back
+	// the credit the refund takes.
 	RefundAmountCents    *int64 `json:"refund_amount_cents,omitempty"`
 	OutOfBandAmountCents *int64 `json:"out_of_band_amount_cents,omitempty"`
 }
 
-// topupNoteCash is the telescoping anchor (ADR-080, panel-settled):
-// f(k) = grossPaid × k / granted, rounded half to even. A relief retiring r
-// credits refunds f(K+r) − f(K), so ANY partial sequence sums to exactly
-// f(K_final) ≤ f(granted) = grossPaid — per-slice independent rounding
-// would over-refund (grossPaid=2, granted=3, three 1-credit slices: naive
-// pays 3 on 2 collected; telescoping pays exactly 2).
-//
-// THE ANCHOR HAS EXACTLY ONE CALL SITE COMPUTING CN CASH — a second
-// computation site reintroduces the per-slice rounding bug. Keep it here.
+// topupNoteCash is the cash for r credit taken back, after earlier notes took
+// back k: f(k+r) − f(k), where f(x) = grossPaid × x / granted, rounded half to
+// even. Successive refunds then add up to exactly f(all credit taken back),
+// never more than grossPaid. Rounding each refund on its own would not: a
+// top-up of 3 credits paid 2, taken back one credit at a time, would pay
+// back 3. Work out a note's cash only here, or that error comes back.
 func topupNoteCash(grossPaid, granted, k, r int64) int64 {
 	f := func(x int64) int64 {
 		if x <= 0 {
@@ -909,33 +910,36 @@ func unusedCredit(g TopupGrant, spendableCents, unbilledCents int64) int64 {
 	return min(g.LiveRemainingCents, max(spendableCents-unbilledCents, 0))
 }
 
-// CreateAndIssueCommitRelief refunds a paid top-up's unused credit (ADR-080):
-// it takes credit back and refunds the cash paid for it, at the price paid
-// per credit. ONE transaction creates the credit note, issues it and takes
-// the credit back (issueNoteTx), so a crash leaves nothing or all of it,
-// and credit is retired before cash leaves. Only the Stripe refund and the
-// tax reversal run after the commit. The refund is keyed hardcount_cn_<id>,
-// and nothing sweeps it: if it never runs, the note's refund stays 'none',
-// which the needs-attention list shows after an hour, and only Retry refund
-// sends it. The tax reversal is swept.
-// Deliberately create-and-issue (no draft): a draft would not reserve the
-// cap.
+// CreateAndIssueCommitRelief refunds a paid top-up's unused credit: it takes
+// the credit out of the customer's balance and refunds the cash paid for it,
+// at the price paid per credit.
 //
-// It refunds the smaller of the unused credit at the request's instant and
-// the worth of what the payment's documents still allow (reliefCredit). The
-// unbilled usage is read before the transaction, as a decided input; the
-// grant, the spendable balance and the pending draw under the customer's
-// credit lock. The card gets no more than can still go back to it (cardRoom).
+// One transaction creates the credit note, issues it and takes the credit
+// back (issueNoteTx), so a crash leaves all of it or none, and the credit is
+// gone before any cash leaves. Only the Stripe refund and the tax reversal
+// run after the commit. Nothing retries the refund by itself: if it never
+// runs, the note's refund stays none, which the needs-attention list shows
+// after an hour, and only Retry refund sends it. A job retries a failed tax
+// reversal (RetryPendingCreditNoteTaxReversal).
+//
+// It takes back the unused credit, but no more than the payment's room pays
+// for (reliefCredit). The usage not invoiced yet is read before the
+// transaction. The grant, the spendable balance and whether an issued
+// invoice is still to draw on the grant (TopupGrant.PendingDraw) are read
+// under the customer's credit lock. The card gets no more than it has left
+// (cardRoom).
 //
 // Relief is refused while a chargeback is open, and while a refund made in
-// Stripe on the invoice is not settled (reliefMayRunTx). When a chargeback
-// opens during the relief, Stripe refuses the card refund, and "returned
-// another way" ends it. No lock can close that race, because Stripe opens the
+// Stripe on the invoice is not settled (reliefMayRunTx). A chargeback opened
+// during the relief makes Stripe refuse the card refund, and "returned
+// another way" then ends it. No lock can close that race: Stripe opens the
 // dispute before its webhook reaches Hardcount.
 //
-// Lock order (issueNoteTx): the per-invoice credit-note lock, the
-// invoice row FOR KEY SHARE, the customer's credit lock, then the tenant's
-// number row.
+// Lock order (issueNoteTx): the invoice's credit-note lock, the invoice row
+// FOR KEY SHARE, the customer's credit lock, then the tenant's number row.
+// The recorders of a refund made in Stripe take the invoice row FOR NO KEY
+// UPDATE before the credit-note lock, and the two orders cannot deadlock:
+// FOR KEY SHARE does not wait for FOR NO KEY UPDATE.
 func (s *Service) CreateAndIssueCommitRelief(ctx context.Context, tenantID string, input CommitReliefInput) (domain.CreditNote, error) {
 	ctx, inv, unbilled, err := s.reliefPrecheck(ctx, tenantID, input)
 	if err != nil {
@@ -1003,8 +1007,8 @@ func (s *Service) CreateAndIssueCommitRelief(ctx context.Context, tenantID strin
 		return domain.CreditNote{}, fmt.Errorf("commit relief tx: %w", err)
 	}
 
-	// External legs (Stripe refund / tax reversal), idempotency-keyed and
-	// self-healing.
+	// After the commit: the card refund, which only Retry refund sends again,
+	// and the tax reversal, which a job retries.
 	return s.runPostIssueExternalLegs(ctx, tenantID, cn.ID, cn, inv)
 }
 
@@ -1046,9 +1050,6 @@ func (s *Service) reliefPrecheck(ctx context.Context, tenantID string, input Com
 	case !inv.PaidAndSucceeded():
 		return ctx, domain.Invoice{}, 0, errs.InvalidState("This top-up is not paid, so it granted no credit to refund; withdraw it if it is no longer wanted.")
 	}
-	// A top-up's total is above zero (its line's price and quantity are), and it
-	// is what was paid for the credit, tax included: relief's cash follows it,
-	// and the note carries the top-up's tax on what it returns (splitNote).
 	unbilled, err := s.UnbilledUsageCents(ctx, tenantID, inv)
 	if err != nil {
 		return ctx, domain.Invoice{}, 0, fmt.Errorf("read unbilled usage for commit relief: %w", err)
@@ -1102,12 +1103,12 @@ func (s *Service) planReliefTx(ctx context.Context, tx *sql.Tx, tenantID string,
 
 // PreviewCommitRelief works out what a relief of the top-up's unused credit
 // would do, by relief's own steps (reliefPrecheck, planReliefTx, reliefSplit)
-// on one read-only transaction that reads the grant with no lock. It states
-// the split relief is then sent: the smaller of the refund and what the card
-// can take to the card, the rest returned another way. A refusal relief
-// would answer is the preview's Refused, with relief's sentence; the figures
-// are what relief worked out before it. errs.ErrNotFound when there is no
-// such invoice.
+// on one read-only transaction that reads the grant with no lock. It proposes
+// a split, which the dashboard sends with the relief: the card gets the
+// refund up to what it can take, and the rest is returned another way. When
+// relief would refuse, Refused holds relief's code and message, and the
+// figures are those relief had worked out before it refused.
+// errs.ErrNotFound when there is no such invoice.
 func (s *Service) PreviewCommitRelief(ctx context.Context, tenantID, invoiceID string, ask domain.TopupRefundAsk) (domain.TopupRefundPreview, error) {
 	input := CommitReliefInput{InvoiceID: invoiceID, RetireAll: ask.RetireAll, RetireCents: ask.RetireCents}
 	ctx, inv, unbilled, err := s.reliefPrecheck(ctx, tenantID, input)
@@ -1237,11 +1238,12 @@ func (s *Service) lossRecordedFirstTx(ctx context.Context, tx *sql.Tx, inv domai
 }
 
 // reliefCredit works out the credit a relief takes back and the cash it
-// refunds: the credit asked for, or with retire_all the most there is, which
-// is the smaller of the unused credit and the worth of room, what the
-// payment's documents still allow. A note that uses up the room takes all
-// the unused credit (topupHold.takes), so an explicit retire_cents that
-// would take more than it asked for is refused in favour of retire_all.
+// refunds. It takes the credit asked for, or with retire_all the most it
+// can: the smaller of the unused credit and the credit that room pays for.
+// room is the cash the payment has left to return (documentsRoom). A note
+// that returns the last of room takes all the unused credit
+// (topupHold.takes), so a retire_cents that would take more than it asked
+// for is refused, and the operator sends retire_all instead.
 func reliefCredit(input CommitReliefInput, hold topupHold, room int64, currency string) (r, x int64, err error) {
 	amount := func(cents int64) string { return moneyText(cents, currency) }
 	if room <= 0 {
@@ -1267,9 +1269,10 @@ func reliefCredit(input CommitReliefInput, hold topupHold, room int64, currency 
 	}
 	x = hold.cashFor(r)
 	if x == 0 {
-		// Deep-discount degenerate slice: the credits round to zero cash. A
-		// zero-total note would silently donate the credits; retiring a
-		// bigger slice loses nothing (telescoping).
+		// Refuse credit worth less than a cent at the price paid: a note with
+		// a zero total would take the credit for nothing. Asking for more
+		// loses nothing, since successive refunds add up exactly
+		// (topupNoteCash).
 		return 0, 0, errs.Invalid("retire_cents", "That much credit refunds less than one cent at the price paid; retire more credit in one refund.")
 	}
 	taken := hold.takes(r, x, room)
@@ -1543,26 +1546,22 @@ func (s *Service) auditIssuedTx(ctx context.Context, tx *sql.Tx, cn domain.Credi
 	return nil
 }
 
-// runPostIssueExternalLegs runs the POST-COMMIT external effects of a note's
-// issue (commit relief, and a note recording a refund made in Stripe, whose
-// refund is already done; ADR-080): the Stripe refund leg
-// (idempotency-keyed hardcount_cn_<id>, refund_status persisted) and the
-// upstream tax reversal (partial mode, sweep-recovered). A crash after the
-// coordinator tx commits leaves the tax reversal to its sweep. Nothing sweeps
-// the refund: the note's refund stays as last written, which the
-// needs-attention list shows, and only Retry refund sends it. Returns the
-// current row with the leg statuses.
+// runPostIssueExternalLegs makes the two Stripe calls that follow a note's
+// issue, after its transaction commits: the card refund of a relief's note,
+// and the tax reversal. It writes each result to the note. A crash after the
+// commit leaves the tax reversal to RetryPendingCreditNoteTaxReversal.
+// Nothing retries the refund by itself: the note keeps the refund status
+// last written, which the needs-attention list shows, and only Retry refund
+// sends it. It returns the note as stored after both calls.
 func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID, id string, cn domain.CreditNote, inv domain.Invoice) (domain.CreditNote, error) {
 
-	// Paid-branch Stripe refund (EXTERNAL — cannot share the DB tx, per "no
-	// network I/O in a DB transaction"). Idempotency contract: the deterministic
-	// `hardcount_cn_<cn_id>` key makes a retry after a partial failure return the
-	// original refund_id rather than double-refund; refund_status is persisted
-	// immediately, and a failed, unknown or pending leg recovers via RetryRefund.
-	// Only a relief's note reaches the card refund: a linked or recorded note
-	// holds its refund from the insert. Relief refuses a card part on an
-	// invoice not paid by card, and HasCardPayment in the condition keeps
-	// the leg from calling Stripe without a payment.
+	// Ask Stripe for the card refund of a relief's note, under
+	// issueRefundKey, after the commit: a transaction makes no network call.
+	// A linked or recorded note holds its refund from the insert, so skips
+	// this. Relief refuses a card part on an invoice not paid by card, and
+	// HasCardPayment keeps this from calling Stripe without a payment. The
+	// status is written at once: a failed or unknown refund then waits for
+	// Retry refund, and a pending one for its webhook.
 	if inv.PaymentStatus == domain.PaymentSucceeded && cn.RefundAmountCents > 0 && cn.StripeRefundID == "" && inv.HasCardPayment() {
 		unknownKey := ""
 		// answer is true when Stripe answered (a refund or a refusal); the
@@ -1589,23 +1588,19 @@ func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID, id str
 			cn.RefundStatus = domain.RefundUnknown
 			unknownKey = idempotencyKey
 		case err != nil:
-			// ERROR: the customer's money stays unreturned until the
-			// operator acts.
+			// Stripe refused: logged as an error, since the customer's money
+			// stays unreturned until the operator acts.
 			slog.ErrorContext(ctx, refundRefusedLog, "credit_note_id", cn.ID, "error", err)
 			cn.RefundStatus, answer = domain.RefundFailed, true
 		default:
 			cn.StripeRefundID = refundID
-			// Record what Stripe actually said — succeeded OR pending (async).
-			// A pending refund settles later via the refund webhook; recording
-			// a blanket "succeeded" here is the false-success bug this fixes.
+			// Record the status Stripe gave, succeeded or pending; a pending
+			// refund settles later by its webhook.
 			cn.RefundStatus, answer = refStatus, true
 		}
-		// Record the refund leg's OUTCOME on the same write (ADR-090).
-		// The credit_note.issued row carries the refund AMOUNT, but not
-		// whether the money actually went back: an issue-time `failed`
-		// leg means the customer was NOT refunded, which is exactly the
-		// alertable fact an operator greps for — and the webhook and
-		// retry paths both record it. Only a real state move emits.
+		// Write the status, with an audit row when it moved. The
+		// credit_note.issued row has the refund's amount, but not whether
+		// the money went back.
 		//
 		// The write runs on afterRefundCall's context: the caller's
 		// context may have ended during the Stripe call.
@@ -1653,24 +1648,15 @@ func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID, id str
 		}
 	}
 
-	// Reverse the invoice's upstream tax liability so the tenant's tax reports
-	// reflect the reduced revenue (EU VAT Directive Art. 90, UK VATA 1994, India
-	// CGST §34). EXTERNAL call → post-commit. Preconditions: taxRev wired, the
-	// invoice has a committed upstream transaction, and this CN hasn't already
-	// reversed. The request is partial, so each note on an invoice reverses
-	// only its own part: line by line from its stored split, or its total
-	// flat (reversalFor).
-	//
-	// The note already carries tax_reversal_pending: the issue statement set
-	// it in the issue transaction. A failure here keeps its message and the
-	// next try (recordTaxReversalFailure); after a stop before this call
-	// nothing is written. RetryPendingCreditNoteTaxReversal re-drives with
-	// the same per-CN key until the reversal is stored, which clears the
-	// marker. The ERROR is the alertable signal (as on the #310 void path).
-	// #310 itself cannot recover this — it scans voided invoices,
-	// while a CN reversal lands on a finalized/paid invoice and stamps
-	// credit_notes.tax_transaction_id, structurally invisible to that sweep.
-	// A lost dispute's note reverses no tax (TakeBackForLostDisputeTx).
+	// Reverse this note's share of the invoice's tax at Stripe Tax, after the
+	// commit, so the tenant's tax reports show the lower revenue. Each note
+	// reverses only its own part: line by line from its stored split, or its
+	// total flat (reversalFor). The issue transaction already marked the note
+	// tax_reversal_pending. A failure stores its message and the time of
+	// the next try (recordTaxReversalFailure).
+	// RetryPendingCreditNoteTaxReversal retries under the same key,
+	// hardcount_tax_rev_<id>, until the reversal is stored, which clears the
+	// marker. A lost dispute's note reverses no tax (TakeBackForLostDisputeTx).
 	if s.taxRev != nil && inv.TaxTransactionID != "" && cn.TaxTransactionID == "" && cn.TotalCents > 0 && !cn.ReturnedByBank {
 		res, err := s.taxRev.ReverseTax(ctx, tenantID, reversalFor(cn, inv.TaxTransactionID))
 		if err != nil {
@@ -1690,10 +1676,9 @@ func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID, id str
 		}
 	}
 
-	// Status was already flipped to issued by the CAS; return the current row
-	// (with the refund/tax fields persisted above). Read detached too: the
-	// note is issued and its refund leg recorded, so an error here would tell
-	// the caller nothing happened when something did.
+	// Return the note as stored now, read on afterRefundCall's context: the
+	// note is issued and its refund recorded, so an error here must not
+	// tell the caller nothing happened.
 	rctx, cancel := afterRefundCall(ctx)
 	defer cancel()
 	return s.store.Get(rctx, tenantID, id)
@@ -1815,14 +1800,18 @@ func (s *Service) retryableRefund(ctx context.Context, tenantID, id string) (*re
 	return &retryPress{s: s, tenantID: tenantID, cn: cn, inv: inv}, nil
 }
 
-// readStoredRefund reads at Stripe the refund the note holds, and records its
-// status unless it failed: a failed refund is what this retry replaces, and
-// writing it would make the claim lose. succeeded ends the retry with the
-// note; pending is refused, so no second refund is made while one is in
-// flight; failed goes on to the search. It reads nothing when the note holds
-// no refund, or when its last request got no clear answer: the refund it
-// holds is then one Stripe already reported failed, and reading it would put
-// back the failed status that unknown replaced.
+// readStoredRefund reads at Stripe the refund the note holds, and acts on its
+// status:
+//   - succeeded: record it, and end the retry with the note;
+//   - pending: record it, and refuse, so no second refund is made while one
+//     is in flight;
+//   - failed: record nothing, and go on to the search (adoptFromStripe).
+//     This retry's claim compares the status the press read, and recording
+//     failed over a stored pending would make the claim lose.
+//
+// It reads nothing when the note holds no refund, or when its status is
+// unknown: the refund it then holds is one Stripe already reported failed,
+// so a read has nothing to tell.
 func (p *retryPress) readStoredRefund(ctx context.Context) (domain.CreditNote, bool, error) {
 	cn := p.cn
 	if cn.StripeRefundID == "" || cn.RefundStatus == domain.RefundUnknown {
@@ -1833,8 +1822,9 @@ func (p *retryPress) readStoredRefund(ctx context.Context) (domain.CreditNote, b
 		return domain.CreditNote{}, false, fmt.Errorf("reconcile refund with provider: %w", gerr)
 	}
 	if provStatus != domain.RefundFailed {
-		// It compares the status read too: another press's claim since this
-		// read keeps the refund id and counter.
+		// Compare the status read too (ExpectedStatus): a claim another
+		// press made since this read leaves the refund id and counter as
+		// they were, so only the status shows it.
 		if perr := p.s.store.UpdateRefundStatusAudited(ctx, p.tenantID, cn.ID, RefundStatusWrite{Status: provStatus, StripeRefundID: cn.StripeRefundID, ExpectedPriorRefundID: cn.StripeRefundID, ExpectedSeq: cn.RefundAttemptSeq, ExpectedStatus: cn.RefundStatus, By: domain.MoveByRetry}, p.audit(ctx, map[string]any{"reconciled_from_provider": true})); perr != nil {
 			return domain.CreditNote{}, false, fmt.Errorf("persist reconciled refund status: %w", perr)
 		}
@@ -1921,16 +1911,15 @@ func (p *retryPress) send(ctx context.Context) (domain.CreditNote, error) {
 	wctx, cancel := afterRefundCall(ctx)
 	defer cancel()
 	if refundErr != nil {
-		// Three kinds of error:
-		//   - a refusal Stripe ran is "failed", an answer that moves the
-		//     counter;
-		//   - no clear answer is "unknown", which keeps this request's key
-		//     for the next retry to resend;
-		//   - an error Stripe raised before running this request (an invalid
-		//     API key, a key without refund permission) is "unknown" too:
-		//     another press may have sent the same key, and Stripe may have
-		//     run that one. Stripe saves no result for such an error, and
-		//     says to retry "the same operation" with the same key
+		// Record the error as:
+		//   - failed, for a refusal Stripe ran: an answer, so the counter
+		//     moves;
+		//   - unknown, for no clear answer, keeping this key for the next
+		//     retry to resend;
+		//   - unknown too, for a request Stripe never ran
+		//     (refundRequestNotRun): another press may have sent this key,
+		//     and Stripe may have run that one. Stripe says to retry such a
+		//     request with the same key
 		//     (https://docs.stripe.com/error-low-level#content-errors).
 		status, unknownKey, answer := domain.RefundFailed, "", true
 		switch {
@@ -1982,16 +1971,16 @@ func (p *retryPress) send(ctx context.Context) (domain.CreditNote, error) {
 	return s.store.Get(wctx, p.tenantID, id)
 }
 
-// audit is the audit emission for one refund-status write of this press, with
-// extra metadata keys, such as provider_error (Stripe's error when the request
-// failed); ectx is the write's context. Every write gets a row, even one that
-// moves nothing: the press asked Stripe for a refund, and that is the fact. A
-// webhook that moves nothing writes none (ApplyRefundWebhook).
+// audit builds the audit row for one refund-status write of this press, with
+// extra metadata keys such as provider_error; ectx is the write's context.
+// Every write gets a row, even one that changes nothing, because the press
+// asked Stripe for a refund.
 //
-// The row reports the status this press read as the prior one, not its own
-// claim's unknown: for a write that landed, and for one that changed nothing
-// because it equals the claim. A write refused because another answer moved
-// refund_attempt_seq is reported as the row is: this press changed nothing.
+// After this press's claim, the row gives as prior the status the press read
+// before the claim, not the claim's unknown. That holds when the write
+// landed, and when it wrote unknown again with refund_attempt_seq unchanged.
+// A write skipped because another answer moved refund_attempt_seq is
+// reported as the row stands: this press changed nothing.
 func (p *retryPress) audit(ectx context.Context, extra map[string]any) func(tx *sql.Tx, updated domain.CreditNote, prior domain.RefundStatus, changed bool) error {
 	if p.s.audit == nil {
 		return nil
@@ -2027,22 +2016,21 @@ func (p *retryPress) audit(ectx context.Context, extra map[string]any) func(tx *
 	}
 }
 
-// ApplyRefundWebhook applies an async refund-webhook status (already mapped to a
-// Hardcount refund_status by the payment layer) to the credit note carrying
-// stripeRefundID, monotonically (terminal wins; a stale 'pending' never clobbers
-// a terminal). This is the source of truth for the async refund outcome
-// (pending→succeeded/failed) that the create-call cannot observe. Returns
-// ErrNotFound for an unknown/foreign refund id — the caller decides ack vs retry.
+// ApplyRefundWebhook writes a refund webhook's status, already mapped to a
+// refund_status, to the credit note holding stripeRefundID, as
+// domain.RefundMove allows for MoveByEvent: events come in any order, so a
+// late pending never replaces a settled status, failed is final, and unknown
+// waits for Retry refund. It is how a pending refund settles. It returns
+// errs.ErrNotFound when no note holds the refund id; the caller decides
+// whether to acknowledge the event or have Stripe send it again.
 func (s *Service) ApplyRefundWebhook(ctx context.Context, tenantID, stripeRefundID string, status domain.RefundStatus, failureReason string) error {
-	// The write reads one instant. No note holds the refund: the write
-	// answers ErrNotFound itself.
+	// Bind one instant for the write. If no note holds the refund, the
+	// store returns ErrNotFound.
 	ctx = clock.EnsureEffectiveNow(ctx, s.clock)
-	// ADR-090 in-tx emission: the refund-status transition and its audit
-	// row commit together; the store fires the emission ONLY when the
-	// monotonic guard actually flipped a row, so stale redeliveries never
-	// fabricate evidence. `update` + metadata action discriminator keeps
-	// the wire vocabulary frozen (renders via the FE's update branch); the
-	// failed flip is the alertable value an operator greps for.
+	// The status and its audit row commit together. The store calls emit
+	// only when the status moved, so a repeated or late event writes no
+	// row. The row's metadata action is refund_status_changed, as the
+	// issue leg writes it.
 	var emit func(tx *sql.Tx, cn domain.CreditNote) error
 	if s.audit != nil {
 		emit = func(tx *sql.Tx, cn domain.CreditNote) error {

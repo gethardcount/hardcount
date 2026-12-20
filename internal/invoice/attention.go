@@ -1166,16 +1166,17 @@ func classifyOpenChargeback(inv domain.Invoice, d domain.InvoiceDispute, atc att
 
 // classifyRefundedInStripe reports a refund of the invoice's payment made in
 // Stripe outside Hardcount that Hardcount flagged instead of recording
-// (ADR-134). Warning: the money already moved, the invoice is not wrong in a
-// way that loses more, but its documents and Stripe Tax say nothing was
-// refunded until the operator acts. Critical on a paid top-up, whatever the
+// (ADR-134). Warning: the money already moved and nothing more is lost, but
+// the invoice's documents and Stripe Tax say nothing was refunded until the
+// operator acts. Critical on a paid top-up, whatever the
 // reason: money went back on a payment that bought credit, and no credit
-// note records the refund. No action button yet: recording it is a
-// credit note linked to the refund (POST /v1/credit-notes with
-// stripe_refund_id), and dismissing it is POST
-// /v1/invoices/{id}/stripe-refunds/{stripe_refund_id}/dismiss; Detail names
-// both. With several flagged (flagged above 1), the message counts them and
-// gives r's reason as the reason of the one it names.
+// note records the refund. The reasons the record would accept carry the
+// AttentionActionRecordStripeRefund action; Detail names the record and
+// dismiss routes
+// (POST /v1/credit-notes with stripe_refund_id, and POST
+// /v1/invoices/{id}/stripe-refunds/{stripe_refund_id}/dismiss). With several
+// flagged (flagged above 1), the message counts them and gives r's reason as
+// the reason of the one it names.
 func classifyRefundedInStripe(inv domain.Invoice, r domain.InvoiceStripeRefund, flagged int) *domain.Attention {
 	since := r.RefundCreatedAt
 	amount := domain.FormatMoneyMinor(r.AmountCents, r.Currency)

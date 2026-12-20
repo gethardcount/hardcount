@@ -87,28 +87,37 @@ var errRefundInvoiceNotPaidYet = errors.New("refund of a payment on an invoice n
 // RecordStripeRefund records one refund webhook's snapshot of a refund that
 // does not carry hardcount_cn_id, in one transaction:
 //
-//   - the invoice is found (refundInvoiceTx). No invoice holds it:
+//  1. the invoice is found (refundInvoiceTx). No invoice holds it:
 //     errs.ErrNotFound, the charge was not Hardcount's;
-//   - the invoice row is locked, then the per-invoice credit-note lock (lock
-//     order, playbook item 8); the refund's row and every check below read
-//     after them (the rule at the top of this file);
-//   - one of three paths writes, by what the locks find. alreadyRecorded:
-//     a credit note holds the refund id (a refund Hardcount made before
-//     refunds carried hardcount_cn_id, a note this recorded, or one the
-//     operator linked or attached), or the refund's row exists and this
-//     snapshot does not decide it. firstSeenInFlight: the refund is new and
-//     still in flight. decideAndRecord: the refund is new and settled, or
-//     its awaiting row gets a newer snapshot saying it succeeded, failed or
-//     was canceled (settlesAwaiting); the 24-hour rule is measured from
-//     Hardcount's first sighting;
-//   - the transaction commits. A note decideAndRecord issued then gets its
-//     legs after the commit (runPostIssueExternalLegs): the refund leg skips,
-//     since the note holds the refund id, and the tax reversal runs,
-//     recovered by its sweep if it fails.
+//  2. the invoice row is locked FOR NO KEY UPDATE, then the invoice's
+//     credit-note lock (playbook item 8), and the refund's row and every
+//     check below are read after them (the rule at the top of this file).
+//     Relief takes the two the other way round, the credit-note lock and
+//     then the row FOR KEY SHARE, and cannot deadlock with this: FOR KEY
+//     SHARE does not wait for FOR NO KEY UPDATE;
+//  3. one of the three paths below writes, chosen by what is read under
+//     the locks;
+//  4. the transaction commits. A note decideAndRecord issued then gets its
+//     Stripe calls after the commit (runPostIssueExternalLegs): the card
+//     refund is skipped, since the note holds the refund id, and the tax
+//     reversal runs, retried by a job if it fails.
+//
+// The three paths:
+//   - alreadyRecorded: a credit note holds the refund id (a refund Hardcount
+//     made before refunds carried hardcount_cn_id, a note this recorded, or
+//     one the operator linked or attached), or the refund's row exists and
+//     this snapshot does not decide it;
+//   - firstSeenInFlight: the refund is new and still in flight;
+//   - decideAndRecord: the refund is new and settled, or its awaiting row
+//     gets a newer snapshot saying it succeeded, failed or was canceled
+//     (settlesAwaiting). Whether Hardcount saw the refund late
+//     (domain.StripeRefundSeenLate, over 24 hours) counts from the first
+//     event it saw for the refund.
 //
 // The usage not invoiced yet, which a note on a top-up needs, is read before
-// the transaction. The invoice itself is never written. Nothing here writes
-// the credit ledger or emails the customer.
+// the transaction. The invoice itself is never written. On a top-up, the
+// note's retirement of the credit it takes back is the only credit ledger
+// write. Nothing here emails the customer.
 func (s *Service) RecordStripeRefund(ctx context.Context, tenantID string, snap domain.StripeRefundSnapshot) (domain.StripeRefundRecordResult, error) {
 	if s.refunds == nil || s.piInvoices == nil || s.outbox == nil {
 		return domain.StripeRefundRecordResult{}, fmt.Errorf("recording refunds made in Stripe is not wired (call SetStripeRefundRecording)")
@@ -262,13 +271,13 @@ func (s *Service) firstSeenInFlight(ctx context.Context, tx *sql.Tx, tenantID st
 }
 
 // decideAndRecord decides a refund (decideStripeRefund) and writes the
-// outcome: the row (inserted, or awaiting decided), payment.refunded_in_stripe
-// and the audit row. A credit_note outcome first inserts and issues the note,
-// no draft ever visible, with its refund already done; on a top-up it also
-// takes back the unused credit the refund paid for
-// (recordRefundCreditNoteTx), and returns the note, which is empty for any
-// other outcome. awaiting is the awaiting row this snapshot decides, nil on a
-// first sighting.
+// outcome: the row (inserted, or its awaiting row decided),
+// payment.refunded_in_stripe and the audit row. For a credit_note outcome it
+// first inserts and issues the note, with its refund already done; on a
+// top-up the note also takes back the unused credit the refund paid for
+// (recordRefundCreditNoteTx). It returns the note, empty for any other
+// outcome. awaiting is the awaiting row this snapshot decides, nil when this
+// is the first event Hardcount saw for the refund.
 func (s *Service) decideAndRecord(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, snap domain.StripeRefundSnapshot, rec domain.InvoiceStripeRefund, awaiting *domain.InvoiceStripeRefund, unbilled int64, unbilledErr error) (domain.StripeRefundRecordResult, domain.CreditNote, error) {
 	existing, err := s.refunds.ListByInvoiceTx(ctx, tx, inv.ID)
 	if err != nil {
@@ -358,8 +367,8 @@ type stripeRefundDecision struct {
 //
 //	#   When                                                Outcome
 //	1   the refund failed or was canceled                   not_refunded: no money moved
-//	2   it has not succeeded yet                            awaiting (the caller decides only a
-//	                                                        settled refund; this row guards decide)
+//	2   it has not succeeded yet                            awaiting; not reached, since the caller
+//	                                                        passes only a settled refund
 //	3   otherPayment: the invoice is voided, or the refund  other_payment
 //	    is of another payment while the invoice is paid,
 //	    or of the invoice's anomaly payment
@@ -376,13 +385,14 @@ type stripeRefundDecision struct {
 //	8   it is more than the card has left (cardRoom)        flagged exceeds_card_refundable
 //	9   it is more than the documents leave                 flagged exceeds_creditable
 //	    (documentsRoom)
-//	9a  a top-up whose usage not invoiced yet could not     flagged credit_note_not_written: its note
+//	10  a top-up whose usage not invoiced yet could not     flagged credit_note_not_written: its note
 //	    be read (usageUnread)                               could not work out the credit to take back
-//	10  otherwise                                           credit_note; on a top-up the note also
+//	11  otherwise                                           credit_note; on a top-up the note also
 //	                                                        takes back the credit the refund paid for
 //
-// Rows 4 to 9a all flag the refund, and their order picks the reason the
-// operator reads when more than one holds.
+// Rows 4 to 10 flag the refund (at row 4, only once it is no longer young),
+// and their order picks the reason the operator reads when more than one
+// holds.
 func decideStripeRefund(inv domain.Invoice, snap domain.StripeRefundSnapshot, firstSeen time.Time, existing []domain.CreditNote, card cardRoom, usageUnread bool) (stripeRefundDecision, error) {
 	review := func(r domain.StripeRefundReviewReason) (stripeRefundDecision, error) {
 		return stripeRefundDecision{outcome: domain.StripeRefundNeedsReview, reviewReason: r}, nil
@@ -437,16 +447,14 @@ func stripeRefundCreditNoteReason(stripeReason string) string {
 }
 
 // recordRefundCreditNoteTx inserts and issues, on tx, the credit note that
-// records a refund made in Stripe: one gross line for the refund, its tax
-// split by splitNote, all of it
-// allocated to the card refund, which is this refund (its id and Stripe's
-// status set, recorded_from_stripe). The note is issued in the transaction
-// that inserts it, like commit relief, so no draft is ever visible. On a
-// top-up it also takes back the unused credit the refund's amount paid for,
-// in the core's lock order (issueNoteTx); unbilledCents is the usage not
-// invoiced yet, read before the transaction. The caller holds the invoice row
-// and the credit-note lock, and passes the card room decide read under them:
-// nothing written between can change it.
+// records a refund made in Stripe, so no draft is ever visible. The note has
+// one gross line for the refund, with its tax split by splitNote; its card
+// refund is the whole of it, and is this refund (its id, Stripe's status,
+// recorded_from_stripe). On a top-up it also takes back the unused credit
+// the refund's amount paid for, in issueNoteTx's lock order; unbilledCents is
+// the usage not invoiced yet, read before the transaction. The caller holds
+// the invoice row and the credit-note lock, and passes the cardRoom
+// decideStripeRefund read under them: nothing written between can change it.
 func (s *Service) recordRefundCreditNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, snap domain.StripeRefundSnapshot, card cardRoom, unbilledCents int64) (domain.CreditNote, error) {
 	amount := snap.AmountCents
 	input := CreateInput{
@@ -779,17 +787,17 @@ func linkableRow(row domain.InvoiceStripeRefund, invoiceID string) error {
 	}
 }
 
-// createAndIssueLinked creates and issues, in ONE transaction, the credit
+// createAndIssueLinked creates and issues, in one transaction, the credit
 // note an operator links to a refund made in Stripe (POST /v1/credit-notes
 // with stripe_refund_id). Its card refund is that refund, already done, so
-// no draft may ever hold it: a draft holding a refund id cannot be voided,
-// and a failed issue would leave the refund hidden in it while its flagged
-// row read recorded. Here the note, its issue, the row's link and the audit
-// rows commit together or not at all. Locks: the invoice row, then the
+// no draft may hold it: a draft holding a refund id cannot be voided, and a
+// failed issue would leave the refund in a draft while the refund's row says
+// recorded. So the note, its issue, the row's link and the audit rows commit
+// together or not at all. Locks: the invoice row FOR NO KEY UPDATE, then the
 // credit-note lock (in createLinkedTx), as RecordStripeRefund takes them;
-// the refund's row is read after them. After the commit the shared external
-// legs run: no refund call (the note holds the refund id), and the tax
-// reversal.
+// the refund's row is read after them. After the commit,
+// runPostIssueExternalLegs makes no refund call (the note holds the refund
+// id) and runs the tax reversal.
 func (s *Service) createAndIssueLinked(ctx context.Context, tenantID string, input CreateInput) (domain.CreditNote, error) {
 	// On a top-up the note takes back the credit the refund paid for, which
 	// needs the usage not invoiced yet, read before the transaction.

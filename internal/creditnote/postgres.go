@@ -721,25 +721,25 @@ func (s *PostgresStore) RecordTaxReversalFailure(ctx context.Context, tenantID, 
 	return tx.Commit()
 }
 
-// RefundStatusWrite carries one attempt-scoped write to a CN's refund leg.
-// Every writer names the identity it ACTED ON (ExpectedPriorRefundID — what
-// the row held when the writer read it), which is what lets the store refuse
-// stale writers instead of letting an old snapshot stamp over a newer
-// attempt's live refund.
+// RefundStatusWrite is one write of a credit note's refund status. The writer
+// names what it read (the refund id, refund_attempt_seq, and for some writes
+// the status), and the store skips the write when the row has moved since, so
+// a write made from an old read never overwrites a newer refund.
 type RefundStatusWrite struct {
 	Status domain.RefundStatus
 	// StripeRefundID: "" keeps the stored id (COALESCE semantics).
 	StripeRefundID string
-	// ExpectedPriorRefundID is the CAS term: the refund id the writer's row
-	// snapshot held ("" for none). If the row has moved to a different
-	// identity since, the write is skipped (emit still fires, changed=false).
+	// ExpectedPriorRefundID is the refund id the writer read ("" for none).
+	// If the row holds another since, the write is skipped (emit still runs,
+	// with changed false).
 	ExpectedPriorRefundID string
 	// By is who writes: the issue leg (domain.MoveByIssue, the zero value)
 	// or Retry refund (domain.MoveByRetry). For a write that keeps the refund
-	// id, domain.RefundMove says which status moves it may make: Retry
-	// refund records Stripe's own answer, which is never a stale
-	// redelivery, so it may correct a failed refund to succeeded; the issue
-	// leg may not.
+	// id, domain.RefundMove says which status moves it may make. Retry
+	// refund records a status it has just read from Stripe, so it may
+	// correct a failed refund to succeeded. The issue leg may not: it
+	// records the create call's response, which can be older than what an
+	// event or a retry recorded.
 	By domain.RefundMover
 	// ExpectedSeq is the refund_attempt_seq the writer's row snapshot held.
 	// If the row's counter has moved since, the write is skipped, as when
@@ -764,34 +764,20 @@ type RefundStatusWrite struct {
 	UnknownKey string
 }
 
-// UpdateRefundStatusAudited writes a credit note's refund status with an
-// in-tx audit emission (ADR-090).
+// UpdateRefundStatusAudited writes a credit note's refund status and calls
+// emit for its audit row on the same transaction: an emit error rolls the
+// write back. It reads the row under its lock, so prior is the status the
+// write replaced.
 //
-// The prior refund state is read UNDER THE ROW LOCK inside this transaction —
-// not from a pre-tx snapshot — so `prior` is the state the write actually
-// replaced.
+// emit always runs, with changed saying whether the row moved. The caller
+// decides whether a write that changes nothing gets an audit row: Retry
+// refund's does, since it asked Stripe. Refund webhooks call
+// ApplyRefundWebhookStatusAudited instead, which writes no audit row for an
+// event that moves nothing.
 //
-// emit fires UNCONDITIONALLY, and is handed `changed` (did the persisted state
-// actually move?). The store REPORTS; it does not DECIDE — the CALLER decides
-// whether a no-move write is audit-worthy, because the answer differs by caller:
-//
-//   - RetryRefund (creditnote.Service): emits even when the status did not move.
-//     The operator's retry HIT STRIPE; the action is the fact. The row carries
-//     status_changed=false.
-//   - runPostIssueExternalLegs: the post-issue refund leg, same store method.
-//
-// The Stripe WEBHOOK is NOT a caller of this method — it goes through
-// ApplyRefundWebhookStatusAudited, which is where the "a redelivery that moves nothing
-// writes no row" rule lives. An earlier version of this comment named the webhook
-// as one of the two callers here, which sent the reader to the wrong function for
-// the rule it was looking for.
-//
-// A write that changes nothing leaves updated_at alone (rule 2 below).
+// A write that changes nothing leaves updated_at alone (rule 2 below):
 // domain.CreditNoteRefundNeedsAttentionSQL flags a refund pending over 72
 // hours by updated_at, so that time runs from the last real change.
-//
-// An emission failure aborts the write (shared fate) — the refund state and its
-// evidence commit together or not at all.
 func (s *PostgresStore) UpdateRefundStatusAudited(ctx context.Context, tenantID, id string, w RefundStatusWrite, emit func(tx *sql.Tx, updated domain.CreditNote, prior domain.RefundStatus, changed bool) error) error {
 	if err := w.validate(); err != nil {
 		return err
@@ -814,33 +800,21 @@ func (s *PostgresStore) UpdateRefundStatusAudited(ctx context.Context, tenantID,
 		return err
 	}
 
-	// Attempt-scoped write rules (ADR-063 amendment, 2026-08-04; tightened
-	// after the finder review caught three ways the first cut still lost):
-	//
-	// 1. Skip a write whose refund id or refund_attempt_seq differs from
-	//    the row, or whose ExpectedStatus does: a newer refund, answer or
-	//    claim was recorded since the writer read it. A slow reconcile about
-	//    a dead re_A must not stamp over a later retry's live re_B or its
-	//    claim, and a stale press must not overwrite a newer answer. A
-	//    skipped write still calls emit with changed=false: the action
-	//    happened.
-	//
-	// 2. SAME-VALUE writes skip the UPDATE entirely, so updated_at does NOT
-	//    move. An Answer write is never skipped: it moves the counter, and
-	//    updated_at with it. The needs-attention window measures time since the last
-	//    real state change; a provider re-confirming "still pending" is
-	//    CONTINUED stuckness, and resetting the clock on the operator's
-	//    own reconcile poke would hide exactly the rows the alert exists
-	//    to surface. (The first cut of this guard did the opposite, on a
-	//    misreading of the window's semantics.)
-	//
-	// 3. A same-identity move the writer may not make is refused
-	//    (domain.RefundMove with w.By): the issue leg never moves a failed
-	//    refund, and moves a succeeded one only to failed; Retry refund may
-	//    make any move, since it records Stripe's own answer.
-	//
-	// 4. An identity CHANGE that passed the CAS may write any status: a
-	//    fresh attempt legitimately restarts the lifecycle.
+	// The write rules, in the order the code applies them:
+	//  1. Skip a write whose ExpectedPriorRefundID, ExpectedSeq or
+	//     ExpectedStatus differs from the row: a newer refund, answer or claim
+	//     was recorded since the writer read it. emit still runs, with
+	//     changed false.
+	//  2. Skip the UPDATE for a write that changes nothing, so updated_at
+	//     stays: Stripe saying "still pending" again must not restart the
+	//     needs-attention clock. An Answer write always runs: it moves the
+	//     counter.
+	//  3. Refuse a move on the same refund that domain.RefundMove does not
+	//     give w.By: the issue leg never moves a failed refund, and moves a
+	//     succeeded one only to failed; Retry refund, which records a status
+	//     it has just read from Stripe, may make any move.
+	//  4. Let a write that names a new refund id set any status: a new
+	//     refund starts its own life.
 	if cur.StripeRefundID != w.ExpectedPriorRefundID || cur.RefundAttemptSeq != w.ExpectedSeq ||
 		(w.ExpectedStatus != "" && cur.RefundStatus != w.ExpectedStatus) {
 		slog.WarnContext(ctx, "refused stale refund-status write (identity, counter or status moved)",
@@ -900,11 +874,6 @@ func (s *PostgresStore) UpdateRefundStatusAudited(ctx context.Context, tenantID,
 	updated.RefundStatus = w.Status
 	updated.StripeRefundID = newID
 	updated.RefundUnknownKey = w.UnknownKey
-	// The store REPORTS whether the persisted state moved; it does not decide
-	// whether that is audit-worthy. The two callers want opposite semantics:
-	// a webhook no-op is a non-event (no row), while an operator's retry hit
-	// Stripe and IS the event whether or not the status moved. Handing
-	// `changed` to the closure keeps that judgement where the intent lives.
 	changed := updated.RefundStatus != cur.RefundStatus || updated.StripeRefundID != cur.StripeRefundID
 	if emit != nil {
 		if err := emit(tx, updated, cur.RefundStatus, changed); err != nil {
@@ -941,21 +910,23 @@ func (e *RefundNotRecordedError) Is(target error) bool { return target == errs.E
 // refundNotRecorded checks a write that was skipped because the note
 // recorded another answer. When the write carried a refund Stripe returned
 // that the note does not hold, that refund is on no credit note: it logs it
-// at ERROR, with the credit note's id, and returns *RefundNotRecordedError.
-// Otherwise it returns nil.
+// as an error, with the credit note's id, and returns
+// *RefundNotRecordedError. Otherwise it returns nil.
 //
-// Retry refund's claim leaves the note unknown, which no refund webhook,
-// MarkRefundReturnedAnotherWay or AttachStripeRefund changes, and presses
-// that read one counter send one key. Three cases still reach the error:
-//   - A press reads the note before another press's answer is recorded,
-//     then resends a key whose answer Stripe did not keep: a refusal Stripe
-//     did not save, or a key older than 24 hours. Stripe runs the request
-//     again and can make a refund.
-//   - An old and a new copy run at once during an upgrade, and the old copy,
-//     which sends other keys, records its refund first.
-//   - A false alarm: while a request's answer waits on its read, another
-//     press records that same refund, the refund fails, and a newer refund
-//     is recorded. The error then names a refund the audit trail holds.
+// The error is rare: Retry refund's claim leaves the note unknown, which no
+// refund webhook, MarkRefundReturnedAnotherWay or AttachStripeRefund
+// changes, and presses that read the same refund_attempt_seq send the same
+// key. It still happens when:
+//   - a press read the note before another press's answer was recorded, and
+//     resends a key whose answer Stripe did not keep (a refusal Stripe did
+//     not save, or a key older than 24 hours), so Stripe runs the request
+//     again and can make a refund;
+//   - an old and a new version of Hardcount run at once during an upgrade,
+//     and the old one, which sends other keys, records its refund first;
+//   - (a false alarm) between Retry refund's request and its read of the
+//     new refund's status (GetRefund), another press records that same
+//     refund, the refund fails, and a newer refund is recorded. The error
+//     then names a refund the audit trail holds.
 func refundNotRecorded(ctx context.Context, id string, w RefundStatusWrite, held string) error {
 	if !w.Answer || w.StripeRefundID == "" || w.StripeRefundID == w.ExpectedPriorRefundID || w.StripeRefundID == held {
 		return nil
@@ -976,12 +947,11 @@ func (w RefundStatusWrite) validate() error {
 	return nil
 }
 
-// ApplyRefundWebhookStatusAudited applies a refund webhook's status to the
-// credit note holding stripeRefundID, with an in-tx audit emission hook
-// (ADR-090). emit fires ONLY when the monotonic guard
-// actually flipped a row — a stale/no-op redelivery records nothing, so the
-// log never claims a transition that didn't happen. The flipped CN's
-// identifiers ride RETURNING so the emission can reference them.
+// ApplyRefundWebhookStatusAudited writes a refund webhook's status to the
+// credit note holding stripeRefundID, and calls emit for the audit row on the
+// same transaction only when the row moved: a repeated or late event writes
+// no audit row. It returns errs.ErrNotFound when no credit note holds that
+// refund id.
 func (s *PostgresStore) ApplyRefundWebhookStatusAudited(ctx context.Context, tenantID, stripeRefundID string, status domain.RefundStatus, emit func(tx *sql.Tx, cn domain.CreditNote) error) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -989,26 +959,12 @@ func (s *PostgresStore) ApplyRefundWebhookStatusAudited(ctx context.Context, ten
 	}
 	defer postgres.Rollback(tx)
 
-	// Monotonic precedence, the event row of domain.RefundMove (webhooks
-	// have no ordering guarantee):
-	//   failed  > succeeded > pending
-	//   - 'failed' is ABSORBING — once recorded it never changes (the customer
-	//     was not refunded; a stale 'succeeded' redelivery must not un-fail it).
-	//   - 'succeeded' yields ONLY to 'failed' — Stripe can legitimately move a
-	//     refund succeeded→failed (bank rejects an initially-accepted refund), so
-	//     a later 'failed' must win; a stale 'pending' must not clobber succeeded.
-	//   - 'pending' yields to any terminal.
-	// Same-value re-delivery of ANY status (incl. pending→pending, which
-	// the two monotonic clauses alone would let through) is a zero-row
-	// no-op — the guard below distinguishes it from an unknown refund id,
-	// and no audit row is emitted for a transition that didn't happen.
-	//
-	// An 'unknown' row is never moved by a webhook (#965). Its status is
-	// about a later request whose refund Hardcount never learned the id of; the
-	// id it still stores is a refund Stripe already reported failed
-	// (RetryRefund creates only past a failed one). An event for that id is
-	// old news about the dead refund, and writing it would put back the
-	// false "failed" the unknown status replaced. RetryRefund settles it.
+	// The write moves the status only as domain.RefundMove allows for
+	// MoveByEvent, since events come in any order. An event with the status
+	// already stored changes nothing. An unknown status is never moved: the
+	// refund id it still holds is one Stripe already reported failed, and
+	// writing that would put back the failed status the claim replaced.
+	// Retry refund settles it.
 	cn, flipped, found, err := s.ApplyRefundWebhookStatusTx(ctx, tx, stripeRefundID, status)
 	if err != nil {
 		return err
