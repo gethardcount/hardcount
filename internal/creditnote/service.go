@@ -1250,7 +1250,7 @@ func reliefCredit(input CommitReliefInput, hold topupHold, room int64, currency 
 	if hold.unused <= 0 {
 		return 0, 0, errs.InvalidState("This top-up has no unused credit: it is used, expired or already refunded.")
 	}
-	most := min(hold.unused, hold.worth(room))
+	most := min(hold.unused, hold.creditFor(room))
 	r = input.RetireCents
 	if input.RetireAll {
 		r = most
@@ -1259,13 +1259,13 @@ func reliefCredit(input CommitReliefInput, hold topupHold, room int64, currency 
 	case r > hold.unused:
 		return 0, 0, errs.Invalid("retire_cents", fmt.Sprintf(
 			"Only %s of the %s of credit asked for is unused (usage not invoiced yet counts as used), refundable for %s; ask for that much or less.",
-			amount(hold.unused), amount(r), amount(hold.cash(most))))
+			amount(hold.unused), amount(r), amount(hold.cashFor(most))))
 	case r > most:
 		return 0, 0, errs.Invalid("retire_cents", fmt.Sprintf(
 			"This payment has %s left to return after the money that already went back, which pays for %s of credit; ask for that much or less.",
-			amount(hold.cash(most)), amount(most)))
+			amount(hold.cashFor(most)), amount(most)))
 	}
-	x = hold.cash(r)
+	x = hold.cashFor(r)
 	if x == 0 {
 		// Deep-discount degenerate slice: the credits round to zero cash. A
 		// zero-total note would silently donate the credits; retiring a

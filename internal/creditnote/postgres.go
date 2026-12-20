@@ -781,7 +781,7 @@ type RefundStatusWrite struct {
 //   - runPostIssueExternalLegs: the post-issue refund leg, same store method.
 //
 // The Stripe WEBHOOK is NOT a caller of this method — it goes through
-// ApplyRefundWebhookStatus, which is where the "a redelivery that moves nothing
+// ApplyRefundWebhookStatusAudited, which is where the "a redelivery that moves nothing
 // writes no row" rule lives. An earlier version of this comment named the webhook
 // as one of the two callers here, which sent the reader to the wrong function for
 // the rule it was looking for.
@@ -976,12 +976,9 @@ func (w RefundStatusWrite) validate() error {
 	return nil
 }
 
-func (s *PostgresStore) ApplyRefundWebhookStatus(ctx context.Context, tenantID, stripeRefundID string, status domain.RefundStatus) error {
-	return s.ApplyRefundWebhookStatusAudited(ctx, tenantID, stripeRefundID, status, nil)
-}
-
-// ApplyRefundWebhookStatusAudited is ApplyRefundWebhookStatus with an in-tx
-// audit emission hook (ADR-090). emit fires ONLY when the monotonic guard
+// ApplyRefundWebhookStatusAudited applies a refund webhook's status to the
+// credit note holding stripeRefundID, with an in-tx audit emission hook
+// (ADR-090). emit fires ONLY when the monotonic guard
 // actually flipped a row — a stale/no-op redelivery records nothing, so the
 // log never claims a transition that didn't happen. The flipped CN's
 // identifiers ride RETURNING so the emission can reference them.

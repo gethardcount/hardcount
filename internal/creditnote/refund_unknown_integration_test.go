@@ -182,7 +182,7 @@ func TestRefundUnknown_RealStore(t *testing.T) {
 		// Each of these is a redelivery or a late event about re_unk_dead.
 		// None of them is news about the attempt whose result is unknown.
 		for _, st := range []domain.RefundStatus{domain.RefundFailed, domain.RefundSucceeded, domain.RefundPending} {
-			if err := store.ApplyRefundWebhookStatus(ctx, tenantID, "re_unk_dead", st); err != nil {
+			if err := store.ApplyRefundWebhookStatusAudited(ctx, tenantID, "re_unk_dead", st, nil); err != nil {
 				t.Fatalf("webhook %s: %v (want nil: the refund id is Hardcount's, the event is just not news)", st, err)
 			}
 			got, err := store.Get(ctx, tenantID, cn.ID)

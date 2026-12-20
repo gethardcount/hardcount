@@ -83,19 +83,19 @@ func errNoFundedGrant(inv domain.Invoice) error {
 	return fmt.Errorf("invoice %s is a paid top-up with no funded grant: its payment funds the grant in the same transaction, so this is corrupted state", inv.ID)
 }
 
-// cash is what r credit refunds at the price paid (topupNoteCash).
-func (h topupHold) cash(r int64) int64 {
-	return topupNoteCash(h.grossPaid, h.GrantedCents, h.CNRetiredCents, r)
+// cashFor is the cash credit refunds at the price paid (topupNoteCash).
+func (h topupHold) cashFor(credit int64) int64 {
+	return topupNoteCash(h.grossPaid, h.GrantedCents, h.CNRetiredCents, credit)
 }
 
-// worth is the most credit cash buys back at the price paid: the largest r
-// with cash(r) <= cash, found by halving, since cash(r) never falls as r
-// grows.
-func (h topupHold) worth(cash int64) int64 {
+// creditFor is the most credit cash buys back at the price paid: the largest
+// credit with cashFor(credit) <= cash, found by halving, since cashFor never
+// falls as credit grows.
+func (h topupHold) creditFor(cash int64) int64 {
 	lo, hi := int64(0), h.GrantedCents-h.CNRetiredCents
 	for lo < hi {
 		mid := lo + (hi-lo+1)/2
-		if h.cash(mid) <= cash {
+		if h.cashFor(mid) <= cash {
 			lo = mid
 		} else {
 			hi = mid - 1
@@ -125,7 +125,7 @@ func usesUpRoom(total, room int64) bool {
 // takes back: what amount buys at the price paid, or all the unused credit
 // when amount uses up room, what the payment's documents still allow.
 func (h topupHold) takesBackFor(amount, room int64) int64 {
-	return h.takes(h.worth(amount), amount, room)
+	return h.takes(h.creditFor(amount), amount, room)
 }
 
 // issueNoteTx is the core: it inserts the note build returns on tx (build
