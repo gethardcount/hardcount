@@ -5630,7 +5630,11 @@ components:
         updated_at:
           type: string
           format: date-time
-          description: When the note last changed.
+          description: |
+            When the note was created, or last changed its status or its card
+            refund. The tax reversal's fields (`tax_transaction_id`,
+            `tax_reversal_pending`, `tax_reversal_error`) do not move it:
+            Hardcount measures a stuck refund's age from it.
       example:
         id: hc_cn_dbkrtc2q3gpgqfoq5c5g
         tenant_id: hc_ten_dajqj02q3gpgqfoq5c00

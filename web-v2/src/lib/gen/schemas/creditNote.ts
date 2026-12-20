@@ -179,6 +179,11 @@ export interface CreditNote {
      * created before releases recorded it.
      */
   recorded_at?: string;
-  /** When the note last changed. */
+  /**
+     * When the note was created, or last changed its status or its card
+     * refund. The tax reversal's fields (`tax_transaction_id`,
+     * `tax_reversal_pending`, `tax_reversal_error`) do not move it:
+     * Hardcount measures a stuck refund's age from it.
+     */
   updated_at: string;
 }
