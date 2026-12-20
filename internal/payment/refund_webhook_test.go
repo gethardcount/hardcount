@@ -23,14 +23,14 @@ func (f *fakeRefundUpdater) ApplyRefundWebhook(_ context.Context, _, refundID st
 	return f.err
 }
 
-// TestHandleWebhook_RefundUpdated_AppliesStatus: a refund webhook re-parses the
-// Refund object and applies the mapped status to the matching credit note.
+// TestHandleWebhook_RefundUpdated_AppliesStatus: a webhook for a refund
+// Hardcount made re-parses the Refund object and applies the mapped status
+// to the matching credit note.
 func TestHandleWebhook_RefundUpdated_AppliesStatus(t *testing.T) {
-	stripe := NewStripe(&mockStripeClient{}, newMockInvoiceUpdater(), newMockWebhookStore(), nil)
 	updater := &fakeRefundUpdater{}
-	stripe.SetRefundStatusUpdater(updater)
+	stripe := refundAdapter(updater, &fakeExternalRefunds{})
 
-	raw := `{"data":{"object":{"id":"re_123","status":"failed","created":1000,"payment_intent":{"id":"pi_x"}}}}`
+	raw := `{"data":{"object":{"id":"re_123","status":"failed","created":1000,"payment_intent":{"id":"pi_x"},"metadata":{"hardcount_cn_id":"hc_cn_1"}}}}`
 	err := stripe.HandleWebhook(context.Background(), "t1", domain.StripeWebhookEvent{
 		StripeEventID: "evt_re_1",
 		EventType:     "refund.failed",
@@ -47,16 +47,16 @@ func TestHandleWebhook_RefundUpdated_AppliesStatus(t *testing.T) {
 	}
 }
 
-// TestHandleWebhook_RefundUpdated_ForeignRefundAcked: a refund Hardcount didn't
-// create (ErrNotFound) that is OLD (well outside the race window) is ack'd
-// permanently — no error, no credit-note fabrication.
+// TestHandleWebhook_RefundUpdated_ForeignRefundAcked: a refund on a charge
+// with no PaymentIntent that no credit note holds (ErrNotFound) and that is
+// OLD (well outside the race window) is ack'd permanently — no error, no
+// credit-note fabrication.
 func TestHandleWebhook_RefundUpdated_ForeignRefundAcked(t *testing.T) {
-	stripe := NewStripe(&mockStripeClient{}, newMockInvoiceUpdater(), newMockWebhookStore(), nil)
 	updater := &fakeRefundUpdater{err: errs.ErrNotFound}
-	stripe.SetRefundStatusUpdater(updater)
+	stripe := refundAdapter(updater, &fakeExternalRefunds{})
 
 	// created=1000 (1970) → far older than the race window → ack permanently.
-	raw := `{"data":{"object":{"id":"re_foreign","status":"succeeded","created":1000,"payment_intent":{"id":"pi_x"}}}}`
+	raw := `{"data":{"object":{"id":"re_foreign","status":"succeeded","created":1000}}}`
 	err := stripe.HandleWebhook(context.Background(), "t1", domain.StripeWebhookEvent{
 		StripeEventID: "evt_re_2",
 		EventType:     "refund.updated",

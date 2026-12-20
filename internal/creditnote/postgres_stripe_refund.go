@@ -3,7 +3,6 @@ package creditnote
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -119,17 +118,15 @@ func (s *PostgresStore) StripeRefundTx(ctx context.Context, tx *sql.Tx, stripeRe
 
 func (s *PostgresStore) CreditNoteByStripeRefundTx(ctx context.Context, tx *sql.Tx, stripeRefundID string) (domain.CreditNote, bool, error) {
 	var cn domain.CreditNote
-	var metaJSON []byte
 	err := tx.QueryRowContext(ctx, `SELECT `+cnReadCols+`
 		FROM credit_notes WHERE stripe_refund_id = $1 ORDER BY created_at, id LIMIT 1`, stripeRefundID,
-	).Scan(s.cnScanDest(&cn, &metaJSON)...)
+	).Scan(s.cnScanDest(&cn)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.CreditNote{}, false, nil
 	}
 	if err != nil {
 		return domain.CreditNote{}, false, fmt.Errorf("find the credit note holding refund %s: %w", stripeRefundID, err)
 	}
-	_ = json.Unmarshal(metaJSON, &cn.Metadata)
 	return cn, true, nil
 }
 

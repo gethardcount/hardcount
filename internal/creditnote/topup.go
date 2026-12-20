@@ -5,11 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"maps"
 	"strings"
 	"time"
 
-	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
@@ -356,24 +354,9 @@ func (s *Service) TakeBackForLostDisputeTx(ctx context.Context, tx *sql.Tx, tena
 		return "", fmt.Errorf("record lost dispute %s as a credit note: %w", d.StripeDisputeID, err)
 	}
 	facts := map[string]any{"origin": "dispute_lost", "stripe_dispute_id": d.StripeDisputeID}
-	if s.audit != nil {
-		// The create row states what the issued row states.
-		md := map[string]any{
-			"credit_note_number":       cn.CreditNoteNumber,
-			"invoice_id":               cn.InvoiceID,
-			"customer_id":              cn.CustomerID,
-			"total_cents":              cn.TotalCents,
-			"out_of_band_amount_cents": cn.OutOfBandAmountCents,
-			"credit_taken_back_cents":  cn.CommitRetiredCents,
-			"reason":                   cn.Reason,
-			"currency":                 cn.Currency,
-		}
-		maps.Copy(md, facts)
-		if err := s.audit.LogInTx(ctx, tx, audit.Entry{
-			Action: domain.AuditActionCreate, ResourceType: "credit_note", ResourceID: cn.ID, ResourceLabel: cn.CreditNoteNumber, Metadata: md,
-		}); err != nil {
-			return "", fmt.Errorf("audit emission: %w", err)
-		}
+	// The create row states what the issued row states.
+	if err := s.auditNoteTx(ctx, tx, domain.AuditActionCreate, cn, issuedMetadata(cn, facts)); err != nil {
+		return "", fmt.Errorf("audit emission: %w", err)
 	}
 	if err := s.auditIssuedTx(ctx, tx, cn, facts); err != nil {
 		return "", err

@@ -113,10 +113,9 @@ type StripeRefunder struct {
 	clients *StripeClients
 }
 
+// NewStripeRefunder never returns nil. With nil clients, every call finds no
+// Stripe keys, as for an account that has none.
 func NewStripeRefunder(clients *StripeClients) *StripeRefunder {
-	if !clients.Has() {
-		return nil
-	}
 	return &StripeRefunder{clients: clients}
 }
 
@@ -124,9 +123,6 @@ func NewStripeRefunder(clients *StripeClients) *StripeRefunder {
 // Stripe keys for ctx's mode, so a caller can refuse before it changes
 // anything. An error reading the keys is returned as itself.
 func (r *StripeRefunder) StripeConnected(ctx context.Context) error {
-	if r == nil {
-		return errs.StripeNotConnected()
-	}
 	sc, err := r.clients.ResolveCtx(ctx)
 	if err != nil {
 		return fmt.Errorf("read Stripe credentials: %w", err)
