@@ -66,8 +66,9 @@ type InvoiceReader interface {
 	// linked create checks its lines with it, so that transaction needs no
 	// second connection while it holds its locks (ADR-139).
 	ListLineItemsTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string) ([]domain.InvoiceLineItem, error)
-	// LockForCreditNoteTx locks the invoice row on a note's issuing tx and
-	// returns it as it is under the lock; the issue decides from that row.
+	// LockForCreditNoteTx locks the invoice row on the caller's tx and
+	// returns it as it is under the lock. RecordStripeRefund, the linked
+	// create and AttachStripeRefund take it as their first lock.
 	LockForCreditNoteTx(ctx context.Context, tx *sql.Tx, tenantID, id string) (domain.Invoice, error)
 	// DisputesTx returns every dispute recorded on the invoice's payment
 	// paymentIntentID, on the caller's tx, with no lock.
@@ -441,7 +442,7 @@ func (s *Service) createLinkedTx(ctx context.Context, tx *sql.Tx, tenantID strin
 			return domain.CreditNote{}, err
 		}
 		if err := fitsCreditable(inv, subtotal, existingTotal); err != nil {
-			return domain.CreditNote{}, err
+			return domain.CreditNote{}, withFailedCardRefundWay(err, existingCNs)
 		}
 		// The refund is counted once, as this note's card refund.
 		card, err := s.cardRoomTx(ctx, lockTx, inv, input.linked.facts.ID)
@@ -478,9 +479,9 @@ func (s *Service) createLinkedTx(ctx context.Context, tx *sql.Tx, tenantID strin
 		// note an earlier check refuses keeps that answer.
 		if subtotal > room {
 			money := func(cents int64) string { return moneyText(cents, inv.Currency) }
-			return domain.CreditNote{}, errs.Invalid("lines", fmt.Sprintf(
+			return domain.CreditNote{}, withFailedCardRefundWay(errs.Invalid("lines", fmt.Sprintf(
 				"credit note amount (%s) exceeds remaining creditable amount (%s) — %s invoiced, %s already credited by credit notes, %s by refunds made in Stripe that no credit note holds",
-				money(subtotal), money(max(room, 0)), money(inv.TotalAmountCents), money(existingTotal), money(card.StripeCents)))
+				money(subtotal), money(max(room, 0)), money(inv.TotalAmountCents), money(existingTotal), money(card.StripeCents))), existingCNs)
 		}
 		// The number row comes last before the insert, after the customer's
 		// credit lock a top-up's note takes (topup.go).
@@ -573,6 +574,28 @@ func noteLines(input CreateInput, listLines func() ([]domain.InvoiceLineItem, er
 		})
 	}
 	return rows, subtotal, nil
+}
+
+// withFailedCardRefundWay adds the ways that can succeed to a linked note's
+// refusal for size, when a note on the invoice has a card refund that failed.
+// That note still counts in what the invoice has left to credit. When Stripe
+// refused its card refund because a refund made in Stripe had already taken
+// the room, that refund can never be recorded beside it.
+func withFailedCardRefundWay(err error, notes []domain.CreditNote) error {
+	numbers, _ := failedCardRefunds(notes)
+	var refused *errs.DomainError
+	if len(numbers) == 0 || !errors.As(err, &refused) {
+		return err
+	}
+	counts, which := "Credit note "+numbers[0]+" counts here although its card refund failed.", "it"
+	if len(numbers) > 1 {
+		counts, which = "Credit notes "+strings.Join(numbers, ", ")+" count here although their card refunds failed.", "one of them"
+	}
+	out := *refused
+	out.Message = refused.Message + ". " + counts +
+		" If this refund replaces all of " + which + ", attach it to that credit note instead." +
+		" If it replaces part of " + which + ", dismiss this refund, pay the customer the rest outside Stripe, then mark that credit note's refund as returned another way."
+	return &out
 }
 
 // fitsCreditable refuses a note larger than what the invoice's notes leave

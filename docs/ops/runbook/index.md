@@ -36,7 +36,7 @@ Stripe troubleshooting is out of scope.
 | **Collect payment**, void or offline payment refused with "A charge on this invoice is being confirmed with Stripe" | [A charge's result is unclear: a charge hold](unclear-charge.md#a-charge-hold) |
 | An invoice says "after a lost dispute", a `payment.dispute_opened` or `payment.dispute_closed` webhook, or Stripe emails about a dispute | [Card disputes](card-disputes.md) |
 | `hardcount_creditnote_pending_tax_reversals` above zero for a day, or "The last try failed" under a credit note | [A credit note's tax reversal keeps failing](credit-note-tax-reversal-failing.md) |
-| An invoice says "A refund of … was made in Stripe and not recorded here", a `payment.refunded_in_stripe` webhook, or a refund made in the Stripe dashboard | [A refund made in Stripe](refund-made-in-stripe.md) |
+| An invoice says "A refund of … was made in Stripe and not recorded here" or "… refunds made in Stripe are not recorded here", a `payment.refunded_in_stripe` webhook, or a refund made in the Stripe dashboard | [A refund made in Stripe](refund-made-in-stripe.md) |
 | `hardcount_audit_write_errors_total` rising | [Audit log gaps](audit-log-gaps.md#audit-write-errors) |
 | `hardcount_audit_uncovered_mutation_total` rising | [Audit log gaps](audit-log-gaps.md#a-change-with-no-audit-row) |
 | `hardcount_billing_failing_subscriptions` above zero, or a subscription is not being invoiced | [Subscriptions whose billing is failing](billing-failing.md) |

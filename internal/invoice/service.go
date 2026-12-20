@@ -542,7 +542,7 @@ func (s *Service) ListDisputes(ctx context.Context, tenantID, invoiceID string) 
 // wired by the composition root.
 type StripeRefunds interface {
 	ListStripeRefunds(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceStripeRefund, error)
-	StripeRefundsNeedingReview(ctx context.Context, tenantID string, invoiceIDs []string) (map[string]domain.InvoiceStripeRefund, error)
+	StripeRefundsNeedingReview(ctx context.Context, tenantID string, invoiceIDs []string) (map[string]domain.FlaggedStripeRefunds, error)
 	DismissStripeRefund(ctx context.Context, tenantID, invoiceID, stripeRefundID, note string) (domain.InvoiceStripeRefund, error)
 }
 
@@ -1047,14 +1047,14 @@ func (s *Service) attachAttention(ctx context.Context, inv domain.Invoice) domai
 // size. The per-row guards below decide WHICH ids join each batch, so a row
 // pays for a read exactly when it did before.
 type attentionFacts struct {
-	stripeKey    domain.StripeKeyState                 // "" when the read failed
-	paymentReady map[string]bool                       // customer id → ready payment method
-	hasEmail     map[string]bool                       // customer id → email on file
-	pageLive     map[string]bool                       // invoice id → hosted payment page live
-	chargeHeld   map[string]bool                       // invoice id → a live charge hold
-	refusedCard  map[string]string                     // invoice id → decline code that makes Retry the wrong offer for the default card
-	dispute      map[string]domain.InvoiceDispute      // invoice id → newest lost dispute, else newest open chargeback
-	refundReview map[string]domain.InvoiceStripeRefund // invoice id → the refund made in Stripe its notice shows (StripeRefundsNeedingReview)
+	stripeKey    domain.StripeKeyState                  // "" when the read failed
+	paymentReady map[string]bool                        // customer id → ready payment method
+	hasEmail     map[string]bool                        // customer id → email on file
+	pageLive     map[string]bool                        // invoice id → hosted payment page live
+	chargeHeld   map[string]bool                        // invoice id → a live charge hold
+	refusedCard  map[string]string                      // invoice id → decline code that makes Retry the wrong offer for the default card
+	dispute      map[string]domain.InvoiceDispute       // invoice id → newest lost dispute, else newest open chargeback
+	refundReview map[string]domain.FlaggedStripeRefunds // invoice id → the refund made in Stripe its notice shows, and how many are flagged (StripeRefundsNeedingReview)
 }
 
 // attachAttentionAll decorates every invoice with its Attention, reading the
@@ -1335,7 +1335,7 @@ func (s *Service) decorateInvoice(ctx context.Context, inv domain.Invoice, f att
 		}
 	}
 	if r, ok := f.refundReview[inv.ID]; ok {
-		atc.StripeRefundReview = &r
+		atc.StripeRefundReview, atc.StripeRefundsFlagged = &r.Shown, r.Count
 	}
 	s.readTopupDisputeFigures(ctx, inv, &atc)
 	atc.Location = s.invoiceDisplayLocCached(ctx, inv, tenantLoc)

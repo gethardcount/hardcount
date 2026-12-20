@@ -104,10 +104,11 @@ export function recordConsequences(billingReason: string | undefined): string[] 
   return lines
 }
 
-// dismissConsequences is what the Dismiss dialog adds on a top-up: no note
-// takes back the credit the refund paid for.
+// dismissConsequences is what the Dismiss dialog adds on a top-up: dismissing
+// writes no note, so Hardcount takes back none of the top-up's credit. Some of
+// it may be spent already, so the line does not say the customer keeps it.
 export function dismissConsequences(billingReason: string | undefined): string[] {
-  return billingReason === 'topup' ? ['The customer keeps the credit this refund paid for.'] : []
+  return billingReason === 'topup' ? ['Hardcount does not take back the credit this refund paid for.'] : []
 }
 
 // The reason a recorded note carries, as the webhook path writes it

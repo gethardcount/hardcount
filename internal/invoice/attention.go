@@ -155,6 +155,9 @@ type attentionContext struct {
 	// leaves it nil: the notice is display-only, and the refund stays on the
 	// invoice's timeline and in GET /v1/invoices/{id}/stripe-refunds.
 	StripeRefundReview *domain.InvoiceStripeRefund
+	// StripeRefundsFlagged is how many refunds made in Stripe on the invoice
+	// are flagged, StripeRefundReview included: the notice counts them.
+	StripeRefundsFlagged int
 }
 
 // processingStaleAfter is how long a payment may sit `processing` before the
@@ -220,7 +223,7 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 			att = withLostDispute(att, *atc.LostDispute)
 		}
 		if atc.StripeRefundReview != nil {
-			att = withRefundedInStripe(att, inv, *atc.StripeRefundReview)
+			att = withRefundedInStripe(att, inv, *atc.StripeRefundReview, atc.StripeRefundsFlagged)
 		}
 		return att
 	}
@@ -236,13 +239,13 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 	case lost != nil && lost.Severity == domain.AttentionSeverityCritical:
 		return lost
 	case refund != nil && inv.IsPaidTopup():
-		return classifyRefundedInStripe(inv, *refund)
+		return classifyRefundedInStripe(inv, *refund, atc.StripeRefundsFlagged)
 	case lost != nil:
 		return lost
 	case open != nil && open.OnTopupPayment(inv) && !open.Status.Inquiry() && !open.Status.Closed():
 		return classifyOpenChargeback(inv, *open, atc)
 	case refund != nil:
-		return classifyRefundedInStripe(inv, *refund)
+		return classifyRefundedInStripe(inv, *refund, atc.StripeRefundsFlagged)
 	case atc.WonAfterLoss != nil:
 		return classifyDisputeWonAfterLoss(inv, *atc.WonAfterLoss)
 	}
@@ -1171,8 +1174,9 @@ func classifyOpenChargeback(inv domain.Invoice, d domain.InvoiceDispute, atc att
 // credit note linked to the refund (POST /v1/credit-notes with
 // stripe_refund_id), and dismissing it is POST
 // /v1/invoices/{id}/stripe-refunds/{stripe_refund_id}/dismiss; Detail names
-// both.
-func classifyRefundedInStripe(inv domain.Invoice, r domain.InvoiceStripeRefund) *domain.Attention {
+// both. With several flagged (flagged above 1), the message counts them and
+// gives r's reason as the reason of the one it names.
+func classifyRefundedInStripe(inv domain.Invoice, r domain.InvoiceStripeRefund, flagged int) *domain.Attention {
 	since := r.RefundCreatedAt
 	amount := domain.FormatMoneyMinor(r.AmountCents, r.Currency)
 	why := ""
@@ -1192,13 +1196,16 @@ func classifyRefundedInStripe(inv domain.Invoice, r domain.InvoiceStripeRefund) 
 		record = "If no credit note records it yet, record it with a credit note linked to the refund; otherwise dismiss it."
 	case domain.StripeRefundReviewCreditNoteRefundFailed:
 		why = "a credit note on this invoice has a card refund that failed, which this refund may replace"
-		record = "If it replaces that refund, attach it to that credit note; otherwise record it with a credit note linked to the refund, or dismiss it. Retry refund on that credit note is refused until then."
+		// The notice sends a refund that replaces part of the failed one to
+		// dismiss, not record: with its own note, Retry refund or "returned
+		// another way" on the failed note would pay that part twice.
+		record = "If it replaces all of that refund, attach it to that credit note. If it replaces part of it, dismiss it, pay the customer the rest outside Stripe, then mark that credit note's refund as returned another way. If it is a separate refund, record it with a credit note linked to the refund. Until one of these is done, Retry refund on that credit note is refused."
 	case domain.StripeRefundReviewExceedsCardRefundable:
 		why = "it is more than the card payment had left to refund after the invoice's credit notes and the refunds made in Stripe that no credit note holds"
 		record = "Check the payment in Stripe and record the difference in your own books, then dismiss it here."
 	case domain.StripeRefundReviewExceedsCreditable:
-		why = "the customer got back more than the invoice had left to credit, after a credit note that already gave part of it back another way"
-		record = "Check what that credit note gave back. If it was not meant as well, take it back from the customer; then dismiss the refund here."
+		why = "it is more than the invoice had left to credit after its credit notes and the other refunds made in Stripe that no credit note holds"
+		record = "Check what those gave back. If this refund was not meant as well, take it back from the customer; then dismiss it here."
 	default:
 		why = "Hardcount could not match it to the invoice"
 	}
@@ -1229,11 +1236,15 @@ func classifyRefundedInStripe(inv domain.Invoice, r domain.InvoiceStripeRefund) 
 	if inv.IsPaidTopup() {
 		severity = domain.AttentionSeverityCritical
 	}
+	opening := "A refund of " + amount + " was made in Stripe and not recorded here: "
+	if flagged > 1 {
+		opening = fmt.Sprintf("%d refunds made in Stripe are not recorded here. The one of %s was flagged because ", flagged, amount)
+	}
 	return &domain.Attention{
 		Severity: severity,
 		Reason:   domain.AttentionReasonRefundedInStripe,
 		Code:     "payment.refunded_in_stripe." + string(r.ReviewReason),
-		Message:  "A refund of " + amount + " was made in Stripe and not recorded here: " + why + ". " + record,
+		Message:  opening + why + ". " + record,
 		Detail:   detail,
 		Actions:  actions,
 		DocURL:   docURL("refunded-in-stripe"),
@@ -1247,11 +1258,11 @@ func classifyRefundedInStripe(inv domain.Invoice, r domain.InvoiceStripeRefund) 
 // of an amount-mismatch charge). The anomaly keeps its reason, code and
 // "Open in Stripe" button; the message names the refund first, and Detail
 // carries both, the refund's first.
-func withRefundedInStripe(att *domain.Attention, inv domain.Invoice, r domain.InvoiceStripeRefund) *domain.Attention {
+func withRefundedInStripe(att *domain.Attention, inv domain.Invoice, r domain.InvoiceStripeRefund, flagged int) *domain.Attention {
 	if att == nil {
 		return nil
 	}
-	refund := classifyRefundedInStripe(inv, r)
+	refund := classifyRefundedInStripe(inv, r, flagged)
 	att.Message = refund.Message + " Hardcount also flagged a payment on this invoice: check both in Stripe."
 	att.Detail = joinDetail(refund.Detail, "Hardcount also flagged a payment on this invoice. "+att.Detail)
 	return att

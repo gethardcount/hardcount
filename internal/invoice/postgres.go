@@ -1458,13 +1458,14 @@ func (s *PostgresStore) SetPaymentCard(ctx context.Context, tenantID, id, brand,
 	return tx.Commit()
 }
 
-// LockForCreditNoteTx locks the invoice row on the caller's coordinator tx and
-// returns it as it is under the lock. A credit note's issue (commit relief, or
-// a note that records a refund made in Stripe) takes it before anything else
-// and decides from this row, because the payment state can move between its
-// earlier read and its transaction (a settle, a void). FOR NO KEY UPDATE
-// serializes with those writers without blocking the foreign-key checks of
-// rows that reference the invoice.
+// LockForCreditNoteTx locks the invoice row on the caller's tx and returns it
+// as it is under the lock. The three writers of a refund made in Stripe take
+// it as their first lock: creditnote's RecordStripeRefund, the linked create
+// (createAndIssueLinked) and AttachStripeRefund. The first two decide from
+// this row, because the payment state can move between an earlier read and
+// their transaction (a settle, a void). FOR NO KEY UPDATE serializes with
+// those writers without blocking the foreign-key checks of rows that
+// reference the invoice.
 func (s *PostgresStore) LockForCreditNoteTx(ctx context.Context, tx *sql.Tx, tenantID, id string) (domain.Invoice, error) {
 	var inv domain.Invoice
 	err := tx.QueryRowContext(ctx,
@@ -3716,7 +3717,7 @@ func buildInvWhere(f ListFilter) (string, []any) {
 		idx++
 	case AttentionOutsideReturnUnrecorded:
 		// A refund made in Stripe counts while it is flagged, whatever the
-		// reason: no note took back the credit it paid for. A lost dispute
+		// reason: no note records it. A lost dispute
 		// counts while record-loss can still write its note: the invoice's
 		// documents leave room. This is creditnote's documentsRoom written out
 		// in SQL (the invoice's total, less the notes not voided, less the
