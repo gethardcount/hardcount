@@ -323,7 +323,7 @@ func (m *memStore) ApplyRefundWebhookStatusAudited(ctx context.Context, tenantID
 			break
 		}
 	}
-	if err := m.ApplyRefundWebhookStatus(ctx, tenantID, stripeRefundID, status); err != nil {
+	if err := m.applyRefundWebhookStatus(tenantID, stripeRefundID, status); err != nil {
 		return err
 	}
 	if emit != nil && found {
@@ -340,12 +340,12 @@ func (m *memStore) ApplyRefundWebhookStatusAudited(ctx context.Context, tenantID
 	return nil
 }
 
-func (m *memStore) ApplyRefundWebhookStatus(_ context.Context, tenantID, stripeRefundID string, status domain.RefundStatus) error {
+func (m *memStore) applyRefundWebhookStatus(tenantID, stripeRefundID string, status domain.RefundStatus) error {
 	for id, cn := range m.notes {
 		if cn.TenantID != tenantID || cn.StripeRefundID != stripeRefundID {
 			continue
 		}
-		// failed-absorbing precedence (mirrors the ApplyRefundWebhookStatus SQL):
+		// failed-absorbing precedence (mirrors the ApplyRefundWebhookStatusTx SQL):
 		// failed never changes; succeeded yields only to failed; pending yields to any terminal.
 		// unknown is never moved by a webhook: its stored id is a dead refund.
 		if cn.RefundStatus == domain.RefundFailed || cn.RefundStatus == domain.RefundUnknown {

@@ -83,15 +83,13 @@ type Store interface {
 	//   - whether the row changed.
 	// The caller decides what to audit (ADR-090).
 	UpdateRefundStatusAudited(ctx context.Context, tenantID, id string, w RefundStatusWrite, emit func(tx *sql.Tx, updated domain.CreditNote, prior domain.RefundStatus, changed bool) error) error
-	// ApplyRefundWebhookStatus monotonically applies an async refund-webhook
-	// status to the credit note carrying stripeRefundID: terminal
-	// (succeeded/failed) always wins; a stale out-of-order 'pending' never
-	// clobbers a terminal state. Returns ErrNotFound when no credit note carries
-	// that refund id (foreign/dashboard refund, or the row hasn't committed yet).
-	ApplyRefundWebhookStatus(ctx context.Context, tenantID, stripeRefundID string, status domain.RefundStatus) error
-	// ApplyRefundWebhookStatusAudited runs the caller-supplied audit
-	// emission on the same tx, ONLY when the monotonic guard actually
-	// flipped a row (ADR-090) — stale redeliveries record nothing.
+	// ApplyRefundWebhookStatusAudited applies a refund webhook's status to the
+	// credit note holding stripeRefundID, as the event row of
+	// domain.RefundMove allows. It runs the caller-supplied audit emission on
+	// the same tx, ONLY when the monotonic guard actually flipped a row
+	// (ADR-090) — stale redeliveries record nothing. Returns ErrNotFound when
+	// no credit note holds that refund id (a refund made outside Hardcount, or
+	// a note not committed yet).
 	ApplyRefundWebhookStatusAudited(ctx context.Context, tenantID, stripeRefundID string, status domain.RefundStatus, emit func(tx *sql.Tx, cn domain.CreditNote) error) error
 	// SetTaxTransaction persists the reversal transaction id returned by
 	// the tax provider once the note is issued.

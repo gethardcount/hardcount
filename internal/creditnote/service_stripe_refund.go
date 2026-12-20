@@ -99,7 +99,7 @@ var errRefundInvoiceNotPaidYet = errors.New("refund of a payment on an invoice n
 //     snapshot does not decide it. firstSeenInFlight: the refund is new and
 //     still in flight. decideAndRecord: the refund is new and settled, or
 //     its awaiting row gets a newer snapshot saying it succeeded, failed or
-//     was canceled (decideNow); the 24-hour rule is measured from
+//     was canceled (settlesAwaiting); the 24-hour rule is measured from
 //     Hardcount's first sighting;
 //   - the transaction commits. A note decideAndRecord issued then gets its
 //     legs after the commit (runPostIssueExternalLegs): the refund leg skips,
@@ -162,20 +162,25 @@ func (s *Service) RecordStripeRefund(ctx context.Context, tenantID string, snap 
 	if err != nil {
 		return domain.StripeRefundRecordResult{}, err
 	}
-	decideNow := !noteHolds && rowFound && row.Outcome == domain.StripeRefundAwaiting &&
+	// Four cases, tried in this order: a newer snapshot settles the refund's
+	// awaiting row; a note or a row already knows the refund; the refund is
+	// new and in flight; it is new and settled.
+	settlesAwaiting := !noteHolds && rowFound && row.Outcome == domain.StripeRefundAwaiting &&
 		!snap.Status.InFlight() && row.SupersededBy(snap)
+	known := noteHolds || rowFound
+	inFlight := snap.Status.InFlight()
 
 	var res domain.StripeRefundRecordResult
 	var issued domain.CreditNote
 	switch {
-	case (noteHolds || rowFound) && !decideNow:
-		res, err = s.alreadyRecorded(ctx, tx, snap, row, rowFound, held, noteHolds)
-	case !decideNow && snap.Status.InFlight():
-		res, err = s.firstSeenInFlight(ctx, tx, tenantID, stripeRefundRow(invoiceID, snap, snap.EventAt))
-	case decideNow:
+	case settlesAwaiting:
 		// The 24-hour rule is measured from the awaiting row's first event.
 		res, issued, err = s.decideAndRecord(ctx, tx, tenantID, inv, snap, stripeRefundRow(invoiceID, snap, row.FirstEventAt), &row, unbilled, unbilledErr)
-	default:
+	case known:
+		res, err = s.alreadyRecorded(ctx, tx, snap, row, rowFound, held, noteHolds)
+	case inFlight:
+		res, err = s.firstSeenInFlight(ctx, tx, tenantID, stripeRefundRow(invoiceID, snap, snap.EventAt))
+	default: // new and settled
 		res, issued, err = s.decideAndRecord(ctx, tx, tenantID, inv, snap, stripeRefundRow(invoiceID, snap, snap.EventAt), nil, unbilled, unbilledErr)
 	}
 	if err != nil {

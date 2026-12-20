@@ -57,7 +57,7 @@ func TestRefundMove_TheStoreFollowsTheTable(t *testing.T) {
 		{"issue", domain.MoveByIssue, statuses, storeWrite(domain.MoveByIssue)},
 		{"retry", domain.MoveByRetry, statuses, storeWrite(domain.MoveByRetry)},
 		{"event", domain.MoveByEvent, statuses, func(cn domain.CreditNote, to domain.RefundStatus) error {
-			return store.ApplyRefundWebhookStatus(ctx, tenantID, cn.StripeRefundID, to)
+			return store.ApplyRefundWebhookStatusAudited(ctx, tenantID, cn.StripeRefundID, to, nil)
 		}},
 		{"mark", domain.MoveByMark, []domain.RefundStatus{domain.RefundNone}, func(cn domain.CreditNote, _ domain.RefundStatus) error {
 			return inTx(func(tx *sql.Tx) error {
