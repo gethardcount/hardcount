@@ -93,7 +93,7 @@ type Stripe struct {
 	pmAttacher         PaymentMethodAttacher
 	customerResolver   CustomerByStripeIDResolver // optional; resolves SetupIntent.customer → hardcount id
 	refundUpdater      RefundStatusUpdater        // required; applies async refund-webhook status to a CN (MustHandleRefunds)
-	disputes           DisputeRecorder            // optional; records charge.dispute.* against the invoice (#979)
+	disputes           DisputeRecorder            // required; records charge.dispute.* against the invoice (#979, MustHandleDisputes)
 	externalRefunds    ExternalRefundRecorder     // required; records refunds made in Stripe outside Hardcount (ADR-134, MustHandleRefunds)
 	clock              clock.Clock                // the server's clock: an event's instant, and a result's time (clock.AtArrival)
 	anomalies          PaymentAnomalyRecorder     // required; writes the anomaly marker (ADR-068) and queues its webhook event (MustHaveAnomalyRecorder)
@@ -456,10 +456,21 @@ type DisputeRecorder interface {
 	RecordStripeDispute(ctx context.Context, tenantID string, snap domain.DisputeSnapshot) (domain.DisputeRecordResult, error)
 }
 
-// SetDisputeRecorder wires the charge.dispute.* handler's store. Optional:
-// nil logs and acknowledges dispute events (test default).
+// SetDisputeRecorder wires the charge.dispute.* handler's store. Required:
+// MustHandleDisputes refuses to boot without it.
 func (s *Stripe) SetDisputeRecorder(r DisputeRecorder) {
 	s.disputes = r
+}
+
+// MustHandleDisputes panics unless SetDisputeRecorder was called. Without it
+// every dispute webhook fails its delivery (handleDispute), so a dropped
+// wiring line would boot and leave disputes and lost disputes unrecorded
+// until someone read Stripe's webhook page. The composition root calls it
+// after the wiring, as it does MustHandleRefunds.
+func (s *Stripe) MustHandleDisputes() {
+	if s.disputes == nil {
+		panic("payment.Stripe: dispute webhooks are not wired (SetDisputeRecorder), so no dispute would be recorded against its invoice")
+	}
 }
 
 // ExternalRefundRecorder records a refund made in Stripe outside Hardcount
@@ -1750,9 +1761,9 @@ func (s *Stripe) handleRefundUpdated(ctx context.Context, tenantID string, event
 // Stripe cannot be asked, the delivery fails too. Logged at Warn either way.
 func (s *Stripe) unmatchedRefund(ctx context.Context, tenantID string, event domain.StripeWebhookEvent, refundID, pi, status string) error {
 	if s.client == nil {
-		slog.WarnContext(ctx, "refund webhook names a payment no Hardcount invoice holds, and Stripe cannot be asked whose it is — acknowledged",
+		slog.WarnContext(ctx, "refund webhook names a payment no Hardcount invoice holds, and Stripe cannot be asked whose it is — Stripe will send it again",
 			"stripe_event_id", event.StripeEventID, "stripe_refund_id", refundID, "stripe_payment_intent_id", pi, "status", status)
-		return nil
+		return fmt.Errorf("%s: refund %s: payment %s: no Stripe client to ask whose payment it is (retry)", event.EventType, refundID, pi)
 	}
 	got, err := s.client.GetPaymentIntent(ctx, pi)
 	if err != nil {
@@ -1831,10 +1842,12 @@ func (s *Stripe) recordExternalRefund(ctx context.Context, tenantID string, even
 //     read: an error, so the delivery fails and Stripe redelivers it, which
 //     shows on Stripe's webhook page, instead of the dispute being dropped;
 //   - a store error: an error, so Stripe redelivers.
+//
+// Without a dispute recorder the delivery fails, so Stripe sends it again;
+// boot refuses that wiring (MustHandleDisputes).
 func (s *Stripe) handleDispute(ctx context.Context, tenantID string, event domain.StripeWebhookEvent) error {
 	if s.disputes == nil {
-		slog.Debug("dispute webhook: no DisputeRecorder wired, skipping", "type", event.EventType)
-		return nil
+		return fmt.Errorf("%s: dispute webhooks are not wired (SetDisputeRecorder)", event.EventType)
 	}
 	raw, ok := event.Payload["raw"].(string)
 	if !ok {

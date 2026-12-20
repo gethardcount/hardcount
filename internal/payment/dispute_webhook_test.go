@@ -237,6 +237,31 @@ func TestHandleDispute_YoungDisputeOnAnUnknownPaymentIsRedelivered(t *testing.T)
 	}
 }
 
+// TestHandleDispute_NotWired: boot refuses an adapter with no dispute
+// recorder, and such an adapter fails the delivery and writes no dedup row,
+// so Stripe sends the dispute again.
+func TestHandleDispute_NotWired(t *testing.T) {
+	webhooks := newMockWebhookStore()
+	s := NewStripe(&mockStripeClient{}, newMockInvoiceUpdater(), webhooks, nil)
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("MustHandleDisputes passed with no recorder; want a panic")
+			}
+		}()
+		s.MustHandleDisputes()
+	}()
+	err := s.HandleWebhook(context.Background(), "t1", domain.StripeWebhookEvent{
+		StripeEventID: "evt_dsp_unwired", EventType: "charge.dispute.created", OccurredAt: time.Now().UTC(),
+		Payload: map[string]any{"raw": disputeRaw(t, disputeObject("needs_response", "pi_x"))},
+	})
+	if err == nil || errors.Is(err, errs.ErrNotFound) || webhooks.ingestCalls != 0 {
+		t.Errorf("err = %v, dedup rows %d; want a retry error (not ErrNotFound) and none", err, webhooks.ingestCalls)
+	}
+	s.SetDisputeRecorder(&fakeDisputeRecorder{})
+	s.MustHandleDisputes()
+}
+
 // TestHandleDispute_RedeliveryAfterIngestSkips: once the dedup row is
 // written, the same event id does not reach the store again.
 func TestHandleDispute_RedeliveryAfterIngestSkips(t *testing.T) {

@@ -405,6 +405,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	webhook.MustWiredOutbox(invoiceStore, creditStore, subStore, paymentMethodsStore, creditNoteSvc, creditWarner, unpricedReporter)
 	stripeAdapter.MustHaveAnomalyRecorder()
 	stripeAdapter.MustHandleRefunds()
+	stripeAdapter.MustHandleDisputes()
 	// Money returned outside Hardcount on a top-up is a credit note that
 	// takes its credit back; the dispute notices on a top-up read its figures.
 	invoiceStore.MustHaveDisputeLossRecorder()
