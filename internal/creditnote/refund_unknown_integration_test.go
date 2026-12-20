@@ -211,9 +211,9 @@ func TestRefundUnknown_RealStore(t *testing.T) {
 		// The issue-time request got no clear answer.
 		write(creditnote.RefundStatusWrite{Status: refundStatusUnknown, UnknownKey: key})
 		// The winning retry records the refund its resend got back.
-		write(creditnote.RefundStatusWrite{Status: domain.RefundSucceeded, StripeRefundID: "re_unk_race", ProviderRead: true})
+		write(creditnote.RefundStatusWrite{Status: domain.RefundSucceeded, StripeRefundID: "re_unk_race", By: domain.MoveByRetry})
 		// The losing retry's 409 lands last, written against the row it read.
-		write(creditnote.RefundStatusWrite{Status: refundStatusUnknown, UnknownKey: key, ProviderRead: true})
+		write(creditnote.RefundStatusWrite{Status: refundStatusUnknown, UnknownKey: key, By: domain.MoveByRetry})
 
 		got, err := store.Get(ctx, tenantID, cn.ID)
 		if err != nil {

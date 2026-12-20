@@ -915,6 +915,8 @@ func (s *Service) AttachStripeRefund(ctx context.Context, tenantID, creditNoteID
 	if err != nil {
 		return domain.CreditNote{}, err
 	}
+	// The attach row of domain.RefundMove, with the operator's words, before
+	// the store's guarded write.
 	if cn.Status != domain.CreditNoteIssued || cn.RefundStatus != domain.RefundFailed || cn.RefundAmountCents <= 0 {
 		return domain.CreditNote{}, errs.InvalidState("a refund made in Stripe can be attached only to an issued credit note whose card refund failed")
 	}

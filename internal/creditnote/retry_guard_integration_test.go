@@ -94,7 +94,7 @@ func TestUpdateRefundStatusAudited_AttemptScopedWrites(t *testing.T) {
 		calls, changed := 0, false
 		if err := store.UpdateRefundStatusAudited(ctx, tenantID, cn.ID, creditnote.RefundStatusWrite{
 			Status: domain.RefundSucceeded, StripeRefundID: "re_guard_2",
-			ExpectedPriorRefundID: "re_guard_2", ProviderRead: true,
+			ExpectedPriorRefundID: "re_guard_2", By: domain.MoveByRetry,
 		}, countingEmit(&calls, &changed)); err != nil {
 			t.Fatalf("UpdateRefundStatusAudited: %v", err)
 		}
@@ -161,7 +161,7 @@ func TestUpdateRefundStatusAudited_AttemptScopedWrites(t *testing.T) {
 		write := func(status domain.RefundStatus, seq int64, answer bool) {
 			t.Helper()
 			if err := store.UpdateRefundStatusAudited(ctx, tenantID, cn.ID, creditnote.RefundStatusWrite{
-				Status: status, ExpectedPriorRefundID: "re_seq_1", ExpectedSeq: seq, Answer: answer, ProviderRead: true,
+				Status: status, ExpectedPriorRefundID: "re_seq_1", ExpectedSeq: seq, Answer: answer, By: domain.MoveByRetry,
 			}, nil); err != nil {
 				t.Fatalf("UpdateRefundStatusAudited: %v", err)
 			}
@@ -221,7 +221,7 @@ func TestUpdateRefundStatusAudited_AttemptScopedWrites(t *testing.T) {
 		// A write that read another status is refused, though its refund id
 		// and counter match.
 		if err := store.UpdateRefundStatusAudited(ctx, tenantID, cn.ID, creditnote.RefundStatusWrite{
-			Status: domain.RefundPending, ExpectedPriorRefundID: "re_seq_1", ExpectedSeq: 4, ExpectedStatus: domain.RefundFailed, ProviderRead: true,
+			Status: domain.RefundPending, ExpectedPriorRefundID: "re_seq_1", ExpectedSeq: 4, ExpectedStatus: domain.RefundFailed, By: domain.MoveByRetry,
 		}, nil); err != nil {
 			t.Fatalf("UpdateRefundStatusAudited: %v", err)
 		}
@@ -232,7 +232,7 @@ func TestUpdateRefundStatusAudited_AttemptScopedWrites(t *testing.T) {
 		// A skipped answer that carries a refund the note does not hold is
 		// never silent: the write returns an error naming it.
 		err = store.UpdateRefundStatusAudited(ctx, tenantID, cn.ID, creditnote.RefundStatusWrite{
-			Status: domain.RefundSucceeded, StripeRefundID: "re_seq_new", ExpectedPriorRefundID: "re_seq_1", ExpectedSeq: 3, Answer: true, ProviderRead: true,
+			Status: domain.RefundSucceeded, StripeRefundID: "re_seq_new", ExpectedPriorRefundID: "re_seq_1", ExpectedSeq: 3, Answer: true, By: domain.MoveByRetry,
 		}, nil)
 		var notRecorded *creditnote.RefundNotRecordedError
 		if !errors.As(err, &notRecorded) || notRecorded.RefundID != "re_seq_new" || !errors.Is(err, errs.ErrInvalidState) {
@@ -250,7 +250,7 @@ func TestUpdateRefundStatusAudited_AttemptScopedWrites(t *testing.T) {
 		calls, changed := 0, true
 		if err := store.UpdateRefundStatusAudited(ctx, tenantID, cn.ID, creditnote.RefundStatusWrite{
 			Status: domain.RefundPending, StripeRefundID: "re_guard_5",
-			ExpectedPriorRefundID: "re_guard_5", ProviderRead: true,
+			ExpectedPriorRefundID: "re_guard_5", By: domain.MoveByRetry,
 		}, countingEmit(&calls, &changed)); err != nil {
 			t.Fatalf("UpdateRefundStatusAudited: %v", err)
 		}

@@ -33,6 +33,69 @@ const (
 	RefundUnknown RefundStatus = "unknown"
 )
 
+// RefundMover is who moves a credit note's refund_status.
+type RefundMover int
+
+const (
+	MoveByIssue  RefundMover = iota // the issue leg, recording Stripe's answer to the note's first request
+	MoveByRetry                     // Retry refund, recording what it read, adopted, or was answered
+	MoveByEvent                     // a refund event for the refund the note holds
+	MoveByClaim                     // Retry refund, just before it sends a new request
+	MoveByMark                      // the operator returned the money another way
+	MoveByAttach                    // the operator put a refund made in Stripe in place of the failed one
+)
+
+// RefundMove reports whether by may move refund_status from one value to
+// another. It is the one table of the status's moves; the store's guarded
+// writes take their conditions from it. A move to the same value is no move;
+// callers test that first.
+//
+//	issue   from none, pending or unknown: anything; succeeded only to failed
+//	        (a bank can reject a refund that succeeded); failed nowhere
+//	retry   anything: Stripe's own answer, never a stale redelivery
+//	event   none to pending; none or pending to succeeded; none, pending or
+//	        succeeded to failed. Events come in any order, so failed is
+//	        final, and unknown waits for Retry refund
+//	claim   failed or pending to unknown
+//	mark    failed to none
+//	attach  failed to succeeded, naming the new refund
+func RefundMove(from, to RefundStatus, by RefundMover) bool {
+	switch by {
+	case MoveByIssue:
+		return from != RefundFailed && (from != RefundSucceeded || to == RefundFailed)
+	case MoveByRetry:
+		return true
+	case MoveByEvent:
+		switch to {
+		case RefundPending:
+			return from == RefundNone
+		case RefundSucceeded:
+			return from == RefundNone || from == RefundPending
+		case RefundFailed:
+			return from == RefundNone || from == RefundPending || from == RefundSucceeded
+		}
+	case MoveByClaim:
+		return to == RefundUnknown && (from == RefundFailed || from == RefundPending)
+	case MoveByMark:
+		return from == RefundFailed && to == RefundNone
+	case MoveByAttach:
+		return from == RefundFailed && to == RefundSucceeded
+	}
+	return false
+}
+
+// RefundMovesInto lists, as text, the statuses by may move refund_status from
+// into to: a store write's condition, refund_status = ANY(...).
+func RefundMovesInto(to RefundStatus, by RefundMover) []string {
+	var from []string
+	for _, s := range []RefundStatus{RefundNone, RefundPending, RefundSucceeded, RefundFailed, RefundUnknown} {
+		if s != to && RefundMove(s, to, by) {
+			from = append(from, string(s))
+		}
+	}
+	return from
+}
+
 // CreditNote is a credit note on an invoice.
 type CreditNote struct {
 	ID                   string           `json:"id"`
