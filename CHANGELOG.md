@@ -21,6 +21,7 @@ original text.
 
 ### Removed
 
+- **`POST /v1/credit-notes` no longer takes `refund_type`, `credit_amount_cents` or `auto_issue`.** Each was already refused or had no effect. A request that sends one, even `credit_amount_cents: 0` or `auto_issue: true`, now gets the `422` for an unknown field: leave them out. Responses keep `credit_amount_cents`. ([#2185](https://github.com/gethardcount/hardcount/pull/2185))
 - **The error code `credit_block_changed`.** No request could get it: every writer of a customer's credit waits for the customer's credit lock, so the credit a void returns cannot change while it is returned. It leaves the errors page. ([#2155](https://github.com/gethardcount/hardcount/pull/2155))
 
 ### Fixed

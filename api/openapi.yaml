@@ -11900,18 +11900,9 @@ paths:
                 refund_amount_cents:
                   type: integer
                   description: The amount of the refund `stripe_refund_id` names, in the currency's minor unit (cents for USD). Not with commit_relief; put the relief's split inside commit_relief.
-                credit_amount_cents:
-                  type: integer
-                  description: 0 or left out. A credit note sends nothing to the credit balance; to give the customer credit, grant it (`POST /v1/credits/grant`).
                 out_of_band_amount_cents:
                   type: integer
                   description: With `stripe_refund_id`, the part of the total returned another way (outside Stripe), in the currency's minor unit (cents for USD). Not with commit_relief; put the relief's split inside commit_relief.
-                refund_type:
-                  type: string
-                  enum: [refund, credit]
-                  description: |
-                    Older single-channel form, refused now (`422`): send
-                    `refund_amount_cents` with `stripe_refund_id`.
                 stripe_refund_id:
                   type: string
                   description: |
@@ -11921,9 +11912,8 @@ paths:
                     reads the refund from Stripe and calls nothing else
                     there for it. The refund must be of the payment that paid
                     this invoice, not made by Hardcount, and succeeded;
-                    `refund_amount_cents` must be its amount and
-                    `credit_amount_cents` 0. The caps on the invoice still
-                    apply. A refund Hardcount flagged on the invoice
+                    `refund_amount_cents` must be its amount. The caps on
+                    the invoice still apply. A refund Hardcount flagged on the invoice
                     (`refunded_in_stripe`) is then marked recorded. It may
                     be a refund made before the customer's bank won a
                     dispute on the payment. On a top-up the note also takes
@@ -11934,10 +11924,10 @@ paths:
                 commit_relief:
                   type: object
                   description: |
-                    Mutually exclusive with lines and credit_amount_cents. The
-                    relief's split goes in here, not at the top level: a top-level
-                    `refund_amount_cents`, `out_of_band_amount_cents` or
-                    `refund_type` is a 422. Example, all the unused credit
+                    Mutually exclusive with lines. The relief's split goes in
+                    here, not at the top level: a top-level
+                    `refund_amount_cents` or `out_of_band_amount_cents` is a
+                    422. Example, all the unused credit
                     returned another way (outside Stripe):
                     `{"invoice_id": "hc_inv_…", "commit_relief": {"retire_all": true, "out_of_band_amount_cents": 5000}}`.
                   properties:
@@ -12066,12 +12056,10 @@ paths:
             Code `validation_error`, with `param` naming the field: neither
             `stripe_refund_id` nor `commit_relief` (`param`
             `stripe_refund_id`; the message says what to do instead); an
-            invoice that is not paid; `auto_issue` false (no longer a field:
-            leave it out); a missing `reason` or `lines`; a line with a
+            invoice that is not paid; a missing `reason` or `lines`; a line with a
             quantity or amount below 1, or naming another invoice's line; a
             note above what the invoice can still be credited; amounts that do
-            not add up to the total; a `credit_amount_cents` or `refund_type`;
-            a refund above what the card has left, after the refunds of
+            not add up to the total; a refund above what the card has left, after the refunds of
             earlier notes and the refunds made in Stripe that no note holds; a
             `stripe_refund_id` that does not qualify; a relief on an invoice
             that is not a top-up, one above the unused credit, one whose
@@ -12089,7 +12077,7 @@ paths:
                 error:
                   type: invalid_request_error
                   code: validation_error
-                  message: refund_amount_cents ($10.00) + credit_amount_cents ($0.00) + out_of_band_amount_cents ($0.00) = $10.00, must equal credit note total $12.50
+                  message: refund_amount_cents ($10.00) + out_of_band_amount_cents ($0.00) = $10.00, must equal credit note total $12.50
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: allocation
         "429":

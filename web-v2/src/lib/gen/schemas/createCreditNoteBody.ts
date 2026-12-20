@@ -13,7 +13,6 @@
  */
 import type { CreateCreditNoteBodyCommitRelief } from './createCreditNoteBodyCommitRelief';
 import type { CreateCreditNoteBodyLinesItem } from './createCreditNoteBodyLinesItem';
-import type { CreateCreditNoteBodyRefundType } from './createCreditNoteBodyRefundType';
 
 export type CreateCreditNoteBody = {
   /** The invoice to credit. It must be `paid`. */
@@ -29,15 +28,8 @@ export type CreateCreditNoteBody = {
   lines?: CreateCreditNoteBodyLinesItem[];
   /** The amount of the refund `stripe_refund_id` names, in the currency's minor unit (cents for USD). Not with commit_relief; put the relief's split inside commit_relief. */
   refund_amount_cents?: number;
-  /** 0 or left out. A credit note sends nothing to the credit balance; to give the customer credit, grant it (`POST /v1/credits/grant`). */
-  credit_amount_cents?: number;
   /** With `stripe_refund_id`, the part of the total returned another way (outside Stripe), in the currency's minor unit (cents for USD). Not with commit_relief; put the relief's split inside commit_relief. */
   out_of_band_amount_cents?: number;
-  /**
-     * Older single-channel form, refused now (`422`): send
-     * `refund_amount_cents` with `stripe_refund_id`.
-     */
-  refund_type?: CreateCreditNoteBodyRefundType;
   /**
      * Required unless `commit_relief` is sent. Links a refund
      * made in Stripe outside Hardcount as this note's card
@@ -45,9 +37,8 @@ export type CreateCreditNoteBody = {
      * reads the refund from Stripe and calls nothing else
      * there for it. The refund must be of the payment that paid
      * this invoice, not made by Hardcount, and succeeded;
-     * `refund_amount_cents` must be its amount and
-     * `credit_amount_cents` 0. The caps on the invoice still
-     * apply. A refund Hardcount flagged on the invoice
+     * `refund_amount_cents` must be its amount. The caps on
+     * the invoice still apply. A refund Hardcount flagged on the invoice
      * (`refunded_in_stripe`) is then marked recorded. It may
      * be a refund made before the customer's bank won a
      * dispute on the payment. On a top-up the note also takes
@@ -58,10 +49,10 @@ export type CreateCreditNoteBody = {
      */
   stripe_refund_id?: string;
   /**
-     * Mutually exclusive with lines and credit_amount_cents. The
-     * relief's split goes in here, not at the top level: a top-level
-     * `refund_amount_cents`, `out_of_band_amount_cents` or
-     * `refund_type` is a 422. Example, all the unused credit
+     * Mutually exclusive with lines. The relief's split goes in
+     * here, not at the top level: a top-level
+     * `refund_amount_cents` or `out_of_band_amount_cents` is a
+     * 422. Example, all the unused credit
      * returned another way (outside Stripe):
      * `{"invoice_id": "hc_inv_…", "commit_relief": {"retire_all": true, "out_of_band_amount_cents": 5000}}`.
      */

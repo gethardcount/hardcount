@@ -200,7 +200,7 @@ func issueNote(t *testing.T, svc *Service, inv domain.Invoice, cn domain.CreditN
 	if _, err := store.transition(ctx, inv.TenantID, created.ID, domain.CreditNoteDraft, domain.CreditNoteIssued); err != nil {
 		t.Fatalf("issue note: %v", err)
 	}
-	out, err := svc.runPostIssueExternalLegs(ctx, inv.TenantID, created.ID, store.notes[created.ID], inv)
+	out, err := svc.runPostIssueExternalLegs(ctx, inv.TenantID, store.notes[created.ID], inv)
 	if err != nil {
 		t.Fatalf("legs after the issue: %v", err)
 	}

@@ -24,7 +24,7 @@ func (f *fakeRefundReader) ReadRefund(_ context.Context, _ string) (domain.Strip
 // Stripe to the credit note they create (ADR-134) is checked against Stripe:
 // the refund must be of this invoice's own payment, not made by Hardcount,
 // moved money, in the invoice's currency, and be exactly the note's card
-// refund, with nothing to the credit balance, on a note issued at once.
+// refund.
 func TestCheckLinkedStripeRefund(t *testing.T) {
 	inv := paidCardInvoice()
 	inv.TenantID = "t1"
@@ -47,8 +47,6 @@ func TestCheckLinkedStripeRefund(t *testing.T) {
 		{name: "canceled", facts: func(f *domain.StripeRefundFacts) { f.Status = domain.StripeRefundCanceled }, field: "stripe_refund_id"},
 		{name: "another currency", facts: func(f *domain.StripeRefundFacts) { f.Currency = "eur" }, field: "stripe_refund_id"},
 		{name: "another amount", in: func(i *CreateInput) { i.RefundAmountCents = 3000 }, field: "refund_amount_cents"},
-		{name: "part to the credit balance", in: func(i *CreateInput) { i.CreditAmountCents = 500 }, field: "credit_amount_cents"},
-		{name: "the older refund_type", in: func(i *CreateInput) { i.RefundType = "refund" }, field: "refund_type"},
 		{name: "an unpaid invoice", inv: func(i *domain.Invoice) { i.Status, i.PaymentStatus = domain.InvoiceFinalized, domain.PaymentPending }, field: "stripe_refund_id"},
 	}
 	for _, tc := range cases {

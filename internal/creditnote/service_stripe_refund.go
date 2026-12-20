@@ -199,7 +199,7 @@ func (s *Service) RecordStripeRefund(ctx context.Context, tenantID string, snap 
 		return domain.StripeRefundRecordResult{}, err
 	}
 	if issued.ID != "" {
-		if _, err := s.runPostIssueExternalLegs(ctx, tenantID, issued.ID, issued, inv); err != nil {
+		if _, err := s.runPostIssueExternalLegs(ctx, tenantID, issued, inv); err != nil {
 			slog.WarnContext(ctx, "refund made in Stripe recorded as a credit note; reading it back after its tax reversal failed",
 				"credit_note_id", issued.ID, "stripe_refund_id", snap.StripeRefundID, "error", err)
 		}
@@ -697,14 +697,9 @@ func (s *Service) checkLinkedStripeRefund(ctx context.Context, tenantID string, 
 	if err := checkStripeRefundFacts(facts, inv); err != nil {
 		return nil, err
 	}
-	switch {
-	case input.RefundType != "":
-		return nil, errs.Invalid("refund_type", "use refund_amount_cents with stripe_refund_id")
-	case input.RefundAmountCents != facts.AmountCents:
+	if input.RefundAmountCents != facts.AmountCents {
 		return nil, errs.Invalid("refund_amount_cents", fmt.Sprintf(
 			"must be the refund's amount, %s: the card part of this note is that refund", moneyText(facts.AmountCents, inv.Currency)))
-	case input.CreditAmountCents != 0:
-		return nil, errs.Invalid("credit_amount_cents", "a note that records a refund made in Stripe sends nothing to the credit balance; to give the customer credit, grant it (POST /v1/credits/grant)")
 	}
 	return &linkedStripeRefund{facts: facts}, nil
 }
@@ -826,7 +821,7 @@ func (s *Service) createAndIssueLinked(ctx context.Context, tenantID string, inp
 	if err := tx.Commit(); err != nil {
 		return domain.CreditNote{}, fmt.Errorf("commit linked credit note: %w", err)
 	}
-	return s.runPostIssueExternalLegs(ctx, tenantID, cn.ID, cn, inv)
+	return s.runPostIssueExternalLegs(ctx, tenantID, cn, inv)
 }
 
 // blockedAction words refundBlockedByStripeRefund's refusal for the action it
