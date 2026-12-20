@@ -183,8 +183,9 @@ func docURL(slug string) string {
 //     rewrites its words);
 //  2. a lost dispute while its notice is Critical (on an ordinary invoice,
 //     or on a top-up whose loss is not recorded yet);
-//  3. a flagged refund made in Stripe on a paid top-up (Critical: no credit
-//     note has taken back the credit it paid for);
+//  3. a flagged refund made in Stripe on a paid top-up (Critical, whatever
+//     the reason: money went back on a payment that bought credit, and no
+//     credit note records the refund);
 //  4. a lost dispute's Warning;
 //  5. a chargeback open on a top-up's payment;
 //  6. a flagged refund made in Stripe on any other invoice;
@@ -1165,10 +1166,8 @@ func classifyOpenChargeback(inv domain.Invoice, d domain.InvoiceDispute, atc att
 // (ADR-134). Warning: the money already moved, the invoice is not wrong in a
 // way that loses more, but its documents and Stripe Tax say nothing was
 // refunded until the operator acts. Critical on a paid top-up, whatever the
-// reason, and the message says why: no credit note has taken back the credit
-// the refund paid for. That stays true once the customer has spent it. A
-// refund seen late may already be recorded another way, so its sentence is
-// conditional. No action button yet: recording it is a
+// reason: money went back on a payment that bought credit, and no credit
+// note records the refund. No action button yet: recording it is a
 // credit note linked to the refund (POST /v1/credit-notes with
 // stripe_refund_id), and dismissing it is POST
 // /v1/invoices/{id}/stripe-refunds/{stripe_refund_id}/dismiss; Detail names
@@ -1187,7 +1186,7 @@ func classifyRefundedInStripe(inv domain.Invoice, r domain.InvoiceStripeRefund) 
 		record = "Record it in your own books and dismiss it here."
 	case domain.StripeRefundReviewCreditNoteNotWritten:
 		why = "Hardcount could not read the customer's credit when the refund arrived, so its credit note is not written yet"
-		record = "Record it with a credit note linked to the refund."
+		record = "Record it with a credit note linked to the refund: on a top-up that takes back the credit the refund paid for."
 	case domain.StripeRefundReviewSeenLate:
 		why = "Hardcount first heard of it more than a day after it was made, so it may already be recorded"
 		record = "If no credit note records it yet, record it with a credit note linked to the refund; otherwise dismiss it."
@@ -1227,19 +1226,14 @@ func classifyRefundedInStripe(inv domain.Invoice, r domain.InvoiceStripeRefund) 
 		detail += " To attach it to the credit note whose refund failed: POST /v1/credit-notes/{id}/attach-stripe-refund with stripe_refund_id; the amounts must match."
 	}
 	severity := domain.AttentionSeverityWarning
-	urgent := ""
 	if inv.IsPaidTopup() {
 		severity = domain.AttentionSeverityCritical
-		urgent = " No credit note has taken back the credit this refund paid for."
-		if r.ReviewReason == domain.StripeRefundReviewSeenLate {
-			urgent = " If no credit note records it, none has taken back the credit this refund paid for."
-		}
 	}
 	return &domain.Attention{
 		Severity: severity,
 		Reason:   domain.AttentionReasonRefundedInStripe,
 		Code:     "payment.refunded_in_stripe." + string(r.ReviewReason),
-		Message:  "A refund of " + amount + " was made in Stripe and not recorded here: " + why + ". " + record + urgent,
+		Message:  "A refund of " + amount + " was made in Stripe and not recorded here: " + why + ". " + record,
 		Detail:   detail,
 		Actions:  actions,
 		DocURL:   docURL("refunded-in-stripe"),

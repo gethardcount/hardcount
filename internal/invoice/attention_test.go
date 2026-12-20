@@ -1631,21 +1631,11 @@ func TestClassifyRefundedInStripe(t *testing.T) {
 		if att.Since == nil || !att.Since.Equal(r.RefundCreatedAt) {
 			t.Errorf("%s: since %v, want the refund's creation", reason, att.Since)
 		}
-		// On a paid top-up every reason is Critical and says why, in words
-		// still true once the credit is spent. A refund seen late may be
-		// recorded another way already, so its sentence is conditional.
-		urgent := "No credit note has taken back the credit this refund paid for."
-		if reason == domain.StripeRefundReviewSeenLate {
-			urgent = "If no credit note records it, none has taken back the credit this refund paid for."
-		}
-		if strings.Contains(att.Message, "taken back the credit") {
-			t.Errorf("%s: message %q on an invoice that is not a top-up speaks of its credit", reason, att.Message)
-		}
+		// On a paid top-up every reason is Critical.
 		topup := inv
 		topup.BillingReason = domain.BillingReasonTopup
-		if att := classifyInvoiceAttention(topup, attentionContext{StripeRefundReview: &r}); att == nil ||
-			att.Severity != domain.AttentionSeverityCritical || !strings.HasSuffix(att.Message, ". "+urgent) {
-			t.Errorf("%s on a paid top-up: %+v, want Critical, the message ending %q", reason, att, urgent)
+		if att := classifyInvoiceAttention(topup, attentionContext{StripeRefundReview: &r}); att == nil || att.Severity != domain.AttentionSeverityCritical {
+			t.Errorf("%s on a paid top-up: %+v, want Critical", reason, att)
 		}
 	}
 	// A lost dispute is Critical and wins.
