@@ -142,8 +142,9 @@ The status tells you where the dispute is:
      the server log, on the line `request refused as unavailable; the
      client may send it again` with `resource` `dispute`.
    - **A dispute in another currency** writes no note, and the notice says
-     so. To take back the credit the payment bought, send commit relief with
-     its money as `out_of_band_amount_cents`, since the bank returned it.
+     so. To take back the credit the payment bought, refund the unused
+     credit (`POST /v1/invoices/{id}/unused-credit/refund`) with its money
+     as `out_of_band_amount_cents`, since the bank returned it.
    - **After a partial loss,** relief can still refund what the credit notes
      leave, but nothing more can go back to the card: relief to the card
      answers `422` and says to send the money as `out_of_band_amount_cents`

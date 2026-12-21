@@ -63,9 +63,9 @@ test('where the money goes follows the preview’s split', () => {
 })
 
 // The server refuses a part that returns the last of the payment ("send
-// retire_all"); the dialog moves to All of it and says why instead.
+// all_unused_credit"); the dialog moves to All of it and says why instead.
 test('a part that takes all moves the choice to All of it, never showing the server’s refusal', () => {
-  const lastOfIt = preview({ takes_all: true, refund_cents: 4000, refund_amount_cents: 0, refused: { code: 'validation_error', message: 'This refund returns the last of the payment, so it takes all $60.00 of unused credit; send retire_all.' } })
+  const lastOfIt = preview({ takes_all: true, refund_cents: 4000, refund_amount_cents: 0, refused: { code: 'validation_error', message: 'This refund returns the last of the payment, so it takes all $60.00 of unused credit; send all_unused_credit.' } })
   assert.equal(movesToAll(lastOfIt, 'part'), true)
   assert.equal(previewRefusal(lastOfIt, 'part'), null)
   assert.equal(movesToAll(preview({ takes_all: true }), 'all'), false)
@@ -75,7 +75,7 @@ test('a part that takes all moves the choice to All of it, never showing the ser
 // Once a part moves to All of it, the amount is cleared, so Part can be
 // chosen again with an empty field; why it moved stays until a new amount.
 test('after a part moves to All of it, Part can be chosen again with an empty amount', () => {
-  const lastOfIt = preview({ takes_all: true, refund_cents: 6300, refused: { code: 'validation_error', message: 'send retire_all.' } })
+  const lastOfIt = preview({ takes_all: true, refund_cents: 6300, refused: { code: 'validation_error', message: 'send all_unused_credit.' } })
   let s = refundChoiceStep({ choice: 'part', partInput: '70', movedToAll: false }, { type: 'partPreview', preview: lastOfIt })
   assert.deepEqual(s, { choice: 'all', partInput: '', movedToAll: true })
   s = refundChoiceStep(s, { type: 'choose', choice: 'part' })
@@ -102,16 +102,10 @@ test('a refusal of the whole refund fills the dialog; a refusal of a part goes u
   assert.equal(previewRefusal(preview(), 'all'), null)
 })
 
-test('relief is sent the preview’s own split, with retire_all or retire_cents', () => {
+test('relief is sent the preview’s own split, with all_unused_credit or credit_cents', () => {
   const p = preview({ refund_amount_cents: 4000, out_of_band_amount_cents: 1400 })
-  assert.deepEqual(reliefRequest('hc_inv_1', 'all', 0, p), {
-    invoice_id: 'hc_inv_1',
-    commit_relief: { retire_all: true, refund_amount_cents: 4000, out_of_band_amount_cents: 1400 },
-  })
-  assert.deepEqual(reliefRequest('hc_inv_1', 'part', 3000, p), {
-    invoice_id: 'hc_inv_1',
-    commit_relief: { retire_cents: 3000, refund_amount_cents: 4000, out_of_band_amount_cents: 1400 },
-  })
+  assert.deepEqual(reliefRequest('all', 0, p), { all_unused_credit: true, refund_amount_cents: 4000, out_of_band_amount_cents: 1400 })
+  assert.deepEqual(reliefRequest('part', 3000, p), { credit_cents: 3000, refund_amount_cents: 4000, out_of_band_amount_cents: 1400 })
 })
 
 const note = (over: Record<string, unknown> = {}) => ({

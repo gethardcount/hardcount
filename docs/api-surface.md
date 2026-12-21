@@ -217,7 +217,8 @@ could not be billed.
 
 | Method | Path | What it does |
 |---|---|---|
-| `POST` | `/v1/credit-notes` | Record a refund made in Stripe as a credit note (`stripe_refund_id`), or refund a top-up's unused credit (`commit_relief`). The note is issued at once |
+| `POST` | `/v1/credit-notes` | Record a refund made in Stripe as a credit note (`stripe_refund_id`). The note is issued at once |
+| `POST` | `/v1/invoices/{id}/unused-credit/refund` | Refund a paid top-up's unused credit with a credit note, issued at once. `GET /v1/invoices/{id}/unused-credit` says what it would do |
 | `POST` | `/v1/credits/grant` | Give a customer prepaid credit in one currency. It pays only usage invoices in that currency |
 | `GET` | `/v1/credits/balance/{customer_id}` | The settled balance, one per currency: changes when an invoice, grant, adjustment or expiry is written |
 | `GET` | `/v1/gate` | Whether to serve a customer, by your own ID: the read a gateway makes before a call |

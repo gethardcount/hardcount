@@ -214,7 +214,8 @@ the [webhook events](../../api/webhook-events.md#paymentrefunded_in_stripe), and
   your own acts; no more money can go back by card than was paid, and a
   later refund of the unused credit is bounded by what the credit notes
   leave. If the customer should not keep that credit: while the credit
-  notes leave part of the payment to return, refund it with commit relief.
+  notes leave part of the payment to return, refund it with
+  `POST /v1/invoices/{id}/unused-credit/refund`.
   Once they return all of it, relief answers `409` ("This payment has
   already been returned in full."), so remove the credit with
   `POST /v1/credits/adjust` and a negative `amount_cents`. A removal draws

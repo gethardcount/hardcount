@@ -435,6 +435,7 @@ var routeTable = map[routeKey]routeDecl{
 	{"POST", "/v1/invoices/{id}/line-items"}:                                needs(invoiceWrite).withAudit(explicit("invoice.Service.AddLineItem (LogInTx)")),
 	{"GET", "/v1/invoices/{id}/payment-timeline"}:                           needs(invoiceRead),
 	{"GET", "/v1/invoices/{id}/unused-credit"}:                              needs(invoiceRead).withQuery("credit_cents"),
+	{"POST", "/v1/invoices/{id}/unused-credit/refund"}:                      needs(invoiceWrite).withAudit(explicit("creditnote.Service.CreateAndIssueCommitRelief (LogInTx)")),
 	{"GET", "/v1/invoices/{id}/pdf"}:                                        needs(invoiceRead),
 	{"POST", "/v1/invoices/{id}/record-payment"}:                            needs(invoiceWrite).withAudit(explicit("invoice.Service.RecordOfflinePayment (LogInTx)")),
 	{"POST", "/v1/invoices/{id}/rotate-public-token"}:                       needs(invoiceWrite).withAudit(explicit("invoice.Handler.rotatePublicToken (Log)")),

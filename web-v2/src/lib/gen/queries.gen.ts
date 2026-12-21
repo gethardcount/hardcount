@@ -197,6 +197,7 @@ import type {
   RecipeInstance,
   RecipePreviewResult,
   RecordInvoicePaymentBody,
+  RefundInvoiceUnusedCreditBody,
   ReleaseHeldUsageBody,
   RemovePlanPriceParams,
   RequestPasswordReset200,
@@ -3084,10 +3085,9 @@ export const getCreateCreditNoteUrl = () => {
 }
 
 /**
- * Creates and issues a credit note on a `paid` invoice. A credit note
- * records money given back after payment. There are two shapes.
- *
- * A refund made in Stripe. Send `stripe_refund_id`,
+ * Records a refund made in Stripe as a credit note on the `paid`
+ * invoice it refunded, issued at once. A credit note records money
+ * given back after payment. Send `stripe_refund_id`,
  * `refund_amount_cents` (that refund's amount) and `lines`; their
  * amounts include tax, and the note's tax is its share of the
  * invoice's tax. Any rest of the lines' total goes in
@@ -3096,26 +3096,12 @@ export const getCreateCreditNoteUrl = () => {
  * records a refund made in Stripe as a note by itself; link one here
  * when Hardcount flagged it on the invoice (`refunded_in_stripe`).
  *
- * Commit relief, for paid top-ups only (`billing_reason` `topup`).
- * Commit relief takes back the credit a customer has not used and gives
- * back its cash. Send `commit_relief` and no `lines`. Unused credit is
- * what is left of the top-up's credit now (usable up to its expiry
- * instant), but no more than the customer's balance in its currency
- * less the usage not invoiced yet. Hardcount retires the credit and
- * works out the cash to give back at the price the customer paid for
- * it, so a discounted top-up is refunded at the discounted rate, never
- * at face value. Its cash goes to the card or out of band, never to
- * the credit balance; the card gets at most what it paid less every
- * refund of that payment, refunds made in Stripe included. Relief is
- * refused while the customer's bank holds a chargeback on the payment
- * (an appeal included). After the bank won it, nothing more goes to
- * the card: send the cash as `out_of_band_amount_cents`, once the
- * loss's own credit note is written. An unpaid top-up granted no
- * credit: void it to withdraw it.
+ * To refund a paid top-up's unused credit, call
+ * `POST /v1/invoices/{id}/unused-credit/refund`.
  *
- * A body with neither is refused (`422`, `param` `stripe_refund_id`).
- * To give credit for usage billed too high, grant it
- * (`POST /v1/credits/grant`). To correct an unpaid invoice, void it
+ * A body without `stripe_refund_id` is refused (`422`, `param`
+ * `stripe_refund_id`). To give credit for usage billed too high, grant
+ * it (`POST /v1/credits/grant`). To correct an unpaid invoice, void it
  * and make a new one. To refund a paid invoice, refund it in Stripe,
  * which Hardcount records as a credit note.
  * Nothing is emailed; send the note with
@@ -8314,14 +8300,13 @@ export const getGetInvoiceUnusedCreditUrl = (id: string,
 }
 
 /**
- * Says what refunding a paid top-up's unused credit with commit relief
- * (`POST /v1/credit-notes` with `commit_relief`) would do now: all of
+ * Says what refunding a paid top-up's unused credit
+ * (`POST /v1/invoices/{id}/unused-credit/refund`) would do now: all of
  * it, or `credit_cents` of it. Hardcount works it out with relief's own
  * steps and writes nothing. It states the split to send:
  * `refund_amount_cents` to the card and `out_of_band_amount_cents`
- * returned another way (outside Stripe). Call relief with those two
- * amounts in `commit_relief`, and `retire_all` (or `retire_cents` set to
- * `credit_cents`). When relief would refuse, `refused` carries relief's
+ * returned another way (outside Stripe). Send the refund those two
+ * amounts, and `all_unused_credit` (or the same `credit_cents`). When relief would refuse, `refused` carries relief's
  * code and sentence, and the figures are what was worked out before the
  * refusal. The credit can change before the refund runs; the refund
  * checks again.
@@ -8423,6 +8408,99 @@ export function useGetInvoiceUnusedCredit<TData = Awaited<ReturnType<typeof getI
 
 
 
+
+export const getRefundInvoiceUnusedCreditUrl = (id: string,) => {
+
+
+
+
+  return `/v1/invoices/${id}/unused-credit/refund`
+}
+
+/**
+ * Takes back the credit a customer has not used on a paid top-up
+ * (`billing_reason` `topup`) and gives back its cash, with a credit
+ * note issued at once (commit relief). Unused credit is what is left of
+ * the top-up's credit now (usable up to its expiry instant), but no
+ * more than the customer's balance in its currency less the usage not
+ * invoiced yet. Hardcount takes the credit back and works out the cash to
+ * give back at the price the customer paid for it, so a discounted
+ * top-up is refunded at the discounted rate, never at face value. Its
+ * cash goes to the card or out of band, never to the credit balance;
+ * the card gets at most what it paid less every refund of that
+ * payment, refunds made in Stripe included. Relief is refused while
+ * the customer's bank holds a chargeback on the payment (an appeal
+ * included). After the bank won it, nothing more goes to the card:
+ * send the cash as `out_of_band_amount_cents`, once the loss's own
+ * credit note is written. An unpaid top-up granted no credit: void it
+ * to withdraw it.
+ *
+ * `GET /v1/invoices/{id}/unused-credit` says what this would do, and
+ * the split to send. Send an `Idempotency-Key`: without one, a retried
+ * `credit_cents` takes back more credit and refunds it again. Nothing
+ * is emailed; send the note with `POST /v1/credit-notes/{id}/send`.
+ * @summary Refund a top-up's unused credit
+ */
+export const refundInvoiceUnusedCredit = async (id: string,
+    refundInvoiceUnusedCreditBody: RefundInvoiceUnusedCreditBody, options?: RequestInit): Promise<CreditNote> => {
+
+  return orvalClient<CreditNote>(getRefundInvoiceUnusedCreditUrl(id),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(refundInvoiceUnusedCreditBody)
+  }
+);}
+
+
+
+
+
+export const getRefundInvoiceUnusedCreditMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof refundInvoiceUnusedCredit>>, TError,{id: string;data: RefundInvoiceUnusedCreditBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
+): UseMutationOptions<Awaited<ReturnType<typeof refundInvoiceUnusedCredit>>, TError,{id: string;data: RefundInvoiceUnusedCreditBody}, TContext> => {
+
+const mutationKey = ['refundInvoiceUnusedCredit'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof refundInvoiceUnusedCredit>>, {id: string;data: RefundInvoiceUnusedCreditBody}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  refundInvoiceUnusedCredit(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RefundInvoiceUnusedCreditMutationResult = NonNullable<Awaited<ReturnType<typeof refundInvoiceUnusedCredit>>>
+    export type RefundInvoiceUnusedCreditMutationBody = RefundInvoiceUnusedCreditBody
+    export type RefundInvoiceUnusedCreditMutationError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse
+
+    /**
+ * @summary Refund a top-up's unused credit
+ */
+export const useRefundInvoiceUnusedCredit = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof refundInvoiceUnusedCredit>>, TError,{id: string;data: RefundInvoiceUnusedCreditBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof refundInvoiceUnusedCredit>>,
+        TError,
+        {id: string;data: RefundInvoiceUnusedCreditBody},
+        TContext
+      > => {
+      return useMutation(getRefundInvoiceUnusedCreditMutationOptions(options), queryClient);
+    }
 
 export const getListInvoiceDisputesUrl = (id: string,
     params?: ListInvoiceDisputesParams,) => {

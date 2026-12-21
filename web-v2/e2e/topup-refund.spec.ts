@@ -182,8 +182,7 @@ async function openRefund(page: Page, invoiceId: string) {
 test('a refund whose answer was lost sends the same key from the dialog opened again', async ({ page }) => {
   const { customer, invoice } = await paidTopup()
   const keys: (string | undefined)[] = []
-  await page.route(url => url.pathname === '/v1/credit-notes', async route => {
-    if (route.request().method() !== 'POST') return route.fallback()
+  await page.route(url => url.pathname === `/v1/invoices/${invoice.id}/unused-credit/refund`, async route => {
     keys.push(route.request().headers()['idempotency-key'])
     if (keys.length === 1) return route.abort('failed')
     await route.fulfill({ status: 201, json: failedRefundNote(invoice.id, customer.id, {
@@ -233,7 +232,7 @@ test('moving to All of it reads its figures again, and Refund waits for them', a
   let release: () => void = () => {}
   await page.route(url => url.pathname === `/v1/invoices/${invoice.id}/unused-credit`, async route => {
     if (new URL(route.request().url()).searchParams.has('credit_cents')) {
-      return route.fulfill({ json: preview({ takes_all: true, refused: { code: 'validation_error', message: 'send retire_all.' } }) })
+      return route.fulfill({ json: preview({ takes_all: true, refused: { code: 'validation_error', message: 'send all_unused_credit.' } }) })
     }
     allReads++
     if (allReads === 2) await new Promise<void>(r => { release = r })

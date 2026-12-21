@@ -3,7 +3,7 @@
 // (GET /v1/invoices/{id}/unused-credit) works out the unused credit, the
 // refund and its split with relief's own steps, and the toast reads the
 // credit note relief answers with. Nothing here computes money.
-import type { CreateCreditNoteBody } from './gen/schemas/createCreditNoteBody'
+import type { RefundInvoiceUnusedCreditBody } from './gen/schemas/refundInvoiceUnusedCreditBody'
 import type { TopupRefundPreview } from './gen/schemas/topupRefundPreview'
 import type { Outcome } from './actionOutcomes'
 import { cardRefundWords } from './creditNoteRefunds'
@@ -58,7 +58,7 @@ export function whereItGoes(p: TopupRefundPreview): string[] {
 
 // movesToAll: a part that returns the last of the payment takes all the
 // unused credit, so the dialog moves to All of it (and says takesAllLine)
-// instead of showing the server's refusal, which asks for retire_all.
+// instead of showing the server's refusal, which asks for all_unused_credit.
 export function movesToAll(p: TopupRefundPreview, choice: RefundChoice): boolean {
   return choice === 'part' && p.takes_all
 }
@@ -113,14 +113,12 @@ export function previewRefusal(p: TopupRefundPreview, choice: RefundChoice): { p
 
 // reliefRequest is relief as the preview worked it out: the same credit and
 // the preview's own split between the card and money returned another way.
-export function reliefRequest(invoiceId: string, choice: RefundChoice, partCents: number, p: TopupRefundPreview): CreateCreditNoteBody {
+// The top-up goes in the route's path, not the body.
+export function reliefRequest(choice: RefundChoice, partCents: number, p: TopupRefundPreview): RefundInvoiceUnusedCreditBody {
   return {
-    invoice_id: invoiceId,
-    commit_relief: {
-      ...(choice === 'all' ? { retire_all: true } : { retire_cents: partCents }),
-      refund_amount_cents: p.refund_amount_cents,
-      out_of_band_amount_cents: p.out_of_band_amount_cents,
-    },
+    ...(choice === 'all' ? { all_unused_credit: true } : { credit_cents: partCents }),
+    refund_amount_cents: p.refund_amount_cents,
+    out_of_band_amount_cents: p.out_of_band_amount_cents,
   }
 }
 

@@ -19,6 +19,10 @@ original text.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking for API callers: refunding a top-up's unused credit moves from `POST /v1/credit-notes` with a `commit_relief` block to `POST /v1/invoices/{id}/unused-credit/refund`.** Its body is what the block held, without `invoice_id`, which the path gives, and in the preview's words: `credit_cents` (was `retire_cents`) or `all_unused_credit` (was `retire_all`), `reason`, and the optional `refund_amount_cents` and `out_of_band_amount_cents`. A body with both `credit_cents` and `all_unused_credit` is a `422`, where the block took all of it. It answers as before: `201` with the credit note, and its refusals name `credit_cents` where they named `retire_cents`. `POST /v1/credit-notes` now only records a refund made in Stripe, and a body that sends `commit_relief` gets the `422` for an unknown field. ([#2186](https://github.com/gethardcount/hardcount/pull/2186))
+
 ### Removed
 
 - **`POST /v1/credit-notes` no longer takes `refund_type`, `credit_amount_cents` or `auto_issue`.** Each was already refused or had no effect. A request that sends one, even `credit_amount_cents: 0` or `auto_issue: true`, now gets the `422` for an unknown field: leave them out. Responses keep `credit_amount_cents`. ([#2185](https://github.com/gethardcount/hardcount/pull/2185))

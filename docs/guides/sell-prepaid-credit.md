@@ -361,21 +361,22 @@ withdrawn one ends in `"Top-up withdrawn"`.
 
 ## Refund unused credit
 
-A credit note with a `commit_relief` block takes back the credit a customer
-has not used on a paid top-up, and refunds what they paid for it, at the
-price they paid. $60.00 of credit from a $90 top-up of $100 refunds $54.00.
+`POST /v1/invoices/{id}/unused-credit/refund` takes back the credit a
+customer has not used on a paid top-up, and refunds what they paid for it,
+at the price they paid, with a credit note. $60.00 of credit from a $90
+top-up of $100 refunds $54.00.
 
 Send an `Idempotency-Key`. A retry with the same key answers what the first
 call answered and never refunds twice. Without one, a retried partial refund
-(`retire_cents`) takes back more credit and refunds it again
+(`credit_cents`) takes back more credit and refunds it again
 ([idempotency](../api/idempotency.md)).
 
 ```bash
-curl -s -X POST "$HARDCOUNT/v1/credit-notes" \
+curl -s -X POST "$HARDCOUNT/v1/invoices/$TOPUP_ID/unused-credit/refund" \
   -H "Authorization: Bearer $HARDCOUNT_KEY" \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: $(uuidgen)" \
-  -d "{\"invoice_id\": \"$TOPUP_ID\", \"commit_relief\": {\"retire_all\": true}}" \
+  -d '{"all_unused_credit": true}' \
   | jq -c '{status, total_cents, commit_retired_cents, refund_amount_cents, out_of_band_amount_cents}'
 ```
 
@@ -394,13 +395,13 @@ and no usage reported):
   a period that has just closed, the refund answers `409` and names it. Try
   again after the next collection pass. A draft not yet finalized waits on
   you: finalize or void it.
-- **How much:** `retire_all` takes all the unused credit, but no more than
-  the payment has left once money went back another way: a refund made in
-  Stripe, or a dispute the customer's bank won. `retire_cents` takes part of
-  it; more answers `422` with the figure. A `retire_cents` whose money is
-  the rest of the payment answers `422` asking for `retire_all`, since that
-  refund takes all the unused credit, so none outlives the money. With
-  nothing left, it answers `409` "This payment has already been returned
+- **How much:** `all_unused_credit` takes all the unused credit, but no more
+  than the payment has left once money went back another way: a refund made
+  in Stripe, or a dispute the customer's bank won. `credit_cents` takes part
+  of it; more answers `422` with the figure. A `credit_cents` whose money is
+  the rest of the payment answers `422` asking for `all_unused_credit`,
+  since that refund takes all the unused credit, so none outlives the money.
+  With nothing left, it answers `409` "This payment has already been returned
   in full."
 - **Where the money goes:** to the card that paid. The card gets at most
   what it paid less every refund of that payment, including refunds made in

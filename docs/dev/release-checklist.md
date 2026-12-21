@@ -70,7 +70,7 @@ A top-up is the invoice that sells credit ([Sell prepaid credit](../guides/sell-
 - [ ] A declined saved card: with `0341` saved, "Charge their saved card" → the top-up stays unpaid, no credit is added, and its page says the charge failed.
 - [ ] What is left: with a usage-only key, send usage for the customer, then `GET /v1/credits/balance/{customer_id}/live` → `estimated_remaining_cents` is the balance less the usage not invoiced, and `GET /v1/gate` gives the same figure. The customer's page shows it as **Credit left**.
 - [ ] Past zero: with $10.00 of credit, send $25.00 of usage → the live read and `GET /v1/gate` give `estimated_remaining_cents` 0 and `past_zero_cents` 1500, and the customer's page shows "$15.00 past zero. Their next credit purchase pays it first."
-- [ ] Refund of unused credit: on a top-up paid by card, create a credit note with a `commit_relief` block → `refund_status` is `succeeded`, the refund shows in the Stripe dashboard, and the credit leaves the balance.
+- [ ] Refund of unused credit: on a top-up paid by card, `POST /v1/invoices/{id}/unused-credit/refund` → the credit note's `refund_status` is `succeeded`, the refund shows in the Stripe dashboard, and the credit leaves the balance.
 - [ ] A dispute: pay a top-up with `4000 0000 0000 0259` → the dispute is recorded on the invoice. The test card files its dispute at the moment of the charge, so Hardcount answers that first event `500` for redelivery, and `stripe listen` does not redeliver: send it again with `stripe events resend <evt>`.
 
 ## Money walk

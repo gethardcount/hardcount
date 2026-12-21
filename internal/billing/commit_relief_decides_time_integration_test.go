@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/credit"
 	"github.com/gethardcount/hardcount/internal/creditnote"
@@ -21,7 +23,7 @@ import (
 )
 
 // reliefThroughTheRoute buys a top-up and sends its commit relief
-// through the credit note route on real stores, with at bound on the request
+// through the route that refunds its unused credit, on real stores, with at bound on the request
 // as the API binds a request's instant, and returns the note.
 func reliefThroughTheRoute(t *testing.T, name string, at time.Time) domain.CreditNote {
 	t.Helper()
@@ -41,11 +43,12 @@ func reliefThroughTheRoute(t *testing.T, name string, at time.Time) domain.Credi
 	invSvc.SetTopupTaxer(testutil.UntaxedTopups{})
 	topup := buyTopup(t, ctx, invSvc, tenantID, cust.ID, 10000, 10000)
 	svc := newReliefService(db, invStore, creditSvc, settings)
-	body := `{"invoice_id":"` + topup.ID + `","reason":"Lost card dispute","commit_relief":{"retire_all":true}}`
-	req := httptest.NewRequest("POST", "/", strings.NewReader(body))
+	route := chi.NewRouter()
+	route.Post("/{id}", creditnote.NewHandler(svc, creditnote.HandlerDeps{}).RefundUnusedCredit)
+	req := httptest.NewRequest("POST", "/"+topup.ID, strings.NewReader(`{"reason":"Lost card dispute","all_unused_credit":true}`))
 	req = req.WithContext(clock.WithEffectiveNow(auth.WithTenantID(ctx, tenantID), at))
 	rec := httptest.NewRecorder()
-	creditnote.NewHandler(svc, creditnote.HandlerDeps{}).Routes().ServeHTTP(rec, req)
+	route.ServeHTTP(rec, req)
 	if rec.Code != 201 {
 		t.Fatalf("relief: %d %s; want 201", rec.Code, rec.Body.String())
 	}
@@ -56,7 +59,7 @@ func reliefThroughTheRoute(t *testing.T, name string, at time.Time) domain.Credi
 	return cn
 }
 
-// On the real stores, through the credit note route: the relief runs on the
+// On the real stores, through the route that refunds the unused credit: the relief runs on the
 // request's instant (here a fixed past instant, not the machine's), and its
 // note is created and issued at it.
 func TestCommitRelief_IsAtTheRequestsInstant(t *testing.T) {

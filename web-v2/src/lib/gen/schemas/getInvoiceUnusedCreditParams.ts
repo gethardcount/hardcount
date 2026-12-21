@@ -16,7 +16,7 @@ export type GetInvoiceUnusedCreditParams = {
 /**
  * Credit to take back, in the currency's minor unit (cents for
  * USD), a whole number from 1. Absent: all of the unused credit
- * (`retire_all`).
+ * (`all_unused_credit` in the refund).
  * @minimum 1
  */
 credit_cents?: number;

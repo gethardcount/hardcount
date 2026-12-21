@@ -347,6 +347,7 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 	cus := func(f scopeRefs) string { return f.cus }
 	sub := func(f scopeRefs) string { return f.sub }
 	inv := func(f scopeRefs) string { return f.draftInv }
+	finalInv := func(f scopeRefs) string { return f.finalInv }
 	note := func(f scopeRefs) string { return f.creditNote }
 	hook := func(f scopeRefs) string { return f.hook }
 	suffix := func(id string) string { return id[len(id)-6:] }
@@ -427,10 +428,15 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		{"customer plan end [path customer]", "DELETE", at("/v1/customers/%s/plan", cus), none, 404, "", 200},
 
 		// --- invoice and credit note ids ---
-		// A commit relief reads the invoice first; the caller's own invoice
-		// is no top-up, so it is refused on that.
+		// A refund of a top-up's unused credit reads the invoice first; the
+		// caller's own invoice is no top-up, so it is refused on that.
+		{"invoice refund unused credit [path invoice]", "POST", at("/v1/invoices/%s/unused-credit/refund", finalInv), func(_, _ scopeRefs) any {
+			return map[string]any{"all_unused_credit": true}
+		}, 404, "invoice not found", 422},
+		// Recording a refund made in Stripe reads the invoice before Stripe;
+		// the caller's own invoice is not paid, so it is refused on that.
 		{"credit note create [invoice_id]", "POST", fixed("/v1/credit-notes"), func(_, f scopeRefs) any {
-			return map[string]any{"invoice_id": f.finalInv, "commit_relief": map[string]any{"retire_all": true}}
+			return map[string]any{"invoice_id": f.finalInv, "reason": "Refund made in Stripe", "stripe_refund_id": "re_scope", "refund_amount_cents": 1000, "lines": line}
 		}, 404, "", 422},
 		{"invoice add line item [path invoice]", "POST", at("/v1/invoices/%s/line-items", inv), func(_, _ scopeRefs) any { return line[0] }, 404, "", 201},
 		{"invoice send [path invoice]", "POST", at("/v1/invoices/%s/send", inv), func(_, _ scopeRefs) any {

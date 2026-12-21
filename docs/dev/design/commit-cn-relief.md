@@ -2,13 +2,13 @@
 
 > - **Decided:** a paid prepaid-commit invoice can be refunded with a credit note that retires its unused credits and refunds their cash at the purchase rate, not at face value. One cumulative rounding anchor makes any series of partial refunds add up exactly.
 > - **Shipped:** v0.2.0, in [#391](https://github.com/gethardcount/hardcount/pull/391) (migration `0138_commit_cn_relief`). Design written 2026-07-06.
-> - **Current docs:** [Refund unused credit](../../guides/sell-prepaid-credit.md#refund-unused-credit) in the guide to selling prepaid credit. The current rules are [ADR-080](../../adr/080-paid-commit-cn-relief.md) and the `commit_relief` block of `POST /v1/credit-notes` in [`api/openapi.yaml`](../../../api/openapi.yaml). Where this page and the code disagree, the code wins.
+> - **Current docs:** [Refund unused credit](../../guides/sell-prepaid-credit.md#refund-unused-credit) in the guide to selling prepaid credit. The current rules are [ADR-080](../../adr/080-paid-commit-cn-relief.md) and `POST /v1/invoices/{id}/unused-credit/refund` in [`api/openapi.yaml`](../../../api/openapi.yaml). Where this page and the code disagree, the code wins.
 
 > **Where the body is out of date** (checked against code 2026-10-18):
 >
-> 1. The route is `POST /v1/credit-notes`, not `/v1/credit_notes`.
-> 2. To retire all remaining credits, send `retire_all: true`. `retire_cents` takes a number only, not `"remaining"`.
-> 3. `refund_amount_cents` and `out_of_band_amount_cents` sit directly in `commit_relief`. There is no `allocation` object.
+> 1. The route is `POST /v1/invoices/{id}/unused-credit/refund`, not `/v1/credit_notes`. (Changed 2026-12-21: before, relief was a `commit_relief` block on `POST /v1/credit-notes`.)
+> 2. To refund all the unused credit, send `all_unused_credit: true`. `credit_cents` takes a number only, not `"remaining"`. (Before 2026-12-21: `retire_all` and `retire_cents`.)
+> 3. `refund_amount_cents` and `out_of_band_amount_cents` sit directly in the body. There is no `allocation` object.
 > 4. Validation failures return `422 validation_error`, not 400. That includes a slice that rounds to zero cash, which the body answers with 409.
 > 5. (Added 2026-12-13.) Since v0.13.0 (migration `00280`), Hardcount writes no invoice off. An `uncollectible` source, and the uncollectible → void sequence, exist only for an invoice written off before that release.
 
