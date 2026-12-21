@@ -123,19 +123,44 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, r, http.StatusCreated, cn)
 }
 
+// UnusedCreditRefundRequest is the body of
+// POST /v1/invoices/{id}/unused-credit/refund: credit_cents of the unused
+// credit, or all_unused_credit, and where the cash goes. The path names the
+// top-up, so a body with invoice_id gets the unknown-field 422.
+type UnusedCreditRefundRequest struct {
+	Reason               string `json:"reason"`
+	CreditCents          int64  `json:"credit_cents"`
+	AllUnusedCredit      bool   `json:"all_unused_credit"`
+	RefundAmountCents    *int64 `json:"refund_amount_cents,omitempty"`
+	OutOfBandAmountCents *int64 `json:"out_of_band_amount_cents,omitempty"`
+}
+
 // RefundUnusedCredit refunds a paid top-up's unused credit with a credit
-// note (POST /v1/invoices/{id}/unused-credit/refund). The path names the
-// top-up, so a body with invoice_id gets the unknown-field 422. The service
-// detaches its own context before the transaction.
+// note (POST /v1/invoices/{id}/unused-credit/refund), through
+// CreateAndIssueCommitRelief, which detaches its own context before the
+// transaction.
 func (h *Handler) RefundUnusedCredit(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 
-	var input CommitReliefInput
-	if !respond.DecodeStrict(w, r, &input) {
+	var body UnusedCreditRefundRequest
+	if !respond.DecodeStrict(w, r, &body) {
 		return
 	}
-	input.InvoiceID = chi.URLParam(r, "id")
-	cn, err := h.svc.CreateAndIssueCommitRelief(r.Context(), tenantID, input)
+	// A body with an amount and all_unused_credit is refused before the
+	// service runs, because it can be read two ways. The commit_relief block
+	// that came before took all of it and ignored the amount.
+	if body.AllUnusedCredit && body.CreditCents != 0 {
+		respond.ValidationField(w, r, "credit_cents", "Send credit_cents or all_unused_credit, not both.")
+		return
+	}
+	cn, err := h.svc.CreateAndIssueCommitRelief(r.Context(), tenantID, CommitReliefInput{
+		InvoiceID:            chi.URLParam(r, "id"),
+		RetireCents:          body.CreditCents,
+		RetireAll:            body.AllUnusedCredit,
+		Reason:               body.Reason,
+		RefundAmountCents:    body.RefundAmountCents,
+		OutOfBandAmountCents: body.OutOfBandAmountCents,
+	})
 	if err != nil {
 		respond.FromError(w, r, err, "invoice")
 		return

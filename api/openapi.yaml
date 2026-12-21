@@ -17915,8 +17915,7 @@ paths:
         steps and writes nothing. It states the split to send:
         `refund_amount_cents` to the card and `out_of_band_amount_cents`
         returned another way (outside Stripe). Send the refund those two
-        amounts, and `retire_all` (or `retire_cents` set to
-        `credit_cents`). When relief would refuse, `refused` carries relief's
+        amounts, and `all_unused_credit` (or the same `credit_cents`). When relief would refuse, `refused` carries relief's
         code and sentence, and the figures are what was worked out before the
         refusal. The credit can change before the refund runs; the refund
         checks again.
@@ -17933,7 +17932,7 @@ paths:
           description: |
             Credit to take back, in the currency's minor unit (cents for
             USD), a whole number from 1. Absent: all of the unused credit
-            (`retire_all`).
+            (`all_unused_credit` in the refund).
           schema:
             type: integer
             format: int64
@@ -17999,7 +17998,7 @@ paths:
         note issued at once (commit relief). Unused credit is what is left of
         the top-up's credit now (usable up to its expiry instant), but no
         more than the customer's balance in its currency less the usage not
-        invoiced yet. Hardcount retires the credit and works out the cash to
+        invoiced yet. Hardcount takes the credit back and works out the cash to
         give back at the price the customer paid for it, so a discounted
         top-up is refunded at the discounted rate, never at face value. Its
         cash goes to the card or out of band, never to the credit balance;
@@ -18013,7 +18012,7 @@ paths:
 
         `GET /v1/invoices/{id}/unused-credit` says what this would do, and
         the split to send. Send an `Idempotency-Key`: without one, a retried
-        `retire_cents` takes back more credit and refunds it again. Nothing
+        `credit_cents` takes back more credit and refunds it again. Nothing
         is emailed; send the note with `POST /v1/credit-notes/{id}/send`.
       parameters:
         - name: id
@@ -18029,21 +18028,20 @@ paths:
           application/json:
             schema:
               type: object
-              description: How much credit to take back, and where its cash goes. Send `retire_all` or `retire_cents`.
+              description: How much credit to take back, and where its cash goes. Send `credit_cents` or `all_unused_credit`, not both.
               properties:
-                retire_cents:
+                credit_cents:
                   type: integer
                   description: |
-                    Credit to retire, in the currency's minor unit (cents
-                    for USD), from 1 to the unused credit, and no more
-                    than the cash the payment has left to return pays
-                    for. Above either is a 422 that names the figure. An
-                    amount whose cash returns the last of the payment is
-                    a 422 asking for `retire_all`, which takes all the
-                    unused credit.
-                retire_all:
+                    The unused credit to refund, in the currency's minor unit
+                    (cents for USD), from 1 to the unused credit, and no more
+                    than the cash the payment has left to return pays for.
+                    Above either is a 422 that names the figure. An amount
+                    whose cash returns the last of the payment is a 422
+                    asking for `all_unused_credit`.
+                all_unused_credit:
                   type: boolean
-                  description: Retire all the unused credit at the moment the relief runs, so credit the customer spends meanwhile is not counted. `retire_cents` is then ignored.
+                  description: Refund all the unused credit at the moment the refund runs, so credit the customer spends meanwhile is not counted.
                 reason:
                   type: string
                   description: Optional. Printed on the note. When empty, the note's reason is `Unused prepaid credit refunded`.
@@ -18054,7 +18052,7 @@ paths:
                   type: integer
                   description: Optional. Part of the cash returned another way (outside Stripe), in the currency's minor unit (cents for USD).
             example:
-              retire_all: true
+              all_unused_credit: true
               refund_amount_cents: 0
               out_of_band_amount_cents: 5400
       responses:
@@ -18138,11 +18136,11 @@ paths:
         "422":
           description: |
             Code `validation_error`, with `param` naming the field: an invoice
-            that is not a top-up (`param` `invoice_id`); neither `retire_all`
-            nor a `retire_cents` of 1 or more; a refund above the unused
-            credit, or one whose `retire_cents` pays for more cash than the
-            payment has left; a `retire_cents` that returns the last of the
-            payment (send `retire_all`); one that rounds to no cash; a split
+            that is not a top-up (`param` `invoice_id`); neither
+            `all_unused_credit` nor a `credit_cents` of 1 or more, or both; a
+            `credit_cents` above the unused credit, or one that pays for more
+            cash than the payment has left; one that returns the last of the
+            payment (send `all_unused_credit`); one that rounds to no cash; a split
             that does not add up to the cash, or whose card refund is above
             what the card has left or follows a lost dispute; or an unknown
             field, `invoice_id` included, since the path names the invoice
@@ -18155,9 +18153,9 @@ paths:
                 error:
                   type: invalid_request_error
                   code: validation_error
-                  message: retire_cents is not a positive amount of credit; send a positive amount, or set retire_all.
+                  message: credit_cents is not a positive amount of credit; send a positive amount, or set all_unused_credit.
                   request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: retire_cents
+                  param: credit_cents
         "429":
           $ref: "#/components/responses/RateLimited"
 

@@ -431,8 +431,8 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		// A refund of a top-up's unused credit reads the invoice first; the
 		// caller's own invoice is no top-up, so it is refused on that.
 		{"invoice refund unused credit [path invoice]", "POST", at("/v1/invoices/%s/unused-credit/refund", finalInv), func(_, _ scopeRefs) any {
-			return map[string]any{"retire_all": true}
-		}, 404, "", 422},
+			return map[string]any{"all_unused_credit": true}
+		}, 404, "invoice not found", 422},
 		// Recording a refund made in Stripe reads the invoice before Stripe;
 		// the caller's own invoice is not paid, so it is refused on that.
 		{"credit note create [invoice_id]", "POST", fixed("/v1/credit-notes"), func(_, f scopeRefs) any {

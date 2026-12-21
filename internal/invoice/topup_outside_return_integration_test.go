@@ -483,7 +483,7 @@ func TestCommitRelief_BoundedByTheDocumentCap(t *testing.T) {
 	// which gave the 80.00 back. The documents allow 40.00 more, worth 44.45
 	// of credit at the price paid (f rounds half to even: f(64.45) = 58.00).
 	// 44.46 is refused; 44.45 and 44.44 return the last 40.00, so each would
-	// take all 80.00 and the operator is told to send retire_all; 44.43
+	// take all 80.00 and the operator is told to send all_unused_credit; 44.43
 	// returns 39.99. retire_all refunds the 40.00, and is not refused for the
 	// 72.00 the 80.00 unused would be worth. A note that uses up what the
 	// documents allow takes all the unused credit: none may outlive a payment
@@ -506,12 +506,12 @@ func TestCommitRelief_BoundedByTheDocumentCap(t *testing.T) {
 	}
 	t.Run("after a refund made in Stripe, then a void that returned credit", func(t *testing.T) {
 		r, inv := reviewerCase(t, "Cap Reviewer Case")
-		if _, err := r.relief(creditnote.CommitReliefInput{InvoiceID: inv.ID, RetireCents: 4446}); !errors.Is(err, errs.ErrValidation) || errs.Field(err) != "retire_cents" {
-			t.Errorf("retire 44.46 of credit: %v, want 422 on retire_cents: the documents allow 44.45", err)
+		if _, err := r.relief(creditnote.CommitReliefInput{InvoiceID: inv.ID, RetireCents: 4446}); !errors.Is(err, errs.ErrValidation) || errs.Field(err) != "credit_cents" {
+			t.Errorf("retire 44.46 of credit: %v, want 422 on credit_cents: the documents allow 44.45", err)
 		}
 		for _, cents := range []int64{4445, 4444} {
-			if _, err := r.relief(creditnote.CommitReliefInput{InvoiceID: inv.ID, RetireCents: cents}); !errors.Is(err, errs.ErrValidation) || errs.Field(err) != "retire_cents" || !strings.Contains(err.Error(), "retire_all") {
-				t.Errorf("retire %d of credit, the last of the payment: %v, want 422 on retire_cents naming retire_all", cents, err)
+			if _, err := r.relief(creditnote.CommitReliefInput{InvoiceID: inv.ID, RetireCents: cents}); !errors.Is(err, errs.ErrValidation) || errs.Field(err) != "credit_cents" || !strings.Contains(err.Error(), "all_unused_credit") {
+				t.Errorf("retire %d of credit, the last of the payment: %v, want 422 on credit_cents naming all_unused_credit", cents, err)
 			}
 		}
 		cn, err := r.relief(creditnote.CommitReliefInput{InvoiceID: inv.ID, RetireAll: true})

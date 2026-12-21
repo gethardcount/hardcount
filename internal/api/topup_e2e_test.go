@@ -306,7 +306,7 @@ func TestTopup_RefundUnusedCredit(t *testing.T) {
 	e.call(t, "POST", "/v1/invoices/"+id+"/record-payment", map[string]any{"note": "Wire 1042"}).want(t, 200, "record the payment")
 
 	cn := e.call(t, "POST", "/v1/invoices/"+id+"/unused-credit/refund", map[string]any{
-		"retire_all": true,
+		"all_unused_credit": true,
 	}).want(t, 201, "refund the unused credit").body
 	if flowStr(cn, "status") != "issued" || flowInt(cn, "total_cents") != 9000 || flowInt(cn, "commit_retired_cents") != 10000 ||
 		flowInt(cn, "refund_amount_cents") != 0 || flowInt(cn, "out_of_band_amount_cents") != 9000 ||
@@ -336,7 +336,7 @@ func TestTopup_RefundCountsUnbilledUsage(t *testing.T) {
 	r.must(http.MethodPost, "/v1/invoices/"+id+"/record-payment", at, map[string]any{"note": "Wire"}, http.StatusOK)
 
 	cn := r.must(http.MethodPost, "/v1/invoices/"+id+"/unused-credit/refund", at, map[string]any{
-		"retire_all": true,
+		"all_unused_credit": true,
 	}, http.StatusCreated)
 	if got := int64(cn["commit_retired_cents"].(float64)); got != 9300 {
 		t.Errorf("credit taken back %d, want 9300: the 700 of usage not invoiced yet is credit already used", got)

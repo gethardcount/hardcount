@@ -122,7 +122,7 @@ func TestCommitRelief_RequestEndsAfterTheCommit_TheRefundIsStillSent(t *testing.
 
 			route := chi.NewRouter()
 			route.Post("/{id}", creditnote.NewHandler(svc, creditnote.HandlerDeps{}).RefundUnusedCredit)
-			req := httptest.NewRequest(http.MethodPost, "/"+topup.ID, strings.NewReader(`{"retire_all":true}`))
+			req := httptest.NewRequest(http.MethodPost, "/"+topup.ID, strings.NewReader(`{"all_unused_credit":true}`))
 			req.Header.Set("Content-Type", "application/json")
 			rec := httptest.NewRecorder()
 			route.ServeHTTP(rec, req.WithContext(auth.WithTenantID(reqCtx, tenantID)))

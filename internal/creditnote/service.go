@@ -866,27 +866,26 @@ func hasBankReturn(notes []domain.CreditNote) bool {
 }
 
 // CommitReliefInput is the operator's request to refund a paid top-up's
-// unused credit, the body of POST /v1/invoices/{id}/unused-credit/refund. It
-// asks for credit; the cash follows from the price the top-up was paid
-// (topupNoteCash), never from the operator.
+// unused credit. RefundUnusedCredit fills it from the path and body of
+// POST /v1/invoices/{id}/unused-credit/refund. It asks for credit; the cash
+// follows from the price the top-up was paid (topupNoteCash), never from
+// the operator.
 type CommitReliefInput struct {
-	// InvoiceID is the top-up. The route's path gives it, so it is no body
-	// field.
-	InvoiceID string `json:"-"`
+	InvoiceID string
 	// RetireCents is the credit to take back, at most the unused credit.
 	// RetireAll takes back all the unused credit instead, worked out inside
 	// the transaction, so usage spent meanwhile makes the refund smaller
 	// instead of refused.
-	RetireCents int64  `json:"retire_cents"`
-	RetireAll   bool   `json:"retire_all"`
-	Reason      string `json:"reason"`
+	RetireCents int64
+	RetireAll   bool
+	Reason      string
 	// RefundAmountCents and OutOfBandAmountCents split the cash between the
 	// card and money paid back another way. With neither, all of it goes to
 	// the card that paid, or out of band for a top-up paid another way
 	// (reliefSplit). None goes to the credit balance: that would give back
 	// the credit the refund takes.
-	RefundAmountCents    *int64 `json:"refund_amount_cents,omitempty"`
-	OutOfBandAmountCents *int64 `json:"out_of_band_amount_cents,omitempty"`
+	RefundAmountCents    *int64
+	OutOfBandAmountCents *int64
 }
 
 // topupNoteCash is the cash for r credit taken back, after earlier notes took
@@ -1036,7 +1035,7 @@ func (s *Service) reliefPrecheck(ctx context.Context, tenantID string, input Com
 		return ctx, domain.Invoice{}, 0, errs.Required("invoice_id")
 	}
 	if !input.RetireAll && input.RetireCents <= 0 {
-		return ctx, domain.Invoice{}, 0, errs.Invalid("retire_cents", "retire_cents is not a positive amount of credit; send a positive amount, or set retire_all.")
+		return ctx, domain.Invoice{}, 0, errs.Invalid("credit_cents", "credit_cents is not a positive amount of credit; send a positive amount, or set all_unused_credit.")
 	}
 	if s.numbers == nil || s.credits == nil || s.unbilled == nil {
 		return ctx, domain.Invoice{}, 0, fmt.Errorf("commit relief is not wired: it needs the number generator, the credit granter and the unbilled usage reader")
@@ -1274,11 +1273,11 @@ func reliefCredit(input CommitReliefInput, hold topupHold, room int64, currency 
 	}
 	switch {
 	case r > hold.unused:
-		return 0, 0, errs.Invalid("retire_cents", fmt.Sprintf(
+		return 0, 0, errs.Invalid("credit_cents", fmt.Sprintf(
 			"Only %s of the %s of credit asked for is unused (usage not invoiced yet counts as used), refundable for %s; ask for that much or less.",
 			amount(hold.unused), amount(r), amount(hold.cashFor(most))))
 	case r > most:
-		return 0, 0, errs.Invalid("retire_cents", fmt.Sprintf(
+		return 0, 0, errs.Invalid("credit_cents", fmt.Sprintf(
 			"This payment has %s left to return after the money that already went back, which pays for %s of credit; ask for that much or less.",
 			amount(hold.cashFor(most)), amount(most)))
 	}
@@ -1288,14 +1287,14 @@ func reliefCredit(input CommitReliefInput, hold topupHold, room int64, currency 
 		// a zero total would take the credit for nothing. Asking for more
 		// loses nothing, since successive refunds add up exactly
 		// (topupNoteCash).
-		return 0, 0, errs.Invalid("retire_cents", "That much credit refunds less than one cent at the price paid; retire more credit in one refund.")
+		return 0, 0, errs.Invalid("credit_cents", "That much credit refunds less than one cent at the price paid; refund more credit at once.")
 	}
 	taken := hold.takes(r, x, room)
 	if !input.RetireAll && taken > r {
 		// The figures go with the refusal, so the preview can answer
 		// takes_all and the cash (refund_cents) retire_all would refund.
-		return taken, x, errs.Invalid("retire_cents", fmt.Sprintf(
-			"This refund returns the last of the payment, so it takes all %s of unused credit; send retire_all.", amount(taken)))
+		return taken, x, errs.Invalid("credit_cents", fmt.Sprintf(
+			"This refund returns the last of the payment, so it takes all %s of unused credit; send all_unused_credit.", amount(taken)))
 	}
 	return taken, x, nil
 }

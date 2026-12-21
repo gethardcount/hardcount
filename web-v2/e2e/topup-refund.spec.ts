@@ -232,7 +232,7 @@ test('moving to All of it reads its figures again, and Refund waits for them', a
   let release: () => void = () => {}
   await page.route(url => url.pathname === `/v1/invoices/${invoice.id}/unused-credit`, async route => {
     if (new URL(route.request().url()).searchParams.has('credit_cents')) {
-      return route.fulfill({ json: preview({ takes_all: true, refused: { code: 'validation_error', message: 'send retire_all.' } }) })
+      return route.fulfill({ json: preview({ takes_all: true, refused: { code: 'validation_error', message: 'send all_unused_credit.' } }) })
     }
     allReads++
     if (allReads === 2) await new Promise<void>(r => { release = r })

@@ -13,21 +13,20 @@
  */
 
 /**
- * How much credit to take back, and where its cash goes. Send `retire_all` or `retire_cents`.
+ * How much credit to take back, and where its cash goes. Send `credit_cents` or `all_unused_credit`, not both.
  */
 export type RefundInvoiceUnusedCreditBody = {
   /**
-     * Credit to retire, in the currency's minor unit (cents
-     * for USD), from 1 to the unused credit, and no more
-     * than the cash the payment has left to return pays
-     * for. Above either is a 422 that names the figure. An
-     * amount whose cash returns the last of the payment is
-     * a 422 asking for `retire_all`, which takes all the
-     * unused credit.
+     * The unused credit to refund, in the currency's minor unit
+     * (cents for USD), from 1 to the unused credit, and no more
+     * than the cash the payment has left to return pays for.
+     * Above either is a 422 that names the figure. An amount
+     * whose cash returns the last of the payment is a 422
+     * asking for `all_unused_credit`.
      */
-  retire_cents?: number;
-  /** Retire all the unused credit at the moment the relief runs, so credit the customer spends meanwhile is not counted. `retire_cents` is then ignored. */
-  retire_all?: boolean;
+  credit_cents?: number;
+  /** Refund all the unused credit at the moment the refund runs, so credit the customer spends meanwhile is not counted. */
+  all_unused_credit?: boolean;
   /** Optional. Printed on the note. When empty, the note's reason is `Unused prepaid credit refunded`. */
   reason?: string;
   /** Optional. Part of the cash refunded to the card, in the currency's minor unit (cents for USD). With `out_of_band_amount_cents` it must add up to the cash Hardcount works out. When both are left out, the cash goes to the card if the invoice was paid by card, otherwise out of band. */

@@ -7,7 +7,7 @@
 > **Where the body is out of date** (checked against code 2026-10-18):
 >
 > 1. The route is `POST /v1/invoices/{id}/unused-credit/refund`, not `/v1/credit_notes`. (Changed 2026-12-21: before, relief was a `commit_relief` block on `POST /v1/credit-notes`.)
-> 2. To retire all remaining credits, send `retire_all: true`. `retire_cents` takes a number only, not `"remaining"`.
+> 2. To refund all the unused credit, send `all_unused_credit: true`. `credit_cents` takes a number only, not `"remaining"`. (Before 2026-12-21: `retire_all` and `retire_cents`.)
 > 3. `refund_amount_cents` and `out_of_band_amount_cents` sit directly in the body. There is no `allocation` object.
 > 4. Validation failures return `422 validation_error`, not 400. That includes a slice that rounds to zero cash, which the body answers with 409.
 > 5. (Added 2026-12-13.) Since v0.13.0 (migration `00280`), Hardcount writes no invoice off. An `uncollectible` source, and the uncollectible → void sequence, exist only for an invoice written off before that release.

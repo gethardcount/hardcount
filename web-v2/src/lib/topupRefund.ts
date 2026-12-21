@@ -58,7 +58,7 @@ export function whereItGoes(p: TopupRefundPreview): string[] {
 
 // movesToAll: a part that returns the last of the payment takes all the
 // unused credit, so the dialog moves to All of it (and says takesAllLine)
-// instead of showing the server's refusal, which asks for retire_all.
+// instead of showing the server's refusal, which asks for all_unused_credit.
 export function movesToAll(p: TopupRefundPreview, choice: RefundChoice): boolean {
   return choice === 'part' && p.takes_all
 }
@@ -116,7 +116,7 @@ export function previewRefusal(p: TopupRefundPreview, choice: RefundChoice): { p
 // The top-up goes in the route's path, not the body.
 export function reliefRequest(choice: RefundChoice, partCents: number, p: TopupRefundPreview): RefundInvoiceUnusedCreditBody {
   return {
-    ...(choice === 'all' ? { retire_all: true } : { retire_cents: partCents }),
+    ...(choice === 'all' ? { all_unused_credit: true } : { credit_cents: partCents }),
     refund_amount_cents: p.refund_amount_cents,
     out_of_band_amount_cents: p.out_of_band_amount_cents,
   }

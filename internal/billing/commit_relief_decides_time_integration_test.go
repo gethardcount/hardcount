@@ -45,7 +45,7 @@ func reliefThroughTheRoute(t *testing.T, name string, at time.Time) domain.Credi
 	svc := newReliefService(db, invStore, creditSvc, settings)
 	route := chi.NewRouter()
 	route.Post("/{id}", creditnote.NewHandler(svc, creditnote.HandlerDeps{}).RefundUnusedCredit)
-	req := httptest.NewRequest("POST", "/"+topup.ID, strings.NewReader(`{"reason":"Lost card dispute","retire_all":true}`))
+	req := httptest.NewRequest("POST", "/"+topup.ID, strings.NewReader(`{"reason":"Lost card dispute","all_unused_credit":true}`))
 	req = req.WithContext(clock.WithEffectiveNow(auth.WithTenantID(ctx, tenantID), at))
 	rec := httptest.NewRecorder()
 	route.ServeHTTP(rec, req)

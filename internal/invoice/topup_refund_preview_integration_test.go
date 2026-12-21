@@ -139,7 +139,7 @@ func TestTopupRefundPreview_IsWhatReliefDoes(t *testing.T) {
 				}
 				// The dashboard shows a part's refusal under its amount box,
 				// so the sentence names no API field.
-				if !tc.ask.RetireAll && !tc.takesAll && strings.Contains(pv.Refused.Message, "retire_") {
+				if !tc.ask.RetireAll && !tc.takesAll && (strings.Contains(pv.Refused.Message, "credit_cents") || strings.Contains(pv.Refused.Message, "all_unused_credit")) {
 					t.Errorf("a part's refusal names an API field: %q", pv.Refused.Message)
 				}
 				return

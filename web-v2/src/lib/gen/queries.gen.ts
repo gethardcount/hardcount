@@ -8306,8 +8306,7 @@ export const getGetInvoiceUnusedCreditUrl = (id: string,
  * steps and writes nothing. It states the split to send:
  * `refund_amount_cents` to the card and `out_of_band_amount_cents`
  * returned another way (outside Stripe). Send the refund those two
- * amounts, and `retire_all` (or `retire_cents` set to
- * `credit_cents`). When relief would refuse, `refused` carries relief's
+ * amounts, and `all_unused_credit` (or the same `credit_cents`). When relief would refuse, `refused` carries relief's
  * code and sentence, and the figures are what was worked out before the
  * refusal. The credit can change before the refund runs; the refund
  * checks again.
@@ -8424,7 +8423,7 @@ export const getRefundInvoiceUnusedCreditUrl = (id: string,) => {
  * note issued at once (commit relief). Unused credit is what is left of
  * the top-up's credit now (usable up to its expiry instant), but no
  * more than the customer's balance in its currency less the usage not
- * invoiced yet. Hardcount retires the credit and works out the cash to
+ * invoiced yet. Hardcount takes the credit back and works out the cash to
  * give back at the price the customer paid for it, so a discounted
  * top-up is refunded at the discounted rate, never at face value. Its
  * cash goes to the card or out of band, never to the credit balance;
@@ -8438,7 +8437,7 @@ export const getRefundInvoiceUnusedCreditUrl = (id: string,) => {
  *
  * `GET /v1/invoices/{id}/unused-credit` says what this would do, and
  * the split to send. Send an `Idempotency-Key`: without one, a retried
- * `retire_cents` takes back more credit and refunds it again. Nothing
+ * `credit_cents` takes back more credit and refunds it again. Nothing
  * is emailed; send the note with `POST /v1/credit-notes/{id}/send`.
  * @summary Refund a top-up's unused credit
  */
