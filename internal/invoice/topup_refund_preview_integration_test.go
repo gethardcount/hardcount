@@ -15,21 +15,21 @@ import (
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
-// TestTopupRefundPreview_IsWhatReliefDoes: the refund's preview is worked
-// out by relief's own steps, so relief, sent the preview's own split
-// (refund_amount_cents, out_of_band_amount_cents), does what it said: the
-// same refusal with the same code and sentence, or a note of its
+// TestUnusedCreditRefundPreview_IsWhatTheRefundDoes: the refund's preview is
+// worked out by the refund's own steps, so the refund, sent the preview's own
+// split (refund_amount_cents, out_of_band_amount_cents), does what it said:
+// the same refusal with the same code and sentence, or a note of its
 // refund_cents taking the credit asked for, or all the unused credit when it
 // said takes_all. takes_all is said on a refusal too: the part that returns
-// the last of the payment is refused, and retire_all takes it all.
-func TestTopupRefundPreview_IsWhatReliefDoes(t *testing.T) {
-	all := domain.TopupRefundAsk{RetireAll: true}
-	part := func(c int64) domain.TopupRefundAsk { return domain.TopupRefundAsk{RetireCents: c} }
+// the last of the payment is refused, and all_unused_credit takes it all.
+func TestUnusedCreditRefundPreview_IsWhatTheRefundDoes(t *testing.T) {
+	all := domain.UnusedCreditRefundAsk{AllUnusedCredit: true}
+	part := func(c int64) domain.UnusedCreditRefundAsk { return domain.UnusedCreditRefundAsk{CreditCents: c} }
 	for _, tc := range []struct {
 		name     string
 		setup    func(t *testing.T, r *outsideRig) string // returns the top-up's id
-		ask      domain.TopupRefundAsk
-		code     string // the refusal's code, "" when relief issues
+		ask      domain.UnusedCreditRefundAsk
+		code     string // the refusal's code, "" when the refund issues
 		takesAll bool
 	}{
 		{"all of it, by card", func(t *testing.T, r *outsideRig) string {
@@ -57,8 +57,8 @@ func TestTopupRefundPreview_IsWhatReliefDoes(t *testing.T) {
 			r.dispute(t, "du_pv_part", pi, domain.DisputeLost, 3000, "usd")
 			return inv.ID
 		}, all, "", true},
-		// The reviewer's case of TestCommitRelief_BoundedByTheDocumentCap: 40.00
-		// left to return, worth 44.45 of the 80.00 unused; 44.44 of credit
+		// The reviewer's case of TestUnusedCreditRefund_BoundedByTheDocumentCap:
+		// 40.00 left to return, worth 44.45 of the 80.00 unused; 44.44 of credit
 		// returns the last of it.
 		{"part of it that returns the last of the payment", func(t *testing.T, r *outsideRig) string {
 			inv, pi := r.topup(t, 9000, 10000, 0)
@@ -123,36 +123,36 @@ func TestTopupRefundPreview_IsWhatReliefDoes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newOutsideRig(t, "Preview "+tc.name)
 			id := tc.setup(t, r)
-			pv, err := r.svc.PreviewCommitRelief(r.ctx, r.h.tenantID, id, tc.ask)
+			pv, err := r.svc.PreviewUnusedCreditRefund(r.ctx, r.h.tenantID, id, tc.ask)
 			if err != nil {
 				t.Fatalf("preview: %v", err)
 			}
 			if pv.TakesAll != tc.takesAll {
 				t.Errorf("preview %+v, want takes_all %v", pv, tc.takesAll)
 			}
-			cn, err := r.relief(creditnote.CommitReliefInput{InvoiceID: id, RetireAll: tc.ask.RetireAll, RetireCents: tc.ask.RetireCents,
+			cn, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: id, AllUnusedCredit: tc.ask.AllUnusedCredit, CreditCents: tc.ask.CreditCents,
 				RefundAmountCents: &pv.RefundAmountCents, OutOfBandAmountCents: &pv.OutOfBandAmountCents})
 			if tc.code != "" {
 				var de *errs.DomainError
 				if pv.Refused == nil || pv.Refused.Code != tc.code || err == nil || !errors.As(err, &de) || de.Message != pv.Refused.Message {
-					t.Fatalf("preview refused %+v; relief %v; want both to refuse with %s and one sentence", pv.Refused, err, tc.code)
+					t.Fatalf("preview refused %+v; refund %v; want both to refuse with %s and one sentence", pv.Refused, err, tc.code)
 				}
 				// The dashboard shows a part's refusal under its amount box,
 				// so the sentence names no API field.
-				if !tc.ask.RetireAll && !tc.takesAll && (strings.Contains(pv.Refused.Message, "credit_cents") || strings.Contains(pv.Refused.Message, "all_unused_credit")) {
+				if !tc.ask.AllUnusedCredit && !tc.takesAll && (strings.Contains(pv.Refused.Message, "credit_cents") || strings.Contains(pv.Refused.Message, "all_unused_credit")) {
 					t.Errorf("a part's refusal names an API field: %q", pv.Refused.Message)
 				}
 				return
 			}
 			if pv.Refused != nil || err != nil {
-				t.Fatalf("preview refused %+v; relief %v; want both to go ahead", pv.Refused, err)
+				t.Fatalf("preview refused %+v; refund %v; want both to go ahead", pv.Refused, err)
 			}
-			taken := tc.ask.RetireCents
-			if tc.ask.RetireAll || pv.TakesAll {
+			taken := tc.ask.CreditCents
+			if tc.ask.AllUnusedCredit || pv.TakesAll {
 				taken = pv.UnusedCreditCents
 			}
-			if cn.TotalCents != pv.RefundCents || cn.CommitRetiredCents != taken || pv.RefundAmountCents > pv.CardCents {
-				t.Errorf("relief %+v; preview %+v; want a note of refund_cents taking %d, its card part within card_cents", cn, pv, taken)
+			if cn.TotalCents != pv.RefundCents || cn.CreditTakenBackCents != taken || pv.RefundAmountCents > pv.CardCents {
+				t.Errorf("refund %+v; preview %+v; want a note of refund_cents taking %d, its card part within card_cents", cn, pv, taken)
 			}
 			if pv.RoomCents+pv.AlreadyReturnedCents != 9000 {
 				t.Errorf("room %d + already returned %d, want the 90.00 paid", pv.RoomCents, pv.AlreadyReturnedCents)
@@ -175,15 +175,15 @@ func (p *readOnlyProbe) ListByInvoiceTx(ctx context.Context, tx *sql.Tx, invoice
 	return p.PostgresStore.ListByInvoiceTx(ctx, tx, invoiceID)
 }
 
-// TestTopupRefundPreview_ReadsOnAReadOnlyTransaction: the preview runs
-// relief's steps on a read-only transaction, so Postgres refuses any write or
-// row lock one of them might take.
-func TestTopupRefundPreview_ReadsOnAReadOnlyTransaction(t *testing.T) {
+// TestUnusedCreditRefundPreview_ReadsOnAReadOnlyTransaction: the preview runs
+// the refund's steps on a read-only transaction, so Postgres refuses any
+// write or row lock one of them might take.
+func TestUnusedCreditRefundPreview_ReadsOnAReadOnlyTransaction(t *testing.T) {
 	r := newOutsideRig(t, "Preview Read Only")
 	inv, _ := r.topup(t, 9000, 10000, 0)
 	probe := &readOnlyProbe{PostgresStore: creditnote.NewPostgresStore(r.h.db)}
 	r.svc.SetStripeRefundRecording(probe, r.h.invStore, webhook.NewOutboxStore(r.h.db))
-	if _, err := r.svc.PreviewCommitRelief(r.ctx, r.h.tenantID, inv.ID, domain.TopupRefundAsk{RetireAll: true}); err != nil {
+	if _, err := r.svc.PreviewUnusedCreditRefund(r.ctx, r.h.tenantID, inv.ID, domain.UnusedCreditRefundAsk{AllUnusedCredit: true}); err != nil {
 		t.Fatalf("preview: %v", err)
 	}
 	if probe.readOnly != "on" {

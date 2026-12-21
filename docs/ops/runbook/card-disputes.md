@@ -82,13 +82,12 @@ The status tells you where the dispute is:
    `payment.dispute_opened` event. The notice clears when the dispute
    closes.
 
-   Refunding its unused credit (commit relief) answers `409`
-   `payment_disputed` while the chargeback or your appeal of it is open.
-   When one opens during the relief, Stripe refuses the card refund, and
-   "returned another way" ends it. You see such a refund as a credit note
-   whose `refund_status` is `failed`. Don't pay the customer back while the
-   dispute is open: if the bank also decides for them, they are paid twice.
-   Wait for the outcome:
+   Refunding its unused credit answers `409` `payment_disputed` while the
+   chargeback or your appeal of it is open. When one opens during the
+   refund, Stripe refuses the card refund, and "returned another way" ends
+   it. You see such a refund as a credit note whose `refund_status` is
+   `failed`. Don't pay the customer back while the dispute is open: if the
+   bank also decides for them, they are paid twice. Wait for the outcome:
    - **Won:** retry the refund (`POST /v1/credit-notes/{id}/retry-refund`).
    - **Lost:** the bank has already returned the money to the customer, so
      pay nothing. Mark the refund as returned another way
@@ -123,9 +122,9 @@ The status tells you where the dispute is:
      yet. That happens when Hardcount could not read the customer's usage
      not invoiced yet as the loss arrived, or when the top-up became paid
      while the loss was being recorded (the log line `lost dispute on a
-     top-up recorded without its credit note`). Until it is written, commit
-     relief on the top-up answers `409` `dispute_loss_unrecorded`. Write it
-     then:
+     top-up recorded without its credit note`). Until it is written, a
+     refund of the top-up's unused credit answers `409`
+     `dispute_loss_unrecorded`. Write it then:
 
      ```bash
      curl -s -X POST "$API/v1/invoices/$INVOICE_ID/disputes/$DISPUTE_ID/record-loss" \
@@ -145,11 +144,12 @@ The status tells you where the dispute is:
      so. To take back the credit the payment bought, refund the unused
      credit (`POST /v1/invoices/{id}/unused-credit/refund`) with its money
      as `out_of_band_amount_cents`, since the bank returned it.
-   - **After a partial loss,** relief can still refund what the credit notes
-     leave, but nothing more can go back to the card: relief to the card
-     answers `422` and says to send the money as `out_of_band_amount_cents`
-     if you pay it back another way. Hardcount does not pick that for you,
-     because it records no payment nobody stated.
+   - **After a partial loss,** a refund of unused credit can still return
+     what the credit notes leave, but nothing more can go back to the card:
+     a refund to the card answers `422` and says to send the money as
+     `out_of_band_amount_cents` if you pay it back another way. Hardcount
+     does not pick that for you, because it records no payment nobody
+     stated.
 
    **If the invoice also shows "Payment needs review"** (for example, a
    second payment), the notice names the payment the bank took back. Check

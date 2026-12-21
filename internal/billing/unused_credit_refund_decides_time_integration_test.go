@@ -22,10 +22,10 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// reliefThroughTheRoute buys a top-up and sends its commit relief
-// through the route that refunds its unused credit, on real stores, with at bound on the request
-// as the API binds a request's instant, and returns the note.
-func reliefThroughTheRoute(t *testing.T, name string, at time.Time) domain.CreditNote {
+// refundUnusedCreditThroughTheRoute buys a top-up and refunds its unused
+// credit through the route, on real stores, with at bound on the request as
+// the API binds a request's instant, and returns the note.
+func refundUnusedCreditThroughTheRoute(t *testing.T, name string, at time.Time) domain.CreditNote {
 	t.Helper()
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -42,7 +42,7 @@ func reliefThroughTheRoute(t *testing.T, name string, at time.Time) domain.Credi
 	invSvc := invoice.NewService(invStore, clock.Real(), settings)
 	invSvc.SetTopupTaxer(testutil.UntaxedTopups{})
 	topup := buyTopup(t, ctx, invSvc, tenantID, cust.ID, 10000, 10000)
-	svc := newReliefService(db, invStore, creditSvc, settings)
+	svc := newUnusedCreditRefundService(db, invStore, creditSvc, settings)
 	route := chi.NewRouter()
 	route.Post("/{id}", creditnote.NewHandler(svc, creditnote.HandlerDeps{}).RefundUnusedCredit)
 	req := httptest.NewRequest("POST", "/"+topup.ID, strings.NewReader(`{"reason":"Lost card dispute","all_unused_credit":true}`))
@@ -50,7 +50,7 @@ func reliefThroughTheRoute(t *testing.T, name string, at time.Time) domain.Credi
 	rec := httptest.NewRecorder()
 	route.ServeHTTP(rec, req)
 	if rec.Code != 201 {
-		t.Fatalf("relief: %d %s; want 201", rec.Code, rec.Body.String())
+		t.Fatalf("refund: %d %s; want 201", rec.Code, rec.Body.String())
 	}
 	var cn domain.CreditNote
 	if err := json.Unmarshal(rec.Body.Bytes(), &cn); err != nil {
@@ -59,12 +59,12 @@ func reliefThroughTheRoute(t *testing.T, name string, at time.Time) domain.Credi
 	return cn
 }
 
-// On the real stores, through the route that refunds the unused credit: the relief runs on the
-// request's instant (here a fixed past instant, not the machine's), and its
-// note is created and issued at it.
-func TestCommitRelief_IsAtTheRequestsInstant(t *testing.T) {
+// On the real stores, through the route that refunds the unused credit: the
+// refund runs on the request's instant (here a fixed past instant, not the
+// machine's), and its note is created and issued at it.
+func TestUnusedCreditRefund_IsAtTheRequestsInstant(t *testing.T) {
 	at := time.Date(2025, 1, 10, 12, 0, 0, 0, time.UTC)
-	cn := reliefThroughTheRoute(t, "Commit Relief Request Instant", at)
+	cn := refundUnusedCreditThroughTheRoute(t, "Unused Credit Refund Request Instant", at)
 	if !cn.CreatedAt.Equal(at) || cn.IssuedAt == nil || !cn.IssuedAt.Equal(at) {
 		t.Errorf("created_at %v, issued_at %v; want both at the request's %v", cn.CreatedAt, cn.IssuedAt, at)
 	}

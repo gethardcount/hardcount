@@ -20,31 +20,31 @@ import (
 )
 
 var (
-	reliefSeed  = flag.Int64("relief-seed", 0, "run TestCommitRelief_RandomSequence with this seed only")
-	reliefSteps = flag.Int("relief-steps", 300, "steps per seed in TestCommitRelief_RandomSequence")
+	unusedCreditRefundSeed  = flag.Int64("refund-seed", 0, "run TestUnusedCreditRefund_RandomSequence with this seed only")
+	unusedCreditRefundSteps = flag.Int("refund-steps", 300, "steps per seed in TestUnusedCreditRefund_RandomSequence")
 )
 
-// TestCommitRelief_RandomSequence looks for an interleaving nobody thought of:
-// a seeded random sequence of reliefs (some of whose card refunds fail),
-// "returned another way" on a failed one, usage and its close, expiry, refunds
-// made in Stripe and disputes, on one customer with top-ups (every other one
-// discounted) and promotional credit. A refund made in Stripe and a lost
-// dispute write their own notes, which take credit back, and a void of a
+// TestUnusedCreditRefund_RandomSequence looks for an interleaving nobody
+// thought of: a seeded random sequence of refunds (some of whose card refunds
+// fail), "returned another way" on a failed one, usage and its close, expiry,
+// refunds made in Stripe and disputes, on one customer with top-ups (every
+// other one discounted) and promotional credit. A refund made in Stripe and a
+// lost dispute write their own notes, which take credit back, and a void of a
 // usage invoice gives drawn credit back to its grants. Stripe never refunds
 // more than the card has left; the bank may take the whole charge back after
 // part of it was refunded. Seven invariants are checked after every step, and
 // each kind of step must have succeeded a few times, so a change that
-// refuses every relief cannot pass. A failure names its seed; -relief-seed
+// refuses every refund cannot pass. A failure names its seed; -refund-seed
 // replays it.
-func TestCommitRelief_RandomSequence(t *testing.T) {
+func TestUnusedCreditRefund_RandomSequence(t *testing.T) {
 	seeds := []int64{1, 2, 3}
-	if *reliefSeed != 0 {
-		seeds = []int64{*reliefSeed}
+	if *unusedCreditRefundSeed != 0 {
+		seeds = []int64{*unusedCreditRefundSeed}
 	}
 	for _, seed := range seeds {
 		t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
-			t.Logf("seed %d (replay: -relief-seed=%d)", seed, seed)
-			newReliefSequence(t, seed).run(*reliefSteps)
+			t.Logf("seed %d (replay: -refund-seed=%d)", seed, seed)
+			newUnusedCreditRefundSequence(t, seed).run(*unusedCreditRefundSteps)
 		})
 	}
 }
@@ -64,7 +64,7 @@ type seqTopup struct {
 	givenBack      int64 // credit voids gave back to its grant once its notes returned all of it (ADR-132)
 }
 
-type reliefSequence struct {
+type unusedCreditRefundSequence struct {
 	t        *testing.T
 	seed     int64
 	h        *commitHarness
@@ -92,15 +92,15 @@ type stripeRefundMade struct {
 // seqGrant is a top-up's grant as the ledger holds it; live is what is left
 // of it while it has not expired.
 type seqGrant struct {
-	id                                string
-	amount, consumed, cnRetired, live int64
+	id                                       string
+	amount, consumed, takenBackByNotes, live int64
 }
 
-func newReliefSequence(t *testing.T, seed int64) *reliefSequence {
-	h, ctx := newCommitHarness(t, "Relief Sequence")
-	s := &reliefSequence{t: t, seed: seed, h: h, ctx: ctx, rng: rand.New(rand.NewSource(seed)), bank: rand.New(rand.NewSource(seed)),
+func newUnusedCreditRefundSequence(t *testing.T, seed int64) *unusedCreditRefundSequence {
+	h, ctx := newCommitHarness(t, "Unused Credit Refund Sequence")
+	s := &unusedCreditRefundSequence{t: t, seed: seed, h: h, ctx: ctx, rng: rand.New(rand.NewSource(seed)), bank: rand.New(rand.NewSource(seed)),
 		unbilled: &unbilledUsage{}, eventAt: time.Now().UTC().Truncate(time.Second), cards: &stripeRefunds{}, done: map[string]int{}}
-	s.svc = newCardReliefService(h, s.cards)
+	s.svc = newCardUnusedCreditRefundService(h, s.cards)
 	s.svc.SetUnbilledUsageReader(s.unbilled)
 	h.invStore.SetDisputeLossRecorder(s.svc)
 	s.buy()
@@ -119,12 +119,12 @@ func newReliefSequence(t *testing.T, seed int64) *reliefSequence {
 // sequenceFloor is how many times each kind of step must succeed in a run of
 // the default length: well under what the seeds do, well over zero.
 var sequenceFloor = map[string]int{
-	"relief": 10, "returned another way": 1, "close drew credit": 3, "expiry": 2,
+	"refund": 10, "returned another way": 1, "close drew credit": 3, "expiry": 2,
 	"purchase": 1, "refund made in Stripe": 5, "dispute": 10,
 	"refund recorded as a note": 1, "loss recorded as a note": 1, "void gave credit back": 1,
 }
 
-func (s *reliefSequence) run(steps int) {
+func (s *unusedCreditRefundSequence) run(steps int) {
 	for step := 0; step < steps; step++ {
 		did := s.step()
 		s.checkInvariants(did)
@@ -140,11 +140,11 @@ func (s *reliefSequence) run(steps int) {
 	}
 }
 
-func (s *reliefSequence) top() *seqTopup { return s.tops[s.rng.Intn(len(s.tops))] }
+func (s *unusedCreditRefundSequence) top() *seqTopup { return s.tops[s.rng.Intn(len(s.tops))] }
 
 // buy is a top-up paid by card: 90.00 for 100.00 of credit and 50.00 for
 // 50.00 in turn, at most six.
-func (s *reliefSequence) buy() string {
+func (s *unusedCreditRefundSequence) buy() string {
 	if len(s.tops) == 6 {
 		return "no purchase: six top-ups"
 	}
@@ -160,19 +160,19 @@ func (s *reliefSequence) buy() string {
 	return fmt.Sprintf("bought %s, %d for %d", inv.ID, price, granted)
 }
 
-func (s *reliefSequence) nextEventAt() time.Time {
+func (s *unusedCreditRefundSequence) nextEventAt() time.Time {
 	s.eventAt = s.eventAt.Add(time.Second)
 	return s.eventAt
 }
 
 // step takes one random action and says what it did.
-func (s *reliefSequence) step() string {
-	// Expiry is for good, a chargeback blocks relief and relief uses credit
-	// up, so the customer buys another top-up now and then and reliefs keep
+func (s *unusedCreditRefundSequence) step() string {
+	// Expiry is for good, a chargeback blocks refunds and refunds use credit
+	// up, so the customer buys another top-up now and then and refunds keep
 	// succeeding between them.
 	switch k := s.rng.Intn(100); {
 	case k < 40:
-		return s.relief()
+		return s.refundUnusedCredit()
 	case k < 52:
 		s.unbilled.cents += s.rng.Int63n(2000)
 		return fmt.Sprintf("usage, unbilled %d", s.unbilled.cents)
@@ -193,28 +193,28 @@ func (s *reliefSequence) step() string {
 	}
 }
 
-func (s *reliefSequence) relief() string {
+func (s *unusedCreditRefundSequence) refundUnusedCredit() string {
 	tp := s.top()
 	at := time.Now().UTC().Truncate(time.Microsecond)
 	unused := s.unusedAt(tp, at)
 	blocked := s.chargebackOpen(tp)
-	k := s.grant(tp).cnRetired
+	k := s.grant(tp).takenBackByNotes
 
-	in := creditnote.CommitReliefInput{InvoiceID: tp.inv.ID}
-	// One relief in four takes all it can, which reaches what the payment's
+	in := creditnote.UnusedCreditRefundInput{InvoiceID: tp.inv.ID}
+	// One refund in four takes all it can, which reaches what the payment's
 	// documents allow once money went back outside Hardcount.
 	if s.rng.Intn(4) == 0 {
-		in.RetireAll = true
+		in.AllUnusedCredit = true
 	} else {
-		in.RetireCents = 1 + s.rng.Int63n(5000)
+		in.CreditCents = 1 + s.rng.Int63n(5000)
 	}
-	r := in.RetireCents
-	if in.RetireAll {
+	r := in.CreditCents
+	if in.AllUnusedCredit {
 		r = unused
 	}
-	// Half the reliefs name the split: a share to the card, the rest paid
+	// Half the refunds name the split: a share to the card, the rest paid
 	// back outside Stripe.
-	if x := reliefCash(tp.price, tp.granted, k, r); s.rng.Intn(2) == 0 && x > 0 {
+	if x := unusedCreditRefundCash(tp.price, tp.granted, k, r); s.rng.Intn(2) == 0 && x > 0 {
 		card := s.rng.Int63n(x + 1)
 		oob := x - card
 		in.RefundAmountCents, in.OutOfBandAmountCents = &card, &oob
@@ -224,9 +224,9 @@ func (s *reliefSequence) relief() string {
 	if s.rng.Intn(5) == 0 {
 		s.cards.refuseNext("charge_disputed")
 	}
-	cn, err := s.svc.CreateAndIssueCommitRelief(clock.WithEffectiveNow(s.ctx, at), s.h.tenantID, in)
+	cn, err := s.svc.RefundUnusedCredit(clock.WithEffectiveNow(s.ctx, at), s.h.tenantID, in)
 	s.cards.refuse.Store(nil)
-	did := fmt.Sprintf("relief of %s (retire %d, all %v, unused %d)", tp.inv.ID, in.RetireCents, in.RetireAll, unused)
+	did := fmt.Sprintf("refund of %s (take back %d, all %v, unused %d)", tp.inv.ID, in.CreditCents, in.AllUnusedCredit, unused)
 	if err != nil {
 		if !errors.Is(err, errs.ErrInvalidState) && !errors.Is(err, errs.ErrValidation) {
 			s.t.Fatalf("%s: unexpected error: %v", did, err)
@@ -236,20 +236,20 @@ func (s *reliefSequence) relief() string {
 	if blocked {
 		s.t.Errorf("invariant 4: %s was issued while a chargeback is open", did)
 	}
-	if cn.CommitRetiredCents > unused {
-		s.t.Errorf("invariant 5: %s took %d credit, more than the %d unused at its read", did, cn.CommitRetiredCents, unused)
+	if cn.CreditTakenBackCents > unused {
+		s.t.Errorf("invariant 5: %s took %d credit, more than the %d unused at its read", did, cn.CreditTakenBackCents, unused)
 	}
-	s.done["relief"]++
-	return fmt.Sprintf("%s: took %d for %d cash, card refund %s", did, cn.CommitRetiredCents, cn.TotalCents, cn.RefundStatus)
+	s.done["refund"]++
+	return fmt.Sprintf("%s: took %d for %d cash, card refund %s", did, cn.CreditTakenBackCents, cn.TotalCents, cn.RefundStatus)
 }
 
-// returnedAnotherWay marks a failed card refund of a relief as paid back
-// outside Stripe. The service may refuse it (a chargeback open, a refund made
-// in Stripe not recorded yet).
-func (s *reliefSequence) returnedAnotherWay() string {
+// returnedAnotherWay marks a failed card refund of an unused credit refund as
+// paid back outside Stripe. The service may refuse it (a chargeback open, a
+// refund made in Stripe not recorded yet).
+func (s *unusedCreditRefundSequence) returnedAnotherWay() string {
 	var failed []domain.CreditNote
 	for _, tp := range s.tops {
-		for _, cn := range reliefNotes(s.t, s.ctx, s.svc, s.h.tenantID, tp.inv.ID) {
+		for _, cn := range unusedCreditRefundNotes(s.t, s.ctx, s.svc, s.h.tenantID, tp.inv.ID) {
 			if cn.RefundStatus == domain.RefundFailed {
 				failed = append(failed, cn)
 			}
@@ -280,7 +280,7 @@ func (s *reliefSequence) returnedAnotherWay() string {
 
 // dismissStripeRefunds dismisses every refund made in Stripe on the invoice
 // that needs review. One still in flight cannot be dismissed and stays.
-func (s *reliefSequence) dismissStripeRefunds(invoiceID string) {
+func (s *unusedCreditRefundSequence) dismissStripeRefunds(invoiceID string) {
 	rows, err := creditnote.NewPostgresStore(s.h.db).ListStripeRefundsByInvoice(s.ctx, s.h.tenantID, invoiceID)
 	if err != nil {
 		s.t.Fatalf("list refunds made in Stripe: %v", err)
@@ -296,7 +296,7 @@ func (s *reliefSequence) dismissStripeRefunds(invoiceID string) {
 }
 
 // close bills the unbilled usage: credit pays what it can.
-func (s *reliefSequence) close() string {
+func (s *unusedCreditRefundSequence) close() string {
 	if s.unbilled.cents == 0 {
 		return "close with nothing to bill"
 	}
@@ -319,7 +319,7 @@ func (s *reliefSequence) close() string {
 // it drew goes back to the grants it came from (ADR-132), so credit already
 // used, and already paid back by a note for money returned outside
 // Hardcount, can be unused again.
-func (s *reliefSequence) void() string {
+func (s *unusedCreditRefundSequence) void() string {
 	if len(s.closes) == 0 {
 		return "no usage invoice to void"
 	}
@@ -345,7 +345,7 @@ func (s *reliefSequence) void() string {
 }
 
 // expire moves a grant past its expiry, as time does, and sometimes sweeps.
-func (s *reliefSequence) expire() string {
+func (s *unusedCreditRefundSequence) expire() string {
 	id := s.promoID
 	if s.rng.Intn(2) == 0 {
 		id = s.grant(s.top()).id
@@ -365,7 +365,7 @@ func (s *reliefSequence) expire() string {
 // stripeRefund is a refund made in Stripe, never more than Stripe would
 // allow: what the card has left after every refund of it. Sometimes an
 // earlier one still in flight settles, or one fails after it succeeded.
-func (s *reliefSequence) stripeRefund() string {
+func (s *unusedCreditRefundSequence) stripeRefund() string {
 	if len(s.inFlight) > 0 && s.rng.Intn(3) == 0 {
 		i := s.rng.Intn(len(s.inFlight))
 		re := s.inFlight[i]
@@ -417,7 +417,7 @@ func (s *reliefSequence) stripeRefund() string {
 // lateRefund is a refund made in Stripe that Hardcount hears of two days
 // late, so it is flagged; the operator records it with a credit note linked
 // to it, or says they handled it outside Hardcount.
-func (s *reliefSequence) lateRefund(tp *seqTopup, re string, cents int64) string {
+func (s *unusedCreditRefundSequence) lateRefund(tp *seqTopup, re string, cents int64) string {
 	at := s.nextEventAt()
 	if _, err := s.svc.RecordStripeRefund(s.ctx, s.h.tenantID, domain.StripeRefundSnapshot{
 		StripeEventID: "evt_" + re, EventAt: at, StripeRefundID: re, StripePaymentIntentID: tp.pi,
@@ -450,7 +450,7 @@ func (s *reliefSequence) lateRefund(tp *seqTopup, re string, cents int64) string
 }
 
 // dispute moves the top-up's dispute to a random status.
-func (s *reliefSequence) dispute() string {
+func (s *unusedCreditRefundSequence) dispute() string {
 	tp := s.top()
 	if tp.disputeID == "" {
 		s.n++
@@ -491,9 +491,10 @@ func (s *reliefSequence) dispute() string {
 	return fmt.Sprintf("dispute %s now %s, of %d", tp.disputeID, status, max(amount, 1))
 }
 
-// reliefCash is the price-ratio anchor stated again: f(K+r) - f(K), with
-// f(k) = round_half_even(price * k / granted), capped at the price.
-func reliefCash(price, granted, k, r int64) int64 {
+// unusedCreditRefundCash is the price-ratio anchor stated again: f(K+r) -
+// f(K), with f(k) = round_half_even(price * k / granted), capped at the
+// price.
+func unusedCreditRefundCash(price, granted, k, r int64) int64 {
 	f := func(x int64) int64 {
 		if x <= 0 {
 			return 0
@@ -509,7 +510,7 @@ func reliefCash(price, granted, k, r int64) int64 {
 
 // unusedAt is unused credit stated again: the smaller of what is left of the
 // grant, live at its expiry, and the spendable balance less unbilled usage.
-func (s *reliefSequence) unusedAt(tp *seqTopup, at time.Time) int64 {
+func (s *unusedCreditRefundSequence) unusedAt(tp *seqTopup, at time.Time) int64 {
 	var live, spendable int64
 	s.query(func(tx *sql.Tx) error {
 		if err := tx.QueryRowContext(s.ctx, `
@@ -526,7 +527,7 @@ func (s *reliefSequence) unusedAt(tp *seqTopup, at time.Time) int64 {
 }
 
 // dispute returns the top-up's dispute on its payment, if any.
-func (s *reliefSequence) disputeOf(tp *seqTopup) (domain.InvoiceDispute, bool) {
+func (s *unusedCreditRefundSequence) disputeOf(tp *seqTopup) (domain.InvoiceDispute, bool) {
 	ds, err := s.h.invStore.ListDisputesByInvoice(s.ctx, s.h.tenantID, tp.inv.ID)
 	if err != nil {
 		s.t.Fatalf("disputes: %v", err)
@@ -539,25 +540,25 @@ func (s *reliefSequence) disputeOf(tp *seqTopup) (domain.InvoiceDispute, bool) {
 	return domain.InvoiceDispute{}, false
 }
 
-func (s *reliefSequence) chargebackOpen(tp *seqTopup) bool {
+func (s *unusedCreditRefundSequence) chargebackOpen(tp *seqTopup) bool {
 	d, ok := s.disputeOf(tp)
 	return ok && !d.Status.Inquiry() && !d.Status.Closed()
 }
 
-func (s *reliefSequence) lost(tp *seqTopup) bool {
+func (s *unusedCreditRefundSequence) lost(tp *seqTopup) bool {
 	d, ok := s.disputeOf(tp)
 	return ok && d.Status == domain.DisputeLost
 }
 
-func (s *reliefSequence) disputeAmount(tp *seqTopup) int64 {
+func (s *unusedCreditRefundSequence) disputeAmount(tp *seqTopup) int64 {
 	d, _ := s.disputeOf(tp)
 	return d.AmountCents
 }
 
 // issuedTotal adds up the totals of the top-up's issued notes.
-func (s *reliefSequence) issuedTotal(tp *seqTopup) int64 {
+func (s *unusedCreditRefundSequence) issuedTotal(tp *seqTopup) int64 {
 	var total int64
-	for _, cn := range reliefNotes(s.t, s.ctx, s.svc, s.h.tenantID, tp.inv.ID) {
+	for _, cn := range unusedCreditRefundNotes(s.t, s.ctx, s.svc, s.h.tenantID, tp.inv.ID) {
 		if cn.Status == domain.CreditNoteIssued {
 			total += cn.TotalCents
 		}
@@ -565,7 +566,7 @@ func (s *reliefSequence) issuedTotal(tp *seqTopup) int64 {
 	return total
 }
 
-func (s *reliefSequence) heldByNote(refundID string) bool {
+func (s *unusedCreditRefundSequence) heldByNote(refundID string) bool {
 	var held bool
 	s.query(func(tx *sql.Tx) error {
 		return tx.QueryRowContext(s.ctx, `SELECT EXISTS (SELECT 1 FROM credit_notes WHERE stripe_refund_id = $1)`, refundID).Scan(&held)
@@ -575,7 +576,7 @@ func (s *reliefSequence) heldByNote(refundID string) bool {
 
 // undocumented is the refunds made in Stripe of the top-up's payment that no
 // note holds and that moved or may move money.
-func (s *reliefSequence) undocumented(tp *seqTopup) int64 {
+func (s *unusedCreditRefundSequence) undocumented(tp *seqTopup) int64 {
 	var cents int64
 	s.query(func(tx *sql.Tx) error {
 		return tx.QueryRowContext(s.ctx, `
@@ -596,7 +597,7 @@ func (s *reliefSequence) undocumented(tp *seqTopup) int64 {
 // bank's money, as much of it as the documents had room for). What the bank
 // took beyond that room is the customer's money twice, which Hardcount
 // reports and does not return.
-func (s *reliefSequence) cash(tp *seqTopup) int64 {
+func (s *unusedCreditRefundSequence) cash(tp *seqTopup) int64 {
 	var cash int64
 	s.query(func(tx *sql.Tx) error {
 		return tx.QueryRowContext(s.ctx, `
@@ -614,49 +615,49 @@ func (s *reliefSequence) cash(tp *seqTopup) int64 {
 	return cash
 }
 
-func (s *reliefSequence) grant(tp *seqTopup) seqGrant {
+func (s *unusedCreditRefundSequence) grant(tp *seqTopup) seqGrant {
 	var g seqGrant
 	s.query(func(tx *sql.Tx) error {
 		return tx.QueryRowContext(s.ctx, `
 			SELECT id, amount_cents, consumed_cents, cn_retired_cents,
 			       CASE WHEN expires_at IS NULL OR expires_at >= now() THEN amount_cents - consumed_cents ELSE 0 END
 			FROM customer_credit_ledger
-			WHERE source_invoice_id = $1 AND grant_kind = 'commit'`, tp.inv.ID).Scan(&g.id, &g.amount, &g.consumed, &g.cnRetired, &g.live)
+			WHERE source_invoice_id = $1 AND grant_kind = 'commit'`, tp.inv.ID).Scan(&g.id, &g.amount, &g.consumed, &g.takenBackByNotes, &g.live)
 	})
 	return g
 }
 
-func (s *reliefSequence) checkInvariants(did string) {
+func (s *unusedCreditRefundSequence) checkInvariants(did string) {
 	for _, tp := range s.tops {
 		if cash := s.cash(tp); cash > tp.price {
 			s.t.Errorf("invariant 1: after %s, %d went back for %s by every channel, which paid %d", did, cash, tp.inv.ID, tp.price)
 		}
 		g := s.grant(tp)
-		if g.consumed > g.amount || g.cnRetired > g.consumed {
-			s.t.Errorf("invariant 2: after %s, grant %s has consumed %d, amount %d, retired by relief %d", did, g.id, g.consumed, g.amount, g.cnRetired)
+		if g.consumed > g.amount || g.takenBackByNotes > g.consumed {
+			s.t.Errorf("invariant 2: after %s, grant %s has consumed %d, amount %d, taken back by notes %d", did, g.id, g.consumed, g.amount, g.takenBackByNotes)
 		}
-		// Notes' totals stay within what was paid. While every note is a
-		// relief and no refund made in Stripe went back without one, they add
-		// up to the anchor of the credit taken back; a note for money
-		// returned outside Hardcount takes credit at its own price, and a
-		// relief that uses up what is left takes all the unused credit.
-		var total, reliefs int64
-		onlyReliefs := s.undocumented(tp) == 0
-		for _, cn := range reliefNotes(s.t, s.ctx, s.svc, s.h.tenantID, tp.inv.ID) {
+		// Notes' totals stay within what was paid. While every note is a refund of
+		// unused credit and no refund made in Stripe went back without one, they add
+		// up to the anchor of the credit taken back; a note for money returned
+		// outside Hardcount takes credit at its own price, and a refund that uses up
+		// what is left takes all the unused credit.
+		var total, refundCents int64
+		onlyRefunds := s.undocumented(tp) == 0
+		for _, cn := range unusedCreditRefundNotes(s.t, s.ctx, s.svc, s.h.tenantID, tp.inv.ID) {
 			if cn.Status != domain.CreditNoteIssued {
 				continue
 			}
 			total += cn.TotalCents
 			if cn.StripeRefundID != "" && cn.RecordedFromStripe || cn.Reason == "Payment reversed in a dispute" {
-				onlyReliefs = false
+				onlyRefunds = false
 				continue
 			}
-			reliefs += cn.TotalCents
+			refundCents += cn.TotalCents
 		}
-		anchor := reliefCash(tp.price, tp.granted, 0, g.cnRetired)
-		if total > tp.price || reliefs > anchor || (onlyReliefs && total != anchor) {
-			s.t.Errorf("invariant 3: after %s, notes of %s add up to %d (reliefs %d) for %d credit taken back, anchor %d, paid %d",
-				did, tp.inv.ID, total, reliefs, g.cnRetired, anchor, tp.price)
+		anchor := unusedCreditRefundCash(tp.price, tp.granted, 0, g.takenBackByNotes)
+		if total > tp.price || refundCents > anchor || (onlyRefunds && total != anchor) {
+			s.t.Errorf("invariant 3: after %s, notes of %s add up to %d (refunds %d) for %d credit taken back, anchor %d, paid %d",
+				did, tp.inv.ID, total, refundCents, g.takenBackByNotes, anchor, tp.price)
 		}
 		// Once the notes return the whole payment, the top-up has no unused
 		// credit: what is left of its grant is the usage not invoiced yet,
@@ -666,7 +667,7 @@ func (s *reliefSequence) checkInvariants(did string) {
 				did, tp.inv.ID, tp.price, g.live, s.unbilled.cents, tp.givenBack)
 		}
 	}
-	// Invariants 4 and 5 are checked by each relief, against its own read.
+	// Invariants 4 and 5 are checked by each refund, against its own read.
 	var blocks, ledger int64
 	s.query(func(tx *sql.Tx) error {
 		return tx.QueryRowContext(s.ctx, `
@@ -679,7 +680,7 @@ func (s *reliefSequence) checkInvariants(did string) {
 }
 
 // query reads on a transaction of the tenant.
-func (s *reliefSequence) query(f func(*sql.Tx) error) {
+func (s *unusedCreditRefundSequence) query(f func(*sql.Tx) error) {
 	tx, err := s.h.db.BeginTx(s.ctx, postgres.TxTenant, s.h.tenantID)
 	if err != nil {
 		s.t.Fatalf("begin: %v", err)

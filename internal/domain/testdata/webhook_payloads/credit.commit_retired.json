@@ -6,7 +6,7 @@
     "total_deducted": 500,
     "total_expired": 100,
     "total_granted": 10000,
-    "total_retired": 500,
+    "total_taken_back": 500,
     "total_used": 8000
   },
   "credit_note_id": "hc_cn_golden",

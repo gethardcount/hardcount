@@ -178,10 +178,11 @@ func setupRefundSvc(t *testing.T) (*Service, *memStore, *memInvoiceReader, *fake
 	return svc, store, invoices, refunder
 }
 
-// issueNote stores cn as issued on inv, as the transaction of commit relief
-// or of a note recording a refund made in Stripe leaves it, then runs the
-// legs after that commit (runPostIssueExternalLegs): the card refund, when it
-// has not run, and the tax reversal. It returns the note as the legs leave it.
+// issueNote stores cn as issued on inv, as the transaction of an unused
+// credit refund or of a note recording a refund made in Stripe leaves it,
+// then runs the legs after that commit (runPostIssueExternalLegs): the card
+// refund, when it has not run, and the tax reversal. It returns the note as
+// the legs leave it.
 func issueNote(t *testing.T, svc *Service, inv domain.Invoice, cn domain.CreditNote) domain.CreditNote {
 	t.Helper()
 	ctx := context.Background()
@@ -208,7 +209,8 @@ func issueNote(t *testing.T, svc *Service, inv domain.Invoice, cn domain.CreditN
 }
 
 // issueFullRefund issues a note on inv_paid that refunds the whole 100.00 to
-// the card, as commit relief does, and returns it after its card refund.
+// the card, as an unused credit refund does, and returns it after its card
+// refund.
 func issueFullRefund(t *testing.T, svc *Service) domain.CreditNote {
 	t.Helper()
 	return issueNote(t, svc, svc.invoices.(*memInvoiceReader).invoices["inv_paid"], domain.CreditNote{
@@ -237,7 +239,7 @@ func TestRetryRefund_RefusesWithoutTheRefundStore(t *testing.T) {
 
 // noStripeRefunds is the Stripe-refund store of invoices with no refund made
 // in Stripe, which the guard against refunding twice reads (Retry refund,
-// relief, returned another way).
+// an unused credit refund, returned another way).
 type noStripeRefunds struct{ StripeRefundStore }
 
 func (noStripeRefunds) ListStripeRefundsByInvoice(context.Context, string, string) ([]domain.InvoiceStripeRefund, error) {

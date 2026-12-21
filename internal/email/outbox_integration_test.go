@@ -372,7 +372,7 @@ func TestEmailOutbox_CreditNote_RoundTrip(t *testing.T) {
 		t.Errorf("legacy row without cc key must dispatch with nil cc, got %v", cc)
 	}
 	if takenBack["ada@example.com"] != 6_000 || takenBack["old@example.com"] != 0 {
-		t.Errorf("credit taken back round trip: got %v, want 6000 on the relief note and 0 on the other", takenBack)
+		t.Errorf("credit taken back round trip: got %v, want 6000 on the refund note and 0 on the other", takenBack)
 	}
 	if !byBank["ada@example.com"] || byBank["old@example.com"] {
 		t.Errorf("returned by the bank round trip: got %v, want true on the first note only", byBank)

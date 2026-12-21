@@ -21,9 +21,9 @@ import type { DocumentSupplier } from './documentSupplier';
 /**
  * A credit note records money given back on a paid invoice: a refund
  * made in Stripe (recorded by Hardcount or linked with
- * `stripe_refund_id`), a top-up's commit relief, or a dispute the
- * customer's bank won. Its total is split three ways: refund to the
- * card (`refund_amount_cents`), credit to the customer's balance
+ * `stripe_refund_id`), a refund of a top-up's unused credit, or a
+ * dispute the customer's bank won. Its total is split three ways: refund
+ * to the card (`refund_amount_cents`), credit to the customer's balance
  * (`credit_amount_cents`), and money returned another way (outside
  * Stripe: `out_of_band_amount_cents`). Notes from releases before
  * migration 00281 may also have lowered an unpaid invoice's
@@ -103,8 +103,8 @@ export interface CreditNote {
      * moved it to `out_of_band_amount_cents`. Absent on every other note.
      */
   returned_another_way_at?: string;
-  /** Prepaid commit credits this note retired, in the currency's minor unit (cents for USD). Absent on other notes. */
-  commit_retired_cents?: number;
+  /** Prepaid commit credit this note took back, in the currency's minor unit (cents for USD). Absent on other notes. */
+  credit_taken_back_cents?: number;
   /** The invoice's currency, uppercase. */
   currency: string;
   /** When the note was issued. Absent on a note an earlier release voided before issuing it. */

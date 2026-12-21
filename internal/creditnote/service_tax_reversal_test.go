@@ -394,7 +394,8 @@ func TestRetryPendingCreditNoteTaxReversal_RecoversANoteWhoseInlineReversalNever
 // fakeCreditGranter is a CreditGranter that holds no top-up grant.
 type fakeCreditGranter struct{}
 
-// Relief is proven on real Postgres; the unit double holds no commit grant.
+// An unused credit refund is proven on real Postgres; the unit double holds
+// no commit grant.
 func (f *fakeCreditGranter) TopupGrantAndBalanceTx(context.Context, *sql.Tx, string, string, time.Time) (TopupGrant, int64, bool, error) {
 	return TopupGrant{}, 0, false, nil
 }
@@ -402,8 +403,8 @@ func (f *fakeCreditGranter) LockTopupGrantAndBalanceTx(context.Context, *sql.Tx,
 	return TopupGrant{}, 0, false, nil
 }
 
-func (f *fakeCreditGranter) RetireForTopupNoteTx(context.Context, *sql.Tx, string, string, string, string, int64, int64, int64, bool) (int64, error) {
-	return 0, errors.New("fakeCreditGranter: commit relief is proven on real Postgres")
+func (f *fakeCreditGranter) TakeBackForTopupNoteTx(context.Context, *sql.Tx, string, string, string, string, int64, int64, int64, bool) (int64, error) {
+	return 0, errors.New("fakeCreditGranter: unused credit refund is proven on real Postgres")
 }
 
 // An invoice Stripe Tax recorded with no tax still has a tax transaction: it

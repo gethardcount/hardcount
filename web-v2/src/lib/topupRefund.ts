@@ -1,10 +1,10 @@
 // What the "Refund unused credit" dialog on a paid top-up says and sends.
 // Every figure comes from the server: the preview
 // (GET /v1/invoices/{id}/unused-credit) works out the unused credit, the
-// refund and its split with relief's own steps, and the toast reads the
-// credit note relief answers with. Nothing here computes money.
+// refund and its split with the refund's own steps, and the toast reads the
+// credit note the refund answers with. Nothing here computes money.
 import type { RefundInvoiceUnusedCreditBody } from './gen/schemas/refundInvoiceUnusedCreditBody'
-import type { TopupRefundPreview } from './gen/schemas/topupRefundPreview'
+import type { UnusedCreditRefundPreview } from './gen/schemas/unusedCreditRefundPreview'
 import type { Outcome } from './actionOutcomes'
 import { cardRefundWords } from './creditNoteRefunds'
 import { formatCents } from './money'
@@ -13,10 +13,16 @@ import type { RetryKeys } from './retryKeys'
 
 export type RefundChoice = 'all' | 'part'
 
+// canRefundUnusedCredit: a paid top-up offers "Refund unused credit".
+// Unpaid, it is a draft that granted nothing.
+export function canRefundUnusedCredit(inv: { status: string; billing_reason?: string }): boolean {
+  return inv.billing_reason === 'topup' && inv.status === 'paid'
+}
+
 // The unused credit already counts the usage not invoiced yet as used.
 export const KEPT_BACK_LINE = 'Usage so far this period is kept back.'
 
-export function unusedCreditLine(customer: string, p: TopupRefundPreview): string {
+export function unusedCreditLine(customer: string, p: UnusedCreditRefundPreview): string {
   return `${customer} can still spend ${formatCents(p.unused_credit_cents, p.currency)} of the credit this top-up bought.`
 }
 
@@ -24,13 +30,13 @@ export function unusedCreditLine(customer: string, p: TopupRefundPreview): strin
 // the unused credit, or the part asked for unless that part takes it all.
 // They differ for a top-up sold at a discount, or when the payment has
 // already returned money, so the line names no cause.
-export function refundLine(p: TopupRefundPreview, choice: RefundChoice, partCents: number): string {
+export function refundLine(p: UnusedCreditRefundPreview, choice: RefundChoice, partCents: number): string {
   const credit = choice === 'all' || p.takes_all ? p.unused_credit_cents : partCents
   const cash = formatCents(p.refund_cents, p.currency)
   return p.refund_cents === credit ? `Refund: ${cash}` : `Refund: ${cash} for ${formatCents(credit, p.currency)} of credit.`
 }
 
-export function refundButtonLabel(p: TopupRefundPreview): string {
+export function refundButtonLabel(p: UnusedCreditRefundPreview): string {
   return `Refund ${formatCents(p.refund_cents, p.currency)}`
 }
 
@@ -38,7 +44,7 @@ export function refundButtonLabel(p: TopupRefundPreview): string {
 // what earlier documents already returned on the payment. The part returned
 // another way is recorded by the refund itself, so the operator is told to
 // pay it, not to record it.
-export function whereItGoes(p: TopupRefundPreview): string[] {
+export function whereItGoes(p: UnusedCreditRefundPreview): string[] {
   const fmt = (cents: number) => formatCents(cents, p.currency)
   const card = p.refund_amount_cents
   const other = p.out_of_band_amount_cents
@@ -59,7 +65,7 @@ export function whereItGoes(p: TopupRefundPreview): string[] {
 // movesToAll: a part that returns the last of the payment takes all the
 // unused credit, so the dialog moves to All of it (and says takesAllLine)
 // instead of showing the server's refusal, which asks for all_unused_credit.
-export function movesToAll(p: TopupRefundPreview, choice: RefundChoice): boolean {
+export function movesToAll(p: UnusedCreditRefundPreview, choice: RefundChoice): boolean {
   return choice === 'part' && p.takes_all
 }
 
@@ -75,7 +81,7 @@ export interface RefundChoiceState {
 export type RefundChoiceEvent =
   | { type: 'choose'; choice: RefundChoice }
   | { type: 'type'; partInput: string }
-  | { type: 'partPreview'; preview: TopupRefundPreview }
+  | { type: 'partPreview'; preview: UnusedCreditRefundPreview }
 
 // refundChoiceStep is the choice after an event. A part preview that takes
 // all moves to All of it and clears the amount, so choosing Part again starts
@@ -97,24 +103,25 @@ export function partAmountSettled(choice: RefundChoice, partInput: string, partT
   return choice === 'all' || partInput.trim() === partText
 }
 
-export function takesAllLine(p: TopupRefundPreview): string {
+export function takesAllLine(p: UnusedCreditRefundPreview): string {
   return `This refund returns the last of the payment, so it takes all ${formatCents(p.unused_credit_cents, p.currency)} of unused credit.`
 }
 
-// previewRefusal is where a refusal relief would answer is shown, with the
+// previewRefusal is where a refusal the refund would answer is shown, with the
 // server's sentence: a refusal of the whole refund fills the dialog (its only
 // button is Close), and a refusal of a part goes under the amount, which the
 // operator can change. null when nothing is refused, or the dialog moves to
 // All of it instead.
-export function previewRefusal(p: TopupRefundPreview, choice: RefundChoice): { place: 'dialog' | 'field'; message: string } | null {
+export function previewRefusal(p: UnusedCreditRefundPreview, choice: RefundChoice): { place: 'dialog' | 'field'; message: string } | null {
   if (!p.refused || movesToAll(p, choice)) return null
   return { place: choice === 'all' ? 'dialog' : 'field', message: p.refused.message }
 }
 
-// reliefRequest is relief as the preview worked it out: the same credit and
-// the preview's own split between the card and money returned another way.
+// unusedCreditRefundRequest is the refund as the preview worked it out: the
+// same credit and the preview's own split between the card and money
+// returned another way.
 // The top-up goes in the route's path, not the body.
-export function reliefRequest(choice: RefundChoice, partCents: number, p: TopupRefundPreview): RefundInvoiceUnusedCreditBody {
+export function unusedCreditRefundRequest(choice: RefundChoice, partCents: number, p: UnusedCreditRefundPreview): RefundInvoiceUnusedCreditBody {
   return {
     ...(choice === 'all' ? { all_unused_credit: true } : { credit_cents: partCents }),
     refund_amount_cents: p.refund_amount_cents,
@@ -122,27 +129,27 @@ export function reliefRequest(choice: RefundChoice, partCents: number, p: TopupR
   }
 }
 
-// The fields of relief's credit note the toast reads.
-interface ReliefNote {
+// The fields of the refund's credit note the toast reads.
+interface UnusedCreditRefundNote {
   credit_note_number: string
   currency: string
   refund_amount_cents: number
   out_of_band_amount_cents: number
   refund_status: string
-  commit_retired_cents?: number
+  credit_taken_back_cents?: number
 }
 
-// refundOutcome is the toast, read from the credit note relief wrote: what
+// refundOutcome is the toast, read from the credit note the refund wrote: what
 // went to the card and how that refund stands, and what was recorded as
 // returned another way.
-export function refundOutcome(cn: ReliefNote): Outcome {
+export function refundOutcome(cn: UnusedCreditRefundNote): Outcome {
   const fmt = (cents: number) => formatCents(cents, cn.currency)
-  const taken = `${fmt(cn.commit_retired_cents ?? 0)} of credit taken back on ${cn.credit_note_number}.`
+  const taken = `${fmt(cn.credit_taken_back_cents ?? 0)} of credit taken back on ${cn.credit_note_number}.`
   if (cn.refund_amount_cents === 0) {
     return {
       tone: 'success',
       title: 'Refund recorded',
-      description: `${cn.credit_note_number} records ${fmt(cn.out_of_band_amount_cents)} as returned another way and takes back ${fmt(cn.commit_retired_cents ?? 0)} of credit.`,
+      description: `${cn.credit_note_number} records ${fmt(cn.out_of_band_amount_cents)} as returned another way and takes back ${fmt(cn.credit_taken_back_cents ?? 0)} of credit.`,
     }
   }
   const { tone, title, line } = cardRefundWords(cn.refund_status, fmt(cn.refund_amount_cents))
@@ -183,7 +190,7 @@ export interface RefundFailure {
   message: string
 }
 
-// refundFailure says what a failed relief means: whether the refund may have
+// refundFailure says what a failed refund means: whether the refund may have
 // been made, whether the invoice's Idempotency-Key (lib/retryKeys) is kept
 // for the next try, and the words for it. While a try under the key may have
 // made the refund, the key is kept, so the next try gets that refund back

@@ -377,12 +377,12 @@ curl -s -X POST "$HARDCOUNT/v1/invoices/$TOPUP_ID/unused-credit/refund" \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: $(uuidgen)" \
   -d '{"all_unused_credit": true}' \
-  | jq -c '{status, total_cents, commit_retired_cents, refund_amount_cents, out_of_band_amount_cents}'
+  | jq -c '{status, total_cents, credit_taken_back_cents, refund_amount_cents, out_of_band_amount_cents}'
 ```
 
 **You see** (the top-up paid by bank transfer in step 2, with no credit used
 and no usage reported):
-`{"status":"issued","total_cents":9000,"commit_retired_cents":10000,"refund_amount_cents":0,"out_of_band_amount_cents":9000}`
+`{"status":"issued","total_cents":9000,"credit_taken_back_cents":10000,"refund_amount_cents":0,"out_of_band_amount_cents":9000}`
 
 - **Unused credit** is what is left of the top-up's credit now, but no more
   than the customer's balance less the usage not invoiced yet, which has
@@ -422,7 +422,7 @@ and no usage reported):
   left cannot go to the card: it answers `422` and says to send the money
   as `out_of_band_amount_cents` if you pay it back another way. Hardcount
   does not choose that for you. While the loss's credit note is not
-  written yet, relief answers `409` `dispute_loss_unrecorded` and names
+  written yet, the refund answers `409` `dispute_loss_unrecorded` and names
   `record-loss`, which writes it.
 - **A card refund that fails** leaves the credit note's `refund_status`
   `failed`. Use **Retry refund** first
@@ -455,9 +455,9 @@ money recorded as returned by the bank.
 - **A refund for credit already used, then a void** of the usage invoice
   that used it, gives the credit back on a payment already refunded. Both
   are your own acts, and no more money can follow by card. If the customer
-  should not keep that credit, refund it with commit relief while the
+  should not keep that credit, refund the top-up's unused credit while the
   payment's credit notes leave part of it to return. Once they return all
-  of it, relief answers `409`, so remove the credit with
+  of it, the refund answers `409`, so remove the credit with
   `POST /v1/credits/adjust` and a negative `amount_cents`; a removal draws
   the customer's credit in the order invoices do, promotional credit
   first.

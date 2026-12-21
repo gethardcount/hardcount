@@ -37,7 +37,7 @@ func (f fakeDisputeReader) RecordDisputeLoss(context.Context, string, string, st
 type spyTopupCredit struct {
 	unused                            int64
 	noteReads, roomReads, unusedReads int
-	asks                              []domain.TopupRefundAsk
+	asks                              []domain.UnusedCreditRefundAsk
 }
 
 func (s *spyTopupCredit) ListIssuedForInvoice(context.Context, string, string) ([]domain.CreditNote, error) {
@@ -45,9 +45,9 @@ func (s *spyTopupCredit) ListIssuedForInvoice(context.Context, string, string) (
 	return nil, nil
 }
 
-func (s *spyTopupCredit) PreviewCommitRelief(_ context.Context, _, _ string, ask domain.TopupRefundAsk) (domain.TopupRefundPreview, error) {
+func (s *spyTopupCredit) PreviewUnusedCreditRefund(_ context.Context, _, _ string, ask domain.UnusedCreditRefundAsk) (domain.UnusedCreditRefundPreview, error) {
 	s.asks = append(s.asks, ask)
-	return domain.TopupRefundPreview{}, nil
+	return domain.UnusedCreditRefundPreview{}, nil
 }
 
 func (s *spyTopupCredit) DocumentsRoom(context.Context, string, domain.Invoice) (int64, error) {

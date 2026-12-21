@@ -76,18 +76,18 @@ func wantReversals(t *testing.T, got []int64, want ...int64) {
 
 // Refunding the $40 of unused credit pays back $48 at the price paid, which
 // is $40 + $8 of the top-up's tax, and reverses $48 at Stripe.
-// Mutation: relief's note with subtotal = total and no tax.
-func TestTopupNote_ReliefCarriesTheTopupsTax(t *testing.T) {
-	r := newOutsideRig(t, "Topup Note Tax Relief")
+// Mutation: the refund's note with subtotal = total and no tax.
+func TestTopupNote_UnusedCreditRefundCarriesTheTopupsTax(t *testing.T) {
+	r := newOutsideRig(t, "Topup Note Tax Unused Credit Refund")
 	inv, _, reversals := r.taxedTopup(t, 6000)
 
-	cn, err := r.relief(creditnote.CommitReliefInput{InvoiceID: inv.ID, RetireAll: true})
+	cn, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, AllUnusedCredit: true})
 	if err != nil {
-		t.Fatalf("relief: %v", err)
+		t.Fatalf("refund: %v", err)
 	}
 	wantNote(t, cn, 4000, 800, 4800)
-	if cn.CommitRetiredCents != 4000 {
-		t.Errorf("credit taken back %d, want 4000", cn.CommitRetiredCents)
+	if cn.CreditTakenBackCents != 4000 {
+		t.Errorf("credit taken back %d, want 4000", cn.CreditTakenBackCents)
 	}
 	wantReversals(t, reversals.sent(), 4800)
 }
@@ -122,8 +122,8 @@ func TestTopupNote_LostDisputeReversesNoTax(t *testing.T) {
 			d := r.dispute(t, fmt.Sprintf("du_tax_%d", r.n), pi, domain.DisputeLost, 12000, "usd")
 			cn := r.note(t, inv.ID, d.CreditNoteID)
 			wantNote(t, cn, 12000, 0, 12000)
-			if cn.CommitRetiredCents != tc.takeBack || cn.TaxReversalPending {
-				t.Errorf("credit taken back %d, marked for a tax reversal %v; want %d, not marked", cn.CommitRetiredCents, cn.TaxReversalPending, tc.takeBack)
+			if cn.CreditTakenBackCents != tc.takeBack || cn.TaxReversalPending {
+				t.Errorf("credit taken back %d, marked for a tax reversal %v; want %d, not marked", cn.CreditTakenBackCents, cn.TaxReversalPending, tc.takeBack)
 			}
 			wantReversals(t, reversals.sent())
 		})
@@ -143,9 +143,9 @@ func TestTopupNote_AfterAPartialLossTheLastNoteTakesOnlyItsShare(t *testing.T) {
 	wantNote(t, r.note(t, inv.ID, d.CreditNoteID), 5000, 0, 5000)
 
 	refund, oob := int64(0), int64(7000)
-	cn, err := r.relief(creditnote.CommitReliefInput{InvoiceID: inv.ID, RetireAll: true, RefundAmountCents: &refund, OutOfBandAmountCents: &oob})
+	cn, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, AllUnusedCredit: true, RefundAmountCents: &refund, OutOfBandAmountCents: &oob})
 	if err != nil {
-		t.Fatalf("relief of the rest: %v", err)
+		t.Fatalf("refund of the rest: %v", err)
 	}
 	wantNote(t, cn, 5834, 1166, 7000)
 	wantReversals(t, reversals.sent(), 7000)

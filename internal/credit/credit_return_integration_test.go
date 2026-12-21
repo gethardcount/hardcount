@@ -260,24 +260,24 @@ func (r *returnRig) checkTotals(cust string) {
 	}
 	resp := r.summaries(cust, true)
 	for _, b := range bs {
-		if got := b.TotalUsed + b.TotalExpired + b.TotalRetired + b.TotalDeducted + b.BalanceCents; got != b.TotalGranted {
-			r.t.Errorf("%s: used+expired+retired+deducted+balance = %d, granted %d (%+v)", b.Currency, got, b.TotalGranted, b)
+		if got := b.TotalUsed + b.TotalExpired + b.TotalTakenBack + b.TotalDeducted + b.BalanceCents; got != b.TotalGranted {
+			r.t.Errorf("%s: used+expired+taken back+deducted+balance = %d, granted %d (%+v)", b.Currency, got, b.TotalGranted, b)
 		}
-		var amount, used, expired, retired, deducted int64
+		var amount, used, expired, takenBack, deducted int64
 		for _, g := range resp.Grants {
 			if g.Currency != b.Currency {
 				continue
 			}
 			amount += g.AmountCents
-			used += g.ConsumedCents - g.ExpiredCents - g.RetiredCents - g.DeductedCents
+			used += g.ConsumedCents - g.ExpiredCents - g.TakenBackCents - g.DeductedCents
 			expired += g.ExpiredCents
-			retired += g.RetiredCents
+			takenBack += g.TakenBackCents
 			deducted += g.DeductedCents
 		}
-		if amount != b.TotalGranted || used != b.TotalUsed || expired != b.TotalExpired || retired != b.TotalRetired || deducted != b.TotalDeducted {
-			r.t.Errorf("%s: totals granted %d used %d expired %d retired %d deducted %d; grant list %d %d %d %d %d",
-				b.Currency, b.TotalGranted, b.TotalUsed, b.TotalExpired, b.TotalRetired, b.TotalDeducted,
-				amount, used, expired, retired, deducted)
+		if amount != b.TotalGranted || used != b.TotalUsed || expired != b.TotalExpired || takenBack != b.TotalTakenBack || deducted != b.TotalDeducted {
+			r.t.Errorf("%s: totals granted %d used %d expired %d taken back %d deducted %d; grant list %d %d %d %d %d",
+				b.Currency, b.TotalGranted, b.TotalUsed, b.TotalExpired, b.TotalTakenBack, b.TotalDeducted,
+				amount, used, expired, takenBack, deducted)
 		}
 	}
 }

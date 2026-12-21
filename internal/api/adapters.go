@@ -218,7 +218,7 @@ type creditGrantAdapter struct {
 	svc *credit.Service
 }
 
-// LockTopupGrantAndBalanceTx and RetireForTopupNoteTx (below) pass
+// LockTopupGrantAndBalanceTx and TakeBackForTopupNoteTx (below) pass
 // a note on a top-up to credit.Service, on the credit note's transaction: the
 // note reads the grant and the customer's balance, then takes back the credit
 // it paid for (ADR-080).
@@ -232,8 +232,8 @@ func (a *creditGrantAdapter) TopupGrantAndBalanceTx(ctx context.Context, tx *sql
 	return creditnote.TopupGrant(g), spendable, found, err
 }
 
-func (a *creditGrantAdapter) RetireForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, creditNoteID, creditNoteNumber string, slice, refundedGrossCents, grossPaidCents int64, lostDispute bool) (int64, error) {
-	res, err := a.svc.RetireForTopupNoteTx(ctx, tx, tenantID, invoiceID, creditNoteID, creditNoteNumber, slice, refundedGrossCents, grossPaidCents, lostDispute)
+func (a *creditGrantAdapter) TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, creditNoteID, creditNoteNumber string, slice, refundedGrossCents, grossPaidCents int64, lostDispute bool) (int64, error) {
+	res, err := a.svc.TakeBackForTopupNoteTx(ctx, tx, tenantID, invoiceID, creditNoteID, creditNoteNumber, slice, refundedGrossCents, grossPaidCents, lostDispute)
 	if err != nil {
 		return 0, err
 	}
@@ -242,7 +242,7 @@ func (a *creditGrantAdapter) RetireForTopupNoteTx(ctx context.Context, tx *sql.T
 
 // unbilledUsageAdapter implements creditnote.UnbilledUsageReader over the
 // billing engine's live credit figure: the usage no invoice has billed yet,
-// per currency, which commit relief counts as credit already used.
+// per currency, which an unused credit refund counts as credit already used.
 type unbilledUsageAdapter struct{ engine *billing.Engine }
 
 func (a unbilledUsageAdapter) UnbilledUsage(ctx context.Context, tenantID, customerID string) (map[string]int64, error) {

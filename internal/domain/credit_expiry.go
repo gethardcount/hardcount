@@ -95,8 +95,9 @@ type PendingCreditDraw struct {
 // of CreditDrawOwedSQL for the grant row aliased g, as the columns of
 // PendingCreditDraw in order: its number, status, billing period and time
 // zone. No row when none is pending. A grant with no expiry is live for
-// every invoice. Commit relief refuses while there is one: its usage is
-// billed, but the credit the invoice will draw is still in the balance.
+// every invoice. An unused credit refund refuses while there is one: its
+// usage is billed, but the credit the invoice will draw is still in the
+// balance.
 func CreditDrawPendingInvoiceSQL(g string) string {
 	return `SELECT i.invoice_number, i.status, i.billing_period_start, i.billing_period_end, i.billing_timezone
 		FROM invoices i

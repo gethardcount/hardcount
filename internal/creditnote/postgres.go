@@ -65,7 +65,9 @@ func (s *PostgresStore) cnScanDest(cn *domain.CreditNote) []any {
 		&cn.Currency, &cn.IssuedAt, &cn.VoidedAt, &cn.RefundStatus, &cn.StripeRefundID,
 		&cn.RefundUnknownKey, &cn.RefundAttemptSeq, &cn.RecordedFromStripe,
 		&cn.TaxTransactionID,
-		&cn.TaxReversalPending, &cn.CommitRetiredCents, &cn.ReturnedAnotherWayAt,
+		// CreditTakenBackCents is read from the column commit_retired_cents,
+		// whose "retired" means taken back.
+		&cn.TaxReversalPending, &cn.CreditTakenBackCents, &cn.ReturnedAnotherWayAt,
 		jsonScanner[map[string]any]{"metadata", &cn.Metadata}, &cn.CreatedAt, &cn.UpdatedAt, &cn.RecordedAt,
 		domain.SnapshotScanner[domain.DocumentBillTo]{Dst: &cn.BillToSnapshot, Open: func(b domain.DocumentBillTo) (domain.DocumentBillTo, error) {
 			return b.Open(s.enc)
@@ -271,7 +273,7 @@ func (s *PostgresStore) insertCreditNoteTx(ctx context.Context, tx *sql.Tx, tena
 		id, tenantID, cn.InvoiceID, cn.CustomerID, cn.CreditNoteNumber,
 		cn.Status, cn.Reason, cn.SubtotalCents, cn.TaxAmountCents, cn.TotalCents,
 		cn.RefundAmountCents, cn.CreditAmountCents, cn.OutOfBandAmountCents,
-		cn.Currency, cn.RefundStatus, cn.CommitRetiredCents, metaJSON, now,
+		cn.Currency, cn.RefundStatus, cn.CreditTakenBackCents, metaJSON, now,
 		cn.StripeRefundID, cn.RecordedFromStripe, taxLines,
 	).Scan(s.cnScanDest(&cn)...)
 	if err != nil {

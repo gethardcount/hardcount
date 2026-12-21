@@ -94,7 +94,7 @@ var responseTypes = map[string][]any{
 	"CustomerPlanChange":          {subscription.PlanChange{}},
 	"Tenant":                      {domain.Tenant{}},
 	"TenantSettings":              {tenant.SettingsResponse{}},
-	"TopupRefundPreview":          {domain.TopupRefundPreview{}},
+	"UnusedCreditRefundPreview":   {domain.UnusedCreditRefundPreview{}},
 	"UsageAggregate":              {usage.Aggregate{}},
 	"UsageEvent":                  {domain.UsageEvent{}},
 	"UsageEventBatchResult":       {usage.BatchResponse{}},

@@ -1068,8 +1068,8 @@ func classifyTopupDisputeLost(inv domain.Invoice, d domain.InvoiceDispute, atc a
 			att.Detail = detail + " " + lateDisputeWin
 			break
 		}
-		taken := "Hardcount took back " + money(loss.CommitRetiredCents) + " of the credit it paid for."
-		if loss.CommitRetiredCents == 0 {
+		taken := "Hardcount took back " + money(loss.CreditTakenBackCents) + " of the credit it paid for."
+		if loss.CreditTakenBackCents == 0 {
 			taken = "Hardcount took back no credit, because none of it was left unused."
 		}
 		att.Message = took + ".\n" + taken + twice(d.AmountCents-loss.TotalCents)
@@ -1094,7 +1094,7 @@ func classifyTopupDisputeLost(inv domain.Invoice, d domain.InvoiceDispute, atc a
 // payment the bank took back in another currency, where Hardcount takes back
 // no credit: the lost notice, the open-chargeback notice and record-loss's
 // refusal say it.
-const takeBackAnotherCurrency = "To take back the credit this payment bought, send commit relief with its money as out_of_band_amount_cents, since the bank returned it."
+const takeBackAnotherCurrency = "To take back the credit this payment bought, refund its unused credit (POST /v1/invoices/{id}/unused-credit/refund) with its money as out_of_band_amount_cents, since the bank returned it."
 
 // resellAfterWin is what the operator does when Stripe records a lost
 // dispute as won later: the money came back to the account, and the loss's

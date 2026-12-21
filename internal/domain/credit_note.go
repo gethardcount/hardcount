@@ -112,11 +112,11 @@ type CreditNote struct {
 	RefundAmountCents    int64            `json:"refund_amount_cents"`
 	CreditAmountCents    int64            `json:"credit_amount_cents"`
 	OutOfBandAmountCents int64            `json:"out_of_band_amount_cents"`
-	// CommitRetiredCents is how much commit credit this credit note retired,
-	// its relief leg (ADR-080). It is 0 on every credit note that is not a
-	// relief. It is a real column, not metadata, so auditors can reconcile
-	// grant.cn_retired_cents == SUM(cn.commit_retired_cents).
-	CommitRetiredCents int64 `json:"commit_retired_cents,omitempty"`
+	// CreditTakenBackCents is how much commit credit this credit note took back
+	// (ADR-080). It is 0 on every credit note not on a top-up. It is a real
+	// column, not metadata, so auditors can reconcile grant.cn_retired_cents ==
+	// SUM(cn.commit_retired_cents).
+	CreditTakenBackCents int64 `json:"credit_taken_back_cents,omitempty"`
 	// ReturnedByBank marks the note that records a dispute the customer's
 	// bank won on a top-up's payment (invoice_disputes.credit_note_id): its
 	// out-of-band money is the bank's, and the customer's documents say so.
@@ -257,16 +257,18 @@ type CreditNoteLineItem struct {
 	CreatedAt         time.Time `json:"created_at"`
 }
 
-// TopupRefundAsk is how much unused credit a refund of a paid top-up takes
-// back, in commit relief's words: all of it (RetireAll), or RetireCents.
-type TopupRefundAsk struct {
-	RetireAll   bool
-	RetireCents int64
+// UnusedCreditRefundAsk is how much unused credit a refund of a paid top-up
+// takes back, in the refund body's words: all of it (AllUnusedCredit), or
+// CreditCents.
+type UnusedCreditRefundAsk struct {
+	AllUnusedCredit bool
+	CreditCents     int64
 }
 
-// TopupRefundPreview is what refunding a paid top-up's unused credit would
-// do (GET /v1/invoices/{id}/unused-credit), worked out by relief's own steps.
-type TopupRefundPreview struct {
+// UnusedCreditRefundPreview is what refunding a paid top-up's unused credit
+// would do (GET /v1/invoices/{id}/unused-credit), worked out by the refund's
+// own steps.
+type UnusedCreditRefundPreview struct {
 	Currency string `json:"currency"`
 	// UnusedCreditCents is the credit the customer can still spend from the
 	// top-up: what is left of its grant, less the usage not invoiced yet.
@@ -284,14 +286,14 @@ type TopupRefundPreview struct {
 	CardCents  int64 `json:"card_cents"`
 	PaidByCard bool  `json:"paid_by_card"`
 	// RefundAmountCents and OutOfBandAmountCents are the split the preview
-	// proposes, which the dashboard sends with the relief: the card gets
+	// proposes, which the dashboard sends with the request: the card gets
 	// RefundCents up to CardCents, and the rest is returned another way.
 	RefundAmountCents    int64 `json:"refund_amount_cents"`
 	OutOfBandAmountCents int64 `json:"out_of_band_amount_cents"`
 	// AlreadyReturnedCents is what earlier notes and refunds made in Stripe
 	// that no note holds already returned on the payment.
 	AlreadyReturnedCents int64 `json:"already_returned_cents"`
-	// Refused is set when relief would refuse, with its code and sentence.
+	// Refused is set when the refund would refuse, with its code and sentence.
 	Refused *PreviewRefusal `json:"refused,omitempty"`
 }
 

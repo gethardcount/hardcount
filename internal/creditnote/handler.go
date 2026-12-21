@@ -135,9 +135,9 @@ type UnusedCreditRefundRequest struct {
 	OutOfBandAmountCents *int64 `json:"out_of_band_amount_cents,omitempty"`
 }
 
-// RefundUnusedCredit refunds a paid top-up's unused credit with a credit
-// note (POST /v1/invoices/{id}/unused-credit/refund), through
-// CreateAndIssueCommitRelief, which detaches its own context before the
+// RefundUnusedCredit refunds a paid top-up's unused credit with a credit note
+// (POST /v1/invoices/{id}/unused-credit/refund), through
+// Service.RefundUnusedCredit, which detaches its own context before the
 // transaction.
 func (h *Handler) RefundUnusedCredit(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
@@ -153,10 +153,10 @@ func (h *Handler) RefundUnusedCredit(w http.ResponseWriter, r *http.Request) {
 		respond.ValidationField(w, r, "credit_cents", "Send credit_cents or all_unused_credit, not both.")
 		return
 	}
-	cn, err := h.svc.CreateAndIssueCommitRelief(r.Context(), tenantID, CommitReliefInput{
+	cn, err := h.svc.RefundUnusedCredit(r.Context(), tenantID, UnusedCreditRefundInput{
 		InvoiceID:            chi.URLParam(r, "id"),
-		RetireCents:          body.CreditCents,
-		RetireAll:            body.AllUnusedCredit,
+		CreditCents:          body.CreditCents,
+		AllUnusedCredit:      body.AllUnusedCredit,
 		Reason:               body.Reason,
 		RefundAmountCents:    body.RefundAmountCents,
 		OutOfBandAmountCents: body.OutOfBandAmountCents,
@@ -528,7 +528,7 @@ func (h *Handler) sendEmail(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.emailSender.SendCreditNote(r.Context(), tenantID, to, cc,
-		bt.Name, cn.CreditNoteNumber, orig.Number, cn.TotalCents, cn.CommitRetiredCents, cn.ReturnedByBank, cn.Currency, pdfBytes); err != nil {
+		bt.Name, cn.CreditNoteNumber, orig.Number, cn.TotalCents, cn.CreditTakenBackCents, cn.ReturnedByBank, cn.Currency, pdfBytes); err != nil {
 		respond.FromError(w, r, err, "credit_note_email")
 		return
 	}

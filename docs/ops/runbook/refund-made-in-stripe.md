@@ -37,11 +37,11 @@ One of these:
   `stripe_refund_id`; its row on the invoice's Activity list reads "Refunded
   in Stripe".
 - **On a top-up, the note also takes back credit:** the unused credit the
-  refund's amount paid for, at the price paid (`commit_retired_cents`). Each
-  refund stands alone, at its own amount; two partial refunds take what one
-  of their sum would. A refund for credit already used takes none, and its
-  note is still written. A note that, with the earlier ones, returns the
-  whole payment takes all the unused credit.
+  refund's amount paid for, at the price paid (`credit_taken_back_cents`).
+  Each refund stands alone, at its own amount; two partial refunds take what
+  one of their sum would. A refund for credit already used takes none, and its
+  note is still written. A note that, with the earlier ones, returns the whole
+  payment takes all the unused credit.
 - **Anything else is flagged, never documented.** Hardcount does not guess:
   an issued credit note cannot be undone. A refund of another payment (a
   second charge), or one that failed, shows on the invoice's Activity list
@@ -140,7 +140,7 @@ The same steps through the API follow. Act on a `needs_review` refund by its
    it must be of this invoice's payment, not made by Hardcount, and not
    failed. Nothing goes to the credit balance on this note. On a top-up the
    note takes back the unused credit the refund paid for
-   (`commit_retired_cents`), as Hardcount's own recording does. A refund
+   (`credit_taken_back_cents`), as Hardcount's own recording does. A refund
    made before the customer's bank won a dispute on the payment is
    recorded the same way: it moved its money before the dispute.
 
@@ -216,7 +216,7 @@ the [webhook events](../../api/webhook-events.md#paymentrefunded_in_stripe), and
   leave. If the customer should not keep that credit: while the credit
   notes leave part of the payment to return, refund it with
   `POST /v1/invoices/{id}/unused-credit/refund`.
-  Once they return all of it, relief answers `409` ("This payment has
+  Once they return all of it, the refund answers `409` ("This payment has
   already been returned in full."), so remove the credit with
   `POST /v1/credits/adjust` and a negative `amount_cents`. A removal draws
   the customer's credit in the order invoices do, promotional credit first.

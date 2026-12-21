@@ -33,7 +33,7 @@ func TestStripeRefundWriters_WaitForTheInvoiceRowFirst(t *testing.T) {
 	record := func(re, pi string, status domain.StripeRefundStatus, eventAt time.Time) func(context.Context) error {
 		return func(ctx context.Context) error {
 			var err error
-			recorded, err = r.relief.RecordStripeRefund(ctx, r.h.tenantID, domain.StripeRefundSnapshot{
+			recorded, err = r.cnSvc.RecordStripeRefund(ctx, r.h.tenantID, domain.StripeRefundSnapshot{
 				StripeEventID: "evt_" + re + "_writer", EventAt: eventAt, StripeRefundID: re, StripePaymentIntentID: pi,
 				AmountCents: 100, Currency: "usd", Status: status, CreatedAt: eventAt,
 			})
@@ -73,7 +73,7 @@ func TestStripeRefundWriters_WaitForTheInvoiceRowFirst(t *testing.T) {
 		}},
 		{"the recorder deciding an awaiting refund", func(t *testing.T, inv domain.Invoice, pi string) heldWrite {
 			re := "re_awaiting_" + inv.ID
-			recordStripeRefund(t, r.ctx, r.relief, r.h.tenantID, re, pi, 100, domain.StripeRefundPending, at)
+			recordStripeRefund(t, r.ctx, r.cnSvc, r.h.tenantID, re, pi, 100, domain.StripeRefundPending, at)
 			return heldWrite{
 				write: record(re, pi, domain.StripeRefundSucceeded, at.Add(time.Minute)),
 				// The test decides the refund first, from a newer event.
@@ -107,14 +107,14 @@ func TestStripeRefundWriters_WaitForTheInvoiceRowFirst(t *testing.T) {
 		{"the linked create", func(t *testing.T, inv domain.Invoice, pi string) heldWrite {
 			re := "re_linked_" + inv.ID
 			return heldWrite{
-				write: r.linked(r.relief, inv, pi, re),
+				write: r.linked(r.cnSvc, inv, pi, re),
 				held:  func(tx *sql.Tx) error { return r.insertFlaggedRefund(tx, inv.ID, pi, re, 100, at) },
 				check: func(t *testing.T, err error) {
 					if err != nil {
 						t.Fatalf("linked create: %v", err)
 					}
 					var note string
-					for _, cn := range reliefNotes(t, r.ctx, r.relief, r.h.tenantID, inv.ID) {
+					for _, cn := range unusedCreditRefundNotes(t, r.ctx, r.cnSvc, r.h.tenantID, inv.ID) {
 						if cn.StripeRefundID == re {
 							note = cn.ID
 						}
@@ -127,15 +127,15 @@ func TestStripeRefundWriters_WaitForTheInvoiceRowFirst(t *testing.T) {
 		}},
 		{"attach", func(t *testing.T, inv domain.Invoice, pi string) heldWrite {
 			r.refunds.refuseNext("charge_disputed")
-			failed, err := r.relief.CreateAndIssueCommitRelief(r.ctx, r.h.tenantID, creditnote.CommitReliefInput{InvoiceID: inv.ID, RetireCents: 1000})
+			failed, err := r.cnSvc.RefundUnusedCredit(r.ctx, r.h.tenantID, creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, CreditCents: 1000})
 			if err != nil || failed.RefundStatus != domain.RefundFailed {
-				t.Fatalf("relief: refund status %s, err %v; want failed", failed.RefundStatus, err)
+				t.Fatalf("unused credit refund: refund status %s, err %v; want failed", failed.RefundStatus, err)
 			}
 			re := "re_attach_" + inv.ID
-			r.relief.SetRefundReader(fixedRefund{domain.StripeRefundFacts{ID: re, PaymentIntentID: pi, AmountCents: failed.RefundAmountCents, Currency: "usd", Status: domain.StripeRefundSucceeded}})
+			r.cnSvc.SetRefundReader(fixedRefund{domain.StripeRefundFacts{ID: re, PaymentIntentID: pi, AmountCents: failed.RefundAmountCents, Currency: "usd", Status: domain.StripeRefundSucceeded}})
 			return heldWrite{
 				write: func(ctx context.Context) error {
-					_, err := r.relief.AttachStripeRefund(ctx, r.h.tenantID, failed.ID, re)
+					_, err := r.cnSvc.AttachStripeRefund(ctx, r.h.tenantID, failed.ID, re)
 					return err
 				},
 				held: func(tx *sql.Tx) error { return r.insertFlaggedRefund(tx, inv.ID, pi, re, failed.RefundAmountCents, at) },
@@ -175,10 +175,10 @@ func TestStripeRefundRow_Conditions(t *testing.T) {
 	t.Run("dismiss, then link", func(t *testing.T) {
 		inv, pi := r.paidTopup(t)
 		re := r.flaggedRefund(t, pi)
-		if _, err := r.relief.DismissStripeRefund(r.ctx, r.h.tenantID, inv.ID, re, "handled by hand"); err != nil {
+		if _, err := r.cnSvc.DismissStripeRefund(r.ctx, r.h.tenantID, inv.ID, re, "handled by hand"); err != nil {
 			t.Fatalf("dismiss: %v", err)
 		}
-		if err := r.linked(r.relief, inv, pi, re)(r.ctx); err != nil {
+		if err := r.linked(r.cnSvc, inv, pi, re)(r.ctx); err != nil {
 			t.Fatalf("link the dismissed refund: %v", err)
 		}
 		if row := r.stripeRefund(t, inv.ID, re); row.Outcome != domain.StripeRefundRecordedAsCreditNote {
@@ -207,8 +207,8 @@ func TestStripeRefundRow_Conditions(t *testing.T) {
 	t.Run("store: a link of an awaiting row and of a recorded one", func(t *testing.T) {
 		inv, pi := r.paidTopup(t)
 		recorded, awaiting := "re_recorded_"+inv.ID, "re_pending_"+inv.ID
-		recordStripeRefund(t, r.ctx, r.relief, r.h.tenantID, recorded, pi, 100, domain.StripeRefundSucceeded, at)
-		recordStripeRefund(t, r.ctx, r.relief, r.h.tenantID, awaiting, pi, 100, domain.StripeRefundPending, at)
+		recordStripeRefund(t, r.ctx, r.cnSvc, r.h.tenantID, recorded, pi, 100, domain.StripeRefundSucceeded, at)
+		recordStripeRefund(t, r.ctx, r.cnSvc, r.h.tenantID, awaiting, pi, 100, domain.StripeRefundPending, at)
 		note := r.stripeRefund(t, inv.ID, recorded).CreditNoteID
 		if note == "" {
 			t.Fatalf("refund %s was not recorded as a note", recorded)
@@ -242,7 +242,7 @@ func (r *lockRig) insertFlaggedRefund(tx *sql.Tx, invoiceID, pi, re string, cent
 // stripeRefund reads the row of refund re on the invoice.
 func (r *lockRig) stripeRefund(t *testing.T, invoiceID, re string) domain.InvoiceStripeRefund {
 	t.Helper()
-	rows, err := r.relief.ListStripeRefunds(r.ctx, r.h.tenantID, invoiceID)
+	rows, err := r.cnSvc.ListStripeRefunds(r.ctx, r.h.tenantID, invoiceID)
 	if err != nil {
 		t.Fatalf("list refunds made in Stripe: %v", err)
 	}
@@ -259,7 +259,7 @@ func (r *lockRig) stripeRefund(t *testing.T, invoiceID, re string) domain.Invoic
 // queued a payment.refunded_in_stripe event.
 func (r *lockRig) noNoteNorEvent(t *testing.T, invoiceID, re string) {
 	t.Helper()
-	if n := len(reliefNotes(t, r.ctx, r.relief, r.h.tenantID, invoiceID)); n != 0 {
+	if n := len(unusedCreditRefundNotes(t, r.ctx, r.cnSvc, r.h.tenantID, invoiceID)); n != 0 {
 		t.Errorf("%d credit notes, want none", n)
 	}
 	var n int

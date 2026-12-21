@@ -11,26 +11,26 @@ import (
 
 // The grant summary behind the customer page's credit rows splits a grant's
 // consumed_cents into what invoices used and what was written off. A credit
-// note's relief bumps consumed by the retired part, so before retired_cents
-// the page counted the retired credit as "Used".
-// Mutation-verify: drop the commit-retire arm of ListGrantSummaries' JOIN
-// (retired_cents = 0), or the retire arm of balanceWriteOffColumns
-// (total_retired = 0) → red.
+// note on a top-up bumps consumed by the part it takes back, so before
+// taken_back_cents the page counted the credit taken back as "Used".
+// Mutation-verify: drop the commit take-back arm of ListGrantSummaries' JOIN
+// (retired_cents = 0), or the take-back arm of balanceWriteOffColumns
+// (total_taken_back = 0) → red.
 
-// assertRetiredTotal: the balance totals name the retired part as
-// total_retired (the page's "Canceled"), not as a deduction, and the totals
-// add up to what was granted.
-func assertRetiredTotal(t *testing.T, h *commitHarness, ctx context.Context, wantRetired int64) {
+// assertTakenBackTotal: the balance totals name the part taken back as
+// total_taken_back (the page's "Canceled"), not as a deduction, and the
+// totals add up to what was granted.
+func assertTakenBackTotal(t *testing.T, h *commitHarness, ctx context.Context, wantTakenBack int64) {
 	t.Helper()
 	bal, err := testutil.BalanceUSD(h.creditSvc.GetBalance(ctx, h.tenantID, h.custID))
 	if err != nil {
 		t.Fatalf("balance: %v", err)
 	}
-	if bal.TotalRetired != wantRetired || bal.TotalDeducted != 0 {
-		t.Errorf("total_retired=%d total_deducted=%d, want %d 0", bal.TotalRetired, bal.TotalDeducted, wantRetired)
+	if bal.TotalTakenBack != wantTakenBack || bal.TotalDeducted != 0 {
+		t.Errorf("total_taken_back=%d total_deducted=%d, want %d 0", bal.TotalTakenBack, bal.TotalDeducted, wantTakenBack)
 	}
-	if got := bal.TotalUsed + bal.TotalExpired + bal.TotalRetired + bal.TotalDeducted + bal.BalanceCents; got != bal.TotalGranted {
-		t.Errorf("used+expired+retired+deducted+balance = %d, want granted %d (%+v)", got, bal.TotalGranted, bal)
+	if got := bal.TotalUsed + bal.TotalExpired + bal.TotalTakenBack + bal.TotalDeducted + bal.BalanceCents; got != bal.TotalGranted {
+		t.Errorf("used+expired+taken back+deducted+balance = %d, want granted %d (%+v)", got, bal.TotalGranted, bal)
 	}
 }
 
@@ -49,18 +49,18 @@ func grantSummaryFor(t *testing.T, h *commitHarness, ctx context.Context, grantI
 	return credit.GrantSummary{}
 }
 
-// TestGrantSummary_ReliefRetiredIsNotUsed: $100 top-up paid, $40 drawn, a
-// credit note relieves $25 of it → retired 2500, used 4000, 3500 left.
-func TestGrantSummary_ReliefRetiredIsNotUsed(t *testing.T) {
-	h, ctx := newCommitHarness(t, "Grant Summary Relief Retired")
+// TestGrantSummary_TakenBackIsNotUsed: $100 top-up paid, $40 drawn, a
+// credit note refunds $25 of it → taken back 2500, used 4000, 3500 left.
+func TestGrantSummary_TakenBackIsNotUsed(t *testing.T) {
+	h, ctx := newCommitHarness(t, "Grant Summary Taken Back")
 
 	inv := h.createTopup(t, ctx, "USD", 10000, 10000)
 	payOffline(t, h, ctx, inv.ID)
 	drain(t, h, ctx, 4000, 1)
-	if _, err := newReliefCNService(h).CreateAndIssueCommitRelief(ctx, h.tenantID, creditnote.CommitReliefInput{
-		InvoiceID: inv.ID, RetireCents: 2500, Reason: "downsized",
+	if _, err := newUnusedCreditRefundCNService(h).RefundUnusedCredit(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{
+		InvoiceID: inv.ID, CreditCents: 2500, Reason: "downsized",
 	}); err != nil {
-		t.Fatalf("relief: %v", err)
+		t.Fatalf("refund: %v", err)
 	}
 
 	grant, ok := h.commitGrant(t, ctx, inv.ID)
@@ -71,11 +71,11 @@ func TestGrantSummary_ReliefRetiredIsNotUsed(t *testing.T) {
 	if g.ConsumedCents != 6500 || g.RemainingCents != 3500 {
 		t.Errorf("consumed=%d remaining=%d, want 6500 3500", g.ConsumedCents, g.RemainingCents)
 	}
-	if g.RetiredCents != 2500 {
-		t.Errorf("retired_cents = %d, want 2500 (the relief slice)", g.RetiredCents)
+	if g.TakenBackCents != 2500 {
+		t.Errorf("taken_back_cents = %d, want 2500 (the refund slice)", g.TakenBackCents)
 	}
-	if used := g.ConsumedCents - g.ExpiredCents - g.RetiredCents; used != 4000 {
+	if used := g.ConsumedCents - g.ExpiredCents - g.TakenBackCents; used != 4000 {
 		t.Errorf("used = %d, want 4000 (only the drawdown)", used)
 	}
-	assertRetiredTotal(t, h, ctx, 2500)
+	assertTakenBackTotal(t, h, ctx, 2500)
 }

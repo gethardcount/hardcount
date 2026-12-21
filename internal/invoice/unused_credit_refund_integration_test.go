@@ -24,41 +24,42 @@ import (
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
-// reliefGranterAdapter mirrors the api-package creditGrantAdapter for the
-// ADR-080 relief pair (the production adapter is package-private).
-type reliefGranterAdapter struct{ svc *credit.Service }
+// creditGranterAdapter mirrors the api-package creditGrantAdapter for the
+// ADR-080 take-back pair (the production adapter is package-private).
+type creditGranterAdapter struct{ svc *credit.Service }
 
-func (a reliefGranterAdapter) LockTopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (creditnote.TopupGrant, int64, bool, error) {
+func (a creditGranterAdapter) LockTopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (creditnote.TopupGrant, int64, bool, error) {
 	g, spendable, found, err := a.svc.LockTopupGrantAndBalanceTx(ctx, tx, tenantID, invoiceID, at)
 	return creditnote.TopupGrant(g), spendable, found, err
 }
-func (a reliefGranterAdapter) TopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (creditnote.TopupGrant, int64, bool, error) {
+func (a creditGranterAdapter) TopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (creditnote.TopupGrant, int64, bool, error) {
 	g, spendable, found, err := a.svc.TopupGrantAndBalanceTx(ctx, tx, tenantID, invoiceID, at)
 	return creditnote.TopupGrant(g), spendable, found, err
 }
-func (a reliefGranterAdapter) RetireForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, cnID, cnNumber string, slice, refundedGross, grossPaid int64, lostDispute bool) (int64, error) {
-	res, err := a.svc.RetireForTopupNoteTx(ctx, tx, tenantID, invoiceID, cnID, cnNumber, slice, refundedGross, grossPaid, lostDispute)
+func (a creditGranterAdapter) TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, cnID, cnNumber string, slice, refundedGross, grossPaid int64, lostDispute bool) (int64, error) {
+	res, err := a.svc.TakeBackForTopupNoteTx(ctx, tx, tenantID, invoiceID, cnID, cnNumber, slice, refundedGross, grossPaid, lostDispute)
 	if err != nil {
 		return 0, err
 	}
 	return res.RemainingAfterCents, nil
 }
 
-// newReliefCNService wires the real creditnote service against the
-// harness's stores — the production seam set (numbers from tenant
+// newUnusedCreditRefundCNService wires the real creditnote service against
+// the harness's stores — the production seam set (numbers from tenant
 // settings, credit granter through the adapter, no Stripe refunder: the
 // migration-month commits are offline-paid, so the out_of_band channel is
 // the default and no external refund leg fires).
-func newReliefCNService(h *commitHarness) *creditnote.Service {
-	return newCardReliefService(h, nil)
+func newUnusedCreditRefundCNService(h *commitHarness) *creditnote.Service {
+	return newCardUnusedCreditRefundService(h, nil)
 }
 
-// newCardReliefService is newReliefCNService with Stripe's refund call, the
-// recording of refunds made in Stripe and the read of one, for a top-up paid
-// by card. No unbilled usage until a test sets some.
-func newCardReliefService(h *commitHarness, refunds creditnote.Refunder) *creditnote.Service {
+// newCardUnusedCreditRefundService is newUnusedCreditRefundCNService with
+// Stripe's refund call, the recording of refunds made in Stripe and the read
+// of one, for a top-up paid by card. No unbilled usage until a test sets
+// some.
+func newCardUnusedCreditRefundService(h *commitHarness, refunds creditnote.Refunder) *creditnote.Service {
 	cnStore := creditnote.NewPostgresStore(h.db)
-	cnSvc := creditnote.NewService(cnStore, h.invStore, refunds, reliefGranterAdapter{h.creditSvc})
+	cnSvc := creditnote.NewService(cnStore, h.invStore, refunds, creditGranterAdapter{h.creditSvc})
 	cnSvc.SetNumberGenerator(tenant.NewSettingsStore(h.db))
 	cnSvc.SetUnbilledUsageReader(fixedUnbilled{})
 	cnSvc.SetStripeRefundRecording(cnStore, h.invStore, webhook.NewOutboxStore(h.db))
@@ -102,15 +103,15 @@ func (r *stripeRefunds) CreateRefund(_ context.Context, _ string, amount int64, 
 		return "", "", refundRefused(*code)
 	}
 	if r.status != "" {
-		return fmt.Sprintf("re_relief_%d", r.n.Add(1)), r.status, nil
+		return fmt.Sprintf("re_unused_credit_refund_%d", r.n.Add(1)), r.status, nil
 	}
-	return fmt.Sprintf("re_relief_%d", r.n.Add(1)), domain.RefundSucceeded, nil
+	return fmt.Sprintf("re_unused_credit_refund_%d", r.n.Add(1)), domain.RefundSucceeded, nil
 }
 
 // GetRefund answers a refund this fake made as it made it, and any other as
 // failed.
 func (r *stripeRefunds) GetRefund(_ context.Context, refundID string) (domain.RefundStatus, string, error) {
-	if strings.HasPrefix(refundID, "re_relief_") {
+	if strings.HasPrefix(refundID, "re_unused_credit_refund_") {
 		if r.status != "" {
 			return r.status, "", nil
 		}
@@ -147,8 +148,8 @@ func recordStripeRefund(t *testing.T, ctx context.Context, svc *creditnote.Servi
 	}
 }
 
-// reliefNotes counts the credit notes on the invoice.
-func reliefNotes(t *testing.T, ctx context.Context, svc *creditnote.Service, tenantID, invoiceID string) []domain.CreditNote {
+// unusedCreditRefundNotes counts the credit notes on the invoice.
+func unusedCreditRefundNotes(t *testing.T, ctx context.Context, svc *creditnote.Service, tenantID, invoiceID string) []domain.CreditNote {
 	t.Helper()
 	cns, err := svc.List(ctx, creditnote.ListFilter{TenantID: tenantID, InvoiceID: invoiceID})
 	if err != nil {
@@ -180,72 +181,73 @@ func drain(t *testing.T, h *commitHarness, ctx context.Context, cents int64, rou
 	}
 }
 
-// TestCommitRelief_WorkedExample is the panel's canonical case: pay 9000,
-// granted 10000, consume 4000 → the max refundable CASH is exactly 5400
+// TestUnusedCreditRefund_WorkedExample is the panel's canonical case: pay
+// 9000, granted 10000, consume 4000 → the max refundable CASH is exactly 5400
 // (the 4000 consumed credits were bought at 0.9 cash/credit, so they
 // account for 3600 of the cash; NOT 6000 face, NOT 5000 face-minus-face).
-func TestCommitRelief_WorkedExample(t *testing.T) {
-	h, ctx := newCommitHarness(t, "Relief Worked Example")
+func TestUnusedCreditRefund_WorkedExample(t *testing.T) {
+	h, ctx := newCommitHarness(t, "Unused Credit Refund Worked Example")
 	inv := h.createTopup(t, ctx, "USD", 9000, 10000)
 	payOffline(t, h, ctx, inv.ID)
 	drain(t, h, ctx, 4000, 1)
 
-	cnSvc := newReliefCNService(h)
-	cn, err := cnSvc.CreateAndIssueCommitRelief(ctx, h.tenantID, creditnote.CommitReliefInput{
-		InvoiceID: inv.ID, RetireAll: true, Reason: "customer churned",
+	cnSvc := newUnusedCreditRefundCNService(h)
+	cn, err := cnSvc.RefundUnusedCredit(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{
+		InvoiceID: inv.ID, AllUnusedCredit: true, Reason: "customer churned",
 	})
 	if err != nil {
-		t.Fatalf("relief: %v", err)
+		t.Fatalf("refund: %v", err)
 	}
 	if cn.TotalCents != 5400 {
-		t.Fatalf("relief cash: got %d, want 5400 (price-ratio, not face)", cn.TotalCents)
+		t.Fatalf("refund cash: got %d, want 5400 (price-ratio, not face)", cn.TotalCents)
 	}
 	if cn.Status != domain.CreditNoteIssued {
 		t.Fatalf("status: got %s, want issued (single-tx create-and-issue)", cn.Status)
 	}
-	if cn.CommitRetiredCents != 6000 {
-		t.Fatalf("commit_retired_cents: got %d, want 6000", cn.CommitRetiredCents)
+	if cn.CreditTakenBackCents != 6000 {
+		t.Fatalf("credit_taken_back_cents: got %d, want 6000", cn.CreditTakenBackCents)
 	}
 	if cn.CreditAmountCents != 0 {
-		t.Fatalf("credit channel must be zero on relief (got %d)", cn.CreditAmountCents)
+		t.Fatalf("credit channel must be zero on refund (got %d)", cn.CreditAmountCents)
 	}
 	// Offline-paid: allocation defaults to out_of_band, no Stripe leg.
 	if cn.OutOfBandAmountCents != 5400 || cn.RefundAmountCents != 0 {
 		t.Fatalf("allocation: refund=%d oob=%d, want 0/5400 for an offline-paid commit", cn.RefundAmountCents, cn.OutOfBandAmountCents)
 	}
 
-	// Grant fully retired; balance zero.
+	// Grant fully taken back; balance zero.
 	grant, ok := h.commitGrant(t, ctx, inv.ID)
 	if !ok || grant.ConsumedCents != grant.AmountCents {
-		t.Fatalf("grant must be fully consumed after full relief: %+v", grant)
+		t.Fatalf("grant must be fully consumed after full refund: %+v", grant)
 	}
 	if bal := h.balance(t, ctx); bal != 0 {
-		t.Fatalf("balance after relief: got %d, want 0", bal)
+		t.Fatalf("balance after refund: got %d, want 0", bal)
 	}
-	// The retire event rode the tx.
+	// The take-back event rode the tx.
 	if n := h.countEvents(t, ctx, h.custID, domain.EventCreditCommitRetired); n != 1 {
 		t.Fatalf("credit.commit_retired events: got %d, want 1", n)
 	}
 
-	// Second relief: nothing refundable.
-	if _, err := cnSvc.CreateAndIssueCommitRelief(ctx, h.tenantID, creditnote.CommitReliefInput{
-		InvoiceID: inv.ID, RetireAll: true,
+	// Second refund: nothing refundable.
+	if _, err := cnSvc.RefundUnusedCredit(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{
+		InvoiceID: inv.ID, AllUnusedCredit: true,
 	}); !errors.Is(err, errs.ErrInvalidState) {
-		t.Fatalf("repeat relief: err = %v, want 409: no unused credit", err)
+		t.Fatalf("repeat refund: err = %v, want 409: no unused credit", err)
 	}
 }
 
-// TestCommitRelief_PartialsTelescope: any partial sequence sums to exactly
-// f(total retired) — per-slice independent rounding would over-refund.
-func TestCommitRelief_PartialsTelescope(t *testing.T) {
-	h, ctx := newCommitHarness(t, "Relief Telescoping")
+// TestUnusedCreditRefund_PartialsTelescope: any partial sequence sums to
+// exactly f(total taken back) — per-slice independent rounding would
+// over-refund.
+func TestUnusedCreditRefund_PartialsTelescope(t *testing.T) {
+	h, ctx := newCommitHarness(t, "Unused Credit Refund Telescoping")
 	inv := h.createTopup(t, ctx, "USD", 9000, 10000)
 	payOffline(t, h, ctx, inv.ID)
-	cnSvc := newReliefCNService(h)
+	cnSvc := newUnusedCreditRefundCNService(h)
 
 	// r=2000 → f(2000)-f(0) = 1800.
-	cn1, err := cnSvc.CreateAndIssueCommitRelief(ctx, h.tenantID, creditnote.CommitReliefInput{
-		InvoiceID: inv.ID, RetireCents: 2000,
+	cn1, err := cnSvc.RefundUnusedCredit(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{
+		InvoiceID: inv.ID, CreditCents: 2000,
 	})
 	if err != nil {
 		t.Fatalf("partial 1: %v", err)
@@ -253,12 +255,12 @@ func TestCommitRelief_PartialsTelescope(t *testing.T) {
 	if cn1.TotalCents != 1800 {
 		t.Fatalf("partial 1 cash: got %d, want 1800", cn1.TotalCents)
 	}
-	// Drain 3000, then relieve the remaining 5000: f(10000)-f(2000)... the
+	// Drain 3000, then refund the remaining 5000: f(10000)-f(2000)... the
 	// drained 3000 are consumed, so remaining = 10000-2000-3000 = 5000 and
-	// the relief pays f(2000+5000)-f(2000) = 6300-1800 = 4500.
+	// the refund pays f(2000+5000)-f(2000) = 6300-1800 = 4500.
 	drain(t, h, ctx, 3000, 2)
-	cn2, err := cnSvc.CreateAndIssueCommitRelief(ctx, h.tenantID, creditnote.CommitReliefInput{
-		InvoiceID: inv.ID, RetireAll: true,
+	cn2, err := cnSvc.RefundUnusedCredit(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{
+		InvoiceID: inv.ID, AllUnusedCredit: true,
 	})
 	if err != nil {
 		t.Fatalf("partial 2: %v", err)
@@ -273,104 +275,104 @@ func TestCommitRelief_PartialsTelescope(t *testing.T) {
 	}
 }
 
-// TestCommitRelief_Gates: state and shape gates route correctly.
-func TestCommitRelief_Gates(t *testing.T) {
-	h, ctx := newCommitHarness(t, "Relief Gates")
-	cnSvc := newReliefCNService(h)
+// TestUnusedCreditRefund_Gates: state and shape gates route correctly.
+func TestUnusedCreditRefund_Gates(t *testing.T) {
+	h, ctx := newCommitHarness(t, "Unused Credit Refund Gates")
+	cnSvc := newUnusedCreditRefundCNService(h)
 
 	// Unpaid top-up → 409, it granted nothing.
 	inv := h.createTopup(t, ctx, "USD", 9000, 10000)
-	if _, err := cnSvc.CreateAndIssueCommitRelief(ctx, h.tenantID, creditnote.CommitReliefInput{
-		InvoiceID: inv.ID, RetireAll: true,
+	if _, err := cnSvc.RefundUnusedCredit(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{
+		InvoiceID: inv.ID, AllUnusedCredit: true,
 	}); !errors.Is(err, errs.ErrInvalidState) || !strings.Contains(err.Error(), "withdraw it") {
-		t.Fatalf("unpaid relief: err = %v, want 409 naming the withdrawal", err)
+		t.Fatalf("unpaid refund: err = %v, want 409 naming the withdrawal", err)
 	}
 
 	// Explicit r beyond what is unused → 422 with the live figure; no CN row.
 	payOffline(t, h, ctx, inv.ID)
 	drain(t, h, ctx, 9500, 3)
-	if _, err := cnSvc.CreateAndIssueCommitRelief(ctx, h.tenantID, creditnote.CommitReliefInput{
-		InvoiceID: inv.ID, RetireCents: 1000,
+	if _, err := cnSvc.RefundUnusedCredit(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{
+		InvoiceID: inv.ID, CreditCents: 1000,
 	}); !errors.Is(err, errs.ErrValidation) || !strings.Contains(err.Error(), "Only $5.00 of the $10.00 of credit asked for is unused") {
-		t.Fatalf("over-retire: err = %v, want 422 naming the $5.00 unused", err)
+		t.Fatalf("taking back too much: err = %v, want 422 naming the $5.00 unused", err)
 	}
 	cns, err := cnSvc.List(ctx, creditnote.ListFilter{TenantID: h.tenantID, InvoiceID: inv.ID})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
 	if len(cns) != 0 {
-		t.Fatalf("failed relief must leave no CN row; got %d", len(cns))
+		t.Fatalf("failed refund must leave no CN row; got %d", len(cns))
 	}
 
-	// Relief is for a top-up. An invoice that is not one is refused before
-	// its lines are looked at: a plain invoice, and a commit line on an
-	// invoice of another billing reason. No writer makes the second, so the
+	// An unused credit refund is for a top-up. An invoice that is not one is
+	// refused before its lines are looked at: a plain invoice, and a commit line
+	// on an invoice of another billing reason. No writer makes the second, so the
 	// reason is changed on a paid top-up.
 	plain := h.seedPayable(t, ctx, h.custID, 1000, 4)
 	notTopup := h.createTopup(t, ctx, "USD", 9000, 10000)
 	payOffline(t, h, ctx, notTopup.ID)
 	execBypassStamp(t, h.db, `UPDATE invoices SET billing_reason = 'manual' WHERE id = $1`, notTopup.ID)
 	for name, id := range map[string]string{"plain invoice": plain, "commit line, not a top-up": notTopup.ID} {
-		_, err := cnSvc.CreateAndIssueCommitRelief(ctx, h.tenantID, creditnote.CommitReliefInput{InvoiceID: id, RetireAll: true})
+		_, err := cnSvc.RefundUnusedCredit(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{InvoiceID: id, AllUnusedCredit: true})
 		if !errors.Is(err, errs.ErrValidation) || errs.Field(err) != "invoice_id" {
-			t.Errorf("%s: err = %v, want 422 on invoice_id: relief is for a top-up", name, err)
+			t.Errorf("%s: err = %v, want 422 on invoice_id: refund is for a top-up", name, err)
 		}
-		if n := len(reliefNotes(t, ctx, cnSvc, h.tenantID, id)); n != 0 {
+		if n := len(unusedCreditRefundNotes(t, ctx, cnSvc, h.tenantID, id)); n != 0 {
 			t.Errorf("%s: %d credit notes, want none", name, n)
 		}
 	}
 }
 
-// TestCommitRelief_RefusedWhileStripeIsNotConnected: while Stripe is not
-// connected, a relief that refunds the card is refused with
-// stripe_not_connected, by the preview and by relief before it takes back
-// credit or writes a note. A relief returned another way needs no Stripe and
-// still runs.
-func TestCommitRelief_RefusedWhileStripeIsNotConnected(t *testing.T) {
-	h, ctx := newCommitHarness(t, "Relief Stripe Not Connected")
+// TestUnusedCreditRefund_RefusedWhileStripeIsNotConnected: while Stripe is
+// not connected, an unused credit refund that refunds the card is refused
+// with stripe_not_connected, by the preview and by the refund before it takes
+// back credit or writes a note. An unused credit refund returned another way
+// needs no Stripe and still runs.
+func TestUnusedCreditRefund_RefusedWhileStripeIsNotConnected(t *testing.T) {
+	h, ctx := newCommitHarness(t, "Unused Credit Refund Stripe Not Connected")
 	refunds := &stripeRefunds{connectedErr: errs.StripeNotConnected()}
-	cnSvc := newCardReliefService(h, refunds)
+	cnSvc := newCardUnusedCreditRefundService(h, refunds)
 	inv := h.createTopup(t, ctx, "USD", 9000, 10000)
-	payByCard(t, h, ctx, inv.ID, "pi_relief_not_connected")
+	payByCard(t, h, ctx, inv.ID, "pi_unused_credit_refund_not_connected")
 	before := h.balance(t, ctx)
 
-	_, err := cnSvc.CreateAndIssueCommitRelief(ctx, h.tenantID, creditnote.CommitReliefInput{InvoiceID: inv.ID, RetireCents: 6000})
+	_, err := cnSvc.RefundUnusedCredit(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, CreditCents: 6000})
 	if errs.Code(err) != errs.CodeStripeNotConnected {
-		t.Fatalf("relief to the card: err = %v, want stripe_not_connected", err)
+		t.Fatalf("refund to the card: err = %v, want stripe_not_connected", err)
 	}
-	if n, after := len(reliefNotes(t, ctx, cnSvc, h.tenantID, inv.ID)), h.balance(t, ctx); n != 0 || after != before || refunds.n.Load() != 0 {
-		t.Fatalf("refused relief changed something: %d notes, balance %d (was %d), %d refunds asked", n, after, before, refunds.n.Load())
+	if n, after := len(unusedCreditRefundNotes(t, ctx, cnSvc, h.tenantID, inv.ID)), h.balance(t, ctx); n != 0 || after != before || refunds.n.Load() != 0 {
+		t.Fatalf("refused refund changed something: %d notes, balance %d (was %d), %d refunds asked", n, after, before, refunds.n.Load())
 	}
 
-	preview, err := cnSvc.PreviewCommitRelief(ctx, h.tenantID, inv.ID, domain.TopupRefundAsk{RetireCents: 6000})
+	preview, err := cnSvc.PreviewUnusedCreditRefund(ctx, h.tenantID, inv.ID, domain.UnusedCreditRefundAsk{CreditCents: 6000})
 	if err != nil || preview.Refused == nil || preview.Refused.Code != errs.CodeStripeNotConnected {
 		t.Fatalf("preview: refused %+v, err %v; want stripe_not_connected", preview.Refused, err)
 	}
 
 	// $90 paid for $100 of credit: $60 of it is worth $54.
 	oob := int64(5400)
-	cn, err := cnSvc.CreateAndIssueCommitRelief(ctx, h.tenantID, creditnote.CommitReliefInput{
-		InvoiceID: inv.ID, RetireCents: 6000, OutOfBandAmountCents: &oob,
+	cn, err := cnSvc.RefundUnusedCredit(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{
+		InvoiceID: inv.ID, CreditCents: 6000, OutOfBandAmountCents: &oob,
 	})
 	if err != nil || cn.OutOfBandAmountCents != oob {
-		t.Fatalf("relief returned another way: out_of_band %d, err %v; want %d, nil", cn.OutOfBandAmountCents, err, oob)
+		t.Fatalf("refund returned another way: out_of_band %d, err %v; want %d, nil", cn.OutOfBandAmountCents, err, oob)
 	}
 }
 
-// TestCommitRelief_ConcurrentDrawdown: requirement (c) — a drawdown racing
-// the relief serializes on the customer's credit lock;
+// TestUnusedCreditRefund_ConcurrentDrawdown: requirement (c) — a drawdown
+// racing the refund serializes on the customer's credit lock;
 // invariants hold in both interleavings (consumed never exceeds amount,
-// relief cash always matches the f-slice of what was actually retired).
-func TestCommitRelief_ConcurrentDrawdown(t *testing.T) {
-	h, ctx := newCommitHarness(t, "Relief Race")
+// refund cash always matches the f-slice of what was actually taken back).
+func TestUnusedCreditRefund_ConcurrentDrawdown(t *testing.T) {
+	h, ctx := newCommitHarness(t, "Unused Credit Refund Race")
 	inv := h.createTopup(t, ctx, "USD", 9000, 10000)
 	payOffline(t, h, ctx, inv.ID)
-	cnSvc := newReliefCNService(h)
+	cnSvc := newUnusedCreditRefundCNService(h)
 
 	target := h.seedUsage(t, ctx, h.custID, 4000, 5)
 	var wg sync.WaitGroup
-	var reliefCN domain.CreditNote
-	var reliefErr error
+	var refundCN domain.CreditNote
+	var refundErr error
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
@@ -378,13 +380,13 @@ func TestCommitRelief_ConcurrentDrawdown(t *testing.T) {
 	}()
 	go func() {
 		defer wg.Done()
-		reliefCN, reliefErr = cnSvc.CreateAndIssueCommitRelief(ctx, h.tenantID, creditnote.CommitReliefInput{
-			InvoiceID: inv.ID, RetireAll: true,
+		refundCN, refundErr = cnSvc.RefundUnusedCredit(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{
+			InvoiceID: inv.ID, AllUnusedCredit: true,
 		})
 	}()
 	wg.Wait()
-	if reliefErr != nil {
-		t.Fatalf("retire_all relief must absorb the race (shrink, not fail): %v", reliefErr)
+	if refundErr != nil {
+		t.Fatalf("all_unused_credit refund must absorb the race (shrink, not fail): %v", refundErr)
 	}
 
 	grant, ok := h.commitGrant(t, ctx, inv.ID)
@@ -394,24 +396,24 @@ func TestCommitRelief_ConcurrentDrawdown(t *testing.T) {
 	if grant.ConsumedCents > grant.AmountCents {
 		t.Fatalf("invariant violated: consumed %d > amount %d", grant.ConsumedCents, grant.AmountCents)
 	}
-	// Whichever order won, the relief cash must equal the f-slice of the
-	// credits it retired: relief-first → f(10000)=9000; drain-first →
+	// Whichever order won, the refund cash must equal the f-slice of the
+	// credits it took back: refund-first → f(10000)=9000; drain-first →
 	// f(6000)... but K=0 either way, so total = 9000×r/10000, rounded half to even.
-	wantCash := reliefCN.CommitRetiredCents * 9000 / 10000 // exact for these round numbers
-	if reliefCN.TotalCents != wantCash {
-		t.Fatalf("relief cash %d does not match retired slice %d (want %d)", reliefCN.TotalCents, reliefCN.CommitRetiredCents, wantCash)
+	wantCash := refundCN.CreditTakenBackCents * 9000 / 10000 // exact for these round numbers
+	if refundCN.TotalCents != wantCash {
+		t.Fatalf("refund cash %d does not match taken back slice %d (want %d)", refundCN.TotalCents, refundCN.CreditTakenBackCents, wantCash)
 	}
 	if grant.ConsumedCents != grant.AmountCents {
-		t.Fatalf("retire_all must leave the grant exhausted; consumed=%d amount=%d", grant.ConsumedCents, grant.AmountCents)
+		t.Fatalf("all_unused_credit must leave the grant exhausted; consumed=%d amount=%d", grant.ConsumedCents, grant.AmountCents)
 	}
 }
 
-// TestCommitRelief_ExpiredGrant: credit is live at its expires_at, judged at
-// the request's instant, whether or not the expiry sweep has run. At that
-// instant the relief takes the unused credit; a microsecond later it takes
-// none, swept or not: term lapse is contractual breakage. The expiry is set on
-// the ledger an hour ahead, since a top-up's own is days away.
-func TestCommitRelief_ExpiredGrant(t *testing.T) {
+// TestUnusedCreditRefund_ExpiredGrant: credit is live at its expires_at,
+// judged at the request's instant, whether or not the expiry sweep has run.
+// At that instant the refund takes the unused credit; a microsecond later it
+// takes none, swept or not: term lapse is contractual breakage. The expiry is
+// set on the ledger an hour ahead, since a top-up's own is days away.
+func TestUnusedCreditRefund_ExpiredGrant(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		after    time.Duration
@@ -423,7 +425,7 @@ func TestCommitRelief_ExpiredGrant(t *testing.T) {
 		{"after the sweep", time.Microsecond, true, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h, ctx := newCommitHarness(t, "Relief Expired")
+			h, ctx := newCommitHarness(t, "Unused Credit Refund Expired")
 			inv := h.createTopup(t, ctx, "USD", 9000, 10000)
 			payOffline(t, h, ctx, inv.ID)
 			drain(t, h, ctx, 4000, 1)
@@ -436,59 +438,59 @@ func TestCommitRelief_ExpiredGrant(t *testing.T) {
 				}
 			}
 
-			cnSvc := newReliefCNService(h)
+			cnSvc := newUnusedCreditRefundCNService(h)
 			at := clock.WithEffectiveNow(ctx, expires.Add(tc.after))
-			cn, err := cnSvc.CreateAndIssueCommitRelief(at, h.tenantID, creditnote.CommitReliefInput{InvoiceID: inv.ID, RetireAll: true})
+			cn, err := cnSvc.RefundUnusedCredit(at, h.tenantID, creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, AllUnusedCredit: true})
 			if tc.wantCash > 0 {
-				if err != nil || cn.TotalCents != tc.wantCash || cn.CommitRetiredCents != 6000 {
-					t.Fatalf("relief: cash %d for %d credit, err %v; want %d for 6000", cn.TotalCents, cn.CommitRetiredCents, err, tc.wantCash)
+				if err != nil || cn.TotalCents != tc.wantCash || cn.CreditTakenBackCents != 6000 {
+					t.Fatalf("refund: cash %d for %d credit, err %v; want %d for 6000", cn.TotalCents, cn.CreditTakenBackCents, err, tc.wantCash)
 				}
 				return
 			}
 			if !errors.Is(err, errs.ErrInvalidState) {
-				t.Fatalf("relief of expired credit: cash %d for %d credit, err %v; want 409", cn.TotalCents, cn.CommitRetiredCents, err)
+				t.Fatalf("refund of expired credit: cash %d for %d credit, err %v; want 409", cn.TotalCents, cn.CreditTakenBackCents, err)
 			}
-			if n := len(reliefNotes(t, ctx, cnSvc, h.tenantID, inv.ID)); n != 0 {
-				t.Errorf("%d credit notes after a refused relief, want none", n)
+			if n := len(unusedCreditRefundNotes(t, ctx, cnSvc, h.tenantID, inv.ID)); n != 0 {
+				t.Errorf("%d credit notes after a refused refund, want none", n)
 			}
 		})
 	}
 }
 
-// TestCommitRelief_UnusedAgainstLiveBalance: usage not yet invoiced is credit
-// already used, so unused credit is the smaller of what is left of the grant
-// and the spendable balance less that usage.
-func TestCommitRelief_UnusedAgainstLiveBalance(t *testing.T) {
-	h, ctx := newCommitHarness(t, "Relief Unused Credit")
+// TestUnusedCreditRefund_UnusedAgainstLiveBalance: usage not yet invoiced is
+// credit already used, so unused credit is the smaller of what is left of the
+// grant and the spendable balance less that usage.
+func TestUnusedCreditRefund_UnusedAgainstLiveBalance(t *testing.T) {
+	h, ctx := newCommitHarness(t, "Unused Credit Refund Live Balance")
 	inv := h.createTopup(t, ctx, "USD", 9000, 10000)
 	payOffline(t, h, ctx, inv.ID)
-	cnSvc := newReliefCNService(h)
+	cnSvc := newUnusedCreditRefundCNService(h)
 	cnSvc.SetUnbilledUsageReader(fixedUnbilled{"USD": 7000})
 
-	_, err := cnSvc.CreateAndIssueCommitRelief(ctx, h.tenantID, creditnote.CommitReliefInput{InvoiceID: inv.ID, RetireCents: 5000})
+	_, err := cnSvc.RefundUnusedCredit(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, CreditCents: 5000})
 	if !errors.Is(err, errs.ErrValidation) || !strings.Contains(err.Error(), "30.00") {
-		t.Fatalf("retire 50.00 with 30.00 unused: err = %v, want 422 naming the 30.00 unused", err)
+		t.Fatalf("take back 50.00 with 30.00 unused: err = %v, want 422 naming the 30.00 unused", err)
 	}
-	cn, err := cnSvc.CreateAndIssueCommitRelief(ctx, h.tenantID, creditnote.CommitReliefInput{InvoiceID: inv.ID, RetireAll: true})
-	if err != nil || cn.CommitRetiredCents != 3000 || cn.TotalCents != 2700 {
-		t.Fatalf("retire_all: %d credit for %d cash, err %v; want 3000 for 2700", cn.CommitRetiredCents, cn.TotalCents, err)
+	cn, err := cnSvc.RefundUnusedCredit(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, AllUnusedCredit: true})
+	if err != nil || cn.CreditTakenBackCents != 3000 || cn.TotalCents != 2700 {
+		t.Fatalf("all_unused_credit: %d credit for %d cash, err %v; want 3000 for 2700", cn.CreditTakenBackCents, cn.TotalCents, err)
 	}
 
 	cnSvc.SetUnbilledUsageReader(fixedUnbilled{"USD": 8000})
-	if _, err := cnSvc.CreateAndIssueCommitRelief(ctx, h.tenantID, creditnote.CommitReliefInput{InvoiceID: inv.ID, RetireAll: true}); !errors.Is(err, errs.ErrInvalidState) {
+	if _, err := cnSvc.RefundUnusedCredit(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, AllUnusedCredit: true}); !errors.Is(err, errs.ErrInvalidState) {
 		t.Fatalf("unbilled usage above the balance: err = %v, want 409", err)
 	}
 }
 
-// TestCommitRelief_PendingDrawSaysTheWayOut: while an invoice of the customer
-// is still to draw on the credit, its usage is no longer unbilled but the
-// credit is still in the balance, so relief refuses with the one way out the
-// invoice's state leaves. A period close commits its invoice queued for
-// collection and draws the credit after, so queued is the common row. Each row
-// is its own customer's 90.00 top-up of 100.00 credit.
-func TestCommitRelief_PendingDrawSaysTheWayOut(t *testing.T) {
-	h, ctx := newCommitHarness(t, "Relief Pending Draw")
-	cnSvc := newReliefCNService(h)
+// TestUnusedCreditRefund_PendingDrawSaysTheWayOut: while an invoice of the
+// customer is still to draw on the credit, its usage is no longer unbilled
+// but the credit is still in the balance, so the refund refuses with the one
+// way out the invoice's state leaves. A period close commits its invoice
+// queued for collection and draws the credit after, so queued is the common
+// row. Each row is its own customer's 90.00 top-up of 100.00 credit.
+func TestUnusedCreditRefund_PendingDrawSaysTheWayOut(t *testing.T) {
+	h, ctx := newCommitHarness(t, "Unused Credit Refund Pending Draw")
+	cnSvc := newUnusedCreditRefundCNService(h)
 	// cycleInvoice is a June 2026 period invoice of a new customer.
 	cycleInvoice := func(t *testing.T, num string, status domain.InvoiceStatus) string {
 		cust, err := customer.NewPostgresStore(h.db).Create(ctx, h.tenantID, domain.Customer{ExternalID: "cus_" + num, DisplayName: num})
@@ -539,9 +541,9 @@ func TestCommitRelief_PendingDrawSaysTheWayOut(t *testing.T) {
 			if m, err := gate.NewPostgresStore(h.db).Marks(ctx, h.tenantID, cust.ExternalID); err != nil || !strings.HasSuffix(m.Draws, " 1000") {
 				t.Errorf("marks %+v, %v; want the invoice and its 1000", m, err)
 			}
-			_, err = cnSvc.CreateAndIssueCommitRelief(ctx, h.tenantID, creditnote.CommitReliefInput{InvoiceID: topup.ID, RetireAll: true})
+			_, err = cnSvc.RefundUnusedCredit(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{InvoiceID: topup.ID, AllUnusedCredit: true})
 			if !errors.Is(err, errs.ErrInvalidState) || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("relief while a %s invoice waits to draw the credit: err = %v\nwant 409: %s", tc.name, err, tc.want)
+				t.Fatalf("refund while a %s invoice waits to draw the credit: err = %v\nwant 409: %s", tc.name, err, tc.want)
 			}
 		})
 	}
@@ -549,7 +551,7 @@ func TestCommitRelief_PendingDrawSaysTheWayOut(t *testing.T) {
 
 // TestCardRefundable_OneFigure: what can still go back to the card that paid
 // an invoice is one figure for the linked create, the recorder of refunds
-// made in Stripe and relief (the doctor check reads the
+// made in Stripe and an unused credit refund (the doctor check reads the
 // same SQL): what the card paid, less the card refunds of notes not voided,
 // failed ones too, and the refunds made in Stripe of that payment that no
 // note holds and that moved or may move money. A lost dispute is a guard on
@@ -613,7 +615,7 @@ func TestCardRefundable_OneFigure(t *testing.T) {
 			var err error
 			if topup {
 				r.cards.refuseNext("charge_disputed")
-				cn, err = r.relief(creditnote.CommitReliefInput{InvoiceID: inv.ID, RetireCents: 6000})
+				cn, err = r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, CreditCents: 6000})
 			} else {
 				cn, err = r.svc.Get(r.ctx, r.h.tenantID, testutil.EarlierReleaseRefundNote(t, r.ctx, r.h.db, r.h.tenantID, inv.ID, "CN-"+inv.InvoiceNumber, 5400, domain.RefundFailed, ""))
 			}
@@ -648,32 +650,32 @@ func TestCardRefundable_OneFigure(t *testing.T) {
 		})
 	}
 
-	// Relief refunds the smaller of the card's figure and what the payment's
-	// documents allow, which a refund made in Stripe that no note holds uses
-	// up too. It waits while such a refund is not settled, since it may be
-	// this money (ADR-134, no path refunds twice).
+	// An unused credit refund refunds the smaller of the card's figure and what
+	// the payment's documents allow, which a refund made in Stripe that no note
+	// holds uses up too. It waits while such a refund is not settled, since it
+	// may be this money (ADR-134, no path refunds twice).
 	for _, st := range states {
-		t.Run("relief: "+st.name, func(t *testing.T) {
+		t.Run("refund: "+st.name, func(t *testing.T) {
 			inv, pi := r.topup(t, 9000, 10000, 0)
 			st.set(t, inv, pi, true)
-			cn, err := r.relief(creditnote.CommitReliefInput{InvoiceID: inv.ID, RetireAll: true})
+			cn, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, AllUnusedCredit: true})
 			switch {
 			case strings.Contains(st.name, "flagged") || strings.Contains(st.name, "in flight") || strings.Contains(st.name, "needs action"):
 				if errs.Code(err) != "stripe_refund_unresolved" {
-					t.Errorf("relief: %v, want 409 stripe_refund_unresolved", err)
+					t.Errorf("refund: %v, want 409 stripe_refund_unresolved", err)
 				}
 			default:
 				if err != nil || cn.RefundAmountCents != st.left {
-					t.Errorf("retire_all: card refund %d, err %v; want the %d left", cn.RefundAmountCents, err, st.left)
+					t.Errorf("all_unused_credit: card refund %d, err %v; want the %d left", cn.RefundAmountCents, err, st.left)
 				}
 			}
 		})
 	}
 
 	// A lost dispute is not part of the figure: it stops the paths that send
-	// a refund to the card, relief (TestCommitRelief_DisputeGuard) and Retry
-	// refund, and none that records a refund already made, which Stripe
-	// allowed before the dispute.
+	// a refund to the card, an unused credit refund
+	// (TestUnusedCreditRefund_DisputeGuard) and Retry refund, and none that
+	// records a refund already made, which Stripe allowed before the dispute.
 	t.Run("after a lost dispute", func(t *testing.T) {
 		inv, pi := ordinary(t)
 		r.dispute(t, "du_fig_"+inv.ID, pi, domain.DisputeLost, 3000, "usd")
@@ -691,23 +693,23 @@ func TestCardRefundable_OneFigure(t *testing.T) {
 	})
 
 	// A refund made in Stripe that a note holds counts once, as the note's
-	// card refund: a relief whose card refund failed, then the operator
-	// attached the refund they made in Stripe to it.
-	t.Run("relief: a refund made in Stripe attached to a failed note", func(t *testing.T) {
+	// card refund: an unused credit refund whose card refund failed, then the
+	// operator attached the refund they made in Stripe to it.
+	t.Run("refund: a refund made in Stripe attached to a failed note", func(t *testing.T) {
 		inv, pi := r.topup(t, 9000, 10000, 0)
 		r.cards.refuseNext("charge_disputed")
-		first, err := r.relief(creditnote.CommitReliefInput{InvoiceID: inv.ID, RetireCents: 2000})
+		first, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, CreditCents: 2000})
 		if err != nil || first.RefundStatus != domain.RefundFailed {
-			t.Fatalf("first relief: refund status %s, err %v; want failed", first.RefundStatus, err)
+			t.Fatalf("first refund: refund status %s, err %v; want failed", first.RefundStatus, err)
 		}
 		row := r.refund(t, inv.ID, pi, 1800, domain.StripeRefundSucceeded)
 		r.svc.SetRefundReader(fixedRefund{domain.StripeRefundFacts{ID: row.StripeRefundID, PaymentIntentID: pi, AmountCents: 1800, Currency: "usd", Status: domain.StripeRefundSucceeded}})
 		if _, err := r.svc.AttachStripeRefund(r.ctx, r.h.tenantID, first.ID, row.StripeRefundID); err != nil {
 			t.Fatalf("attach: %v", err)
 		}
-		cn, err := r.relief(creditnote.CommitReliefInput{InvoiceID: inv.ID, RetireAll: true})
+		cn, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, AllUnusedCredit: true})
 		if err != nil || cn.RefundAmountCents != 7200 {
-			t.Errorf("second relief: card refund %d, err %v; want 7200", cn.RefundAmountCents, err)
+			t.Errorf("second refund: card refund %d, err %v; want 7200", cn.RefundAmountCents, err)
 		}
 	})
 }
@@ -719,15 +721,16 @@ func (r fixedRefund) ReadRefund(context.Context, string) (domain.StripeRefundFac
 	return r.facts, nil
 }
 
-// TestCommitRelief_DisputeGuard: relief is refused while the customer's bank
-// holds a chargeback on the payment, appeals included. Once the bank won it,
-// nothing more can go back to the card (the document cap's rows are in
-// TestCommitRelief_BoundedByTheDocumentCap). An inquiry is not a chargeback:
-// its relief may refund the card, which ends the inquiry. A dispute that
-// closed for the merchant leaves the money paid.
-func TestCommitRelief_DisputeGuard(t *testing.T) {
-	h, ctx := newCommitHarness(t, "Relief Dispute Guard")
-	cnSvc := newCardReliefService(h, &stripeRefunds{})
+// TestUnusedCreditRefund_DisputeGuard: an unused credit refund is refused
+// while the customer's bank holds a chargeback on the payment, appeals
+// included. Once the bank won it, nothing more can go back to the card (the
+// document cap's rows are in TestUnusedCreditRefund_BoundedByTheDocumentCap).
+// An inquiry is not a chargeback: an unused credit refund may refund the
+// card, which ends the inquiry. A dispute that closed for the merchant leaves
+// the money paid.
+func TestUnusedCreditRefund_DisputeGuard(t *testing.T) {
+	h, ctx := newCommitHarness(t, "Unused Credit Refund Dispute Guard")
+	cnSvc := newCardUnusedCreditRefundService(h, &stripeRefunds{})
 	h.invStore.SetDisputeLossRecorder(cnSvc)
 	at := time.Now().UTC().Truncate(time.Second)
 
@@ -750,7 +753,7 @@ func TestCommitRelief_DisputeGuard(t *testing.T) {
 			inv := h.createTopup(t, ctx, "USD", 9000, 10000)
 			pi := fmt.Sprintf("pi_guard_%d", i)
 			payByCard(t, h, ctx, inv.ID, pi)
-			// A loss of part of the payment leaves the relief room, so what
+			// A loss of part of the payment leaves the refund room, so what
 			// refuses it is the card.
 			disputed := int64(9000)
 			if tc.status == domain.DisputeLost {
@@ -762,25 +765,25 @@ func TestCommitRelief_DisputeGuard(t *testing.T) {
 			}); err != nil {
 				t.Fatalf("record dispute: %v", err)
 			}
-			notes := len(reliefNotes(t, ctx, cnSvc, h.tenantID, inv.ID))
+			notes := len(unusedCreditRefundNotes(t, ctx, cnSvc, h.tenantID, inv.ID))
 
-			cn, err := cnSvc.CreateAndIssueCommitRelief(ctx, h.tenantID, creditnote.CommitReliefInput{InvoiceID: inv.ID, RetireCents: 6000})
+			cn, err := cnSvc.RefundUnusedCredit(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, CreditCents: 6000})
 			if tc.allowed {
 				if err != nil || cn.RefundAmountCents != 5400 {
-					t.Fatalf("relief: card refund %d, err %v; want 5400 to the card", cn.RefundAmountCents, err)
+					t.Fatalf("refund: card refund %d, err %v; want 5400 to the card", cn.RefundAmountCents, err)
 				}
 				return
 			}
 			switch {
 			case tc.status == domain.DisputeLost:
 				if !errors.Is(err, errs.ErrValidation) || errs.Field(err) != "refund_amount_cents" {
-					t.Fatalf("relief to the card after a loss: card refund %d, err %v; want 422 on refund_amount_cents", cn.RefundAmountCents, err)
+					t.Fatalf("refund to the card after a loss: card refund %d, err %v; want 422 on refund_amount_cents", cn.RefundAmountCents, err)
 				}
 			case !errors.Is(err, errs.ErrInvalidState) || errs.Code(err) != "payment_disputed":
-				t.Fatalf("relief with a %s dispute: card refund %d, err %v; want 409 payment_disputed", tc.status, cn.RefundAmountCents, err)
+				t.Fatalf("refund with a %s dispute: card refund %d, err %v; want 409 payment_disputed", tc.status, cn.RefundAmountCents, err)
 			}
-			if n := len(reliefNotes(t, ctx, cnSvc, h.tenantID, inv.ID)); n != notes {
-				t.Errorf("%d credit notes after a refused relief, want %d", n, notes)
+			if n := len(unusedCreditRefundNotes(t, ctx, cnSvc, h.tenantID, inv.ID)); n != notes {
+				t.Errorf("%d credit notes after a refused refund, want %d", n, notes)
 			}
 		})
 	}
@@ -804,9 +807,9 @@ func TestCommitRelief_DisputeGuard(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("record dispute: %v", err)
 		}
-		cn, err := cnSvc.CreateAndIssueCommitRelief(ctx, h.tenantID, creditnote.CommitReliefInput{InvoiceID: inv.ID, RetireCents: 6000})
+		cn, err := cnSvc.RefundUnusedCredit(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, CreditCents: 6000})
 		if err != nil || cn.RefundAmountCents != 5400 {
-			t.Fatalf("relief: card refund %d, err %v; want 5400 to the card", cn.RefundAmountCents, err)
+			t.Fatalf("refund: card refund %d, err %v; want 5400 to the card", cn.RefundAmountCents, err)
 		}
 	})
 }
@@ -835,22 +838,23 @@ func (a *auditRows) action(resourceID, action string) bool {
 	return false
 }
 
-// TestCommitRelief_FailedCardRefundReachesAnEnd: a card refund Stripe refused
-// (charge_disputed, when a chargeback opened during the relief) is a dead end
-// unless the operator says the money was returned another way. That moves
-// the refund to out_of_band, audited, and the refund is no longer failed. It
-// is refused while the refund is pending, succeeded or never ran. A refund
-// note an earlier release wrote by hand has the same dead end and the same
-// way out, and Retry refund names it where the refund can never succeed.
-func TestCommitRelief_FailedCardRefundReachesAnEnd(t *testing.T) {
-	h, ctx := newCommitHarness(t, "Relief Refund Dead End")
+// TestUnusedCreditRefund_FailedCardRefundReachesAnEnd: a card refund Stripe
+// refused (charge_disputed, when a chargeback opened during the request) is a
+// dead end unless the operator says the money was returned another way. That
+// moves the refund to out_of_band, audited, and the refund is no longer
+// failed. It is refused while the refund is pending, succeeded or never ran.
+// A refund note an earlier release wrote by hand has the same dead end and
+// the same way out, and Retry refund names it where the refund can never
+// succeed.
+func TestUnusedCreditRefund_FailedCardRefundReachesAnEnd(t *testing.T) {
+	h, ctx := newCommitHarness(t, "Unused Credit Refund Dead End")
 	refunds := &stripeRefunds{}
-	cnSvc := newCardReliefService(h, refunds)
+	cnSvc := newCardUnusedCreditRefundService(h, refunds)
 	h.invStore.SetDisputeLossRecorder(cnSvc)
 	rows := &auditRows{}
 	cnSvc.SetAuditLogger(rows)
 
-	relief := func(t *testing.T, pi string) domain.CreditNote {
+	refundUnusedCredit := func(t *testing.T, pi string) domain.CreditNote {
 		t.Helper()
 		inv := h.createTopup(t, ctx, "USD", 9000, 10000)
 		if pi == "" {
@@ -858,16 +862,16 @@ func TestCommitRelief_FailedCardRefundReachesAnEnd(t *testing.T) {
 		} else {
 			payByCard(t, h, ctx, inv.ID, pi)
 		}
-		cn, err := cnSvc.CreateAndIssueCommitRelief(ctx, h.tenantID, creditnote.CommitReliefInput{InvoiceID: inv.ID, RetireCents: 6000})
+		cn, err := cnSvc.RefundUnusedCredit(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, CreditCents: 6000})
 		if err != nil {
-			t.Fatalf("relief: %v", err)
+			t.Fatalf("refund: %v", err)
 		}
 		return cn
 	}
-	failedRelief := func(t *testing.T, pi string) domain.CreditNote {
+	failedRefund := func(t *testing.T, pi string) domain.CreditNote {
 		t.Helper()
 		refunds.refuseNext("charge_disputed")
-		return relief(t, pi)
+		return refundUnusedCredit(t, pi)
 	}
 	earlier := func(t *testing.T, pi string) domain.CreditNote {
 		t.Helper()
@@ -883,7 +887,7 @@ func TestCommitRelief_FailedCardRefundReachesAnEnd(t *testing.T) {
 	for _, kind := range []struct {
 		name string
 		note func(*testing.T, string) domain.CreditNote
-	}{{"relief", failedRelief}, {"earlier release's note", earlier}} {
+	}{{"refund", failedRefund}, {"earlier release's note", earlier}} {
 		t.Run(kind.name, func(t *testing.T) {
 			cn := kind.note(t, "pi_end_failed_"+kind.name)
 			if cn.RefundStatus != domain.RefundFailed || cn.RefundAmountCents == 0 {
@@ -922,10 +926,10 @@ func TestCommitRelief_FailedCardRefundReachesAnEnd(t *testing.T) {
 		{"pending", domain.RefundPending, func(t *testing.T) domain.CreditNote {
 			refunds.status = domain.RefundPending
 			defer func() { refunds.status = "" }()
-			return relief(t, "pi_end_pending")
+			return refundUnusedCredit(t, "pi_end_pending")
 		}},
-		{"succeeded", domain.RefundSucceeded, func(t *testing.T) domain.CreditNote { return relief(t, "pi_end_ok") }},
-		{"never ran: paid offline", domain.RefundNone, func(t *testing.T) domain.CreditNote { return relief(t, "") }},
+		{"succeeded", domain.RefundSucceeded, func(t *testing.T) domain.CreditNote { return refundUnusedCredit(t, "pi_end_ok") }},
+		{"never ran: paid offline", domain.RefundNone, func(t *testing.T) domain.CreditNote { return refundUnusedCredit(t, "") }},
 	} {
 		t.Run("refused while "+tc.name, func(t *testing.T) {
 			cn := tc.note(t)
@@ -947,7 +951,7 @@ func TestCommitRelief_FailedCardRefundReachesAnEnd(t *testing.T) {
 	// moved to out_of_band.
 	t.Run("refused while a retry is running", func(t *testing.T) {
 		refunds.refuseNext("charge_disputed")
-		cn := relief(t, "pi_end_retry")
+		cn := refundUnusedCredit(t, "pi_end_retry")
 		hold := newPause()
 		refunds.holdCreate.Store(hold)
 		retry := start(ctx, func(c context.Context) error { _, err := cnSvc.RetryRefund(c, h.tenantID, cn.ID); return err })
@@ -980,7 +984,7 @@ func TestCommitRelief_FailedCardRefundReachesAnEnd(t *testing.T) {
 		t.Run("dispute "+string(tc.status), func(t *testing.T) {
 			pi := fmt.Sprintf("pi_end_dispute_%d", i)
 			refunds.refuseNext("charge_disputed")
-			cn := relief(t, pi)
+			cn := refundUnusedCredit(t, pi)
 			at := time.Now().UTC().Truncate(time.Second)
 			if _, err := h.invStore.RecordStripeDispute(ctx, h.tenantID, domain.DisputeSnapshot{
 				StripeEventID: fmt.Sprintf("evt_end_dispute_%d", i), EventAt: at, StripeDisputeID: fmt.Sprintf("du_end_%d", i),
@@ -1003,7 +1007,7 @@ func TestCommitRelief_FailedCardRefundReachesAnEnd(t *testing.T) {
 	// back another way and leave that refund no failed refund to attach to.
 	t.Run("refused while a refund made in Stripe is not recorded", func(t *testing.T) {
 		refunds.refuseNext("charge_disputed")
-		cn := relief(t, "pi_end_unrecorded")
+		cn := refundUnusedCredit(t, "pi_end_unrecorded")
 		recordStripeRefund(t, ctx, cnSvc, h.tenantID, "re_end_unrecorded", "pi_end_unrecorded", cn.RefundAmountCents,
 			domain.StripeRefundSucceeded, time.Now().UTC().Truncate(time.Second))
 		if _, err := cnSvc.MarkRefundReturnedAnotherWay(ctx, h.tenantID, cn.ID); !errors.Is(err, errs.ErrInvalidState) || errs.Code(err) != "stripe_refund_unresolved" {
@@ -1019,7 +1023,7 @@ func TestCommitRelief_FailedCardRefundReachesAnEnd(t *testing.T) {
 	// has no card refund for that event to move.
 	t.Run("a late event for the failed refund changes nothing", func(t *testing.T) {
 		refunds.status = domain.RefundPending
-		cn := relief(t, "pi_end_late_event")
+		cn := refundUnusedCredit(t, "pi_end_late_event")
 		refunds.status = ""
 		if err := cnSvc.ApplyRefundWebhook(ctx, h.tenantID, cn.StripeRefundID, domain.RefundFailed, "expired_or_canceled_card"); err != nil {
 			t.Fatalf("refund failed: %v", err)
@@ -1038,7 +1042,7 @@ func TestCommitRelief_FailedCardRefundReachesAnEnd(t *testing.T) {
 	// A refund on an invoice paid outside Stripe can never succeed. Such a
 	// note predates the card cap, so the row is written directly.
 	t.Run("retry refund names the way out", func(t *testing.T) {
-		cn := relief(t, "")
+		cn := refundUnusedCredit(t, "")
 		execBypassStamp(t, h.db, `UPDATE credit_notes SET refund_amount_cents = out_of_band_amount_cents, out_of_band_amount_cents = 0, refund_status = 'failed' WHERE id = $1`, cn.ID)
 		_, err := cnSvc.RetryRefund(ctx, h.tenantID, cn.ID)
 		var de *errs.DomainError
@@ -1048,19 +1052,19 @@ func TestCommitRelief_FailedCardRefundReachesAnEnd(t *testing.T) {
 	})
 }
 
-// TestCommitRelief_Words: what the customer and the operator read. The note's
-// line and reason say what was refunded in plain words, never a code, and the
-// ledger entry names the note and the credit it took back.
-func TestCommitRelief_Words(t *testing.T) {
-	h, ctx := newCommitHarness(t, "Relief Words")
+// TestUnusedCreditRefund_Words: what the customer and the operator read. The
+// note's line and reason say what was refunded in plain words, never a code,
+// and the ledger entry names the note and the credit it took back.
+func TestUnusedCreditRefund_Words(t *testing.T) {
+	h, ctx := newCommitHarness(t, "Unused Credit Refund Words")
 	inv := h.createTopup(t, ctx, "USD", 9000, 10000)
 	payOffline(t, h, ctx, inv.ID)
 	drain(t, h, ctx, 4000, 1)
-	cnSvc := newReliefCNService(h)
+	cnSvc := newUnusedCreditRefundCNService(h)
 
-	cn, err := cnSvc.CreateAndIssueCommitRelief(ctx, h.tenantID, creditnote.CommitReliefInput{InvoiceID: inv.ID, RetireAll: true})
+	cn, err := cnSvc.RefundUnusedCredit(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, AllUnusedCredit: true})
 	if err != nil {
-		t.Fatalf("relief: %v", err)
+		t.Fatalf("refund: %v", err)
 	}
 	if want := "Unused prepaid credit refunded"; cn.Reason != want {
 		t.Errorf("reason %q, want %q", cn.Reason, want)
@@ -1086,29 +1090,29 @@ func TestCommitRelief_Words(t *testing.T) {
 	}
 }
 
-// A commit-relief credit note is issued through the same issue statement as
-// any other. On a Stripe Tax tenant, an invoice that only sells prepaid credit
-// is stored with tax_provider 'stripe_tax' but Stripe Tax never calculates it
-// (no calculation, no transaction), so its relief owes no tax reversal. Keyed
-// on the provider alone, the note carried tax_reversal_pending for good, with
-// nothing to reverse.
-func TestCommitRelief_OnAStripeTaxTenant_OwesNoTaxReversal(t *testing.T) {
-	h, ctx := newCommitHarness(t, "Relief Stripe Tax Tenant")
+// An unused credit refund's credit note is issued through the same issue
+// statement as any other. On a Stripe Tax tenant, an invoice that only sells
+// prepaid credit is stored with tax_provider 'stripe_tax' but Stripe Tax
+// never calculates it (no calculation, no transaction), so its refund owes no
+// tax reversal. Keyed on the provider alone, the note carried
+// tax_reversal_pending for good, with nothing to reverse.
+func TestUnusedCreditRefund_OnAStripeTaxTenant_OwesNoTaxReversal(t *testing.T) {
+	h, ctx := newCommitHarness(t, "Unused Credit Refund Stripe Tax Tenant")
 	inv := h.createTopup(t, ctx, "USD", 9000, 10000)
 	execBypassStamp(t, h.db, `UPDATE invoices SET tax_provider = 'stripe_tax', tax_calculation_id = '', tax_transaction_id = NULL WHERE id = $1`, inv.ID)
 	payOffline(t, h, ctx, inv.ID)
 	drain(t, h, ctx, 4000, 1)
 
-	cn, err := newReliefCNService(h).CreateAndIssueCommitRelief(ctx, h.tenantID, creditnote.CommitReliefInput{
-		InvoiceID: inv.ID, RetireAll: true, Reason: "customer churned",
+	cn, err := newUnusedCreditRefundCNService(h).RefundUnusedCredit(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{
+		InvoiceID: inv.ID, AllUnusedCredit: true, Reason: "customer churned",
 	})
 	if err != nil {
-		t.Fatalf("relief: %v", err)
+		t.Fatalf("refund: %v", err)
 	}
 	if cn.Status != domain.CreditNoteIssued {
 		t.Fatalf("status = %s, want issued", cn.Status)
 	}
 	if cn.TaxReversalPending {
-		t.Fatal("the relief of a credit-only invoice Stripe Tax never calculated is marked as owing a tax reversal; nothing would ever clear it")
+		t.Fatal("the refund of a credit-only invoice Stripe Tax never calculated is marked as owing a tax reversal; nothing would ever clear it")
 	}
 }

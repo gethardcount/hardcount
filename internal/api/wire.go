@@ -374,7 +374,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	subH.SetTenantLocator(engine)
 	subSvc.SetBiller(engine)
 	subSvc.SetDueBiller(engine)
-	// Commit relief counts usage not invoiced yet as credit already used.
+	// An unused credit refund counts usage not invoiced yet as used credit.
 	creditNoteSvc.SetUnbilledUsageReader(unbilledUsageAdapter{engine: engine})
 	invoiceSvc.SetCustomerReader(customerStore)
 	invoiceSvc.SetSubscriptionReader(subStore)

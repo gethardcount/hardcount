@@ -477,14 +477,14 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 // all of it, or credit_cents of it.
 func (h *Handler) unusedCredit(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
-	ask := domain.TopupRefundAsk{RetireAll: true}
+	ask := domain.UnusedCreditRefundAsk{AllUnusedCredit: true}
 	if v := r.URL.Query().Get("credit_cents"); v != "" {
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil || n <= 0 {
 			respond.ValidationField(w, r, "credit_cents", "credit_cents is not a positive whole number of cents.")
 			return
 		}
-		ask = domain.TopupRefundAsk{RetireCents: n}
+		ask = domain.UnusedCreditRefundAsk{CreditCents: n}
 	}
 	preview, err := h.svc.PreviewTopupRefund(r.Context(), tenantID, chi.URLParam(r, "id"), ask)
 	if err != nil {

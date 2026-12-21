@@ -190,12 +190,13 @@ const (
 	// state-machine complement of depleted: without it, a consumer's
 	// depleted state could never clear.
 	EventCreditBalanceRecovered = "credit.balance_recovered"
-	// EventCreditCommitRetired fires when a relief credit note retires
-	// commit credits (ADR-080). The payload carries customer_id, grant_id,
-	// currency, funding_invoice_id, credit_note_id, retired_cents,
-	// refunded_gross_cents and remaining_after_cents. It is enqueued in the
-	// credit-note coordinator's transaction, so the event is stored exactly
-	// once, and only if the retire commits.
+	// EventCreditCommitRetired fires when a credit note takes back commit credit
+	// (ADR-080). The payload carries customer_id, grant_id, currency,
+	// funding_invoice_id, credit_note_id, retired_cents, refunded_gross_cents and
+	// remaining_after_cents. It is enqueued in the credit-note coordinator's
+	// transaction, so the event is stored exactly once, and only if the take-back
+	// commits. Its name says "retired" for taken back: webhook endpoints store
+	// event names in their list of events, so the name does not change.
 	EventCreditCommitRetired = "credit.commit_retired"
 	// EventUsageUnpriced reports, once an hour per account and mode, the
 	// usage no price bills that arrived in the hours since the last report

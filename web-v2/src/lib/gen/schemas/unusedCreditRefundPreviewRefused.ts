@@ -13,11 +13,11 @@
  */
 
 /**
- * Set when relief would refuse, with relief's code and sentence. Absent otherwise.
+ * Set when the refund would be refused, with the refusal's code and sentence. Absent otherwise.
  */
-export type TopupRefundPreviewRefused = {
-  /** The code relief answers with, for example `payment_disputed`, `stripe_refund_unresolved`, `dispute_loss_unrecorded`, `invalid_state` or `validation_error`. */
+export type UnusedCreditRefundPreviewRefused = {
+  /** The refusal's code, for example `payment_disputed`, `stripe_refund_unresolved`, `dispute_loss_unrecorded`, `invalid_state` or `validation_error`. */
   code: string;
-  /** Relief's sentence, for the operator. */
+  /** The refusal's sentence, for the operator. */
   message: string;
 };

@@ -97,14 +97,14 @@ type Store interface {
 	// (domain.CreditDrawOwedSQL, ADR-071 §2).
 	ListExpiredGrants(ctx context.Context) ([]domain.CreditLedgerEntry, error)
 
-	// LockCommitGrantTx + RetireForTopupNoteTx are what a credit
+	// LockCommitGrantTx + TakeBackForTopupNoteTx are what a credit
 	// note on a top-up uses (ADR-080): read the funded grant's frozen state
-	// under the customer's credit lock, live or not at `at`, then retire an
+	// under the customer's credit lock, live or not at `at`, then take back an
 	// explicit slice (bumping the telescoping anchor cn_retired_cents) with a
 	// loud error on a missing grant. ReadTopupGrantAndBalanceTx is the same
 	// read with no lock, for display.
 	LockCommitGrantTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (commitGrantState, bool, error)
-	RetireForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, creditNoteID, creditNoteNumber string, slice, refundedGrossCents, grossPaidCents int64, lostDispute bool) (commitGrantState, error)
+	TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, creditNoteID, creditNoteNumber string, slice, refundedGrossCents, grossPaidCents int64, lostDispute bool) (commitGrantState, error)
 	ReadTopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (commitGrantState, int64, bool, error)
 }
 

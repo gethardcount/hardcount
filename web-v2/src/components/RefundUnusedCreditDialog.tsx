@@ -17,9 +17,9 @@ import {
   refundChoiceStep,
   refundFailure,
   refundLine,
-  reliefRequest,
   takesAllLine,
   unusedCreditLine,
+  unusedCreditRefundRequest,
   whereItGoes,
   type RefundFailure,
 } from '@/lib/topupRefund'
@@ -32,13 +32,12 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 
-// RefundUnusedCreditDialog refunds a paid top-up's unused credit (commit
-// relief). It shows only what the server's preview says (lib/topupRefund),
-// reads the preview again for "Part of it" as the amount is typed, and sends
-// relief the preview's own split. The page keeps the Idempotency-Key per
-// invoice (retryKeys): a try after a result unknown, also after the dialog
-// was closed and opened again, sends the same key and gets the first try's
-// note back.
+// RefundUnusedCreditDialog refunds a paid top-up's unused credit. It shows
+// only what the server's preview says (lib/topupRefund), reads the preview
+// again for "Part of it" as the amount is typed, and sends the refund the
+// preview's own split. The page keeps the Idempotency-Key per invoice
+// (retryKeys): a try after a result unknown, also after the dialog was closed
+// and opened again, sends the same key and gets the first try's note back.
 export function RefundUnusedCreditDialog({ invoice, customerName, retryKeys, onClose, onRefunded }: {
   invoice: { id: string; customer_id: string; currency: string }
   customerName: string
@@ -95,7 +94,7 @@ export function RefundUnusedCreditDialog({ invoice, customerName, retryKeys, onC
     setSubmitting(true)
     setFailure(null)
     try {
-      const cn = await refundInvoiceUnusedCredit(invoice.id, reliefRequest(choice, partCents, preview), {
+      const cn = await refundInvoiceUnusedCredit(invoice.id, unusedCreditRefundRequest(choice, partCents, preview), {
         headers: { 'Idempotency-Key': retryKeys.keyFor(invoice.id) },
       })
       retryKeys.settle(invoice.id)
@@ -133,7 +132,7 @@ export function RefundUnusedCreditDialog({ invoice, customerName, retryKeys, onC
             <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" aria-label="Loading" />
           </div>
         ) : wholeRefusal?.place === 'dialog' ? (
-          // Relief would refuse whatever is asked: its sentence, and Close.
+          // The refund would be refused whatever is asked: its sentence, and Close.
           <>
             <Callout tone="amber" role="status">{wholeRefusal.message}</Callout>
             <DialogFooter>
